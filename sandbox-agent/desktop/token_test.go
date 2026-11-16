@@ -33,7 +33,7 @@ func TestTheViewerRefusesARequestWithoutTheToken(t *testing.T) {
 	other := &http.Cookie{Name: cookieName("another-desktop"), Value: "another-desktop"}
 	// The token itself is not the cookie: the cookie holds a digest of it.
 	forged := &http.Cookie{Name: cookieName(testToken), Value: testToken}
-	for _, path := range []string{"/", "/app.js", "/websockify", "/api/session", "/api/feedback", "/shots/x.png", "/?" + sandboxservices.DesktopTokenParam + "=guess"} {
+	for _, path := range []string{"/", "/app.js", "/api/stream", "/api/session", "/api/feedback", "/shots/x.png", "/?" + sandboxservices.DesktopTokenParam + "=guess"} {
 		for _, cookies := range [][]*http.Cookie{nil, {other}, {forged}} {
 			if got := serve(t, server, http.MethodGet, path, cookies...); got.Code != http.StatusUnauthorized {
 				t.Errorf("GET %s with %d cookies = %d, want 401", path, len(cookies), got.Code)

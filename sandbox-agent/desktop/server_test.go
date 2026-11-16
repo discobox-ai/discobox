@@ -41,7 +41,7 @@ func newTestServer(t *testing.T) (*Server, string) {
 }
 
 // viewerURL is a path as a browser on the forward asks for it, by localhost:
-// the viewer refuses any other name (viewerHost).
+// the viewer refuses unconfigured names.
 func viewerURL(target string) string {
 	if strings.HasPrefix(target, "/") {
 		return "http://localhost:6900" + target
@@ -343,7 +343,7 @@ func TestPageAndScriptAreServed(t *testing.T) {
 	server, _ := newTestServer(t)
 	for path, want := range map[string]string{
 		"/":        "<title>Discobox desktop</title>",
-		"/app.js":  "import RFB from",
+		"/app.js":  "from './stream.js'",
 		"/app.css": "--mark: #f45cff",
 	} {
 		recorder := do(t, server, http.MethodGet, path, nil)
@@ -611,14 +611,55 @@ func TestAutoDetectionDoesNotOverrideAChoice(t *testing.T) {
 	}
 }
 
+// The page's automatic report never moves the scale, whatever screen it is on:
+// a new desktop stays at 2x for a viewer on an ordinary screen, and one an
+// older image remembered at 1x stays at 1x for a HiDPI one. Only a person's
+// choice moves it (ADR 26-11-06-851 §3).
+func TestAnAutomaticReportNeverMovesTheScale(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		remembered int // 0: nothing on disk
+		reported   int
+		want       int
+	}{
+		{name: "a new desktop on an ordinary screen", reported: 1, want: DefaultScale},
+		{name: "a remembered 1x on a HiDPI screen", remembered: 1, reported: 2, want: 1},
+		{name: "a remembered 2x on an ordinary screen", remembered: 2, reported: 1, want: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, dir := newTestServer(t)
+			server.display = NewDisplay(":91") // no X server behind it
+			server.display.EnvDir = filepath.Join(dir, "env")
+			if tc.remembered != 0 {
+				if _, err := WriteScaleEnv(server.display.EnvDir, tc.remembered); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// What the viewer does as it starts: adopt what is remembered, or
+			// the default.
+			server.settleScale()
+
+			// The X half cannot run with no display; what matters is the value
+			// the report left behind, in memory and on disk.
+			_ = do(t, server, http.MethodPost, "/api/scale", scaleRequest{Scale: float64(tc.reported), Auto: true})
+			if got := server.display.Scale(); got != tc.want {
+				t.Fatalf("scale = %d, want %d", got, tc.want)
+			}
+			if got, ok := RememberedScale(server.display.EnvDir); !ok || got != tc.want {
+				t.Fatalf("RememberedScale = %d, %v; want %d", got, ok, tc.want)
+			}
+		})
+	}
+}
+
 // The guarantee: starting the viewer must not start the desktop.
 //
 // It used to. settleScale called a readiness loop (since deleted) whose xrandr
 // connects to
 // /tmp/.X11-unix/X0 — which socket-activates the X server, and xvfb.service
 // pulls the Xfce session up behind it. So anything that opened a TCP connection
-// to 6900 and went away brought up an X server, a window manager, a panel and a
-// VNC server, in a sandbox where nobody had asked to see a desktop.
+// to 6900 and went away brought up an X server, a window manager and a panel,
+// in a sandbox where nobody had asked to see a desktop.
 //
 // :91 has no X server, so any attempt to reach one fails and is visible as a
 // non-nil error. What this asserts is that no attempt is made at all.
@@ -747,25 +788,30 @@ func TestTheSessionEndpointDoesNotRestartAStoppedDisplay(t *testing.T) {
 // to start with nothing in the server log. Routes are listed one by one rather
 // than served as a tree, so this is easy to forget.
 //
-// The proxied trees are left out: /novnc/ and /brand/ are served from
-// directories on the image, not from the embedded assets, so a test server has
-// nothing behind them.
+// Every module the page's own modules import is checked, relative to the page
+// as the browser resolves it. voxl's tree is left out: /voxl/ is served from
+// the desktop feature's directory on the image, not from the embedded assets,
+// so a test server has nothing behind it.
 func TestEveryModuleThePageImportsIsServed(t *testing.T) {
 	server, _ := newTestServer(t)
 
-	source, err := fs.ReadFile(server.static, "app.js")
-	if err != nil {
-		t.Fatalf("read app.js: %v", err)
-	}
-	specifiers := regexp.MustCompile(`from\s+'(/[^']+)'`).FindAllStringSubmatch(string(source), -1)
-	if len(specifiers) == 0 {
-		t.Fatal("app.js imports nothing; this test is no longer reading it correctly")
+	var specifiers [][]string
+	for _, module := range []string{"app.js", "stream.js"} {
+		source, err := fs.ReadFile(server.static, module)
+		if err != nil {
+			t.Fatalf("read %s: %v", module, err)
+		}
+		found := regexp.MustCompile(`from\s+'\./([^']+)'`).FindAllStringSubmatch(string(source), -1)
+		if len(found) == 0 {
+			t.Fatalf("%s imports nothing; this test is no longer reading it correctly", module)
+		}
+		specifiers = append(specifiers, found...)
 	}
 
 	checked := 0
 	for _, match := range specifiers {
-		path := match[1]
-		if strings.HasPrefix(path, "/novnc/") || strings.HasPrefix(path, "/brand/") {
+		path := "/" + match[1]
+		if strings.HasPrefix(path, "/voxl/") {
 			continue
 		}
 		checked++
@@ -949,13 +995,13 @@ func TestScreenshotRouteServesOnlyInertPNGs(t *testing.T) {
 	}
 }
 
-func TestViewerRejectsCrossOriginClipboardAndVNC(t *testing.T) {
+func TestViewerRejectsCrossOriginWritesAndStream(t *testing.T) {
 	server, _ := newTestServer(t)
 	for _, test := range []struct {
 		method, path string
 	}{
 		{http.MethodPost, "/api/clipboard"},
-		{http.MethodGet, "/websockify"},
+		{http.MethodGet, "/api/stream"},
 	} {
 		for _, addresses := range []struct{ host, origin string }{
 			{"localhost:6900", "https://other.example"},
