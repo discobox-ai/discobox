@@ -1,40 +1,46 @@
-# pi Harness Design
+# pi harness
 
-The `pi` bundle: pi (`@earendil-works/pi-coding-agent`), the agent omp
-descends from, a Node script that runs on the base image's Node. Its slug,
-folder, image and hook provider are all `pi`. It has the same any-providers
-credentials as omp
-([ADR 26-10-15-259](../../docs/adr/26-10-15-259-the-pi-harness-delivers-auth-json-and-exchanges-copilot-in-the-sandbox.md)).
-What every harness shares is in [`harness/DESIGN.md`](../DESIGN.md); this is
-what is particular to pi.
+pi (`@earendil-works/pi-coding-agent`), the agent omp descends from, a Node script. Its declaration is [`harness.json`](harness.json) and its vendor
+operations are [`adapter.ts`](adapter.ts); what every built-in shares, and
+when each part runs, is [`../DESIGN.md`](../DESIGN.md#built-in-harness-shape).
+This file is what is particular to this vendor.
 
-## Image
+| Identity | |
+| --- | --- |
+| Directory | `pi` |
+| Harness ID and built-in config slug | `pi` |
+| Hook provider | `pi` |
+| Bundle | `discobox-harness-pi` |
+| Package and command | `@earendil-works/pi-coding-agent`, `pi` |
 
-- **`egressHosts`** is empty until pi's hosts are established from its own
+## What it declares
+
+- **Install**: also `fd-find`, which pi otherwise downloads on its first run.
+- **Launch**: `--approve` always; the prompt after `--`, led by a space when
+  it starts with `@`; a relaunch is `--continue`.
+- **Environment**: no version check (`PI_SKIP_VERSION_CHECK=1`, the updater
+  off; pi too only announces an update), no telemetry, OSC 52 copies.
+- **Local state**: none. pi has no memory feature to point at the
+  source-data mount.
+- **Credentials**: no declared secrets; a `file` store, `.pi/agent/auth.json`.
+  No `egressHosts` until pi's hosts are established from its own
   documentation (ADR 26-10-01-032 §3), so a restricted project lists them
   itself.
-- **The updater is off**: `PI_SKIP_VERSION_CHECK=1` in the env layer (pi too
-  only announces an update).
-- pi has no memory feature to point at the source-data mount.
+- **Hooks**: `extension`, `assets/hook-extension.js` at
+  `/usr/local/libexec/discobox/pi-hook-extension.js`, loaded from
+  `~/.pi/agent/extensions/discobox-hooks.js`.
 
-## Hooks
+## Adapter operations
 
-pi has **no system layer** and no settings overlay either. The same shape as
-[omp's](../omp/DESIGN.md#hooks): `hook-extension.js` installed beside the
-launcher, reached from `~/.pi/agent/extensions/discobox-hooks.js`. Each
-published event carries the fields named for it, not a projection by shape:
-pi's `before_agent_start` carries the whole system prompt as a plain string.
-The policy baseline is the image's env and the launcher's `--approve` (see
-Credentials and settings).
-
-**pi's `Stop` is `agent_settled`**, not `agent_end`: `agent_end` closes one
-agent loop, and a retry, an overflow compaction or a queued message continues
-after it. pi has no subagents, so nothing is filtered by session.
-`session_compact_failed` has no Claude Code counterpart and gets no canonical
-name.
+- `entries`, `material` (a Copilot login's GitHub token is its refresh field),
+  `plan` (`normalize`: one secret per provider), `files`, `compose`, `apply`.
+- `unsupported`: a ChatGPT subscription; `settings`: pi's changelog marker is
+  not a preference.
 
 ## Credentials and settings
 
+The agent omp descends from, with the same any-providers credentials
+([ADR 26-10-15-259](../../docs/adr/26-10-15-259-the-pi-harness-delivers-auth-json-and-exchanges-copilot-in-the-sandbox.md)).
 The image declares no secrets. A box signs in with `/login`; each browser
 sign-in (Anthropic 53692, OpenAI 1455, Radius 1456, OpenRouter on a port of
 its own) also takes the redirect URL pasted back, and Copilot, xAI, Kimi and
@@ -79,18 +85,20 @@ Meta sign in by device code.
   honors `HTTPS_PROXY` for every provider. A launch prompt follows `--` as one
   argument, led by a space when it starts with `@`: pi sends each positional
   argument as its own message, and reads an `@`-led one as a file to attach
-  even after `--`. A prompt over an argument's limit goes there as
-  `discobox-harness-prompt`'s pointer to its file (ADR 26-12-01-209 §3): a
-  leading `@path` would attach it, but whether pi puts a file that size whole
-  into the first message is unchecked.
-- **A resume continues only a session there is.** `--continue` with none for
-  this directory opens an empty one and the prompt is lost, so the launcher
-  continues only when pi would find a session file for this directory, and
-  otherwise starts fresh with the prompt (pi 1.8.0). pi writes a session's
-  `*.jsonl` once it holds a message, its first line the header naming its
-  cwd. It looks in `PI_CODING_AGENT_SESSION_DIR`, else the `sessionDir`
-  setting (the project's `.pi/settings.json` over the agent directory's), and
-  there takes only a session whose header names this directory; else in
-  `sessions/--<cwd, separators and colons made "-">--/` under the agent
-  directory (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`), which holds this
-  directory's alone.
+  even after `--`. Resume is `--continue`, which opens a new session when
+  there is none.
+
+## Hooks
+
+pi has **no system layer** and no settings overlay either ([ADR 26-10-15-259](../../docs/adr/26-10-15-259-the-pi-harness-delivers-auth-json-and-exchanges-copilot-in-the-sandbox.md)).
+The same shape as [omp's](../omp/DESIGN.md#hooks): `assets/hook-extension.js` installed beside the
+launcher, reached from `~/.pi/agent/extensions/discobox-hooks.js`. Each
+published event carries the fields named for it, not a projection by shape:
+pi's `before_agent_start` carries the whole system prompt as a plain string.
+The policy baseline is the image's env and the launcher's `--approve` (see [Credentials and settings](#credentials-and-settings)).
+
+**pi's `Stop` is `agent_settled`**, not `agent_end`: `agent_end` closes one
+agent loop, and a retry, an overflow compaction or a queued message continues
+after it. pi has no subagents, so nothing is filtered by session.
+`session_compact_failed` has no Claude Code counterpart and gets no canonical
+name.

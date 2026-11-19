@@ -3,15 +3,12 @@ package pi
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/discobox-ai/discobox/harness"
-	"github.com/discobox-ai/discobox/harness/internal/featuretest"
-	"github.com/discobox-ai/discobox/harness/internal/launchertest"
+	"github.com/discobox-ai/discobox/harness/internal/harnesstest"
 )
 
 // The paths the image's pieces agree on, and only these tests hold them to it.
@@ -35,12 +32,8 @@ type imageManifest struct {
 
 func readImage(t *testing.T) imageManifest {
 	t.Helper()
-	raw, err := os.ReadFile("image.json")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var image imageManifest
-	if err := json.Unmarshal(raw, &image); err != nil {
+	if err := json.Unmarshal(harnesstest.Stage(t, ".").Label(), &image); err != nil {
 		t.Fatal(err)
 	}
 	return image
@@ -53,6 +46,12 @@ func readFile(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(raw)
+}
+
+// provider is the name pi's hooks are published under, as declared.
+func provider(t *testing.T) string {
+	t.Helper()
+	return harnesstest.Stage(t, ".").Declaration().Hooks.Provider
 }
 
 func writeExecutable(t *testing.T, path, content string) {
@@ -68,7 +67,7 @@ func writeExecutable(t *testing.T, path, content string) {
 // every sandbox describing credentials with nothing behind them.
 func TestImageManifest(t *testing.T) {
 	image := readImage(t)
-	if want := (Driver{}).Definition().ID; image.Harness.ID != want {
+	if want := harnesstest.Stage(t, ".").Declaration().ID; image.Harness.ID != want {
 		t.Fatalf("manifest id = %q, want the definition's %q", image.Harness.ID, want)
 	}
 	if len(image.Harness.Secrets) != 0 {
@@ -111,7 +110,7 @@ func TestTheHomeFileLoadsTheInstalledExtension(t *testing.T) {
 	if !strings.Contains(shim, `export { default } from "`+installedHookExt+`";`) {
 		t.Fatalf("%s = %q, want it to re-export %s", hookShimPath, shim, installedHookExt)
 	}
-	if got := featuretest.Load(t, ".").Installs("hook-extension.js"); got != installedHookExt {
+	if got := harnesstest.Stage(t, ".").Installs("assets/hook-extension.js"); got != installedHookExt {
 		t.Errorf("the feature installs the extension at %q, want %s", got, installedHookExt)
 	}
 }
@@ -133,10 +132,10 @@ func TestImagePolicy(t *testing.T) {
 	if v, ok := image.Env["PI_PROXY"]; ok {
 		t.Errorf("manifest sets PI_PROXY=%q, which pi does not read", v)
 	}
-	feature := featuretest.Load(t, ".")
+	feature := harnesstest.Stage(t, ".")
 	for source, want := range map[string]string{
-		"launch.sh":  "/usr/local/bin/" + harness.RunCommand,
-		"agent.conf": "/usr/local/libexec/discobox/agent.conf",
+		harness.RunCommand: "/usr/local/bin/" + harness.RunCommand,
+		"agent.conf":       "/usr/local/libexec/discobox/agent.conf",
 	} {
 		if got := feature.Installs(source); got != want {
 			t.Errorf("the feature installs %s at %q, want %q", source, got, want)
@@ -148,133 +147,38 @@ func TestImagePolicy(t *testing.T) {
 	if !feature.Runs(t, "/usr/local/libexec/discobox/npm-global install @earendil-works/pi-coding-agent") {
 		t.Error("the feature does not install pi's CLI")
 	}
-	conf := readFile(t, "agent.conf")
+	conf := string(feature.FeatureFile(t, "agent.conf"))
 	if !strings.Contains(conf, "AGENT_PACKAGE=@earendil-works/pi-coding-agent\n") || !strings.Contains(conf, "AGENT_BIN=pi\n") {
 		t.Error("agent.conf does not name pi's package and binary")
 	}
 }
 
-// TestLaunchDeliversThePrompt covers the wrapper's half of the harness-run
-// convention (ADR 26-12-01-209 §3). pi sends each positional argument as a
-// message of its own, so the prompt is one argument after `--`; and it reads
-// an @-led argument as a file to attach even after `--`, so such a prompt
-// leads with a space.
-func TestLaunchDeliversThePrompt(t *testing.T) {
-	agentDir := withAgentDir(t)
-	writeSession(t, defaultSessionDir(agentDir, launchDir(t)), launchDir(t))
-	launchertest.TestDelivery(t, launchertest.Delivery{
-		Agent:  "pi",
-		Flags:  []string{"--approve"},
-		Prompt: func(prompt string) []string { return []string{"--", prompt} },
-		Resume: []string{"--continue"},
-	})
-	for prompt, want := range map[string]string{
-		"@main.go explain": " @main.go explain",
-		"explain @main.go": "explain @main.go",
+// TestLaunchJoinsThePromptWords covers the wrapper's half of the harness-run
+// convention (ADR 0086 §3). pi sends each positional argument as a message of
+// its own, so the joined prompt is one argument after `--`; and it reads an
+// @-led argument as a file to attach even after `--`, so such a prompt leads
+// with a space.
+func TestLaunchJoinsThePromptWords(t *testing.T) {
+	policy := []string{"--approve"}
+	for _, tc := range []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"split words are one prompt", []string{"fix", "the", "failing", "tests"}, []string{"--", "fix the failing tests"}},
+		{"an already quoted prompt is unchanged", []string{"fix the failing tests"}, []string{"--", "fix the failing tests"}},
+		{"a dash-led prompt stays a prompt", []string{"-v", "explain this flag"}, []string{"--", "-v explain this flag"}},
+		{"an @-led prompt is not a file", []string{"@main.go", "explain"}, []string{"--", " @main.go explain"}},
+		{"an @ later on is left alone", []string{"explain", "@main.go"}, []string{"--", "explain @main.go"}},
+		{"no prompt passes none", nil, nil},
+		// A resumed session already carries the prompt (ADR 0086 §4).
+		{"a resume replaces the prompt", []string{harness.ResumeFlag, "fix", "the", "failing", "tests"}, []string{"--continue"}},
 	} {
-		if got := launchertest.RunLauncher(t, "pi", nil, prompt); !slices.Equal(got, []string{"--approve", "--", want}) {
-			t.Fatalf("pi argv for %q = %#v, want the prompt %q", prompt, got, want)
-		}
-	}
-}
-
-// launchDir is the directory the launcher runs in, the package's, as pi sees
-// it: with any symlink resolved, the way the process's cwd is.
-func launchDir(t *testing.T) string {
-	t.Helper()
-	cwd, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cwd, err = filepath.EvalSymlinks(cwd)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return cwd
-}
-
-// withAgentDir gives the launcher an empty pi agent directory of the test's
-// own, and no session directory but pi's default, so the caller's own (a box's
-// real ~/.pi/agent) never decides a result.
-func withAgentDir(t *testing.T) string {
-	t.Helper()
-	agentDir := t.TempDir()
-	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
-	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
-	return agentDir
-}
-
-// defaultSessionDir is where pi keeps cwd's sessions under agentDir:
-// sessions/--<cwd, its leading separator dropped and every other separator
-// and colon made "-">--.
-func defaultSessionDir(agentDir, cwd string) string {
-	name := regexp.MustCompile(`[/\\:]`).ReplaceAllString(regexp.MustCompile(`^[/\\]`).ReplaceAllString(cwd, ""), "-")
-	return filepath.Join(agentDir, "sessions", "--"+name+"--")
-}
-
-// writeSession records a pi session that ran in cwd, in dir, as pi does once
-// the session holds a message: a .jsonl file whose first line is the session
-// header naming its cwd.
-func writeSession(t *testing.T, dir, cwd string) {
-	t.Helper()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	header, err := json.Marshal(map[string]any{"type": "session", "version": 3, "id": "01a255bf-f522-75f4-b79d-edc7cbbf60b2", "cwd": cwd})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "2026-12-08T13-02-53-218Z_01a255bf-f522-75f4-b79d-edc7cbbf60b2.jsonl"), append(header, '\n'), 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// TestLaunchResumeWithNoSessionSendsThePrompt covers a relaunch of a primary
-// whose harness never began a session (its first launch stopped at sign-in):
-// there is nothing to resume, so the prompt that trails the relaunch (ADR 0086
-// §4) is the only copy of what the sandbox was asked to do, and the launcher
-// must start the fresh session with it rather than drop it. `pi --continue`
-// with no session opens an empty one (pi 1.8.0), so nothing fails to tell the
-// launcher.
-func TestLaunchResumeWithNoSessionSendsThePrompt(t *testing.T) {
-	t.Setenv("PI_CODING_AGENT_DIR", "")
-	t.Setenv("PI_CODING_AGENT_SESSION_DIR", "")
-	got := launchertest.RunLauncher(t, "pi", nil, "fix the failing tests", harness.ResumeFlag)
-	if !slices.Contains(got, "fix the failing tests") {
-		t.Fatalf("pi ran with %q, want the prompt %q: with no session to resume it is dropped", got, "fix the failing tests")
-	}
-}
-
-// TestLaunchResumeContinuesOnlyThisDirectorysSession: `--continue` takes a
-// session of this directory only, from its own directory under sessions/ or,
-// in a session directory the user named, by the cwd its header names. Any
-// other is no session to continue here, and the resume starts fresh with the
-// prompt.
-func TestLaunchResumeContinuesOnlyThisDirectorysSession(t *testing.T) {
-	prompt := "fix the tests"
-	fresh := []string{"--approve", "--", "fix the tests"}
-	continued := []string{"--approve", "--continue"}
-	other := filepath.Join(launchDir(t), "sub")
-
-	agentDir := withAgentDir(t)
-	writeSession(t, defaultSessionDir(agentDir, other), other)
-	if got := launchertest.RunLauncher(t, "pi", nil, prompt, harness.ResumeFlag); !slices.Equal(got, fresh) {
-		t.Fatalf("with another directory's session pi argv = %#v, want %#v", got, fresh)
-	}
-
-	sessionDir := t.TempDir()
-	t.Setenv("PI_CODING_AGENT_SESSION_DIR", sessionDir)
-	// The default directory no longer counts once another is named.
-	writeSession(t, defaultSessionDir(agentDir, launchDir(t)), launchDir(t))
-	writeSession(t, sessionDir, other)
-	if got := launchertest.RunLauncher(t, "pi", nil, prompt, harness.ResumeFlag); !slices.Equal(got, fresh) {
-		t.Fatalf("with a named session directory holding another directory's session pi argv = %#v, want %#v", got, fresh)
-	}
-	if err := os.Remove(filepath.Join(sessionDir, "2026-12-08T13-02-53-218Z_01a255bf-f522-75f4-b79d-edc7cbbf60b2.jsonl")); err != nil {
-		t.Fatal(err)
-	}
-	writeSession(t, sessionDir, launchDir(t))
-	if got := launchertest.RunLauncher(t, "pi", nil, prompt, harness.ResumeFlag); !slices.Equal(got, continued) {
-		t.Fatalf("with a named session directory holding this directory's session pi argv = %#v, want %#v", got, continued)
+		t.Run(tc.name, func(t *testing.T) {
+			got := harnesstest.RunLauncher(t, "pi", nil, tc.args)
+			if want := append(slices.Clone(policy), tc.want...); !slices.Equal(got, want) {
+				t.Fatalf("pi argv = %#v, want %#v", got, want)
+			}
+		})
 	}
 }
