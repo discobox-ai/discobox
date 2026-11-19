@@ -1,16 +1,26 @@
-# Shell Harness Design
+# Shell harness
 
-The `shell` bundle: the login shell, and the end of the resolution chain. What
-every harness shares is in [`harness/DESIGN.md`](../DESIGN.md).
+The login shell, and the end of the harness resolution chain. Its declaration
+is [`harness.json`](harness.json); what every built-in shares is
+[`../DESIGN.md`](../DESIGN.md#built-in-harness-shape).
 
-- Its Dockerfile installs nothing (the platform already ships the shell) and
-  its `image.json` names the platform API version it runs on and the
-  description a client shows for it: no identity to declare beyond its
-  reserved slug, no mark, no secrets, no save-back, and its env
-  and volumes are the platform's layer. Its bundle carries no feature, only
-  its label, and no `agent.conf`, so the agent version store leaves it alone.
-- The reserved slug is also what withholds the harness-run convention from it
-  — a command typed into this terminal would be a second shell inside the
-  first. It is otherwise an ordinary harness in every mechanism that touches
-  it (ADR 0043, ADR 0086 §3).
-- Shell collects no credentials and declares no destination policy.
+| Identity | |
+| --- | --- |
+| Directory, harness ID and built-in config slug | `shell` (`harness.ShellSlug`, reserved) |
+| Bundle | `discobox-harness-shell` |
+
+It declares every part absent, with a reason: the platform already ships the
+shell, so there is no install; its reserved slug withholds the harness-run
+convention, since a command typed into this terminal would be a second shell
+inside the first, so there is no launcher (it is otherwise an ordinary
+harness in every mechanism that touches it, ADR 0043, ADR 0086 §3); and there
+is no agent to trust a folder, remember anything, sign in, publish hooks or
+save anything back: it collects no credentials and declares no destination
+policy. Its env and volumes are the platform's layer, and its label names no
+identity beyond its reserved slug and the platform API version it runs on.
+
+Its bundle is its label alone, built by `harness/Dockerfile`'s `label` stage:
+no feature, and so no layer and no `agent.conf`, which is what the shell's
+bundle has always been; the agent version store leaves it alone.
+Its adapter is the empty one the shape requires, and its bundle does not
+carry it.

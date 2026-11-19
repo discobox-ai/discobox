@@ -2,7 +2,7 @@
 #---
 # name: Regenerate generated files
 # type: file
-# pattern: "{generate.go,pool-agent/generate.go,server/generate.go,cli/generate.go,api/openapi/server.yaml,api/gen/ogen.yml,api/internal/**,pool-agent/api/openapi/pool.yaml,pool-agent/api/gen/ogen.yml,pool-agent/api/internal/**,server/internal/config/**/*.go,cli/internal/clientconfig/**/*.go,pkg/sandboxconfig/**/*.go,pkg/configfile/**/*.go,pkg/installer/installer.go,cli/internal/tui/logo.json,internal/cmd/discobox-installer-logo/**,cli/internal/cmd/discobox-docs/**,harness/capture/settings-source.cjs,scripts/build-harness-settings.mjs,package.json,pnpm-lock.yaml}"
+# pattern: "{generate.go,pool-agent/generate.go,server/generate.go,cli/generate.go,api/openapi/server.yaml,api/gen/ogen.yml,api/internal/**,pool-agent/api/openapi/pool.yaml,pool-agent/api/gen/ogen.yml,pool-agent/api/internal/**,server/internal/config/**/*.go,cli/internal/clientconfig/**/*.go,pkg/sandboxconfig/**/*.go,pkg/configfile/**/*.go,pkg/installer/installer.go,cli/internal/tui/logo.json,internal/cmd/discobox-installer-logo/**,cli/internal/cmd/discobox-docs/**,harness/runtime/settings.mts,scripts/build-harness-settings.mjs,package.json,pnpm-lock.yaml}"
 # ignore:
 #   - "**/*_test.go"
 #   - "**/testdata/**"

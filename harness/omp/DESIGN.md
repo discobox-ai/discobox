@@ -1,60 +1,54 @@
-# omp Harness Design
+# omp harness
 
-The `omp` bundle: omp, "oh-my-pi" (`@oh-my-pi/pi-coding-agent`), a Bun script
-that runs on the base image's Bun. Its slug, folder, image and hook provider
-are all `omp`. A harness whose credentials are any number of providers'
-([ADR 26-10-14-718](../../docs/adr/26-10-14-718-the-omp-harness-imports-its-credentials-and-publishes-through-an-extension.md)).
-What every harness shares is in [`harness/DESIGN.md`](../DESIGN.md); this is
-what is particular to omp.
+omp, "oh-my-pi" (`@oh-my-pi/pi-coding-agent`), a Bun script that runs on the platform's Bun. Its declaration is [`harness.json`](harness.json) and its vendor
+operations are [`adapter.ts`](adapter.ts); what every built-in shares, and
+when each part runs, is [`../DESIGN.md`](../DESIGN.md#built-in-harness-shape).
+This file is what is particular to this vendor.
 
-## Image
+| Identity | |
+| --- | --- |
+| Directory | `omp` |
+| Harness ID and built-in config slug | `omp` |
+| Hook provider | `omp` |
+| Bundle | `discobox-harness-omp` |
+| Package and command | `@oh-my-pi/pi-coding-agent`, `omp` |
 
-- **`egressHosts`** is empty until omp's hosts are established from its own
+## What it declares
+
+- **Install**: requires `bun` too, and installs with
+  `ONNXRUNTIME_NODE_INSTALL_CUDA=skip`, which the manifest's env carries for
+  the version store's installs.
+- **Launch**: `--auto-approve --allow-home` always; the prompt after `--`; a
+  relaunch is `--continue`.
+- **Environment**: `PI_CONFIG_FILES` names the overlay; `PI_PROXY` aliases
+  `HTTPS_PROXY`, in the launcher and every login shell
+  (`/etc/profile.d/omp-proxy.sh`).
+- **Settings**: the `overlay` policy `assets/discobox.yml` at
+  `/etc/omp/discobox.yml`, scalars only. The updater is off there
+  (`startup.checkUpdate: false`; omp only ever announces an update).
+- **Local state**: none. omp's memory backends are off by default and are not
+  pointed at the source-data mount.
+- **Credentials**: no declared secrets; a `native` store,
+  `.omp/agent/agent.db`, delivered as `.config/discobox/omp-credentials.json`.
+  No `egressHosts` until omp's hosts are established from its own
   documentation (ADR 26-10-01-032 §3), so a restricted project lists them
   itself.
-- **`PI_PROXY` follows `HTTPS_PROXY`** (`proxy-env.sh`, installed as
-  `/etc/profile.d/omp-proxy.sh` and sourced by the launcher). omp's Anthropic
-  transport is its own client that reads only `PI_PROXY`, and without it
-  connects direct, which a sandbox's egress does not allow: every Anthropic
-  request hangs into "Connection error.". It is derived rather than written
-  into the manifest, where a build in a discobox would rewrite the loopback
-  address (ADR 26-10-01-425).
-- `ONNXRUNTIME_NODE_INSTALL_CUDA=skip`, at build time and in the image's env
-  (the version store installs omp in the sandbox): omp's onnxruntime-node
-  dependency otherwise downloads onnxruntime's CUDA build from GitHub on
-  install, which no sandbox can use and which hung a build outright.
-- **The updater is off**: `startup.checkUpdate: false` in the settings
-  overlay (omp only ever announces an update).
-- omp's memory backends are off by default and are not pointed at the
-  source-data mount.
+- **Hooks**: `extension`, `assets/hook-extension.js` at
+  `/usr/local/libexec/discobox/omp-hook-extension.js`, loaded from
+  `~/.omp/agent/extensions/discobox-hooks.js`.
 
-## Hooks
+## Adapter operations
 
-omp has **no system layer** for hooks or settings. Its lifecycle reaches
-JavaScript extensions alone, as opencode's does, so `hook-extension.js` is the
-unit, installed beside the launcher; the image's harness files put a one-line
-re-export of it in `~/.omp/agent/extensions/discobox-hooks.js`. omp discovers
-that directory beside the user's own `extensions:` setting rather than instead
-of it — an overlay naming `extensions:` replaces the user's list, which is why
-the extension is not named there. It publishes an allowlist of events, each
-payload projected to its scalar fields and a tool event's `input`: omp's
-payloads carry the system prompt, transcript, images and compaction entries
-under many names. The home file can be removed and `--no-extensions` skips
-it, which claude-code's and Copilot's hooks survive. The policy baseline is
-the `PI_CONFIG_FILES` overlay `/etc/omp/discobox.yml`, scalars only, and two
-launch flags (see Credentials and settings).
-
-**omp's session events are the main session's**: omp rebinds every extension
-into each subagent session, so the extension publishes `session_start`,
-`session_shutdown`, `before_agent_start`, the two compaction events and
-`session_stop` only when `ctx.agent.kind` is not `sub`. Tool events are
-published for every session. `tool_result` is `PostToolUse` for a failed tool
-too, with `isError` in the payload. `before_subagent_spawn`,
-`auto_retry_start` and `credential_disabled` have no Claude Code counterpart
-and get no canonical name.
+- `exportNative` (`omp auth export`), `entries`, `plan` (`normalize`: one
+  secret per account), `files`, `compose`, `wanted` (the same account),
+  `apply` (`omp auth import` of the one replaced login).
+- `importWanted` and `importNative`: a delivered document is imported at
+  launch, behind the runtime's guard.
 
 ## Credentials and settings
 
+A harness whose credentials are any number of providers'
+([ADR 26-10-14-718](../../docs/adr/26-10-14-718-the-omp-harness-imports-its-credentials-and-publishes-through-an-extension.md)).
 The image declares no secrets. A box signs in with `/login`; every omp
 browser sign-in (ChatGPT 1455, Anthropic 54545, Gemini CLI 8085, Antigravity
 51121, OpenRouter 54549) also takes the redirect URL pasted back, which is the
@@ -79,10 +73,23 @@ way when its port is taken on the user's machine.
   `.config/discobox/omp-credentials.json`, with sentinels in place of keys and
   access tokens, `refresh` a placeholder (or the sentinel, for GitHub Copilot,
   which stores its token in both), and `expires` far future where the control
-  plane renews. `launch.sh` imports it before starting omp, on every launch.
+  plane renews. The launcher's preparation imports it before starting omp, on every launch
+  (the adapter's `importNative`, behind the runtime's guard).
   An imported sentinel goes out as the request's credential and is never
   refreshed. omp reads ChatGPT's `chatgpt-account-id` from the access token's
   claims, which a sentinel does not carry.
+- **`PI_PROXY` follows `HTTPS_PROXY`** (the declaration's
+  `environment.aliases`: generated as
+  `/etc/profile.d/omp-proxy.sh` for login shells, and set by the launcher itself). omp's Anthropic
+  transport is its own client that reads only `PI_PROXY`, and without it
+  connects direct, which a sandbox's egress does not allow: every Anthropic
+  request hangs into "Connection error.". It is derived rather than written
+  into the manifest, where a build in a discobox would rewrite the loopback
+  address (ADR 26-10-01-425).
+- `ONNXRUNTIME_NODE_INSTALL_CUDA=skip`, at build time and in the image's env
+  (the version store installs omp in the sandbox): omp's onnxruntime-node
+  dependency otherwise downloads onnxruntime's CUDA build from GitHub on
+  install, which no sandbox can use and which hung a build outright.
 - It exports `.omp/agent/config.yml` as omp wrote it; not `models.yml`, which
   holds literal keys and `!` commands, as pi's `models.json` does, so custom
   providers are configured in each sandbox.
@@ -91,7 +98,34 @@ way when its port is taken on the user's machine.
   unattended launch, and `startup.checkUpdate: false` — and the launcher's
   `--auto-approve` and `--allow-home`. omp has no workspace-trust step;
   `--allow-home` only keeps omp where Discobox started it, since started in
-  `$HOME` it otherwise moves itself to a temporary directory. A launch prompt follows `--` as one
-  argument: omp sends each positional argument as its own message and reads
+  `$HOME` it otherwise moves itself to a temporary directory. A launch prompt
+  follows `--` as one argument: omp sends each positional argument as its own message and reads
   an `@`-led one as a file. Resume is `--continue`, which opens a new session
   when there is none.
+
+## Hooks
+
+omp has **no system layer** for hooks or settings
+([ADR 26-10-14-718](../../docs/adr/26-10-14-718-the-omp-harness-imports-its-credentials-and-publishes-through-an-extension.md)).
+Its lifecycle reaches JavaScript extensions alone, as opencode's does, so
+`assets/hook-extension.js` is the unit, installed beside the launcher; the
+image's harness files put a one-line re-export of it in
+`~/.omp/agent/extensions/discobox-hooks.js`. omp discovers that directory
+beside the user's own `extensions:` setting rather than instead of it — an
+overlay naming `extensions:` replaces the user's list, which is why the
+extension is not named there. It publishes an allowlist of events, each
+payload projected to its scalar fields and a tool event's `input`: omp's
+payloads carry the system prompt, transcript, images and compaction entries
+under many names. The home file can be removed and
+`--no-extensions` skips it, which claude-code's and Copilot's hooks survive.
+The policy baseline is the `PI_CONFIG_FILES` overlay `/etc/omp/discobox.yml`,
+scalars only, and two launch flags (see [Credentials and settings](#credentials-and-settings)).
+
+**omp's session events are the main session's**: omp rebinds every extension
+into each subagent session, so the extension publishes `session_start`,
+`session_shutdown`, `before_agent_start`, the two compaction events and
+`session_stop` only when `ctx.agent.kind` is not `sub`. Tool events are
+published for every session. `tool_result` is `PostToolUse` for a failed tool
+too, with `isError` in the payload. `before_subagent_spawn`,
+`auto_retry_start` and `credential_disabled` have no Claude Code counterpart
+and get no canonical name.
