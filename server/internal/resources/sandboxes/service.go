@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+
 	"golang.org/x/sync/semaphore"
 
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
@@ -466,12 +468,25 @@ func (s *Service) CreateSandbox(ctx context.Context, projectID string, input ser
 			sandbox.SourceDeliveries[*entry.source.Slug] = sourcecache.Delivery{Status: "pending"}
 		}
 	}
+	var followed *sandboxconfig.SkillMutation
+	if initial, ok := config.FollowedSkills.Get(); ok {
+		converted, err := services.Convert[sandboxconfig.SkillMutation](&initial)
+		if err != nil {
+			return nil, err
+		}
+		zero := int64(0)
+		converted.Operation, converted.ExpectedRevision = "follow", &zero
+		if _, err := (sandboxconfig.ManagedSkillSet{}).Mutate(converted); err != nil {
+			return nil, apperrors.NewStatusError(http.StatusUnprocessableEntity, err.Error())
+		}
+		followed = &converted
+	}
 	for attempt := 1; ; attempt++ {
 		// Each attempt records its own copy: a refused one rolled back its
 		// transaction but not what it did to the row it was handed (its
 		// generation).
 		row := *sandbox
-		created, err := s.createSandboxIntent(ctx, &row, inlineSecrets, inline, prepared)
+		created, err := s.createSandboxIntent(ctx, &row, inlineSecrets, inline, prepared, followed)
 		if !errors.Is(err, store.ErrSandboxNameTaken) {
 			return created, err
 		}

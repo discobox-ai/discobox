@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+
 	"github.com/coder/websocket"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 	"github.com/go-chi/chi/v5"
@@ -473,4 +475,18 @@ func TestConnectionEndsWithItsRequest(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the SSH connection is still open after its request ended")
 	}
+}
+
+func (*fakeSandboxService) GetSandboxSkills(context.Context, string, string) (model.SandboxManagedSkills, error) {
+	panic("unexpected GetSandboxSkills")
+}
+func (*fakeSandboxService) MutateSandboxSkills(context.Context, string, string, sandboxconfig.SkillMutation) (model.SandboxManagedSkills, error) {
+	panic("unexpected MutateSandboxSkills")
+}
+
+func (*fakeSandboxService) GetSandboxSourceReset(context.Context, string, string, string) (model.SandboxSourceReset, error) {
+	return model.SandboxSourceReset{}, nil
+}
+func (*fakeSandboxService) PostSandboxSourceReset(context.Context, string, string, string, int64, string) (model.SandboxSourceReset, error) {
+	return model.SandboxSourceReset{}, nil
 }
