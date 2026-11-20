@@ -1,7 +1,8 @@
 # 26-11-19-219 — A person can keep a login in Discobox
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-11-19
+- Accepted by the owner by merging #1501, 2026-11-20
 - **Issue**: [#1475](https://github.com/discobox-ai/discobox/issues/1475)
 
 ## Context
