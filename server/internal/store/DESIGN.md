@@ -563,3 +563,18 @@ the power reconcile acts on no power-down a marked payload asks for.
 Reachability writes participate in event projection. An unanswered archive or
 repair teardown records its latest message against the still-pending
 generation. This keeps retry notices out of settled lifecycle failures.
+
+## Managed skills
+
+A separate per-sandbox row stores the desired snapshot, its revision and
+the last observed applied revision. Ordinary sandbox rows and bulk reads
+exclude its content. Mutations lock the sandbox, check authority in that
+transaction and append metadata-only audit events through the sandbox
+event batch. Application records use the same transaction and event
+sequence. The pool can check its cached revision with a narrow query
+before the store reads a newer snapshot.
+
+Work-source resets use a separate per-source row with a desired revision,
+the published commit and an applied acknowledgement. The sandbox row lock
+serializes admission and live authorization. The hosting pool reads resets
+with runtime intent and reports the applied revisions with agent status.

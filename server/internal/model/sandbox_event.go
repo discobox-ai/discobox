@@ -86,7 +86,8 @@ type SandboxEventData struct {
 	// boot (Sandbox.LastOOMKill). Unlike Program it is reported whether or
 	// not the sandbox is running: it is most needed on a box that went down
 	// because of it (ADR 26-12-01-242 §3).
-	OOMKill *SandboxOOMKill `json:"oomKill,omitempty"`
+	OOMKill     *SandboxOOMKill     `json:"oomKill,omitempty"`
+	SkillChange *SandboxSkillChange `json:"skillChange,omitempty"`
 	// Approvals are the requests waiting on a person that this sandbox filed,
 	// of every kind the approval inbox lists, sorted by ID (ADR 26-12-02-358
 	// §1): what raises the console's request band and its `!`.

@@ -296,6 +296,20 @@ func (s *Service) ReportSandboxAgentStatus(ctx context.Context, poolID string, p
 			}
 			continue
 		}
+		var skillsRevision int64
+		if raw, supported := sample["managedSkillsRevision"]; supported && json.Unmarshal(raw, &skillsRevision) == nil {
+			if err := s.store.ObserveSandboxSkills(ctx, pool.ProjectID, poolID, sandboxID, skillsRevision); err != nil {
+				return err
+			}
+		}
+		if raw, supported := sample["appliedSourceResets"]; supported {
+			var resets map[string]int64
+			if json.Unmarshal(raw, &resets) == nil {
+				if err := s.store.ObserveSourceResets(ctx, sandboxID, resets); err != nil {
+					return err
+				}
+			}
+		}
 		if meta, ok := reportedMeta(sample); ok {
 			if err := s.store.UpdateSandboxMeta(ctx, pool.ProjectID, sandboxID, meta, entry.ObservedAt); err != nil {
 				return err

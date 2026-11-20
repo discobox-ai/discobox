@@ -420,7 +420,7 @@ func (s *Service) ImportSandbox(ctx context.Context, projectID string, archive i
 	}
 	sb.PoolID = landedPool
 
-	created, err := s.createSandboxIntent(ctx, sb, nil, bindings, resourcesecrets.SandboxBindings{})
+	created, err := s.createSandboxIntent(ctx, sb, nil, bindings, resourcesecrets.SandboxBindings{}, nil)
 	if errors.Is(err, store.ErrSandboxNameTaken) {
 		// Taken since the check above, by a create or import that raced this one.
 		return nil, importNameTaken(sb.Name)
