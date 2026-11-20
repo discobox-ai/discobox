@@ -115,6 +115,9 @@ func newMachineSandboxRuntime(root layout.Root, bootstrap Bootstrap, hop poolHop
 		edge = newPoolEdge(hop.edgeHost, bundle.SandboxEdgeCredentialFile).edge
 	}
 	return sandboxruntime.NewMachineSandboxRuntime(sandboxruntime.MachineSandboxRuntimeConfig{
+		GetRuntimeIntent: func(ctx context.Context, id string, known int64) (sandboxconfig.PublishedSandboxRuntime, error) {
+			return client.GetRuntimeIntent(ctx, bootstrap.ProjectID, bootstrap.PoolID, identityKey, id, known)
+		},
 		CompleteSuspend: func(ctx context.Context, id, requestID string, epoch int64) error {
 			return client.CompleteSuspend(ctx, bootstrap.ProjectID, bootstrap.PoolID, identityKey, id, requestID, epoch)
 		},
