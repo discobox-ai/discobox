@@ -305,7 +305,7 @@ func (s *Service) ReportSandboxAgentStatus(ctx context.Context, poolID string, p
 		if raw, supported := sample["appliedSourceResets"]; supported {
 			var resets map[string]int64
 			if json.Unmarshal(raw, &resets) == nil {
-				if err := s.store.ObserveSourceResets(ctx, sandboxID, resets); err != nil {
+				if err := s.store.ObserveSourceResets(ctx, pool.ProjectID, poolID, sandboxID, resets); err != nil {
 					return err
 				}
 			}
