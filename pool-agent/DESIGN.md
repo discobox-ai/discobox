@@ -1372,7 +1372,10 @@ flowchart LR
   unit below runs under it ([ADR 26-11-16-619](../docs/adr/26-11-16-619-a-pool-on-a-driver-with-no-networks-fences-each-sandbox-at-the-providers-edge-and-starts-systemd-in-the-guest.md)
   §4). The create fails naming `/lib/systemd/systemd`.
 - **Every start places**: sandbox.json at `/etc/discobox`, rendered under
-  the `apiVersion` the pinned agent reads (ADR 26-11-24-519 §2), the agent layer
+  the `apiVersion` the pinned agent reads (ADR 26-11-24-519 §2), the machine's
+  name (`/etc/hostname`, and an `/etc/hosts` resolving it at `127.0.1.1`: the
+  sandbox's hostname a container sandbox gets from Docker, which a machine
+  would otherwise take from its base's files), the agent layer
   when the pool's record does not say it is there, the units
   (`agentlayer.MachineUnits`: the agent's, the drop-in that runs
   `discobox-wire.service` on a machine, and `discobox-wire-in-place.service`)
