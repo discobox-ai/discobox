@@ -85,6 +85,9 @@ func (s *ControlPlane) ListPoolsForProviderInstance(ctx context.Context, project
 
 // ListPools reads the primary for the same reason: pool-sync hands the agent
 // this list as the pools that exist, and the agent reaps what it leaves out.
+// Its read time is also the cutoff the agent spares what was made after, and a
+// replica's set is older than that time by its lag, so a pool committed in the
+// lag would be missing from a set that claims to postdate it.
 func (s *ControlPlane) ListPools(ctx context.Context, projectID string) ([]model.Pool, error) {
 	return s.store.WithPrimaryRead().ListPools(ctx, projectID)
 }
