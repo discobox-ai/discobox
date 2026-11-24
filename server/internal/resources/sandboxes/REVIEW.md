@@ -37,10 +37,11 @@
   `WorkingDir`. Removing the consumer removed the check and left a stored value
   unchecked (#234). Before deleting what reads a stored value, find what else
   the deletion stops refusing.
-- **Check a client-produced path with `Clean`, never `Rooted`.** `Rooted` is
-  the pool's placement reading, not a validity test: it trims surrounding
-  space, reads a relative path from the root, and answers "" for the root
-  itself, so a value it accepts is not the value the client sent.
+- **Check source and home placement with `Rooted`.** Create rejects a source
+  directory, reference key or home that the pool's placement rules refuse
+  (#1667). The pool would otherwise use the working root for the source or
+  drop the home. Check other client-produced paths, such as working
+  directories, with `Clean` to validate the value the client sent.
 
 ## Power on a sandbox's own request
 
