@@ -1,6 +1,6 @@
 # 26-10-31-618 — A sandbox's name is followed by what its program reports
 
-- **Status**: Accepted
+- **Status**: Accepted (§1's `title: msg` in `displayName`, and §3, superseded by [26-11-19-075](26-11-19-075-a-boxs-name-never-holds-what-its-program-is-doing.md): the name never holds the msg, which is its own field, `activity`)
 - **Date**: 2026-10-31
 - **Supersedes**, in part:
   [26-10-12-026](26-10-12-026-a-sandboxs-name-is-meta-and-renaming-it-is-a-meta-write.md)
