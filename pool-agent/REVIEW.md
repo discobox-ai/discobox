@@ -331,6 +331,14 @@ a read that failed on such a container. A read can fail every time on a
 container whose layer did go (a daemon restart registers it again with none;
 #1886): something that must succeed before a removal can then never succeed.
 
+## A sandbox's container is stopped through `stopContainer`
+
+Stop a sandbox's container only through `stopContainer`, never a bare
+`ContainerStop`. Why: Docker fails a stop whose kill's exit event is late (a box
+running nested compose, #1709) though the container exits moments later, and a
+bare stop returns that failure with `stopping` already published.
+`stopContainer` waits the exit out and reports what Docker then shows.
+
 ## A sandbox's proxy record
 
 - **Remove a sandbox's proxy record only under its power lock, after a look
