@@ -245,7 +245,10 @@ explicit opt-out prevents launch; the default ignores opt-outs.
 `Tracker.Changes` moves when the
 document's state, its readiness or a feature's state does, never a step, and
 with a step's progress at most once per `ProgressSpacing` ([Progress](#progress)),
-and is what the agent's status wait holds the pool on.
+and is what the agent's status wait holds the pool on. `Tracker.Observe`
+hands a copy of the document to one observer after every change, a step's
+name included but not its coalesced progress: the snapshot command streams
+it to its taker (ADR 26-11-23-004 §1).
 
 Each run is numbered (`Records.NextRun`, a counter beside the records), and
 the document carries the run and when it started. A boot is one run: its
