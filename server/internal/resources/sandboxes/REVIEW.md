@@ -42,6 +42,9 @@
   (#1667). The pool would otherwise use the working root for the source or
   drop the home. Check other client-produced paths, such as working
   directories, with `Clean` to validate the value the client sent.
+- **Preserve valid host paths when changing `Rooted`.** The CLI mirrors host
+  source and home paths, which can contain spaces. Tightening the placement
+  rules can make create reject paths the client already sends.
 
 ## Power on a sandbox's own request
 
