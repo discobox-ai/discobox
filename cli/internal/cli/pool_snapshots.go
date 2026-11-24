@@ -70,11 +70,16 @@ func poolSnapshotRows(snapshots apimodel.PoolSnapshots, now time.Time) []snapsho
 			plan: formatSnapshotPlan(plan, held.Plan.Set), detail: strings.Join(detail, ", ")})
 	}
 	for _, build := range snapshots.Building {
-		state, when := "queued", "asked "+formatRelativeTime(now, build.RequestedAt)
-		if started, ok := build.StartedAt.Get(); ok {
-			state, when = "building", "started "+formatRelativeTime(now, started)
+		state, when := snapshotBuildState(build, now)
+		// What it runs in and what it is provisioning (ADR 26-11-23-004 §7).
+		var detail []string
+		if box, ok := build.Box.Get(); ok {
+			detail = append(detail, "in "+box)
 		}
-		rows = append(rows, snapshotRow{key: shortSnapshotKey(build.Key), state: state, when: when, plan: formatSnapshotPlan(build.Plan, true)})
+		if build.Progress.Set {
+			detail = append(detail, snapshotBuildProgress(build.Progress))
+		}
+		rows = append(rows, snapshotRow{key: shortSnapshotKey(build.Key), state: state, when: when, plan: formatSnapshotPlan(build.Plan, true), detail: strings.Join(detail, ", ")})
 	}
 	for _, failed := range snapshots.Failed {
 		plan, _ := failed.Plan.Get()
