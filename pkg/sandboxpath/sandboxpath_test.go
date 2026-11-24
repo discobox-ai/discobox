@@ -159,6 +159,7 @@ func TestRooted(t *testing.T) {
 		{"linux DEL inside", linux, "/work\x7fspace", ""},
 		{"linux C1 control inside", linux, "/work\u0085space", ""},
 		{"windows space inside is part of the name", windows, `E:\Work\Demo project\app`, `E:\Work\Demo project\app`},
+		{"windows control inside", windows, "C:\\work\x01space", ""},
 		{"linux blank", linux, "  ", ""},
 		{"linux drive is a name under the root", linux, `C:\src`, `/C:\src`},
 		{"darwin relative", darwin, "src", "/src"},
