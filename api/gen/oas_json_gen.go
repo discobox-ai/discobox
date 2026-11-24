@@ -60295,9 +60295,15 @@ func (s *UpdatePoolStatusBody) encodeFields(e *jx.Encoder) {
 			s.SourceDefaultBranch.Encode(e)
 		}
 	}
+	{
+		if s.PoolSyncListAge.Set {
+			e.FieldStart("poolSyncListAge")
+			s.PoolSyncListAge.Encode(e)
+		}
+	}
 }
 
-var jsonFieldsNameOfUpdatePoolStatusBody = [17]string{
+var jsonFieldsNameOfUpdatePoolStatusBody = [18]string{
 	0:  "$schema",
 	1:  "availableCpuVcpus",
 	2:  "availableMemoryBytes",
@@ -60315,6 +60321,7 @@ var jsonFieldsNameOfUpdatePoolStatusBody = [17]string{
 	14: "sentinelGenerations",
 	15: "sentinelGrants",
 	16: "sourceDefaultBranch",
+	17: "poolSyncListAge",
 }
 
 // Decode decodes UpdatePoolStatusBody from json.
@@ -60508,6 +60515,16 @@ func (s *UpdatePoolStatusBody) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"sourceDefaultBranch\"")
+			}
+		case "poolSyncListAge":
+			if err := func() error {
+				s.PoolSyncListAge.Reset()
+				if err := s.PoolSyncListAge.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"poolSyncListAge\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)
