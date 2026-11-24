@@ -132,6 +132,7 @@ func NewRouter(cfg Config) (*chi.Mux, error) {
 		registerSandboxTreeRoutes(protected, handler)
 		registerAuditRoutes(protected, handler)
 		registerPprofRoutes(protected, cfg.Identity, cfg.Pprof)
+		registerSnapshotBuildRoutes(protected, handler)
 		registerSandboxProxyRoutes(protected, handler)
 		protected.Mount("/", generated)
 	})
