@@ -49,6 +49,10 @@ type App struct {
 	color          colorWhen
 	errOut         io.Writer
 
+	// sandboxConfigPath is where the discobox this CLI runs in, if any, keeps
+	// its sandbox config (see ownSandboxID). Only a test points it elsewhere.
+	sandboxConfigPath string
+
 	// serverSource is where the server binary comes from, as far as the flags
 	// say. `admin server` is what sets it; everything else, the autolaunch
 	// included, resolves from the environment and the machine.
@@ -153,7 +157,7 @@ func init() {
 // app about the tree it is part of. The offline reference excludes user tools
 // so constructing it neither reads local declarations nor exports their text.
 func newRootCommand(includeUserTools bool) (*cobra.Command, *App) {
-	app := &App{autoStart: autoStartServerAuto}
+	app := &App{autoStart: autoStartServerAuto, sandboxConfigPath: "/etc/discobox/sandbox.json"}
 	var showVersion bool
 	name := commandName()
 	cmd := &cobra.Command{
