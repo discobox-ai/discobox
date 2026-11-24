@@ -781,8 +781,14 @@ cannot overwrite a newer sync. The interval's arrival doubles as pool liveness.
 is over, and a state nobody can report is a state that does not exist. A stop
 of a container that is not running publishes nothing and asks dockerd nothing:
 dockerd would answer it 304 with no event, and a `stopping` published for it
-would stand until the next complete sync (#1870). The
-channel deliberately has no `failed` — an exited container looks the same
+would stand until the next complete sync (#1870).
+
+Docker fails a stop whose kill's exit event is late, as for a box running nested
+containers, so a stop waits, bounded, for the container to exit and counts the
+exit as success. One still running fails, and publishes the state Docker reports
+rather than leave `stopping` behind.
+
+The channel deliberately has no `failed` — an exited container looks the same
 whether it was stopped on purpose or died, so failure is a judgement about an
 operation rather than something the runtime can observe. For the same reason a
 report carries no error message: what this channel feeds is the control plane's
