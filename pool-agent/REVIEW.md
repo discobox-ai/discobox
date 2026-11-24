@@ -305,6 +305,14 @@ so each such container has anonymous volumes, and a removal without it leaks
 them. Never carry them to a replacement: runtime state is a cache, and a
 replaced container starts with none.
 
+## A sandbox's container is stopped through `stopContainer`
+
+Stop a sandbox's container only through `stopContainer`, never a bare
+`ContainerStop`. Why: Docker fails a stop whose kill's exit event is late (a box
+running nested compose, #1709) though the container exits moments later, and a
+bare stop returns that failure with `stopping` already published.
+`stopContainer` waits the exit out and reports what Docker then shows.
+
 ## A sandbox's proxy record
 
 - **Remove a sandbox's proxy record only under its power lock, after a look
