@@ -102,13 +102,14 @@ func startedFromLabels(labels map[string]string) *StartedFrom {
 // SnapshotPendingError, and the control plane asks again. When it starts from
 // the base after all, reason says why.
 func (r *DockerSandboxRuntime) deliveredImage(ctx context.Context, baseID string, req *workerapimodel.PoolSandboxCreateRequest) (image, snapshot, reason string, err error) {
-	if !req.ProvisionEgress.Set {
+	in := snapshotInputsOf(req)
+	if in.provision == nil {
 		// A server that sends no build policy gets no snapshot: built
 		// without one, it would run unrestricted.
 		return baseID, "", "", nil
 	}
-	restricted := ownRestricted(req)
-	plan, err := r.newSnapshotPlan(baseID, req)
+	restricted := in.ownRestricted
+	plan, err := r.newSnapshotPlan(baseID, in)
 	if err != nil {
 		slog.WarnContext(ctx, "plan a snapshot; starting from the sandbox base image", "error", err)
 		if restricted {

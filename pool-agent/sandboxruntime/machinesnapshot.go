@@ -15,8 +15,6 @@ import (
 	"github.com/discobox-ai/vm/pkg/engine"
 	"github.com/discobox-ai/vm/pkg/machine"
 
-	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
-
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
 	"github.com/discobox-ai/discobox/pkg/layout"
 )
@@ -167,31 +165,32 @@ func (r *MachineSandboxRuntime) snapshotBase() string {
 	return r.engine.Driver.Name() + ":" + r.base
 }
 
-// snapshotFor is the snapshot a new sandbox machine for req is made from:
-// its VM's name and its plan's key, held until release is called so nothing
-// removes it while the create reads it. None is a machine made fresh, and
-// asks for the plan's snapshot to be built behind it — unless the driver does
-// not commit, or the server sent no build policy.
+// snapshotFor is the snapshot a new root or a new machine for sandboxID,
+// planned from in, is made from: its VM's name and its plan's key, held
+// until release is called so nothing removes it while the caller reads it.
+// None is a root made fresh, and asks for the plan's snapshot to be built
+// behind it — unless the driver does not commit, in has no build policy, or
+// in is what the pool kept (snapshotInputs.kept).
 //
-// A create its own egress alone restricts (ownRestricted) is not made fresh
-// while its plan's build may still finish: it answers a SnapshotPendingError,
-// and the control plane asks again. When it is made fresh after all, reason
-// says why.
-func (r *MachineSandboxRuntime) snapshotFor(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (from, key, reason string, release func(), err error) {
+// A create its own egress alone restricts (snapshotInputs.ownRestricted) is
+// not made fresh while its plan's build may still finish: it answers a
+// SnapshotPendingError, and the control plane asks again. When it is made
+// fresh after all, reason says why.
+func (r *MachineSandboxRuntime) snapshotFor(ctx context.Context, sandboxID string, in snapshotInputs) (from, key, reason string, release func(), err error) {
 	release = func() {}
-	if req == nil || !req.ProvisionEgress.Set {
+	if in.provision == nil {
 		// A server that sends no build policy gets no snapshot: built
 		// without one, it would run unrestricted.
 		return "", "", "", release, nil
 	}
-	restricted := ownRestricted(req)
+	restricted := in.ownRestricted
 	if !r.commits() {
 		if restricted {
 			reason = restrictedFallback("this pool's machines cannot be snapshotted")
 		}
 		return "", "", reason, release, nil
 	}
-	plan, err := r.newSnapshotPlan(r.snapshotBase(), req)
+	plan, err := r.newSnapshotPlan(r.snapshotBase(), in)
 	if err != nil {
 		slog.WarnContext(ctx, "plan a snapshot; making the sandbox's machine fresh", "error", err)
 		if restricted {
@@ -201,7 +200,7 @@ func (r *MachineSandboxRuntime) snapshotFor(ctx context.Context, req *workerapim
 	}
 	// Keyed by the size the box is made at: a machine made from a snapshot
 	// has the snapshot's size (ADR 26-11-23-445 §5).
-	plan.Size = requestedSize(req).machine().planSize()
+	plan.Size = in.size.machine().planSize()
 	key = plan.Key()
 	name := snapshotMachineName(key)
 	held := r.holdSnapshot(key)
@@ -225,7 +224,7 @@ func (r *MachineSandboxRuntime) snapshotFor(ctx context.Context, req *workerapim
 				slog.WarnContext(ctx, "record a snapshot's use", "snapshot", name, "error", err)
 			}
 		}
-		slog.InfoContext(ctx, "making a sandbox machine from a snapshot", "snapshot", name, "sandboxId", req.SandboxId)
+		slog.InfoContext(ctx, "making a sandbox machine from a snapshot", "snapshot", name, "sandboxId", sandboxID)
 		r.stopAwaitingSnapshot(key)
 		return name, key, "", held, nil
 	}
@@ -234,7 +233,9 @@ func (r *MachineSandboxRuntime) snapshotFor(ctx context.Context, req *workerapim
 		reason, err := r.awaitSnapshot(plan, r.buildMachineSnapshot, true)
 		return "", "", reason, release, err
 	}
-	r.requestSnapshot(plan, r.buildMachineSnapshot)
+	if !in.kept {
+		r.requestSnapshot(plan, r.buildMachineSnapshot)
+	}
 	return "", "", "", release, nil
 }
 

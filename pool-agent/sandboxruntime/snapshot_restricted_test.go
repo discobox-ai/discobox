@@ -60,7 +60,7 @@ func TestOwnRestricted(t *testing.T) {
 func TestARestrictedCreateWaitsForItsPlansSnapshot(t *testing.T) {
 	req := restrictedCreate(snapshotCreate("sbx_1", "a"))
 	r := testDockerRuntime(&DockerSandboxRuntime{root: withTestRoot(t), projectID: "proj_1", poolID: "pool_1"})
-	plan, err := r.newSnapshotPlan("sha256:base", req)
+	plan, err := r.newSnapshotPlan("sha256:base", snapshotInputsOf(req))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestARestrictedCreateWaitsForItsPlansSnapshot(t *testing.T) {
 func TestARestrictedCreatesWaitHasACeiling(t *testing.T) {
 	req := restrictedCreate(snapshotCreate("sbx_1", "a"))
 	r := testDockerRuntime(&DockerSandboxRuntime{root: withTestRoot(t), projectID: "proj_1", poolID: "pool_1"})
-	plan, err := r.newSnapshotPlan("sha256:base", req)
+	plan, err := r.newSnapshotPlan("sha256:base", snapshotInputsOf(req))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestARestrictedCreatesWaitHasACeiling(t *testing.T) {
 // not cut short by the queue.
 func TestABuildsTimeoutRunsFromItsStart(t *testing.T) {
 	r := testDockerRuntime(&DockerSandboxRuntime{root: withTestRoot(t), projectID: "proj_1", poolID: "pool_1"})
-	plan, err := r.newSnapshotPlan("sha256:base", snapshotCreate("sbx_1", "a"))
+	plan, err := r.newSnapshotPlan("sha256:base", snapshotInputsOf(snapshotCreate("sbx_1", "a")))
 	if err != nil {
 		t.Fatal(err)
 	}

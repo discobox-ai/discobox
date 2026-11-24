@@ -134,7 +134,7 @@ func TestMachineNewRootOnDocker(t *testing.T) {
 	if err != nil || !record.DataOnVolume {
 		t.Fatalf("machine record = %+v, %v; want its data on its volume read from it", record, err)
 	}
-	if err := r.remakeOnNewRoot(ctx, inst, &record, nil); err != nil {
+	if err := r.remakeOnNewRoot(ctx, inst, "sbx_docker", &record, snapshotInputs{}); err != nil {
 		t.Fatal(err)
 	}
 	if !record.NewRoot {
