@@ -1476,7 +1476,7 @@ func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string,
 		heard := newApplyActivity(agent.Heartbeats)
 		err = placeStep(ctx, sandboxID, "apply in place", placeApplyTimeout, heard, func(ctx context.Context) error {
 			var runErr error
-			result, runErr = provisioner.Run(ctx, guest, machine.ExecRequest{Argv: applyInPlaceCommand}, nil, heard)
+			result, runErr = provisioner.Run(ctx, guest, machine.ExecRequest{Argv: applyInPlaceCommand}, nil, nil, heard)
 			return runErr
 		})
 	default:
@@ -1490,7 +1490,7 @@ func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string,
 		heard := newApplyActivity(agent.Heartbeats)
 		err = placeStep(ctx, sandboxID, "apply", placeApplyTimeout, heard, func(ctx context.Context) error {
 			var runErr error
-			result, runErr = provisioner.Run(ctx, guest, machine.ExecRequest{Argv: applyCommand}, nil, heard)
+			result, runErr = provisioner.Run(ctx, guest, machine.ExecRequest{Argv: applyCommand}, nil, nil, heard)
 			return runErr
 		})
 	}

@@ -221,7 +221,7 @@ func TestRunsWatchSeesOutputAsItArrives(t *testing.T) {
 	defer cancel()
 	done := make(chan Result, 1)
 	go func() {
-		result, _ := Run(ctx, g, command, nil, watch)
+		result, _ := Run(ctx, g, command, nil, nil, watch)
 		done <- result
 	}()
 	deadline := time.Now().Add(10 * time.Second)

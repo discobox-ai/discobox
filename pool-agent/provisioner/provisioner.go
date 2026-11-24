@@ -41,6 +41,10 @@ type Plan struct {
 	// command may read, and nothing may keep, goes here rather than in the
 	// tree, which is written to the machine's disk.
 	Stdin io.Reader
+	// Stdout, when set, is handed the command's standard output as it comes,
+	// besides the tail its Result keeps: a caller that reads the command's
+	// progress reads it here.
+	Stdout io.Writer
 }
 
 // Result is what the command reported: its exit code and the last
@@ -85,7 +89,7 @@ func Provision(ctx context.Context, guest machine.Guest, plan Plan) (Result, err
 	if err := Place(ctx, guest, plan.Dir, plan.Tree, "", nil); err != nil {
 		return Result{}, err
 	}
-	return Run(ctx, guest, plan.Command, plan.Stdin, nil)
+	return Run(ctx, guest, plan.Command, plan.Stdin, plan.Stdout, nil)
 }
 
 // PlaceError is Place failing: the copy of its tree, or the restore of the
@@ -359,24 +363,28 @@ func readSearchBits(mode int64) string {
 }
 
 // Run runs command in the machine, with stdin as its standard input (nil is
-// none), and reports as Provision does: a non-zero exit is its Result with an
+// none), handing its standard output to stdout as it comes when that is set,
+// and reports as Provision does: a non-zero exit is its Result with an
 // *ExitError, and one that never reported an exit code is what it wrote
-// until then, with ExitCode -1. watch, when not nil, is also written
-// everything the command writes to either stream, as it arrives, so a
-// caller can judge a command still running by what it says (a heartbeat).
-// The two streams may write at once, so it must be safe for concurrent
-// writes.
-func Run(ctx context.Context, guest machine.Guest, command machine.ExecRequest, stdin io.Reader, watch io.Writer) (Result, error) {
+// until then, with ExitCode -1. stdout, when not nil, is also written the
+// command's standard output as it arrives. watch, when not nil, is also
+// written everything the command writes to either stream, as it arrives, so a
+// caller can judge a command still running by what it says (a heartbeat). The
+// two streams may write at once, so watch must be safe for concurrent writes.
+func Run(ctx context.Context, guest machine.Guest, command machine.ExecRequest, stdin io.Reader, stdout, watch io.Writer) (Result, error) {
 	if len(command.Argv) == 0 {
 		return Result{}, errors.New("run in a machine: no command to run")
 	}
-	var stdout, stderr tailBuffer
-	var outW, errW io.Writer = &stdout, &stderr
+	var tailOut, tailErr tailBuffer
+	var outW, errW io.Writer = &tailOut, &tailErr
+	if stdout != nil {
+		outW = io.MultiWriter(outW, stdout)
+	}
 	if watch != nil {
-		outW, errW = io.MultiWriter(&stdout, watch), io.MultiWriter(&stderr, watch)
+		outW, errW = io.MultiWriter(outW, watch), io.MultiWriter(errW, watch)
 	}
 	code, err := machine.Run(ctx, guest, command, stdin, outW, errW)
-	result := Result{ExitCode: code, Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
+	result := Result{ExitCode: code, Stdout: tailOut.Bytes(), Stderr: tailErr.Bytes()}
 	if err != nil {
 		result.ExitCode = -1
 		return result, fmt.Errorf("run %s: %w", strings.Join(command.Argv, " "), err)
