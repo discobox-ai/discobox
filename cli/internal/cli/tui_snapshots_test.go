@@ -46,6 +46,8 @@ func TestPoolSnapshotsCardShowsHeldBuildingAndFailed(t *testing.T) {
 		"3f2a91c0e4d1  held, built ",
 		" · 3.0GiB, 2 boxes\n  discobox-platform@aaaaaaaaaaaa discobox-harness-shell@bbbbbbbbbbbb off: docker,brew\n",
 		"9b9b9b9b9b9b  building, started ",
+		// What a running build runs in and is provisioning (ADR 26-11-23-004 §7).
+		" · in snap-9b9b9b9b, docker: install\\x1b[2J, 2/3 done\n",
 		"7c7c7c7c7c7c  queued, asked ",
 		"e1e1e1e1e1e1  failed ",
 		" · retry after ",
