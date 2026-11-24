@@ -313,7 +313,7 @@ func startPoolShell(t *testing.T, end func(conn io.Writer)) (out *ptyOutput, std
 	app := &App{serverURL: server.URL, autoStart: autoStartServerFalse, resumeToken: testResumeToken}
 	done = make(chan error, 1)
 	go func() {
-		done <- app.attachPoolConsole(ctx, "proj_1", "pool_1", nil, true, testPoolResumeArgv, stdinR, tty, io.Discard)
+		done <- app.attachPoolExec(ctx, poolConsoleRoute("proj_1", "pool_1"), nil, true, testPoolResumeArgv, stdinR, tty, io.Discard)
 	}()
 	return out, stdinW, done
 }
