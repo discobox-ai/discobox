@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
+	"github.com/discobox-ai/discobox/pkg/pprofserve"
 
 	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
@@ -140,17 +141,17 @@ func SandboxNetworkName(poolID string) string {
 // WriteUnitEnvironment writes the environment file consumed by the proxy
 // systemd unit. It is written to the pool container's own /etc, which is
 // shared with the child systemd namespace.
-func WriteUnitEnvironment(root layout.Root, prefix, controlPlaneURL, projectID, poolID, tunnelURL string) error {
+func WriteUnitEnvironment(root layout.Root, prefix, controlPlaneURL, projectID, poolID, tunnelURL string, profiling bool) error {
 	if err := os.MkdirAll(root.System(filepath.Dir(UnitEnvironmentFile)), 0o755); err != nil {
 		return err
 	}
 	return os.WriteFile(root.System(UnitEnvironmentFile),
-		[]byte(unitEnvironment(prefix, controlPlaneURL, projectID, poolID, tunnelURL)), 0o600)
+		[]byte(unitEnvironment(prefix, controlPlaneURL, projectID, poolID, tunnelURL, profiling)), 0o600)
 }
 
 // unitEnvironment renders the proxy unit's environment. It is separate from the
 // write so its contents can be asserted without touching the container's /etc.
-func unitEnvironment(prefix, controlPlaneURL, projectID, poolID, tunnelURL string) string {
+func unitEnvironment(prefix, controlPlaneURL, projectID, poolID, tunnelURL string, profiling bool) string {
 	content := envHostMountPrefix + "=" + strings.TrimSpace(prefix) + "\n"
 	// The proxy unit resolves the same control-plane URL the agent uses, so both
 	// reach the control plane over whatever transport its scheme names.
@@ -164,6 +165,12 @@ func unitEnvironment(prefix, controlPlaneURL, projectID, poolID, tunnelURL strin
 	// The unit serves the edge's tunnels only for a pool behind one.
 	if url := strings.TrimSpace(tunnelURL); url != "" {
 		content += EnvTunnelURL + "=" + url + "\n"
+	}
+	// Each unit is told its own profiling address, and only on a pool that
+	// asked for profiling (ADR 26-11-24-418 §2): neither reads the bootstrap.
+	if profiling {
+		content += EnvProxyPprofListen + "=" + PprofProxyAddress + "\n"
+		content += EnvMediatorPprofListen + "=" + PprofMediatorAddress + "\n"
 	}
 	// Propagate this process's own proxy-trust environment. It matters when the
 	// pool itself runs inside a Discobox sandbox: the sandbox injects these
@@ -402,6 +409,22 @@ func RunProxy(ctx context.Context, root layout.Root, logger *slog.Logger) error 
 		return err
 	}
 	defer func() { _ = active.Release() }()
+	// The proxy's profiling listener, on a pool that asked for one (ADR
+	// 26-11-24-418 §§1–2), held by the active proxy alone: its address and
+	// token file are fixed, so a proxy taking over binds them only once this
+	// one has let go, which it does before it lets go of the active lock (ADR
+	// 26-11-26-536 §3). One that cannot be had fails the proxy's start.
+	pprofConfig, err := UnitPprofConfig(root, projectID, poolID, PprofProxy, EnvProxyPprofListen)
+	if err != nil {
+		_ = server.Close()
+		return err
+	}
+	_, stopPprof, err := pprofserve.Start(ctx, pprofConfig)
+	if err != nil {
+		_ = server.Close()
+		return err
+	}
+	defer stopPprof()
 	_ = agentsystemd.NotifyStatus(handover.StatusActive)
 
 	// Each service serves until ctx ends, or a drain closes its listener and
@@ -462,6 +485,7 @@ func RunProxy(ctx context.Context, root layout.Root, logger *slog.Logger) error 
 	// accept, and serve what was accepted to its end, up to the bound.
 	server.StopAccepting()
 	listeners.close()
+	stopPprof()
 	// The draining mark (drain) is held until this process exits, from
 	// before the proxy taking over can accept: it sweeps nothing this one
 	// still writes until then.
