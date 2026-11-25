@@ -149,6 +149,7 @@ COPY pkg/platform ./pkg/platform
 COPY pkg/poolassets ./pkg/poolassets
 COPY pkg/poolauth ./pkg/poolauth
 COPY pkg/pooloutbound ./pkg/pooloutbound
+COPY pkg/pprofserve ./pkg/pprofserve
 COPY pkg/requestprogress ./pkg/requestprogress
 COPY proxy ./proxy
 COPY pkg/runcca ./pkg/runcca
