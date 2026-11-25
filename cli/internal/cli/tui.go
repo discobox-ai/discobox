@@ -1319,6 +1319,10 @@ func (d *apiDataSource) create(ctx context.Context, req tui.RunRequest, report, 
 		return tui.Sandbox{}, err
 	}
 	opts.DiscoboxAPI = req.DiscoboxAPI
+	if req.Egress != nil {
+		level := egressLevel(*req.Egress)
+		opts.Egress = &level
+	}
 	opts.CPUVCPUs, opts.MemoryBytes = req.CPUVCPUs, req.MemoryBytes
 	if err := d.app.newSandboxSettings(ctx, d.client, d.projectID, req.Pool, !req.NoProjectSkills, func() (*apimodel.Project, error) {
 		return d.app.getProject(ctx, d.client, d.projectID)
