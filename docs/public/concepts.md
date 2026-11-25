@@ -20,9 +20,14 @@ terminal whether to copy it. Without a terminal, run copies it without asking.
 
 The box fetches its source through a read-only origin. Your host's files
 stay separate. `discobox push BOX` delivers your local commits into an
-existing box. To bring the box's commits into your checkout, run
-`discobox pull BOX`. It runs `git pull` in your checkout and fetches from the
-box over the CLI's connection. The box needs no Git host credentials for this.
+existing box. For a box made from a remote URL, `discobox push BOX` refreshes
+the box's copy of that remote. In the box, run
+`git fetch discobox '+refs/remotes/origin/*:refs/remotes/origin/*'`
+to pick up the refresh.
+
+To bring the box's commits into your checkout, run `discobox pull BOX`. It
+runs `git pull` in your checkout and fetches from the box over the CLI's
+connection. The box needs no Git host credentials for this.
 You can also commit and push the agent's result to a Git host from the box,
 then review and merge it in your normal workflow.
 
