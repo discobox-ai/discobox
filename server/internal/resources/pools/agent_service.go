@@ -113,7 +113,7 @@ func (s *Service) UpdatePoolStatus(ctx context.Context, poolID string, input ser
 			SourceDefaultBranch: input.SourceDefaultBranch.Or(false),
 			PoolSyncListAge:     input.PoolSyncListAge.Or(false),
 			SecretMetadata:      input.SecretMetadata.Or(false),
-		}, input.Ready, input.Schedulable, input.Degraded, input.AvailableCpuVcpus, input.AvailableMemoryBytes, input.AvailableStorageBytes, services.RawMessage(input.Conditions))
+		}, input.Ready, input.Schedulable, input.UnschedulableReason.Or(""), input.Degraded, input.AvailableCpuVcpus, input.AvailableMemoryBytes, input.AvailableStorageBytes, services.RawMessage(input.Conditions))
 		if err != nil {
 			return err
 		}

@@ -232,6 +232,7 @@ erDiagram
         string platform
         bool ready
         bool schedulable
+        string unschedulableReason
         bool degraded
     }
 
@@ -257,7 +258,10 @@ The pool agent reports three scheduling-relevant booleans directly on the pool
 row:
 
 - `ready`: the pool host/runtime is healthy.
-- `schedulable`: the pool is willing to accept new sandbox work.
+- `schedulable`: the pool is willing to accept new sandbox work. When the
+  agent holds the pool itself, it says why in `unschedulableReason` (today
+  only a nearly full disk, ADR 26-11-26-003), and a create on a ready pool
+  that names one fails at once with it instead of waiting for the pool.
 - `degraded`: the pool is impaired and should be used only as fallback
   capacity. Stored and served; placement does not read it. The agent sets
   it, with `schedulable` false, when its host can't write its disk.

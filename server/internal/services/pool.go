@@ -18,12 +18,21 @@ import (
 func PoolToAPI(ctx context.Context, pool *model.Pool) (apimodel.Pool, error) {
 	health := pool.Health(time.Now())
 	ready := health == model.PoolHealthReady
+	unschedulableReason := ""
+	// Shown exactly when placement acts on it (heldUnschedulable): a pool
+	// being made or replaced is waited for, whatever its last agent said.
+	if ready && !pool.Schedulable && pool.InService() {
+		unschedulableReason = pool.UnschedulableReason
+	}
 	view, err := Convert[apimodel.Pool](struct {
 		*model.Pool
 		Health      string `json:"health"`
 		Ready       bool   `json:"ready"`
 		Schedulable bool   `json:"schedulable"`
-	}{pool, health, ready, ready && pool.Schedulable})
+		// The agent's reason for holding the pool means something only while
+		// the pool is ready, as Schedulable does.
+		UnschedulableReason string `json:"unschedulableReason,omitempty"`
+	}{pool, health, ready, ready && pool.Schedulable, unschedulableReason})
 	if err != nil {
 		return view, err
 	}

@@ -3560,6 +3560,9 @@ components:
                 schedulable:
                     description: Whether the pool accepts new sandboxes
                     type: boolean
+                unschedulableReason:
+                    description: Why the pool's agent takes no new sandboxes, when that is its own call, such as its disk being nearly full. A create on a ready pool that names one fails at once with it. Absent while the pool schedules, and from an agent that names no reason.
+                    type: string
                 degraded:
                     description: Whether the pool should be used only as fallback capacity
                     type: boolean
@@ -7076,6 +7079,10 @@ components:
                     type: boolean
                 schedulable:
                     type: boolean
+                unschedulableReason:
+                    description: "Why the agent reports the pool unschedulable, when that is its own call: today only its disk being nearly full. Sent with schedulable false; an agent from before reasons sends none."
+                    maxLength: 1000
+                    type: string
                 sentinelBodyPlaces:
                     description: "The agent takes a sentinel route's body block, and its proxy swaps a sentinel at the body places it names. Declared on every report; an agent from before body places sends none, and is sent no route with a body block."
                     type: boolean

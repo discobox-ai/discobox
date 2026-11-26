@@ -18396,6 +18396,10 @@ type Pool struct {
 	Ready bool `json:"ready"`
 	// Whether the pool accepts new sandboxes.
 	Schedulable bool `json:"schedulable"`
+	// Why the pool's agent takes no new sandboxes, when that is its own call, such as its disk being
+	// nearly full. A create on a ready pool that names one fails at once with it. Absent while the pool
+	// schedules, and from an agent that names no reason.
+	UnschedulableReason OptString `json:"unschedulableReason"`
 	// Whether the pool should be used only as fallback capacity.
 	Degraded          bool                     `json:"degraded"`
 	HostCredential    OptPoolHostCredential    `json:"hostCredential"`
@@ -18573,6 +18577,11 @@ func (s *Pool) GetReady() bool {
 // GetSchedulable returns the value of Schedulable.
 func (s *Pool) GetSchedulable() bool {
 	return s.Schedulable
+}
+
+// GetUnschedulableReason returns the value of UnschedulableReason.
+func (s *Pool) GetUnschedulableReason() OptString {
+	return s.UnschedulableReason
 }
 
 // GetDegraded returns the value of Degraded.
@@ -18808,6 +18817,11 @@ func (s *Pool) SetReady(val bool) {
 // SetSchedulable sets the value of Schedulable.
 func (s *Pool) SetSchedulable(val bool) {
 	s.Schedulable = val
+}
+
+// SetUnschedulableReason sets the value of UnschedulableReason.
+func (s *Pool) SetUnschedulableReason(val OptString) {
+	s.UnschedulableReason = val
 }
 
 // SetDegraded sets the value of Degraded.
@@ -36539,6 +36553,9 @@ type UpdatePoolStatusBody struct {
 	Platform    OptString `json:"platform"`
 	Ready       bool      `json:"ready"`
 	Schedulable bool      `json:"schedulable"`
+	// Why the agent reports the pool unschedulable, when that is its own call: today only its disk being
+	// nearly full. Sent with schedulable false; an agent from before reasons sends none.
+	UnschedulableReason OptString `json:"unschedulableReason"`
 	// The agent takes a sentinel route's body block, and its proxy swaps a sentinel at the body places
 	// it names. Declared on every report; an agent from before body places sends none, and is sent no
 	// route with a body block.
@@ -36625,6 +36642,11 @@ func (s *UpdatePoolStatusBody) GetReady() bool {
 // GetSchedulable returns the value of Schedulable.
 func (s *UpdatePoolStatusBody) GetSchedulable() bool {
 	return s.Schedulable
+}
+
+// GetUnschedulableReason returns the value of UnschedulableReason.
+func (s *UpdatePoolStatusBody) GetUnschedulableReason() OptString {
+	return s.UnschedulableReason
 }
 
 // GetSentinelBodyPlaces returns the value of SentinelBodyPlaces.
@@ -36720,6 +36742,11 @@ func (s *UpdatePoolStatusBody) SetReady(val bool) {
 // SetSchedulable sets the value of Schedulable.
 func (s *UpdatePoolStatusBody) SetSchedulable(val bool) {
 	s.Schedulable = val
+}
+
+// SetUnschedulableReason sets the value of UnschedulableReason.
+func (s *UpdatePoolStatusBody) SetUnschedulableReason(val OptString) {
+	s.UnschedulableReason = val
 }
 
 // SetSentinelBodyPlaces sets the value of SentinelBodyPlaces.

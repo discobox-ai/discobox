@@ -688,9 +688,10 @@ func formatPoolCapacity(pool apimodel.Pool) string {
 
 // poolMessage surfaces the most relevant human-readable detail on the pool.
 //
-// It is only ever the error: a status message would be narration of an
-// operation in flight, and operations are not a thing the control plane
-// records (ADR 0017 §2).
+// It is the error, or a condition the pool is held in: not yet up, or its
+// agent taking no new boxes for a reason it gives, such as a nearly full disk. A status message
+// would be narration of an operation in flight, and operations are not a thing
+// the control plane records (ADR 0017 §2).
 func poolMessage(pool apimodel.Pool) string {
 	if message, ok := pool.ErrorMessage.Get(); ok && strings.TrimSpace(message) != "" {
 		return message
@@ -700,6 +701,10 @@ func poolMessage(pool apimodel.Pool) string {
 			return string(step)
 		}
 		return string(sandboxcreate.StepWaitingForPool)
+	}
+	if pool.Ready && !pool.Schedulable {
+		// The agent's own words: printed as text, never as terminal control.
+		return terminalSafe(pool.UnschedulableReason.Or(""))
 	}
 	return ""
 }
