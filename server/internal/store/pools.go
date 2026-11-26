@@ -276,7 +276,7 @@ func (s *Store) EnrollPool(ctx context.Context, poolID, publicKey string) (*mode
 // differs from what was recorded, which the caller, holding the transaction,
 // acts on: the agent's sandboxes are sent their sentinels again in the shape
 // it takes.
-func (s *Store) UpdatePoolStatus(ctx context.Context, poolID string, hosts platform.Platform, runs platform.ImageKind, takes AgentDeclarations, ready, schedulable, degraded bool, availableCPUVCPUs float64, availableMemoryBytes, availableStorageBytes int64, conditions []byte) (pool *model.Pool, sentinelsChanged bool, err error) {
+func (s *Store) UpdatePoolStatus(ctx context.Context, poolID string, hosts platform.Platform, runs platform.ImageKind, takes AgentDeclarations, ready, schedulable bool, unschedulableReason string, degraded bool, availableCPUVCPUs float64, availableMemoryBytes, availableStorageBytes int64, conditions []byte) (pool *model.Pool, sentinelsChanged bool, err error) {
 	if availableCPUVCPUs < 0 {
 		availableCPUVCPUs = 0
 	}
@@ -310,6 +310,11 @@ func (s *Store) UpdatePoolStatus(ctx context.Context, poolID string, hosts platf
 		// A pool whose agent does not declare the OS the pool names takes no
 		// sandbox until it does (ADR 26-11-11-963 §1).
 		stored.Schedulable = schedulable && declaresNamed
+		// A reason only ever explains the agent's own unschedulable verdict.
+		stored.UnschedulableReason = ""
+		if !schedulable {
+			stored.UnschedulableReason = unschedulableReason
+		}
 		stored.Degraded = degraded
 		stored.AvailableCPUVCPUs = availableCPUVCPUs
 		stored.AvailableMemoryBytes = availableMemoryBytes
@@ -506,10 +511,7 @@ func (s *Store) SchedulablePoolForSandbox(ctx context.Context, sandbox *model.Sa
 	if err != nil {
 		return nil, err
 	}
-	if pool.RevokedAt != nil ||
-		pool.DesiredState != model.DesiredStatePresent ||
-		(pool.State != model.PoolStateActive && pool.State != model.PoolStateOffline) ||
-		!pool.IsReady() || !pool.Schedulable {
+	if !pool.InService() || !pool.IsReady() || !pool.Schedulable {
 		return nil, ErrNotFound
 	}
 	// A pool whose agent has declared nothing — one from before platforms —

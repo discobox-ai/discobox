@@ -836,12 +836,22 @@ func (p *Provider) schedulablePool(ctx context.Context, sb *model.Sandbox, budge
 	if sb == nil || sb.PoolID == "" {
 		return nil, sandbox.ErrNoSandboxCapacity
 	}
+	// A ready pool whose agent says why it takes no new sandboxes is not on
+	// its way up: neither a reconcile nor the wait below frees a full disk.
+	if pool, err := p.manager.GetPool(ctx, sb.ProjectID, sb.PoolID); err == nil {
+		if err := heldUnschedulable(pool); err != nil {
+			return nil, err
+		}
+	}
 	// Kick the pool reconcile so a missing or drifted runtime is brought up,
 	// then wait for the agent to report schedulable.
 	if err := p.manager.SchedulePoolReconciliation(ctx, sb.ProjectID, sb.PoolID); err != nil {
 		return nil, err
 	}
-	err = p.waitForPool(ctx, sb.ProjectID, sb.PoolID, budget, func(ctx context.Context, _ *model.Pool) (bool, error) {
+	err = p.waitForPool(ctx, sb.ProjectID, sb.PoolID, budget, func(ctx context.Context, current *model.Pool) (bool, error) {
+		if err := heldUnschedulable(current); err != nil {
+			return false, err
+		}
 		pool, err = p.manager.SchedulablePoolForSandbox(ctx, sb)
 		if errors.Is(err, apperrors.ErrNotFound) {
 			return false, nil
@@ -860,6 +870,17 @@ func (p *Provider) schedulablePool(ctx context.Context, sb *model.Sandbox, budge
 		return nil, err
 	}
 	return pool, nil
+}
+
+// heldUnschedulable is the agent's own refusal of new sandboxes on a pool that
+// is in service and ready, with the reason it gave (ADR 26-11-26-003 §4), or
+// nil. A pool being made or replaced is on its way up, whatever its previous
+// agent last said, and is waited for.
+func heldUnschedulable(pool *model.Pool) error {
+	if pool == nil || pool.Schedulable || pool.UnschedulableReason == "" || !pool.InService() || !pool.IsReady() {
+		return nil
+	}
+	return &sandbox.PoolUnschedulable{PoolID: pool.ID, Reason: pool.UnschedulableReason}
 }
 
 // errPoolWaitExpired is waitForPool giving up on a pool that went quiet. Each

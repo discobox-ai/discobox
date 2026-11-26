@@ -148,3 +148,43 @@ func TestSandboxAPISendsADiscoboxItsPoolNarrowed(t *testing.T) {
 		t.Fatalf("a discobox's sandbox read carries its pool unnarrowed: %s", encoded)
 	}
 }
+
+// The agent's reason for holding a pool is shown exactly when placement acts
+// on it (ADR 26-11-26-003 §3–4): on a ready, unschedulable pool in service. A
+// stored one outlives an agent that stopped reporting, and is masked with the
+// Schedulable it explains.
+func TestPoolAPIShowsTheAgentsReasonOnlyWhileReady(t *testing.T) {
+	now := time.Now()
+	const reason = "the pool's disk is nearly full"
+	pool := &model.Pool{ID: "pool-1", Ready: true, Schedulable: false, UnschedulableReason: reason,
+		StatusReportedAt: &now, ResourceLifecycle: model.ResourceLifecycle{DesiredState: model.DesiredStatePresent, State: model.PoolStateActive}}
+	view, err := PoolToAPI(context.Background(), pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.UnschedulableReason.Or("") != reason {
+		t.Fatalf("ready held pool's reason = %q, want %q", view.UnschedulableReason.Or(""), reason)
+	}
+	// A pool being replaced is waited for, so it names no reason either.
+	pool.SetState(model.PoolStateRegistering)
+	view, err = PoolToAPI(context.Background(), pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.UnschedulableReason.Set {
+		t.Fatalf("registering pool's reason = %q, want none", view.UnschedulableReason.Value)
+	}
+	pool.SetState(model.PoolStateActive)
+	stale := now.Add(-model.PoolHeartbeatTimeout - time.Second)
+	pool.StatusReportedAt = &stale
+	view, err = PoolToAPI(context.Background(), pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.UnschedulableReason.Set {
+		t.Fatalf("stale pool's reason = %q, want none", view.UnschedulableReason.Value)
+	}
+	if pool.UnschedulableReason != reason {
+		t.Fatal("projection mutated the agent's observation")
+	}
+}
