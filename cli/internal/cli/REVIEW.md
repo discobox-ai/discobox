@@ -37,3 +37,10 @@
   mark is set when another server's App builds its client, not when the App
   is made: the server set makes one per registered server, and marking there
   skipped the catch-all for nearly every command once any was registered.
+- **An elevated step writes nothing to a path its unelevated parent chose.**
+  `lsp-exempt-elevated` runs as administrator from arguments a medium-integrity
+  parent passed; a file the parent names (an error file in `%TEMP%`, say) can
+  be swapped for a link by any program running as that user, which turns the
+  write into an elevated overwrite of a file of its choosing. Report through the
+  exit status, and have the parent read the result back from Windows. The first
+  fix for the hidden window's lost error did exactly this.
