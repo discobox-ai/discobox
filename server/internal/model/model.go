@@ -815,11 +815,18 @@ type Pool struct {
 	// without them: it would hold a route naming one as one it cannot read,
 	// dropping it or, blocked, refusing the list it is in, and it swaps
 	// nothing in a form, so leaving form places out only narrows.
-	SentinelFormPlaces    bool    `gorm:"column:sentinel_form_places;not null;default:false" json:"-"`
-	PublicKey             string  `gorm:"column:public_key;type:text" json:"publicKey,omitempty" doc:"Pool agent public key"`
-	KeyType               string  `gorm:"column:key_type;type:text;default:'ed25519'" json:"keyType,omitempty" doc:"Pool agent key type"`
-	Ready                 bool    `gorm:"column:ready;not null;default:false;index" json:"ready" doc:"Whether the pool host is alive and healthy"`
-	Schedulable           bool    `gorm:"column:schedulable;not null;default:false;index" json:"schedulable" doc:"Whether the pool accepts new sandboxes"`
+	SentinelFormPlaces bool   `gorm:"column:sentinel_form_places;not null;default:false" json:"-"`
+	PublicKey          string `gorm:"column:public_key;type:text" json:"publicKey,omitempty" doc:"Pool agent public key"`
+	KeyType            string `gorm:"column:key_type;type:text;default:'ed25519'" json:"keyType,omitempty" doc:"Pool agent key type"`
+	Ready              bool   `gorm:"column:ready;not null;default:false;index" json:"ready" doc:"Whether the pool host is alive and healthy"`
+	Schedulable        bool   `gorm:"column:schedulable;not null;default:false;index" json:"schedulable" doc:"Whether the pool accepts new sandboxes"`
+	// UnschedulableReason is why the agent reports the pool unschedulable,
+	// when that is its own call: today only a nearly full disk (ADR
+	// 26-11-26-003 §3). Each heartbeat rewrites it, empty while the pool
+	// schedules. A stored one outlives an agent that stops reporting, so it
+	// is read only on a ready pool: placement's heldUnschedulable gates on
+	// IsReady, and services.PoolToAPI masks it as it masks Schedulable.
+	UnschedulableReason   string  `gorm:"column:unschedulable_reason;type:text;not null;default:''" json:"unschedulableReason,omitempty" doc:"Why the pool's agent takes no new sandboxes, when that is its own call"`
 	Degraded              bool    `gorm:"column:degraded;not null;default:false;index" json:"degraded" doc:"Whether the pool should be used only as fallback capacity"`
 	AvailableCPUVCPUs     float64 `gorm:"column:available_cpu_vcpus;not null;default:0" json:"availableCpuVcpus" doc:"Agent-reported available CPU capacity in vCPUs"`
 	AvailableMemoryBytes  int64   `gorm:"column:available_memory_bytes;not null;default:0" json:"availableMemoryBytes" doc:"Agent-reported available memory capacity in bytes"`

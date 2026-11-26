@@ -151,6 +151,21 @@ func (e *PoolFailure) Error() string {
 
 func (e *PoolFailure) Unwrap() error { return ErrNoSandboxCapacity }
 
+// PoolUnschedulable is a pool whose agent, ready, takes no new sandboxes for
+// a reason it names, such as its disk being nearly full (ADR 26-11-26-003 §4).
+// Placement answers it at once: no reconcile or wait frees a disk. It unwraps
+// to ErrNoSandboxCapacity, as PoolFailure does.
+type PoolUnschedulable struct {
+	PoolID string
+	Reason string
+}
+
+func (e *PoolUnschedulable) Error() string {
+	return fmt.Sprintf("pool %s takes no new sandboxes: %s", e.PoolID, e.Reason)
+}
+
+func (e *PoolUnschedulable) Unwrap() error { return ErrNoSandboxCapacity }
+
 // ImageUnavailableError is ErrImageUnavailable with the pool agent's account of
 // which image and why, which is what a person reading the failure needs. It
 // matches ErrImageUnavailable, so callers classify it without the message.

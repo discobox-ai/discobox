@@ -198,6 +198,24 @@ rules (ADR 0145 §6), never as a host path. Richer pressure/condition details ca
 JSON blob for display. Repeating the report is what restores readiness the
 control plane cleared after a failed reconcile.
 
+**A nearly full disk makes the pool unschedulable, never not-ready**
+([ADR 26-11-26-003](../docs/adr/26-11-26-003-a-pool-whose-disk-is-nearly-full-takes-no-new-sandboxes-and-says-why.md)).
+Each report reads `statfs` on the project's data tree (the same figure as
+`availableStorageBytes`) and calls the disk nearly full when what an
+unprivileged writer can still use is under `min(5 GiB, 5% of the
+filesystem)` (`diskpressure.go`). Such a pool reports `schedulable: false`
+with `unschedulableReason`, a sentence naming the free space, size and
+threshold, which the server keeps on the pool, `discobox admin pool get`
+shows, and a create on the pool fails with at once; the `disk` condition
+carries the same figures (`status` `ok`, `low` or `unknown`) for display. The
+first report after space is freed is schedulable again, with no reason. It
+stays `ready`: the server refuses every request into the boxes of a pool that
+is not ready, and on a Docker pool those boxes are where its space is freed.
+A machine pool's boxes are on its driver, so its disk is the pool machine's
+own (Git cache, origins, box records) and its reason says so. A disk that
+cannot be measured is not called full. The server still compares no request
+against free space (ADR 0029 §2).
+
 ## Child Processes
 
 In its container the agent is PID 1, so it is both an init — orphans re-parent

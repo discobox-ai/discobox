@@ -74,7 +74,11 @@ flowchart TD
 for pool-backed provider instances. It owns sandbox placement gating (the
 sandbox's pool must have fresh health and be schedulable — there is no candidate search
 and no capacity check; sandboxes share their pool's CPU, memory, and storage
-with no per-sandbox reservation, docs/adr/0029 §2), capacity waits,
+with no per-sandbox reservation, docs/adr/0029 §2), capacity waits — except
+on a ready pool whose agent holds it unschedulable and says why
+(`Pool.UnschedulableReason`: a nearly full disk), where a create fails at once
+with that reason (`sandbox.PoolUnschedulable`, ADR 26-11-26-003 §4), since no
+reconcile or wait frees a disk —
 the pool's maker (`PoolMaker`: its bootstrap, what its box is placed with,
 its enrollment, and `RecordHost`, which saves the provider's record of the
 pool's host on the pool's row mid-pass, for what the host's agent asks for

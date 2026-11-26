@@ -77,7 +77,7 @@ func TestStatusReporterReportsAHostThatCannotWrite(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := startStatusReporter(ctx, logger, root, bootstrap, identity, client, dockerPoolStatus(), time.Hour); err != nil {
+	if err := startStatusReporter(ctx, logger, root, bootstrap, identity, client, dockerPoolStatus(), filesystemUsage, time.Hour); err != nil {
 		t.Fatalf("start status reporter: %v", err)
 	}
 	client.waitForCalls(t, 1)
@@ -102,7 +102,7 @@ func TestStatusReporterReportsAHostThatWrites(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), time.Hour); err != nil {
+	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), filesystemUsage, time.Hour); err != nil {
 		t.Fatalf("start status reporter: %v", err)
 	}
 	client.waitForCalls(t, 1)
