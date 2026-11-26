@@ -390,9 +390,13 @@ type StatusRequest struct {
 	// pool counts a marked report received after it recorded the agent's
 	// in-place restart as the new agent's, though it lands before the
 	// restart returns (ADR 26-11-15-602 §2).
-	FirstReport           bool    `json:"firstReport,omitempty"`
-	Ready                 bool    `json:"ready"`
-	Schedulable           bool    `json:"schedulable"`
+	FirstReport bool `json:"firstReport,omitempty"`
+	Ready       bool `json:"ready"`
+	Schedulable bool `json:"schedulable"`
+	// UnschedulableReason is why the agent reports the pool unschedulable,
+	// when it is its own call: today only a nearly full disk (ADR
+	// 26-11-26-003 §3). Empty while it schedules.
+	UnschedulableReason   string  `json:"unschedulableReason,omitempty"`
 	Degraded              bool    `json:"degraded"`
 	AvailableCPUVCPUs     float64 `json:"availableCpuVcpus"`
 	AvailableMemoryBytes  int64   `json:"availableMemoryBytes"`

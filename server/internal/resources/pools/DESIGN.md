@@ -453,7 +453,7 @@ field its owner saves by more than one path names each:
 | `PublicKey`, `KeyType` | pool's maker | `ControlPlane.EnrollPool`, once per box it makes (ADR 26-10-24-953 §4) |
 | `RegisteredAt` | pool agent | its first `UpdatePoolStatus` heartbeat |
 | `Platform`, `ImageKind`, `SentinelGrants`, `SentinelGenerations`, `SentinelBodyPlaces`, `SentinelWebSocket`, `SourceDefaultBranch`, `PoolSyncListAge`, `SecretMetadata` | pool agent | every `UpdatePoolStatus` heartbeat |
-| `Ready`, `Schedulable`, `Degraded`, capacity, `Conditions`, `LastSeenAt`, `StatusReportedAt` | pool agent | `UpdatePoolStatus` heartbeats |
+| `Ready`, `Schedulable`, `UnschedulableReason`, `Degraded`, capacity, `Conditions`, `LastSeenAt`, `StatusReportedAt` | pool agent | `UpdatePoolStatus` heartbeats |
 | `Resources`, `ResourcesReportedAt` | pool agent | `ReportPoolResources` |
 | `ProvisionProgress`, `ProvisionProgressAt` | provider driver | `ControlPlane.ReportPoolProvisionProgress` |
 | `State`, `ErrorMessage`, `ObservedGeneration`, `ReconciledAt` | reconciler | `PoolReconciler`, and nothing else |
