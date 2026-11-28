@@ -624,15 +624,16 @@ func TestRecordPoolHostWritesOnlyTheHostsRecord(t *testing.T) {
 	}
 
 	credential := &model.PoolHostCredential{Key: model.PoolHostKeySentinel}
-	if err := s.RecordPoolHost(ctx, "pool-1", model.RawJSON(`{"instance":"m-1"}`), credential); err != nil {
+	if err := s.RecordPoolHost(ctx, "pool-1", model.RawJSON(`{"instance":"m-1"}`), credential, &model.PoolMachineSize{CPUs: 4}); err != nil {
 		t.Fatalf("RecordPoolHost() = %v", err)
 	}
 	after, err := s.GetPool(ctx, "project-1", "pool-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(after.RuntimeState) != `{"instance":"m-1"}` || after.HostCredential == nil || after.HostCredential.Key != model.PoolHostKeySentinel {
-		t.Fatalf("pool after RecordPoolHost: runtime state %s, host credential %+v", after.RuntimeState, after.HostCredential)
+	if string(after.RuntimeState) != `{"instance":"m-1"}` || after.HostCredential == nil || after.HostCredential.Key != model.PoolHostKeySentinel ||
+		after.PoolMachineSize == nil || *after.PoolMachineSize != (model.PoolMachineSize{CPUs: 4}) {
+		t.Fatalf("pool after RecordPoolHost: runtime state %s, host credential %+v, machine size %+v", after.RuntimeState, after.HostCredential, after.PoolMachineSize)
 	}
 	if after.State != model.PoolStateOffline || after.ErrorMessage == nil || after.Generation != before.Generation || after.ObservedGeneration != before.ObservedGeneration {
 		t.Fatalf("RecordPoolHost wrote more than the host's record: %#v", after)
@@ -653,10 +654,10 @@ func TestRecordPoolHostWritesOnlyTheHostsRecord(t *testing.T) {
 	if after.Generation != before.Generation+1 || after.DesiredState != model.DesiredStateDeleted {
 		t.Fatalf("intent not written: generation %d, desired %q", after.Generation, after.DesiredState)
 	}
-	if string(after.RuntimeState) != `{"instance":"m-1"}` || after.HostCredential == nil || after.HostCredential.Key != model.PoolHostKeySentinel {
-		t.Fatalf("intent from a stale copy put back the host's record: runtime state %s, host credential %+v", after.RuntimeState, after.HostCredential)
+	if string(after.RuntimeState) != `{"instance":"m-1"}` || after.HostCredential == nil || after.HostCredential.Key != model.PoolHostKeySentinel || after.PoolMachineSize == nil {
+		t.Fatalf("intent from a stale copy put back the host's record: runtime state %s, host credential %+v, machine size %+v", after.RuntimeState, after.HostCredential, after.PoolMachineSize)
 	}
-	if err := s.RecordPoolHost(ctx, "pool-gone", model.RawJSON(`{}`), nil); err != nil {
+	if err := s.RecordPoolHost(ctx, "pool-gone", model.RawJSON(`{}`), nil, nil); err != nil {
 		t.Fatalf("RecordPoolHost() on a pool that is gone = %v, want it left gone", err)
 	}
 }

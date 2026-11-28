@@ -111,6 +111,10 @@ func (s *Service) CreatePool(ctx context.Context, projectID string, input servic
 			CPUVCPUs:           input.CpuVcpus.Or(0),
 			MemoryBytes:        input.MemoryBytes.Or(0),
 			StorageBytes:       input.StorageBytes.Or(0),
+			// The pool's own machine's size, apart from its boxes' (ADR
+			// 26-11-23-445 §8).
+			PoolMachineCPUVCPUs:    input.PoolMachineCpuVcpus.Or(0),
+			PoolMachineMemoryBytes: input.PoolMachineMemoryBytes.Or(0),
 			// TLS to its sandboxes' agents unless the pool opts out (ADR
 			// 26-10-29-481 §3).
 			DisableAgentEndpointTLS: input.DisableAgentEndpointTls.Or(false),
@@ -205,6 +209,15 @@ func (s *Service) UpdatePool(ctx context.Context, projectID, poolID string, inpu
 	}
 	if value, ok := input.StorageBytes.Get(); ok {
 		pool.StorageBytes = value
+	}
+	// A pool machine's new size waits for its next machine: a running one is
+	// never replaced for it (ADR 26-11-23-445 §8), and the pool's
+	// PoolMachineSize keeps saying what it runs at.
+	if value, ok := input.PoolMachineCpuVcpus.Get(); ok {
+		pool.PoolMachineCPUVCPUs = value
+	}
+	if value, ok := input.PoolMachineMemoryBytes.Get(); ok {
+		pool.PoolMachineMemoryBytes = value
 	}
 	// The pool's host is placed again with it; each sandbox takes it when its
 	// box is next made (ADR 26-10-29-481 §3).

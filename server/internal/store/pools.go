@@ -78,7 +78,7 @@ func (s *Store) UpdatePool(ctx context.Context, pool *model.Pool) error {
 	if err != nil {
 		return err
 	}
-	return write.Model(pool).Select("proxy_intent", "proxy_bootstrap", "name", "cpu_vcpus", "memory_bytes", "storage_bytes", "disable_agent_endpoint_tls", "egress", "updated_at").Updates(pool).Error
+	return write.Model(pool).Select("proxy_intent", "proxy_bootstrap", "name", "cpu_vcpus", "memory_bytes", "storage_bytes", "pool_machine_cpu_vcpus", "pool_machine_memory_bytes", "disable_agent_endpoint_tls", "egress", "updated_at").Updates(pool).Error
 }
 
 func (s *Store) DeletePool(ctx context.Context, projectID, poolID string) error {
@@ -165,15 +165,15 @@ var poolLifecycleColumns = []string{"desired_state", "state", "state_changed_at"
 // UpdatePoolWithGeneration persists lifecycle and runtime fields only when the
 // generation matches. Agent observations and other telemetry have separate
 // writers and must survive a reconcile holding an older snapshot. It is the
-// reconciler's: the runtime state and host credential it writes are its own
-// pass's, which RecordPoolHost may have saved already.
+// reconciler's: the runtime state, host credential and pool machine size it
+// writes are its own pass's, which RecordPoolHost may have saved already.
 func (s *Store) UpdatePoolWithGeneration(ctx context.Context, pool *model.Pool, generation int64) error {
-	return s.updatePoolColumns(ctx, pool, generation, append(slices.Clone(poolLifecycleColumns), "runtime_state", "host_credential"))
+	return s.updatePoolColumns(ctx, pool, generation, append(slices.Clone(poolLifecycleColumns), "runtime_state", "host_credential", "pool_machine_size"))
 }
 
 // UpdatePoolIntentWithGeneration persists new intent (a generation bump, its
-// desired state) when the generation matches, and never the runtime state or
-// host credential: those a pass running on the previous generation may save
+// desired state) when the generation matches, and never the runtime state,
+// host credential or pool machine size: those a pass running on the previous generation may save
 // at any moment (RecordPoolHost), with no generation to guard them, and a
 // copy read before it would put the old record back.
 func (s *Store) UpdatePoolIntentWithGeneration(ctx context.Context, pool *model.Pool, generation int64) error {
@@ -216,19 +216,20 @@ func (s *Store) ListPoolsNeedingReconcile(ctx context.Context) ([]model.Pool, er
 }
 
 // RecordPoolHost writes what a pool's provider records of its host, its
-// runtime state and the credential the host holds, and nothing else, while
+// runtime state, the credential the host holds and the size its machine was
+// made at, and nothing else, while
 // the reconcile that placed them still runs (sandbox.PoolManager's). No
 // generation guards it: it describes the host, not the intent. A row that is
 // gone is left gone.
-func (s *Store) RecordPoolHost(ctx context.Context, poolID string, runtimeState model.RawJSON, credential *model.PoolHostCredential) error {
+func (s *Store) RecordPoolHost(ctx context.Context, poolID string, runtimeState model.RawJSON, credential *model.PoolHostCredential, machineSize *model.PoolMachineSize) error {
 	write, err := s.getWrite(ctx)
 	if err != nil {
 		return err
 	}
 	return write.Model(&model.Pool{}).
 		Where("id = ?", poolID).
-		Select("runtime_state", "host_credential").
-		Updates(&model.Pool{RuntimeState: runtimeState, HostCredential: credential}).Error
+		Select("runtime_state", "host_credential", "pool_machine_size").
+		Updates(&model.Pool{RuntimeState: runtimeState, HostCredential: credential, PoolMachineSize: machineSize}).Error
 }
 
 // EnrollPool records publicKey as the pool's identity key, which its box

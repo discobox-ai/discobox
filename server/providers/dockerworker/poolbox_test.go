@@ -36,7 +36,7 @@ func (m *fakeMaker) Box(context.Context, imagecache.Platform) (sandbox.PoolBox, 
 	return m.box, m.boxErr
 }
 
-func (m *fakeMaker) RecordHost(context.Context, model.RawJSON, *model.PoolHostCredential) error {
+func (m *fakeMaker) RecordHost(context.Context, model.RawJSON, *model.PoolHostCredential, *model.PoolMachineSize) error {
 	return nil
 }
 

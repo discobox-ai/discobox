@@ -667,7 +667,7 @@ func (enrollAny) Box(context.Context, imagecache.Platform) (sandbox.PoolBox, err
 	return sandbox.PoolBox{}, errors.New("unused")
 }
 func (enrollAny) Enroll(context.Context, string) error { return nil }
-func (enrollAny) RecordHost(context.Context, model.RawJSON, *model.PoolHostCredential) error {
+func (enrollAny) RecordHost(context.Context, model.RawJSON, *model.PoolHostCredential, *model.PoolMachineSize) error {
 	return nil
 }
 

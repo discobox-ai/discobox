@@ -94,7 +94,7 @@ func (m *fakePoolManager) CountSandboxesForPool(context.Context, string, string)
 	return 0, nil
 }
 
-func (m *fakePoolManager) RecordPoolHost(context.Context, string, model.RawJSON, *model.PoolHostCredential) error {
+func (m *fakePoolManager) RecordPoolHost(context.Context, string, model.RawJSON, *model.PoolHostCredential, *model.PoolMachineSize) error {
 	return nil
 }
 

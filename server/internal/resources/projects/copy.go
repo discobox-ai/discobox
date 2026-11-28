@@ -221,6 +221,9 @@ func (s *Service) copyPools(ctx context.Context, source *model.Project, project 
 			CpuVcpus:           serverapi.NewOptFloat64(sourcePool.CPUVCPUs),
 			MemoryBytes:        serverapi.NewOptInt64(sourcePool.MemoryBytes),
 			StorageBytes:       serverapi.NewOptInt64(sourcePool.StorageBytes),
+			// A copy's own machine is made at the size its source asks.
+			PoolMachineCpuVcpus:    serverapi.NewOptFloat64(sourcePool.PoolMachineCPUVCPUs),
+			PoolMachineMemoryBytes: serverapi.NewOptInt64(sourcePool.PoolMachineMemoryBytes),
 			// A copy reaches its sandboxes' agents as the pool it copies does.
 			DisableAgentEndpointTls: serverapi.NewOptBool(sourcePool.DisableAgentEndpointTLS),
 			// A copy's sandboxes run the OS the pool's do; one from before

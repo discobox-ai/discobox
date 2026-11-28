@@ -254,6 +254,7 @@ func (r *Runtime) RemovePool(ctx context.Context, _ *model.Project, _ *model.San
 	}
 	pool.RuntimeState = nil
 	pool.HostCredential = nil
+	pool.PoolMachineSize = nil
 	pool.Ready = false
 	pool.Schedulable = false
 	pool.Degraded = false

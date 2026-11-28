@@ -505,8 +505,8 @@ type testMaker struct {
 	row, rowAtEnroll model.Pool
 }
 
-func (m *testMaker) RecordHost(_ context.Context, runtimeState model.RawJSON, credential *model.PoolHostCredential) error {
-	m.row.RuntimeState, m.row.HostCredential = slices.Clone(runtimeState), credential
+func (m *testMaker) RecordHost(_ context.Context, runtimeState model.RawJSON, credential *model.PoolHostCredential, machineSize *model.PoolMachineSize) error {
+	m.row.RuntimeState, m.row.HostCredential, m.row.PoolMachineSize = slices.Clone(runtimeState), credential, machineSize
 	return nil
 }
 
@@ -719,6 +719,144 @@ func TestFakePoolMachineIsMadeThePoolsBox(t *testing.T) {
 	}
 	if pool.HostCredential != nil || pool.RuntimeState != nil {
 		t.Fatalf("a removed pool kept %s and %+v", pool.RuntimeState, pool.HostCredential)
+	}
+}
+
+// A pool's own machine is made at the pool machine's size, apart from its
+// boxes', its vCPUs rounded up to a whole one, and the pool says the size
+// it was made at (ADR 26-11-23-445 §8). A size changed since waits for the
+// next machine: the running one is kept, and the pool keeps saying what it
+// runs at until a machine lost is made again, at the new size.
+func TestFakePoolMachineIsMadeAtThePoolMachinesSize(t *testing.T) {
+	r, driver := newFakePool(t, "")
+	ctx := context.Background()
+	const gib = int64(1) << 30
+	pool := &model.Pool{ID: "pool-sized", ProjectID: "project-1", PoolManifest: model.PoolManifest{
+		CPUVCPUs: 8, MemoryBytes: 16 * gib, // its boxes' default, not its machine's
+		PoolMachineCPUVCPUs: 1.5, PoolMachineMemoryBytes: 3 * gib,
+	}}
+	t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+	maker := newTestMaker()
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+		t.Fatalf("EnsurePool() error = %v", err)
+	}
+	if len(driver.created) != 1 || driver.created[0].CPUs != 2 || driver.created[0].Memory != uint64(3*gib) {
+		t.Fatalf("created %+v, want one machine of 2 vCPUs and 3 GiB", driver.created)
+	}
+	made := model.PoolMachineSize{CPUs: 2, MemoryBytes: 3 * gib}
+	if pool.PoolMachineSize == nil || *pool.PoolMachineSize != made || recordOf(t, pool).MachineSize != made {
+		t.Fatalf("pool machine size = %+v, record %+v; want %+v", pool.PoolMachineSize, recordOf(t, pool).MachineSize, made)
+	}
+	// Saved with the key the pass placed, before the pass settles.
+	if maker.row.PoolMachineSize == nil || *maker.row.PoolMachineSize != made {
+		t.Fatalf("saved pool machine size = %+v, want %+v", maker.row.PoolMachineSize, made)
+	}
+
+	pool.PoolMachineCPUVCPUs, pool.PoolMachineMemoryBytes = 4, 8*gib
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(driver.created) != 1 || pool.PoolMachineSize == nil || *pool.PoolMachineSize != made {
+		t.Fatalf("a resized pool: created %d, size %+v; want its running machine kept at %+v", len(driver.created), pool.PoolMachineSize, made)
+	}
+
+	stale := slices.Clone(pool.RuntimeState)
+	inst, err := r.host.(*poolMachine).instance(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.engine.Remove(ctx, inst, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+		t.Fatal(err)
+	}
+	resized := model.PoolMachineSize{CPUs: 4, MemoryBytes: 8 * gib}
+	if len(driver.created) != 2 || driver.created[1].CPUs != 4 || driver.created[1].Memory != uint64(8*gib) || pool.PoolMachineSize == nil || *pool.PoolMachineSize != resized {
+		t.Fatalf("a lost machine: created %+v, size %+v; want it made again at %+v", driver.created, pool.PoolMachineSize, resized)
+	}
+
+	// The pass's record is lost, and the row still names the first machine
+	// at its size: the machine there is adopted, at what its driver reports
+	// of it, never at the size the record held.
+	replacement, err := r.host.(*poolMachine).instance(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool.RuntimeState = stale
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+		t.Fatal(err)
+	}
+	if reported := reportedMachineSize(replacement); len(driver.created) != 2 || reported != resized || recordOf(t, pool).MachineSize != reported {
+		t.Fatalf("a lost record: created %d, size %+v; want the machine kept, at what its driver reports (%+v)", len(driver.created), recordOf(t, pool).MachineSize, reported)
+	}
+
+	if err := r.RemovePool(ctx, nil, nil, pool); err != nil {
+		t.Fatal(err)
+	}
+	if pool.PoolMachineSize != nil {
+		t.Fatalf("a removed pool kept its machine's size %+v", pool.PoolMachineSize)
+	}
+}
+
+// A pool machine's record, its size among it, is saved as soon as the machine
+// is made: the pass that makes it seldom reaches it, and a pass that waits on
+// it saves nothing (the reconciler's ErrPoolNotReachable), so the next pass
+// would otherwise adopt it at what the driver reports.
+func TestFakePoolMachineRecordIsSavedWhenItIsMade(t *testing.T) {
+	r, driver := newFakePool(t, "")
+	ctx := context.Background()
+	pool := &model.Pool{ID: "pool-unreached", ProjectID: "project-1", PoolManifest: model.PoolManifest{PoolMachineCPUVCPUs: 2}}
+	t.Cleanup(func() {
+		driver.mu.Lock()
+		driver.serviceErrs = nil
+		driver.mu.Unlock()
+		_ = r.RemovePool(context.Background(), nil, nil, pool)
+	})
+	// The pass's state check and its start's attach pass; its reach for
+	// the guest is refused.
+	driver.mu.Lock()
+	driver.serviceErrs = []error{nil, nil, status.Error(codes.Unavailable, "the machine is still booting")}
+	driver.mu.Unlock()
+	maker := newTestMaker()
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); !errors.Is(err, sandbox.ErrPoolNotReachable) {
+		t.Fatalf("EnsurePool() of a machine not reached = %v, want ErrPoolNotReachable", err)
+	}
+	inst, err := r.host.(*poolMachine).instance(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved poolRuntimeState
+	if err := json.Unmarshal(maker.row.RuntimeState, &saved); err != nil {
+		t.Fatalf("saved record %s: %v", maker.row.RuntimeState, err)
+	}
+	made := model.PoolMachineSize{CPUs: 2}
+	if saved.Instance != inst.ID || saved.MachineSize != made || maker.row.PoolMachineSize == nil || *maker.row.PoolMachineSize != made {
+		t.Fatalf("saved record %+v, size %+v; want machine %s at %+v saved before the pass waited", saved, maker.row.PoolMachineSize, inst.ID, made)
+	}
+	// The pass's own copy is dropped, as the reconciler drops it: the next
+	// starts from the row.
+	pool.RuntimeState = maker.row.RuntimeState
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(driver.created) != 1 || recordOf(t, pool).MachineSize != made {
+		t.Fatalf("created %d, size %+v; want the machine kept at %+v", len(driver.created), recordOf(t, pool).MachineSize, made)
+	}
+}
+
+// A pool that asks no size of its machine leaves it to the driver, as before
+// pool machines were sized, and says no size.
+func TestFakePoolMachineUnsizedIsTheDriversDefault(t *testing.T) {
+	r, driver := newFakePool(t, "")
+	ctx := context.Background()
+	pool := &model.Pool{ID: "pool-unsized", ProjectID: "project-1", PoolManifest: model.PoolManifest{CPUVCPUs: 2, MemoryBytes: 1 << 30}}
+	t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+	if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); err != nil {
+		t.Fatalf("EnsurePool() error = %v", err)
+	}
+	if len(driver.created) != 1 || driver.created[0].CPUs != 0 || driver.created[0].Memory != 0 || pool.PoolMachineSize != nil {
+		t.Fatalf("created %+v, size %+v; want one machine at the driver's default and no size", driver.created, pool.PoolMachineSize)
 	}
 }
 
@@ -1888,8 +2026,8 @@ func (m *progressPoolManager) EnrollPool(ctx context.Context, _, publicKey strin
 	return m.maker.Enroll(ctx, publicKey)
 }
 
-func (m *progressPoolManager) RecordPoolHost(ctx context.Context, _ string, runtimeState model.RawJSON, credential *model.PoolHostCredential) error {
-	return m.maker.RecordHost(ctx, runtimeState, credential)
+func (m *progressPoolManager) RecordPoolHost(ctx context.Context, _ string, runtimeState model.RawJSON, credential *model.PoolHostCredential, machineSize *model.PoolMachineSize) error {
+	return m.maker.RecordHost(ctx, runtimeState, credential, machineSize)
 }
 
 func (m *progressPoolManager) ListPools(context.Context, string) ([]model.Pool, error) {

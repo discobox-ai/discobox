@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"math"
 	"path"
 	"slices"
 	"strconv"
@@ -625,6 +626,16 @@ type PoolManifest struct {
 	CPUVCPUs     float64 `gorm:"column:cpu_vcpus;not null;default:0" json:"cpuVcpus" doc:"On a provider that sizes one VM per pool, that VM's vCPUs; on any other provider that acts on it, each discobox's default vCPUs. Zero is unset."`
 	MemoryBytes  int64   `gorm:"column:memory_bytes;not null;default:0" json:"memoryBytes" doc:"On a provider that sizes one VM per pool, that VM's memory in bytes; on any other provider that acts on it, each discobox's default memory. Zero is unset."`
 	StorageBytes int64   `gorm:"column:storage_bytes;not null;default:0" json:"storageBytes" doc:"Storage for the pool in bytes. Only a provider that acts on it accepts it, and none does today; zero is unset."`
+	// PoolMachineCPUVCPUs and PoolMachineMemoryBytes size the pool's own
+	// machine, on a provider that runs each pool in a machine of its own (a
+	// disco-vm provider): the one that runs its agent, proxy and caches, and
+	// no box (ADR 26-11-23-445 §8). They are no box's default. A provider
+	// declares them (ProviderDefinition.SizeFields) where its driver sizes a
+	// machine. They reach the machine only when it is next made: a running
+	// one is never replaced to resize it, and PoolMachineSize is the size it
+	// was made at. Zero is the driver's default.
+	PoolMachineCPUVCPUs    float64 `gorm:"column:pool_machine_cpu_vcpus;not null;default:0" json:"poolMachineCpuVcpus,omitempty" doc:"vCPUs for the pool's own machine, which runs its agent, proxy and caches; no discobox's size. Applied when the machine is next made. Zero is the provider's default."`
+	PoolMachineMemoryBytes int64   `gorm:"column:pool_machine_memory_bytes;not null;default:0" json:"poolMachineMemoryBytes,omitempty" doc:"Memory in bytes for the pool's own machine, which runs its agent, proxy and caches; no discobox's size. Applied when the machine is next made. Zero is the provider's default."`
 	// DisableAgentEndpointTLS has the pool reach its sandboxes' agents over
 	// plain HTTP rather than TLS its CA issues (ADR 26-10-29-481 §3). It is
 	// off for a pool made now, and an upgrade turned it on for every pool made
@@ -642,6 +653,28 @@ type PoolManifest struct {
 	// pool made before pools named one: it hosts linux, and its platform is
 	// still whatever its agent declares.
 	SandboxOS string `gorm:"column:sandbox_os;not null;type:text;default:''" json:"sandboxOs,omitempty" enum:"linux,darwin" doc:"The operating system the pool's sandboxes run: linux, or darwin on a VM driver that boots macOS. Named when the pool is created and immutable. Absent on a pool made before pools named one, which hosts linux."`
+}
+
+// PoolMachineSize is the size a pool's own machine was made at (ADR
+// 26-11-23-445 §8): whole vCPUs and bytes, as the machine's driver is asked.
+// A zero field is the driver's default.
+type PoolMachineSize struct {
+	CPUs        int   `json:"cpus,omitempty"`
+	MemoryBytes int64 `json:"memoryBytes,omitempty"`
+}
+
+// AskedPoolMachineSize is the size the pool asks its own machine be made
+// at: its vCPUs rounded up to a whole one, as a box's are (ADR 26-11-23-445
+// §§5, 8), and its memory as it is.
+func (m PoolManifest) AskedPoolMachineSize() PoolMachineSize {
+	var size PoolMachineSize
+	if m.PoolMachineCPUVCPUs > 0 {
+		size.CPUs = int(math.Ceil(m.PoolMachineCPUVCPUs))
+	}
+	if m.PoolMachineMemoryBytes > 0 {
+		size.MemoryBytes = m.PoolMachineMemoryBytes
+	}
+	return size
 }
 
 // PoolHostCredential is a credential of its provider's that a pool's host
@@ -789,7 +822,12 @@ type Pool struct {
 	// its provider writes when it places one (ADR 26-10-23-551 §4, 0126's
 	// Consequence): a pool whose host can reach the provider's account says
 	// so, and how far. Nil is a host that holds none.
-	HostCredential    *PoolHostCredential `gorm:"column:host_credential;type:text;serializer:json" json:"hostCredential,omitempty" doc:"The provider credential the pool's host holds, and what it reaches. Absent when it holds none."`
+	HostCredential *PoolHostCredential `gorm:"column:host_credential;type:text;serializer:json" json:"hostCredential,omitempty" doc:"The provider credential the pool's host holds, and what it reaches. Absent when it holds none."`
+	// PoolMachineSize is the size the pool's own machine was made at, which
+	// its provider writes with its record of the machine (ADR 26-11-23-445
+	// §8), so a size asked since shows as waiting rather than in force. Nil
+	// is no machine of its own, or one made at its driver's default.
+	PoolMachineSize   *PoolMachineSize `gorm:"column:pool_machine_size;type:text;serializer:json" json:"poolMachineSize,omitempty" doc:"The size the pool's own machine was made at. Absent where it has none, or one made at the provider's default."`
 	ResourceLifecycle `gorm:"embedded"`
 	RegisteredAt      *time.Time `gorm:"column:registered_at" json:"registeredAt,omitempty" doc:"Registration timestamp" format:"date-time"`
 	LastSeenAt        *time.Time `gorm:"column:last_seen_at;index" json:"lastSeenAt,omitempty" doc:"Last heartbeat timestamp" format:"date-time"`

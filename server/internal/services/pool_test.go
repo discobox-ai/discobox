@@ -58,12 +58,14 @@ func secretPool() *model.Pool {
 	errorMessage := "leak-error"
 	return &model.Pool{
 		ID: "pool-1", ProjectID: "proj-1",
-		PoolManifest: model.PoolManifest{Name: "archil", ProviderInstanceID: "prov-1", SandboxOS: "linux", CPUVCPUs: 4, MemoryBytes: 8 << 30},
-		Proxy:        &pooloutbound.Intent{Mode: "explicit", HTTP: "http://leak-proxy.example:3128", CAPEM: "leak-ca"},
-		Egress:       egress.Policy{DenyByDefault: true, Allow: []string{"leak-egress.example"}},
-		Platform:     platform.Platform{OS: "linux", Arch: "arm64"},
-		ImageKind:    platform.VM("libkrun"),
-		PublicKey:    "leak-public-key", KeyType: "ed25519",
+		PoolManifest: model.PoolManifest{Name: "archil", ProviderInstanceID: "prov-1", SandboxOS: "linux", CPUVCPUs: 4, MemoryBytes: 8 << 30,
+			PoolMachineCPUVCPUs: 2, PoolMachineMemoryBytes: 4 << 30},
+		PoolMachineSize: &model.PoolMachineSize{CPUs: 1, MemoryBytes: 2 << 30},
+		Proxy:           &pooloutbound.Intent{Mode: "explicit", HTTP: "http://leak-proxy.example:3128", CAPEM: "leak-ca"},
+		Egress:          egress.Policy{DenyByDefault: true, Allow: []string{"leak-egress.example"}},
+		Platform:        platform.Platform{OS: "linux", Arch: "arm64"},
+		ImageKind:       platform.VM("libkrun"),
+		PublicKey:       "leak-public-key", KeyType: "ed25519",
 		Ready: true, Schedulable: true, AvailableCPUVCPUs: 2,
 		Conditions:        model.RawJSON(`{"leak":"condition"}`),
 		ProvisionProgress: model.RawJSON(`{"phase":"leak-phase"}`), ProvisionProgressAt: &now,
@@ -116,6 +118,13 @@ func TestPoolAPISendsADiscoboxOnlyWhatPlacementNeeds(t *testing.T) {
 	}
 	if !person.ProviderInstance.Set || person.PublicKey.Or("") != "leak-public-key" || !person.HostCredential.Set {
 		t.Fatalf("a person's pool read lost its provider, key or credential: %+v", person)
+	}
+	// The pool machine's size asked, and the one it runs at (ADR
+	// 26-11-23-445 §8): a person's, not a discobox's.
+	machine, ok := person.PoolMachineSize.Get()
+	if person.PoolMachineCpuVcpus.Or(0) != 2 || person.PoolMachineMemoryBytes.Or(0) != 4<<30 || !ok || machine.Cpus.Or(0) != 1 || machine.MemoryBytes.Or(0) != 2<<30 {
+		t.Fatalf("a person's pool read: machine asked %v vCPUs, %v bytes, runs at %+v; want 2, 4 GiB and 1, 2 GiB",
+			person.PoolMachineCpuVcpus, person.PoolMachineMemoryBytes, person.PoolMachineSize)
 	}
 }
 

@@ -56,6 +56,9 @@ func (s stubPools) CreatePool(ctx context.Context, projectID string, input servi
 			CPUVCPUs:           input.CpuVcpus.Or(0),
 			MemoryBytes:        input.MemoryBytes.Or(0),
 			StorageBytes:       input.StorageBytes.Or(0),
+			// The pool's own machine's size.
+			PoolMachineCPUVCPUs:    input.PoolMachineCpuVcpus.Or(0),
+			PoolMachineMemoryBytes: input.PoolMachineMemoryBytes.Or(0),
 		},
 	}
 	if err := s.st.CreatePool(ctx, pool); err != nil {
@@ -133,7 +136,7 @@ func seedSourceProject(ctx context.Context, t *testing.T, st *store.Store) *mode
 	if err := st.CreateSandboxProviderInstance(ctx, provider); err != nil {
 		t.Fatalf("create provider: %v", err)
 	}
-	pool := &model.Pool{ProjectID: project.ID, PoolManifest: model.PoolManifest{Name: "Default", ProviderInstanceID: provider.ID, CPUVCPUs: 4},
+	pool := &model.Pool{ProjectID: project.ID, PoolManifest: model.PoolManifest{Name: "Default", ProviderInstanceID: provider.ID, CPUVCPUs: 4, PoolMachineCPUVCPUs: 2, PoolMachineMemoryBytes: 4 << 30},
 		Egress: egress.Policy{DenyByDefault: true, Allow: []string{"10.0.0.0/8"}}}
 	if err := st.CreatePool(ctx, pool); err != nil {
 		t.Fatalf("create pool: %v", err)
@@ -234,7 +237,7 @@ func TestCreateProjectCopiesProvidersPoolsAndConfiguredHarnesses(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list pools: %v", err)
 	}
-	if len(pools) != 1 || pools[0].ProviderInstanceID != providers[0].ID || pools[0].CPUVCPUs != 4 {
+	if len(pools) != 1 || pools[0].ProviderInstanceID != providers[0].ID || pools[0].CPUVCPUs != 4 || pools[0].PoolMachineCPUVCPUs != 2 || pools[0].PoolMachineMemoryBytes != 4<<30 {
 		t.Fatalf("pools = %#v; want one pool rebound to the copied provider", pools)
 	}
 	if project.DefaultPoolID != pools[0].ID {

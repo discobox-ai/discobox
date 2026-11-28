@@ -36,7 +36,12 @@ flowchart LR
   `ProviderDefinition.SizeFields` (`size.go`). A pool's CPU and memory size
   its VM where the provider sizes one VM per pool, and are otherwise its
   boxes' default size, which reaches boxes made after a change
-  ([Box Size](../../../providers/DESIGN.md#box-size)). A pool reaches its
+  ([Box Size](../../../providers/DESIGN.md#box-size)). A pool's
+  `poolMachineCpuVcpus`/`poolMachineMemoryBytes` size its own machine on a
+  provider that runs each pool in one, and no box; a change waits for that
+  machine's next create, and the provider records the size it was made at
+  (`PoolMachineSize`, beside `HostCredential`) so the pool's read shows a
+  waiting size as waiting. A pool reaches its
   sandboxes' agents over TLS unless it sets `disableAgentEndpointTls`, at
   create or later (ADR 26-10-29-481 §3); it is in the manifest, so the
   reconcile places the pool's host again with it, and each sandbox takes it
@@ -419,7 +424,7 @@ field its owner saves by more than one path names each:
 | `Resources`, `ResourcesReportedAt` | pool agent | `ReportPoolResources` |
 | `ProvisionProgress`, `ProvisionProgressAt` | provider driver | `ControlPlane.ReportPoolProvisionProgress` |
 | `State`, `ErrorMessage`, `ObservedGeneration`, `ReconciledAt` | reconciler | `PoolReconciler`, and nothing else |
-| `RuntimeState`, `HostCredential` | runtime provider, within its reconcile pass | the provider sets both on the pool (`HostCredential` when it places a credential of its own on the pool's host: a disco-vm driver's key or sentinel); `PoolReconciler` persists them as the pass settles, and `ControlPlane.RecordPoolHost` mid-pass, ungated by generation, where the host's agent may ask for what they name before then (a placed key) |
+| `RuntimeState`, `HostCredential`, `PoolMachineSize` | runtime provider, within its reconcile pass | the provider sets them on the pool (`HostCredential` when it places a credential of its own on the pool's host: a disco-vm driver's key or sentinel; `PoolMachineSize` when it makes or adopts a disco-vm pool machine); `PoolReconciler` persists them as the pass settles, and `ControlPlane.RecordPoolHost` mid-pass, ungated by generation, where the host's agent may ask for what they name before then (a placed key), or the pass may end waiting on a machine it just made |
 
 Health answers "can this host take work right now"; `State`/`ErrorMessage` are
 the reconciler's verdict on whether the runtime converged, and

@@ -1101,7 +1101,11 @@ cores), is never copied to a box. execvm and DigitalOcean size no VM from a
 pool's size, so on them it is only the boxes' default. A disco-vm provider
 declares CPU and memory where disco-vm declares that its driver sizes a
 machine, and none where it does not
-([discovm](discovm/DESIGN.md#drivers)).
+([discovm](discovm/DESIGN.md#drivers)); with them, on a remote driver,
+whose pool has a machine of its own, it declares `poolMachineCpuVcpus` and
+`poolMachineMemoryBytes`, that machine's size, which is no box's and waits
+for the machine's next create (ADR 26-11-23-445 §8). No `dockerworker` provider declares those: its pool
+VM is sized by `cpuVcpus`/`memoryBytes`.
 The pool and sandbox services refuse any non-zero field the provider does not
 declare (`ProviderDefinition.CheckSize`), so a size is never stored only to
 be ignored. Nothing is checked against what a pool reports as available
