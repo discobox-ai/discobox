@@ -1732,6 +1732,19 @@ components:
             required:
                 - base
             type: object
+        PoolMachineSize:
+            additionalProperties: true
+            description: The size a pool's own machine was made at.
+            properties:
+                cpus:
+                    description: Whole vCPUs; absent is the provider's default.
+                    format: int64
+                    type: integer
+                memoryBytes:
+                    description: Memory in bytes; absent is the provider's default.
+                    format: int64
+                    type: integer
+            type: object
         PoolSnapshotSize:
             additionalProperties: true
             properties:
@@ -3335,6 +3348,17 @@ components:
                         - linux
                         - darwin
                     type: string
+                poolMachineCpuVcpus:
+                    description: vCPUs for the pool's own machine, the one that runs its agent, proxy and caches, on a provider that runs each pool in a machine of its own; rounded up to a whole vCPU. It is no discobox's size or default. Only a provider that can size the pool's machine accepts it; zero leaves it to the provider's default. It takes effect when the pool's machine is next made, for a new pool or one whose machine was lost; a running machine is never replaced to resize it, and poolMachineSize shows the size it runs at.
+                    format: double
+                    type: number
+                poolMachineMemoryBytes:
+                    description: Memory in bytes for the pool's own machine, the one that runs its agent, proxy and caches, on a provider that runs each pool in a machine of its own. It is no discobox's size or default. Only a provider that can size the pool's machine accepts it; zero leaves it to the provider's default. It takes effect when the pool's machine is next made, for a new pool or one whose machine was lost; a running machine is never replaced to resize it, and poolMachineSize shows the size it runs at.
+                    format: int64
+                    type: integer
+                poolMachineSize:
+                    $ref: '#/components/schemas/PoolMachineSize'
+                    description: The size the pool's own machine was made at - the size asked then, or for a machine the server found already made, what its provider reports of it. Absent where the pool has no machine of its own, or its machine was made at the provider's default size; a field absent is that field's default. The machine is asked whole vCPUs, poolMachineCpuVcpus rounded up, and poolMachineMemoryBytes as it is, so a size asked is waiting for the pool's machine to be made again where cpus differs from poolMachineCpuVcpus rounded up, or memoryBytes from poolMachineMemoryBytes, for a field the pool asks.
                 storageBytes:
                     description: Storage for the pool in bytes. Only a provider that acts on it accepts it, and none does today; zero is unset.
                     format: int64
@@ -3580,6 +3604,14 @@ components:
                         - linux
                         - darwin
                     type: string
+                poolMachineCpuVcpus:
+                    description: vCPUs for the pool's own machine, the one that runs its agent, proxy and caches, on a provider that runs each pool in a machine of its own; rounded up to a whole vCPU. It is no discobox's size or default. Only a provider that can size the pool's machine accepts it; zero leaves it to the provider's default. It takes effect when the pool's machine is next made, for a new pool or one whose machine was lost; a running machine is never replaced to resize it, and poolMachineSize shows the size it runs at.
+                    format: double
+                    type: number
+                poolMachineMemoryBytes:
+                    description: Memory in bytes for the pool's own machine, the one that runs its agent, proxy and caches, on a provider that runs each pool in a machine of its own. It is no discobox's size or default. Only a provider that can size the pool's machine accepts it; zero leaves it to the provider's default. It takes effect when the pool's machine is next made, for a new pool or one whose machine was lost; a running machine is never replaced to resize it, and poolMachineSize shows the size it runs at.
+                    format: int64
+                    type: integer
                 storageBytes:
                     description: Storage for the pool in bytes. Only a provider that acts on it accepts it, and none does today; zero is unset.
                     format: int64
@@ -3620,6 +3652,14 @@ components:
                     description: Pool display name
                     maxLength: 200
                     type: string
+                poolMachineCpuVcpus:
+                    description: vCPUs for the pool's own machine, the one that runs its agent, proxy and caches, on a provider that runs each pool in a machine of its own; rounded up to a whole vCPU. It is no discobox's size or default. Only a provider that can size the pool's machine accepts it; zero leaves it to the provider's default. A change never replaces the running machine; it takes effect when the pool's machine is next made, and until then poolMachineSize shows the size it still runs at. Recreate the pool to have it at once.
+                    format: double
+                    type: number
+                poolMachineMemoryBytes:
+                    description: Memory in bytes for the pool's own machine, the one that runs its agent, proxy and caches, on a provider that runs each pool in a machine of its own. It is no discobox's size or default. Only a provider that can size the pool's machine accepts it; zero leaves it to the provider's default. A change never replaces the running machine; it takes effect when the pool's machine is next made, and until then poolMachineSize shows the size it still runs at. Recreate the pool to have it at once.
+                    format: int64
+                    type: integer
                 storageBytes:
                     description: Storage for the pool in bytes. Only a provider that acts on it accepts it, and none does today; zero is unset.
                     format: int64

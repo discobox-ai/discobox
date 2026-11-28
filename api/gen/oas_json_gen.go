@@ -2431,6 +2431,18 @@ func (s *CreatePoolBody) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.PoolMachineCpuVcpus.Set {
+			e.FieldStart("poolMachineCpuVcpus")
+			s.PoolMachineCpuVcpus.Encode(e)
+		}
+	}
+	{
+		if s.PoolMachineMemoryBytes.Set {
+			e.FieldStart("poolMachineMemoryBytes")
+			s.PoolMachineMemoryBytes.Encode(e)
+		}
+	}
+	{
 		if s.StorageBytes.Set {
 			e.FieldStart("storageBytes")
 			s.StorageBytes.Encode(e)
@@ -2438,16 +2450,18 @@ func (s *CreatePoolBody) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfCreatePoolBody = [9]string{
-	0: "proxy",
-	1: "$schema",
-	2: "disableAgentEndpointTls",
-	3: "cpuVcpus",
-	4: "memoryBytes",
-	5: "name",
-	6: "providerInstanceId",
-	7: "sandboxOs",
-	8: "storageBytes",
+var jsonFieldsNameOfCreatePoolBody = [11]string{
+	0:  "proxy",
+	1:  "$schema",
+	2:  "disableAgentEndpointTls",
+	3:  "cpuVcpus",
+	4:  "memoryBytes",
+	5:  "name",
+	6:  "providerInstanceId",
+	7:  "sandboxOs",
+	8:  "poolMachineCpuVcpus",
+	9:  "poolMachineMemoryBytes",
+	10: "storageBytes",
 }
 
 // Decode decodes CreatePoolBody from json.
@@ -2542,6 +2556,26 @@ func (s *CreatePoolBody) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"sandboxOs\"")
+			}
+		case "poolMachineCpuVcpus":
+			if err := func() error {
+				s.PoolMachineCpuVcpus.Reset()
+				if err := s.PoolMachineCpuVcpus.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"poolMachineCpuVcpus\"")
+			}
+		case "poolMachineMemoryBytes":
+			if err := func() error {
+				s.PoolMachineMemoryBytes.Reset()
+				if err := s.PoolMachineMemoryBytes.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"poolMachineMemoryBytes\"")
 			}
 		case "storageBytes":
 			if err := func() error {
@@ -20999,6 +21033,39 @@ func (s *OptPoolHostCredentialKey) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
+// Encode encodes PoolMachineSize as json.
+func (o OptPoolMachineSize) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	o.Value.Encode(e)
+}
+
+// Decode decodes PoolMachineSize from json.
+func (o *OptPoolMachineSize) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptPoolMachineSize to nil")
+	}
+	o.Set = true
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptPoolMachineSize) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptPoolMachineSize) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode encodes PoolOutboundProbe as json.
 func (o OptPoolOutboundProbe) Encode(e *jx.Encoder) {
 	if !o.Set {
@@ -24542,6 +24609,24 @@ func (s *Pool) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.PoolMachineCpuVcpus.Set {
+			e.FieldStart("poolMachineCpuVcpus")
+			s.PoolMachineCpuVcpus.Encode(e)
+		}
+	}
+	{
+		if s.PoolMachineMemoryBytes.Set {
+			e.FieldStart("poolMachineMemoryBytes")
+			s.PoolMachineMemoryBytes.Encode(e)
+		}
+	}
+	{
+		if s.PoolMachineSize.Set {
+			e.FieldStart("poolMachineSize")
+			s.PoolMachineSize.Encode(e)
+		}
+	}
+	{
 		e.FieldStart("storageBytes")
 		e.Int64(s.StorageBytes)
 	}
@@ -24675,7 +24760,7 @@ func (s *Pool) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfPool = [42]string{
+var jsonFieldsNameOfPool = [45]string{
 	0:  "proxy",
 	1:  "outbound",
 	2:  "egress",
@@ -24692,32 +24777,35 @@ var jsonFieldsNameOfPool = [42]string{
 	13: "providerInstance",
 	14: "providerInstanceId",
 	15: "sandboxOs",
-	16: "storageBytes",
-	17: "health",
-	18: "ready",
-	19: "schedulable",
-	20: "degraded",
-	21: "hostCredential",
-	22: "provisionProgress",
-	23: "provisionProgressAt",
-	24: "availableCpuVcpus",
-	25: "availableMemoryBytes",
-	26: "availableStorageBytes",
-	27: "conditions",
-	28: "resources",
-	29: "resourcesReportedAt",
-	30: "desiredState",
-	31: "state",
-	32: "stateChangedAt",
-	33: "generation",
-	34: "observedGeneration",
-	35: "errorMessage",
-	36: "keyType",
-	37: "publicKey",
-	38: "registeredAt",
-	39: "lastSeenAt",
-	40: "revokedAt",
-	41: "updatedAt",
+	16: "poolMachineCpuVcpus",
+	17: "poolMachineMemoryBytes",
+	18: "poolMachineSize",
+	19: "storageBytes",
+	20: "health",
+	21: "ready",
+	22: "schedulable",
+	23: "degraded",
+	24: "hostCredential",
+	25: "provisionProgress",
+	26: "provisionProgressAt",
+	27: "availableCpuVcpus",
+	28: "availableMemoryBytes",
+	29: "availableStorageBytes",
+	30: "conditions",
+	31: "resources",
+	32: "resourcesReportedAt",
+	33: "desiredState",
+	34: "state",
+	35: "stateChangedAt",
+	36: "generation",
+	37: "observedGeneration",
+	38: "errorMessage",
+	39: "keyType",
+	40: "publicKey",
+	41: "registeredAt",
+	42: "lastSeenAt",
+	43: "revokedAt",
+	44: "updatedAt",
 }
 
 // Decode decodes Pool from json.
@@ -24904,8 +24992,38 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"sandboxOs\"")
 			}
+		case "poolMachineCpuVcpus":
+			if err := func() error {
+				s.PoolMachineCpuVcpus.Reset()
+				if err := s.PoolMachineCpuVcpus.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"poolMachineCpuVcpus\"")
+			}
+		case "poolMachineMemoryBytes":
+			if err := func() error {
+				s.PoolMachineMemoryBytes.Reset()
+				if err := s.PoolMachineMemoryBytes.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"poolMachineMemoryBytes\"")
+			}
+		case "poolMachineSize":
+			if err := func() error {
+				s.PoolMachineSize.Reset()
+				if err := s.PoolMachineSize.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"poolMachineSize\"")
+			}
 		case "storageBytes":
-			requiredBitSet[2] |= 1 << 0
+			requiredBitSet[2] |= 1 << 3
 			if err := func() error {
 				v, err := d.Int64()
 				s.StorageBytes = int64(v)
@@ -24927,7 +25045,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"health\"")
 			}
 		case "ready":
-			requiredBitSet[2] |= 1 << 2
+			requiredBitSet[2] |= 1 << 5
 			if err := func() error {
 				v, err := d.Bool()
 				s.Ready = bool(v)
@@ -24939,7 +25057,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"ready\"")
 			}
 		case "schedulable":
-			requiredBitSet[2] |= 1 << 3
+			requiredBitSet[2] |= 1 << 6
 			if err := func() error {
 				v, err := d.Bool()
 				s.Schedulable = bool(v)
@@ -24951,7 +25069,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"schedulable\"")
 			}
 		case "degraded":
-			requiredBitSet[2] |= 1 << 4
+			requiredBitSet[2] |= 1 << 7
 			if err := func() error {
 				v, err := d.Bool()
 				s.Degraded = bool(v)
@@ -24993,7 +25111,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"provisionProgressAt\"")
 			}
 		case "availableCpuVcpus":
-			requiredBitSet[3] |= 1 << 0
+			requiredBitSet[3] |= 1 << 3
 			if err := func() error {
 				v, err := d.Float64()
 				s.AvailableCpuVcpus = float64(v)
@@ -25005,7 +25123,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"availableCpuVcpus\"")
 			}
 		case "availableMemoryBytes":
-			requiredBitSet[3] |= 1 << 1
+			requiredBitSet[3] |= 1 << 4
 			if err := func() error {
 				v, err := d.Int64()
 				s.AvailableMemoryBytes = int64(v)
@@ -25017,7 +25135,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"availableMemoryBytes\"")
 			}
 		case "availableStorageBytes":
-			requiredBitSet[3] |= 1 << 2
+			requiredBitSet[3] |= 1 << 5
 			if err := func() error {
 				v, err := d.Int64()
 				s.AvailableStorageBytes = int64(v)
@@ -25060,7 +25178,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"resourcesReportedAt\"")
 			}
 		case "desiredState":
-			requiredBitSet[3] |= 1 << 6
+			requiredBitSet[4] |= 1 << 1
 			if err := func() error {
 				if err := s.DesiredState.Decode(d); err != nil {
 					return err
@@ -25070,7 +25188,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"desiredState\"")
 			}
 		case "state":
-			requiredBitSet[3] |= 1 << 7
+			requiredBitSet[4] |= 1 << 2
 			if err := func() error {
 				if err := s.State.Decode(d); err != nil {
 					return err
@@ -25090,7 +25208,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"stateChangedAt\"")
 			}
 		case "generation":
-			requiredBitSet[4] |= 1 << 1
+			requiredBitSet[4] |= 1 << 4
 			if err := func() error {
 				v, err := d.Int64()
 				s.Generation = int64(v)
@@ -25102,7 +25220,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"generation\"")
 			}
 		case "observedGeneration":
-			requiredBitSet[4] |= 1 << 2
+			requiredBitSet[4] |= 1 << 5
 			if err := func() error {
 				v, err := d.Int64()
 				s.ObservedGeneration = int64(v)
@@ -25174,7 +25292,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"revokedAt\"")
 			}
 		case "updatedAt":
-			requiredBitSet[5] |= 1 << 1
+			requiredBitSet[5] |= 1 << 4
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.UpdatedAt = v
@@ -25197,10 +25315,10 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 	for i, mask := range [6]uint8{
 		0b11100000,
 		0b01010110,
-		0b00011101,
-		0b11000111,
-		0b00000110,
-		0b00000010,
+		0b11101000,
+		0b00111000,
+		0b00110110,
+		0b00010000,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -26091,6 +26209,163 @@ func (s PoolHostCredentialKey) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *PoolHostCredentialKey) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s *PoolMachineSize) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields encodes fields.
+func (s *PoolMachineSize) encodeFields(e *jx.Encoder) {
+	{
+		if s.Cpus.Set {
+			e.FieldStart("cpus")
+			s.Cpus.Encode(e)
+		}
+	}
+	{
+		if s.MemoryBytes.Set {
+			e.FieldStart("memoryBytes")
+			s.MemoryBytes.Encode(e)
+		}
+	}
+	for k, elem := range s.AdditionalProps {
+		e.FieldStart(k)
+
+		if len(elem) != 0 {
+			e.Raw(elem)
+		}
+	}
+}
+
+var jsonFieldsNameOfPoolMachineSize = [2]string{
+	0: "cpus",
+	1: "memoryBytes",
+}
+
+// Decode decodes PoolMachineSize from json.
+func (s *PoolMachineSize) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode PoolMachineSize to nil")
+	}
+	s.AdditionalProps = map[string]jx.Raw{}
+
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		switch string(k) {
+		case "cpus":
+			if err := func() error {
+				s.Cpus.Reset()
+				if err := s.Cpus.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"cpus\"")
+			}
+		case "memoryBytes":
+			if err := func() error {
+				s.MemoryBytes.Reset()
+				if err := s.MemoryBytes.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"memoryBytes\"")
+			}
+		default:
+			var elem jx.Raw
+			if err := func() error {
+				v, err := d.RawAppend(nil)
+				elem = jx.Raw(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrapf(err, "decode field %q", k)
+			}
+			s.AdditionalProps[string(k)] = elem
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode PoolMachineSize")
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *PoolMachineSize) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *PoolMachineSize) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s PoolMachineSizeAdditional) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields implements json.Marshaler.
+func (s PoolMachineSizeAdditional) encodeFields(e *jx.Encoder) {
+	for k, elem := range s {
+		e.FieldStart(k)
+
+		if len(elem) != 0 {
+			e.Raw(elem)
+		}
+	}
+}
+
+// Decode decodes PoolMachineSizeAdditional from json.
+func (s *PoolMachineSizeAdditional) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode PoolMachineSizeAdditional to nil")
+	}
+	m := s.init()
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		var elem jx.Raw
+		if err := func() error {
+			v, err := d.RawAppend(nil)
+			elem = jx.Raw(v)
+			if err != nil {
+				return err
+			}
+			return nil
+		}(); err != nil {
+			return errors.Wrapf(err, "decode field %q", k)
+		}
+		m[string(k)] = elem
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode PoolMachineSizeAdditional")
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s PoolMachineSizeAdditional) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *PoolMachineSizeAdditional) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
@@ -58977,6 +59252,18 @@ func (s *UpdatePoolBody) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.PoolMachineCpuVcpus.Set {
+			e.FieldStart("poolMachineCpuVcpus")
+			s.PoolMachineCpuVcpus.Encode(e)
+		}
+	}
+	{
+		if s.PoolMachineMemoryBytes.Set {
+			e.FieldStart("poolMachineMemoryBytes")
+			s.PoolMachineMemoryBytes.Encode(e)
+		}
+	}
+	{
 		if s.StorageBytes.Set {
 			e.FieldStart("storageBytes")
 			s.StorageBytes.Encode(e)
@@ -58984,7 +59271,7 @@ func (s *UpdatePoolBody) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfUpdatePoolBody = [8]string{
+var jsonFieldsNameOfUpdatePoolBody = [10]string{
 	0: "proxy",
 	1: "egress",
 	2: "$schema",
@@ -58992,7 +59279,9 @@ var jsonFieldsNameOfUpdatePoolBody = [8]string{
 	4: "cpuVcpus",
 	5: "memoryBytes",
 	6: "name",
-	7: "storageBytes",
+	7: "poolMachineCpuVcpus",
+	8: "poolMachineMemoryBytes",
+	9: "storageBytes",
 }
 
 // Decode decodes UpdatePoolBody from json.
@@ -59072,6 +59361,26 @@ func (s *UpdatePoolBody) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"name\"")
+			}
+		case "poolMachineCpuVcpus":
+			if err := func() error {
+				s.PoolMachineCpuVcpus.Reset()
+				if err := s.PoolMachineCpuVcpus.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"poolMachineCpuVcpus\"")
+			}
+		case "poolMachineMemoryBytes":
+			if err := func() error {
+				s.PoolMachineMemoryBytes.Reset()
+				if err := s.PoolMachineMemoryBytes.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"poolMachineMemoryBytes\"")
 			}
 		case "storageBytes":
 			if err := func() error {

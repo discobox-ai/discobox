@@ -15,6 +15,8 @@ func sizeOf(input services.CreatePoolBody) []sandbox.SizeValue {
 		{Field: sandbox.SizeCPU, Value: input.CpuVcpus.Or(0)},
 		{Field: sandbox.SizeMemory, Value: float64(input.MemoryBytes.Or(0))},
 		{Field: sandbox.SizeStorage, Value: float64(input.StorageBytes.Or(0))},
+		{Field: sandbox.SizePoolMachineCPU, Value: input.PoolMachineCpuVcpus.Or(0)},
+		{Field: sandbox.SizePoolMachineMemory, Value: float64(input.PoolMachineMemoryBytes.Or(0))},
 	}
 }
 
@@ -31,6 +33,12 @@ func updatedSizeOf(input services.UpdatePoolBody) []sandbox.SizeValue {
 	}
 	if value, ok := input.StorageBytes.Get(); ok {
 		values = append(values, sandbox.SizeValue{Field: sandbox.SizeStorage, Value: float64(value)})
+	}
+	if value, ok := input.PoolMachineCpuVcpus.Get(); ok {
+		values = append(values, sandbox.SizeValue{Field: sandbox.SizePoolMachineCPU, Value: value})
+	}
+	if value, ok := input.PoolMachineMemoryBytes.Get(); ok {
+		values = append(values, sandbox.SizeValue{Field: sandbox.SizePoolMachineMemory, Value: float64(value)})
 	}
 	return values
 }

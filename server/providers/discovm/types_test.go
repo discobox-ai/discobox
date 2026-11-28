@@ -123,10 +123,11 @@ func TestDefinitionIsTheDriversRegistry(t *testing.T) {
 	}
 }
 
-// A driver's provider type acts on a box's CPU and memory, and its pool's as
-// their default, exactly when disco-vm declares that the driver sizes the
-// machine it makes; archil does, so an archil box may ask for a size (ADR
-// 26-11-23-445 §6).
+// A driver's provider type acts on a box's CPU and memory, its pool's as
+// their default, and its pool's own machine's, exactly when disco-vm
+// declares that the driver sizes the machine it makes; archil does, so an
+// archil box may ask for a size, and an archil pool for its machine's (ADR
+// 26-11-23-445 §§6, 8).
 func TestDefinitionSizesWhatTheDriverDeclares(t *testing.T) {
 	isolateStateRoot(t)
 	for _, name := range append(Types(), "fake") {
@@ -136,14 +137,19 @@ func TestDefinitionSizesWhatTheDriverDeclares(t *testing.T) {
 		}
 		var want []sandbox.SizeField
 		if def.Sizes {
-			want = []sandbox.SizeField{sandbox.SizeCPU, sandbox.SizeMemory}
+			want = []sandbox.SizeField{sandbox.SizeCPU, sandbox.SizeMemory, sandbox.SizePoolMachineCPU, sandbox.SizePoolMachineMemory}
+			// A local driver's pool is an agent process here, with no
+			// machine of its own to size.
+			if driver, err := newDriver(settings{name: name}, localPool, nil, nil); err == nil && isLocal(driver) {
+				want = want[:2]
+			}
 		}
 		if got := Definition(name).SizeFields; !slices.Equal(got, want) {
 			t.Errorf("Definition(%s).SizeFields = %v, want %v (disco-vm's Sizes is %t)", name, got, want, def.Sizes)
 		}
 	}
 	archil := Definition("archil")
-	for _, field := range []sandbox.SizeField{sandbox.SizeCPU, sandbox.SizeMemory} {
+	for _, field := range []sandbox.SizeField{sandbox.SizeCPU, sandbox.SizeMemory, sandbox.SizePoolMachineCPU, sandbox.SizePoolMachineMemory} {
 		if !archil.ActsOnSize(field) {
 			t.Errorf("Definition(archil) does not act on %s", field)
 		}

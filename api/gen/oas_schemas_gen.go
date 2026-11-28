@@ -1245,6 +1245,19 @@ type CreatePoolBody struct {
 	// The operating system the pool's sandboxes run. linux, the default, on every provider; darwin only
 	// on a VM provider whose driver boots macOS. It cannot change after the pool is created.
 	SandboxOs OptCreatePoolBodySandboxOs `json:"sandboxOs"`
+	// VCPUs for the pool's own machine, the one that runs its agent, proxy and caches, on a provider
+	// that runs each pool in a machine of its own; rounded up to a whole vCPU. It is no discobox's size
+	// or default. Only a provider that can size the pool's machine accepts it; zero leaves it to the
+	// provider's default. It takes effect when the pool's machine is next made, for a new pool or one
+	// whose machine was lost; a running machine is never replaced to resize it, and poolMachineSize
+	// shows the size it runs at.
+	PoolMachineCpuVcpus OptFloat64 `json:"poolMachineCpuVcpus"`
+	// Memory in bytes for the pool's own machine, the one that runs its agent, proxy and caches, on a
+	// provider that runs each pool in a machine of its own. It is no discobox's size or default. Only a
+	// provider that can size the pool's machine accepts it; zero leaves it to the provider's default. It
+	// takes effect when the pool's machine is next made, for a new pool or one whose machine was lost; a
+	// running machine is never replaced to resize it, and poolMachineSize shows the size it runs at.
+	PoolMachineMemoryBytes OptInt64 `json:"poolMachineMemoryBytes"`
 	// Storage for the pool in bytes. Only a provider that acts on it accepts it, and none does today;
 	// zero is unset.
 	StorageBytes OptInt64 `json:"storageBytes"`
@@ -1290,6 +1303,16 @@ func (s *CreatePoolBody) GetSandboxOs() OptCreatePoolBodySandboxOs {
 	return s.SandboxOs
 }
 
+// GetPoolMachineCpuVcpus returns the value of PoolMachineCpuVcpus.
+func (s *CreatePoolBody) GetPoolMachineCpuVcpus() OptFloat64 {
+	return s.PoolMachineCpuVcpus
+}
+
+// GetPoolMachineMemoryBytes returns the value of PoolMachineMemoryBytes.
+func (s *CreatePoolBody) GetPoolMachineMemoryBytes() OptInt64 {
+	return s.PoolMachineMemoryBytes
+}
+
 // GetStorageBytes returns the value of StorageBytes.
 func (s *CreatePoolBody) GetStorageBytes() OptInt64 {
 	return s.StorageBytes
@@ -1333,6 +1356,16 @@ func (s *CreatePoolBody) SetProviderInstanceId(val string) {
 // SetSandboxOs sets the value of SandboxOs.
 func (s *CreatePoolBody) SetSandboxOs(val OptCreatePoolBodySandboxOs) {
 	s.SandboxOs = val
+}
+
+// SetPoolMachineCpuVcpus sets the value of PoolMachineCpuVcpus.
+func (s *CreatePoolBody) SetPoolMachineCpuVcpus(val OptFloat64) {
+	s.PoolMachineCpuVcpus = val
+}
+
+// SetPoolMachineMemoryBytes sets the value of PoolMachineMemoryBytes.
+func (s *CreatePoolBody) SetPoolMachineMemoryBytes(val OptInt64) {
+	s.PoolMachineMemoryBytes = val
 }
 
 // SetStorageBytes sets the value of StorageBytes.
@@ -12931,6 +12964,52 @@ func (o OptPoolHostCredentialKey) Or(d PoolHostCredentialKey) PoolHostCredential
 	return d
 }
 
+// NewOptPoolMachineSize returns new OptPoolMachineSize with value set to v.
+func NewOptPoolMachineSize(v PoolMachineSize) OptPoolMachineSize {
+	return OptPoolMachineSize{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPoolMachineSize is optional PoolMachineSize.
+type OptPoolMachineSize struct {
+	Value PoolMachineSize
+	Set   bool
+}
+
+// IsSet returns true if OptPoolMachineSize was set.
+func (o OptPoolMachineSize) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPoolMachineSize) Reset() {
+	var v PoolMachineSize
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPoolMachineSize) SetTo(v PoolMachineSize) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPoolMachineSize) Get() (v PoolMachineSize, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPoolMachineSize) Or(d PoolMachineSize) PoolMachineSize {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptPoolOutboundProbe returns new OptPoolOutboundProbe with value set to v.
 func NewOptPoolOutboundProbe(v PoolOutboundProbe) OptPoolOutboundProbe {
 	return OptPoolOutboundProbe{
@@ -17555,6 +17634,27 @@ type Pool struct {
 	// recorded; the pool takes no sandboxes until its agent reports it. Absent on a pool made before
 	// pools named one, which hosts linux.
 	SandboxOs OptPoolSandboxOs `json:"sandboxOs"`
+	// VCPUs for the pool's own machine, the one that runs its agent, proxy and caches, on a provider
+	// that runs each pool in a machine of its own; rounded up to a whole vCPU. It is no discobox's size
+	// or default. Only a provider that can size the pool's machine accepts it; zero leaves it to the
+	// provider's default. It takes effect when the pool's machine is next made, for a new pool or one
+	// whose machine was lost; a running machine is never replaced to resize it, and poolMachineSize
+	// shows the size it runs at.
+	PoolMachineCpuVcpus OptFloat64 `json:"poolMachineCpuVcpus"`
+	// Memory in bytes for the pool's own machine, the one that runs its agent, proxy and caches, on a
+	// provider that runs each pool in a machine of its own. It is no discobox's size or default. Only a
+	// provider that can size the pool's machine accepts it; zero leaves it to the provider's default. It
+	// takes effect when the pool's machine is next made, for a new pool or one whose machine was lost; a
+	// running machine is never replaced to resize it, and poolMachineSize shows the size it runs at.
+	PoolMachineMemoryBytes OptInt64 `json:"poolMachineMemoryBytes"`
+	// The size the pool's own machine was made at - the size asked then, or for a machine the server
+	// found already made, what its provider reports of it. Absent where the pool has no machine of its
+	// own, or its machine was made at the provider's default size; a field absent is that field's
+	// default. The machine is asked whole vCPUs, poolMachineCpuVcpus rounded up, and
+	// poolMachineMemoryBytes as it is, so a size asked is waiting for the pool's machine to be made
+	// again where cpus differs from poolMachineCpuVcpus rounded up, or memoryBytes from
+	// poolMachineMemoryBytes, for a field the pool asks.
+	PoolMachineSize OptPoolMachineSize `json:"poolMachineSize"`
 	// Storage for the pool in bytes. Only a provider that acts on it accepts it, and none does today;
 	// zero is unset.
 	StorageBytes int64 `json:"storageBytes"`
@@ -17695,6 +17795,21 @@ func (s *Pool) GetProviderInstanceId() string {
 // GetSandboxOs returns the value of SandboxOs.
 func (s *Pool) GetSandboxOs() OptPoolSandboxOs {
 	return s.SandboxOs
+}
+
+// GetPoolMachineCpuVcpus returns the value of PoolMachineCpuVcpus.
+func (s *Pool) GetPoolMachineCpuVcpus() OptFloat64 {
+	return s.PoolMachineCpuVcpus
+}
+
+// GetPoolMachineMemoryBytes returns the value of PoolMachineMemoryBytes.
+func (s *Pool) GetPoolMachineMemoryBytes() OptInt64 {
+	return s.PoolMachineMemoryBytes
+}
+
+// GetPoolMachineSize returns the value of PoolMachineSize.
+func (s *Pool) GetPoolMachineSize() OptPoolMachineSize {
+	return s.PoolMachineSize
 }
 
 // GetStorageBytes returns the value of StorageBytes.
@@ -17905,6 +18020,21 @@ func (s *Pool) SetProviderInstanceId(val string) {
 // SetSandboxOs sets the value of SandboxOs.
 func (s *Pool) SetSandboxOs(val OptPoolSandboxOs) {
 	s.SandboxOs = val
+}
+
+// SetPoolMachineCpuVcpus sets the value of PoolMachineCpuVcpus.
+func (s *Pool) SetPoolMachineCpuVcpus(val OptFloat64) {
+	s.PoolMachineCpuVcpus = val
+}
+
+// SetPoolMachineMemoryBytes sets the value of PoolMachineMemoryBytes.
+func (s *Pool) SetPoolMachineMemoryBytes(val OptInt64) {
+	s.PoolMachineMemoryBytes = val
+}
+
+// SetPoolMachineSize sets the value of PoolMachineSize.
+func (s *Pool) SetPoolMachineSize(val OptPoolMachineSize) {
+	s.PoolMachineSize = val
 }
 
 // SetStorageBytes sets the value of StorageBytes.
@@ -18478,6 +18608,57 @@ func (s *PoolHostCredentialKey) UnmarshalText(data []byte) error {
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
+}
+
+// The size a pool's own machine was made at.
+// Ref: #/components/schemas/PoolMachineSize
+type PoolMachineSize struct {
+	// Whole vCPUs; absent is the provider's default.
+	Cpus OptInt64 `json:"cpus"`
+	// Memory in bytes; absent is the provider's default.
+	MemoryBytes     OptInt64 `json:"memoryBytes"`
+	AdditionalProps PoolMachineSizeAdditional
+}
+
+// GetCpus returns the value of Cpus.
+func (s *PoolMachineSize) GetCpus() OptInt64 {
+	return s.Cpus
+}
+
+// GetMemoryBytes returns the value of MemoryBytes.
+func (s *PoolMachineSize) GetMemoryBytes() OptInt64 {
+	return s.MemoryBytes
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *PoolMachineSize) GetAdditionalProps() PoolMachineSizeAdditional {
+	return s.AdditionalProps
+}
+
+// SetCpus sets the value of Cpus.
+func (s *PoolMachineSize) SetCpus(val OptInt64) {
+	s.Cpus = val
+}
+
+// SetMemoryBytes sets the value of MemoryBytes.
+func (s *PoolMachineSize) SetMemoryBytes(val OptInt64) {
+	s.MemoryBytes = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *PoolMachineSize) SetAdditionalProps(val PoolMachineSizeAdditional) {
+	s.AdditionalProps = val
+}
+
+type PoolMachineSizeAdditional map[string]jx.Raw
+
+func (s *PoolMachineSizeAdditional) init() PoolMachineSizeAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
 }
 
 // What the pool's own services hold, from the pool container's own cgroup. Excludes the sandboxes,
@@ -34930,6 +35111,20 @@ type UpdatePoolBody struct {
 	MemoryBytes OptInt64 `json:"memoryBytes"`
 	// Pool display name.
 	Name OptString `json:"name"`
+	// VCPUs for the pool's own machine, the one that runs its agent, proxy and caches, on a provider
+	// that runs each pool in a machine of its own; rounded up to a whole vCPU. It is no discobox's size
+	// or default. Only a provider that can size the pool's machine accepts it; zero leaves it to the
+	// provider's default. A change never replaces the running machine; it takes effect when the pool's
+	// machine is next made, and until then poolMachineSize shows the size it still runs at. Recreate the
+	// pool to have it at once.
+	PoolMachineCpuVcpus OptFloat64 `json:"poolMachineCpuVcpus"`
+	// Memory in bytes for the pool's own machine, the one that runs its agent, proxy and caches, on a
+	// provider that runs each pool in a machine of its own. It is no discobox's size or default. Only a
+	// provider that can size the pool's machine accepts it; zero leaves it to the provider's default. A
+	// change never replaces the running machine; it takes effect when the pool's machine is next made,
+	// and until then poolMachineSize shows the size it still runs at. Recreate the pool to have it at
+	// once.
+	PoolMachineMemoryBytes OptInt64 `json:"poolMachineMemoryBytes"`
 	// Storage for the pool in bytes. Only a provider that acts on it accepts it, and none does today;
 	// zero is unset.
 	StorageBytes OptInt64 `json:"storageBytes"`
@@ -34970,6 +35165,16 @@ func (s *UpdatePoolBody) GetName() OptString {
 	return s.Name
 }
 
+// GetPoolMachineCpuVcpus returns the value of PoolMachineCpuVcpus.
+func (s *UpdatePoolBody) GetPoolMachineCpuVcpus() OptFloat64 {
+	return s.PoolMachineCpuVcpus
+}
+
+// GetPoolMachineMemoryBytes returns the value of PoolMachineMemoryBytes.
+func (s *UpdatePoolBody) GetPoolMachineMemoryBytes() OptInt64 {
+	return s.PoolMachineMemoryBytes
+}
+
 // GetStorageBytes returns the value of StorageBytes.
 func (s *UpdatePoolBody) GetStorageBytes() OptInt64 {
 	return s.StorageBytes
@@ -35008,6 +35213,16 @@ func (s *UpdatePoolBody) SetMemoryBytes(val OptInt64) {
 // SetName sets the value of Name.
 func (s *UpdatePoolBody) SetName(val OptString) {
 	s.Name = val
+}
+
+// SetPoolMachineCpuVcpus sets the value of PoolMachineCpuVcpus.
+func (s *UpdatePoolBody) SetPoolMachineCpuVcpus(val OptFloat64) {
+	s.PoolMachineCpuVcpus = val
+}
+
+// SetPoolMachineMemoryBytes sets the value of PoolMachineMemoryBytes.
+func (s *UpdatePoolBody) SetPoolMachineMemoryBytes(val OptInt64) {
+	s.PoolMachineMemoryBytes = val
 }
 
 // SetStorageBytes sets the value of StorageBytes.

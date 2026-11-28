@@ -1957,3 +1957,56 @@ func TestMigrateGivesSandboxesFromBeforeSizesNone(t *testing.T) {
 		t.Fatalf("sandbox from before sizes = %g vCPUs, %d bytes; want none", sb.CPUVCPUs, sb.MemoryBytes)
 	}
 }
+
+// An upgrade gives every pool from before pool machines were sized a machine
+// at its driver's default and no recorded size (ADR 26-11-23-445 §8): the
+// columns are added, and a pool read from before them reads none.
+func TestMigrateGivesPoolsFromBeforePoolMachineSizesNone(t *testing.T) {
+	ctx := context.Background()
+	db, err := database.New(database.Config{
+		Driver: gormdb.DriverSQLite,
+		DSN:    "sqlite3://" + filepath.Join(t.TempDir(), "discobox.db"),
+	})
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Fatalf("close database: %v", err)
+		}
+	})
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("initial migrate: %v", err)
+	}
+	if err := db.Write.Create(&model.User{ID: "user-1"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Write.Create(&model.Project{ID: "project-1", OwnerUserID: "user-1", Name: "Project"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Write.Create(&model.SandboxProviderInstance{ID: "provider-1", ProjectID: "project-1", Type: "archil", Name: "archil"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Write.Create(&model.Pool{ID: "pool-1", ProjectID: "project-1", PoolManifest: model.PoolManifest{Name: "pool-1", ProviderInstanceID: "provider-1", CPUVCPUs: 2}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	// The schema of a server from before pool machines were sized.
+	for _, column := range []string{"pool_machine_cpu_vcpus", "pool_machine_memory_bytes", "pool_machine_size"} {
+		if err := db.Write.Exec("ALTER TABLE pools DROP COLUMN " + column).Error; err != nil {
+			t.Fatalf("drop pools.%s: %v", column, err)
+		}
+	}
+
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("upgrade migrate: %v", err)
+	}
+
+	var pool model.Pool
+	if err := db.Write.First(&pool, "id = ?", "pool-1").Error; err != nil {
+		t.Fatal(err)
+	}
+	if pool.CPUVCPUs != 2 || pool.PoolMachineCPUVCPUs != 0 || pool.PoolMachineMemoryBytes != 0 || pool.PoolMachineSize != nil {
+		t.Fatalf("pool from before = %g vCPUs, machine %g vCPUs, %d bytes, made at %+v; want its own size kept and no machine size",
+			pool.CPUVCPUs, pool.PoolMachineCPUVCPUs, pool.PoolMachineMemoryBytes, pool.PoolMachineSize)
+	}
+}

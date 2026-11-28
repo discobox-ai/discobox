@@ -129,9 +129,12 @@ without a region fails to resolve until the owner replaces it and its pools
 `Definition` also reads whether the driver sizes the machine it makes
 (`machine.Definition.Sizes`): one that does gets `cpuVcpus` and
 `memoryBytes` as its `SizeFields`, so a box's size, or its pool's as their
-default, reaches the engine through the pool agent; one that does not gets
-none, and a size asked of it is refused (ADR 26-11-23-445 §6). At this pin
-archil, boxd and hcs do. The pool's own machine is not sized from them (§5).
+default, reaches the engine through the pool agent, and
+`poolMachineCpuVcpus`/`poolMachineMemoryBytes`, the pool's own machine's,
+but on a local driver, whose pool is an agent process here with no machine
+to size; one that does not gets none, and a size asked of it is refused (ADR
+26-11-23-445 §§6, 8). At this pin archil, boxd and hcs do. The pool's own
+machine is never sized from its boxes' fields (§5), only from its own.
 
 The server reads no driver's environment (ADR 26-11-11-080 §2): a variable a
 linked driver names, set in the server's environment, is warned of at start,
@@ -190,6 +193,18 @@ as ADR 26-10-09-106 §1 places it:
 - `poolMachine` reaches the host through the driver's guest operations
   (`Engine.Guest`: boxd's own API, or disco-vm's guest agent), never through
   the pool agent, for the console's reason ([../DESIGN.md](../DESIGN.md#pool-host-console)).
+- A pool machine is made at the pool's own machine size
+  (`poolMachineCpuVcpus`, rounded up to a whole vCPU, and
+  `poolMachineMemoryBytes`; zero is the driver's default), apart from its
+  boxes' size, and its record keeps the size it was made at (the size asked,
+  or for an adopted machine what its driver reports), which the provider
+  writes on the pool's row as `PoolMachineSize` beside its `HostCredential`
+  (ADR 26-11-23-445 §8). The record of a machine just made is saved at once
+  (`RecordHost`): the pass that makes one seldom reaches it, and a pass that
+  waits saves nothing, so the next would adopt it at the driver's word. A size changed since is shown waiting and applies
+  only when `converge` next makes the machine: nothing replaces a running
+  pool machine, whose root holds its agent's durable state, and no driver
+  resizes one in place.
 - A pool machine is created fresh from the driver's base (ADR 26-10-23-551
   §1), which is the driver's own configuration (`machine.Config.Base`,
   disco-vm ADR 26-11-03-606): the provider's `base`, in the driver's terms

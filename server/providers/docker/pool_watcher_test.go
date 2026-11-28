@@ -388,7 +388,7 @@ func (m *recordingPoolManager) EnrollPool(context.Context, string, string) error
 	return nil
 }
 
-func (m *recordingPoolManager) RecordPoolHost(context.Context, string, model.RawJSON, *model.PoolHostCredential) error {
+func (m *recordingPoolManager) RecordPoolHost(context.Context, string, model.RawJSON, *model.PoolHostCredential, *model.PoolMachineSize) error {
 	return nil
 }
 

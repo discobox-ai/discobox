@@ -22,6 +22,8 @@ import (
 const (
 	sizedType   = "test-sized-vm"    // declares CPU and memory
 	unsizedType = "test-shared-host" // declares nothing
+	// machineType declares CPU and memory, and its pool machine's size.
+	machineType = "test-pool-machine"
 )
 
 func newSizeFixture(t *testing.T) *Service {
@@ -42,6 +44,7 @@ func newSizeFixture(t *testing.T) *Service {
 	for _, provider := range []model.SandboxProviderInstance{
 		{ID: "prov-sized", ProjectID: "project-1", Type: sizedType, Name: "Sized"},
 		{ID: "prov-unsized", ProjectID: "project-1", Type: unsizedType, Name: "Shared"},
+		{ID: "prov-machine", ProjectID: "project-1", Type: machineType, Name: "Machine"},
 	} {
 		if err := appStore.CreateSandboxProviderInstance(ctx, &provider); err != nil {
 			t.Fatalf("create provider %s: %v", provider.ID, err)
@@ -54,6 +57,10 @@ func newSizeFixture(t *testing.T) *Service {
 		SizeFields: []sandbox.SizeField{sandbox.SizeCPU, sandbox.SizeMemory},
 	})
 	manager.RegisterProviderDefinition(unsizedType, sandbox.ProviderDefinition{Name: unsizedType})
+	manager.RegisterProviderDefinition(machineType, sandbox.ProviderDefinition{
+		Name:       machineType,
+		SizeFields: []sandbox.SizeField{sandbox.SizeCPU, sandbox.SizeMemory, sandbox.SizePoolMachineCPU, sandbox.SizePoolMachineMemory},
+	})
 	return NewService(appStore, manager, nil, &recordedDelivery{})
 }
 
@@ -148,4 +155,62 @@ func TestUpdatePoolJudgesOnlyTheFieldsItSets(t *testing.T) {
 	if cleared.MemoryBytes != 0 {
 		t.Fatalf("memory = %d after clearing, want 0", cleared.MemoryBytes)
 	}
+}
+
+// A pool's own machine's size is a size field like any other (ADR
+// 26-11-23-445 §8): stored apart from its boxes' where the provider declares
+// it, changed by an update, and refused, naming the field, where it does
+// not, rather than stored and ignored.
+func TestPoolMachineSizeIsHeldToTheProvidersDeclaration(t *testing.T) {
+	svc := newSizeFixture(t)
+	ctx := context.Background()
+
+	pool, err := svc.CreatePool(ctx, "project-1", services.CreatePoolBody{
+		Name: "machine", ProviderInstanceId: "prov-machine",
+		CpuVcpus:            serverapi.NewOptFloat64(1),
+		PoolMachineCpuVcpus: serverapi.NewOptFloat64(4), PoolMachineMemoryBytes: serverapi.NewOptInt64(8 << 30),
+	})
+	if err != nil {
+		t.Fatalf("CreatePool with a pool machine size: %v", err)
+	}
+	if pool.CPUVCPUs != 1 || pool.MemoryBytes != 0 || pool.PoolMachineCPUVCPUs != 4 || pool.PoolMachineMemoryBytes != 8<<30 {
+		t.Fatalf("pool = %v vCPUs, %d bytes, machine %v vCPUs, %d bytes; want the boxes' and the machine's apart, as set",
+			pool.CPUVCPUs, pool.MemoryBytes, pool.PoolMachineCPUVCPUs, pool.PoolMachineMemoryBytes)
+	}
+	if pool.PoolMachineSize != nil {
+		t.Fatalf("a pool with no machine yet says it runs at %+v", pool.PoolMachineSize)
+	}
+
+	updated, err := svc.UpdatePool(ctx, "project-1", pool.ID, services.UpdatePoolBody{PoolMachineMemoryBytes: serverapi.NewOptInt64(16 << 30)})
+	if err != nil {
+		t.Fatalf("UpdatePool of the pool machine's memory: %v", err)
+	}
+	if updated.PoolMachineCPUVCPUs != 4 || updated.PoolMachineMemoryBytes != 16<<30 {
+		t.Fatalf("updated machine = %v vCPUs, %d bytes; want 4 and 16 GiB", updated.PoolMachineCPUVCPUs, updated.PoolMachineMemoryBytes)
+	}
+	stored, err := svc.store.GetPool(ctx, "project-1", pool.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.PoolMachineMemoryBytes != 16<<30 {
+		t.Fatalf("stored machine memory = %d, want the update saved", stored.PoolMachineMemoryBytes)
+	}
+
+	_, err = svc.CreatePool(ctx, "project-1", services.CreatePoolBody{
+		Name: "sized-machine", ProviderInstanceId: "prov-sized",
+		PoolMachineCpuVcpus: serverapi.NewOptFloat64(4),
+	})
+	requireBadRequest(t, err, "poolMachineCpuVcpus", sizedType, "acts only on cpuVcpus, memoryBytes")
+
+	sized, err := svc.CreatePool(ctx, "project-1", services.CreatePoolBody{Name: "sized-plain", ProviderInstanceId: "prov-sized"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = svc.UpdatePool(ctx, "project-1", sized.ID, services.UpdatePoolBody{PoolMachineMemoryBytes: serverapi.NewOptInt64(8 << 30)})
+	requireBadRequest(t, err, "poolMachineMemoryBytes", sizedType)
+
+	_, err = svc.CreatePool(ctx, "project-1", services.CreatePoolBody{
+		Name: "negative-machine", ProviderInstanceId: "prov-machine", PoolMachineMemoryBytes: serverapi.NewOptInt64(-1),
+	})
+	requireBadRequest(t, err, "poolMachineMemoryBytes", "negative")
 }

@@ -405,15 +405,16 @@ func (r *PoolReconciler) reconcileActive(ctx context.Context, pool *model.Pool, 
 	// Ready/Schedulable/Degraded and RegisteredAt are agent-reported fields,
 	// written by the agent's UpdatePoolStatus over its own HTTP calls, which
 	// can land concurrently with EnsurePool/RepairPool waiting on container
-	// health. Only what the provider writes — RuntimeState and HostCredential —
-	// is safe to copy from the pre-call local object; copying the others would
-	// stomp a registration that already landed in the DB with the stale
-	// pre-call value.
+	// health. Only what the provider writes — RuntimeState, HostCredential
+	// and PoolMachineSize — is safe to copy from the pre-call local object;
+	// copying the others would stomp a registration that already landed in
+	// the DB with the stale pre-call value.
 	current.OutboundProbes = pool.OutboundProbes
 	current.OutboundAppliedRevision = pool.OutboundAppliedRevision
 	current.OutboundRestartRequired = pool.OutboundRestartRequired
 	current.RuntimeState = pool.RuntimeState
 	current.HostCredential = pool.HostCredential
+	current.PoolMachineSize = pool.PoolMachineSize
 	current.ObservedGeneration = generation
 	settledAt := time.Now().UTC()
 	current.ReconciledAt = &settledAt
@@ -599,6 +600,7 @@ func (r *PoolReconciler) reconcileDeleted(ctx context.Context, pool *model.Pool,
 	pool.RevokedAt = &now
 	pool.RuntimeState = nil
 	pool.HostCredential = nil
+	pool.PoolMachineSize = nil
 	pool.ObservedGeneration = generation
 	pool.SetState(model.PoolStateDeleted)
 	pool.ClearFailure()

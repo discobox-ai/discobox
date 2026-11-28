@@ -394,22 +394,29 @@ func Definition(name string) sandbox.ProviderDefinition {
 		Icon:         "server",
 		Description:  def.Description,
 		ConfigFields: append(fields, poolruntime.PoolPolicyConfigFields()...),
-		SizeFields:   sizeFields(def),
+		SizeFields:   sizeFields(def, local),
 	}
 }
 
-// sizeFields are the size fields a provider of the driver acts on: a box's
-// CPU and memory, and its pool's as their default, where disco-vm declares
-// that the driver makes a machine at the size it is given (Definition.Sizes),
-// and none where it does not, so a size asked of that driver is refused
-// rather than made at the driver's default (ADR 26-11-23-445 §6). Which
-// drivers size a machine is disco-vm's to say, next to the code that does;
-// the pool agent's machine runtime passes the box's size to the engine (§5).
-func sizeFields(def machine.Definition) []sandbox.SizeField {
+// sizeFields are the size fields a provider of the driver acts on, where
+// disco-vm declares that the driver makes a machine at the size it is given
+// (Definition.Sizes): a box's CPU and memory, and its pool's as their
+// default, and, on a remote driver, the pool's own machine's (ADR
+// 26-11-23-445 §8). A local driver hosts its pool as an agent process on
+// this server (hostAgent), with no machine of its own to size, so it takes
+// none of those. Where the driver does not size a machine, none at all, so a
+// size asked of it is refused rather than made at the driver's default
+// (§6). Which drivers size a machine is disco-vm's to say, next to the code
+// that does; the pool agent's machine runtime passes the box's size to the
+// engine (§5), and poolMachine.create the pool machine's.
+func sizeFields(def machine.Definition, local bool) []sandbox.SizeField {
 	if !def.Sizes {
 		return nil
 	}
-	return []sandbox.SizeField{sandbox.SizeCPU, sandbox.SizeMemory}
+	if local {
+		return []sandbox.SizeField{sandbox.SizeCPU, sandbox.SizeMemory}
+	}
+	return []sandbox.SizeField{sandbox.SizeCPU, sandbox.SizeMemory, sandbox.SizePoolMachineCPU, sandbox.SizePoolMachineMemory}
 }
 
 // Register registers a provider type for each driver of Types with manager,

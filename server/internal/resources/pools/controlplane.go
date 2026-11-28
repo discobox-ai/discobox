@@ -110,8 +110,8 @@ func (s *ControlPlane) EnrollPool(ctx context.Context, poolID, publicKey string)
 	return err
 }
 
-func (s *ControlPlane) RecordPoolHost(ctx context.Context, poolID string, runtimeState model.RawJSON, credential *model.PoolHostCredential) error {
-	return s.store.RecordPoolHost(ctx, poolID, runtimeState, credential)
+func (s *ControlPlane) RecordPoolHost(ctx context.Context, poolID string, runtimeState model.RawJSON, credential *model.PoolHostCredential, machineSize *model.PoolMachineSize) error {
+	return s.store.RecordPoolHost(ctx, poolID, runtimeState, credential, machineSize)
 }
 
 func (s *ControlPlane) PoolBox(ctx context.Context, platform imagecache.Platform) (sandbox.PoolBox, error) {

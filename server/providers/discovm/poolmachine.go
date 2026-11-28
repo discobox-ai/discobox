@@ -160,6 +160,13 @@ type poolRuntimeState struct {
 	// its listener with, without its token, on a driver whose URLs answer
 	// only one (ADR 26-11-16-619 §2). Absent is none placed.
 	SandboxEdge *sandboxEdgeRecord `json:"sandboxEdge,omitempty"`
+	// MachineSize is the size the machine was made at (ADR 26-11-23-445 §8):
+	// the size the pool asked when this server made it, or the one its
+	// driver reports for a machine it adopted. Nothing replaces a machine
+	// whose size differs from the pool's now; this is what the pool's read
+	// says it runs at, so a size asked since shows as waiting. Zero is the
+	// driver's default, or a machine made before pool machines were sized.
+	MachineSize model.PoolMachineSize `json:"machineSize,omitzero"`
 }
 
 func decodeRuntimeState(pool *model.Pool) poolRuntimeState {
@@ -363,8 +370,27 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 			steps.Step(ctx, "started the pool's machine", "machine", inst.ID)
 			// create ran the driver's Check, so its limit is read.
 			record.MaxMachines, record.LimitCheckedAt = machineLimit(h.engine.Driver.Capabilities()), time.Now()
+			record.MachineSize = pool.AskedPoolMachineSize()
+			// Saved now, not when the pass settles: a fresh machine is
+			// seldom reachable yet, and a pass that waits on it saves
+			// nothing, so the next would adopt the machine without knowing
+			// the size it was made at.
+			record.Instance, record.MachinePool = inst.ID, scope
+			if err := h.writeState(pool, record); err != nil {
+				return err
+			}
+			if err := maker.RecordHost(ctx, pool.RuntimeState, pool.HostCredential, pool.PoolMachineSize); err != nil {
+				return fmt.Errorf("save pool %s's machine record: %w", pool.ID, err)
+			}
+			saved = slices.Clone(pool.RuntimeState)
 		}
 		made = true
+	}
+	if record.Instance != inst.ID {
+		// A machine adopted under the pool's name was made at a size this
+		// record never held: what its driver reports of it is all there is
+		// to say (§8).
+		record.MachineSize = reportedMachineSize(inst)
 	}
 	record.Instance, record.MachinePool = inst.ID, scope
 	if err := h.writeState(pool, record); err != nil {
@@ -416,7 +442,7 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 		return errors.Join(err, werr)
 	}
 	if !bytes.Equal(pool.RuntimeState, saved) {
-		if rerr := maker.RecordHost(ctx, pool.RuntimeState, pool.HostCredential); rerr != nil {
+		if rerr := maker.RecordHost(ctx, pool.RuntimeState, pool.HostCredential, pool.PoolMachineSize); rerr != nil {
 			return errors.Join(err, fmt.Errorf("save pool %s's key record: %w", pool.ID, rerr))
 		}
 	}
@@ -612,8 +638,14 @@ func (h *poolMachine) create(ctx context.Context, pool *model.Pool, scope string
 	// told by bootCtx's error.
 	bootCtx, cancel := context.WithTimeout(ctx, poolStartTimeout)
 	defer cancel()
+	// Made at the pool's own machine's size, apart from its boxes' (ADR
+	// 26-11-23-445 §8); zero is the driver's default. A driver that does not
+	// size a machine is never asked one: its provider declares no such field,
+	// so the pool service refused it.
+	size := pool.AskedPoolMachineSize()
 	inst, err := h.engine.Create(bootCtx, engine.CreateOptions{
 		Name: scope, Networks: networks,
+		CPUs: size.CPUs, Memory: uint64(size.MemoryBytes),
 		URLs:  machine.URLRequests{Ingress: machine.URLRequest{Mode: machine.URLOn, Strict: true}},
 		Start: &engine.StartOptions{Timeout: poolStartTimeout},
 	})
@@ -848,7 +880,18 @@ func (h *poolMachine) writeState(pool *model.Pool, record poolRuntimeState) erro
 	}
 	pool.RuntimeState = state
 	pool.HostCredential = h.keys.hostCredential(record.Key)
+	pool.PoolMachineSize = nil
+	if record.MachineSize != (model.PoolMachineSize{}) {
+		size := record.MachineSize
+		pool.PoolMachineSize = &size
+	}
 	return nil
+}
+
+// reportedMachineSize is a machine's size as its driver reports it; zero
+// where the driver does not say.
+func reportedMachineSize(inst engine.Instance) model.PoolMachineSize {
+	return model.PoolMachineSize{CPUs: inst.CPUs, MemoryBytes: int64(inst.Memory)}
 }
 
 // markStarted is a pool whose machine was just made or started: its agent has

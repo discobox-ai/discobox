@@ -52,6 +52,12 @@ const (
 	SizeMemory SizeField = "memoryBytes"
 	// SizeStorage is a pool's alone.
 	SizeStorage SizeField = "storageBytes"
+	// SizePoolMachineCPU and SizePoolMachineMemory are a pool's alone: the
+	// size of the machine of its own that runs its agent, proxy and caches,
+	// on a provider that runs each pool in one, and no box's (ADR
+	// 26-11-23-445 §8).
+	SizePoolMachineCPU    SizeField = "poolMachineCpuVcpus"
+	SizePoolMachineMemory SizeField = "poolMachineMemoryBytes"
 )
 
 // ProviderDefinition describes a registered provider driver.
@@ -63,7 +69,8 @@ type ProviderDefinition struct {
 
 	// SizeFields lists the size fields this provider acts on: CPU and memory
 	// for a box and as its pool's default (no provider acts on one and not
-	// the other), and the pool-only fields it declares. A box or a pool on
+	// the other), and the pool-only fields it declares (storage, and its
+	// pool machine's size). A box or a pool on
 	// the provider may set only these; the sandbox and pool services refuse
 	// any other non-zero field, so a size is never accepted and then
 	// silently ignored (ADR 26-11-23-445 §6). Empty means the provider acts

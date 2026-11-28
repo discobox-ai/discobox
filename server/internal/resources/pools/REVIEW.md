@@ -38,7 +38,12 @@
   this package's `DESIGN.md`, and `server/internal/store/DESIGN.md` where it
   is a narrow store write: a mid-pass save of the provider's record
   (`RecordPoolHost`) once left the table naming the reconciler its only
-  writer.
+  writer. A column `RecordPoolHost` saves (`runtime_state`,
+  `host_credential`, `pool_machine_size`) is named in that table's row, in
+  `server/internal/store/DESIGN.md`'s ownership bullet, and in both of the
+  store's generation-guarded column lists (the reconciler's writes it, the
+  intent write leaves it out). Why: `PoolMachineSize` was added to the
+  store and the reconciler but not to either doc, the same miss twice.
 - Display state a pass writes on the attempt (`PoolBootstrap.Waiting`) is
   cleared by the pass that ends it, not only by progress: a pass can get
   past a wait and report no evidence, and an expiry would then blame the

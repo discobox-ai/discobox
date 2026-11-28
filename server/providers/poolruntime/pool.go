@@ -31,11 +31,11 @@ type PoolMaker interface {
 	// identity`), as the pool's identity: what the box fetches its bundles
 	// with, and its agent signs with, from then on.
 	Enroll(ctx context.Context, publicKey string) error
-	// RecordHost saves runtimeState and credential, what the provider
+	// RecordHost saves runtimeState, credential and machineSize, what the provider
 	// records of the pool's host, on the pool's row now rather than when the
 	// pass settles (PoolManager.RecordPoolHost): the agent the pass starts
 	// may ask for what they name before then.
-	RecordHost(ctx context.Context, runtimeState model.RawJSON, credential *model.PoolHostCredential) error
+	RecordHost(ctx context.Context, runtimeState model.RawJSON, credential *model.PoolHostCredential, machineSize *model.PoolMachineSize) error
 }
 
 // poolMaker is the PoolMaker of one pool, over the control plane.
@@ -95,8 +95,8 @@ func (m *poolMaker) Box(ctx context.Context, platform imagecache.Platform) (sand
 	return m.manager.PoolBox(ctx, platform)
 }
 
-func (m *poolMaker) RecordHost(ctx context.Context, runtimeState model.RawJSON, credential *model.PoolHostCredential) error {
-	return m.manager.RecordPoolHost(ctx, m.pool.ID, runtimeState, credential)
+func (m *poolMaker) RecordHost(ctx context.Context, runtimeState model.RawJSON, credential *model.PoolHostCredential, machineSize *model.PoolMachineSize) error {
+	return m.manager.RecordPoolHost(ctx, m.pool.ID, runtimeState, credential, machineSize)
 }
 
 func (m *poolMaker) Enroll(ctx context.Context, publicKey string) error {
