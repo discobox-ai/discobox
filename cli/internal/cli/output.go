@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"sort"
 	"strconv"
@@ -470,6 +471,9 @@ func (a *App) writePool(cmd *cobra.Command, pool *apimodel.Pool) error {
 	fmt.Fprintf(tw, "CPU\t%s\n", formatPoolCPU(pool.CpuVcpus))
 	fmt.Fprintf(tw, "MEMORY\t%s\n", formatPoolBytes(pool.MemoryBytes))
 	fmt.Fprintf(tw, "STORAGE\t%s\n", formatPoolBytes(pool.StorageBytes))
+	if machine, ok := formatPoolMachine(*pool); ok {
+		fmt.Fprintf(tw, "POOL MACHINE\t%s\n", machine)
+	}
 	// A pool made before pools named their OS hosts linux.
 	fmt.Fprintf(tw, "SANDBOX OS\t%s\n", pool.SandboxOs.Or(apiclientgen.PoolSandboxOsLinux))
 	fmt.Fprintf(tw, "STATE\t%s\n", pool.State)
@@ -588,6 +592,48 @@ func formatPoolBytes(value int64) string {
 		return "host"
 	}
 	return formatBytes(value)
+}
+
+// formatPoolMachine says the size a pool asks of its own machine and the
+// size that machine was made at, comparing them as the API's poolMachineSize
+// says to: vCPUs rounded up to whole ones, memory as it is, on a provider that runs each pool in one
+// (ADR 26-11-23-445 §8). A size asked that the machine does not run at is
+// waiting for the pool's next machine, since a running one is never replaced
+// to resize it, and says so. False is a pool that asks no size and whose
+// server records none: one on any other provider, or at the default.
+func formatPoolMachine(pool apimodel.Pool) (string, bool) {
+	var askedCPUs int64
+	if cpus := pool.PoolMachineCpuVcpus.Or(0); cpus > 0 {
+		askedCPUs = int64(math.Ceil(cpus))
+	}
+	askedMemory := max(pool.PoolMachineMemoryBytes.Or(0), 0)
+	running, made := pool.PoolMachineSize.Get()
+	if askedCPUs == 0 && askedMemory == 0 && !made {
+		return "", false
+	}
+	runCPUs, runMemory := running.Cpus.Or(0), running.MemoryBytes.Or(0)
+	asked := formatPoolMachineSize(askedCPUs, askedMemory)
+	runs := formatPoolMachineSize(runCPUs, runMemory)
+	switch {
+	case (askedCPUs > 0 && runCPUs != askedCPUs) || (askedMemory > 0 && runMemory != askedMemory):
+		return asked + "; runs at " + runs + " until the pool's machine is next made (recreate the pool to have it now)", true
+	case runs != asked:
+		return asked + "; runs at " + runs, true
+	}
+	return asked, true
+}
+
+// formatPoolMachineSize renders a pool machine's vCPUs and memory, where zero
+// is the provider's default.
+func formatPoolMachineSize(cpus, memoryBytes int64) string {
+	cpu, memory := "default vCPUs", "default memory"
+	if cpus > 0 {
+		cpu = fmt.Sprintf("%d vCPU", cpus)
+	}
+	if memoryBytes > 0 {
+		memory = formatBytes(memoryBytes) + " memory"
+	}
+	return cpu + ", " + memory
 }
 
 // formatPoolCapacity renders agent-reported available capacity.

@@ -2444,6 +2444,8 @@ discobox admin pool create NAME [flags]
 | --help, -h | bool | false | help for create Value when passed without an argument: true. |
 | --memory | size |  | On providers that size one VM per pool, the VM's memory, such as 8g or 512m, which its discoboxes share; on other providers that size discoboxes, each one's default memory, which its own --memory overrides (0 = the provider's and host's default VM, and no limit on a discobox) |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --pool-machine-cpu-vcpus | float64 | 0 | On providers that run each pool in a machine of its own, that machine's vCPUs, rounded up to a whole one: it runs the pool's agent, proxy and caches, and no discobox. A change takes effect when the pool's machine is next made, never by replacing a running one; recreate the pool to have it at once (0 = the provider's default) |
+| --pool-machine-memory | size |  | On providers that run each pool in a machine of its own, that machine's memory, such as 8g or 512m: it runs the pool's agent, proxy and caches, and no discobox. A change takes effect when the pool's machine is next made, never by replacing a running one; recreate the pool to have it at once (0 = the provider's default) |
 | --provider | string |  | Backing provider instance, by name or ID (required) |
 | --sandbox-os | string | linux | The OS the pool's discoboxes run: linux, or darwin on a VM provider whose driver boots macOS. It cannot change after the pool is created |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a registered server's name; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
@@ -2710,6 +2712,8 @@ discobox admin pool update POOL [flags]
 | --memory | size |  | On providers that size one VM per pool, the VM's memory, such as 8g or 512m, which its discoboxes share; on other providers that size discoboxes, each one's default memory, which its own --memory overrides (0 = the provider's and host's default VM, and no limit on a discobox) |
 | --name | string |  | Pool display name |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --pool-machine-cpu-vcpus | float64 | 0 | On providers that run each pool in a machine of its own, that machine's vCPUs, rounded up to a whole one: it runs the pool's agent, proxy and caches, and no discobox. A change takes effect when the pool's machine is next made, never by replacing a running one; recreate the pool to have it at once (0 = the provider's default) |
+| --pool-machine-memory | size |  | On providers that run each pool in a machine of its own, that machine's memory, such as 8g or 512m: it runs the pool's agent, proxy and caches, and no discobox. A change takes effect when the pool's machine is next made, never by replacing a running one; recreate the pool to have it at once (0 = the provider's default) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a registered server's name; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --storage | size |  | Storage for the pool, such as 100g; no provider accepts it today (0 = unset) |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |

@@ -218,8 +218,14 @@ func (a *App) writePoolResources(cmd *cobra.Command, pool *apimodel.Pool, sandbo
 		return writeTerminalSafeJSON(cmd.OutOrStdout(), poolResourcesJSON(pool, sandboxes))
 	}
 	out := cmd.OutOrStdout()
+	// The size of the pool's own machine is the provider's record, not the
+	// agent's report, so it is said whether or not the agent has reported.
+	machine, sized := formatPoolMachine(*pool)
 	report, reported := poolResourceReport(pool)
 	if !reported {
+		if sized {
+			fmt.Fprintf(out, "POOL MACHINE  %s\n", machine)
+		}
 		// A pool that has not reported is not an idle pool. Saying so beats a
 		// table of zeroes that reads like a measurement.
 		fmt.Fprintf(out, "%s (%s) has not reported resource usage yet.\n", pool.ID, pool.Name)
@@ -230,6 +236,9 @@ func (a *App) writePoolResources(cmd *cobra.Command, pool *apimodel.Pool, sandbo
 	fmt.Fprintf(out, "POOL %s  %s   reported %s\n\n", pool.ID, pool.Name, formatAge(report.ReportedAt))
 
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	if sized {
+		fmt.Fprintf(tw, "POOL MACHINE\t%s\n", machine)
+	}
 	fmt.Fprintf(tw, "CPU\t%s\n", formatPoolCPULine(report.CPU))
 	fmt.Fprintf(tw, "MEMORY\t%s\n", formatPoolMemoryLine(report.Memory))
 	fmt.Fprintf(tw, "DISK\t%s\n", formatFilesystemLine(report.Storage))
@@ -799,6 +808,17 @@ func poolResourcesJSON(pool *apimodel.Pool, sandboxes []apimodel.Sandbox) map[st
 	// and fail on the unset ones.
 	if report, ok := poolResourceReport(pool); ok {
 		out["resources"] = &report
+	}
+	// The pool's own machine's size asked and the size it was made at,
+	// under the names and in the shape the pool's read carries them.
+	if cpus, ok := pool.PoolMachineCpuVcpus.Get(); ok {
+		out["poolMachineCpuVcpus"] = cpus
+	}
+	if memory, ok := pool.PoolMachineMemoryBytes.Get(); ok {
+		out["poolMachineMemoryBytes"] = memory
+	}
+	if size, ok := pool.PoolMachineSize.Get(); ok {
+		out["poolMachineSize"] = &size
 	}
 	entries := make([]map[string]any, 0, len(sandboxes))
 	for _, row := range rankSandboxRows(sandboxes) {

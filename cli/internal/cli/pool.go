@@ -18,6 +18,10 @@ type poolOptions struct {
 	cpuVCPUs float64
 	memory   byteSizeFlag
 	storage  byteSizeFlag
+	// poolMachineCPUVCPUs and poolMachineMemory size the pool's own machine
+	// on a provider that runs each pool in one (ADR 26-11-23-445 §8).
+	poolMachineCPUVCPUs float64
+	poolMachineMemory   byteSizeFlag
 	// disableAgentEndpointTLS has the pool reach its sandboxes' agents over
 	// plain HTTP rather than TLS (ADR 26-10-29-481 §3).
 	disableAgentEndpointTLS bool
@@ -133,6 +137,12 @@ time and cannot be moved.`, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Comm
 		if cmd.Flags().Changed("storage") {
 			body.SetStorageBytes(apiclientgen.NewOptInt64(opts.storage.bytes))
 		}
+		if cmd.Flags().Changed("pool-machine-cpu-vcpus") {
+			body.SetPoolMachineCpuVcpus(apiclientgen.NewOptFloat64(opts.poolMachineCPUVCPUs))
+		}
+		if cmd.Flags().Changed("pool-machine-memory") {
+			body.SetPoolMachineMemoryBytes(apiclientgen.NewOptInt64(opts.poolMachineMemory.bytes))
+		}
 		if cmd.Flags().Changed("disable-agent-endpoint-tls") {
 			body.SetDisableAgentEndpointTls(apiclientgen.NewOptBool(opts.disableAgentEndpointTLS))
 		}
@@ -192,6 +202,12 @@ included. A build's own base-image pulls are not filtered by any level.
 		}
 		if cmd.Flags().Changed("storage") {
 			body.SetStorageBytes(apiclientgen.NewOptInt64(opts.storage.bytes))
+		}
+		if cmd.Flags().Changed("pool-machine-cpu-vcpus") {
+			body.SetPoolMachineCpuVcpus(apiclientgen.NewOptFloat64(opts.poolMachineCPUVCPUs))
+		}
+		if cmd.Flags().Changed("pool-machine-memory") {
+			body.SetPoolMachineMemoryBytes(apiclientgen.NewOptInt64(opts.poolMachineMemory.bytes))
 		}
 		if cmd.Flags().Changed("disable-agent-endpoint-tls") {
 			body.SetDisableAgentEndpointTls(apiclientgen.NewOptBool(opts.disableAgentEndpointTLS))
@@ -311,6 +327,8 @@ func addPoolAttributeFlags(cmd *cobra.Command, opts *poolOptions) {
 	cmd.Flags().Float64Var(&opts.cpuVCPUs, "cpu-vcpus", 0, "On providers that size one VM per pool, the VM's vCPUs, which its discoboxes share; on other providers that size discoboxes, each one's default vCPUs, which its own --cpu-vcpus overrides (0 = the provider's and host's default VM, and no limit on a discobox)")
 	cmd.Flags().Var(&opts.memory, "memory", "On providers that size one VM per pool, the VM's memory, such as 8g or 512m, which its discoboxes share; on other providers that size discoboxes, each one's default memory, which its own --memory overrides (0 = the provider's and host's default VM, and no limit on a discobox)")
 	cmd.Flags().Var(&opts.storage, "storage", "Storage for the pool, such as 100g; no provider accepts it today (0 = unset)")
+	cmd.Flags().Float64Var(&opts.poolMachineCPUVCPUs, "pool-machine-cpu-vcpus", 0, "On providers that run each pool in a machine of its own, that machine's vCPUs, rounded up to a whole one: it runs the pool's agent, proxy and caches, and no discobox. A change takes effect when the pool's machine is next made, never by replacing a running one; recreate the pool to have it at once (0 = the provider's default)")
+	cmd.Flags().Var(&opts.poolMachineMemory, "pool-machine-memory", "On providers that run each pool in a machine of its own, that machine's memory, such as 8g or 512m: it runs the pool's agent, proxy and caches, and no discobox. A change takes effect when the pool's machine is next made, never by replacing a running one; recreate the pool to have it at once (0 = the provider's default)")
 	cmd.Flags().BoolVar(&opts.disableAgentEndpointTLS, "disable-agent-endpoint-tls", false, "Reach the pool's discoboxes' agents over plain HTTP instead of TLS; a discobox takes a change when its box is next made (a VM discobox at its next start, a container when it is replaced)")
 }
 
