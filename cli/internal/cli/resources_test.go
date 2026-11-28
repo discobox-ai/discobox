@@ -209,6 +209,28 @@ func TestPoolResourcesJSONCarriesTheReportedShape(t *testing.T) {
 	}
 }
 
+// A pool's own machine's size is in the JSON under the pool read's own names
+// and shape, and in the table, whether or not its agent has reported.
+func TestPoolResourcesShowsThePoolMachine(t *testing.T) {
+	sized := strings.Replace(poolWithResources, `"storageBytes":0,`,
+		`"storageBytes":0,"poolMachineCpuVcpus":4,"poolMachineMemoryBytes":8589934592,"poolMachineSize":{"cpus":4,"memoryBytes":8589934592},`, 1)
+	server := completionServer(t, map[string]string{
+		"/projects/project-1/pools":        `{"pools":[` + sized + `]}`,
+		"/projects/project-1/pools/pool-1": sized,
+		"/projects/project-1/sandboxes":    `{"sandboxes":[]}`,
+	})
+	out := runCLI(t, server.URL, "--output", "json", "admin", "pool", "resources", "pool-1")
+	for _, want := range []string{`"poolMachineCpuVcpus": 4`, `"poolMachineMemoryBytes": 8589934592`, `"poolMachineSize": {`, `"cpus": 4`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("json output missing %q:\n%s", want, out)
+		}
+	}
+	out = runCLI(t, server.URL, "admin", "pool", "resources", "pool-1")
+	if !strings.Contains(out, "POOL MACHINE  4 vCPU, 8.0GiB memory") {
+		t.Errorf("table without the pool machine's size:\n%s", out)
+	}
+}
+
 func TestFormatAgeReadsAsElapsed(t *testing.T) {
 	if got := formatAge(time.Time{}); got != "never" {
 		t.Errorf("zero time = %q, want never", got)
