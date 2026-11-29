@@ -618,7 +618,7 @@ func (s *Service) ReconcilePool(ctx context.Context, projectID, poolID string) (
 	if err := s.pools.SchedulePoolReconciliation(ctx, pool.ProjectID, pool.ID); err != nil {
 		return nil, err
 	}
-	return s.store.GetPool(ctx, pool.ProjectID, pool.ID)
+	return s.GetPool(ctx, pool.ProjectID, pool.ID)
 }
 
 // AuthorizePoolSandboxStart is read under the pool's power lock, immediately

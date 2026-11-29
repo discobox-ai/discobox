@@ -1227,13 +1227,19 @@ type CreatePoolBody struct {
 	DisableAgentEndpointTls OptBool `json:"disableAgentEndpointTls"`
 	// On a provider that sizes one VM per pool from it, that VM's vCPUs, which every discobox of the
 	// pool shares; on any other provider that acts on a size, the default vCPUs of each discobox, which
-	// a discobox's own cpuVcpus overrides. Only a provider that acts on a size accepts it; zero leaves a
-	// pool VM to the provider's configuration, then the host, and sets no default (a discobox is then
-	// not limited unless it asks for a size). A change to the default reaches discoboxes made after it.
+	// a discobox's own cpuVcpus overrides. On a provider that runs each pool in a machine of its own, it
+	// also sizes that machine where poolMachineCpuVcpus is unset; set poolMachineCpuVcpus to keep the
+	// pool's machine smaller than its discoboxes, and a change reaches that machine only when it is next
+	// made. Only a provider that acts on a size accepts it; zero leaves a pool VM to the provider's
+	// configuration, then the host, and sets no default (a discobox is then not limited unless it asks
+	// for a size). A change to the default reaches discoboxes made after it.
 	CpuVcpus OptFloat64 `json:"cpuVcpus"`
 	// On a provider that sizes one VM per pool from it, that VM's memory in bytes, which every discobox
 	// of the pool shares; on any other provider that acts on a size, the default memory of each discobox,
-	//  which a discobox's own memoryBytes overrides. Only a provider that acts on a size accepts it;
+	//  which a discobox's own memoryBytes overrides. On a provider that runs each pool in a machine of
+	// its own, it also sizes that machine where poolMachineMemoryBytes is unset; set
+	// poolMachineMemoryBytes to keep the pool's machine smaller than its discoboxes, and a change
+	// reaches that machine only when it is next made. Only a provider that acts on a size accepts it;
 	// zero leaves a pool VM to the provider's configuration, then the host, and sets no default (a
 	// discobox is then not limited unless it asks for a size). A change to the default reaches
 	// discoboxes made after it.
@@ -1248,15 +1254,16 @@ type CreatePoolBody struct {
 	// VCPUs for the pool's own machine, the one that runs its agent, proxy and caches, on a provider
 	// that runs each pool in a machine of its own; rounded up to a whole vCPU. It is no discobox's size
 	// or default. Only a provider that can size the pool's machine accepts it; zero leaves it to the
-	// provider's default. It takes effect when the pool's machine is next made, for a new pool or one
-	// whose machine was lost; a running machine is never replaced to resize it, and poolMachineSize
-	// shows the size it runs at.
+	// pool's own cpuVcpus where the pool sets one, and to the provider's default otherwise. It takes
+	// effect when the pool's machine is next made, for a new pool or one whose machine was lost; a
+	// running machine is never replaced to resize it, and poolMachineSize shows the size it runs at.
 	PoolMachineCpuVcpus OptFloat64 `json:"poolMachineCpuVcpus"`
 	// Memory in bytes for the pool's own machine, the one that runs its agent, proxy and caches, on a
 	// provider that runs each pool in a machine of its own. It is no discobox's size or default. Only a
-	// provider that can size the pool's machine accepts it; zero leaves it to the provider's default. It
-	// takes effect when the pool's machine is next made, for a new pool or one whose machine was lost; a
-	// running machine is never replaced to resize it, and poolMachineSize shows the size it runs at.
+	// provider that can size the pool's machine accepts it; zero leaves it to the pool's own memoryBytes
+	// where the pool sets one, and to the provider's default otherwise. It takes effect when the pool's
+	// machine is next made, for a new pool or one whose machine was lost; a running machine is never
+	// replaced to resize it, and poolMachineSize shows the size it runs at.
 	PoolMachineMemoryBytes OptInt64 `json:"poolMachineMemoryBytes"`
 	// Storage for the pool in bytes. Only a provider that acts on it accepts it, and none does today;
 	// zero is unset.
@@ -17600,9 +17607,12 @@ type Pool struct {
 	DisableAgentEndpointTls OptBool `json:"disableAgentEndpointTls"`
 	// On a provider that sizes one VM per pool from it, that VM's vCPUs, which every discobox of the
 	// pool shares; on any other provider that acts on a size, the default vCPUs of each discobox, which
-	// a discobox's own cpuVcpus overrides. Only a provider that acts on a size accepts it; zero leaves a
-	// pool VM to the provider's configuration, then the host, and sets no default (a discobox is then
-	// not limited unless it asks for a size). A change to the default reaches discoboxes made after it.
+	// a discobox's own cpuVcpus overrides. On a provider that runs each pool in a machine of its own, it
+	// also sizes that machine where poolMachineCpuVcpus is unset; set poolMachineCpuVcpus to keep the
+	// pool's machine smaller than its discoboxes, and a change reaches that machine only when it is next
+	// made. Only a provider that acts on a size accepts it; zero leaves a pool VM to the provider's
+	// configuration, then the host, and sets no default (a discobox is then not limited unless it asks
+	// for a size). A change to the default reaches discoboxes made after it.
 	CpuVcpus float64 `json:"cpuVcpus"`
 	// Creation timestamp.
 	CreatedAt time.Time `json:"createdAt"`
@@ -17613,7 +17623,10 @@ type Pool struct {
 	ImageKind OptString `json:"imageKind"`
 	// On a provider that sizes one VM per pool from it, that VM's memory in bytes, which every discobox
 	// of the pool shares; on any other provider that acts on a size, the default memory of each discobox,
-	//  which a discobox's own memoryBytes overrides. Only a provider that acts on a size accepts it;
+	//  which a discobox's own memoryBytes overrides. On a provider that runs each pool in a machine of
+	// its own, it also sizes that machine where poolMachineMemoryBytes is unset; set
+	// poolMachineMemoryBytes to keep the pool's machine smaller than its discoboxes, and a change
+	// reaches that machine only when it is next made. Only a provider that acts on a size accepts it;
 	// zero leaves a pool VM to the provider's configuration, then the host, and sets no default (a
 	// discobox is then not limited unless it asks for a size). A change to the default reaches
 	// discoboxes made after it.
@@ -17637,24 +17650,31 @@ type Pool struct {
 	// VCPUs for the pool's own machine, the one that runs its agent, proxy and caches, on a provider
 	// that runs each pool in a machine of its own; rounded up to a whole vCPU. It is no discobox's size
 	// or default. Only a provider that can size the pool's machine accepts it; zero leaves it to the
-	// provider's default. It takes effect when the pool's machine is next made, for a new pool or one
-	// whose machine was lost; a running machine is never replaced to resize it, and poolMachineSize
-	// shows the size it runs at.
+	// pool's own cpuVcpus where the pool sets one, and to the provider's default otherwise. It takes
+	// effect when the pool's machine is next made, for a new pool or one whose machine was lost; a
+	// running machine is never replaced to resize it, and poolMachineSize shows the size it runs at.
 	PoolMachineCpuVcpus OptFloat64 `json:"poolMachineCpuVcpus"`
 	// Memory in bytes for the pool's own machine, the one that runs its agent, proxy and caches, on a
 	// provider that runs each pool in a machine of its own. It is no discobox's size or default. Only a
-	// provider that can size the pool's machine accepts it; zero leaves it to the provider's default. It
-	// takes effect when the pool's machine is next made, for a new pool or one whose machine was lost; a
-	// running machine is never replaced to resize it, and poolMachineSize shows the size it runs at.
+	// provider that can size the pool's machine accepts it; zero leaves it to the pool's own memoryBytes
+	// where the pool sets one, and to the provider's default otherwise. It takes effect when the pool's
+	// machine is next made, for a new pool or one whose machine was lost; a running machine is never
+	// replaced to resize it, and poolMachineSize shows the size it runs at.
 	PoolMachineMemoryBytes OptInt64 `json:"poolMachineMemoryBytes"`
 	// The size the pool's own machine was made at - the size asked then, or for a machine the server
 	// found already made, what its provider reports of it. Absent where the pool has no machine of its
 	// own, or its machine was made at the provider's default size; a field absent is that field's
-	// default. The machine is asked whole vCPUs, poolMachineCpuVcpus rounded up, and
-	// poolMachineMemoryBytes as it is, so a size asked is waiting for the pool's machine to be made
-	// again where cpus differs from poolMachineCpuVcpus rounded up, or memoryBytes from
-	// poolMachineMemoryBytes, for a field the pool asks.
+	// default. A size asked (poolMachineAskedSize) is waiting for the pool's machine to be made again
+	// where a field it asks (one it does not leave to the provider's default) differs from this one's.
 	PoolMachineSize OptPoolMachineSize `json:"poolMachineSize"`
+	// The size the pool asks of its own machine, field by field - poolMachineCpuVcpus rounded up to a
+	// whole vCPU, or where that is unset the pool's cpuVcpus rounded up; poolMachineMemoryBytes, or
+	// where that is unset the pool's memoryBytes. A field absent asks the provider's default, and an
+	// empty object asks it for both. Present only where the pool's provider runs it in a machine of its
+	// own, and on the pool's own reads, not on the pool a discobox's read carries. It reaches the
+	// machine when the machine is next made, and is waiting until then where a field it asks differs
+	// from poolMachineSize.
+	PoolMachineAskedSize OptPoolMachineSize `json:"poolMachineAskedSize"`
 	// Storage for the pool in bytes. Only a provider that acts on it accepts it, and none does today;
 	// zero is unset.
 	StorageBytes int64 `json:"storageBytes"`
@@ -17810,6 +17830,11 @@ func (s *Pool) GetPoolMachineMemoryBytes() OptInt64 {
 // GetPoolMachineSize returns the value of PoolMachineSize.
 func (s *Pool) GetPoolMachineSize() OptPoolMachineSize {
 	return s.PoolMachineSize
+}
+
+// GetPoolMachineAskedSize returns the value of PoolMachineAskedSize.
+func (s *Pool) GetPoolMachineAskedSize() OptPoolMachineSize {
+	return s.PoolMachineAskedSize
 }
 
 // GetStorageBytes returns the value of StorageBytes.
@@ -18035,6 +18060,11 @@ func (s *Pool) SetPoolMachineMemoryBytes(val OptInt64) {
 // SetPoolMachineSize sets the value of PoolMachineSize.
 func (s *Pool) SetPoolMachineSize(val OptPoolMachineSize) {
 	s.PoolMachineSize = val
+}
+
+// SetPoolMachineAskedSize sets the value of PoolMachineAskedSize.
+func (s *Pool) SetPoolMachineAskedSize(val OptPoolMachineSize) {
+	s.PoolMachineAskedSize = val
 }
 
 // SetStorageBytes sets the value of StorageBytes.
@@ -18610,7 +18640,7 @@ func (s *PoolHostCredentialKey) UnmarshalText(data []byte) error {
 	}
 }
 
-// The size a pool's own machine was made at.
+// The size of a pool's own machine, made at or asked.
 // Ref: #/components/schemas/PoolMachineSize
 type PoolMachineSize struct {
 	// Whole vCPUs; absent is the provider's default.
@@ -35098,13 +35128,19 @@ type UpdatePoolBody struct {
 	DisableAgentEndpointTls OptBool `json:"disableAgentEndpointTls"`
 	// On a provider that sizes one VM per pool from it, that VM's vCPUs, which every discobox of the
 	// pool shares; on any other provider that acts on a size, the default vCPUs of each discobox, which
-	// a discobox's own cpuVcpus overrides. Only a provider that acts on a size accepts it; zero leaves a
-	// pool VM to the provider's configuration, then the host, and sets no default (a discobox is then
-	// not limited unless it asks for a size). A change to the default reaches discoboxes made after it.
+	// a discobox's own cpuVcpus overrides. On a provider that runs each pool in a machine of its own, it
+	// also sizes that machine where poolMachineCpuVcpus is unset; set poolMachineCpuVcpus to keep the
+	// pool's machine smaller than its discoboxes, and a change reaches that machine only when it is next
+	// made. Only a provider that acts on a size accepts it; zero leaves a pool VM to the provider's
+	// configuration, then the host, and sets no default (a discobox is then not limited unless it asks
+	// for a size). A change to the default reaches discoboxes made after it.
 	CpuVcpus OptFloat64 `json:"cpuVcpus"`
 	// On a provider that sizes one VM per pool from it, that VM's memory in bytes, which every discobox
 	// of the pool shares; on any other provider that acts on a size, the default memory of each discobox,
-	//  which a discobox's own memoryBytes overrides. Only a provider that acts on a size accepts it;
+	//  which a discobox's own memoryBytes overrides. On a provider that runs each pool in a machine of
+	// its own, it also sizes that machine where poolMachineMemoryBytes is unset; set
+	// poolMachineMemoryBytes to keep the pool's machine smaller than its discoboxes, and a change
+	// reaches that machine only when it is next made. Only a provider that acts on a size accepts it;
 	// zero leaves a pool VM to the provider's configuration, then the host, and sets no default (a
 	// discobox is then not limited unless it asks for a size). A change to the default reaches
 	// discoboxes made after it.
@@ -35114,16 +35150,16 @@ type UpdatePoolBody struct {
 	// VCPUs for the pool's own machine, the one that runs its agent, proxy and caches, on a provider
 	// that runs each pool in a machine of its own; rounded up to a whole vCPU. It is no discobox's size
 	// or default. Only a provider that can size the pool's machine accepts it; zero leaves it to the
-	// provider's default. A change never replaces the running machine; it takes effect when the pool's
-	// machine is next made, and until then poolMachineSize shows the size it still runs at. Recreate the
-	// pool to have it at once.
+	// pool's own cpuVcpus where the pool sets one, and to the provider's default otherwise. A change
+	// never replaces the running machine; it takes effect when the pool's machine is next made, and
+	// until then poolMachineSize shows the size it still runs at. Recreate the pool to have it at once.
 	PoolMachineCpuVcpus OptFloat64 `json:"poolMachineCpuVcpus"`
 	// Memory in bytes for the pool's own machine, the one that runs its agent, proxy and caches, on a
 	// provider that runs each pool in a machine of its own. It is no discobox's size or default. Only a
-	// provider that can size the pool's machine accepts it; zero leaves it to the provider's default. A
-	// change never replaces the running machine; it takes effect when the pool's machine is next made,
-	// and until then poolMachineSize shows the size it still runs at. Recreate the pool to have it at
-	// once.
+	// provider that can size the pool's machine accepts it; zero leaves it to the pool's own memoryBytes
+	// where the pool sets one, and to the provider's default otherwise. A change never replaces the
+	// running machine; it takes effect when the pool's machine is next made, and until then
+	// poolMachineSize shows the size it still runs at. Recreate the pool to have it at once.
 	PoolMachineMemoryBytes OptInt64 `json:"poolMachineMemoryBytes"`
 	// Storage for the pool in bytes. Only a provider that acts on it accepts it, and none does today;
 	// zero is unset.

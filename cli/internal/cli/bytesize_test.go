@@ -227,6 +227,20 @@ func TestFormatPoolMachine(t *testing.T) {
 		{name: "memory asked, vCPUs left to the default",
 			pool: apimodel.Pool{PoolMachineMemoryBytes: apiclientgen.NewOptInt64(8 << 30), PoolMachineSize: size(1, 8<<30)},
 			want: "default vCPUs, 8.0GiB memory; runs at 1 vCPU, 8.0GiB memory"},
+		// The server's resolved size asked, the pool's own where it sets no
+		// pool-machine size (ADR 26-11-29-024 §3), stands over the raw fields.
+		{name: "the pool's size, in force",
+			pool: apimodel.Pool{CpuVcpus: 4, MemoryBytes: 8 << 30, PoolMachineAskedSize: size(4, 8<<30), PoolMachineSize: size(4, 8<<30)},
+			want: "4 vCPU, 8.0GiB memory"},
+		{name: "the pool's size, waiting on a machine made before it",
+			pool: apimodel.Pool{CpuVcpus: 4, MemoryBytes: 8 << 30, PoolMachineAskedSize: size(4, 8<<30)},
+			want: "4 vCPU, 8.0GiB memory; runs at default vCPUs, default memory until the pool's machine is next made (recreate the pool to have it now)"},
+		{name: "resolved size asked stands over the raw fields",
+			pool: apimodel.Pool{PoolMachineCpuVcpus: apiclientgen.NewOptFloat64(1), PoolMachineAskedSize: size(2, 0), PoolMachineSize: size(2, 0)},
+			want: "2 vCPU, default memory"},
+		{name: "the default asked, nothing recorded",
+			pool: apimodel.Pool{PoolMachineAskedSize: size(0, 0)},
+			want: ""},
 	} {
 		got, ok := formatPoolMachine(tc.pool)
 		if got != tc.want || ok != (tc.want != "") {

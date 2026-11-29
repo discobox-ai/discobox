@@ -71,6 +71,12 @@ func (s *Service) ListPools(ctx context.Context, projectID string) ([]model.Pool
 			}
 		}
 	}
+	types := map[string]string{}
+	for i := range listed {
+		if err := s.readPoolMachine(ctx, &listed[i], types); err != nil {
+			return nil, err
+		}
+	}
 	return listed, nil
 }
 
@@ -177,7 +183,38 @@ func (s *Service) GetPool(ctx context.Context, projectID, poolID string) (*model
 			return nil, err
 		}
 	}
+	if err := s.readPoolMachine(ctx, pool, nil); err != nil {
+		return nil, err
+	}
 	return pool, nil
+}
+
+// readPoolMachine sets the size the pool asks of its own machine on its read
+// (Pool.PoolMachineAskedSize), where its provider declares the pool-machine
+// size fields: only such a provider makes a machine of the pool's own, and
+// the pool's cpuVcpus/memoryBytes are that machine's size only there (ADR
+// 26-11-29-024 §2). types caches each provider instance's type across a
+// listing; nil reads it afresh.
+func (s *Service) readPoolMachine(ctx context.Context, pool *model.Pool, types map[string]string) error {
+	pool.PoolMachineAskedSize = nil
+	providerType, ok := types[pool.ProviderInstanceID]
+	if !ok {
+		provider, err := s.store.GetSandboxProviderInstance(ctx, pool.ProjectID, pool.ProviderInstanceID)
+		if err != nil {
+			return err
+		}
+		providerType = provider.Type
+		if types != nil {
+			types[pool.ProviderInstanceID] = providerType
+		}
+	}
+	definition := s.providerDefinition(providerType)
+	if !definition.ActsOnSize(sandbox.SizePoolMachineCPU) && !definition.ActsOnSize(sandbox.SizePoolMachineMemory) {
+		return nil
+	}
+	asked := pool.AskedPoolMachineSize()
+	pool.PoolMachineAskedSize = &asked
+	return nil
 }
 
 func (s *Service) UpdatePool(ctx context.Context, projectID, poolID string, input services.UpdatePoolBody) (*model.Pool, error) {
@@ -212,7 +249,9 @@ func (s *Service) UpdatePool(ctx context.Context, projectID, poolID string, inpu
 	}
 	// A pool machine's new size waits for its next machine: a running one is
 	// never replaced for it (ADR 26-11-23-445 §8), and the pool's
-	// PoolMachineSize keeps saying what it runs at.
+	// PoolMachineSize keeps saying what it runs at. So does a new
+	// cpuVcpus/memoryBytes where it is the size the machine asks, with no
+	// pool-machine size of its own (ADR 26-11-29-024 §3).
 	if value, ok := input.PoolMachineCpuVcpus.Get(); ok {
 		pool.PoolMachineCPUVCPUs = value
 	}

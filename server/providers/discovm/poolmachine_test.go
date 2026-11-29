@@ -799,6 +799,45 @@ func TestFakePoolMachineIsMadeAtThePoolMachinesSize(t *testing.T) {
 	}
 }
 
+// A pool with no pool-machine size of its own has its machine made at the
+// pool's size, and one with neither at the driver's default, saying no size
+// (ADR 26-11-29-024 §1): the explicit pool-machine fields win over both, as
+// TestFakePoolMachineIsMadeAtThePoolMachinesSize shows.
+func TestFakePoolMachineWithNoSizeOfItsOwnTakesThePoolsSize(t *testing.T) {
+	const gib = int64(1) << 30
+	for _, tc := range []struct {
+		name     string
+		manifest model.PoolManifest
+		want     model.PoolMachineSize
+	}{
+		{name: "the pool's size", manifest: model.PoolManifest{CPUVCPUs: 4, MemoryBytes: 8 * gib}, want: model.PoolMachineSize{CPUs: 4, MemoryBytes: 8 * gib}},
+		{name: "neither set", want: model.PoolMachineSize{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, driver := newFakePool(t, "")
+			ctx := context.Background()
+			pool := &model.Pool{ID: "pool-inherits", ProjectID: "project-1", PoolManifest: tc.manifest}
+			t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+			if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); err != nil {
+				t.Fatalf("EnsurePool() error = %v", err)
+			}
+			if len(driver.created) != 1 || driver.created[0].CPUs != tc.want.CPUs || driver.created[0].Memory != uint64(tc.want.MemoryBytes) {
+				t.Fatalf("created %+v, want one machine of %d vCPUs and %d bytes", driver.created, tc.want.CPUs, tc.want.MemoryBytes)
+			}
+			if recordOf(t, pool).MachineSize != tc.want {
+				t.Fatalf("recorded size %+v, want %+v", recordOf(t, pool).MachineSize, tc.want)
+			}
+			if tc.want == (model.PoolMachineSize{}) {
+				if pool.PoolMachineSize != nil {
+					t.Fatalf("a machine at the driver's default says it runs at %+v", pool.PoolMachineSize)
+				}
+			} else if pool.PoolMachineSize == nil || *pool.PoolMachineSize != tc.want {
+				t.Fatalf("pool machine size = %+v, want %+v", pool.PoolMachineSize, tc.want)
+			}
+		})
+	}
+}
+
 // A pool machine's record, its size among it, is saved as soon as the machine
 // is made: the pass that makes it seldom reaches it, and a pass that waits on
 // it saves nothing (the reconciler's ErrPoolNotReachable), so the next pass
@@ -842,21 +881,6 @@ func TestFakePoolMachineRecordIsSavedWhenItIsMade(t *testing.T) {
 	}
 	if len(driver.created) != 1 || recordOf(t, pool).MachineSize != made {
 		t.Fatalf("created %d, size %+v; want the machine kept at %+v", len(driver.created), recordOf(t, pool).MachineSize, made)
-	}
-}
-
-// A pool that asks no size of its machine leaves it to the driver, as before
-// pool machines were sized, and says no size.
-func TestFakePoolMachineUnsizedIsTheDriversDefault(t *testing.T) {
-	r, driver := newFakePool(t, "")
-	ctx := context.Background()
-	pool := &model.Pool{ID: "pool-unsized", ProjectID: "project-1", PoolManifest: model.PoolManifest{CPUVCPUs: 2, MemoryBytes: 1 << 30}}
-	t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
-	if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); err != nil {
-		t.Fatalf("EnsurePool() error = %v", err)
-	}
-	if len(driver.created) != 1 || driver.created[0].CPUs != 0 || driver.created[0].Memory != 0 || pool.PoolMachineSize != nil {
-		t.Fatalf("created %+v, size %+v; want one machine at the driver's default and no size", driver.created, pool.PoolMachineSize)
 	}
 }
 

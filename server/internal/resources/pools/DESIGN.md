@@ -38,10 +38,14 @@ flowchart LR
   boxes' default size, which reaches boxes made after a change
   ([Box Size](../../../providers/DESIGN.md#box-size)). A pool's
   `poolMachineCpuVcpus`/`poolMachineMemoryBytes` size its own machine on a
-  provider that runs each pool in one, and no box; a change waits for that
-  machine's next create, and the provider records the size it was made at
-  (`PoolMachineSize`, beside `HostCredential`) so the pool's read shows a
-  waiting size as waiting. A pool reaches its
+  provider that runs each pool in one, and no box, each falling back to the
+  pool's CPU or memory where unset (ADR 26-11-29-024 §1); a change to the
+  size it resolves to waits for that machine's next create, and the provider
+  records the size it was made at (`PoolMachineSize`, beside
+  `HostCredential`). The pool's read carries the resolved size beside it
+  (`PoolMachineAskedSize`, set on every read by `readPoolMachine`, only where
+  the provider declares the pool-machine fields), so a client shows a
+  waiting size as waiting without resolving the rule itself. A pool reaches its
   sandboxes' agents over TLS unless it sets `disableAgentEndpointTls`, at
   create or later (ADR 26-10-29-481 §3); it is in the manifest, so the
   reconcile places the pool's host again with it, and each sandbox takes it

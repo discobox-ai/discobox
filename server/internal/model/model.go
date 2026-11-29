@@ -620,11 +620,13 @@ type PoolManifest struct {
 	// The pool's size. A provider that sizes one VM per pool sizes that VM
 	// from CPU and memory, and its boxes share the VM; on any other provider
 	// that acts on them they are each box's default size, which a box's own
-	// overrides (ADR 26-11-23-445 §3). A provider declares which it acts on
+	// overrides (ADR 26-11-23-445 §3); on a provider that runs each pool in
+	// a machine of its own they also size that machine where its own fields
+	// are unset (ADR 26-11-29-024 §1). A provider declares which it acts on
 	// (ProviderDefinition.SizeFields), and the pool service refuses the rest.
 	// Zero is unset.
-	CPUVCPUs     float64 `gorm:"column:cpu_vcpus;not null;default:0" json:"cpuVcpus" doc:"On a provider that sizes one VM per pool, that VM's vCPUs; on any other provider that acts on it, each discobox's default vCPUs. Zero is unset."`
-	MemoryBytes  int64   `gorm:"column:memory_bytes;not null;default:0" json:"memoryBytes" doc:"On a provider that sizes one VM per pool, that VM's memory in bytes; on any other provider that acts on it, each discobox's default memory. Zero is unset."`
+	CPUVCPUs     float64 `gorm:"column:cpu_vcpus;not null;default:0" json:"cpuVcpus" doc:"On a provider that sizes one VM per pool, that VM's vCPUs; on any other provider that acts on it, each discobox's default vCPUs, and on one that runs each pool in a machine of its own, that machine's where poolMachineCpuVcpus is unset. Zero is unset."`
+	MemoryBytes  int64   `gorm:"column:memory_bytes;not null;default:0" json:"memoryBytes" doc:"On a provider that sizes one VM per pool, that VM's memory in bytes; on any other provider that acts on it, each discobox's default memory, and on one that runs each pool in a machine of its own, that machine's where poolMachineMemoryBytes is unset. Zero is unset."`
 	StorageBytes int64   `gorm:"column:storage_bytes;not null;default:0" json:"storageBytes" doc:"Storage for the pool in bytes. Only a provider that acts on it accepts it, and none does today; zero is unset."`
 	// PoolMachineCPUVCPUs and PoolMachineMemoryBytes size the pool's own
 	// machine, on a provider that runs each pool in a machine of its own (a
@@ -633,9 +635,10 @@ type PoolManifest struct {
 	// declares them (ProviderDefinition.SizeFields) where its driver sizes a
 	// machine. They reach the machine only when it is next made: a running
 	// one is never replaced to resize it, and PoolMachineSize is the size it
-	// was made at. Zero is the driver's default.
-	PoolMachineCPUVCPUs    float64 `gorm:"column:pool_machine_cpu_vcpus;not null;default:0" json:"poolMachineCpuVcpus,omitempty" doc:"vCPUs for the pool's own machine, which runs its agent, proxy and caches; no discobox's size. Applied when the machine is next made. Zero is the provider's default."`
-	PoolMachineMemoryBytes int64   `gorm:"column:pool_machine_memory_bytes;not null;default:0" json:"poolMachineMemoryBytes,omitempty" doc:"Memory in bytes for the pool's own machine, which runs its agent, proxy and caches; no discobox's size. Applied when the machine is next made. Zero is the provider's default."`
+	// was made at. Zero is unset: the pool's own CPUVCPUs/MemoryBytes, else
+	// the driver's default (ADR 26-11-29-024 §1; AskedPoolMachineSize).
+	PoolMachineCPUVCPUs    float64 `gorm:"column:pool_machine_cpu_vcpus;not null;default:0" json:"poolMachineCpuVcpus,omitempty" doc:"vCPUs for the pool's own machine, which runs its agent, proxy and caches; no discobox's size. Applied when the machine is next made. Zero is the pool's own cpuVcpus where it has one, else the provider's default."`
+	PoolMachineMemoryBytes int64   `gorm:"column:pool_machine_memory_bytes;not null;default:0" json:"poolMachineMemoryBytes,omitempty" doc:"Memory in bytes for the pool's own machine, which runs its agent, proxy and caches; no discobox's size. Applied when the machine is next made. Zero is the pool's own memoryBytes where it has one, else the provider's default."`
 	// DisableAgentEndpointTLS has the pool reach its sandboxes' agents over
 	// plain HTTP rather than TLS its CA issues (ADR 26-10-29-481 §3). It is
 	// off for a pool made now, and an upgrade turned it on for every pool made
@@ -664,15 +667,29 @@ type PoolMachineSize struct {
 }
 
 // AskedPoolMachineSize is the size the pool asks its own machine be made
-// at: its vCPUs rounded up to a whole one, as a box's are (ADR 26-11-23-445
-// §§5, 8), and its memory as it is.
+// at, resolved per field (ADR 26-11-29-024 §1): the pool machine's own
+// field where set, else the pool's size (CPUVCPUs, MemoryBytes) where set,
+// else zero, the driver's default. Its vCPUs are rounded up to a whole one
+// after resolving, as a box's are (ADR 26-11-23-445 §§5, 8), and its memory
+// is as it is. It means something only on a provider that declares the
+// pool-machine size fields (ADR 26-11-29-024 §2): only such a provider makes a
+// pool machine, and the pool's read carries it only there
+// (Pool.PoolMachineAskedSize).
 func (m PoolManifest) AskedPoolMachineSize() PoolMachineSize {
 	var size PoolMachineSize
-	if m.PoolMachineCPUVCPUs > 0 {
-		size.CPUs = int(math.Ceil(m.PoolMachineCPUVCPUs))
+	cpus := m.PoolMachineCPUVCPUs
+	if cpus <= 0 {
+		cpus = m.CPUVCPUs
 	}
-	if m.PoolMachineMemoryBytes > 0 {
-		size.MemoryBytes = m.PoolMachineMemoryBytes
+	if cpus > 0 {
+		size.CPUs = int(math.Ceil(cpus))
+	}
+	memory := m.PoolMachineMemoryBytes
+	if memory <= 0 {
+		memory = m.MemoryBytes
+	}
+	if memory > 0 {
+		size.MemoryBytes = memory
 	}
 	return size
 }
@@ -831,6 +848,14 @@ type Pool struct {
 	ResourceLifecycle `gorm:"embedded"`
 	RegisteredAt      *time.Time `gorm:"column:registered_at" json:"registeredAt,omitempty" doc:"Registration timestamp" format:"date-time"`
 	LastSeenAt        *time.Time `gorm:"column:last_seen_at;index" json:"lastSeenAt,omitempty" doc:"Last heartbeat timestamp" format:"date-time"`
+
+	// PoolMachineAskedSize is AskedPoolMachineSize, on the pool's read alone
+	// and only where its provider declares the pool-machine size fields, so
+	// a client compares it with PoolMachineSize without resolving the rule
+	// itself (ADR 26-11-29-024 §3). Never stored: the pool service sets it
+	// on each read (Service.readPoolMachine). An empty one is a pool asking
+	// its driver's default; nil is a provider that makes no pool machine.
+	PoolMachineAskedSize *PoolMachineSize `gorm:"-" json:"poolMachineAskedSize,omitempty" doc:"The size the pool asks of its own machine. Absent where its provider makes no machine of its own for it."`
 
 	// Startup invalidates health without discarding identity or the last report.
 	HealthCheckStartedAt *time.Time `gorm:"column:health_check_started_at" json:"-"`
