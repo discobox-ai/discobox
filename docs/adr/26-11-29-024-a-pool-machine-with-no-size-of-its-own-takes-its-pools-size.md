@@ -1,12 +1,13 @@
 # 26-11-29-024 — A pool machine with no size of its own takes its pool's size
 
-- **Status**: Proposed (would supersede in part [26-11-23-445](26-11-23-445-a-box-may-ask-for-a-cpu-and-memory-size-and-its-pools-size-is-the-default.md):
+- **Status**: Accepted (supersedes in part [26-11-23-445](26-11-23-445-a-box-may-ask-for-a-cpu-and-memory-size-and-its-pools-size-is-the-default.md):
   §8's "Absent or 0 is the driver's default", §5's "The pool's own machine
   on a disco-vm provider is not sized from the pool's
   `cpuVcpus`/`memoryBytes`", and its rejected alternative "Size the disco-vm
   pool machine from the pool's size"; the rest of §8, a size of its own that
   waits for the next machine, stands)
 - **Date**: 2026-11-29
+- Accepted by the owner by merging #1858, 2026-11-29
 - **Issue**: [#1857](https://github.com/discobox-ai/discobox/issues/1857)
 - **Relates to**: [26-11-23-445](26-11-23-445-a-box-may-ask-for-a-cpu-and-memory-size-and-its-pools-size-is-the-default.md)
   §§2, 3, 5, 8.
@@ -109,6 +110,6 @@ the pool's own size where it has one, and the provider's default otherwise.
   upgrade.
 - A pool whose boxes are sized large and whose machine should stay small
   must now say so with the pool-machine fields.
-- 445 is marked superseded in part by this ADR when this is accepted; the
+- 445 is marked superseded in part by this ADR; the
   model's, CLI's and console's comments and help, and the discovm provider's
   `DESIGN.md`, change with the code.
