@@ -595,18 +595,26 @@ func formatPoolBytes(value int64) string {
 }
 
 // formatPoolMachine says the size a pool asks of its own machine and the
-// size that machine was made at, comparing them as the API's poolMachineSize
-// says to: vCPUs rounded up to whole ones, memory as it is, on a provider that runs each pool in one
-// (ADR 26-11-23-445 §8). A size asked that the machine does not run at is
-// waiting for the pool's next machine, since a running one is never replaced
-// to resize it, and says so. False is a pool that asks no size and whose
-// server records none: one on any other provider, or at the default.
+// size that machine was made at, on a provider that runs each pool in one
+// (ADR 26-11-23-445 §8). The size asked is the server's resolution,
+// poolMachineAskedSize, which falls back to the pool's own size where a
+// pool-machine field is unset (ADR 26-11-29-024 §§1, 3); a server older
+// than that resolves to the pool-machine fields alone, rounded up to whole
+// vCPUs, and sends none, so those stand in for it. A size asked that the
+// machine does not run at is waiting for the pool's next machine, since a
+// running one is never replaced to resize it, and says so. False is a pool
+// that asks no size and whose server records none: one on any other
+// provider, or at the default.
 func formatPoolMachine(pool apimodel.Pool) (string, bool) {
-	var askedCPUs int64
-	if cpus := pool.PoolMachineCpuVcpus.Or(0); cpus > 0 {
-		askedCPUs = int64(math.Ceil(cpus))
+	var askedCPUs, askedMemory int64
+	if size, ok := pool.PoolMachineAskedSize.Get(); ok {
+		askedCPUs, askedMemory = max(size.Cpus.Or(0), 0), max(size.MemoryBytes.Or(0), 0)
+	} else {
+		if cpus := pool.PoolMachineCpuVcpus.Or(0); cpus > 0 {
+			askedCPUs = int64(math.Ceil(cpus))
+		}
+		askedMemory = max(pool.PoolMachineMemoryBytes.Or(0), 0)
 	}
-	askedMemory := max(pool.PoolMachineMemoryBytes.Or(0), 0)
 	running, made := pool.PoolMachineSize.Get()
 	if askedCPUs == 0 && askedMemory == 0 && !made {
 		return "", false

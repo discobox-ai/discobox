@@ -820,6 +820,9 @@ func poolResourcesJSON(pool *apimodel.Pool, sandboxes []apimodel.Sandbox) map[st
 	if size, ok := pool.PoolMachineSize.Get(); ok {
 		out["poolMachineSize"] = &size
 	}
+	if size, ok := pool.PoolMachineAskedSize.Get(); ok {
+		out["poolMachineAskedSize"] = &size
+	}
 	entries := make([]map[string]any, 0, len(sandboxes))
 	for _, row := range rankSandboxRows(sandboxes) {
 		entry := map[string]any{"sandboxId": row.sandbox.ID, "name": row.sandbox.DisplayName}

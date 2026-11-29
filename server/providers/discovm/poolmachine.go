@@ -638,10 +638,11 @@ func (h *poolMachine) create(ctx context.Context, pool *model.Pool, scope string
 	// told by bootCtx's error.
 	bootCtx, cancel := context.WithTimeout(ctx, poolStartTimeout)
 	defer cancel()
-	// Made at the pool's own machine's size, apart from its boxes' (ADR
-	// 26-11-23-445 §8); zero is the driver's default. A driver that does not
-	// size a machine is never asked one: its provider declares no such field,
-	// so the pool service refused it.
+	// Made at the size the pool asks of its own machine (ADR 26-11-23-445
+	// §8): its pool-machine size, else the pool's own, else zero, the
+	// driver's default (ADR 26-11-29-024 §1). A driver that does not size a
+	// machine is never asked one: its provider declares no size field at
+	// all, so the pool service refused every one.
 	size := pool.AskedPoolMachineSize()
 	inst, err := h.engine.Create(bootCtx, engine.CreateOptions{
 		Name: scope, Networks: networks,

@@ -24627,6 +24627,12 @@ func (s *Pool) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.PoolMachineAskedSize.Set {
+			e.FieldStart("poolMachineAskedSize")
+			s.PoolMachineAskedSize.Encode(e)
+		}
+	}
+	{
 		e.FieldStart("storageBytes")
 		e.Int64(s.StorageBytes)
 	}
@@ -24760,7 +24766,7 @@ func (s *Pool) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfPool = [45]string{
+var jsonFieldsNameOfPool = [46]string{
 	0:  "proxy",
 	1:  "outbound",
 	2:  "egress",
@@ -24780,32 +24786,33 @@ var jsonFieldsNameOfPool = [45]string{
 	16: "poolMachineCpuVcpus",
 	17: "poolMachineMemoryBytes",
 	18: "poolMachineSize",
-	19: "storageBytes",
-	20: "health",
-	21: "ready",
-	22: "schedulable",
-	23: "degraded",
-	24: "hostCredential",
-	25: "provisionProgress",
-	26: "provisionProgressAt",
-	27: "availableCpuVcpus",
-	28: "availableMemoryBytes",
-	29: "availableStorageBytes",
-	30: "conditions",
-	31: "resources",
-	32: "resourcesReportedAt",
-	33: "desiredState",
-	34: "state",
-	35: "stateChangedAt",
-	36: "generation",
-	37: "observedGeneration",
-	38: "errorMessage",
-	39: "keyType",
-	40: "publicKey",
-	41: "registeredAt",
-	42: "lastSeenAt",
-	43: "revokedAt",
-	44: "updatedAt",
+	19: "poolMachineAskedSize",
+	20: "storageBytes",
+	21: "health",
+	22: "ready",
+	23: "schedulable",
+	24: "degraded",
+	25: "hostCredential",
+	26: "provisionProgress",
+	27: "provisionProgressAt",
+	28: "availableCpuVcpus",
+	29: "availableMemoryBytes",
+	30: "availableStorageBytes",
+	31: "conditions",
+	32: "resources",
+	33: "resourcesReportedAt",
+	34: "desiredState",
+	35: "state",
+	36: "stateChangedAt",
+	37: "generation",
+	38: "observedGeneration",
+	39: "errorMessage",
+	40: "keyType",
+	41: "publicKey",
+	42: "registeredAt",
+	43: "lastSeenAt",
+	44: "revokedAt",
+	45: "updatedAt",
 }
 
 // Decode decodes Pool from json.
@@ -25022,8 +25029,18 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"poolMachineSize\"")
 			}
+		case "poolMachineAskedSize":
+			if err := func() error {
+				s.PoolMachineAskedSize.Reset()
+				if err := s.PoolMachineAskedSize.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"poolMachineAskedSize\"")
+			}
 		case "storageBytes":
-			requiredBitSet[2] |= 1 << 3
+			requiredBitSet[2] |= 1 << 4
 			if err := func() error {
 				v, err := d.Int64()
 				s.StorageBytes = int64(v)
@@ -25045,7 +25062,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"health\"")
 			}
 		case "ready":
-			requiredBitSet[2] |= 1 << 5
+			requiredBitSet[2] |= 1 << 6
 			if err := func() error {
 				v, err := d.Bool()
 				s.Ready = bool(v)
@@ -25057,7 +25074,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"ready\"")
 			}
 		case "schedulable":
-			requiredBitSet[2] |= 1 << 6
+			requiredBitSet[2] |= 1 << 7
 			if err := func() error {
 				v, err := d.Bool()
 				s.Schedulable = bool(v)
@@ -25069,7 +25086,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"schedulable\"")
 			}
 		case "degraded":
-			requiredBitSet[2] |= 1 << 7
+			requiredBitSet[3] |= 1 << 0
 			if err := func() error {
 				v, err := d.Bool()
 				s.Degraded = bool(v)
@@ -25111,7 +25128,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"provisionProgressAt\"")
 			}
 		case "availableCpuVcpus":
-			requiredBitSet[3] |= 1 << 3
+			requiredBitSet[3] |= 1 << 4
 			if err := func() error {
 				v, err := d.Float64()
 				s.AvailableCpuVcpus = float64(v)
@@ -25123,7 +25140,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"availableCpuVcpus\"")
 			}
 		case "availableMemoryBytes":
-			requiredBitSet[3] |= 1 << 4
+			requiredBitSet[3] |= 1 << 5
 			if err := func() error {
 				v, err := d.Int64()
 				s.AvailableMemoryBytes = int64(v)
@@ -25135,7 +25152,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"availableMemoryBytes\"")
 			}
 		case "availableStorageBytes":
-			requiredBitSet[3] |= 1 << 5
+			requiredBitSet[3] |= 1 << 6
 			if err := func() error {
 				v, err := d.Int64()
 				s.AvailableStorageBytes = int64(v)
@@ -25178,7 +25195,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"resourcesReportedAt\"")
 			}
 		case "desiredState":
-			requiredBitSet[4] |= 1 << 1
+			requiredBitSet[4] |= 1 << 2
 			if err := func() error {
 				if err := s.DesiredState.Decode(d); err != nil {
 					return err
@@ -25188,7 +25205,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"desiredState\"")
 			}
 		case "state":
-			requiredBitSet[4] |= 1 << 2
+			requiredBitSet[4] |= 1 << 3
 			if err := func() error {
 				if err := s.State.Decode(d); err != nil {
 					return err
@@ -25208,7 +25225,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"stateChangedAt\"")
 			}
 		case "generation":
-			requiredBitSet[4] |= 1 << 4
+			requiredBitSet[4] |= 1 << 5
 			if err := func() error {
 				v, err := d.Int64()
 				s.Generation = int64(v)
@@ -25220,7 +25237,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"generation\"")
 			}
 		case "observedGeneration":
-			requiredBitSet[4] |= 1 << 5
+			requiredBitSet[4] |= 1 << 6
 			if err := func() error {
 				v, err := d.Int64()
 				s.ObservedGeneration = int64(v)
@@ -25292,7 +25309,7 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"revokedAt\"")
 			}
 		case "updatedAt":
-			requiredBitSet[5] |= 1 << 4
+			requiredBitSet[5] |= 1 << 5
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.UpdatedAt = v
@@ -25315,10 +25332,10 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 	for i, mask := range [6]uint8{
 		0b11100000,
 		0b01010110,
-		0b11101000,
-		0b00111000,
-		0b00110110,
-		0b00010000,
+		0b11010000,
+		0b01110001,
+		0b01101100,
+		0b00100000,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.

@@ -1104,7 +1104,8 @@ machine, and none where it does not
 ([discovm](discovm/DESIGN.md#drivers)); with them, on a remote driver,
 whose pool has a machine of its own, it declares `poolMachineCpuVcpus` and
 `poolMachineMemoryBytes`, that machine's size, which is no box's and waits
-for the machine's next create (ADR 26-11-23-445 §8). No `dockerworker` provider declares those: its pool
+for the machine's next create (ADR 26-11-23-445 §8); where one is unset, the
+pool's `cpuVcpus`/`memoryBytes` stands in for it (ADR 26-11-29-024 §1). No `dockerworker` provider declares those: its pool
 VM is sized by `cpuVcpus`/`memoryBytes`.
 The pool and sandbox services refuse any non-zero field the provider does not
 declare (`ProviderDefinition.CheckSize`), so a size is never stored only to

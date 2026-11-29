@@ -214,3 +214,61 @@ func TestPoolMachineSizeIsHeldToTheProvidersDeclaration(t *testing.T) {
 	})
 	requireBadRequest(t, err, "poolMachineMemoryBytes", "negative")
 }
+
+// The pool's read carries the size it asks of its own machine, resolved as
+// the machine is made (ADR 26-11-29-024 §§1, 3): its pool-machine size,
+// else its own, else the driver's default, and only where the provider
+// declares the pool-machine fields (§2). A change to the pool's size is a
+// change to what its machine asks where it has no size of its own.
+func TestPoolReadCarriesThePoolMachinesAskedSize(t *testing.T) {
+	svc := newSizeFixture(t)
+	ctx := context.Background()
+	const gib = int64(1) << 30
+
+	inherits, err := svc.CreatePool(ctx, "project-1", services.CreatePoolBody{
+		Name: "inherits", ProviderInstanceId: "prov-machine",
+		CpuVcpus: serverapi.NewOptFloat64(4), MemoryBytes: serverapi.NewOptInt64(8 * gib),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (model.PoolMachineSize{CPUs: 4, MemoryBytes: 8 * gib}); inherits.PoolMachineAskedSize == nil || *inherits.PoolMachineAskedSize != want {
+		t.Fatalf("asked = %+v, want the pool's size %+v", inherits.PoolMachineAskedSize, want)
+	}
+
+	updated, err := svc.UpdatePool(ctx, "project-1", inherits.ID, services.UpdatePoolBody{
+		CpuVcpus: serverapi.NewOptFloat64(2.5), PoolMachineMemoryBytes: serverapi.NewOptInt64(2 * gib),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (model.PoolMachineSize{CPUs: 3, MemoryBytes: 2 * gib}); updated.PoolMachineAskedSize == nil || *updated.PoolMachineAskedSize != want {
+		t.Fatalf("asked after update = %+v, want %+v", updated.PoolMachineAskedSize, want)
+	}
+
+	if _, err := svc.CreatePool(ctx, "project-1", services.CreatePoolBody{Name: "default", ProviderInstanceId: "prov-machine"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreatePool(ctx, "project-1", services.CreatePoolBody{
+		Name: "no-machine", ProviderInstanceId: "prov-sized", CpuVcpus: serverapi.NewOptFloat64(4),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := svc.ListPools(ctx, "project-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := map[string]*model.PoolMachineSize{}
+	for i := range listed {
+		asked[listed[i].Name] = listed[i].PoolMachineAskedSize
+	}
+	if got := asked["default"]; got == nil || *got != (model.PoolMachineSize{}) {
+		t.Errorf("a pool with no size: asked = %+v, want the driver's default (empty)", got)
+	}
+	if got := asked["no-machine"]; got != nil {
+		t.Errorf("a pool whose provider makes no pool machine: asked = %+v, want none", got)
+	}
+	if got := asked["inherits"]; got == nil || *got != (model.PoolMachineSize{CPUs: 3, MemoryBytes: 2 * gib}) {
+		t.Errorf("listed asked = %+v, want it as the read says", got)
+	}
+}

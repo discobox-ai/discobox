@@ -134,7 +134,9 @@ default, reaches the engine through the pool agent, and
 but on a local driver, whose pool is an agent process here with no machine
 to size; one that does not gets none, and a size asked of it is refused (ADR
 26-11-23-445 §§6, 8). At this pin archil, boxd and hcs do. The pool's own
-machine is never sized from its boxes' fields (§5), only from its own.
+machine takes its own fields, and where one is unset the pool's
+`cpuVcpus`/`memoryBytes` in its place (ADR 26-11-29-024 §1); a box's own
+size never reaches it.
 
 The server reads no driver's environment (ADR 26-11-11-080 §2): a variable a
 linked driver names, set in the server's environment, is warned of at start,
@@ -193,10 +195,11 @@ as ADR 26-10-09-106 §1 places it:
 - `poolMachine` reaches the host through the driver's guest operations
   (`Engine.Guest`: boxd's own API, or disco-vm's guest agent), never through
   the pool agent, for the console's reason ([../DESIGN.md](../DESIGN.md#pool-host-console)).
-- A pool machine is made at the pool's own machine size
-  (`poolMachineCpuVcpus`, rounded up to a whole vCPU, and
-  `poolMachineMemoryBytes`; zero is the driver's default), apart from its
-  boxes' size, and its record keeps the size it was made at (the size asked,
+- A pool machine is made at the size the pool asks of it
+  (`PoolManifest.AskedPoolMachineSize`: per field, `poolMachineCpuVcpus`
+  else `cpuVcpus`, rounded up to a whole vCPU, and `poolMachineMemoryBytes`
+  else `memoryBytes`; zero is the driver's default; ADR 26-11-29-024 §1),
+  and its record keeps the size it was made at (the size asked,
   or for an adopted machine what its driver reports), which the provider
   writes on the pool's row as `PoolMachineSize` beside its `HostCredential`
   (ADR 26-11-23-445 §8). The record of a machine just made is saved at once
