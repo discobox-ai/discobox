@@ -1214,12 +1214,14 @@ flowchart LR
   start (or not told otherwise) of a sandbox with no machine makes it
   started, as `Start` would leave it, in the one create. The start that
   follows finds it running with nothing placed, and places it without
-  starting it again. How many boots that saves is the driver's: a fresh
-  archil machine is started once, its data disk mounted by its create; one
-  archil forks from a snapshot is still stopped and started once by its
-  driver to mount its disk; a fresh boxd machine skips its power-off. A
-  create not asked to start, a machine made again (`remakeMachine`), and one
-  still to be given a new root are made stopped. A started create that fails
+  starting it again. How many boots that saves is the driver's: an archil
+  machine is started once, fresh or forked from a snapshot, unless its
+  driver gives it a data disk (its `dataDisk` setting): then a fresh one is
+  started once, its disk mounted by its create, and one forked from a
+  snapshot is still stopped and started once by its driver to mount its
+  disk (disco-vm ADR 26-11-28-860); a fresh boxd machine skips its
+  power-off. A create not asked to start, a machine made again
+  (`remakeMachine`), and one still to be given a new root are made stopped. A started create that fails
   leaves no machine. From the create until its start takes over, the
   sandbox is marked booting, and a create that fails in between stops the
   machine, as a failed start does.
@@ -1365,7 +1367,14 @@ flowchart LR
   makes both as directories of the machine's disk, so every machine has the
   one layout (ADR 26-11-02-023 §1). Of the drivers linked here, boxd
   attaches neither, so every machine of a boxd pool has its data on its disk
-  and is rebuilt in place; disco-vm's fake and docker drivers attach both. The cache
+  and is rebuilt in place; archil attaches a data volume only with its
+  `dataDisk` setting on, off by default, so a new archil machine keeps its
+  data on its root and is rebuilt in place as boxd's, while one made with a
+  data disk keeps it, and is given new roots, whatever the setting says now
+  (disco-vm ADR 26-11-28-860 §3); disco-vm's fake and docker drivers attach
+  both. Which volumes a new machine is made with is the driver's
+  (`ensureInstance`); whether a machine keeps its data on one is the
+  machine's own (`keepsDataOnVolume`, below). The cache
   is the machine's own, under a key of its name that nothing saves, since no
   machine shares a cache.
 - **The data contract.** What a machine keeps across a new root, or on its
@@ -1402,7 +1411,7 @@ flowchart LR
   | the machine | a rebuild |
   | --- | --- |
   | keeps its data on its data volume | a new root: stopped, `Engine.Upgrade` to a copy of its plan's snapshot where the rebuild found one (`snapshotFor`) and it is still published at the start that gives it, and to a fresh root from the base otherwise, started, and everything placed again; its data and cache volumes, name and settings kept |
-  | does not (boxd; one made before its driver attached a volume; an agent that does not wire it) | in place: a new bootstrap, the same disk, a restart if it ran, since the disk is all the sandbox has |
+  | does not (boxd; archil without its data disk setting; one made before its driver attached a volume; an agent that does not wire it) | in place: a new bootstrap, the same disk, a restart if it ran, since the disk is all the sandbox has |
 
   The new root is asked for in `machine.json` (`newRoot`, and the plan's
   snapshot key, `newRootSnapshot`, which only a rebuild with its create in

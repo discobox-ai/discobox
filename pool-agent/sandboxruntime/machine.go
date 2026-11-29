@@ -794,9 +794,13 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 // it (record.DataOnVolume, read at every start by recordDataOnVolume; the
 // data contract, pool-agent/DESIGN.md). It is the machine's, not the driver's: a machine
 // made before its driver attached a data volume, or whose pinned agent
-// predates the wiring, has its data on its root, and is made again in place.
+// predates the wiring, has its data on its root, and is made again in place;
+// one made with a data volume keeps it, and is given new roots, after its
+// driver stops giving new machines one (archil's data disk setting turned
+// off; disco-vm ADR 26-11-28-860 §3, whose Upgrade gates on the VM's own
+// volume too).
 func (r *MachineSandboxRuntime) keepsDataOnVolume(inst machine.Instance, record machineRecord) bool {
-	return record.DataOnVolume && inst.Data != nil && r.engine.Driver.Capabilities().Attaches(machine.VolumeData)
+	return record.DataOnVolume && inst.Data != nil
 }
 
 // recordDataOnVolume reads, from the running machine, whether its sandbox
@@ -922,8 +926,8 @@ func (r *MachineSandboxRuntime) rebuildInPlace(ctx context.Context, sandboxID st
 // before the driver is asked, so an upgrade that fails part way fails the
 // start and is finished by the next with the same one. A snapshot gone
 // before the driver copied it is a fresh root instead. One the driver
-// refuses outright (ErrUnsupported: a driver that attaches no data volume
-// now, or has no base) is dropped, and the machine is placed again on the
+// refuses outright (ErrUnsupported: a machine with no data volume on a
+// driver that attaches none, or a driver with no base) is dropped, and the machine is placed again on the
 // root it has, as a machine without a volume is.
 func (r *MachineSandboxRuntime) upgradeMachine(ctx context.Context, sandboxID string, inst machine.Instance, record *machineRecord) (machine.Instance, error) {
 	from, release, err := r.newRootFrom(ctx, sandboxID, record)

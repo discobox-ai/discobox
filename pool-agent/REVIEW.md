@@ -661,7 +661,14 @@ was meant to show (#1523).
   else the pool records about what is in a machine's root goes with it too.
 - **Whether a rebuild gives a new root is the machine's, not the driver's.**
   A machine made before its driver attached a data volume has its data on
-  its root; giving it a new root would delete the sandbox.
+  its root; giving it a new root would delete the sandbox. The per-machine
+  gates (`keepsDataOnVolume`, and `remakeOnNewRoot` and `rootFromSnapshot`
+  through it) read the machine alone, `inst.Data` and
+  `record.DataOnVolume`, never `Driver.Capabilities()`: capabilities decide
+  only what a new machine is made with (`ensureInstance`). A capability
+  term there was a bug once already: archil's data disk setting stops
+  listing `VolumeData` under VMs that still have one (disco-vm ADR
+  26-11-28-860 §3), and they were rebuilt in place.
 - **A volume attached is not the sandbox's data on it.** A new root keeps
   only what the data contract puts on the data volume (pool-agent/DESIGN.md,
   Machine Sandboxes): the declared volumes and the sources, which the
