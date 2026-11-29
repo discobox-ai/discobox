@@ -728,6 +728,40 @@ func TestMachineSpecChangeGivesANewRootAndKeepsItsVolumes(t *testing.T) {
 	}
 }
 
+// A machine made with a data volume is still given a new root, its volumes
+// kept, once its driver stops giving new machines one (archil's data disk
+// setting off, disco-vm ADR 26-11-28-860 §3): that it keeps its data on a
+// volume is the machine's own, and disco-vm upgrades a VM with a data volume
+// whatever its driver lists.
+func TestMachineWithADataVolumeGetsANewRootWhenItsDriverNoLongerGivesOne(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_7")); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := f.owner.Instance(ctx, "sbx-7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeMachineFiles(t, r, inst)
+
+	f.driver.noVolumes = true
+	req := machineCreate("sbx_7")
+	req.Config.SpecFingerprint = workerclient.NewOptString("spec-2")
+	sb, err := r.CreateSandbox(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sb.Status != StatusRunning || f.driver.upgrades != 1 {
+		t.Fatalf("rebuilt sandbox = %+v after %d upgrades, want it running on one", sb, f.driver.upgrades)
+	}
+	if inst, err = f.owner.Instance(ctx, "sbx-7"); err != nil {
+		t.Fatal(err)
+	}
+	assertNewRootKeptVolumes(t, r, inst)
+}
+
 // A stopped machine whose spec moves stays stopped, and is given its new
 // root at its next start.
 func TestMachineStoppedSpecChangeGivesANewRootAtItsStart(t *testing.T) {
@@ -1346,8 +1380,9 @@ func fileTree(t *testing.T, name, content string) io.Reader {
 type agentDriver struct {
 	machine.Driver
 	agents *fakeMachineAgents
-	// noVolumes is a driver that attaches no volume, and so upgrades no
-	// machine, as boxd is.
+	// noVolumes is a driver that gives a new machine no volume, as boxd, or
+	// archil with its data disk setting off, is: a machine made without one
+	// is rebuilt in place, and one made with one keeps it.
 	noVolumes bool
 	// noSystemd is a driver whose base carries no systemd.
 	noSystemd bool
