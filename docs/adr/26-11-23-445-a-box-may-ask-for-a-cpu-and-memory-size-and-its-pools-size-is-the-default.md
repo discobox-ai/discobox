@@ -4,7 +4,10 @@
   §1 for `cpuVcpus`/`memoryBytes` on sandbox create and §3, and its
   Consequences' "a future need starts from a clean slate"; 0029 §2, no
   capacity gating, and its removal of `storageBytes` and `timeoutSeconds`,
-  stand)
+  stand; §8's "Absent or 0 is the driver's default", §5's "not sized from
+  the pool's `cpuVcpus`/`memoryBytes`", and the rejected alternative "Size
+  the disco-vm pool machine from the pool's size" superseded by
+  [26-11-29-024](26-11-29-024-a-pool-machine-with-no-size-of-its-own-takes-its-pools-size.md))
 - **Date**: 2026-11-23; amended 2026-11-24, before it merged, by the
   owner's decision on #1751: the pool's own machine on a disco-vm provider
   has a size of its own (§8), replacing §5's "not sized"
