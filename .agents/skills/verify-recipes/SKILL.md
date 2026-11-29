@@ -1694,6 +1694,21 @@ says `standby`, `active` or `draining`.
   places the pool again and hands over. Every exec there reaches Archil
   through the pool proxy, whose credential resolves over the control-plane
   channel: a channel gap shows as `could not be resolved` on new execs.
+- **A driver field fixed while the provider has pools** (archil's
+  `driver.dataDisk`, as an upgrade leaves a provider made before it): stop
+  the isolated server, `UPDATE sandbox_provider_instances SET
+  config=json_remove(config,'$.driver.dataDisk')`, start it, and `admin
+  provider update` some other field (`sandboxIdleTimeout`) to place the pool
+  again. Right after a handover (a server restart makes one) the move waits
+  on the old slot's drain, `pool waits for its last handover to drain` (#1855):
+  on a throwaway pool, stopping the slot whose `systemctl show -P
+  StatusText discobox-pool-agent@{a,b} discobox-proxy@{a,b}` says
+  `draining` (slots alternate with each handover: never assume `a`) on the
+  pool machine (`disco-vm --driver archil --pool prov-<provider> exec
+  pool-<pool> sh -c …`) lets it move at once. A spec
+  change to drive a rebuild: `stop`, `admin box update --harness <other>`,
+  `start`; a marker in `/opt` (the root) and one in `~` (the data volume)
+  show a new root from a rebuild in place.
 - **Clean up**: `discobox rm` only archives, and an archived box still holds
   its pool: purge with `POST /projects/default/sandboxes/<id>/purge` on
   `http://127.0.0.1:8080` (no `/api` prefix), then `admin pool rm` and
