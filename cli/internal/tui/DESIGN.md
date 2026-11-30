@@ -37,6 +37,7 @@ flowchart LR
     WS -->|leader g| Cred
     WS -->|leader o| T["tools picker → Tools / NewTool / EndExec / RunHostTool / Addresses"]
     WS -->|leader A| Aud["audit screen → FollowAudit / AuditDetail"]
+    M -->|palette: pool snapshots, started from| PoolCard["pool cards → PoolSnapshots / StartedFrom"]
     WS -->|leader ↑↓| Tree["workspace tree → park / unpark a workspace"]
     WS -->|leader .| Menu["box actions menu → the list's verbs, tools, audit"]
     WS -->|leader i, issue #N · leader p, PR #N| Iss["issue tab → Issue / CommentOnIssue / SetIssueState / MergePullRequest"]
@@ -1178,6 +1179,34 @@ drawn in the box a tool window would have and takes the keys and the mouse
 - **Silence is explained.** Every poll reports the trails it could not reach,
   drawn at the foot of the box, so a stopped discobox's in-box trails read as
   missing rather than quiet.
+
+## The pool cards
+
+A pool's snapshots and what each box started from (ADR 26-11-17-316 §7) are two
+cards to read, opened from the palette only and bound to no key. They are for
+somebody who already knows there are pools, as `discobox admin pool get` is.
+
+- **pool snapshots** lists every pool of the configured server, oldest first:
+  its summary as the command prints it (`2 held, 1 building, 0 failed`), then a
+  block per held snapshot, build (`building` once it has the lock, `queued`
+  before that) and failed plan. Each block gives the short key, when, the
+  detail, the plan, and a failed build's error in full. A pool whose agent did
+  not report its snapshots says "not reported", which is not "none".
+- **started from** (targeted, any state) says whether the box started from a
+  snapshot, and which one (short key, and its plan when its pool still lists
+  it), or from the base. An agent that never said reads "not reported", never
+  the base. The box's pool's snapshots follow, so the card shows the next box
+  of a plan waiting on a build, or starting from it.
+- **One reader.** `DataSource.PoolSnapshots` and `StartedFrom` return the text,
+  written by the CLI with `poolSnapshotsSummary` and `poolSnapshotRows`, the
+  rows `admin pool get` prints its table from, and the started-from line in
+  `discobox get`'s STARTED FROM words. The card lays the rows out as blocks
+  rather than the table because a card wraps at the window's width. Everything
+  is escaped where it is written, the build guest's words in an error included.
+- **Read behind a wait card.** Each card goes up as a status card while it is
+  read and replaces only that card, as `askSettings` does. A pool that cannot
+  be read is named as unread on the started-from card, never taken for one
+  that no longer lists the snapshot.
 
 ## Pushing, without being asked
 
@@ -3088,9 +3117,11 @@ how the system is built — one machine's worth of capacity that discoboxes are
 scheduled into — and the person reading this window has exactly one and has
 never heard of it (`machineText`). The row under the list says what Discobox has
 here and how much of it is in use, which is what somebody about to start another
-discobox wants to know. The one place the word appears is the run options'
-Pool row, and only for a project with more than one pool to choose between
-(`optionSet.shown`): somebody who has made a second pool has heard of them.
+discobox wants to know. The word appears in two places only: the run
+options' Pool row, and only for a project with more than one pool to choose
+between (`optionSet.shown`), since somebody who has made a second pool has
+heard of them; and the pool cards (The pool cards, above), which are reached
+only by asking for them by name in the palette.
 
 It is a row rather than a third fact on the title band. The band was carrying
 the scope, the count and the machine at once and reading as none of them; the

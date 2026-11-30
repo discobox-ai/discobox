@@ -93,6 +93,12 @@ func (m *Model) consoleCommands(box *Sandbox) []consoleCommand {
 		}
 		return m.openHarnesses()
 	})
+	add("pools", "pool snapshots", "show what each pool holds, builds and failed to build", "", []string{"pools", "snapshots"}, false, func(m *Model, _ Sandbox) tea.Cmd { return m.openPoolSnapshots() })
+	add("startedfrom", "started from", "show which snapshot the box was made from", "", []string{"snapshot"}, true, func(m *Model, s Sandbox) tea.Cmd { return m.openStartedFrom(s) })
+	// A stopped or archived discobox was made from something all the same.
+	if out[len(out)-1].enabled = box != nil; box != nil {
+		out[len(out)-1].why = ""
+	}
 	add("quit", "quit", "leave this window", paneQuitKey, []string{"exit"}, false, func(m *Model, _ Sandbox) tea.Cmd { return m.closeWindow() })
 	add("help", "help", "show the console keys", "f1", nil, false, func(m *Model, _ Sandbox) tea.Cmd { m.dialog = m.helpDialog(); return nil })
 	add("refresh", "refresh", "read the boxes again", "r", nil, false, func(m *Model, _ Sandbox) tea.Cmd { return m.refresh() })
@@ -177,7 +183,7 @@ func (m *Model) consoleCommands(box *Sandbox) []consoleCommand {
 			c.prefixKeys = []string{auditKey}
 		case "filetree":
 			c.prefixKeys = []string{filesPanelKey}
-		case "options", "repaint":
+		case "options", "repaint", "pools", "startedfrom":
 			c.prefixKeys = nil
 		case "archived":
 			c.prefixKeys = nil

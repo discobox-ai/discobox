@@ -95,7 +95,9 @@
   a workspace, another dialog — and takes its keys, and clearing `m.busy` on
   the way ends somebody else's line. Put a `statusDialog` up, carry it in the
   answer, and open the result only while `m.dialog` is still it
-  (`askSettings`). `showHarnessChanges` predates this and does not.
+  (`askSettings`, the pool cards). `showHarnessChanges` and the harness
+  config card (`harnessCardMsg`) predate this and do not: they are not the
+  pattern to copy, and a new card copied from them twice already.
   A status card is not the window's wait unless it is marked `windowWait`:
   the create's narration writes into, and its end takes down, only that one.
   Testing `kind == dlgStatus` instead let a create's progress overwrite the

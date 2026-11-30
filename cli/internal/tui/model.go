@@ -1578,6 +1578,9 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		m.dialog = m.readableDialog(msg.title, msg.body)
 		return nil
 
+	case poolCardMsg:
+		return m.poolCard(msg)
+
 	case editorDoneMsg:
 		m.promptEdited(msg)
 		return nil

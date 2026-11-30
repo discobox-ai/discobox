@@ -120,8 +120,9 @@ type Usage struct {
 // `discobox admin pool resources` is for; here they are one number, because
 // the answer to "can I start another one" does not care which half is busy.
 //
-// The run options' Pool row is the one exception, and only for a project with
-// a pool to choose (Pool).
+// The run options' Pool row is one exception, and only for a project with a
+// pool to choose (Pool); the pool cards, asked for by name in the palette, are
+// the other (PoolSnapshots).
 type Resources struct {
 	// Known is false until the agent has two samples to difference, which is
 	// the first report after it starts. The window draws nothing rather than
@@ -634,9 +635,9 @@ func (r SecretRejection) name() string {
 }
 
 // Pool is one of the project's pools, as the run options' Pool row offers it.
-// It is the one place the window names a pool (see Resources), and only where
-// there are several: a create can be sent to any of them, and `discobox run
-// --pool` is how a shell says which.
+// It is one of the two places the window names a pool (see Resources), and
+// only where there are several: a create can be sent to any of them, and
+// `discobox run --pool` is how a shell says which.
 type Pool struct {
 	ID   string
 	Name string
@@ -2309,6 +2310,16 @@ type DataSource interface {
 	// Pools is one server's pools for the project, for the run options' Pool
 	// row. It names its server as Harnesses does: a pool is a server's.
 	Pools(ctx context.Context, server string) ([]Pool, error)
+
+	// PoolSnapshots is one server's pools with what each holds, builds and
+	// failed to build, as `discobox admin pool get` prints them, ready for a
+	// card: escaped, and saying "not reported" for a pool whose agent did not
+	// report them, which is not "none".
+	PoolSnapshots(ctx context.Context, server string) (string, error)
+
+	// StartedFrom is what one discobox was made from — a snapshot, by its key
+	// and its plan, or the base — and its pool's snapshots, ready for a card.
+	StartedFrom(ctx context.Context, server, sandboxID string) (string, error)
 
 	// HarnessSecrets is one harness's environment variables with the project
 	// secret bound to each, for the config card. It is a request of its own, so it
