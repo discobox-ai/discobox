@@ -1,6 +1,7 @@
 package omp
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -164,10 +165,10 @@ func TestImagePolicy(t *testing.T) {
 			t.Errorf("the feature installs %s at %q, want %q", source, got, want)
 		}
 	}
-	if !feature.Runs(t, "export ONNXRUNTIME_NODE_INSTALL_CUDA='skip'\nexec /usr/local/libexec/discobox/npm-global install @oh-my-pi/pi-coding-agent") {
+	if !feature.Runs(t, "export ONNXRUNTIME_NODE_INSTALL_CUDA='skip'\nexec /usr/local/libexec/discobox/npm-global install '@oh-my-pi/pi-coding-agent'") {
 		t.Error("the feature does not install omp with onnxruntime's CUDA download skipped")
 	}
-	if !strings.Contains(string(feature.FeatureFile(t, "agent.conf")), "AGENT_BIN=omp\n") {
+	if !strings.Contains(string(feature.FeatureFile(t, "agent.conf")), "AGENT_BIN='omp'\n") {
 		t.Error("agent.conf does not name the omp binary")
 	}
 }
@@ -291,5 +292,30 @@ func TestPIProxyFollowsHTTPSProxy(t *testing.T) {
 				t.Fatalf("launcher PI_PROXY = %q (exit %d), want %q", got, status, tc.want)
 			}
 		})
+	}
+}
+
+// A preparation that fails outright (the runtime cannot run) leaves omp to
+// start on what it already holds, as a failed credentials import always did,
+// and says so: a native import is delivery, not what omp needs to start.
+func TestLaunchStartsWhenPreparationFails(t *testing.T) {
+	staged := harnesstest.Stage(t, ".")
+	box := staged.Install(t, nil)
+	box.Stub(t, "omp", harnesstest.ArgvStub)
+	if err := os.WriteFile(box.Path(staged.Declaration().CaptureCommand()), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil { //nolint:gosec // The installed capture command, standing in for a broken runtime.
+		t.Fatal(err)
+	}
+	cmd := box.Command(t, "/usr/local/bin/discobox-harness-run", "fix", "it")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("launch: %v: %s", err, stderr.String())
+	}
+	if !strings.Contains(string(out), "fix it") {
+		t.Fatalf("omp argv = %q, want it started with the prompt", out)
+	}
+	if !strings.Contains(stderr.String(), "could not prepare omp") {
+		t.Fatalf("stderr = %q, want the failure said", stderr.String())
 	}
 }
