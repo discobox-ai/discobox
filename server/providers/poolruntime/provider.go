@@ -319,7 +319,7 @@ func (p *Provider) syncKnownPools(ctx context.Context, manager sandbox.PoolManag
 		// The re-read is the latest report, not necessarily the new agent's:
 		// an agent replaced in place (an upgrade onto the age) may be judged
 		// by its predecessor's, and sent the bare set for one more sync. That
-		// is the old behaviour and fails safe, so this does not wait for the
+		// is the old behavior and fails safe, so this does not wait for the
 		// new agent's own report as the upgrade watch does (agentReported in
 		// resources/pools), which needs the start this reconcile recorded.
 		current, err := manager.GetPool(ctx, pool.ProjectID, pool.ID)
