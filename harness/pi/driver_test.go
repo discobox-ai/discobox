@@ -144,11 +144,11 @@ func TestImagePolicy(t *testing.T) {
 	if !feature.InstallsPackage("fd-find") {
 		t.Error("the feature does not install fd-find")
 	}
-	if !feature.Runs(t, "/usr/local/libexec/discobox/npm-global install @earendil-works/pi-coding-agent") {
+	if !feature.Runs(t, "/usr/local/libexec/discobox/npm-global install '@earendil-works/pi-coding-agent'") {
 		t.Error("the feature does not install pi's CLI")
 	}
 	conf := string(feature.FeatureFile(t, "agent.conf"))
-	if !strings.Contains(conf, "AGENT_PACKAGE=@earendil-works/pi-coding-agent\n") || !strings.Contains(conf, "AGENT_BIN=pi\n") {
+	if !strings.Contains(conf, "AGENT_PACKAGE='@earendil-works/pi-coding-agent'\n") || !strings.Contains(conf, "AGENT_BIN='pi'\n") {
 		t.Error("agent.conf does not name pi's package and binary")
 	}
 }

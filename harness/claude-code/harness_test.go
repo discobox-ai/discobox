@@ -396,6 +396,45 @@ func withConversation(t *testing.T, box *harnesstest.Box) {
 	box.Write(t, ".claude/projects/"+regexp.MustCompile(`[^a-zA-Z0-9]`).ReplaceAllString(cwd, "-")+"/11111111-2222-3333-4444-555555555555.jsonl", `{"type":"user"}`+"\n")
 }
 
+// TestLaunchResumeLooksInClaudeConfigDir: Claude Code keeps its projects in
+// CLAUDE_CONFIG_DIR when it is set and not empty, and in ~/.claude otherwise,
+// so the launcher looks where it does.
+func TestLaunchResumeLooksInClaudeConfigDir(t *testing.T) {
+	harnesstest.RequireNode(t)
+	cwd := func(box *harnesstest.Box) string {
+		resolved, err := filepath.EvalSymlinks(box.Home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return regexp.MustCompile(`[^a-zA-Z0-9]`).ReplaceAllString(resolved, "-")
+	}
+	conversation := "/11111111-2222-3333-4444-555555555555.jsonl"
+	for _, tc := range []struct {
+		name string
+		// where the conversation is, relative to the home, and the variable
+		at, config string
+		want       []string
+	}{
+		{"set, conversation there", "config/projects", "config", []string{"--continue"}},
+		{"set, conversation only in ~/.claude", ".claude/projects", "config", []string{"fix the tests"}},
+		{"empty, conversation in ~/.claude", ".claude/projects", "", []string{"--continue"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			box := harnesstest.Stage(t, ".").Install(t, nil)
+			box.Stub(t, "claude", harnesstest.ArgvStub)
+			box.Write(t, tc.at+"/"+cwd(box)+conversation, `{"type":"user"}`+"\n")
+			config := ""
+			if tc.config != "" {
+				config = filepath.Join(box.Home, tc.config)
+			}
+			box.Env("CLAUDE_CONFIG_DIR=" + config)
+			if got := box.Argv(t, harness.ResumeFlag, "fix", "the", "tests"); !slices.Equal(got, tc.want) {
+				t.Fatalf("claude argv = %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestLaunchResumeWithNoConversationStartsFresh covers a relaunch of a primary
 // whose harness never had a conversation: signed in or not, nothing was sent,
 // so Claude Code has nothing to continue. `claude --continue` then prints
@@ -459,5 +498,20 @@ func TestLaunchResumeFindsALongDirectorysConversation(t *testing.T) {
 	}
 	if got := strings.TrimSuffix(string(out), "\n"); got != "--continue" {
 		t.Fatalf("claude argv = %q, want the resume", got)
+	}
+}
+
+// Local trust and onboarding are what Claude Code starts on, so a preparation
+// that fails outright stops the launch, as a failed initializer always did.
+func TestLaunchStopsWhenPreparationFails(t *testing.T) {
+	staged := harnesstest.Stage(t, ".")
+	box := staged.Install(t, nil)
+	box.Stub(t, "claude", "#!/bin/sh\necho started\n")
+	if err := os.WriteFile(box.Path(staged.Declaration().CaptureCommand()), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil { //nolint:gosec // The installed capture command, standing in for a broken runtime.
+		t.Fatal(err)
+	}
+	out, status := box.Launch(t, "fix", "it")
+	if status == 0 || strings.Contains(out, "started") {
+		t.Fatalf("launch exited %d with %q, want it stopped before claude", status, out)
 	}
 }

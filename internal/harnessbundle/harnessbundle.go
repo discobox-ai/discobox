@@ -19,6 +19,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"sort"
@@ -336,11 +337,14 @@ func (g *generator) generate() error {
 	install.WriteString(generatedHeader(d, "#"))
 	install.WriteString("set -eu\n")
 	for _, name := range slices.Sorted(mapKeys(d.Install.Env)) {
+		if !shellName.MatchString(name) {
+			return fmt.Errorf("install env %q is not a shell variable name", name)
+		}
 		fmt.Fprintf(&install, "export %s=%s\n", name, shellQuote(d.Install.Env[name]))
 	}
-	fmt.Fprintf(&install, "exec %s/npm-global install %s\n", harness.LibexecDir, d.Install.Package)
+	fmt.Fprintf(&install, "exec %s/npm-global install %s\n", harness.LibexecDir, shellQuote(d.Install.Package))
 	g.feature("install-cli.sh", []byte(install.String()), 0o755)
-	g.feature("check-cli.sh", fmt.Appendf(nil, "%sexec %s/npm-global check %s\n", generatedHeader(d, "#"), harness.LibexecDir, d.Install.Package), 0o755)
+	g.feature("check-cli.sh", fmt.Appendf(nil, "%sexec %s/npm-global check %s\n", generatedHeader(d, "#"), harness.LibexecDir, shellQuote(d.Install.Package)), 0o755)
 	g.steps = append(g.steps, step{
 		comment: "The CLI, from npm, at its latest release when this step is applied: into\nDiscobox's npm prefix, its commands linked into /usr/local/bin. The check\ninstalls it again when /usr/local/bin's command is not this one.",
 		name:    "cli", check: "check-cli.sh", run: "install-cli.sh",
@@ -392,6 +396,9 @@ func (g *generator) generate() error {
 		profile.WriteString("# shellcheck shell=sh # Sourced by /etc/profile, never run.\n")
 		profile.WriteString(strings.TrimPrefix(generatedHeader(d, "#"), "#!/bin/sh\n"))
 		for _, a := range d.Environment.Aliases {
+			if !shellName.MatchString(a.Name) || !shellName.MatchString(a.From) {
+				return fmt.Errorf("alias %q from %q is not a shell variable name", a.Name, a.From)
+			}
 			fmt.Fprintf(&profile, "if [ -n \"${%[2]s:-}\" ] && [ -z \"${%[1]s:-}\" ]; then\n\texport %[1]s=\"$%[2]s\"\nfi\n", a.Name, a.From)
 		}
 		g.feature("profile.sh", []byte(profile.String()), 0o644)
@@ -399,7 +406,7 @@ func (g *generator) generate() error {
 	}
 
 	// The version store's configuration (ADR 0114 §7).
-	g.feature("agent.conf", fmt.Appendf(nil, "# The agent this harness installs, for the pool-cached version store\n# (ADR 0114 §7), generated from harness/%s/harness.json.\nAGENT_PACKAGE=%s\nAGENT_BIN=%s\n", d.Directory, d.Install.Package, d.Install.Executable), 0o644)
+	g.feature("agent.conf", fmt.Appendf(nil, "# The agent this harness installs, for the pool-cached version store\n# (ADR 0114 §7), generated from the %s harness's harness.json; sourced by\n# discobox-agent-store.\nAGENT_PACKAGE=%s\nAGENT_BIN=%s\n", d.ID, shellQuote(d.Install.Package), shellQuote(d.Install.Executable)), 0o644)
 	g.file("The agent this harness installs, for the pool-cached version store.", "agent-conf", "agent.conf", harness.LibexecDir+"/agent.conf", "")
 
 	// The launcher, over core's no-op, and its drift check.
@@ -470,7 +477,7 @@ func (g *generator) provision() ([]byte, error) {
 	d := g.d
 	var b strings.Builder
 	fmt.Fprintf(&b, "# The %s harness's feature, generated from its harness.json by\n# discobox-harness-bundle (ADR 26-11-06-596). Change the declaration, not\n# this file.\napiVersion: %s\nrequires: [%s]\nsteps:\n",
-		d.ID, provisionspec.APIVersion, strings.Join(slices.Sorted(slices.Values(d.Install.Requires)), ", "))
+		d.ID, provisionspec.APIVersion, yamlList(slices.Sorted(slices.Values(d.Install.Requires))))
 	seen := map[string]bool{}
 	for _, s := range g.steps {
 		if seen[s.name] {
@@ -482,21 +489,21 @@ func (g *generator) provision() ([]byte, error) {
 				fmt.Fprintf(&b, "  # %s\n", line)
 			}
 		}
-		fmt.Fprintf(&b, "  - name: %s\n", s.name)
+		fmt.Fprintf(&b, "  - name: %s\n", jsonString(s.name))
 		if s.check != "" {
-			fmt.Fprintf(&b, "    check: %s\n", s.check)
+			fmt.Fprintf(&b, "    check: %s\n", jsonString(s.check))
 		}
 		switch {
 		case s.run != "":
-			fmt.Fprintf(&b, "    run: %s\n", s.run)
+			fmt.Fprintf(&b, "    run: %s\n", jsonString(s.run))
 		case len(s.packages) > 0:
-			fmt.Fprintf(&b, "    packages:\n      debian: [%s]\n", strings.Join(s.packages, ", "))
+			fmt.Fprintf(&b, "    packages:\n      debian: [%s]\n", yamlList(s.packages))
 		default:
 			mode := ""
 			if s.mode != "" {
 				mode = fmt.Sprintf(", mode: %q", s.mode)
 			}
-			fmt.Fprintf(&b, "    file: {path: %s, source: %s%s}\n", s.path, s.source, mode)
+			fmt.Fprintf(&b, "    file: {path: %s, source: %s%s}\n", jsonString(s.path), jsonString(s.source), mode)
 		}
 	}
 	out := []byte(b.String())
@@ -508,6 +515,22 @@ func (g *generator) provision() ([]byte, error) {
 		return nil, errors.New("generated provision.yaml does not require core")
 	}
 	return out, nil
+}
+
+// shellName is a POSIX shell variable name: what a generated script names
+// in an export or a parameter expansion, where a name cannot be quoted, so
+// the generator refuses any other rather than rely on Validate.
+var shellName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// yamlList is a YAML flow sequence of double-quoted scalars. Every value the
+// generator writes into provision.yaml is quoted, as every one it writes into
+// a launcher is: what it says cannot depend on Validate's patterns.
+func yamlList(items []string) string {
+	quoted := make([]string, len(items))
+	for i, item := range items {
+		quoted[i] = jsonString(item)
+	}
+	return strings.Join(quoted, ", ")
 }
 
 func generatedHeader(d *harness.Declaration, comment string) string {
@@ -557,7 +580,15 @@ func launcherScript(d *harness.Declaration) ([]byte, error) {
 		fmt.Fprintf(&b, "discobox_harness_trust_system_layer %s %s\n", shellQuote(t.Lock), shellQuote(d.CaptureCommand()))
 	}
 	if NeedsPreparation(d) {
-		fmt.Fprintf(&b, "discobox_harness_prepare %s\n", shellQuote(d.CaptureCommand()))
+		// Local trust and onboarding are the CLI's to start with, and
+		// environment from settings can be the user's policy (opencode's
+		// webSearch: false), so failing to prepare either stops the launch;
+		// a native import alone is delivery the CLI starts without.
+		required := ""
+		if d.LocalState.Trust.Strategy == "local-state" || d.Environment.FromSettings != "" {
+			required = " required"
+		}
+		fmt.Fprintf(&b, "discobox_harness_prepare %s %s%s\n", shellQuote(d.CaptureCommand()), shellQuote(d.Name), required)
 	}
 	fmt.Fprintf(&b, "discobox_harness_run --name %s --executable %s", shellQuote(d.Name), shellQuote(d.Install.Executable))
 	if len(d.Launch.Args) > 0 {
