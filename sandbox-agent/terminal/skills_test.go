@@ -546,3 +546,40 @@ func TestASecondInstallLeavesTheSkillsSourcesCheckoutAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestManagedSkillsRemovalRestoresShadowedEntries(t *testing.T) {
+	home := t.TempDir()
+	s := newSkillsTestService(t, t.TempDir(), home, nil)
+	s.managedSkillsStateDir = t.TempDir()
+	s.managedSkillsOwner = "test/box"
+	const name = "example"
+	for _, directory := range skillDirectories {
+		root := filepath.Join(home, directory, name)
+		if err := os.MkdirAll(root, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, sandboxconfig.SkillFileName), []byte("original"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		desired sandboxconfig.ManagedSkills
+		want    string
+	}{
+		{sandboxconfig.ManagedSkills{Revision: 1, Skills: sandboxconfig.Skills{name: {Skill: "managed"}}}, "managed"},
+		{sandboxconfig.ManagedSkills{Revision: 2}, "original"},
+	} {
+		if err := s.SetManagedSkills(t.Context(), tc.desired); err != nil {
+			t.Fatal(err)
+		}
+		for _, directory := range skillDirectories {
+			path := filepath.Join(home, directory, name, sandboxconfig.SkillFileName)
+			if got, err := os.ReadFile(path); err != nil || string(got) != tc.want {
+				t.Fatalf("%s = %q, %v, want %q", path, got, err, tc.want)
+			}
+		}
+		if got := s.ManagedSkillsRevision(); got != tc.desired.Revision {
+			t.Fatalf("applied revision = %d, want %d", got, tc.desired.Revision)
+		}
+	}
+}
