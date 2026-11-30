@@ -34,6 +34,7 @@ port: 9999
 dataDir: /srv/discobox
 dispatcherPollInterval: 5s
 sandboxReconcileJobConcurrency: 9
+sandboxPowerReconcileJobConcurrency: 7
 iroh:
   relayUrls:
     - https://relay.one.example
@@ -54,6 +55,9 @@ iroh:
 	}
 	if cfg.SandboxReconcileJobConcurrency != 9 {
 		t.Fatalf("SandboxReconcileJobConcurrency = %d, want 9", cfg.SandboxReconcileJobConcurrency)
+	}
+	if cfg.SandboxPowerReconcileJobConcurrency != 7 {
+		t.Fatalf("SandboxPowerReconcileJobConcurrency = %d, want 7", cfg.SandboxPowerReconcileJobConcurrency)
 	}
 	want := []string{"https://relay.one.example", "https://relay.two.example"}
 	if !reflect.DeepEqual(cfg.Iroh.RelayURLs, want) {

@@ -966,9 +966,14 @@
         "null"
       ]
     },
+    "sandboxPowerReconcileJobConcurrency": {
+      "default": 32,
+      "description": "How many sandbox power jobs (an idle power-down or a scheduled wake) run at once. Environment: SANDBOX_POWER_RECONCILE_JOB_CONCURRENCY (takes precedence over this file).",
+      "type": "integer"
+    },
     "sandboxReconcileJobConcurrency": {
-      "default": 4,
-      "description": "How many sandbox reconcile jobs run at once. Environment: SANDBOX_RECONCILE_JOB_CONCURRENCY (takes precedence over this file).",
+      "default": 32,
+      "description": "How many sandbox reconcile jobs (a create, start, stop, delete or repair) run at once. Environment: SANDBOX_RECONCILE_JOB_CONCURRENCY (takes precedence over this file).",
       "type": "integer"
     },
     "stateDir": {

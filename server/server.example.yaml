@@ -299,9 +299,15 @@
 # Environment: DISPATCHER_POLL_INTERVAL
 #dispatcherPollInterval: 1s
 
-# How many sandbox reconcile jobs run at once.
+# How many sandbox reconcile jobs (a create, start, stop, delete or
+# repair) run at once.
 # Environment: SANDBOX_RECONCILE_JOB_CONCURRENCY
-#sandboxReconcileJobConcurrency: 4
+#sandboxReconcileJobConcurrency: 32
+
+# How many sandbox power jobs (an idle power-down or a scheduled wake)
+# run at once.
+# Environment: SANDBOX_POWER_RECONCILE_JOB_CONCURRENCY
+#sandboxPowerReconcileJobConcurrency: 32
 
 # The platform bundle every harness's manifest is composed on and every
 # discobox applies. Defaults to the one this build ships.

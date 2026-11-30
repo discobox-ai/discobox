@@ -17,6 +17,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/discobox-ai/discobox/pkg/configfile"
 	"github.com/discobox-ai/discobox/pkg/devimage"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
@@ -85,7 +86,8 @@ type AppOptions struct {
 	// claimable dirty rows beyond in-process wakeups.
 	DispatcherPollInterval time.Duration
 
-	SandboxReconcileJobConcurrency int
+	SandboxReconcileJobConcurrency      int
+	SandboxPowerReconcileJobConcurrency int
 
 	// DevelopmentImages is the watcher-built image set synchronized to every
 	// Docker daemon used by a pool provider, and DevelopmentBundles its
@@ -134,12 +136,20 @@ type AppOptions struct {
 	ProviderEndpoints sandbox.EndpointPolicy
 }
 
-// DefaultAppOptions returns the production defaults for the app. It names no
-// AssetDir, which every caller sets.
+// DefaultAppOptions returns the production defaults for the app: the
+// configuration's own defaults, so a setting's default has one owner, its
+// config.Config tag. It names no AssetDir, which every caller sets.
 func DefaultAppOptions() AppOptions {
+	var cfg config.Config
+	if err := configfile.ApplyDefaults(&cfg); err != nil {
+		// The defaults are struct tags; config.Load fails on the same error at
+		// every server start, and its tests on every build.
+		panic(fmt.Sprintf("config defaults: %v", err))
+	}
 	return AppOptions{
-		DispatcherPollInterval:         time.Second,
-		SandboxReconcileJobConcurrency: 4,
+		DispatcherPollInterval:              cfg.DispatcherPollInterval,
+		SandboxReconcileJobConcurrency:      cfg.SandboxReconcileJobConcurrency,
+		SandboxPowerReconcileJobConcurrency: cfg.SandboxPowerReconcileJobConcurrency,
 	}
 }
 
@@ -226,21 +236,22 @@ func NewApp(ctx context.Context, writeDB, readDB *gorm.DB, opts AppOptions) (*ch
 		addressPeerID = opts.ServerPeer.ID
 	}
 	appServices := service.New(appStore, reconcileEngine, service.Options{
-		StartupWarning:                 opts.StartupWarning,
-		SandboxReconcileJobConcurrency: opts.SandboxReconcileJobConcurrency,
-		DevelopmentImageSync:           developmentImageSync,
-		DevelopmentBundles:             developmentBundles,
-		Harnesses:                      opts.Harnesses,
-		ControlPlaneStreams:            controlPlaneStreams,
-		ListenEndpoints:                opts.ListenEndpoints,
-		ArchiveRetention:               opts.ArchiveRetention,
-		ServerPeerID:                   addressPeerID,
-		ConfiguredGateways:             opts.ConfiguredGateways,
-		ProviderEndpoints:              opts.ProviderEndpoints,
-		PoolOutbound:                   opts.PoolOutbound,
-		ServerDefaults:                 opts.ServerDefaults,
-		WSLCCommand:                    opts.WSLCCommand,
-		AssetDir:                       opts.AssetDir,
+		StartupWarning:                      opts.StartupWarning,
+		SandboxReconcileJobConcurrency:      opts.SandboxReconcileJobConcurrency,
+		SandboxPowerReconcileJobConcurrency: opts.SandboxPowerReconcileJobConcurrency,
+		DevelopmentImageSync:                developmentImageSync,
+		DevelopmentBundles:                  developmentBundles,
+		Harnesses:                           opts.Harnesses,
+		ControlPlaneStreams:                 controlPlaneStreams,
+		ListenEndpoints:                     opts.ListenEndpoints,
+		ArchiveRetention:                    opts.ArchiveRetention,
+		ServerPeerID:                        addressPeerID,
+		ConfiguredGateways:                  opts.ConfiguredGateways,
+		ProviderEndpoints:                   opts.ProviderEndpoints,
+		PoolOutbound:                        opts.PoolOutbound,
+		ServerDefaults:                      opts.ServerDefaults,
+		WSLCCommand:                         opts.WSLCCommand,
+		AssetDir:                            opts.AssetDir,
 	})
 	appServices.SetWorkerAgentAuthManager(poolAgentAuth)
 	if _, err := appServices.InitializeDefaults(ctx, opts.UserID); err != nil {

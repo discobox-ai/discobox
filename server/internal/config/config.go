@@ -138,8 +138,9 @@ type Config struct {
 	DiscobotPublicKey string `yaml:"discobotPublicKey" env:"DISCOBOX_DISCOBOT_PUBLIC_KEY" doc:"Base64 of discobot's Ed25519 public key. When set, a request carrying a discobot assertion acts as the person it names, in the project it names; discobox keeps no users of its own. Unset, every assertion is refused." example:"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="`
 
 	// Reconcile engine settings.
-	DispatcherPollInterval         time.Duration `yaml:"dispatcherPollInterval" env:"DISPATCHER_POLL_INTERVAL" default:"1s" doc:"How often the job dispatcher polls for work."`
-	SandboxReconcileJobConcurrency int           `yaml:"sandboxReconcileJobConcurrency" env:"SANDBOX_RECONCILE_JOB_CONCURRENCY" default:"4" doc:"How many sandbox reconcile jobs run at once."`
+	DispatcherPollInterval              time.Duration `yaml:"dispatcherPollInterval" env:"DISPATCHER_POLL_INTERVAL" default:"1s" doc:"How often the job dispatcher polls for work."`
+	SandboxReconcileJobConcurrency      int           `yaml:"sandboxReconcileJobConcurrency" env:"SANDBOX_RECONCILE_JOB_CONCURRENCY" default:"32" doc:"How many sandbox reconcile jobs (a create, start, stop, delete or repair) run at once."`
+	SandboxPowerReconcileJobConcurrency int           `yaml:"sandboxPowerReconcileJobConcurrency" env:"SANDBOX_POWER_RECONCILE_JOB_CONCURRENCY" default:"32" doc:"How many sandbox power jobs (an idle power-down or a scheduled wake) run at once."`
 
 	// Sandbox settings.
 	// PlatformBundle is the platform bundle every harness's manifest is
@@ -562,6 +563,9 @@ func (c *Config) validate(configured func(string) bool) error {
 	}
 	if c.SandboxReconcileJobConcurrency < 1 {
 		return fmt.Errorf("sandboxReconcileJobConcurrency must be at least 1")
+	}
+	if c.SandboxPowerReconcileJobConcurrency < 1 {
+		return fmt.Errorf("sandboxPowerReconcileJobConcurrency must be at least 1")
 	}
 	// Zero means unconfigured for both retentions, which is why they are
 	// checked against what was actually set rather than against the value: a

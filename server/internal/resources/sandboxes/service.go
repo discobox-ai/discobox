@@ -78,14 +78,25 @@ func NewService(store *store.Store, manager *sandbox.ProviderManager, defaultUse
 	return svc
 }
 
+// JobConcurrency caps the reconcile types that carry a box's own operations,
+// each on one server: Sandbox its create, start, stop, delete and repair,
+// Power its idle power-down and scheduled wake. Each runs once per box and
+// spends most of its time on the box's provider, so a provider call that hangs
+// holds a slot until it returns. Zero leaves a type at the engine's
+// DefaultConcurrency.
+type JobConcurrency struct {
+	Sandbox int
+	Power   int
+}
+
 // RegisterJobs installs the sandbox reconciler, and the one that delivers a
 // sandbox's sentinels when a secret's routes change, on the level-triggered
 // reconcile engine.
-func (s *Service) RegisterJobs(opts ...reconcile.RegisterOption) error {
+func (s *Service) RegisterJobs(concurrency JobConcurrency) error {
 	if s.engine == nil {
 		return errors.New("reconcile engine is required")
 	}
-	if err := s.engine.Register(SandboxResourceType, s.NewSandboxReconciler(), opts...); err != nil {
+	if err := s.engine.Register(SandboxResourceType, s.NewSandboxReconciler(), reconcile.WithConcurrency(concurrency.Sandbox)); err != nil {
 		return err
 	}
 	if err := s.engine.Register(SentinelsResourceType, s.NewSentinelReconciler()); err != nil {
@@ -94,7 +105,7 @@ func (s *Service) RegisterJobs(opts ...reconcile.RegisterOption) error {
 	if err := s.engine.Register(SandboxProxyPolicyResourceType, &sandboxProxyPolicyReconciler{store: s.store, providers: s.sandboxProviders}); err != nil {
 		return err
 	}
-	if err := s.engine.Register(SandboxPowerResourceType, &sandboxPowerReconciler{store: s.store, providers: s.sandboxProviders, now: time.Now}); err != nil {
+	if err := s.engine.Register(SandboxPowerResourceType, &sandboxPowerReconciler{store: s.store, providers: s.sandboxProviders, now: time.Now}, reconcile.WithConcurrency(concurrency.Power)); err != nil {
 		return err
 	}
 	// Applies the sandbox events' retention (ADR 26-10-29-316 §4).

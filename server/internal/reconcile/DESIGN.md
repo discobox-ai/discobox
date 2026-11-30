@@ -194,6 +194,23 @@ resource forever.
 - **Per-resource**: serialized by construction — one row, one claim.
 - **Per-type**: `WithConcurrency(n)` at `Register` caps simultaneous
   reconciles of a type on one node (defaults to `Options.DefaultConcurrency`).
+  The types that carry a box's own operations each have a server setting,
+  default 32: `sandbox` (create, start, stop, delete, repair) takes
+  `sandboxReconcileJobConcurrency`, and `sandboxPower` (idle power-down,
+  scheduled wake) `sandboxPowerReconcileJobConcurrency`. Each runs once per
+  box, most of it spent waiting on the box's provider, and a provider call
+  that hangs holds its slot until it returns. Every other type keeps
+  `DefaultConcurrency`:
+  - `pool` runs once per pool, not per box. A box create or start does wait
+    while its pool is created or repaired, so more than four pools in long
+    passes at once (a restart onto a new release) also hold up their boxes.
+  - `sandboxSentinels` and `sandboxProxyPolicy` are per box, but a create
+    carries the sentinels and the policy itself; these re-deliver after a
+    change, or to a pool that lost its record. A slot is one box's delivery,
+    so one pool that hangs on four of its boxes' deliveries holds every slot
+    and delays re-delivery for every box on the server.
+  - `harnessConfig` delivers save-back acknowledgments; `sandboxEventPrune`
+    and `secretBindingExpiry` are a single row each.
 - **Cross-node**: the same resource cannot run twice (claim is atomic); total
   throughput scales with node count.
 
@@ -215,6 +232,7 @@ resource forever.
 | --- | --- | --- |
 | `sandbox` | [sandboxes](../resources/sandboxes/DESIGN.md) | generation mismatch, plus archived sandboxes past retention and every sandbox meant to be deleted |
 | `pool` | [pools](../resources/pools/DESIGN.md) | every pool |
+| `sandboxSentinels` | [sandboxes](../resources/sandboxes/DESIGN.md) | none: marked by every change to a secret's routes or value, or to a binding covering the sandbox, and when the sandbox comes up |
 | `sandboxProxyPolicy` | [sandboxes](../resources/sandboxes/DESIGN.md#proxy-policy) | none: marked with every egress level or gateway change and every write after a create |
 | `sandboxPower` | [sandboxes](../resources/sandboxes/DESIGN.md#sleep-idle-and-the-scheduled-start) | none: marked as drift by a status that asks for a power-down, and with intent by every outside power instruction and archive and by its pool's turn to active and ready while its wake is due; the wake is a `RequeueAt` timer on its own dirty row, with `wake_at` as the durable copy, kept under failure backoff until the pool takes the start |
 | `harnessConfig` | [harnessconfigs](../resources/harnessconfigs/DESIGN.md) | none |

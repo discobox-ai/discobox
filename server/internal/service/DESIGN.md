@@ -89,8 +89,10 @@ reconcilers the service needs. `NewApp` then applies the setters, calls
 
 `Service.Start(ctx)`:
 
-1. Registers reconcilers: `sandbox` (`sandboxes.Service.RegisterJobs`, with
-   `Options.SandboxReconcileJobConcurrency`), `harnessConfig`
+1. Registers reconcilers: `sandbox` and `sandboxPower`
+   (`sandboxes.Service.RegisterJobs`, with
+   `Options.SandboxReconcileJobConcurrency` and
+   `Options.SandboxPowerReconcileJobConcurrency`), `harnessConfig`
    (`harnessconfigs.Service`, so committed save-back acknowledgments are
    delivered across a restart),
    and `pool` (`pools.ControlPlane.RegisterJobs`).
