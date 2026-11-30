@@ -1,0 +1,11 @@
+#!/bin/sh
+# discobox-harness-run for the codex harness, generated from its harness.json
+# by discobox-harness-bundle (ADR 26-11-06-596). Change the declaration, not
+# this file; what each call does is harness/runtime/launch.sh's.
+set -eu
+# shellcheck source=/dev/null # The runtime's library, installed by the same feature.
+. '/usr/local/libexec/discobox/harness-runtime/launch.sh'
+discobox_harness_env_default 'SSH_CONNECTION' '127.0.0.1 0 127.0.0.1 0'
+discobox_harness_memory_bind_mount 'Codex' 'codex' 'CODEX_HOME' '.codex' 'memories'
+discobox_harness_trust_system_layer '/run/lock/discobox-codex-trust.lock' '/usr/local/libexec/discobox/codex-capture'
+discobox_harness_run --name 'Codex' --executable 'codex' --resume 'resume --last' --prompt 'positional' --retry 1 '2 5 10 20' 'CODEX_HOME' '.codex' 'sessions' -- "$@"

@@ -211,6 +211,10 @@ changes, and the agent store replaces a pin into the old package's directory.
   not `StopFailure`).
 - `internal/harnessbundle/testdata/labels/<dir>.json`: the label it publishes,
   copied from what the generator stages, which the golden test holds it to.
+- `internal/harnessbundle/testdata/features/<dir>/`: the launcher,
+  `provision.yaml` and the other scripts the generator writes for it, from
+  `go test ./internal/harnessbundle -update`. Read them as the box will run
+  them before committing them.
 - `.env.example` (`DISCOBOX_HARNESS_<ID>_BUNDLE`).
 - `cli/internal/cli/audit_list.go` `hookPayload`/`hookSummary` if the CLI's
   tool-hook payload has a new shape, with a case in `audit_test.go`.
