@@ -1097,10 +1097,9 @@ The set is read before the agent scans, and the sync's retries can hold it for
 seconds, so a sibling pool whose row commits in between is missing from it
 while already owning containers and directories here. The request carries the
 set's age (`knownPoolsAgeMs`), measured by the control plane as each attempt is
-sent, to an agent that declared `poolSyncListAge` — read again from the primary
-each attempt, and waited for until the agent has reported, so a new pool's first
-sync carries it; the set is read from the primary too, since a replica's would
-be older than the time taken before it. The
+sent, to an agent that declared `poolSyncListAge` (how the control plane reads
+the set and the declaration:
+[Pool Runtime Drift](../server/providers/DESIGN.md#pool-runtime-drift)). The
 agent subtracts the age from its own clock, so clock skew between the two
 never moves the cutoff, and spares any container (`Created`) or pool directory
 (mtime) made since, less a margin for transit and coarse timestamps
