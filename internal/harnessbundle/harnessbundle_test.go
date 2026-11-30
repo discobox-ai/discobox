@@ -1,7 +1,9 @@
 package harnessbundle
 
 import (
+	"bytes"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -76,6 +78,63 @@ func normalized(t *testing.T, raw []byte) any {
 		return v
 	}
 	return drop(v)
+}
+
+var update = flag.Bool("update", false, "rewrite testdata/features from the generator")
+
+// generatedNames are the feature files the generator writes itself, rather
+// than copying from the runtime, the assets or the compiled TypeScript.
+var generatedNames = []string{LauncherSource, provisionspec.FileName, "capture.sh", "install-cli.sh", "check-cli.sh", "check-launcher.sh", "agent.conf", "profile.sh", "hooks.json"}
+
+// Every script and document the generator writes into a built-in's feature is
+// the one in testdata/features/<directory>, as the labels are: a change to
+// what a box runs is a change to a reviewed file. `go test
+// ./internal/harnessbundle -update` rewrites them.
+func TestGeneratedFeatureFilesAreTheReviewedOnes(t *testing.T) {
+	for _, dir := range harness.BuiltinDirectories() {
+		bundle, err := Generate(os.DirFS(tree(t)), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bundle.Declaration.Coding() {
+			continue
+		}
+		for _, name := range generatedNames {
+			golden := filepath.Join("testdata", "features", dir, name)
+			file, ok := bundle.Files[bundle.FeatureDir()+"/"+name]
+			if !ok {
+				// A file the generator stopped writing is a change to what a
+				// box runs too: its reviewed copy goes with it.
+				if _, err := os.Stat(golden); err == nil {
+					if *update {
+						if err := os.Remove(golden); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						t.Errorf("%s/%s is no longer generated but %s remains; review the change and run go test ./internal/harnessbundle -update", dir, name, golden)
+					}
+				}
+				continue
+			}
+			if *update {
+				if err := os.MkdirAll(filepath.Dir(golden), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(golden, file.Content, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				continue
+			}
+			want, err := os.ReadFile(golden)
+			if err != nil {
+				t.Errorf("%s: %v (go test ./internal/harnessbundle -update writes it)", golden, err)
+				continue
+			}
+			if !bytes.Equal(file.Content, want) {
+				t.Errorf("%s/%s differs from %s; review the change and run go test ./internal/harnessbundle -update", dir, name, golden)
+			}
+		}
+	}
 }
 
 // The generated feature installs everything at the paths the hand-written

@@ -1,0 +1,45 @@
+# The claude-code harness's feature, generated from its harness.json by
+# discobox-harness-bundle (ADR 26-11-06-596). Change the declaration, not
+# this file.
+apiVersion: discobox.ai/provision/v1
+requires: ["core", "node"]
+steps:
+  # The shared harness runtime: the launcher's library and the capture
+  # runtime. Every coding harness carries its own copy; the platform has no
+  # JavaScript runtime.
+  - name: "runtime-main"
+    file: {path: "/usr/local/libexec/discobox/harness-runtime/main.mjs", source: "harness-runtime/main.mjs"}
+  - name: "runtime-runtime"
+    file: {path: "/usr/local/libexec/discobox/harness-runtime/runtime.mjs", source: "harness-runtime/runtime.mjs"}
+  - name: "runtime-settings"
+    file: {path: "/usr/local/libexec/discobox/harness-runtime/settings.mjs", source: "harness-runtime/settings.mjs"}
+  - name: "runtime-settings-license"
+    file: {path: "/usr/local/libexec/discobox/harness-runtime/settings-LICENSE.txt", source: "harness-runtime/settings-LICENSE.txt"}
+  - name: "runtime-launch"
+    file: {path: "/usr/local/libexec/discobox/harness-runtime/launch.sh", source: "harness-runtime/launch.sh"}
+  # The CLI, from npm, at its latest release when this step is applied: into
+  # Discobox's npm prefix, its commands linked into /usr/local/bin. The check
+  # installs it again when /usr/local/bin's command is not this one.
+  - name: "cli"
+    check: "check-cli.sh"
+    run: "install-cli.sh"
+  # Command hooks publishing every declared lifecycle event (ADR 0146).
+  - name: "hooks"
+    file: {path: "/etc/claude-code/managed-settings.json", source: "hooks.json"}
+  # The agent this harness installs, for the pool-cached version store.
+  - name: "agent-conf"
+    file: {path: "/usr/local/libexec/discobox/agent.conf", source: "agent.conf"}
+  # The harness-run convention (ADR 0086 §3), over core's no-op. The check
+  # puts it back when core, applied again, laid its own there.
+  - name: "harness-run"
+    check: "check-launcher.sh"
+    file: {path: "/usr/local/bin/discobox-harness-run", source: "discobox-harness-run", mode: "0755"}
+  # The capture entry point the manifest's save-back names.
+  - name: "capture"
+    file: {path: "/usr/local/libexec/discobox/claude-code-capture", source: "capture.sh", mode: "0755"}
+  - name: "capture-metadata"
+    file: {path: "/usr/local/libexec/discobox/claude-code-image.json", source: "image.json"}
+  - name: "capture-declaration"
+    file: {path: "/usr/local/libexec/discobox/claude-code-harness.json", source: "harness.json"}
+  - name: "capture-adapter"
+    file: {path: "/usr/local/libexec/discobox/claude-code-adapter.mjs", source: "adapter.mjs"}

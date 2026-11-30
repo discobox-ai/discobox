@@ -319,3 +319,44 @@ func TestLaunchStartsWhenPreparationFails(t *testing.T) {
 		t.Fatalf("stderr = %q, want the failure said", stderr.String())
 	}
 }
+
+// A launch imports the delivered document only when it holds something, as
+// the launcher's `[ -s ]` did: an empty or missing one runs no import, and a
+// non-empty one is imported before omp starts.
+func TestLaunchImportsOnlyANonEmptyDocument(t *testing.T) {
+	harnesstest.RequireNode(t)
+	for _, tc := range []struct {
+		name     string
+		document *string
+		imports  bool
+	}{
+		{"missing", nil, false},
+		{"empty", new(string), false},
+		{"non-empty", ptr(`{"version":1,"credentials":[{"provider":"anthropic","credential":{"type":"api_key","key":"delivered"}}]}`), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			box := harnesstest.Stage(t, ".").Install(t, nil)
+			calls := filepath.Join(box.Home, "omp-calls")
+			box.Stub(t, "omp", "#!/bin/sh\nprintf '%s\\n' \"$*\" >>"+calls+"\n")
+			if tc.document != nil {
+				box.Write(t, ".config/discobox/omp-credentials.json", *tc.document)
+			}
+			if _, status := box.Launch(t, "fix", "it"); status != 0 {
+				t.Fatalf("launch exited %d", status)
+			}
+			raw, err := os.ReadFile(calls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Split(strings.TrimSpace(string(raw)), "\n")
+			if imported := strings.HasPrefix(got[0], "auth import "); imported != tc.imports {
+				t.Fatalf("omp was run as %q, want an import first: %v", got, tc.imports)
+			}
+			if last := got[len(got)-1]; !strings.HasSuffix(last, "fix it") {
+				t.Fatalf("omp started as %q, want it given the prompt last", last)
+			}
+		})
+	}
+}
+
+func ptr(s string) *string { return &s }

@@ -71,6 +71,10 @@ These apply to every harness; a harness's own pitfalls are in its
   to a published label, the contract every registered config snapshots.
   Review it as one: a renamed secret, provider, command or path strands
   saved configurations unless a migration carries them.
+  One under `internal/harnessbundle/testdata/features` is a change to what
+  every box on the harness runs (its launcher, `provision.yaml`, capture,
+  install and check scripts, `agent.conf`): read it as the box will, and
+  regenerate them with `go test ./internal/harnessbundle -update` only after.
 - An installed path, home path, capture command or credential document shape
   never moves in a refactor (ADR 26-11-06-596 §5); a move needs its own
   idempotent migration.
