@@ -19,11 +19,11 @@ import (
 	"github.com/discobox-ai/x/gormdb"
 )
 
-// newHangingRuntimeProvider is a pool whose agent takes every write to route
-// and never answers it, as an agent does whose teardown waits on a sandbox's
-// power lock behind a start that never finishes. Each request's context ending
-// is sent on the returned channel: that is the agent seeing the server stop
-// waiting.
+// newHangingRuntimeProvider is a pool whose agent takes every write whose path
+// ends in route (every write, for an empty route) and never answers it, as an
+// agent does whose teardown waits on a sandbox's power lock behind a start
+// that never finishes. Each request's context ending is sent on the returned
+// channel: that is the agent seeing the server stop waiting.
 func newHangingRuntimeProvider(t *testing.T, projectID, poolID, route string) (*testRuntimeProvider, <-chan struct{}) {
 	t.Helper()
 	runtime := sandboxruntime.NewMemorySandboxRuntime()
@@ -37,7 +37,10 @@ func newHangingRuntimeProvider(t *testing.T, projectID, poolID, route string) (*
 	agent := newCreateProtocolTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && strings.HasSuffix(r.URL.Path, route) {
 			<-r.Context().Done()
-			abandoned <- struct{}{}
+			select { // never block a handler: the server's Close waits for it
+			case abandoned <- struct{}{}:
+			default:
+			}
 			return
 		}
 		router.ServeHTTP(w, r)
@@ -117,38 +120,58 @@ func TestPoolProviderTeardownCanceledByItsCallerIsNotTheDeadline(t *testing.T) {
 	}
 }
 
-// archivingReconciler stands in for the sandbox reconciler: an id starting
-// "archived-" is archived through the pool provider, and any other converges
-// at once, as a create the pool answers does.
-type archivingReconciler struct {
-	provider *Provider
-	state    []byte
-	archives atomic.Int32
-	created  atomic.Bool
+// tearingDownReconciler stands in for the sandbox reconciler: an id starting
+// "gone-" is torn down through the pool provider, by teardown (an archive or
+// a delete), and any other converges at once, as a create the pool answers
+// does.
+type tearingDownReconciler struct {
+	provider  *Provider
+	state     []byte
+	teardown  func(*Provider, context.Context, sandbox.SandboxRef, []byte) ([]byte, error)
+	teardowns atomic.Int32
+	created   atomic.Bool
 }
 
-func (r *archivingReconciler) Reconcile(ctx context.Context, id string) (reconcile.Result, error) {
-	if !strings.HasPrefix(id, "archived-") {
+func (r *tearingDownReconciler) Reconcile(ctx context.Context, id string) (reconcile.Result, error) {
+	if !strings.HasPrefix(id, "gone-") {
 		r.created.Store(true)
 		return reconcile.Result{}, nil
 	}
-	r.archives.Add(1)
-	_, err := r.provider.Archive(ctx, sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: id}, r.state)
+	r.teardowns.Add(1)
+	_, err := r.teardown(r.provider, ctx, sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: id}, r.state)
 	return reconcile.Result{}, err
 }
 
-// A new box's reconcile is not held up behind archives of other boxes that
+// A new box's reconcile is not held up behind teardowns of other boxes that
 // their pool takes and never answers (#1728): every sandbox reconcile on a
-// node shares one cap, and each of those archives used to hold its slot until
-// the server stopped. Bounded, they give their slots back, and the create runs.
-func TestUnansweredArchivesDoNotStarveANewSandbox(t *testing.T) {
+// node shares one cap, and each of those teardowns used to hold its slot until
+// the server stopped. A delete did so for 18 minutes and more in a live run,
+// waiting on the agent's answer to its DELETE (#1751). Bounded, they give
+// their slots back, and the create runs.
+func TestUnansweredTeardownsDoNotStarveANewSandbox(t *testing.T) {
+	for name, tc := range map[string]struct {
+		route    string
+		teardown func(*Provider, context.Context, sandbox.SandboxRef, []byte) ([]byte, error)
+	}{
+		"archive": {"/archive", (*Provider).Archive},
+		// The DELETE of the sandbox itself: every write but an archive.
+		"remove": {"", (*Provider).Remove},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testUnansweredTeardownsDoNotStarveANewSandbox(t, tc.route, tc.teardown)
+		})
+	}
+}
+
+func testUnansweredTeardownsDoNotStarveANewSandbox(t *testing.T, route string, teardown func(*Provider, context.Context, sandbox.SandboxRef, []byte) ([]byte, error)) {
 	shortTeardownDeadline(t)
-	runtimeProvider, _ := newHangingRuntimeProvider(t, "project-1", "pool-1", "/archive")
+	runtimeProvider, _ := newHangingRuntimeProvider(t, "project-1", "pool-1", route)
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
 	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
-	r := &archivingReconciler{
+	r := &tearingDownReconciler{
 		provider: provider,
-		state:    poolRuntimeState(t, &sandbox.Sandbox{SandboxID: "archived", Metadata: map[string]string{"pool_id": "pool-1"}}),
+		teardown: teardown,
+		state:    poolRuntimeState(t, &sandbox.Sandbox{SandboxID: "gone", Metadata: map[string]string{"pool_id": "pool-1"}}),
 	}
 
 	pools, err := gormdb.Open(gormdb.Config{
@@ -164,7 +187,7 @@ func TestUnansweredArchivesDoNotStarveANewSandbox(t *testing.T) {
 		SingleNode:   true,
 		PollInterval: 20 * time.Millisecond,
 		Lease:        2 * time.Second,
-		BackoffBase:  time.Hour, // an archive retried would take its slot again
+		BackoffBase:  time.Hour, // a teardown retried would take its slot again
 	})
 	if err != nil {
 		t.Fatalf("reconcile.New: %v", err)
@@ -182,16 +205,16 @@ func TestUnansweredArchivesDoNotStarveANewSandbox(t *testing.T) {
 	})
 
 	ctx := context.Background()
-	for _, id := range []string{"archived-1", "archived-2", "archived-3", "archived-4"} {
+	for _, id := range []string{"gone-1", "gone-2", "gone-3", "gone-4"} {
 		if err := engine.MarkDirty(ctx, "sandbox", id); err != nil {
 			t.Fatalf("mark %s: %v", id, err)
 		}
 	}
-	waitUntil(t, "every archive to be in flight", func() bool { return r.archives.Load() == 4 })
+	waitUntil(t, "every teardown to be in flight", func() bool { return r.teardowns.Load() == 4 })
 	if err := engine.MarkDirty(ctx, "sandbox", "new"); err != nil {
 		t.Fatalf("mark new: %v", err)
 	}
-	waitUntil(t, "the new sandbox's reconcile to run while four archives go unanswered", r.created.Load)
+	waitUntil(t, "the new sandbox's reconcile to run while four teardowns go unanswered", r.created.Load)
 }
 
 func waitUntil(t *testing.T, what string, cond func() bool) {
