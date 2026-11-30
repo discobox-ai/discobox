@@ -12,10 +12,12 @@ import (
 // A pool's profiling listeners (ADR 26-11-24-418 §§1–2). On a pool with
 // profiling on, the agent, the proxy and the BuildKit mediator each serve Go's
 // pprof endpoints on a fixed loopback address of their own, behind a token
-// written to layout.Root.PoolPprofToken. Fixed, not settings: the pool's loopback is its
-// own, in its container's network namespace or its own machine, so nothing
-// else competes for them, and a fixed address is what lets the agent's relay
-// find a process without being told. They are beside ControlListenAddress for
+// written to layout.Root.PoolPprofToken. Fixed, not settings: a fixed address
+// is what lets the agent's relay find a process without being told. Nothing
+// else on the pool's loopback competes for them, since the agent and the proxy
+// hold theirs only while active, and a standby beside a draining one (ADR
+// 26-11-26-536) binds them only once the draining one has let go (see
+// pool-agent/DESIGN.md "Runtime Observability"). They are beside ControlListenAddress for
 // its reason: a sandbox never reaches the pool's loopback, and the proxy
 // refuses it as a destination.
 const (
