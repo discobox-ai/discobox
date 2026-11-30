@@ -1735,6 +1735,16 @@ flowchart LR
   pool whose provider pins or overrides an agent bundle that old does not come
   up until profiling is turned off again. A pool on the server's own bundle
   gets an agent that reads it.
+- **Held by the active process.** The agent and the proxy start their
+  listener once they hold their active lock, and stop it, token and all,
+  before they let go of it on a drain
+  ([ADR 26-11-26-536](../docs/adr/26-11-26-536-a-disco-vm-pool-hands-over-to-its-new-agent-and-the-old-one-drains.md)
+  §3: a draining process accepts nothing new). The address and token file
+  are fixed, so a process taking over in place binds them only then. A
+  standby is not profiled, and neither is a process's startup before it is
+  active. Stopping is once (`pprofserve`): the draining process's exit must
+  not remove the token the one that took over has written. The mediator is
+  not handed over, and keeps its listener from its start.
 - **Tokens in the pool's identity directory.** Each process writes its own
   token to `layout.Root.PoolPprofToken` (`pprof-<process>.token`, 0600, root's)
   on start and removes it on stop. The identity tree is never mounted into a
