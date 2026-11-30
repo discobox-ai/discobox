@@ -94,6 +94,16 @@ constants beside `ControlListenAddress`, not settings. The pool's loopback is
 its own, in its container's network namespace or its own machine, so nothing
 else on it competes for a port, and a fixed port is what lets the agent find a
 process without being told (§3).
+*(Amended during implementation, before anything shipped, for
+[26-11-26-536](26-11-26-536-a-disco-vm-pool-hands-over-to-its-new-agent-and-the-old-one-drains.md),
+accepted since: a standby agent and proxy now start beside the draining ones
+on that same loopback. The ports stay fixed because the active process alone
+holds them. An agent or proxy binds its address and writes its token once it
+holds its active lock, and closes and removes both before it lets go of it on
+a drain (536 §3: a draining process accepts nothing new). A standby, a
+draining process, and a process's startup before it is active are not
+profiled. The mediator is not handed over (536 §2), and keeps its listener
+from its start.)*
 
 ### 3. An admin fetches a profile through the pool's agent
 

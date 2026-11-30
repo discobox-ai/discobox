@@ -1054,7 +1054,12 @@ tracked in #1699, not a pattern to copy.
   take it from `handover.Listeners` by that name, and bind only when it was
   not passed. Why: a listener a process binds itself is one a new process
   beside it cannot serve, so a handover cuts it, and a restart refuses what
-  arrives while it is down (ADR 26-11-26-536 §4).
+  arrives while it is down (ADR 26-11-26-536 §4). The one exception is a
+  process's profiling listener (`pprofserve`, ADR 26-11-24-418): it is bound
+  by the active process, once it holds its active lock, and closed with its
+  token before it lets go. Why: a profile and its token are one process's, so
+  a socket two processes share would serve the wrong one's, and a profile cut
+  by a handover is only a diagnostic lost.
 - **What runs once per pool runs on the loops context** (`untilDrained`):
   a reporter, a poll, a reaper, a sweep. Why: a draining agent runs none of
   them, or two agents report and reap at once.
