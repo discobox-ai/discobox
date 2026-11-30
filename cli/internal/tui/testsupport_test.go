@@ -134,11 +134,15 @@ type fakeSource struct {
 	total    DirectoryTotal
 	stopped  int
 
-	harnesses   []Harness
-	pools       []Pool
-	harnessErr  error
-	secrets     []HarnessSecret
-	editChanged bool
+	harnesses []Harness
+	pools     []Pool
+	// poolSnapshots is the text both pool cards are read as, and
+	// poolSnapshotsErr their failure.
+	poolSnapshots    string
+	poolSnapshotsErr error
+	harnessErr       error
+	secrets          []HarnessSecret
+	editChanged      bool
 
 	// The credential inbox: what is waiting, what can answer it, and what the
 	// window did about it.
@@ -1401,6 +1405,20 @@ func (f *fakeSource) Pools(_ context.Context, _ string) ([]Pool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]Pool(nil), f.pools...), nil
+}
+
+func (f *fakeSource) PoolSnapshots(_ context.Context, server string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onServer = append(f.onServer, "PoolSnapshots@"+server)
+	return f.poolSnapshots, f.poolSnapshotsErr
+}
+
+func (f *fakeSource) StartedFrom(_ context.Context, server, sandboxID string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onServer = append(f.onServer, "StartedFrom@"+server+"/"+sandboxID)
+	return f.poolSnapshots, f.poolSnapshotsErr
 }
 
 func (f *fakeSource) Harnesses(_ context.Context, server string) ([]Harness, error) {

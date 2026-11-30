@@ -40,18 +40,22 @@ func poolSnapshotsSummary(pool apimodel.Pool) (string, *apimodel.PoolSnapshots) 
 	return fmt.Sprintf("%d held, %d building, %d failed", len(snapshots.Held), len(snapshots.Building), len(snapshots.Failed)), &snapshots
 }
 
-// writePoolSnapshots writes one row per snapshot, build and failed plan:
-// its key, what it is doing, the plan it is for, when, and what else the
-// pool said of it.
-func writePoolSnapshots(w io.Writer, snapshots apimodel.PoolSnapshots, now time.Time) error {
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "SNAPSHOT\tSTATE\tWHEN\tPLAN\tDETAIL")
-	row := func(cells ...string) {
-		for i, cell := range cells {
-			cells[i] = terminalSafe(cell)
-		}
-		fmt.Fprintln(tw, strings.Join(cells, "\t"))
-	}
+// snapshotRow is one snapshot, build or failed plan as a person reads it:
+// its short key, what it is doing, when, the plan it is for, what else the
+// pool said of it, and a failed build's error. None of it is escaped yet:
+// each writer escapes as it lays it out.
+type snapshotRow struct {
+	key, state, when, plan, detail string
+	// reason is a failed build's error, whole; empty for the rest. hasReason
+	// tells a failure with no recorded reason from one with an empty one.
+	reason    string
+	hasReason bool
+}
+
+// poolSnapshotRows is the pool's snapshots as rows: held first, then builds
+// (running or queued), then failed plans.
+func poolSnapshotRows(snapshots apimodel.PoolSnapshots, now time.Time) []snapshotRow {
+	rows := make([]snapshotRow, 0, len(snapshots.Held)+len(snapshots.Building)+len(snapshots.Failed))
 	for _, held := range snapshots.Held {
 		var detail []string
 		if size, ok := held.SizeBytes.Get(); ok {
@@ -62,22 +66,41 @@ func writePoolSnapshots(w io.Writer, snapshots apimodel.PoolSnapshots, now time.
 			detail = append(detail, "last used "+formatRelativeTime(now, used))
 		}
 		plan, _ := held.Plan.Get()
-		row(shortSnapshotKey(held.Key), "held", "built "+formatRelativeTime(now, held.BuiltAt), formatSnapshotPlan(plan, held.Plan.Set), strings.Join(detail, ", "))
+		rows = append(rows, snapshotRow{key: shortSnapshotKey(held.Key), state: "held", when: "built " + formatRelativeTime(now, held.BuiltAt),
+			plan: formatSnapshotPlan(plan, held.Plan.Set), detail: strings.Join(detail, ", ")})
 	}
 	for _, build := range snapshots.Building {
 		state, when := "queued", "asked "+formatRelativeTime(now, build.RequestedAt)
 		if started, ok := build.StartedAt.Get(); ok {
 			state, when = "building", "started "+formatRelativeTime(now, started)
 		}
-		row(shortSnapshotKey(build.Key), state, when, formatSnapshotPlan(build.Plan, true), "")
+		rows = append(rows, snapshotRow{key: shortSnapshotKey(build.Key), state: state, when: when, plan: formatSnapshotPlan(build.Plan, true)})
 	}
 	for _, failed := range snapshots.Failed {
-		detail := "retry after " + formatRelativeTime(now, failed.RetryAfter)
-		if reason, ok := failed.Error.Get(); ok {
-			detail += ": " + truncateTableValue(reason, 160)
-		}
 		plan, _ := failed.Plan.Get()
-		row(shortSnapshotKey(failed.Key), "failed", "failed "+formatRelativeTime(now, failed.FailedAt), formatSnapshotPlan(plan, failed.Plan.Set), detail)
+		reason, hasReason := failed.Error.Get()
+		rows = append(rows, snapshotRow{key: shortSnapshotKey(failed.Key), state: "failed", when: "failed " + formatRelativeTime(now, failed.FailedAt),
+			plan: formatSnapshotPlan(plan, failed.Plan.Set), detail: "retry after " + formatRelativeTime(now, failed.RetryAfter),
+			reason: reason, hasReason: hasReason})
+	}
+	return rows
+}
+
+// writePoolSnapshots writes one table row per snapshot, build and failed
+// plan, a failure's error cut to fit the row.
+func writePoolSnapshots(w io.Writer, snapshots apimodel.PoolSnapshots, now time.Time) error {
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "SNAPSHOT\tSTATE\tWHEN\tPLAN\tDETAIL")
+	for _, r := range poolSnapshotRows(snapshots, now) {
+		detail := r.detail
+		if r.hasReason {
+			detail += ": " + truncateTableValue(r.reason, 160)
+		}
+		cells := []string{r.key, r.state, r.when, r.plan, detail}
+		for i, cell := range cells {
+			cells[i] = terminalSafe(cell)
+		}
+		fmt.Fprintln(tw, strings.Join(cells, "\t"))
 	}
 	return tw.Flush()
 }
@@ -159,27 +182,46 @@ func pluralCount(n int64, one, many string) string {
 func (a *App) startedFromPlan(ctx context.Context, client *apiclientgen.Client, projectID string, sandbox apimodel.Sandbox) (string, bool) {
 	from, ok := sandbox.Runtime.StartedFrom.Get()
 	key := from.Snapshot.Or("")
-	poolID := sandbox.PoolId.Or("")
-	if !ok || from.From != "snapshot" || key == "" || poolID == "" {
+	if !ok || from.From != "snapshot" || key == "" {
 		return "", false
+	}
+	pool, err := readSandboxPool(ctx, client, projectID, sandbox)
+	if err != nil || pool == nil {
+		return "", false
+	}
+	held, ok := heldSnapshot(*pool, key)
+	if !ok {
+		return "", false
+	}
+	plan, known := held.Plan.Get()
+	return "started from snapshot " + key + ": " + formatSnapshotPlan(plan, known), true
+}
+
+// readSandboxPool is the pool a box runs on: nil and no error when the box
+// names none, and the error when it could not be read.
+func readSandboxPool(ctx context.Context, client *apiclientgen.Client, projectID string, sandbox apimodel.Sandbox) (*apimodel.Pool, error) {
+	poolID := sandbox.PoolId.Or("")
+	if poolID == "" {
+		return nil, nil
 	}
 	res, err := client.GetPool(ctx, apiclientgen.GetPoolParams{ProjectId: projectID, PoolId: poolID})
 	if err != nil {
-		return "", false
+		return nil, err
 	}
-	pool, err := expectResponse[apimodel.Pool](res)
-	if err != nil {
-		return "", false
-	}
-	_, snapshots := poolSnapshotsSummary(*pool)
+	return expectResponse[apimodel.Pool](res)
+}
+
+// heldSnapshot is the snapshot a pool lists as held under key: where a box's
+// startedFrom leads to the plan it stands for.
+func heldSnapshot(pool apimodel.Pool, key string) (apimodel.PoolSnapshot, bool) {
+	_, snapshots := poolSnapshotsSummary(pool)
 	if snapshots == nil {
-		return "", false
+		return apimodel.PoolSnapshot{}, false
 	}
 	for _, held := range snapshots.Held {
 		if held.Key == key {
-			plan, known := held.Plan.Get()
-			return "started from snapshot " + key + ": " + formatSnapshotPlan(plan, known), true
+			return held, true
 		}
 	}
-	return "", false
+	return apimodel.PoolSnapshot{}, false
 }
