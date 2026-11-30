@@ -11,9 +11,11 @@ import (
 )
 
 // relativeTS is a relative import specifier naming a TypeScript module, as
-// the sources write them (repostd's import/extensions rule): compiled, each
-// names the ES module compiled beside it.
-var relativeTS = regexp.MustCompile(`(["'])(\.\.?/[^"'\n]*)\.(m?)ts(["'])`)
+// the sources write them (repostd's import/extensions rule), where esbuild's
+// output puts one: after `from`, in `import(...)`, or after a bare `import`.
+// Compiled, each names the ES module compiled beside it; any other string
+// that looks like a path is data and stays as written.
+var relativeTS = regexp.MustCompile(`(\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)(["'])(\.\.?/[^"'\n]*)\.m?ts(["'])`)
 
 // Compile compiles one TypeScript source of the harness tree to the ES module
 // a bundle carries, file by file: types are erased and nothing is bundled, so
@@ -40,7 +42,7 @@ func Compile(name string, source []byte) ([]byte, error) {
 		}
 		return nil, fmt.Errorf("compile %s: %w", name, errors.Join(errs...))
 	}
-	code := relativeTS.ReplaceAllString(string(result.Code), "$1$2.mjs$4")
+	code := relativeTS.ReplaceAllString(string(result.Code), "$1$2$3.mjs$4")
 	header := fmt.Sprintf("// Compiled from harness/%s by discobox-harness-bundle; edit that.\n", name)
 	return []byte(header + code), nil
 }

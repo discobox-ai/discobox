@@ -1,0 +1,10 @@
+#!/bin/sh
+# discobox-harness-run for the claude-code harness, generated from its harness.json
+# by discobox-harness-bundle (ADR 26-11-06-596). Change the declaration, not
+# this file; what each call does is harness/runtime/launch.sh's.
+set -eu
+# shellcheck source=/dev/null # The runtime's library, installed by the same feature.
+. '/usr/local/libexec/discobox/harness-runtime/launch.sh'
+discobox_harness_memory_managed_setting 'Claude Code' 'claude-code' '/etc/claude-code/managed-settings.d/discobox-memory.json' 'autoMemoryDirectory'
+discobox_harness_prepare '/usr/local/libexec/discobox/claude-code-capture' 'Claude Code' required
+discobox_harness_run --name 'Claude Code' --executable 'claude' --resume '--continue' --prompt 'positional' --resume-check '/usr/local/libexec/discobox/claude-code-capture' -- "$@"

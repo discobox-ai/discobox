@@ -558,7 +558,7 @@ func launcherScript(d *harness.Declaration) ([]byte, error) {
 	var b strings.Builder
 	// The header names the harness by its id, a slug: nothing declared is
 	// written unquoted, a comment included.
-	fmt.Fprintf(&b, "#!/bin/sh\n# discobox-harness-run for the %s harness, generated from its harness.json\n# by discobox-harness-bundle (ADR 26-11-06-596). Change the declaration, not\n# this file; what each call does is harness/runtime/launch.sh's.\nset -eu\n. %s\n",
+	fmt.Fprintf(&b, "#!/bin/sh\n# discobox-harness-run for the %s harness, generated from its harness.json\n# by discobox-harness-bundle (ADR 26-11-06-596). Change the declaration, not\n# this file; what each call does is harness/runtime/launch.sh's.\nset -eu\n# shellcheck source=/dev/null # The runtime's library, installed by the same feature.\n. %s\n",
 		d.ID, shellQuote(RuntimeInstallDir+"/launch.sh"))
 	for _, name := range slices.Sorted(mapKeys(d.Environment.Defaults)) {
 		fmt.Fprintf(&b, "discobox_harness_env_default %s %s\n", shellQuote(name), shellQuote(d.Environment.Defaults[name]))
