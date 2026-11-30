@@ -173,7 +173,7 @@ func useFixture(t *testing.T) (*Service, *containerProvider, *gorm.DB) {
 		t.Fatalf("create reconcile engine: %v", err)
 	}
 	service := NewService(appStore, manager, "user-1", engine)
-	if err := service.RegisterJobs(); err != nil {
+	if err := service.RegisterJobs(JobConcurrency{}); err != nil {
 		t.Fatalf("register sandbox reconciler: %v", err)
 	}
 	engineCtx, stop := context.WithCancel(ctx)

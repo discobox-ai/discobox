@@ -56,8 +56,11 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.DispatcherPollInterval != time.Second {
 		t.Fatalf("DispatcherPollInterval = %s, want 1s", cfg.DispatcherPollInterval)
 	}
-	if cfg.SandboxReconcileJobConcurrency != 4 {
-		t.Fatalf("SandboxReconcileJobConcurrency = %d, want 4", cfg.SandboxReconcileJobConcurrency)
+	if cfg.SandboxReconcileJobConcurrency != 32 {
+		t.Fatalf("SandboxReconcileJobConcurrency = %d, want 32", cfg.SandboxReconcileJobConcurrency)
+	}
+	if cfg.SandboxPowerReconcileJobConcurrency != 32 {
+		t.Fatalf("SandboxPowerReconcileJobConcurrency = %d, want 32", cfg.SandboxPowerReconcileJobConcurrency)
 	}
 	if cfg.OTelMetricsEnabled {
 		t.Fatalf("OTelMetricsEnabled = true, want false")
@@ -79,6 +82,7 @@ func TestLoadEnvironmentOverrides(t *testing.T) {
 	t.Setenv("DATABASE_DRIVER", "postgres")
 	t.Setenv("DISPATCHER_POLL_INTERVAL", "250ms")
 	t.Setenv("SANDBOX_RECONCILE_JOB_CONCURRENCY", "9")
+	t.Setenv("SANDBOX_POWER_RECONCILE_JOB_CONCURRENCY", "7")
 	t.Setenv("DISCOBOX_ENCRYPTION_KEY", "key")
 	t.Setenv("OTEL_METRICS_EXPORTER", "otlp")
 	t.Setenv("OTEL_METRIC_EXPORT_INTERVAL", "5000")
@@ -122,6 +126,9 @@ func TestLoadEnvironmentOverrides(t *testing.T) {
 	}
 	if cfg.SandboxReconcileJobConcurrency != 9 {
 		t.Fatalf("SandboxReconcileJobConcurrency = %d, want 9", cfg.SandboxReconcileJobConcurrency)
+	}
+	if cfg.SandboxPowerReconcileJobConcurrency != 7 {
+		t.Fatalf("SandboxPowerReconcileJobConcurrency = %d, want 7", cfg.SandboxPowerReconcileJobConcurrency)
 	}
 	if cfg.Encryption.Provider != EncryptionLocal || cfg.Encryption.Local.Key != "key" || cfg.EncryptionKey != "" {
 		t.Fatalf("encryptionKey became provider %q, local key %q, left %q; want local, key, nothing", cfg.Encryption.Provider, cfg.Encryption.Local.Key, cfg.EncryptionKey)
@@ -301,6 +308,7 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		{name: "driver", key: "DATABASE_DRIVER", val: "mysql"},
 		{name: "poll interval", key: "DISPATCHER_POLL_INTERVAL", val: "-1s"},
 		{name: "sandbox concurrency", key: "SANDBOX_RECONCILE_JOB_CONCURRENCY", val: "0"},
+		{name: "sandbox power concurrency", key: "SANDBOX_POWER_RECONCILE_JOB_CONCURRENCY", val: "0"},
 		{name: "otel metric export interval", key: "OTEL_METRIC_EXPORT_INTERVAL", val: "0s"},
 	}
 
@@ -339,6 +347,7 @@ func clearConfigEnv(t *testing.T) {
 		"DATABASE_DRIVER",
 		"DISPATCHER_POLL_INTERVAL",
 		"SANDBOX_RECONCILE_JOB_CONCURRENCY",
+		"SANDBOX_POWER_RECONCILE_JOB_CONCURRENCY",
 		"DISCOBOX_PLATFORM_BUNDLE",
 		devimage.SyncEnv,
 		devimage.ManifestEnv,

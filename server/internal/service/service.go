@@ -72,7 +72,10 @@ type Options struct {
 	StartupWarning                 func(string)
 	Harnesses                      harnessdefs.References
 	SandboxReconcileJobConcurrency int
-	DevelopmentImageSync           *dockerworker.DevelopmentImageSynchronizer
+	// SandboxPowerReconcileJobConcurrency caps the sandboxPower type the same
+	// way. Zero leaves either at the engine's DefaultConcurrency.
+	SandboxPowerReconcileJobConcurrency int
+	DevelopmentImageSync                *dockerworker.DevelopmentImageSynchronizer
 	// DevelopmentBundles are the development bundles: the ones the watcher
 	// exported as OCI image layouts, and in build-mode the ones a pool's
 	// daemon builds. Harness seeding reads their labels, and the asset API
@@ -323,12 +326,10 @@ func (s *Service) Stop(ctx context.Context) error {
 }
 
 func (s *Service) registerReconcilers() error {
-	concurrency := s.options.SandboxReconcileJobConcurrency
-	sandboxOptions := []reconcile.RegisterOption(nil)
-	if concurrency > 0 {
-		sandboxOptions = append(sandboxOptions, reconcile.WithConcurrency(concurrency))
-	}
-	if err := s.RegisterJobs(sandboxOptions...); err != nil {
+	if err := s.RegisterJobs(sandboxes.JobConcurrency{
+		Sandbox: s.options.SandboxReconcileJobConcurrency,
+		Power:   s.options.SandboxPowerReconcileJobConcurrency,
+	}); err != nil {
 		return err
 	}
 	// Delivers committed harness capture acknowledgments, including ones that

@@ -3,6 +3,7 @@ package reconcile
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -138,6 +139,59 @@ func TestMarkReconcileAndSettle(t *testing.T) {
 	waitFor(t, "row to settle", func() bool { return rowCount(t, db) == 0 })
 	if _, ok := r.lastIDs.Load("sb-1"); !ok {
 		t.Fatal("reconciler did not receive sb-1")
+	}
+}
+
+// TestWithConcurrencyRunsThatManyAtOnce: a type registered WithConcurrency(n)
+// runs n reconciles at once while more are dirty, never n+1, and the rest run
+// as those finish. The server registers the sandbox and sandboxPower types
+// this way, with sandboxReconcileJobConcurrency and
+// sandboxPowerReconcileJobConcurrency.
+func TestWithConcurrencyRunsThatManyAtOnce(t *testing.T) {
+	const limit, dirty = 32, 40
+	e, db := testEngine(t)
+	var inFlight, peak atomic.Int32
+	release := make(chan struct{})
+	r := &fakeReconciler{onRun: func(context.Context, string) Result {
+		n := inFlight.Add(1)
+		for {
+			p := peak.Load()
+			if n <= p || peak.CompareAndSwap(p, n) {
+				break
+			}
+		}
+		<-release
+		inFlight.Add(-1)
+		return Result{}
+	}}
+	if err := e.Register("sandbox", r, WithConcurrency(limit)); err != nil {
+		t.Fatal(err)
+	}
+	start(t, e)
+	// Registered after start, so it runs before Stop: a failure below must not
+	// leave the blocked reconciles holding Stop for its whole timeout.
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
+
+	for i := range dirty {
+		if err := e.MarkDirty(context.Background(), "sandbox", fmt.Sprintf("sb-%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	waitFor(t, "limit reconciles in flight", func() bool { return inFlight.Load() == limit })
+	// Give the claim loop several polls to overrun the limit if it would.
+	time.Sleep(10 * e.opt.PollInterval)
+	if got := peak.Load(); got != limit {
+		t.Fatalf("peak in flight = %d, want %d", got, limit)
+	}
+	unblock()
+	waitFor(t, "every row to settle", func() bool { return rowCount(t, db) == 0 })
+	if got := peak.Load(); got != limit {
+		t.Fatalf("peak in flight after draining = %d, want %d", got, limit)
+	}
+	if got := r.runs.Load(); got != dirty {
+		t.Fatalf("runs = %d, want %d", got, dirty)
 	}
 }
 
