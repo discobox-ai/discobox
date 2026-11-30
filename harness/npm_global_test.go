@@ -26,6 +26,8 @@ func TestNPMInstallersGoThroughNPMGlobal(t *testing.T) {
 		t.Fatal(err)
 	}
 	scripts := map[string]string{"install-pnpm.sh": string(pnpm)}
+	// What each installs, as its script writes it: the generator quotes a
+	// declared package.
 	packages := map[string]string{"install-pnpm.sh": "pnpm"}
 	for _, dir := range harness.BuiltinDirectories() {
 		staged := harnesstest.Stage(t, dir)
@@ -33,7 +35,7 @@ func TestNPMInstallersGoThroughNPMGlobal(t *testing.T) {
 			continue
 		}
 		scripts[dir] = string(staged.FeatureFile(t, "install-cli.sh"))
-		packages[dir] = staged.Declaration().Install.Package
+		packages[dir] = "'" + staged.Declaration().Install.Package + "'"
 	}
 	for script, text := range scripts {
 		pkg := packages[script]

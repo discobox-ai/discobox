@@ -54,7 +54,7 @@ stay separate fields with separate meanings.
 | --- | --- | --- | --- |
 | Identity | `id` (harness ID and config slug), `bundle`, `name`, `description`, `platformAPIVersion` | label `harness.id`, `name`, `description`; the registry's `Definition` | at registration |
 | Install | `requires`, `package`, `executable`, `osPackages`, `env` | the `cli` step (`npm-global` install and check), a `packages` step, `agent.conf`, label `env` | at provisioning, machine-scoped |
-| Launch | `args`, `resume`, `prompt` (form, option, leading `@`), `home`, `retry` | `discobox-harness-run` and its `check-launcher.sh` | every conventional launch, as the sandbox user |
+| Launch | `args`, `resume` and `resumeNeedsSession`, `prompt` (form, option, leading `@`), `home`, `retry` | `discobox-harness-run` and its `check-launcher.sh` | every conventional launch, as the sandbox user |
 | Environment | `static`, `defaults`, `aliases` and their `profile`, `fromSettings`, `volumes` | label `env` and `volumes`; launcher calls; a `/etc/profile.d` script | static in the manifest; the rest at launch and in login shells |
 | Settings | `files` (portable seeds), `policy` assets and their vendor `layer` | label `harness.files`; file steps | seeds by delivery; policy at provisioning |
 | Local state | `trust` (`none`, `local-state`, `system-layer`), `memory` (`none`, `managed-setting`, `bind-mount`) | launcher calls; the system layer's baseline | at launch, before the CLI |
@@ -70,32 +70,40 @@ which its feature installs at `/usr/local/libexec/discobox/harness-runtime/`:
   and aliases; source-scoped memory; system-layer trust, as root under its
   lock; the capture runtime's `prepare` under the capture lock (local-state
   trust, a native store's guarded import, environment from settings, whose
-  `NAME=VALUE` lines it exports); then the prompt joined into one argument,
-  encoded as declared or replaced by the resume arguments, and the CLI
-  `exec`'d, or run under the declared retry. Argv is never evaluated by a
-  shell: declared arguments are words validation keeps free of quoting and
-  whitespace, and the prompt stays one quoted word. The platform's
-  pre-harness source gate runs before it, unchanged.
+  `NAME=VALUE` lines it exports; a preparation that fails outright stops a
+  launch whose local-state trust or settings environment it prepares, and a
+  CLI whose preparation is only a native import starts without it); then the
+  prompt joined into one
+  argument, encoded as declared or replaced by the resume arguments (only
+  when `<id>-capture session` finds a session, for a declaration with
+  `resumeNeedsSession`), and the CLI `exec`'d, or run under the declared
+  retry. Argv is never evaluated by a shell: declared arguments are words
+  validation keeps free of quoting and whitespace, and the prompt stays one
+  quoted word. The platform's pre-harness source gate runs before it,
+  unchanged.
 - `runtime.ts` is the capture runtime, run by `main.ts`: the export, reconsideration and
-  acknowledged-handoff transaction, the native-store guard, `prepare` and the
-  system-layer `trust` writer, with safe file access, atomic writes,
+  acknowledged-handoff transaction, the native-store guard, `prepare`, the
+  resume `session` check and the system-layer `trust` writer, with safe file access, atomic writes,
   reference resolution and baseline projection. It never branches on a
   harness: the adapter the declaration selected supplies every vendor fact,
   and a harness whose adapter lacks an operation its declaration selects is
   refused when it is loaded (`operations`). The adapter is handed bounded
   helpers and the working directory, never the sandbox's configuration.
 
-| Adapter operation | Selected by | Who |
-| --- | --- | --- |
-| `entries`, `files`, and `compose` unless it `retiresLogin` | a capture definition | every coding harness |
-| `apply` (`handoffNative` instead, for a native store) | a credential store | every coding harness |
-| `plan` (a provider store's secrets, the vendor `normalize`) | many logins in one store | opencode, omp, pi |
-| `login` (a renewable single login's secret and entry) | one login the control plane renews | claude-code, codex |
-| `exportNative`, `importNative`, `handoffNative` | `credentials.store: native` | opencode, omp |
-| `prepareLocalState` | `localState.trust: local-state` | claude-code |
-| `systemTrust` | `localState.trust: system-layer` | codex |
-| `launchEnvironment` | `environment.fromSettings` | opencode |
-| `material`, `settings`, `signedOut`, `unsupported`, `moreEntries`, `secondDocument`, `wanted`, `renewable`, `retiresLogin`, `singleCredential` | the vendor's document semantics, where they differ from the default | as each DESIGN.md says |
+| Adapter operation | Selected by |
+| --- | --- |
+| `entries`, `files`, and `compose` unless it `retiresLogin` | a capture definition |
+| `apply` | a `file` credential store |
+| `exportNative`, `importNative`, and `handoffNative` or `apply` | `credentials.store: native` |
+| `plan` (a provider store's secrets, the vendor `normalize`) | many logins in one store |
+| `login` (a renewable single login's secret and entry) | one login the control plane renews |
+| `prepareLocalState` | `localState.trust: local-state` |
+| `systemTrust` | `localState.trust: system-layer` |
+| `launchEnvironment` | `environment.fromSettings` |
+| `hasSession` | `launch.resumeNeedsSession` |
+| `material`, `settings`, `signedOut`, `unsupported`, `moreEntries`, `secondDocument`, `wanted`, `renewable`, `retiresLogin`, `singleCredential` | the vendor's document semantics, where they differ from the default |
+
+Which a harness implements is its own `DESIGN.md`'s ("Adapter operations").
 
 **The runtime and adapters are TypeScript**, typed against one contract,
 `runtime/types.ts`, and run as ES modules on the box's own Node, which every

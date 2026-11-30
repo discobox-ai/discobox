@@ -132,15 +132,25 @@ discobox_harness_trust_system_layer() {
 	sudo -n flock "$1" "$2" trust "$PWD"
 }
 
-# discobox_harness_prepare CAPTURE runs the capture runtime's preparation under
-# the capture lock the sandbox agent's export, repair and handoff take: local
-# trust and onboarding, the import of a delivered native login, and any
-# environment derived from the harness's settings, which it prints as
-# NAME=VALUE lines and this exports. A failure to prepare required local state
-# stops the launch; a failed import is said and the CLI starts without it.
+# discobox_harness_prepare CAPTURE NAME [required] runs the capture runtime's
+# preparation under the capture lock the sandbox agent's export, repair and
+# handoff take: local trust and onboarding, the import of a delivered native
+# login, and any environment derived from the harness's settings, which it
+# prints as NAME=VALUE lines and this exports. A failed import is said by the
+# runtime and the CLI starts without it. When preparation fails outright, a
+# harness whose local state or settings-derived environment it prepares
+# (required) does not start, since that can be the user's policy; one whose
+# preparation is only a native import starts as it would with nothing
+# delivered, and says so.
 discobox_harness_prepare() {
 	mkdir -p "$HOME/.config/discobox"
-	prepared=$(flock -x "$HOME/.config/discobox/harness-capture.lock" "$1" prepare)
+	if ! prepared=$(flock -x "$HOME/.config/discobox/harness-capture.lock" "$1" prepare); then
+		if [ "${3-}" = required ]; then
+			return 1
+		fi
+		printf '%s\n' "discobox: could not prepare $2's delivered credentials and settings; starting it without them" >&2
+		prepared=''
+	fi
 	while IFS= read -r assignment; do
 		if [ -n "$assignment" ]; then
 			# shellcheck disable=SC2163 # A NAME=VALUE line, exported as written.

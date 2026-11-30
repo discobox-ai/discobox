@@ -92,8 +92,8 @@ type Launch struct {
 	// session to resume: a relaunch resumes only when the adapter's
 	// hasSession finds one for the working directory, and otherwise starts
 	// fresh with the prompt, which then never reached the CLI.
-	ResumeNeedsSession bool `json:"resumeNeedsSession,omitempty"`
-	Prompt Prompt   `json:"prompt"`
+	ResumeNeedsSession bool   `json:"resumeNeedsSession,omitempty"`
+	Prompt             Prompt `json:"prompt"`
 	// Home is the CLI's own state directory, for the strategies below that
 	// name paths in it.
 	Home *Home `json:"home,omitempty"`

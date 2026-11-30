@@ -69,14 +69,14 @@ func TestImageDeclaresNoCredentials(t *testing.T) {
 		t.Fatalf("manifest env = %v, want opencode's updater disabled", image.Env)
 	}
 	feature := staged
-	if !feature.Runs(t, "/usr/local/libexec/discobox/npm-global install @opencode/cli") {
+	if !feature.Runs(t, "/usr/local/libexec/discobox/npm-global install '@opencode/cli'") {
 		t.Error("the feature does not install opencode's CLI")
 	}
 	if got, want := feature.Installs(harness.RunCommand), "/usr/local/bin/"+harness.RunCommand; got != want {
 		t.Errorf("the feature installs the launcher at %q, want %q", got, want)
 	}
 	conf := feature.FeatureFile(t, "agent.conf")
-	if !strings.Contains(string(conf), "AGENT_PACKAGE=@opencode/cli\n") {
+	if !strings.Contains(string(conf), "AGENT_PACKAGE='@opencode/cli'\n") {
 		t.Errorf("agent.conf does not name the package the image installs:\n%s", conf)
 	}
 }
@@ -805,4 +805,20 @@ func countOf(all []string, want string) int {
 func provider(t *testing.T) string {
 	t.Helper()
 	return harnesstest.Stage(t, ".").Declaration().Hooks.Provider
+}
+
+// A preparation that fails outright (the runtime cannot run) stops opencode:
+// the environment it derives from Discobox's settings is the user's policy
+// (webSearch: false denies the tool), which a start without it would drop.
+func TestLaunchStopsWhenPreparationFails(t *testing.T) {
+	staged := harnesstest.Stage(t, ".")
+	box := staged.Install(t, nil)
+	box.Stub(t, "opencode", "#!/bin/sh\necho started\n")
+	if err := os.WriteFile(box.Path(staged.Declaration().CaptureCommand()), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil { //nolint:gosec // The installed capture command, standing in for a broken runtime.
+		t.Fatal(err)
+	}
+	out, status := box.Launch(t, "fix", "it")
+	if status == 0 || strings.Contains(out, "started") {
+		t.Fatalf("launch exited %d with %q, want it stopped before opencode", status, out)
+	}
 }

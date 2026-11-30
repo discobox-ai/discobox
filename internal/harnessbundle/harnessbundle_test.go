@@ -256,3 +256,40 @@ func TestTheLauncherQuotesEveryDeclaredValue(t *testing.T) {
 		})
 	}
 }
+
+// provision.yaml quotes every declared value it writes. A file step's path is
+// the one place declared text lands as written (requires and packages are
+// refused by provisionspec unless each is a feature or Debian package name,
+// and step names, checks and runs are the generator's own): a path that would
+// read as more YAML written bare is the step's path, whole, and nothing else.
+func TestProvisionQuotesEveryDeclaredValue(t *testing.T) {
+	d, err := harness.LoadDeclaration(os.DirFS(tree(t)), "claude-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostile := `/etc/x", source: "harness-runtime/main.mjs"} # ` + "\n  - name: injected"
+	d.Hooks.Path = hostile
+	g := &generator{tree: os.DirFS(tree(t)), d: d, files: map[string]File{}}
+	if err := g.generate(); err != nil {
+		t.Fatal(err)
+	}
+	spec, err := provisionspec.Parse(g.files[(&Bundle{Declaration: d}).FeatureDir()+"/"+provisionspec.FileName].Content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, step := range spec.Steps {
+		if step.Name == "injected" {
+			t.Fatal("a declared value added a step")
+		}
+		if step.File != nil && step.File.Path == hostile {
+			found = true
+			if step.File.Source != "hooks.json" {
+				t.Fatalf("the hook file's source is %q", step.File.Source)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no step installs the declared hook path as written")
+	}
+}
