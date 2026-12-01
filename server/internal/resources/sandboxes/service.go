@@ -16,6 +16,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 
 	"github.com/discobox-ai/discobox/pkg/platform"
+	"github.com/discobox-ai/discobox/pkg/requestprogress"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
@@ -894,7 +895,13 @@ func (s *Service) PurgeSandbox(ctx context.Context, projectID, sandboxID string)
 	// confirms (ADR 0022 §3). The row is the proof either way: the purge
 	// deletes it, so a sandbox still present is one whose removal has not
 	// completed.
-	if _, err := s.NewSandboxReconciler().Reconcile(ctx, SandboxDirtyID(projectID, sandboxID)); err != nil {
+	//
+	// The removal is reported as a phase for as long as it runs, as repair's
+	// rebuild is.
+	requestprogress.Report(ctx, "removing "+sandboxID)
+	_, err := s.NewSandboxReconciler().Reconcile(ctx, SandboxDirtyID(projectID, sandboxID))
+	requestprogress.Report(ctx, "")
+	if err != nil {
 		return purgePending(err.Error(), err)
 	}
 	if remaining, err := s.store.GetSandbox(ctx, projectID, sandboxID); err == nil {
@@ -994,7 +1001,14 @@ func (s *Service) RepairSandbox(ctx context.Context, projectID, sandboxID string
 	// The Result is discarded rather than honored: this call is outside the
 	// engine, so there is no claimed row to arm a timer on, and the background
 	// engine re-arms whatever the next reconcile of this row returns.
-	if _, err := s.NewSandboxReconciler().Reconcile(ctx, SandboxDirtyID(projectID, sandboxID)); err != nil {
+	//
+	// The rebuild can outlast a relay's silence bound (the pool agent's gate,
+	// for a repair asked from inside a sandbox), so it is reported as a phase,
+	// which the request repeats until it ends.
+	requestprogress.Report(ctx, "rebuilding "+sandboxID)
+	_, err = s.NewSandboxReconciler().Reconcile(ctx, SandboxDirtyID(projectID, sandboxID))
+	requestprogress.Report(ctx, "")
+	if err != nil {
 		return nil, fmt.Errorf("repair sandbox: %w", err)
 	}
 	// Reconcile settles rather than returning an error when it records a

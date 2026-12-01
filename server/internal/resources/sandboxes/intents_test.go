@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"testing"
 
+	"github.com/discobox-ai/discobox/pkg/requestprogress"
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -93,5 +95,21 @@ func TestNoIntentTakesBackASandboxBeingDeleted(t *testing.T) {
 	}
 	if stored.DesiredState != model.DesiredStateDeleted || stored.Generation != sandbox.Generation {
 		t.Fatalf("desired state = %s at generation %d, want the delete left as it was at %d", stored.DesiredState, stored.Generation, sandbox.Generation)
+	}
+}
+
+// A purge's removal is reported as a phase for as long as it runs, as a
+// repair's rebuild is, and ended before the purge answers.
+func TestPurgeReportsItsRemovalAsAPhase(t *testing.T) {
+	ctx, svc, st, _ := createIntentFixture(t)
+	sandbox := &model.Sandbox{ID: "sb-1", ProjectID: "project-1", CreatedByUserID: "user-1", Name: "sb-1", PoolID: "pool-1"}
+	if err := st.CreateSandbox(ctx, sandbox); err != nil {
+		t.Fatalf("create sandbox: %v", err)
+	}
+	var reports []string
+	ctx = requestprogress.WithReporter(ctx, func(text string) { reports = append(reports, text) })
+	_ = svc.PurgeSandbox(ctx, sandbox.ProjectID, sandbox.ID)
+	if !slices.Equal(reports, []string{"removing sb-1", ""}) {
+		t.Fatalf("progress = %q, want the removal reported, then ended", reports)
 	}
 }
