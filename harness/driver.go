@@ -147,8 +147,8 @@ func (f *File) UnmarshalJSON(data []byte) error {
 // request.
 //
 // Routes are where the harness itself sends this credential (ADR
-// 26-10-02-924, ADR 26-10-27-880 §4): a request carrying it must fall on one,
-// and the most specific covering it must not be blocked. A route declared in
+// 26-10-02-924, ADR 26-10-27-880 §4): a request carrying it must fall on an
+// open one and on no blocked one (ADR 26-11-23-665). A route declared in
 // the shape before host patterns reads as it was meant (harnesscapture.Route).
 // Saving a harness change writes them onto the secret it creates; they are the
 // image's alone, and a save cannot add to them or change them.

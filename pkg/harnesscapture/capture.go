@@ -71,7 +71,7 @@ type OAuth struct {
 // Route is one place a credential may be sent, as a harness bundle declares
 // it: for a secret its image declares, and for the secret a save-back
 // provider writes. It is a route of pkg/secretroute (ADR 26-10-27-880 §4),
-// and a blocked one refuses the requests it is the most specific route for.
+// and a blocked one refuses every request it matches (ADR 26-11-23-665).
 type Route secretroute.Route
 
 // UnmarshalJSON reads a declared route. A bundle built before routes named

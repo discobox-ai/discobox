@@ -267,8 +267,10 @@ string
   body, and a route without one, `*` included, in no message. A message
   holding the credential anywhere else, or past 64 KiB, is not sent and the
   connection is closed.
-- `=blocked` at the end marks a carve-out: the route refuses what it is the
-  most specific route for.
+- `=blocked` at the end refuses every request the route matches, whatever
+  else the list allows. A list allows only what an open route matches, and
+  routes never rank against one another, so a more specific open route does
+  not reopen what a block refuses.
 
 `api.github.com`, `*`, `GET api.github.com/repos/*/*/pulls/**`,
 `api.github.com/graphql graphql=mutation:createPullRequest` and

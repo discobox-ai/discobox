@@ -159,7 +159,11 @@ discobox-access request \
     there and in no other message. Send each such message as one JSON
     object of at most 64 KiB; the connection is closed (1008) if the value
     appears anywhere else, and no WebSocket compression is negotiated.
-  - `=blocked` at the end carves a route out of a wider one.
+  - `=blocked` at the end refuses every request the route matches,
+    whatever else the routes allow: `api.github.com/repos/*/*/pulls/*/merge=blocked`
+    beside `api.github.com/repos/acme/web/**` refuses every merge. A
+    request is allowed only where an open route matches it, so to open one
+    path inside a block, name the open paths instead.
 
   A route that does not parse is refused by the service as `invalid`, with
   the route named. `--hosts

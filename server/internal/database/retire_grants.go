@@ -220,12 +220,9 @@ func routesFromHost(host string, routes []legacyRoute) ([]legacyRoute, bool) {
 		case hostscope.Covers(host, routeHost):
 			out = append(out, route)
 		case routeHost == secretroute.AnyHost || hostscope.Covers(routeHost, host):
-			// Brought down to the host, an open route gains the host's
-			// labels, and may then outrank a blocked route it used to lose
-			// to. It goes rather than unblock what that route refused.
-			if !route.Blocked && outranksOnNarrowing(route, routeHost, host, routes) {
-				continue
-			}
+			// Brought down to the host, an open route unblocks nothing: a
+			// blocked route refuses whatever an open one beside it matches
+			// (ADR 26-11-23-665).
 			route.Host = host
 			out = append(out, route)
 		}
@@ -240,44 +237,6 @@ func routesFromHost(host string, routes []legacyRoute) ([]legacyRoute, bool) {
 		}
 	}
 	return out, true
-}
-
-// outranksOnNarrowing reports whether narrowing an open route from routeHost
-// down to host would let it win somewhere a blocked route of the same list
-// used to: a blocked route covering host with more labels than routeHost. On
-// host itself, the narrowed route wins only where its path is the longer one,
-// so it outranks the block only where its path lies within the block's; above
-// host, the narrowed route has more labels and wins wherever their paths meet.
-func outranksOnNarrowing(route legacyRoute, routeHost, host string, routes []legacyRoute) bool {
-	for _, other := range routes {
-		otherHost := hostscope.Normalize(other.Host)
-		if !other.Blocked || otherHost == secretroute.AnyHost || !hostscope.Covers(otherHost, host) {
-			continue
-		}
-		if hostLabels(otherHost) <= hostLabels(routeHost) {
-			continue
-		}
-		within := legacyPathCovers(other.Path, route.Path)
-		if otherHost == host {
-			if within {
-				return true
-			}
-			continue
-		}
-		if within || legacyPathCovers(route.Path, other.Path) {
-			return true
-		}
-	}
-	return false
-}
-
-// hostLabels is how specific a route's host is: its label count, none for
-// `*`.
-func hostLabels(host string) int {
-	if host == secretroute.AnyHost || host == "" {
-		return 0
-	}
-	return strings.Count(host, ".") + 1
 }
 
 // retiredGrant is one grant as the conversion reads it.

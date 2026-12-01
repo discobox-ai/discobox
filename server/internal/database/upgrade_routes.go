@@ -85,19 +85,6 @@ func hasControlRune(text string) bool {
 	return strings.ContainsFunc(text, func(r rune) bool { return r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) })
 }
 
-// legacyPathCovers reports whether a legacy route's path prefix covers a
-// request path, on whole segments, ignoring case, as legacy routes were
-// matched. An empty prefix covers every path.
-func legacyPathCovers(prefix, requestPath string) bool {
-	if prefix == "" {
-		return true
-	}
-	if len(requestPath) < len(prefix) || !strings.EqualFold(requestPath[:len(prefix)], prefix) {
-		return false
-	}
-	return len(requestPath) == len(prefix) || requestPath[len(prefix)] == '/'
-}
-
 // upgradeLegacyRoutes is a route list in the shape routes have now: its
 // legacy routes read by the one rule the pool reads its own old routes by
 // (secretroute.FromLegacyList), beside the routes current already holds in

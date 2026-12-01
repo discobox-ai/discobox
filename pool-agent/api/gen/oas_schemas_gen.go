@@ -1049,8 +1049,7 @@ func (s *HarnessCaptureProviderTypeRoutes) init() HarnessCaptureProviderTypeRout
 // A route a harness's captured secret is bound with, in SentinelRoute's shape.
 // Ref: #/components/schemas/HarnessCaptureRoute
 type HarnessCaptureRoute struct {
-	// Refuse every request this route is the most specific route for; a more specific route of the same
-	// list still answers for what it covers (ADR 26-10-27-880 §4).
+	// Refuse every request this route matches, whatever else the list allows.
 	Blocked OptBool                 `json:"blocked"`
 	Graphql OptSentinelRouteGraphQL `json:"graphql"`
 	// Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but
@@ -8293,13 +8292,11 @@ func (s *SentinelGrant) SetExpiresAt(val OptDateTime) {
 }
 
 // Where a secret may be sent (ADR 26-10-02-924, ADR 26-10-27-880 §4). A request falls on the route
-// when its host, method, path and protocol block all match; the most specific route of a list a
-// request falls on decides it, host first, then path, and a blocked one among the most specific
-// refuses.
+// when its host, method, path and protocol block all match; a list allows only what an open route
+// matches, and a blocked route refuses every request it matches, whatever else the list allows.
 // Ref: #/components/schemas/SentinelRoute
 type SentinelRoute struct {
-	// Refuse every request this route is the most specific route for; a more specific route of the same
-	// list still answers for what it covers (ADR 26-10-27-880 §4).
+	// Refuse every request this route matches, whatever else the list allows.
 	Blocked OptBool                 `json:"blocked"`
 	Body    OptSentinelRouteBody    `json:"body"`
 	Graphql OptSentinelRouteGraphQL `json:"graphql"`

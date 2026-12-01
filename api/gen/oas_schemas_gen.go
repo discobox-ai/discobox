@@ -2641,8 +2641,8 @@ type CreateSecretBody struct {
 	// only.
 	TtlSeconds OptInt64 `json:"ttlSeconds"`
 	// Where the credential may be sent, whoever holds it (ADR 26-10-02-924). Every request it is sent in
-	// must fall on one; the most specific route covering it decides, and a blocked one refuses. `*`
-	// covers any host (ADR 26-10-27-939). Omitted or empty sends it nowhere.
+	// must fall on an open one and on no blocked one, since a blocked route refuses every request it
+	// matches. `*` covers any host (ADR 26-10-27-939). Omitted or empty sends it nowhere.
 	Routes OptNilSecretRouteInputArray `json:"routes"`
 	// When this value goes stale, for a value that knows its own lifetime; overrides ttlSeconds for this
 	// value only. Token secrets only, and only with a value.
@@ -5738,8 +5738,7 @@ func (s *HarnessCaptureProviderTypeRoutes) init() HarnessCaptureProviderTypeRout
 // A route a harness's captured secret is bound with, in SecretRoute's shape.
 // Ref: #/components/schemas/HarnessCaptureRoute
 type HarnessCaptureRoute struct {
-	// Refuse every request this route is the most specific route for; a more specific route of the same
-	// list still answers for what it covers (ADR 26-10-27-880 §4).
+	// Refuse every request this route matches, whatever else the list allows.
 	Blocked OptBool               `json:"blocked"`
 	Graphql OptSecretRouteGraphQL `json:"graphql"`
 	// Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but
@@ -34449,13 +34448,12 @@ func (s *SecretRequestStatus) UnmarshalText(data []byte) error {
 }
 
 // Where a secret may be sent (ADR 26-10-27-880 §4). A request falls on the route when its host,
-// method, path and protocol block all match; the most specific route of a list a request falls on
-// decides it, host first, then path, and a blocked one among the most specific refuses.
+// method, path and protocol block all match; a list allows only what an open route matches, and a
+// blocked route refuses every request it matches, whatever else the list allows.
 // Ref: #/components/schemas/SecretRoute
 type SecretRoute struct {
-	// Refuse every request this route is the most specific route for; a more specific route of the same
-	// list still answers for what it covers (ADR 26-10-27-880 §4). A route a judge used to read became
-	// one, so removing the judge widened nothing (ADR 26-10-27-880).
+	// Refuse every request this route matches, whatever else the list allows. A route a judge used to
+	// read became one, so removing the judge widened nothing (ADR 26-10-27-880).
 	Blocked OptBool               `json:"blocked"`
 	Body    OptSecretRouteBody    `json:"body"`
 	Graphql OptSecretRouteGraphQL `json:"graphql"`
@@ -34683,12 +34681,13 @@ func (s *SecretRouteGraphQLOperationsItem) UnmarshalText(data []byte) error {
 }
 
 // Where a secret may be sent, as written (ADR 26-10-27-880 §4). A request falls on the route when
-// its host, method, path and protocol block all match; the most specific route of a list a request
-// falls on decides it, host first, then path, and a blocked one among the most specific refuses.
+// its host, method, path and protocol block all match; a list allows only what an open route matches,
+//
+//	and a blocked route refuses every request it matches, whatever else the list allows.
+//
 // Ref: #/components/schemas/SecretRouteInput
 type SecretRouteInput struct {
-	// Refuse every request this route is the most specific route for; a more specific route of the same
-	// list still answers for what it covers (ADR 26-10-27-880 §4).
+	// Refuse every request this route matches, whatever else the list allows.
 	Blocked OptBool               `json:"blocked"`
 	Body    OptSecretRouteBody    `json:"body"`
 	Graphql OptSecretRouteGraphQL `json:"graphql"`
@@ -36386,11 +36385,11 @@ type UpdateSecretBody struct {
 	// only.
 	TtlSeconds OptInt64 `json:"ttlSeconds"`
 	// Where the credential may be sent, whoever holds it (ADR 26-10-02-924). Every request it is sent in
-	// must fall on one; the most specific route covering it decides, and a blocked one refuses. Set
-	// replaces them; an empty array removes them, and the credential is then sent nowhere. A set that
-	// leaves a body place a standing binding names allowed by no route, where the routes it replaces
-	// allowed it, is refused (409) naming each such binding, since that binding would never be sent the
-	// credential.
+	// must fall on an open one and on no blocked one, since a blocked route refuses every request it
+	// matches. Set replaces them; an empty array removes them, and the credential is then sent nowhere.
+	// A set that leaves a body place a standing binding names allowed by no route, where the routes it
+	// replaces allowed it, is refused (409) naming each such binding, since that binding would never be
+	// sent the credential.
 	Routes OptNilSecretRouteInputArray `json:"routes"`
 	// When this value goes stale, for a value that knows its own lifetime; overrides ttlSeconds for this
 	// value only. Token secrets only, and only with a value.

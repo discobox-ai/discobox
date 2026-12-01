@@ -1823,8 +1823,8 @@ func (Secret) TableName() string { return "secrets" }
 // pkg/secretroute (ADR 26-10-27-880 §4), stored as that package encodes it.
 // Hosts are exact names, `*.suffix` for the hosts strictly beneath a suffix,
 // or `*` for every host (ADR 26-10-27-939); methods, path globs and a GraphQL
-// or MCP block narrow it. A blocked route refuses every request it is the
-// most specific route for within its list.
+// or MCP block narrow it. A blocked route refuses every request it matches,
+// whatever else its list allows (ADR 26-11-23-665).
 type SecretRoute = secretroute.Route
 
 // ReplaceRoutes sets the secret's routes to routes, in order, normalized.

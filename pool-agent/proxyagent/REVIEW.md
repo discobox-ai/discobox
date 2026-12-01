@@ -20,15 +20,14 @@
   expiry: what they meant, never a grant that lapses or allows more.
 - Grants are decided apart (`secretroute.DecideGrants`), never merged into
   one list: a union would let one binding's blocked route cut into another
-  grant, or its broad route outrank another's block. A grant's expiry is
+  grant, or its open route stand in for another's. A grant's expiry is
   read by this pool's clock at every request, so an addition stops at its
   time even when the delivery that removes it is late.
 - A route of an older SecretsFile the new shape cannot say is converted to
   something that refuses at least what it refused, never dropped if it was
-  blocked. A blocked route is a carve-out: dropped, or replaced by a block less
-  specific than the open route it was carved from (a host-wide block loses to
-  an open route with a path), it allows what it refused. Test the conversion
-  with a request the old block refused under a more specific open route.
+  blocked. A blocked route dropped allows what it refused; one replaced must
+  match at least every request it matched. Test the conversion with a request
+  the old block refused beside an open route that also matches it.
 - A field added to a route in SecretsFile is read past by an older agent's
   `json.Unmarshal`, at the same `secretsDocVersion`, and a version bump does
   not help, since a reader takes any version from its own up as its own. If

@@ -1691,8 +1691,9 @@ type Secret struct {
 	// (ADR 26-10-27-840 §1), which an approval then offers.
 	AllowRaw bool
 	// Routes are where it may be sent, whoever holds it (ADR 26-10-27-880
-	// §4): every request it is sent in must fall on one, the most specific
-	// deciding. Empty sends it nowhere; `*` is any host (ADR 26-10-27-939).
+	// §4): every request it is sent in must fall on an open one and on no
+	// blocked one (ADR 26-11-23-665). Empty sends it nowhere; `*` is any
+	// host (ADR 26-10-27-939).
 	Routes           []secretroute.Route
 	RouteConstraints [][]secretroute.Route
 	Created          time.Time

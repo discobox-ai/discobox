@@ -35,8 +35,8 @@ one per --route:
             in a message whose top-level members hold every condition, and
             nowhere else. A route without ws=, * included, allows it in no
             message. The whole array is one JSON value; =blocked follows it
-  =blocked  refuses what the route is the most specific route for: a
-            carve-out inside a wider route
+  =blocked  refuses every request the route matches, whatever else the
+            list allows
 
   '*'
   api.github.com
@@ -47,5 +47,7 @@ one per --route:
   'POST api.login.example.com/oauth2/get_token body=form:client_secret'
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
 
-A request must fall on a route of every list it is held to; within a list the
-most specific route it falls on decides, host first, then path.`
+A request must fall on an open route of every list it is held to, and on no
+blocked route of any: a list allows only what an open route matches, and a
+blocked route refuses every request it matches, whatever else the list
+allows. Routes never rank against one another.`

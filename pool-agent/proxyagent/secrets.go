@@ -896,8 +896,8 @@ func (r *secretResolver) Report(ctx context.Context, req proxy.SecretReportReque
 // to the grants it was sent with (ADR 26-11-03-329 §3,
 // secretroute.DecideGrants): some grant that has not lapsed by this pool's
 // clock must allow it, as each of that grant's route lists must (ADR
-// 26-10-27-880 §4) — in each, it must fall on a route, and the most specific
-// routes it falls on must not be blocked. An addition therefore stops
+// 26-10-27-880 §4) — in each, it must fall on an open route and on no
+// blocked one (ADR 26-11-23-665). An addition therefore stops
 // allowing at its expiry, whether or not the delivery that removes it has
 // landed. A sentinel with no grants is sent nowhere. The first refusal is the
 // answer; nothing is asked of the control plane.

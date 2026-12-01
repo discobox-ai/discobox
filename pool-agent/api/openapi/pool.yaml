@@ -164,7 +164,7 @@ components:
             description: A route a harness's captured secret is bound with, in SentinelRoute's shape.
             properties:
                 blocked:
-                    description: Refuse every request this route is the most specific route for; a more specific route of the same list still answers for what it covers (ADR 26-10-27-880 §4)
+                    description: Refuse every request this route matches, whatever else the list allows
                     type: boolean
                 graphql:
                     $ref: '#/components/schemas/SentinelRouteGraphQL'
@@ -606,10 +606,10 @@ components:
             type: object
         SentinelRoute:
             additionalProperties: false
-            description: "Where a secret may be sent (ADR 26-10-02-924, ADR 26-10-27-880 §4). A request falls on the route when its host, method, path and protocol block all match; the most specific route of a list a request falls on decides it, host first, then path, and a blocked one among the most specific refuses."
+            description: "Where a secret may be sent (ADR 26-10-02-924, ADR 26-10-27-880 §4). A request falls on the route when its host, method, path and protocol block all match; a list allows only what an open route matches, and a blocked route refuses every request it matches, whatever else the list allows."
             properties:
                 blocked:
-                    description: Refuse every request this route is the most specific route for; a more specific route of the same list still answers for what it covers (ADR 26-10-27-880 §4)
+                    description: Refuse every request this route matches, whatever else the list allows
                     type: boolean
                 body:
                     $ref: '#/components/schemas/SentinelRouteBody'

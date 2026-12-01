@@ -1,14 +1,21 @@
 # Secret Route Review Notes
 
-- **`**` matches zero or more segments and never makes a pattern more specific
-  than the same pattern without it — a blocked exact path must outrank an open
-  `p/**`.** `p/**` matches `p` itself, so on a request to `p` both are
-  candidates, and if `**` counted as a segment the open `p/**` would decide
-  and the block would never refuse anything. `DELETE
-  api.github.com/repos/acme/web=blocked` beside `api.github.com/repos/acme/web/**`
-  is exactly how a person stops a repository delete. Count a trailing `**`
-  only as the tiebreak it loses (`pathRank.rest`), never in `segments` or
-  `literal`.
+- **A blocked route refuses every request it matches, whatever else the list
+  allows; routes never rank (ADR 26-11-23-665).** A list allows a request only
+  when an open route matches it and no blocked route does. Never let how
+  specific a route is decide between an open route and a block: any order
+  over overlapping patterns lets an open route win where its writer meant the
+  block (#1583: `repos/OWNER/REPO/**` outranked `repos/*/*/pulls/*/merge=blocked`
+  and the merge went through). `rank` only picks which near-miss open route a
+  refusal names. `TestDecideNeverAllowsWhatRankingRefused` holds the decision
+  to never allowing what the ranking refused, whatever the routes' order.
+  An exception inside a block is written as open routes alone.
+- **Hold a route conversion to an exact answer, never only to "never
+  widens".** A one-way check passes a conversion that refuses everything, and
+  then the `HostAllowed` check beside it never runs.
+  `TestFromLegacyDecidesAsListsDoNow` compares the conversion with the legacy list
+  read the way lists are now (`legacyDenyOverrides`), request for request,
+  and separately with the ranking it replaced.
 - **A request's method is what the upstream executes, override headers and
   `_method` included; open method routes need every one, blocked ones any
   one.** Servers run a `POST` as the method it names elsewhere: Google APIs

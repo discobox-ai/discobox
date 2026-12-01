@@ -1,10 +1,20 @@
+# Deciding a list
+
+A list allows a request when some open route matches it and no blocked route
+does (deny-overrides, ADR 26-11-23-665): `decideList` looks for an open
+candidate, then for a blocked one, at every reading of the path. Routes do not
+rank; order changes only which route a refusal names. `HostAllowed` is the
+same rule for a host alone: an open route covers it and no host-wide block
+does. With a block only ever subtracting, a list reads as what its open
+routes name, less what any block names.
+
 # Route containment
 
 `ProveContained` is the bounded write-time proof for sandbox handoffs
 (ADR 26-11-04-389). Runtime `Decide` intersection remains mandatory.
 
 Normalize, sort and deduplicate each list. Identical normalized lists are equal,
-including specificity, blocked exceptions, unreadable bodies and method overrides.
+including blocked routes, unreadable bodies and method overrides.
 A limit identical to the secret adds no restriction to the proposed grant.
 Otherwise every open grant route must fit one open parent route and the parent
 must contain no blocks. Hosts use exact/suffix/any containment, methods set
@@ -35,7 +45,8 @@ the one block whose absence grants nothing: an open route without one,
 `*` included, is no message candidate. `Request.Message` carries a parsed
 message and `At` its pointers; candidates are a WebSocket route whose place
 allows the pointer in that message, or a blocked route without a protocol
-block. Specificity is host then path as for every use; conditions add none.
+block. Open and blocked candidates decide as for every use: some open one,
+and no blocked one.
 
 `ParseMessage` reads one strict JSON object (`ParseDocument` any value): no duplicate members, no
 unpaired surrogates, depth 64, with numbers kept as exact decimals
