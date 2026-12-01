@@ -76,6 +76,9 @@ type sandboxList struct {
 	// a section of their own with no rows: a server's discoboxes going missing
 	// says why rather than looking like discoboxes that are gone.
 	unreachable []string
+	// newer is those of them that answered and are newer than this CLI, with
+	// the version each reported (Listing.Newer).
+	newer map[string]string
 
 	// waiting are the servers the last listing was still asking, which get the
 	// same section saying so. A server slow enough to be named here has
@@ -455,9 +458,20 @@ func (l *sandboxList) onServer(s Sandbox) bool {
 	return l.server == "" || s.Server == l.server
 }
 
-// setUnreachable takes the servers the last listing could not reach.
-func (l *sandboxList) setUnreachable(servers []string) {
+// setUnreachable takes the servers the last listing could not reach, and
+// which of them are newer than this CLI.
+func (l *sandboxList) setUnreachable(servers []string, newer map[string]string) {
 	l.unreachable = append(l.unreachable[:0], servers...)
+	l.newer = newer
+}
+
+// whyMissing is what a server the last listing could not reach is said to be
+// where its discoboxes would have been.
+func (l *sandboxList) whyMissing(name string) string {
+	if _, ok := l.newer[name]; ok {
+		return "newer than this CLI"
+	}
+	return "not answering"
 }
 
 // setListed takes when each server on the last listing last answered.
@@ -1086,7 +1100,7 @@ func (l *sandboxList) view(st *styles, z *zones, focused bool) string {
 		if len(body) >= bodyBudget {
 			break
 		}
-		body = append(body, l.sectionHeader(st, serverTitle(name), "not answering"))
+		body = append(body, l.sectionHeader(st, serverTitle(name), l.whyMissing(name)))
 		l.drawn.rows = append(l.drawn.rows, -1)
 	}
 	// And the ones that have not answered yet, which is a different thing to

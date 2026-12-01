@@ -109,7 +109,7 @@ not answer is left out, and says so on stderr.`,
 			}
 			note := printedNotes(cmd.ErrOrStderr())
 			for _, silent := range unreachable {
-				note("%s did not answer, so its discoboxes are not listed: %v", silent.server.name, silent.err)
+				silent.note(note, "listed")
 			}
 			set, err := a.servers()
 			if err != nil {

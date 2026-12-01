@@ -15,9 +15,18 @@ func Execute(ctx context.Context) error {
 	if notice := renamedCommandNotice(commandName()); notice != "" {
 		fmt.Fprintln(os.Stderr, notice)
 	}
-	cmd, err := NewRootCommand().ExecuteContextC(ctx)
+	root, app := newRootCommand(true)
+	cmd, err := root.ExecuteContextC(ctx)
 	if err == nil {
 		return nil
+	}
+	// Any command's failure to read the server's answer, and not only a
+	// listing's: the listings say it per server as they go, and the rest is
+	// said here — but only of a command that talked to the primary alone.
+	// One that aimed at another server may have failed on that server's
+	// answer, and asking the primary would blame the wrong one.
+	if !app.aimedElsewhere.Load() {
+		err = app.explainUndecodable(ctx, "the server", err)
 	}
 	return withRemovedCloneHint(cmd, withRunFlagHint(cmd, withUnreachableServerHint(cmd, err)))
 }

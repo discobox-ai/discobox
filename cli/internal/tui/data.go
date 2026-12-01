@@ -1226,6 +1226,11 @@ const ExecPrimary = "primary"
 type Listing struct {
 	Sandboxes   []Sandbox
 	Unreachable []string
+	// Newer is the servers in Unreachable that did answer, with a listing
+	// this CLI is too old to read, and the version each reported ("" when it
+	// did not say). Upgrading the CLI is what brings their rows back, which
+	// is a different thing to say from a server that is not answering.
+	Newer map[string]string
 	// Waiting is the servers a poll asked and left in flight, with nothing of
 	// theirs to show meanwhile: they are slow rather than missing, which is a
 	// different thing to say and is said where their rows would be.

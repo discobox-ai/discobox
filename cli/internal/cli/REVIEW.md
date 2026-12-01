@@ -27,3 +27,13 @@
 - **Sanitize harness names before using them as inline picker labels.** A name
   can come from a bundle or a project configuration and contain terminal
   control sequences. Apply `terminalSafe` before handing it to the picker.
+
+- **Ask the server that sent an answer whether it is newer than this CLI.**
+  `explainUndecodable` asks its App's server for `/healthz`, so call it on the
+  App that made the request (`s.app`, `source.app`), never on the root for a
+  request another server answered. The first catch-all in `Execute` asked the
+  primary about every command's failure and blamed it for a registered
+  server's answer; it now runs only while `aimedElsewhere` is unset. That
+  mark is set when another server's App builds its client, not when the App
+  is made: the server set makes one per registered server, and marking there
+  skipped the catch-all for nearly every command once any was registered.

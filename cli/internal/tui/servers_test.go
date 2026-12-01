@@ -92,12 +92,12 @@ func TestADeadPrimaryIsReportedAsAnError(t *testing.T) {
 	m := newTestModel(t, newFakeSource())
 	m.session.Servers = []string{"alpha", "beta"}
 
-	m.update(m.reportUnreachable([]string{"beta"})())
+	m.update(m.reportUnreachable([]string{"beta"}, nil)())
 	if m.statusE {
 		t.Fatalf("a registered server that is down was reported as an error: %q", m.status)
 	}
 
-	m.update(m.reportUnreachable([]string{"alpha", "beta"})())
+	m.update(m.reportUnreachable([]string{"alpha", "beta"}, nil)())
 	if !m.statusE {
 		t.Fatalf("a primary that is down was reported as a note: %q", m.status)
 	}
@@ -110,13 +110,13 @@ func TestADeadPrimaryIsReportedAsAnError(t *testing.T) {
 // be the one made before anything knew.
 func TestADeadPrimaryBecomesAnErrorOnceTheSessionNamesIt(t *testing.T) {
 	m := newTestModel(t, newFakeSource())
-	m.update(m.reportUnreachable([]string{"alpha"})())
+	m.update(m.reportUnreachable([]string{"alpha"}, nil)())
 	if m.statusE {
 		t.Fatalf("a server was called the primary before the session named one: %q", m.status)
 	}
 
 	m.session.Servers = []string{"alpha", "beta"}
-	cmd := m.reportUnreachable([]string{"alpha"})
+	cmd := m.reportUnreachable([]string{"alpha"}, nil)
 	if cmd == nil {
 		t.Fatal("the same servers at a new level were not reported again")
 	}
@@ -126,7 +126,7 @@ func TestADeadPrimaryBecomesAnErrorOnceTheSessionNamesIt(t *testing.T) {
 	}
 
 	// And still said once: nothing has changed now.
-	if m.reportUnreachable([]string{"alpha"}) != nil {
+	if m.reportUnreachable([]string{"alpha"}, nil) != nil {
 		t.Fatal("the same report at the same level was made twice")
 	}
 }
@@ -135,16 +135,16 @@ func TestADeadPrimaryBecomesAnErrorOnceTheSessionNamesIt(t *testing.T) {
 // once it has answered in between.
 func TestUnreachableServersAreReportedWhenThatChanges(t *testing.T) {
 	m := &Model{}
-	if m.reportUnreachable([]string{"beta"}) == nil {
+	if m.reportUnreachable([]string{"beta"}, nil) == nil {
 		t.Fatal("a server that stopped answering was not reported")
 	}
-	if m.reportUnreachable([]string{"beta"}) != nil {
+	if m.reportUnreachable([]string{"beta"}, nil) != nil {
 		t.Fatal("a server still not answering was reported again")
 	}
-	if m.reportUnreachable(nil) != nil {
+	if m.reportUnreachable(nil, nil) != nil {
 		t.Fatal("every server answering was reported")
 	}
-	if m.reportUnreachable([]string{"beta"}) == nil {
+	if m.reportUnreachable([]string{"beta"}, nil) == nil {
 		t.Fatal("a server that stopped answering again was not reported")
 	}
 }
@@ -172,7 +172,7 @@ func TestServersAreNotSections(t *testing.T) {
 
 	// A server that did not answer is a section with no rows, so the
 	// discoboxes missing from the listing say why.
-	l.setUnreachable([]string{"gamma"})
+	l.setUnreachable([]string{"gamma"}, nil)
 	if out = l.view(newStyles(false), &zones{}, true); !strings.Contains(out, "server gamma") || !strings.Contains(out, "not answering") {
 		t.Fatalf("view does not say gamma is not answering:\n%s", out)
 	}
@@ -238,7 +238,7 @@ func listForTest(session Session, boxes []Sandbox) *sandboxList {
 // a primary with none of its own draws an entirely blank list.
 func TestUnreachableSectionsDrawBeforeTheSessionArrives(t *testing.T) {
 	l := listForTest(Session{}, nil)
-	l.setUnreachable([]string{"beta"})
+	l.setUnreachable([]string{"beta"}, nil)
 	out := l.view(newStyles(false), &zones{}, true)
 	if !strings.Contains(out, "beta") || !strings.Contains(out, "not answering") {
 		t.Fatalf("view does not say beta is not answering:\n%s", out)
@@ -383,7 +383,7 @@ func TestTheNotAnsweringSectionSurvivesAFullList(t *testing.T) {
 		}
 	}
 	l := listForTest(Session{}, boxes)
-	l.setUnreachable([]string{"beta"})
+	l.setUnreachable([]string{"beta"}, nil)
 
 	out := l.view(newStyles(false), &zones{}, true)
 	if !strings.Contains(out, "not answering") {
@@ -535,7 +535,7 @@ func TestTheNotAnsweringSectionFollowsTheFilter(t *testing.T) {
 	l := listForTest(Session{Servers: []string{"alpha", "beta"}}, []Sandbox{
 		{ID: "sbx_a1", Name: "one", Server: "alpha", State: StateRunning},
 	})
-	l.setUnreachable([]string{"beta"})
+	l.setUnreachable([]string{"beta"}, nil)
 
 	l.server = "alpha"
 	if out := l.view(newStyles(false), &zones{}, true); strings.Contains(out, "not answering") {
@@ -1284,5 +1284,40 @@ func TestCtrlLReReadsTheListing(t *testing.T) {
 	drain(t, m, cmd, 0)
 	if !strings.Contains(m.status, "still listing") || !strings.Contains(m.status, "12s") {
 		t.Fatalf("Ctrl-L with a read out 12s did not say so: %q", m.status)
+	}
+}
+
+// A server newer than this CLI answered, with a listing the CLI cannot read:
+// where its discoboxes would be, the filter and the status line say that and
+// the upgrade, not that it is not answering.
+func TestANewerServerIsSaidAsNewerNotAsNotAnswering(t *testing.T) {
+	l := listForTest(Session{Servers: []string{"alpha", "beta"}}, []Sandbox{
+		{ID: "sbx_a1", Name: "one", Server: "alpha", State: StateRunning},
+	})
+	l.setUnreachable([]string{"beta"}, map[string]string{"beta": "v99.0.0"})
+	out := l.view(newStyles(false), &zones{}, true)
+	if !strings.Contains(out, "server beta") || !strings.Contains(out, "newer than this CLI") || strings.Contains(out, "not answering") {
+		t.Fatalf("view does not say beta is newer than this CLI:\n%s", out)
+	}
+	picker := filterPicker{list: *l}
+	if got := picker.serverDetail("beta"); got != "newer than this CLI" {
+		t.Fatalf("filter detail = %q, want newer than this CLI", got)
+	}
+
+	m := newTestModel(t, newFakeSource())
+	m.session.Servers = []string{"alpha", "beta", "gamma"}
+	m.update(m.reportUnreachable([]string{"beta", "gamma"}, map[string]string{"beta": "v99.0.0"})())
+	for _, want := range []string{"gamma is not answering", "beta (v99.0.0) is newer than this CLI", "upgrade the CLI"} {
+		if !strings.Contains(m.status, want) {
+			t.Fatalf("status = %q, want it to say %q", m.status, want)
+		}
+	}
+	if m.statusE {
+		t.Fatalf("registered servers were reported as an error: %q", m.status)
+	}
+	// The same servers, one of them now newer rather than silent, is a
+	// change worth saying.
+	if m.reportUnreachable([]string{"beta", "gamma"}, map[string]string{"beta": "v99.0.0", "gamma": ""}) == nil {
+		t.Fatal("a server that turned out newer than this CLI was not reported")
 	}
 }

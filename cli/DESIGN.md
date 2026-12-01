@@ -662,6 +662,32 @@ is an error rather than a lost convenience.
     and whose machine the readout measures. A window with one server keeps §4's rule: there is no listing
     without it, so its failure is the listing's failure. A server that failed
     is asked again after `unreachableServerRetry`.
+- **A server newer than the CLI answered; it is not a server that did not.**
+  Response decoding stays strict
+  ([ADR 0118](../docs/adr/0118-whoever-serves-an-api-is-strict-and-whoever-reads-it-is-tolerant.md),
+  whose tolerant readers are deferred), so a field or enum value added since
+  this CLI was built fails the read: ogen's `DecodeBodyError`, or a
+  `validate.Error` from a body that decoded. `explainUndecodable` then asks
+  that server's `/healthz`, and makes the failure a `newerServer` when the
+  server answers it and either reports a newer release than the CLI's or —
+  a development build on either side, or no version reported — the decode
+  names an unexpected field. That error gives both versions and says to
+  upgrade the CLI; the decode error itself is printed only under `--debug`.
+  Where a server's listing is read — `server.listSandboxes`,
+  `server.findSandbox`, the console's `fetchFrom` and its one-server `List` —
+  it is asked of that server, so `ls` and the picker say its discoboxes are not
+  listed because of it, a lookup by ID says it rather than "did not", and the
+  console carries such servers in `Listing.Newer` beside `Unreachable`, since
+  their rows are missing all the same. Every other command's failure is
+  asked of the primary, once, on the way out of `Execute` — but only for a
+  command that sent no other server anything (`App.aimedElsewhere`, set on
+  the primary's App when an App `forServer` made builds its client; making
+  one, as the server set does for every registered server, does not). A
+  failure that reaches the top of the command does not say which server sent
+  the answer, so one that may be another server's keeps its own error rather
+  than the primary's version.
+  A failure from anything else — a server that is not newer, or something
+  that does not answer `/healthz` as a Discobox server — is left as it was.
 - **A discobox argument** goes through `selectSandbox`, which returns the App
   aimed at the discobox's server; its callers carry on with that App
   (`pushSelected`, `runToolInSelected`). A

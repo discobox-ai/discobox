@@ -236,6 +236,10 @@ type serverPoll[T any] struct {
 	// failed is whether the last attempt ended in an error, which is what puts
 	// the server under "not answering" instead of leaving its rows on screen.
 	failed bool
+	// newer is the last attempt's failure when it was this server answering
+	// with what this CLI is too old to read, which puts it under "newer than
+	// this CLI" instead (Listing.Newer).
+	newer *newerServer
 	// generation counts the answers this poll has been told are stale. A
 	// request carries the generation it was sent in, and one that lands after
 	// the count moved is discarded: it was taken before whatever made it
@@ -513,7 +517,7 @@ func (d *apiDataSource) List(ctx context.Context) (tui.Listing, error) {
 		defer cancel()
 		sandboxes, err := d.listHere(ctx)
 		if err != nil {
-			return tui.Listing{}, err
+			return tui.Listing{}, d.app.explainUndecodable(ctx, "the server", err)
 		}
 		return tui.Listing{Sandboxes: sandboxes, Listed: map[string]time.Time{"": time.Now()}}, nil
 	}
@@ -542,6 +546,12 @@ func (d *apiDataSource) listEveryServer(ctx context.Context) (tui.Listing, error
 	for _, s := range d.servers {
 		if s.listing.failed {
 			listing.Unreachable = append(listing.Unreachable, s.name)
+			if newer := s.listing.newer; newer != nil {
+				if listing.Newer == nil {
+					listing.Newer = map[string]string{}
+				}
+				listing.Newer[s.name] = newer.version
+			}
 			continue
 		}
 		// A server still being asked with nothing to show is slow, not
@@ -609,11 +619,12 @@ func pollEveryServer[T any](ctx context.Context, d *apiDataSource, poll func(*tu
 			}
 			p.asking = false
 			if err != nil {
-				p.last, p.answered, p.failed = nil, false, true
+				p.last, p.answered, p.failed, p.newer = nil, false, true, nil
+				errors.As(err, &p.newer)
 				p.retryAt = time.Now().Add(unreachableServerRetry)
 				return
 			}
-			p.last, p.answered, p.failed, p.answeredAt = got, true, false, time.Now()
+			p.last, p.answered, p.failed, p.newer, p.answeredAt = got, true, false, nil, time.Now()
 		}()
 	}
 	waitForAnswers(ctx, &asked)
@@ -647,7 +658,11 @@ func fetchFrom[T any](ctx context.Context, d *apiDataSource, s *tuiServer, fetch
 	if err != nil {
 		return nil, err
 	}
-	return fetch(ctx, source)
+	got, err := fetch(ctx, source)
+	if err != nil {
+		return nil, source.app.explainUndecodable(ctx, s.called(), err)
+	}
+	return got, nil
 }
 
 // on is the data source for the server the window lists as name: this one for

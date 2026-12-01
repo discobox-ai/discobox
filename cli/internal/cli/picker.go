@@ -139,7 +139,7 @@ func (a *App) selectSandboxOnEveryServer(ctx context.Context, set []*server, ref
 		// server's IDs (matchSandboxName); with one silent, that check is
 		// short, and a box's name is not taken on what it did not see.
 		if ok && len(unreachable) > 0 && isResolvableShortID(idpkg.Canonical(idpkg.PrefixSandbox, reference)) {
-			return nil, "", "", nil, fmt.Errorf("%q names discobox %s, but %s did not answer, so whether it is a short ID of a discobox there is not known; use the discobox ID", reference, sandboxID, unansweredNames(unreachable))
+			return nil, "", "", nil, fmt.Errorf("%q names discobox %s, but whether it is also a short ID of a discobox on a server that could not be listed is not known; use the discobox ID: %s", reference, sandboxID, unansweredWhy(unreachable))
 		}
 		if ok {
 			projectID, client, err := target.projectClient(ctx)
@@ -177,7 +177,7 @@ func (a *App) selectSandboxOnEveryServer(ctx context.Context, set []*server, ref
 func (a *App) pickServerSandbox(cmd *cobra.Command, set []*server, candidates []serverSandbox, unreachable []unansweredServer, empty, ambiguous string) (*server, string, error) {
 	note := printedNotes(cmd.ErrOrStderr())
 	for _, silent := range unreachable {
-		note("%s did not answer, so its discoboxes are not offered: %v", silent.server.name, silent.err)
+		silent.note(note, "offered")
 	}
 	several := len(set) > 1
 	projectID, err := a.projectIDValue()

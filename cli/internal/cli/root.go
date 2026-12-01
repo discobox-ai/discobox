@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
@@ -80,6 +81,17 @@ type App struct {
 	serversOnce  sync.Once
 	serverSet    []*server
 	serverSetErr error
+	// aimedElsewhere is set on the primary's App once an App made from it for
+	// another server (forServer) has built its client to send that server
+	// something. A failure that reaches the top of the command may then be
+	// that server's, and only the server that sent an answer can say whether
+	// it is newer than this CLI (Execute). Making the App is not enough to
+	// set it: the server set makes one per registered server whether or not
+	// the command asks any of them.
+	aimedElsewhere atomic.Bool
+	// madeFrom is the primary's App this one was made from by forServer, nil
+	// for the primary's own.
+	madeFrom *App
 
 	// autoLaunchOnce guards the one autolaunch attempt this invocation gets.
 	// See ensureLocalServerOnce.
@@ -492,6 +504,9 @@ func shouldAutoLaunchServer(autoStart autoStartServer) bool {
 //
 // A failure is not kept, for the reason resolveServerAddress gives.
 func (a *App) httpClientWithAutoStart(autoStart bool) (string, *http.Client, error) {
+	if a.madeFrom != nil {
+		a.madeFrom.aimedElsewhere.Store(true)
+	}
 	parsed := a.serverEndpoint()
 	if autoStart && parsed.AutoLaunchable() {
 		if err := a.ensureLocalServerOnce(); err != nil {

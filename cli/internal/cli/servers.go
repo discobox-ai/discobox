@@ -407,7 +407,12 @@ func serverNamed(set []*server, name string) (*server, bool) {
 // the server's default project, since a project ID names a project on one
 // server only, and it does not carry --token, which was given for the primary.
 func (a *App) forServer(address string) *App {
+	primary := a
+	if a.madeFrom != nil {
+		primary = a.madeFrom
+	}
 	return &App{
+		madeFrom:      primary,
 		serverURL:     address,
 		irohRelayURLs: a.irohRelayURLs,
 		irohLogLevel:  a.irohLogLevel,
@@ -471,20 +476,44 @@ type serverSandbox struct {
 	sandbox apimodel.Sandbox
 }
 
-// unansweredServer is a registered server a listing asked and did not hear
-// from, whose discoboxes are therefore missing from it rather than gone.
+// unansweredServer is a registered server a listing asked and could not list:
+// one that did not answer, or one newer than this CLI that answered with what
+// the CLI cannot read (newerServer). Either way its discoboxes are missing
+// from the listing rather than gone.
 type unansweredServer struct {
 	server *server
 	err    error
 }
 
-// unansweredNames is the servers that did not answer, by name, for a message.
-func unansweredNames(silent []unansweredServer) string {
-	names := make([]string, 0, len(silent))
-	for _, s := range silent {
-		names = append(names, s.server.name)
+// note says why this server's discoboxes are missing from what the caller
+// shows, for a caller saying they are not listed or not offered (missing). A
+// server newer than this CLI answered, and is said as that.
+func (u unansweredServer) note(note noteFunc, missing string) {
+	var newer *newerServer
+	if errors.As(u.err, &newer) {
+		note("%s's discoboxes are not %s: %v", u.server.name, missing, newer)
+		return
 	}
-	return strings.Join(names, ", ")
+	note("%s did not answer, so its discoboxes are not %s: %v", u.server.name, missing, u.err)
+}
+
+// unansweredWhy is why the servers could not be listed, for a message: the
+// ones that did not answer by name, and each one newer than this CLI as its
+// newerServer says it, with both versions and the upgrade.
+func unansweredWhy(unlisted []unansweredServer) string {
+	var silent, why []string
+	for _, s := range unlisted {
+		var newer *newerServer
+		if errors.As(s.err, &newer) {
+			why = append(why, newer.Error())
+			continue
+		}
+		silent = append(silent, s.server.name)
+	}
+	if len(silent) > 0 {
+		why = append([]string{strings.Join(silent, ", ") + " did not answer"}, why...)
+	}
+	return strings.Join(why, "; ")
 }
 
 // listEveryServer is `discobox ls` across every server: the primary's
@@ -592,7 +621,7 @@ func (s *server) listSandboxes(ctx context.Context, filter sandboxFilter, named 
 	}
 	sandboxes, err := s.app.listProjectSandboxes(ctx, client, projectID, filter)
 	if err != nil {
-		return nil, err
+		return nil, s.app.explainUndecodable(ctx, s.called(), err)
 	}
 	if named && s.primary && !s.registered {
 		if name := offeredName(ctx, client); name != "" {
@@ -600,6 +629,15 @@ func (s *server) listSandboxes(ctx context.Context, filter sandboxFilter, named 
 		}
 	}
 	return sandboxes, nil
+}
+
+// called is the server as a message names it: its name, except for a primary
+// nobody registered, whose name until it has offered one is its address.
+func (s *server) called() string {
+	if s.primary && !s.registered {
+		return "the server"
+	}
+	return s.name
 }
 
 // projectClient is what a request to this server needs: the project it works
@@ -633,7 +671,7 @@ func (s *server) findSandbox(ctx context.Context, value string) (projectID, sand
 	}
 	res, err := client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: projectID})
 	if err != nil {
-		return "", "", nil, false, err
+		return "", "", nil, false, s.app.explainUndecodable(ctx, s.called(), err)
 	}
 	body, err := expectResponse[apimodel.ListSandboxesBody](res)
 	if err != nil {
@@ -714,6 +752,7 @@ func (a *App) findOnEveryServer(ctx context.Context, set []*server, value string
 		mu        sync.Mutex
 		hits      []hit
 		silent    []string
+		newer     []error
 		ambiguous []error
 		wg        sync.WaitGroup
 	)
@@ -729,6 +768,13 @@ func (a *App) findOnEveryServer(ctx context.Context, set []*server, value string
 				var short *ambiguousShortID
 				if errors.As(err, &short) {
 					ambiguous = append(ambiguous, err)
+					break
+				}
+				// A server newer than this CLI answered; what it said is
+				// what this CLI cannot read, and that is the reason to give.
+				var tooNew *newerServer
+				if errors.As(err, &tooNew) {
+					newer = append(newer, err)
 					break
 				}
 				silent = append(silent, s.name)
@@ -749,6 +795,13 @@ func (a *App) findOnEveryServer(ctx context.Context, set []*server, value string
 	case 1:
 		return hits[0].server, hits[0].projectID, hits[0].sandbox, hits[0].client, nil
 	case 0:
+		if len(newer) > 0 {
+			msg := fmt.Sprintf("no discobox matches %q on any server this CLI could read", value)
+			if len(silent) > 0 {
+				msg += fmt.Sprintf("; %s did not answer", strings.Join(silent, ", "))
+			}
+			return nil, "", "", nil, fmt.Errorf("%s; %w", msg, errors.Join(newer...))
+		}
 		if len(silent) > 0 {
 			return nil, "", "", nil, fmt.Errorf("no discobox matches %q on any server that answered; %s did not", value, strings.Join(silent, ", "))
 		}

@@ -2018,7 +2018,12 @@ func TestGlobalFlagsReachCommandsThatParseNoFlags(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var asked string
 			server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
-				asked = r.URL.Path
+				// A listing this answer does not decode as asks /healthz
+				// whether the server is newer than the CLI; that is not the
+				// request under test.
+				if r.URL.Path != "/healthz" {
+					asked = r.URL.Path
+				}
 				w.Header().Set("Content-Type", "application/json; charset=utf-8")
 				_, _ = w.Write([]byte(`{"items":[]}`))
 			}))

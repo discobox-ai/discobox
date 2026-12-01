@@ -147,7 +147,7 @@ func (p *filterPicker) count(mark func(l *sandboxList)) int {
 // did not answer.
 func (p *filterPicker) serverDetail(name string) string {
 	if slices.Contains(p.list.unreachable, name) {
-		return "not answering"
+		return p.list.whyMissing(name)
 	}
 	detail := plural(p.count(func(l *sandboxList) { l.server = name }), "box", "boxes")
 	switch name {

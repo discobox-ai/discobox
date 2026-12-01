@@ -1512,7 +1512,10 @@ knows what a row costs. A server that did not answer is said where its
 discoboxes would have been and nowhere else (`sandboxList.missing`): showing
 every server, or showing that one. It is also reported once, when that changes
 (`reportUnreachable`) — the list is polled, and a complaint on every refresh is
-one you stop reading.
+one you stop reading. A server in `Listing.Newer` answered with a listing this
+CLI is too old to read, so it is said as `newer than this CLI` there and in the
+filter card, and its report gives both versions and says to upgrade the CLI
+rather than that it is not answering.
 
 Box operations retain their snapshot's server and select a pinned source with
 `DataSource.ForServer`; the adapter never learns a target from a moving ID map.
