@@ -167,6 +167,28 @@ type poolRuntimeState struct {
 	// says it runs at, so a size asked since shows as waiting. Zero is the
 	// driver's default, or a machine made before pool machines were sized.
 	MachineSize model.PoolMachineSize `json:"machineSize,omitzero"`
+	// Repair is the repairs of the machine since its pool last reported a
+	// working host (ADR 26-12-01-848 §1): absent once one held.
+	Repair *poolRepairRecord `json:"repair,omitempty"`
+}
+
+// poolRepairRecord is a run of repairs of the pool's machine, none of which
+// has held: At is when the last began, and Count how many there were.
+type poolRepairRecord struct {
+	At    time.Time `json:"at"`
+	Count int       `json:"count"`
+}
+
+// repairHeld reports whether the pool has, since a repair that began at at,
+// reported a working host: a fresh report of a ready pool whose host has
+// not failed (ADR 26-12-01-848 §1). A report that its host failed, or none
+// at all, is a repair that did not hold.
+func repairHeld(pool *model.Pool, at, now time.Time) bool {
+	if pool.StatusReportedAt == nil || !pool.StatusReportedAt.After(at) || pool.Health(now) != model.PoolHealthReady {
+		return false
+	}
+	_, failed := pool.HostFailure()
+	return !failed
 }
 
 func decodeRuntimeState(pool *model.Pool) poolRuntimeState {
@@ -246,16 +268,31 @@ func onceBegin(begin func(context.Context) error) func(context.Context) error {
 func (h *poolMachine) ensurePoolHost(ctx context.Context, pool *model.Pool, maker poolruntime.PoolMaker, begin func(context.Context) error) error {
 	steps := poolruntime.NewHostSteps(pool.ID)
 	defer steps.Finish(ctx)
+	// A repair the pool has since reported a working host after held: the
+	// next is a restart again (ADR 26-12-01-848 §1). The record is saved
+	// with what the pass places, or by its settle.
+	if record := decodeRuntimeState(pool); record.Repair != nil && repairHeld(pool, record.Repair.At, time.Now()) {
+		record.Repair = nil
+		if err := h.writeState(pool, record); err != nil {
+			return err
+		}
+	}
 	return h.converge(ctx, pool, maker, onceBegin(begin), false, steps)
 }
 
 // repairPoolHost restarts the pool's machine in place, on the same disk, and
 // provisions and enrolls it again whatever the record says, so a server that
 // lost the pool's key is mended by the provider (ADR 26-10-24-953 §4). A pool
-// with no machine is made one.
+// with no machine is made one. A repair after one that did not hold removes
+// the machine instead, for converge to make again from the base (ADR
+// 26-12-01-848 §§2–3): a disk that one restart did not mend is not booted
+// again.
 func (h *poolMachine) repairPoolHost(ctx context.Context, pool *model.Pool, maker poolruntime.PoolMaker, begin func(context.Context) error) error {
 	// A repair provisions the pool's machine again: every step of it is
 	// bringing the host up.
+	if maker == nil {
+		return errors.New("a pool maker is required")
+	}
 	steps := poolruntime.NewHostSteps(pool.ID)
 	steps.BringingUp(ctx)
 	gate := onceBegin(begin)
@@ -271,6 +308,36 @@ func (h *poolMachine) repairPoolHost(ctx context.Context, pool *model.Pool, make
 	}
 	if err := gate(ctx); err != nil {
 		return err
+	}
+	// Counted once the repair is sure to act, before it stops or removes
+	// anything, and saved at once, so a pass that dies part way still counts
+	// (§1): one that failed before here did nothing to the machine.
+	now := time.Now()
+	record := decodeRuntimeState(pool)
+	recreate := record.Repair != nil && !repairHeld(pool, record.Repair.At, now)
+	count := 1
+	if recreate {
+		count = record.Repair.Count + 1
+	}
+	record.Repair = &poolRepairRecord{At: now, Count: count}
+	if err := h.writeState(pool, record); err != nil {
+		return err
+	}
+	if err := maker.RecordHost(ctx, pool.RuntimeState, pool.HostCredential, pool.PoolMachineSize); err != nil {
+		return fmt.Errorf("save pool %s's repair record: %w", pool.ID, err)
+	}
+	if recreate {
+		// Nothing of the machine is kept: its root holds the pool agent's
+		// state, and a root one restart did not mend is not booted again
+		// (§3). A machine stuck starting is removed as one stopped is.
+		// converge makes it again as it does a machine lost outside
+		// discobox: its keys revoked, its record reset, a new one made from
+		// the base.
+		if err := h.engine.Remove(ctx, inst, true); err != nil {
+			return fmt.Errorf("remove pool %s's machine to make it again: %w", pool.ID, notReachable(err))
+		}
+		steps.Step(ctx, "removed the pool's machine to make it again from its base: its last repair did not hold", "machine", inst.ID, "repairs", count)
+		return h.converge(ctx, pool, maker, gate, true, steps)
 	}
 	// Forced off is still off, and off is what a restart needs.
 	if err := h.engine.Stop(ctx, inst, poolStopTimeout); err != nil && h.engine.State(ctx, inst) != engine.Stopped {
@@ -349,7 +416,9 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 		}
 		// What the server held of the machine the record named goes with it.
 		h.endpoints.forget(record.Instance)
-		record = poolRuntimeState{}
+		// A repair's count outlives the machine it counted (ADR
+		// 26-12-01-848 §1).
+		record = poolRuntimeState{Repair: record.Repair}
 		if !replaced {
 			// No machine is made that no key could reach.
 			if err := h.keys.keyable(pool); err != nil {
