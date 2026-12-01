@@ -1520,7 +1520,14 @@ before:
   expired, the credential is left out and warned of while the rest of the
   document (a renewed certificate, sources) is still delivered, and it
   follows in a newer revision once the server places one. A sandbox
-  holds the pool listener's credential, never its own machine's.
+  holds the pool listener's credential, never its own machine's. A file the
+  server replaced is likewise a new revision, so a sandbox already up takes
+  a replacement of a credential the edge refused without a restart.
+
+The agent's own listener sets `X-Discobox-Pool-Agent`
+(`model.PoolAgentHeader`) on every response, in its `Front`, before
+anything answers: the server reads a 401 without it, through the edge, as
+the edge refusing its credential (server `discovm/DESIGN.md`).
 
 The names are discobox's own, as a private DNS would answer them: the
 provider's name for the pool's machine, and its address, are never in an
