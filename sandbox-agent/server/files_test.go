@@ -13,13 +13,21 @@ import (
 	"testing"
 
 	"github.com/discobox-ai/discobox/sandbox-agent/files"
+	"github.com/discobox-ai/discobox/sandbox-agent/primaryrun"
 )
 
 // The files API's helper is this test binary, as it is the agent's binary in
-// a sandbox.
+// a sandbox; so are a real exec's shim and the primary runner, for the
+// terminal tests that need them (terminal_io_test.go).
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == files.HelperCommand {
 		os.Exit(files.RunHelper(os.Stdin, os.Stdout))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "exec-shim" {
+		os.Exit(runTestShim(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == primaryRunCommand {
+		os.Exit(primaryrun.Run(os.Args[2:]))
 	}
 	os.Exit(m.Run())
 }
