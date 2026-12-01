@@ -4,7 +4,9 @@
 - **Date**: 2026-08-18
 - **Supersedes**: [0032](0032-every-sandbox-has-a-harness-config-and-shell-is-the-built-in.md) §1's
   final step. §2 (`shell` is a seeded built-in) and §3 (no `fallback` flag)
-  stand.
+  stand. Also [0043](0043-shell-is-an-ordinary-harness-image.md) §1's
+  "`shell` is still the end of the harness resolution chain"; the rest of
+  0043 §1 stands.
 
 ## Context
 
