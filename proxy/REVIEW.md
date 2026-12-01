@@ -266,6 +266,18 @@
   a pair that does not unescape or holds a `;`, carrying a sentinel, is
   refused in either (`ErrQueryNotReadable`, `ErrBodyNotForm`). A sentinel
   the proxy skips goes out unjudged by any route.
+- They share the reader, not the writer. A query swap rewrites only the
+  stretch from the first byte it changed to the last (`spliceQueryValue`),
+  never the client's encoding of the bytes around it (in a value with two
+  sentinels, the bytes between them are inside the stretch): a `+` the
+  client wrote is a space to a form reader and a plus to an RFC 3986 one, and
+  only the client knows which it meant. What it writes is `escapeQueryValue`
+  (a space as `%20`), never `url.QueryEscape`'s `+`. A form body place keeps
+  `url.QueryEscape`, since only form decoders read it. #1897 got this wrong
+  both ways before it got it right.
+- Only a query parameter's value is swapped, so a sentinel in a name, or a
+  bare `?SENTINEL`, is refused (`ErrQueryNameSentinel`). #1897 first let
+  both through: a skipped place must be refused, not passed.
 - A response that cannot carry a body (HEAD, 1xx, 204, 304; see
   `bodyAllowed`) leaves the handler with `http.NoBody` and nothing wrapped
   around it — on the upstream path and on a cache hit alike (`discardBody`).
