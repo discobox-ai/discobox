@@ -15,9 +15,25 @@ need one.
 
 ## Rules
 
-- **Immutable.** Never edit an accepted ADR. Superseded by a new one that links
-  back; mark the old one `Superseded by <id>`. An ADR's ID is as immutable as
-  its text — never renumber one.
+- **Immutable.** Never edit an accepted ADR's decision. Superseded by a new one
+  that links back; mark the old one `Superseded by <id>`, or name the part
+  superseded in its `Status` line. An ADR's ID is as immutable as its text —
+  never renumber one. The one exception so far: four numbers that two accepted
+  ADRs each shared, where one ADR of each pair moved to a dated ID.
+- **Mechanical corrections are not edits.** A wrong identifier in an accepted
+  ADR may be fixed in place, without a superseding ADR, when the fix changes
+  what the text points at and not what it decides:
+  - a heading whose ID disagrees with its file name;
+  - a link to a file that moved, was renamed, or never existed;
+  - a cross-reference that cites the wrong ADR or section for what it plainly
+    means (`ADR 0025 §4` written for `ADR 0032 §4`);
+  - the `Status` or `Supersedes` line of either side of a supersession, to
+    name what a later ADR plainly reversed or narrowed and what of it stands.
+
+  Anything that changes a reader's understanding of the decision (rewording a
+  rule, dropping a section, a cross-reference whose intended target is
+  disputed) is a decision change: supersede. `go tool task adr:check` fails on
+  the first two kinds (inline links only), and on two ADRs sharing an ID.
 - **Outside the drill-down hierarchy.** ADRs live here, never next to code.
   `DESIGN.md`/`REVIEW.md` are read root-down by agents on every task; ADRs are
   not, and must not be, because they are history rather than current state.

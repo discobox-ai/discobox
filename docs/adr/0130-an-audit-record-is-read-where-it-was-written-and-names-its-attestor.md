@@ -282,7 +282,7 @@ because that order is the write order the cursor reads along, and a bare integer
 beside `cvd_…` and `evt_…` reads as a different kind of thing and cannot be
 routed by a command handed one ID. So the component that owns the row writes it
 as `http_<row>` on every API above the database
-([`auditid`](../../auditid)) — the integer in the database and in Go, the
+([`auditid`](../../pkg/auditid)) — the integer in the database and in Go, the
 prefixed string on the wire — rather than the CLI dressing an integer up for
 display, which would leave every other client to invent its own spelling. The
 cursor parameter carries the same spelling, one per pool.

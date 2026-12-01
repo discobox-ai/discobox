@@ -45,7 +45,7 @@ away, rebuilding it on the older of two images buys nothing.
    means the rebuild uses the pin it already has, and the repair proceeds. Only a
    store failure while resolving the target fails the request.
 3. **Repair adopts a harness config when the re-pin does**, on the same legacy
-   path upgrade already covers (ADR 0025 §4): a sandbox predating
+   path upgrade already covers (ADR 0032 §4): a sandbox predating
    `HarnessConfigID` resolves its target through the fallback `shell` config, and
    pinning that config's image without adopting the config would leave the row
    describing an image no config of its own names.

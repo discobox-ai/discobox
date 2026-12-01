@@ -57,7 +57,8 @@
   `discobox-vm-pins` (the release's refusal of a pool VM guest or kernel pin older
   than `vm-image/`),
   `discobox-adr-index` (the ADR index, printed from `docs/adr`'s files, and the
-  check that each ADR has the heading and Status line it reads).
+  check that each ADR has the heading and Status line it reads, a heading ID
+  matching its file name and unique, and no dead relative links).
 - `scripts`: shell and Node helpers the Taskfile and hooks run.
 - `.agents/skills` (`.claude/skills` links to it): this repository's own skills
   (`add-harness`, `release`, `verify-recipes`). The shared SDLC skills
@@ -192,9 +193,12 @@ when a plausible alternative was rejected for a non-obvious reason, or something
 was deferred with a condition for revisiting it. Otherwise skip it and update
 the relevant `DESIGN.md`; most changes need no ADR.
 
-ADRs are immutable once accepted — supersede, never edit. They live outside the
-`DESIGN.md`/`REVIEW.md` drill-down hierarchy and are not read root-down: they
-are history, while `DESIGN.md` is current state.
+ADRs are immutable once accepted — supersede, never edit the decision. A wrong
+identifier (a heading's ID, a dead link, a cross-reference citing the wrong ADR
+or section) is a mechanical correction made in place; `docs/adr/README.md`
+says which. ADRs live outside the `DESIGN.md`/`REVIEW.md` drill-down hierarchy
+and are not read root-down: they are history, while `DESIGN.md` is current
+state.
 
 An ADR's ID is `YY-MM-DD-RRR`: the date it is written plus three random decimal
 digits, generated rather than taken from a sequence, so concurrent branches

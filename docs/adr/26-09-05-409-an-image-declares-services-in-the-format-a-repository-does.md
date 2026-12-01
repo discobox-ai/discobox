@@ -71,7 +71,7 @@ same format and read by the same code as a repository's `.discobox/services`.**
 4. **`id:`** states the declaration's identity instead of deriving it from the
    filename, in lowercase reverse-DNS. It reaches the port snapshot as
    `serviceId`, alongside the display name as `serviceName` — the pair the exec
-   metadata already carries, for the reason it carries it (ADR 0070 §7): the id
+   metadata already carries, for the reason it carries it (ADR 0070 §2): the id
    is what a client matches on, and the name is what it labels the result with.
 
    A filename-derived id is enough for a repository's own services, where the
