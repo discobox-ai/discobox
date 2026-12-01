@@ -295,9 +295,9 @@ func serverSandboxPickerItems(rows []serverSandbox, localHostID string, several 
 
 // listProjectSandboxCandidates is the candidate list of the commands that take
 // a discobox by name or offer a pick, on one server: what `discobox ls` lists,
-// less the archived discoboxes. Those remain in `discobox ls` and explicit
-// resource completion so they can be inspected and unarchived, but they have
-// no runtime and cannot be selected for an operation.
+// less the archived discoboxes. Those remain in `discobox ls --archived` and
+// explicit resource completion so they can be inspected and unarchived, but
+// they have no runtime and cannot be selected for an operation.
 func (a *App) listProjectSandboxCandidates(ctx context.Context, client *apiclientgen.Client, projectID string) ([]apimodel.Sandbox, error) {
 	sandboxes, err := a.listProjectSandboxes(ctx, client, projectID, sandboxFilter{})
 	if err != nil {
