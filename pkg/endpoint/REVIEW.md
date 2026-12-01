@@ -49,3 +49,14 @@
 - **A wait under the launch lock ends the call** unless the server it found
   is older. Falling through to the launch after waiting out a server that
   appeared started a second one beside it.
+
+## Launch lock
+
+- **Never wait on the launch lock in a blocking call.** A blocking `flock` or
+  `LockFileEx` cannot be canceled, and a CLI stuck partway through a launch
+  froze every later command on the machine with no word of why (#1790). Poll
+  `filelock.TryAcquire` until ctx or `lockTimeout` ends it.
+- **`lockTimeout`'s default outlasts every wait a holder makes under the
+  lock.** It is their sum plus a download margin. A new wait under the lock,
+  or a longer timeout, goes into it too, or the second of two concurrent first
+  runs is told to kill a holder doing its job.

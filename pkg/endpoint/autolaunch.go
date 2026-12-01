@@ -64,7 +64,10 @@ type LaunchOptions struct {
 	// when that is first seen. The server bounds it itself
 	// (health.PoolUpgradeWait), so the default outlasts that.
 	UpgradeTimeout time.Duration
-	ProbeInterval  time.Duration
+	// LockTimeout bounds the wait for the launch lock while another process
+	// holds it, unless ctx ends the wait first. See lockTimeout.
+	LockTimeout   time.Duration
+	ProbeInterval time.Duration
 	// ExpectedVersion is the version carried by the launching binary. When a
 	// local server reports an older semantic version, EnsureRunning replaces it
 	// before returning.
@@ -98,12 +101,11 @@ func EnsureRunning(ctx context.Context, opts LaunchOptions) (bool, error) {
 	} else if found && !olderServer(status, opts.ExpectedVersion) {
 		return false, nil
 	}
-	opts.progress(health.Status{Status: health.StatusStarting, Phase: "waiting for the startup lock"})
-	unlock, err := acquireLaunchLock(opts.lockPath())
+	lock, err := acquireLaunchLock(ctx, opts)
 	if err != nil {
 		return false, err
 	}
-	defer unlock()
+	defer func() { _ = lock.Release() }()
 	replaceOlder := false
 	// A server found here, waited on or not, is done with unless it is older:
 	// launching after a wait would start a second server beside the one just
