@@ -258,12 +258,19 @@ row:
 
 - `ready`: the pool host/runtime is healthy.
 - `schedulable`: the pool is willing to accept new sandbox work.
-- `degraded`: the pool should be used only as fallback capacity. Stored and
-  served; placement does not read it.
+- `degraded`: the pool is impaired and should be used only as fallback
+  capacity. Stored and served; placement does not read it. The agent sets
+  it, with `schedulable` false, when its host can't write its disk.
 
-The agent also reports `available*` capacity and an opaque `conditions` JSON
-blob for display and diagnostics; the control plane does not interpret either
-for scheduling. Placement is a gate, not a search (`Store.SchedulablePoolForSandbox`):
+The agent also reports `available*` capacity and a `conditions` JSON
+document. Both are for display and diagnostics, and the control plane
+doesn't interpret either for scheduling. One condition is read:
+`conditions.host` (`{status: ready}`, or
+`{status: failed, reason, since}`, `Pool.HostFailure`). A failed host
+that lasts past its bound is repaired by the pool reconciler
+([ADR 26-12-01-798](../../../docs/adr/26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md)
+§5). The agent's `schedulable` false is what keeps the host out of
+placement. Placement is a gate, not a search (`Store.SchedulablePoolForSandbox`):
 the sandbox's pool must be unrevoked, desired `present`, currently healthy,
 and schedulable. `Pool.Health` derives health from `StatusReportedAt` and the
 startup epoch `HealthCheckStartedAt`; `IsReady` is the shared runtime gate.

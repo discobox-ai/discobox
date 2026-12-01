@@ -56,6 +56,15 @@ var (
 	ErrPoolNotReachable       = errors.New("pool agent is not reachable")
 	ErrPoolProtocolTransition = errors.New("pool agent create protocol is transitioning")
 
+	// ErrPoolHostUnresponsive marks an ErrPoolNotReachable whose provider
+	// answered: it reports the pool's host up, and the host does not answer
+	// (a machine its driver calls running whose guest cannot be reached).
+	// Every wait reads it as ErrPoolNotReachable; only the pool reconciler
+	// tells it apart, repairing a pool whose agent stays silent past its
+	// bound, which a provider that does not answer never is (ADR
+	// 26-12-01-798 §§1–2).
+	ErrPoolHostUnresponsive = errors.New("the pool's host is up but does not answer")
+
 	// ErrProviderNotReachable is a provider's service or daemon not answering
 	// when the provider is built or checked (a Docker daemon that is down). A
 	// provider check reads it as unreachable, as it does ErrPoolNotReachable

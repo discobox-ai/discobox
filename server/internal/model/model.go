@@ -824,7 +824,7 @@ type Pool struct {
 	AvailableCPUVCPUs     float64 `gorm:"column:available_cpu_vcpus;not null;default:0" json:"availableCpuVcpus" doc:"Agent-reported available CPU capacity in vCPUs"`
 	AvailableMemoryBytes  int64   `gorm:"column:available_memory_bytes;not null;default:0" json:"availableMemoryBytes" doc:"Agent-reported available memory capacity in bytes"`
 	AvailableStorageBytes int64   `gorm:"column:available_storage_bytes;not null;default:0" json:"availableStorageBytes" doc:"Agent-reported available storage capacity in bytes"`
-	Conditions            RawJSON `gorm:"column:conditions;type:text" json:"conditions,omitempty" doc:"Opaque agent-reported condition details for display"`
+	Conditions            RawJSON `gorm:"column:conditions;type:text" json:"conditions,omitempty" doc:"Agent-reported condition details, for display. One is read: host, which says whether the pool's host can write its own disk, {status: ready} or {status: failed, reason, since}; a failure that lasts has the pool restarted"`
 	// ProvisionProgress is what the provider driver is doing to bring this host
 	// up, for a client whose sandbox is waiting for a pool to take it. Unlike
 	// Conditions it is not agent-reported: the phases it names — fetching a VM

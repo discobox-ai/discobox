@@ -3453,7 +3453,7 @@ components:
                     format: int64
                     type: integer
                 conditions:
-                    description: Opaque agent-reported condition details for display
+                    description: 'Agent-reported condition details, for display. One is read: host, which says whether the pool''s host can write its own disk, {status: ready} or {status: failed, reason, since}; a failure that lasts has the pool restarted.'
                 resources:
                     additionalProperties: true
                     description: |

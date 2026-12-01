@@ -183,9 +183,12 @@ flowchart LR
   is a failure that retries, never a row-only delete. A `ReconcilePool` that reports
   `sandbox.ErrPoolNotReachable` — a host that is up but not yet taking traffic,
   such as a container whose healthcheck has not passed — is not a failure at
-  all: the pass writes nothing and asks again (`poolHostComingUpRequeue`),
+  all: the pass records no failure and asks again (`poolHostComingUpRequeue`),
   because repairing it would remove and recreate the container and restart the
-  healthcheck something is waiting on. A run whose generation-guarded write
+  healthcheck something is waiting on. It writes nothing, unless a registered
+  pool's heartbeat is stale: then it records the pool `offline`, with what it
+  waits on (`noteOffline`, written only when that changes, observing no
+  generation). A run whose generation-guarded write
   loses to newer intent (`reconcile.ErrSuperseded`), including `begin`'s
   inside the provider call, settles cleanly without a repair; that intent's
   mark re-runs the pool. Any other failed `ReconcilePool` on a
@@ -490,6 +493,39 @@ Reconciliation owns applied revisions, restart-required and context-specific
 observations; failed configuration apply retries without repairing/replacing a
 running host. VM boot changes retain the previous applied revision until an
 ordinary restart. A configuration change never deletes sandbox/data/cache state.
+
+## A broken host is repaired
+
+A registered pool whose host is broken is restarted (`RepairPool`), with
+the reason stated (`brokenHost`,
+[ADR 26-12-01-798](../../../../docs/adr/26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md)).
+There are two cases:
+
+- **Silent.** Its heartbeat is stale and has been for longer than
+  `poolHostRepairAfter`, and the pass has evidence against the host: its
+  reconcile failed with an answer from the provider, or with
+  `sandbox.ErrPoolHostUnresponsive` (a host the provider reports up that
+  doesn't answer: a guest that can't be reached, or an agent the server
+  dials directly and gets no answer from). A pass that succeeded repairs
+  nothing. Its provider reached the host, so the silence may be the
+  server's own: a server that slept, or one its pools can't reach.
+- **Its own report says so.** A fresh report carries the agent's `host`
+  condition `failed` (the host can't write its disk, `Pool.HostFailure`), and
+  has for longer than the bound. Such a pool already takes no new sandbox,
+  since it reports itself unschedulable.
+
+A plain `ErrPoolNotReachable` (a provider that doesn't answer, a container
+still coming up, a machine this pass started that is still booting) is
+waited on, however long.
+
+The bound runs from the latest of `LastSeenAt` (or the failure's `since`),
+`HealthCheckStartedAt` and `StateChangedAt`. All three are persisted, so a
+restart neither loses the clock nor repairs because of the last run's
+silence. A repair moves `StateChangedAt` (`begin`), so repairs of a host a
+restart doesn't mend are at least one bound apart. That is why a settle
+sets the derived state once (`offline` straight away, never `active` and
+then `offline`), and leaves `StateChangedAt` alone while a pool stays
+offline.
 
 ## Initial bootstrap waits
 

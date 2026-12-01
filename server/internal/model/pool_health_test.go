@@ -43,3 +43,26 @@ func TestPoolWithoutAStatusReportIsUnknown(t *testing.T) {
 		t.Fatalf("registration without a heartbeat = %s, want unknown", got)
 	}
 }
+
+// A pool's host failure is read from its agent's `host` condition, and only a
+// failed one is a failure: a ready host, an agent from before the check, and
+// conditions that do not parse are none.
+func TestPoolHostFailureIsTheAgentsFailedHostCondition(t *testing.T) {
+	since := time.Date(2026, 11, 26, 7, 5, 38, 0, time.UTC)
+	pool := model.Pool{Conditions: model.RawJSON(`{"agent":{"status":"ready"},"host":{"status":"failed","reason":"read-only file system","since":"2026-11-26T07:05:38Z"}}`)}
+	failure, ok := pool.HostFailure()
+	if !ok || failure.Reason != "read-only file system" || !failure.Since.Equal(since) {
+		t.Fatalf("HostFailure() = %+v, %t; want the reported failure since %s", failure, ok, since)
+	}
+	for _, conditions := range []string{
+		``,
+		`{"agent":{"status":"ready"}}`,
+		`{"host":{"status":"ready"}}`,
+		`not json`,
+	} {
+		pool := model.Pool{Conditions: model.RawJSON(conditions)}
+		if failure, ok := pool.HostFailure(); ok {
+			t.Errorf("HostFailure() of %q = %+v, want none", conditions, failure)
+		}
+	}
+}
