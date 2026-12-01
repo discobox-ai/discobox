@@ -828,6 +828,17 @@ effort to reconcile it back to health instead of abandoning it.
   generation so schedulers can tell a pending retry from a settled failure).
 - A reconcile failure while sandboxes are assigned repairs the runtime in
   place rather than recording the failure.
+- A registered pool whose host is broken is repaired, with no sandbox
+  needed. That is either a pool silent past a bound with evidence against
+  its host, or one whose agent reports that its host can't write its disk
+  ([ADR 26-12-01-798](../../docs/adr/26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md),
+  `server/internal/resources/pools/DESIGN.md`, "A broken host is
+  repaired"). A provider's part is the evidence. A failure that its service
+  answered is a plain error. A host it reports up that doesn't answer
+  carries `sandbox.ErrPoolHostUnresponsive` beside `ErrPoolNotReachable`.
+  `poolruntime` marks that error itself when the server dials an offline
+  pool's agent and gets no answer. A service that doesn't answer is
+  `ErrPoolNotReachable` alone, and is only waited on.
 - The docker watcher re-marks a created but failed/offline pool even when its
   container is gone, so a missing runtime is recreated.
 - A running pool whose moved bundles or placement do not resolve or apply is

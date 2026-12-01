@@ -17697,7 +17697,9 @@ type Pool struct {
 	AvailableMemoryBytes int64 `json:"availableMemoryBytes"`
 	// Agent-reported available storage capacity in bytes.
 	AvailableStorageBytes int64 `json:"availableStorageBytes"`
-	// Opaque agent-reported condition details for display.
+	// Agent-reported condition details, for display. One is read: host, which says whether the pool's
+	// host can write its own disk, {status: ready} or {status: failed, reason, since}; a failure that
+	// lasts has the pool restarted.
 	Conditions jx.Raw `json:"conditions"`
 	// What this pool is consuming as of its last resource report (see
 	// PoolResourceReport for the shape). Telemetry, not a scheduling input -

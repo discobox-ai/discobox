@@ -84,6 +84,13 @@
   it. The same sentinel is what lets a caller that can wait (the attach wait,
   ADR 0039 tier 1) wait instead of failing, so do not flatten it into a plain
   error anywhere on the acquire or reconcile path.
+- Mark `sandbox.ErrPoolHostUnresponsive` next to `ErrPoolNotReachable` only
+  when the provider has just answered that the host is up and the host
+  itself doesn't answer. Never mark it for a driver's service that doesn't
+  answer, or for a host this same pass started, which is still booting. The
+  pool reconciler restarts a pool silent past its bound over it, so a wrong
+  mark restarts every pool of a provider that is down, or one mid-boot
+  (ADR 26-12-01-798 §2).
 - `begin`, and the reconcile's every write of the pool row
   (`store.UpdatePoolWithGeneration`), stores the lifecycle and runtime columns
   only: `state`, `runtime_state`, the error, never `Ready`, `Schedulable` or

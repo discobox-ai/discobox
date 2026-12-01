@@ -240,6 +240,17 @@ func (p *Provider) ReconcilePool(ctx context.Context, manager sandbox.PoolManage
 	attempts, err := p.syncKnownPools(ctx, manager, provider, pool)
 	took := time.Since(started).Round(time.Millisecond)
 	if err != nil {
+		// The sync is the server dialing the agent itself, after its
+		// provider has said the host is up. An agent that has gone offline
+		// and does not answer that dial either is a host that does not
+		// answer, which the pool reconciler repairs past its bound (ADR
+		// 26-12-01-798 §1). An agent the server reaches is alive, whatever
+		// stopped its reports — a server that slept, or a pool that cannot
+		// reach it — and one reached over a channel it dials itself cannot
+		// tell its host from its path to the server, so neither is marked.
+		if p.channels == nil && pool.EverCreated() && pool.Health(time.Now()) == model.PoolHealthOffline && agentDidNotAnswer(ctx, err) {
+			return fmt.Errorf("%w: %w: pool %s's agent does not answer the server: %w", sandbox.ErrPoolNotReachable, sandbox.ErrPoolHostUnresponsive, pool.ID, err)
+		}
 		slog.WarnContext(ctx, "pool-sync failed", "pool", pool.ID, "duration", took, "attempts", attempts, "error", err)
 	} else if attempts > 1 {
 		slog.InfoContext(ctx, "synced the pool's agent after retrying", "pool", pool.ID, "duration", took, "attempts", attempts)
@@ -279,7 +290,8 @@ func (p *Provider) syncKnownPools(ctx context.Context, manager sandbox.PoolManag
 		// every attempt.
 		lease, err := p.runtimeProvider.AcquirePoolAgentClient(ctx, pool)
 		if err != nil {
-			return err
+			// The driver's to answer (a lookup, a URL), not the agent's.
+			return &agentNotDialedError{err: err}
 		}
 		client := newPoolAgentClient(pool, p.manager, lease)
 		return client.SyncKnownPools(ctx, provider.ProjectID, known)
@@ -623,6 +635,31 @@ func poolAgentUnanswered(ctx context.Context, err error) bool {
 	}
 	var opErr *net.OpError
 	return errors.As(err, &opErr) && (opErr.Op == "dial" || opErr.Op == "read" || opErr.Op == "write")
+}
+
+// agentNotDialedError is a pool-sync that never reached its agent: getting
+// a client onto it failed, which on a driver is its own service (the
+// machine's lookup, its URL) answering or not, and says nothing of the agent.
+type agentNotDialedError struct{ err error }
+
+func (e *agentNotDialedError) Error() string { return e.err.Error() }
+func (e *agentNotDialedError) Unwrap() error { return e.err }
+
+// agentDidNotAnswer reports a request to a pool's agent that nothing
+// answered: the dial failed, the agent went away under it
+// (poolAgentUnanswered), or it timed out. An answer, an error status
+// included, is the agent's, and a request never sent (agentNotDialedError)
+// was never the agent's to answer (ADR 26-12-01-798 §2).
+func agentDidNotAnswer(ctx context.Context, err error) bool {
+	var notDialed *agentNotDialedError
+	if errors.As(err, &notDialed) {
+		return false
+	}
+	if poolAgentUnanswered(ctx, err) {
+		return true
+	}
+	var urlErr *url.Error
+	return ctx.Err() == nil && errors.As(err, &urlErr) && urlErr.Timeout()
 }
 
 // awaitPoolAgentClient reaches the agent of the pool a create was placed on,

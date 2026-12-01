@@ -428,7 +428,17 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 	}
 	guest, err := h.engine.Guest(ctx, inst)
 	if err != nil {
-		return fmt.Errorf("reach pool %s's machine: %w", pool.ID, notReachable(err))
+		err = notReachable(err)
+		// Its driver has just called it running: a guest that does not
+		// answer is the host's fault, not the driver's (ADR 26-12-01-798 §2)
+		// — unless this pass made or started it, whose guest is still
+		// booting. A service that stopped answering in between is misread
+		// as such for one pass at most: the repair this may lead to asks
+		// that service first, and fails there, before it stops anything.
+		if !created && !started {
+			err = unresponsive(err)
+		}
+		return fmt.Errorf("reach pool %s's machine: %w", pool.ID, err)
 	}
 	steps.Step(ctx, "reached the pool's machine")
 	// The key is placed before anything the agent runs on, and saved on the
@@ -973,6 +983,19 @@ func checkDriver(ctx context.Context, e *engine.Engine, unanswered error) error 
 func notReachable(err error) error {
 	if unreachable(err) {
 		return fmt.Errorf("%w: %w", err, sandbox.ErrPoolNotReachable)
+	}
+	return err
+}
+
+// unresponsive marks an error already marked sandbox.ErrPoolNotReachable
+// sandbox.ErrPoolHostUnresponsive too, for a guest operation on a machine its
+// driver reports running: every wait reads it as before, and the pool
+// reconciler repairs a pool silent past its bound over it, which it never
+// does over a driver's service that does not answer (ADR 26-12-01-798 §2).
+// Any other error is returned as it is.
+func unresponsive(err error) error {
+	if errors.Is(err, sandbox.ErrPoolNotReachable) {
+		return fmt.Errorf("%w: %w", err, sandbox.ErrPoolHostUnresponsive)
 	}
 	return err
 }

@@ -314,6 +314,15 @@ as ADR 26-10-09-106 §1 places it:
   pool being made or moved. The reconciler's repair passes (a registration
   that timed out, a failed reconcile of a pool with sandboxes) record a
   failure either way: they do not requeue on `ErrPoolNotReachable`.
+- The guest of a machine the driver has just reported running is the host's
+  part, not the service's: a failure to reach it also carries
+  `sandbox.ErrPoolHostUnresponsive` (`unresponsive`). Every wait reads it
+  as `ErrPoolNotReachable`. The pool reconciler repairs a pool that has been
+  silent past its bound over it, and never over a plain
+  `ErrPoolNotReachable` ([ADR 26-12-01-798](../../../docs/adr/26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md)
+  §2). `Engine.Guest` is itself a call to the service, so a service that
+  drops between the state check and it is misread for that pass. The repair
+  that may follow asks the service first, and fails there.
 - Tests host pools in machines of the `fake` driver made fresh from its
   configured base (a local driver, so they build that `poolMachine`
   themselves), which runs the engine, its shim, and the guest operations as a

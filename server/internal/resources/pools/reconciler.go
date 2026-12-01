@@ -51,6 +51,14 @@ var poolRegistrationTimeout = 2 * time.Minute
 // state, short enough that a dead host is called out within a scan or two.
 var poolHeartbeatTimeout = model.PoolHeartbeatTimeout
 
+// poolHostRepairAfter is how long a registered pool's host may stay broken
+// before the reconciler repairs it: its agent silent while its provider
+// answers, or reporting a host that cannot write its own disk (ADR
+// 26-12-01-798 §§1, 5). Three heartbeat timeouts, so a slow beat or one slow
+// write never restarts a pool and the boxes on it, and repairs of one that a
+// restart does not mend come no closer than this.
+var poolHostRepairAfter = 3 * model.PoolHeartbeatTimeout
+
 // poolHostComingUpRequeue is how long to wait before re-checking a pool whose
 // host is up but not yet taking traffic — a container whose healthcheck has not
 // passed yet. A pool's container probes its agent every 5s, so this is one
@@ -78,6 +86,64 @@ func heartbeatStale(pool *model.Pool) bool {
 		lastSeen = *pool.HealthCheckStartedAt
 	}
 	return time.Since(lastSeen) > poolHeartbeatTimeout
+}
+
+// brokenHost names why a registered pool's host is repaired on this pass,
+// and is empty when it is not (ADR 26-12-01-798). reconciled is what the
+// pass's ReconcilePool returned. A pool silent past the bound is repaired
+// only over evidence against its host: a failure its provider answered, or
+// a host it reports up that does not answer (ErrPoolHostUnresponsive). A
+// provider that did not answer (any other ErrPoolNotReachable) is waited on,
+// and a pass that succeeded repairs nothing: its provider reached the host,
+// so the silence may be the server's own — one that slept, or one its pools
+// cannot reach.
+//
+// The bound runs from the latest of the pool's own clocks: its last report,
+// this server's start, and its last state change, which a repair always
+// moves (begin), so repairs are at least poolHostRepairAfter apart, and all
+// three survive a restart.
+func brokenHost(pool *model.Pool, reconciled error) string {
+	if pool.RegisteredAt == nil || poolHostRepairAfter <= 0 {
+		return ""
+	}
+	if errors.Is(reconciled, sandbox.ErrPoolNotReachable) && !errors.Is(reconciled, sandbox.ErrPoolHostUnresponsive) {
+		return ""
+	}
+	now := time.Now()
+	clock := pool.StateChangedAt
+	if pool.HealthCheckStartedAt != nil && pool.HealthCheckStartedAt.After(clock) {
+		clock = *pool.HealthCheckStartedAt
+	}
+	if heartbeatStale(pool) {
+		if reconciled == nil {
+			return ""
+		}
+		silent := *pool.LastSeenAt
+		if clock.After(silent) {
+			silent = clock
+		}
+		if now.Sub(silent) <= poolHostRepairAfter {
+			return ""
+		}
+		return fmt.Sprintf("pool agent has not reported since %s: %s", pool.LastSeenAt.UTC().Format(time.RFC3339), firstLine(reconciled.Error()))
+	}
+	// A host failure is read only from a report of this run that is still
+	// fresh: one that went quiet is the silence above.
+	if health := pool.Health(now); health != model.PoolHealthReady && health != model.PoolHealthNotReady {
+		return ""
+	}
+	failure, ok := pool.HostFailure()
+	if !ok {
+		return ""
+	}
+	since := failure.Since
+	if clock.After(since) {
+		since = clock
+	}
+	if now.Sub(since) <= poolHostRepairAfter {
+		return ""
+	}
+	return fmt.Sprintf("pool host failed since %s: %s", failure.Since.UTC().Format(time.RFC3339), failure.Reason)
 }
 
 // PoolReconciler converges one pool's runtime host toward its desired state.
@@ -318,26 +384,39 @@ func (r *PoolReconciler) reconcileActive(ctx context.Context, pool *model.Pool, 
 		if err = runtimeProvider.RepairPool(ctx, r.pools, project, provider, pool, repair, begin); err == nil {
 			_, _ = sandbox.ReportBootstrap(ctx, model.BootstrapEvidence{Repaired: true})
 		}
-	} else if err = runtimeProvider.ReconcilePool(ctx, r.pools, project, provider, pool, begin); err != nil {
+	} else if err = runtimeProvider.ReconcilePool(ctx, r.pools, project, provider, pool, begin); errors.Is(err, sandbox.ErrPoolSlotDraining) {
 		// A pool whose last handover still drains moved nothing and failed
 		// nothing: it serves as it was. This pass settles nothing, records no
 		// failure, and asks again once the drain may have ended.
-		if errors.Is(err, sandbox.ErrPoolSlotDraining) {
-			slog.InfoContext(ctx, "pool waits for its last handover to drain before it moves", "pool", pool.ID, "requeue", poolSlotDrainingRequeue)
-			if r.pools != nil {
-				r.pools.Upgrades().drainWaiting(pool.ID, time.Now())
-			}
-			return reconcile.RequeueAfter(poolSlotDrainingRequeue), nil
+		slog.InfoContext(ctx, "pool waits for its last handover to drain before it moves", "pool", pool.ID, "requeue", poolSlotDrainingRequeue)
+		if r.pools != nil {
+			r.pools.Upgrades().drainWaiting(pool.ID, time.Now())
 		}
+		return reconcile.RequeueAfter(poolSlotDrainingRequeue), nil
+	} else if errors.Is(err, reconcile.ErrSuperseded) {
+		// begin's guarded write lost to newer intent mid-call: repairing now
+		// would replace the host for intent that no longer stands.
+		return reconcile.Result{}, err
+	} else if broken := brokenHost(pool, err); broken != "" {
+		// A registered pool whose host has been silent past its bound, with
+		// evidence against the host, or unable to write its own disk past
+		// it, is restarted (ADR 26-12-01-798 §§1, 5).
+		repair = broken
+		if err = runtimeProvider.RepairPool(ctx, r.pools, project, provider, pool, broken, begin); err != nil {
+			err = fmt.Errorf("%s; repair pool: %w", broken, err)
+		}
+	} else if err != nil {
 		// A host that is still coming up is not a failed reconcile. Repairing
 		// one removes and recreates the container whose healthcheck has not
 		// passed yet, which restarts that healthcheck — and a pool container
 		// restarts for ordinary reasons (a Docker restart, a development image
 		// rebuild), usually with a sandbox attaching to it waiting on exactly
 		// that healthcheck (ADR 0039 tier 1). So this pass settles nothing and
-		// asks again: no failure is recorded, no repair runs, the pool keeps
-		// the state it had, and this generation is not marked observed over a
-		// runtime the reconcile never reached.
+		// asks again: no failure is recorded, no repair runs, and this
+		// generation is not marked observed over a runtime the reconcile
+		// never reached. The pool keeps the state it had, unless its agent
+		// has gone silent: then it reads offline, saying what the wait is on
+		// (noteOffline).
 		if errors.Is(err, sandbox.ErrPoolNotReachable) {
 			if r.pools != nil {
 				r.pools.Upgrades().drainEnded(pool.ID)
@@ -345,12 +424,10 @@ func (r *PoolReconciler) reconcileActive(ctx context.Context, pool *model.Pool, 
 			waitingOnHost = true
 			r.beginHostWait(ctx, pool.ID, err)
 			r.noteWaiting(ctx, pool, generation, err.Error())
+			if err := r.noteOffline(ctx, pool, generation, err); err != nil {
+				return reconcile.Result{}, err
+			}
 			return reconcile.RequeueAfter(poolHostComingUpRequeue), nil
-		}
-		// begin's guarded write lost to newer intent mid-call: repairing now
-		// would replace the host for intent that no longer stands.
-		if errors.Is(err, reconcile.ErrSuperseded) {
-			return reconcile.Result{}, err
 		}
 		if errors.Is(err, sandbox.ErrPoolConfigApply) {
 			r.failReconcile(pool, generation, err.Error())
@@ -429,7 +506,6 @@ func (r *PoolReconciler) reconcileActive(ctx context.Context, pool *model.Pool, 
 	if current.RegisteredAt != nil || current.Ready {
 		state = model.PoolStateActive
 	}
-	current.SetState(state)
 	// A recorded error is this reconciler's own verdict on an earlier attempt,
 	// and the attempt that just succeeded disproves it, so success always
 	// clears it. Skipping the clear because the row still carries an error is
@@ -440,12 +516,17 @@ func (r *PoolReconciler) reconcileActive(ctx context.Context, pool *model.Pool, 
 	current.ClearFailure()
 	// `offline` is a liveness observation, not a convergence verdict (ADR
 	// 0017 §4): the host stopped answering and is expected back. It is derived
-	// here, after the success derivation, so a runtime that converged but
+	// here, with the success derivation, so a runtime that converged but
 	// whose agent has gone silent still reads offline. The message is derived
-	// with it — freshly, every pass, so it is never a latch.
+	// with it — freshly, every pass, so it is never a latch. The state is set
+	// once, as derived: passing through `active` on the way moved
+	// StateChangedAt on every pass over an offline pool, and that is the
+	// clock its repair is paced by (ADR 26-12-01-798 §1).
 	if state == model.PoolStateActive && heartbeatStale(current) {
 		current.RecordFailure(model.PoolStateOffline,
 			fmt.Sprintf("pool agent has not reported since %s", current.LastSeenAt.UTC().Format(time.RFC3339)), "")
+	} else {
+		current.SetState(state)
 	}
 	// Before the row: a watch pass that reads this settle must already know
 	// whether it kept the previous box, or it would take the old agent's next
@@ -463,6 +544,25 @@ func (r *PoolReconciler) reconcileActive(ctx context.Context, pool *model.Pool, 
 	did.hostWait = r.endHostWait(pool.ID)
 	logSettled(ctx, &found, current, did, settledAt.Sub(start))
 	return armRegistrationTimeout(current), nil
+}
+
+// noteOffline records a registered pool whose heartbeat is stale, and whose
+// pass waits on its host, as offline, saying what the wait is on, so that
+// "offline, waiting on its host" reads without the server log (ADR
+// 26-12-01-798 §3). It writes only when that changes: a host waited on is
+// asked again every few seconds. Like every other verdict of the
+// reconciler's, the next success clears it; it observes no generation.
+func (r *PoolReconciler) noteOffline(ctx context.Context, pool *model.Pool, generation int64, waiting error) error {
+	if pool.RegisteredAt == nil || !heartbeatStale(pool) {
+		return nil
+	}
+	message := fmt.Sprintf("pool agent has not reported since %s; waiting on its host: %s",
+		pool.LastSeenAt.UTC().Format(time.RFC3339), firstLine(waiting.Error()))
+	if pool.State == model.PoolStateOffline && pool.ErrorMessage != nil && *pool.ErrorMessage == message {
+		return nil
+	}
+	pool.RecordFailure(model.PoolStateOffline, message, "")
+	return r.update(ctx, pool, generation)
 }
 
 // beginHostWait records that the pool's passes now wait on its host coming

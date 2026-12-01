@@ -1897,8 +1897,11 @@ func TestFakePoolMachineLookupWhileTheServiceDoesNotAnswer(t *testing.T) {
 	driver.lookupErr = status.Error(codes.Unavailable, "connection error: desc = \"error reading from server: unexpected EOF\"")
 	driver.mu.Unlock()
 
-	if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); !errors.Is(err, sandbox.ErrPoolNotReachable) {
-		t.Errorf("EnsurePool() while the service does not answer = %v, want ErrPoolNotReachable", err)
+	// Not a host that does not answer: the service that would say it is up
+	// did not, and the reconciler never repairs over that (ADR 26-12-01-798
+	// §1).
+	if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); !errors.Is(err, sandbox.ErrPoolNotReachable) || errors.Is(err, sandbox.ErrPoolHostUnresponsive) {
+		t.Errorf("EnsurePool() while the service does not answer = %v, want ErrPoolNotReachable alone", err)
 	}
 	if err := r.RepairPool(ctx, nil, nil, pool, newTestMaker(), "test", nil); !errors.Is(err, sandbox.ErrPoolNotReachable) {
 		t.Errorf("RepairPool() while the service does not answer = %v, want ErrPoolNotReachable", err)
@@ -1930,8 +1933,12 @@ func TestFakePoolMachineGuestWhileTheServiceDrops(t *testing.T) {
 	driver.serviceErrs = []error{nil, status.Error(codes.Unavailable, "connection error: desc = \"error reading from server: unexpected EOF\"")}
 	driver.mu.Unlock()
 
-	if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); !errors.Is(err, sandbox.ErrPoolNotReachable) {
-		t.Errorf("EnsurePool() while the service drops at the guest = %v, want ErrPoolNotReachable", err)
+	// The guest of a machine its driver just called running is marked as a
+	// host that does not answer (ADR 26-12-01-798 §2): a service dropping
+	// between the two calls is read so for that pass, and the repair it may
+	// lead to asks the service first.
+	if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); !errors.Is(err, sandbox.ErrPoolNotReachable) || !errors.Is(err, sandbox.ErrPoolHostUnresponsive) {
+		t.Errorf("EnsurePool() while the service drops at the guest = %v, want ErrPoolNotReachable and ErrPoolHostUnresponsive", err)
 	}
 	if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); err != nil {
 		t.Errorf("EnsurePool() once the service is back = %v, want nil", err)
@@ -2139,8 +2146,10 @@ func TestFakePoolMachineReportsTheFirstProvisionAfterABoot(t *testing.T) {
 	// for the guest is refused.
 	driver.serviceErrs = []error{nil, nil, status.Error(codes.Unavailable, "the machine is still booting")}
 	driver.mu.Unlock()
-	if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); !errors.Is(err, sandbox.ErrPoolNotReachable) {
-		t.Fatalf("EnsurePool() while the machine boots = %v, want ErrPoolNotReachable", err)
+	// Not a host that does not answer: this pass made it, and it is still
+	// booting (ADR 26-12-01-798 §2).
+	if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); !errors.Is(err, sandbox.ErrPoolNotReachable) || errors.Is(err, sandbox.ErrPoolHostUnresponsive) {
+		t.Fatalf("EnsurePool() while the machine boots = %v, want ErrPoolNotReachable alone", err)
 	}
 	if phases := phasesOf(manager.take()); !slices.Equal(phases, []sandbox.PoolProvisionPhase{sandbox.PoolPhaseStartingVM}) {
 		t.Fatalf("the pass that made the machine reported %v, want [starting_vm]", phases)
