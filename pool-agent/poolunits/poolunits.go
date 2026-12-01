@@ -566,10 +566,10 @@ func socketUnit(socket Socket) string {
 	}
 	var b strings.Builder
 	b.WriteString("# Rendered by `discobox-pool-agent units apply` from the pool's bootstrap.\n")
-	b.WriteString("[Unit]\nDescription=Discobox pool socket " + socket.Name + "\n\n")
-	b.WriteString("[Socket]\nListenStream=" + socket.Listen + "\n")
-	b.WriteString("FileDescriptorName=" + socket.Name + "\n")
-	b.WriteString("Service=" + service + "\n")
+	fmt.Fprintf(&b, "[Unit]\nDescription=Discobox pool socket %s\n\n", socket.Name)
+	fmt.Fprintf(&b, "[Socket]\nListenStream=%s\n", socket.Listen)
+	fmt.Fprintf(&b, "FileDescriptorName=%s\n", socket.Name)
+	fmt.Fprintf(&b, "Service=%s\n", service)
 	if strings.HasPrefix(socket.Listen, "/") {
 		b.WriteString("SocketMode=0600\nDirectoryMode=0700\nRemoveOnStop=yes\n")
 	} else {
@@ -585,11 +585,11 @@ func socketsDropIn(units []string) string {
 	var b strings.Builder
 	b.WriteString("# Rendered by `discobox-pool-agent units apply` from the pool's bootstrap.\n[Unit]\n")
 	for _, unit := range units {
-		b.WriteString("After=" + unit + "\n")
+		fmt.Fprintf(&b, "After=%s\n", unit)
 	}
 	b.WriteString("\n[Service]\n")
 	for _, unit := range units {
-		b.WriteString("Sockets=" + unit + "\n")
+		fmt.Fprintf(&b, "Sockets=%s\n", unit)
 	}
 	return b.String()
 }

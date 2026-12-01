@@ -1028,3 +1028,34 @@ func TestASocketDroppedWhileASlotDrainsClosesOnceItHasExited(t *testing.T) {
 		t.Fatalf("the dropped socket was not closed once the drain ended: %q", b.systemd.commands)
 	}
 }
+
+// TestSocketUnitText pins the rendered socket units and drop-in byte for
+// byte: a unit's text changing restarts its socket on the next apply.
+func TestSocketUnitText(t *testing.T) {
+	header := "# Rendered by `discobox-pool-agent units apply` from the pool's bootstrap.\n"
+	for _, tc := range []struct {
+		socket Socket
+		want   string
+	}{{
+		socket: Socket{Name: "ingress", Listen: "0.0.0.0:7443", Role: RoleAgent},
+		want: header + "[Unit]\nDescription=Discobox pool socket ingress\n\n" +
+			"[Socket]\nListenStream=0.0.0.0:7443\nFileDescriptorName=ingress\nService=" + bundle.UnitsInstance("ingress") + "\n" +
+			"ReuseAddress=yes\n\n[Install]\nWantedBy=sockets.target\n",
+	}, {
+		socket: Socket{Name: "builder", Listen: "/run/discobox/builder.sock", Role: RoleMediator},
+		want: header + "[Unit]\nDescription=Discobox pool socket builder\n\n" +
+			"[Socket]\nListenStream=/run/discobox/builder.sock\nFileDescriptorName=builder\nService=" + bundle.MediatorUnit + "\n" +
+			"SocketMode=0600\nDirectoryMode=0700\nRemoveOnStop=yes\n\n[Install]\nWantedBy=sockets.target\n",
+	}} {
+		if got := socketUnit(tc.socket); got != tc.want {
+			t.Errorf("socketUnit(%+v) =\n%s\nwant\n%s", tc.socket, got, tc.want)
+		}
+	}
+
+	got := socketsDropIn([]string{"discobox-pool-ingress.socket", "discobox-pool-assets.socket"})
+	want := header + "[Unit]\nAfter=discobox-pool-ingress.socket\nAfter=discobox-pool-assets.socket\n" +
+		"\n[Service]\nSockets=discobox-pool-ingress.socket\nSockets=discobox-pool-assets.socket\n"
+	if got != want {
+		t.Errorf("socketsDropIn =\n%s\nwant\n%s", got, want)
+	}
+}
