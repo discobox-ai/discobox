@@ -17,6 +17,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -272,9 +273,6 @@ type Config struct {
 	// Sentinels maps client (sandbox) ID to the set of sentinel strings to
 	// watch for in that client's requests.
 	Sentinels map[string][]string
-	// ScanQuery enables scanning URL query parameter values in addition to
-	// header values.
-	ScanQuery bool
 	// PositiveTTL caps how long a resolved value is cached. Zero uses the
 	// resolver-provided expiry unbounded.
 	PositiveTTL time.Duration
@@ -374,7 +372,6 @@ type Swapper struct {
 // settings is a Swapper's configuration: the sentinel set and swap tuning a
 // Config carries, cleaned and defaulted.
 type settings struct {
-	scanQuery    bool
 	posTTL       time.Duration
 	negTTL       time.Duration
 	refreshTTL   time.Duration
@@ -531,7 +528,6 @@ func newSettings(cfg Config) *settings {
 		}
 	}
 	return &settings{
-		scanQuery:    cfg.ScanQuery,
 		posTTL:       cfg.PositiveTTL,
 		negTTL:       negTTL,
 		refreshTTL:   refreshTTL,
@@ -636,7 +632,7 @@ func (s *Swapper) Exchanges(clientID string) bool {
 	return s != nil && s.settings.Load().exchanges[clientID]
 }
 
-// Apply swaps any sentinels found in req's headers (and query, when enabled),
+// Apply swaps any sentinels found in req's headers and query values,
 // and those body found at its body places (MatchBody), for their resolved
 // values, scoped to the destination host. Sentinels that cannot be resolved
 // are left in place: a denied one says nothing more, and one that failed
@@ -657,7 +653,7 @@ func (s *Swapper) Apply(ctx context.Context, req *http.Request, clientID string,
 	}
 	var res Result
 
-	res.Headers, res.QueryParams = eachValue(st, req, func(value string) (string, bool) {
+	res.Headers, res.QueryParams, _ = eachValue(req, func(value string) (string, bool) {
 		return s.swapValue(ctx, st, clientID, at, value, &res)
 	})
 	if swapped, ok := s.applyBody(ctx, st, clientID, at, body, &res, nil); ok {
@@ -681,14 +677,19 @@ func (s *Swapper) Apply(ctx context.Context, req *http.Request, clientID string,
 // It is what lets a request be authorized before anything in it is resolved.
 // It walks exactly the surface Apply swaps, through the same scan, because the two drifting apart would be a credential going out on a
 // request nothing authorized.
-func (s *Swapper) Match(req *http.Request, clientID string) []string {
+//
+// A query parameter the scan cannot read (eachQueryValue) that carries one of
+// the client's sentinels, written as it is or percent-encoded, is
+// ErrQueryNotReadable: an upstream may read it otherwise than the proxy, so
+// the request is refused rather than sent with a sentinel no route judged.
+func (s *Swapper) Match(req *http.Request, clientID string) ([]string, error) {
 	if req == nil || !s.Active(clientID) {
-		return nil
+		return nil, nil
 	}
 	st := s.settings.Load()
 	sentinels := st.sentinels[clientID]
 	var found []string
-	eachValue(st, req, func(value string) (string, bool) {
+	collect := func(value string) (string, bool) {
 		swapSentinels(value, sentinels, func(sentinel string) (string, bool) {
 			found = append(found, sentinel)
 			// Substituting nothing is what keeps this a read: the value the
@@ -697,20 +698,38 @@ func (s *Swapper) Match(req *http.Request, clientID string) []string {
 			return "", false
 		})
 		return "", false
-	})
+	}
+	_, _, unread := eachValue(req, collect)
+	for _, pair := range unread {
+		before := len(found)
+		collect(pair.raw)
+		collect(pair.name)
+		collect(pair.value)
+		if len(found) > before {
+			return nil, ErrQueryNotReadable
+		}
+	}
 	dedupe(&found)
-	return found
+	return found, nil
 }
 
-// eachValue calls visit with every header value, and with every query value
-// when query scanning is on, writing back the ones visit says it changed. It
-// returns the header names and query parameters that were written.
+// ErrQueryNotReadable is a request whose query carries a sentinel of the
+// client's in a parameter that cannot be read as every upstream would read
+// it: one that does not unescape, or holds a ";" (which some servers split
+// parameters on). The proxy refuses such a request rather than guess, as it
+// does a form body (ErrBodyNotForm).
+var ErrQueryNotReadable = errors.New("the query carries a credential's sentinel in a parameter that cannot be read as every server would read it")
+
+// eachValue calls visit with every header value and every query value,
+// writing back the ones visit says it changed. It returns the header names and
+// query parameters that were written, and the query parameters it could not
+// read, as they were written.
 //
 // It is the one definition of the surface Match and Apply share, so that what
 // is authorized and what is substituted cannot come apart. ApplyPrevious scans
 // a subset of it — headers only, from its own loop, because a request whose
 // query was swapped is never retried at all.
-func eachValue(st *settings, req *http.Request, visit func(value string) (string, bool)) (headers, params []string) {
+func eachValue(req *http.Request, visit func(value string) (string, bool)) (headers, params []string, unread []formPair) {
 	for name, values := range req.Header {
 		for i, value := range values {
 			swapped, ok := visit(value)
@@ -721,26 +740,41 @@ func eachValue(st *settings, req *http.Request, visit func(value string) (string
 			headers = append(headers, http.CanonicalHeaderKey(name))
 		}
 	}
-
-	if st.scanQuery && req.URL != nil && req.URL.RawQuery != "" {
-		query := req.URL.Query()
-		changed := false
-		for name, values := range query {
-			for i, value := range values {
-				swapped, ok := visit(value)
-				if !ok {
-					continue
-				}
-				query[name][i] = swapped
-				changed = true
-				params = append(params, name)
-			}
-		}
-		if changed {
-			req.URL.RawQuery = query.Encode()
-		}
+	if req.URL != nil && req.URL.RawQuery != "" {
+		req.URL.RawQuery, params, unread = eachQueryValue(req.URL.RawQuery, visit)
 	}
-	return headers, params
+	return headers, params, unread
+}
+
+// eachQueryValue calls visit with the decoded value of every parameter in
+// rawQuery and returns it with the values visit changed written back,
+// URL-encoded, and every other byte as it was: the upstream gets the query the
+// client sent, its order and escaping kept, but for the swapped values, as a
+// form body place keeps its body. The query is read as a form body is
+// (formPairs): a parameter that cannot be read is not, and is returned in
+// unread, for Match to refuse when it carries a sentinel, and sent as it is.
+func eachQueryValue(rawQuery string, visit func(value string) (string, bool)) (query string, params []string, unread []formPair) {
+	var out strings.Builder
+	last := 0
+	for _, p := range formPairs(rawQuery) {
+		if p.raw == "" {
+			continue
+		}
+		if p.unreadable {
+			unread = append(unread, p)
+			continue
+		}
+		swapped, ok := visit(p.value)
+		if !ok {
+			continue
+		}
+		out.WriteString(rawQuery[last:p.start])
+		out.WriteString(url.QueryEscape(swapped))
+		last = p.end
+		params = append(params, p.name)
+	}
+	out.WriteString(rawQuery[last:])
+	return out.String(), params, unread
 }
 
 func (s *Swapper) swapValue(ctx context.Context, st *settings, clientID string, at destination, value string, res *Result) (string, bool) {

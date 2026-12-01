@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -158,6 +159,7 @@ func TestHTTPProxyFormPlaceReadsOnlyAFormItCanRead(t *testing.T) {
 		{name: "the field twice, folded through upper case", body: []byte("client_secret=" + sentinel + "&client_%C5%BFecret=x"), reason: "not a URL-encoded form"},
 		{name: "a ; in a pair", body: []byte("client_secret=" + sentinel + ";x=y"), reason: "not a URL-encoded form"},
 		{name: "a pair that does not unescape", body: []byte("client_secret=" + sentinel + "&note=%zz"), reason: "not a URL-encoded form"},
+		{name: "a percent-encoded sentinel in a pair that does not unescape", body: []byte("client_secret=" + fmt.Sprintf("%%%02X", sentinel[0]) + sentinel[1:] + "%zz"), reason: "not a URL-encoded form"},
 		{name: "undeclared length", body: []byte("client_secret=" + sentinel), length: -1, reason: "could not be read"},
 		{name: "past the limit", body: []byte("client_secret=" + sentinel + "&pad=" + strings.Repeat("x", routeBodyLimit)), reason: "could not be read"},
 		{name: "gzip", body: gzipped(t, "client_secret="+sentinel), header: map[string]string{"Content-Encoding": "gzip"}, reason: "without a Content-Encoding"},
@@ -179,7 +181,7 @@ func TestHTTPProxyFormPlaceReadsOnlyAFormItCanRead(t *testing.T) {
 			t.Fatalf("%s: a refused request reached the origin", tc.name)
 		}
 	}
-	if rows := waitForAuditRows(t, dbPath, true, 8); len(rows) != 8 {
-		t.Fatalf("recorded %d refusals, want 8", len(rows))
+	if rows := waitForAuditRows(t, dbPath, true, 9); len(rows) != 9 {
+		t.Fatalf("recorded %d refusals, want 9", len(rows))
 	}
 }

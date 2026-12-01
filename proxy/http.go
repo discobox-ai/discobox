@@ -763,7 +763,11 @@ func (h *httpProxy) swapSecrets(req *http.Request, meta *requestMeta, client cli
 	preSwapHeader := req.Header.Clone()
 	h.planInspection(req, meta, client, preURL)
 	readBody := routeBody(req)
-	matched := swapper.Match(req, client.ID)
+	matched, err := swapper.Match(req, client.ID)
+	if err != nil {
+		span.SetAttributes(attribute.Bool("proxy.secret_swap.authorized", false))
+		return h.refuseRoute(req, meta, client, preURL, preSwapHeader, err.Error())
+	}
 	body, refused := h.matchBody(req, meta, client, preURL, preSwapHeader, readBody)
 	if refused != nil {
 		span.SetAttributes(attribute.Bool("proxy.secret_swap.authorized", false))
@@ -822,8 +826,12 @@ func (h *httpProxy) swapSecrets(req *http.Request, meta *requestMeta, client cli
 	}
 	if len(result.QueryParams) > 0 {
 		// A swapped value now lives in the outbound URL; audit the pre-swap URL
-		// so the real value is never persisted.
+		// so the real value is never persisted. And the response is the
+		// credential's exchange, as a body swap's is: an upstream repeats its
+		// URL, query and all, in a redirect's Location, a Link header or a
+		// body's next page, so none of it is spooled, cached or kept unredacted.
 		meta.auditURL = preURL
+		meta.exchange = true
 	}
 	span.SetAttributes(
 		attribute.Bool("proxy.secret_swap.swapped", true),
@@ -1266,16 +1274,19 @@ func (h *httpProxy) retryRejectedSwap(resp *http.Response, ctx *goproxy.ProxyCtx
 	// resolve now, and would otherwise go upstream under a verdict that never
 	// named it.
 	previous := h.rebuiltRequest(req, meta)
-	matched := swapper.Match(previous, meta.client.ID)
-	verdict, err := swapper.Authorize(meta.ctx, secrets.AuthorizeRequest{
-		ClientID:  meta.client.ID,
-		Sentinels: matched,
-		Method:    req.Method,
-		Host:      req.Host,
-		URL:       meta.url(req),
-		Header:    meta.preSwapHeader,
-		Body:      retryRouteBody(meta.preSwapHeader, meta.retryBody),
-	})
+	matched, err := swapper.Match(previous, meta.client.ID)
+	var verdict secrets.Verdict
+	if err == nil {
+		verdict, err = swapper.Authorize(meta.ctx, secrets.AuthorizeRequest{
+			ClientID:  meta.client.ID,
+			Sentinels: matched,
+			Method:    req.Method,
+			Host:      req.Host,
+			URL:       meta.url(req),
+			Header:    meta.preSwapHeader,
+			Body:      retryRouteBody(meta.preSwapHeader, meta.retryBody),
+		})
+	}
 	if err != nil || !verdict.Allow {
 		// Not an answer to the sandbox: the request has already been sent and
 		// answered, so the upstream's own 401 stands. What the refusal owes is

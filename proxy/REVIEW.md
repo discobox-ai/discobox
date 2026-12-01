@@ -257,6 +257,15 @@
   message swap's values are added to the connection's capture redactions
   before the message is sent (`StreamSession.Redact`). An origin echoing the
   token otherwise writes it to the pool's disk.
+- A swap place that is turned on, or made unconditional, is a new place
+  under the rule above, even when its code already existed: the query swap
+  sat behind an option nothing set, and turning it on found its response
+  spooled and its gateway forwarding the query from before the swap. Check
+  the response trail and every copy of the request made before the swap.
+- The query and a URL-encoded form body are one encoding, read by one rule:
+  a pair that does not unescape or holds a `;`, carrying a sentinel, is
+  refused in either (`ErrQueryNotReadable`, `ErrBodyNotForm`). A sentinel
+  the proxy skips goes out unjudged by any route.
 - A response that cannot carry a body (HEAD, 1xx, 204, 304; see
   `bodyAllowed`) leaves the handler with `http.NoBody` and nothing wrapped
   around it — on the upstream path and on a cache hit alike (`discardBody`).

@@ -242,6 +242,34 @@ func TestGatewayForwardsTheRequestAsTheSandboxSentIt(t *testing.T) {
 	}
 }
 
+// A credential swapped into the query reaches the gateway: the gateway is
+// matched before the swap, and what it forwards is the query as swapped, while
+// the audit row and the forwarded URL it records keep the sentinel.
+func TestGatewayForwardsASwappedQuery(t *testing.T) {
+	resolver := &gatewayResolver{env: map[string]string{"DISCOBOX_GATEWAY_KEY": gatewayKey}}
+	f := newGatewayFixture(t, resolver, nil)
+
+	if status, body := f.send(t, "/v1/messages?beta=true&key="+gatewaySentinel); status != http.StatusOK || body != "gateway" {
+		t.Fatalf("status %d, body %q", status, body)
+	}
+	seen, _ := f.requests()
+	if len(seen) != 1 {
+		t.Fatalf("gateway saw %d requests", len(seen))
+	}
+	if got := seen[0].URL.RawQuery; got != "beta=true&key="+gatewayReal {
+		t.Errorf("gateway got query %q, want the swapped credential", got)
+	}
+	rows := readExchanges(t, f.dsn, 1)
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d", len(rows))
+	}
+	for _, recorded := range []string{rows[0].URL, rows[0].ForwardedURL} {
+		if strings.Contains(recorded, gatewayReal) || !strings.Contains(recorded, gatewaySentinel) {
+			t.Errorf("row records %q, want the sentinel and never the credential", recorded)
+		}
+	}
+}
+
 // Only a path beneath the match goes to the gateway, on a segment boundary.
 func TestGatewayLeavesOtherPathsAlone(t *testing.T) {
 	resolver := &gatewayResolver{env: map[string]string{"DISCOBOX_GATEWAY_KEY": gatewayKey}}

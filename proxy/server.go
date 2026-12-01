@@ -265,7 +265,6 @@ func swapperConfig(cfg Config) secrets.Config {
 		Raw:             raw,
 		Generations:     generations,
 		Exchanges:       exchanges,
-		ScanQuery:       cfg.Secrets.ScanQuery,
 		PositiveTTL:     time.Duration(cfg.Secrets.PositiveTTLSeconds) * time.Second,
 		NegativeTTL:     time.Duration(cfg.Secrets.NegativeTTLSeconds) * time.Second,
 		RefreshInterval: time.Duration(cfg.Secrets.RefreshIntervalSeconds) * time.Second,

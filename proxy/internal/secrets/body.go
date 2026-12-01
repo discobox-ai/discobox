@@ -142,36 +142,17 @@ func (s *Swapper) MatchForm(clientID string, body []byte, places []string) (Body
 		return BodyUses{}, nil
 	}
 	sentinels := s.settings.Load().sentinels[clientID]
-	type pair struct {
-		name, value string
-		start, end  int
-		bad         bool
-	}
-	var (
-		pairs   []pair
-		carries bool
-	)
 	holds := func(text string) bool {
 		return slices.ContainsFunc(sentinels, func(sentinel string) bool { return strings.Contains(text, sentinel) })
 	}
-	for start := 0; start <= len(body); {
-		end := bytes.IndexByte(body[start:], '&')
-		if end < 0 {
-			end = len(body)
-		} else {
-			end += start
+	var pairs []formPair
+	carries := false
+	for _, p := range formPairs(string(body)) {
+		if p.raw == "" {
+			continue
 		}
-		raw := string(body[start:end])
-		if raw != "" {
-			rawName, rawValue, _ := strings.Cut(raw, "=")
-			name, nameErr := url.QueryUnescape(rawName)
-			value, valueErr := url.QueryUnescape(rawValue)
-			p := pair{name: name, value: value, start: end - len(rawValue), end: end,
-				bad: nameErr != nil || valueErr != nil || strings.Contains(raw, ";")}
-			carries = carries || holds(raw) || holds(name) || holds(value)
-			pairs = append(pairs, p)
-		}
-		start = end + 1
+		carries = carries || holds(p.raw) || holds(p.name) || holds(p.value)
+		pairs = append(pairs, p)
 	}
 	if !carries {
 		return BodyUses{}, nil
@@ -191,7 +172,7 @@ func (s *Swapper) MatchForm(clientID string, body []byte, places []string) (Body
 	seen := map[string]bool{}
 	var uses []bodyUse
 	for _, p := range pairs {
-		if p.bad {
+		if p.unreadable {
 			return BodyUses{}, ErrBodyNotForm
 		}
 		fold := foldName(p.name)
@@ -207,6 +188,75 @@ func (s *Swapper) MatchForm(clientID string, body []byte, places []string) (Body
 		}
 	}
 	return BodyUses{body: body, uses: uses, form: true}, nil
+}
+
+// formPair is one name=value pair of a URL-encoded form or query, as written
+// (raw) and decoded, with where its written value lies in what it was read
+// from. An unreadable pair's name and value are decoded loosely
+// (unescapeLoosely), for finding a sentinel in it, never for using it.
+type formPair struct {
+	raw, rawName, rawValue string
+	name, value            string
+	// start and end are the written value's offsets.
+	start, end int
+	// unreadable is a pair that does not unescape, or holds a ";" (which
+	// some servers split pairs on): one an upstream could read otherwise
+	// than the proxy, so its decoded name and value are not to be trusted.
+	unreadable bool
+}
+
+// formPairs reads a URL-encoded form body or query string pair by pair, split
+// on "&" as url.ParseQuery splits it, empty pairs included. It is the one
+// reading of that encoding, for a form body place (MatchForm) and the query
+// (eachQueryValue) alike, so that the two cannot read a pair apart.
+func formPairs(encoded string) []formPair {
+	var pairs []formPair
+	for start := 0; start <= len(encoded); {
+		end := strings.IndexByte(encoded[start:], '&')
+		if end < 0 {
+			end = len(encoded)
+		} else {
+			end += start
+		}
+		raw := encoded[start:end]
+		rawName, rawValue, _ := strings.Cut(raw, "=")
+		name, nameErr := url.QueryUnescape(rawName)
+		value, valueErr := url.QueryUnescape(rawValue)
+		unreadable := nameErr != nil || valueErr != nil || strings.Contains(raw, ";")
+		if unreadable {
+			name, value = unescapeLoosely(rawName), unescapeLoosely(rawValue)
+		}
+		pairs = append(pairs, formPair{
+			raw: raw, rawName: rawName, rawValue: rawValue, name: name, value: value,
+			start: end - len(rawValue), end: end, unreadable: unreadable,
+		})
+		start = end + 1
+	}
+	return pairs
+}
+
+// unescapeLoosely decodes the valid percent-escapes and plus signs in s and
+// leaves the rest as it is, for finding a sentinel in a pair of a form or
+// query that does not unescape as a whole.
+func unescapeLoosely(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch {
+		case s[i] == '+':
+			b.WriteByte(' ')
+		case s[i] == '%' && i+2 < len(s) && isHex(s[i+1]) && isHex(s[i+2]):
+			v, _ := strconv.ParseUint(s[i+1:i+3], 16, 8)
+			b.WriteByte(byte(v))
+			i += 2
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
+func isHex(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
 }
 
 // foldName is a form field's name as MatchForm counts it, in any case.

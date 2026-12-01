@@ -86,7 +86,6 @@ func TestSwapQueryParam(t *testing.T) {
 	}}
 	sw := New(resolver, Config{
 		Sentinels: map[string][]string{"sandbox-1": {"SENTINELKEY"}},
-		ScanQuery: true,
 	})
 
 	req := newRequest(t, http.MethodGet, "https://example.com/api?key=SENTINELKEY&foo=bar")
@@ -105,19 +104,89 @@ func TestSwapQueryParam(t *testing.T) {
 	}
 }
 
-func TestQueryNotScannedWhenDisabled(t *testing.T) {
+// A swap rewrites only the swapped values of a query: the rest goes upstream
+// byte for byte, in the client's order and escaping, as the client sent it.
+// A value is read decoded, so a percent-encoded sentinel is swapped too, and
+// the value written back is encoded. A parameter the query parser would not
+// read is not read here either: sent as it is, unless it carries a sentinel,
+// when Match refuses the request, as it refuses such a form body.
+func TestSwapQueryKeepsTheRestOfTheQuery(t *testing.T) {
 	resolver := &fakeResolver{fn: func(ResolveRequest) (ResolveResult, error) {
-		return ResolveResult{Value: "REALKEY", ExpiresAt: time.Now().Add(time.Hour)}, nil
+		return ResolveResult{Value: "real key&=+/", ExpiresAt: time.Now().Add(time.Hour)}, nil
 	}}
-	sw := New(resolver, Config{Sentinels: map[string][]string{"sandbox-1": {"SENTINELKEY"}}})
+	sw := New(resolver, Config{Sentinels: map[string][]string{"sandbox-1": {"SENTINEL-KEY"}}})
 
-	req := newRequest(t, http.MethodGet, "https://example.com/api?key=SENTINELKEY")
-	res := sw.Apply(context.Background(), req, "sandbox-1", BodyUses{})
-	if res.Swapped() {
-		t.Fatal("query should not be scanned when ScanQuery is false")
+	tests := []struct {
+		name, query, want string
+		params            []string
+		unreadable        bool
+	}{
+		{
+			name:   "order and escaping kept",
+			query:  "z=1&q=a%20b+c&key=SENTINEL-KEY&a=%7e&flag&&a=2",
+			want:   "z=1&q=a%20b+c&key=real+key%26%3D%2B%2F&a=%7e&flag&&a=2",
+			params: []string{"key"},
+		},
+		{
+			name:   "percent-encoded sentinel",
+			query:  "key=SENTINEL%2DKEY",
+			want:   "key=real+key%26%3D%2B%2F",
+			params: []string{"key"},
+		},
+		{
+			name:   "sentinel inside a value",
+			query:  "auth=Bearer%20SENTINEL-KEY",
+			want:   "auth=Bearer+real+key%26%3D%2B%2F",
+			params: []string{"auth"},
+		},
+		{
+			name:  "unreadable parameters without a sentinel sent as they are",
+			query: "a=%zz&b=1;c=2&d=%",
+			want:  "a=%zz&b=1;c=2&d=%",
+		},
+		{
+			name:       "a sentinel in a parameter split by a semicolon",
+			query:      "x=1;key=SENTINEL-KEY",
+			want:       "x=1;key=SENTINEL-KEY",
+			unreadable: true,
+		},
+		{
+			name:       "a sentinel beside a bad escape",
+			query:      "key=SENTINEL-KEY%zz",
+			want:       "key=SENTINEL-KEY%zz",
+			unreadable: true,
+		},
+		{
+			name:       "a percent-encoded sentinel beside a bad escape",
+			query:      "key=%53ENTINEL%2DKEY%",
+			want:       "key=%53ENTINEL%2DKEY%",
+			unreadable: true,
+		},
+		{
+			name:  "a sentinel as a name is not a value",
+			query: "SENTINEL-KEY=1",
+			want:  "SENTINEL-KEY=1",
+		},
 	}
-	if got := req.URL.Query().Get("key"); got != "SENTINELKEY" {
-		t.Fatalf("key = %q, want unchanged sentinel", got)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req := newRequest(t, http.MethodGet, "https://example.com/api?"+tt.query)
+			matched, err := sw.Match(req, "sandbox-1")
+			if tt.unreadable {
+				if !errors.Is(err, ErrQueryNotReadable) {
+					t.Fatalf("Match() error = %v, want ErrQueryNotReadable", err)
+				}
+			} else if err != nil || (len(matched) > 0) != (len(tt.params) > 0) {
+				t.Fatalf("Match() = %v, %v, want a match only where Apply swaps", matched, err)
+			}
+			res := sw.Apply(context.Background(), req, "sandbox-1", BodyUses{})
+			if req.URL.RawQuery != tt.want {
+				t.Fatalf("RawQuery = %q, want %q", req.URL.RawQuery, tt.want)
+			}
+			if !slices.Equal(res.QueryParams, tt.params) {
+				t.Fatalf("QueryParams = %v, want %v", res.QueryParams, tt.params)
+			}
+		})
 	}
 }
 
@@ -841,9 +910,12 @@ func TestMatchReportsEverythingApplyWouldSwap(t *testing.T) {
 	resolver := &fakeResolver{fn: func(req ResolveRequest) (ResolveResult, error) {
 		return ResolveResult{Value: "real-" + req.Sentinel, ExpiresAt: time.Now().Add(time.Hour)}, nil
 	}}
-	sw := New(resolver, Config{ScanQuery: true, Sentinels: map[string][]string{"sandbox-1": sentinels}})
+	sw := New(resolver, Config{Sentinels: map[string][]string{"sandbox-1": sentinels}})
 
-	matched := sw.Match(build(t), "sandbox-1")
+	matched, err := sw.Match(build(t), "sandbox-1")
+	if err != nil {
+		t.Fatalf("Match() error = %v", err)
+	}
 	slices.Sort(matched)
 	want := []string{basic, header, query}
 	slices.Sort(want)
@@ -869,14 +941,14 @@ func TestMatchDoesNotTouchTheRequest(t *testing.T) {
 	resolver := &fakeResolver{fn: func(ResolveRequest) (ResolveResult, error) {
 		return ResolveResult{Value: "sk-real-secret", ExpiresAt: time.Now().Add(time.Hour)}, nil
 	}}
-	sw := New(resolver, Config{ScanQuery: true, Sentinels: map[string][]string{"sandbox-1": {sentinel}}})
+	sw := New(resolver, Config{Sentinels: map[string][]string{"sandbox-1": {sentinel}}})
 
 	req := newRequest(t, http.MethodGet, "https://api.github.com/user?token="+sentinel)
 	req.Header.Set("Authorization", "Bearer "+sentinel)
 	encoded := base64.StdEncoding.EncodeToString([]byte("git:" + sentinel))
 	req.Header.Set("X-Other", "Basic "+encoded)
 
-	if got := sw.Match(req, "sandbox-1"); len(got) != 1 || got[0] != sentinel {
+	if got, err := sw.Match(req, "sandbox-1"); err != nil || len(got) != 1 || got[0] != sentinel {
 		t.Fatalf("Match() = %v, want the one sentinel", got)
 	}
 	if got := req.Header.Get("Authorization"); got != "Bearer "+sentinel {
