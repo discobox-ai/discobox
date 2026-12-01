@@ -86,11 +86,21 @@ Claude Code and Codex CLI declare matching static/provider policies for their
 API keys and OAuth credentials. Shell collects none: not applicable. Secrets a
 person independently binds to any harness retain their own policy.
 
-The Copilot allowlist permits `githubcopilot.com` and its subdomains, selected
-`api.github.com` paths (including subdomains), while blocking other GitHub
-repository access and non-readonly MCP/agent paths. A more specific open route
-can override a block within that list, as existing route semantics define.
-Do not replace it with a vendor-wide GitHub allowlist.
+The Copilot allowlist names open routes only, since a blocked route refuses
+whatever else a list allows (ADR 26-11-23-665): on `githubcopilot.com` and its
+subdomains, the model, embedding, telemetry, read-only MCP and agent-memory
+paths, and on `api.github.com` (and subdomains) the token exchange and the
+CLI's releases. Everything else, other GitHub repository access, the
+non-readonly MCP and the cloud agent's paths among it, is refused by default.
+The `githubcopilot.com` paths come from Copilot CLI 1.0.116's own strings, not
+a live trace. Do not replace it with a vendor-wide GitHub allowlist.
+
+A Copilot credential saved before this allowlist (CLI, OpenCode or omp) keeps
+the earlier lists, whose read-only MCP, agent memory and token exchange were
+open routes inside blocks. A block now refuses them, and nothing rewrites a
+stored list: a refresh or a new save only adds one. Such a login is refused
+until its secret is deleted and the login saved again, into a new secret that
+takes the current routes (ADR 26-11-23-665, amended §3).
 
 ## Durable narrowing and custom endpoints
 
