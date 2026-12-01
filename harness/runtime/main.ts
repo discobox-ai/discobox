@@ -2,7 +2,8 @@
 // generated <id>-capture runs:
 //
 //   node main.mjs <id> <dir>/<id>-image.json export|handoff   (stdin: JSON)
-//   node main.mjs <id> <dir>/<id>-image.json guard|prepare|session
+//   node main.mjs <id> <dir>/<id>-image.json guard|prepare
+//   node main.mjs <id> <dir>/<id>-image.json session           (prints yes|no)
 //   node main.mjs <id> <dir>/<id>-image.json trust <cwd>       (as root)
 //
 // <dir> holds the harness's installed label, declaration (<id>-harness.json)
@@ -27,7 +28,9 @@ async function main(): Promise<void> {
     return
   }
   if (mode === 'session') {
-    process.exitCode = session(h) ? 0 : 1
+    // An answer, never an exit status: a runtime that fails to load exits
+    // non-zero too, and the launcher has to tell that from "none".
+    process.stdout.write(session(h) ? 'yes\n' : 'no\n')
     return
   }
   const raw = fs.readFileSync(0, 'utf8')

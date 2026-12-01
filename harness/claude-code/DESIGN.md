@@ -102,13 +102,14 @@ This file is what is particular to this vendor.
 none for its directory exits 1, leaving the login shell, and a primary
 relaunched before anyone sent a message has none. So the generated launcher
 passes `--resume-check claude-code-capture` to the shared launcher, which
-continues only when `claude-code-capture session` (the adapter's
-`hasSession`) finds a conversation file where Claude Code looks for this
-directory's (`adapter.ts` says how it names them), and otherwise starts a
-fresh session with the prompt, which no conversation means was never sent. It
-never retries on exit 1, which would restart after real failures. Nor does it
-retry a failed model request at its start: Claude Code stays on its screen and
-retries the request itself.
+continues only when `claude-code-capture session` (the adapter's `hasSession`)
+finds a conversation file where Claude Code looks for this directory's
+(`adapter.ts` says how it names them), and otherwise starts a fresh session
+with the prompt, which no conversation means was never sent. A check that
+cannot answer (the runtime fails to load) is said, and the launch starts fresh
+the same way. It never retries on exit 1, which would restart after real
+failures. Nor does it retry a failed model request at its start: Claude Code
+stays on its screen and retries the request itself.
 
 ## Credentials and settings
 

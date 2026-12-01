@@ -65,30 +65,30 @@ stay separate fields with separate meanings.
 **What every coding harness shares is the runtime's**, `harness/runtime`,
 which its feature installs at `/usr/local/libexec/discobox/harness-runtime/`:
 
-- `launch.sh` is the launcher. A harness's generated `discobox-harness-run`
-  is a short list of calls into it, in lifecycle order: environment defaults
-  and aliases; source-scoped memory; system-layer trust, as root under its
-  lock; the capture runtime's `prepare` under the capture lock (local-state
-  trust, a native store's guarded import, environment from settings, whose
-  `NAME=VALUE` lines it exports; a preparation that fails outright stops a
-  launch whose local-state trust or settings environment it prepares, and a
-  CLI whose preparation is only a native import starts without it); then the
-  prompt joined into one
-  argument, encoded as declared or replaced by the resume arguments (only
-  when `<id>-capture session` finds a session, for a declaration with
-  `resumeNeedsSession`), and the CLI `exec`'d, or run under the declared
-  retry. Argv is never evaluated by a shell: declared arguments are words
-  validation keeps free of quoting and whitespace, and the prompt stays one
-  quoted word. The platform's pre-harness source gate runs before it,
-  unchanged.
-- `runtime.ts` is the capture runtime, run by `main.ts`: the export, reconsideration and
-  acknowledged-handoff transaction, the native-store guard, `prepare`, the
-  resume `session` check and the system-layer `trust` writer, with safe file access, atomic writes,
-  reference resolution and baseline projection. It never branches on a
-  harness: the adapter the declaration selected supplies every vendor fact,
-  and a harness whose adapter lacks an operation its declaration selects is
-  refused when it is loaded (`operations`). The adapter is handed bounded
-  helpers and the working directory, never the sandbox's configuration.
+- `launch.sh` is the launcher. A harness's generated `discobox-harness-run` is
+  a short list of calls into it, in lifecycle order: environment defaults and
+  aliases; source-scoped memory; system-layer trust, as root under its lock;
+  the capture runtime's `prepare` under the capture lock (local-state trust, a
+  native store's guarded import, environment from settings, whose `NAME=VALUE`
+  lines it exports; a preparation that fails outright stops a launch whose
+  local-state trust or settings environment it prepares, and a CLI whose
+  preparation is only a native import starts without it); then the prompt
+  joined into one argument, encoded as declared or replaced by the resume
+  arguments (only when `<id>-capture session` answers `yes`, for a declaration
+  with `resumeNeedsSession`; a check that cannot answer is said and starts
+  fresh), and the CLI `exec`'d, or run under the declared retry. Argv is never
+  evaluated by a shell: declared arguments are words validation keeps free of
+  quoting and whitespace, and the prompt stays one quoted word. The platform's
+  pre-harness source gate runs before it, unchanged.
+- `runtime.ts` is the capture runtime, run by `main.ts`: the export,
+  reconsideration and acknowledged-handoff transaction, the native-store
+  guard, `prepare`, the resume `session` check and the system-layer `trust`
+  writer, with safe file access, atomic writes, reference resolution and
+  baseline projection. It never branches on a harness: the adapter the
+  declaration selected supplies every vendor fact, and a harness whose adapter
+  lacks an operation its declaration selects is refused when it is loaded
+  (`operations`). The adapter is handed bounded helpers and the working
+  directory, never the sandbox's configuration.
 
 | Adapter operation | Selected by |
 | --- | --- |

@@ -215,10 +215,18 @@ discobox_harness_run() {
 	# there is nothing to resume, a relaunch with no session (one re-attached
 	# before its harness was sent anything) starts fresh with the prompt,
 	# which then never reached the CLI.
+	# A check that cannot answer (the runtime failed to load) is said, and the
+	# launch starts fresh as it does with none: resuming with nothing to resume
+	# leaves the user at the login shell.
 	resumed=''
 	if [ "${1-}" = "--resume" ]; then
 		shift
-		if [ -z "$resume_check" ] || "$resume_check" session 2>/dev/null; then
+		session=yes
+		if [ -n "$resume_check" ] && ! session=$("$resume_check" session); then
+			printf '%s\n' "discobox: could not tell whether $name has a session to resume; starting a new one" >&2
+			session=no
+		fi
+		if [ "$session" = yes ]; then
 			set -f
 			# shellcheck disable=SC2086 # Validated words, split on purpose.
 			set -- $resume
