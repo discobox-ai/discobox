@@ -13,7 +13,8 @@
 # core is provisioned), `discobox-hook-publish` (the harnesses' hooks),
 # `discobox-monitor` (event monitors, ADR 26-10-31-073) and `discobox-provision` (a
 # feature's placeholders, and waiting on one), plus `discobox-primary-run`
-# (the source's gate before the primary harness). The docker feature lays its own.
+# (the runner every Linux primary harness runs under: the source's gate, then
+# the harness, then a report of how it ended). The docker feature lays its own.
 set -eu
 
 dir="${DISCOBOX_PROVISION_FEATURE_DIR:?}"

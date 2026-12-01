@@ -28484,7 +28484,8 @@ type SandboxExecWaitUntil struct {
 	// Count from the last input this route's input operation wrote to the terminal - not what an attach
 	// carries, which includes what a person's own terminal sends unasked - so a wait on what the input
 	// caused misses nothing however late it is made (ADR 26-11-04-204 §4). A terminal never sent input
-	// counts from the start of the wait. Refused beside after.
+	// counts from the start of its current run, whose launch carried its first input. Refused beside
+	// after.
 	FromLastInput OptBool `json:"fromLastInput"`
 	// Neither output nor input for this many seconds, counted from no earlier than the point the wait
 	// counts from.

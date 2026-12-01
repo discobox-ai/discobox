@@ -219,7 +219,7 @@ func TestEnsurePrimaryRevivesDeadPrimaryRecord(t *testing.T) {
 	if !ok {
 		t.Fatal("no primary after first ensure")
 	}
-	if got := units.starts[0].StartupCommand; len(got) != 2 || got[1] != "build the thing" {
+	if got := harnessArgv(units.starts[0].StartupCommand); len(got) != 2 || got[1] != "build the thing" {
 		t.Fatalf("first startupCommand = %v, want the initial prompt", got)
 	}
 	// A live primary makes EnsurePrimary a no-op.
@@ -245,7 +245,7 @@ func TestEnsurePrimaryRevivesDeadPrimaryRecord(t *testing.T) {
 	if len(units.starts) != 2 {
 		t.Fatalf("unit starts = %d, want create plus revive", len(units.starts))
 	}
-	if got := units.starts[1].StartupCommand; len(got) != 3 || got[1] != "resume" {
+	if got := harnessArgv(units.starts[1].StartupCommand); len(got) != 3 || got[1] != "resume" {
 		t.Fatalf("revive startupCommand = %v, want the relaunch command, never the prompt", got)
 	}
 	if list := svc.List(); len(list) != 1 {
@@ -310,7 +310,7 @@ func TestReviveRunsTheSandboxsHarnessNotTheRecords(t *testing.T) {
 		t.Fatalf("unit starts = %d, want two launches and two revivals", len(fx.units.starts))
 	}
 	for _, start := range fx.units.starts[2:] {
-		if got := start.StartupCommand; len(got) < 2 || got[0] != "claude" || got[1] != "--continue" {
+		if got := harnessArgv(start.StartupCommand); len(got) < 2 || got[0] != "claude" || got[1] != "--continue" {
 			t.Fatalf("%s startupCommand = %v, want the harness relaunch command", start.ID, got)
 		}
 	}
@@ -371,4 +371,14 @@ func TestReviveWaitsForProvisioning(t *testing.T) {
 	if live, err := svc.Revive(context.Background(), created.ID); err != nil || live.ID != created.ID {
 		t.Fatalf("attach to a running terminal while provisioning failed: %v", err)
 	}
+}
+
+// harnessArgv is the harness command a startup command types: on Linux a
+// primary's runs under the platform's runner, which takes the source root
+// first (ADR 26-12-01-895).
+func harnessArgv(startup []string) []string {
+	if len(startup) >= 2 && startup[0] == "discobox-primary-run" {
+		return startup[2:]
+	}
+	return startup
 }
