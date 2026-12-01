@@ -2,7 +2,9 @@ package portforward
 
 import (
 	"context"
+	"errors"
 	"net"
+	"os"
 	"strconv"
 )
 
@@ -19,7 +21,7 @@ const privilegedOffset = 8000
 // listenNearest binds the port closest to want that is free, so a sandbox's
 // 8080 stays 8080 locally when nothing else has it and becomes 8081 when
 // something does.
-func listenNearest(ctx context.Context, address string, want, search int) (net.Listener, error) {
+func listenNearest(ctx context.Context, address string, want, search int) (net.Listener, Moved, error) {
 	var config net.ListenConfig
 	return bindNearest(want, search, func(port int) (net.Listener, error) {
 		return config.Listen(ctx, "tcp", net.JoinHostPort(address, strconv.Itoa(port)))
@@ -29,7 +31,7 @@ func listenNearest(ctx context.Context, address string, want, search int) (net.L
 // listenPacketNearest is listenNearest for a UDP port. The two port spaces are
 // separate, so a UDP binding's search is unaffected by what TCP holds, and the
 // other way round.
-func listenPacketNearest(ctx context.Context, address string, want, search int) ([]net.PacketConn, error) {
+func listenPacketNearest(ctx context.Context, address string, want, search int) ([]net.PacketConn, Moved, error) {
 	addresses := packetAddresses(ctx, address)
 	return bindNearest(want, search, func(port int) ([]net.PacketConn, error) {
 		return listenPackets(ctx, addresses, port)
@@ -89,20 +91,29 @@ func listenPackets(ctx context.Context, addresses []string, port int) ([]net.Pac
 }
 
 // bindNearest runs bind over the search, nearest port first, and returns the
-// first thing it bound.
+// first thing it bound, with why it is not at want when it is not.
 //
 // Every bind error is treated as "try the next one" rather than matched
-// against EADDRINUSE: the outcomes worth telling apart here are "got a port"
-// and "got none", and matching errno per platform buys nothing. If the whole
-// search fails, any port at all beats no forward — the caller prints the
+// against EADDRINUSE: the outcomes worth telling apart for the search are "got
+// a port" and "got none", and matching errno per platform buys nothing. If the
+// whole search fails, any port at all beats no forward — the caller prints the
 // number it got — and only if that fails too does the first error surface.
-func bindNearest[T any](want, search int, bind func(port int) (T, error)) (T, error) {
+//
+// Only want's own error is read, for the line that reports the move: refused
+// for permission is a port this user may not bind (a privileged one, usually),
+// anything else is a port something already holds. The port number alone
+// cannot say which — a root user's 80 can be taken — so the error decides.
+func bindNearest[T any](want, search int, bind func(port int) (T, error)) (T, Moved, error) {
 	var firstErr error
+	moved := MovedTaken
 	try := func(port int) (T, bool) {
 		bound, err := bind(port)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
+			}
+			if port == want && errors.Is(err, os.ErrPermission) {
+				moved = MovedRefused
 			}
 			return bound, false
 		}
@@ -111,15 +122,18 @@ func bindNearest[T any](want, search int, bind func(port int) (T, error)) (T, er
 	for _, span := range searchSpans(want, search) {
 		for port := span.start; port < span.start+span.count && port <= 65535; port++ {
 			if bound, ok := try(port); ok {
-				return bound, nil
+				if port == want {
+					return bound, "", nil
+				}
+				return bound, moved, nil
 			}
 		}
 	}
 	if bound, ok := try(0); ok {
-		return bound, nil
+		return bound, moved, nil
 	}
 	var none T
-	return none, firstErr
+	return none, "", firstErr
 }
 
 // listenExact binds want and nothing else, for a forward whose local number is
