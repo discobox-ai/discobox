@@ -27,9 +27,21 @@ callers. A pool whose own disk is nearly full is a different fact. It is the
 pool's state, measured by its agent on every report, and it fails every
 create on that pool, whatever the box asks for.
 
+The principle that separates the two: **the control plane never decides
+placement from resource figures it is sent; it obeys backpressure from the
+component that observes the condition.** 0029 was right that the server must
+not judge a pool by its reported `available*` values, which are stale and
+overcommitted by design. But a pool or a box that has found it cannot take
+more work has to be able to say so, and the server has to act on what it
+says. A resource condition that should stop work is judged by the agent that
+sees it, and reaches the server as a typed signal to obey, never as a figure
+for the server to compare against a threshold of its own. A box is untrusted,
+so a signal from a box may only ever hold back that box; a pool's, sent on its
+authenticated status report, holds back the pool.
+
 ## Decision
 
-1. **The pool agent judges its own disk.** On every status report it reads
+1. **The pool agent judges its own disk, and pushes back.** On every status report it reads
    `statfs` on the project's data tree (the figure it already reports as
    `availableStorageBytes`) and calls the disk nearly full when the space an
    unprivileged writer can still use is under **the smaller of 5 GiB and 5%
