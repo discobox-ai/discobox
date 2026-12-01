@@ -1475,6 +1475,33 @@ agent's published port, or the pool never registers.
 - Restart the server: the agent logs `control-plane channel closed`, then
   `open` again within seconds, the same pid.
 
+# Verifying the pool's gate and request progress without a box
+
+For a change to what a box's API call meets on its way (`proxyagent.Gate`,
+`pkg/requestprogress`), when a real box can't be made (an archil box: no
+containers). Seam probe in scratch copies, before and after: `git archive
+HEAD | tar -x -C $S/before`, and the working tree into `$S/after` (`git
+ls-files -co --exclude-standard -z | tar --null -T - -cf - | tar -x -C
+$S/after`). In each copy, never the checkout:
+
+- Shorten `requestprogress`'s `heartbeat` (to 300ms, say), and add a
+  `probe_export.go` to `pool-agent/proxyagent` exporting a function that
+  does `WriteResolveContext(layout.ContainerAt(dir), …, cpURL, token)`,
+  `newSecretResolver`, sets `gateClient.Timeout` (1s), and calls `Gate` with
+  a `POST https://api.discobox.internal/projects/default/sandboxes/<id>/repair`.
+- A `pool-agent/cmd/probe` main serves the control plane as
+  `httptest.NewServer(requestprogress.Middleware(h))`, where `h` reports a
+  phase, sleeps past the window, and answers. Before #1848 it fails at the
+  window with `Client.Timeout exceeded while awaiting headers`; after, it is
+  answered. Also run it with `h` silent: it must still be cut.
+- The real CLI against a fake control plane with the same middleware (a main
+  in the copy's `internal/cmd`): `admin box repair` first lists
+  `GET /projects/default/sandboxes` (`{"sandboxes":[…]}`, each with `id`,
+  `projectId`, `createdByUserId`, `displayName`, `config.name`, `runtime`
+  `desiredState`/`state` (`ready`)/`generation`/`observedGeneration`,
+  `createdAt`, `updatedAt`), then posts the repair. `curl -sv -X POST` on it
+  shows each `102`.
+
 # Verifying an archil pool's server side without Archil (a fake API)
 
 No Archil key needed: the archil driver takes `driver.baseUrl`, so point it at
