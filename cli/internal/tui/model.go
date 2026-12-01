@@ -4439,9 +4439,13 @@ func (m *Model) viewStatus() string {
 	if n := m.list.selectionCount(); n > 0 {
 		fields = append(fields, m.st.statusWA.Render(plural(n, "selected", "selected")))
 	}
+	// The identity opens with the line's usual two spaces, so the room the
+	// keys are fitted into stops short of it: a key line that fills its room
+	// exactly still leaves a gap before the id, and an offer that would close
+	// that gap is dropped like any other that does not fit.
 	right := ""
 	if len(fields) > 0 {
-		right = strings.Join(fields, "   ") + "  "
+		right = "  " + strings.Join(fields, "   ") + "  "
 	}
 	// The two spaces the line opens with, one row under the message, are the
 	// origin its offers are marked against.

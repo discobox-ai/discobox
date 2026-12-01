@@ -1244,3 +1244,22 @@ func TestProvisioningWarningMarksFinalFailureAwayFromCursor(t *testing.T) {
 		}
 	}
 }
+
+// The keys hold back the line's usual two spaces before the identity: a key
+// line that fills its room exactly must not run its last offer into the id.
+func TestStatusKeysLeaveAGapBeforeTheIdentity(t *testing.T) {
+	t.Parallel()
+	for w := 80; w <= 160; w++ {
+		m := newTestModel(t, newFakeSource(testSandboxes()...))
+		send(t, m, keyPress("tab"), sizeMsg(w, 40))
+
+		status := statusRow(m)
+		before, _, found := strings.Cut(status, "sbx_one")
+		if !found {
+			t.Fatalf("width %d: status = %q, want the id of the box under the cursor", w, status)
+		}
+		if !strings.HasSuffix(before, "  ") {
+			t.Fatalf("width %d: status = %q, want two spaces between the last offer and the identity", w, status)
+		}
+	}
+}
