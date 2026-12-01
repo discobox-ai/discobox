@@ -7258,10 +7258,12 @@ UNTIL is one of:
 blocked and finished are what the agent reports of itself, and a discobox
 tagged needs-input or blocked whose agent ended its turn is also blocked, with
 that tag as its kind; a harness that reports nothing is waited on by a HOOK,
-idle or exit. Repeat --until to wait for whichever comes first. A terminal
-whose program has exited ends any wait with exit. By default only what
-happens after the last input sent to the terminal counts, so "send" then
-"wait" never misses the answer.
+idle or exit. An error the agent reports, or its harness ending with a
+failure, ends a blocked or finished wait: wait prints "error" and exits 1
+with what the agent said. Repeat --until to wait for whichever comes first.
+A terminal whose program has exited ends any wait with exit. By default only
+what happens after the last input sent to the terminal counts, so "send"
+then "wait" never misses the answer.
 Without --for, wait has no time limit; with it, wait exits 124 when DURATION
 passes, and --for 0s checks once. It prints what held, or timeout, then the
 point a later --after resumes from.

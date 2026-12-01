@@ -609,7 +609,8 @@ platforms and room but not how they are configured. On the discoboxes **you lead
 may run commands and login shells (`discobox exec`), copy files both ways
 (`discobox cp`, `scp` alias), attach to and end existing execs, and read and type into their terminals (`discobox capture`, `send`,
 `send-key`, and `wait --until finished --until blocked`, which counts from
-what you last sent) and read their logs (`admin terminal logs`); start, stop, and restart them (`discobox
+what you last sent, and exits 1 saying why when the agent reports an error or
+its harness ends with a failure) and read their logs (`admin terminal logs`); start, stop, and restart them (`discobox
 start`, `stop`, `restart`); repair and upgrade them (`admin box repair`,
 `upgrade`), and run their failed provisioning again (`admin box reprovision`); archive them once their work is done (`discobox rm`), which keeps
 their data for the project's retention so a person can still bring one back;
