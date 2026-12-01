@@ -229,9 +229,13 @@ func TestLaunchJoinsThePromptWords(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{"split words are one prompt", []string{"fix", "the", "failing", "tests"}, []string{"fix the failing tests"}},
-		{"an already quoted prompt is unchanged", []string{"fix the failing tests"}, []string{"fix the failing tests"}},
+		{"split words are one prompt", []string{"fix", "the", "failing", "tests"}, []string{"--", "fix the failing tests"}},
+		{"an already quoted prompt is unchanged", []string{"fix the failing tests"}, []string{"--", "fix the failing tests"}},
 		{"no prompt passes none", nil, nil},
+		// A prompt is text: one that starts with a dash must not reach
+		// claude as an option.
+		{"a dash-led prompt is still the prompt", []string{"--help output has a typo"}, []string{"--", "--help output has a typo"}},
+		{"a dash-led split prompt is still the prompt", []string{"-v", "should", "print", "the", "version"}, []string{"--", "-v should print the version"}},
 		// A resumed session already carries the prompt (ADR 0086 §4), so the
 		// launcher replaces it rather than sending it a second time.
 		{"a resume replaces the prompt", []string{harness.ResumeFlag, "fix", "the", "failing", "tests"}, []string{"--continue"}},
@@ -273,7 +277,7 @@ func TestLaunchKeysMemoriesByUID(t *testing.T) {
 	partition := filepath.Join(sourceData, "users", strconv.Itoa(os.Getuid()))
 	memories := filepath.Join(partition, "harnesses", "claude-code", "memories")
 
-	if got, want := launchertest.RunLauncher(t, "claude", paths, []string{"hi"}), []string{"hi"}; !slices.Equal(got, want) {
+	if got, want := launchertest.RunLauncher(t, "claude", paths, []string{"hi"}), []string{"--", "hi"}; !slices.Equal(got, want) {
 		t.Fatalf("claude argv = %#v, want %#v", got, want)
 	}
 	raw, err := os.ReadFile(filepath.Join(dropIns, "discobox-memory.json"))
@@ -404,7 +408,7 @@ func TestLaunchInitializerPathsAreLiteral(t *testing.T) {
 	}
 	t.Chdir(work)
 	got := launchertest.RunLauncher(t, "claude", nil, []string{"fixture prompt"})
-	if !slices.Equal(got, []string{"fixture prompt"}) {
+	if !slices.Equal(got, []string{"--", "fixture prompt"}) {
 		t.Fatalf("launcher argv = %#v", got)
 	}
 }
@@ -451,7 +455,7 @@ fi
 	out, status := launchertest.Run(t, "claude", map[string]string{"claude": claude}, nil,
 		[]string{harness.ResumeFlag, "fix", "the", "tests"})
 	got := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	if status != 0 || got[len(got)-1] != "claude fix the tests" {
+	if status != 0 || got[len(got)-1] != "claude -- fix the tests" {
 		t.Fatalf("launcher ran %#v and exited %d, want it to end in a fresh `claude` given the prompt that exits 0", got, status)
 	}
 }
@@ -469,7 +473,7 @@ func TestLaunchResumeContinuesOnlyThisDirectorysConversation(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("CLAUDE_CONFIG_DIR", config)
-	if got := launchertest.RunLauncher(t, "claude", nil, []string{harness.ResumeFlag, "fix", "the", "tests"}); !slices.Equal(got, []string{"fix the tests"}) {
+	if got := launchertest.RunLauncher(t, "claude", nil, []string{harness.ResumeFlag, "fix", "the", "tests"}); !slices.Equal(got, []string{"--", "fix the tests"}) {
 		t.Fatalf("claude argv = %#v, want a fresh start given the prompt", got)
 	}
 }
