@@ -151,10 +151,7 @@ func (p *poolAgentClient) treeRequest(ctx context.Context, method string, ref sa
 // agentRequest sends a request the generated client cannot, one whose body is a
 // stream, to path on the leased pool agent. A body is a tree being written.
 func (p *poolAgentClient) agentRequest(ctx context.Context, method, path string, lease *transport.HTTPClientLease, body io.Reader) (*http.Response, error) {
-	baseURL := defaultPoolBaseURL
-	if strings.TrimSpace(lease.BaseURL) != "" {
-		baseURL = strings.TrimRight(lease.BaseURL, "/")
-	}
+	client, baseURL := leasedAgent(lease)
 	req, err := http.NewRequestWithContext(ctx, method, baseURL+path, body)
 	if err != nil {
 		return nil, err
@@ -172,10 +169,6 @@ func (p *poolAgentClient) agentRequest(ctx context.Context, method, path string,
 			return nil, err
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	client := http.DefaultClient
-	if lease.Client != nil {
-		client = lease.Client
 	}
 	resp, err := client.Do(req)
 	if err != nil {

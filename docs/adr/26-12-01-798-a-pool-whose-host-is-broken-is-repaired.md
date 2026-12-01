@@ -100,10 +100,18 @@ tells it apart. It is marked in two places:
   machine, whose guest is still booting.
 - **poolruntime**, after the provider brought the host up (`EnsurePool`).
   When the server then dials the agent of an offline pool directly and gets
-  no answer, the host is up and its agent is dead. Only the agent's own
-  silence counts: a refused or dropped connection, or a timeout. Getting a
+  no answer, the host is up and its agent is dead. The server asks the
+  agent's health route, bounded at 10 s. It doesn't use the pool-sync,
+  which answers only after the agent's orphan cleanup, which can take tens
+  of seconds on a shared Docker daemon. Only the agent's own silence counts:
+  a refused or dropped connection, a probe that times out, or an answer
+  other than the 2xx its route gives. On a driver whose URLs are its
+  provider's HTTPS edge (boxd, archil), it is the edge that answers a 502,
+  503 or 504 for an agent that is gone. Getting a
   client onto the agent is the driver's own service (a lookup, a URL), so a
-  failure there is never marked. An agent the server
+  failure there is never marked. The pool-sync itself is bounded per
+  attempt (1 min), only so that an agent that never answers can't hold the
+  pass. An agent the server
   reaches is alive, whatever stopped its reports. A pool reached over a
   channel that its agent dials can't tell its host from its path to the
   server, so it is never marked.

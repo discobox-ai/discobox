@@ -142,29 +142,39 @@ func TestReconcilePoolLogsTheTimeASyncSpentRetrying(t *testing.T) {
 	}
 }
 
-// reconcileWithUnreachableAgent reconciles pool on a provider whose host is
-// up, whose every sync either fails to get a client onto the agent
-// (acquireErr, the driver's own service) or, with none, dials an agent that
-// refuses the connection.
-func reconcileWithUnreachableAgent(t *testing.T, pool *model.Pool, acquireErr error) error {
+// reconcileOnAgent reconciles pool on a provider whose host is up and whose
+// agent is agent (nil: a closed server, which refuses every connection),
+// every client onto it failing with acquireErr when that is set (the
+// driver's own service), and with short bounds.
+func reconcileOnAgent(t *testing.T, pool *model.Pool, agent *httptest.Server, acquireErr error) error {
 	t.Helper()
-	gone := httptest.NewServer(http.NotFoundHandler())
-	gone.Close()
+	if agent == nil {
+		agent = httptest.NewServer(http.NotFoundHandler())
+		agent.Close()
+	}
 	runtimeProvider := newTestRuntimeProvider(t, "project-1", pool.ID)
-	runtimeProvider.baseURL, runtimeProvider.client, runtimeProvider.staticToken = gone.URL, gone.Client(), true
+	runtimeProvider.baseURL, runtimeProvider.client, runtimeProvider.staticToken = agent.URL, agent.Client(), true
 	if acquireErr != nil {
-		runtimeProvider.acquireErrs = []error{acquireErr, acquireErr, acquireErr}
+		runtimeProvider.acquireErrs = []error{acquireErr, acquireErr, acquireErr, acquireErr}
 	}
 
-	restore := poolSyncRetryBackoff
-	poolSyncRetryBackoff = []time.Duration{time.Millisecond, time.Millisecond}
-	t.Cleanup(func() { poolSyncRetryBackoff = restore })
+	restoreBackoff, restoreSync, restoreProbe := poolSyncRetryBackoff, poolSyncAttemptTimeout, poolAgentProbeTimeout
+	poolSyncRetryBackoff, poolSyncAttemptTimeout, poolAgentProbeTimeout = []time.Duration{time.Millisecond}, 50*time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() {
+		poolSyncRetryBackoff, poolSyncAttemptTimeout, poolAgentProbeTimeout = restoreBackoff, restoreSync, restoreProbe
+	})
 
 	manager := &fakePoolManager{pool: pool, schedulable: true}
 	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
-	return provider.ReconcilePool(context.Background(), manager, &model.Project{ID: "project-1"},
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := provider.ReconcilePool(ctx, manager, &model.Project{ID: "project-1"},
 		&model.SandboxProviderInstance{ID: "provider-1", ProjectID: "project-1"}, pool,
 		func(context.Context) error { return nil })
+	if ctx.Err() != nil {
+		t.Fatal("the pass was held past every bound")
+	}
+	return err
 }
 
 // offlinePool is a registered pool whose agent last reported an hour ago.
@@ -175,30 +185,59 @@ func offlinePool(id string) *model.Pool {
 	return pool
 }
 
+// hungAgent takes every connection and answers none until the test ends,
+// as a stopped or hung agent process does; with health, it answers its
+// health route and hangs only the rest, as a live agent whose sync is slow.
+func hungAgent(t *testing.T, health bool) *httptest.Server {
+	t.Helper()
+	release := make(chan struct{})
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if health && r.URL.Path == "/healthz" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		<-release
+	}))
+	t.Cleanup(func() { close(release); agent.Close() })
+	return agent
+}
+
 // A host its provider brought up whose offline agent does not answer the
-// server's own dial either is a host that does not answer, which the pool
-// reconciler repairs past its bound (ADR 26-12-01-798 §2).
+// server's own dial either — refused, or taken and never answered — is a
+// host that does not answer, which the pool reconciler repairs past its
+// bound (ADR 26-12-01-798 §2); the probe is bounded, so neither holds the
+// pass.
 func TestReconcilePoolMarksAnOfflineAgentThatDoesNotAnswerTheServer(t *testing.T) {
-	err := reconcileWithUnreachableAgent(t, offlinePool("pool-1"), nil)
-	if !errors.Is(err, sandbox.ErrPoolNotReachable) || !errors.Is(err, sandbox.ErrPoolHostUnresponsive) {
-		t.Fatalf("reconcile of an offline pool whose agent refuses the server = %v, want ErrPoolNotReachable and ErrPoolHostUnresponsive", err)
+	// A provider's HTTPS edge in front of an agent that is gone answers for
+	// it, with a 502.
+	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "upstream connect error", http.StatusBadGateway)
+	}))
+	t.Cleanup(edge.Close)
+	for name, agent := range map[string]*httptest.Server{"refused": nil, "hung": hungAgent(t, false), "edge": edge} {
+		err := reconcileOnAgent(t, offlinePool("pool-1"), agent, nil)
+		if !errors.Is(err, sandbox.ErrPoolNotReachable) || !errors.Is(err, sandbox.ErrPoolHostUnresponsive) {
+			t.Errorf("%s: reconcile of an offline pool whose agent does not answer = %v, want ErrPoolNotReachable and ErrPoolHostUnresponsive", name, err)
+		}
 	}
 }
 
-// A sync that never reached the agent says nothing of it: getting a client
-// onto it is the driver's own service (a lookup, a URL), and one that does
-// not answer is waited on, never marked. Nor is an agent still reporting:
-// its failed sync is only logged, as before.
+// Nothing but the agent's own silence is marked: a client onto it the driver
+// cannot give (its lookup, its URL), an agent that answers its health route
+// however slow its sync, and an agent still reporting, whose failed sync is
+// only logged, as before. A sync that never answers is bounded too.
 func TestReconcilePoolDoesNotMarkWhatIsNotTheAgentsSilence(t *testing.T) {
 	service := fmt.Errorf("pool pool-1's machine cannot be looked up: dial tcp: connection refused: %w", sandbox.ErrPoolNotReachable)
-	if err := reconcileWithUnreachableAgent(t, offlinePool("pool-1"), service); err != nil {
-		t.Fatalf("reconcile whose sync could not get a client from the driver = %v, want nil", err)
+	if err := reconcileOnAgent(t, offlinePool("pool-1"), nil, service); err != nil {
+		t.Errorf("reconcile whose client the driver could not give = %v, want nil", err)
 	}
-
-	reporting := offlinePool("pool-2")
+	if err := reconcileOnAgent(t, offlinePool("pool-2"), hungAgent(t, true), nil); err != nil {
+		t.Errorf("reconcile of an offline pool whose agent answers its health route but not the sync = %v, want nil", err)
+	}
+	reporting := offlinePool("pool-3")
 	now := time.Now()
 	reporting.LastSeenAt, reporting.StatusReportedAt = &now, &now
-	if err := reconcileWithUnreachableAgent(t, reporting, nil); err != nil {
-		t.Fatalf("reconcile of a reporting pool whose sync failed = %v, want nil", err)
+	if err := reconcileOnAgent(t, reporting, hungAgent(t, false), nil); err != nil {
+		t.Errorf("reconcile of a reporting pool whose sync never answers = %v, want nil", err)
 	}
 }
