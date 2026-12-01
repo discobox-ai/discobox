@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/discobox-ai/discobox/internal/filelock"
 )
 
 // runDirName is the directory, beside a platform's versioned sets, that a
@@ -32,6 +34,38 @@ const linkingMarker = ".linking-"
 // its listener has closed. The renamed file goes when nothing has it loaded any
 // more, on this Install or a later one.
 const asideMarker = ".replaced-"
+
+// runLockName is the lock Install holds while it changes a run directory,
+// beside it rather than in it, where Install removes what it does not know.
+// Validate refuses it as a version (isRunName), and it carries neither
+// .staging- nor .replaced-, so neither staging nor the sweep touches it.
+const runLockName = "run.lock"
+
+const (
+	// runLockTimeout and runLockPoll bound waiting for another Install. A
+	// refresh is a few links; one held longer belongs to a process that is
+	// stuck, and the launch says so rather than waiting on it.
+	runLockTimeout = 30 * time.Second
+	runLockPoll    = 20 * time.Millisecond
+)
+
+// lockRunDir takes the run directory's lock, waiting out another Install.
+func lockRunDir(path string) (*filelock.Lock, error) {
+	deadline := time.Now().Add(runLockTimeout)
+	for {
+		lock, err := filelock.TryAcquire(path)
+		if err == nil {
+			return lock, nil
+		}
+		if !errors.Is(err, filelock.ErrBusy) {
+			return nil, fmt.Errorf("lock %s: %w", path, err)
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("%s stayed locked by another process for %s", path, runLockTimeout)
+		}
+		time.Sleep(runLockPoll)
+	}
+}
 
 // RunDir is the fixed directory a goos/goarch server staged under root is run
 // from. Nothing about it changes from one version to the next.
@@ -76,6 +110,11 @@ func (m Manifest) RunCommand(root string) string {
 // asideMarker), which Windows allows, and the new one moved into its name.
 // The caller still runs Install only once an older server has stopped
 // answering, so nothing launches from the directory while it changes.
+//
+// One Install at a time per run directory, across processes (runLockName):
+// the autolaunch refreshes under its launch lock, but `discobox admin server`
+// and `lsp-exempt` do not take that, and two refreshes at once would remove
+// each other's temporaries and move each other's links aside.
 func Install(root string, m Manifest) (string, error) {
 	dir, ok := Staged(root, m)
 	if !ok {
@@ -85,6 +124,11 @@ func Install(root string, m Manifest) (string, error) {
 	if err := os.MkdirAll(run, 0o700); err != nil {
 		return "", err
 	}
+	lock, err := lockRunDir(filepath.Join(filepath.Dir(run), runLockName))
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = lock.Release() }()
 	wanted := make(map[string]bool, len(m.Assets))
 	for _, asset := range m.Assets {
 		wanted[asset.Name] = true
@@ -208,7 +252,9 @@ func copyAsset(src, dst string, info os.FileInfo) error {
 	return os.Chtimes(dst, info.ModTime(), info.ModTime())
 }
 
-// isRunDir reports whether a version would name the run directory.
-func isRunDir(version string) bool {
-	return strings.EqualFold(version, runDirName)
+// isRunName reports whether a version would name the run directory or its
+// lock, the two names beside the versions that are not versions. A version
+// directory at the lock's path would make every Install fail to lock.
+func isRunName(version string) bool {
+	return strings.EqualFold(version, runDirName) || strings.EqualFold(version, runLockName)
 }
