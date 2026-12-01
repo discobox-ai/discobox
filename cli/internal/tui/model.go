@@ -30,6 +30,7 @@ import (
 	"github.com/discobox-ai/discobox/cli/internal/clipwatch"
 	"github.com/discobox-ai/discobox/cli/internal/keys"
 	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
+	"github.com/discobox-ai/discobox/pkg/version"
 	"github.com/discobox-ai/discobox/termpane"
 	"github.com/discobox-ai/x/selection"
 )
@@ -1138,7 +1139,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		m.pruneDismissed()
 		// The servers that did not answer, so their sections say so rather
 		// than their rows simply being missing.
-		m.list.setUnreachable(msg.listing.Unreachable)
+		m.list.setUnreachable(msg.listing.Unreachable, msg.listing.Newer)
 		// And the ones it is still asking, which say so where their rows go.
 		m.list.setWaiting(msg.listing.Waiting)
 		m.list.setListed(msg.listing.Listed)
@@ -1160,7 +1161,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		m.layout()
 		// Last, once the screen the listing leaves up is settled: the
 		// explainer waits for a screen with nothing else in front of it.
-		return tea.Batch(again, m.reportUnreachable(msg.listing.Unreachable), m.explainHarnessChangesIfOwed())
+		return tea.Batch(again, m.reportUnreachable(msg.listing.Unreachable, msg.listing.Newer), m.explainHarnessChangesIfOwed())
 
 	case bindingHistoryMsg:
 		return m.bindingHistoryLoaded(msg)
@@ -1739,7 +1740,10 @@ const repaintKey = "ctrl+l"
 // harnesses, the secrets, the credential inbox — and each of those fails on
 // its own while it is down. A line said once, quietly, underneath all of that
 // would read as the smaller problem, when it is the reason for the rest.
-func (m *Model) reportUnreachable(servers []string) tea.Cmd {
+//
+// A server newer than this CLI answered, with a listing the CLI cannot read,
+// and is said as that, with both versions and the upgrade that fixes it.
+func (m *Model) reportUnreachable(servers []string, newer map[string]string) tea.Cmd {
 	// The primary is the name the session lists first (ADR 0116 §4). A window
 	// with one server lists none, and reports that server's failure as the
 	// listing's own error rather than through here.
@@ -1750,19 +1754,41 @@ func (m *Model) reportUnreachable(servers []string) tea.Cmd {
 	// asking git what branch this is — so the window's opening report about a
 	// primary that was never up would otherwise be a note, once, and the level
 	// never looked at again.
-	names := strings.Join(servers, ", ")
+	var silent, outdated []string
+	for _, name := range servers {
+		if reported, ok := newer[name]; ok {
+			if reported != "" {
+				name += " (" + reported + ")"
+			}
+			outdated = append(outdated, name)
+			continue
+		}
+		silent = append(silent, name)
+	}
+	names := strings.Join(silent, ", ") + "\x00" + strings.Join(outdated, ", ")
 	if names == m.unreachable && primaryDown == m.unreachableIsPrimary {
 		return nil
 	}
 	m.unreachable, m.unreachableIsPrimary = names, primaryDown
-	switch len(servers) {
+	var said []string
+	switch len(silent) {
 	case 0:
-		return nil
 	case 1:
-		return m.report(primaryDown, "%s is not answering, so its discoboxes are not listed", names)
+		said = append(said, fmt.Sprintf("%s is not answering, so its discoboxes are not listed", silent[0]))
 	default:
-		return m.report(primaryDown, "%s are not answering, so their discoboxes are not listed", names)
+		said = append(said, fmt.Sprintf("%s are not answering, so their discoboxes are not listed", strings.Join(silent, ", ")))
 	}
+	switch len(outdated) {
+	case 0:
+	case 1:
+		said = append(said, fmt.Sprintf("%s is newer than this CLI (%s), so its discoboxes are not listed; upgrade the CLI", outdated[0], version.String()))
+	default:
+		said = append(said, fmt.Sprintf("%s are newer than this CLI (%s), so their discoboxes are not listed; upgrade the CLI", strings.Join(outdated, ", "), version.String()))
+	}
+	if len(said) == 0 {
+		return nil
+	}
+	return m.report(primaryDown, "%s", strings.Join(said, "; "))
 }
 
 // report sets the status line. It is the one path a handler uses to say what

@@ -1902,3 +1902,162 @@ func TestServersAddWithoutTTYLeavesUserSSHConfigUnchanged(t *testing.T) {
 		t.Fatalf("remote add without consent changed ssh config from %q to %q", original, got)
 	}
 }
+
+// A registered server that answers with a field this CLI does not know is a
+// server newer than the CLI, not a server that did not answer: the listing
+// says the CLI is older and to upgrade it.
+func TestLsSaysTheCLIIsOlderWhenAServerAnswersWithAnUnknownField(t *testing.T) {
+	useTempServersFile(t)
+	t.Setenv(hostid.EnvVar, "host_0123456789abcdef")
+	t.Chdir(t.TempDir())
+	primary := fakeServer(t, "alpha", sandboxA)
+	beta := fakeServerHandler("beta", sandboxB)
+	newer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/healthz":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"status":"ok","version":"v99.0.0"}`))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/sandboxes"):
+			w.Header().Set("Content-Type", "application/json")
+			row := strings.Replace(listedSandboxJSON(sandboxB, "2026-01-01T00:00:00Z"), `"generation":1,`, `"generation":1,"addedLater":{"x":1},`, 1)
+			_, _ = w.Write([]byte(`{"sandboxes":[` + row + `]}`))
+		default:
+			beta.ServeHTTP(w, r)
+		}
+	}))
+	t.Cleanup(newer.Close)
+	registerForTest(t, registeredServer{Name: "beta", Address: newer.URL})
+
+	cmd := NewRootCommand()
+	var stderr strings.Builder
+	cmd.SetOut(new(strings.Builder))
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"--server", primary.URL, "--project", "project-1", "ls"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("ls: %v", err)
+	}
+	got := stderr.String()
+	if strings.Contains(got, "did not answer") {
+		t.Fatalf("ls stderr = %q, want beta's answer not called silence", got)
+	}
+	for _, want := range []string{"older", "v99.0.0", "upgrade"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("ls stderr = %q, want it to say %q", got, want)
+		}
+	}
+}
+
+// newerServerForTest is a server at version whose listing carries a field this
+// CLI does not declare, as a server newer than the CLI's sends.
+func newerServerForTest(t *testing.T, name, version string, sandboxIDs ...string) *httptest.Server {
+	t.Helper()
+	inner := fakeServerHandler(name, sandboxIDs...)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/healthz":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"status":"ok","version":%q}`, version)
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/sandboxes"):
+			w.Header().Set("Content-Type", "application/json")
+			rows := make([]string, 0, len(sandboxIDs))
+			for _, id := range sandboxIDs {
+				rows = append(rows, strings.Replace(listedSandboxJSON(id, "2026-01-01T00:00:00Z"), `"generation":1,`, `"generation":1,"addedLater":{"x":1},`, 1))
+			}
+			_, _ = w.Write([]byte(`{"sandboxes":[` + strings.Join(rows, ",") + `]}`))
+		default:
+			inner.ServeHTTP(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// A primary newer than this CLI fails the listing, as a primary that fails
+// always does, with the version skew as the reason rather than the bare decode
+// error; --debug adds the decode error back.
+func TestLsOnANewerPrimarySaysToUpgradeTheCLI(t *testing.T) {
+	useTempServersFile(t)
+	t.Setenv(hostid.EnvVar, "host_0123456789abcdef")
+	t.Chdir(t.TempDir())
+	primary := newerServerForTest(t, "alpha", "v99.0.0", sandboxA)
+
+	for _, debug := range []bool{false, true} {
+		cmd := NewRootCommand()
+		var stderr strings.Builder
+		cmd.SetOut(new(strings.Builder))
+		cmd.SetErr(&stderr)
+		args := []string{"--server", primary.URL, "--project", "project-1", "ls"}
+		if debug {
+			args = append([]string{"--debug"}, args...)
+		}
+		cmd.SetArgs(args)
+		err := cmd.Execute()
+		if err == nil {
+			t.Fatal("ls against a server whose listing this CLI cannot read succeeded")
+		}
+		for _, want := range []string{"older than the server (v99.0.0)", "upgrade the CLI"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("debug=%v: ls error = %q, want it to say %q", debug, err, want)
+			}
+		}
+		if got := strings.Contains(err.Error(), `unexpected field "addedLater"`); got != debug {
+			t.Fatalf("debug=%v: ls error = %q, want the decode error only under --debug", debug, err)
+		}
+	}
+}
+
+// Looking a discobox up by ID across servers: a registered server newer than
+// this CLI answered, and the lookup says the CLI is too old to read it rather
+// than that the server did not answer.
+func TestFindingAnIDOnANewerServerSaysToUpgradeTheCLI(t *testing.T) {
+	useTempServersFile(t)
+	primary := fakeServer(t, "alpha", sandboxA)
+	other := newerServerForTest(t, "beta", "v99.0.0", sandboxB)
+	registerForTest(t, registeredServer{Name: "beta", Address: other.URL})
+	app := &App{serverURL: primary.URL, projectID: "project-1"}
+	cmd, _ := commandForTest()
+
+	_, _, _, _, err := app.selectSandbox(cmd, sandboxB)
+	if err == nil {
+		t.Fatal("a discobox on a server this CLI cannot read resolved")
+	}
+	if strings.Contains(err.Error(), "did not answer") || strings.Contains(err.Error(), "; beta did not") {
+		t.Fatalf("error = %v, want beta reported as a server that answered", err)
+	}
+	for _, want := range []string{"older than beta (v99.0.0)", "upgrade the CLI"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error = %v, want it to say %q", err, want)
+		}
+	}
+}
+
+// The console's listing carries a server newer than this CLI as unreachable,
+// since its discoboxes are missing, and as newer, with the version it reported.
+func TestConsoleListingMarksANewerServer(t *testing.T) {
+	useTempServersFile(t)
+	t.Setenv(hostid.EnvVar, "host_0123456789abcdef")
+	t.Chdir(t.TempDir())
+	primary := fakeServer(t, "alpha", sandboxA)
+	other := newerServerForTest(t, "beta", "v99.0.0", sandboxB)
+	registerForTest(t, registeredServer{Name: "beta", Address: other.URL})
+
+	app := &App{serverURL: primary.URL, projectID: "project-1"}
+	client, err := app.apiClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds, err := newAPIDataSource(context.Background(), app, client, "project-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listing, err := ds.List(context.Background())
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	if len(listing.Sandboxes) != 1 || !reflect.DeepEqual(listing.Unreachable, []string{"beta"}) {
+		t.Fatalf("List() = %+v, want alpha's discobox and beta missing", listing)
+	}
+	if !reflect.DeepEqual(listing.Newer, map[string]string{"beta": "v99.0.0"}) {
+		t.Fatalf("List().Newer = %v, want beta at v99.0.0", listing.Newer)
+	}
+}

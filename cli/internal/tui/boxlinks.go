@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/discobox-ai/discobox/pkg/endpoint"
+	"github.com/discobox-ai/discobox/pkg/version"
 )
 
 // A discobox:// URI in a pane is a link the window answers itself
@@ -186,6 +187,12 @@ func (m *Model) focusAddressed(server, ref, uri string) tea.Cmd {
 	case len(found) > 1:
 		return say("%q: %q is more than one discobox on %s", uri, ref, on)
 	case slices.Contains(m.list.unreachable, server):
+		if reported, ok := m.list.newer[server]; ok {
+			if reported != "" {
+				on += " (" + reported + ")"
+			}
+			return say("%q: %s is newer than this CLI (%s), which cannot read its answer; upgrade the CLI", uri, on, version.String())
+		}
 		return say("%q: %s isn't answering", uri, on)
 	}
 	return say("%q: no discobox %q on %s", uri, ref, on)
