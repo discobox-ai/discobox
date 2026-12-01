@@ -423,6 +423,12 @@ life has passed, or the edge refuses it: a 401 without the mark every
 response of the pool agent's listener carries (`PoolAgentHeader`) is the
 edge's, and the next lookup at least a minute after the credential was asked
 for mints another (the minute bounds an agent too old to mark its own 401s).
+Once the machine's agent has been seen to mark an answer, the refused request
+fails with `sandbox.ErrPoolEdgeRefused` in place of the edge's 401, which
+`poolruntime` waits out as an agent not there to answer, so a create refused
+at the edge is made again on the renewed credential rather than failing its
+box. Before that (an agent too old to mark, which may have written the 401
+or proxied a sandbox's) the 401 is passed on, and only flags the credential.
 A reconcile mints nothing while those it holds are current; a server restart
 mints them again.
 

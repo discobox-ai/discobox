@@ -650,7 +650,9 @@ func (p *Provider) createOnPool(ctx context.Context, ref sandbox.SandboxRef, sta
 
 // poolAgentUnanswered reports whether a call to the pool agent failed because
 // the agent was not there to answer it: the connection refused, reset, or
-// closed under the request. An answer of any status is never that.
+// closed under the request, or the request refused by an edge in front of the
+// agent (sandbox.ErrPoolEdgeRefused). An answer of the agent's, of any
+// status, is never that.
 //
 // It is narrower than "http.Client returned no response". A certificate the
 // client will not trust, a URL that does not parse and a redirect it will not
@@ -661,6 +663,11 @@ func (p *Provider) createOnPool(ctx context.Context, ref sandbox.SandboxRef, sta
 func poolAgentUnanswered(ctx context.Context, err error) bool {
 	if err == nil || ctx.Err() != nil {
 		return false
+	}
+	// Refused at an edge in front of the agent, which never saw it: asked
+	// again, it carries the credential the server asks for on the refusal.
+	if errors.Is(err, sandbox.ErrPoolEdgeRefused) {
+		return true
 	}
 	var urlErr *url.Error
 	if !errors.As(err, &urlErr) || urlErr.Timeout() {
@@ -1180,7 +1187,10 @@ func (p *Provider) Remove(ctx context.Context, ref sandbox.SandboxRef, state []b
 	if !poolAgentUnanswered(ctx, err) {
 		return removed, err
 	}
-	if placed {
+	// An edge's refusal is no sign the agent is gone: it is up, and answers
+	// the remove on the credential the server asks for on the refusal, so
+	// the remove is waited out rather than left to the reaper.
+	if placed && !errors.Is(err, sandbox.ErrPoolEdgeRefused) {
 		slog.WarnContext(ctx, "pool agent did not answer the remove of a sandbox it never reported; leaving what it made to its reaper",
 			"pool", client.poolID, "sandbox", ref.SandboxID, "error", err)
 		return state, fmt.Errorf("%w: pool %s did not answer: %w", sandbox.ErrNotFound, client.poolID, poolAgentTransportError("remove sandbox from", client.poolID, err))

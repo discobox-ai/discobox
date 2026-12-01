@@ -1475,9 +1475,12 @@ A create also outlasts a host that leaves while the create is in it
 the new one, so an agent replaced under that request leaves the sandbox with no
 container and an error that says only that the connection closed. A create the
 agent was not there to answer (`poolAgentUnanswered`: refused, reset, or closed
-under the request — not a certificate or address failure, and not a client
-timeout, under which the agent may still be building) is sent again once the
-host is back. One deadline, `poolAgentWaitCeiling` from the first request lost,
+under the request, or refused by an edge in front of the agent with the
+server's credential, `sandbox.ErrPoolEdgeRefused` — not a certificate or
+address failure, and not a client timeout, under which the agent may still be
+building) is sent again once the host is back; after an edge's refusal, on a
+lease that carries the credential the server asked for on it
+([discovm](discovm/DESIGN.md)). One deadline, `poolAgentWaitCeiling` from the first request lost,
 bounds the host wait and the start of every further attempt; attempts back off
 to `poolAgentResendMaxInterval`, since most drivers' acquires cannot see an
 agent that is not answering yet. Any answer the agent gives is still the
