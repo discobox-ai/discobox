@@ -12,6 +12,14 @@ runs that resource's reconciler against the latest persisted state; newer intent
 re-marks the same resource rather than queuing or canceling work. See
 [`server/internal/reconcile/DESIGN.md`](server/internal/reconcile/DESIGN.md).
 
+The server never decides placement from resource figures it is sent (free
+disk, CPU, memory): those are reported for display, stale and overcommitted
+by design. A pool or box that finds it cannot take more work judges that
+itself and pushes back with a typed signal, such as a pool's
+`schedulable: false` with its `unschedulableReason`, and the server obeys it.
+A box is untrusted, so a signal from a box may only ever hold back that box
+([ADR 26-11-26-003](docs/adr/26-11-26-003-a-pool-whose-disk-is-nearly-full-takes-no-new-sandboxes-and-says-why.md)).
+
 ## High-Level System Design
 
 At the system boundary, Discobox comprises these cooperating concepts:
