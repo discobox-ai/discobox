@@ -40,6 +40,14 @@
   is written when it ends, which after a purge can be hours later, so the
   writer drops a purged client's rows and the spools they name
   (`dropPurged`). A new event kind a client's exchange writes goes through it.
+  A purge during a handover is run again once the draining proxy has exited
+  (`FinishHandover`), never by telling the draining proxy: it is usually the
+  older release, which knows of no purge record.
+- State that an operation on the recorder's writer reads (the handover flag,
+  `purged`) is changed, once the proxy serves, only on the writer, by a
+  request queued like a purge, never from another goroutine. Why: a purge under way read the handover as
+  over when `FinishHandover` cleared it from the sweeper, and was never run
+  again.
 - Do not sweep the response cache by age. Its entries are content-addressed and
   bounded by the LRU byte ceiling; anything that puts a file in the cache
   directory must be describable by the index, or it leaks past that ceiling.

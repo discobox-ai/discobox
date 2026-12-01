@@ -139,3 +139,101 @@ func TestPurgeClientDropsRowsOfExchangesThatEndAfterIt(t *testing.T) {
 		t.Errorf("the late row's spool survived (stat error %v)", err)
 	}
 }
+
+// Under a handover two proxies write one audit: the new one serves the control
+// API, so a purge reaches only it, while the draining one still carries the
+// client's exchanges (ADR 26-11-26-536 §3). What the draining one writes of the
+// client once its exchanges end must not outlive the purge either.
+func TestPurgeClientHoldsAgainstADrainingProxyOfTheSameAudit(t *testing.T) {
+	active, dir := openSweptRecorder(t)
+	draining, err := Open(context.Background(), filepath.Join(dir, "audit.db"), 8, true)
+	if err != nil {
+		t.Fatalf("Open() the draining recorder: %v", err)
+	}
+	draining.ConfigureStreamSpool(filepath.Join(dir, "streams"), 8)
+	draining.ConfigureBodySpool(filepath.Join(dir, "bodies"))
+	t.Cleanup(func() { _ = draining.Close() })
+	// The active proxy knows another writes the audit beside it (SweepGate).
+	active.BeginHandover()
+
+	// An exchange the draining proxy accepted before the handover, still open.
+	record, spool, err := draining.BeginBody("sbx_gone", BodyKindResponse)
+	if err != nil {
+		t.Fatalf("BeginBody() error = %v", err)
+	}
+	if _, err := active.PurgeClient(context.Background(), "sbx_gone"); err != nil {
+		t.Fatalf("PurgeClient() error = %v", err)
+	}
+	// The exchange ends on the draining proxy, which records it as it always does.
+	if _, err := spool.Write([]byte("after the purge")); err != nil {
+		t.Fatalf("Write() error = %v", err)
+	}
+	_ = spool.Close()
+	draining.RecordHTTP(HTTPEvent{Time: time.Now(), ClientID: "sbx_gone", Method: http.MethodGet, Host: "example.com", ResponseBodyFile: record.File})
+	// A second request on a MITM'd tunnel it still carries spools anew.
+	late, lateSpool, err := draining.BeginBody("sbx_gone", BodyKindRequest)
+	if err != nil {
+		t.Fatalf("BeginBody() after the purge: %v", err)
+	}
+	_, _ = lateSpool.Write([]byte("late"))
+	_ = lateSpool.Close()
+	draining.RecordHTTP(HTTPEvent{Time: time.Now(), ClientID: "sbx_gone", Method: http.MethodPost, Host: "example.com", RequestBodyFile: late.File})
+	if err := draining.Close(); err != nil {
+		t.Fatalf("Close() the draining recorder: %v", err)
+	}
+	// The draining proxy has exited: the handover is over.
+	if repurged, err := active.FinishHandover(context.Background()); err != nil || repurged != 1 {
+		t.Fatalf("FinishHandover() = %d, %v; want 1 purge run again", repurged, err)
+	}
+
+	var rows int64
+	active.db.Model(&HTTPExchange{}).Where("client_id = ?", "sbx_gone").Count(&rows)
+	if rows != 0 {
+		t.Errorf("the draining proxy wrote %d row(s) of the purged client after its purge, want 0", rows)
+	}
+	clientSpools := filepath.Join(dir, "bodies", "bodies", "sbx_gone")
+	if entries, err := os.ReadDir(clientSpools); err == nil && len(entries) > 0 {
+		t.Errorf("the purged client's spool tree holds %d file(s) after the draining proxy exited, want none", len(entries))
+	}
+}
+
+// A purge during a handover is a row, so a proxy restarted before the draining
+// one exits still runs it again; and a purge with no handover is final, leaving
+// nothing to run again.
+func TestHandoverPurgeOutlivesARestartAndOnlyAHandoverRecordsOne(t *testing.T) {
+	first, dir := openSweptRecorder(t)
+	if _, err := first.PurgeClient(context.Background(), "sbx_alone"); err != nil {
+		t.Fatalf("PurgeClient() outside a handover: %v", err)
+	}
+	first.BeginHandover()
+	if _, err := first.PurgeClient(context.Background(), "sbx_gone"); err != nil {
+		t.Fatalf("PurgeClient() during the handover: %v", err)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatalf("Close() error = %v", err)
+	}
+
+	// The draining proxy writes a row of the client after its purge.
+	restarted, err := Open(context.Background(), filepath.Join(dir, "audit.db"), 8, true)
+	if err != nil {
+		t.Fatalf("Open() the restarted recorder: %v", err)
+	}
+	restarted.ConfigureBodySpool(filepath.Join(dir, "bodies"))
+	t.Cleanup(func() { _ = restarted.Close() })
+	if err := restarted.db.Create(&HTTPExchange{CreatedAt: time.Now().UTC(), ClientID: "sbx_gone", Method: http.MethodGet, Host: "example.com"}).Error; err != nil {
+		t.Fatalf("write the draining proxy's row: %v", err)
+	}
+	restarted.BeginHandover()
+	if repurged, err := restarted.FinishHandover(context.Background()); err != nil || repurged != 1 {
+		t.Fatalf("FinishHandover() = %d, %v; want only the purge made during the handover", repurged, err)
+	}
+	var rows, records int64
+	restarted.db.Model(&HTTPExchange{}).Where("client_id = ?", "sbx_gone").Count(&rows)
+	restarted.db.Model(&HandoverPurge{}).Count(&records)
+	if rows != 0 || records != 0 {
+		t.Errorf("after the handover: %d row(s) of the purged client, %d purge(s) still recorded; want 0 and 0", rows, records)
+	}
+	if repurged, err := restarted.FinishHandover(context.Background()); err != nil || repurged != 0 {
+		t.Errorf("a second FinishHandover() = %d, %v; want nothing left to run", repurged, err)
+	}
+}

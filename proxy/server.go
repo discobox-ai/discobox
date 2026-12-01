@@ -82,6 +82,10 @@ func NewServer(ctx context.Context, cfg Config, certs *CertificateBundle, resolv
 			_ = recorder.Close()
 			return nil, fmt.Errorf("audit: %w", err)
 		}
+	} else {
+		// The other proxy writes what a purge here removes until it exits,
+		// so each purge is run again then (startRetentionSweeper).
+		recorder.BeginHandover()
 	}
 	recorder.ConfigureStreamSpool(cfg.Recording.StreamDir, cfg.Recording.StreamQueueSize)
 	recorder.ConfigureBodySpool(cfg.Recording.BodyDir)
@@ -368,6 +372,9 @@ func (s *Server) admit(conn net.Conn) bool {
 // With a SweepGate, its first pass waits on it, and so does dropping the
 // columns this schema retired, which it does first: a proxy still draining
 // beside this one writes the same database and trees (ADR 26-11-26-536 §3).
+// Once it opens, or at once without one, the purges made while the other
+// proxy wrote are run again (finishHandover), and those that fail again on
+// each later pass.
 func (s *Server) startRetentionSweeper() {
 	retention := s.cfg.Recording.Retention
 	budgeted := s.audit.SpoolBudget().Enabled()
@@ -404,6 +411,7 @@ func (s *Server) startRetentionSweeper() {
 			}
 			s.retireColumns()
 		}
+		handedOver := s.finishHandover()
 		if !sweeps {
 			return
 		}
@@ -411,6 +419,10 @@ func (s *Server) startRetentionSweeper() {
 		defer ticker.Stop()
 		var lastBudgetPass time.Time
 		for {
+			// A purge whose run again failed is tried again each pass.
+			if !handedOver {
+				handedOver = s.finishHandover()
+			}
 			if retention > 0 {
 				s.sweepAudit(retention)
 			}
@@ -485,6 +497,19 @@ func (s *Server) retireColumns() {
 	ctx, span := proxyTracer().Start(contextOrBackground(s.ctx), "proxy.audit.retire_columns")
 	defer span.End()
 	recordSpanError(span, s.audit.DropRetiredColumns(ctx))
+}
+
+// finishHandover runs again each purge made while another proxy wrote the
+// audit, once none does, and any an earlier run of this proxy recorded and
+// never ran again, and reports it on a span, as sweepAudit does. It reports
+// whether every one of them succeeded.
+func (s *Server) finishHandover() bool {
+	ctx, span := proxyTracer().Start(contextOrBackground(s.ctx), "proxy.audit.handover.purge")
+	defer span.End()
+	repurged, err := s.audit.FinishHandover(ctx)
+	span.SetAttributes(attribute.Int("proxy.audit.handover.repurged", repurged))
+	recordSpanError(span, err)
+	return err == nil
 }
 
 // enforceSpoolBudget runs one spool budget pass and reports it on a span, as

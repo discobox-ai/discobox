@@ -326,6 +326,11 @@ type Recorder struct {
 	// exchanges that end afterwards are dropped rather than written. Only
 	// the writer reads or writes it.
 	purged map[string]time.Time
+	// handover is set while another proxy writes this audit beside this one,
+	// so each purge is recorded to be run again once it has exited
+	// (BeginHandover, FinishHandover). It is set before the proxy serves and
+	// cleared only on the writer, which alone reads it.
+	handover atomic.Bool
 	// redactor is what each client's trail is kept clean of (SetRedactor).
 	redactor atomic.Pointer[func(clientID string) Redactor]
 	// pools owns the database handle db borrows. Close releases it: without
@@ -492,7 +497,7 @@ func Open(ctx context.Context, dsn string, queueSize int, enabled bool) (*Record
 	// Only adding what this schema has: a proxy draining beside this one
 	// (ADR 26-11-26-536 §3) still writes with its own, so what this one
 	// retires is dropped later (DropRetiredColumns).
-	if err := pools.Write.WithContext(ctx).AutoMigrate(&HTTPExchange{}, &SOCKSConnect{}, &DNSQuery{}); err != nil {
+	if err := pools.Write.WithContext(ctx).AutoMigrate(&HTTPExchange{}, &SOCKSConnect{}, &DNSQuery{}, &HandoverPurge{}); err != nil {
 		_ = pools.Close()
 		return nil, err
 	}
@@ -815,6 +820,8 @@ func (r *Recorder) write(event any) {
 	switch e := event.(type) {
 	case purgeRequest:
 		r.purge(e)
+	case handoverEnd:
+		r.endHandover(e)
 	case HTTPEvent:
 		_, span := tracer().Start(eventContext(e), "proxy.audit.write", trace.WithAttributes(attribute.String("proxy.audit.type", "http")))
 		writtenAt := time.Now().UTC()
