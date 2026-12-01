@@ -109,7 +109,6 @@ module so provider adapters can use server-internal control-plane contracts.
 flowchart TD
     cli["github.com/discobox-ai/discobox/cli"] --> root["github.com/discobox-ai/discobox"]
     cli --> termpane["github.com/discobox-ai/discobox/termpane"]
-    cli --> review["github.com/discobox-ai/review"]
     server["github.com/discobox-ai/discobox/server"] --> root
     server --> poolAgent["github.com/discobox-ai/discobox/pool-agent"]
     poolAgent --> root
