@@ -1903,7 +1903,11 @@ instead (below).
   something local already has 8080. A privileged port gets one try at its own
   number and then the search at its unprivileged twin — 80 becomes 8080, 443
   becomes 8443 — because scanning 80..144 as an ordinary user only ever ends at
-  a random ephemeral port.
+  a random ephemeral port. The `Bound` event carries why a port moved
+  (`Moved`), read from its own number's bind error rather than the number: a
+  permission refusal says the port may not be bound here (below 1024, that it
+  needs privileges), anything else says it was taken, which a root user's held
+  80 still is.
 - Bindings are sticky. A port that drops off the listing keeps its local port
   and is reported gone; the same number is reused when it comes back. A dev
   server restarting is the common case, and a URL the user has open must not

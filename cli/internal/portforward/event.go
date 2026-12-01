@@ -27,13 +27,27 @@ const (
 	Closed Kind = "closed"
 )
 
+// Moved is why a port was bound at a local number other than its own.
+type Moved string
+
+const (
+	// MovedTaken is a port whose own number something local already holds.
+	MovedTaken Moved = "taken"
+	// MovedRefused is a port whose own number this process was refused
+	// permission to bind: usually a port below 1024, for a user without the
+	// privilege to bind it, though a security policy can refuse any port.
+	MovedRefused Moved = "refused"
+)
+
 // Event is one status change. Local is the local port involved, which is zero
 // only for BindFailed; Peer is the local client's address and is set for the
-// per-connection kinds.
+// per-connection kinds. Moved is set on a Bound event whose Local is not the
+// remote port's own number.
 type Event struct {
 	Kind   Kind
 	Target Target
 	Local  int
+	Moved  Moved
 	Peer   string
 	Err    error
 }
@@ -61,7 +75,7 @@ func (e Event) String() string {
 		if e.Local == e.Target.Port {
 			return fmt.Sprintf("listening on %s -> discobox %s%s%s", local, remote, protocolSuffix(e.Target), serviceSuffix(e.Target))
 		}
-		return fmt.Sprintf("listening on %s -> discobox %s%s%s (%s was taken)", local, remote, protocolSuffix(e.Target), serviceSuffix(e.Target), remote)
+		return fmt.Sprintf("listening on %s -> discobox %s%s%s (%s)", local, remote, protocolSuffix(e.Target), serviceSuffix(e.Target), e.Moved.reason(e.Target, remote))
 	case BindFailed:
 		return fmt.Sprintf("discobox %s%s could not be bound locally: %v", remote, serviceSuffix(e.Target), e.Err)
 	case Gone:
@@ -85,6 +99,21 @@ func (e Event) String() string {
 	default:
 		return fmt.Sprintf("%s discobox %s", e.Kind, remote)
 	}
+}
+
+// reason is the parenthesis a moved Bound line ends with. A port refused for
+// permission says so rather than blaming its number: nothing local holds it,
+// this user just may not bind it. Below 1024 that is almost always the
+// privileged range, which is worth naming, since it is what the user can do
+// something about.
+func (m Moved) reason(target Target, remote string) string {
+	if m != MovedRefused {
+		return remote + " was taken"
+	}
+	if target.Port < 1024 {
+		return "binding ports below 1024 needs privileges here"
+	}
+	return "binding " + remote + " is not permitted here"
 }
 
 // portLabel is a port number as an event names it: bare for TCP, the default

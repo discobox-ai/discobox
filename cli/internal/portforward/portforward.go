@@ -180,6 +180,7 @@ type Forwarder struct {
 type binding struct {
 	target   Target
 	local    int
+	moved    Moved
 	listener net.Listener
 	packets  []net.PacketConn
 	active   bool
@@ -299,7 +300,7 @@ func (f *Forwarder) Set(targets []Target) {
 		}
 		delete(f.bindFailed, key)
 		f.bound[key] = bound
-		events = append(events, Event{Kind: Bound, Target: target, Local: bound.local})
+		events = append(events, Event{Kind: Bound, Target: target, Local: bound.local, Moved: bound.moved})
 		f.wg.Add(1)
 		if len(bound.packets) > 0 {
 			go f.relay(bound)
@@ -324,11 +325,11 @@ func (f *Forwarder) bind(target Target) (*binding, error) {
 	case target.Network == UDP && f.exact:
 		bound.packets, err = listenPacketExact(f.ctx, f.address, target.Port)
 	case target.Network == UDP:
-		bound.packets, err = listenPacketNearest(f.ctx, f.address, target.Port, f.search)
+		bound.packets, bound.moved, err = listenPacketNearest(f.ctx, f.address, target.Port, f.search)
 	case f.exact:
 		bound.listener, err = listenExact(f.ctx, f.address, target.Port)
 	default:
-		bound.listener, err = listenNearest(f.ctx, f.address, target.Port, f.search)
+		bound.listener, bound.moved, err = listenNearest(f.ctx, f.address, target.Port, f.search)
 	}
 	if err != nil {
 		return nil, err
