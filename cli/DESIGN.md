@@ -912,10 +912,15 @@ link to the previous version must never pass for the new one. A file that change
 before the new one takes its name, never renamed over: an older server keeps
 its image loaded while it drains, after it stops answering, and Windows will
 rename a loaded file but not replace or delete it. A later `Install` removes the
-aside files. The versioned directory stays the record: staged, verified, rolled back
-to, holding `manifest.json`. `run` has no manifest, so the legacy migration
-ignores it, and no `.staging-`/`.replaced-` marker, so the sweep does too; no
-version may be called `run`.
+aside files. One `Install` runs at a time per run directory, under `run.lock`
+beside it: the autolaunch's launch lock does not cover `discobox admin server`
+or `lsp-exempt`, and two refreshes at once remove each other's temporaries. The versioned
+directory stays the record: staged, verified, rolled back to, holding
+`manifest.json`. `run` has no manifest, so the legacy migration ignores it,
+and neither it nor `run.lock` has a `.staging-`/`.replaced-` marker, so the
+sweep does not touch them. No version may be called `run` or `run.lock`
+(`isRunName`, in any case): a version directory at the lock's path would make
+every `Install` fail to take the lock.
 
 `serverResolver.resolve` returns the binary and, for a staged one, its manifest;
 `runPath` maps that to what is executed. Only a staged set moves: `--binary` and

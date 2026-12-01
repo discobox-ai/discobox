@@ -249,7 +249,7 @@ func TestStagingLeavesTheRunDirectoryAlone(t *testing.T) {
 
 func TestValidateRefusesAVersionNamedLikeTheRunDirectory(t *testing.T) {
 	served := serveAssets(t, map[string][]byte{"discobox-server": []byte("server")})
-	for _, version := range []string{"run", "RUN"} {
+	for _, version := range []string{"run", "RUN", "run.lock", "Run.Lock"} {
 		if err := served.manifest(version, "discobox-server", "discobox-server").Validate(); err == nil {
 			t.Fatalf("version %q validated", version)
 		}
@@ -279,5 +279,56 @@ func TestInstallUpgradesPastAFileOfTheSameSizeAndTime(t *testing.T) {
 	}
 	if got := readFile(t, command); got != "server two" {
 		t.Fatalf("run directory's server holds %q after the upgrade", got)
+	}
+}
+
+// Installs from several processes at once (an autolaunch beside a foreground
+// `discobox admin server`) take turns: each leaves a whole set, and none
+// removes another's work mid-refresh. Goroutines stand in for processes; the
+// lock is a file lock, held per open file.
+func TestInstallsAtOnceTakeTurns(t *testing.T) {
+	root := t.TempDir()
+	first := stageForRun(t, root, "v1.0.0", map[string][]byte{
+		"discobox-server": []byte("server one"),
+		"helper.dll":      []byte("helper one"),
+	}, "discobox-server")
+	second := stageForRun(t, root, "v2.0.0", map[string][]byte{
+		"discobox-server": []byte("server two"),
+		"helper.dll":      []byte("helper two"),
+	}, "discobox-server")
+	errs := make(chan error, 20)
+	for i := 0; i < 20; i++ {
+		m := first
+		if i%2 == 1 {
+			m = second
+		}
+		go func() {
+			_, err := Install(root, m)
+			errs <- err
+		}()
+	}
+	for i := 0; i < 20; i++ {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := first.RunDir(root)
+	server, helper := readFile(t, filepath.Join(run, "discobox-server")), readFile(t, filepath.Join(run, "helper.dll"))
+	if strings.TrimPrefix(server, "server ") != strings.TrimPrefix(helper, "helper ") {
+		t.Fatalf("run directory mixes versions: %q beside %q", server, helper)
+	}
+	entries, err := os.ReadDir(run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		names := make([]string, 0, len(entries))
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		t.Fatalf("run directory holds %q, want only the two assets", names)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(run), runLockName)); err != nil {
+		t.Fatalf("the lock is not beside the run directory: %v", err)
 	}
 }

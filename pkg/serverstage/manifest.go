@@ -173,9 +173,10 @@ func (m Manifest) Validate() error {
 		// merely for emptiness: everything staged is addressed through it.
 		return fmt.Errorf("server manifest version %q is not a usable directory name", m.Version)
 	}
-	if isRunDir(m.Version) {
-		// Its directory would be the one servers are run from (see RunDir).
-		return fmt.Errorf("server manifest version %q names the directory servers are run from", m.Version)
+	if isRunName(m.Version) {
+		// Its directory would be the one servers are run from, or that
+		// directory's lock (see RunDir).
+		return fmt.Errorf("server manifest version %q is a name the run directory reserves", m.Version)
 	}
 	if !platformPattern.MatchString(m.OS) || !platformPattern.MatchString(m.Arch) {
 		return fmt.Errorf("server manifest names platform %q, which is not a GOOS/GOARCH pair", m.Platform())
