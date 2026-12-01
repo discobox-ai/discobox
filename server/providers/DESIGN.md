@@ -81,7 +81,8 @@ disk and a host's repair outlasts the wait —
 the pool's maker (`PoolMaker`: its bootstrap, what its box is placed with,
 its enrollment, and `RecordHost`, which saves the provider's record of the
 pool's host on the pool's row mid-pass, for what the host's agent asks for
-by it before the pass settles), pool runtime convergence
+by it before the pass settles, a machine just made, or a repair's count
+that a pass dying part way must not lose), pool runtime convergence
 (`sandbox.PoolRuntime`), and user-sandbox operations through the
 pool-agent API. Docker never appears at this layer or above: the boundary
 contract downward is the `poolruntime.RuntimeProvider` interface, and the
@@ -268,7 +269,8 @@ VM stopped to replace it (a repair), VM running, Docker ready, image ready,
 container kept / removed / started, a stopped container started in place and
 its agent up, box provisioned (or provisioned in place), agent restarted, and
 container healthy or still starting. discovm's are
-machine stopped to restart it (a repair), machine made or started, machine
+machine stopped to restart it (a repair), machine removed to make it again
+(a repair after one that didn't hold), machine made or started, machine
 reached, box current or provisioned, and agent restarted.
 
 The drift scan walks the same steps every minute, so they log at info only

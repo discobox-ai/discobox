@@ -47,6 +47,12 @@
   only for a VM this process runs and reaches without a network: for any other,
   a silent daemon may be the path's fault, and a restart kills a healthy pool.
   Never invoke repair from a pool host delete path.
+- A pool repair that loses state is the exception to the rule above, and
+  there is one: a disco-vm pool repair after a restart that didn't hold
+  removes the machine and loses the agent's state on its root (ADR
+  26-12-01-848 §3). Escalate to it only on that record, never on a first
+  repair. Why: a restart mends most failures and keeps every sandbox's
+  record. A recreate keeps none.
 - `failed` is only for pools that never completed create, and even there it
   is the last attempt's verdict: the pool reconciler starts a new bootstrap
   attempt after backoff, so never treat it as abandonment. Gate any
