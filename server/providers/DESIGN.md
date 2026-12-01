@@ -1135,13 +1135,17 @@ libkrun, wslc — sizes it by one rule, `server/providers/vmsize`:
 Each field falls through on its own, so a pool that names only its memory still
 takes its vCPUs from the provider or the host. The host default is not a
 reservation on any backend: vCPUs are scheduled against the host's own work, and
-every guest balloons unused memory back. Each backend clamps the result to what
-it accepts — Virtualization.framework's reported range, libkrun's 255 vCPUs and
-1024 MiB floor, a 1 vCPU / 1 GiB floor on wslc, which publishes no range — and
-clamps rather than refusing, because the value is rarely one anybody typed for
-that backend: a host bigger than it supports, or a pool size set without the
-backend's floor in mind. Explicitly configured provider values outside a
-backend's range are still refused at validation.
+memory is the hypervisor's to hand back. vz and libkrun guests balloon unused
+memory back; a wslc VM's memory is Windows's to manage, and discobox adds no
+reclaim of its own there, so the guest's page cache can stay with the VM (owner
+decision on #1799); a pool's own size is how a user bounds it. Each backend
+clamps the result to what it accepts — Virtualization.framework's reported
+range, libkrun's 255 vCPUs and 1024 MiB floor, a 1 vCPU / 1 GiB floor on
+wslc, which publishes no range — and clamps rather than refusing, because the
+value is rarely one anybody typed for that backend: a host bigger than it
+supports, or a pool size set without the backend's floor in mind. Explicitly
+configured provider values outside a backend's range are still refused at
+validation.
 
 The pool's size reaches the driver in `VMSpec`, where it sizes the VM layer;
 it is no box's default here, and a box with no size of its own has the whole

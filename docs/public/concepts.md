@@ -255,6 +255,46 @@ boxes, images and caches in Docker's own storage instead.
    (`discobox admin provider ls` lists them). The old pool's files are
    removed shortly after it is deleted.
 
+### Memory and CPUs
+
+A pool on a built-in provider (`macOS`, `libkrun` or `Windows`) runs its boxes
+in one virtual machine, and they share it. By default that VM gets every
+logical CPU of your machine and half of its memory: 16 GB on a 32 GB PC. That
+is the most the VM may use, not what it takes when it starts. A box with no
+size of its own can use the whole VM. A Linux pool that runs on Docker, because
+the host cannot run libkrun, has no VM: its boxes share the host's memory
+directly.
+
+How much of that memory the VM holds at any moment is up to your operating
+system. On Windows the VM is a WSL container session, and Windows manages its
+memory; Task Manager shows it as `Vmmem` or `VmmemWSL`. Discobox does not
+return memory to Windows itself. Linux in the VM keeps files it has read in its
+file cache, so after builds, installs or databases have run, the VM can hold
+well above what your boxes' programs use, up to its size.
+
+If that is more than you want to give, make the pool's VM smaller:
+
+```sh
+discobox admin pool ls
+discobox admin pool update POOL --memory 6g
+discobox admin pool update POOL --cpu-vcpus 4
+```
+
+The change takes effect at once, with no restart of the server: the pool's VM
+is replaced by one of the new size, which stops its running boxes. Their
+workspaces, images and caches are kept. Back to the default with
+`--memory 0` or `--cpu-vcpus 0`.
+
+A built-in provider can also be given a size for every pool it hosts, in MiB
+and whole vCPUs (`discobox admin provider update --help=TYPE` names its
+fields). A pool's own size comes before the provider's, and `--memory 0` on a
+pool falls back to the provider's size where it has one, and to half of your
+memory only where it has none. Changing a provider's size needs no restart of
+the server either, but it restarts the VM of every pool on that provider,
+stopping all their running boxes, where a pool's own size touches only that
+pool. One box can also be held to less than its pool's VM with
+`discobox run --memory`.
+
 ## Credentials
 
 Managed secrets stay outside the sandbox. A box receives a placeholder
