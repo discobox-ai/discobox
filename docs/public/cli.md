@@ -4879,8 +4879,8 @@ Examples:
 ## discobox proxy
 
 ~~~~text
-Forward every port a discobox is listening on to a local port — its TCP
-ports, and the UDP ports its processes have bound.
+Forward the ports a discobox's own processes listen on to local ports — the
+TCP ports they listen on, and the UDP ports they have bound.
 
 Without DISCOBOX the discobox is taken from the ones "discobox ls" shows: the
 only one when there is one, otherwise you are asked to pick.
@@ -4892,6 +4892,15 @@ already has 8080. Ports that appear while the command runs are bound as they
 appear, and the command prints every bind and every connection it forwards. A
 port a service under .discobox/services declares is printed with that service's
 name and id, so the list says what each port is.
+
+Only ports the discobox's user holds are found on their own. A port held by
+root — a server started with sudo, a nested Docker container's published port,
+a systemd unit — is not reported, so it is forwarded only once a service under
+.discobox/services declares it under ports:, or when --port names it.
+
+A port below 1024 that this machine does not let you bind is searched for from
+its number plus 8000 instead, so the discobox's 80 is http://localhost:8080
+when 8080 is free.
 
 A UDP port is bound locally by the same rule, independently of the TCP port of
 the same number. Each local address that sends it datagrams gets its own tunnel,
