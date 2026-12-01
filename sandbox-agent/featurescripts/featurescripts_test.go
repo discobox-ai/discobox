@@ -1,7 +1,7 @@
 // Package featurescripts_test runs the platform features' shell scripts that
 // decide where a tool goes and what every user's PATH finds — core's
-// link-command, the node feature's select step and npm-global, and the rust
-// and python installers — against a fake box in a temporary directory, and is
+// link-command, the node feature's install and select steps and npm-global,
+// and the rust and python installers — against a fake box in a temporary directory, and is
 // the only thing in this directory.
 //
 // What they decide is links, prefixes and modes, and a box's image may have
@@ -67,6 +67,8 @@ func newBox(t *testing.T) *box {
 		"DISCOBOX_INSTALLED_NODE_DIR="+b.path("/usr/bin"),
 		"DISCOBOX_RUST_PREFIX="+b.path("/usr/local/lib/discobox/rust"),
 		"DISCOBOX_UV_PREFIX="+b.path("/usr/local/lib/discobox/uv"),
+		"DISCOBOX_APT_DIR="+b.path("/etc/apt"),
+		"DISCOBOX_APT_GET="+filepath.Join(b.stubs, "apt-get"),
 	)
 	return b
 }
@@ -385,6 +387,71 @@ func TestSelectNodesCheckFollowsTheChoice(t *testing.T) {
 	b.run("node/check-node.sh", adopted)
 	if _, err := b.exec("node/check-node.sh", nil); err == nil {
 		t.Fatal("check passed for an installed Node with the adopted one recorded")
+	}
+}
+
+// aptBox is a box whose dpkg says amd64 and whose apt-get records each call
+// in apt.log, one line of arguments each, and fails an install while
+// no-deps exists, as one with a dependency it has no index for does, until a
+// plain update reads every source.
+func aptBox(t *testing.T) (b *box, log, noDeps string) {
+	b = newBox(t)
+	dir := t.TempDir()
+	log, noDeps = filepath.Join(dir, "apt.log"), filepath.Join(dir, "no-deps")
+	b.stub("dpkg", "echo amd64\n")
+	b.stub("apt-get", fmt.Sprintf(`echo "$*" >> %q
+case "$1" in
+  install) [ ! -e %q ] ;;
+  update) [ "$#" -gt 1 ] || rm -f %q ;;
+esac
+`, log, noDeps, noDeps))
+	return b, log, noDeps
+}
+
+// Node comes from NodeSource's repository, configured as its setup script
+// would with the feature's own key, and apt reads NodeSource's index alone:
+// the box's other sources, the distribution's large indexes among them, are
+// not refreshed (#1887). An earlier install's list, whose second entry for the
+// repository apt would refuse, is gone.
+func TestInstallNodeReadsOnlyNodeSourcesIndex(t *testing.T) {
+	b, log, _ := aptBox(t)
+	write(t, b.path("/etc/apt/sources.list.d/nodesource.list"), "deb [signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_25.x nodistro main\n", 0o644)
+	b.run("node/install-node.sh", nil)
+
+	source := b.path("/etc/apt/sources.list.d/nodesource.sources")
+	want := []string{
+		"update -o Dir::Etc::SourceList=" + source + " -o Dir::Etc::SourceParts=- -o APT::Get::List-Cleanup=0",
+		"install -y --no-install-recommends nodejs",
+	}
+	if got := strings.Split(strings.TrimSpace(readFile(t, log)), "\n"); !slices.Equal(got, want) {
+		t.Fatalf("apt-get calls = %q, want %q", got, want)
+	}
+	key := b.path("/etc/apt/keyrings/nodesource.asc")
+	if got, want := readFile(t, source), "Types: deb\nURIs: https://deb.nodesource.com/node_25.x\nSuites: nodistro\nComponents: main\nArchitectures: amd64\nSigned-By: "+key+"\n"; got != want {
+		t.Errorf("nodesource.sources = %q, want %q", got, want)
+	}
+	if got, want := readFile(t, key), readFile(t, filepath.Join(features, "node/nodesource-repo.gpg.key")); got != want {
+		t.Error("the keyring is not the feature's own copy of NodeSource's key")
+	}
+	if got := readFile(t, b.path("/etc/apt/preferences.d/nodejs")); !strings.Contains(got, "Pin: origin deb.nodesource.com") {
+		t.Errorf("nodejs is not pinned to NodeSource: %q", got)
+	}
+	if _, err := os.Lstat(b.path("/etc/apt/sources.list.d/nodesource.list")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the earlier install's nodesource.list is still there: %v", err)
+	}
+}
+
+// A box missing one of nodejs's dependencies, which only its distribution's
+// indexes have, reads every source and installs again.
+func TestInstallNodeReadsEverySourceWhenADependencyIsMissing(t *testing.T) {
+	b, log, noDeps := aptBox(t)
+	write(t, noDeps, "", 0o644)
+	b.run("node/install-node.sh", nil)
+
+	got := strings.Split(strings.TrimSpace(readFile(t, log)), "\n")
+	want := []string{"install -y --no-install-recommends nodejs", "update", "install -y --no-install-recommends nodejs"}
+	if len(got) != 4 || !slices.Equal(got[1:], want) {
+		t.Fatalf("apt-get calls = %q, want NodeSource's update and then %q", got, want)
 	}
 }
 
