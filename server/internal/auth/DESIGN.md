@@ -136,7 +136,8 @@ Current authorizers:
   first. A sandbox whose `DiscoboxAPI` is off is refused every ordinary route
   (`authorizeDiscoboxAPI`): the pool forwards any sandbox's call to the API's
   host and does not read the flag, so the control plane is where one without
-  it is turned away
+  it is turned away, told to ask a person with `discobox api-access request`
+  (the one set of routes it keeps)
   ([ADR 26-10-27-880](../../../docs/adr/26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md)
   §9). The routes
   [ADR 26-10-14-320](../../../docs/adr/26-10-14-320-a-discobox-acts-on-any-discobox-in-its-project-and-the-judge-decides-which.md)

@@ -59,6 +59,8 @@ func roleStore(t *testing.T) *store.Store {
 		// A box with passthrough its unrestricted creator does not hold, as a
 		// person may set (ADR 26-10-31-819 §5).
 		{ID: "sbx-unread", Name: "unread", Egress: egress.Policy{Passthrough: []string{"db.corp.example"}}, CreatedBySandboxID: by("sbx-lead")},
+		// Being deleted, and so refused whatever it may call.
+		{ID: "sbx-deleting", Name: "deleting", DesiredState: model.DesiredStateDeleted},
 		// Purged once it has asked, below.
 		{ID: "sbx-gone", Name: "gone"},
 	} {
@@ -272,6 +274,34 @@ func TestSandboxRoleRefusesADiscoboxWithoutTheAPI(t *testing.T) {
 		{"a caller that is gone", gone, http.MethodGet, "/projects/default/sandboxes", http.StatusForbidden},
 		{"list discoboxes with it", roleLead, http.MethodGet, "/projects/default/sandboxes", http.StatusOK},
 	})
+}
+
+// The refusal tells a discobox without the API how to ask a person for it,
+// and tells one being deleted only that it is: it has nothing left to ask.
+// The HTTP gate and the check at service entry say the same.
+func TestSandboxRoleRefusalSaysHowToAskForTheAPI(t *testing.T) {
+	authorizer := SandboxRoleAuthorizer{Store: roleStore(t)}
+	for _, tc := range []struct {
+		name, sandboxID, want string
+	}{
+		{"without the API", "sbx-noapi", "this discobox may not call the discobox API; ask a person for it with `discobox api-access request --reason <why>`"},
+		{"being deleted", "sbx-deleting", "the calling discobox has been deleted"},
+	} {
+		caller := Principal{Type: PrincipalTypeSandbox, SandboxID: tc.sandboxID, ProjectID: "proj-1", UserID: "user-1"}
+		t.Run(tc.name+" at the gate", func(t *testing.T) {
+			r := httptest.NewRequestWithContext(WithPrincipal(context.Background(), caller), http.MethodGet, "/projects/default/sandboxes", nil)
+			_, err := authorizer.Authorize(r)
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("refusal = %v, want %q", err, tc.want)
+			}
+		})
+		t.Run(tc.name+" at service entry", func(t *testing.T) {
+			_, err := authorizer.AuthorizeChild(context.Background(), caller, "sbx-noapi-child", false, "read")
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("refusal = %v, want %q", err, tc.want)
+			}
+		})
+	}
 }
 
 // A discobox reads and answers only the requests of discoboxes it created

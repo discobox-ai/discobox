@@ -312,6 +312,14 @@ func (a SandboxRoleAuthorizer) Authorize(r *http.Request) (bool, error) {
 	return false, denied
 }
 
+// The refusals a sandbox caller is given, the same at the HTTP gate
+// (authorizeDiscoboxAPI) and at service entry (AuthorizeChild). One without
+// the API is told how to ask for it; one being deleted has nothing to ask.
+var (
+	errCallerDeleted = errors.New("the calling discobox has been deleted")
+	errNoDiscoboxAPI = errors.New("this discobox may not call the discobox API; ask a person for it with `discobox api-access request --reason <why>`")
+)
+
 // authorizeDiscoboxAPI refuses every call from a sandbox that may not call
 // the discobox API (ADR 26-10-27-880 §9). The pool forwards any sandbox's call
 // to the API's host; this is where one without the flag is turned away.
@@ -325,9 +333,12 @@ func (a SandboxRoleAuthorizer) authorizeDiscoboxAPI(r *http.Request, principal P
 	}
 	_, rest, _ := projectRoute(r.URL.Path)
 	requestAccess := (rest == "api-access-requests" && (r.Method == http.MethodPost || r.Method == http.MethodGet)) || (matchRolePath("api-access-requests/*", rest) && r.Method == http.MethodGet)
-	if (!caller.DiscoboxAPI && !requestAccess) || caller.DesiredState == model.DesiredStateDeleted {
+	if caller.DesiredState == model.DesiredStateDeleted {
+		return false, authorizationError{status: http.StatusForbidden, err: errCallerDeleted}
+	}
+	if !caller.DiscoboxAPI && !requestAccess {
 		return false, authorizationError{status: http.StatusForbidden,
-			err: errors.New("this discobox may not call the discobox API; a person allows it by setting discoboxApi on it")}
+			err: errNoDiscoboxAPI}
 	}
 	return true, nil
 }
@@ -341,10 +352,10 @@ func (a SandboxRoleAuthorizer) AuthorizeChild(ctx context.Context, principal Pri
 		return false, authorizationError{status: http.StatusForbidden, err: errors.New("the calling discobox no longer exists")}
 	}
 	if caller.DesiredState == model.DesiredStateDeleted {
-		return false, authorizationError{status: http.StatusForbidden, err: errors.New("the calling discobox has been deleted")}
+		return false, authorizationError{status: http.StatusForbidden, err: errCallerDeleted}
 	}
 	if !caller.DiscoboxAPI {
-		return false, authorizationError{status: http.StatusForbidden, err: errors.New("discobox API permission is disabled; a person must enable discoboxApi")}
+		return false, authorizationError{status: http.StatusForbidden, err: errNoDiscoboxAPI}
 	}
 	target, err := primary.GetSandbox(ctx, principal.ProjectID, sandboxID)
 	if err != nil {
