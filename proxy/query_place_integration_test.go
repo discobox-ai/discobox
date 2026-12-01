@@ -63,7 +63,7 @@ func TestHTTPProxySwapsASentinelInTheQueryString(t *testing.T) {
 // before anything is resolved, never reaching the upstream: off the binding's
 // routes, and, on them, in a parameter an upstream could read otherwise than
 // the proxy (a semicolon some servers split on, a bad escape), as a form body
-// is refused.
+// is refused, or in a parameter's name, which is never swapped.
 func TestHTTPProxyRefusesASentinelInTheQuery(t *testing.T) {
 	const sentinel = "dbxtest_SENTINEL000000000000000000000000000000"
 	const offRoute = "this credential has no route to GET 127.0.0.1/get"
@@ -74,6 +74,7 @@ func TestHTTPProxyRefusesASentinelInTheQuery(t *testing.T) {
 		{name: "off the route", query: "k=" + url.QueryEscape(sentinel), deny: offRoute, reason: offRoute},
 		{name: "split by a semicolon", query: "x=1;k=" + sentinel, reason: secrets.ErrQueryNotReadable.Error()},
 		{name: "beside a bad escape", query: "k=" + sentinel + "%zz", reason: secrets.ErrQueryNotReadable.Error()},
+		{name: "as a bare parameter", query: "a=1&" + sentinel, reason: secrets.ErrQueryNameSentinel.Error()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())

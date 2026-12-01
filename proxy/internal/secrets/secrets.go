@@ -678,10 +678,12 @@ func (s *Swapper) Apply(ctx context.Context, req *http.Request, clientID string,
 // It walks exactly the surface Apply swaps, through the same scan, because the two drifting apart would be a credential going out on a
 // request nothing authorized.
 //
-// A query parameter the scan cannot read (eachQueryValue) that carries one of
-// the client's sentinels, written as it is or percent-encoded, is
-// ErrQueryNotReadable: an upstream may read it otherwise than the proxy, so
-// the request is refused rather than sent with a sentinel no route judged.
+// The query's values are its surface, so a sentinel anywhere else in it is
+// refused rather than sent with a sentinel no route judged: one in a
+// parameter the scan cannot read (eachQueryValue), written as it is or
+// percent-encoded, is ErrQueryNotReadable, since an upstream may read that
+// parameter otherwise than the proxy; one in a readable parameter's name, a
+// bare "?SENTINEL" included, is ErrQueryNameSentinel.
 func (s *Swapper) Match(req *http.Request, clientID string) ([]string, error) {
 	if req == nil || !s.Active(clientID) {
 		return nil, nil
@@ -699,14 +701,27 @@ func (s *Swapper) Match(req *http.Request, clientID string) ([]string, error) {
 		})
 		return "", false
 	}
-	_, _, unread := eachValue(req, collect)
-	for _, pair := range unread {
+	_, _, pairs := eachValue(req, collect)
+	// carries reports whether text holds one of the client's sentinels,
+	// without counting it as found.
+	carries := func(text ...string) bool {
 		before := len(found)
-		collect(pair.raw)
-		collect(pair.name)
-		collect(pair.value)
-		if len(found) > before {
-			return nil, ErrQueryNotReadable
+		for _, t := range text {
+			collect(t)
+		}
+		hit := len(found) > before
+		found = found[:before]
+		return hit
+	}
+	for _, pair := range pairs {
+		if pair.unreadable {
+			if carries(pair.raw, pair.name, pair.value) {
+				return nil, ErrQueryNotReadable
+			}
+			continue
+		}
+		if carries(pair.name) {
+			return nil, ErrQueryNameSentinel
 		}
 	}
 	dedupe(&found)
@@ -720,16 +735,22 @@ func (s *Swapper) Match(req *http.Request, clientID string) ([]string, error) {
 // does a form body (ErrBodyNotForm).
 var ErrQueryNotReadable = errors.New("the query carries a credential's sentinel in a parameter that cannot be read as every server would read it")
 
+// ErrQueryNameSentinel is a request whose query carries a sentinel of the
+// client's in a parameter's name, or as a bare parameter ("?SENTINEL"). Only
+// a parameter's value is swapped and judged by the routes, so the proxy
+// refuses it rather than send a sentinel no route judged.
+var ErrQueryNameSentinel = errors.New("the query carries a credential's sentinel in a parameter's name, where it is never swapped; send it as a parameter's value")
+
 // eachValue calls visit with every header value and every query value,
 // writing back the ones visit says it changed. It returns the header names and
-// query parameters that were written, and the query parameters it could not
-// read, as they were written.
+// query parameters that were written, and every query parameter as it was
+// read (formPairs), for Match to judge what visit does not see.
 //
 // It is the one definition of the surface Match and Apply share, so that what
 // is authorized and what is substituted cannot come apart. ApplyPrevious scans
 // a subset of it — headers only, from its own loop, because a request whose
 // query was swapped is never retried at all.
-func eachValue(req *http.Request, visit func(value string) (string, bool)) (headers, params []string, unread []formPair) {
+func eachValue(req *http.Request, visit func(value string) (string, bool)) (headers, params []string, pairs []formPair) {
 	for name, values := range req.Header {
 		for i, value := range values {
 			swapped, ok := visit(value)
@@ -741,27 +762,28 @@ func eachValue(req *http.Request, visit func(value string) (string, bool)) (head
 		}
 	}
 	if req.URL != nil && req.URL.RawQuery != "" {
-		req.URL.RawQuery, params, unread = eachQueryValue(req.URL.RawQuery, visit)
+		req.URL.RawQuery, params, pairs = eachQueryValue(req.URL.RawQuery, visit)
 	}
-	return headers, params, unread
+	return headers, params, pairs
 }
 
 // eachQueryValue calls visit with the decoded value of every parameter in
 // rawQuery and returns it with the values visit changed written back,
-// URL-encoded, and every other byte as it was: the upstream gets the query the
-// client sent, its order and escaping kept, but for the swapped values, as a
-// form body place keeps its body. The query is read as a form body is
-// (formPairs): a parameter that cannot be read is not, and is returned in
-// unread, for Match to refuse when it carries a sentinel, and sent as it is.
-func eachQueryValue(rawQuery string, visit func(value string) (string, bool)) (query string, params []string, unread []formPair) {
+// spliced in (spliceQueryValue), and every other byte as it was: the
+// upstream gets the query the client sent, its order and escaping kept, but
+// for the swapped values, as a form body place keeps its body. The query is
+// read as a form body is (formPairs), and every non-empty pair is returned in
+// pairs; a parameter that cannot be read is not visited, and is sent as it
+// is, for Match to refuse when it carries a sentinel.
+func eachQueryValue(rawQuery string, visit func(value string) (string, bool)) (query string, params []string, pairs []formPair) {
 	var out strings.Builder
 	last := 0
 	for _, p := range formPairs(rawQuery) {
 		if p.raw == "" {
 			continue
 		}
+		pairs = append(pairs, p)
 		if p.unreadable {
-			unread = append(unread, p)
 			continue
 		}
 		swapped, ok := visit(p.value)
@@ -769,12 +791,53 @@ func eachQueryValue(rawQuery string, visit func(value string) (string, bool)) (q
 			continue
 		}
 		out.WriteString(rawQuery[last:p.start])
-		out.WriteString(url.QueryEscape(swapped))
+		out.WriteString(spliceQueryValue(p.rawValue, p.value, swapped))
 		last = p.end
 		params = append(params, p.name)
 	}
 	out.WriteString(rawQuery[last:])
-	return out.String(), params, unread
+	return out.String(), params, pairs
+}
+
+// spliceQueryValue is rawValue, the written form of the query value value,
+// with the bytes a swap changed (value became swapped) replaced, and every
+// other byte as the client wrote it. Only the stretch between what the two
+// share at their start and end is rewritten, so a "+" or an escape the
+// client wrote beside a sentinel goes out as written: a "+" means a space to
+// a form reader and a plus to an RFC 3986 one, and only the client knows
+// which it meant. The stretch is written with escapeQueryValue. In a value
+// holding two sentinels the bytes between them are inside the stretch, so a
+// "+" there goes out as "%20": the scan reports no spans to splice apart, and
+// such a value is rare enough to state rather than handle.
+func spliceQueryValue(rawValue, value, swapped string) string {
+	// at[i] is where value's byte i starts in rawValue; at[len(value)] is
+	// its end. rawValue unescapes (formPairs read it), so each decoded byte
+	// is one written byte or a three-byte escape.
+	at := make([]int, 0, len(value)+1)
+	for i := 0; i < len(rawValue); i++ {
+		at = append(at, i)
+		if rawValue[i] == '%' {
+			i += 2
+		}
+	}
+	at = append(at, len(rawValue))
+	prefix := 0
+	for prefix < len(value) && prefix < len(swapped) && value[prefix] == swapped[prefix] {
+		prefix++
+	}
+	suffix := 0
+	for suffix < len(value)-prefix && suffix < len(swapped)-prefix && value[len(value)-1-suffix] == swapped[len(swapped)-1-suffix] {
+		suffix++
+	}
+	return rawValue[:at[prefix]] + escapeQueryValue(swapped[prefix:len(swapped)-suffix]) + rawValue[at[len(value)-suffix]:]
+}
+
+// escapeQueryValue percent-encodes swapped bytes of a query value so that
+// every reader of a query decodes them to the same bytes: as url.QueryEscape
+// does, but with a space as "%20", never "+", which a form decoder reads as a
+// space and an RFC 3986 one as a plus sign. A "+" is already "%2B".
+func escapeQueryValue(value string) string {
+	return strings.ReplaceAll(url.QueryEscape(value), "+", "%20")
 }
 
 func (s *Swapper) swapValue(ctx context.Context, st *settings, clientID string, at destination, value string, res *Result) (string, bool) {

@@ -704,9 +704,14 @@ Key properties:
   is judged by the routes as one in a header is, and refused off them. The
   query is read pair by pair as a form body is: a pair that does not
   unescape or holds a `;` is not read, and one of those carrying a sentinel
-  is refused (`ErrQueryNotReadable`), never guessed at. A query swap rewrites
-  only the swapped values, URL-encoded, and keeps every other byte of the
-  query as the client sent it; a gateway forwards the query as swapped
+  is refused (`ErrQueryNotReadable`), never guessed at. Only a value is
+  swapped, so a sentinel in a parameter's name or a bare `?SENTINEL` is
+  refused too (`ErrQueryNameSentinel`). A query swap rewrites one stretch
+  of a value, from the first byte the swap changed to the last
+  (`spliceQueryValue`), written with a space as `%20` (never `+`, which form
+  and RFC 3986 decoders read apart), and keeps every other byte of the query
+  as the client sent it, a `+` beside a sentinel included; only in a value
+  holding two sentinels are the bytes between them rewritten too; a gateway forwards the query as swapped
   (`appliedGateway.outbound`). Its audit row records the pre-swap URL, and
   its response is the credential's exchange (`meta.exchange`), as a body
   swap's is, because an upstream repeats its URL in a `Location`, a `Link`

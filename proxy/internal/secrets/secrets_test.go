@@ -7,7 +7,9 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -119,25 +121,37 @@ func TestSwapQueryKeepsTheRestOfTheQuery(t *testing.T) {
 	tests := []struct {
 		name, query, want string
 		params            []string
-		unreadable        bool
+		refused           error
 	}{
 		{
 			name:   "order and escaping kept",
 			query:  "z=1&q=a%20b+c&key=SENTINEL-KEY&a=%7e&flag&&a=2",
-			want:   "z=1&q=a%20b+c&key=real+key%26%3D%2B%2F&a=%7e&flag&&a=2",
+			want:   "z=1&q=a%20b+c&key=real%20key%26%3D%2B%2F&a=%7e&flag&&a=2",
 			params: []string{"key"},
 		},
 		{
 			name:   "percent-encoded sentinel",
 			query:  "key=SENTINEL%2DKEY",
-			want:   "key=real+key%26%3D%2B%2F",
+			want:   "key=real%20key%26%3D%2B%2F",
 			params: []string{"key"},
 		},
 		{
 			name:   "sentinel inside a value",
 			query:  "auth=Bearer%20SENTINEL-KEY",
-			want:   "auth=Bearer+real+key%26%3D%2B%2F",
+			want:   "auth=Bearer%20real%20key%26%3D%2B%2F",
 			params: []string{"auth"},
+		},
+		{
+			name:   "a plus beside a sentinel kept as written",
+			query:  "auth=Bearer+SENTINEL-KEY&ts=2026-12-01T00:00:00+01:00",
+			want:   "auth=Bearer+real%20key%26%3D%2B%2F&ts=2026-12-01T00:00:00+01:00",
+			params: []string{"auth"},
+		},
+		{
+			name:   "escapes on both sides kept as written",
+			query:  "sig=a+%2Bb%7eSENTINEL-KEY%7e+c",
+			want:   "sig=a+%2Bb%7ereal%20key%26%3D%2B%2F%7e+c",
+			params: []string{"sig"},
 		},
 		{
 			name:  "unreadable parameters without a sentinel sent as they are",
@@ -145,36 +159,49 @@ func TestSwapQueryKeepsTheRestOfTheQuery(t *testing.T) {
 			want:  "a=%zz&b=1;c=2&d=%",
 		},
 		{
-			name:       "a sentinel in a parameter split by a semicolon",
-			query:      "x=1;key=SENTINEL-KEY",
-			want:       "x=1;key=SENTINEL-KEY",
-			unreadable: true,
+			name:    "a sentinel in a parameter split by a semicolon",
+			query:   "x=1;key=SENTINEL-KEY",
+			want:    "x=1;key=SENTINEL-KEY",
+			refused: ErrQueryNotReadable,
 		},
 		{
-			name:       "a sentinel beside a bad escape",
-			query:      "key=SENTINEL-KEY%zz",
-			want:       "key=SENTINEL-KEY%zz",
-			unreadable: true,
+			name:    "a sentinel beside a bad escape",
+			query:   "key=SENTINEL-KEY%zz",
+			want:    "key=SENTINEL-KEY%zz",
+			refused: ErrQueryNotReadable,
 		},
 		{
-			name:       "a percent-encoded sentinel beside a bad escape",
-			query:      "key=%53ENTINEL%2DKEY%",
-			want:       "key=%53ENTINEL%2DKEY%",
-			unreadable: true,
+			name:    "a percent-encoded sentinel beside a bad escape",
+			query:   "key=%53ENTINEL%2DKEY%",
+			want:    "key=%53ENTINEL%2DKEY%",
+			refused: ErrQueryNotReadable,
 		},
 		{
-			name:  "a sentinel as a name is not a value",
-			query: "SENTINEL-KEY=1",
-			want:  "SENTINEL-KEY=1",
+			name:    "a sentinel as a name",
+			query:   "SENTINEL-KEY=1",
+			want:    "SENTINEL-KEY=1",
+			refused: ErrQueryNameSentinel,
+		},
+		{
+			name:    "a bare sentinel",
+			query:   "a=1&SENTINEL%2DKEY",
+			want:    "a=1&SENTINEL%2DKEY",
+			refused: ErrQueryNameSentinel,
+		},
+		{
+			name:    "a sentinel inside a name",
+			query:   "x-SENTINEL-KEY=1",
+			want:    "x-SENTINEL-KEY=1",
+			refused: ErrQueryNameSentinel,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			req := newRequest(t, http.MethodGet, "https://example.com/api?"+tt.query)
 			matched, err := sw.Match(req, "sandbox-1")
-			if tt.unreadable {
-				if !errors.Is(err, ErrQueryNotReadable) {
-					t.Fatalf("Match() error = %v, want ErrQueryNotReadable", err)
+			if tt.refused != nil {
+				if !errors.Is(err, tt.refused) {
+					t.Fatalf("Match() error = %v, want %v", err, tt.refused)
 				}
 			} else if err != nil || (len(matched) > 0) != (len(tt.params) > 0) {
 				t.Fatalf("Match() = %v, %v, want a match only where Apply swaps", matched, err)
@@ -1084,3 +1111,42 @@ func (*fakeResolver) InspectsMessages(context.Context, PlacesRequest) bool { ret
 
 func (*hostRecordingResolver) BodyPlaces(context.Context, PlacesRequest) []string   { return nil }
 func (*hostRecordingResolver) InspectsMessages(context.Context, PlacesRequest) bool { return false }
+
+// Whatever the client wrote around a sentinel, the spliced value reads, as a
+// form reads it, as the swap made it, and every byte outside what the swap
+// changed is the client's own.
+func TestSpliceQueryValueReadsAsTheSwap(t *testing.T) {
+	const sentinel = "SENTINEL-KEY"
+	raws := []string{
+		"SENTINEL-KEY", "SENTINEL%2DKEY", "%53ENTINEL-KEY", "+SENTINEL-KEY+",
+		"%C3%A9+SENTINEL-KEY%2B", "a+b%20SENTINEL-KEY+SENTINEL-KEY%7e",
+		"real", "SENTINEL-KEYSENTINEL-KEY",
+	}
+	for _, real := range []string{"real key&=+/", "SENTINEL-KEY2", "é", ""} {
+		for _, raw := range raws {
+			value, err := url.QueryUnescape(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			swapped := strings.ReplaceAll(value, sentinel, real)
+			got := spliceQueryValue(raw, value, swapped)
+			if read, err := url.QueryUnescape(got); err != nil || read != swapped {
+				t.Fatalf("spliceQueryValue(%q) with %q = %q, which reads as %q, %v; want %q", raw, real, got, read, err, swapped)
+			}
+			if value == swapped && got != raw {
+				t.Fatalf("spliceQueryValue(%q) with nothing swapped = %q, want it as written", raw, got)
+			}
+			// An RFC 3986 reader, for which "+" is a plus, reads what the
+			// client wrote with the sentinel replaced, but where a "+" lies
+			// between two sentinels (the stated limit).
+			if strings.Count(value, sentinel) > 1 {
+				continue
+			}
+			rfcRaw, _ := url.PathUnescape(raw)
+			rfcGot, err := url.PathUnescape(got)
+			if want := strings.ReplaceAll(rfcRaw, sentinel, real); err != nil || rfcGot != want {
+				t.Fatalf("spliceQueryValue(%q) with %q = %q, which RFC 3986 reads as %q, %v; want %q", raw, real, got, rfcGot, err, want)
+			}
+		}
+	}
+}
