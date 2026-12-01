@@ -1678,7 +1678,9 @@ on a row, and it is pinned there (`spreadPin`): a row too narrow for both gives
 up key hints rather than the one thing on the line that is written down nowhere
 else — F1 spells every key out. `statusKeys` takes the room it has and drops
 whole offers from the tail to fit it (`fitFields`), on the workspace's copy of
-the line as well: half a key hint is not one.
+the line as well: half a key hint is not one. The identity keeps the line's usual two
+spaces in front of it, inside the room the keys are not given, so a key line
+that fills its room exactly never runs into the id.
 
 **Messages have a row of their own, above the keys** (`statusMessage`). Every
 screen's foot is two rows: what just happened (a result, an error, the busy
