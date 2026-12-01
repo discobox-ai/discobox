@@ -268,13 +268,19 @@ row:
 
 The agent also reports `available*` capacity and a `conditions` JSON
 document. Both are for display and diagnostics, and the control plane
-doesn't interpret either for scheduling. Two conditions are read:
+doesn't interpret either for scheduling: it never decides placement from
+resource figures it is sent. A pool (or box) that observes a condition that
+should stop work judges it itself and pushes back with a typed signal, which
+the control plane obeys (ADR 26-11-26-003): `schedulable: false`, with
+`unschedulableReason` for a nearly full disk, or `conditions.host`
+(`{status: ready}`, or `{status: failed, reason, since}`, `Pool.HostFailure`)
+for a host that can't write. A failed host that lasts past its bound is
+repaired by the pool reconciler
+([ADR 26-12-01-798](../../../docs/adr/26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md)
+§5).
 
-- `conditions.host` (`{status: ready}`, or
-  `{status: failed, reason, since}`, `Pool.HostFailure`). A failed host
-  that lasts past its bound is repaired by the pool reconciler
-  ([ADR 26-12-01-798](../../../docs/adr/26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md)
-  §5).
+The model also reads the edge credential verdict.
+
 - `conditions.sandboxEdge` (`{status: accepted, expires}`, or
   `{status: refused, expires, since, reason}`, `Pool.SandboxEdgeRefusal`):
   what the agent's probe of its edge made of the credential its sandboxes
