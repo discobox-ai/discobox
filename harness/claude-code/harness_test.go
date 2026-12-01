@@ -416,7 +416,7 @@ func TestLaunchResumeLooksInClaudeConfigDir(t *testing.T) {
 		want       []string
 	}{
 		{"set, conversation there", "config/projects", "config", []string{"--continue"}},
-		{"set, conversation only in ~/.claude", ".claude/projects", "config", []string{"fix the tests"}},
+		{"set, conversation only in ~/.claude", ".claude/projects", "config", []string{"--", "fix the tests"}},
 		{"empty, conversation in ~/.claude", ".claude/projects", "", []string{"--continue"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -541,7 +541,7 @@ func TestLaunchResumeStartsFreshWhenTheCheckFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("launch: %v: %s", err, stderr.String())
 	}
-	if got := strings.TrimSuffix(string(out), "\n"); got != "fix the tests" {
+	if got := strings.TrimSuffix(string(out), "\n"); got != "--\nfix the tests" {
 		t.Fatalf("claude argv = %q, want a fresh start given the prompt", got)
 	}
 	if !strings.Contains(stderr.String(), "could not tell whether Claude Code has a session") {
