@@ -2750,7 +2750,20 @@ flowchart LR
   Only connection establishment is retried; a transmitted request, response
   error or status is never replayed by this retry loop, so uploads and mutating
   calls keep their single-send semantics. Other wire clients keep their own
-  connection policy.
+  connection policy. A forwarded call is bounded by its silence, not its
+  length: it ends once the control plane has sent nothing for the gate's
+  window (`gateHTTPTimeout`, two minutes), and each `102 Processing` it sends
+  renews the window (`pkg/requestprogress`). So a repair, purge or start that
+  the control plane answers only once a slow rebuild lands, and reports as a
+  phase meanwhile, is not cut off and read by the sandbox as a failure. File
+  transfer and exec attach traffic renews it too; an ordinary call's response
+  body does not. The gate consumes the `102`s and does not relay them: the
+  sandbox's client sees only the final response, so the `discobox` CLI in a
+  sandbox shows no phase while it waits. The window bounds a control plane
+  that is gone, not work that is slow: a call the control plane keeps
+  answering with progress lasts as long as the same call from outside a
+  sandbox, which sets no overall timeout either (a repair's inline reconcile
+  has no deadline of its own), until it lands or the sandbox gives up on it.
 - The same resolver authorizes the proxy's requests (`Authorize`): asked, per
   request and before anything in it is resolved, whether the request may carry
   what its sentinels stand for
