@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -168,6 +169,9 @@ func runTestShim(args []string) int {
 // (#1889). Counting from the call instead, the wait would hold until its
 // timeout on a harness that will never report again.
 func TestWaitFromLastInputFindsAHarnessThatEndedBeforeIt(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the primary runner is Linux's")
+	}
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("bash not available")
 	}
@@ -186,8 +190,11 @@ func TestWaitFromLastInputFindsAHarnessThatEndedBeforeIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new router: %v", err)
 	}
+	// The test config's working root is a sandbox's, which a test machine
+	// need not have: the exec runs in a directory of the test's own.
+	workdir := t.TempDir()
 	manager, err := execs.NewManagerWithConfig(execs.ManagerConfig{
-		WorkingRoot: cfg.WorkingRoot,
+		WorkingRoot: workdir,
 		RuntimeDir:  runtimeDir,
 		Units:       units,
 		Env:         map[string]string{"PATH": os.Getenv("PATH")},
@@ -199,7 +206,8 @@ func TestWaitFromLastInputFindsAHarnessThatEndedBeforeIt(t *testing.T) {
 	defer cancel()
 	created, err := manager.Create(ctx, execs.CreateRequest{
 		Shell:          true,
-		StartupCommand: []string{self, primaryRunCommand, cfg.WorkingRoot, "sh", "-c", "echo 'error: unknown option' >&2; exit 1"},
+		Workdir:        workdir,
+		StartupCommand: []string{self, primaryRunCommand, workdir, "sh", "-c", "echo 'error: unknown option' >&2; exit 1"},
 		TTY:            true,
 		Rows:           10,
 		Cols:           80,
