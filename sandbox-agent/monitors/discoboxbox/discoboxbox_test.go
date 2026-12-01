@@ -741,9 +741,9 @@ func TestWithoutTheDiscoboxAPITheFailureSaysWhy(t *testing.T) {
 	}
 	// What the server says to a box without discoboxApi.
 	in.vars[envAPIURL] = f.srv.URL
-	f.refuse, f.refuseText = http.StatusForbidden, "this discobox may not call the discobox API; a person allows it by setting discoboxApi on it\n"
+	f.refuse, f.refuseText = http.StatusForbidden, "this discobox may not call the discobox API; ask a person for it with `discobox api-access request --reason <why>`\n"
 	_, err := in.try()
-	if err == nil || err.Error() != "the discobox API refused reading events (403): this discobox may not call the discobox API; a person allows it by setting discoboxApi on it" {
+	if err == nil || err.Error() != "the discobox API refused reading events (403): this discobox may not call the discobox API; ask a person for it with `discobox api-access request --reason <why>`" {
 		t.Fatalf("refused: err = %v", err)
 	}
 }
