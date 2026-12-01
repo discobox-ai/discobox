@@ -133,7 +133,6 @@ func TestSwapBase64QueryParam(t *testing.T) {
 	}}
 	sw := New(resolver, Config{
 		Sentinels: map[string][]string{"sandbox-1": {sentinel}},
-		ScanQuery: true,
 	})
 
 	encoded := base64.StdEncoding.EncodeToString([]byte("user:" + sentinel))

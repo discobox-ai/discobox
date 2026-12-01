@@ -697,11 +697,22 @@ Key properties:
   a gateway, the 503 of an unresolved credential, and the 502 of an upgrade
   that cannot be inspected (`refuseUpgrade`), which answers a handshake, not
   an API call.
-- **Scope is headers, plus query parameters when `Secrets.ScanQuery` is set**
-  (pool-agent leaves it off), plus the **body places** a route names (below).
-  The rest of a body is never scanned or swapped. When a value is swapped into
-  a query parameter, the audit records the pre-swap URL so the real value never
-  lands in an audit row.
+- **Scope is headers and query parameter values, always**, plus the **body
+  places** a route names (below), the surface a route without `body=` allows
+  (`secretroute`); the rest of a body is never scanned or swapped. `Match`
+  and `Apply` walk the one surface (`eachValue`), so a sentinel in the query
+  is judged by the routes as one in a header is, and refused off them. The
+  query is read pair by pair as a form body is: a pair that does not
+  unescape or holds a `;` is not read, and one of those carrying a sentinel
+  is refused (`ErrQueryNotReadable`), never guessed at. A query swap rewrites
+  only the swapped values, URL-encoded, and keeps every other byte of the
+  query as the client sent it; a gateway forwards the query as swapped
+  (`appliedGateway.outbound`). Its audit row records the pre-swap URL, and
+  its response is the credential's exchange (`meta.exchange`), as a body
+  swap's is, because an upstream repeats its URL in a `Location`, a `Link`
+  or a body. A request whose query was swapped is not retried on a `401`
+  with the previous value (`ApplyPrevious` is headers only): that retry is
+  for a credential rotated moments ago, and a query key is rarely one.
 - **A body place is where a route says a credential goes in a JSON or
   URL-encoded form body** (`secretroute.Body`, `internal/secrets/body.go`;
   #1012, #1577, ADR 26-11-11-080 §9), for an API that takes its key in the

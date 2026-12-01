@@ -96,8 +96,7 @@ func TestRawSecretIsWatchedForAndKeptOutOfTheAudit(t *testing.T) {
 			Patterns:     []string{"/cached"},
 		},
 		Secrets: SecretsConfig{
-			ScanQuery: true,
-			Clients:   []SecretClient{{ClientID: "sandbox-1", Raw: []string{rawSentinel}}},
+			Clients: []SecretClient{{ClientID: "sandbox-1", Raw: []string{rawSentinel}}},
 		},
 	}, prepared.Bundle, resolver)
 	if err != nil {

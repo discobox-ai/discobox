@@ -68,7 +68,6 @@ type Config struct {
 // resolved on demand through an injected resolver; this config carries only the
 // non-secret sentinel strings and swap tuning.
 type SecretsConfig struct {
-	ScanQuery bool
 	// PositiveTTLSeconds is the ceiling on how long a resolved value is held,
 	// regardless of what the resolver says. A resolver may return an earlier
 	// expiry and always wins; this bounds the case where it returns none at all
