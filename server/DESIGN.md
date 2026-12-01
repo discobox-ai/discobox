@@ -67,9 +67,14 @@ Composition:
 New endpoints should prefer the contract-first generated path. Keep streaming
 transports hand-wired unless the generator can own them behavior-compatibly.
 
-Explicit start and repair can publish request progress before their final JSON
-response: `requestprogress.Middleware` attaches a synchronous phase reporter to
-the generated routes, emitting HTTP 102 with `X-Discobox-Progress`. Ordinary
+Explicit start, repair and purge can publish request progress before their
+final JSON response: `requestprogress.Middleware` attaches a phase reporter to
+the generated routes, emitting HTTP 102 with `X-Discobox-Progress`, and repeats
+a phase still under way every 30 seconds until it ends or the final response
+begins. The heartbeat keeps a relay that bounds a call by its silence (the pool
+agent's gate, for a call from inside a sandbox) from cutting a slow but live
+request. The middleware hands the handler a header map of its own, so a
+heartbeat never sends what the handler set for its final response. Ordinary
 clients still receive the same final status/body. See the
 [sandbox service](internal/resources/sandboxes/DESIGN.md#power-is-not-orchestrated)
 for wait and ordering policy.
