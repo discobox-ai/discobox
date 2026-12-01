@@ -18,6 +18,7 @@ import (
 
 	"github.com/discobox-ai/vm/pkg/machine"
 
+	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/discobox/pool-agent/bundle"
 	"github.com/discobox-ai/discobox/pool-agent/cpchannel"
 	"github.com/discobox-ai/discobox/pool-agent/cpmux"
@@ -113,6 +114,161 @@ func TestFakePoolMachineRepairPlacesTheSandboxesEdgeCredentialAgain(t *testing.T
 	}
 	if again := guestEdgeCredential(t, r, pool); again.Token == first.Token {
 		t.Fatal("a repair left the sandboxes' credential as it was, in its first half-life")
+	}
+}
+
+// A server that starts again holds none of its own credentials, and mints
+// them anew; the sandboxes' is placed again with them, since what made the
+// server's old ones go (a revoke at the provider, #1879) may have reached
+// theirs, and the record says nothing of it. Afterwards nothing is minted
+// until a credential is due.
+func TestFakePoolMachineServerRestartPlacesTheSandboxesEdgeCredentialAgain(t *testing.T) {
+	r, driver := newFakePool(t, "")
+	driver.edge = true
+	ctx := context.Background()
+	pool := &model.Pool{ID: "pool_0123456789abcdef", ProjectID: "project-1"}
+	t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+	maker := newTestMaker()
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+		t.Fatalf("EnsurePool() error = %v", err)
+	}
+	first := guestEdgeCredential(t, r, pool)
+
+	// The process's memory is gone; the pool's row is not.
+	r.host.(*poolMachine).endpoints = serviceEndpoints{}
+	mints := driver.mints()
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+		t.Fatalf("EnsurePool() after a restart: %v", err)
+	}
+	again := guestEdgeCredential(t, r, pool)
+	if again.Token == first.Token || !recordOf(t, pool).SandboxEdge.Expires.Equal(again.Expires) {
+		t.Fatalf("after a restart: placed %+v, recorded %+v; want a new credential for the sandboxes, recorded", again, recordOf(t, pool).SandboxEdge)
+	}
+	if got := driver.mints() - mints; got != 3 {
+		t.Fatalf("a restart's first pass minted %d credentials, want the server's two and the sandboxes' one", got)
+	}
+
+	mints = driver.mints()
+	for range 3 {
+		if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if driver.mints() != mints || guestEdgeCredential(t, r, pool).Token != again.Token {
+		t.Fatal("reconciles after the restart's minted or placed again what was current")
+	}
+
+	// The server's own past half their life are renewed; the sandboxes',
+	// in its first half-life, is not placed again at every renewal of theirs.
+	endpoints := &r.host.(*poolMachine).endpoints
+	endpoints.mu.Lock()
+	for _, held := range endpoints.held {
+		held.mu.Lock()
+		held.asked = time.Now().Add(-25 * time.Hour)
+		held.mu.Unlock()
+	}
+	endpoints.mu.Unlock()
+	mints = driver.mints()
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.AcquirePoolAgentClient(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := driver.mints() - mints; got != 2 || guestEdgeCredential(t, r, pool).Token != again.Token {
+		t.Fatalf("renewing the server's credentials minted %d and placed the sandboxes' again: %v; want the server's two alone", got, guestEdgeCredential(t, r, pool).Token != again.Token)
+	}
+}
+
+// A 401 the pool's agent did not write is its edge refusing the server's
+// credential: the server asks for another, and places the sandboxes' again,
+// which a revoke at the provider (#1879) took with it. A 401 the agent wrote
+// says nothing of the credential, and keeps it.
+func TestEdgeRefusalRenewsTheServersAndTheSandboxesCredentials(t *testing.T) {
+	r, driver := newFakePool(t, "")
+	driver.edge = true
+	ctx := context.Background()
+	pool := &model.Pool{ID: "pool_0123456789abcdef", ProjectID: "project-1"}
+	t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+	refreshAfter := edgeRefusalRefreshAfter
+	t.Cleanup(func() { edgeRefusalRefreshAfter = refreshAfter })
+	maker := newTestMaker()
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+		t.Fatalf("EnsurePool() error = %v", err)
+	}
+	sandboxes := guestEdgeCredential(t, r, pool)
+	lease, err := r.AcquirePoolAgentClient(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := lease.Client.Transport.(edgeCredential)
+
+	// Answer one request through the held client's credential with status
+	// and, when agent, the agent's mark.
+	answer := func(status int, agent bool) {
+		t.Helper()
+		through := held
+		through.next = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			header := http.Header{}
+			if agent {
+				header.Set(workerapimodel.PoolAgentHeader, "1")
+			}
+			return &http.Response{StatusCode: status, Header: header, Body: http.NoBody, Request: req}, nil
+		})
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, held.scheme+"://"+held.host+"/healthz", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := through.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+	}
+	leased := func() machine.Credential {
+		t.Helper()
+		lease, err := r.AcquirePoolAgentClient(ctx, pool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lease.Client.Transport.(edgeCredential).credential
+	}
+
+	answer(http.StatusUnauthorized, true)
+	answer(http.StatusOK, false)
+	if leased().Token != held.credential.Token {
+		t.Fatal("a 401 the agent wrote replaced the server's credential")
+	}
+
+	// Refused just after it was asked for: kept, so a 401 from an agent too
+	// old to mark its own mints at most once a while.
+	answer(http.StatusUnauthorized, false)
+	if leased().Token != held.credential.Token {
+		t.Fatal("a credential refused within edgeRefusalRefreshAfter of its asking was replaced")
+	}
+
+	edgeRefusalRefreshAfter = 0
+	renewed := leased()
+	if renewed.Token == held.credential.Token {
+		t.Fatal("the edge refused the server's credential, and the next lease still carries it")
+	}
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+		t.Fatal(err)
+	}
+	if again := guestEdgeCredential(t, r, pool); again.Token == sandboxes.Token {
+		t.Fatal("the edge refused the server's credential, and the sandboxes' was not placed again")
+	}
+	if leased().Token != renewed.Token {
+		t.Fatal("the server's renewed credential was replaced again without a refusal")
+	}
+	// A request on the replaced client, refused late, says nothing of the
+	// credential held now.
+	answer(http.StatusUnauthorized, false)
+	if leased().Token != renewed.Token {
+		t.Fatal("a late refusal of the replaced credential replaced the renewed one")
 	}
 }
 
@@ -331,7 +487,7 @@ func TestEdgeClientClosesItsIdleConnections(t *testing.T) {
 
 func mustEdgeClient(t *testing.T, base *http.Transport, url string, credential machine.Credential) *http.Client {
 	t.Helper()
-	client, err := edgeHTTPClient(base, machine.Endpoint{URL: url, Credential: &credential})
+	client, err := edgeHTTPClient(base, machine.Endpoint{URL: url, Credential: &credential}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
