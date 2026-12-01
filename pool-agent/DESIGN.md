@@ -153,7 +153,17 @@ under the root are translated.
 From then on, the pool host reports scheduling status every 30s
 (`/pool-agent/{poolId}/status`). It sets `ready`, `schedulable`, and `degraded`
 booleans for control-plane scheduling, with available CPU, memory, and storage
-measured per report. Every report also declares the one
+measured per report. Each report checks that the host can still write its
+disk (`hostcheck.go`,
+[ADR 26-12-01-798](../docs/adr/26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md)
+§4). The check writes, fsyncs and removes a small file in the state root and
+in the project's data tree, because a filesystem whose journal aborted still
+reads as mounted `rw`. The check is bounded (10 s) and never runs twice at
+once. A full disk doesn't count as a failure. A host that fails the check
+reports `degraded`, not `schedulable`, and the condition
+`host: {status: failed, reason, since}`. Otherwise it reports
+`host: {status: ready}`. The agent stays `ready`, because it still answers,
+and the server repairs a host whose failure lasts. Every report also declares the one
 platform the pool hosts (`Bootstrap.HostedPlatform`, ADR 0145 §1): the OS
 the pool names for its sandboxes, which its provider writes into the bootstrap
 (`sandboxOs`), on the agent's own architecture, which on every driver is its

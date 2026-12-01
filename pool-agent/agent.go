@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -473,10 +474,23 @@ func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.R
 	if status.runtime != nil {
 		conditions["runtime"] = status.runtime
 	}
+	// The host's own disk is checked by a write, on every report, where the
+	// agent keeps its state and where its project's data is (ADR
+	// 26-12-01-798 §4).
+	host := newHostCheck(bootstrap.PoolID, root.Dir(), root.ProjectData(bootstrap.ProjectID))
 	// first marks the report sent at start, and only it (ADR 26-11-15-602
 	// §2): a first report that fails fails the start, so this process
 	// sends at most one that is accepted.
 	report := func(ctx context.Context, first bool) error {
+		// A host that cannot write its disk takes no new sandbox, and says
+		// why; the agent itself still answers, so it is ready. Checked
+		// before the report's own bound starts, which it does not share.
+		hostCondition, hostFailed := host.condition(time.Now())
+		if hostFailed {
+			logger.Warn("the pool's host cannot write its disk", "poolID", bootstrap.PoolID, "reason", hostCondition["reason"])
+		}
+		reported := maps.Clone(conditions)
+		reported["host"] = hostCondition
 		ctx, cancel := context.WithTimeout(ctx, statusReportTimeout)
 		defer cancel()
 		var cpus float64
@@ -498,15 +512,15 @@ func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.R
 			SentinelWebSocket:    true,
 			FirstReport:          first,
 			Ready:                true,
-			Schedulable:          status.schedulable,
-			Degraded:             false,
+			Schedulable:          status.schedulable && !hostFailed,
+			Degraded:             hostFailed,
 			AvailableCPUVCPUs:    cpus,
 			AvailableMemoryBytes: memory,
 			// Stat this project's own data tree. Its parent belongs to the pool
 			// container's root filesystem and would report the wrong backing
 			// filesystem.
 			AvailableStorageBytes: poolFreeStorageBytes(root.ProjectData(bootstrap.ProjectID)),
-			Conditions:            conditions,
+			Conditions:            reported,
 		})
 	}
 	if err := report(ctx, true); err != nil {
