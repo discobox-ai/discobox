@@ -289,11 +289,10 @@
   fingerprints GitHub publishes in cli/cli `docs/install_linux.md`, and a
   change to either moves both. NodeSource's key is pinned the same way:
   `NODESOURCE_APT_KEY_FINGERPRINT` here and the node feature's
-  `nodesource-repo.asc`, held together by
+  `nodesource-repo.gpg.key`, held together by
   `TestTheSandboxBaseShipsTheNodeTheFeatureWouldInstall`. Why: the keyring is
   served beside the packages it signs, and the feature still fetched it
-  unchecked after the image's copy was pinned (#1168), and again for
-  NodeSource (#1399).
+  unchecked after the image's copy was pinned (#1168).
 - A change to the sandbox base image (`dockerworker/sandbox-image`) is also
   a change to every archil machine's base, once `oci-base:pin` moves
   `discovm.DefaultOCIBase` to the release that ships it. Check it still boots

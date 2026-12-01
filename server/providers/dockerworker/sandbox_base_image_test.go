@@ -58,9 +58,9 @@ func TestTheSandboxBaseShipsTheNodeTheFeatureWouldInstall(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	line := regexp.MustCompile(`(?m)^line=(\d+)$`).FindSubmatch(install)
+	line := regexp.MustCompile(`(?m)^line=(\d+)\.x$`).FindSubmatch(install)
 	if line == nil {
-		t.Fatal("install-node.sh names no NodeSource line (line=<major>)")
+		t.Fatal("install-node.sh names no NodeSource line (line=<major>.x)")
 	}
 	if string(pin[2]) != string(line[1]) {
 		t.Errorf("the image's Node is %s.x and the node feature installs %s.x: move NODE_VERSION with install-node.sh", pin[2], line[1])
@@ -82,16 +82,16 @@ func TestTheSandboxBaseShipsTheNodeTheFeatureWouldInstall(t *testing.T) {
 	if fingerprint == nil {
 		t.Fatal("the sandbox base image's Dockerfile pins no NODESOURCE_APT_KEY_FINGERPRINT")
 	}
-	key, err := os.ReadFile(feature + "/nodesource-repo.asc")
+	key, err := os.ReadFile(feature + "/nodesource-repo.gpg.key")
 	if err != nil {
 		t.Fatal(err)
 	}
 	primaries, err := openPGPPrimaryFingerprints(key)
 	if err != nil {
-		t.Fatalf("read the node feature's nodesource-repo.asc: %v", err)
+		t.Fatalf("read the node feature's nodesource-repo.gpg.key: %v", err)
 	}
 	if strings.Join(primaries, " ") != string(fingerprint[1]) {
-		t.Errorf("the node feature's nodesource-repo.asc holds %v, and the image pins %s: move both together", primaries, fingerprint[1])
+		t.Errorf("the node feature's nodesource-repo.gpg.key holds %v, and the image pins %s: move both together", primaries, fingerprint[1])
 	}
 }
 

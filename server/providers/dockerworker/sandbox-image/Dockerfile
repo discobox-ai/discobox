@@ -209,7 +209,7 @@ RUN set -eux \
 # minimum; TestTheSandboxBaseShipsTheNodeTheFeatureWouldInstall holds both.
 # Move them together. NodeSource's key is served beside the packages it
 # signs, so it is held to its fingerprint, the key the feature ships its own
-# copy of (nodesource-repo.asc); the same test holds the two together. The
+# copy of (nodesource-repo.gpg.key); the same test holds the two together. The
 # source and key are build-time only: removed in the same layer, so a box's apt
 # reads no NodeSource.
 ARG NODE_VERSION=25.9.0-1nodesource1
