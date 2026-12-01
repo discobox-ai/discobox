@@ -12,7 +12,10 @@
 //	discobox-adr-index                   the whole index, as a Markdown table
 //	discobox-adr-index -status proposed  only ADRs whose status starts so
 //	discobox-adr-index -check            fail when an ADR has no readable
-//	                                     heading or Status line
+//	                                     heading or Status line, its heading's
+//	                                     ID is not its file's, two ADRs share
+//	                                     an ID, or a relative link in an ADR or
+//	                                     the README names a missing file
 package main
 
 import (
@@ -46,12 +49,14 @@ var (
 	statusLine = regexp.MustCompile(`^(?:- )?(?:\*\*Status\*\*:|\*\*Status:\*\*|Status:)\s*(.*)$`)
 	// datedID is the date scheme, whose heading must be `# <ID> — <Title>`.
 	datedID = regexp.MustCompile(`^[0-9]{2}-[0-9]{2}-[0-9]{2}-[0-9]{3}$`)
+	// link is an inline Markdown link's target, with any title after it.
+	link = regexp.MustCompile(`\]\(([^)\s]+)(?:\s+"[^"]*")?\)`)
 )
 
 func main() {
 	dir := flag.String("dir", "docs/adr", "the ADR directory")
 	status := flag.String("status", "", "list only ADRs whose status starts with this word (case-insensitive), e.g. proposed")
-	check := flag.Bool("check", false, "fail when an ADR has no readable heading or Status line, instead of printing the index")
+	check := flag.Bool("check", false, "fail when an ADR's heading, Status line, ID or links are wrong, instead of printing the index")
 	flag.Parse()
 
 	adrs, problems, err := load(*dir)
@@ -64,7 +69,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, p)
 		}
 		if len(problems) > 0 {
-			fmt.Fprintf(os.Stderr, "discobox-adr-index: %d ADR(s) the index cannot read; see docs/adr/README.md, Identifiers\n", len(problems))
+			fmt.Fprintf(os.Stderr, "discobox-adr-index: %d problem(s) in the ADRs; see docs/adr/README.md, Rules and Identifiers\n", len(problems))
 			os.Exit(1)
 		}
 		return
@@ -77,7 +82,8 @@ func main() {
 
 // load reads every ADR in dir, in ID order: the four-digit numbers first, then
 // the dated IDs in date order. A file it cannot fully read is still listed,
-// with what it could read, and named in problems.
+// with what it could read, and named in problems, as is an ID two files share
+// and a relative link, in an ADR or the README, to a file that is not there.
 func load(dir string) ([]adr, []string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -85,20 +91,32 @@ func load(dir string) ([]adr, []string, error) {
 	}
 	var adrs []adr
 	var problems []string
+	owner := map[string]string{}
 	for _, e := range entries {
 		name := e.Name()
-		if e.IsDir() || filepath.Ext(name) != ".md" || name == "README.md" {
+		if e.IsDir() || filepath.Ext(name) != ".md" {
 			continue
 		}
 		path := filepath.Join(dir, name)
+		body, err := os.ReadFile(path)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, target := range deadLinks(dir, string(body)) {
+			problems = append(problems, fmt.Sprintf("%s: the link to %s names a file that is not there", path, target))
+		}
+		if name == "README.md" {
+			continue
+		}
 		m := idPattern.FindStringSubmatch(name)
 		if m == nil {
 			problems = append(problems, fmt.Sprintf("%s: the file name does not start with an ADR ID (YY-MM-DD-RRR-<slug>.md)", path))
 			continue
 		}
-		body, err := os.ReadFile(path)
-		if err != nil {
-			return nil, nil, err
+		if first, ok := owner[m[1]]; ok {
+			problems = append(problems, fmt.Sprintf("%s: ADR %s is also %s", path, m[1], first))
+		} else {
+			owner[m[1]] = name
 		}
 		a, faults := parse(m[1], name, string(body))
 		for _, f := range faults {
@@ -127,8 +145,13 @@ func parse(id, file, body string) (adr, []string) {
 		faults = append(faults, "no `# <ID> — <Title>` heading")
 	} else {
 		h := strings.TrimSpace(strings.TrimPrefix(lines[heading], "# "))
-		if datedID.MatchString(id) && !strings.HasPrefix(h, id+" — ") {
+		switch m := headingPrefix.FindStringSubmatch(h); {
+		case datedID.MatchString(id) && !strings.HasPrefix(h, id+" — "):
 			faults = append(faults, fmt.Sprintf("the heading is not `# %s — <Title>`", id))
+		case m == nil:
+			faults = append(faults, fmt.Sprintf("the heading does not start with the ADR's ID, %s", id))
+		case m[1] != id:
+			faults = append(faults, fmt.Sprintf("the heading's ID %s is not the file's, %s", m[1], id))
 		}
 		a.Title = headingPrefix.ReplaceAllString(h, "")
 	}
@@ -154,6 +177,33 @@ func parse(id, file, body string) (adr, []string) {
 		faults = append(faults, "no `- **Status**: …` line before its first section")
 	}
 	return a, faults
+}
+
+// deadLinks returns each relative link target in body, outside fenced code,
+// that names no file or directory when read from dir. Web, mail and in-page
+// links are not followed.
+func deadLinks(dir, body string) []string {
+	var dead []string
+	fenced := false
+	for _, l := range strings.Split(body, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "```") {
+			fenced = !fenced
+			continue
+		}
+		if fenced {
+			continue
+		}
+		for _, m := range link.FindAllStringSubmatch(l, -1) {
+			target, _, _ := strings.Cut(m[1], "#")
+			if target == "" || strings.Contains(target, ":") {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(target))); err != nil {
+				dead = append(dead, m[1])
+			}
+		}
+	}
+	return dead
 }
 
 // filter keeps the ADRs whose status starts with the word given, ignoring

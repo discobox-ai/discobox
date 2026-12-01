@@ -112,3 +112,41 @@ func TestRepositoryADRsAreReadable(t *testing.T) {
 		t.Error(p)
 	}
 }
+
+func TestLoadNamesWrongIDsAndDeadLinks(t *testing.T) {
+	dir := writeADRs(t, map[string]string{
+		"README.md": "# ADRs\n\nSee [0001](0001-first.md), [gone](0009-gone.md), " +
+			"[web](https://example.com/x.md) and [here](#rules).\n",
+		"0001-first.md": "# 0001 — First\n\n- **Status**: Accepted\n\n" +
+			"Links [second](0002-second.md#2-why), [up](../) and [titled](0002-second.md \"Second\").\n" +
+			"```\n[not a link](missing-in-code.md)\n```\n",
+		"0002-second.md":      "# 0003 — Second\n\n- **Status**: Accepted\n\nA [dead](../../moved) link.\n",
+		"0002-also-second.md": "# 0002 — Also second\n\n- **Status**: Accepted\n",
+		"0004-no-id.md":       "# No ID\n\n- **Status**: Accepted\n",
+	})
+	_, problems, err := load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"README.md: the link to 0009-gone.md names a file that is not there",
+		"0002-second.md: the heading's ID 0003 is not the file's, 0002",
+		"0002-second.md: the link to ../../moved names a file that is not there",
+		"0002-second.md: ADR 0002 is also 0002-also-second.md",
+		"0004-no-id.md: the heading does not start with the ADR's ID, 0004",
+	}
+	for _, w := range want {
+		found := false
+		for _, p := range problems {
+			if strings.HasSuffix(p, w) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("no problem %q in %q", w, problems)
+		}
+	}
+	if len(problems) != len(want) {
+		t.Errorf("got %d problems, want %d: %q", len(problems), len(want), problems)
+	}
+}
