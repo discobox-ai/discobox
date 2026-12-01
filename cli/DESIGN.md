@@ -1857,7 +1857,9 @@ session, `pkg/execstream/client`.
 
 ## Port Forwarding (ADR 0049)
 
-`discobox proxy` holds a local port open for every port a sandbox is listening on.
+`discobox proxy` holds a local port open for every port a sandbox reports: those
+its user's processes listen on, and those a service declares (ADR 0076) — a
+root-held port is forwarded only when declared or named with `--port`.
 The mechanics are `internal/portforward`, which knows nothing about sandboxes:
 it is given a `Dialer` and a set of `Target`s, and owns picking local ports,
 accepting, splicing, and reporting. `internal/cli/proxy.go` supplies the two
