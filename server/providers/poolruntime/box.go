@@ -338,7 +338,13 @@ func PlaceBoxFiles(ctx context.Context, guest machine.Guest, files ...BoxFile) e
 	if err != nil {
 		return err
 	}
-	return provisioner.Place(ctx, guest, "/", tree)
+	if err := provisioner.Place(ctx, guest, "/", tree); err != nil {
+		if cause := filesystemFailure(err.Error()); cause != "" {
+			return fmt.Errorf("%s: %w", cause, err)
+		}
+		return err
+	}
+	return nil
 }
 
 // unitsError is the units step's failure: ErrPoolSlotDraining for a refusal
@@ -381,12 +387,34 @@ func HandOverFailure(err error) error {
 }
 
 // provisionError names what failed with what the command wrote last, which
-// is where it says why.
+// is where it says why, and before it a filesystem that failed under it
+// (filesystemFailure), which the tool's own words seldom name.
 func provisionError(what string, result provisioner.Result, err error) error {
-	if out := strings.TrimSpace(string(result.Stderr)); out != "" {
-		return fmt.Errorf("%s: %w: %s", what, err, lastLines(out, 20))
+	out := lastLines(strings.TrimSpace(string(result.Stderr)), 20)
+	if cause := filesystemFailure(err.Error() + "\n" + out); cause != "" {
+		what += ": " + cause
+	}
+	if out != "" {
+		return fmt.Errorf("%s: %w: %s", what, err, out)
 	}
 	return fmt.Errorf("%s: %w", what, err)
+}
+
+// filesystemFailure names a filesystem of the pool's box that failed under
+// a step, from the kernel's words for EROFS and EIO in what the error shows
+// (ADR 26-12-01-848 §4): a tool on a read-only root says what it could not
+// do (tar's "File exists"), and its exit carries no errno. It says only what
+// the text shows, a filesystem and not which one, since a pool's box is a
+// machine or a container with bind-mounted trees. Empty when the text shows
+// neither.
+func filesystemFailure(text string) string {
+	switch {
+	case strings.Contains(text, "Read-only file system"):
+		return "a filesystem in the pool's box is read-only"
+	case strings.Contains(text, "Input/output error"):
+		return "a filesystem in the pool's box fails with I/O errors"
+	}
+	return ""
 }
 
 func lastLines(s string, n int) string {

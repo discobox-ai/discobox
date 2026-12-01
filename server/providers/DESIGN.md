@@ -428,7 +428,12 @@ drains the old (ADR 26-11-26-536; see
 [pool-agent](../../pool-agent/DESIGN.md#handing-over)). A Docker pool's moved
 outbound routing then restarts its builder (`RestartPoolBuilder`). What else a provider places for its agent
 — a disco-vm driver's provisioning key — goes in first
-(`poolruntime.PlaceBoxFiles`); see [discovm](discovm/DESIGN.md).
+(`poolruntime.PlaceBoxFiles`); see [discovm](discovm/DESIGN.md). A step of
+either that fails on a filesystem gone read-only, or failing with I/O
+errors, names that before the tool's own words (`filesystemFailure`, matched
+on the kernel's text in what the error shows, the only thing that crosses the
+guest boundary; ADR 26-12-01-848 §4). It names a filesystem, not the root: a
+Docker pool's state trees are bind mounts.
 
 ## Development Image Convergence
 
