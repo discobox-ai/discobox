@@ -609,7 +609,8 @@ change of its own, made after that release's first point release.
   pin or a PPA, a source other than the list and the three third-party
   repositories (Docker's, GitHub CLI's, and NodeSource's, which the layer that
   writes it also removes), or a copy of the list's setup that differs from the
-  others.
+  others, or an `apt-get update` or `install` that does not go through
+  `apt-get-retry`.
 - **No snapshot.** A rebuild installs the newest packages in the release's
   pockets, so a security fix, the guest kernel's included, reaches the next
   build without a bump, and a scheduled build proves what a release would
@@ -628,6 +629,28 @@ change of its own, made after that release's first point release.
   apt falls back per file. HTTP requests have a five-second inactivity
   timeout, and apt can retry a failed fetch up to five times. Build steps log
   the configured mirrors before updating indexes.
+- **apt steps retry** (#1753). The setup block also writes
+  `/usr/local/sbin/apt-get-retry`, and every stage's apt step past it runs
+  `apt-get-retry update` and `apt-get-retry install`, never a bare `apt-get`.
+  Per-file fallback misses two failures: a mirror that is down costs every
+  file its timeouts and retries before apt moves on, and a mirror mid-sync
+  serves an index that does not match the `InRelease` another host served.
+  So each attempt reads only the mirrors that serve the release's `InRelease`
+  within five seconds (all of them, should none), and turns them one place
+  per earlier attempt, so a retry reads `InRelease` and its indexes from
+  another host. That attempt's `apt-get` is bounded at 150 seconds (and
+  killed 10 seconds after), up to three attempts, 10 then 20 seconds apart.
+  An update runs with `--error-on=any`, since a plain one exits 0 having
+  fetched no index at all. An install retries only its `--download-only`
+  half, keeping what an earlier attempt fetched, then installs once from the
+  cache against the list as written, so a timeout never interrupts dpkg. The
+  sandbox base's largest download, 170 MB, has taken 85 s from a healthy
+  mirror; a slower mirror that hits the bound loses nothing, since the next
+  attempt keeps what it fetched and starts on another mirror. One call whose
+  attempts all fail gives up within 3 × (15 s of probes + 160 s) + 30 s,
+  about nine and a quarter minutes, with every attempt's mirror order and
+  status in the log; a step makes two calls (update, then install), so it
+  can take twice that before it fails.
 - **Bumping the image** is `go tool task ubuntu:bump` (`TAG=` names one;
   by default the newest dated resolute image). It moves only what apt would
   otherwise upgrade on top of. Then rebuild and verify what it moves: the
@@ -636,7 +659,9 @@ change of its own, made after that release's first point release.
   too.
 - **Boxes keep the same sources.** The sandbox base and the guest are built
   with the mirror list and keep it, so a box's own `apt`, and every feature
-  provisioned onto it, use the same ordered mirrors.
+  provisioned onto it, use the same ordered mirrors. They carry
+  `apt-get-retry` too, but nothing in a box calls it: provisioning runs
+  `apt-get` itself.
   A box on another provider's image keeps that image's sources.
 - **Docker** is Docker CE from Docker's resolute suite, not Ubuntu's
   `docker.io`, in the sandbox base and in the pool VM guest, so a pool's

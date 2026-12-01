@@ -202,9 +202,15 @@ check() {
       /[Tt]rusted(: | *=)|allow-insecure|allow-unauthenticated|AllowInsecureRepositories|AllowDowngradeToInsecure|AllowWeakRepositories/ {
         printf "%s:%d: an apt source trusted without its signature: %s\n", FILENAME, FNR, $0
       }
-      /apt-get (update|install)/ && !listed {
+      # The setup block writes apt-get-retry, and every apt step past it reads
+      # the network through it, so a mirror that is down or mid-sync costs a
+      # retry rather than the build (#1753).
+      !block && /apt-get-retry (update|install)/ && !listed {
         printf "%s:%d: apt-get before the stage writes the mirror list\n", FILENAME, FNR
         listed = 1
+      }
+      !block && /apt-get (update|install)/ {
+        printf "%s:%d: apt-get update or install outside apt-get-retry: %s\n", FILENAME, FNR, $0
       }
       /(^|[^A-Za-z_])(sid|trixie|bookworm|forky|noble|jammy|focal|oracular|plucky|questing|stonking)([^A-Za-z_-]|$)/ {
         printf "%s:%d: names a release other than resolute: %s\n", FILENAME, FNR, $0

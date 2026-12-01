@@ -462,6 +462,13 @@ Global review expectations:
   taught to refuse it in the same change. Its first version accepted a stage
   that wrote an https list with `Trusted: yes` outside the block, because any
   mention of the list's path counted as the setup.
+- `apt-get-retry` is written by that shared block and rewrites the mirror
+  list for each attempt, putting it back before it exits; it reorders or
+  leaves out entries and never adds one. Keep it that way, and keep its
+  lines free of single quotes (each is one `printf` argument). A stage's apt
+  step runs `apt-get-retry update` or `install`, never a bare `apt-get`: the
+  check refuses one, because a mirror mid-sync or down fails a bare one
+  (#1753).
 - `internal/filelock` locks byte 0 and nothing else on Windows, and keeps
   the holder's record past it (`recordOffset`). Every earlier holder locks
   byte 0, so another range stops excluding them, and a Windows range lock
