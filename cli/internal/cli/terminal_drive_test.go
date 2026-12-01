@@ -124,6 +124,33 @@ func TestCapturePrintsEveryRowUnlessTrimmed(t *testing.T) {
 	}
 }
 
+// A misspelled keyword is refused, naming the keyword it is close to, rather
+// than waited on as a hook no harness emits until --for runs out.
+func TestParseWaitUntilRefusesAMisspelledKeyword(t *testing.T) {
+	for _, tc := range []struct{ value, want string }{
+		{"exited", "exit"},
+		{"finishd", "finished"},
+		{"finishedd", "finished"},
+		{"blokced", "blocked"},
+		{"idel", "idle"},
+		{"idel=10s", "idle=10s"},
+		{"Idle=10s", "idle=10s"},
+		{"idle:10s", "idle=10s"},
+		{"blokced:permission", "blocked:permission"},
+		{"blocked=question", "blocked:question"},
+		{"exited:now", "exit"},
+	} {
+		until, err := parseWaitUntil([]string{tc.value})
+		if err == nil {
+			t.Errorf("--until %s: accepted as hooks %q, want it refused as a misspelling of %q", tc.value, until.hooks, tc.want)
+			continue
+		}
+		if !strings.Contains(err.Error(), `"`+tc.want+`"`) {
+			t.Errorf("--until %s: err = %v, want it to suggest %q", tc.value, err, tc.want)
+		}
+	}
+}
+
 func TestParseWaitUntil(t *testing.T) {
 	for _, tc := range []struct {
 		untils  []string
@@ -143,6 +170,8 @@ func TestParseWaitUntil(t *testing.T) {
 		{untils: []string{"idle=1.5s"}, err: "whole number of seconds"},
 		{untils: []string{"idle=0s"}, err: "whole number of seconds"},
 		{untils: []string{"hook:"}, err: "names no hook"},
+		{untils: []string{"Exit"}, err: `did you mean "exit"? (hook:Exit for a hook of that name)`},
+		{untils: []string{"hook:exited", "quit", "SessionEnd", "idleness", "Stop"}, hooks: `["exited","quit","SessionEnd","idleness","Stop"]`},
 	} {
 		until, err := parseWaitUntil(tc.untils)
 		if tc.err != "" {

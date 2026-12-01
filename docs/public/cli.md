@@ -6792,7 +6792,8 @@ UNTIL is one of:
   idle[=DURATION]  no output or input for DURATION (default 5s)
   exit             the terminal's program exited
   HOOK             a harness hook, such as Stop or Notification (hook:NAME
-                   for a hook named like one of the words above)
+                   for a hook named like one of the words above; a word a
+                   letter or two from one of them is refused as a typo)
 
 blocked and finished are what the agent reports of itself; a harness that
 reports nothing is waited on by a HOOK, idle or exit. Repeat --until to wait

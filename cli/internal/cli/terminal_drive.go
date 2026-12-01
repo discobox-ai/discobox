@@ -243,7 +243,8 @@ var blockedKinds = []string{"permission", "question", "auth"}
 
 // parseWaitUntil reads each --until: blocked[:KIND], finished, idle[=DURATION],
 // exit, or a hook by name, hook:NAME for one named like a keyword
-// (ADR 26-11-04-204 §3).
+// (ADR 26-11-04-204 §3). A word that looks like a misspelled keyword is
+// refused rather than waited on as a hook (nearWaitKeyword).
 func parseWaitUntil(values []string) (waitUntil, error) {
 	var until waitUntil
 	if len(values) == 0 {
@@ -285,15 +286,83 @@ func parseWaitUntil(values []string) (waitUntil, error) {
 			}
 		case value == "exit":
 			until.exit = true
-		default:
+		case strings.HasPrefix(value, "hook:"):
 			hook := strings.TrimPrefix(value, "hook:")
 			if hook == "" {
 				return until, fmt.Errorf("--until %s names no hook", value)
 			}
 			until.hooks = append(until.hooks, hook)
+		default:
+			if suggestion, ok := nearWaitKeyword(value); ok {
+				return until, fmt.Errorf("unknown --until %q; did you mean %q? (hook:%s for a hook of that name)", value, suggestion, value)
+			}
+			until.hooks = append(until.hooks, value)
 		}
 	}
 	return until, nil
+}
+
+// waitKeywords are the --until words that are not hook names.
+var waitKeywords = []string{"blocked", "finished", "idle", "exit"}
+
+// nearWaitKeyword reports the --until a hook-name word is most likely a
+// misspelling of. The word, or its part before a ":" or "=" (blocked:KIND,
+// idle=DURATION), is one edit (a letter added, dropped, changed or two
+// swapped) from a keyword, or the keyword with up to two letters added after
+// it ("exited"), ignoring case. A hook no harness emits never fires, so a
+// misspelled keyword read as one would wait until --for runs out; a real hook
+// named like this is still written hook:NAME, as one named like a keyword is.
+func nearWaitKeyword(word string) (string, bool) {
+	head, rest, hasArgument := strings.Cut(word, ":")
+	if eq := strings.IndexByte(word, '='); eq >= 0 && (!hasArgument || eq < len(head)) {
+		head, rest, hasArgument = word[:eq], word[eq+1:], true
+	}
+	lower := strings.ToLower(head)
+	for _, keyword := range waitKeywords {
+		extra, isPrefix := strings.CutPrefix(lower, keyword)
+		if osaDistance(lower, keyword) > 1 && (!isPrefix || len(extra) > 2) {
+			continue
+		}
+		switch {
+		case !hasArgument:
+			return keyword, true
+		case keyword == "blocked":
+			return "blocked:" + rest, true
+		case keyword == "idle":
+			return "idle=" + rest, true
+		default:
+			return keyword, true
+		}
+	}
+	return "", false
+}
+
+// osaDistance is the optimal string alignment distance between a and b: the
+// fewest single-byte insertions, deletions, substitutions and adjacent
+// transpositions that turn one into the other.
+func osaDistance(a, b string) int {
+	// rows[i][j] is the distance between a[:i] and b[:j].
+	rows := make([][]int, len(a)+1)
+	for i := range rows {
+		rows[i] = make([]int, len(b)+1)
+		rows[i][0] = i
+	}
+	for j := range rows[0] {
+		rows[0][j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		for j := 1; j <= len(b); j++ {
+			cost := 1
+			if a[i-1] == b[j-1] {
+				cost = 0
+			}
+			rows[i][j] = min(rows[i-1][j]+1, rows[i][j-1]+1, rows[i-1][j-1]+cost)
+			if i > 1 && j > 1 && a[i-1] == b[j-2] && a[i-2] == b[j-1] {
+				rows[i][j] = min(rows[i][j], rows[i-2][j-2]+1)
+			}
+		}
+	}
+	return rows[len(a)][len(b)]
 }
 
 func (a *App) newWaitCommand() *cobra.Command {
@@ -311,7 +380,8 @@ UNTIL is one of:
   idle[=DURATION]  no output or input for DURATION (default 5s)
   exit             the terminal's program exited
   HOOK             a harness hook, such as Stop or Notification (hook:NAME
-                   for a hook named like one of the words above)
+                   for a hook named like one of the words above; a word a
+                   letter or two from one of them is refused as a typo)
 
 blocked and finished are what the agent reports of itself; a harness that
 reports nothing is waited on by a HOOK, idle or exit. Repeat --until to wait

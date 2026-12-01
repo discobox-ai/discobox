@@ -2046,7 +2046,11 @@ take `DISCOBOX` first and always — none picks a box — and the terminal by
 - `wait --until` reads `blocked[:KIND]` and `finished` as OSC 7501 states for
   the route (`finished` is `idle`, `done` or `error`), `idle[=D]` as quiet,
   `exit`, and anything else as a hook (`hook:NAME` past a keyword)
-  (`parseWaitUntil`). Its first call counts from the terminal's last input
+  (`parseWaitUntil`). A word that looks like a misspelled keyword (it, or its
+  part before a `:` or `=`, one edit from a keyword or the keyword with up to
+  two letters added, ignoring case: `nearWaitKeyword`) is refused with the keyword it suggests, since a hook no
+  harness emits would wait out `--for`; a real hook named so is written
+  `hook:NAME`. Its first call counts from the terminal's last input
   (`fromLastInput`) unless `--after` names a point; one that runs out its 60s
   is made again from the resume point it answered, until something holds or
   `--for` passes (exit 124). It prints what held as `--until` would write it,
