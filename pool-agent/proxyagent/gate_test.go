@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/poolauth"
+	"github.com/discobox-ai/discobox/pkg/requestprogress"
 	"github.com/discobox-ai/discobox/proxy"
 )
 
@@ -218,5 +219,70 @@ func TestFileGateDoesNotInheritOrdinaryClientTimeout(t *testing.T) {
 	data, err := io.ReadAll(admitted.Response.Body)
 	if err != nil || string(data) != "xxxxx" {
 		t.Fatalf("progressing body truncated: %q %v", data, err)
+	}
+}
+
+// A repair (or any call the control plane answers only once a rebuild lands)
+// that is still reporting progress is not cut off by the ordinary request
+// timeout: the control plane is working, and cutting it reads to the sandbox
+// as a failure the control plane never had.
+func TestGateDoesNotCutAProgressingRepairAtTheOrdinaryTimeout(t *testing.T) {
+	root := withTestRoot(t)
+	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		for range 5 {
+			w.Header().Set(requestprogress.Header, "rebuilding")
+			w.WriteHeader(http.StatusProcessing)
+			time.Sleep(10 * time.Millisecond)
+		}
+		w.Header().Del(requestprogress.Header)
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, `{"id":"child"}`)
+	}))
+	defer controlPlane.Close()
+	if err := WriteResolveContext(root, testProjectID, testPoolID, controlPlane.URL, "pool-token"); err != nil {
+		t.Fatal(err)
+	}
+	resolver := newSecretResolver(root, testProjectID, testPoolID)
+	resolver.gateClient.Timeout = 15 * time.Millisecond
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://"+GateHost+"/projects/default/sandboxes/child/repair", nil)
+	admitted, err := resolver.Gate(t.Context(), proxy.SecretGateRequest{ClientID: "lead", Request: req})
+	if err != nil {
+		t.Fatalf("repair cut off while the control plane was still reporting progress: %v", err)
+	}
+	defer admitted.Response.Body.Close()
+	if admitted.Response.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want the control plane's 200", admitted.Response.StatusCode)
+	}
+}
+
+// Progress renews a call; silence still ends it. A control plane that sends
+// nothing for the window is cut off there, with the reason said.
+func TestGateCutsACallTheControlPlaneFallsSilentOn(t *testing.T) {
+	root := withTestRoot(t)
+	release := make(chan struct{})
+	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(requestprogress.Header, "rebuilding")
+		w.WriteHeader(http.StatusProcessing)
+		<-release
+	}))
+	defer controlPlane.Close()
+	defer close(release)
+	if err := WriteResolveContext(root, testProjectID, testPoolID, controlPlane.URL, "pool-token"); err != nil {
+		t.Fatal(err)
+	}
+	resolver := newSecretResolver(root, testProjectID, testPoolID)
+	resolver.gateClient.Timeout = 30 * time.Millisecond
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://"+GateHost+"/projects/default/sandboxes/child/repair", nil)
+	start := time.Now()
+	admitted, err := resolver.Gate(t.Context(), proxy.SecretGateRequest{ClientID: "lead", Request: req})
+	if err == nil {
+		admitted.Response.Body.Close()
+		t.Fatal("a call the control plane fell silent on was answered")
+	}
+	if !strings.Contains(err.Error(), "the discobox API sent nothing for 30ms") {
+		t.Fatalf("err = %v, want the silence named", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("cut off after %s, want about the window", elapsed)
 	}
 }

@@ -38,6 +38,12 @@
   Each new kind of such route gets a key of its own (`websocketRoutes`): one
   moved into a key an older agent already reads is read there without the
   field, as wide as if it had stayed in the lists.
+- Keep `pkg/requestprogress`'s heartbeat well inside `gateHTTPTimeout`. A
+  call the control plane answers only once its work lands (repair, purge, a
+  start's wait) is kept open through the gate by nothing but those repeated
+  `102`s; a heartbeat at or above the window, or a window lowered below it,
+  cuts every slow repair from inside a sandbox again (#1848). The two live in
+  different modules and nothing but this note ties them.
 - `gateResponseBody` returns the control plane's read error as it is, never
   `io.EOF` in its place. The sandbox's leg is chunked whatever the control
   plane sent, so that error is the only thing that makes the pool proxy abort

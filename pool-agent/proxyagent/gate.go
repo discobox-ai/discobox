@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/poolauth"
+	"github.com/discobox-ai/discobox/pkg/requestprogress"
 	"github.com/discobox-ai/discobox/pkg/wire"
 	"github.com/discobox-ai/discobox/proxy"
 )
@@ -21,12 +22,19 @@ import (
 // The gate: a sandbox's calls to the discobox API, which the proxy never sends
 // to the internet and hands here instead (ADR 0140 §2).
 
-// gateHTTPTimeout bounds one forwarded call, its body included. It is longer
-// than a resolve's, because it is the sandbox's own call to the API rather
-// than a lookup on the way to somewhere else. A sandbox reading the event
-// stream through here is cut off at it, so the discobox-box monitor holds the
-// stream for less (its maxHold, sandbox-agent/monitors/discoboxbox): lowering
-// this below that cuts every run short.
+// gateHTTPTimeout bounds how long one forwarded call, its body included, may
+// go without a sign of life from the control plane. It is longer than a
+// resolve's, because it is the sandbox's own call to the API rather than a
+// lookup on the way to somewhere else. A sandbox reading the event stream
+// through here is cut off at it, so the discobox-box monitor holds the stream
+// for less (its maxHold, sandbox-agent/monitors/discoboxbox): lowering this
+// below that cuts every run short.
+//
+// A call the control plane answers only once its work lands (a repair's
+// rebuild, a purge, a start's wait) reports progress meanwhile as 102
+// Processing, on a heartbeat inside this window (pkg/requestprogress), and
+// each one renews it: the call is cut off only when the control plane falls
+// silent, never because the work is slow.
 const gateHTTPTimeout = 2 * time.Minute
 
 // Only connection establishment is retried: the request body has not been
@@ -72,17 +80,25 @@ func (r *secretResolver) Gate(ctx context.Context, req proxy.SecretGateRequest) 
 		out.Header.Del(name)
 	}
 	out.ContentLength = in.ContentLength
+	// Every call is bounded by its lifetime rather than the client's overall
+	// timeout: a 102 from the control plane renews it, and a stream's traffic
+	// renews it too. A stream gets the full window; an ordinary call, the
+	// client's own bound, so that it stays the one place to set it.
 	stream := gateStream(in)
 	client := r.gateClient
-	var lifetime *gateLifetime
+	window := client.Timeout
 	if stream {
+		window = gateHTTPTimeout
+	}
+	var lifetime *gateLifetime
+	if window > 0 {
 		copyClient := *client
 		copyClient.Timeout = 0
 		client = &copyClient
-		streamCtx, cancel := context.WithCancel(ctx)
-		lifetime = &gateLifetime{cancel: cancel}
-		lifetime.timer = time.AfterFunc(gateHTTPTimeout, cancel)
-		out = out.WithContext(streamCtx)
+		lifetime = newGateLifetime(ctx, window)
+		out = out.WithContext(requestprogress.Observe(lifetime.ctx, func(string) { lifetime.touch() }))
+	}
+	if stream {
 		if out.Body != nil {
 			out.Body = &gateBody{ReadCloser: out.Body, lifetime: lifetime}
 		}
@@ -105,13 +121,18 @@ func (r *secretResolver) Gate(ctx context.Context, req proxy.SecretGateRequest) 
 		}
 		return proxy.SecretGateAdmission{}, err
 	}
-	if lifetime != nil {
+	switch {
+	case stream:
 		lifetime.touch()
 		if rw, ok := resp.Body.(io.ReadWriteCloser); ok && resp.StatusCode == http.StatusSwitchingProtocols {
 			resp.Body = &gateDuplex{rw, lifetime}
 		} else {
 			resp.Body = &gateResponseBody{gateBody{resp.Body, lifetime}}
 		}
+	case lifetime != nil:
+		// An ordinary call's body is bounded by what is left of its window:
+		// reading it does not renew the lifetime, closing it ends it.
+		resp.Body = &gateOrdinaryBody{resp.Body, lifetime}
 	}
 	return proxy.SecretGateAdmission{Response: resp}, nil
 }
@@ -184,8 +205,9 @@ func gateDialContext(dial func(context.Context, string, string) (net.Conn, error
 	}
 }
 
-// Only the files transfer and exec attach routes receive a progress-based
-// lifetime. All other API calls keep the ordinary bounded request timeout.
+// Only the files transfer and exec attach routes have their traffic renew
+// their lifetime. Every other API call is renewed only by the control plane's
+// progress responses.
 func gateStream(r *http.Request) bool {
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	if len(parts) > 0 && parts[0] == "api" {
@@ -203,18 +225,36 @@ func gateStream(r *http.Request) bool {
 	return len(parts) == 7 && parts[4] == "execs" && parts[6] == "attach" && (r.Method == http.MethodGet || r.Method == http.MethodPost)
 }
 
+// gateLifetime cancels a forwarded call once it has gone a window without a
+// sign of life.
 type gateLifetime struct {
+	ctx    context.Context
+	window time.Duration
 	mu     sync.Mutex
 	timer  *time.Timer
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 	closed bool
+}
+
+// errGateSilent is why a call is cut off: the control plane went quiet.
+type errGateSilent time.Duration
+
+func (e errGateSilent) Error() string {
+	return fmt.Sprintf("the discobox API sent nothing for %s", time.Duration(e))
+}
+
+func newGateLifetime(parent context.Context, window time.Duration) *gateLifetime {
+	ctx, cancel := context.WithCancelCause(parent)
+	l := &gateLifetime{ctx: ctx, window: window, cancel: cancel}
+	l.timer = time.AfterFunc(window, func() { cancel(errGateSilent(window)) })
+	return l
 }
 
 func (l *gateLifetime) touch() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !l.closed {
-		l.timer.Reset(gateHTTPTimeout)
+		l.timer.Reset(l.window)
 	}
 }
 func (l *gateLifetime) close() {
@@ -223,9 +263,16 @@ func (l *gateLifetime) close() {
 	if !l.closed {
 		l.closed = true
 		l.timer.Stop()
-		l.cancel()
+		l.cancel(context.Canceled)
 	}
 }
+
+type gateOrdinaryBody struct {
+	io.ReadCloser
+	lifetime *gateLifetime
+}
+
+func (b *gateOrdinaryBody) Close() error { b.lifetime.close(); return b.ReadCloser.Close() }
 
 type gateBody struct {
 	io.ReadCloser
