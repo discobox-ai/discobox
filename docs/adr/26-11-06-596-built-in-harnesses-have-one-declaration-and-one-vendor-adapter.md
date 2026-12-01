@@ -6,6 +6,11 @@
   Amended before anything shipped against it, 2026-11-18, at the owner's
   direction: the adapter and the shared runtime are TypeScript, compiled to
   ES modules at staging (§1, §3).
+  Amended again before anything shipped, 2026-12-01, at the owner's
+  direction: the adapter is a set of capability interfaces with required
+  methods, and a credential document's facts are declared (§3); built-ins
+  install under their own id, per
+  [26-12-01-878](26-12-01-878-a-built-in-harness-installs-under-its-own-id-and-names-its-run-command.md).
 - **Issue**: [#745](https://github.com/discobox-ai/discobox/issues/745)
 
 ## Context
@@ -159,6 +164,34 @@ its owned-entry IDs, active-account rules and crash journal; omp keeps its nativ
 identity and guard. Live database processes still defer handoff until stopped.
 The framework owns guard/lock/retry orchestration; vendor adapters own the native
 command and document semantics. Diagnostics remain value-free.
+
+*Amendment (2026-12-01, before anything shipped).* The adapter as first
+built was one interface of about thirty optional operations, each a seam in
+the runtime's own capture transaction, and a separate list said which a
+declaration required. It preserved behaviour, but neither a reader nor the
+type checker could tell from it what a harness must implement. Instead:
+
+- **The adapter is capabilities, each with required methods.** Credentials,
+  a native store, local state, system-layer trust, sessions and settings are
+  separate interfaces, present exactly when the declaration selects them
+  (credentials when capture is declared, a native store when the store is
+  native, and so on). A capability's own methods are required; the few
+  optional ones are refinements with a stated default, such as which field
+  of a login is its token.
+- **Facts about a credential document are declared, not coded.** Whether a
+  missing document means signed out, whether it holds one login at a time,
+  whether handoff retires a login rather than replacing it, and what an
+  absent delivered document reads as are fields of the declaration's store.
+- **Every credential document is handled alike.** The documents a harness
+  keeps logins in are capture's credential files. The store's own comes
+  first; another one (Claude Code's `.claude.json`) is shared with the CLI's
+  other state. The runtime reads, delivers, reconsiders and hands off each
+  the same way, so no adapter carries a second-document path of its own.
+- **The runtime owns the planning machinery.** Secret names, keeping a login
+  that still holds its delivered sentinel, a renewable OAuth secret and its
+  delivered placeholders, and the notice for a login nothing renews are
+  shared helpers. A provider store's adapter decides only which of its logins
+  is which secret.
 
 Hook wiring similarly shares installation and publication, not an invented SDK.
 Command hooks use generated command configuration; SDK hooks retain a thin
