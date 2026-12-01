@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -217,6 +219,69 @@ func TestShimWaitOutlivesTheServerWriteTimeout(t *testing.T) {
 	}
 	if elapsed := time.Since(began); elapsed < shimWriteTimeout {
 		t.Fatalf("answered after %v, which did not outlast the %v write timeout", elapsed, shimWriteTimeout)
+	}
+
+	cancel()
+	if err := <-errCh; err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatalf("run shim: %v", err)
+	}
+}
+
+// primaryRunCommand makes this test binary the primary runner
+// (`discobox-primary-run`), as the agent's binary is under that name.
+const primaryRunCommand = "primary-run"
+
+// A harness typed into the terminal's login shell that exits before it reports
+// anything leaves the shell at its prompt. Run under the primary runner, as
+// every Linux primary harness is, its exit is reported as the program's error,
+// so a wait for the program to finish ends on it, naming its status, rather
+// than holding until its timeout with nothing ever reported (#1889). This is
+// the shim's part, counting from before the start; that the wait route counts
+// from there too, for a terminal never sent input, is
+// server.TestWaitFromLastInputFindsAHarnessThatEndedBeforeIt.
+func TestShimWaitEndsWhenTheStartupCommandExitsAtStart(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not available")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := shimDir(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	socketPath := filepath.Join(dir, "shim.sock")
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- RunShim(ctx, ShimConfig{
+			ExecID:         "exec_startup_exits",
+			Command:        []string{"bash", "--norc", "--noprofile", "-i"},
+			StartupCommand: []string{self, primaryRunCommand, dir, "sh", "-c", "echo 'error: unknown option' >&2; exit 1"},
+			Workdir:        dir,
+			SocketPath:     socketPath,
+			RuntimePath:    filepath.Join(dir, "runtime.json"),
+			Logs:           newFakeLogSink(),
+			Rows:           10,
+			Cols:           80,
+			TTY:            true,
+		})
+	}()
+	conn, err := shimproxy.Dial(ctx, socketPath, 5*time.Second)
+	if err != nil {
+		t.Fatalf("dial shim: %v", err)
+	}
+	_ = conn.Close()
+	started := time.Now().UTC()
+	if _, err := shimproxy.StartJSON[Exec](ctx, socketPath); err != nil {
+		t.Fatalf("start shim: %v", err)
+	}
+	finished := []shimruntime.ProgramMatch{{State: programstatus.Idle}, {State: programstatus.Done}, {State: programstatus.Error}}
+	wait, err := shimproxy.CallJSON[ShimWaitResult](ctx, socketPath, http.MethodPost, "/wait", ShimWait{Since: &started, Program: finished, TimeoutSeconds: 5})
+	if err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	if wait.Reason != shimruntime.WaitProgram || wait.Program == nil || wait.Program.State != programstatus.Error || wait.Program.Msg != "the harness exited with status 1" {
+		t.Fatalf("wait after the startup command exited 1 = reason %q, program %+v; want the program's error (exit status 1)", wait.Reason, wait.Program)
 	}
 
 	cancel()

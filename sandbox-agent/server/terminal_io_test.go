@@ -3,9 +3,16 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -125,5 +132,112 @@ func TestWaitAnswersWithTheNamedHook(t *testing.T) {
 	// both (ADR 26-11-04-204 §4).
 	if code, _ := wait(`{"until":{"hookEvents":["Stop"],"after":"` + got.ResumeAfter + `","fromLastInput":true},"timeoutSeconds":1}`); code != http.StatusBadRequest {
 		t.Fatalf("wait after a point and from the last input = %d, want 400", code)
+	}
+}
+
+// primaryRunCommand makes this test binary the primary runner
+// (`discobox-primary-run`), as the agent's binary is under that name.
+const primaryRunCommand = "primary-run"
+
+// runTestShim is the agent's exec-shim entry point without the transcript
+// store, as execs' own tests run it.
+func runTestShim(args []string) int {
+	parsed, err := execs.ParseShimArgs(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	if parsed.Lifetime != nil {
+		if err := execs.HoldLifetime(*parsed.Lifetime); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := execs.RunShim(ctx, parsed.Config); err != nil && !errors.Is(err, context.Canceled) {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	return 0
+}
+
+// A harness that ends at start, before anyone waits on it, is what the
+// default wait finds: a terminal never sent input counts from the start of
+// its run, so the runner's report of the exit, made before the wait, ends it
+// (#1889). Counting from the call instead, the wait would hold until its
+// timeout on a harness that will never report again.
+func TestWaitFromLastInputFindsAHarnessThatEndedBeforeIt(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash not available")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey, signToken := sandboxAgentTestSigner(t)
+	runtimeDir := t.TempDir()
+	units := execs.NewSupervisor(filepath.Join(runtimeDir, "supervisor"))
+	cfg := testConfigWithRunner(t, publicKey, units)
+	cfg.RuntimeDir = runtimeDir
+	cfg.ExecAuditRecorder = nil
+	cfg.Resources.SampleInterval = time.Hour
+	router, err := NewRouter(cfg)
+	if err != nil {
+		t.Fatalf("new router: %v", err)
+	}
+	manager, err := execs.NewManagerWithConfig(execs.ManagerConfig{
+		WorkingRoot: cfg.WorkingRoot,
+		RuntimeDir:  runtimeDir,
+		Units:       units,
+		Env:         map[string]string{"PATH": os.Getenv("PATH")},
+	})
+	if err != nil {
+		t.Fatalf("new exec manager: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	created, err := manager.Create(ctx, execs.CreateRequest{
+		Shell:          true,
+		StartupCommand: []string{self, primaryRunCommand, cfg.WorkingRoot, "sh", "-c", "echo 'error: unknown option' >&2; exit 1"},
+		TTY:            true,
+		Rows:           10,
+		Cols:           80,
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	t.Cleanup(func() { _ = units.Stop(context.Background(), created.Unit) })
+	if _, err := manager.Start(ctx, created.ID); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	// The harness has ended and said so before the wait is made.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if status, err := manager.ProgramStatus(ctx, created.ID); err == nil && status != nil && status.State == "error" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the runner never reported the harness's exit")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	resp := httptest.NewRecorder()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/projects/project-1/sandboxes/sandbox-1/execs/"+created.ID+"/wait",
+		strings.NewReader(`{"until":{"programStates":[{"state":"idle"},{"state":"done"},{"state":"error"}],"fromLastInput":true},"timeoutSeconds":3}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+signToken("project-1", "sandbox-1", "worker-1", ScopeExecRead))
+	router.ServeHTTP(resp, req)
+	var got struct {
+		Reason        string `json:"reason"`
+		ProgramStatus struct {
+			State string `json:"state"`
+			Msg   string `json:"msg"`
+		} `json:"programStatus"`
+	}
+	_ = json.Unmarshal(resp.Body.Bytes(), &got)
+	if resp.Code != http.StatusOK || got.Reason != "program" || got.ProgramStatus.State != "error" || got.ProgramStatus.Msg != "the harness exited with status 1" {
+		t.Fatalf("wait = %d %s, want the harness's exit, reported before the wait", resp.Code, resp.Body.String())
 	}
 }
