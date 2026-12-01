@@ -959,6 +959,19 @@ on a build that has no server to download, and neither is a price to pay for
 finding out that the server you wanted was already running. It also means two
 CLIs racing to start one do not both download it.
 
+The wait for that lock is bounded and says who it waits on. The lock is an
+`internal/filelock` lock, whose holder records its pid, program and start in
+the file. A waiter polls it on the probe interval and draws "waiting for the
+startup lock, held by <program> (pid <n>)" on the status line. It gives up when
+its context ends or after `LockTimeout`, with an error naming the lock, the
+holder and how to end it. The default timeout is the sum of the waits a holder
+makes under the lock plus a download margin (about half an hour), so it never
+fails a holder doing its job. The CLI's context carries no deadline here, so
+for a command the wait ends at that timeout, or at Ctrl+C, which ends the
+process. A record whose process is gone, or whose pid now names another
+process, is not believed: whoever holds the lock then wrote none (an older
+CLI), and the error says how to find it.
+
 Waiting on it is two-stage, against `health.Status` from `/healthz`. A server
 that never answers has died and is given `StartTimeout`; one that answers
 `starting` is working and is given `ReadyTimeout`; one that answers

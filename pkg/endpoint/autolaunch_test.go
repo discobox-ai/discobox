@@ -308,7 +308,7 @@ func TestEnsureRunningUnderTheLockWaitsOnAServerThatAppeared(t *testing.T) {
 			_ = reserved.Close()
 
 			lockPath := filepath.Join(t.TempDir(), "launch.lock")
-			unlock, err := acquireLaunchLock(lockPath)
+			lock, err := acquireLaunchLock(t.Context(), LaunchOptions{LockPath: lockPath})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -324,7 +324,7 @@ func TestEnsureRunningUnderTheLockWaitsOnAServerThatAppeared(t *testing.T) {
 				// is refused only after it, and must still read as empty.
 				ProbeInterval: time.Millisecond, ReadyTimeout: time.Minute,
 				OnProgress: func(status health.Status) {
-					if status.Phase == "waiting for the startup lock" {
+					if strings.HasPrefix(status.Phase, "waiting for the startup lock") {
 						close(waiting)
 					}
 				},
@@ -356,7 +356,7 @@ func TestEnsureRunningUnderTheLockWaitsOnAServerThatAppeared(t *testing.T) {
 			server.Listener = listener
 			server.Start()
 			defer server.Close()
-			unlock()
+			_ = lock.Release()
 
 			r := <-done
 			if resolved.Load() || r.started || r.err != nil {
@@ -456,5 +456,58 @@ func TestWaitReadyRedrawsTheStepAfterASlowProbe(t *testing.T) {
 	}
 	if !slices.Equal(lines, want) {
 		t.Fatalf("progress = %q, want %q", lines, want)
+	}
+}
+
+// A CLI stuck partway through a launch holds the launch lock for as long as it
+// is stuck, and every later command on the machine queued behind it with no
+// way out but killing the terminal and no word of who it was waiting on. The
+// wait is the caller's: it ends with ctx, and says what holds the lock.
+func TestEnsureRunningGivesUpOnALaunchLockHeldElsewhere(t *testing.T) {
+	listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := listener.Addr().String()
+	_ = listener.Close() // nothing serves the endpoint, so the call goes for the lock
+	lockPath := filepath.Join(t.TempDir(), "launch.lock")
+	// Held through a descriptor of its own, which the OS treats as another
+	// holder: flock and LockFileEx both lock per open file, not per process.
+	lock, err := acquireLaunchLock(t.Context(), LaunchOptions{LockPath: lockPath})
+	release := func() { _ = lock.Release() }
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	defer func() {
+		if !released {
+			release()
+		}
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := EnsureRunning(ctx, LaunchOptions{
+			Endpoint: "http://" + addr, LockPath: lockPath,
+			Command:      staticCommand("unused-server"),
+			ProbeTimeout: 100 * time.Millisecond, ProbeInterval: 10 * time.Millisecond,
+		})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("EnsureRunning succeeded while another holder had the launch lock")
+		}
+		if !strings.Contains(err.Error(), lockPath) {
+			t.Fatalf("error %q does not name the lock it waited on", err)
+		}
+	case <-time.After(10 * time.Second):
+		release()
+		released = true
+		<-done
+		t.Fatal("EnsureRunning was still waiting for the launch lock 8s after its context ended")
 	}
 }

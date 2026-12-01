@@ -4,10 +4,9 @@ package endpoint
 
 import (
 	"context"
+	"fmt"
 	"io"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"syscall"
 
 	"golang.org/x/sys/windows"
@@ -27,31 +26,12 @@ var errConnRefused error = windows.WSAECONNREFUSED
 // is full looks like a slow refusal.
 func backlogFull(error) bool { return false }
 
-// acquireLaunchLock takes an exclusive lock on path, waiting for whoever holds
-// it. LockFileEx without LOCKFILE_FAIL_IMMEDIATELY blocks, which is what the
-// flock on Unix does and what this needs: the caller is about to decide whether
-// to start a server, and two callers deciding at once start two.
-//
-// Opening the file used to be the whole of it, which locked nothing.
-func acquireLaunchLock(path string) (func(), error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
-	if err != nil {
-		return nil, err
-	}
-	handle := windows.Handle(f.Fd())
-	var overlapped windows.Overlapped
-	if err := windows.LockFileEx(handle, windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &overlapped); err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	return func() {
-		var unlockOverlapped windows.Overlapped
-		_ = windows.UnlockFileEx(handle, 0, 1, 0, &unlockOverlapped)
-		_ = f.Close()
-	}, nil
+func endProcessHint(pid int) string {
+	return fmt.Sprintf("taskkill /PID %d /F, or End task in Task Manager", pid)
+}
+
+func unknownLockHolderHint(string) string {
+	return "end any other discobox process in Task Manager if it is stuck"
 }
 
 // setDetachedProcess cuts the launched server loose from the console that
