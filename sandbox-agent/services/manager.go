@@ -16,9 +16,9 @@ import (
 )
 
 // Metadata keys tagging the exec that runs a service. The id is the join —
-// everything addressing a service resolves through it — and the name rides
-// along so a client reading only the exec listing can title a session without
-// a second request (ADR 0070 §7).
+// everything addressing a service resolves through it (ADR 0070 §2) — and the
+// name rides along so a client reading only the exec listing can title a
+// session without a second request.
 const (
 	MetadataServiceID   = "serviceId"
 	MetadataServiceName = "serviceName"

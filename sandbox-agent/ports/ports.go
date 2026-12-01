@@ -91,10 +91,11 @@ type Port struct {
 	// ServiceID and ServiceName are the declaration this port came from, empty
 	// for a port only discovery found.
 	//
-	// Both, for the reason the exec metadata carries both (ADR 0070 §7): the id
-	// is what a client matches on — `ai.discobox.desktop` is recognized and
-	// given its own affordance rather than listed as a port — and the name
-	// rides along so the thing it draws has a label without a second request.
+	// Both, for the reason the exec metadata carries both: the id (the exec's
+	// `metadata.serviceId`, ADR 0070 §2) is what a client matches on —
+	// `ai.discobox.desktop` is recognized and given its own affordance rather
+	// than listed as a port — and the name rides along so the thing it draws
+	// has a label without a second request.
 	ServiceID   string `json:"serviceId,omitempty"`
 	ServiceName string `json:"serviceName,omitempty"`
 	// FirstSeenAt is when this port was first listed — first observed
