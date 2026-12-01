@@ -320,6 +320,13 @@ func parseWaitUntil(values []string) (waitUntil, error) {
 			until.bare = append(until.bare, value)
 		}
 	}
+	// An agent that failed will neither finish nor block, so its error ends
+	// a wait on either (ADR 26-12-01-895 §3).
+	if len(until.program) > 0 && !slices.ContainsFunc(until.program, func(state apimodel.SandboxExecWaitProgramState) bool {
+		return state.State == apiclientgen.SandboxExecWaitProgramStateStateError
+	}) {
+		until.program = append(until.program, apimodel.SandboxExecWaitProgramState{State: apiclientgen.SandboxExecWaitProgramStateStateError})
+	}
 	return until, nil
 }
 
@@ -411,10 +418,12 @@ UNTIL is one of:
 blocked and finished are what the agent reports of itself, and a discobox
 tagged needs-input or blocked whose agent ended its turn is also blocked, with
 that tag as its kind; a harness that reports nothing is waited on by a HOOK,
-idle or exit. Repeat --until to wait for whichever comes first. A terminal
-whose program has exited ends any wait with exit. By default only what
-happens after the last input sent to the terminal counts, so "send" then
-"wait" never misses the answer.
+idle or exit. An error the agent reports, or its harness ending with a
+failure, ends a blocked or finished wait: wait prints "error" and exits 1
+with what the agent said. Repeat --until to wait for whichever comes first.
+A terminal whose program has exited ends any wait with exit. By default only
+what happens after the last input sent to the terminal counts, so "send"
+then "wait" never misses the answer.
 Without --for, wait has no time limit; with it, wait exits 124 when DURATION
 passes, and --for 0s checks once. It prints what held, or timeout, then the
 point a later --after resumes from.
@@ -463,7 +472,7 @@ whose start fails ends the wait with why. wait never starts a stopped one.`,
 			if result.Reason == apiclientgen.SandboxExecWaitResultReasonTimeout {
 				return client.ExitError{Code: 124}
 			}
-			return nil
+			return waitError(result)
 		},
 	}
 	a.terminalFlag(cmd, &terminal)
@@ -726,12 +735,15 @@ func waitAnswer(result *apimodel.SandboxExecWaitResult) string {
 		held = "hook:" + terminalSafe(hook.CanonicalEvent.Or(hook.Event)) + " " + terminalSafe(hook.ID)
 	case apiclientgen.SandboxExecWaitResultReasonProgram:
 		status, _ := result.ProgramStatus.Get()
-		if status.State == apiclientgen.SandboxAgentProgramStatusStateBlocked {
+		switch status.State {
+		case apiclientgen.SandboxAgentProgramStatusStateBlocked:
 			held = "blocked"
 			if kind, ok := status.Kind.Get(); ok {
 				held += ":" + string(kind)
 			}
-		} else {
+		case apiclientgen.SandboxAgentProgramStatusStateError:
+			held = "error"
+		default:
 			held = "finished"
 		}
 	case apiclientgen.SandboxExecWaitResultReasonQuiet:
@@ -740,4 +752,18 @@ func waitAnswer(result *apimodel.SandboxExecWaitResult) string {
 		held = string(result.Reason)
 	}
 	return held + " " + terminalSafe(result.ResumeAfter)
+}
+
+// waitError is how a wait that held on the agent's error fails: exit 1, with
+// what the agent said, such as how its harness ended (ADR 26-12-01-895 §3).
+// Any other wait that held succeeds.
+func waitError(result *apimodel.SandboxExecWaitResult) error {
+	status, ok := result.ProgramStatus.Get()
+	if result.Reason != apiclientgen.SandboxExecWaitResultReasonProgram || !ok || status.State != apiclientgen.SandboxAgentProgramStatusStateError {
+		return nil
+	}
+	if msg := terminalSafe(programstatus.Displayable(status.Msg.Or(""), programstatus.MaxMsg)); msg != "" {
+		return fmt.Errorf("the agent reported an error: %s", msg)
+	}
+	return errors.New("the agent reported an error")
 }

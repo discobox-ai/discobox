@@ -1695,7 +1695,10 @@ reason the server's display name is: the payload is whatever the box's agent
 sent. It is none for a discobox that is not running, whose row keeps the last
 status it posted, and a state this client does not know reads as none. The
 program's text is made displayable before it is kept: no control characters,
-bidirectional overrides or invisible formatting.
+bidirectional overrides or invisible formatting. `get` shows AGENT too. On
+Linux a harness that ends is reported by the primary runner (ADR 26-12-01-895):
+`done`, or `error` with a msg naming its status, which the discobox's name
+then carries (ADR 26-10-31-618).
 
 The same status carries the box's provisioning (`runtime.agentStatus.provision`,
 its `provision.json`, ADR 26-10-16-423 §6), read the same way
@@ -2251,7 +2254,7 @@ take `DISCOBOX` first and always — none picks a box — and the terminal by
 - `wait --until` reads `blocked[:KIND]` and `finished` as OSC 7501 states for
   the route (`finished` is `idle`, `done` or `error`; a KIND is the protocol's
   three or a waiting tag's, `needs-input` or `blocked`, which the sandbox agent
-  matches), `idle[=D]` as quiet,
+  matches. An agent error ends any wait on a state), `idle[=D]` as quiet,
   `exit`, and anything else as a hook (`hook:NAME` past a keyword)
   (`parseWaitUntil`). A word that looks like a misspelled keyword (it, or its
   part before a `:` or `=`, one edit from a keyword or the keyword with up to
@@ -2263,15 +2266,17 @@ take `DISCOBOX` first and always — none picks a box — and the terminal by
   `hook:NAME` and a harness declaring no list are not checked
   ([ADR 26-12-01-879](../docs/adr/26-12-01-879-wait-until-refuses-a-hook-the-boxs-harness-does-not-publish.md)).
   Its first call counts from the terminal's last input
-  (`fromLastInput`) unless `--after` names a point; one that runs out its 60s
+  (`fromLastInput`. A terminal never sent input counts from the start of
+  its run) unless `--after` names a point; one that runs out its 60s
   is made again from the resume point it answered, until something holds or
   `--for` passes (exit 124). A `--for` given is a limit even at `0s`, which
   makes one call at the route's shortest bound (1s) and gives up. Leaving
   `--for` out waits without a limit. A terminal whose program has exited ends
   any wait with exit, whatever `--until` named
   ([sandbox-agent Runtime Rules](../sandbox-agent/DESIGN.md#runtime-rules)).
-  It prints what held as `--until` would write it,
-  then the resume point (`waitAnswer`). The route is an observe, refused
+  It prints what held as `--until` would write it (`error` for an agent's
+  error), then the resume point (`waitAnswer`). An agent's error then exits
+  1 with its message (`waitError`, ADR 26-12-01-895 §3). The route is an observe, refused
   while the box is not running ([ADR 26-10-12-711](../docs/adr/26-10-12-711-using-a-failed-discobox-with-no-container-repairs-it-once.md)
   §1), so a refused call reads the box (`awaitTerminalBox`): `starting` or
   `repairing` is waited out by `waitForSandboxCtx` within `--for` (exit 124,
