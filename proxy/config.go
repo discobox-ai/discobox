@@ -152,6 +152,9 @@ type RecordingConfig struct {
 	// returns nil: a pool proxy taking over from one still draining sweeps
 	// nothing of the trees that one still writes, and drops no column its
 	// inserts still name. Nil sweeps at once, and drops them before serving.
+	// Set, it also records each purge until it returns, and then runs those
+	// purges again, since the draining proxy writes a purged client's rows
+	// until it exits.
 	SweepGate func(context.Context) error `json:"-" yaml:"-"`
 
 	Enabled         bool
