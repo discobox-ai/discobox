@@ -88,13 +88,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 	return child.Run()
 }
 
-// describeHolder names the process holding the lock, when it can. Windows
-// denies readers a locked file, so there this is empty and the message stands
-// without a pid.
+// describeHolder names the process holding the lock, when its record can be
+// believed (see filelock.ReadHolder); otherwise the message stands without one.
 func describeHolder(path string) string {
-	pid, ok := filelock.HolderPID(path)
+	holder, ok := filelock.ReadHolder(path)
 	if !ok {
 		return ""
 	}
-	return fmt.Sprintf(" (pid %d)", pid)
+	return fmt.Sprintf(" (pid %d)", holder.PID)
 }

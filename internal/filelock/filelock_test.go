@@ -1,31 +1,36 @@
 package filelock_test
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/discobox-ai/discobox/internal/filelock"
 )
 
-func TestTryAcquireTakesFreeLockAndRecordsPID(t *testing.T) {
+func TestTryAcquireTakesFreeLockAndRecordsItsHolder(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "test.lock")
 	lock, err := filelock.TryAcquire(path)
 	if err != nil {
 		t.Fatalf("acquire: %v", err)
 	}
-	defer lock.Release()
-
-	// Windows byte-range locks deny readers where POSIX advisory locks do not,
-	// so the recorded pid is only observable off Windows while the lock is held.
-	if runtime.GOOS == "windows" {
-		t.Skip("a held byte-range lock is unreadable on Windows")
+	// Read while held, as a waiter reads it: on Windows the locked byte is
+	// unreadable to every other handle, and the record is past it.
+	holder, ok := filelock.ReadHolder(path)
+	if !ok || holder.PID != os.Getpid() || holder.Since.IsZero() {
+		t.Fatalf("ReadHolder = %+v, %v, want this process", holder, ok)
 	}
-	pid, ok := filelock.HolderPID(path)
-	if !ok || pid != os.Getpid() {
-		t.Fatalf("HolderPID = %d, %v, want %d, true", pid, ok, os.Getpid())
+	if err := lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	if holder, ok := filelock.ReadHolder(path); ok {
+		t.Fatalf("ReadHolder after release = %+v, want no holder", holder)
 	}
 }
 
@@ -63,23 +68,61 @@ func TestReleaseLetsTheNextHolderIn(t *testing.T) {
 	}
 }
 
-func TestHolderPIDWithoutAUsablePID(t *testing.T) {
+// A record is believed only when its process is the one running under its
+// pid: a holder that was killed leaves its record behind, and anything else in
+// the file is no record at all.
+func TestReadHolderWithoutAUsableRecord(t *testing.T) {
 	dir := t.TempDir()
-	if _, ok := filelock.HolderPID(filepath.Join(dir, "missing.lock")); ok {
+	if _, ok := filelock.ReadHolder(filepath.Join(dir, "missing.lock")); ok {
 		t.Fatal("missing lock file reported a holder")
 	}
-	path := filepath.Join(dir, "test.lock")
-	if err := os.WriteFile(path, []byte("not-a-pid"), 0o600); err != nil {
-		t.Fatalf("write lock file: %v", err)
+	exited := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^$") //nolint:gosec // G204: this test binary, run to exit at once.
+	if err := exited.Run(); err != nil {
+		t.Fatal(err)
 	}
-	if _, ok := filelock.HolderPID(path); ok {
-		t.Fatal("unparsable pid reported a holder")
+	for name, record := range map[string]string{
+		"empty":                      "",
+		"not a record":               "not-a-pid",
+		"an older holder's bare pid": strconv.Itoa(os.Getpid()),
+		"an exited process":          fmt.Sprintf(`{"pid":%d,"since":"2026-01-02T03:04:05Z"}`, exited.Process.Pid),
+		"a reused pid":               fmt.Sprintf(`{"pid":%d,"since":"2026-01-02T03:04:05Z","start":"not this process's start"}`, os.Getpid()),
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "test.lock")
+			if err := os.WriteFile(path, []byte("\x00"+record), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if holder, ok := filelock.ReadHolder(path); ok {
+				t.Fatalf("ReadHolder = %+v, want no holder", holder)
+			}
+		})
 	}
-	if err := os.WriteFile(path, []byte("4321\n"), 0o600); err != nil {
-		t.Fatalf("write lock file: %v", err)
-	}
-	if pid, ok := filelock.HolderPID(path); !ok || pid != 4321 {
-		t.Fatalf("HolderPID = %d, %v, want 4321, true", pid, ok)
+}
+
+// A program name reaches a terminal, and anyone who can write the file wrote
+// it: one that is not plainly a file name is dropped, and the pid still names
+// the holder.
+func TestReadHolderDropsAProgramNameThatIsNotPlain(t *testing.T) {
+	for name, want := range map[string]string{
+		"discobox.exe":          "discobox.exe",
+		"discobox-1.2+dev":      "discobox-1.2+dev",
+		"evil\x1b]0;pwned\a":    "",
+		"a\nb":                  "",
+		"\u202eexe.txt":         "",
+		strings.Repeat("a", 65): "",
+	} {
+		path := filepath.Join(t.TempDir(), "test.lock")
+		record, err := json.Marshal(filelock.Holder{PID: os.Getpid(), Program: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append([]byte{0}, record...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		holder, ok := filelock.ReadHolder(path)
+		if !ok || holder.Program != want {
+			t.Errorf("ReadHolder with program %q = %+v, %v, want program %q", name, holder, ok, want)
+		}
 	}
 }
 

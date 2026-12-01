@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -24,18 +25,9 @@ func TestAcquireSingletonTakesFreeLock(t *testing.T) {
 	}
 	defer release()
 
-	// The lock is still held here, and Windows byte-range locks deny readers
-	// where POSIX advisory locks do not. What the read is checking — that the
-	// file records the holder's pid — is only observable off Windows.
-	if runtime.GOOS == "windows" {
-		t.Skip("a held byte-range lock is unreadable on Windows")
-	}
-	data, err := os.ReadFile(filepath.Join(dir, singletonLockName))
-	if err != nil {
-		t.Fatalf("read lock file: %v", err)
-	}
-	if got := strings.TrimSpace(string(data)); got != strconv.Itoa(os.Getpid()) {
-		t.Fatalf("lock file records pid %q, want %d", got, os.Getpid())
+	// Read while it is held, as a second server reads it.
+	if holder, ok := filelock.ReadHolder(filepath.Join(dir, singletonLockName)); !ok || holder.PID != os.Getpid() {
+		t.Fatalf("lock file records %+v, %v, want pid %d", holder, ok, os.Getpid())
 	}
 }
 
@@ -121,11 +113,13 @@ func TestDescribeSingletonHolderFallsBackWithoutPID(t *testing.T) {
 	if got := describeSingletonHolder(path); got != "another discobox-server" {
 		t.Fatalf("unparsable pid described as %q", got)
 	}
-	if err := os.WriteFile(path, []byte("4321\n"), 0o600); err != nil {
+	// A holder's record, past the locked byte, naming a running process.
+	record := fmt.Sprintf("\x00{\"pid\":%d}", os.Getpid())
+	if err := os.WriteFile(path, []byte(record), 0o600); err != nil {
 		t.Fatalf("write lock file: %v", err)
 	}
-	if got := describeSingletonHolder(path); !strings.Contains(got, "4321") {
-		t.Fatalf("described holder %q, want it to name pid 4321", got)
+	if got := describeSingletonHolder(path); !strings.Contains(got, strconv.Itoa(os.Getpid())) {
+		t.Fatalf("described holder %q, want it to name pid %d", got, os.Getpid())
 	}
 }
 

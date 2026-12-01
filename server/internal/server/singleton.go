@@ -128,7 +128,8 @@ func acquireSingleton(ctx context.Context, dataDir string, endpoints []string) (
 
 // describeSingletonHolder names the process holding the lock for a log message.
 func describeSingletonHolder(path string) string {
-	pid, ok := filelock.HolderPID(path)
+	holder, ok := filelock.ReadHolder(path)
+	pid := holder.PID
 	if !ok {
 		if record, err := readSingletonRecord(filepath.Join(filepath.Dir(path), "server-holder.json")); err == nil {
 			pid, ok = record.PID, record.PID > 0
@@ -172,8 +173,8 @@ func singletonUnreachable(dataDir, path string, endpoints []string) error {
 	address := "address unavailable; consult the local server log"
 	record, err := readSingletonRecord(filepath.Join(dataDir, "server-holder.json"))
 	if err == nil && record.PID > 0 {
-		pid, known := filelock.HolderPID(path)
-		if !known || pid == record.PID {
+		locker, known := filelock.ReadHolder(path)
+		if !known || locker.PID == record.PID {
 			holder = fmt.Sprintf("another discobox-server (pid %d)", record.PID)
 			if len(record.Endpoints) > 0 {
 				address = fmt.Sprintf("addresses %q; use --server %q to contact the holder", record.Endpoints, record.Endpoints[0])
