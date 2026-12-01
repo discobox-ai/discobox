@@ -22,6 +22,7 @@ import (
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/discobox/pool-agent/bundle"
 	"github.com/discobox-ai/discobox/server/internal/model"
+	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/providers/poolruntime"
 )
 
@@ -156,11 +157,18 @@ type heldEndpoint struct {
 	// renewed: the first since the process started, or one after a refusal.
 	// A half-life renewal leaves it.
 	fresh time.Time
+	// agentMarks is the machine's agent having been seen to mark its
+	// answers (workerapimodel.PoolAgentHeader), on any of the entry's
+	// clients: only then is a 401 without the mark surely the edge's, and
+	// failed as its refusal. Kept across clients, since the agent is the
+	// machine's, not the credential's.
+	agentMarks atomic.Bool
 }
 
 // edgeRefusalRefreshAfter is how long a credential is kept, refused or not:
 // a 401 without the agent's mark can still come from an agent too old to set
-// it, so a refusal mints at most once a while per machine and scope.
+// it, never seen to mark one, so a refusal mints at most once a while per
+// machine and scope.
 var edgeRefusalRefreshAfter = time.Minute
 
 // endpoint is the machine's URL in scope, with the client that reaches it:
@@ -209,7 +217,7 @@ func (c *serviceEndpoints) endpoint(ctx context.Context, e *engine.Engine, inst 
 		held.client.CloseIdleConnections()
 	}
 	flag := &atomic.Bool{}
-	client, err := edgeHTTPClient(defaultTransport(), endpoint, func() { flag.Store(true) })
+	client, err := edgeHTTPClient(defaultTransport(), endpoint, flag, &held.agentMarks)
 	if err != nil {
 		return machine.Endpoint{}, nil, fmt.Errorf("machine %s's %s URL: %w", inst.Name, scope, err)
 	}
@@ -275,8 +283,8 @@ func (c *serviceEndpoints) forget(instanceID string) {
 //
 // The credential is sent only to the endpoint's own scheme and host: a
 // redirect, which the client follows, or any request the transport carries
-// elsewhere, goes without it. refused is called when the edge refuses it.
-func edgeHTTPClient(base *http.Transport, endpoint machine.Endpoint, refused func()) (*http.Client, error) {
+// elsewhere, goes without it. refused and agentMarks are edgeCredential's.
+func edgeHTTPClient(base *http.Transport, endpoint machine.Endpoint, refused, agentMarks *atomic.Bool) (*http.Client, error) {
 	u, err := url.Parse(endpoint.URL)
 	if err != nil || u.Host == "" {
 		return nil, errors.New("the driver gave a URL with no host to send its credential to")
@@ -289,7 +297,7 @@ func edgeHTTPClient(base *http.Transport, endpoint machine.Endpoint, refused fun
 	if transport.TLSClientConfig != nil {
 		transport.TLSClientConfig.NextProtos = []string{"http/1.1"}
 	}
-	return &http.Client{Transport: edgeCredential{scheme: u.Scheme, host: u.Host, credential: *endpoint.Credential, next: transport, refused: refused}}, nil
+	return &http.Client{Transport: edgeCredential{scheme: u.Scheme, host: u.Host, credential: *endpoint.Credential, next: transport, refused: refused, agentMarks: agentMarks}}, nil
 }
 
 // defaultTransport is the process's default transport, the one every other
@@ -311,14 +319,22 @@ func defaultTransport() *http.Transport {
 // edgeCredential sends the edge's credential on every request to scheme and
 // host, and on no other: not to another host, and not in the clear to the
 // same one. A 401 to one it sent the credential on that the pool's agent did
-// not write (workerapimodel.PoolAgentHeader) is the edge refusing it, which
-// it reports to refused.
+// not write (workerapimodel.PoolAgentHeader) may be the edge refusing it: it
+// sets refused, so the next lookup asks for another. Once agentMarks says the
+// agent marks its answers, such a 401 surely is the edge's, and the request
+// fails with sandbox.ErrPoolEdgeRefused in place of it, so a caller waits it
+// out and calls again on a renewed credential, as for an agent that was not
+// there; until then it is passed on as it is, since an agent too old to mark
+// its answers may have written it, or proxied a sandbox's.
 type edgeCredential struct {
 	scheme     string
 	host       string
 	credential machine.Credential
 	next       http.RoundTripper
-	refused    func()
+	// refused is set on a 401 without the agent's mark; agentMarks is set
+	// on any response with it. Either may be nil.
+	refused    *atomic.Bool
+	agentMarks *atomic.Bool
 }
 
 // CloseIdleConnections closes the transport's idle connections, which
@@ -336,8 +352,24 @@ func (c edgeCredential) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	req.Header.Set(c.credential.Header, c.credential.Token)
 	resp, err := c.next.RoundTrip(req)
-	if err == nil && resp.StatusCode == http.StatusUnauthorized && resp.Header.Get(workerapimodel.PoolAgentHeader) == "" && c.refused != nil {
-		c.refused()
+	if err != nil {
+		return resp, err
 	}
-	return resp, err
+	if resp.Header.Get(workerapimodel.PoolAgentHeader) != "" {
+		if c.agentMarks != nil {
+			c.agentMarks.Store(true)
+		}
+		return resp, nil
+	}
+	if resp.StatusCode != http.StatusUnauthorized {
+		return resp, nil
+	}
+	if c.refused != nil {
+		c.refused.Store(true)
+	}
+	if c.agentMarks == nil || !c.agentMarks.Load() {
+		return resp, nil
+	}
+	_ = resp.Body.Close()
+	return nil, fmt.Errorf("%w: %s answered %s", sandbox.ErrPoolEdgeRefused, c.host, resp.Status)
 }

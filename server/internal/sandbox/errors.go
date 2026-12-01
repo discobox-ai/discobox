@@ -65,6 +65,13 @@ var (
 	// 26-12-01-798 §§1–2).
 	ErrPoolHostUnresponsive = errors.New("the pool's host is up but does not answer")
 
+	// ErrPoolEdgeRefused is a call to a pool's agent that an edge in front
+	// of it (a driver whose URLs answer only a credential) refused, the
+	// server's credential with it, before the agent saw it. Like an agent
+	// that was not there, it is waited out: the server asks for a new
+	// credential, and a call made again carries it.
+	ErrPoolEdgeRefused = errors.New("the pool's edge refused the server's credential")
+
 	// ErrProviderNotReachable is a provider's service or daemon not answering
 	// when the provider is built or checked (a Docker daemon that is down). A
 	// provider check reads it as unreachable, as it does ErrPoolNotReachable

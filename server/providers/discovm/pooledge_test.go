@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,6 +25,7 @@ import (
 	"github.com/discobox-ai/discobox/pool-agent/cpchannel"
 	"github.com/discobox-ai/discobox/pool-agent/cpmux"
 	"github.com/discobox-ai/discobox/server/internal/model"
+	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 )
 
 // testEdgeHeader is the header the test driver's credential is sent in.
@@ -207,7 +210,9 @@ func TestEdgeRefusalRenewsTheServersAndTheSandboxesCredentials(t *testing.T) {
 	held := lease.Client.Transport.(edgeCredential)
 
 	// Answer one request through the held client's credential with status
-	// and, when agent, the agent's mark.
+	// and, when agent, the agent's mark. The edge's 401 fails the request
+	// with ErrPoolEdgeRefused in place of its answer; the agent's is passed
+	// on as it is.
 	answer := func(status int, agent bool) {
 		t.Helper()
 		through := held
@@ -223,8 +228,14 @@ func TestEdgeRefusalRenewsTheServersAndTheSandboxesCredentials(t *testing.T) {
 			t.Fatal(err)
 		}
 		resp, err := through.RoundTrip(req)
-		if err != nil {
-			t.Fatal(err)
+		if edge := status == http.StatusUnauthorized && !agent; edge {
+			if !errors.Is(err, sandbox.ErrPoolEdgeRefused) || resp != nil {
+				t.Fatalf("the edge's 401 came back as %v, %v; want ErrPoolEdgeRefused in place of it", resp, err)
+			}
+			return
+		}
+		if err != nil || resp.StatusCode != status {
+			t.Fatalf("the agent's %d came back as %v, %v; want it passed on", status, resp, err)
 		}
 		_ = resp.Body.Close()
 	}
@@ -269,6 +280,51 @@ func TestEdgeRefusalRenewsTheServersAndTheSandboxesCredentials(t *testing.T) {
 	answer(http.StatusUnauthorized, false)
 	if leased().Token != renewed.Token {
 		t.Fatal("a late refusal of the replaced credential replaced the renewed one")
+	}
+}
+
+// A 401 without the agent's mark is failed as the edge's refusal only once
+// the agent behind the edge has been seen to mark its answers. Until then it
+// is passed on: an agent too old to mark them may have written it, or proxied
+// a sandbox's. Either way the credential is flagged for renewal.
+func TestEdgeCredentialFailsAMarklessRefusalOnlyOnceTheAgentMarks(t *testing.T) {
+	var refused, agentMarks atomic.Bool
+	marked := false
+	answer := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		header := http.Header{}
+		status := http.StatusUnauthorized
+		if marked {
+			header.Set(workerapimodel.PoolAgentHeader, "1")
+			status = http.StatusOK
+		}
+		return &http.Response{StatusCode: status, Status: http.StatusText(status), Header: header, Body: http.NoBody, Request: req}, nil
+	})
+	edge := edgeCredential{scheme: "https", host: "pool.example", credential: machine.Credential{Header: testEdgeHeader, Token: "t"}, next: answer, refused: &refused, agentMarks: &agentMarks}
+	// send is one request's status, 0 for none, and error.
+	send := func() (int, error) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://pool.example/healthz", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := edge.RoundTrip(req)
+		if resp == nil {
+			return 0, err
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode, err
+	}
+
+	if status, err := send(); err != nil || status != http.StatusUnauthorized || !refused.Load() {
+		t.Fatalf("a markless 401 from an agent never seen to mark = %d, %v, flagged %v; want it passed on, and the credential flagged", status, err, refused.Load())
+	}
+	marked = true
+	if status, err := send(); err != nil || status != http.StatusOK || !agentMarks.Load() {
+		t.Fatalf("a marked answer = %d, %v; want it passed on, and the agent known to mark", status, err)
+	}
+	marked = false
+	if status, err := send(); !errors.Is(err, sandbox.ErrPoolEdgeRefused) || status != 0 {
+		t.Fatalf("a markless 401 once the agent marks = %d, %v; want ErrPoolEdgeRefused in place of it", status, err)
 	}
 }
 
@@ -487,7 +543,7 @@ func TestEdgeClientClosesItsIdleConnections(t *testing.T) {
 
 func mustEdgeClient(t *testing.T, base *http.Transport, url string, credential machine.Credential) *http.Client {
 	t.Helper()
-	client, err := edgeHTTPClient(base, machine.Endpoint{URL: url, Credential: &credential}, nil)
+	client, err := edgeHTTPClient(base, machine.Endpoint{URL: url, Credential: &credential}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
