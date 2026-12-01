@@ -86,7 +86,13 @@ func fetchBundles(ctx context.Context, runtimeConfig *intake.Intake) (bool, erro
 		return false, err
 	}
 	store := &bundlestore.Store{Root: "/", Fetcher: bundlestore.HTTPFetcher{}, Platform: imagecache.PoolPlatform(), Logger: slog.Default()}
-	return true, applyBundles(ctx, pins, store)
+	// How long a box waits for its bundles is a cold start's to measure.
+	start := time.Now()
+	if err := applyBundles(ctx, pins, store); err != nil {
+		return false, err
+	}
+	slog.Info("applied the box's bundles", "bundles", len(pins), "took", time.Since(start).Round(time.Millisecond))
+	return true, nil
 }
 
 // applyBundles brings pins into the box's content store from

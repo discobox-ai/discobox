@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/imagecache"
@@ -465,4 +467,135 @@ func tree(t *testing.T, s *Store, i int) string {
 		t.Fatalf("state = %+v, %v; want a bundle at %d", st, err, i)
 	}
 	return agentlayer.BundleTree(st.Bundles[i])
+}
+
+// gated is an asset host whose blob fetches wait until fetchConcurrency of
+// them are in flight together, or a while has passed, recording the most
+// that ever were: fetching one layer at a time, each is the whole wait.
+type gated struct {
+	*assets
+	mu       sync.Mutex
+	inFlight int
+	most     int
+	full     chan struct{}
+}
+
+func (g *gated) Fetch(ctx context.Context, path string) (io.ReadCloser, error) {
+	if strings.HasPrefix(path, "/blobs/") {
+		g.mu.Lock()
+		g.inFlight++
+		g.most = max(g.most, g.inFlight)
+		if g.inFlight == fetchConcurrency {
+			close(g.full)
+		}
+		g.mu.Unlock()
+		select {
+		case <-g.full:
+		case <-time.After(2 * time.Second):
+		}
+		defer func() {
+			g.mu.Lock()
+			g.inFlight--
+			g.mu.Unlock()
+		}()
+	}
+	return g.assets.Fetch(ctx, path)
+}
+
+// A pool with a cold cache answers each layer from upstream, a round trip
+// apiece, so the layers of every pin are fetched at once, never more than
+// fetchConcurrency together (#1887).
+func TestApplyFetchesLayersAtOnce(t *testing.T) {
+	a := newAssets()
+	var pins agentlayer.Pins
+	for _, name := range []string{"discobox-platform", "discobox-harness-claude-code"} {
+		var layers [][]byte
+		for i := range fetchConcurrency {
+			layers = append(layers, layer(t, map[string]string{fmt.Sprintf("features/%s-%d/provision.yaml", name, i): name}))
+		}
+		digest, _ := a.bundle(t, name, true, layers...)
+		pins = append(pins, agentlayer.Pin{Name: name, Digest: digest})
+	}
+	g := &gated{assets: a, full: make(chan struct{})}
+	s := &Store{Root: t.TempDir(), Fetcher: g, Platform: imagecache.Platform{OS: "linux", Architecture: "amd64"}}
+	if err := s.Apply(context.Background(), pins); err != nil {
+		t.Fatal(err)
+	}
+	if g.most != fetchConcurrency {
+		t.Fatalf("at most %d layers were fetched together, want %d", g.most, fetchConcurrency)
+	}
+	if got := read(t, s, tree(t, s, 1)+"/features/discobox-harness-claude-code-3/provision.yaml"); got != "discobox-harness-claude-code" {
+		t.Fatalf("harness = %q", got)
+	}
+}
+
+// A layer two pins share is fetched once, however their fetches interleave.
+func TestApplyFetchesALayerPinsShareOnce(t *testing.T) {
+	a := newAssets()
+	shared := layer(t, coreLayer)
+	platform, _ := a.bundle(t, "discobox-platform", true, shared, layer(t, nodeLayer))
+	other, _ := a.bundle(t, "discobox-other", false, shared)
+	s := newStore(t, a)
+	if err := s.Apply(context.Background(), agentlayer.Pins{{Name: "discobox-platform", Digest: platform}, {Name: "discobox-other", Digest: other}}); err != nil {
+		t.Fatal(err)
+	}
+	if n := a.asked["/blobs/"+digestOf(shared)]; n != 1 {
+		t.Fatalf("the shared layer was fetched %d times, want once", n)
+	}
+	if got := read(t, s, tree(t, s, 1)+"/features/core/provision.yaml"); got != "core v1" {
+		t.Fatalf("other = %q", got)
+	}
+}
+
+// failing is an asset host whose fetch of one blob fails transiently, and
+// whose fetch of another waits until that failure, then a while, and
+// records whether it was canceled meanwhile. The manifests under late are
+// answered only once that other blob's fetch has started, so the pin that
+// fails is the one whose fetch of it the other joins.
+type failing struct {
+	*assets
+	fail, shared, late string
+	started, failed    chan struct{}
+	canceled           bool
+}
+
+func (f *failing) Fetch(ctx context.Context, path string) (io.ReadCloser, error) {
+	switch {
+	case strings.HasPrefix(path, "/"+f.late+"/manifests/"):
+		<-f.started
+	case path == "/blobs/"+f.fail:
+		<-f.started
+		close(f.failed)
+		return nil, transientError{errors.New("GET " + path + ": 502 Bad Gateway")}
+	case path == "/blobs/"+f.shared:
+		close(f.started)
+		<-f.failed
+		select {
+		case <-ctx.Done():
+			f.canceled = true
+			return nil, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return f.assets.Fetch(ctx, path)
+}
+
+// A layer two pins share is fetched under Apply's ctx, never under the one
+// pin's whose other layer failed: that cancellation would reach the other pin
+// as context.Canceled, which a box's boot reads as shutdown and neither
+// retries nor reports, where the transient failure is retried (#1887).
+func TestApplyKeepsATransientFailureRetryableWhenPinsShareALayer(t *testing.T) {
+	a := newAssets()
+	shared, bad := layer(t, coreLayer), layer(t, nodeLayer)
+	first, _ := a.bundle(t, "discobox-platform", true, shared, bad)
+	second, _ := a.bundle(t, "discobox-other", false, shared)
+	f := &failing{assets: a, fail: digestOf(bad), shared: digestOf(shared), late: "discobox-other", started: make(chan struct{}), failed: make(chan struct{})}
+	s := &Store{Root: t.TempDir(), Fetcher: f, Platform: imagecache.Platform{OS: "linux", Architecture: "amd64"}}
+	err := s.Apply(context.Background(), agentlayer.Pins{{Name: "discobox-platform", Digest: first}, {Name: "discobox-other", Digest: second}})
+	if !Retryable(err) {
+		t.Fatalf("Apply = %v, want the transient failure, retryable", err)
+	}
+	if f.canceled {
+		t.Fatal("the shared layer's fetch was canceled by the other layer's failure")
+	}
 }

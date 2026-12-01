@@ -275,6 +275,14 @@
   each kept pin to its tree, and `Apply` takes that tree without asking the
   asset host; a boot that needs the network for what it already holds fails
   readiness whenever the pool's asset route is down.
+- **A fetch one `Apply` shares runs under `Apply`'s ctx, never one caller's
+  narrower one.** Pins share layers, and a shared fetch is made once for all
+  of them. If it runs under one tree's own cancelling group, that tree's
+  transient failure cancels it, and the other pin gets `context.Canceled`,
+  which `provisionBox` reads as the box shutting down: no retry, no failure
+  recorded, where the transient error is retried. A tree's group waits for
+  its layers and cancels nothing; only `Apply`'s cancels, after it holds the
+  first real error.
 
 ## Run identity
 
