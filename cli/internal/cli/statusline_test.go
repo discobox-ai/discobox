@@ -1,6 +1,9 @@
 package cli
 
-import "testing"
+import (
+	"bytes"
+	"testing"
+)
 
 // A pool host's failure is quoted verbatim into the status line, and those
 // arrive with embedded newlines. On a line rewritten in place they are fatal:
@@ -40,5 +43,20 @@ func TestOneLineKeepsEverythingWhenWidthIsUnknown(t *testing.T) {
 	long := "pulling an image with a very long reference indeed, and rather a lot of layers to go with it"
 	if got := oneLine(long, 0); got != long {
 		t.Fatalf("oneLine() truncated with no width: %q", got)
+	}
+}
+
+// Off a terminal each report is a line of its own, so a phase the server
+// repeats while it lasts is printed once, and again only once it has ended or
+// another has taken its place.
+func TestAStatusLineOffATerminalPrintsARepeatedPhaseOnce(t *testing.T) {
+	var out bytes.Buffer
+	line := newStatusLine(&out, colorNever)
+	for _, text := range []string{"rebuilding sb-1", "rebuilding sb-1", "rebuilding sb-1", "", "waiting for the pool", "waiting for the pool", "", "rebuilding sb-1"} {
+		line.set(text)
+	}
+	line.clear()
+	if got, want := out.String(), "rebuilding sb-1\nwaiting for the pool\nrebuilding sb-1\n"; got != want {
+		t.Fatalf("printed %q, want %q", got, want)
 	}
 }

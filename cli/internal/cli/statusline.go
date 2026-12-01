@@ -112,11 +112,17 @@ func (l *statusLine) set(text string) {
 		return
 	}
 	text = oneLine(text, l.textWidth())
-	if text == "" {
+	if !l.tty {
+		// A phase still under way is reported again on the server's heartbeat
+		// (pkg/requestprogress); a log gets each phase once, and again only
+		// after it ended or another took its place.
+		if text != "" && text != l.text {
+			fmt.Fprintln(l.out, text)
+		}
+		l.text = text
 		return
 	}
-	if !l.tty {
-		fmt.Fprintln(l.out, text)
+	if text == "" {
 		return
 	}
 	l.text = text
