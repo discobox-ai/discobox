@@ -25,11 +25,20 @@ import (
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
 	"github.com/discobox-ai/discobox/pkg/imagecache"
 	"github.com/discobox-ai/discobox/sandbox-agent/provision"
+	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/singleflight"
 )
 
 // maxManifestBytes bounds a manifest or an index, which name digests and
 // nothing more.
 const maxManifestBytes = 4 << 20
+
+// fetchConcurrency is how many layers Apply fetches and extracts at once,
+// across all its pins. A bundle is dozens of small layers, one per feature,
+// and a pool whose cache is cold answers each from upstream, a round trip
+// apiece whatever its size: one at a time, they were most of a cold box's
+// wait for its bundles (#1887).
+const fetchConcurrency = 8
 
 // stateFile records the trees the store's current and previous pins name,
 // which are what it keeps (Store.collect).
@@ -97,15 +106,29 @@ func (s *Store) Apply(ctx context.Context, pins agentlayer.Pins) error {
 	if err != nil {
 		s.logger().Warn("read the content store's state; keeping only the current trees", "error", err)
 	}
+	// Every pin's tree at once, each layer fetched once however many trees
+	// hold it, at most fetchConcurrency at a time.
+	fetches := &fetches{slots: make(chan struct{}, fetchConcurrency)}
+	current := make([]string, len(pins))
+	group, groupCtx := errgroup.WithContext(ctx)
+	for i, pin := range pins {
+		group.Go(func() error {
+			tree, err := s.tree(groupCtx, pin, recorded.Resolved, fetches)
+			if err != nil {
+				return fmt.Errorf("bundle %s@%s: %w", pin.Name, pin.Digest, err)
+			}
+			current[i] = tree
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return err
+	}
 	resolved := map[string]string{}
-	var names, current []string
-	for _, pin := range pins {
-		tree, err := s.tree(ctx, pin, recorded.Resolved)
-		if err != nil {
-			return fmt.Errorf("bundle %s@%s: %w", pin.Name, pin.Digest, err)
-		}
-		resolved[pin.Digest] = tree
-		names, current = append(names, pin.Name), append(current, tree)
+	names := make([]string, 0, len(pins))
+	for i, pin := range pins {
+		resolved[pin.Digest] = current[i]
+		names = append(names, pin.Name)
 	}
 	for i, name := range names {
 		if err := s.point(name, current[i]); err != nil {
@@ -191,10 +214,40 @@ func keep(names []string) map[string]bool {
 	return out
 }
 
+// fetches is one Apply's: what is being made, by key, so two pins sharing
+// a layer or a tree make it once, and the slots that bound how many layers
+// are fetched at once.
+type fetches struct {
+	flight singleflight.Group
+	slots  chan struct{}
+}
+
+// once runs fn for key unless a call for it is running already, whose
+// result it then shares.
+func (f *fetches) once(key string, fn func() (string, error)) (string, error) {
+	out, err, _ := f.flight.Do(key, func() (any, error) { return fn() })
+	result, _ := out.(string)
+	return result, err
+}
+
+// layer is Store.layer in a slot, once per digest.
+func (f *fetches) layer(ctx context.Context, s *Store, digest string) error {
+	_, err := f.once("layer "+digest, func() (string, error) {
+		select {
+		case f.slots <- struct{}{}:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+		defer func() { <-f.slots }()
+		return "", s.layer(ctx, digest)
+	})
+	return err
+}
+
 // tree is the tree of pin's image manifest for the store's platform,
-// composed of its layers, fetching what the store lacks. It returns the
-// image manifest's digest, which names the tree.
-func (s *Store) tree(ctx context.Context, pin agentlayer.Pin, known map[string]string) (string, error) {
+// composed of its layers, fetching what the store lacks, its layers at once.
+// It returns the image manifest's digest, which names the tree.
+func (s *Store) tree(ctx context.Context, pin agentlayer.Pin, known map[string]string, fetches *fetches) (string, error) {
 	if digest, ok := known[pin.Digest]; ok && imagecache.IsDigest(digest) {
 		if _, err := os.Stat(s.path(agentlayer.TreeDir(digest) + ".json")); err == nil {
 			return digest, nil
@@ -210,17 +263,38 @@ func (s *Store) tree(ctx context.Context, pin agentlayer.Pin, known map[string]s
 	if _, err := os.Stat(s.path(agentlayer.TreeDir(digest) + ".json")); err == nil {
 		return digest, nil
 	}
-	var layers []string
+	layers := make([]string, 0, len(manifest.Layers))
 	for _, layer := range manifest.Layers {
 		if !imagecache.IsDigest(layer.Digest) {
 			return "", fmt.Errorf("a layer digest %q is not a sha256 digest", layer.Digest)
 		}
-		if err := s.layer(ctx, layer.Digest); err != nil {
-			return "", fmt.Errorf("layer %s: %w", layer.Digest, err)
-		}
 		layers = append(layers, layer.Digest)
 	}
-	if err := s.compose(digest, layers); err != nil {
+	// Under Apply's ctx, never a narrower one of this tree's: a layer another
+	// pin shares is fetched once, for both, and a cancellation of this tree's
+	// own would reach the other as context.Canceled, which a box's boot reads
+	// as its shutdown rather than the transient failure it is. So this group
+	// cancels nothing; Apply's does, once it holds the first real error.
+	var group errgroup.Group
+	for _, layer := range layers {
+		group.Go(func() error {
+			if err := fetches.layer(ctx, s, layer); err != nil {
+				return fmt.Errorf("layer %s: %w", layer, err)
+			}
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return "", err
+	}
+	// Two pins can resolve to one manifest, whose tree is composed once.
+	_, err = fetches.once("compose "+digest, func() (string, error) {
+		if _, err := os.Stat(s.path(agentlayer.TreeDir(digest) + ".json")); err == nil {
+			return "", nil
+		}
+		return "", s.compose(digest, layers)
+	})
+	if err != nil {
 		return "", fmt.Errorf("compose its tree: %w", err)
 	}
 	return digest, nil
