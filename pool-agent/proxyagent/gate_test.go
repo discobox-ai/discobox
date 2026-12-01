@@ -229,10 +229,13 @@ func TestFileGateDoesNotInheritOrdinaryClientTimeout(t *testing.T) {
 func TestGateDoesNotCutAProgressingRepairAtTheOrdinaryTimeout(t *testing.T) {
 	root := withTestRoot(t)
 	controlPlane := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// The whole rebuild (250ms) outlasts the window (200ms), and no gap
+		// between progress responses (50ms) comes near it, even on a
+		// platform whose sleeps round up to a 15.6ms timer tick (Windows).
 		for range 5 {
 			w.Header().Set(requestprogress.Header, "rebuilding")
 			w.WriteHeader(http.StatusProcessing)
-			time.Sleep(10 * time.Millisecond)
+			time.Sleep(50 * time.Millisecond)
 		}
 		w.Header().Del(requestprogress.Header)
 		w.WriteHeader(http.StatusOK)
@@ -243,7 +246,7 @@ func TestGateDoesNotCutAProgressingRepairAtTheOrdinaryTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	resolver := newSecretResolver(root, testProjectID, testPoolID)
-	resolver.gateClient.Timeout = 15 * time.Millisecond
+	resolver.gateClient.Timeout = 200 * time.Millisecond
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "https://"+GateHost+"/projects/default/sandboxes/child/repair", nil)
 	admitted, err := resolver.Gate(t.Context(), proxy.SecretGateRequest{ClientID: "lead", Request: req})
 	if err != nil {
