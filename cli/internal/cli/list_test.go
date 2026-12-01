@@ -224,3 +224,84 @@ func listedOriginKeys(t *testing.T, args ...string) []string {
 	}
 	return got
 }
+
+// An archived discobox is left out of the plain listing, as the getting
+// started guide says and the console does by default.
+func TestListCommandLeavesOutArchivedDiscoboxes(t *testing.T) {
+	const archivedRuntime = `{"state":"ready","desiredState":"archived","displayState":"archived","runtimeState":"stopped","generation":1,"observedGeneration":1}`
+	row := func(id, runtime string) string {
+		return fmt.Sprintf(`{"id":%q,"projectId":"project-1","createdByUserId":"user-1","displayName":%q,`+
+			`"config":{"name":%q,"image":""},"runtime":%s,`+
+			`"createdAt":"2026-08-19T00:00:00Z","updatedAt":"2026-08-19T00:00:01Z"}`, id, id, id, runtime)
+	}
+	listing := `{"sandboxes":[` + row("sbx_live", runningRuntime) + "," + row("sbx_gone", archivedRuntime) + `]}`
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(listing))
+	}))
+	defer server.Close()
+
+	cmd := NewRootCommand()
+	var out strings.Builder
+	cmd.SetOut(&out)
+	cmd.SetErr(new(strings.Builder))
+	cmd.SetArgs([]string{"--server", server.URL, "--project", "project-1", "ls", "-q"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("ls: %v", err)
+	}
+	if got := strings.TrimSpace(out.String()); got != "sbx_live" {
+		t.Fatalf("ls listed %q, want only sbx_live", got)
+	}
+}
+
+// --archived lists the archived discoboxes beside the rest, one still being
+// archived among them, in every output: JSON is narrowed the same as the table.
+// One whose archive failed displays error, and is listed either way, as the
+// console lists it. The plain -q case is TestListCommandLeavesOutArchivedDiscoboxes.
+func TestListCommandArchivedListsTheArchivedToo(t *testing.T) {
+	const archivedRuntime = `{"state":"ready","desiredState":"archived","displayState":"archived","runtimeState":"stopped","generation":1,"observedGeneration":1}`
+	const archivingRuntime = `{"state":"ready","desiredState":"archived","displayState":"archiving","runtimeState":"running","generation":2,"observedGeneration":1}`
+	const failedArchiveRuntime = `{"state":"failed","desiredState":"archived","displayState":"error","runtimeState":"stopped","generation":2,"observedGeneration":1}`
+	row := func(id, runtime string) string {
+		return fmt.Sprintf(`{"id":%q,"projectId":"project-1","createdByUserId":"user-1","displayName":%q,`+
+			`"config":{"name":%q,"image":""},"runtime":%s,`+
+			`"createdAt":"2026-08-19T00:00:00Z","updatedAt":"2026-08-19T00:00:01Z"}`, id, id, id, runtime)
+	}
+	listing := `{"sandboxes":[` + row("sbx_live", runningRuntime) + "," + row("sbx_gone", archivedRuntime) + "," + row("sbx_going", archivingRuntime) + "," + row("sbx_stuck", failedArchiveRuntime) + `]}`
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(listing))
+	}))
+	defer server.Close()
+
+	for _, tc := range []struct {
+		args []string
+		want []string
+		gone []string
+	}{
+		{args: []string{"ls", "-q", "--archived"}, want: []string{"sbx_live", "sbx_stuck", "sbx_gone", "sbx_going"}},
+		{args: []string{"ls", "-o", "json"}, want: []string{"sbx_live", "sbx_stuck"}, gone: []string{"sbx_gone", "sbx_going"}},
+		{args: []string{"ls", "-o", "json", "--archived"}, want: []string{"sbx_live", "sbx_stuck", "sbx_gone", "sbx_going"}},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			cmd := NewRootCommand()
+			var out strings.Builder
+			cmd.SetOut(&out)
+			cmd.SetErr(new(strings.Builder))
+			cmd.SetArgs(append([]string{"--server", server.URL, "--project", "project-1"}, tc.args...))
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("ls: %v", err)
+			}
+			for _, id := range tc.want {
+				if !strings.Contains(out.String(), id) {
+					t.Errorf("listing lacks %s:\n%s", id, out.String())
+				}
+			}
+			for _, id := range tc.gone {
+				if strings.Contains(out.String(), id) {
+					t.Errorf("listing has %s:\n%s", id, out.String())
+				}
+			}
+		})
+	}
+}
