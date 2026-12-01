@@ -304,7 +304,9 @@ func TestWaitFromLastInputFindsAHarnessThatEndedBeforeIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	publicKey, signToken := sandboxAgentTestSigner(t)
-	runtimeDir := t.TempDir()
+	// Short: a shim's socket lives here, and a test machine's temp directory
+	// can be past a socket path's limit.
+	runtimeDir := shorttmp.Dir(t)
 	units := execs.NewSupervisor(filepath.Join(runtimeDir, "supervisor"))
 	cfg := testConfigWithRunner(t, publicKey, units)
 	cfg.RuntimeDir = runtimeDir
