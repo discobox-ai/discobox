@@ -58,21 +58,23 @@ if [ "${1-}" = "--resume" ]; then
 		set -- --continue
 	fi
 fi
-if [ -z "$resume" ]; then
+if [ -z "$resume" ] && [ "$#" -gt 0 ]; then
 	# A prompt is one prompt, however many words the shell split it into: the
 	# command is typed, so `discobox run . fix the failing tests` arrives here
 	# as four arguments. Joining everything after the flags back together with
 	# single spaces is the wrapper's half of the convention (ADR 0086 §3) —
 	# `claude` takes its prompt as a single positional and would otherwise be
 	# asked to "fix".
-	if [ "$#" -gt 1 ]; then
-		prompt="$1"
-		shift
-		for word in "$@"; do
-			prompt="$prompt $word"
-		done
-		set -- "$prompt"
-	fi
+	#
+	# The prompt is text, so it follows `--`: without it a prompt that starts
+	# with a dash ("--verbose does nothing") is parsed as an unknown option and
+	# Claude Code exits before it starts (issue #1802).
+	prompt="$1"
+	shift
+	for word in "$@"; do
+		prompt="$prompt $word"
+	done
+	set -- -- "$prompt"
 fi
 
 # Claude Code's memory lives in the primary source's durable data, keyed by the

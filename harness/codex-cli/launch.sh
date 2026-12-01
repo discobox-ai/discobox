@@ -16,13 +16,17 @@ else
 	# single spaces is the wrapper's half of the convention (ADR 0086 §3) —
 	# `codex` takes its prompt as a single positional and would otherwise be
 	# asked to "fix".
-	if [ "$#" -gt 1 ]; then
+	#
+	# The prompt is text, so it follows `--`: without it a prompt that starts
+	# with a dash is parsed as an option, and one that is a subcommand's name
+	# ("resume") runs that subcommand (issue #1802).
+	if [ "$#" -gt 0 ]; then
 		prompt="$1"
 		shift
 		for word in "$@"; do
 			prompt="$prompt $word"
 		done
-		set -- "$prompt"
+		set -- -- "$prompt"
 	fi
 fi
 

@@ -205,9 +205,14 @@ func TestLaunchJoinsThePromptWords(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{"split words are one prompt", []string{"fix", "the", "failing", "tests"}, []string{"fix the failing tests"}},
-		{"an already quoted prompt is unchanged", []string{"fix the failing tests"}, []string{"fix the failing tests"}},
+		{"split words are one prompt", []string{"fix", "the", "failing", "tests"}, []string{"--", "fix the failing tests"}},
+		{"an already quoted prompt is unchanged", []string{"fix the failing tests"}, []string{"--", "fix the failing tests"}},
 		{"no prompt passes none", nil, nil},
+		// A prompt is text: one that starts with a dash must not reach
+		// codex as an option, nor one that names a subcommand as it.
+		{"a dash-led prompt is still the prompt", []string{"--help output has a typo"}, []string{"--", "--help output has a typo"}},
+		{"a dash-led split prompt is still the prompt", []string{"-v", "should", "print", "the", "version"}, []string{"--", "-v should print the version"}},
+		{"a subcommand's name is still the prompt", []string{"resume"}, []string{"--", "resume"}},
 		// A resumed session already carries the prompt (ADR 0086 §4), so the
 		// launcher replaces it rather than sending it a second time.
 		{"a resume replaces the prompt", []string{harness.ResumeFlag, "fix", "the", "failing", "tests"}, []string{"resume", "--last"}},
@@ -248,7 +253,7 @@ if [ "$runs" -le "$CODEX_TEST_FAILS" ]; then
 fi
 `
 	const sleep = "#!/bin/sh\nprintf 'sleep %s\\n' \"$1\"\n"
-	const run = "codex fix the tests"
+	const run = "codex -- fix the tests"
 	for _, tc := range []struct {
 		name       string
 		args       []string
@@ -320,7 +325,7 @@ func TestLaunchKeysMemoriesByUID(t *testing.T) {
 	}
 	memories := filepath.Join(sourceData, "users", strconv.Itoa(os.Getuid()), "harnesses", "codex", "memories")
 
-	if got, want := launchertest.RunLauncher(t, "codex", map[string]string{launchertest.SourceDataPath: sourceData}, []string{"hi"}), []string{"hi"}; !slices.Equal(got, want) {
+	if got, want := launchertest.RunLauncher(t, "codex", map[string]string{launchertest.SourceDataPath: sourceData}, []string{"hi"}), []string{"--", "hi"}; !slices.Equal(got, want) {
 		t.Fatalf("codex argv = %#v, want %#v", got, want)
 	}
 	carried, err := os.ReadFile(filepath.Join(memories, "memory.md"))

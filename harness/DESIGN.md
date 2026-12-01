@@ -251,8 +251,11 @@ coding harnesses; shell carries no capture implementation.
   the same joining leaves alone. Every wrapper joins everything after the flags with
   single spaces and hands its agent that single string — an agent CLI takes its
   prompt as one positional, so a wrapper that forwards `"$@"` unchanged asks it
-  to "fix". This is the wrapper's half of the convention and part of what a
-  third-party harness bundle signs up for; the runtime types the words as the
+  to "fix". The prompt is text, never an option: each wrapper hands it where
+  its agent cannot parse it as a flag — after `--`, or joined to its flag
+  (`--prompt=<prompt>`) — so a prompt that starts with a dash ("--verbose does
+  nothing") is still the prompt. This is the wrapper's half of the convention
+  and part of what a third-party harness bundle signs up for; the runtime types the words as the
   user's shell split them and does not rejoin them, because what is on screen
   is an editable command line the user may extend. Each included `launch.sh` is
   tested by running it under a POSIX shell with a stubbed agent
