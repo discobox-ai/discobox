@@ -254,7 +254,7 @@ tasks:
       - go run ./internal/cmd/discobox-adr-index {{.CLI_ARGS}}
 
   adr:check:
-    desc: Fail when an ADR in docs/adr has no heading or Status line the index can read
+    desc: "Fail when an ADR in docs/adr has no heading or Status line the index can read, a heading whose ID is not its file's, an ID two files share, or a relative link to a missing file"
     cmds:
       - go run ./internal/cmd/discobox-adr-index -check
 
@@ -922,6 +922,7 @@ tasks:
       - cd pool-agent && ../build/tools/{{.LINT_BIN}} run
       - cd sandbox-agent && ../build/tools/{{.LINT_BIN}} run
       - cd access && ../build/tools/{{.LINT_BIN}} run
+      - task: adr:check
 
   check:deadcode:
     desc: Fail on functions no main or test program reaches on linux, darwin, or windows
