@@ -78,6 +78,23 @@ One fact to a line. Read four of them:
   what a reviewer has left: `discobox-review status --by <name>` is, and that
   is the one the rounds below go by.
 
+Three more can appear:
+
+- `legacy` → an approval an older `discobox-review` gave, which this one
+  cannot prove still covers the change. It counts as unapproved. The line
+  names the file, not whose approval it was: `status --by <name>` shows it
+  only to a reviewer who has to give it again, and `discobox-review diff
+  --stat` names them all (`legacy approval needs review by <names>`). That
+  reviewer re-reads the file and approves it again, as for a nullified one.
+- `unverified` → the review cannot check approvals of that file right now,
+  and `approve` refuses it; the line says why. A reason that says to scan
+  again means the tree moved while it was read: run `status` again once
+  nothing is editing it. A base it cannot use is the `base` question above.
+  Any other reason (`content too large to verify`) leaves a file no reviewer
+  can sign off: tell the user.
+- `problem` → the change could not be read whole, so approvals cannot be
+  checked; read it as `unverified`.
+
 Then read the change yourself before anyone else does: `discobox-review diff
 --stat`, then `discobox-review diff`. You cannot triage findings on a change you
 have not read.
@@ -351,7 +368,9 @@ brief for round *n*:
 > <name> <path>`), and raise anything the fixes newly broke as a new comment.
 > Editing a file nullifies every approval of it, yours included, so every file
 > the author touched needs approving again: `status --by <name>` lists them
-> as `nullified`.
+> as `nullified`. A file it lists as `legacy` holds an approval an older
+> discobox-review gave that this one cannot prove: read it and approve it
+> again too.
 >
 > Do not edit any file.
 >
@@ -374,11 +393,14 @@ Done when nothing is open and every reviewer has approved every file — asked o
 each reviewer by name, `reviewer` and every defined one:
 
 ```bash
-discobox-review status | grep -E '^open'
-discobox-review status --by <name> | grep -E '^(unapproved|nullified)'   # once per reviewer
+discobox-review status | grep -E '^(open|problem)'
+discobox-review status --by <name> | grep -E '^(unapproved|nullified|legacy|unverified)'   # once per reviewer
 ```
 
-`open 0`, and `unapproved 0` for every name, is full sign-off. Without `--by`
+`open 0`, no `problem`, and `unapproved 0` for every name, is full sign-off.
+An approval is a reviewer's verdict on the change itself, so reading the diff
+at another context, or several reviewers approving at once, leaves every
+approval standing; only an edit to the file takes them away. Without `--by`
 the count is of files *anybody* has approved, which one reviewer — or the user
 — can bring to zero alone; it is not the stopping condition. Because an edit
 nullifies every approval of that file, the last round has to be one where each

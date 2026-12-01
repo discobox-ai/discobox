@@ -119,7 +119,7 @@ RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked \
 # this binary's interface from another repository and is installed further
 # down: re-read `sandbox-agent/features/core/skills/discobox-review/SKILL.md` against
 # the version you move to. Nothing else in the build will notice.
-ARG REVIEW_VERSION=v0.0.0-20261024044123-efdd16533e4e
+ARG REVIEW_VERSION=v0.0.0-20261125195313-c619e62616ff
 RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked \
     --mount=type=cache,target=/root/.cache/go-build,sharing=locked \
     set -eux \
