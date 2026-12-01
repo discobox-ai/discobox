@@ -65,6 +65,11 @@ needs Docker installed and accessible to the server user. First use can
 download the server, images and agent bundles, so allow time and network
 access. A remote server runs its pools on the server side.
 
+On macOS and Windows, and on Linux where libkrun runs, the built-in pool runs
+its boxes in a virtual machine that may use up to half of your computer's
+memory. On Windows that memory is not always given back while the VM runs. To
+set a smaller size, see [Memory and CPUs](concepts.md#memory-and-cpus).
+
 Discobox stores generated SSH aliases in its local state directory. Adding
 Includes to your SSH config is optional. The first interactive SSH config sync
 asks for permission with Yes selected. Without a terminal, Discobox makes no

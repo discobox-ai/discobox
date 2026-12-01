@@ -6,8 +6,10 @@
 // developer's whole Linux environment, so by default it is sized from the host
 // rather than from a fixed guess: every logical CPU, and half the physical
 // memory. Neither is a reservation. vCPUs are scheduled against the host's own
-// work, and each backend's guest balloons memory back to the host, so an idle
-// pool does not hold its ceiling.
+// work, and memory is the hypervisor's to hand back: vz and libkrun guests
+// balloon it back to the host, while a wslc VM's memory is Windows's to manage
+// and its page cache can stay with the VM. A pool's own size is how a user
+// bounds that.
 //
 // That default can be narrowed twice. A provider instance's configuration sets
 // a size for every pool it hosts, and a pool's own size (Pool.CPUVCPUs,
