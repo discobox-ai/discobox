@@ -114,8 +114,16 @@ flowchart TD
     poolAgent --> root
     sandboxAgent["github.com/discobox-ai/discobox/sandbox-agent"] --> root
     agentCred["github.com/discobox-ai/discobox/access"] --> root
-    cli & server & poolAgent & sandboxAgent & termpane --> x["github.com/discobox-ai/x"]
+    root & cli & server & poolAgent & sandboxAgent & termpane --> x["github.com/discobox-ai/x"]
+    root --> irohGo["github.com/discobox-ai/iroh-go"]
+    server & poolAgent --> vm["github.com/discobox-ai/vm"]
+    server --> envelope["github.com/discobox-ai/envelope"]
 ```
+
+The diagram draws every discobox-ai module each module's own packages import.
+It leaves out the development tools' modules (`discobox-ai/hooks`, which the
+root module also requires for `test/repohooks`, and `discobox-ai/watchnbuild`),
+and the discobox-ai forks the `go.mod` files use only through `replace`.
 
 - Root module: public API definitions, control-plane OpenAPI documents,
   generated API clients/scaffolds, the cross-module contracts in the package
