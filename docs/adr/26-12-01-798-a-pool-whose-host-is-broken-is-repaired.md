@@ -1,9 +1,12 @@
 # 26-12-01-798 — A pool whose host is broken is repaired
 
-- **Status**: Proposed (would amend [0017](0017-resource-state-is-desired-and-observed-with-no-operations.md)
-  §4: `offline` would stay a liveness observation, and a pool offline past a
-  bound, with evidence against its host, would also be repaired)
+- **Status**: Accepted (amends [0017](0017-resource-state-is-desired-and-observed-with-no-operations.md)
+  §4: `offline` stays a liveness observation, and a pool offline past a
+  bound, with evidence against its host, is also repaired)
 - **Date**: 2026-12-01
+
+  Accepted by the owner by merging #1882, 2026-12-01.
+
 - **Issue**: [#1876](https://github.com/discobox-ai/discobox/issues/1876)
 - **Relates to**: [0017](0017-resource-state-is-desired-and-observed-with-no-operations.md)
   §4, [26-11-09-593](26-11-09-593-a-never-registered-pool-gets-a-new-bootstrap-attempt-after-one-ends.md)
