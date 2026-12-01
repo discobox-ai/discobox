@@ -195,7 +195,13 @@ attempt RPCs and sleeps fit within the remaining bounds. The last refusal
 survives deadline expiry as a conflict explaining that waiting ended.
 `requestprogress` emits phase changes, including the pool wait, through HTTP
 102 responses while the final JSON response retains its existing contract.
-This is request progress, never observed state or a provisioning heartbeat.
+Repair's inline rebuild and purge's inline removal are each reported as a
+phase for as long as their reconcile runs. The middleware repeats a phase that
+lasts, as a keepalive for the request's transport (a relay that bounds a call
+by its silence, such as the pool agent's gate) and nothing more: the repeat
+says only that the request is still being served, not that the work moved.
+This is request progress, never observed state or a provisioning heartbeat:
+it renews no stall budget of the wait.
 
 ## Sleep, idle, and the scheduled start
 

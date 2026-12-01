@@ -2,7 +2,10 @@ package sandboxes
 
 import (
 	"context"
+	"slices"
 	"testing"
+
+	"github.com/discobox-ai/discobox/pkg/requestprogress"
 
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -130,5 +133,24 @@ func TestRepairRefusedOnAnArchivedSandbox(t *testing.T) {
 	}
 	if stored.BundleDigest != codexBundleV1 {
 		t.Fatalf("digest = %q: a refused repair must not re-pin", stored.BundleDigest)
+	}
+}
+
+// The rebuild a repair waits on is reported as a phase for as long as it runs,
+// so the request repeats it: a relay that bounds a call by its silence (the
+// pool agent's gate) keeps a slow rebuild's request open instead of failing a
+// repair that is still under way.
+func TestRepairReportsItsRebuildAsAPhaseUntilItLands(t *testing.T) {
+	svc, st := newUpgradeEngineFixture(t)
+	config := bundledConfig(t, st, codexBundle, codexBundleV1)
+	sb := presentSandbox(t, st, config.ID, codexBundle, codexBundleV1)
+
+	var reports []string
+	ctx := requestprogress.WithReporter(context.Background(), func(text string) { reports = append(reports, text) })
+	if _, err := svc.RepairSandbox(ctx, "project-1", sb.ID); err != nil {
+		t.Fatalf("repair sandbox: %v", err)
+	}
+	if len(reports) < 2 || !slices.Equal(reports[:2], []string{"rebuilding " + sb.ID, ""}) {
+		t.Fatalf("progress = %q, want the rebuild reported, then ended before anything else", reports)
 	}
 }
