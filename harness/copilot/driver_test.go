@@ -209,6 +209,9 @@ func TestTheTokensRoutesSendCopilotsOwnTrafficAndBlockTheRest(t *testing.T) {
 	}{
 		{"https://api.individual.githubcopilot.com/v1/messages", true},
 		{"https://api.individual.githubcopilot.com/chat/completions", true},
+		{"https://api.individual.githubcopilot.com/responses", true},
+		{"https://api.individual.githubcopilot.com/models/session", true},
+		{"https://api.individual.githubcopilot.com/embeddings/code/search", true},
 		{"https://telemetry.individual.githubcopilot.com/telemetry", true},
 		{"https://api.individual.githubcopilot.com/mcp/readonly", true},
 		{"https://api.individual.githubcopilot.com/agents/swe/internal/memory/x", true},
@@ -216,6 +219,8 @@ func TestTheTokensRoutesSendCopilotsOwnTrafficAndBlockTheRest(t *testing.T) {
 		{"https://api.github.com/repos/github/copilot-cli/releases/latest", true},
 		{"https://api.individual.githubcopilot.com/mcp", false},
 		{"https://api.individual.githubcopilot.com/agents/swe/v1/jobs", false},
+		{"https://api.individual.githubcopilot.com/agents/swe/custom-agents/x", false},
+		{"https://api.individual.githubcopilot.com/anything-else", false},
 		{"https://api.github.com/repos/org/repo/pulls", false},
 		{"https://github.com/org/repo", false},
 	} {

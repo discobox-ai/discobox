@@ -56,10 +56,19 @@ Requests" is the least-privilege alternative.
   a harness change carries no env.
 - **The token is held to Copilot's own traffic.** `COPILOT_GITHUB_TOKEN`
   declares routes (ADR 26-10-02-924), which a save writes onto the secret:
-  Copilot's own endpoints under `githubcopilot.com` and `api.github.com` are
-  sent; its MCP server, its agents and the rest of `github.com` are blocked
-  routes, which a judge used to read (ADR 26-10-27-880); anything else is
-  refused. The agent needs a binding of its own to do more on GitHub.
+  Copilot's own endpoints under `githubcopilot.com` (its model, embedding,
+  telemetry, read-only MCP and agent-memory paths) and `api.github.com` (its
+  token exchange and the CLI's releases) are sent, named as open routes only;
+  anything else, its writable MCP server, its cloud agents and the rest of
+  GitHub among it, is refused because no route opens it. A blocked route
+  refuses whatever else its list allows (ADR 26-11-23-665), so the list holds
+  none. The agent needs a binding of its own to do more on GitHub.
+- **A login saved before the open-only routes is refused after upgrading.**
+  Its secret keeps the earlier lists, with the read-only MCP and the token
+  exchange open inside blocks; a block now refuses them, and nothing rewrites
+  a stored list (re-saving only adds one). Delete the secret and save the
+  login again: a new secret takes the image's current routes (ADR
+  26-11-23-665, amended §3).
 - It exports `~/.copilot/settings.json` as the user left it (`/config model`,
   theme, status line), minus `storeTokenPlaintext`.
 - **The policy baseline is two switches.** `COPILOT_ALLOW_ALL=true` in the
