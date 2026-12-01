@@ -1,7 +1,8 @@
 # 26-11-23-665 — A request needs an open route and no blocked route
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-11-23
+- Accepted by the owner by merging #1605, 2026-11-25
 - **Issue**: #1583
 - **Supersedes in part**
   [26-10-27-880](26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md)
@@ -144,6 +145,19 @@ is re-read (`syncConfiguredSecretRoutes`,
 `server/internal/resources/harnessconfigs/secrets.go`), so stored Copilot
 credentials pick up the rewrite with the release that carries it. The
 rewrite ships in the same release as §1.
+
+**Amended in implementation** (the owner, 2026-12-01, before anything shipped
+against this ADR): re-reading the image does not replace a stored Copilot
+secret's lists. `syncConfiguredSecretRoutes` adds the image's routes as one
+more list held beside the secret's own (`Secret.RestrictRoutes`, ADR
+26-11-04-772), and the lists stored from an earlier image keep their
+exceptions inside blocks, which §1 now refuses. They are read in place, as §2
+says of every stored list, and not migrated: a Copilot login saved before the
+release refuses Copilot's token exchange and its read-only MCP. Nothing
+rewrites those lists, saving the login again included (it too only adds a
+list), so it works again once its secret is deleted and the login saved into
+a new one, which takes the image's current routes. The paths on `githubcopilot.com`
+are taken from Copilot CLI 1.0.116's own strings, not from a live trace.
 
 ### 4. Every reader of a list agrees
 
