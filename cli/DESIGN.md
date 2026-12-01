@@ -905,8 +905,10 @@ keeps one exemption across upgrades. `serverstage.Install` hard-links the
 verified set into `run` (copying, stamped with the source's time, when a link
 fails), moves out of the way what that version lacks — a DLL beside the
 executable may be loaded — and does nothing for an asset that is already the
-same file, or the same size and modification time; that check also catches a
-half-finished refresh. A file that changes is renamed aside (`.replaced-`)
+same file; that check also catches a half-finished refresh. Size and
+modification time decide only for a copy, where no link can be made: two
+versions' files can share both (CI staged them within one clock tick), so a
+link to the previous version must never pass for the new one. A file that changes is renamed aside (`.replaced-`)
 before the new one takes its name, never renamed over: an older server keeps
 its image loaded while it drains, after it stops answering, and Windows will
 rename a loaded file but not replace or delete it. A later `Install` removes the

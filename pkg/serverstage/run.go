@@ -60,10 +60,12 @@ func (m Manifest) RunCommand(root string) string {
 // one does not is removed, because on Windows a DLL beside the executable is
 // one it may load.
 //
-// An asset already there as the same file (a hard link), or as a file of the
-// same size and modification time (a copy, which Install stamps with its
-// source's time), is left alone, so a run directory that already holds this
-// version costs a stat per asset and changes nothing. That check is also what
+// An asset already there as the same file (a hard link) is left alone, so a
+// run directory that already holds this version costs a stat per asset and
+// changes nothing. Only where no link can be made is a file of the same size
+// and modification time taken for the asset (a copy, which Install stamps with
+// its source's time): two versions' files can share both, so a link to another
+// version must never pass for this one. That check is also what
 // catches a refresh killed halfway: each asset is moved into place on its own,
 // so one that never was still differs. It is not a re-hash; like the staged
 // set, the run directory is under the user's own state root.
@@ -135,7 +137,7 @@ func installAsset(src, dst string) error {
 	}
 	current, err := os.Stat(dst)
 	switch {
-	case err == nil && sameAsset(source, current):
+	case err == nil && os.SameFile(source, current):
 		return nil
 	case err != nil && !errors.Is(err, os.ErrNotExist):
 		return err
@@ -144,7 +146,17 @@ func installAsset(src, dst string) error {
 	// Into a temporary name first, so what is moved into dst is always a
 	// whole file, never a partial copy.
 	temp := filepath.Join(filepath.Dir(dst), "."+filepath.Base(dst)+linkingMarker+fmt.Sprint(time.Now().UnixNano()))
+	// A link is tried first, every time dst is not already src: where one
+	// can be made, the run directory holds the staged file itself and nothing
+	// else will do. Size and modification time decide only for a copy, made
+	// where links cannot be. Trusted for a link, they took a link to the
+	// previous version for the new one whenever the two were the same size
+	// and staged within one tick of the filesystem's clock, and the upgrade
+	// ran the old server.
 	if err := os.Link(src, temp); err != nil {
+		if exists && sameCopy(source, current) {
+			return nil
+		}
 		if err := copyAsset(src, temp, source); err != nil {
 			_ = os.Remove(temp)
 			return err
@@ -165,19 +177,17 @@ func installAsset(src, dst string) error {
 	return nil
 }
 
-// sameAsset reports whether current already is source: the same file, or a
-// copy of it as copyAsset leaves one.
-func sameAsset(source, current os.FileInfo) bool {
-	if os.SameFile(source, current) {
-		return true
-	}
+// sameCopy reports whether current is a copy of source as copyAsset leaves
+// one: a regular file of its size and modification time. It is consulted only
+// where source cannot be linked, so current cannot be a link to something else.
+func sameCopy(source, current os.FileInfo) bool {
 	return current.Mode().IsRegular() &&
 		current.Size() == source.Size() &&
 		current.ModTime().Equal(source.ModTime())
 }
 
 // copyAsset copies src to dst with src's permissions and modification time,
-// which is what lets sameAsset recognize the copy the next time.
+// which is what lets sameCopy recognize the copy the next time.
 func copyAsset(src, dst string, info os.FileInfo) error {
 	in, err := os.Open(src)
 	if err != nil {

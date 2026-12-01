@@ -160,7 +160,7 @@ func TestInstallRelinksAnAssetThatDiffers(t *testing.T) {
 	}
 }
 
-func TestInstallRecognisesItsOwnCopy(t *testing.T) {
+func TestInstallRecognizesItsOwnCopy(t *testing.T) {
 	root := t.TempDir()
 	manifest := stageForRun(t, root, "v1.0.0", map[string][]byte{"discobox-server": []byte("server")}, "discobox-server")
 	src := filepath.Join(manifest.Dir(root), "discobox-server")
@@ -177,7 +177,7 @@ func TestInstallRecognisesItsOwnCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	copiedInfo, _ := os.Stat(copied)
-	if !sameAsset(info, copiedInfo) {
+	if !sameCopy(info, copiedInfo) {
 		t.Fatal("a copy with its source's size and time is not recognized")
 	}
 	if runtime.GOOS != "windows" && info.Mode().Perm() != copiedInfo.Mode().Perm() {
@@ -188,7 +188,7 @@ func TestInstallRecognisesItsOwnCopy(t *testing.T) {
 		t.Fatal(err)
 	}
 	copiedInfo, _ = os.Stat(copied)
-	if sameAsset(info, copiedInfo) {
+	if sameCopy(info, copiedInfo) {
 		t.Fatal("a copy with another modification time counted as the same")
 	}
 }
@@ -253,5 +253,31 @@ func TestValidateRefusesAVersionNamedLikeTheRunDirectory(t *testing.T) {
 		if err := served.manifest(version, "discobox-server", "discobox-server").Validate(); err == nil {
 			t.Fatalf("version %q validated", version)
 		}
+	}
+}
+
+// Two versions' files of one size, staged within one tick of the filesystem's
+// clock, share size and modification time. The run directory's link to the
+// first is not the second, and the upgrade must run the second. CI's ext4
+// staged them in the same tick and the upgrade kept the old server.
+func TestInstallUpgradesPastAFileOfTheSameSizeAndTime(t *testing.T) {
+	root := t.TempDir()
+	first := stageForRun(t, root, "v1.0.0", map[string][]byte{"discobox-server": []byte("server one")}, "discobox-server")
+	second := stageForRun(t, root, "v2.0.0", map[string][]byte{"discobox-server": []byte("server two")}, "discobox-server")
+	same := time.Now().Add(-time.Hour).Truncate(time.Second)
+	for _, m := range []Manifest{first, second} {
+		if err := os.Chtimes(filepath.Join(m.Dir(root), "discobox-server"), same, same); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Install(root, first); err != nil {
+		t.Fatal(err)
+	}
+	command, err := Install(root, second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, command); got != "server two" {
+		t.Fatalf("run directory's server holds %q after the upgrade", got)
 	}
 }
