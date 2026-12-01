@@ -7,4 +7,4 @@ set -eu
 . '/usr/local/libexec/discobox/harness-runtime/launch.sh'
 discobox_harness_memory_managed_setting 'Claude Code' 'claude-code' '/etc/claude-code/managed-settings.d/discobox-memory.json' 'autoMemoryDirectory'
 discobox_harness_prepare '/usr/local/libexec/discobox/claude-code-capture' 'Claude Code' required
-discobox_harness_run --name 'Claude Code' --executable 'claude' --resume '--continue' --prompt 'positional' --resume-check '/usr/local/libexec/discobox/claude-code-capture' -- "$@"
+discobox_harness_run --name 'Claude Code' --executable 'claude' --resume '--continue' --prompt 'separator' --resume-check '/usr/local/libexec/discobox/claude-code-capture' -- "$@"
