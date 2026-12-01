@@ -2788,10 +2788,9 @@ flowchart LR
   `secretroute.Decide` over every one of its lists: in each list, every reading of its
   path (`secretroute.RequestPaths`: decoded, with an encoded `/` kept in
   its segment, and with each segment's `;` parameters removed as a servlet
-  container does) must fall on a route whose hosts, methods (every one the
+  container does) must fall on an open route whose hosts, methods (every one the
   request names, overrides included), paths and GraphQL or MCP block all
-  match, and the most specific routes it falls on must not be
-  blocked. A list never unblocks what another blocks, a grant is decided whole
+  match, and no blocked route may match it (ADR 26-11-23-665). A list never unblocks what another blocks, a grant is decided whole
   and never merged with another, so a blocked route refuses only within its
   own grant, `*` covers every host (ADR 26-10-27-939), and a sentinel with no
   grants is sent nowhere. A sentinel the proxy found at body places
@@ -2834,8 +2833,7 @@ flowchart LR
   as the control plane reads its own stored routes: a route `FromLegacy`
   refuses — a path holding `*`, literal then and a glob now, or `=` — fails
   closed. An open one is left out; a blocked one blocks its path cut back
-  before the segment no route can say, which outranks every open route it was
-  a carve-out from; and a blocked one on a host that does not read, or a
+  before the segment no route can say, which refuses at least what it did; and a blocked one on a host that does not read, or a
   list left with no routes, makes the list a blocked `*` alone
   (`RefusingList`). Each route not converted exactly is logged. A file with no version also has one route list a sentinel, a route
   stored with a judge's use as blocked, and a sentinel it held to no route as

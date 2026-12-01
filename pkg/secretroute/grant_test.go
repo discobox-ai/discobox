@@ -30,7 +30,7 @@ func TestDecideGrants(t *testing.T) {
 		{"base alone", []Grant{base}, get("GET", "https://api.github.com/repos/acme/web/issues"), true, ""},
 		{"the base's block refuses within the base", []Grant{base}, get("GET", "https://api.github.com/repos/acme/web/pulls"), false, "refuses"},
 		{"an addition allows what the base blocks", []Grant{base, added}, get("POST", "https://api.github.com/repos/acme/web/pulls"), true, ""},
-		{"a lapsed addition allows nothing", []Grant{base, lapsed}, get("POST", "https://api.github.com/repos/acme/web/pulls"), false, "refuses"},
+		{"a lapsed addition allows nothing", []Grant{base, lapsed}, get("POST", "https://api.github.com/repos/acme/web/pulls"), false, "does not allow POST"},
 		{"the base still allows beside a lapsed addition", []Grant{base, lapsed}, get("GET", "https://api.github.com/repos/acme/web/issues"), true, ""},
 		{"the refusal is the first live grant's", []Grant{lapsed, base}, get("DELETE", "https://api.github.com/repos/acme/web"), false, "route GET api.github.com/repos/acme/web/** does not allow DELETE"},
 		{"every grant lapsed", []Grant{lapsed}, get("GET", "https://api.github.com/"), false, "expired"},

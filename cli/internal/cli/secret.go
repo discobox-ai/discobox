@@ -932,7 +932,7 @@ func createSecretBody(flags *pflag.FlagSet, name, secretType string, ttl *lifeti
 
 const allowRawFlagUsage = "Let a person hand a discobox the value itself (secret bind --raw, secret request approve --raw), rather than only a sentinel its pool exchanges"
 
-const secretRouteFlagUsage = "Where the secret may be sent, whoever holds it, as " + secretroute.Syntax + ", or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request it is sent in must fall on one; the most specific decides (repeatable)"
+const secretRouteFlagUsage = "Where the secret may be sent, whoever holds it, as " + secretroute.Syntax + ", or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request it is sent in must fall on an open one and no =blocked one (repeatable)"
 
 // secretRoutesFlags reads --route, and --clear-route where the command has
 // it. ok reports whether either was given; --clear-route is an empty list,

@@ -76,8 +76,8 @@ func ProveContained(secret, grant, limit []Route) error {
 	if containmentWork(g)*containmentWork(d) > 64<<20 {
 		return fmt.Errorf("route containment proof exceeds its comparison limit")
 	}
-	// Blocks participate in specificity selection and match unknown bodies.
-	// Never reason about them as independent negative rectangles.
+	// Blocks match unknown bodies, and a proof that subtracts them is not
+	// built (ADR 26-11-23-665 §4). Refuse any parent holding one.
 	for _, r := range d {
 		if r.Blocked {
 			return fmt.Errorf("containment against blocked delegation route %s cannot be proved", Safe(Format(r)))

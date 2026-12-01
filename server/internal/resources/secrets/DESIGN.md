@@ -550,7 +550,8 @@ flowchart LR
 `Secret.Routes` (ADR 26-10-02-924, ADR 26-10-27-939) say where the credential
 may be sent. Each is `secretroute.Route` (ADR 26-10-27-880 §4): host
 patterns, and optionally methods, path globs and a GraphQL or MCP block, open
-or blocked; `*` covers every host and is the least specific route. A secret with no routes
+or blocked; `*` covers every host. A request must fall on an open route and
+on no blocked one (ADR 26-11-23-665). A secret with no routes
 is sent nowhere: `*` is how a person says anywhere. A binding may narrow them
 with routes of its own, and a child is held to its parent's too.
 

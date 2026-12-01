@@ -525,8 +525,8 @@ one per --route:
             in a message whose top-level members hold every condition, and
             nowhere else. A route without ws=, * included, allows it in no
             message. The whole array is one JSON value; =blocked follows it
-  =blocked  refuses what the route is the most specific route for: a
-            carve-out inside a wider route
+  =blocked  refuses every request the route matches, whatever else the
+            list allows
 
   '*'
   api.github.com
@@ -537,8 +537,10 @@ one per --route:
   'POST api.login.example.com/oauth2/get_token body=form:client_secret'
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
 
-A request must fall on a route of every list it is held to; within a list the
-most specific route it falls on decides, host first, then path.
+A request must fall on an open route of every list it is held to, and on no
+blocked route of any: a list allows only what an open route matches, and a
+blocked route refuses every request it matches, whatever else the list
+allows. Routes never rank against one another.
 ~~~~
 
 ```text
@@ -696,8 +698,8 @@ one per --route:
             in a message whose top-level members hold every condition, and
             nowhere else. A route without ws=, * included, allows it in no
             message. The whole array is one JSON value; =blocked follows it
-  =blocked  refuses what the route is the most specific route for: a
-            carve-out inside a wider route
+  =blocked  refuses every request the route matches, whatever else the
+            list allows
 
   '*'
   api.github.com
@@ -708,8 +710,10 @@ one per --route:
   'POST api.login.example.com/oauth2/get_token body=form:client_secret'
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
 
-A request must fall on a route of every list it is held to; within a list the
-most specific route it falls on decides, host first, then path.
+A request must fall on an open route of every list it is held to, and on no
+blocked route of any: a list allows only what an open route matches, and a
+blocked route refuses every request it matches, whatever else the list
+allows. Routes never rank against one another.
 ~~~~
 
 ```text
@@ -5521,8 +5525,8 @@ one per --route:
             in a message whose top-level members hold every condition, and
             nowhere else. A route without ws=, * included, allows it in no
             message. The whole array is one JSON value; =blocked follows it
-  =blocked  refuses what the route is the most specific route for: a
-            carve-out inside a wider route
+  =blocked  refuses every request the route matches, whatever else the
+            list allows
 
   '*'
   api.github.com
@@ -5533,8 +5537,10 @@ one per --route:
   'POST api.login.example.com/oauth2/get_token body=form:client_secret'
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
 
-A request must fall on a route of every list it is held to; within a list the
-most specific route it falls on decides, host first, then path.
+A request must fall on an open route of every list it is held to, and on no
+blocked route of any: a list allows only what an open route matches, and a
+blocked route refuses every request it matches, whatever else the list
+allows. Routes never rank against one another.
 ~~~~
 
 ```text
@@ -5643,8 +5649,8 @@ one per --route:
             in a message whose top-level members hold every condition, and
             nowhere else. A route without ws=, * included, allows it in no
             message. The whole array is one JSON value; =blocked follows it
-  =blocked  refuses what the route is the most specific route for: a
-            carve-out inside a wider route
+  =blocked  refuses every request the route matches, whatever else the
+            list allows
 
   '*'
   api.github.com
@@ -5655,8 +5661,10 @@ one per --route:
   'POST api.login.example.com/oauth2/get_token body=form:client_secret'
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
 
-A request must fall on a route of every list it is held to; within a list the
-most specific route it falls on decides, host first, then path.
+A request must fall on an open route of every list it is held to, and on no
+blocked route of any: a list allows only what an open route matches, and a
+blocked route refuses every request it matches, whatever else the list
+allows. Routes never rank against one another.
 ~~~~
 
 ```text
@@ -5677,7 +5685,7 @@ discobox secret create --name NAME --type TYPE [flags]
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --refresh-command | string |  | Command that prints a new value on this machine, such as 'gh auth token'; run without a shell, and offered to whoever renews the token ("" removes it) |
 | --refresh-token | string |  | OAuth refresh token, spent server-side to renew the access token |
-| --route | stringArray | [] | Where the secret may be sent, whoever holds it, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked], or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request it is sent in must fall on one; the most specific decides (repeatable) |
+| --route | stringArray | [] | Where the secret may be sent, whoever holds it, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked], or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request it is sent in must fall on an open one and no =blocked one (repeatable) |
 | --scope | stringArray | [] | What the grant may do, as the authorization server returned it (repeatable) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a registered server's name; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --subscription-type | string |  | The plan or account kind the grant belongs to |
@@ -5856,8 +5864,8 @@ one per --route:
             in a message whose top-level members hold every condition, and
             nowhere else. A route without ws=, * included, allows it in no
             message. The whole array is one JSON value; =blocked follows it
-  =blocked  refuses what the route is the most specific route for: a
-            carve-out inside a wider route
+  =blocked  refuses every request the route matches, whatever else the
+            list allows
 
   '*'
   api.github.com
@@ -5868,8 +5876,10 @@ one per --route:
   'POST api.login.example.com/oauth2/get_token body=form:client_secret'
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
 
-A request must fall on a route of every list it is held to; within a list the
-most specific route it falls on decides, host first, then path.
+A request must fall on an open route of every list it is held to, and on no
+blocked route of any: a list allows only what an open route matches, and a
+blocked route refuses every request it matches, whatever else the list
+allows. Routes never rank against one another.
 ~~~~
 
 ```text
@@ -6069,8 +6079,8 @@ one per --route:
             in a message whose top-level members hold every condition, and
             nowhere else. A route without ws=, * included, allows it in no
             message. The whole array is one JSON value; =blocked follows it
-  =blocked  refuses what the route is the most specific route for: a
-            carve-out inside a wider route
+  =blocked  refuses every request the route matches, whatever else the
+            list allows
 
   '*'
   api.github.com
@@ -6081,8 +6091,10 @@ one per --route:
   'POST api.login.example.com/oauth2/get_token body=form:client_secret'
   'GET gateway.discord.gg,*.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6}}]'
 
-A request must fall on a route of every list it is held to; within a list the
-most specific route it falls on decides, host first, then path.
+A request must fall on an open route of every list it is held to, and on no
+blocked route of any: a list allows only what an open route matches, and a
+blocked route refuses every request it matches, whatever else the list
+allows. Routes never rank against one another.
 ~~~~
 
 ```text
@@ -6104,7 +6116,7 @@ discobox secret update SECRET [flags]
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --refresh-command | string |  | Command that prints a new value on this machine, such as 'gh auth token'; run without a shell, and offered to whoever renews the token ("" removes it) |
 | --refresh-token | string |  | OAuth refresh token, spent server-side to renew the access token |
-| --route | stringArray | [] | Where the secret may be sent, whoever holds it, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked], or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request it is sent in must fall on one; the most specific decides (repeatable); replaces the secret's routes |
+| --route | stringArray | [] | Where the secret may be sent, whoever holds it, as [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked], or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request it is sent in must fall on an open one and no =blocked one (repeatable); replaces the secret's routes |
 | --scope | stringArray | [] | What the grant may do, as the authorization server returned it (repeatable) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a registered server's name; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --subscription-type | string |  | The plan or account kind the grant belongs to |

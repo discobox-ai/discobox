@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
@@ -394,10 +395,10 @@ func TestMigrateMergesTheGrantsOfOneVariable(t *testing.T) {
 	}
 }
 
-// Narrowing a route above a secret's host down to it never unblocks: an open
-// route that would then outrank a blocked carve-out it used to lose to is
-// dropped rather than narrowed; one the carve-out still answers within is
-// narrowed and kept.
+// Narrowing a route above a secret's host down to it never unblocks: a
+// blocked route refuses whatever an open one beside it matches (ADR
+// 26-11-23-665), so the narrowed open route is kept and the block still
+// refuses within it.
 func TestMigrateNarrowingNeverUnblocks(t *testing.T) {
 	ctx := context.Background()
 	db := openGrantEra(t)
@@ -414,9 +415,14 @@ func TestMigrateNarrowingNeverUnblocks(t *testing.T) {
 	if err := write.First(&secret, "id = ?", "sec_x").Error; err != nil {
 		t.Fatal(err)
 	}
-	want := []model.SecretRoute{upgraded("a.b.com", "/x", true), upgraded("a.b.com", "/z", false)}
+	want := []model.SecretRoute{upgraded("a.b.com", "/x/y", false), upgraded("a.b.com", "/x", true), upgraded("a.b.com", "/z", false)}
 	if !reflect.DeepEqual(secret.Routes, want) {
-		t.Fatalf("routes = %+v, want %+v: /x/y would have outranked the blocked /x", secret.Routes, want)
+		t.Fatalf("routes = %+v, want %+v", secret.Routes, want)
+	}
+	for url, allowed := range map[string]bool{"https://a.b.com/x/y": false, "https://a.b.com/z": true} {
+		if got, reason := secretroute.Decide([][]secretroute.Route{secret.Routes}, secretroute.Request{Method: "GET", Host: "a.b.com", URL: url}); got != allowed {
+			t.Fatalf("%s: allowed = %v (%s), want %v: the block on /x must still refuse /x/y", url, got, reason, allowed)
+		}
 	}
 	var kept model.Secret
 	if err := write.First(&kept, "id = ?", "sec_kept").Error; err != nil {

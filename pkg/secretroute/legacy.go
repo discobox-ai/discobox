@@ -96,10 +96,9 @@ func legacyText(route LegacyRoute) string {
 //   - a blocked route blocks its path cut back to the last segment before the
 //     first one no path can spell (`*`, which was literal and would now be a
 //     glob, or `=`): /repos/acme/we*b/x blocks /repos/acme/**. That covers all
-//     the legacy prefix did, and is at least as specific as every open route
-//     of its list that covered any of it — one reaching past the cut holds
-//     that segment too and is left out — and a blocked route wins a tie, so it
-//     refuses at least what it did;
+//     the legacy prefix did, and a blocked route refuses every request it
+//     matches whatever else its list allows (ADR 26-11-23-665), so it refuses
+//     at least what it did;
 //   - a blocked route whose host does not read refuses its whole list
 //     (refuseList): nothing narrower is known to cover what it refused.
 //

@@ -159,10 +159,11 @@ func withoutPathParams(p string) string {
 // parent's (ADR 26-10-27-880 §4) — and why not when it may not. Each list is
 // read on its own, for every reading of the path (RequestPaths): its
 // candidates are the routes whose hosts, methods, paths and protocol block
-// all match, the most specific of them decide — host first, then path — and
-// a blocked one among those refuses, so a tie with a blocked route refuses.
-// No candidate refuses. A list with no routes allows nothing, and so does no
-// list at all: a credential is sent where its routes say, and only there.
+// all match, and it allows a request only when an open route is a candidate
+// and no blocked route is (ADR 26-11-23-665): a block refuses every request
+// it matches, whatever else the list allows, and routes never rank against
+// one another. A list with no routes allows nothing, and so does no list at
+// all: a credential is sent where its routes say, and only there.
 //
 // A protocol block reads the body, and a body it cannot read is never what an
 // open route allows and always what a blocked route might refuse: an open
@@ -206,7 +207,7 @@ func withoutPathParams(p string) string {
 // carries the body beyond an operation type, a root field, a tool or method
 // name, each escaped when it is not plain: "route X refuses WHAT" for a
 // blocked route, naming the override that named the method or the body it
-// could not read; when no route is a candidate, the most specific open route
+// could not read; when no open route is a candidate, the most specific open route
 // that failed only on its methods or protocol block, as "route X does not
 // allow WHAT" or "route X needs the body, which could not be read (...)";
 // and "this credential has no route to METHOD host/path" when none came
@@ -237,30 +238,13 @@ func Decide(lists [][]Route, req Request) (allowed bool, reason string) {
 }
 
 // decideList decides one list for one use of the credential, at every
-// reading of the request's path.
+// reading of the request's path: some open route must be a candidate and no
+// blocked route may be (ADR 26-11-23-665 §1). Routes do not rank; order
+// changes only which route a refusal names. When no open route is a
+// candidate, the closest open route that failed only on its methods or
+// protocol block is named, by how specifically it matched.
 func (m *matcher) decideList(routes []Route, at string) (allowed bool, reason string) {
-	type candidate struct {
-		route  Route
-		reason string
-	}
 	for _, requestPath := range RequestPaths(m.req.URL) {
-		best, decided := rank{}, []candidate(nil)
-		nearBest, nearReason := rank{}, ""
-		for _, route := range routes {
-			specificity, ok, near, why := m.route(route, requestPath, at)
-			if near && !route.Blocked && (nearReason == "" || specificity.compare(nearBest) > 0) {
-				nearBest, nearReason = specificity, "route "+Format(route)+" "+why
-			}
-			if !ok {
-				continue
-			}
-			switch c := specificity.compare(best); {
-			case len(decided) == 0 || c > 0:
-				best, decided = specificity, []candidate{{route, why}}
-			case c == 0:
-				decided = append(decided, candidate{route, why})
-			}
-		}
 		where := m.describe(requestPath)
 		switch {
 		case m.req.Message != nil:
@@ -268,31 +252,48 @@ func (m *matcher) decideList(routes []Route, at string) (allowed bool, reason st
 		case at != InHeaders:
 			where = "the body place " + Safe(at) + " of " + where
 		}
-		if len(decided) == 0 {
+		open, nearBest, nearReason := false, rank{}, ""
+		for _, route := range routes {
+			if route.Blocked {
+				continue
+			}
+			specificity, ok, near, why := m.route(route, requestPath, at)
+			if ok {
+				open = true
+				break
+			}
+			if near && (nearReason == "" || specificity.compare(nearBest) > 0) {
+				nearBest, nearReason = specificity, "route "+Format(route)+" "+why
+			}
+		}
+		if !open {
 			if nearReason != "" {
 				return false, nearReason
 			}
 			return false, fmt.Sprintf("this credential has no route to %s", where)
 		}
-		if i := slices.IndexFunc(decided, func(c candidate) bool { return c.route.Blocked }); i >= 0 {
-			what := decided[i].reason
-			if what == "" {
-				what = where
+		for _, route := range routes {
+			if !route.Blocked {
+				continue
 			}
-			return false, fmt.Sprintf("route %s refuses %s", Format(decided[i].route), what)
+			if _, ok, _, what := m.route(route, requestPath, at); ok {
+				if what == "" {
+					what = where
+				}
+				return false, fmt.Sprintf("route %s refuses %s", Format(route), what)
+			}
 		}
 	}
 	return true, ""
 }
 
 // HostAllowed reports whether some request to host could carry a secret held
-// to lists: in every list, an open route covers the host that outranks every
-// host-wide block covering it. A host-wide block — blocked, with no methods,
-// no paths and no protocol block — is the most specific candidate for every
-// request to the hosts it is most specific for, so a host only it answers for
-// is refused here as Decide would refuse every request there. It is the check
-// a value is handed out by, which knows the host and nothing else of the
-// request; the request itself is held to Decide.
+// to lists: in every list, an open route covers the host and no host-wide
+// block does. A host-wide block — blocked, with no methods, no paths and no
+// protocol block — matches every request to its hosts, so a host it covers
+// is refused here as Decide would refuse every request there (ADR
+// 26-11-23-665 §4). It is the check a value is handed out by, which knows the
+// host and nothing else of the request; the request itself is held to Decide.
 func HostAllowed(lists [][]Route, host string) bool {
 	if len(lists) == 0 {
 		return false
@@ -307,33 +308,24 @@ func HostAllowed(lists [][]Route, host string) bool {
 }
 
 // hostOpen reports whether one list leaves some request to host open: an open
-// route covers it that outranks every host-wide block covering it — on a more
-// specific host pattern, or on as specific a one with a path, which outranks
-// the block on the paths it names.
+// route covers it and no host-wide block covers it.
 func hostOpen(routes []Route, host string) bool {
-	shut, shutFound := 0, false
+	open := false
 	for _, route := range routes {
-		if !route.Blocked || !route.HostWide() {
+		if _, ok := hostScore(route.Hosts, host); !ok {
 			continue
 		}
-		if score, ok := hostScore(route.Hosts, host); ok && (!shutFound || score > shut) {
-			shut, shutFound = score, true
+		if route.Blocked && route.HostWide() {
+			return false
 		}
+		open = open || !route.Blocked
 	}
-	for _, route := range routes {
-		if route.Blocked {
-			continue
-		}
-		score, ok := hostScore(route.Hosts, host)
-		if ok && (!shutFound || score > shut || (score == shut && len(route.Paths) > 0)) {
-			return true
-		}
-	}
-	return false
+	return open
 }
 
 // rank is how specifically a route answers for a request: its host first,
-// then its path.
+// then its path. It decides nothing: it only picks which near-miss open route
+// a refusal names.
 type rank struct {
 	host int
 	path pathRank

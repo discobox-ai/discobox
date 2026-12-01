@@ -9,10 +9,11 @@
 // credential is swapped at (a body block, #1012, #1577; ADR 26-11-11-080 §9),
 // or the places in the
 // messages a client sends on the WebSocket connection it upgrades (a
-// WebSocket block, ADR 26-11-06-442). A blocked route refuses what it is the most specific
-// candidate for: it is a carve-out inside a wider route of the same list, and
-// what a route a judge used to read became, so that removing the judge sent
-// nothing on it unjudged. A credential is held to several lists at once — its
+// WebSocket block, ADR 26-11-06-442). A list allows only what an open route
+// matches, and a blocked route refuses every request it matches, whatever
+// else the list allows (ADR 26-11-23-665): routes never rank against one
+// another. A blocked route is also what a route a judge used to read became,
+// so that removing the judge sent nothing on it unjudged. A credential is held to several lists at once — its
 // secret's, its binding's and each parent's — and every one must allow a
 // request.
 //
@@ -51,7 +52,7 @@ import (
 // path, and no protocol block is any body. The one exception is a WebSocket
 // message: only a route with a WebSocket block names a place in one, so no
 // WebSocket block is no message place (ADR 26-11-06-442 §2). A blocked route
-// refuses the requests it is the most specific candidate for.
+// refuses every request it matches.
 type Route struct {
 	Hosts     []string   `json:"hosts"`
 	Methods   []string   `json:"methods,omitempty"`
@@ -117,9 +118,7 @@ func (r Route) HostWide() bool {
 	return len(r.Methods) == 0 && len(r.Paths) == 0 && r.GraphQL == nil && r.MCP == nil && r.Body == nil && r.WebSocket == nil
 }
 
-// AnyHost is the route host that covers every host (ADR 26-10-27-939). It is
-// the least specific host there is: a route naming any host is more specific
-// than it, so within a list a narrower route still answers for what it covers.
+// AnyHost is the route host that covers every host (ADR 26-10-27-939).
 const AnyHost = "*"
 
 // BlockedSuffix marks a blocked route in the form a person types.

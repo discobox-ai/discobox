@@ -70,9 +70,9 @@ by what it is looking for and is idempotent:
    dropping the column (`moveSecretHostsToLists`, ADR 26-10-02-393 §6),
    retiring grants for bindings (`retireSecretGrants`, ADR 26-10-27-880 §8 with
    ADR 26-10-27-939 §3), which widens nothing: a secret's host becomes its
-   route — a route above it is narrowed to it unless that would let it outrank
-   a blocked route it lost to before, when it is dropped; one beside it is
-   dropped — and one with neither host nor routes gets `*`; a harness config's
+   route — a route above it is narrowed to it, which unblocks nothing since a
+   blocked route refuses whatever an open one beside it matches; one beside it
+   is dropped — and one with neither host nor routes gets `*`; a harness config's
    binding live grants covered becomes a use binding on it, and its
    sandboxes' sentinels point at it; one no grant covered is dropped, as ADR
    26-10-27-939 §3 records, its sentinels kept only where the sandbox's own

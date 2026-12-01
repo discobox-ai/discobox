@@ -214,7 +214,7 @@ func TestDecideMessagePlaces(t *testing.T) {
 		{"a host-wide block refuses", [][]Route{{mustParse(t, discordRoute), mustParse(t, "gateway.discord.gg=blocked")}}, messageRequest(identify, "/d/token"), false, "refuses the message place"},
 		{"a blocked place refuses", [][]Route{{mustParse(t, discordRoute), mustParse(t, `gateway.discord.gg ws=[{"at":"/d/token","when":{"op":2}}]=blocked`)}}, messageRequest(identify, "/d/token"), false, "refuses"},
 		{"a blocked place elsewhere does not", [][]Route{{mustParse(t, discordRoute), mustParse(t, `gateway.discord.gg ws=[{"at":"/d/token","when":{"op":3}}]=blocked`)}}, messageRequest(identify, "/d/token"), true, ""},
-		{"a more specific open route wins over a wider block", [][]Route{{mustParse(t, discordRoute), mustParse(t, "*.discord.gg=blocked")}}, messageRequest(identify, "/d/token"), true, ""},
+		{"a wider block refuses beside a more specific open route", [][]Route{{mustParse(t, discordRoute), mustParse(t, "*.discord.gg=blocked")}}, messageRequest(identify, "/d/token"), false, "route *.discord.gg=blocked refuses"},
 		{"a blocked body route is no carve-out for messages", [][]Route{{mustParse(t, discordRoute), mustParse(t, "gateway.discord.gg body=/d/token=blocked")}}, messageRequest(identify, "/d/token"), true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

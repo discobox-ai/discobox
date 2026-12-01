@@ -120,9 +120,10 @@ func TestPathPatterns(t *testing.T) {
 	}
 }
 
-// Within a list the most specific candidates decide: host first, then path;
-// methods and protocol blocks pick candidates and never rank them.
-func TestDecideSpecificity(t *testing.T) {
+// A list allows a request only when an open route matches it and no blocked
+// route does: a block refuses wherever it matches, however much more
+// specific an open route beside it is (ADR 26-11-23-665 §1).
+func TestDecideBlocks(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		routes []string
@@ -139,6 +140,24 @@ func TestDecideSpecificity(t *testing.T) {
 				"PUT https://api.github.com/repos/a/b/pulls/1%2Fx/../merge": false,
 				"GET https://uploads.github.com/x":                          false,
 			},
+		},
+		{
+			// #1583: the block names every repository, the open route one,
+			// and neither lies inside the other.
+			name:   "a block over every repository refuses beside one repository's routes",
+			routes: []string{"api.github.com/repos/OWNER/REPO/**", "api.github.com/repos/*/*/pulls/*/merge=blocked"},
+			cases: map[string]bool{
+				"PUT https://api.github.com/repos/OWNER/REPO/pulls/8/merge":  false,
+				"GET https://api.github.com/repos/OWNER/REPO/pulls/8/merge":  false,
+				"GET https://api.github.com/repos/OWNER/REPO/pulls/8":        true,
+				"POST https://api.github.com/repos/OWNER/REPO/pulls":         true,
+				"PUT https://api.github.com/repos/OWNER/OTHER/pulls/8/merge": false,
+			},
+		},
+		{
+			name:   "a block refuses beside an exact open route for what it refuses",
+			routes: []string{"PUT api.github.com/repos/OWNER/REPO/pulls/8/merge", "api.github.com/repos/*/*/pulls/*/merge=blocked"},
+			cases:  map[string]bool{"PUT https://api.github.com/repos/OWNER/REPO/pulls/8/merge": false},
 		},
 		{
 			name:   "methods pick candidates",
@@ -161,27 +180,27 @@ func TestDecideSpecificity(t *testing.T) {
 			},
 		},
 		{
-			name:   "more literal segments beat a wildcard",
+			name:   "more literal segments do not lift a wildcard block",
 			routes: []string{"x.test/a/*=blocked", "x.test/a/b"},
 			cases: map[string]bool{
-				"GET https://x.test/a/b": true,
+				"GET https://x.test/a/b": false,
 				"GET https://x.test/a/c": false,
 			},
 		},
 		{
-			name:   "then more segments, then without **",
+			name:   "a block refuses only the paths it matches",
 			routes: []string{"x.test/a/**", "x.test/a/*=blocked", "x.test/a/*/c"},
 			cases: map[string]bool{
-				"GET https://x.test/a":       true,  // only /a/** matches
-				"GET https://x.test/a/b":     false, // /a/* (2 segments) beats /a/** (1 segment, with **)
-				"GET https://x.test/a/b/c":   true,  // /a/*/c has 3 segments
+				"GET https://x.test/a":       true,  // /a/* needs a second segment
+				"GET https://x.test/a/b":     false, // /a/* matches
+				"GET https://x.test/a/b/c":   true,  // /a/* is the whole path
 				"GET https://x.test/a/b/c/d": true,
 			},
 		},
 		{
-			// A trailing ** matches zero segments, so it never outranks the
-			// same path without it.
-			name:   "an exact blocked path carves itself out of its own /**",
+			// A trailing ** matches zero segments, so the block and the open
+			// route both match the repository itself.
+			name:   "an exact blocked path refuses within its own /**",
 			routes: []string{"api.github.com/repos/acme/web/**", "DELETE api.github.com/repos/acme/web=blocked"},
 			cases: map[string]bool{
 				"DELETE https://api.github.com/repos/acme/web":       false,
@@ -190,7 +209,7 @@ func TestDecideSpecificity(t *testing.T) {
 			},
 		},
 		{
-			name:   "an exact path outranks its own /**",
+			name:   "an exact blocked path refuses beside its own open /**",
 			routes: []string{"x.test/a/**", "x.test/a=blocked"},
 			cases: map[string]bool{
 				"GET https://x.test/a":   false,
@@ -198,7 +217,7 @@ func TestDecideSpecificity(t *testing.T) {
 			},
 		},
 		{
-			name:   "a blocked route ties and wins",
+			name:   "a block refuses beside the same open route",
 			routes: []string{"x.test/a", "x.test/a=blocked"},
 			cases:  map[string]bool{"GET https://x.test/a": false},
 		},
@@ -216,25 +235,26 @@ func TestDecideSpecificity(t *testing.T) {
 			},
 		},
 		{
-			name:   "host before path",
+			name:   "a block on a wider host refuses under an exact one",
 			routes: []string{"*.github.com/a/b/c=blocked", "api.github.com"},
 			cases: map[string]bool{
-				"GET https://api.github.com/a/b/c":     true,
+				"GET https://api.github.com/a/b/c":     false,
+				"GET https://api.github.com/a/b":       true,
 				"GET https://uploads.github.com/a/b/c": false,
 			},
 		},
 		{
-			name:   "an exact host beats a wildcard, and a longer suffix a shorter",
+			name:   "an exact open host does not lift a wildcard block",
 			routes: []string{"*.github.com", "*.api.github.com=blocked", "x.api.github.com"},
 			cases: map[string]bool{
 				"GET https://y.api.github.com/": false,
-				"GET https://x.api.github.com/": true,
+				"GET https://x.api.github.com/": false,
 				"GET https://api.github.com/":   true,
 				"GET https://github.com/":       false,
 			},
 		},
 		{
-			name:   "* is least",
+			name:   "blocks beside an open *",
 			routes: []string{"*", "internal.example=blocked", "*.internal.example=blocked"},
 			cases: map[string]bool{
 				"GET https://registry.npmjs.org/x":      true,
@@ -244,13 +264,15 @@ func TestDecideSpecificity(t *testing.T) {
 			},
 		},
 		{
-			name:   "a route with no paths is less specific than /**",
+			name:   "a host-wide block refuses every path",
 			routes: []string{"x.test=blocked", "x.test/**"},
-			cases:  map[string]bool{"GET https://x.test/a": true},
+			cases:  map[string]bool{"GET https://x.test/a": false},
 		},
 		{
+			// What was an exception inside the block is written as open
+			// routes alone.
 			name:   "an encoded slash is held to both readings",
-			routes: []string{"x.test", "x.test/mcp/**=blocked", "x.test/mcp/readonly/**"},
+			routes: []string{"x.test/mcp/readonly/**"},
 			cases: map[string]bool{
 				"GET https://x.test/mcp/readonly/x":               true,
 				"GET https://x.test/mcp/readonly/../write":        false,
@@ -524,9 +546,9 @@ func TestHostAllowed(t *testing.T) {
 		{"a blocked path leaves the host open", []string{"*.github.com", "uploads.github.com/x=blocked"}, "uploads.github.com", true},
 		{"a blocked method is not host-wide", []string{"*.github.com", "POST uploads.github.com=blocked"}, "uploads.github.com", true},
 		{"a blocked protocol is not host-wide", []string{"*.github.com", "uploads.github.com mcp=*=blocked"}, "uploads.github.com", true},
-		{"an open path on a blocked host", []string{"github.com=blocked", "github.com/acme/**"}, "github.com", true},
-		{"an open method on a blocked host ties and loses", []string{"github.com=blocked", "GET github.com"}, "github.com", false},
-		{"a named route under a blocked *", []string{"*=blocked", "api.github.com"}, "api.github.com", true},
+		{"an open path on a blocked host", []string{"github.com=blocked", "github.com/acme/**"}, "github.com", false},
+		{"an open method on a blocked host", []string{"github.com=blocked", "GET github.com"}, "github.com", false},
+		{"a named route under a blocked *", []string{"*=blocked", "api.github.com"}, "api.github.com", false},
 		{"an unnamed host under a blocked *", []string{"*=blocked", "api.github.com"}, "example.com", false},
 		{"an exact host does not cover beneath it", []string{"github.com"}, "api.github.com", false},
 	} {
@@ -534,10 +556,11 @@ func TestHostAllowed(t *testing.T) {
 			t.Fatalf("%s: HostAllowed(%v, %s) = %v, want %v", tc.name, tc.routes, tc.host, got, tc.want)
 		}
 	}
-	// An open path HostAllowed admits on a blocked host, Decide allows.
+	// A host HostAllowed refuses for its host-wide block, Decide refuses on
+	// every path, the open ones included.
 	path := [][]Route{routes(t, "github.com=blocked", "github.com/acme/**")}
-	if allowed, _ := Decide(path, get("GET", "https://github.com/acme/web")); !allowed {
-		t.Fatal("Decide refused the open path HostAllowed admitted")
+	if allowed, _ := Decide(path, get("GET", "https://github.com/acme/web")); allowed {
+		t.Fatal("Decide allowed an open path under a host-wide block")
 	}
 }
 
@@ -554,10 +577,7 @@ func legacyDecide(routes []legacyRoute, host, rawURL string) bool {
 	for _, requestPath := range RequestPaths(rawURL) {
 		bestLabels, bestPath, blocked, found := -1, -1, false, false
 		for _, route := range routes {
-			covers := route.host == AnyHost || hostscope.Covers(route.host, host)
-			prefix := route.path == "" || (len(requestPath) >= len(route.path) && strings.EqualFold(requestPath[:len(route.path)], route.path) &&
-				(len(requestPath) == len(route.path) || requestPath[len(route.path)] == '/'))
-			if !covers || !prefix {
+			if !route.matches(host, requestPath) {
 				continue
 			}
 			labels := 0
@@ -578,9 +598,43 @@ func legacyDecide(routes []legacyRoute, host, rawURL string) bool {
 	return true
 }
 
-// A legacy route list and its conversion decide every request alike: the
-// migration neither narrows nor widens (ADR 26-10-27-880 §8).
-func TestFromLegacyDecidesAsBefore(t *testing.T) {
+// matches is a legacy route's match: its host and the hosts beneath it, and
+// its path as a prefix on whole segments, ignoring case.
+func (route legacyRoute) matches(host, requestPath string) bool {
+	covers := route.host == AnyHost || hostscope.Covers(route.host, host)
+	prefix := route.path == "" || (len(requestPath) >= len(route.path) && strings.EqualFold(requestPath[:len(route.path)], route.path) &&
+		(len(requestPath) == len(route.path) || requestPath[len(route.path)] == '/'))
+	return covers && prefix
+}
+
+// legacyDenyOverrides is a legacy list decided as lists are now (ADR
+// 26-11-23-665 §1): some open route matches every reading, and no blocked
+// route matches any.
+func legacyDenyOverrides(routes []legacyRoute, host, rawURL string) bool {
+	for _, requestPath := range RequestPaths(rawURL) {
+		open := false
+		for _, route := range routes {
+			if !route.matches(host, requestPath) {
+				continue
+			}
+			if route.blocked {
+				return false
+			}
+			open = true
+		}
+		if !open {
+			return false
+		}
+	}
+	return true
+}
+
+// A legacy route list's conversion decides every request exactly as the
+// legacy list does when read the way lists are now (ADR 26-11-23-665 §1), so
+// it converts each route exactly (ADR 26-10-27-880 §8), and it never allows
+// what the legacy ranking refused: it differs from that only where a legacy
+// open route was an exception inside a block, which it now refuses (§2).
+func TestFromLegacyDecidesAsListsDoNow(t *testing.T) {
 	hosts := []string{"*", "github.com", "api.github.com", "x.api.github.com", "example.com", "com"}
 	paths := []string{"", "/a", "/a/b", "/A/b", "/c"}
 	requestHosts := []string{"github.com", "api.github.com", "x.api.github.com", "y.github.com", "example.com", "a.example.com", "evilgithub.com", "registry.npmjs.org"}
@@ -599,20 +653,85 @@ func TestFromLegacyDecidesAsBefore(t *testing.T) {
 			converted = append(converted, newRoute)
 		}
 		for _, host := range requestHosts {
-			legacyHostOpen := false
+			hostOpen := false
 			for _, requestPath := range requestPaths {
 				rawURL := "https://" + host + requestPath
-				want := legacyDecide(legacy, host, rawURL)
-				legacyHostOpen = legacyHostOpen || want
 				got, reason := Decide([][]Route{converted}, Request{Method: "GET", Host: host, URL: rawURL})
-				if got != want {
-					t.Fatalf("case %d: %v converted to %v decides %s %v (%s), legacy %v", i, legacy, formatAll(converted), rawURL, got, reason, want)
+				hostOpen = hostOpen || got
+				if want := legacyDenyOverrides(legacy, host, rawURL); got != want {
+					t.Fatalf("case %d: %v converted to %v decides %s %v (%s), legacy read now %v", i, legacy, formatAll(converted), rawURL, got, reason, want)
+				}
+				if got && !legacyDecide(legacy, host, rawURL) {
+					t.Fatalf("case %d: %v converted to %v allows %s (%s), which legacy refused", i, legacy, formatAll(converted), rawURL, reason)
 				}
 			}
 			// HostAllowed admits a host where some path is open, and is
 			// never narrower than Decide on the paths tried.
-			if legacyHostOpen && !HostAllowed([][]Route{converted}, host) {
+			if hostOpen && !HostAllowed([][]Route{converted}, host) {
 				t.Fatalf("case %d: %v refuses %s though a path on it is open", i, formatAll(converted), host)
+			}
+		}
+	}
+}
+
+// rankedDecide is the decision a list made before ADR 26-11-23-665: the
+// candidates of the highest rank decide, and a blocked one among them refuses.
+func rankedDecide(routes []Route, req Request) bool {
+	m := newMatcher(req)
+	for _, requestPath := range RequestPaths(req.URL) {
+		best, decided := rank{}, []Route(nil)
+		for _, route := range routes {
+			specificity, ok, _, _ := m.route(route, requestPath, InHeaders)
+			if !ok {
+				continue
+			}
+			switch c := specificity.compare(best); {
+			case len(decided) == 0 || c > 0:
+				best, decided = specificity, []Route{route}
+			case c == 0:
+				decided = append(decided, route)
+			}
+		}
+		if len(decided) == 0 || slices.ContainsFunc(decided, func(r Route) bool { return r.Blocked }) {
+			return false
+		}
+	}
+	return true
+}
+
+// A list never allows what the ranking before ADR 26-11-23-665 refused, and
+// the order of its routes never changes what it decides.
+func TestDecideNeverAllowsWhatRankingRefused(t *testing.T) {
+	texts := []string{
+		"*", "*=blocked", "api.github.com", "api.github.com=blocked", "*.github.com", "*.github.com=blocked",
+		"api.github.com/repos/o/r/**", "api.github.com/repos/*/*/pulls/*/merge=blocked",
+		"PUT api.github.com/repos/o/r/pulls/*/merge", "PUT api.github.com/repos/*/*/pulls/*/merge=blocked",
+		"GET api.github.com/repos/**", "DELETE api.github.com/repos/o/r=blocked", "api.github.com/repos/o/r",
+		"api.github.com/repos/o/*/pulls/**=blocked", "api.github.com/repos/o/r/pulls/**", "github.com/o/**",
+		"github.com=blocked", "x.api.github.com/a/*", "*.api.github.com/a/**=blocked",
+	}
+	requests := []string{
+		"PUT https://api.github.com/repos/o/r/pulls/8/merge", "GET https://api.github.com/repos/o/r/pulls/8",
+		"DELETE https://api.github.com/repos/o/r", "GET https://api.github.com/repos/o/r", "POST https://api.github.com/user",
+		"PUT https://api.github.com/repos/x/y/pulls/1/merge", "GET https://github.com/o/r", "GET https://x.api.github.com/a/b",
+		"GET https://y.api.github.com/a/b/c", "PUT https://api.github.com/repos/o/r/pulls/8/x/../merge", "GET https://example.com/",
+	}
+	random := rand.New(rand.NewPCG(3, 4)) //nolint:gosec // a seeded, reproducible sample of route lists, not a secret
+	for i := range 3000 {
+		var list []Route
+		for range 1 + random.IntN(5) {
+			list = append(list, routes(t, texts[random.IntN(len(texts))])...)
+		}
+		reversed := slices.Clone(list)
+		slices.Reverse(reversed)
+		for _, request := range requests {
+			method, rawURL, _ := strings.Cut(request, " ")
+			allowed, reason := Decide([][]Route{list}, get(method, rawURL))
+			if allowed && !rankedDecide(list, get(method, rawURL)) {
+				t.Fatalf("case %d: %v allows %s, which the ranking refused", i, formatAll(list), request)
+			}
+			if again, _ := Decide([][]Route{reversed}, get(method, rawURL)); again != allowed {
+				t.Fatalf("case %d: %v decides %s %v (%s), reversed %v", i, formatAll(list), request, allowed, reason, again)
 			}
 		}
 	}
