@@ -231,6 +231,18 @@ func (p *Provider) ReconcilePool(ctx context.Context, manager sandbox.PoolManage
 	if err := p.runtimeProvider.EnsurePool(ctx, project, provider, pool, maker, begin); err != nil {
 		return err
 	}
+	// The provider has said the host is up. An offline agent that does not
+	// answer the server's own dial either is a host that does not answer,
+	// which the pool reconciler repairs past its bound (ADR 26-12-01-798 §2).
+	// An agent the server reaches is alive, whatever stopped its reports — a
+	// server that slept, or a pool that cannot reach it — and one reached
+	// over a channel it dials itself cannot tell its host from its path to
+	// the server, so neither is marked.
+	if p.channels == nil && pool.EverCreated() && pool.Health(time.Now()) == model.PoolHealthOffline {
+		if err := p.probeAgent(ctx, pool); agentDidNotAnswer(ctx, err) {
+			return fmt.Errorf("%w: %w: pool %s's agent does not answer the server: %w", sandbox.ErrPoolNotReachable, sandbox.ErrPoolHostUnresponsive, pool.ID, err)
+		}
+	}
 	// Best-effort: hand the now-ready pool-agent the authoritative pool set so it
 	// reaps any orphaned pools sharing its host daemon. A no-op on isolated
 	// per-pool daemons, and never fatal to the reconcile. Its retries are the
@@ -240,17 +252,6 @@ func (p *Provider) ReconcilePool(ctx context.Context, manager sandbox.PoolManage
 	attempts, err := p.syncKnownPools(ctx, manager, provider, pool)
 	took := time.Since(started).Round(time.Millisecond)
 	if err != nil {
-		// The sync is the server dialing the agent itself, after its
-		// provider has said the host is up. An agent that has gone offline
-		// and does not answer that dial either is a host that does not
-		// answer, which the pool reconciler repairs past its bound (ADR
-		// 26-12-01-798 §1). An agent the server reaches is alive, whatever
-		// stopped its reports — a server that slept, or a pool that cannot
-		// reach it — and one reached over a channel it dials itself cannot
-		// tell its host from its path to the server, so neither is marked.
-		if p.channels == nil && pool.EverCreated() && pool.Health(time.Now()) == model.PoolHealthOffline && agentDidNotAnswer(ctx, err) {
-			return fmt.Errorf("%w: %w: pool %s's agent does not answer the server: %w", sandbox.ErrPoolNotReachable, sandbox.ErrPoolHostUnresponsive, pool.ID, err)
-		}
 		slog.WarnContext(ctx, "pool-sync failed", "pool", pool.ID, "duration", took, "attempts", attempts, "error", err)
 	} else if attempts > 1 {
 		slog.InfoContext(ctx, "synced the pool's agent after retrying", "pool", pool.ID, "duration", took, "attempts", attempts)
@@ -290,12 +291,42 @@ func (p *Provider) syncKnownPools(ctx context.Context, manager sandbox.PoolManag
 		// every attempt.
 		lease, err := p.runtimeProvider.AcquirePoolAgentClient(ctx, pool)
 		if err != nil {
-			// The driver's to answer (a lookup, a URL), not the agent's.
-			return &agentNotDialedError{err: err}
+			return err
 		}
 		client := newPoolAgentClient(pool, p.manager, lease)
-		return client.SyncKnownPools(ctx, provider.ProjectID, known)
+		// Bounded: an agent that accepts the connection and never answers
+		// (a hung or stopped process) would otherwise hold the whole pass,
+		// and the pool's reconcile with it, for as long as it hangs.
+		attemptCtx, cancel := context.WithTimeout(ctx, poolSyncAttemptTimeout)
+		defer cancel()
+		return client.SyncKnownPools(attemptCtx, provider.ProjectID, known)
 	})
+}
+
+// poolSyncAttemptTimeout bounds one pool-sync request, only so that an agent
+// that never answers cannot hold the pass. The agent answers once it has
+// reaped what the sync names, which lists containers on a shared Docker
+// daemon and can take tens of seconds, so the bound is generous, and a sync
+// that runs past it is retried and logged, never read as the agent's
+// silence: that is probeAgent's.
+var poolSyncAttemptTimeout = time.Minute
+
+// poolAgentProbeTimeout bounds probeAgent: the agent's health route answers
+// at once from any agent that runs.
+var poolAgentProbeTimeout = 10 * time.Second
+
+// probeAgent asks the pool's agent whether it is alive
+// (poolAgentClient.Healthy), bounded by poolAgentProbeTimeout. A client that
+// cannot be had is the driver's (agentNotDialedError), not the agent's
+// silence.
+func (p *Provider) probeAgent(ctx context.Context, pool *model.Pool) error {
+	lease, err := p.runtimeProvider.AcquirePoolAgentClient(ctx, pool)
+	if err != nil {
+		return &agentNotDialedError{err: err}
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, poolAgentProbeTimeout)
+	defer cancel()
+	return newPoolAgentClient(pool, p.manager, lease).Healthy(probeCtx)
 }
 
 // poolSyncRetryBackoff is how long to keep trying a pool-sync, and how long to
@@ -637,7 +668,7 @@ func poolAgentUnanswered(ctx context.Context, err error) bool {
 	return errors.As(err, &opErr) && (opErr.Op == "dial" || opErr.Op == "read" || opErr.Op == "write")
 }
 
-// agentNotDialedError is a pool-sync that never reached its agent: getting
+// agentNotDialedError is a call that never reached the pool's agent: getting
 // a client onto it failed, which on a driver is its own service (the
 // machine's lookup, its URL) answering or not, and says nothing of the agent.
 type agentNotDialedError struct{ err error }
@@ -645,17 +676,18 @@ type agentNotDialedError struct{ err error }
 func (e *agentNotDialedError) Error() string { return e.err.Error() }
 func (e *agentNotDialedError) Unwrap() error { return e.err }
 
-// agentDidNotAnswer reports a request to a pool's agent that nothing
-// answered: the dial failed, the agent went away under it
-// (poolAgentUnanswered), or it timed out. An answer, an error status
-// included, is the agent's, and a request never sent (agentNotDialedError)
-// was never the agent's to answer (ADR 26-12-01-798 §2).
+// agentDidNotAnswer reports a request to a pool's agent that the agent did
+// not answer: the dial failed, the agent went away under it
+// (poolAgentUnanswered), it timed out, or its health probe was answered by
+// something other than the agent (errAgentUnhealthy). A request never sent
+// (agentNotDialedError) was never the agent's to answer (ADR 26-12-01-798
+// §2).
 func agentDidNotAnswer(ctx context.Context, err error) bool {
 	var notDialed *agentNotDialedError
 	if errors.As(err, &notDialed) {
 		return false
 	}
-	if poolAgentUnanswered(ctx, err) {
+	if errors.Is(err, errAgentUnhealthy) || poolAgentUnanswered(ctx, err) {
 		return true
 	}
 	var urlErr *url.Error

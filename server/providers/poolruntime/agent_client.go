@@ -761,15 +761,60 @@ func newWorkerAgentClient(lease *transport.HTTPClientLease) (*poolclient.Client,
 	if lease == nil {
 		return nil, fmt.Errorf("pool-agent client requires a transport lease")
 	}
-	httpClient := http.DefaultClient
+	httpClient, baseURL := leasedAgent(lease)
+	return poolclient.NewClient(baseURL, workerSecuritySource{lease: lease}, poolclient.WithClient(contractClient{client: httpClient}))
+}
+
+// leasedAgent is how lease reaches the pool's agent: the HTTP client to send
+// with, and the agent's base URL, without a trailing slash. A lease that
+// names neither is reached by http.DefaultClient at defaultPoolBaseURL.
+func leasedAgent(lease *transport.HTTPClientLease) (*http.Client, string) {
+	client := http.DefaultClient
 	if lease.Client != nil {
-		httpClient = lease.Client
+		client = lease.Client
 	}
 	baseURL := defaultPoolBaseURL
 	if strings.TrimSpace(lease.BaseURL) != "" {
 		baseURL = lease.BaseURL
 	}
-	return poolclient.NewClient(strings.TrimRight(baseURL, "/"), workerSecuritySource{lease: lease}, poolclient.WithClient(contractClient{client: httpClient}))
+	return client, strings.TrimRight(baseURL, "/")
+}
+
+// poolAgentHealthPath mirrors the pool agent's health route, the one its
+// container's own healthcheck asks; stated here, as treeMediaType is, so the
+// server module does not reach into the agent's HTTP package for it.
+const poolAgentHealthPath = "/healthz"
+
+// errAgentUnhealthy is a health probe that something answered, but not the
+// agent: a status other than the 2xx its health route gives.
+var errAgentUnhealthy = errors.New("the pool's agent is not healthy")
+
+// Healthy asks the agent's health route, unauthenticated, and answers nil
+// only for a 2xx, which the agent's route always gives. Anything else is
+// errAgentUnhealthy: on a driver whose URLs are its provider's HTTPS edge
+// (boxd, archil), it is that edge that answers a 502, 503 or 504 for an
+// agent that is gone. It spends the client's lease.
+func (p *poolAgentClient) Healthy(ctx context.Context) error {
+	lease := p.lease
+	p.lease = nil
+	if lease == nil {
+		return fmt.Errorf("pool-agent client for pool %s is spent; acquire one per call", p.poolID)
+	}
+	defer lease.Release()
+	client, baseURL := leasedAgent(lease)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+poolAgentHealthPath, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		return fmt.Errorf("%w: its health route answered %s", errAgentUnhealthy, resp.Status)
+	}
+	return nil
 }
 
 // contractClient turns a pool-agent response the API contract cannot describe
