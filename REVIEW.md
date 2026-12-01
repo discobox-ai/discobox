@@ -445,3 +445,14 @@ Global review expectations:
   taught to refuse it in the same change. Its first version accepted a stage
   that wrote an https list with `Trusted: yes` outside the block, because any
   mention of the list's path counted as the setup.
+- `internal/filelock` locks byte 0 and nothing else on Windows, and keeps
+  the holder's record past it (`recordOffset`). Every earlier holder locks
+  byte 0, so another range stops excluding them, and a Windows range lock
+  denies other handles reads of its bytes: the record used to be at offset 0,
+  and no waiter on Windows could ever name a holder.
+- A lock file can sit where other users write (`/tmp`), so `filelock` opens
+  it without following a symlink and writes or believes a record only in a
+  regular file this user owns with one link (not a symlink, not a hard link).
+  Writing the record through a planted link truncates the file it leads to;
+  believing a planted record names a pid the planter picked for the user to
+  kill.

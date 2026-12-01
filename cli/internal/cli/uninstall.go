@@ -672,8 +672,8 @@ func waitForServerLock(ctx context.Context, dataDir string, timeout time.Duratio
 		}
 		if time.Now().After(deadline) {
 			holder := "a server"
-			if pid, ok := filelock.HolderPID(path); ok {
-				holder = fmt.Sprintf("a server (pid %d)", pid)
+			if record, ok := filelock.ReadHolder(path); ok {
+				holder = fmt.Sprintf("a server (pid %d)", record.PID)
 			}
 			return fmt.Errorf("%s still holds %s after %s", holder, path, timeout)
 		}
