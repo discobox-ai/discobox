@@ -173,7 +173,11 @@ func NewRouter(svc services.Services) (*chi.Mux, error) {
 	if err != nil {
 		return nil, err
 	}
-	router.Mount("/", requestprogress.Middleware(boundInventoryReports(generated)))
+	// The body limit wraps the progress middleware, never the reverse:
+	// http.MaxBytesReader asks the writer it is given, by type assertion, to
+	// close an oversized request's connection, and the progress middleware's
+	// writer would hide that from it.
+	router.Mount("/", boundInventoryReports(requestprogress.Middleware(generated)))
 	return router, nil
 }
 
@@ -324,7 +328,11 @@ func NewApp(ctx context.Context, writeDB, readDB *gorm.DB, opts AppOptions) (*ch
 	if err != nil {
 		return nil, services.Services{}, nil, nil, err
 	}
-	router.Mount("/", requestprogress.Middleware(boundInventoryReports(generated)))
+	// The body limit wraps the progress middleware, never the reverse:
+	// http.MaxBytesReader asks the writer it is given, by type assertion, to
+	// close an oversized request's connection, and the progress middleware's
+	// writer would hide that from it.
+	router.Mount("/", boundInventoryReports(requestprogress.Middleware(generated)))
 	return router, svc, appStore, appServices.Stop, nil
 }
 
