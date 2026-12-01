@@ -822,3 +822,16 @@ func TestLaunchStopsWhenPreparationFails(t *testing.T) {
 		t.Fatalf("launch exited %d with %q, want it stopped before opencode", status, out)
 	}
 }
+
+// Discobox's settings file is the user's to edit: one that does not parse
+// leaves the setting at opencode's default, and the launch goes on.
+func TestLaunchStartsWithAMalformedSettingsFile(t *testing.T) {
+	harnesstest.RequireNode(t)
+	box := harnesstest.Stage(t, ".").Install(t, nil)
+	box.Stub(t, "opencode", harnesstest.ArgvStub)
+	box.Write(t, ".config/discobox/opencode-harness.json", "{not json")
+	got := box.Argv(t, "fix", "it")
+	if !slices.Contains(got, "--prompt=fix it") {
+		t.Fatalf("opencode argv = %#v, want it started with the prompt", got)
+	}
+}

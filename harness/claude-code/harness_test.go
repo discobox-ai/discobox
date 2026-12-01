@@ -515,3 +515,36 @@ func TestLaunchStopsWhenPreparationFails(t *testing.T) {
 		t.Fatalf("launch exited %d with %q, want it stopped before claude", status, out)
 	}
 }
+
+// A resume whose session check cannot answer (the runtime fails to load) says
+// so and starts fresh with the prompt, as with no session: resuming with
+// nothing to resume would leave the user at the login shell.
+func TestLaunchResumeStartsFreshWhenTheCheckFails(t *testing.T) {
+	harnesstest.RequireNode(t)
+	staged := harnesstest.Stage(t, ".")
+	box := staged.Install(t, nil)
+	box.Stub(t, "claude", harnesstest.ArgvStub)
+	withConversation(t, box)
+	capture := box.Path(staged.Declaration().CaptureCommand())
+	// Preparation runs as before; only the session check fails.
+	original, err := os.ReadFile(capture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(capture, append([]byte("#!/bin/sh\nif [ \"$1\" = session ]; then echo 'cannot load' >&2; exit 1; fi\n"), original[len("#!/bin/sh\n"):]...), 0o755); err != nil { //nolint:gosec // The installed capture command, with a failing session check.
+		t.Fatal(err)
+	}
+	cmd := box.Command(t, harnessbundle.Launcher, harness.ResumeFlag, "fix", "the", "tests")
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("launch: %v: %s", err, stderr.String())
+	}
+	if got := strings.TrimSuffix(string(out), "\n"); got != "fix the tests" {
+		t.Fatalf("claude argv = %q, want a fresh start given the prompt", got)
+	}
+	if !strings.Contains(stderr.String(), "could not tell whether Claude Code has a session") {
+		t.Fatalf("stderr = %q, want the failed check said", stderr.String())
+	}
+}
