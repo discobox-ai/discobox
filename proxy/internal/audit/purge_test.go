@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -145,6 +146,12 @@ func TestPurgeClientDropsRowsOfExchangesThatEndAfterIt(t *testing.T) {
 // client's exchanges (ADR 26-11-26-536 §3). What the draining one writes of the
 // client once its exchanges end must not outlive the purge either.
 func TestPurgeClientHoldsAgainstADrainingProxyOfTheSameAudit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// Windows refuses to remove a spool another recorder holds open, and
+		// no pool hands over there: a handover takes Linux's open file
+		// description locks (pool-agent/handover).
+		t.Skip("a pool proxy hands over on Linux alone")
+	}
 	active, dir := openSweptRecorder(t)
 	draining, err := Open(context.Background(), filepath.Join(dir, "audit.db"), 8, true)
 	if err != nil {
