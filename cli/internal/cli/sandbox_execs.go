@@ -449,7 +449,9 @@ func (a *App) writeSandboxExecs(cmd *cobra.Command, execs []apimodel.SandboxExec
 // sandbox-agent's replay repaints the current screen, which is well-defined
 // for a PTY. A non-TTY exec has no such buffer to replay (no byte-exact
 // resumption of piped stdout), so it stays on the direct, fail-on-disconnect
-// transport.
+// transport, and requires the exit frame: a stream that ends without one was
+// cut (its pool agent went away, say), and the command may still be running,
+// so it is reported as an error, never as the command's success.
 func (a *App) attachSandboxExec(ctx context.Context, projectID, sandboxID, execID string, interactive, tty bool, stdin io.Reader, stdout, stderr io.Writer) error {
 	conn, err := a.openExecAttachConn(ctx, projectID, sandboxID, execID, tty)
 	if err != nil {
@@ -472,6 +474,7 @@ func (a *App) attachSandboxExec(ctx context.Context, projectID, sandboxID, execI
 		},
 		InterruptNotice: interruptNotice(stderr, interactive && tty, "the discobox"),
 	}
+	opts.RequireExit = !tty
 	if tty {
 		// SignalReady pairs with the replay this dial asked for: the remote must
 		// not stream replay history before the output reader is running. OtherErr
@@ -500,9 +503,50 @@ func (a *App) attachSandboxExec(ctx context.Context, projectID, sandboxID, execI
 		if errors.Is(err, client.ErrInterrupted) {
 			return interruptedExit()
 		}
+		if errors.Is(err, client.ErrNoExit) {
+			return a.execStreamCutError(ctx, projectID, sandboxID, execID, err)
+		}
 		return err
 	}
 	return nil
+}
+
+// execStreamCutError reports a non-TTY exec whose stream ended without its
+// exit status. The output printed is incomplete whatever the command did, so
+// it is always an error; the exec's record says whether the command is still
+// running or ended after the cut, and where the rest of its output is. The
+// record and the exec ID are the box's own words, so the line is escaped
+// whole, and the logs command is suggested only for an ID a shell reads as
+// itself.
+func (a *App) execStreamCutError(ctx context.Context, projectID, sandboxID, execID string, cut error) error {
+	where := "its output is in its logs"
+	if plainExecID(execID) {
+		where = fmt.Sprintf("\"discobox admin exec logs %s %s\" prints its output", sandboxID, execID)
+	}
+	exec, err := a.getSandboxExec(ctx, projectID, sandboxID, execID)
+	if err != nil {
+		return errors.New(terminalSafe(fmt.Sprintf("%v, and exec %s could not be read: %v; %s", cut, execID, err, where)))
+	}
+	outcome := sandboxExecOutcome(sandboxID, exec)
+	var exit client.ExitError
+	if outcome == nil || errors.As(outcome, &exit) {
+		outcome = errors.New(sandboxExecEnded(exec) + ", so the output above is incomplete")
+	}
+	return errors.New(terminalSafe(fmt.Sprintf("%v: %v; %s", cut, outcome, where)))
+}
+
+// plainExecID reports whether an exec ID is made only of letters, digits,
+// '_' and '-', so a shell reads a command line holding it as written.
+func plainExecID(id string) bool {
+	if id == "" {
+		return false
+	}
+	for _, r := range id {
+		if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '_' && r != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 // openExecAttachConn opens the attach connection for a plain exec: the
@@ -563,17 +607,23 @@ func (a *App) execAttachError(ctx context.Context, projectID, sandboxID, execID 
 	}
 	switch exec.Status {
 	case apiclientgen.SandboxExecStatusExited, apiclientgen.SandboxExecStatusFailed, apiclientgen.SandboxExecStatusLost:
-		detail := fmt.Sprintf("exec %s is %s", exec.ID, exec.Status)
-		if code, ok := exec.ExitCode.Get(); ok {
-			detail += fmt.Sprintf(" with exit code %d", code)
-		}
-		if message := strings.TrimSpace(exec.Error.Or("")); message != "" {
-			detail += ": " + message
-		}
-		return fmt.Errorf("%w; %s", attachErr, detail)
+		return fmt.Errorf("%w; %s", attachErr, terminalSafe(sandboxExecEnded(exec)))
 	default:
 		return attachErr
 	}
+}
+
+// sandboxExecEnded describes how a finished exec ended: its status, its exit
+// code, and the error it recorded.
+func sandboxExecEnded(exec *apimodel.SandboxExec) string {
+	detail := fmt.Sprintf("exec %s is %s", exec.ID, exec.Status)
+	if code, ok := exec.ExitCode.Get(); ok {
+		detail += fmt.Sprintf(" with exit code %d", code)
+	}
+	if message := strings.TrimSpace(exec.Error.Or("")); message != "" {
+		detail += ": " + message
+	}
+	return detail
 }
 
 func (a *App) openSandboxExecAttach(ctx context.Context, projectID, sandboxID, execID string, replay bool) (execstream.Conn, error) {
@@ -1175,23 +1225,37 @@ func (a *App) returnSandboxExecStatus(ctx context.Context, projectID, sandboxID,
 	if err != nil {
 		return err
 	}
+	return sandboxExecOutcome(sandboxID, exec)
+}
+
+// sandboxExecOutcome is what an exec's record says of how its command ended:
+// nil for exit 0, an ExitError for another code, and an error for anything
+// else, a command not yet finished included — a caller that got here without
+// the exit has not seen the command end, and reporting nothing would report
+// it as a success.
+func sandboxExecOutcome(sandboxID string, exec *apimodel.SandboxExec) error {
 	if code, ok := exec.ExitCode.Get(); ok && code != 0 {
 		return client.ExitError{Code: int(code)}
 	}
-	if observedAt, stored := exec.ObservedAt.Get(); stored && !exec.ExitCode.Set &&
-		exec.Status != apiclientgen.SandboxExecStatusFailed && exec.Status != apiclientgen.SandboxExecStatusLost {
+	var outcome string
+	switch observedAt, stored := exec.ObservedAt.Get(); {
+	case stored && !exec.ExitCode.Set &&
+		exec.Status != apiclientgen.SandboxExecStatusFailed && exec.Status != apiclientgen.SandboxExecStatusLost:
 		// The discobox is down, and the record it last posted has no result
 		// in it: how the command ended is not known, and saying nothing
 		// would report it as a success.
-		return fmt.Errorf("discobox %s stopped before exec %s reported a result: it was last seen %s, %s", sandboxID, exec.ID, exec.Status, formatAge(observedAt))
+		outcome = fmt.Sprintf("discobox %s stopped before exec %s reported a result: it was last seen %s, %s", sandboxID, exec.ID, exec.Status, formatAge(observedAt))
+	case exec.Status == apiclientgen.SandboxExecStatusExited:
+		return nil
+	case exec.Status == apiclientgen.SandboxExecStatusFailed:
+		outcome = fmt.Sprintf("exec %s failed: %s", exec.ID, exec.Error.Or(""))
+	case exec.Status == apiclientgen.SandboxExecStatusLost:
+		outcome = fmt.Sprintf("exec %s lost: %s", exec.ID, exec.Error.Or(""))
+	default:
+		outcome = fmt.Sprintf("exec %s has not finished: it is %s", exec.ID, exec.Status)
 	}
-	if exec.Status == apiclientgen.SandboxExecStatusFailed {
-		return fmt.Errorf("exec %s failed: %s", exec.ID, exec.Error.Or(""))
-	}
-	if exec.Status == apiclientgen.SandboxExecStatusLost {
-		return fmt.Errorf("exec %s lost: %s", exec.ID, exec.Error.Or(""))
-	}
-	return nil
+	// The record is the box's own words (cli/REVIEW.md).
+	return errors.New(terminalSafe(outcome))
 }
 
 func writeSandboxExecLogs(stdout, stderr io.Writer, entries []apimodel.SandboxExecLogEntry, includeInput bool) error {

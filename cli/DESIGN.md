@@ -1954,6 +1954,14 @@ session, `pkg/execstream/client`.
   repainted on reconnect exactly like a terminal's; a piped exec's output has
   no such buffer — resuming it would need byte-exact output positions, which
   the shim does not provide — so it stays direct and fails on disconnect.
+  It sets `RequireExit`: a stream that ends without the exit frame (closed, or
+  an Error frame) is a cut, never the command's success, and
+  `execStreamCutError` reads the exec's record to say whether the command is
+  still running or ended after the cut, and names `admin exec logs` for the
+  rest of its output (#1831). Whichever transport, the command's result is
+  then read from the exec's record (`sandboxExecOutcome`), and only `exited`
+  with code 0 is a success: a record still running after the stream ended
+  (a TTY attach's Error frame) is an error, not exit 0.
   `SignalReady` and `OtherErr` are set to match: they only make sense once
   replay is in play, and only exist on the TTY branch.
 - Connection lifecycle notifications are transport events, not terminal output.

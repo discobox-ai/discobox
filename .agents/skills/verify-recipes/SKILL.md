@@ -1749,8 +1749,8 @@ says `standby`, `active` or `draining`.
   `http://127.0.0.1:8080` (no `/api` prefix), then `admin pool rm` and
   `admin provider rm`.
 - A non-TTY `exec` whose stream is cut while a newer agent already answers
-  exits 0 with its output cut short (#1831): judge a cut stream by its
-  output, not its exit code.
+  exits 1 with `the stream ended without an exit status`, saying whether the
+  exec is still running (before #1831 it exited 0 with its output cut short).
 
 # Verifying an upgrade from a release (server first, pool agents after)
 
