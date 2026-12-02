@@ -516,6 +516,35 @@
         "auto_retry_start",
         "credential_disabled"
       ]
-    }
+    },
+    "usage": [
+      {
+        "hosts": [
+          "api.anthropic.com"
+        ],
+        "paths": [
+          "/v1/messages"
+        ],
+        "format": "anthropic-messages"
+      },
+      {
+        "hosts": [
+          "api.openai.com"
+        ],
+        "paths": [
+          "/v1/responses"
+        ],
+        "format": "openai-responses"
+      },
+      {
+        "hosts": [
+          "chatgpt.com"
+        ],
+        "paths": [
+          "/backend-api/codex/responses"
+        ],
+        "format": "openai-responses"
+      }
+    ]
   }
 }
