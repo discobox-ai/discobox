@@ -60,7 +60,7 @@
       ]
     },
     "dataDir": {
-      "description": "Durable server state: the database, the SSH host key, the iroh endpoint key, authorized_keys and authorized_ids. Defaults to \u003cXDG data home\u003e/discobox. Environment: DISCOBOX_DATA_DIR (takes precedence over this file).",
+      "description": "Durable server state: the default SQLite database, the iroh endpoint key, authorized_keys and authorized_ids. Defaults to \u003cXDG data home\u003e/discobox. Environment: DISCOBOX_DATA_DIR (takes precedence over this file).",
       "examples": [
         "/var/lib/discobox"
       ],

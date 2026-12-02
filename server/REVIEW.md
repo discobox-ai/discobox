@@ -82,3 +82,10 @@
   `auditPoolReadTimeout` also cut off the healthy pool's SQLite lookup on a
   Windows runner (#2050), the same mistake the root `REVIEW.md` records for
   the watcher's `dockerCommandTimeout`.
+- A startup read that decides a first-writer-wins create of a `server_state`
+  row (the SSH host key's) reads through a handle that sees every committed
+  write (`database.DB.CurrentRead`, or the write handle), not the app store's
+  read pool. Why: on Postgres with a read DSN that pool is a replica that may
+  lag, so a server that lost the create reads back nothing and fails to start
+  instead of using the winner's key. The host key's load had this right, then
+  lost it when it moved into `NewApp`.

@@ -68,8 +68,8 @@ var sealedColumns = []sealedColumn{
 // key holds its key, or sealed when no provider is configured — fails it,
 // naming the setting: it is not skipped.
 //
-// The pool-agent issuer key, which lives in server_state, is re-sealed by
-// its own manager.
+// The pool-agent issuer key and the SSH host key, which live in
+// server_state, are re-sealed by their own owners, after this has run.
 func (s *Store) PrepareEncryption(ctx context.Context) (EncryptionReport, error) {
 	var report EncryptionReport
 	write, err := s.getWrite(ctx)

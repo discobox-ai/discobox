@@ -30,6 +30,7 @@ import (
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/service"
 	services "github.com/discobox-ai/discobox/server/internal/services"
+	"github.com/discobox-ai/discobox/server/internal/sshd"
 	"github.com/discobox-ai/discobox/server/internal/store"
 	"github.com/discobox-ai/discobox/server/internal/transport/carrierhub"
 	"github.com/discobox-ai/discobox/server/providers/dockerworker"
@@ -58,11 +59,10 @@ type AppOptions struct {
 	// server does not listen on iroh.
 	IrohAdmission auth.IrohAdmission
 
-	// SSHIngress is what GET /ssh serves: the endpoint SSH clients should dial
-	// and the host key to pin. It is resolved by the caller because the
-	// advertised address is configuration and the host key is loaded from the
-	// data directory, neither of which this constructor owns.
-	SSHIngress services.SSHIngress
+	// DataDir is the server's data directory: where sshd reads
+	// authorized_keys, and where a release before ADR 26-12-01-961 kept the
+	// SSH host key, which the first start imports into the database.
+	DataDir string
 
 	// ServerPeer is what GET /server/peer serves: this server's own peer ID, which
 	// every server has (ADR 0117). Resolved by the caller because the identity
@@ -196,6 +196,9 @@ func NewApp(ctx context.Context, writeDB, readDB *gorm.DB, opts AppOptions) (*ch
 	if opts.AssetDir == "" {
 		return nil, services.Services{}, nil, nil, errors.New("asset directory is required")
 	}
+	if opts.DataDir == "" {
+		return nil, services.Services{}, nil, nil, errors.New("data directory is required")
+	}
 	if opts.UserID == "" {
 		opts.UserID = service.DefaultUserID
 	}
@@ -210,6 +213,18 @@ func NewApp(ctx context.Context, writeDB, readDB *gorm.DB, opts AppOptions) (*ch
 	poolAgentAuth := poolagentauth.NewManager(appStore, opts.Keyring)
 	if err := poolAgentAuth.Reseal(ctx); err != nil {
 		return nil, services.Services{}, nil, nil, fmt.Errorf("prepare encryption: %w", err)
+	}
+	// Beside the issuer key, and like it after PrepareEncryption: the host key
+	// is a sealed server_state row (ADR 26-12-01-961), re-sealed here if it is
+	// stored unsealed and a provider is now configured. Loaded before the
+	// router is built, because GET /ssh is an ordinary generated handler
+	// reading services.Services. Read through the write handle, which sees
+	// every committed write even where readDB is a Postgres replica that may
+	// lag: a server that loses the race to create the row has to read the
+	// winner's. It is one read, at startup, before any service runs.
+	sshHostKey, err := sshd.LoadOrCreateHostKey(ctx, store.New(writeDB, writeDB), opts.Keyring, opts.DataDir)
+	if err != nil {
+		return nil, services.Services{}, nil, nil, fmt.Errorf("load SSH host key: %w", err)
 	}
 	reconcileEngine, err := reconcile.New(writeDB, reconcile.Options{
 		// This deployment is single-process; the engine also supports
@@ -265,7 +280,7 @@ func NewApp(ctx context.Context, writeDB, readDB *gorm.DB, opts AppOptions) (*ch
 		return nil, services.Services{}, nil, nil, err
 	}
 	svc := services.Services{
-		SSH:            opts.SSHIngress,
+		SSH:            sshIngress(sshHostKey),
 		ServerPeer:     opts.ServerPeer,
 		ServerInfo:     opts.ServerInfo,
 		IrohListener:   opts.IrohListener,
@@ -333,6 +348,14 @@ func NewApp(ctx context.Context, writeDB, readDB *gorm.DB, opts AppOptions) (*ch
 	// close an oversized request's connection, and the progress middleware's
 	// writer would hide that from it.
 	router.Mount("/", boundInventoryReports(requestprogress.Middleware(generated)))
+	// SSH's only front door, on the same router so SSH is reachable wherever
+	// the API is, which is what both `discobox tools ssh` and a written
+	// ssh_config rely on (ADR 0057).
+	sshServer, err := newSSHServer(opts.DataDir, sshHostKey, svc, appStore)
+	if err != nil {
+		return nil, services.Services{}, nil, nil, err
+	}
+	sshd.RegisterConnectRoute(router, sshServer)
 	return router, svc, appStore, appServices.Stop, nil
 }
 
