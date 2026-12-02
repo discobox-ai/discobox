@@ -104,7 +104,7 @@ func TestRepairStopsUnhealthyVMWithoutDeletingPersistentState(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	err = engine.RepairPool(
+	repaired, err := engine.RepairPool(
 		ctx,
 		nil,
 		&model.SandboxProviderInstance{ID: "provider-1"},
@@ -115,6 +115,11 @@ func TestRepairStopsUnhealthyVMWithoutDeletingPersistentState(t *testing.T) {
 	)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("RepairPool error = %v, want canceled after VM lifecycle", err)
+	}
+	// The VM was replaced before the repair failed: its boxes are stopped
+	// all the same (ADR 26-12-02-200 §1).
+	if want := (sandbox.PoolRepair{BoxesStopped: true, Cause: "the pool's VM was stopped"}); repaired != want {
+		t.Fatalf("RepairPool = %+v, want %+v", repaired, want)
 	}
 	if driver.stopCalls != 1 || driver.deleteCalls != 0 || !driver.ensureCalled {
 		t.Fatalf(
@@ -137,7 +142,7 @@ func TestRepairRestartsARunningVMWhoseDockerDoesNotAnswer(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = engine.RepairPool(
+		repaired, err := engine.RepairPool(
 			context.Background(),
 			nil,
 			&model.SandboxProviderInstance{ID: "provider-1"},
@@ -147,6 +152,9 @@ func TestRepairRestartsARunningVMWhoseDockerDoesNotAnswer(t *testing.T) {
 		)
 		if err == nil || !strings.Contains(err.Error(), "docker daemon not ready") {
 			t.Fatalf("RepairPool error = %v, want the rebooted VM's Docker wait to fail", err)
+		}
+		if want := (sandbox.PoolRepair{BoxesStopped: true, Cause: "the pool's VM did not answer: its Docker daemon did not answer within 15s"}); repaired != want {
+			t.Fatalf("RepairPool = %+v, want %+v", repaired, want)
 		}
 		if driver.stopCalls != 1 || driver.deleteCalls != 0 || !driver.ensureCalled {
 			t.Fatalf(
@@ -169,7 +177,7 @@ func TestRepairKeepsARunningVMReachedOverANetwork(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = engine.RepairPool(
+		repaired, err := engine.RepairPool(
 			context.Background(),
 			nil,
 			&model.SandboxProviderInstance{ID: "provider-1"},
@@ -179,6 +187,9 @@ func TestRepairKeepsARunningVMReachedOverANetwork(t *testing.T) {
 		)
 		if err == nil || !strings.Contains(err.Error(), "docker daemon not ready") {
 			t.Fatalf("RepairPool error = %v, want the Docker wait to fail", err)
+		}
+		if repaired.BoxesStopped {
+			t.Fatalf("RepairPool = %+v, want the VM left running to stop no box", repaired)
 		}
 		if driver.stopCalls != 0 || driver.deleteCalls != 0 || !driver.ensureCalled {
 			t.Fatalf(
@@ -223,15 +234,19 @@ func TestRepairKeepsARunningVMWhoseDockerAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := engine.RepairPool(
+	repaired, err := engine.RepairPool(
 		context.Background(),
 		nil,
 		&model.SandboxProviderInstance{ID: "provider-1"},
 		&model.Pool{ID: "pool-1", ProjectID: "project-1"},
 		nil,
 		"", nil,
-	); err == nil {
+	)
+	if err == nil {
 		t.Fatal("RepairPool succeeded against a daemon that only answers pings")
+	}
+	if repaired.BoxesStopped {
+		t.Fatalf("RepairPool = %+v, want the VM kept running to stop no box", repaired)
 	}
 	if driver.stopCalls != 0 || driver.deleteCalls != 0 || !driver.ensureCalled {
 		t.Fatalf(
@@ -253,7 +268,7 @@ func TestRepairCanceledWhileCheckingDockerKeepsTheVM(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	err = engine.RepairPool(
+	repaired, err := engine.RepairPool(
 		ctx,
 		nil,
 		&model.SandboxProviderInstance{ID: "provider-1"},
@@ -263,6 +278,9 @@ func TestRepairCanceledWhileCheckingDockerKeepsTheVM(t *testing.T) {
 	)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("RepairPool error = %v, want canceled", err)
+	}
+	if repaired.BoxesStopped {
+		t.Fatalf("RepairPool = %+v, want a repair abandoned before the VM to stop no box", repaired)
 	}
 	if driver.stopCalls != 0 || driver.ensureCalled {
 		t.Fatalf("lifecycle calls = stop:%d ensure:%v, want neither", driver.stopCalls, driver.ensureCalled)
@@ -355,7 +373,7 @@ func TestRepairRestartsARunningVMWhoseDockerNeverAnswers(t *testing.T) {
 			t.Fatal(err)
 		}
 		start := time.Now()
-		err = engine.RepairPool(
+		repaired, err := engine.RepairPool(
 			context.Background(),
 			nil,
 			&model.SandboxProviderInstance{ID: "provider-1"},
@@ -365,6 +383,9 @@ func TestRepairRestartsARunningVMWhoseDockerNeverAnswers(t *testing.T) {
 		)
 		if err == nil || !strings.Contains(err.Error(), "docker daemon not ready") {
 			t.Fatalf("RepairPool error = %v, want the rebooted VM's Docker wait to fail", err)
+		}
+		if want := (sandbox.PoolRepair{BoxesStopped: true, Cause: "the pool's VM did not answer: its Docker daemon did not answer within 15s"}); repaired != want {
+			t.Fatalf("RepairPool = %+v, want %+v", repaired, want)
 		}
 		if driver.stopCalls != 1 || driver.deleteCalls != 0 || !driver.ensureCalled {
 			t.Fatalf(
@@ -1461,7 +1482,7 @@ func TestStartingVMHoldYieldsToTheGuestImageFetch(t *testing.T) {
 				if path == "ensure" {
 					err = engine.EnsurePool(ctx, nil, provider, pool, nil, nil)
 				} else {
-					err = engine.RepairPool(ctx, nil, provider, pool, nil, "", nil)
+					_, err = engine.RepairPool(ctx, nil, provider, pool, nil, "", nil)
 				}
 				if err == nil {
 					t.Fatal("want the Docker wait to fail")

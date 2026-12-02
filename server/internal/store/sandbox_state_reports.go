@@ -174,6 +174,10 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 				sandbox.PowerDown = nil
 				columns = append(columns, "power_down")
 			}
+			if poolRestartOver(sandbox, previous, batch.ReportedAt) {
+				sandbox.PoolRestart = nil
+				columns = append(slices.Clip(columns), sandboxPoolRestartColumn)
+			}
 			if err := tx.Model(&model.Sandbox{}).
 				Where("id = ?", sandbox.ID).
 				Select(columns).
@@ -197,6 +201,21 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 		return nil, err
 	}
 	return changed, nil
+}
+
+// poolRestartOver reports whether a state report ends the pool restart a
+// sandbox records (ADR 26-12-02-200 §3): it observes the sandbox running, and
+// was made after the restart began. The restart is recorded when the repair
+// returns, which can be after the new agent has already reported the sandbox
+// running again, so a report from after it is what counts, not only a
+// transition. A transition to running counts too, since nothing comes up
+// from a restart that has not happened, and it does not depend on the pool
+// host's clock agreeing with the server's.
+func poolRestartOver(sandbox *model.Sandbox, previous string, reportedAt time.Time) bool {
+	if sandbox.PoolRestart == nil || sandbox.RuntimeState != model.SandboxRuntimeStateRunning {
+		return false
+	}
+	return previous != sandbox.RuntimeState || !reportedAt.Before(sandbox.PoolRestart.At)
 }
 
 // acceptSandboxStateReport rejects a report older than the one already
@@ -234,7 +253,7 @@ func listSandboxesForStateReport(ctx context.Context, tx *gorm.DB, projectID str
 	query := tx.WithContext(ctx).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
 		Select("id", "project_id", "desired_state", "state", "runtime_state", "runtime_state_changed_at",
-			"state_reported_at", "state_report_boot", "state_report_seq", "power_down").
+			"state_reported_at", "state_report_boot", "state_report_seq", "power_down", sandboxPoolRestartColumn).
 		Where("project_id = ? AND pool_id = ?", projectID, batch.PoolID).
 		Order("id")
 	var sandboxes []model.Sandbox

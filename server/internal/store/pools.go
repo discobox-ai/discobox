@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"time"
@@ -119,6 +120,65 @@ func (s *Store) ListSandboxIDsForPool(ctx context.Context, projectID, poolID str
 		Where("project_id = ? AND pool_id = ?", projectID, poolID).
 		Pluck("id", &ids).Error
 	return ids, err
+}
+
+// ListSandboxIDsUpOnPool returns the ID of every sandbox on the pool whose
+// recorded runtime state is up: starting, running, stopping or suspended.
+// They are the sandboxes a restart of the pool's host stops (ADR 26-12-02-200
+// §3), read from the rows before the new host's agent reports on them. A
+// suspended sandbox is counted: it loses its processes too.
+//
+// It reads the write handle, never a read replica: what it returns decides
+// which sandboxes RecordPoolRestart writes, and a replica that lags would
+// miss the sandbox whose start had just been reported. It cannot be read in
+// that write's transaction, since the repair runs between the two.
+func (s *Store) ListSandboxIDsUpOnPool(ctx context.Context, projectID, poolID string) ([]string, error) {
+	read, err := s.getWrite(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	err = read.Model(&model.Sandbox{}).
+		Where("project_id = ? AND pool_id = ? AND runtime_state IN ?", projectID, poolID, []string{
+			model.SandboxRuntimeStateStarting, model.SandboxRuntimeStateRunning,
+			model.SandboxRuntimeStateStopping, model.SandboxRuntimeStateSuspended,
+		}).
+		Order("id").
+		Pluck("id", &ids).Error
+	return ids, err
+}
+
+// RecordPoolRestart records a restart of the pool's host that stopped its
+// boxes (ADR 26-12-02-200 §§2–3): the pool's LastRestart, and on each sandbox
+// it names that is still on the pool, its PoolRestart, box. Each replaces the
+// record it had. No generation guards it: it is
+// history of the host, not intent. The sandboxes are written in ID order, the
+// order a state report locks a pool's sandboxes in, and each is noted for its
+// event, since the record is part of what its events report.
+func (s *Store) RecordPoolRestart(ctx context.Context, poolID string, restart model.PoolRestart, box model.SandboxPoolRestart) error {
+	// Encoded here: a map update does not run the column's serializer.
+	encoded, err := json.Marshal(box)
+	if err != nil {
+		return err
+	}
+	ids := slices.Sorted(slices.Values(restart.SandboxIDs))
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		for _, sandboxID := range ids {
+			result := tx.Model(&model.Sandbox{}).
+				Where("id = ? AND pool_id = ?", sandboxID, poolID).
+				UpdateColumns(map[string]any{sandboxPoolRestartColumn: string(encoded)})
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected > 0 {
+				txStore.sandboxChanged(sandboxID)
+			}
+		}
+		return tx.Model(&model.Pool{}).
+			Where("id = ?", poolID).
+			Select("last_restart").
+			Updates(&model.Pool{LastRestart: &restart}).Error
+	})
 }
 
 type PoolGetOption func(*poolGetOptions)
