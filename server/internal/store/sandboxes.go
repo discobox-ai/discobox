@@ -664,9 +664,10 @@ func (s *Store) UpdateSandbox(ctx context.Context, sandbox *model.Sandbox, optio
 // moves last_active_at forward, so a late or re-delivered report cannot walk
 // real activity back.
 //
-// The program status in it is what a sandbox event reports of the program, so
-// the write is recorded like any other (ADR 26-10-29-316 §2): almost every
-// report leaves that as it was, and records nothing.
+// The program status and the last out-of-memory kill in it are what a sandbox
+// event reports of them (ADR 26-12-01-242 §3), so the write is recorded like
+// any other (ADR 26-10-29-316 §2): almost every report leaves those as they
+// were, and records nothing.
 func (s *Store) UpdateSandboxAgentStatus(ctx context.Context, projectID, sandboxID string, status model.RawJSON, observedAt time.Time, lastActiveAt *time.Time) error {
 	columns := map[string]any{
 		"agent_status":             status,
