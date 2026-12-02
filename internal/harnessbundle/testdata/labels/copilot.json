@@ -9,6 +9,15 @@
     "id": "copilot",
     "name": "GitHub Copilot",
     "description": "GitHub Copilot CLI coding harness.",
+    "runCommand": [
+      "discobox-harness-run",
+      "copilot"
+    ],
+    "relaunchCommand": [
+      "discobox-harness-run",
+      "copilot",
+      "--resume"
+    ],
     "secrets": [
       {
         "name": "COPILOT_GITHUB_TOKEN",

@@ -455,6 +455,30 @@ func TestInstallNodeReadsEverySourceWhenADependencyIsMissing(t *testing.T) {
 	}
 }
 
+// discobox-harness-run <id> runs that harness's own launcher with the rest of
+// its words, so every harness in a box is reached by one command
+// (ADR 26-12-01-878 §2). Anything else, a box with no harness or a word that
+// is no installed harness's id, is the base's default: nothing runs, and the
+// user is left at the shell.
+func TestHarnessRunDispatchesToTheHarnessNamed(t *testing.T) {
+	b := newBox(t)
+	libexec := b.path("/usr/local/libexec/discobox")
+	mkdir(t, libexec)
+	write(t, filepath.Join(libexec, "pi-run"), "#!/bin/sh\nfor arg in \"$@\"; do printf 'pi %s\\n' \"$arg\"; done\n", 0o755)
+	write(t, filepath.Join(libexec, "evil-run"), "#!/bin/sh\necho evil\n", 0o755)
+	env := []string{"DISCOBOX_LIBEXEC_DIR=" + libexec}
+
+	if got := b.run("core/harness-run", env, "pi", "--resume", "fix the", "tests"); got != "pi --resume\npi fix the\npi tests\n" {
+		t.Fatalf("discobox-harness-run pi ran %q", got)
+	}
+	for _, args := range [][]string{nil, {"codex", "fix"}, {"fix", "the", "tests"}, {"--resume"}, {"../evil", "x"}, {"Pi"}} {
+		got := b.run("core/harness-run", env, args...)
+		if got != "discobox: this image installs no harness; you are in a plain shell.\n" {
+			t.Errorf("discobox-harness-run %q ran %q, want the default", args, got)
+		}
+	}
+}
+
 func TestLinkCommand(t *testing.T) {
 	t.Run("an empty name is linked", func(t *testing.T) {
 		b := newBox(t)

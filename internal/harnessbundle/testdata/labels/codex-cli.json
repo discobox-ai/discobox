@@ -5,6 +5,15 @@
     "id": "codex",
     "name": "Codex",
     "description": "OpenAI Codex coding harness.",
+    "runCommand": [
+      "discobox-harness-run",
+      "codex"
+    ],
+    "relaunchCommand": [
+      "discobox-harness-run",
+      "codex",
+      "--resume"
+    ],
     "files": [],
     "secrets": [
       {

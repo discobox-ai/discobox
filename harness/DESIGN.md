@@ -45,7 +45,8 @@ key, an unsupported schema, a missing or unreferenced asset, or two parts that
 disagree fail `Validate`, and so the build, `go test ./harness/...` and
 `discobox-harness-bundle check`. Each fact has one home, and every copy of it
 is generated: the package and command are both the install step and
-`agent.conf`; the launch is both the launcher and its drift check; a secret
+`<id>-agent.conf`; the launch is both the launcher and the label's run
+command; a secret
 and the capture provider spending the same credential must name the same
 routes. Egress hosts, spending routes, rejection scopes and refresh endpoints
 stay separate fields with separate meanings.
@@ -53,20 +54,21 @@ stay separate fields with separate meanings.
 | Part | Declares | Generated as | Runs |
 | --- | --- | --- | --- |
 | Identity | `id` (harness ID and config slug), `bundle`, `name`, `description`, `platformAPIVersion` | label `harness.id`, `name`, `description`; the registry's `Definition` | at registration |
-| Install | `requires`, `package`, `executable`, `osPackages`, `env` | the `cli` step (`npm-global` install and check), a `packages` step, `agent.conf`, label `env` | at provisioning, machine-scoped |
-| Launch | `args`, `resume` and `resumeNeedsSession`, `prompt` (form, option, leading `@`), `home`, `retry` | `discobox-harness-run` and its `check-launcher.sh` | every conventional launch, as the sandbox user |
+| Install | `requires`, `package`, `executable`, `osPackages`, `env` | the `cli` step (`npm-global` install and check), a `packages` step, `<id>-agent.conf`, label `env` | at provisioning, machine-scoped |
+| Launch | `args`, `resume` and `resumeNeedsSession`, `prompt` (form, option, leading `@`), `home`, `retry` | the launcher `<id>-run`; label `runCommand` and `relaunchCommand`, `discobox-harness-run <id>` | every conventional launch, as the sandbox user |
 | Environment | `static`, `defaults`, `aliases` and their `profile`, `fromSettings`, `volumes` | label `env` and `volumes`; launcher calls; a `/etc/profile.d` script | static in the manifest; the rest at launch and in login shells |
 | Settings | `files` (portable seeds), `policy` assets and their vendor `layer` | label `harness.files`; file steps | seeds by delivery; policy at provisioning |
 | Local state | `trust` (`none`, `local-state`, `system-layer`), `memory` (`none`, `managed-setting`, `bind-mount`) | launcher calls; the system layer's baseline | at launch, before the CLI |
-| Credentials | `secrets`, `egressHosts`, `store` (`none`, `file`, `native`) | label `secrets`, `egressHosts` | delivery by the agent; a native import at launch; export and handoff at capture |
+| Credentials | `secrets`, `egressHosts`, `store` (`none`, `file`, `native`; its document's facts: `single`, `retire`, `empty`) | label `secrets`, `egressHosts` | delivery by the agent; a native import at launch; export and handoff at capture |
 | Hooks | `provider`; `command` (format, path, timeout, events), `extension` (asset, path, home file) or `plugin` (asset, path) | a command hook file, or the asset's file steps and the home file | wired at provisioning; published on the vendor's callback |
 | Capture | the save-back definition, less its commands | label `saveBack`, naming `<id>-capture` | the agent's watch, export, reconsideration and handoff |
 
 **What every coding harness shares is the runtime's**, `harness/runtime`,
-which its feature installs at `/usr/local/libexec/discobox/harness-runtime/`:
+which its feature installs at `/usr/local/libexec/discobox/<id>-runtime/`:
+each bundle carries the copy it was built with, under its own id.
 
-- `launch.sh` is the launcher. A harness's generated `discobox-harness-run` is
-  a short list of calls into it, in lifecycle order: environment defaults and
+- `launch.sh` is the launcher. A harness's generated `<id>-run` is a short
+  list of calls into it, in lifecycle order: environment defaults and
   aliases; source-scoped memory; system-layer trust, as root under its lock;
   the capture runtime's `prepare` under the capture lock (local-state trust, a
   native store's guarded import, environment from settings, whose `NAME=VALUE`
@@ -84,26 +86,34 @@ which its feature installs at `/usr/local/libexec/discobox/harness-runtime/`:
   reconsideration and acknowledged-handoff transaction, the native-store
   guard, `prepare`, the resume `session` check and the system-layer `trust`
   writer, with safe file access, atomic writes, reference resolution and
-  baseline projection. It never branches on a harness: the adapter the
-  declaration selected supplies every vendor fact, and a harness whose adapter
-  lacks an operation its declaration selects is refused when it is loaded
-  (`operations`). The adapter is handed bounded helpers and the working
+  baseline projection, and the planning machinery a provider store's planner
+  uses (secret names, the previous save's entries, the renewable secret, the
+  expiry notice). It never branches on a harness. Every credential document
+  (capture's `credentialFiles`) is read, delivered, reconsidered and handed
+  off alike: the store's own comes first, and another is a file the CLI
+  shares with other state (Claude Code's `.claude.json`), kept as it is when
+  reconsideration has no login for it.
+- `adapter.ts` is a harness's vendor facts, as capabilities
+  (`runtime/types.ts`, ADR 26-11-06-596 §3). A capability is present exactly
+  when the declaration selects it, and its own methods are required; a harness
+  whose adapter lacks one is refused when it is loaded (`required` in
+  `runtime.ts`). The adapter is handed bounded helpers and the working
   directory, never the sandbox's configuration.
 
-| Adapter operation | Selected by |
-| --- | --- |
-| `entries`, `files`, and `compose` unless it `retiresLogin` | a capture definition |
-| `apply` | a `file` credential store |
-| `exportNative`, `importNative`, and `handoffNative` or `apply` | `credentials.store: native` |
-| `plan` (a provider store's secrets, the vendor `normalize`) | many logins in one store |
-| `login` (a renewable single login's secret and entry) | one login the control plane renews |
-| `prepareLocalState` | `localState.trust: local-state` |
-| `systemTrust` | `localState.trust: system-layer` |
-| `launchEnvironment` | `environment.fromSettings` |
-| `hasSession` | `launch.resumeNeedsSession` |
-| `material`, `settings`, `signedOut`, `unsupported`, `moreEntries`, `secondDocument`, `wanted`, `renewable`, `retiresLogin`, `singleCredential` | the vendor's document semantics, where they differ from the default |
+| Capability | Selected by | Required | Refinements, with their default |
+| --- | --- | --- | --- |
+| `credentials` | a capture definition | `logins`, `deliver`; `compose` unless the store retires logins; `replace` for a file store | `token` (key or access token), `renewable`, `signedOut`, `unsupported`; `renew` (a login the control plane renews) or `plan` (a store of many providers' logins) instead of one token per provider |
+| `native` | `credentials.store: native` | `export`, `import`; `handoff` or `credentials.replace` | `importWanted` (always) |
+| `localState` | `localState.trust: local-state` | `prepare` | |
+| `systemTrust` | `localState.trust: system-layer` | `layer` | |
+| `sessions` | `launch.resumeNeedsSession` | `has` | |
+| `settings` | `environment.fromSettings` | `environment` | `normalize` (a settings file's own bookkeeping) |
 
-Which a harness implements is its own `DESIGN.md`'s ("Adapter operations").
+A credential document's facts are the declaration's, not code: `single` (it
+holds one login at a time), `retire` (handoff removes the local login, which
+is delivered elsewhere), `empty` (what an absent delivered document reads
+as). A missing document holds no logins. Which capabilities a harness has is
+its own `DESIGN.md`'s ("Adapter operations").
 
 **The runtime and adapters are TypeScript**, typed against one contract,
 `runtime/types.ts`, and run as ES modules on the box's own Node, which every
@@ -118,15 +128,23 @@ The settings parsers are the one prebuilt module, `runtime/settings.mjs`,
 bundled with their npm dependencies by `go tool task
 generate:harness-settings`.
 
-**The installed paths are the ones they were**: `/usr/local/bin/discobox-harness-run`,
-`<id>-capture` (which a saved definition and a pinned bundle name),
-`<id>-image.json`, `agent.conf`, every policy and hook path, and every home
-path and credential document shape. New beside them are `<id>-harness.json`,
-`<id>-adapter.mjs` and `harness-runtime/`. A box provisioned before stays
-holding the files its earlier bundle installed that this one does not
-(`harness-capture/`, `<id>-normalize.cjs`, `codex-trust.cjs`,
-`opencode-credentials`): provisioning removes nothing a feature stops
-installing, and nothing reads them any more. A bundle is staged
+**A built-in installs only under its own id**, so two can share a box
+([ADR 26-12-01-878](../docs/adr/26-12-01-878-a-built-in-harness-installs-under-its-own-id-and-names-its-run-command.md)):
+its launcher `<id>-run`, its runtime `<id>-runtime/` and its
+`<id>-agent.conf`, beside the paths a saved definition or a pinned bundle
+names, which stay where they were: `<id>-capture`, `<id>-image.json`, every
+policy and hook path, and every home path and credential document shape.
+New beside them are `<id>-harness.json` and `<id>-adapter.mjs`. Its label
+names its run command, `discobox-harness-run <id>` (relaunch: `... --resume`),
+the platform's dispatcher, which runs the installed `<id>-run`; core lays the
+dispatcher again whenever it is applied, so no harness installs that path.
+`TestNoTwoBuiltInsInstallOnePath` holds every built-in to it. A box
+provisioned before stays holding the files its earlier bundle installed that
+this one does not (`harness-capture/`, `harness-runtime/`, `agent.conf`,
+`<id>-normalize.cjs`, `codex-trust.cjs`, `opencode-credentials`):
+provisioning removes nothing a feature stops installing, and nothing of this
+bundle reads them; the version store reads a leftover `agent.conf` as an
+earlier bundle's declaration of the same agent. A bundle is staged
 deterministically, so an unchanged harness's layer is the one a box holds.
 
 **Adding a built-in** is the [`add-harness`](../.agents/skills/add-harness/SKILL.md)
@@ -352,18 +370,21 @@ when its declaration, its assets, the runtime or the generator changes.
   `platformAPIVersion` it needs (`PlatformAPIVersion`), which must be the one
   the platform's layer provides. A bundle carrying a whiteout is refused: its
   layers add feature directories side by side and delete nothing.
-- **The harness command is a convention.** The image installs its agent as
-  `/usr/local/bin/discobox-harness-run` (`harness.RunCommand`) and the runtime
-  types `discobox-harness-run [--resume] '<prompt>'`. `runCommand` and
-  `relaunchCommand` in a manifest are *overrides*, and nothing Discobox ships
-  sets one. The convention is resolved at registration
+- **The harness command is a convention.** The runtime types the harness's
+  run command, then `[--resume] '<prompt>'`. A built-in's label names it,
+  `discobox-harness-run <id>` (and `... <id> --resume` to relaunch), and the
+  platform's core feature owns `/usr/local/bin/discobox-harness-run`
+  (`harness.RunCommand`) as the dispatcher: given an installed harness's id
+  it runs that harness's `<id>-run`, so every harness in a box is reached by
+  one command; given anything else it execs nothing, so a box with no
+  harness lands the user at a prompt rather than at a `command not found`
+  (ADR 26-12-01-878 §2). A bundle that names no run command gets
+  `discobox-harness-run` itself, resolved at registration
   (`harnessconfigs.conventionCommands`), which is where the reserved `shell`
   slug is known — the sandbox knows its harness by the config's generated id
-  and cannot tell a login shell from an image that declared nothing.
-  The platform's core feature ships `discobox-harness-run` as a shim that
-  execs nothing, so a harness installing no agent lands the user at a prompt
-  rather than at a `command not found`; a harness bundle's feature overwrites
-  it. See ADR 0086 §3 and ADR 26-10-16-423 §4.
+  and cannot tell a login shell from an image that declared nothing. Such a
+  bundle may install its own launcher over the dispatcher, as the convention
+  always allowed. See ADR 0086 §3 and ADR 26-10-16-423 §4.
 - **A primary source can gate launch on Linux.** The terminal layer's
   platform-owned `discobox-primary-run` runs the source's
   `.discobox/scripts/pre-harness` before the resolved command, including
@@ -498,17 +519,19 @@ when its declaration, its assets, the runtime or the generator changes.
 - **The agent version a sandbox runs comes from that store, not from the
   image** ([ADR 0114](../docs/adr/0114-a-sandbox-pins-its-agent-version-from-a-pool-cached-store.md)).
   A harness bundle's feature records what it installed in
-  `/usr/local/libexec/discobox/agent.conf`, generated from its declared
+  `/usr/local/libexec/discobox/<id>-agent.conf` (a bundle from before
+  ADR 26-12-01-878, in `agent.conf`), generated from its declared
   `install.package` and `install.executable` (`AGENT_PACKAGE`, `AGENT_BIN`, and
   optionally `AGENT_IMAGE_DIRS`, where its own copy is read from when not
   Discobox's npm prefix), and the platform does the rest from
-  `/etc/profile.d/sandbox-agent-store.sh`: `discobox-agent-store pin` points
+  `/etc/profile.d/sandbox-agent-store.sh`, for every agent the box declares
+  and each once however many files name it: `discobox-agent-store pin` points
   `~/.local/bin/<bin>` at the newest version in the store, once per sandbox and
   never again (a pin for another package of the same command, left by an
   earlier image, is replaced), and a detached `refresh` advances the store at most twice a day
   per pool user. Launchers are untouched by this — the pin is ahead of
-  `/usr/bin` on PATH, so the launcher still just runs its agent — and an image
-  with no `agent.conf` (the `shell` harness) is unaffected. Because the store is
+  `/usr/bin` on PATH, so the launcher still just runs its agent — and a box
+  whose harnesses declare no agent (the `shell` harness) is unaffected. Because the store is
   the version source, each image also turns its agent's own updater off, in
   its env layer or its system config (each harness's `DESIGN.md` says how).
   `discobox-harness-upgrade` is the by-hand "newest, now".

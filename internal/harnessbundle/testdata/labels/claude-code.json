@@ -22,6 +22,15 @@
     "id": "claude-code",
     "name": "Claude Code",
     "description": "Anthropic Claude Code coding harness.",
+    "runCommand": [
+      "discobox-harness-run",
+      "claude-code"
+    ],
+    "relaunchCommand": [
+      "discobox-harness-run",
+      "claude-code",
+      "--resume"
+    ],
     "egressHosts": [
       "api.anthropic.com",
       "claude.ai",

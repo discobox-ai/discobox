@@ -63,14 +63,14 @@ func TestImageDisablesClaudeAIConnectorsByDefault(t *testing.T) {
 
 func TestImageLaunchesClaudeWithSourceScopedMemory(t *testing.T) {
 	image := label(t)
-	// The manifest names no command: the launcher is installed under the
-	// conventional name and the runtime types that (ADR 0086 §3). Declaring one
-	// here would be an override, and would silently outrank the convention.
-	if len(image.Harness.RunCommand) != 0 || len(image.Harness.RelaunchCommand) != 0 {
-		t.Fatalf("manifest overrides the harness-run convention: run=%v relaunch=%v",
-			image.Harness.RunCommand, image.Harness.RelaunchCommand)
+	// The manifest names its run command: the base's dispatcher given this
+	// harness's id, which runs the launcher installed under that id
+	// (ADR 26-12-01-878 §2).
+	if run, relaunch := []string{harness.RunCommand, "claude-code"}, []string{harness.RunCommand, "claude-code", harness.ResumeFlag}; !slices.Equal(image.Harness.RunCommand, run) || !slices.Equal(image.Harness.RelaunchCommand, relaunch) {
+		t.Fatalf("manifest names run=%v relaunch=%v, want run=%v relaunch=%v",
+			image.Harness.RunCommand, image.Harness.RelaunchCommand, run, relaunch)
 	}
-	if got, want := harnesstest.Stage(t, ".").Installs(harnessbundle.LauncherSource), "/usr/local/bin/"+harness.RunCommand; got != want {
+	if got, want := harnesstest.Stage(t, ".").Installs(harnessbundle.LauncherSource), "/usr/local/libexec/discobox/claude-code-run"; got != want {
 		t.Fatalf("the feature installs the launcher at %q, want %q", got, want)
 	}
 	// The resume half of the convention, and the prompt that trails it on
@@ -488,7 +488,7 @@ func TestLaunchResumeFindsALongDirectorysConversation(t *testing.T) {
 	}
 	name := regexp.MustCompile(`[^a-zA-Z0-9]`).ReplaceAllString(cwd, "-")
 	box.Write(t, ".claude/projects/"+name[:200]+"-1a2b3c/11111111-2222-3333-4444-555555555555.jsonl", `{"type":"user"}`+"\n")
-	cmd := box.Command(t, harnessbundle.Launcher, harness.ResumeFlag, "fix", "the", "tests")
+	cmd := box.Command(t, box.Launcher, harness.ResumeFlag, "fix", "the", "tests")
 	cmd.Dir = long
 	out, err := cmd.Output()
 	if err != nil {
@@ -532,7 +532,7 @@ func TestLaunchResumeStartsFreshWhenTheCheckFails(t *testing.T) {
 	if err := os.WriteFile(capture, append([]byte("#!/bin/sh\nif [ \"$1\" = session ]; then echo 'cannot load' >&2; exit 1; fi\n"), original[len("#!/bin/sh\n"):]...), 0o755); err != nil { //nolint:gosec // The installed capture command, with a failing session check.
 		t.Fatal(err)
 	}
-	cmd := box.Command(t, harnessbundle.Launcher, harness.ResumeFlag, "fix", "the", "tests")
+	cmd := box.Command(t, box.Launcher, harness.ResumeFlag, "fix", "the", "tests")
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

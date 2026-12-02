@@ -53,10 +53,18 @@ These apply to every harness; a harness's own pitfalls are in its
   Go package, shell script or watcher entry: if the shape cannot say it, the
   shape changes, with its validation and tests.
 - `harness/runtime` never branches on a harness's ID. A vendor difference is
-  an adapter operation the declaration selects (`operations` in
+  a method of the capability the declaration selects (`required` in
   `runtime.ts`), named for what it does, typed in `runtime/types.ts`, and
-  tested in `runtime.test.ts`.
+  tested in `runtime.test.ts`. A fact about a credential document (it holds
+  one login, handoff retires the login, what absent reads as) is a field of
+  the declaration's store, never an adapter flag. A capability's method is
+  required unless it has a stated default; an optional method nothing calls
+  without a declaration that needs it belongs in `required`, not as a stub.
   An inline shell string in a declaration is not a strategy.
+- Nothing a built-in installs is shared with another built-in: every path is
+  the vendor's own or carries the harness's id (ADR 26-12-01-878), which
+  `TestNoTwoBuiltInsInstallOnePath` holds. `/usr/local/bin/discobox-harness-run`
+  is the platform's dispatcher; a built-in never installs it.
 - A changed file under `internal/harnessbundle/testdata/labels` is a change
   to a published label, the contract every registered config snapshots.
   Review it as one: a renamed secret, provider, command or path strands

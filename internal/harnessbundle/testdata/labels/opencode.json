@@ -8,6 +8,15 @@
     "id": "opencode",
     "name": "OpenCode",
     "description": "OpenCode coding harness, with any provider it includes.",
+    "runCommand": [
+      "discobox-harness-run",
+      "opencode"
+    ],
+    "relaunchCommand": [
+      "discobox-harness-run",
+      "opencode",
+      "--resume"
+    ],
     "files": [
       {
         "path": ".config/discobox/opencode-harness.json",

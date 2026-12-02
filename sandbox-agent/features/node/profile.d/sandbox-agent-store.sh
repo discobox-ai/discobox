@@ -17,7 +17,18 @@
 # The login sequence is where this belongs: the harness command is typed into a
 # terminal's login shell (ADR 0027), so this runs before the agent does, in
 # every harness image including ones Discobox does not ship.
-[ -r /usr/local/libexec/discobox/agent.conf ] || return 0
+# Nothing to do in a box whose harnesses declare no agent (ADR 26-12-01-878
+# §3); this is sourced into every login shell, so it keeps to its own names.
+discobox_agent_confs=
+for discobox_agent_conf in /usr/local/libexec/discobox/agent.conf /usr/local/libexec/discobox/*-agent.conf; do
+	[ -r "$discobox_agent_conf" ] && discobox_agent_confs=1
+done
+unset discobox_agent_conf
+if [ -z "$discobox_agent_confs" ]; then
+	unset discobox_agent_confs
+	return 0
+fi
+unset discobox_agent_confs
 command -v discobox-agent-store >/dev/null 2>&1 || return 0
 
 discobox-agent-store pin >/dev/null 2>&1 || true

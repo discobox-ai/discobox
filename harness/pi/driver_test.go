@@ -9,6 +9,7 @@ import (
 
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/harness/internal/harnesstest"
+	"github.com/discobox-ai/discobox/internal/harnessbundle"
 )
 
 // The paths the image's pieces agree on, and only these tests hold them to it.
@@ -88,11 +89,12 @@ func TestImageManifest(t *testing.T) {
 	if _, ok := files[authPath]; ok {
 		t.Fatal("manifest declares a baseline auth.json")
 	}
-	// The manifest names no command: the launcher is installed under the
-	// conventional name and the runtime types that (ADR 0086 §3).
-	if len(image.Harness.RunCommand) != 0 || len(image.Harness.RelaunchCommand) != 0 {
-		t.Fatalf("manifest overrides the harness-run convention: run=%v relaunch=%v",
-			image.Harness.RunCommand, image.Harness.RelaunchCommand)
+	// The manifest names its run command: the base's dispatcher given this
+	// harness's id, which runs the launcher installed under that id
+	// (ADR 26-12-01-878 §2).
+	if run, relaunch := []string{harness.RunCommand, "pi"}, []string{harness.RunCommand, "pi", harness.ResumeFlag}; !slices.Equal(image.Harness.RunCommand, run) || !slices.Equal(image.Harness.RelaunchCommand, relaunch) {
+		t.Fatalf("manifest names run=%v relaunch=%v, want run=%v relaunch=%v",
+			image.Harness.RunCommand, image.Harness.RelaunchCommand, run, relaunch)
 	}
 }
 
@@ -134,8 +136,8 @@ func TestImagePolicy(t *testing.T) {
 	}
 	feature := harnesstest.Stage(t, ".")
 	for source, want := range map[string]string{
-		harness.RunCommand: "/usr/local/bin/" + harness.RunCommand,
-		"agent.conf":       "/usr/local/libexec/discobox/agent.conf",
+		harnessbundle.LauncherSource: "/usr/local/libexec/discobox/pi-run",
+		"agent.conf":                 "/usr/local/libexec/discobox/pi-agent.conf",
 	} {
 		if got := feature.Installs(source); got != want {
 			t.Errorf("the feature installs %s at %q, want %q", source, got, want)

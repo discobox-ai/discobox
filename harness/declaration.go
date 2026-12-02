@@ -289,6 +289,31 @@ func (d *Declaration) CaptureCommand() string {
 	return LibexecDir + "/" + d.ID + "-capture"
 }
 
+// A coding harness installs only under its own id, so two can share a box
+// (ADR 26-12-01-878 §1): its launcher, the copy of the shared runtime it was
+// built with, and the version store's configuration for its agent.
+
+// Launcher is the installed launcher, which discobox-harness-run <id>
+// dispatches to.
+func (d *Declaration) Launcher() string { return LibexecDir + "/" + d.ID + "-run" }
+
+// RuntimeDir is where the harness's copy of the shared runtime is installed.
+func (d *Declaration) RuntimeDir() string { return LibexecDir + "/" + d.ID + "-runtime" }
+
+// AgentConf is the version store's configuration for the harness's agent
+// (ADR 0114 §7).
+func (d *Declaration) AgentConf() string { return LibexecDir + "/" + d.ID + "-agent.conf" }
+
+// RunCommand and RelaunchCommand are what the terminal types for the harness
+// (ADR 0086 §3): the base's dispatcher, given the harness's id
+// (ADR 26-12-01-878 §2). The prompt follows either.
+func (d *Declaration) RunCommand() []string { return []string{RunCommand, d.ID} }
+
+// RelaunchCommand is RunCommand for a relaunch.
+func (d *Declaration) RelaunchCommand() []string {
+	return []string{RunCommand, d.ID, ResumeFlag}
+}
+
 // SaveBack is the published save-back definition: the declared one, naming
 // the generated capture command.
 func (d *Declaration) SaveBack() *harnesscapture.Definition {

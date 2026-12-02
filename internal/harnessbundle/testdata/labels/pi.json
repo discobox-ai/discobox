@@ -10,6 +10,15 @@
     "id": "pi",
     "name": "pi",
     "description": "pi coding harness, with any provider it signs in to.",
+    "runCommand": [
+      "discobox-harness-run",
+      "pi"
+    ],
+    "relaunchCommand": [
+      "discobox-harness-run",
+      "pi",
+      "--resume"
+    ],
     "files": [
       {
         "path": ".pi/agent/extensions/discobox-hooks.js",

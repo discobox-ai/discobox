@@ -47,13 +47,12 @@ const (
 	TargetBundle = "bundle"
 	TargetLabel  = "label"
 
-	// RuntimeInstallDir is where every coding harness installs the shared
-	// runtime.
-	RuntimeInstallDir = harness.LibexecDir + "/harness-runtime"
-	// Launcher is the harness-run convention's command (ADR 0086 §3).
-	Launcher = "/usr/local/bin/" + harness.RunCommand
-	// LauncherSource is the generated launcher's name in the feature.
-	LauncherSource = harness.RunCommand
+	// LauncherSource is the generated launcher's name in the feature; it is
+	// installed at the declaration's Launcher.
+	LauncherSource = "run"
+	// RuntimeSource is the feature's directory holding the shared runtime;
+	// it is installed at the declaration's RuntimeDir.
+	RuntimeSource = "runtime"
 )
 
 // RuntimeFiles are the shared runtime's files every coding harness carries,
@@ -168,13 +167,15 @@ func (b *Bundle) FeatureDir() string {
 // harness.ImageLabel.
 func Label(d *harness.Declaration) ([]byte, error) {
 	type labelHarness struct {
-		ID          string          `json:"id"`
-		Name        string          `json:"name"`
-		Description string          `json:"description,omitempty"`
-		EgressHosts []string        `json:"egressHosts,omitempty"`
-		Files       json.RawMessage `json:"files,omitempty"`
-		Secrets     json.RawMessage `json:"secrets,omitempty"`
-		SaveBack    any             `json:"saveBack,omitempty"`
+		ID              string          `json:"id"`
+		Name            string          `json:"name"`
+		Description     string          `json:"description,omitempty"`
+		RunCommand      []string        `json:"runCommand,omitempty"`
+		RelaunchCommand []string        `json:"relaunchCommand,omitempty"`
+		EgressHosts     []string        `json:"egressHosts,omitempty"`
+		Files           json.RawMessage `json:"files,omitempty"`
+		Secrets         json.RawMessage `json:"secrets,omitempty"`
+		SaveBack        any             `json:"saveBack,omitempty"`
 	}
 	type label struct {
 		APIVersion         string            `json:"apiVersion"`
@@ -203,6 +204,11 @@ func Label(d *harness.Declaration) ([]byte, error) {
 			Files: files, Secrets: d.Credentials.Secrets}
 		if def := d.SaveBack(); def != nil {
 			h.SaveBack = def
+		}
+		// A coding harness names its run command, the base's dispatcher given
+		// its id (ADR 26-12-01-878 §2); the shell types nothing.
+		if d.Launch.None == "" {
+			h.RunCommand, h.RelaunchCommand = d.RunCommand(), d.RelaunchCommand()
 		}
 		l.Harness = h
 	}
@@ -310,8 +316,8 @@ func (g *generator) generate() error {
 		return nil
 	}
 
-	// The shared runtime, at one place every launcher and capture entry
-	// point names.
+	// The shared runtime, the copy this bundle was built with, under the
+	// harness's own id: another harness in the box carries its own.
 	for _, source := range RuntimeFiles {
 		data, err := fs.ReadFile(g.tree, path.Join(RuntimeDir, source))
 		if err != nil {
@@ -324,10 +330,10 @@ func (g *generator) generate() error {
 				return err
 			}
 		}
-		g.feature("harness-runtime/"+name, data, 0o644)
-		g.file("", "runtime-"+strings.ToLower(strings.TrimSuffix(name, path.Ext(name))), "harness-runtime/"+name, RuntimeInstallDir+"/"+name, "")
+		g.feature(RuntimeSource+"/"+name, data, 0o644)
+		g.file("", "runtime-"+strings.ToLower(strings.TrimSuffix(name, path.Ext(name))), RuntimeSource+"/"+name, d.RuntimeDir()+"/"+name, "")
 	}
-	g.steps[0].comment = "The shared harness runtime: the launcher's library and the capture\nruntime. Every coding harness carries its own copy; the platform has no\nJavaScript runtime."
+	g.steps[0].comment = "The shared harness runtime: the launcher's library and the capture\nruntime. Every coding harness carries its own copy, under its id; the\nplatform has no JavaScript runtime."
 
 	// Install.
 	if pkgs := d.Install.OSPackages; pkgs != nil && len(pkgs.Debian) > 0 {
@@ -407,22 +413,19 @@ func (g *generator) generate() error {
 
 	// The version store's configuration (ADR 0114 §7).
 	g.feature("agent.conf", fmt.Appendf(nil, "# The agent this harness installs, for the pool-cached version store\n# (ADR 0114 §7), generated from the %s harness's harness.json; sourced by\n# discobox-agent-store.\nAGENT_PACKAGE=%s\nAGENT_BIN=%s\n", d.ID, shellQuote(d.Install.Package), shellQuote(d.Install.Executable)), 0o644)
-	g.file("The agent this harness installs, for the pool-cached version store.", "agent-conf", "agent.conf", harness.LibexecDir+"/agent.conf", "")
+	g.file("The agent this harness installs, for the pool-cached version store.", "agent-conf", "agent.conf", d.AgentConf(), "")
 
-	// The launcher, over core's no-op, and its drift check.
+	// The launcher, which the base's discobox-harness-run dispatches to by
+	// the harness's id (ADR 26-12-01-878 §2).
 	launcher, err := launcherScript(d)
 	if err != nil {
 		return err
 	}
 	g.feature(LauncherSource, launcher, 0o755)
-	g.feature("check-launcher.sh", fmt.Appendf(nil, "%sexec cmp -s %s %s\n", generatedHeader(d, "#"), LauncherSource, Launcher), 0o755)
-	g.steps = append(g.steps, step{
-		comment: "The harness-run convention (ADR 0086 §3), over core's no-op. The check\nputs it back when core, applied again, laid its own there.",
-		name:    "harness-run", check: "check-launcher.sh", path: Launcher, source: LauncherSource, mode: "0755",
-	})
+	g.file("The harness-run convention (ADR 0086 §3), dispatched to by id.", "harness-run", LauncherSource, d.Launcher(), "0755")
 
 	// Capture and the runtime's view of this harness.
-	capture := fmt.Sprintf("%sexec node \"$(dirname \"$0\")/harness-runtime/main.mjs\" %s \"$(dirname \"$0\")/%s-image.json\" \"$@\"\n", generatedHeader(d, "#"), d.ID, d.ID)
+	capture := fmt.Sprintf("%sexec node %s %s \"$(dirname \"$0\")/%s-image.json\" \"$@\"\n", generatedHeader(d, "#"), shellQuote(d.RuntimeDir()+"/main.mjs"), d.ID, d.ID)
 	g.feature("capture.sh", []byte(capture), 0o755)
 	g.file("The capture entry point the manifest's save-back names.", "capture", "capture.sh", d.CaptureCommand(), "0755")
 	g.feature("image.json", label, 0o644)
@@ -558,8 +561,8 @@ func launcherScript(d *harness.Declaration) ([]byte, error) {
 	var b strings.Builder
 	// The header names the harness by its id, a slug: nothing declared is
 	// written unquoted, a comment included.
-	fmt.Fprintf(&b, "#!/bin/sh\n# discobox-harness-run for the %s harness, generated from its harness.json\n# by discobox-harness-bundle (ADR 26-11-06-596). Change the declaration, not\n# this file; what each call does is harness/runtime/launch.sh's.\nset -eu\n# shellcheck source=/dev/null # The runtime's library, installed by the same feature.\n. %s\n",
-		d.ID, shellQuote(RuntimeInstallDir+"/launch.sh"))
+	fmt.Fprintf(&b, "#!/bin/sh\n# The %[1]s harness's launcher, which `discobox-harness-run %[1]s` runs,\n# generated from its harness.json by discobox-harness-bundle (ADR 26-11-06-596).\n# Change the declaration, not this file; what each call does is\n# harness/runtime/launch.sh's.\nset -eu\n# shellcheck source=/dev/null # The runtime's library, installed by the same feature.\n. %s\n",
+		d.ID, shellQuote(d.RuntimeDir()+"/launch.sh"))
 	for _, name := range slices.Sorted(mapKeys(d.Environment.Defaults)) {
 		fmt.Fprintf(&b, "discobox_harness_env_default %s %s\n", shellQuote(name), shellQuote(d.Environment.Defaults[name]))
 	}

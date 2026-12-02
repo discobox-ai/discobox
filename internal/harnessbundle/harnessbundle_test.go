@@ -84,7 +84,7 @@ var update = flag.Bool("update", false, "rewrite testdata/features from the gene
 
 // generatedNames are the feature files the generator writes itself, rather
 // than copying from the runtime, the assets or the compiled TypeScript.
-var generatedNames = []string{LauncherSource, provisionspec.FileName, "capture.sh", "install-cli.sh", "check-cli.sh", "check-launcher.sh", "agent.conf", "profile.sh", "hooks.json"}
+var generatedNames = []string{LauncherSource, provisionspec.FileName, "capture.sh", "install-cli.sh", "check-cli.sh", "agent.conf", "profile.sh", "hooks.json"}
 
 // Every script and document the generator writes into a built-in's feature is
 // the one in testdata/features/<directory>, as the labels are: a change to
@@ -137,14 +137,47 @@ func TestGeneratedFeatureFilesAreTheReviewedOnes(t *testing.T) {
 	}
 }
 
+// No two built-ins install one path, so two can share a box
+// (ADR 26-12-01-878 §1): what they share is the base's dispatcher, which no
+// harness installs.
+func TestNoTwoBuiltInsInstallOnePath(t *testing.T) {
+	owner := map[string]string{}
+	for _, dir := range harness.BuiltinDirectories() {
+		bundle, err := Generate(os.DirFS(tree(t)), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bundle.Declaration.Coding() {
+			continue
+		}
+		spec, err := provisionspec.Parse(bundle.Files[bundle.FeatureDir()+"/"+provisionspec.FileName].Content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, step := range spec.Steps {
+			if step.File == nil {
+				continue
+			}
+			if other, ok := owner[step.File.Path]; ok {
+				t.Errorf("%s and %s both install %s", other, dir, step.File.Path)
+			}
+			owner[step.File.Path] = dir
+		}
+	}
+	if dir, ok := owner["/usr/local/bin/"+harness.RunCommand]; ok {
+		t.Errorf("%s installs the base's %s", dir, harness.RunCommand)
+	}
+}
+
 // The generated feature installs everything at the paths the hand-written
 // features did: what a box, a pinned bundle's save-back command or a person
-// reads is where it was (ADR 26-11-06-596 §5).
+// reads is where it was (ADR 26-11-06-596 §5). The launcher and the version
+// store's configuration are under the harness's id (ADR 26-12-01-878 §1).
 func TestFeaturesInstallAtTheExistingPaths(t *testing.T) {
 	for dir, paths := range map[string][]string{
-		"claude-code": {"/usr/local/bin/discobox-harness-run", "/usr/local/libexec/discobox/agent.conf", "/usr/local/libexec/discobox/claude-code-capture",
+		"claude-code": {"/usr/local/libexec/discobox/claude-code-run", "/usr/local/libexec/discobox/claude-code-agent.conf", "/usr/local/libexec/discobox/claude-code-capture",
 			"/usr/local/libexec/discobox/claude-code-image.json", "/etc/claude-code/managed-settings.json"},
-		"codex-cli": {"/usr/local/bin/discobox-harness-run", "/usr/local/libexec/discobox/codex-capture", "/usr/local/libexec/discobox/codex-image.json",
+		"codex-cli": {"/usr/local/libexec/discobox/codex-run", "/usr/local/libexec/discobox/codex-capture", "/usr/local/libexec/discobox/codex-image.json",
 			"/etc/codex/config.toml", "/etc/codex/hooks.json", "/usr/local/libexec/discobox/codex-system-config.toml"},
 		"copilot":  {"/usr/local/libexec/discobox/copilot-capture", "/etc/github-copilot/policy.d/discobox.json"},
 		"opencode": {"/usr/local/libexec/discobox/opencode-capture", "/etc/opencode/opencode.json", "/usr/local/libexec/discobox/opencode-hook-plugin/server.js", "/usr/local/libexec/discobox/opencode-hook-plugin/package.json"},
@@ -171,7 +204,7 @@ func TestFeaturesInstallAtTheExistingPaths(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, p := range []string{"/usr/local/bin/discobox-harness-run", bundle.Declaration.CaptureCommand()} {
+		for _, p := range []string{bundle.Declaration.Launcher(), bundle.Declaration.CaptureCommand()} {
 			if mode := stepMode(spec, p); mode != "0755" {
 				t.Errorf("%s installs %s with mode %q, want 0755", dir, p, mode)
 			}
@@ -286,7 +319,7 @@ func TestTheLauncherQuotesEveryDeclaredValue(t *testing.T) {
 				t.Fatal(err)
 			}
 			// The runtime's functions, each printing its words one to a line.
-			source := ". " + shellQuote(RuntimeInstallDir+"/launch.sh") + "\n"
+			source := ". " + shellQuote(d.RuntimeDir()+"/launch.sh") + "\n"
 			if !strings.Contains(string(script), source) {
 				t.Fatalf("launcher sources no runtime:\n%s", script)
 			}
