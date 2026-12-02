@@ -12,6 +12,7 @@ import (
 	"net/http"
 
 	"github.com/discobox-ai/discobox/pkg/callbudget"
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pool-agent/createprotocol"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
 
@@ -888,14 +889,20 @@ func (p *Provider) schedulablePool(ctx context.Context, sb *model.Sandbox, budge
 }
 
 // heldUnschedulable is the agent's own refusal of new sandboxes on a pool that
-// is in service and ready, with the reason it gave (ADR 26-11-26-003 §4), or
-// nil. A pool being made or replaced is on its way up, whatever its previous
-// agent last said, and is waited for.
+// is in service and ready, with the messages of the health conditions it
+// refuses for (ADR 26-11-26-003 §4), or nil. Which condition it is does not
+// matter here: the agent derived schedulable from them, and the server only
+// says why. A pool being made or replaced is on its way up, whatever its
+// previous agent last said, and is waited for.
 func heldUnschedulable(pool *model.Pool) error {
-	if pool == nil || pool.Schedulable || pool.UnschedulableReason == "" || !pool.InService() || !pool.IsReady() {
+	if pool == nil || pool.Schedulable || !pool.InService() || !pool.IsReady() {
 		return nil
 	}
-	return &sandbox.PoolUnschedulable{PoolID: pool.ID, Reason: pool.UnschedulableReason}
+	unhealthy := poolhealth.Unhealthy(pool.HealthConditions)
+	if len(unhealthy) == 0 {
+		return nil
+	}
+	return &sandbox.PoolUnschedulable{PoolID: pool.ID, Reason: poolhealth.Messages(unhealthy)}
 }
 
 // errPoolWaitExpired is waitForPool giving up on a pool that went quiet. Each

@@ -232,7 +232,7 @@ erDiagram
         string platform
         bool ready
         bool schedulable
-        string unschedulableReason
+        json healthConditions
         bool degraded
     }
 
@@ -258,28 +258,25 @@ The pool agent reports three scheduling-relevant booleans directly on the pool
 row:
 
 - `ready`: the pool host/runtime is healthy.
-- `schedulable`: the pool is willing to accept new sandbox work. When the
-  agent holds the pool itself, it says why in `unschedulableReason` (today
-  only a nearly full disk, ADR 26-11-26-003), and a create on a ready pool
-  that names one fails at once with it instead of waiting for the pool.
+- `schedulable`: the pool is willing to accept new sandbox work. The agent
+  derives it from its health conditions; the server never does.
 - `degraded`: the pool is impaired and should be used only as fallback
   capacity. Stored and served; placement does not read it. The agent sets
   it, with `schedulable` false, when its host can't write its disk.
 
-The agent also reports `available*` capacity and a `conditions` JSON
-document. Both are for display and diagnostics, and the control plane
-doesn't interpret either for scheduling: it never decides placement from
-resource figures it is sent. A pool (or box) that observes a condition that
-should stop work judges it itself and pushes back with a typed signal, which
-the control plane obeys (ADR 26-11-26-003): `schedulable: false`, with
-`unschedulableReason` for a nearly full disk, or `conditions.host`
-(`{status: ready}`, or `{status: failed, reason, since}`, `Pool.HostFailure`)
-for a host that can't write. A failed host that lasts past its bound is
-repaired by the pool reconciler
-([ADR 26-12-01-798](../../../docs/adr/26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md)
-§5).
+Beside them it reports `healthConditions`
+([ADR 26-11-26-003](../../../docs/adr/26-11-26-003-a-pool-whose-disk-is-nearly-full-takes-no-new-sandboxes-and-says-why.md)):
+one typed condition per thing it checks of its own host, each with its own
+`status`, `message` and `since` (`pkg/poolhealth`). Two kinds of state, two
+conditions: `disk` `low` is a hold (the host is healthy, and takes no new
+box until space is freed), and `host` `failed` is a failure (the host can't
+write its disk, and the reconciler repairs it,
+[ADR 26-12-01-798](../../../docs/adr/26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md)
+§5, through `Pool.HostFailure`).
 
-The model also reads the edge credential verdict.
+The agent also reports `available*` capacity and an opaque `conditions` JSON
+blob for display and diagnostics. The control plane also reads the edge
+credential verdict.
 
 - `conditions.sandboxEdge` (`{status: accepted, expires}`, or
   `{status: refused, expires, since, reason}`, `Pool.SandboxEdgeRefusal`):
@@ -290,8 +287,13 @@ The model also reads the edge credential verdict.
   [ADR 26-12-01-339](../../../docs/adr/26-12-01-339-a-pool-probes-its-edge-with-its-sandboxes-credential-and-a-refusal-is-renewed-and-shown.md)
   §4).
 
-The agent's `schedulable` false is what keeps the host out of
-placement. Placement is a gate, not a search (`Store.SchedulablePoolForSandbox`):
+It never decides placement from resource figures it is sent. A pool (or box)
+that observes a condition that should stop work judges it itself and pushes
+back with a typed signal, which the control plane obeys: the agent's
+`schedulable: false`, which keeps the pool out of placement, and the health
+conditions that say why. A create on a ready pool in service that isn't
+schedulable fails at once with the messages of its conditions that aren't
+ok. Placement is a gate, not a search (`Store.SchedulablePoolForSandbox`):
 the sandbox's pool must be unrevoked, desired `present`, currently healthy,
 and schedulable. `Pool.Health` derives health from `StatusReportedAt` and the
 startup epoch `HealthCheckStartedAt`; `IsReady` is the shared runtime gate.
@@ -299,7 +301,8 @@ The nullable timestamps are additive schema changes and preserve old observation
 `ReconciledAt` separately dates the last settled runtime attempt, so a startup
 wait can distinguish a previous-run error from a new failure without using
 telemetry's `UpdatedAt`.
-`services.PoolToAPI` masks stale flags without altering the stored report.
+`services.PoolToAPI` masks stale flags, and the health conditions of a pool
+not ready and in service, without altering the stored report.
 See [pool health](../resources/pools/DESIGN.md#health-is-independent-of-runtime-reconciliation). No capacity is gated; sandboxes share the pool's CPU, memory,
 and storage with no per-sandbox reservation (ADR 0029 §2): a sandbox's size
 is a limit its pool applies, never a reservation (ADR 26-11-23-445 §7). Pending/registering runtimes remain gated during image

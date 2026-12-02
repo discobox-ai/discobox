@@ -159,9 +159,10 @@ func (e *PoolFailure) Error() string {
 func (e *PoolFailure) Unwrap() error { return ErrNoSandboxCapacity }
 
 // PoolUnschedulable is a pool whose agent, ready, takes no new sandboxes for
-// a reason it names, such as its disk being nearly full (ADR 26-11-26-003 §4).
-// Placement answers it at once: no reconcile or wait frees a disk. It unwraps
-// to ErrNoSandboxCapacity, as PoolFailure does.
+// the health conditions it reports (ADR 26-11-26-003 §4): a nearly full disk,
+// or a host that cannot write. Placement answers it at once with their
+// messages: no wait frees a disk, and a host's repair outlasts the wait. It
+// unwraps to ErrNoSandboxCapacity, as PoolFailure does.
 type PoolUnschedulable struct {
 	PoolID string
 	Reason string

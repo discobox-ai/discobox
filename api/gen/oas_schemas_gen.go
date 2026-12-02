@@ -18396,10 +18396,11 @@ type Pool struct {
 	Ready bool `json:"ready"`
 	// Whether the pool accepts new sandboxes.
 	Schedulable bool `json:"schedulable"`
-	// Why the pool's agent takes no new sandboxes, when that is its own call, such as its disk being
-	// nearly full. A create on a ready pool that names one fails at once with it. Absent while the pool
-	// schedules, and from an agent that names no reason.
-	UnschedulableReason OptString `json:"unschedulableReason"`
+	// What the pool's agent checked of its own host as of its last report, one condition per check, each
+	// with its own status and message. The agent derives schedulable from them. A create on a ready pool
+	// that is not schedulable fails at once with the messages of the conditions that are not ok. Shown
+	// only while the pool is ready and in service; absent from an agent that reports none.
+	HealthConditions []PoolHealthCondition `json:"healthConditions"`
 	// Whether the pool should be used only as fallback capacity.
 	Degraded          bool                     `json:"degraded"`
 	HostCredential    OptPoolHostCredential    `json:"hostCredential"`
@@ -18412,9 +18413,8 @@ type Pool struct {
 	AvailableMemoryBytes int64 `json:"availableMemoryBytes"`
 	// Agent-reported available storage capacity in bytes.
 	AvailableStorageBytes int64 `json:"availableStorageBytes"`
-	// Agent-reported condition details, for display. One is read: host, which says whether the pool's
-	// host can write its own disk, {status: ready} or {status: failed, reason, since}; a failure that
-	// lasts has the pool restarted.
+	// Agent-reported diagnostic details, including the sandboxEdge credential verdict. What the agent
+	// checked of its own host is healthConditions.
 	Conditions jx.Raw `json:"conditions"`
 	// What this pool is consuming as of its last resource report (see
 	// PoolResourceReport for the shape). Telemetry, not a scheduling input -
@@ -18579,9 +18579,9 @@ func (s *Pool) GetSchedulable() bool {
 	return s.Schedulable
 }
 
-// GetUnschedulableReason returns the value of UnschedulableReason.
-func (s *Pool) GetUnschedulableReason() OptString {
-	return s.UnschedulableReason
+// GetHealthConditions returns the value of HealthConditions.
+func (s *Pool) GetHealthConditions() []PoolHealthCondition {
+	return s.HealthConditions
 }
 
 // GetDegraded returns the value of Degraded.
@@ -18819,9 +18819,9 @@ func (s *Pool) SetSchedulable(val bool) {
 	s.Schedulable = val
 }
 
-// SetUnschedulableReason sets the value of UnschedulableReason.
-func (s *Pool) SetUnschedulableReason(val OptString) {
-	s.UnschedulableReason = val
+// SetHealthConditions sets the value of HealthConditions.
+func (s *Pool) SetHealthConditions(val []PoolHealthCondition) {
+	s.HealthConditions = val
 }
 
 // SetDegraded sets the value of Degraded.
@@ -19208,6 +19208,62 @@ func (s *PoolHealth) UnmarshalText(data []byte) error {
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
+}
+
+// One thing a pool's agent checked of its own host, as of one status report.
+// Ref: #/components/schemas/PoolHealthCondition
+type PoolHealthCondition struct {
+	// What was checked: disk, the free space on the disk the pool's data is on, which holds the pool
+	// unschedulable while nearly full; or host, whether the host can write its disk, which fails the
+	// pool and has it repaired.
+	Type string `json:"type"`
+	// Ok; unknown, when it could not be measured, which does not keep the pool from scheduling; low, for
+	// a nearly full disk; or failed, for a host that cannot write.
+	Status string `json:"status"`
+	// What is wrong, in words for a person. Set on a condition that is not ok.
+	Message OptString `json:"message"`
+	// When the condition entered its status, as the agent saw it.
+	Since OptDateTime `json:"since"`
+}
+
+// GetType returns the value of Type.
+func (s *PoolHealthCondition) GetType() string {
+	return s.Type
+}
+
+// GetStatus returns the value of Status.
+func (s *PoolHealthCondition) GetStatus() string {
+	return s.Status
+}
+
+// GetMessage returns the value of Message.
+func (s *PoolHealthCondition) GetMessage() OptString {
+	return s.Message
+}
+
+// GetSince returns the value of Since.
+func (s *PoolHealthCondition) GetSince() OptDateTime {
+	return s.Since
+}
+
+// SetType sets the value of Type.
+func (s *PoolHealthCondition) SetType(val string) {
+	s.Type = val
+}
+
+// SetStatus sets the value of Status.
+func (s *PoolHealthCondition) SetStatus(val string) {
+	s.Status = val
+}
+
+// SetMessage sets the value of Message.
+func (s *PoolHealthCondition) SetMessage(val OptString) {
+	s.Message = val
+}
+
+// SetSince sets the value of Since.
+func (s *PoolHealthCondition) SetSince(val OptDateTime) {
+	s.Since = val
 }
 
 // Ref: #/components/schemas/PoolHeldSandboxesBody
@@ -36553,9 +36609,10 @@ type UpdatePoolStatusBody struct {
 	Platform    OptString `json:"platform"`
 	Ready       bool      `json:"ready"`
 	Schedulable bool      `json:"schedulable"`
-	// Why the agent reports the pool unschedulable, when that is its own call: today only its disk being
-	// nearly full. Sent with schedulable false; an agent from before reasons sends none.
-	UnschedulableReason OptString `json:"unschedulableReason"`
+	// What the agent checked of its own host, one condition per check: disk (nearly full, a hold) and
+	// host (cannot write its disk, a failure the server repairs). The agent derives schedulable from
+	// them. An agent from before health conditions sends none.
+	HealthConditions []PoolHealthCondition `json:"healthConditions"`
 	// The agent takes a sentinel route's body block, and its proxy swaps a sentinel at the body places
 	// it names. Declared on every report; an agent from before body places sends none, and is sent no
 	// route with a body block.
@@ -36644,9 +36701,9 @@ func (s *UpdatePoolStatusBody) GetSchedulable() bool {
 	return s.Schedulable
 }
 
-// GetUnschedulableReason returns the value of UnschedulableReason.
-func (s *UpdatePoolStatusBody) GetUnschedulableReason() OptString {
-	return s.UnschedulableReason
+// GetHealthConditions returns the value of HealthConditions.
+func (s *UpdatePoolStatusBody) GetHealthConditions() []PoolHealthCondition {
+	return s.HealthConditions
 }
 
 // GetSentinelBodyPlaces returns the value of SentinelBodyPlaces.
@@ -36744,9 +36801,9 @@ func (s *UpdatePoolStatusBody) SetSchedulable(val bool) {
 	s.Schedulable = val
 }
 
-// SetUnschedulableReason sets the value of UnschedulableReason.
-func (s *UpdatePoolStatusBody) SetUnschedulableReason(val OptString) {
-	s.UnschedulableReason = val
+// SetHealthConditions sets the value of HealthConditions.
+func (s *UpdatePoolStatusBody) SetHealthConditions(val []PoolHealthCondition) {
+	s.HealthConditions = val
 }
 
 // SetSentinelBodyPlaces sets the value of SentinelBodyPlaces.

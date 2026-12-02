@@ -3,14 +3,21 @@
 - **Status**: Accepted (supersedes [0029](0029-sandboxes-have-no-per-sandbox-resource-requests.md)
   §2's "a pool that is genuinely out of disk fails the way any full disk
   fails a write" for new sandboxes; the rest of 0029 §2, no capacity gating
-  on a sandbox's request or on the pool's reported `available*`, stands)
-- **Date**: 2026-11-26
+  on a sandbox's request or on the pool's reported `available*`, stands.
+  Amends [26-12-01-798](26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md)
+  §4–5: the host failure is reported as the typed `host` health condition,
+  not `conditions.host`)
+- **Date**: 2026-11-26; amended 2026-12-02, before it merged, by the owner's
+  decision on #1098 that a full disk and a host that can't write are two
+  conditions with two messages, and the agent derives schedulable from them
 - Accepted by the owner, who chose on #1098 to land it with its
   implementation rather than on its own; merging that PR accepts it.
 - **Issue**: [#1098](https://github.com/discobox-ai/discobox/issues/1098),
   split from [#1094](https://github.com/discobox-ai/discobox/issues/1094)
 - **Relates to**: [26-11-23-445](26-11-23-445-a-box-may-ask-for-a-cpu-and-memory-size-and-its-pools-size-is-the-default.md)
-  §7 (no capacity gating, which still holds)
+  §7 (no capacity gating, which still holds);
+  [26-12-01-798](26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md)
+  (a host that can't write is repaired)
 
 ## Context
 
@@ -52,16 +59,34 @@ authenticated status report, holds back the pool.
    into the boxes of a pool that is not ready, and on a Docker pool those
    boxes are where space gets freed. The first report after space is freed is
    schedulable again.
-3. **The reason is typed.** The status report carries `unschedulableReason`,
-   a sentence naming the free space, the disk's size and the threshold. The
-   server keeps it on the pool row and returns it on the Pool resource, empty
-   while the pool schedules. The agent's `disk` condition carries the same
-   figures for display. No client decodes `conditions`.
-4. **A create on such a pool fails at once, with the reason.** Placement
-   finds a ready pool that is unschedulable and names a reason. It does not
-   start a reconcile or wait out the placement budget, since neither frees a
-   disk, and returns the reason. A pool that turns full during a wait ends
-   the wait the same way.
+3. **Each thing the agent checks is its own typed condition, with its own
+   message.** The status report carries `healthConditions`, a list of
+   `{type, status, message, since}` (`pkg/poolhealth`), kept on the pool row
+   and returned on the Pool resource. A full disk and a host that can't write
+   are two kinds of state, so they are two conditions:
+   - `disk`: `ok`, `low`, or `unknown` when it can't be measured. A low disk
+     is a **hold**: the host is healthy, and takes no new box until space is
+     freed. Its message names the free space, the size and the threshold.
+   - `host` (26-12-01-798 §4): `ok` or `failed`. A host that can't write is a
+     **failure**: the pool is also degraded, and the reconciler repairs it
+     (798 §5), reading this condition, no longer `conditions.host`.
+
+   **The agent derives `schedulable` from its conditions**: it reports it
+   only while every condition is `ok` or `unknown`. The server never derives
+   it, and reads the conditions only as signals: to repair a failed host,
+   and to say why a create is refused. The opaque `conditions` blob stays for
+   display (the disk's byte figures, the runtime) and no client decodes it.
+4. **A create on such a pool fails at once, with the conditions' messages.**
+   Placement finds a ready pool, in service, that isn't schedulable and
+   reports conditions that aren't ok. It doesn't start a reconcile or wait
+   out the placement budget, and returns their messages, one per condition.
+   No wait frees a disk, and a host's repair (4.5 min) outlasts the wait
+   (2 min), so failing at once only says sooner, and more truly, what the
+   wait would end in. Which condition it is doesn't matter to placement. A
+   pool that becomes held during a wait ends the wait the same way. A pool
+   being made or replaced (`registering`) is waited for, whatever its
+   previous agent last said, and the API shows its conditions only while it
+   is ready and in service, as placement reads them.
 5. **A machine pool is held too.** Its boxes' disks are its driver's, but the
    pool machine's own disk holds the Git cache, the origins and each box's
    records, and a create fails without them. Its reason names the pool
@@ -78,6 +103,17 @@ authenticated status report, holds back the pool.
 - **Leave the reason in the opaque `conditions`.** A client reading one key of
   an undocumented blob depends on a contract the API document doesn't state,
   and the placement wait can't tell a full disk from a pool on its way up.
+- **One `unschedulableReason` field on the pool.** This ADR's first version.
+  It names one reason while the agent can hold a pool for two different
+  kinds of state at once, a hold and a failure, and it put the disk's words
+  where a host failure's would also be read. Typed conditions keep each
+  state's status and message apart, and leave `schedulable` the agent's.
+- **Make the existing `conditions` blob itself the typed list.** The cleaner
+  final shape, but the server would have to read both forms while agents of
+  earlier releases still report the blob. A new field avoids that.
+- **Leave the host failure without a message to the creator, waiting.** The
+  repair takes longer than the placement wait, so the caller would get a
+  timeout that names neither the host nor its repair.
 - **Keep waiting, and only say why when the wait expires.** A full disk is not
   freed by waiting out the placement budget. The caller gets the same answer
   two minutes later.

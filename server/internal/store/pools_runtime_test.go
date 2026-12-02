@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/platform"
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
@@ -33,7 +34,7 @@ func TestPoolRegisterStatusAndSchedulableGate(t *testing.T) {
 	if enrolled.State == model.PoolStateActive {
 		t.Fatal("enrollment wrote the reconciler's state")
 	}
-	updated, _, err := s.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, "", true, 2, 4<<30, 10<<30, []byte(`{"pressure":"high"}`))
+	updated, _, err := s.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, nil, true, 2, 4<<30, 10<<30, []byte(`{"pressure":"high"}`))
 	if err != nil {
 		t.Fatalf("update status: %v", err)
 	}
@@ -79,7 +80,7 @@ func TestUpdatePoolStatusLeavesReconcilerVerdictAlone(t *testing.T) {
 		t.Fatalf("record failure: %v", err)
 	}
 
-	updated, _, err := s.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, "", false, 1, 1<<30, 1<<30, nil)
+	updated, _, err := s.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1<<30, 1<<30, nil)
 	if err != nil {
 		t.Fatalf("update status: %v", err)
 	}
@@ -103,7 +104,7 @@ func TestSchedulablePoolForSandboxIgnoresCapacity(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)
 	createTestPool(t, s, "project-1", "pool-1")
-	if _, _, err := s.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, "", false, 0, 0, 0, nil); err != nil {
+	if _, _, err := s.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 0, 0, 0, nil); err != nil {
 		t.Fatalf("update status: %v", err)
 	}
 
@@ -145,7 +146,7 @@ func TestSchedulablePoolForSandboxUsesFreshHealthRatherThanLifecycle(t *testing.
 	if err := s.UpdatePoolWithGeneration(ctx, pool, pool.Generation); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, "", false, 1, 1<<30, 1<<30, nil); err != nil {
+	if _, _, err := s.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1<<30, 1<<30, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SchedulablePoolForSandbox(ctx, sandboxForClaim("project-1", "pool-1")); err != nil {
@@ -169,7 +170,7 @@ func TestPoolStartupInvalidatesHealthAndPreservesIdentity(t *testing.T) {
 	if err := s.UpdatePoolWithGeneration(ctx, pool, pool.Generation); err != nil {
 		t.Fatal(err)
 	}
-	reported, _, err := s.UpdatePoolStatus(ctx, pool.ID, platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, "", false, 1, 1, 1, nil)
+	reported, _, err := s.UpdatePoolStatus(ctx, pool.ID, platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +192,7 @@ func TestPoolStartupInvalidatesHealthAndPreservesIdentity(t *testing.T) {
 	if _, err := s.SchedulablePoolForSandbox(ctx, sandboxForClaim("project-1", pool.ID)); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("startup placement = %v, want wait", err)
 	}
-	if _, _, err := s.UpdatePoolStatus(ctx, pool.ID, platform.Pool(), platform.OCI, store.AgentDeclarations{}, false, false, "", false, 1, 1, 1, nil); err != nil {
+	if _, _, err := s.UpdatePoolStatus(ctx, pool.ID, platform.Pool(), platform.OCI, store.AgentDeclarations{}, false, false, nil, false, 1, 1, 1, nil); err != nil {
 		t.Fatal(err)
 	}
 	// A reconcile holding a pre-heartbeat snapshot must not erase freshness.
@@ -201,7 +202,7 @@ func TestPoolStartupInvalidatesHealthAndPreservesIdentity(t *testing.T) {
 	if _, err := s.SchedulablePoolForSandbox(ctx, sandboxForClaim("project-1", pool.ID)); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("stale reconcile overwrote a negative heartbeat: %v", err)
 	}
-	if _, _, err := s.UpdatePoolStatus(ctx, pool.ID, platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, "", false, 1, 1, 1, nil); err != nil {
+	if _, _, err := s.UpdatePoolStatus(ctx, pool.ID, platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SchedulablePoolForSandbox(ctx, sandboxForClaim("project-1", pool.ID)); err != nil {
@@ -244,7 +245,7 @@ func TestSchedulablePoolKeepsPreloadGateDespiteFreshHeartbeat(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)
 	createTestPool(t, s, "project-1", "pool-1")
-	if _, _, err := s.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, "", false, 1, 1, 1, nil); err != nil {
+	if _, _, err := s.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
 		t.Fatal(err)
 	}
 	pool, err := s.GetPool(ctx, "project-1", "pool-1")
@@ -269,7 +270,7 @@ func TestSchedulablePoolForSandboxRefusesAnotherPlatform(t *testing.T) {
 	s := newTestStore(t)
 	createTestPool(t, s, "project-1", "pool-1")
 	arm := platform.Platform{OS: "linux", Arch: "arm64"}
-	registered, _, err := s.UpdatePoolStatus(ctx, "pool-1", arm, platform.OCI, store.AgentDeclarations{}, true, true, "", false, 1, 1<<30, 1<<30, nil)
+	registered, _, err := s.UpdatePoolStatus(ctx, "pool-1", arm, platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1<<30, 1<<30, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +279,7 @@ func TestSchedulablePoolForSandboxRefusesAnotherPlatform(t *testing.T) {
 	}
 	// The heartbeat is what a pool from before platforms corrects itself by.
 	amd := platform.Platform{OS: "linux", Arch: "amd64"}
-	updated, _, err := s.UpdatePoolStatus(ctx, "pool-1", amd, platform.OCI, store.AgentDeclarations{}, true, true, "", false, 1, 1<<30, 1<<30, nil)
+	updated, _, err := s.UpdatePoolStatus(ctx, "pool-1", amd, platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1<<30, 1<<30, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,10 +333,10 @@ func TestAnAgentThatDeclaresNoPlatformIsNotGuessedAt(t *testing.T) {
 	}
 
 	riscv := platform.Platform{OS: "linux", Arch: "riscv64"}
-	if _, _, err := s.UpdatePoolStatus(ctx, "pool-1", riscv, platform.OCI, store.AgentDeclarations{}, true, true, "", false, 1, 1, 1, nil); err != nil {
+	if _, _, err := s.UpdatePoolStatus(ctx, "pool-1", riscv, platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
 		t.Fatal(err)
 	}
-	pool, _, err = s.UpdatePoolStatus(ctx, "pool-1", platform.Platform{}, platform.OCI, store.AgentDeclarations{}, true, true, "", false, 1, 1, 1, nil)
+	pool, _, err = s.UpdatePoolStatus(ctx, "pool-1", platform.Platform{}, platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,7 +351,7 @@ func schedulablePool(t *testing.T, s *store.Store, poolID string, hosts platform
 	t.Helper()
 	ctx := context.Background()
 	createTestPool(t, s, "project-1", poolID)
-	pool, _, err := s.UpdatePoolStatus(ctx, poolID, hosts, runs, store.AgentDeclarations{}, true, true, "", false, 1, 1<<30, 1<<30, nil)
+	pool, _, err := s.UpdatePoolStatus(ctx, poolID, hosts, runs, store.AgentDeclarations{}, true, true, nil, false, 1, 1<<30, 1<<30, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -498,21 +499,21 @@ func TestAnAgentThatDeclaresNoImageKindRunsOCI(t *testing.T) {
 	if !pool.ImageKind.IsZero() {
 		t.Fatalf("image kind = %q before the agent reported, want none", pool.ImageKind)
 	}
-	pool, _, err = s.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.ImageKind{}, store.AgentDeclarations{}, true, true, "", false, 1, 1, 1, nil)
+	pool, _, err = s.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.ImageKind{}, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if pool.ImageKind != platform.OCI {
 		t.Fatalf("first report with no kind: image kind = %q, want oci", pool.ImageKind)
 	}
-	pool, _, err = s.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.VM("boxd"), store.AgentDeclarations{}, true, true, "", false, 1, 1, 1, nil)
+	pool, _, err = s.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.VM("boxd"), store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if pool.ImageKind != platform.VM("boxd") {
 		t.Fatalf("reported vm/boxd: image kind = %q", pool.ImageKind)
 	}
-	pool, _, err = s.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.ImageKind{}, store.AgentDeclarations{}, true, true, "", false, 1, 1, 1, nil)
+	pool, _, err = s.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.ImageKind{}, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -546,7 +547,7 @@ func TestADarwinPoolKeepsItsPlatformWhenItsAgentReportsLinux(t *testing.T) {
 	}
 	report := func(hosts platform.Platform) *model.Pool {
 		t.Helper()
-		reported, _, err := s.UpdatePoolStatus(ctx, "pool-1", hosts, platform.VM("vz"), store.AgentDeclarations{}, true, true, "", false, 1, 1<<30, 1<<30, nil)
+		reported, _, err := s.UpdatePoolStatus(ctx, "pool-1", hosts, platform.VM("vz"), store.AgentDeclarations{}, true, true, nil, false, 1, 1<<30, 1<<30, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -597,7 +598,7 @@ func TestAPoolThatNamesNoOSTakesItsAgentsPlatform(t *testing.T) {
 	s := newTestStore(t)
 	createTestPool(t, s, "project-1", "pool-1")
 	darwin := platform.Platform{OS: platform.Darwin, Arch: "arm64"}
-	reported, _, err := s.UpdatePoolStatus(ctx, "pool-1", darwin, platform.OCI, store.AgentDeclarations{}, true, true, "", false, 1, 1, 1, nil)
+	reported, _, err := s.UpdatePoolStatus(ctx, "pool-1", darwin, platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -662,33 +663,38 @@ func TestRecordPoolHostWritesOnlyTheHostsRecord(t *testing.T) {
 	}
 }
 
-// An agent's reason for holding its pool unschedulable (ADR 26-11-26-003 §3)
-// is kept while it holds the pool, survives a read back, and is gone with the
-// first report that schedules. A reason sent with a schedulable report
-// explains nothing and is not kept.
-func TestPoolStatusKeepsTheAgentsUnschedulableReason(t *testing.T) {
+// An agent's health conditions (ADR 26-11-26-003 §3) are kept as reported,
+// each with its own status and message, and each report replaces them.
+func TestPoolStatusKeepsTheAgentsHealthConditions(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)
 	createTestPool(t, s, "project-1", "pool-1")
 	if _, err := s.EnrollPool(ctx, "pool-1", "public"); err != nil {
 		t.Fatalf("enroll pool: %v", err)
 	}
-	const reason = "the pool's disk is nearly full"
-	if _, _, err := s.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, false, reason, false, 1, 1, 1, nil); err != nil {
+	since := time.Date(2026, 12, 2, 3, 0, 0, 0, time.UTC)
+	held := []poolhealth.Condition{
+		{Type: poolhealth.TypeHost, Status: poolhealth.StatusOK},
+		{Type: poolhealth.TypeDisk, Status: poolhealth.StatusLow, Message: "the pool's disk is nearly full", Since: &since},
+	}
+	if _, _, err := s.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, false, held, false, 1, 1, 1, nil); err != nil {
 		t.Fatalf("update status: %v", err)
 	}
-	held, err := s.GetPool(ctx, "project-1", "pool-1")
+	got, err := s.GetPool(ctx, "project-1", "pool-1")
 	if err != nil {
 		t.Fatalf("get pool: %v", err)
 	}
-	if held.Schedulable || held.UnschedulableReason != reason {
-		t.Fatalf("held pool = schedulable %t, reason %q, want unschedulable with %q", held.Schedulable, held.UnschedulableReason, reason)
+	disk, ok := poolhealth.Find(got.HealthConditions, poolhealth.TypeDisk)
+	if got.Schedulable || len(got.HealthConditions) != 2 || !ok || disk.Status != poolhealth.StatusLow ||
+		disk.Message != "the pool's disk is nearly full" || disk.Since == nil || !disk.Since.Equal(since) {
+		t.Fatalf("held pool = schedulable %t, conditions %#v, want both conditions read back as reported", got.Schedulable, got.HealthConditions)
 	}
-	freed, _, err := s.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, reason, false, 1, 1, 1, nil)
+	freed := []poolhealth.Condition{{Type: poolhealth.TypeHost, Status: poolhealth.StatusOK}, {Type: poolhealth.TypeDisk, Status: poolhealth.StatusOK}}
+	got, _, err = s.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, freed, false, 1, 1, 1, nil)
 	if err != nil {
 		t.Fatalf("update status: %v", err)
 	}
-	if !freed.Schedulable || freed.UnschedulableReason != "" {
-		t.Fatalf("pool after a schedulable report = schedulable %t, reason %q, want schedulable with none", freed.Schedulable, freed.UnschedulableReason)
+	if len(poolhealth.Unhealthy(got.HealthConditions)) != 0 || !got.Schedulable {
+		t.Fatalf("pool after space was freed = schedulable %t, conditions %#v, want every condition ok", got.Schedulable, got.HealthConditions)
 	}
 }
