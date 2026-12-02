@@ -522,3 +522,26 @@ func TestWithDeletedMainBuildHint(t *testing.T) {
 		t.Error("no error became one")
 	}
 }
+
+// A main CLI installed by the Homebrew formula, which is what runs it as
+// discobox-main, is upgraded by Homebrew; any other keeps the install script.
+func TestWithDeletedMainBuildHintNamesHowItWasInstalled(t *testing.T) {
+	gone := fmt.Errorf("download discobox-server: %w", serverstage.ErrNotPublished)
+	const main = "v1.2.4-main.42.gabcdef0"
+	for argv0, want := range map[string]string{
+		"/opt/homebrew/bin/discobox-main": "Install the newest main build with: brew upgrade discobox-main",
+		"/usr/local/bin/discobox":         "main.discobox.ai",
+		"/opt/homebrew/bin/discobox-edge": "main.discobox.ai",
+	} {
+		restore := withArgv0(t, argv0)
+		got := withDeletedMainBuildHint(main, gone).Error()
+		restore()
+		name := filepath.Base(argv0)
+		if !strings.Contains(got, want) || !strings.Contains(got, name+" "+main+" is a main build") {
+			t.Errorf("run as %s: %s", argv0, got)
+		}
+		if name != "discobox-main" && strings.Contains(got, "brew") {
+			t.Errorf("run as %s, told to use Homebrew: %s", argv0, got)
+		}
+	}
+}

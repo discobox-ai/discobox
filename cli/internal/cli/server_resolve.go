@@ -292,6 +292,11 @@ func (r serverResolver) stage(ctx context.Context, manifest serverstage.Manifest
 // Main builds are deleted after fourteen days, server and images alike (ADR
 // 26-11-16-249 §6), so a main CLI that had not yet staged them finds them
 // gone, and only installing a newer main build gets it a server again.
+//
+// The way to the newer build is the way this one was installed: a CLI run as
+// discobox-main came from the Homebrew formula, the only thing that installs
+// that name, and is upgraded by it (ADR 26-11-18-919 §6). Any other is told
+// the install script.
 func withDeletedMainBuildHint(v string, err error) error {
 	if err == nil || !version.MainBuild(v) {
 		return err
@@ -299,11 +304,15 @@ func withDeletedMainBuildHint(v string, err error) error {
 	if !errors.Is(err, serverstage.ErrNotPublished) && !errors.Is(err, imagecache.ErrNoManifest) {
 		return err
 	}
+	name := commandName()
 	install := "curl -sSfL https://main.discobox.ai | sh"
-	if runtime.GOOS == "windows" {
+	switch {
+	case name == "discobox-main":
+		install = "brew upgrade discobox-main"
+	case runtime.GOOS == "windows":
 		install = "irm https://main.discobox.ai/install.ps1 | iex"
 	}
-	return fmt.Errorf("%w\ndiscobox %s is a main build, and main builds are deleted after fourteen days, so it can no longer be downloaded. Install the newest main build with: %s", err, v, install)
+	return fmt.Errorf("%w\n%s %s is a main build, and main builds are deleted after fourteen days, so it can no longer be downloaded. Install the newest main build with: %s", err, name, v, install)
 }
 
 // stageImages asks the server about to be started which images a first run on
