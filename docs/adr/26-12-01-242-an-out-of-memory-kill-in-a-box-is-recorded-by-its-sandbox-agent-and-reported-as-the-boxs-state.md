@@ -1,9 +1,10 @@
 # 26-12-01-242 — An out-of-memory kill in a box is recorded by its sandbox agent and reported as the box's state
 
-- **Status**: Proposed (would amend [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
+- **Status**: Accepted (amends [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
   §1, the event data gaining `oomKill`, and [26-10-16-424](26-10-16-424-a-terminals-status-is-what-its-program-reports-over-osc-7501.md)
   §5, the `AGENT` column saying a primary terminal has ended)
 - **Date**: 2026-12-01
+- Accepted by the owner by merging #1906, 2026-12-02
 - **Issue**: [#1834](https://github.com/discobox-ai/discobox/issues/1834)
   (with what #1844, closed as its duplicate, carried over)
 - **Relates to**: [26-11-23-445](26-11-23-445-a-box-may-ask-for-a-cpu-and-memory-size-and-its-pools-size-is-the-default.md)
