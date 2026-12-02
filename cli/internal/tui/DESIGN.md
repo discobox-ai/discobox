@@ -3360,6 +3360,30 @@ is a claim about what we know. Measured and unmeasured share one layout, so a
 dot sits in the cell its figure would have — with two layouts, resizing the
 cells puts the dots under the wrong columns.
 
+**A discobox's model tokens are the row's last column, and the first given
+up** (`tokens`, ADR 26-12-01-953 §7). `Tokens` carries what the server keeps
+on `Sandbox.usage`: every token the discobox's model responses processed,
+compact (`41.2M`), under a `tokens` label, and a dot until a pool has counted
+any. The row carries the count alone; the cached share `discobox ls` prints
+beside it would cost every name six cells, and the banner has it. The column
+is added only while the name keeps `tokensNameRoom` beside it, so a narrowing
+window gives it up before the diffstat, the qualifier of a discobox from
+another machine, or its tags. The header budgets exactly the row's columns,
+so the label goes with it.
+
+The focused discobox's banner carries them after its resources
+(`tokenFields`): `tokens 41.2M (93% cached, 1.0M in, 1.5M written, 384.0K
+out)`, the same for its task since its latest send, and the plan windows of
+its login (`plan 5h 42% · 7d 90%`), colored by `shareStyle` as a share is.
+They are given up before any resource: first the split, then from the right
+the plan, the task and the total. A plan window is the account's, shared by
+every discobox on the login: `Sandbox.usage` names the login
+(`planSecretIds`), and the listing takes its windows from the secret
+(`attachLoginPlans`, one secret listing per beat, only when a row names a
+login), so two discoboxes on one login show the same, newest figure. The
+credential's detail shows them too (`planField`, `plan usage 5h 42% resets
+2h · 7d 90% · 4m ago`).
+
 **The folder is a header control, not a column.** The label in the header is
 which folder's sandboxes are listed (`folder.go`). A folder is a GitHub
 repository when the source resolved to one (above). Otherwise it is an origin key
