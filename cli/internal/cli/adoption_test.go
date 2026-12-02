@@ -31,7 +31,7 @@ func TestAdoptWaitsForApprovalOrDenial(t *testing.T) {
 			reply := func(status string) string {
 				return `{"id":"adopt_review","projectId":"project-1","requesterSandboxId":"lead","childSandboxId":"` + child + `","justification":"review the feature","status":"` + status + `","createdAt":"2026-11-04T00:00:00Z","updatedAt":"2026-11-04T00:00:00Z"}`
 			}
-			calls, out, err := runDriveCommand(t, []string{reply("pending"), reply(status)}, "adopt", child, "--reason", "review the feature")
+			calls, out, _, err := runDriveCommand(t, []string{reply("pending"), reply(status)}, "adopt", child, "--reason", "review the feature")
 			if status == "approved" {
 				if err != nil || out != "Now leading "+child+"\n" {
 					t.Fatalf("approval printed %q, err=%v", out, err)
@@ -74,7 +74,7 @@ func TestReleaseClearsParentAndReportsTheChild(t *testing.T) {
 }
 
 func TestAdoptRequiresAReasonBeforeSendingARequest(t *testing.T) {
-	calls, out, err := runDriveCommand(t, []string{`{}`}, "adopt", testSandboxID(t))
+	calls, out, _, err := runDriveCommand(t, []string{`{}`}, "adopt", testSandboxID(t))
 	if err == nil || !strings.Contains(err.Error(), `required flag(s) "reason" not set`) || out != "" {
 		t.Fatalf("output=%q err=%v", out, err)
 	}

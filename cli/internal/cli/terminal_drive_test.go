@@ -18,8 +18,9 @@ import (
 
 // runDriveCommand runs a top-level terminal command against a server that
 // answers its nth request with replies[n] (the last one again past the end),
-// and returns every request it was sent and what it printed.
-func runDriveCommand(t *testing.T, replies []string, args ...string) ([]terminalCall, string, error) {
+// and returns every request it was sent, what it printed, and what it said on
+// stderr.
+func runDriveCommand(t *testing.T, replies []string, args ...string) ([]terminalCall, string, string, error) {
 	t.Helper()
 	var (
 		mu    sync.Mutex
@@ -41,17 +42,18 @@ func runDriveCommand(t *testing.T, replies []string, args ...string) ([]terminal
 	out := new(strings.Builder)
 	cmd := NewRootCommand()
 	cmd.SetOut(out)
-	cmd.SetErr(new(strings.Builder))
+	stderr := new(strings.Builder)
+	cmd.SetErr(stderr)
 	cmd.SetArgs(append([]string{"--server", server.URL, "--project", "project-1"}, args...))
 	err := cmd.Execute()
-	return calls, out.String(), err
+	return calls, out.String(), stderr.String(), err
 }
 
 // send types its words as one text part, on the primary terminal unless -t
 // names another, and prints nothing (ADR 26-11-04-204 §2).
 func TestSendTypesTextAndPrintsNothing(t *testing.T) {
 	sandboxID := testSandboxID(t)
-	calls, out, err := runDriveCommand(t, []string{`{"resumeAfter":"2026-11-04T00:00:01.5Z"}`}, "send", sandboxID, "run the", "tests Enter")
+	calls, out, _, err := runDriveCommand(t, []string{`{"resumeAfter":"2026-11-04T00:00:01.5Z"}`}, "send", sandboxID, "run the", "tests Enter")
 	if err != nil {
 		t.Fatalf("send: %v", err)
 	}
@@ -69,7 +71,7 @@ func TestSendTypesTextAndPrintsNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	calls, out, err = runDriveCommand(t, []string{`{"resumeAfter":"2026-11-04T00:00:01.5Z"}`}, "-o", "json", "send", sandboxID, "-t", terminalID, "hi")
+	calls, out, _, err = runDriveCommand(t, []string{`{"resumeAfter":"2026-11-04T00:00:01.5Z"}`}, "-o", "json", "send", sandboxID, "-t", terminalID, "hi")
 	if err != nil {
 		t.Fatalf("send -o json: %v", err)
 	}
@@ -82,7 +84,7 @@ func TestSendTypesTextAndPrintsNothing(t *testing.T) {
 // key rather than typing it.
 func TestSendKeyPressesKeysAndRefusesText(t *testing.T) {
 	sandboxID := testSandboxID(t)
-	calls, out, err := runDriveCommand(t, []string{`{"resumeAfter":"2026-11-04T00:00:01Z"}`}, "send-key", sandboxID, "Escape", "BSpace", "Space", "C-c", "Enter")
+	calls, out, _, err := runDriveCommand(t, []string{`{"resumeAfter":"2026-11-04T00:00:01Z"}`}, "send-key", sandboxID, "Escape", "BSpace", "Space", "C-c", "Enter")
 	if err != nil {
 		t.Fatalf("send-key: %v", err)
 	}
@@ -93,7 +95,7 @@ func TestSendKeyPressesKeysAndRefusesText(t *testing.T) {
 		t.Fatalf("input = %s", parts)
 	}
 
-	calls, _, err = runDriveCommand(t, []string{`{}`}, "send-key", sandboxID, "Enter", "Entr")
+	calls, _, _, err = runDriveCommand(t, []string{`{}`}, "send-key", sandboxID, "Enter", "Entr")
 	if err == nil || !strings.Contains(err.Error(), `"Entr" names no key`) {
 		t.Fatalf("send-key Entr: err = %v, want it refused as no key", err)
 	}
@@ -107,7 +109,7 @@ func TestSendKeyPressesKeysAndRefusesText(t *testing.T) {
 func TestCapturePrintsEveryRowUnlessTrimmed(t *testing.T) {
 	sandboxID := testSandboxID(t)
 	screen := `{"rows":4,"cols":20,"cursorRow":0,"cursorCol":0,"cursorVisible":true,"altScreen":false,"lines":["$ make test","","ok",""],"scrollback":["earlier"],"exited":false}`
-	calls, out, err := runDriveCommand(t, []string{screen}, "capture", sandboxID, "--scrollback", "5")
+	calls, out, _, err := runDriveCommand(t, []string{screen}, "capture", sandboxID, "--scrollback", "5")
 	if err != nil {
 		t.Fatalf("capture: %v", err)
 	}
@@ -117,7 +119,7 @@ func TestCapturePrintsEveryRowUnlessTrimmed(t *testing.T) {
 	if out != "earlier\n$ make test\n\nok\n\n" {
 		t.Fatalf("capture = %q, want every row", out)
 	}
-	_, out, err = runDriveCommand(t, []string{screen}, "capture", sandboxID, "--scrollback", "5", "--trim")
+	_, out, _, err = runDriveCommand(t, []string{screen}, "capture", sandboxID, "--scrollback", "5", "--trim")
 	if err != nil {
 		t.Fatalf("capture --trim: %v", err)
 	}
@@ -296,6 +298,23 @@ func TestCaptureRefusedReadsTheDiscobox(t *testing.T) {
 	})
 }
 
+// capture of a terminal whose program has exited prints its last screen as
+// ever, and says on stderr that it is the last and takes no input: nothing
+// else tells the caller that what it sends next goes nowhere.
+func TestCaptureSaysWhenTheProgramHasExited(t *testing.T) {
+	sandboxID := testSandboxID(t)
+	live := `{"rows":1,"cols":20,"cursorRow":0,"cursorCol":0,"cursorVisible":true,"altScreen":false,"lines":["$ exit"],"scrollback":[],"exited":false}`
+	_, out, stderr, err := runDriveCommand(t, []string{live}, "capture", sandboxID)
+	if err != nil || out != "$ exit\n" || stderr != "" {
+		t.Fatalf("capture of a live terminal = %q, stderr %q, %v; want the screen and nothing on stderr", out, stderr, err)
+	}
+	exited := strings.Replace(live, `"exited":false`, `"exited":true`, 1)
+	_, out, stderr, err = runDriveCommand(t, []string{exited}, "capture", sandboxID)
+	if err != nil || out != "$ exit\n" || stderr != terminalExitedNote+"\n" {
+		t.Fatalf("capture of an exited terminal = %q, stderr %q, %v; want the screen and the note on stderr", out, stderr, err)
+	}
+}
+
 func TestParseWaitUntil(t *testing.T) {
 	for _, tc := range []struct {
 		untils  []string
@@ -349,7 +368,7 @@ func TestParseWaitUntil(t *testing.T) {
 // something holds: here the agent finishing (ADR 26-11-04-204 §§4-5).
 func TestWaitCountsFromTheLastInputAndCallsAgainUntilSomethingHolds(t *testing.T) {
 	sandboxID := testSandboxID(t)
-	calls, out, err := runDriveCommand(t, []string{
+	calls, out, _, err := runDriveCommand(t, []string{
 		`{"reason":"timeout","resumeAfter":"2026-11-04T00:00:01.5Z"}`,
 		`{"reason":"program","programStatus":{"state":"idle","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"2026-11-04T00:01:30.25Z"}`,
 	}, "wait", sandboxID, "--until", "finished", "--until", "blocked")
@@ -389,7 +408,7 @@ func TestWaitAnswersInTheWordsItWasAsked(t *testing.T) {
 		{`{"reason":"hook","hook":{"id":"evt_2","terminalId":"exec_1","provider":"opencode","event":"session.idle","canonicalEvent":"Stop","payload":{},"createdAt":"2026-11-04T00:00:02Z"},"resumeAfter":"P"}`, "hook:Stop evt_2 P\n"},
 		{`{"reason":"hook","hook":{"id":"evt_3","terminalId":"exec_1","provider":"x","event":"odd\u001b[2J","payload":{},"createdAt":"2026-11-04T00:00:02Z"},"resumeAfter":"P"}`, "hook:odd\\x1b[2J evt_3 P\n"},
 	} {
-		calls, out, err := runDriveCommand(t, []string{tc.reply}, "wait", sandboxID, "--until", "blocked", "--until", "idle", "--until", "exit", "--until", "Stop", "--after", "2026-11-04T00:00:01Z")
+		calls, out, _, err := runDriveCommand(t, []string{tc.reply}, "wait", sandboxID, "--until", "blocked", "--until", "idle", "--until", "exit", "--until", "Stop", "--after", "2026-11-04T00:00:01Z")
 		if err != nil {
 			t.Fatalf("wait: %v", err)
 		}
@@ -406,7 +425,7 @@ func TestWaitAnswersInTheWordsItWasAsked(t *testing.T) {
 // asks for more than what is left of it.
 func TestWaitForGivesUpAndExits124(t *testing.T) {
 	sandboxID := testSandboxID(t)
-	calls, out, err := runDriveCommand(t, []string{`{"reason":"timeout","resumeAfter":"2026-11-04T00:00:01Z"}`}, "wait", sandboxID, "--until", "finished", "--for", "1s")
+	calls, out, _, err := runDriveCommand(t, []string{`{"reason":"timeout","resumeAfter":"2026-11-04T00:00:01Z"}`}, "wait", sandboxID, "--until", "finished", "--for", "1s")
 	var exit client.ExitError
 	if !errors.As(err, &exit) || exit.Code != 124 {
 		t.Fatalf("wait --for 1s: err = %v, want exit 124", err)
@@ -418,7 +437,7 @@ func TestWaitForGivesUpAndExits124(t *testing.T) {
 		t.Fatalf("wait --for 1s asked the route for %v seconds, want 1", calls[0].body["timeoutSeconds"])
 	}
 
-	if _, _, err := runDriveCommand(t, []string{`{}`}, "wait", sandboxID); err == nil || !strings.Contains(err.Error(), "nothing to wait for") {
+	if _, _, _, err := runDriveCommand(t, []string{`{}`}, "wait", sandboxID); err == nil || !strings.Contains(err.Error(), "nothing to wait for") {
 		t.Fatalf("wait with no --until: err = %v, want it refused", err)
 	}
 }
@@ -435,7 +454,7 @@ func TestWaitForZeroChecksOnce(t *testing.T) {
 	)
 	go func() {
 		defer close(done)
-		calls, out, err = runDriveCommand(t, []string{`{"reason":"timeout","resumeAfter":"2026-11-04T00:00:01Z"}`}, "wait", sandboxID, "--until", "blocked", "--for", "0s")
+		calls, out, _, err = runDriveCommand(t, []string{`{"reason":"timeout","resumeAfter":"2026-11-04T00:00:01Z"}`}, "wait", sandboxID, "--until", "blocked", "--for", "0s")
 	}()
 	select {
 	case <-done:
