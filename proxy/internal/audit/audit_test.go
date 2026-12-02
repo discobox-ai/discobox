@@ -548,7 +548,7 @@ func TestRecorderKeepsNothingOfAnUnauditedClient(t *testing.T) {
 	if record, spool, err := recorder.BeginBody("pool-engine", BodyKindRequest); err != nil || record != nil || spool != nil {
 		t.Fatalf("BeginBody(pool-engine) = %v, %v, %v; want no spool", record, spool, err)
 	}
-	if record, session, err := recorder.BeginUpgradeStream("pool-engine", "websocket", ""); err != nil || record != nil || session != nil {
+	if record, session, err := recorder.BeginUpgradeStream("pool-engine", "websocket", "", ""); err != nil || record != nil || session != nil {
 		t.Fatalf("BeginUpgradeStream(pool-engine) = %v, %v, %v; want no spool", record, session, err)
 	}
 	recorder.RecordHTTP(HTTPEvent{ClientID: "pool-engine", Method: http.MethodGet, URL: "https://driver.example/api"})

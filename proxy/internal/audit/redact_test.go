@@ -132,7 +132,7 @@ func TestRawStreamRedactsAcrossReads(t *testing.T) {
 		recorder.SetRedactor(redactFor)
 		dir := t.TempDir()
 		recorder.ConfigureStreamSpool(dir, 1024)
-		record, session, err := recorder.BeginUpgradeStream("sb-raw", "opaque", "")
+		record, session, err := recorder.BeginUpgradeStream("sb-raw", "opaque", "", "")
 		if err != nil || session == nil {
 			t.Fatalf("BeginUpgradeStream() = %v, %v", session, err)
 		}

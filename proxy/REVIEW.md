@@ -39,6 +39,30 @@
   leaves it readable, as `streamCut` does for streams.
 - A budget pass must never change a spool file's modification time, delete a
   row, or touch an open spool. The age sweep pairs files with rows by mtime.
+- Never parse a model response on the request path. A usage format reads the
+  recording (`internal/usage`, run by the audit extractor), so back-population
+  can read it again. A spool waiting to be read is held from the budget pass
+  (`HoldForUsage`) only until `UsageHoldDeadline`, so the budget's bound holds.
+- Change a record's tokens only in the transaction that moves the client's
+  rollup by the same difference (`rollUp`), as a `usageWrite` the recorder's
+  writer applies, and move it by what the record holds in that transaction,
+  never by what was read before it: a purge, or another proxy on the database,
+  may have changed or removed the record since. The age sweep must never touch
+  `usage_rollups` or `usage_series`; only a purge takes them.
+- A record that is not one model response never takes a state `counted()`
+  accepts. A WebSocket connection's own row was first marked `recorded`, so a
+  route's removal took one request per connection off the rollup and the task
+  counted each connection as a request; it is `connection` now.
+- A record the age sweep may have taken is never recorded again: a message
+  older than the retention is skipped as the recording is read, and again in
+  the writer's transaction before its row is created (the sweep does not go
+  through the writer, so it can take the row between the two). Its row's
+  tokens are still in the rollup, and recording it again counts them twice.
+- Anything that passes over the audit database or spool trees every proxy on
+  them shares (the sweeper, the budget pass, the usage extractor) stops at
+  `Drain` and starts behind `RecordingConfig.SweepGate`, and anything it holds
+  in memory that the next proxy needs is derived from the database instead
+  (`pendingUsageBodies`). Two proxies run on one database during a handover.
 - Do not spool a response body the cache stores or serves. The cache entry is
   the record (`BodyFormatCache`), and reading it must not touch the cache's LRU.
 - Reclaim one client's audit data only through `Recorder.PurgeClient`, which a
