@@ -386,7 +386,10 @@ API access, direct parenthood and effective egress from the primary database,
 never a lagging replica. Files reads/export are child reads, while exec attach
 (including GET), create/start/delete and files writes/import/metadata require
 egress coverage. Created and adopted children have identical permissions;
-refusals name that provenance only after verifying current parenthood.
+refusals name that provenance only after verifying current parenthood. A
+caller that is not the direct parent is told to file `discobox adopt` for a
+person to approve when `Store.CheckAdoption`, the adoption request's own
+rules, would accept one, and why not otherwise.
 
 ## API access request bootstrap
 
