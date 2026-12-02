@@ -103,12 +103,19 @@ func (b *Bundle) Write(dir string) error {
 			return fmt.Errorf("%s is not a staged harness bundle; not replacing it", dir)
 		}
 	}
-	// Remove what is no longer staged.
+	// Remove what is no longer staged, and a directory that leaves empty: an
+	// empty directory is still part of the build context, and of the layer.
 	if len(entries) > 0 {
-		var stale []string
+		var stale, dirs []string
 		err := filepath.WalkDir(dir, func(p string, entry fs.DirEntry, err error) error {
-			if err != nil || entry.IsDir() {
+			if err != nil {
 				return err
+			}
+			if entry.IsDir() {
+				if p != dir {
+					dirs = append(dirs, p)
+				}
+				return nil
 			}
 			rel, err := filepath.Rel(dir, p)
 			if err != nil {
@@ -125,6 +132,16 @@ func (b *Bundle) Write(dir string) error {
 		for _, p := range stale {
 			if err := os.Remove(p); err != nil {
 				return err
+			}
+		}
+		// Deepest first, so a directory whose only content was an emptied
+		// directory goes too.
+		slices.SortFunc(dirs, func(a, b string) int { return len(b) - len(a) })
+		for _, d := range dirs {
+			if left, err := os.ReadDir(d); err == nil && len(left) == 0 {
+				if err := os.Remove(d); err != nil {
+					return err
+				}
 			}
 		}
 	}

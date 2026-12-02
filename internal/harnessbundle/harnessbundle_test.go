@@ -267,6 +267,13 @@ func TestWriteKeepsToAStagedBundle(t *testing.T) {
 	if err := os.WriteFile(stale, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	staleDir := filepath.Join(dir, "features", "pi", "old-runtime", "nested")
+	if err := os.MkdirAll(staleDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staleDir, "launch.sh"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	label := filepath.Join(dir, LabelFile)
 	old := time.Unix(1000, 0)
 	if err := os.Chtimes(label, old, old); err != nil {
@@ -277,6 +284,9 @@ func TestWriteKeepsToAStagedBundle(t *testing.T) {
 	}
 	if _, err := os.Stat(stale); err == nil {
 		t.Fatal("a file no longer generated lingers")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "features", "pi", "old-runtime")); err == nil {
+		t.Fatal("a directory no longer generated lingers")
 	}
 	if info, err := os.Stat(label); err != nil || !info.ModTime().Equal(old) {
 		t.Fatal("an unchanged file was written again")
