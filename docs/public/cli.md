@@ -4649,7 +4649,8 @@ Examples:
 ~~~~text
 Print a line each time a discobox in the project is created, archived or
 deleted, powers up or down, is renamed, or the program in it starts or stops
-working, finishes, or is blocked on a person.
+working, finishes, or is blocked on a person, or the kernel kills a process
+in it for want of memory.
 
 Each line names the discobox as "discobox ls" does, without what its program
 says it is doing, then gives its ID. A discobox nobody named is called by its
@@ -4660,6 +4661,10 @@ words as power= is: why=idle when it was idle for its pool's idle timeout,
 why=sleep when an agent in it went to sleep, why=exit when its primary
 terminal's shell exited. A discobox stopped by a person, or one that went
 down any other way, a crash among them, has none.
+
+A discobox in which the kernel has killed a process for want of memory says
+how many it has killed since it started, oom-kills=, and the last one's name,
+quoted, oom-killed=, whether it is running or not.
 
 It begins with each discobox's state now, then follows. A dropped connection is
 resumed where it left off: no event is printed twice and none is skipped. When
@@ -4784,6 +4789,16 @@ is one that was idle for its pool's idle timeout, "paused (asleep)" or
 "stopped (asleep)" one an agent in it put to sleep, and "stopped (shell
 exited)" one whose primary terminal's shell exited. A plain "stopped" was
 stopped by a person, or went down any other way, a crash among them.
+
+AGENT is what the program in a running discobox's primary terminal last said
+it was doing. Once that terminal has ended it says how: "exited", "failed" or
+"lost", or "oom-killed" when the kernel killed it for want of memory.
+
+ERROR is the discobox's error, or its features' provisioning. Without
+either, it says the last process the kernel killed in it for want of memory
+since it started: its name, the terminal it was in, and whether the memory
+that ran out was the discobox's own (discobox run --memory) or what it shares
+with other discoboxes.
 
 A discobox is idle while nothing is using it: its screen not changing, no
 client attached, and no keepalive lease taken inside it ("discobox-power

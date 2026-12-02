@@ -1586,6 +1586,22 @@ status it posted, and a state this client does not know reads as none. The
 program's text is made displayable before it is kept: no control characters,
 bidirectional overrides or invisible formatting.
 
+A running discobox whose primary terminal has ended shows how instead
+(`sandboxPrimaryEnded`, ADR 26-12-01-242 §4): its exec status as posted
+(`exited`, `failed`, `lost`; the newest primary session,
+`sandboxPrimarySession`), or `oom-killed` when `runtime.oomKill` names that
+terminal and is no older than its run. The last kill is said by
+`sandboxOOMKillSentence`: its command, its terminal, and whether the memory
+that ran out was the box's own or what it shares with other boxes. It comes
+after anything a person can act on in discobox, in one order owned by
+`sandboxErrorColumn` (recorded error or repair cause, then provisioning, then
+the kill) that `ls`, the single-box view and the console all read; the
+console draws the kill as a running box's warning, never for a stopped box.
+It is not in `sandboxMessage`, which
+the image-gone dialog reads as the reason a box cannot start. The command is
+the box's, escaped for the terminal; `discobox events` prints the kill's
+count and quoted command (`oom-kills=`, `oom-killed=`).
+
 The same status carries the box's provisioning (`runtime.agentStatus.provision`,
 its `provision.json`, ADR 26-10-16-423 §6), read the same way
 (`sandboxProvisioning`) into one line: the features still provisioning, or the
