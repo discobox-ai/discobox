@@ -76,10 +76,10 @@ func (s *Store) sandboxDeleted(sandbox *model.Sandbox) {
 // sandboxEventColumns are what an event is projected from.
 // The handle, the meta name and the agent status are what Sandbox.ListedName
 // reads; the generations and the error are what Sandbox.DisplayState reads
-// besides the two axes.
+// besides the two axes. Sandbox.LastOOMKill reads the memory size for a box limit.
 var sandboxEventColumns = []string{
 	"id", "project_id", "name", "meta_name", "desired_state", "state", "runtime_state", "agent_status", "tags", "created_by_sandbox_id", "parent_sandbox_id",
-	"generation", "observed_generation", "repair_generation", "error_message", "event_seq", "power_down",
+	"generation", "observed_generation", "repair_generation", "error_message", "event_seq", "power_down", "size_memory_bytes",
 }
 
 type pendingSandboxEvent struct {
@@ -319,14 +319,18 @@ func sandboxEventData(sandbox *model.Sandbox, at time.Time) model.SandboxEventDa
 	if powerDown := sandbox.CurrentPowerDown(); powerDown != nil {
 		data.PowerDownReason = powerDown.Reason
 	}
-	switch {
-	case sandbox.DesiredState == model.DesiredStateArchived || sandbox.State == model.SandboxStateArchived || sandbox.State == model.SandboxStateDeleted:
+	if sandbox.DesiredState == model.DesiredStateArchived || sandbox.State == model.SandboxStateArchived || sandbox.State == model.SandboxStateDeleted {
 		// From the archive on, no pool reports on the sandbox
 		// (ApplySandboxStateReports skips it, and puts its state down on the
 		// next complete sync), so the runtime state recorded last is from
 		// before the archive: it is not reported as now.
 		data.RuntimeState = ""
-	case sandbox.RuntimeState == model.SandboxRuntimeStateRunning:
+		return data
+	}
+	// Running or not: a stopped box's last kill is most often why it stopped
+	// (ADR 26-12-01-242 §3).
+	data.OOMKill = sandbox.LastOOMKill()
+	if sandbox.RuntimeState == model.SandboxRuntimeStateRunning {
 		// A stopped sandbox keeps the last status it posted, and says nothing
 		// about now.
 		data.Program = primaryProgramStatus(sandbox.AgentStatus)
