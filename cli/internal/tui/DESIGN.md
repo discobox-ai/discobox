@@ -723,6 +723,17 @@ so `discobox events` and anything watching it see a band come up without a
 console. The console itself still polls the inbox, the refusals and each
 box's harness changes; any rule for what raises a band changes on both sides.
 
+**The bell** (`bell.go`,
+[ADR 26-12-02-939](../../../docs/adr/26-12-02-939-discobox-notify-tells-the-host-when-a-box-waits-on-a-person.md)
+§4): a request or refusal new on a box the workspace is not showing rings
+the terminal bell, once per read however many boxes it found. What is new is
+`attention.Seen`, the rule `discobox notify` keeps: an occurrence never seen
+on that box. Nothing seen is forgotten while the window is open, so a beat
+where a server's inbox or listing did not answer rings nothing when it
+answers again. Nothing rings until the listing, the inbox and
+the refusals have each landed once: the window's first frame already shows
+what it opened on. A harness change rings nothing.
+
 **The refusal outranks the request** — which is the opposite of what it looks
 like it should be, since a request is a person being waited on right now. The
 two are usually the same event: the agent takes the 401, concludes it needs a
@@ -3680,6 +3691,7 @@ the newest one where the busy line goes.
 | `readline.go` | the composer's emacs mode: the word keys, the kill ring, undo, transpose words |
 | `pane.go` | one terminal pane: its keys, messages, chrome and cursor |
 | `banner.go` | the workspace's attention band: which one is up, where it landed, and what a press on it does |
+| `bell.go` | the bell for a box the workspace is not showing: an occurrence never seen on that box, and the baseline the first reads set |
 | `credentials.go` | the credential inbox: the marks, the band's sentence, the raw request, and an answer's outcome |
 | `credential_approval.go` | single credential approval card, with inline decisions, lifetime, route scopes and binding preview |
 | `credential_request_steps.go` | credential value entry, route editing, placement consent and sending the decision |
