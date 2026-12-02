@@ -814,14 +814,16 @@ ten concurrent requests produce one start.
 `power-down` is the fourth, and the one that is conditional
 ([ADR 26-10-16-337](../docs/adr/26-10-16-337-a-discobox-asks-to-sleep-and-names-when-to-wake.md)
 §5): the control plane sends it when a sandbox reported itself idle, asked
-to sleep, or reported its primary terminal's shell exited
-([ADR 26-11-16-372](../docs/adr/26-11-16-372-a-sandbox-powers-down-when-its-primary-terminals-shell-exits.md)), and under the same mutex the runtime asks the sandbox to confirm the
+to sleep, reported its primary terminal's shell exited
+([ADR 26-11-16-372](../docs/adr/26-11-16-372-a-sandbox-powers-down-when-its-primary-terminals-shell-exits.md)),
+or reported itself idle while waiting on a person (`blocked`,
+[ADR 26-12-02-054](../docs/adr/26-12-02-054-a-box-idle-while-waiting-on-a-person-powers-down-as-blocked-and-the-answer-wakes-it.md)), and under the same mutex the runtime asks the sandbox to confirm the
 reason, fresh — `POST .../autostop/confirm`, with a token the pool signs for the
 pool-only `autostop-confirm` scope alone (the scope that also signs the thaw's
 `autostop/resumed`, below). A sandbox that is not running, or
 does not confirm, is refused with a typed 409 (`sandbox-power-down-refused`)
-and nothing changes; a confirmed idle or exit is stopped, a confirmed sleep is frozen
-(stopped if the freeze fails), and the answer carries the wake the sandbox's
+and nothing changes; a confirmed idle or exit is stopped, a confirmed sleep or blocked is frozen
+(`PowerDownReason.Freezes`; stopped if the freeze fails), and the answer carries the wake the sandbox's
 confirmation named.
 
 **Suspended is a frozen container**
@@ -1428,9 +1430,9 @@ flowchart LR
   ([ADR 26-11-21-395](../docs/adr/26-11-21-395-a-machine-pool-freezes-a-sleeping-sandbox-where-its-driver-can-and-stops-it-where-it-cannot.md)),
   as a container is paused: on a driver that reports `Capabilities.Pause`
   (disco-vm ADR 26-11-21-438: boxd, archil, vz, hcs, disco-vm's docker,
-  fake), a confirmed sleep and a `suspend` call `engine.Pause`
-  (`freezeLocked`). A sleep stops where the driver cannot or the freeze
-  fails; a suspend is refused there (`ErrUnsupported`, 501) or returns the
+  fake), a confirmed sleep or blocked and a `suspend` call `engine.Pause`
+  (`freezeLocked`). A sleep or blocked stops where the driver cannot or the
+  freeze fails; a suspend is refused there (`ErrUnsupported`, 501) or returns the
   failure, never a stop. libkrun reports no pause, so a sleep there stays a
   stop.
   - **The pool records its freeze** (`machineRecord.Frozen`), written under
