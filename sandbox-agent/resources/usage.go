@@ -115,7 +115,7 @@ func (s Procfs) normalized() Procfs {
 		s.CgroupRoot = "/sys/fs/cgroup"
 	}
 	if s.ContainerFile == "" {
-		s.ContainerFile = systemdContainerFile
+		s.ContainerFile = SystemdContainerFile
 	}
 	if s.PageSize <= 0 {
 		s.PageSize = os.Getpagesize()
@@ -146,7 +146,7 @@ func (s Procfs) Sample(context.Context) Usage {
 	// these are the sandbox's totals, and the candidates are a ranking.
 	usage.Memory.VirtualBytes, usage.Memory.ResidentBytes = s.memoryRollup()
 
-	if s.isMachine() {
+	if IsMachine(s.CgroupRoot, s.ContainerFile) {
 		cpu, cpuOK := s.machineCPU()
 		memory, memoryOK := s.machineMemory()
 		if cpuOK && memoryOK {
@@ -184,11 +184,11 @@ func (s Procfs) Sample(context.Context) Usage {
 	return usage
 }
 
-// systemdContainerFile is where systemd, as PID 1, records the container
+// SystemdContainerFile is where systemd, as PID 1, records the container
 // manager it detected; it is absent outside a container.
-const systemdContainerFile = "/run/systemd/container"
+const SystemdContainerFile = "/run/systemd/container"
 
-// isMachine reports whether the box is a whole machine: CgroupRoot is the
+// IsMachine reports whether the box is a whole machine: cgroupRoot is the
 // root of a cgroup v2 hierarchy rather than a cgroup of its own — only a
 // non-root cgroup has cgroup.type, whatever namespace it is seen from — and
 // systemd saw no container. Both are the kernel's and init's to say, read
@@ -196,14 +196,14 @@ const systemdContainerFile = "/run/systemd/container"
 // /proc/meminfo as its own, so anything short of both falls to the rollup: a
 // cgroup v1 mount, or none, has no cgroup.controllers, and a container
 // sharing its host's cgroup namespace sees the root but has the file.
-func (s Procfs) isMachine() bool {
-	if _, err := os.Stat(filepath.Join(s.CgroupRoot, "cgroup.controllers")); err != nil {
+func IsMachine(cgroupRoot, containerFile string) bool {
+	if _, err := os.Stat(filepath.Join(cgroupRoot, "cgroup.controllers")); err != nil {
 		return false
 	}
-	if _, err := os.Stat(filepath.Join(s.CgroupRoot, "cgroup.type")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(cgroupRoot, "cgroup.type")); !errors.Is(err, fs.ErrNotExist) {
 		return false
 	}
-	_, err := os.Stat(s.ContainerFile)
+	_, err := os.Stat(containerFile)
 	return errors.Is(err, fs.ErrNotExist)
 }
 

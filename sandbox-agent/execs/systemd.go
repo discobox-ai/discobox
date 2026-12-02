@@ -226,6 +226,12 @@ func unitProperties(req StartRequest, argv []string) []sddbus.Property {
 		sddbus.PropExecStart(argv, false),
 		{Name: "KillMode", Value: godbus.MakeVariant("control-group")},
 		{Name: "CollectMode", Value: godbus.MakeVariant("inactive-or-failed")},
+		// The kernel's out-of-memory kill takes the process it chose and
+		// nothing else: systemd's default, stop, would stop the whole unit
+		// for it, and with it the shell, the shim and the harness (ADR
+		// 26-12-01-242 §1). The terminal ends only when the process killed
+		// was its shell, which is then an ordinary exit.
+		{Name: "OOMPolicy", Value: godbus.MakeVariant("continue")},
 	}
 	if workdir := strings.TrimSpace(req.Workdir); workdir != "" {
 		props = append(props, sddbus.Property{
@@ -375,7 +381,7 @@ func (r *SystemdRunner) Watch(ctx context.Context) (<-chan string, error) {
 					return
 				}
 			case update := <-updates:
-				if update == nil || !isExecUnit(update.UnitName) {
+				if update == nil || !IsExecUnit(update.UnitName) {
 					continue
 				}
 				select {
@@ -397,10 +403,6 @@ func (r *SystemdRunner) Watch(ctx context.Context) (<-chan string, error) {
 		}
 	}()
 	return names, nil
-}
-
-func isExecUnit(name string) bool {
-	return strings.HasPrefix(name, "discobox-exec-")
 }
 
 // unitFullName is the unit name systemd answers to: names are stored bare, and
