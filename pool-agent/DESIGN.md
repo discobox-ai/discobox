@@ -748,7 +748,10 @@ cannot overwrite a newer sync. The interval's arrival doubles as pool liveness.
 
 `starting` and `stopping` are published by the power operations themselves
 (`sandboxruntime/power.go`): by the time a Docker event arrives the transition
-is over, and a state nobody can report is a state that does not exist. The
+is over, and a state nobody can report is a state that does not exist. A stop
+of a container that is not running publishes nothing and asks dockerd nothing:
+dockerd would answer it 304 with no event, and a `stopping` published for it
+would stand until the next complete sync (#1870). The
 channel deliberately has no `failed` — an exited container looks the same
 whether it was stopped on purpose or died, so failure is a judgement about an
 operation rather than something the runtime can observe. For the same reason a

@@ -825,6 +825,13 @@ func (r *DockerSandboxRuntime) stopLocked(ctx context.Context, sandboxID string)
 	if err != nil {
 		return err
 	}
+	// A container that is not running (exited, or created and never
+	// started) has nothing to stop: dockerd answers its stop 304 and emits
+	// no event, so a `stopping` published for it would stand until the next
+	// complete sync. Its stop is a no-op, reporting nothing (#1870).
+	if sb.Status != StatusRunning && sb.Status != StatusSuspended {
+		return nil
+	}
 	r.publishSandboxState(ctx, sandboxID, StateStopping)
 	timeout := sandboxStopTimeoutSeconds
 	_, err = r.client.ContainerStop(ctx, sb.ID, client.ContainerStopOptions{Timeout: &timeout})
