@@ -14,25 +14,15 @@ import type {
   Adapter,
   CommandOptions,
   Credential,
-  Definition,
-  File,
   HandoffState,
   Helpers,
   Input,
-  OAuth,
   Plan,
+  PlanContext,
   PlanItem,
   PrepareContext,
-  Provider,
-  Sentinels,
   Vendor,
 } from '../runtime/types.ts'
-
-// The previous run's delivered files and secrets, as normalize reads them.
-export interface Previous {
-  files?: File[]
-  secrets?: { envName: string; type?: string; host?: string }[]
-}
 
 // One credential as opencode's interchange format holds it.
 interface Stored {
@@ -43,46 +33,10 @@ interface Stored {
   value: Vendor
 }
 
-// normalize decides each stored credential's secret: kept or new.
-export function normalize(
-  stored: Vendor,
-  previous: Previous = {},
-  sentinels: Sentinels = {},
-  definition: Definition,
-): Plan {
-  const farFuture = 4102444800000
-  const placeholder = 'discobox-refresh-happens-in-the-control-plane'
-
-  // The previous run's entries and secret types, by the env name each
-  // entry's secret reference names.
-  const action = /"\$secret"\s*:\s*"([A-Za-z_][A-Za-z0-9_]*)"/
-  const previousEntries = new Map<string, Vendor>()
-  try {
-    for (const entry of JSON.parse(
-      (previous.files || []).find((f) => f.path === '.config/discobox/opencode-credentials.json')
-        ?.content || '[]',
-    )) {
-      const match = JSON.stringify(entry).match(action)
-      if (match) previousEntries.set(match[1], entry)
-    }
-  } catch (err) {
-    // A previous file that does not parse keeps nothing.
-  }
-  const previousTypes = new Map((previous.secrets || []).map((s) => [s && s.envName, s && s.type]))
-
-  // oauthRefresh: the providers whose OAuth sign-in the control plane can
-  // renew, and how. Each is a property of that provider's public OAuth
-  // client — its token endpoint, client id, and request encoding — not of
-  // any one sign-in, so they are fixed here rather than read from the
-  // store. opencode 2 signs in with the same clients opencode 1 did
-  // (measured on 2.0.29). A provider not listed is delivered as a plain
-  // token.
-  const oauthRefresh = Object.fromEntries(
-    definition.providers
-      .filter((p): p is Provider & { oauth: OAuth } => !!p.oauth)
-      .map((p) => [p.id, { ...p.oauth, tokenRequestEncoding: p.oauth.encoding }]),
-  )
-
+// normalize decides each stored credential's secret: kept or new. The
+// planning machinery is the runtime's (ctx); what is opencode's is that one
+// provider's credential is the one it uses, the active one.
+export function normalize(stored: Vendor, ctx: PlanContext): Plan {
   const byIntegration = new Map<string, Vendor[]>()
   for (const entry of stored) {
     if (!entry || typeof entry.integrationID !== 'string' || !entry.value) continue
@@ -93,13 +47,7 @@ export function normalize(
 
   const envNames = new Set<string>()
   const envNameFor = (provider: string) => {
-    const base =
-      'OPENCODE_' +
-      provider
-        .toUpperCase()
-        .replace(/[^A-Z0-9]+/g, '_')
-        .replace(/^_+|_+$/g, '') +
-      '_CREDENTIAL'
+    const base = ctx.secretName('OPENCODE', provider)
     let name = base
     for (let n = 2; envNames.has(name); n++) name = `${base}_${n}`
     envNames.add(name)
@@ -109,7 +57,7 @@ export function normalize(
   const plan: PlanItem[] = []
   for (const provider of [...byIntegration.keys()].sort()) {
     const envName = envNameFor(provider)
-    const sentinel = sentinels[envName]
+    const sentinel = ctx.sentinels[envName]
     // One credential per provider: the one opencode uses, which is the
     // active one when the user connected more than one account. A new
     // sign-in beats the seeded sentinel if both read as active, since
@@ -125,18 +73,18 @@ export function normalize(
       envNames.delete(envName)
       continue
     }
-    if (sentinel && material === sentinel && previousEntries.has(envName)) {
+    if (sentinel && material === sentinel && ctx.previousEntries.has(envName)) {
       plan.push({
         envName,
         provider,
         kept: true,
-        type: previousTypes.get(envName) || 'token',
-        entry: previousEntries.get(envName),
+        type: ctx.previousSecret(envName)?.type || 'token',
+        entry: ctx.previousEntries.get(envName),
       })
       continue
     }
     // Explicit JSON data binds this credential to its sandbox sentinel.
-    const reference = { $secret: envName }
+    const reference = ctx.reference(envName)
     const item: PlanItem = { envName, provider, kept: false, type: '' }
     let delivered
     if (value.type === 'key') {
@@ -144,25 +92,18 @@ export function normalize(
       item.value = { token: value.key }
       delivered = { ...value, key: reference }
     } else {
-      const spec = oauthRefresh[provider]
-      if (spec && value.refresh && value.refresh !== value.access) {
+      const renewal = ctx.renewal(provider)
+      if (renewal && value.refresh && value.refresh !== value.access) {
         item.type = 'oauth'
-        item.value = {
-          token: value.access,
-          refreshToken: value.refresh,
-          tokenUrl: spec.tokenUrl,
-          clientId: spec.clientId,
-        }
-        if (spec.tokenRequestEncoding) item.value.tokenRequestEncoding = spec.tokenRequestEncoding
-        if (Number(value.expires) > 0) item.value.accessTokenExpiresAt = Number(value.expires)
+        item.value = ctx.renewableSecret(renewal, value)
         // The refresh token stays in the control plane, so a refresh
         // from inside a sandbox could not succeed — and does not need
         // to, since a sentinel does not go stale.
         delivered = {
           ...value,
           access: reference,
-          refresh: placeholder,
-          expires: farFuture,
+          refresh: ctx.REFRESH,
+          expires: ctx.FAR_FUTURE,
         }
       } else {
         item.type = 'token'
@@ -178,11 +119,11 @@ export function normalize(
             value.refresh === value.access
               ? reference
               : value.refresh
-                ? placeholder
+                ? ctx.REFRESH
                 : value.refresh,
         }
         const expires = Number(value.expires) || 0
-        if (expires > 0 && expires < farFuture) {
+        if (expires > 0 && expires < ctx.FAR_FUTURE) {
           item.notice = `${provider}'s sign-in expires ${new Date(expires).toISOString().slice(0, 10)}, and Discobox cannot renew it. Connect it again and save the change after that, or connect it with an API key.`
         }
       }
@@ -287,7 +228,7 @@ function delivered(ctx: PrepareContext): Stored[] {
 // acknowledged transition before logout so retry can distinguish our own
 // destructive midpoint from an unrelated local logout. No secret enters the
 // journal: its payload is only IDs, digests and the original active choice.
-function handoffNative(
+function handoff(
   input: Input,
   credential: Credential,
   wanted: Vendor,
@@ -452,59 +393,61 @@ function importNative(ctx: PrepareContext): void {
 }
 
 export default {
-  emptyDocument: '[]',
-  exportNative: (ctx) => JSON.parse(opencode(ctx, ['auth', 'export'])),
-  entries: (doc) =>
-    doc.map((e: Stored) => ({
-      provider: e.integrationID,
-      value: e.value,
-      localId: e.id,
-      raw: e,
-      active: e.active,
-    })),
-  compose: (values) => values.map((e) => e.raw),
-
-  plan(accepted, ctx) {
-    const clean = accepted.map((e) => ({ ...e.raw, value: ctx.cleanValue(e.value) }))
-    const result = normalize(
-      ctx.normalizeAliases(clean),
-      ctx.previous,
-      ctx.sentinels,
-      ctx.definition,
-    )
-    for (const item of result.plan)
-      item.entry = {
-        integrationID: item.provider,
-        value: ctx.cleanValue(item.entry.value),
-      }
-    return result
-  },
-  files: (documents) => [
-    {
-      path: DELIVERED,
-      content:
-        JSON.stringify(
-          documents.map((t) => ({
-            ...t.entry,
-            id: 'cred_discobox_' + t.provider,
-            active: true,
-            label: 'Discobox',
-          })),
-          null,
-          2,
-        ) + '\n',
+  credentials: {
+    logins: (doc) =>
+      doc.map((e: Stored) => ({
+        provider: e.integrationID,
+        value: e.value,
+        localId: e.id,
+        raw: e,
+        active: e.active,
+      })),
+    plan(accepted, ctx) {
+      const clean = accepted.map((e) => ({ ...e.raw, value: ctx.cleanValue(e.value) }))
+      const result = normalize(ctx.normalizeAliases(clean), ctx)
+      for (const item of result.plan)
+        item.entry = {
+          integrationID: item.provider,
+          value: ctx.cleanValue(item.entry.value),
+        }
+      return result
     },
-  ],
+    deliver: (planned) => [
+      {
+        path: DELIVERED,
+        content:
+          JSON.stringify(
+            planned.map((t) => ({
+              ...t.entry,
+              id: 'cred_discobox_' + t.provider,
+              active: true,
+              label: 'Discobox',
+            })),
+            null,
+            2,
+          ) + '\n',
+      },
+    ],
+    compose: (stored) => stored.map((e) => e.raw),
+  },
 
-  handoffNative,
-  importNative,
+  // opencode's database, through its own export and import; a handoff is
+  // journaled (handoff, above).
+  native: {
+    export: (ctx) => JSON.parse(opencode(ctx, ['auth', 'export'])),
+    import: importNative,
+    handoff,
+  },
 
-  // Web search is Discobox's setting, edited in the box and saved as a
-  // harness change like opencode's own. opencode 2 searches the web with
-  // every provider by default, so only "off" needs saying, and a permission
-  // rule denying the tool is what removes it from what the model is offered.
-  launchEnvironment: (settings): Record<string, string> =>
-    settings && settings.webSearch === false
-      ? { OPENCODE_CONFIG_CONTENT: '{"permission":{"websearch":"deny"}}' }
-      : {},
+  settings: {
+    // Web search is Discobox's setting, edited in the box and saved as a
+    // harness change like opencode's own. opencode 2 searches the web with
+    // every provider by default, so only "off" needs saying, and a
+    // permission rule denying the tool is what removes it from what the
+    // model is offered.
+    environment: (settings): Record<string, string> =>
+      settings && settings.webSearch === false
+        ? { OPENCODE_CONFIG_CONTENT: '{"permission":{"websearch":"deny"}}' }
+        : {},
+  },
 } satisfies Adapter
