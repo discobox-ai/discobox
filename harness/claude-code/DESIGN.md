@@ -97,6 +97,10 @@ so Claude Code never tries to rotate a sentinel.
   `/v1/messages`. Anthropic's runner poll refuses a subscription login that
   works and its event logging accepts anything, so neither is evidence
   ([ADR 26-10-13-595](../../docs/adr/26-10-13-595-a-harness-names-the-requests-whose-refusal-means-its-login-is-dead.md)).
+  The rule declares `statuses: [403]`: Anthropic refuses a revoked OAuth token
+  on `/v1/messages` with `403 permission_error`, which Claude Code reads as a
+  dead login, and an API key refused there is as stranded
+  ([ADR 26-12-01-379](../../docs/adr/26-12-01-379-a-harness-declares-the-statuses-that-refuse-its-login-and-the-proxy-reports-them.md)).
 
 ## Launcher and save-back
 

@@ -56721,11 +56721,22 @@ func (s *SecretReportRule) encodeFields(e *jx.Encoder) {
 			e.ArrEnd()
 		}
 	}
+	{
+		if s.Statuses != nil {
+			e.FieldStart("statuses")
+			e.ArrStart()
+			for _, elem := range s.Statuses {
+				e.Int(elem)
+			}
+			e.ArrEnd()
+		}
+	}
 }
 
-var jsonFieldsNameOfSecretReportRule = [2]string{
+var jsonFieldsNameOfSecretReportRule = [3]string{
 	0: "host",
 	1: "paths",
+	2: "statuses",
 }
 
 // Decode decodes SecretReportRule from json.
@@ -56767,6 +56778,25 @@ func (s *SecretReportRule) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"paths\"")
+			}
+		case "statuses":
+			if err := func() error {
+				s.Statuses = make([]int, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem int
+					v, err := d.Int()
+					elem = int(v)
+					if err != nil {
+						return err
+					}
+					s.Statuses = append(s.Statuses, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"statuses\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)

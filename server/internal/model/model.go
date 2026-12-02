@@ -485,6 +485,10 @@ type HarnessConfigSecret struct {
 type HarnessSecretRejectionRule struct {
 	Host  string   `json:"host" doc:"Host that answers for the credential, with the hosts beneath it"`
 	Paths []string `json:"paths,omitempty" doc:"Path prefixes on a segment boundary; empty is every path on the host"`
+	// Statuses are those besides 401 that refuse the credential on a request
+	// the rule covers (ADR 26-12-01-379 §1). A config stored before them reads
+	// as a 401 alone, which is also what its image declared then.
+	Statuses []int `json:"statuses,omitempty" doc:"Statuses besides 401 that mean the upstream refused the credential on a request this rule covers; empty is a 401 alone"`
 }
 
 // GitSource describes a Git source to materialize into a sandbox.

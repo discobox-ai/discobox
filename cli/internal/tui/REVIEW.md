@@ -406,6 +406,13 @@
 
 ## Harnesses
 
+- **The refused harness login's band never sends a person to sign in on the
+  box it shows on.** A box can provoke it: a status its harness declares
+  refuses the login (Claude Code's `403`) is one the agent can draw for a
+  model or a policy it may not use (ADR 26-12-01-379). Whatever the band, its
+  press or its command says, the sign-in it points to is in a new discobox the
+  person trusts; a login typed into the box that showed the band is readable
+  by the code there.
 - **Nothing offers to set a harness up.** Every harness runs (ADR
   26-11-02-152); a harness is signed in inside a discobox and its change saved
   from the harness-changes band. A new action, card or band that sends somebody

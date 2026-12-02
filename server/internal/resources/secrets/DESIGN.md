@@ -714,7 +714,10 @@ every path that would have to clear a stored copy belongs to the secret.
 A resolve answers with the rejection scope the sandbox's harness config
 declares for the variable the sentinel is bound to (`reportScope`,
 `SandboxSecretResolution.ReportScope`), and the pool's proxy reports nothing
-about a request outside it. It is read from the config on every resolve, never
+about a request outside it. Each rule carries the statuses besides 401 that its
+harness declared refuse the credential there (ADR 26-12-01-379), which the
+proxy reports as it does a 401 and which are judged as one: the report carries
+no status. It is read from the config on every resolve, never
 kept on the assignment or the secret, so a stored login gains a scope when its
 harness bundle does. Nothing here filters a report: one that arrives is judged
 as above.
