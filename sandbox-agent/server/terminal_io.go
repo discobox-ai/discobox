@@ -115,6 +115,9 @@ func (h *handler) WaitSandboxExec(ctx context.Context, req *sandboxapi.SandboxEx
 		// attach's frames, which carry what a person's terminal sends unasked
 		// (ADR 26-11-04-204 §4). One never sent to counts from now.
 		screen, err := h.execs.Screen(ctx, execID, 0)
+		if programExited(err) {
+			return h.waitResult(ctx, execID, shimruntime.WaitExit, nil, since), nil
+		}
 		if err != nil {
 			return nil, terminalError(err)
 		}
@@ -125,20 +128,20 @@ func (h *handler) WaitSandboxExec(ctx context.Context, req *sandboxapi.SandboxEx
 
 	// The shim waits on what only it sees — output, input, exit and the
 	// program's reports — while this waits on the hooks the collector
-	// records. Whichever holds first answers.
+	// records. Whichever holds first answers. Every wait asks the shim, a
+	// hook-only one too, since exit ends any wait: a terminal that has exited
+	// will never go quiet, report or run a hook again. It answers exit from
+	// its shim during the post-exit linger, and from here once the shim is
+	// gone (programExited).
 	type shimAnswer struct {
 		result execs.ShimWaitResult
 		err    error
 	}
 	shimDone := make(chan shimAnswer, 1)
-	if quiet > 0 || exit || len(program) > 0 {
-		go func() {
-			result, err := h.execs.AwaitTerminal(ctx, execID, execs.ShimWait{Since: &since, QuietSeconds: quiet, Exit: exit, Program: program, TimeoutSeconds: int(timeout / time.Second)})
-			shimDone <- shimAnswer{result, err}
-		}()
-	} else if _, ok := h.execs.Get(execID); !ok {
-		return nil, statusError{status: http.StatusNotFound, message: "sandbox exec not found"}
-	}
+	go func() {
+		result, err := h.execs.AwaitTerminal(ctx, execID, execs.ShimWait{Since: &since, QuietSeconds: quiet, Program: program, TimeoutSeconds: int(timeout / time.Second)})
+		shimDone <- shimAnswer{result, err}
+	}()
 
 	// A box tagged as waiting is blocked once its primary's program has ended
 	// its turn (ADR 26-12-04-064 §3). The shim matches only its program's own
@@ -187,7 +190,7 @@ func (h *handler) WaitSandboxExec(ctx context.Context, req *sandboxapi.SandboxEx
 				if ctx.Err() != nil {
 					return h.waitResult(ctx, execID, shimruntime.WaitTimeout, nil, since), nil
 				}
-				if errors.Is(answer.err, execs.ErrSessionGone) && exit {
+				if programExited(answer.err) {
 					return h.waitResult(ctx, execID, shimruntime.WaitExit, nil, since), nil
 				}
 				return nil, terminalError(answer.err)
@@ -315,6 +318,15 @@ func (h *handler) waitResult(ctx context.Context, execID, reason string, hook *s
 	return out
 }
 
+// programExited reports whether a terminal call failed because the exec's
+// program exited or failed and its shim is gone, which a wait answers as exit.
+// A lost exec is not one: a primary terminal lost with an earlier boot is
+// revived in place, and a wait on it is refused as before, for the caller to
+// ask again.
+func programExited(err error) bool {
+	return errors.Is(err, execs.ErrSessionGone) && !errors.Is(err, execs.ErrExecLost)
+}
+
 // terminalError maps a terminal call's failure onto the status it means.
 func terminalError(err error) error {
 	var shimErr *shimproxy.ShimError
@@ -322,7 +334,9 @@ func terminalError(err error) error {
 	case errors.Is(err, execs.ErrNotFound):
 		return statusError{status: http.StatusNotFound, message: "sandbox exec not found"}
 	case errors.Is(err, execs.ErrSessionGone):
-		return statusError{status: http.StatusConflict, message: "sandbox exec has ended"}
+		return statusError{status: http.StatusConflict, message: execs.ExecEndedMessage}
+	case errors.Is(err, execs.ErrNotUp):
+		return statusError{status: http.StatusConflict, message: execs.ErrNotUp.Error()}
 	case errors.As(err, &shimErr):
 		return statusError{status: shimErr.Status, message: shimErr.Message}
 	default:

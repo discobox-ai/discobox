@@ -22309,7 +22309,7 @@ func (s *Server) handleSaveSandboxHarnessConfigChangesRequest(args [2]string, ar
 //
 // Writes text and named keys to the terminal, in order, the way typing into an attach does, and
 // counts as access to it. Text is delivered as a bracketed paste when the program enabled one. 409
-// for an exec with no terminal or closed input.
+// for an exec with no terminal or closed input, or whose program has exited.
 //
 // POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input
 func (s *Server) handleSendSandboxExecInputRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -26554,9 +26554,10 @@ func (s *Server) handleUpgradeSandboxRequest(args [2]string, argsEscaped bool, w
 // handleWaitSandboxExecRequest handles wait-sandbox-exec operation.
 //
 // Blocks until one of the given conditions holds — a named harness hook event from this terminal,
-// no output for a while, or the exec's exit — or the timeout, at most 60 seconds, passes. Every
-// answer carries resumeAfter; a caller waiting longer asks again with it as until.after, so nothing
-// recorded between two calls is missed.
+// no output for a while, or the exec's exit — or the timeout, at most 60 seconds, passes. A
+// terminal whose program has exited answers exit whatever the wait names, since nothing else can
+// hold after that. Every answer carries resumeAfter; a caller waiting longer asks again with it as
+// until.after, so nothing recorded between two calls is missed.
 //
 // POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait
 func (s *Server) handleWaitSandboxExecRequest(args [3]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {

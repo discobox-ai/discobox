@@ -254,7 +254,9 @@ type Await struct {
 	// Program is the program statuses to end on, matched against the
 	// effective status (ADR 26-10-16-424 §3) after a report past Since.
 	Program []ProgramMatch
-	// Done ends the wait as an exit when it closes; nil waits on no exit.
+	// Done ends the wait as an exit when it closes, whatever else it waits
+	// for: a terminal whose program has exited neither goes quiet nor reports
+	// again in any way that answers a wait. Nil waits on no exit.
 	Done <-chan struct{}
 }
 
@@ -266,7 +268,9 @@ type AwaitResult struct {
 }
 
 // Await blocks until one of what w names holds, done closes, or ctx ends,
-// and says which (ADR 0137 §3, ADR 26-11-04-204 §§4-5).
+// and says which (ADR 0137 §3, ADR 26-11-04-204 §§4-5). Done closed is
+// answered ahead of quiet, so a terminal that has exited never reads as one
+// gone quiet.
 //
 // Quiet starts no earlier than w.Since, or the call when it is zero: output
 // from before it says nothing about whether the program has answered what it
@@ -311,6 +315,11 @@ func (r *Runtime) Await(ctx context.Context, w Await) AwaitResult {
 		r.mu.Unlock()
 		if held != nil {
 			return AwaitResult{Reason: WaitProgram, Program: held}
+		}
+		select {
+		case <-w.Done:
+			return AwaitResult{Reason: WaitExit}
+		default:
 		}
 
 		var timer *time.Timer

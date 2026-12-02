@@ -43,15 +43,25 @@ func (m *Manager) AwaitTerminal(ctx context.Context, id string, wait ShimWait) (
 	return shimproxy.CallJSON[ShimWaitResult](ctx, socket, http.MethodPost, "/wait", wait)
 }
 
-// liveSocket is the shim socket of an exec that still has one. An exec that has
-// ended has no terminal left to read or type into.
+// liveSocket is the shim socket of an exec that still has one. With none, the
+// exec's status says why, since a caller ends a wait on one answer and asks
+// again on the others: an exec that exited or failed has no terminal left to
+// read or type into (ErrSessionGone); one lost with its boot or unit may be
+// revived (ErrExecLost); one that has not ended is not up yet, being created
+// or relaunched before its shim binds the socket (ErrNotUp).
 func (m *Manager) liveSocket(id string) (string, error) {
 	exec, ok := m.Get(id)
 	if !ok {
 		return "", ErrNotFound
 	}
 	if _, err := os.Stat(exec.SocketPath); err != nil {
-		return "", ErrSessionGone
+		switch {
+		case exec.Status == StatusLost:
+			return "", ErrExecLost
+		case exec.Status.Ended():
+			return "", ErrSessionGone
+		}
+		return "", ErrNotUp
 	}
 	return exec.SocketPath, nil
 }
