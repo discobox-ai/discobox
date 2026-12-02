@@ -258,7 +258,7 @@ const (
 // publishing `stopping` for a sandbox that is already down would leave it
 // reported as stopping until the next complete sync.
 func (r *DockerSandboxRuntime) stopIfRunning(ctx context.Context, sandboxID string) (bool, error) {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "cache clear")
 	if err != nil {
 		return false, err
 	}

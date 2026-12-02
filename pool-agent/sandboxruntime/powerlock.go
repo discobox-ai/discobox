@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/pool-agent/handover"
@@ -41,9 +43,10 @@ func (r *sandboxCore) bootMarkPath(sandboxID string) string {
 	return filepath.Join(r.root.PoolLocks(r.projectID, r.poolID), sandboxID+bootMarkSuffix)
 }
 
-// lockPower waits, until ctx ends, to hold sandboxID's power lock, and
-// returns what lets go of it.
-func (r *sandboxCore) lockPower(ctx context.Context, sandboxID string) (func(), error) {
+// lockPower waits, until ctx ends, to hold sandboxID's power lock for op (the
+// operation that will hold it, as the overdue log names it), and returns what
+// lets go of it.
+func (r *sandboxCore) lockPower(ctx context.Context, sandboxID, op string) (func(), error) {
 	semaphore := r.powerSemaphore(sandboxID)
 	select {
 	case semaphore <- struct{}{}:
@@ -55,10 +58,48 @@ func (r *sandboxCore) lockPower(ctx context.Context, sandboxID string) (func(), 
 		<-semaphore
 		return nil, fmt.Errorf("sandbox %s's power lock: %w", sandboxID, err)
 	}
+	overdue := watchPowerHold(sandboxID, op)
 	return func() {
+		overdue()
 		_ = lock.Release()
 		<-semaphore
 	}, nil
+}
+
+// powerHoldWarnAfter is how long a power operation holds its sandbox's power
+// lock before the agent logs that it still does, and how often it logs it
+// again until it lets go (ADR 26-12-02-430 §3): the server's teardown
+// deadline, and half a machine boot's own bound, so a slow healthy start logs
+// once or twice and a hung holder keeps logging. A variable so tests can
+// shorten it.
+var powerHoldWarnAfter = 5 * time.Minute
+
+// watchPowerHold logs, every powerHoldWarnAfter for as long as op holds
+// sandboxID's power lock, that it still does, and returns what stops it. The
+// log is all it does: a holder is never cut short for being slow.
+func watchPowerHold(sandboxID, op string) (stop func()) {
+	began := time.Now()
+	var mu sync.Mutex
+	stopped := false
+	var timer *time.Timer
+	mu.Lock()
+	defer mu.Unlock()
+	timer = time.AfterFunc(powerHoldWarnAfter, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if stopped {
+			return
+		}
+		slog.Warn("a power operation still holds its sandbox's power lock",
+			"sandboxId", sandboxID, "operation", op, "heldFor", time.Since(began).Round(time.Second))
+		timer.Reset(powerHoldWarnAfter)
+	})
+	return func() {
+		mu.Lock()
+		defer mu.Unlock()
+		stopped = true
+		timer.Stop()
+	}
 }
 
 // forgetLocks removes sandboxID's power lock and boot mark, as its removal
@@ -93,11 +134,11 @@ func (r *sandboxCore) bootHeld(sandboxID string) bool {
 	return err != nil || held
 }
 
-// tryLockPower holds sandboxID's power lock if nothing holds it now, in this
-// process or another, and reports whether it does. A lock file it cannot make
+// tryLockPower holds sandboxID's power lock for op if nothing holds it now,
+// in this process or another, and reports whether it does. A lock file it cannot make
 // or lock is an error, never "held elsewhere": its caller would otherwise
 // step aside from the sandbox for good.
-func (r *sandboxCore) tryLockPower(sandboxID string) (func(), bool, error) {
+func (r *sandboxCore) tryLockPower(sandboxID, op string) (func(), bool, error) {
 	semaphore := r.powerSemaphore(sandboxID)
 	select {
 	case semaphore <- struct{}{}:
@@ -112,7 +153,9 @@ func (r *sandboxCore) tryLockPower(sandboxID string) (func(), bool, error) {
 		}
 		return nil, false, nil
 	}
+	overdue := watchPowerHold(sandboxID, op)
 	return func() {
+		overdue()
 		_ = lock.Release()
 		<-semaphore
 	}, true, nil
@@ -152,7 +195,7 @@ func (r *sandboxCore) reapLockFiles(logger *slog.Logger, live []string) {
 		if r.hasTree(sandboxID) {
 			continue
 		}
-		unlock, locked, err := r.tryLockPower(sandboxID)
+		unlock, locked, err := r.tryLockPower(sandboxID, "lock file reap")
 		if err != nil {
 			logger.Warn("lock a removed sandbox to reap its lock files", "sandboxID", sandboxID, "error", err)
 			continue

@@ -310,7 +310,7 @@ func (r *sandboxCore) ConvergeRuntimeConfig(ctx context.Context, sandboxID strin
 	r.powerHandover.Store(sandboxID, advertised.ControlPlanePower)
 	r.rawSecretsTaken.Store(sandboxID, advertised.RawSecrets)
 	r.secretMetadataTaken.Store(sandboxID, advertised.SecretMetadata)
-	unlock, locked, err := r.tryLockPower(sandboxID)
+	unlock, locked, err := r.tryLockPower(sandboxID, "runtime-config convergence")
 	if err != nil || !locked {
 		return err
 	}

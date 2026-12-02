@@ -41,7 +41,7 @@ func (r *DockerSandboxRuntime) StartSandbox(ctx context.Context, sandboxID strin
 		return err
 	}
 	defer leave()
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "start")
 	if err != nil {
 		return err
 	}
@@ -53,7 +53,7 @@ func (r *DockerSandboxRuntime) StartSandbox(ctx context.Context, sandboxID strin
 }
 
 func (r *DockerSandboxRuntime) StopSandbox(ctx context.Context, sandboxID string, _ *workerapimodel.PoolSandboxOperationRequest) error {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "stop")
 	if err != nil {
 		return err
 	}
@@ -70,7 +70,7 @@ func (r *DockerSandboxRuntime) RestartSandbox(ctx context.Context, sandboxID str
 		return err
 	}
 	defer leave()
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "restart")
 	if err != nil {
 		return err
 	}
@@ -91,7 +91,7 @@ func (r *DockerSandboxRuntime) RestartSandbox(ctx context.Context, sandboxID str
 // A sandbox still booting is refused like a stopped one: its boot waits for an
 // agent the freeze would keep from ever answering.
 func (r *DockerSandboxRuntime) SuspendSandbox(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxOperationRequest) error {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "suspend")
 	if err != nil {
 		return err
 	}
@@ -174,7 +174,7 @@ func (r *sandboxCore) afterThaw(ctx context.Context, sandboxID string) {
 // A sleep whose stop then fails leaves the sandbox up with its request
 // consumed; its idle stop puts it down in time.
 func (r *DockerSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID string, reason PowerDownReason) (Wake, error) {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "power-down")
 	if err != nil {
 		return Wake{}, err
 	}
@@ -351,7 +351,7 @@ func (r *DockerSandboxRuntime) startUnlessRunning(ctx context.Context, sandboxID
 		return false, err
 	}
 	defer leave()
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "start")
 	if err != nil {
 		return false, err
 	}

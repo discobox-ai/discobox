@@ -1419,6 +1419,12 @@ type agentDriver struct {
 	// shutdownRefused has a machine refuse to power off in order, so its
 	// stop is forced.
 	shutdownRefused atomic.Bool
+	// killHangs, when set, has a forced stop block until it is closed,
+	// whatever its context, as a driver whose kill waits on a watcher that
+	// never sees the machine stop does. killHangsOff does the same once it
+	// has killed the machine, which then reads stopped.
+	killHangs    chan struct{}
+	killHangsOff chan struct{}
 	// startRefused has every start refused, as a provider that will not
 	// resume a paused machine refuses it.
 	startRefused atomic.Bool
@@ -1783,6 +1789,15 @@ func (m *agentMachine) Shutdown(ctx context.Context, reboot bool) error {
 }
 
 func (m *agentMachine) Kill(ctx context.Context) error {
+	if hang := m.driver.killHangs; hang != nil {
+		<-hang
+	}
+	if hang := m.driver.killHangsOff; hang != nil {
+		m.driver.agents.stop(m.inst.Name)
+		err := m.Machine.Kill(ctx)
+		<-hang
+		return err
+	}
 	if lose := m.driver.forcedOff; lose != nil {
 		m.driver.forcedOff = nil
 		if err := lose(ctx, m.Machine); err != nil {

@@ -929,7 +929,10 @@ its row on the strength of the response (ADR 0022 §§3, 5-6). They wait for tha
 lock only while their request lives (`lockPower` takes the request's context): the
 server stops waiting for a teardown's answer after a deadline, and a teardown
 queued behind a start that never finishes would otherwise run later, unasked,
-once for every retry the server sent (ADR 26-11-24-783 §3).
+once for every retry the server sent (ADR 26-11-24-783 §3). Every holder names
+its operation when it takes the lock, and one that holds it past five minutes
+(`powerHoldWarnAfter`) is logged with its sandbox, operation and age, again
+every five minutes until it lets go (ADR 26-12-02-430 §3).
 
 Every power-lock holder waits that way, and the request's life is bounded
 here too: a call the server bounds (a teardown, an update, a power
@@ -1400,6 +1403,20 @@ flowchart LR
   place (§6's older agent restarts the machine); one still to
   be given a new root is stopped for it. Stop, archive and delete act on it as
   on a running one, the engine resuming it before its orderly shutdown.
+- **A stop or removal whose driver outlives its caller is abandoned**
+  ([ADR 26-12-02-430](../docs/adr/26-12-02-430-a-machine-stop-or-removal-whose-driver-outlives-its-request-is-abandoned-and-lets-go-of-the-power-lock.md)).
+  `engine.Stop` and `engine.Remove` run through `driveDown`, which stops
+  waiting once its caller's context ends. The call runs on, recorded per
+  machine in the process (`abandoned`) and marked in the lock tree
+  (`<machine>.abandoned`, a shared mark, so the agent a handover starts sees
+  it) until its driver returns, while its holder returns and lets go of the
+  power lock. Until then a stop that reads the
+  machine stopped is done without the driver (`offUnderAbandoned`). Any other
+  stop or removal, and every start, resume, freeze or create
+  (`awaitSandboxMachine`), waits for that call while its own context lives.
+  A teardown whose wait outlives its request is unanswered, not refused, so
+  the server retries it (ADR 26-11-24-783 §2). Both the abandon and the
+  call's eventual return are logged.
 - **A sleep and a suspend freeze the machine where its driver can**
   ([ADR 26-11-21-395](../docs/adr/26-11-21-395-a-machine-pool-freezes-a-sleeping-sandbox-where-its-driver-can-and-stops-it-where-it-cannot.md)),
   as a container is paused: on a driver that reports `Capabilities.Pause`
