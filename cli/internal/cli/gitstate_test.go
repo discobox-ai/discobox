@@ -60,6 +60,16 @@ func TestSandboxGitStatusChanges(t *testing.T) {
 			sandbox: gitStateSandbox(t, spawnSHA, sprintfSources("true", headSHA)),
 			want:    "ready",
 		},
+		{
+			name:    "partial: clean to git, but a submodule never arrived",
+			sandbox: gitStateSandbox(t, spawnSHA, `[{"slug":"code","target":"/workspace","clean":true,"branch":"main","headCommit":"`+spawnSHA+`","observedAt":"2026-08-12T00:00:00Z","uninitializedSubmodules":[{"path":"third_party/lib","reason":"not_checked_out"}]}]`),
+			want:    "partial",
+		},
+		{
+			name:    "dirty outranks a missing submodule",
+			sandbox: gitStateSandbox(t, spawnSHA, `[{"slug":"code","target":"/workspace","clean":false,"branch":"main","headCommit":"`+spawnSHA+`","observedAt":"2026-08-12T00:00:00Z","uninitializedSubmodules":[{"path":"third_party/lib","reason":"remote_source"}]}]`),
+			want:    "dirty",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

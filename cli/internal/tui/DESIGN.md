@@ -3582,6 +3582,7 @@ different set of sandboxes is a list nobody has chosen a row in.
 **The git column is where the work sits now.** The agent reports the current
 branch and commit. `*` marks uncommitted content and `⇡` marks clean committed
 work ahead of the spawn commit. The words beside it are `dirty`, `ready`,
+`partial` (clean, but a submodule of the checkout's is not checked out),
 `clean`, or `-` before a report arrives. Commits leave the box through Git push;
 the listing does not track whether they reached a remote.
 

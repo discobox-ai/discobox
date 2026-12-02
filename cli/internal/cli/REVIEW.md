@@ -44,3 +44,10 @@
   write into an elevated overwrite of a file of its choosing. Report through the
   exit status, and have the parent read the result back from Windows. The first
   fix for the hidden window's lost error did exactly this.
+
+- **A read of the agent's git status that fails to decode is silent.**
+  `agentGitSourceStatus` treats it as no report and draws `-`, without the
+  newer-server explanation. So a field or enum value the agent adds blanks
+  every older CLI's git columns; see sandbox-agent/REVIEW.md ("Add a field or
+  enum value to the git status only with its cost named"). Making this read
+  tolerant is what lifts that cost.
