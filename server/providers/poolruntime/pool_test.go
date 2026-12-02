@@ -222,8 +222,8 @@ func (p *testRuntimeProvider) EnsurePool(ctx context.Context, _ *model.Project, 
 	return maker.Enroll(ctx, "box-key")
 }
 
-func (p *testRuntimeProvider) RepairPool(context.Context, *model.Project, *model.SandboxProviderInstance, *model.Pool, PoolMaker, string, func(context.Context) error) error {
-	return nil
+func (p *testRuntimeProvider) RepairPool(context.Context, *model.Project, *model.SandboxProviderInstance, *model.Pool, PoolMaker, string, func(context.Context) error) (sandbox.PoolRepair, error) {
+	return sandbox.PoolRepair{}, nil
 }
 
 func (p *testRuntimeProvider) RemovePool(context.Context, *model.Project, *model.SandboxProviderInstance, *model.Pool) error {

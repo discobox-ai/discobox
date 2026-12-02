@@ -386,9 +386,9 @@ func (p *hostComingUpProvider) ReconcilePool(context.Context, sandbox.PoolManage
 	return fmt.Errorf("%w: container abc health check is starting", sandbox.ErrPoolNotReachable)
 }
 
-func (p *hostComingUpProvider) RepairPool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool, string, func(context.Context) error) error {
+func (p *hostComingUpProvider) RepairPool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool, string, func(context.Context) error) (sandbox.PoolRepair, error) {
 	p.repairs++
-	return nil
+	return sandbox.PoolRepair{}, nil
 }
 
 type stubPoolProvider struct{}
@@ -397,8 +397,8 @@ func (stubPoolProvider) ReconcilePool(context.Context, sandbox.PoolManager, *mod
 	return nil
 }
 
-func (stubPoolProvider) RepairPool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool, string, func(context.Context) error) error {
-	return nil
+func (stubPoolProvider) RepairPool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool, string, func(context.Context) error) (sandbox.PoolRepair, error) {
+	return sandbox.PoolRepair{}, nil
 }
 
 func (stubPoolProvider) RemovePool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool) error {
@@ -740,9 +740,9 @@ func (p *supersededAtBeginProvider) ReconcilePool(ctx context.Context, _ sandbox
 	return err
 }
 
-func (p *supersededAtBeginProvider) RepairPool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool, string, func(context.Context) error) error {
+func (p *supersededAtBeginProvider) RepairPool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool, string, func(context.Context) error) (sandbox.PoolRepair, error) {
 	p.repairs++
-	return nil
+	return sandbox.PoolRepair{}, nil
 }
 
 func (stubPoolProvider) PullSource(context.Context, sandbox.SandboxRef, sourcecache.PullRequest) (sourcecache.Delivery, error) {

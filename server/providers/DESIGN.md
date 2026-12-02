@@ -642,6 +642,14 @@ A VM reached over a network can go silent because of the network, and a restart
 would kill a healthy pool on every retry without fixing it; the local Docker
 driver has no VM to restart at all.
 
+`RepairPool` returns `sandbox.PoolRepair` with its error: `BoxesStopped` once
+the engine has stopped the VM to replace it, kept when a later step fails,
+and `Cause`, why (the VM was gone, was not running, or its Docker daemon did
+not answer). The pool reconciler records it on the pool and the boxes it
+stopped (`server/internal/resources/pools/DESIGN.md`). disco-vm repairs only
+the pool's own machine, whose boxes are machines of their own, so it never
+reports them stopped.
+
 The control plane launches and provisions the pool's container over the VM's
 Docker daemon on every backend. Cloud VM images therefore stay generic:
 DigitalOcean cloud-init only installs and enables Docker; the bootstrap is

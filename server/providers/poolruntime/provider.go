@@ -114,8 +114,10 @@ type RuntimeProvider interface {
 	// succeed: the reconciler closes scheduling before preload.
 	EnsurePool(ctx context.Context, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, maker PoolMaker, begin func(context.Context) error) error
 	// RepairPool replaces an unhealthy pool runtime in place, preserving pool
-	// identity and pool-local state, and enrolls its box again.
-	RepairPool(ctx context.Context, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, maker PoolMaker, reason string, begin func(context.Context) error) error
+	// identity and pool-local state, and enrolls its box again. It says
+	// whether it stopped the host the pool's boxes run in, and why
+	// (sandbox.PoolRepair), whether or not it then fails.
+	RepairPool(ctx context.Context, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, maker PoolMaker, reason string, begin func(context.Context) error) (sandbox.PoolRepair, error)
 	RemovePool(ctx context.Context, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool) error
 	// AcquirePoolAgentClient returns an HTTP client lease that reaches the pool
 	// agent API for the pool.
@@ -380,13 +382,13 @@ func syncWithRetry(ctx context.Context, attempt func(context.Context) error) (in
 	return attempts, err
 }
 
-func (p *Provider) RepairPool(ctx context.Context, manager sandbox.PoolManager, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, reason string, begin func(context.Context) error) error {
+func (p *Provider) RepairPool(ctx context.Context, manager sandbox.PoolManager, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, reason string, begin func(context.Context) error) (sandbox.PoolRepair, error) {
 	if manager == nil {
-		return fmt.Errorf("pool manager is required")
+		return sandbox.PoolRepair{}, fmt.Errorf("pool manager is required")
 	}
 	maker, err := newPoolMaker(manager, project, pool, p.channels != nil)
 	if err != nil {
-		return err
+		return sandbox.PoolRepair{}, err
 	}
 	p.holdChannel(pool)
 	return p.runtimeProvider.RepairPool(ctx, project, provider, pool, maker, reason, begin)

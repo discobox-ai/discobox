@@ -574,6 +574,20 @@ type HTTPAuditExchangeDetail struct {
 	StreamDroppedBytes  int64  `json:"streamDroppedBytes"`
 }
 
+// PoolRepair is what a pool repair did to the boxes the pool hosts
+// (ADR 26-12-02-200 §1). BoxesStopped is a repair that stopped the host they
+// run in, which loses every process in them: for a pool VM, that it replaced
+// the VM. It stays true when the repair fails afterwards, since the boxes
+// were stopped whether or not the new host came up. Cause is the provider's
+// one line on why it stopped the host, empty when it did not. Every box the
+// repair stopped is sent it (model.SandboxPoolRestart), and a box may read
+// every other box of its project, so it is fixed words of the provider's
+// own, never an error's text: that is pool error text a box is not sent.
+type PoolRepair struct {
+	BoxesStopped bool
+	Cause        string
+}
+
 // PoolRuntime is the provider surface for a pool's own runtime host: the pool
 // is its own runtime host, so these converge and operate one container/VM/pod.
 // The caller owns pool lifecycle persistence and job semantics. RepairPool is
@@ -583,7 +597,9 @@ type HTTPAuditExchangeDetail struct {
 // must call it before preloading images or launching a new agent.
 type PoolRuntime interface {
 	ReconcilePool(ctx context.Context, manager PoolManager, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, begin func(context.Context) error) error
-	RepairPool(ctx context.Context, manager PoolManager, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, reason string, begin func(context.Context) error) error
+	// RepairPool says what the repair did to the pool's boxes beside its
+	// error, both when it fails and when it does not.
+	RepairPool(ctx context.Context, manager PoolManager, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, reason string, begin func(context.Context) error) (PoolRepair, error)
 	RemovePool(ctx context.Context, manager PoolManager, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool) error
 	// ClearCache stops every running sandbox on the pool and empties the pool's
 	// caches, returning the sandboxes it stopped. The pool agent does the work

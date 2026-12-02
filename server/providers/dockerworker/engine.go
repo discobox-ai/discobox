@@ -357,7 +357,10 @@ func (e *Engine) EnsurePool(ctx context.Context, _ *model.Project, provider *mod
 	return e.recordPoolRuntime(pool, vmInfo, inst, box, started)
 }
 
-func (e *Engine) RepairPool(ctx context.Context, _ *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, maker poolruntime.PoolMaker, _ string, begin func(context.Context) error) (resultErr error) {
+// RepairPool replaces the pool's box, and its VM too when the VM is missing or
+// unhealthy. The pool's boxes are containers in that VM, so replacing it stops
+// them all: the repair then says so, and why (ADR 26-12-02-200 §1).
+func (e *Engine) RepairPool(ctx context.Context, _ *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, maker poolruntime.PoolMaker, _ string, begin func(context.Context) error) (repair sandbox.PoolRepair, resultErr error) {
 	defer func() { resultErr = pool.Outbound.RedactError(resultErr) }()
 	previousOutboundRevision := pool.OutboundAppliedRevision
 	// Replace the VM only when it is missing or unhealthy, which includes a VM
@@ -365,9 +368,16 @@ func (e *Engine) RepairPool(ctx context.Context, _ *model.Project, provider *mod
 	// bind-mounted state trees survives container replacement on a healthy VM.
 	vmInfo, err := e.driver.InspectVM(ctx, pool.ID)
 	if err != nil && !errors.Is(err, sandbox.ErrNotFound) {
-		return err
+		return repair, err
 	}
-	replaceVM := vmInfo == nil || vmInfo.Status != sandbox.StatusRunning
+	var cause string
+	switch {
+	case vmInfo == nil:
+		cause = "the pool's VM was gone"
+	case vmInfo.Status != sandbox.StatusRunning:
+		cause = fmt.Sprintf("the pool's VM was %s", vmInfo.Status)
+	}
+	replaceVM := cause != ""
 	if !replaceVM && vmInfo.HostedHere {
 		// Running is the hypervisor's word, and it says nothing about the guest.
 		// A guest whose storage never mounted runs without Docker, and one wedged
@@ -380,11 +390,12 @@ func (e *Engine) RepairPool(ctx context.Context, _ *model.Project, provider *mod
 		// would kill a healthy pool on every retry.
 		lease, _, answerErr := e.acquireDockerReady(ctx, pool.ID, dockerAnswerWait)
 		if err := ctx.Err(); err != nil {
-			return err
+			return repair, err
 		}
 		if answerErr != nil {
 			slog.WarnContext(ctx, "restarting pool VM whose Docker daemon does not answer",
 				"pool_id", pool.ID, "error", answerErr)
+			cause = fmt.Sprintf("the pool's VM did not answer: its Docker daemon did not answer within %s", dockerAnswerWait)
 			replaceVM = true
 		} else {
 			lease.Release()
@@ -396,31 +407,34 @@ func (e *Engine) RepairPool(ctx context.Context, _ *model.Project, provider *mod
 	steps.BringingUp(ctx)
 	if replaceVM {
 		if err := e.driver.StopVM(ctx, pool.ID); err != nil && !errors.Is(err, sandbox.ErrNotFound) {
-			return err
+			return repair, err
 		}
+		// From here the boxes are stopped, whatever the rest of the repair
+		// does.
+		repair = sandbox.PoolRepair{BoxesStopped: true, Cause: cause}
 		steps.Step(ctx, "stopped the pool's VM to replace it")
 	}
 	vmCtx, releaseVM := e.cfg.ProgressReporter.Hold(ctx, pool.ID, sandbox.PoolPhaseStartingVM)
 	vmInfo, err = e.driver.EnsureVM(vmCtx, pool.ID, e.vmSpec(provider, pool))
 	releaseVM()
 	if err != nil {
-		return err
+		return repair, err
 	}
 	steps.Step(ctx, "the pool's VM is running")
 	dockerCtx, releaseDocker := e.cfg.ProgressReporter.Hold(ctx, pool.ID, sandbox.PoolPhaseWaitingForDocker)
 	lease, _, err := e.acquireDockerReady(dockerCtx, pool.ID, e.dockerReadyTimeout())
 	releaseDocker()
 	if err != nil {
-		return err
+		return repair, err
 	}
 	defer lease.Release()
 	steps.Step(ctx, "the pool's Docker daemon is ready")
 	delivery, err := e.driver.PoolOutbound(ctx, pool.ID, pool.Outbound)
 	if err != nil {
-		return err
+		return repair, err
 	}
 	if err := e.prepareHostOutbound(ctx, lease.Client, pool.ID, &delivery); err != nil {
-		return err
+		return repair, err
 	}
 	pool.RuntimeOutbound = delivery.Runtime.WithInternalHosts(e.cfg.ControlPlaneURL)
 	if delivery.GuestProbes != nil {
@@ -429,12 +443,12 @@ func (e *Engine) RepairPool(ctx context.Context, _ *model.Project, provider *mod
 		observations["guest"] = *delivery.GuestProbes
 		encoded, marshalErr := json.Marshal(observations)
 		if marshalErr != nil {
-			return marshalErr
+			return repair, marshalErr
 		}
 		pool.OutboundProbes = encoded
 	}
 	if delivery.RestartRequired && pool.RegisteredAt == nil {
-		return fmt.Errorf("%w: pool boot configuration has not applied; waiting for machine initialization or its next restart", sandbox.ErrPoolConfigApply)
+		return repair, fmt.Errorf("%w: pool boot configuration has not applied; waiting for machine initialization or its next restart", sandbox.ErrPoolConfigApply)
 	}
 	pool.OutboundRestartRequired = delivery.RestartRequired
 	if delivery.RestartRequired {
@@ -442,14 +456,14 @@ func (e *Engine) RepairPool(ctx context.Context, _ *model.Project, provider *mod
 	}
 	err = e.cfg.DevelopmentImageSync.Ensure(ctx, lease.Client, e.cfg.ProgressReporter, pool.ID)
 	if err != nil {
-		return err
+		return repair, err
 	}
 	inst, box, _, err := e.ensurePoolContainer(ctx, lease, provider, pool, maker, true, begin, steps)
 	if err != nil {
-		return err
+		return repair, err
 	}
 	observePoolOutbound(ctx, lease.Client, inst.ID, pool, previousOutboundRevision)
-	return e.recordPoolRuntime(pool, vmInfo, inst, box, true)
+	return repair, e.recordPoolRuntime(pool, vmInfo, inst, box, true)
 }
 
 func (e *Engine) RemovePool(ctx context.Context, _ *model.Project, _ *model.SandboxProviderInstance, pool *model.Pool) error {

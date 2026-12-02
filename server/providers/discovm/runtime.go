@@ -238,11 +238,13 @@ func (r *Runtime) EnsurePool(ctx context.Context, _ *model.Project, _ *model.San
 	return r.host.ensurePoolHost(ctx, pool, maker, begin)
 }
 
-func (r *Runtime) RepairPool(ctx context.Context, _ *model.Project, _ *model.SandboxProviderInstance, pool *model.Pool, maker poolruntime.PoolMaker, _ string, begin func(context.Context) error) error {
+// RepairPool repairs the pool's own machine. Its boxes are machines of their
+// own, which the repair leaves running, so it never reports them stopped.
+func (r *Runtime) RepairPool(ctx context.Context, _ *model.Project, _ *model.SandboxProviderInstance, pool *model.Pool, maker poolruntime.PoolMaker, _ string, begin func(context.Context) error) (sandbox.PoolRepair, error) {
 	if err := requirePool(pool); err != nil {
-		return err
+		return sandbox.PoolRepair{}, err
 	}
-	return r.host.repairPoolHost(ctx, pool, maker, begin)
+	return sandbox.PoolRepair{}, r.host.repairPoolHost(ctx, pool, maker, begin)
 }
 
 func (r *Runtime) RemovePool(ctx context.Context, _ *model.Project, _ *model.SandboxProviderInstance, pool *model.Pool) error {
