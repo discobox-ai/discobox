@@ -66,6 +66,12 @@ func PoolAgentIssuerKey(stateKey string) Field {
 	return Field{Scope: ServerScope, Purpose: "worker_agent_request_issuer.private_key", ResourceID: stateKey}
 }
 
+// SSHHostKey is the field of the server's SSH host key, kept under stateKey
+// in server_state (ADR 26-12-01-961 §1).
+func SSHHostKey(stateKey string) Field {
+	return Field{Scope: ServerScope, Purpose: "ssh_host_key.private_key", ResourceID: stateKey}
+}
+
 func (f Field) aad() []byte { return []byte(f.Purpose + "/" + f.ResourceID) }
 
 func (f Field) legacyAAD() []byte { return []byte(f.Purpose + "\x00" + f.ResourceID) }

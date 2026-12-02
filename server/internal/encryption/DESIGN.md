@@ -14,6 +14,7 @@ flowchart LR
     envelope -- "wrapped data keys" --> keys["store.EncryptionKeys (encryption_keys)"]
     store[internal/store] --> keyring
     auth["auth/poolagent"] --> keyring
+    sshd["sshd (SSH host key)"] --> keyring
 ```
 
 - A `Field` names where a value lives: its scope (a project ID, or

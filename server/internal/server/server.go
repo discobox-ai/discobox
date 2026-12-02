@@ -28,7 +28,6 @@ import (
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/service"
 	"github.com/discobox-ai/discobox/server/internal/services"
-	"github.com/discobox-ai/discobox/server/internal/sshd"
 	"github.com/discobox-ai/discobox/server/internal/store"
 	"github.com/discobox-ai/discobox/server/internal/transport/carrierhub"
 	"github.com/discobox-ai/discobox/server/providers"
@@ -204,14 +203,6 @@ func Run(ctx context.Context) error {
 		}
 	}
 
-	// Resolved before the app is built: GET /ssh is an ordinary generated
-	// handler reading services.Services, so the discovery document has to
-	// exist by the time the router does.
-	sshIngress, sshHostKey, err := resolveSSHIngress(cfg)
-	if err != nil {
-		return err
-	}
-
 	// Validated by config.Load already; asked again for the routes.
 	defaultGateways, projectGateways, err := cfg.GatewayRoutes()
 	if err != nil {
@@ -225,7 +216,7 @@ func Run(ctx context.Context) error {
 	}
 	router, appServices, appStore, shutdownApp, err := NewApp(ctx, db.Write, db.Read, AppOptions{
 		StartupWarning:                      startup.addWarning,
-		SSHIngress:                          sshIngress,
+		DataDir:                             cfg.DataDir,
 		ServerPeer:                          serverPeer(irohPeerID),
 		ServerInfo:                          services.ServerInfo{Name: cfg.Name},
 		IrohListener:                        irohListenerService(irohWatch),
@@ -287,16 +278,6 @@ func Run(ctx context.Context) error {
 	if err := appServices.HarnessConfigs.EnsureHarnessAvailable(ctx, defaultProject.ID); err != nil {
 		return err
 	}
-
-	// SSH's only front door. The route is registered here rather than inside
-	// NewApp because sshd needs the services NewApp returns, and registering it
-	// on the same router keeps SSH reachable wherever the API is — which is
-	// what both `discobox tools ssh` and a written ssh_config rely on.
-	sshServer, err := newSSHServer(cfg, sshHostKey, appServices, appStore)
-	if err != nil {
-		return err
-	}
-	sshd.RegisterConnectRoute(router, sshServer)
 
 	router.Post("/shutdown", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusAccepted)

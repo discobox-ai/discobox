@@ -68,6 +68,7 @@ func newTestApp(ctx context.Context, t *testing.T, db *database.DB) *chi.Mux {
 	t.Helper()
 	opts := DefaultAppOptions()
 	opts.AssetDir = t.TempDir()
+	opts.DataDir = t.TempDir()
 	router, _, _, stop, err := NewApp(ctx, db.Write, db.Read, opts)
 	if err != nil {
 		t.Fatalf("new app: %v", err)
@@ -1066,5 +1067,18 @@ func TestNewAppResolvesDefaultProjectAlias(t *testing.T) {
 	}
 	if !project.Default {
 		t.Fatal("expected default project flag")
+	}
+}
+
+// NewApp refuses an empty data directory before it touches the database: sshd
+// reads authorized_keys there, and the first start imports an earlier
+// release's SSH host key file from it.
+func TestNewAppRequiresADataDir(t *testing.T) {
+	ctx := context.Background()
+	db := newAppTestDB(ctx, t)
+	opts := DefaultAppOptions()
+	opts.AssetDir = t.TempDir()
+	if _, _, _, _, err := NewApp(ctx, db.Write, db.Read, opts); err == nil || !strings.Contains(err.Error(), "data directory is required") {
+		t.Fatalf("NewApp with no DataDir: err = %v, want the data directory refused", err)
 	}
 }

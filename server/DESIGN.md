@@ -568,6 +568,15 @@ keeps it. Over those transports the ID is the server's word rather than
 something the connection proved (ADR 0117 §3). `serverPeer` refuses to report
 the zero ID, which renders as a well-formed address that reaches nothing.
 
+The key file is written once, never regenerated implicitly, by
+[`privatefs.WriteExclusive`](../internal/privatefs): staged in a directory
+restricted to this user and hard-linked into place, so it is private from the
+moment it exists (a mode grants nothing on Windows) and always either absent or
+complete; the loser of a generation race reloads the winner's bytes. An
+existing key is restricted again on every load, best-effort: a failure is
+logged and the key used as it is. Only the key file is restricted, not the
+data directory or the database in it.
+
 Unlike `GET /ssh` it is **authenticated**. `/ssh` is public because
 `ssh-config` reads it before any credential exists; nothing needs a peer ID
 before authentication, and a public path is a decision to defend forever. It is
@@ -747,7 +756,8 @@ writes development image tags there — so the dev loop asks for it by name
 The SSH control-plane ingress (ADR 0024) binds **no listener of its own**. It is
 served on the router, at `GET /ssh/connect`, so it is reachable wherever the API
 is and there is no second endpoint to configure, publish, or firewall (ADR
-0057). `GET /ssh` serves the host key clients pin, and nothing else: there is no
+0057). `GET /ssh` serves the host key clients pin, kept sealed in the database
+(ADR 26-12-01-961), and nothing else: there is no
 address to discover and no way to turn SSH off. See
 [`internal/sshd/DESIGN.md`](internal/sshd/DESIGN.md).
 
