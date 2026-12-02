@@ -827,6 +827,15 @@ user waits on every single start.
   what is read through a local struct (the posted sessions), not a route
   decoded through the generated types such as a terminal wait: answer an
   added value only to a request that named it (ADR 26-12-04-064 §3).
+- **Exit ends every wait, on every path, and only an exit does.** A
+  terminal whose program has exited never goes quiet, reports or runs a hook
+  again, so the shim answers exit ahead of quiet, every wait asks the shim
+  (hook-only ones too), and the agent answers exit once the shim is gone,
+  the `fromLastInput` screen read included (`programExited`). A path that
+  skips any of those leaves a wait spinning on a dead terminal (#1547). A
+  missing socket is not an exit by itself: a terminal not up yet has none
+  either, and a primary lost with an earlier boot is revived in place, so
+  only an exited or failed status answers exit (`liveSocket`).
 
 ## Platform observation
 

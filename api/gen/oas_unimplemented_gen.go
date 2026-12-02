@@ -1420,7 +1420,7 @@ func (UnimplementedHandler) SaveSandboxHarnessConfigChanges(ctx context.Context,
 //
 // Writes text and named keys to the terminal, in order, the way typing into an attach does, and
 // counts as access to it. Text is delivered as a bracketed paste when the program enabled one. 409
-// for an exec with no terminal or closed input.
+// for an exec with no terminal or closed input, or whose program has exited.
 //
 // POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/input
 func (UnimplementedHandler) SendSandboxExecInput(ctx context.Context, req *SandboxExecInputBody, params SendSandboxExecInputParams) (r SendSandboxExecInputRes, _ error) {
@@ -1698,9 +1698,10 @@ func (UnimplementedHandler) UpgradeSandbox(ctx context.Context, req *UpgradeSand
 // WaitSandboxExec implements wait-sandbox-exec operation.
 //
 // Blocks until one of the given conditions holds — a named harness hook event from this terminal,
-// no output for a while, or the exec's exit — or the timeout, at most 60 seconds, passes. Every
-// answer carries resumeAfter; a caller waiting longer asks again with it as until.after, so nothing
-// recorded between two calls is missed.
+// no output for a while, or the exec's exit — or the timeout, at most 60 seconds, passes. A
+// terminal whose program has exited answers exit whatever the wait names, since nothing else can
+// hold after that. Every answer carries resumeAfter; a caller waiting longer asks again with it as
+// until.after, so nothing recorded between two calls is missed.
 //
 // POST /projects/{projectId}/sandboxes/{sandboxId}/agent/execs/{execId}/wait
 func (UnimplementedHandler) WaitSandboxExec(ctx context.Context, req *SandboxExecWaitBody, params WaitSandboxExecParams) (r WaitSandboxExecRes, _ error) {

@@ -39,6 +39,17 @@ const (
 	StatusLost     Status = "lost"
 )
 
+// Ended reports whether an exec in this status has finished for good: its
+// program exited, failed to start, or was lost with its boot. Only a relaunch
+// starts it again.
+func (s Status) Ended() bool {
+	switch s {
+	case StatusExited, StatusFailed, StatusLost:
+		return true
+	}
+	return false
+}
+
 const defaultTerm = "xterm-256color"
 
 type Exec struct {
@@ -976,9 +987,7 @@ func (m *Manager) Relaunch(ctx context.Context, req RelaunchRequest) (Exec, erro
 	if !ok {
 		return Exec{}, ErrNotFound
 	}
-	switch exec.Status {
-	case StatusExited, StatusFailed, StatusLost:
-	default:
+	if !exec.Status.Ended() {
 		return cloneExec(exec), nil
 	}
 	if len(exec.Command) == 0 {
@@ -1140,14 +1149,30 @@ var ErrNotFound = errors.New("sandbox exec not found")
 // condition rather than a transient failure to retry.
 var ErrSessionGone = errors.New("sandbox exec session is gone")
 
+// ErrExecLost reports a terminal call to a lost exec whose shim is gone: its
+// boot or its unit ended under it, so whether its program exited is not known.
+// It is an ErrSessionGone, and refused as one; but a wait does not take it for
+// an exit, because a primary terminal lost with an earlier boot is the one a
+// restarted box revives in place, under the same exec id, and a wait made
+// before the revival is a wait on the new run.
+var ErrExecLost = fmt.Errorf("%w: lost with its boot or unit", ErrSessionGone)
+
+// ErrNotUp reports a terminal call to an exec that has not ended but has no
+// shim socket yet: it is being created or relaunched. Unlike ErrSessionGone it
+// is transient, and a caller may ask again.
+var ErrNotUp = errors.New("sandbox exec terminal is not up yet")
+
+// ExecEndedMessage is the refusal of a terminal call to an exec whose program
+// has exited: from its shim during the post-exit linger, and from the agent
+// once the shim is gone, so a caller reads the same answer either side of it.
+const ExecEndedMessage = "sandbox exec has ended"
+
 // checkAttachable rejects an attach that cannot possibly connect. The shim
 // outlives its command so late attachers can replay output, so a finished exec
 // is still attachable while its socket is there; once the socket is gone the
 // dial would only burn its retry timeout and surface a bare ENOENT.
 func checkAttachable(exec Exec) error {
-	switch exec.Status {
-	case StatusExited, StatusFailed, StatusLost:
-	default:
+	if !exec.Status.Ended() {
 		// A created-but-unstarted exec has no socket yet; the dial waits for it.
 		return nil
 	}

@@ -22,7 +22,8 @@ import (
 // shim listens on, so a fake that only records the launch leaves every start
 // timing out. This binds that socket and answers the two requests the exec
 // layer makes of it — start and status — from a record it keeps, which is
-// exactly the shim's role.
+// exactly the shim's role. A terminal's screen and wait are answered too, as
+// a program that runs on.
 type Units struct {
 	Starts []execs.StartRequest
 	Stops  []string
@@ -142,6 +143,22 @@ func newFakeShim(socketPath string, record execs.Exec) (*fakeShim, error) {
 	}
 	mux.HandleFunc("/start", answer)
 	mux.HandleFunc("/status", answer)
+	// A terminal's screen is blank, and a wait on it holds until it runs out:
+	// a program that runs on and never goes quiet, reports, or exits.
+	mux.HandleFunc("/screen", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{}`))
+	})
+	mux.HandleFunc("/wait", func(w http.ResponseWriter, req *http.Request) {
+		var wait execs.ShimWait
+		_ = json.NewDecoder(req.Body).Decode(&wait)
+		select {
+		case <-req.Context().Done():
+		case <-time.After(time.Duration(wait.TimeoutSeconds) * time.Second):
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(execs.ShimWaitResult{Reason: "timeout"})
+	})
 	shim := &fakeShim{listener: listener, server: &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}}
 	go func() { _ = shim.server.Serve(listener) }()
 	return shim, nil

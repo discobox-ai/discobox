@@ -1218,7 +1218,16 @@ signer. Error output never includes exporter stderr or parse fragments.
   in the box (`pkg/agentlayer`), so every shim a wait reaches is its agent's
   own version. Exit is the shim's own `exited` signal, since
   `done` closes only after the post-exit linger, and a screen read during that
-  linger says `exited`. Meanwhile the agent watches the
+  linger says `exited`. The linger is for late attachers to replay output,
+  not to be typed into: once `exited` closes the shim refuses input with the
+  agent's own 409 for an ended exec (`execs.ExecEndedMessage`), and every
+  wait it answers ends on exit, ahead of quiet, whatever the wait named. So
+  every wait asks the shim, a hook-only one too. Once the shim is gone the
+  exec's status says why (`liveSocket`): exited or failed is answered exit
+  as well; lost (`ErrExecLost`) is refused 409, since a primary lost with an
+  earlier boot is revived in place under the same id and a wait made before
+  that is a wait on the new run; not yet ended is not up (`ErrNotUp`), also
+  409. The CLI retries the primary's 409 for a while. Meanwhile the agent watches the
   hook record for the named hook events (`store.HarnessHookSignal`,
   `FirstHarnessHookSince`, which matches the events in the query so a turn's
   end is found behind any number of tool-call hooks, and matches a name against
