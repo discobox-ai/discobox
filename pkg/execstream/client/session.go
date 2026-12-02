@@ -87,6 +87,8 @@ type Options struct {
 	SignalReady bool
 	// RequireExit requires an explicit exit code before reporting successful
 	// completion. Interactive attaches may detach; one-off commands must finish.
+	// A stream that ends without one, by closing or with an Error frame no
+	// ErrorFrame handles, ends Run with an error wrapping ErrNoExit.
 	RequireExit bool
 	// CopyInput moves stdin to the remote. It owns the policy — detach
 	// sequences, whether EOF closes the remote's stdin — which differs per
@@ -278,6 +280,12 @@ func (s *Session) Run(ctx context.Context) error {
 				_ = s.opts.Conn.Close()
 				return out
 			}
+			if IsDone(err) && s.opts.RequireExit {
+				// The input or a watcher found the stream closed. Only the
+				// output reader knows whether the exit frame came first, so it
+				// decides; it ends once the stream does.
+				continue
+			}
 			cancel()
 			_ = s.opts.Conn.Close()
 			if IsDone(err) {
@@ -311,7 +319,7 @@ func (s *Session) copyOutput() error {
 		next, err := s.opts.Conn.ReadFrame()
 		if err != nil {
 			if s.opts.RequireExit && errors.Is(err, io.EOF) {
-				return fmt.Errorf("%s ended without an exit status", s.opts.Kind)
+				return fmt.Errorf("%s: %w", s.opts.Kind, ErrNoExit)
 			}
 			return err
 		}
@@ -331,6 +339,9 @@ func (s *Session) copyOutput() error {
 			if s.opts.ErrorFrame != nil {
 				return s.opts.ErrorFrame(next.Payload)
 			}
+			if s.opts.RequireExit {
+				return fmt.Errorf("%s: %w: %q", s.opts.Kind, ErrNoExit, next.Payload)
+			}
 			return nil
 		case frame.Exit:
 			if s.opts.RequireExit {
@@ -339,7 +350,7 @@ func (s *Session) copyOutput() error {
 					return err
 				}
 				if exit.ExitCode == nil && !strings.EqualFold(exit.Status, "failed") {
-					return fmt.Errorf("%s ended without an exit status", s.opts.Kind)
+					return fmt.Errorf("%s: %w", s.opts.Kind, ErrNoExit)
 				}
 			}
 			return ExitErrorFromPayload(s.opts.Kind, next.Payload)
@@ -449,6 +460,10 @@ var interruptStall = time.Second
 // answering: interrupts that demonstrably never reached the remote process end
 // the attach locally instead of vanishing into the stream.
 var ErrInterrupted = errors.New("interrupted: the remote stopped responding")
+
+// ErrNoExit is a RequireExit stream that ended without the remote's exit
+// status: the stream was cut, and the remote may still be running.
+var ErrNoExit = errors.New("the stream ended without an exit status")
 
 // interruptRun is the current run of interrupts the remote has not answered.
 type interruptRun struct {
