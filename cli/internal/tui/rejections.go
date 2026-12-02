@@ -15,15 +15,12 @@ import (
 // exactly like Discobox failing to deliver a credential — the variable is set,
 // the request went out, something on the other side said no — and the most
 // useful sentence anybody can be handed is which credential was refused, and
-// where. The second job is the remedy, and there are two. A harness's shared
-// login is replaced the way it was made (ADR 26-11-02-152): sign in again with
-// the harness's own login inside a discobox, and save that box's harness
-// change, which replaces the refused login in place for every box on the
-// harness. Any other secret is replaced by giving it a new value out here.
+// where. The second job is the remedy, where there is one. A harness's shared
+// login has none this window can start (ADR 26-12-01-379 §5): the band warns,
+// and the person dismisses it. Any other secret is replaced by giving it a new
+// value out here, and its band opens that secret's card.
 //
-// The remedy names a fresh discobox, not the one the refusal showed in: a box
-// can provoke a refusal, and a login typed into it is readable there. And the
-// refusal is never taken down by a change the box reports (bannerWanted).
+// The refusal is never taken down by a change the box reports (bannerWanted).
 //
 // It outranks every other band, including a credential request (see
 // bannerKind), because an agent that has just taken a 401 asks for a credential
@@ -46,7 +43,7 @@ type secretRejectionsLoadedMsg struct {
 }
 
 // rejectionRemedyMsg carries what a press needs to act: the secret to
-// replace. A harness's login needs nothing read to say how to replace it.
+// replace.
 type rejectionRemedyMsg struct {
 	rejection SecretRejection
 	secret    *Secret
@@ -162,7 +159,13 @@ func (m *Model) viewRejectedBanner(width int) string {
 	if waiting := len(m.pendingFor(box)); waiting > 0 {
 		subject += st.attentionHint.Render("  ·  " + plural(waiting, "request", "requests") + " waiting behind it")
 	}
-	call := bannerChip(st, rejectionCall(rejection), colAlertChip)
+	// A harness's refused login is a warning with nothing to press, so it has
+	// no call, and the key it names is the one that does something to it: the
+	// dismiss, beside the ✕ that is the same thing.
+	if rejection.harnessOwned() {
+		return bannerRow(st, alertPalette, width, subject, "", m.leader()+" "+bannerDismissKey, 0)
+	}
+	call := bannerChip(st, "click to replace it on this machine", colAlertChip)
 	return bannerRow(st, alertPalette, width, subject, call, m.leader()+" "+rejectedKey, 0)
 }
 
@@ -180,33 +183,19 @@ func rejectionHeadline(rejection SecretRejection) string {
 	return rejection.name() + " refused"
 }
 
-// rejectionCall is what pressing the band does, in the words of the gesture
-// rather than of a button, so the sentence still says it with no color to draw
-// a chip with.
+// openRejectedRemedy answers a press on the band: the refused secret's card,
+// over the workspace, ending back on the discobox you were watching.
 //
-// A harness's login is replaced in the box, so its call says how; any other
-// secret is replaced out here, and its call says that.
-func rejectionCall(rejection SecretRejection) string {
-	if rejection.harnessOwned() {
-		return "click to sign in again"
-	}
-	return "click to replace it on this machine"
-}
-
-// openRejectedRemedy answers a press on the band: how to sign in again for a
-// harness's shared login, and the secret's card for anything else.
-//
-// Both open over the workspace rather than taking you to another screen, and
-// both end back on the discobox you were watching: the session you were in the
-// middle of is still there when it is done.
+// A harness's refused login has no remedy here (ADR 26-12-01-379 §5): its band
+// is not pressed (bannerSpan.inert), the palette's command is off, and its key
+// opens nothing and says so on the status line.
 func (m *Model) openRejectedRemedy(box Sandbox) tea.Cmd {
 	rejection, ok := m.shownRejection(box)
 	if !ok {
 		return m.report(false, "nothing refused on this discobox")
 	}
 	if rejection.harnessOwned() {
-		m.dialog = signInAgainDialog(rejection)
-		return nil
+		return m.report(false, "%s", m.rejectionNoRemedy(rejection))
 	}
 	m.busy = "reading " + rejection.name() + "…"
 	// The credential's own server, not the one the header names: the fix goes
@@ -226,22 +215,10 @@ func (m *Model) openRejectedRemedy(box Sandbox) tea.Cmd {
 	}
 }
 
-// signInAgainDialog says how a harness's refused shared login is replaced:
-// in a discobox, by the harness's own sign-in, and then saved. It is a message
-// rather than an action because the action is the person's, in the terminal
-// behind it.
-func signInAgainDialog(rejection SecretRejection) *dialog {
-	name := rejection.HarnessConfigName
-	if name == "" {
-		name = "the harness"
-	}
-	body := name + "'s shared login was refused, and could not be renewed. Every discobox on " + name + " uses it.\n\n" +
-		"Sign in again in a new discobox on " + name + ", the way " + name + " signs in anywhere — its own login command, in its terminal. " +
-		"A login typed in a box can be read by the code running there, so use one whose code you trust rather than the box this refusal showed in.\n\n" +
-		"The new login shows up as a harness change on that box: save it, and it replaces the refused login for every discobox on " + name + ". " +
-		"Saving also shares the box's changed settings files, which can run commands in every discobox on " + name + ": read the review before you save."
-	d := &dialog{kind: dlgMessage, title: name + " sign-in refused", body: body}
-	return d
+// rejectionNoRemedy says why a harness's refused login opens nothing, and the
+// one thing to do about the band: dismiss it.
+func (m *Model) rejectionNoRemedy(rejection SecretRejection) string {
+	return rejection.HarnessConfigName + " sign-in refused: nothing to open here; dismiss it with its ✕ or " + m.leader() + " " + bannerDismissKey
 }
 
 // rejectionRemedy opens whichever remedy came back.

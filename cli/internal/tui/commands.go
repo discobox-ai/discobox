@@ -207,12 +207,14 @@ func (m *Model) consoleCommands(box *Sandbox) []consoleCommand {
 			c.why = "nothing waiting on this discobox"
 			c.prefixKeys = []string{credentialsLeaderKey}
 		case "rejections":
+			c.enabled, c.why = false, "nothing refused on this discobox"
 			if box != nil {
-				_, c.enabled = m.shownRejection(*box)
-			} else {
-				c.enabled = false
+				if rejection, ok := m.shownRejection(*box); ok && rejection.harnessOwned() {
+					c.why = m.rejectionNoRemedy(rejection)
+				} else {
+					c.enabled = ok
+				}
 			}
-			c.why = "nothing refused on this discobox"
 		case "services":
 			c.prefixKeys = []string{paneServicesKey, paneServicesMenuKey}
 		case "all":

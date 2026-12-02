@@ -38,6 +38,13 @@
   One that only points at something — a row — must not, or the row's text stops
   being selectable.
 
+- **A control that loses its action stops being a control everywhere it is
+  reached**: its press stops taking the gesture, its palette command turns off
+  with a reason, and a key bound to it says why it did nothing. Taking only the
+  label away leaves a band that swallows clicks and blocks selecting its own
+  text, and a command offered as enabled that does nothing
+  (`bannerSpan.inert`, the refused harness login).
+
 ## Selection
 
 - **Everything on screen is inside the frame `paintChrome` is handed.** The

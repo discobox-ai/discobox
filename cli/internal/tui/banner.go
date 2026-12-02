@@ -76,6 +76,10 @@ type bannerSpan struct {
 	// when no button was drawn.
 	closeStart, closeEnd int
 	live                 bool
+	// inert is a band with nothing to open: a harness's refused login (ADR
+	// 26-12-01-379 §5). Only its ✕ answers a press; the rest of it is text,
+	// left to the chrome's selection like any other.
+	inert bool
 }
 
 // bannerKinds is every band, in the order of precedence bannerKind states.
@@ -331,6 +335,8 @@ func (m *Model) viewBanner(width int) string {
 	switch kind {
 	case bannerRejected:
 		row = m.viewRejectedBanner(width)
+		rejection, ok := m.shownRejection(m.currentBox())
+		m.banner.inert = ok && rejection.harnessOwned()
 	case bannerHarnessChanges:
 		row = m.viewHarnessChangesBanner(width)
 	case bannerCredential:
@@ -351,7 +357,8 @@ func (m *Model) viewBanner(width int) string {
 //
 // It dispatches on what was drawn rather than on what the model would draw now.
 // Each band opens the question or remedy it is about, because answering it is
-// the dialog.
+// the dialog. An inert band is never pressed: focusChromeAt leaves it to the
+// selection.
 func (m *Model) pressBanner() tea.Cmd {
 	switch m.banner.kind {
 	case bannerRejected:

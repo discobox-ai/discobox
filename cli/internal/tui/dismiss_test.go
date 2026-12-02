@@ -6,6 +6,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -201,20 +202,22 @@ func TestTheLeaderKeyDismissesTheBand(t *testing.T) {
 	})
 }
 
-// The refusal's key, pressed in the pane, opens its remedy: for a harness's
-// shared login, the dialog saying to sign in again in the box.
+// The refusal's key, pressed in the pane, opens its remedy: for a refused
+// secret, the card that replaces its value.
 func TestTheRefusalKeyOpensItsRemedyFromAPane(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		boxes := testSandboxes()
-		boxes[0].HarnessID = harnessRejection().HarnessConfigID
+		rejection := secretRejection()
+		rejection.SandboxID = boxes[0].ID
 		ds := newFakeSource(boxes...)
-		ds.rejections = []SecretRejection{harnessRejection()}
+		ds.rejections = []SecretRejection{rejection}
+		ds.projectSecrets = []Secret{{ID: rejection.SecretID, Name: rejection.SecretName, Type: "token"}}
 		d, m, _ := openWorkspace(t, ds, "enter")
 		d.wait("the refusal band", func() bool { return m.bannerShowing() == bannerRejected })
 		d.key("ctrl+a")
 		d.key(rejectedKey)
-		d.wait("the remedy", func() bool { return m.dialog != nil })
+		d.wait("the secret's card", func() bool { return m.dialog != nil && strings.Contains(m.dialog.title, rejection.SecretName) })
 	})
 }
 
@@ -281,5 +284,36 @@ func TestTheDismissButtonIsOnlyItsCells(t *testing.T) {
 		if m.bannerCloseAt(m.banner.closeEnd+1, y) || !m.bannerAt(m.banner.closeEnd+1, y) {
 			t.Fatal("the cell right of the button should press the band, not dismiss it")
 		}
+	})
+}
+
+// A harness's refused login has nothing to open, so its band is not a button:
+// a click on it opens nothing and is left to the chrome's selection, so the
+// band's text — the refused host — can be selected. Its ✕ still dismisses.
+func TestTheRefusedHarnessBandIsTextToSelect(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		boxes := testSandboxes()
+		boxes[0].HarnessID = harnessRejection().HarnessConfigID
+		ds := newFakeSource(boxes...)
+		ds.rejections = []SecretRejection{harnessRejection()}
+		d, m, _ := openWorkspace(t, ds, "enter")
+		d.wait("the refusal band drawn", func() bool { return m.banner.live && m.banner.kind == bannerRejected })
+		if !m.banner.inert {
+			t.Fatal("a harness's refused login was drawn as a band to press")
+		}
+
+		x, y := m.banner.start+1, m.banner.rows[0]
+		d.windowMouse(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+		if !m.chromeCapture {
+			t.Fatal("the click on the band did not reach the chrome's selection")
+		}
+		d.windowMouse(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft})
+		if m.dialog != nil {
+			t.Fatalf("dialog = %s, want nothing opened by a click on the band", describe(m.dialog))
+		}
+
+		clickWindow(d, m.banner.closeStart, y)
+		d.wait("the band dismissed", func() bool { return m.bannerShowing() == bannerNone })
 	})
 }

@@ -1351,12 +1351,13 @@ func (m *Model) focusChromeAt(x, y int) (tea.Cmd, bool) {
 	// is drawn over nothing else, and it is the one thing on this screen that
 	// is asking to be pressed. It owns the gesture rather than falling through
 	// to the chrome's selection — a bar you click to answer a question must
-	// not also start a drag-select of its own text.
+	// not also start a drag-select of its own text. An inert band has nothing
+	// to answer, so only its ✕ is a button and its text stays selectable.
 	// Its dismiss button first, since it is inside the band.
 	if m.bannerCloseAt(x, y) {
 		return m.dismissBanner(), true
 	}
-	if m.bannerAt(x, y) {
+	if m.bannerAt(x, y) && !m.banner.inert {
 		return m.pressBanner(), true
 	}
 	if span, ok := m.buttonAt(x, y); ok {
