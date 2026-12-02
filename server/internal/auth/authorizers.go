@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/discobox-ai/discobox/proxy/egress"
+	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
@@ -351,7 +352,20 @@ func (a SandboxRoleAuthorizer) AuthorizeChild(ctx context.Context, principal Pri
 		return false, authorizationError{status: http.StatusNotFound, err: errors.New("sandbox not found")}
 	}
 	if target.ID == caller.ID || target.ParentSandboxID == nil || *target.ParentSandboxID != caller.ID {
-		return false, authorizationError{status: http.StatusForbidden, err: errors.New("direct parent permission required: this discobox is not currently led by the caller; creating it does not retain authority after release")}
+		refusal := fmt.Sprintf("direct parent permission required: discobox %s is not currently led by the caller, and creating it does not retain authority after release", target.ID)
+		// Name the way to gain that authority, an adoption request a person
+		// approves (ADR 26-11-03-970), only when the store's adoption rules
+		// would accept one; otherwise say why they would not. The answer is
+		// advice read without a lock, so any other error (an ancestor purged
+		// mid-walk) leaves the refusal as it is rather than failing it.
+		var notAdoptable apperrors.StatusError
+		switch err := primary.CheckAdoption(ctx, principal.ProjectID, caller.ID, target.ID); {
+		case err == nil:
+			refusal += fmt.Sprintf("; to lead it, run `discobox adopt %s --reason '<why>'` from the calling discobox and have a person approve the request in the console's inbox", target.ID)
+		case errors.As(err, &notAdoptable):
+			refusal += "; it cannot be adopted: " + notAdoptable.Message
+		}
+		return false, authorizationError{status: http.StatusForbidden, err: errors.New(refusal)}
 	}
 	if write {
 		outer, err := primary.EffectiveSandboxEgress(ctx, caller)

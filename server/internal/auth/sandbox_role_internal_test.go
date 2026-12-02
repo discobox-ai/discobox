@@ -463,6 +463,44 @@ func TestAdoptionAwayRevokesCreatorAndRestrictedParentCanRelease(t *testing.T) {
 	}
 }
 
+// A discobox refused a box it does not lead is told how to lead it: an
+// adoption request a person approves in the console (ADR 26-11-03-970). When
+// the adoption rules would refuse that request — the box itself, or one of
+// its own leads — it is told why instead, and not told to adopt.
+func TestSandboxRoleRefusalNamesAdoption(t *testing.T) {
+	authorizer := SandboxRoleAuthorizer{Store: roleStore(t)}
+	refusal := func(caller Principal, sandboxID string) string {
+		t.Helper()
+		ok, err := authorizer.AuthorizeChild(context.Background(), caller, sandboxID, false, "read")
+		var status interface{ StatusCode() int }
+		if ok || !errors.As(err, &status) || status.StatusCode() != http.StatusForbidden {
+			t.Fatalf("%s on %s: ok = %v, err = %v; want a 403", caller.SandboxID, sandboxID, ok, err)
+		}
+		return err.Error()
+	}
+	for _, target := range []string{"sbx-persons", "sbx-github-api"} {
+		msg := refusal(roleLead, target)
+		for _, want := range []string{"direct parent permission required", "discobox adopt " + target + " --reason", "console's inbox"} {
+			if !strings.Contains(msg, want) {
+				t.Fatalf("refusal for %s = %q, want it to contain %q", target, msg, want)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		caller Principal
+		target string
+		why    string
+	}{
+		{roleLead, "sbx-lead", "cannot adopt itself"},
+		{roleWorker, "sbx-lead", "would create a cycle"},
+	} {
+		msg := refusal(tc.caller, tc.target)
+		if strings.Contains(msg, "discobox adopt") || !strings.Contains(msg, "cannot be adopted: ") || !strings.Contains(msg, tc.why) {
+			t.Fatalf("refusal of %s on %s = %q, want why it cannot be adopted (%q) and no `discobox adopt`", tc.caller.SandboxID, tc.target, msg, tc.why)
+		}
+	}
+}
+
 func TestSandboxRoleAddressesOnlyLedBindingTargets(t *testing.T) {
 	checkRole(t, []roleCase{
 		{"grant to child", roleLead, http.MethodPost, "/projects/default/sandboxes/sbx-worker/secret-bindings", 200},

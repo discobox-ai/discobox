@@ -12,12 +12,19 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// checkAdoptionTx reads under the project's lock. Every parent writer takes
-// that lock, so the ancestor walk and a following write are indivisible.
-func checkAdoptionTx(tx *gorm.DB, projectID, requesterID, childID string) (*model.Sandbox, error) {
+// checkAdoptionTx holds the adoption rules. A filer or approver calls it
+// under the project's lock with lockRows set, locking the requester and child
+// rows in ID order: every parent writer takes that lock, so the ancestor walk
+// and a following write are indivisible. CheckAdoption calls it with neither,
+// so its answer locks nothing and decides nothing.
+func checkAdoptionTx(tx *gorm.DB, projectID, requesterID, childID string, lockRows bool) (*model.Sandbox, error) {
 	conflict := func(message string) error { return apperrors.NewStatusError(http.StatusConflict, message) }
+	query := tx
+	if lockRows {
+		query = tx.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
 	var targets []model.Sandbox
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ? AND id IN ?", projectID, []string{requesterID, childID}).Order("id ASC").Find(&targets).Error; err != nil {
+	if err := query.Where("project_id = ? AND id IN ?", projectID, []string{requesterID, childID}).Order("id ASC").Find(&targets).Error; err != nil {
 		return nil, err
 	}
 	var requester, child *model.Sandbox
@@ -68,12 +75,26 @@ func checkAdoptionTx(tx *gorm.DB, projectID, requesterID, childID string) (*mode
 	return child, nil
 }
 
+// CheckAdoption answers whether requesterID could file an adoption request for
+// childID now, by the same rules CreateAdoptionRequest applies: nil when it
+// could, the 409 that request would get when it could not. It reads without a
+// transaction or any lock, from the read store it is called on, so its answer
+// is advice, not a reservation; the request itself checks again under lock.
+func (s *Store) CheckAdoption(ctx context.Context, projectID, requesterID, childID string) error {
+	read, err := s.getRead(ctx)
+	if err != nil {
+		return err
+	}
+	_, err = checkAdoptionTx(read, projectID, requesterID, childID, false)
+	return err
+}
+
 func (s *Store) CreateAdoptionRequest(ctx context.Context, req *model.AdoptionRequest) error {
 	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
 		if err := lockProject(tx, req.ProjectID); err != nil {
 			return err
 		}
-		if _, err := checkAdoptionTx(tx, req.ProjectID, req.RequesterSandboxID, req.ChildSandboxID); err != nil {
+		if _, err := checkAdoptionTx(tx, req.ProjectID, req.RequesterSandboxID, req.ChildSandboxID, true); err != nil {
 			return err
 		}
 		var existing model.AdoptionRequest
@@ -128,7 +149,7 @@ func (s *Store) DecideAdoptionRequest(ctx context.Context, projectID, requestID,
 			return apperrors.NewStatusError(http.StatusConflict, "adoption request is already answered")
 		}
 		if approve {
-			child, err := checkAdoptionTx(tx, projectID, req.RequesterSandboxID, req.ChildSandboxID)
+			child, err := checkAdoptionTx(tx, projectID, req.RequesterSandboxID, req.ChildSandboxID, true)
 			if err != nil {
 				return err
 			}
