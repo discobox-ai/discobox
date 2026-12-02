@@ -536,6 +536,12 @@ func sandboxRuntimeToAPI(sandbox *model.Sandbox, basis SandboxUpgradeBasis) (ser
 		}
 		runtime.PowerDown = converted
 	}
+	if restart := sandbox.CurrentPoolRestart(); restart != nil {
+		runtime.PoolRestart = serverapi.NewOptSandboxPoolRestart(serverapi.SandboxPoolRestart{
+			At:     restart.At,
+			Reason: restart.Reason,
+		})
+	}
 	if len(sandbox.AgentStatus) > 0 {
 		status := sandbox.AgentStatus
 		if sandbox.HarnessChangeID != "" && sandbox.HarnessConfigID != nil {

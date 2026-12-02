@@ -75,12 +75,13 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   transaction's `sandboxEventBatch` (`sandboxChanged`, `sandboxDeleted`):
   `CreateSandbox`, `UpdateSandbox`, `ApplySandboxStateReports` (every row it
   writes), `UpdateSandboxAgentStatus`, `UpdateSandboxMeta`, `DeleteSandbox`,
-  and the `power_down` writers (`CancelSandboxWakeTx`,
+  the `power_down` writers (`CancelSandboxWakeTx`,
   `CompleteSandboxSuspendTx`, `RecordSandboxPowerDownIfEpoch`; see the wake
-  columns under Field Ownership).
+  columns under Field Ownership), and `RecordPoolRestart`, the
+  `pool_restart` writer.
   One called outside a transaction opens one (`inSandboxTx`). A new writer of
   `desired_state`, `state`, `runtime_state`, `agent_status`, `tags`,
-  `meta_name` or `power_down` must do the same. An event's `name` is
+  `meta_name`, `power_down` or `pool_restart` must do the same. An event's `name` is
   `Sandbox.ListedName` of the row (its meta name, else its primary terminal's
   window title, else its handle; [ADR 26-12-01-572](../../../docs/adr/26-12-01-572-an-event-names-a-box-as-its-listing-does.md)),
   and its `handle` the `name` column, so a rename or a retitle that changes
@@ -92,7 +93,9 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   appearance, replacement and clearing produce updates with otherwise identical
   state. Absence clears the previous snapshot's message. `powerDownReason` is
   `Sandbox.CurrentPowerDown`: the recorded power-down, only while the sandbox
-  is present and stopping, stopped or suspended. Startup backfill appends
+  is present and stopping, stopped or suspended. `poolRestart` is
+  `Sandbox.CurrentPoolRestart`: the recorded pool restart, only while the
+  sandbox is present and stopping, stopped or suspended. Startup backfill appends
   current snapshots where old JSON lacks the recorded message, retaining history
   and sequence numbers.
 - An event also carries what raises a console band on the sandbox
@@ -230,6 +233,14 @@ save silently replays a stale value.
   its desired state is `deleted`, and `UpdateSandbox` omits it
   (`sandboxDeleteErrorColumns`): the reconcile that failed holds a copy read
   before it wrote.
+- A sandbox's `pool_restart`, the pool restart that stopped it
+  ([ADR 26-12-02-200](../../../docs/adr/26-12-02-200-a-pool-restart-that-stops-boxes-is-recorded-and-each-box-says-why-it-stopped.md)
+  §3), is written by `RecordPoolRestart` alone, with the pool's
+  `last_restart`, so `UpdateSandbox` omits it (`sandboxPoolRestartColumn`).
+  `ApplySandboxStateReports` clears it on a report that observes the box
+  `running` and is a transition or was made at or after the restart began:
+  the restart is recorded when the repair returns, which can be after the
+  new agent already reported the box running again.
 - A sandbox's `event_seq` is written by the event recorder alone, and
   `UpdateSandbox` omits it (`sandboxEventSeqColumn`): a row saved back from a
   copy read before an event would point it at an older one.
@@ -240,7 +251,9 @@ save silently replays a stale value.
   key alone; `RecordPoolHost`, the provider's runtime state, host
   credential and pool machine size alone, while its reconcile still runs, with no generation
   guard, so new intent is written without them:
-  `UpdatePoolIntentWithGeneration`), the agent (`UpdatePoolStatus`) and the reconciler; see
+  `UpdatePoolIntentWithGeneration`), the agent (`UpdatePoolStatus`), the reconciler, and
+  `RecordPoolRestart` (`last_restart` alone, which `UpdatePoolWithGeneration` and the intent
+  writer leave out); see
   [`resources/pools/DESIGN.md`](../resources/pools/DESIGN.md).
 
 When a new field gains a second writer, narrow the write rather than relying on

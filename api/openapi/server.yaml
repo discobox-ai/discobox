@@ -2420,6 +2420,8 @@ components:
                 harnessChanges:
                     $ref: '#/components/schemas/SandboxEventHarnessChanges'
                     description: The harness change the sandbox offers to save. Present only while runtimeState is running. It says a candidate is offered, not that it differs from the stored harness config; reading the sandbox's harness changes says that.
+                poolRestart:
+                    $ref: '#/components/schemas/SandboxPoolRestart'
             required:
                 - projectId
                 - sandboxId
@@ -3681,6 +3683,8 @@ components:
                     type: boolean
                 hostCredential:
                     $ref: '#/components/schemas/PoolHostCredential'
+                lastRestart:
+                    $ref: '#/components/schemas/PoolRestart'
                 provisionProgress:
                     $ref: '#/components/schemas/PoolProvisionProgress'
                 provisionProgressAt:
@@ -5414,6 +5418,51 @@ components:
                 - reason
                 - at
             type: object
+        SandboxPoolRestart:
+            additionalProperties: false
+            description: |-
+                A restart of the sandbox's pool's host that stopped it: the pool's VM stopped
+                answering, or was gone, and was replaced, losing every process in the sandbox.
+                Nothing starts it again; it starts as any stopped sandbox does, when something
+                uses it. Replaced by the pool's next restart, and cleared once the sandbox is
+                observed running again. Present only while the sandbox is stopping, stopped or
+                suspended. It changes no state: the sandbox reads stopped because its container is.
+            properties:
+                at:
+                    description: When the restart began.
+                    format: date-time
+                    type: string
+                reason:
+                    description: What the pool's provider found wrong with its host, in its own fixed words.
+                    type: string
+            required:
+                - at
+                - reason
+            type: object
+        PoolRestart:
+            additionalProperties: true
+            description: |-
+                The last restart of a pool's host that stopped the discoboxes it runs: when, why,
+                and which discoboxes it stopped. Kept until the next such restart; a pool that
+                came back reads active with it set.
+            properties:
+                at:
+                    description: When the restart began.
+                    format: date-time
+                    type: string
+                reason:
+                    description: Why the pool's host was restarted, as the server observed it.
+                    type: string
+                sandboxIds:
+                    description: The discoboxes that were starting, running, stopping or suspended when it began, which it stopped.
+                    items:
+                        type: string
+                    type: array
+            required:
+                - at
+                - reason
+                - sandboxIds
+            type: object
         SandboxAutomaticRepair:
             additionalProperties: false
             description: |-
@@ -5673,6 +5722,8 @@ components:
                     "$ref": "#/components/schemas/SandboxAutomaticRepair"
                 powerDown:
                     "$ref": "#/components/schemas/SandboxPowerDown"
+                poolRestart:
+                    "$ref": "#/components/schemas/SandboxPoolRestart"
             required:
                 - desiredState
                 - state

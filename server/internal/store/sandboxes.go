@@ -539,6 +539,11 @@ const sandboxDiscoboxAPIColumn = "discobox_api"
 // beside its own, which AttachSandboxHarnessConfig alone writes.
 const sandboxAttachedHarnessColumn = "attached_harness_config_ids"
 
+// sandboxPoolRestartColumn is the pool restart that stopped the sandbox
+// (ADR 26-12-02-200 §3), which RecordPoolRestart writes and the state reports
+// clear: a whole-row save of a copy read before a restart would drop it.
+const sandboxPoolRestartColumn = "pool_restart"
+
 // sandboxEventSeqColumn is the sandbox's latest event, which the event
 // recorder alone writes (ADR 26-10-29-316 §2): a row saved back from a copy
 // read before an event would point it at an older one.
@@ -550,7 +555,7 @@ const sandboxEventSeqColumn = "event_seq"
 var sandboxDeleteErrorColumns = []string{"delete_error", "delete_error_at"}
 
 // sandboxOmittedColumns is what UpdateSandbox never writes.
-var sandboxOmittedColumns = append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxEventSeqColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create")
+var sandboxOmittedColumns = append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create")
 
 // RecordSandboxDeleteError records why an attempt to remove a sandbox being
 // deleted failed, and when (ADR 26-12-05-146 §1). It is outside the
