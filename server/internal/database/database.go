@@ -81,6 +81,17 @@ func (db *DB) CurrentRead() *gorm.DB {
 // recreated into the current single-database schema before running this server.
 func (db *DB) Migrate(ctx context.Context) error {
 	write := db.Write.WithContext(ctx)
+	// Asked before anything creates a table: whether the database is one from
+	// before this start, whose switch to incremental auto-vacuum is logged
+	// (reclaimSQLiteFreePages).
+	vacuums := store.VacuumsSQLite(write)
+	existed := false
+	if vacuums {
+		var err error
+		if existed, err = sqliteHasTables(write); err != nil {
+			return err
+		}
+	}
 	// Runs before AutoMigrate, unlike every other step here: it clears the way
 	// for a unique index AutoMigrate is about to create, and creating that
 	// index is what fails on duplicate data.
@@ -130,6 +141,11 @@ func (db *DB) Migrate(ctx context.Context) error {
 	// Before AutoMigrate: the use index's condition narrowed to plain
 	// bindings, and AutoMigrate leaves an index of a known name as it is.
 	if err := dropRetiredPlainUseIndex(write); err != nil {
+		return err
+	}
+	// Before AutoMigrate, which would leave the column behind a model that no
+	// longer names it.
+	if err := moveSandboxSkillsToTable(write); err != nil {
 		return err
 	}
 	backfillPoolKinds := addsImageKindColumn(write, &model.Pool{})
@@ -256,9 +272,16 @@ func (db *DB) Migrate(ctx context.Context) error {
 	if err := rekeySandboxOrigins(write); err != nil {
 		return err
 	}
-	// Last, so the state each sandbox's first event reports is what the steps
-	// above left.
-	return store.BackfillSandboxEvents(write)
+	// Last but one, so the state each sandbox's first event reports is what
+	// the steps above left.
+	if err := store.BackfillSandboxEvents(write); err != nil {
+		return err
+	}
+	// Last, so it gives back what every step above freed.
+	if vacuums {
+		return reclaimSQLiteFreePages(write, existed)
+	}
+	return nil
 }
 
 // dropHarnessImageColumns drops the harness_configs columns a harness kept

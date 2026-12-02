@@ -29,7 +29,9 @@ handles are backed by pools it owns; `Close` releases them and is nil-safe.
 Driver-specific setup belongs to `gormdb`, not here: for SQLite that means
 WAL/foreign-key pragmas, a single-connection write pool, and a read-only read
 pool (in-memory databases share the write pool); Postgres gets a separate read
-pool only when a read DSN is set. The server passes the opened handles to
+pool only when a read DSN is set. SQLite's `auto_vacuum` mode is the
+exception: an existing file changes it only by a `VACUUM`, which makes it an
+upgrade step, `Migrate`'s (below). The server passes the opened handles to
 `internal/store`. `cmd/discobox-secret-dump` opens the same database the same
 way, for reading.
 
@@ -165,12 +167,35 @@ by what it is looking for and is idempotent:
    and adoption requests of a sandbox that is archived, being deleted or gone
    (`denyOrphanedSandboxRequests`), re-keying every sandbox
    origin to where its source came from (`rekeySandboxOrigins`, ADR 0111 §4),
-   and, last, a `sandbox.updated` event for every sandbox that has none or
+   then a `sandbox.updated` event for every sandbox that has none or
    whose latest event differs from the store's projection
    (`store.BackfillSandboxEvents`, ADR 26-10-29-316, 26-11-01-560 §2), so the
    event stream's current state covers sandboxes from before it, and fields
    added to the event since. The projection is the
    store's, so the step calls it rather than writing rows of its own.
+4. Last, on a database the `sqlite` driver opened (`store.VacuumsSQLite`,
+   which the event prune asks too), freed pages are given back
+   (`reclaimSQLiteFreePages`, ADR 26-12-02-624 §3). The first start switches
+   the file to `auto_vacuum = INCREMENTAL` with one `VACUUM`, the only way a
+   file whose first page is written changes mode: a new database's too, since
+   the WAL journal mode `gormdb` sets at open writes it. On a database from
+   before, that rewrites the live data and copies it back through the WAL,
+   needs free disk of up to twice the database's size, and is logged; the WAL
+   is truncated after. A `VACUUM` that fails is logged and the start goes on,
+   and the next start tries again. Every later start runs `PRAGMA
+   incremental_vacuum` to its end (`store.IncrementalVacuum`); the event prune
+   runs it too, after removing anything. A Turso database, local or synced,
+   opens through a driver of its own and is left alone.
+
+A sandbox's create-time skills were a column of `sandboxes` until ADR
+26-12-02-624 moved them into `sandbox_skills`, one row a sandbox with skills:
+SQLite rewrites a whole record that changes size, so every write to the
+sandbox rewrote them. `moveSandboxSkillsToTable` runs before `AutoMigrate`,
+while the column exists: one statement copies the stored skills as they are,
+keeping a row already there, and `skill_names` is filled in where it was never
+recorded, since a read loads skills only for a sandbox that names some. Skills
+that do not decode are logged and left without names, never failing the
+start. Then the column is dropped.
 
 The platform columns (ADR 0145 §1) are added by `AutoMigrate` and deliberately
 not backfilled: a guess is wrong for a pool of another architecture, and a
