@@ -1,6 +1,6 @@
 # 26-11-01-560 — `discobox-box` watches other boxes through the sandbox event stream
 
-- **Status**: Accepted (§2 amended with `errorMessage` by [26-11-07-519](26-11-07-519-a-running-box-keeps-its-reconcile-failure-as-a-warning.md); §4 amended by [26-12-01-572](26-12-01-572-an-event-names-a-box-as-its-listing-does.md): the monitor calls a box by its name)
+- **Status**: Accepted (§2 amended with `errorMessage` by [26-11-07-519](26-11-07-519-a-running-box-keeps-its-reconcile-failure-as-a-warning.md); §4 amended by [26-12-01-572](26-12-01-572-an-event-names-a-box-as-its-listing-does.md): the monitor calls a box by its name; §1's ground that a box's stream carries only what `list-sandboxes` shows it, and §3's "secret requests are not on the stream", amended by [26-12-02-358](26-12-02-358-the-sandbox-event-stream-carries-what-raises-a-console-band.md): a box's stream carries its peers' pending approval IDs and kinds and their harness changes, not their refusals)
 - Creator-scoped authority superseded by [26-11-03-970-a-discobox-adopts-another-as-its-child-when-a-person-approves](26-11-03-970-a-discobox-adopts-another-as-its-child-when-a-person-approves.md): read the parent instead of the creator.
 - **Date**: 2026-11-01
 - **Amends**:
