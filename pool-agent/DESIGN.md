@@ -731,8 +731,16 @@ remote by host and path, a client's checkout by its directory) with git's
 stage, object counts and bytes. Restating is what keeps the phase current: a
 full clone of a large remote is minutes, and one report as the wait began
 would age out of what a client counts as current long before it ends (#138).
-The wait ends, however it ends, on the bare phase: the record is never cleared,
+The wait ends, however it ends, on a bare phase: the record is never cleared,
 and a CLI that predates clone progress cannot decode one carrying it (ADR 0118).
+A wait that settled every source ends on `waiting_for_agent`: the source step is
+over, and a box still provisioning itself after it is waiting on its own agent;
+a new phase value would be refused by an older CLI, which validates the record
+against its enum (#1881). A wait that failed or ran out of time stopped on a
+source, and ends on `materializing_source`. Only a
+running sandbox with a source left to settle reports `materializing_source` at
+all (`settleSources`): a box with none, or whose sources were settled before,
+keeps the boot's phase.
 
 Waiting for the sandbox agent is the last phase this agent can see. What happens
 after it is the sandbox agent's own boot, which reports on no channel this one

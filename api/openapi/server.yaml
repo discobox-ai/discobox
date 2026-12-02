@@ -7106,7 +7106,9 @@ components:
                 observation and never a state: it decides nothing, and it is history the moment the
                 phase ends. pulling_image carries image byte counts. fetching_source reports the
                 pool fetching a remote into its cache; materializing_source reports the sandbox
-                checking out a source. Both Git phases carry clone progress.
+                checking out a source. Both Git phases carry clone progress. waiting_for_agent
+                reports the sandbox coming up: its agent starting, and after its sources are
+                checked out, the sandbox finishing its own provisioning.
             enum:
                 - pulling_image
                 - preparing_volumes

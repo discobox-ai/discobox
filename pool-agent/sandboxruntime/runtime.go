@@ -625,7 +625,6 @@ func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapi
 			// after the container was created and parked. This create is that
 			// resume, so settle those sources rather than returning a sandbox
 			// whose workspace is still empty.
-			r.publishSandboxPhase(ctx, sandboxID, PhaseMaterializingSource)
 			rebuild, err := r.settleSources(ctx, existing, req)
 			if err != nil {
 				return nil, err
@@ -895,7 +894,6 @@ func (r *DockerSandboxRuntime) buildSandboxContainer(ctx context.Context, sandbo
 	if err != nil {
 		return nil, false, err
 	}
-	r.publishSandboxPhase(ctx, sandboxID, PhaseMaterializingSource)
 	rebuild, err := r.settleSources(ctx, sb, req)
 	if err != nil || rebuild {
 		return sb, rebuild, err

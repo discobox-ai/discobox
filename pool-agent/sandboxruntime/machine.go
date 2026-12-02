@@ -583,7 +583,6 @@ func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerap
 // project layer settling read.
 func (r *MachineSandboxRuntime) resumeCreate(ctx context.Context, existing *Sandbox, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, bool, error) {
 	sandboxID := existing.SandboxID
-	r.publishSandboxPhase(ctx, sandboxID, PhaseMaterializingSource)
 	rebuild, err := r.settleSources(ctx, existing, req)
 	if err != nil || rebuild {
 		return nil, false, err
@@ -613,7 +612,6 @@ func (r *MachineSandboxRuntime) resumeCreate(ctx context.Context, existing *Sand
 		if err != nil {
 			return nil, false, err
 		}
-		r.publishSandboxPhase(ctx, sandboxID, PhaseMaterializingSource)
 		if rebuild, err := r.settleSources(ctx, sb, req); err != nil || rebuild {
 			return nil, false, err
 		}
@@ -777,7 +775,6 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 	if err != nil {
 		return nil, false, err
 	}
-	r.publishSandboxPhase(ctx, sandboxID, PhaseMaterializingSource)
 	rebuild, err := r.settleSources(ctx, sb, req)
 	if err != nil || rebuild {
 		return sb, rebuild, err
