@@ -305,6 +305,16 @@ so each such container has anonymous volumes, and a removal without it leaks
 them. Never carry them to a replacement: runtime state is a cache, and a
 replaced container starts with none.
 
+## A dead container is not a container with no layer
+
+Never read Docker's `dead` (or `removing`) as "its layer is gone". A removal
+marks the container dead, on disk, before it releases the layer, and a failed
+release gives the layer back and leaves it dead. Skipping what a removal keeps
+(the working-root stash) on the state alone loses the box's work. Excuse only
+a read that failed on such a container. A read can fail every time on a
+container whose layer did go (a daemon restart registers it again with none;
+#1886): something that must succeed before a removal can then never succeed.
+
 ## A sandbox's proxy record
 
 - **Remove a sandbox's proxy record only under its power lock, after a look
