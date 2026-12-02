@@ -1323,6 +1323,25 @@ kept; archive the test box when finished. This is a real shutdown, without a
 stubbed PowerOff callback. Its 30-second local evaluation cadence can make
 power-off later than the 15-second grace or two-minute ceiling.
 
+## Without a box (an archil box: no containers)
+
+The idle policy and the credentials relay run outside a sandbox. In a scratch
+copy of the working tree (never the checkout), a `sandbox-agent/cmd/<probe>`
+main can serve a fake pool over mTLS on a unix socket (the certificate setup of
+`TestRelayDialsUnixURLWithMTLS`), put `credentials.New(bridge.json, waits)`
+behind `credentials.Serve` on a loopback port, and build `autostop.New` with
+those `Waits`, a 3s `IdleTimeout` and temp dirs, printing `Evaluate` each
+second. Drive it with the real client: `DISCOBOX_CREDENTIALS_URL=http://127.0.0.1:<port>
+discobox-access request ... --wait`, built with `CGO_ENABLED=0 go build
+./access/cmd/discobox-access`. Start the client a few seconds after the probe,
+or it races the listener (`connection refused`).
+
+The CLI's rendering of a power-down: a stub API (`python3 -I`) answering
+`GET /projects/default/sandboxes` with `{"sandboxes":[…]}` (each runtime
+needs `desiredState` `present`, `state` `ready`, `runtimeState`, `displayState`,
+`generation`, `observedGeneration`) and `/healthz`; `./build/discobox --server
+http://127.0.0.1:<port> ls`.
+
 # Verifying the files API (`sandbox-agent/files`, `.../files/*`)
 
 Drive it through the dev loop's server with curl, as the default user
