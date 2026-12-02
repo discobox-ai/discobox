@@ -37,6 +37,9 @@ import (
 type SandboxDelivery interface {
 	MarkProxyPolicyChangedTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB, projectID, poolID, harnessConfigID string) error
 	MarkPoolSentinelsTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB, projectID, poolID string) error
+	// MarkPoolProxyPolicyTx re-delivers the proxy policy of the pool's
+	// sandboxes when what its agent takes of it changed (usage routes).
+	MarkPoolProxyPolicyTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB, projectID, poolID string) error
 	// MarkPoolDueWakesTx marks the power reconcile of the pool's sandboxes
 	// whose scheduled wake is due, when the pool's report turns it from one
 	// that cannot take them (before) into one that can (after) (ADR

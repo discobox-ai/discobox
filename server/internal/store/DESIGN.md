@@ -164,6 +164,12 @@ save silently replays a stale value.
   (`ListSandboxes`, a pool's state sync, the upgrade sweep) leaves `skills`
   unloaded — only a read of one sandbox loads them — so a scanned row saved
   back must not write an empty set over them (ADR 26-10-09-395).
+- A sandbox's model tokens (`model_usage`, `sandboxModelUsageColumn`) are
+  written only by `RecordSandboxModelUsage`, summed from the
+  `sandbox_model_usages` rows it writes in the same transaction, and
+  `UpdateSandbox` omits them. They are not an observed column: a state
+  report writes those back from the row it loaded, which would put an older
+  sum back.
 - The egress level of a sandbox, a project, and a harness config
   (`egressColumn`, ADR 26-10-01-032) is written by create and by its own
   setter alone — `SetSandboxEgress`, `SetProjectEgress`,

@@ -72,3 +72,10 @@
   the whole row from a copy read before that save passes the guard and puts
   the old record back: on Postgres it would drop the sentinel record a pool's
   proxy is about to ask for (#1586 review).
+
+- A table keyed by a secret is deleted on every path that deletes secrets:
+  `DeleteSecret`, `DeleteProject`'s scoped list, and a sandbox's anonymous
+  secrets (`deleteSandboxSecretsTx`). The plan windows a pool observed
+  (`secret_plan_observations`) were first deleted only by `DeleteSecret`, so a
+  project's delete or a sandbox's inline credentials left them behind under
+  secret IDs nothing named.

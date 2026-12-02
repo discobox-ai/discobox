@@ -22,6 +22,7 @@ import (
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/pkg/auditid"
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	poolclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
@@ -63,6 +64,10 @@ type poolAgentClient struct {
 	// knownPoolsAgeMs (model.Pool.PoolSyncListAge, #1643): any other is sent
 	// the bare set, which is all its decoder accepts.
 	takesListAge bool
+	// takesUsage is whether it declared it takes a sandbox's usage routes
+	// (model.Pool.UsageRoutes, ADR 26-12-01-953 §3): any other is sent none,
+	// since its decoder refuses a field it does not know, and counts nothing.
+	takesUsage bool
 }
 
 // routeBlocks is which of a route's place blocks a pool's agent declared it
@@ -86,7 +91,7 @@ func routeBlocksOf(pool *model.Pool) routeBlocks {
 // newPoolAgentClient is a client of one pool's agent over lease, speaking
 // what that agent last declared it takes.
 func newPoolAgentClient(pool *model.Pool, issuer poolAgentTokenIssuer, lease *transport.HTTPClientLease) *poolAgentClient {
-	return &poolAgentClient{poolID: pool.ID, tokenIssuer: issuer, lease: lease, holdsGrants: pool.SentinelGrants, holdsGenerations: pool.SentinelGenerations, takes: routeBlocksOf(pool), takesDefaultBranch: pool.SourceDefaultBranch, takesListAge: pool.PoolSyncListAge}
+	return &poolAgentClient{poolID: pool.ID, tokenIssuer: issuer, lease: lease, holdsGrants: pool.SentinelGrants, holdsGenerations: pool.SentinelGenerations, takes: routeBlocksOf(pool), takesDefaultBranch: pool.SourceDefaultBranch, takesListAge: pool.PoolSyncListAge, takesUsage: pool.UsageRoutes}
 }
 
 type poolAgentTokenIssuer interface {
@@ -101,6 +106,9 @@ func (p *poolAgentClient) Create(ctx context.Context, ref sandbox.SandboxRef, st
 	}
 	defer release()
 	request := poolCreateRequestFromOptions(ref.SandboxID, opts, p.holdsGrants, p.holdsGenerations, p.takes, p.takesDefaultBranch)
+	if p.takesUsage && len(opts.UsageRoutes) > 0 {
+		request.UsageRoutes = poolclient.NewOptNilUsageRouteArray(poolUsageRoutes(opts.UsageRoutes))
+	}
 	if opts.ResolvedHarnessConfig != nil {
 		resolved := request.ResolvedHarnessConfig.Value
 		// A box captures with save-back and never signs in from it, so the
@@ -324,6 +332,7 @@ func (p *poolAgentClient) ListHTTPAudit(ctx context.Context, projectID string, q
 			Upgrade:          e.Upgrade.Or(false),
 			UpgradeType:      e.UpgradeType.Or(""),
 			Tunnel:           httpAuditTunnel(e.Tunnel),
+			Usage:            httpAuditUsage(e.Usage),
 		})
 	}
 	return out, nil
@@ -380,6 +389,10 @@ func httpAuditExchangeDetail(res *poolapimodel.PoolHTTPAuditExchangeDetail) (*sa
 	if err != nil {
 		return nil, err
 	}
+	var responses []sandbox.HTTPAuditWebSocketResponse
+	for _, r := range res.Responses {
+		responses = append(responses, sandbox.HTTPAuditWebSocketResponse{CreatedAt: r.CreatedAt, Position: r.Position, Usage: auditUsage(r.Usage)})
+	}
 	return &sandbox.HTTPAuditExchangeDetail{
 		HTTPAuditExchange: sandbox.HTTPAuditExchange{
 			ID:               id,
@@ -400,6 +413,7 @@ func httpAuditExchangeDetail(res *poolapimodel.PoolHTTPAuditExchangeDetail) (*sa
 			Upgrade:          res.Upgrade.Or(false),
 			UpgradeType:      res.UpgradeType.Or(""),
 			Tunnel:           httpAuditTunnel(res.Tunnel),
+			Usage:            httpAuditUsage(res.Usage),
 		},
 		EnqueuedAt:           res.EnqueuedAt.Or(time.Time{}),
 		WrittenAt:            res.WrittenAt.Or(time.Time{}),
@@ -427,7 +441,34 @@ func httpAuditExchangeDetail(res *poolapimodel.PoolHTTPAuditExchangeDetail) (*sa
 		StreamRecorded:       res.StreamRecorded.Or(false),
 		StreamDroppedChunks:  res.StreamDroppedChunks.Or(0),
 		StreamDroppedBytes:   res.StreamDroppedBytes.Or(0),
+		Responses:            responses,
 	}, nil
+}
+
+// httpAuditUsage is a relayed record's tokens, nil when the pool read none
+// for it.
+func httpAuditUsage(opt poolclient.OptPoolAuditUsage) *sandbox.HTTPAuditUsage {
+	u, ok := opt.Get()
+	if !ok {
+		return nil
+	}
+	usage := auditUsage(u)
+	return &usage
+}
+
+func auditUsage(u poolapimodel.PoolAuditUsage) sandbox.HTTPAuditUsage {
+	return sandbox.HTTPAuditUsage{
+		State:            u.State,
+		Format:           u.Format.Or(""),
+		Reason:           u.Reason.Or(""),
+		Model:            u.Model.Or(""),
+		ResponseID:       u.ResponseId.Or(""),
+		InputTokens:      u.InputTokens.Or(0),
+		CacheReadTokens:  u.CacheReadTokens.Or(0),
+		CacheWriteTokens: u.CacheWriteTokens.Or(0),
+		OutputTokens:     u.OutputTokens.Or(0),
+		ReasoningTokens:  u.ReasoningTokens.Or(0),
+	}
 }
 
 // OpenHTTPAuditArtifact streams one recorded body or upgraded stream from the
@@ -500,6 +541,9 @@ func (p *poolAgentClient) Update(ctx context.Context, ref sandbox.SandboxRef, st
 	}
 	if opts.Gateways != nil {
 		req.Gateways = poolclient.NewOptNilGatewayArray(poolGateways(opts.Gateways))
+	}
+	if opts.UsageRoutes != nil && p.takesUsage {
+		req.UsageRoutes = poolclient.NewOptNilUsageRouteArray(poolUsageRoutes(opts.UsageRoutes))
 	}
 	// The pool reads a sentinel with no route lists as sent nowhere, so the
 	// lists ride with every sentinel push, never left out or null.
@@ -1541,6 +1585,20 @@ func poolSentinelWebSocket(block *secretroute.WebSocket) poolclient.SentinelRout
 			next.When = poolclient.NewOptSentinelRouteMessagePlaceWhen(when)
 		}
 		out.Places = append(out.Places, next)
+	}
+	return out
+}
+
+// poolUsageRoutes is the pool's shape of a sandbox's usage routes; never nil,
+// so an update carrying none removes what the pool holds.
+func poolUsageRoutes(routes []modelusage.Route) []poolclient.UsageRoute {
+	out := make([]poolclient.UsageRoute, 0, len(routes))
+	for _, route := range routes {
+		next := poolclient.UsageRoute{Hosts: slices.Clone(route.Hosts), Format: route.Format}
+		if len(route.Paths) > 0 {
+			next.Paths = poolclient.NewOptNilStringArray(slices.Clone(route.Paths))
+		}
+		out = append(out, next)
 	}
 	return out
 }

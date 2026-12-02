@@ -82,3 +82,16 @@
   `auditPoolReadTimeout` also cut off the healthy pool's SQLite lookup on a
   Windows runner (#2050), the same mistake the root `REVIEW.md` records for
   the watcher's `dockerCommandTimeout`.
+- A document the server stores whole and serves under a typed schema
+  (`Sandbox.usage`, from `sandboxes.model_usage`) is decoded into its current
+  Go type and encoded again as it is served (`servedModelUsage`), and one that
+  cannot be decoded is served as absent. Why: the API conversion decodes every
+  field through the generated type, so a stored row missing a field a later
+  schema requires would fail the listing that carries it, the failure the
+  open `resources` objects are kept open against.
+- A field added to a model served through `services.Convert` (a harness
+  config, a secret) with a JSON name is added to its schema in
+  `api/openapi/server.yaml` in the same change, or tagged `json:"-"`. Why:
+  the conversion decodes through the generated type, which refuses a field
+  the schema does not name, so the snapshot `imageUsageRoutes` made every
+  harness listing answer 500 until the schema named it.

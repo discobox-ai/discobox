@@ -46,9 +46,10 @@ true of it, and true *by rule* rather than by slug:
   every `io.discobox.image.v1.<NN>-<name>` layer the bundle carries, then its
   own `io.discobox.image.v1` — before validating the merged result and
   snapshotting the run/relaunch argv, save-back definition, files, secret
-  declarations, env, volumes, additional groups, declared egress hosts and
-  presentation onto the config (`snapshotImageMetadata`). Nothing re-reads
-  the labels afterward, so listing configs reads only the stored snapshot. A bundle that still declares the retired configure command or
+  declarations, env, volumes, additional groups, declared egress hosts,
+  presentation, and usage routes onto the config (`snapshotImageMetadata`).
+  Listing configs reads only the stored snapshot. A bundle that still declares
+  the retired configure command or
   ports is refused when its manifest is decoded (`harness`), naming
   ADR 26-11-02-152.
 - The **platform bundle** is the one the server's release pins

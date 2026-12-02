@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/discobox-ai/discobox/harness"
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/proxy/egress"
@@ -438,6 +439,12 @@ func validateImageMetadata(metadata harness.ImageMetadata, source string) error 
 	// what it said it needs once a level restricts it, failing far from here.
 	if err := (egress.Policy{Allow: h.EgressHosts}).Validate(); err != nil {
 		return fmt.Errorf("%s label egressHosts: %w", harness.ImageLabel, err)
+	}
+	// A usage route the proxy could not match would count nothing, silently.
+	for _, route := range h.Usage {
+		if _, err := modelusage.Normalize(route); err != nil {
+			return fmt.Errorf("%s label usage: %w", harness.ImageLabel, err)
+		}
 	}
 	seen := map[string]struct{}{}
 	for _, secret := range h.Secrets {

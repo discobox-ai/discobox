@@ -10,6 +10,7 @@ import (
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/pkg/auditid"
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
@@ -270,6 +271,10 @@ type CreateOptions struct {
 	// recorded with the pool proxy beside Egress; a later change arrives by
 	// Update.
 	Gateways []gateway.Route
+	// UsageRoutes are the sandbox's harness's usage routes (ADR 26-12-01-953
+	// §3), recorded with the pool proxy beside Egress, so the sandbox's model
+	// responses are counted from its first; a later change arrives by Update.
+	UsageRoutes []modelusage.Route
 
 	Name        string
 	Description *string
@@ -380,6 +385,10 @@ type UpdateOptions struct {
 	// is replaced. Nil leaves them as they are; an empty, non-nil list
 	// removes them.
 	Gateways []gateway.Route
+	// UsageRoutes replaces the sandbox's usage routes at the pool proxy, as
+	// Gateways are replaced. Nil leaves them as they are; an empty, non-nil
+	// list removes them.
+	UsageRoutes []modelusage.Route
 	// SecretEnv replaces the sandbox's secret-bound env->sentinel map. It
 	// mirrors CreateOptions.SecretEnv. Nil leaves it as it is; an empty,
 	// non-nil map removes every variable, as the last sentinel binding going,
@@ -512,6 +521,32 @@ type HTTPAuditExchange struct {
 	// (ADR 26-10-31-819 §4); nil on every other row, and from a pool agent
 	// that predates passthrough.
 	Tunnel *HTTPAuditTunnel `json:"tunnel,omitempty"`
+	// Usage is the model response's tokens, as the pool's proxy read them
+	// from its recording (ADR 26-12-01-953 §2); nil for an exchange on no
+	// declared usage route, and from a pool agent that predates them.
+	Usage *HTTPAuditUsage `json:"usage,omitempty"`
+}
+
+// HTTPAuditUsage is a model response's tokens on its audit record.
+type HTTPAuditUsage struct {
+	State            string `json:"state"`
+	Format           string `json:"format,omitempty"`
+	Reason           string `json:"reason,omitempty"`
+	Model            string `json:"model,omitempty"`
+	ResponseID       string `json:"responseId,omitempty"`
+	InputTokens      int64  `json:"inputTokens,omitempty"`
+	CacheReadTokens  int64  `json:"cacheReadTokens,omitempty"`
+	CacheWriteTokens int64  `json:"cacheWriteTokens,omitempty"`
+	OutputTokens     int64  `json:"outputTokens,omitempty"`
+	ReasoningTokens  int64  `json:"reasoningTokens,omitempty"`
+}
+
+// HTTPAuditWebSocketResponse is one model response a WebSocket connection
+// carried, by its message's position in the connection's recording.
+type HTTPAuditWebSocketResponse struct {
+	CreatedAt time.Time      `json:"createdAt"`
+	Position  int64          `json:"position"`
+	Usage     HTTPAuditUsage `json:"usage"`
 }
 
 // HTTPAuditTunnel is one row of a passthrough tunnel: its open row, its close
@@ -572,6 +607,9 @@ type HTTPAuditExchangeDetail struct {
 	StreamRecorded      bool   `json:"streamRecorded"`
 	StreamDroppedChunks int64  `json:"streamDroppedChunks"`
 	StreamDroppedBytes  int64  `json:"streamDroppedBytes"`
+	// Responses are the model responses a WebSocket connection carried, in
+	// the order they came.
+	Responses []HTTPAuditWebSocketResponse `json:"responses,omitempty"`
 }
 
 // PoolRuntime is the provider surface for a pool's own runtime host: the pool

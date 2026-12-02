@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm"
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
@@ -112,6 +113,7 @@ func (s *Service) UpdatePoolStatus(ctx context.Context, poolID string, input ser
 			FormPlaces:          input.SentinelFormPlaces.Or(false),
 			SourceDefaultBranch: input.SourceDefaultBranch.Or(false),
 			PoolSyncListAge:     input.PoolSyncListAge.Or(false),
+			UsageRoutes:         input.UsageRoutes.Or(false),
 		}, input.Ready, input.Schedulable, input.Degraded, input.AvailableCpuVcpus, input.AvailableMemoryBytes, input.AvailableStorageBytes, services.RawMessage(input.Conditions))
 		if err != nil {
 			return err
@@ -122,6 +124,14 @@ func (s *Service) UpdatePoolStatus(ctx context.Context, poolID string, input ser
 		}
 		if sentinelsChanged {
 			if err := s.sandboxes.MarkPoolSentinelsTx(ctx, txStore, txDB, pool.ProjectID, pool.ID); err != nil {
+				return err
+			}
+		}
+		// An agent that now takes usage routes is sent each sandbox's with
+		// its proxy policy, so the boxes it already hosts are counted too
+		// (ADR 26-12-01-953 §3).
+		if before.UsageRoutes != pool.UsageRoutes {
+			if err := s.sandboxes.MarkPoolProxyPolicyTx(ctx, txStore, txDB, pool.ProjectID, pool.ID); err != nil {
 				return err
 			}
 		}
@@ -415,6 +425,15 @@ func (s *Service) ReportPoolResources(ctx context.Context, poolID string, input 
 		if err != nil || strings.TrimSpace(sandboxModel.PoolID) != poolID {
 			continue
 		}
+		// The model tokens are not resources: they are summed over the
+		// sandbox's series into a record of their own, which outlives any
+		// one pool's report (ADR 26-12-01-953 §5).
+		if usage, ok := entry.Models.Get(); ok {
+			if err := s.recordModelUsage(ctx, pool.ProjectID, poolID, sandboxID, usage, reportedAt); err != nil {
+				return err
+			}
+			entry.Models.Reset()
+		}
 		// Encoded through the generated encoder rather than encoding/json:
 		// an ogen optional field writes nothing at all when it is unset, which
 		// encoding/json rejects as truncated output. The entry is stored as the
@@ -435,6 +454,69 @@ func (s *Service) ReportPoolResources(ctx context.Context, poolID string, input 
 		}
 	}
 	return nil
+}
+
+// recordModelUsage stores the tokens a pool's proxy counted for one of its
+// sandboxes, and the plan windows its responses carried, which are kept on
+// the secrets that spent them (ADR 26-12-01-953 §§5, 8). A sandbox the pool
+// no longer hosts by the time the row is written is skipped, as the resource
+// entry is.
+func (s *Service) recordModelUsage(ctx context.Context, projectID, poolID, sandboxID string, usage serverapi.SandboxModelUsageReport, reportedAt time.Time) error {
+	report := store.SandboxModelUsageReport{
+		SeriesID:   usage.SeriesId.Or(""),
+		Models:     modelCounts(usage.Models),
+		ReportedAt: reportedAt,
+	}
+	if task, ok := usage.Task.Get(); ok {
+		report.Task = &modelusage.Task{Since: task.Since, Start: task.Start, Models: modelCounts(task.Models)}
+	}
+	var plans []modelusage.Plan
+	for _, plan := range usage.Plans {
+		if len(plan.Windows) == 0 {
+			continue
+		}
+		windows := make([]modelusage.PlanWindow, 0, len(plan.Windows))
+		for _, window := range plan.Windows {
+			windows = append(windows, modelusage.PlanWindow{
+				Name:        window.Name,
+				Utilization: window.Utilization,
+				ResetsAt:    window.ResetsAt.Or(time.Time{}),
+				Status:      window.Status.Or(""),
+			})
+		}
+		plans = append(plans, modelusage.Plan{SecretID: plan.SecretId, ObservedAt: plan.ObservedAt, Windows: windows})
+		report.PlanSecretIDs = append(report.PlanSecretIDs, plan.SecretId)
+	}
+	if err := s.store.RecordSandboxModelUsage(ctx, projectID, poolID, sandboxID, report); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		return err
+	}
+	for _, plan := range plans {
+		if err := s.store.RecordSecretPlan(ctx, projectID, plan); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func modelCounts(models []serverapi.ModelTokenCounts) []modelusage.ModelCounts {
+	counts := make([]modelusage.ModelCounts, 0, len(models))
+	for _, m := range models {
+		counts = append(counts, modelusage.ModelCounts{
+			Model:    m.Model,
+			Requests: m.Requests,
+			Counts: modelusage.Counts{
+				Input:      m.InputTokens,
+				CacheRead:  m.CacheReadTokens,
+				CacheWrite: m.CacheWriteTokens,
+				Output:     m.OutputTokens,
+				Reasoning:  m.ReasoningTokens,
+			},
+		})
+	}
+	return counts
 }
 
 // encodePoolResourceReport is the pool's half of a resource report as it is
