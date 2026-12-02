@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -157,6 +158,9 @@ func TestAViewerWithNoTokenRefusesEverything(t *testing.T) {
 }
 
 func TestEnsureTokenMakesOneAndKeepsIt(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the token is a file owned by the sandbox user, made by the Linux agent only")
+	}
 	path := filepath.Join(t.TempDir(), "desktop", "token")
 	if err := EnsureToken(path, os.Getuid(), os.Getgid()); err != nil {
 		t.Fatalf("EnsureToken: %v", err)
