@@ -28575,6 +28575,9 @@ type SandboxPowerDown struct {
 	// Why it powered down. idle: it reported itself idle for its pool's idle timeout. A changing screen,
 	// an attached client, or a keepalive lease taken inside it is activity.
 	// sleep: an agent in it asked it to sleep. exit: its primary terminal's shell exited.
+	// blocked: it was idle for its pool's idle timeout while waiting on a person - its program
+	// reported blocked, or a wait for a credential or trust request's answer was in flight in it.
+	// It is frozen where its pool can, and answering the request starts it again.
 	Reason SandboxPowerDownReason `json:"reason"`
 	// When the control plane powered it down.
 	At time.Time `json:"at"`
@@ -28603,12 +28606,16 @@ func (s *SandboxPowerDown) SetAt(val time.Time) {
 // Why it powered down. idle: it reported itself idle for its pool's idle timeout. A changing screen,
 // an attached client, or a keepalive lease taken inside it is activity.
 // sleep: an agent in it asked it to sleep. exit: its primary terminal's shell exited.
+// blocked: it was idle for its pool's idle timeout while waiting on a person - its program
+// reported blocked, or a wait for a credential or trust request's answer was in flight in it.
+// It is frozen where its pool can, and answering the request starts it again.
 type SandboxPowerDownReason string
 
 const (
-	SandboxPowerDownReasonIdle  SandboxPowerDownReason = "idle"
-	SandboxPowerDownReasonSleep SandboxPowerDownReason = "sleep"
-	SandboxPowerDownReasonExit  SandboxPowerDownReason = "exit"
+	SandboxPowerDownReasonIdle    SandboxPowerDownReason = "idle"
+	SandboxPowerDownReasonSleep   SandboxPowerDownReason = "sleep"
+	SandboxPowerDownReasonExit    SandboxPowerDownReason = "exit"
+	SandboxPowerDownReasonBlocked SandboxPowerDownReason = "blocked"
 )
 
 // AllValues returns all SandboxPowerDownReason values.
@@ -28617,6 +28624,7 @@ func (SandboxPowerDownReason) AllValues() []SandboxPowerDownReason {
 		SandboxPowerDownReasonIdle,
 		SandboxPowerDownReasonSleep,
 		SandboxPowerDownReasonExit,
+		SandboxPowerDownReasonBlocked,
 	}
 }
 
@@ -28628,6 +28636,8 @@ func (s SandboxPowerDownReason) MarshalText() ([]byte, error) {
 	case SandboxPowerDownReasonSleep:
 		return []byte(s), nil
 	case SandboxPowerDownReasonExit:
+		return []byte(s), nil
+	case SandboxPowerDownReasonBlocked:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -28645,6 +28655,9 @@ func (s *SandboxPowerDownReason) UnmarshalText(data []byte) error {
 		return nil
 	case SandboxPowerDownReasonExit:
 		*s = SandboxPowerDownReasonExit
+		return nil
+	case SandboxPowerDownReasonBlocked:
+		*s = SandboxPowerDownReasonBlocked
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)

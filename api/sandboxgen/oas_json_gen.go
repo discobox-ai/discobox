@@ -5047,6 +5047,12 @@ func (s *SandboxAgentAutostopStatus) Encode(e *jx.Encoder) {
 // encodeFields encodes fields.
 func (s *SandboxAgentAutostopStatus) encodeFields(e *jx.Encoder) {
 	{
+		if s.Blocked.Set {
+			e.FieldStart("blocked")
+			s.Blocked.Encode(e)
+		}
+	}
+	{
 		if s.ControlPlanePower.Set {
 			e.FieldStart("controlPlanePower")
 			s.ControlPlanePower.Encode(e)
@@ -5106,18 +5112,19 @@ func (s *SandboxAgentAutostopStatus) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSandboxAgentAutostopStatus = [11]string{
-	0:  "controlPlanePower",
-	1:  "idle",
-	2:  "idleTimeoutSeconds",
-	3:  "lastActivity",
-	4:  "lastActivityAt",
-	5:  "leaseUntil",
-	6:  "primaryExitedAt",
-	7:  "sleep",
-	8:  "stopsAt",
-	9:  "wake",
-	10: "wakeAt",
+var jsonFieldsNameOfSandboxAgentAutostopStatus = [12]string{
+	0:  "blocked",
+	1:  "controlPlanePower",
+	2:  "idle",
+	3:  "idleTimeoutSeconds",
+	4:  "lastActivity",
+	5:  "lastActivityAt",
+	6:  "leaseUntil",
+	7:  "primaryExitedAt",
+	8:  "sleep",
+	9:  "stopsAt",
+	10: "wake",
+	11: "wakeAt",
 }
 
 // Decode decodes SandboxAgentAutostopStatus from json.
@@ -5129,6 +5136,16 @@ func (s *SandboxAgentAutostopStatus) Decode(d *jx.Decoder) error {
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
+		case "blocked":
+			if err := func() error {
+				s.Blocked.Reset()
+				if err := s.Blocked.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"blocked\"")
+			}
 		case "controlPlanePower":
 			if err := func() error {
 				s.ControlPlanePower.Reset()
@@ -5150,7 +5167,7 @@ func (s *SandboxAgentAutostopStatus) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"idle\"")
 			}
 		case "idleTimeoutSeconds":
-			requiredBitSet[0] |= 1 << 2
+			requiredBitSet[0] |= 1 << 3
 			if err := func() error {
 				v, err := d.Int64()
 				s.IdleTimeoutSeconds = int64(v)
@@ -5162,7 +5179,7 @@ func (s *SandboxAgentAutostopStatus) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"idleTimeoutSeconds\"")
 			}
 		case "lastActivity":
-			requiredBitSet[0] |= 1 << 3
+			requiredBitSet[0] |= 1 << 4
 			if err := func() error {
 				v, err := d.Str()
 				s.LastActivity = string(v)
@@ -5174,7 +5191,7 @@ func (s *SandboxAgentAutostopStatus) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"lastActivity\"")
 			}
 		case "lastActivityAt":
-			requiredBitSet[0] |= 1 << 4
+			requiredBitSet[0] |= 1 << 5
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.LastActivityAt = v
@@ -5216,7 +5233,7 @@ func (s *SandboxAgentAutostopStatus) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"sleep\"")
 			}
 		case "stopsAt":
-			requiredBitSet[1] |= 1 << 0
+			requiredBitSet[1] |= 1 << 1
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.StopsAt = v
@@ -5257,8 +5274,8 @@ func (s *SandboxAgentAutostopStatus) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [2]uint8{
-		0b00011100,
-		0b00000001,
+		0b00111000,
+		0b00000010,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -9480,6 +9497,8 @@ func (s *SandboxAutostopConfirmRequestReason) Decode(d *jx.Decoder) error {
 		*s = SandboxAutostopConfirmRequestReasonSleep
 	case SandboxAutostopConfirmRequestReasonExit:
 		*s = SandboxAutostopConfirmRequestReasonExit
+	case SandboxAutostopConfirmRequestReasonBlocked:
+		*s = SandboxAutostopConfirmRequestReasonBlocked
 	default:
 		*s = SandboxAutostopConfirmRequestReason(v)
 	}

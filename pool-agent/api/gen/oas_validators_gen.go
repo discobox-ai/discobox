@@ -1548,6 +1548,8 @@ func (s PoolSandboxPowerDownRequestReason) Validate() error {
 		return nil
 	case "exit":
 		return nil
+	case "blocked":
+		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)
 	}
