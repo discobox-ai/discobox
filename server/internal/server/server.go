@@ -180,6 +180,8 @@ func Run(ctx context.Context) error {
 	if err := db.Migrate(ctx); err != nil {
 		return fmt.Errorf("migrate database: %w", err)
 	}
+	startup.setPhase("analyzing the database")
+	db.KeepPlannerStats(ctx)
 
 	// A provider that cannot reach its key, or whose key cannot wrap, fails
 	// here, before anything is served (ADR 26-11-02-902 §3).
