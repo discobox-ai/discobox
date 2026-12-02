@@ -189,8 +189,8 @@ See `sandbox-agent/DESIGN.md` for the sandbox-side dial and pump, and
 
 `sshd.Server` is fed by one thing: `GET /ssh/connect` (`connect_route.go`'s
 `RegisterConnectRoute`), which accepts a websocket and hands
-`websocket.NetConn`'s byte stream to `handleConn`. `internal/server` registers
-it after `NewApp`, since sshd needs the services the app builds, on the same
+`websocket.NetConn`'s byte stream to `handleConn`. `internal/server`'s
+`NewApp` registers it once it has built the services sshd needs, on the same
 router as the API.
 
 There is no TCP listener (ADR 0057): a port to configure, publish, and
@@ -210,37 +210,46 @@ credential in front of it would only be a second lock on the same door.
 
 `GET /ssh` answers one question — what host key to pin. It is an ordinary
 generated handler (`handlers.GetSSHIngress`) over `services.SSHIngress`, whose
-only field is `HostKey`; `internal/server`'s `resolveSSHIngress` loads it
-before the router is built, so `discobox admin ssh-config` hard-codes nothing.
+only field is `HostKey`; `internal/server`'s `NewApp` loads it before the
+router is built, so `discobox admin ssh-config` hard-codes nothing.
 It is a public path because `ssh-config` reads it before any credential
 exists. There is no address to advertise, because there is nowhere else to
 dial, and nothing to enable, because every server serves it.
 
 ## Persistent host key
 
-`hostkey.go`'s `LoadOrCreateHostKey` writes an ed25519 key once to
-`<data dir>/ssh_host_ed25519_key` and never regenerates it implicitly —
-rotating it breaks every enrolled client's `known_hosts` entry. The iroh
-endpoint key (`internal/irohd`'s `LoadOrCreateEndpointKey`) is kept the same
-way, and what follows holds for both.
+`hostkey.go`'s `LoadOrCreateHostKey` keeps the ed25519 host key in
+`server_state` under `ssh_host_key` (ADR 26-12-01-961), the same way
+[`auth/poolagent`](../auth/poolagent/DESIGN.md) keeps its issuer key: the
+public half unsealed, for `GET /ssh`; the PKCS#8 PEM private half sealed with
+`encryption.SSHHostKey` in the `server` scope, or unsealed on a server with no
+`encryption.provider`, and sealed again on the first start that has one. A
+sealed key with no provider to open it fails startup; nothing is generated in
+its place.
 
-Creation is [`privatefs.WriteExclusive`](../../../internal/privatefs): the key
-is staged in a directory of its own, restricted to this user before the key is
-written, and hard-linked into place. Linking, not a direct `O_CREATE|O_EXCL`
-write, because `O_EXCL` makes *creation* atomic but not the write that follows
-it, so the destination is always either absent or complete. Staged in a
-restricted directory, because a mode grants nothing on Windows and a file is
-born there with what its parent grants. The loser of a concurrent generation
-race reloads the winner's bytes rather than trusting its own, mirroring
-`internal/auth/poolagent/auth.go`'s `EnsureTrustKey` idiom for a DB
-unique-constraint race, adapted to a filesystem one.
+- **Created once, never regenerated.** No row means a new key; a create that
+  conflicts with another process's row uses that row (first writer wins, as
+  `EnsureTrustKey` does). A changed key is a host-key mismatch for tools on an
+  ssh_config the CLI has not rewritten since; it locks no one out, because the
+  CLI fetches `GET /ssh` and rewrites its managed `UserKnownHostsFile` each
+  time it writes the config.
+- **The old file is imported, then deleted.** A release before this one kept
+  the key at `<data dir>/ssh_host_ed25519_key`. With no row, its key becomes
+  the row; the file is deleted only once the row is committed, so a start
+  interrupted in between finds the same key in both and finishes. A file
+  holding another key than the row's refuses startup, naming both
+  fingerprints, because the data directory and the database are then not one
+  server's. A file that is not an ed25519 key refuses startup too.
+- **Read before the router exists.** `internal/server`'s `NewApp` reads it
+  after `PrepareEncryption` and the issuer key's reseal, and before it builds
+  the router, through the write handle, which sees every committed write even
+  where the read pool is a Postgres replica that may lag.
+- **Backups.** The key goes with the database, not the data directory (the
+  default SQLite database is in the data directory, so a copy of it still
+  carries the key). With a provider, a restore needs the provider's key too.
 
-A key that already exists is restricted again on every load, which repairs one
-an earlier Windows server left with only its directory's ACL. That is
-best-effort: a failure is logged as an error and the key is used as it is,
-because refusing to start does not make a readable key any less exposed.
-Only the two key files are restricted; the data directory and the database in
-it are not.
+`<data dir>/authorized_keys` stays a file: it is operator-edited and holds no
+secret.
 
 ## Auto-start
 

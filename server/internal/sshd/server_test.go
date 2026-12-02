@@ -143,11 +143,11 @@ func newTestHarness(t *testing.T) *testHarness {
 	t.Helper()
 	dataDir := t.TempDir()
 
-	hostKey, err := LoadOrCreateHostKey(dataDir)
+	db := newRouteTestStore(t)
+	hostKey, err := LoadOrCreateHostKey(context.Background(), db, nil, dataDir)
 	if err != nil {
 		t.Fatalf("host key: %v", err)
 	}
-	db := newRouteTestStore(t)
 	sandboxes := &fakeSandboxService{acquireErr: errors.New("stub: attach not exercised by this test")}
 
 	srv, err := NewServer(Options{
@@ -203,10 +203,13 @@ func (h *testHarness) dial(user string, signer ssh.Signer) (*ssh.Client, error) 
 
 func newTestSigner(t *testing.T) ssh.Signer {
 	t.Helper()
-	dir := t.TempDir()
-	key, err := LoadOrCreateHostKey(dir) // reuses the ed25519 keypair generator
+	pemBytes, err := generateHostKeyPEM()
 	if err != nil {
 		t.Fatalf("generate test key: %v", err)
+	}
+	key, err := parseHostKey(pemBytes)
+	if err != nil {
+		t.Fatalf("parse test key: %v", err)
 	}
 	return key
 }
