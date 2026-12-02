@@ -100,10 +100,11 @@ detection. When the server sees WSAEOPNOTSUPP from a guest operation on
 Windows and finds a non-Microsoft LSP in the catalog, its message names the
 LSP and gives the command. It does this only if the running server's path is
 not already exempt, which `WSCGetApplicationCategory` answers without
-elevation. The message travels on the paths #1567 sets up (the server log, the
-pool's status, and the startup warnings the CLI already prints from
-`health.Status.Warnings`). This ADR adds only the offer to that message. The
-detection, the translation of the code and the retry limit belong to #1567.
+elevation. #1567 puts the message on the pool's error, so it reaches the server
+log, `discobox pool ls` and the refusal `discobox run` gets from a failed pool.
+This ADR adds the offer to that message, and carrying it to the startup
+warnings the CLI prints from `health.Status.Warnings`, if wanted, is this
+ADR's work too. The detection and the translation of the code belong to #1567.
 
 ### 3. On Windows the staged server runs from one fixed directory
 
