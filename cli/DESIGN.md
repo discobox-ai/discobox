@@ -2095,7 +2095,12 @@ take `DISCOBOX` first and always — none picks a box — and the terminal by
   part before a `:` or `=`, one edit from a keyword or the keyword with up to
   two letters added, ignoring case: `nearWaitKeyword`) is refused with the keyword it suggests, since a hook no
   harness emits would wait out `--for`; a real hook named so is written
-  `hook:NAME`. Its first call counts from the terminal's last input
+  `hook:NAME`. Any other bare word must be a hook the box's harness
+  publishes, by its own or canonical name, read from the sandbox's harness
+  config (`checkHarnessHooks`, one read made only for a bare word);
+  `hook:NAME` and a harness declaring no list are not checked
+  ([ADR 26-12-01-879](../docs/adr/26-12-01-879-wait-until-refuses-a-hook-the-boxs-harness-does-not-publish.md)).
+  Its first call counts from the terminal's last input
   (`fromLastInput`) unless `--after` names a point; one that runs out its 60s
   is made again from the resume point it answered, until something holds or
   `--for` passes (exit 124). It prints what held as `--until` would write it,
