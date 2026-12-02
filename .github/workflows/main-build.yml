@@ -68,6 +68,20 @@ jobs:
           fi
           echo "::error::MAIN_RELEASE_TOKEN is not set, so nothing can publish to discobox-ai/discobox-main"
           exit 1
+      # The same rule for the tap's token: nothing else moves the tap's main
+      # formula (ADR 26-11-18-919 §3), once the tap writes one, so in
+      # discobox-ai/discobox a build that could not tell the tap fails before
+      # anything is built. A fork has no tap, and its publish skips the step.
+      # The token is this step's alone, under a name no Taskfile variable can
+      # share (REVIEW.md), and only its presence is read.
+      - if: steps.token.outputs.skip != 'yes' && github.repository == 'discobox-ai/discobox'
+        env:
+          DISCOBOX_CI_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$DISCOBOX_CI_TAP_TOKEN" ]; then
+            echo "::error::HOMEBREW_TAP_TOKEN is not set, so nothing would tell the tap about this main build"
+            exit 1
+          fi
       # The whole history and every tag: the version counts main's
       # first-parent commits and follows the highest vX.Y.Z tag.
       - if: steps.token.outputs.skip != 'yes'
@@ -173,8 +187,10 @@ jobs:
           target: release:images
 
   # Publishes into discobox-ai/discobox-main with a token that can write only
-  # there, then prunes builds older than fourteen days: their releases and
-  # tags with that token, their ghcr tags with this repository's own.
+  # there, then tells the tap, so its main formula moves to it (ADR
+  # 26-11-18-919 §3), and prunes builds older than fourteen days: their
+  # releases and tags with that token, their ghcr tags with this repository's
+  # own.
   publish:
     needs: [version, vm-pins, binaries, images]
     runs-on: depot-ubuntu-24.04-4
@@ -218,5 +234,23 @@ jobs:
         with:
           subject-path: build/release/bin/*
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - run: nix develop -c go tool task release:publish
-      - run: nix develop -c go tool task release:prune-main
+      - id: publish
+        run: nix develop -c go tool task release:publish
+      # Each of the two runs once the build is published, whether or not the
+      # other failed, and either failing fails the run: a tap that could not be
+      # told does not keep old builds around, nor a failed prune the newest
+      # build out of the tap. The version job already failed a build in
+      # discobox-ai/discobox with no tap token; a fork's has no tap to tell.
+      # The token is this step's alone.
+      - name: Tell the tap to update
+        if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::HOMEBREW_TAP_TOKEN is not set in $GITHUB_REPOSITORY, so no tap is told about $RELEASE_TAG"
+            exit 0
+          fi
+          nix develop -c go tool task brew:refresh
+      - if: ${{ !cancelled() && steps.publish.outcome == 'success' }}
+        run: nix develop -c go tool task release:prune-main
