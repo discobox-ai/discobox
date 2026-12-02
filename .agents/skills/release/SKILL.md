@@ -20,7 +20,8 @@ un-published cleanly — so the order is: green, then tag. Never the reverse.
 
 Cutting a tag does **not** ship to users (ADR 0105). It publishes a GitHub
 prerelease and moves the *beta* channel — ghcr's `:latest` and
-`brew install discobox-beta`. `brew install discobox` and winget do not move.
+`brew install discobox-beta` — and the installer's *edge* channel.
+`brew install discobox` and winget do not move.
 (Main builds, the *main* channel, are not this skill's: `main-build.yml` cuts
 one after every green CI run on `main`, into `discobox-ai/discobox-main`.)
 
@@ -82,7 +83,7 @@ picks the first two; a human picks the third.
 
 | tag | reaches | when |
 | --- | --- | --- |
-| `v0.6.0-alpha.2`, `-beta.1`, `-rc.1` | that tag's own assets and images, and the installer's opt-in `edge` channel — **nothing else**: neither brew formula, no `:latest`, no winget, no default install | lowest confidence. You want a real release build that lands in front of nobody who did not ask for edge. |
+| `v0.6.0-alpha.2`, `-beta.1`, `-rc.1` | that tag's own assets and images, and the installer's opt-in `edge` channel — **nothing else**: neither the stable nor the beta formula, no `:latest`, no winget, no default install | lowest confidence. You want a real release build that lands in front of nobody who did not ask for edge. |
 | `v0.6.0` | GitHub prerelease, ghcr `:latest`, `brew install discobox-beta`, the installer's `beta` channel | the normal case, and what a dot release is for |
 | the same release, blessed | `brew install discobox`, `curl -sSfL https://discobox.ai \| sh`; winget by hand (§6) | §7 — a human's decision, later |
 
@@ -91,8 +92,8 @@ now, because it only reaches people who went and installed `discobox-beta`.
 
 **An `-alpha`/`-beta`/`-rc` tag is a deliberate choice, not a lesser one.** It is
 how you get a genuine release build — signed darwin binary, multi-arch images
-pushed, assets uploaded — that reaches no `brew install` of either name. You
-reach it by pinning the version, and nothing promotes it later: when you trust
+pushed, assets uploaded — that reaches neither the stable nor the beta
+formula. You reach it by pinning the version or asking for edge, and nothing promotes it later: when you trust
 it, cut the dot release. Overriding that to push one at a channel anyway takes
 `--prerelease` typed out.
 
@@ -134,7 +135,8 @@ The tag goes the same way, with `refs/tags/vX.Y.Z` in place of `HEAD:main`.
 
 One consequence: `Taskfile.yml`'s `RELEASE_REPO` reads `GITHUB_REPOSITORY` and
 otherwise only `origin`, matching only github.com URLs, so it resolves empty here and
-`scripts/brew-formula.sh` falls back to its own `discobox-ai/discobox` default.
+`scripts/brew-formula.sh` falls back to its own default for the channel
+(`discobox-ai/discobox`, or `discobox-ai/discobox-main` for `--main`).
 That is correct by accident, not by design — if the formula ever points at the
 wrong repo, this is why.
 
@@ -398,7 +400,7 @@ curl -sSfL https://edge.discobox.ai | grep -m1 '^release='
 ```
 
 `release:image` separately decides whether ghcr's `:latest` moves, from
-`release:dot` — exactly `vMAJOR.MINOR.PATCH`. A dot release moves it; a
+`DOT_RELEASE` — exactly `vMAJOR.MINOR.PATCH`. A dot release moves it; a
 `-rc`/`-alpha` tag does not.
 
 Every step is a Taskfile target that also runs locally (ADR 0066 §1):
@@ -417,17 +419,23 @@ go tool task oci-base:pin VERSION=vX.Y.Z
 
 ## 5. The Homebrew tap
 
-**For a dot release this is automatic, and it feeds the beta formula only.** The
-release workflow's `publish` job dispatches `update-formula.yml` in
-`discobox-ai/homebrew-tap` as soon as the GitHub release exists (`brew:refresh`,
-using `HOMEBREW_TAP_TOKEN`). The tap regenerates **both** formulae with this
-repository's `scripts/brew-formula.sh` and commits whichever changed:
+**For every tag this is automatic.** The release workflow's `publish` job
+dispatches `update-formula.yml` in `discobox-ai/homebrew-tap` as soon as the
+GitHub release exists (`brew:refresh`, using `HOMEBREW_TAP_TOKEN`); every main
+build does the same once it is published. The tap regenerates **every** formula
+it serves with this repository's `scripts/brew-formula.sh` and commits whichever
+changed:
 
-- the beta formula from the newest dot release — which is what you just cut.
-  It is `discobox-beta.rb` once the tap's workflow asks `brew-formula.sh` for
-  `--beta`; until then the tap still writes `discobox-dev.rb` with `--dev`.
+- the beta formula from the newest dot release — what you just cut, if it is
+  one. It is `discobox-beta.rb` once the tap's workflow asks `brew-formula.sh`
+  for `--beta`; until then the tap still writes `discobox-dev.rb` with `--dev`.
 - `discobox.rb` from the newest release a human has marked stable — which this
   is not, so it does not move here.
+- once the tap's workflow asks for `--edge` and `--main` (ADR 26-11-18-919),
+  `discobox-edge.rb` from the edge channel's release — the newer by version core
+  of the newest blessed release and the newest prerelease, blessed winning a
+  tie, so usually but not always what you just cut — and `discobox-main.rb`
+  from `discobox-ai/discobox-main`'s latest build, which a tag does not move.
 
 Check the one that should have moved:
 
@@ -440,8 +448,7 @@ gh api repos/discobox-ai/homebrew-tap/contents/Formula/discobox-beta.rb \
 cron; that was deleted on purpose. A backstop that quietly covers for a broken
 release step is a backstop that stops anyone noticing the step is broken, so the
 release fails instead — a missing or expired `HOMEBREW_TAP_TOKEN` turns the
-`publish` job red rather than leaving `brew install discobox-beta` a version
-behind.
+`publish` job red rather than leaving the tap a version behind.
 
 The consequence for this skill: **a red `publish` step here is a real failure and
 the tap is genuinely stale.** Do not wait it out. Fix the token, then send the
@@ -456,20 +463,22 @@ asking the tap to, for a tag the tap's own rule will not take at all:
 
 ```bash
 go tool task brew:publish -- --beta vX.Y.Z                   # discobox-beta
+go tool task brew:publish -- --edge vX.Y.Z-rc1               # discobox-edge
 go tool task brew:publish -- vX.Y.Z                          # discobox (stable)
 go tool task brew:publish -- --beta --prerelease vX.Y.Z-rc1  # an rc, said out loud
 ```
 
-`--beta` picks the formula; without it you are writing `discobox.rb`, which is
-the stable channel and not this skill's to move. `--prerelease` is required for
-anything that is not exactly `vMAJOR.MINOR.PATCH`, and nothing sets it
-automatically: neither channel serves an rc, so one reaching either is a
-decision somebody makes out loud. The task refuses first and downloads second,
-so a missing flag costs nothing.
+`--beta`, `--edge` or `--main` picks the formula; without one you are writing
+`discobox.rb`, which is the stable channel and not this skill's to move.
+`--prerelease` is required for stable or beta with anything that is not exactly
+`vMAJOR.MINOR.PATCH`, and nothing sets it automatically: neither channel serves
+an rc, so one reaching either is a decision somebody makes out loud. Edge takes
+an rc as it is. The task refuses first and downloads second, so a missing flag
+costs nothing.
 
 It writes to `discobox-ai/homebrew-tap` using the operator's own `gh`
-credentials. `go tool task brew:formula -- [--dev] vX.Y.Z` generates a formula
-without pushing, which is the safe dry run.
+credentials. `go tool task brew:formula -- [--beta | --edge | --main] vX.Y.Z`
+generates a formula without pushing, which is the safe dry run.
 
 ## 6. The winget pull request
 
