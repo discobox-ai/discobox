@@ -293,3 +293,39 @@ func TestSandboxEventShowsWhatRaisesABand(t *testing.T) {
 		t.Fatalf("harness changes = %v", event.Data.HarnessChanges)
 	}
 }
+
+// An event's out-of-memory kill is on its line, and whole in -o json.
+func TestWriteSandboxEventCarriesTheLastOutOfMemoryKill(t *testing.T) {
+	data := `{"sandboxId":"sbx_a","state":"ready","runtimeState":"running","oomKill":{"at":"2026-12-02T10:00:00Z","count":2,"command":"node\u001b[2J","pid":7,"terminalId":"ex_1","limit":"host","limitBytes":3221225472}}`
+	var event sandboxEvent
+	event.Event = "sandbox.updated"
+	if err := json.Unmarshal([]byte(data), &event.Data); err != nil {
+		t.Fatal(err)
+	}
+	cmd := &cobra.Command{}
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	if err := (&App{}).writeSandboxEvent(cmd, event); err != nil {
+		t.Fatal(err)
+	}
+	if line := out.String(); !strings.Contains(line, "oom-kills=2") || !strings.Contains(line, `oom-killed="node\x1b[2J"`) {
+		t.Fatalf("line = %q, want the kill count and its command, quoted and escaped", line)
+	}
+	out.Reset()
+	if err := (&App{output: "json"}).writeSandboxEvent(cmd, event); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Data struct {
+			OOMKill map[string]any `json:"oomKill"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"at", "count", "command", "pid", "terminalId", "limit", "limitBytes"} {
+		if _, ok := got.Data.OOMKill[field]; !ok {
+			t.Errorf("-o json dropped oomKill.%s: %s", field, out.String())
+		}
+	}
+}
