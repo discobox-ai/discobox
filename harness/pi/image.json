@@ -469,6 +469,35 @@
         "session_compact_failed",
         "agent_settled"
       ]
-    }
+    },
+    "usage": [
+      {
+        "hosts": [
+          "api.anthropic.com"
+        ],
+        "paths": [
+          "/v1/messages"
+        ],
+        "format": "anthropic-messages"
+      },
+      {
+        "hosts": [
+          "api.openai.com"
+        ],
+        "paths": [
+          "/v1/responses"
+        ],
+        "format": "openai-responses"
+      },
+      {
+        "hosts": [
+          "chatgpt.com"
+        ],
+        "paths": [
+          "/backend-api/codex/responses"
+        ],
+        "format": "openai-responses"
+      }
+    ]
   }
 }

@@ -184,6 +184,14 @@ coding harnesses; shell carries no capture implementation.
   a person sets. One whose hosts are not yet established from its own
   documentation declares none (ADR 26-10-01-032 §3), so a restricted project
   lists them itself. Each harness's `DESIGN.md` says which it declares.
+- **`usage` says where a harness's model responses are and how to read
+  them** (ADR 26-12-01-953 §3): a list of `{hosts, paths, format}`
+  (`pkg/modelusage.Route`), matched on host and path as a secret route is,
+  with a POST for an HTTP format and a WebSocket upgrade for one carried
+  that way. Formats are `anthropic-messages` and `openai-responses`; another
+  is refused at registration. The server snapshots it on the harness config
+  and the pool proxy counts the tokens of each response on those routes.
+  Layers add routes; none removes one.
 - **A manifest is a stack of layers** (ADR 0086 §2). A bundle's effective
   manifest is `harness.ComposeBundleLabels`: the platform's `10-platform`
   layer, then every `io.discobox.image.v1.<NN>-<name>` label the bundle
