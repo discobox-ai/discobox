@@ -171,7 +171,8 @@ func (r refresher) lend(ctx context.Context, target credentialTarget) (result Re
 // local refreshes on this machine (§3, local): it fetches the remote into
 // this client's cache of it, with this machine's Git configuration — first
 // what the pool already has, so the fetch carries only what is new — and
-// pushes what moved into the source's namespace as a refresh.
+// pushes what was added or moved into the source's namespace. It never drops
+// a branch: only a refresh by the pool does (ADR 26-11-24-142, as amended).
 func (r refresher) local(ctx context.Context, unreachable bool) (RefreshResult, error) {
 	report := r.options.Report
 	cache, err := clientCache(ctx, r.remote)
@@ -190,11 +191,10 @@ func (r refresher) local(ctx context.Context, unreachable bool) (RefreshResult, 
 	if branch != "" {
 		heads = "+refs/heads/" + branch + ":" + remoteTrackingPrefix + branch
 	}
-	fetch := []string{"--git-dir=.", "fetch", "--progress", "--no-tags"}
-	if branch == "" {
-		fetch = append(fetch, "--prune")
-	}
-	fetch = append(fetch, r.remote, heads, "+refs/tags/*:refs/tags/*")
+	// --prune drops from this client's cache what the remote no longer has,
+	// tags included, so a tag the remote dropped is never pushed back. With
+	// one branch named, its exact refspec prunes nothing else.
+	fetch := []string{"--git-dir=.", "fetch", "--progress", "--no-tags", "--prune", r.remote, heads, "+refs/tags/*:refs/tags/*"}
 	if err := gitTransfer(ctx, cache, sandboxgit.NoPromptEnv, StepFetchingSource, report, fetch...); err != nil {
 		if branch != "" && strings.Contains(err.Error(), "couldn't find remote ref") {
 			return RefreshResult{}, fmt.Errorf("%s has no branch %q", displaySafe(r.remote), branch)
@@ -213,49 +213,26 @@ func (r refresher) local(ctx context.Context, unreachable bool) (RefreshResult, 
 	if report != nil {
 		report(StepPushingSource)
 	}
-	refreshPush := []string{"--atomic", "-o", sourcecache.RefreshPushOption}
-	var updates []sourcecache.RefUpdate
-	if branch == "" {
-		// The branches the remote dropped: what a pruning push of the
-		// remote's branches would delete, asked of the pool's advertisement
-		// without writing anything. They go in a push of their own, first: a
-		// branch cannot be created beneath the name of one still there.
-		planned, err := r.push(ctx, cache, originURL, []string{"--dry-run", "--prune"}, "+"+tracking+":"+tracking)
-		if err != nil {
-			return RefreshResult{}, err
-		}
-		var drops []string
-		for _, update := range planned {
-			if update.New == "" {
-				drops = append(drops, ":"+update.Ref)
-			}
-		}
-		if len(drops) > 0 {
-			dropped, err := r.push(ctx, cache, originURL, refreshPush, drops...)
-			if err != nil {
-				return RefreshResult{}, err
-			}
-			updates = append(updates, dropped...)
-		}
-	}
-	moved, err := r.push(ctx, cache, originURL, refreshPush, "+"+tracking+":"+tracking, "+refs/tags/*:refs/tags/*")
+	// Updates only: a pool takes no delete in a push (receive.denyDeletes),
+	// so a branch the remote dropped stays in the pool's copy until the pool
+	// itself refreshes it. A branch the remote replaced by ones beneath its
+	// name cannot be written over the one still there, and fails the push.
+	updates, err := r.push(ctx, cache, originURL, "+"+tracking+":"+tracking, "+refs/tags/*:refs/tags/*")
 	if err != nil {
 		return RefreshResult{}, err
 	}
-	updates = append(updates, moved...)
 	sort.Slice(updates, func(i, j int) bool { return updates[i].Ref < updates[j].Ref })
 	return RefreshResult{By: RefreshedThisMachine, Unreachable: unreachable, Updates: updates}, nil
 }
 
-// push runs one push from this client's cache of the remote into the
+// push runs one atomic push from this client's cache of the remote into the
 // source's namespace, through sandboxgit's authentication like every other,
-// and returns what it moved (or, with --dry-run, would move), read from git's
-// porcelain report: a ref's old and new values in full, and an empty New for
-// a ref dropped.
-func (r refresher) push(ctx context.Context, cache, originURL string, options []string, refspecs ...string) ([]sourcecache.RefUpdate, error) {
+// and returns what it moved, read from git's porcelain report: each ref's old
+// and new values in full.
+func (r refresher) push(ctx context.Context, cache, originURL string, refspecs ...string) ([]sourcecache.RefUpdate, error) {
 	// core.abbrev=no: the report's old value is a full ID, as a pool's
 	// refresh reports it, and as the JSON report states it.
-	full := append(append([]string{"-c", "core.abbrev=no", "--git-dir=.", "push", "--porcelain"}, options...), originURL)
+	full := []string{"-c", "core.abbrev=no", "--git-dir=.", "push", "--porcelain", "--atomic", originURL}
 	full = append(full, refspecs...)
 	out, err := sandboxgit.Output(ctx, cache, nil, sandboxgit.NoPromptEnv, sandboxgit.PushArgs(r.token, full)...)
 	if err != nil {
@@ -265,7 +242,9 @@ func (r refresher) push(ctx context.Context, cache, originURL string, options []
 	for _, line := range strings.Split(out, "\n") {
 		// <flag> TAB <from>:<to> TAB <summary>
 		fields := strings.Split(line, "\t")
-		if len(fields) < 3 || len(fields[0]) != 1 || fields[0] == "=" || fields[0] == "!" {
+		// "=" is up to date and "!" refused; a refresh drops nothing, so no
+		// "-" either.
+		if len(fields) < 3 || len(fields[0]) != 1 || strings.ContainsAny(fields[0], "=!-") {
 			continue
 		}
 		from, to, ok := strings.Cut(fields[1], ":")
@@ -276,13 +255,11 @@ func (r refresher) push(ctx context.Context, cache, originURL string, options []
 		if old, _, ok := strings.Cut(fields[2], ".."); ok && !strings.HasPrefix(fields[2], "[") {
 			update.Old = old
 		}
-		if fields[0] != "-" {
-			object, err := gitutil.Output(ctx, cache, nil, nil, "--git-dir=.", "rev-parse", "--verify", "--quiet", from)
-			if err != nil {
-				return nil, fmt.Errorf("read %s in this client's cache of %s: %w", from, displaySafe(r.remote), err)
-			}
-			update.New = strings.TrimSpace(object)
+		object, err := gitutil.Output(ctx, cache, nil, nil, "--git-dir=.", "rev-parse", "--verify", "--quiet", from)
+		if err != nil {
+			return nil, fmt.Errorf("read %s in this client's cache of %s: %w", from, displaySafe(r.remote), err)
 		}
+		update.New = strings.TrimSpace(object)
 		moved = append(moved, update)
 	}
 	return moved, nil

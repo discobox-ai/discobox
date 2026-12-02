@@ -61,8 +61,9 @@ picked up with:
     git fetch discobox '+refs/remotes/origin/*:refs/remotes/origin/*'
 
 With --branch only that branch of the remote is refreshed, and the remote's
-tags. Without it every branch is, and the ones the remote no longer has are
-dropped. --force has no meaning for a refresh.
+tags. Without it every branch is, and when the pool refreshed it the ones the
+remote no longer has are dropped; a refresh made on this machine adds and
+moves branches but drops none. --force has no meaning for a refresh.
 
 A directory brought in that was not a Git repository (-i notes/) has no
 commits to push, and is skipped unless --source names it.

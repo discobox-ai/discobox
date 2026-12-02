@@ -2791,12 +2791,14 @@ unchanged, so a plain fetch of it never rewinds an `origin/*` fetched from the
 remote. The order is a first delivery's: the source's `pull` route, anonymous;
 on `needs_credential` the `git.credentials` policy — `lend` fills a credential
 and calls the route again with it, `local` fetches into this client's cache of
-the remote (negotiating against the pool's copy first) and pushes what moved
-with the `discobox-refresh` push option, `ask` asks, or with nobody to ask
+the remote (negotiating against the pool's copy first) and pushes what was
+added or moved, `ask` asks, or with nobody to ask
 reports the source skipped (failed when `--source` names it); `unreachable`
 falls back to `local`. Inside a discobox it is always `local`. `--branch B`
-refreshes the remote's `B` and the tags; without it every branch is, and the
-ones the remote dropped are dropped. `--force` means nothing to a refresh: it
+refreshes the remote's `B` and the tags; without it every branch is. Only the
+pool's own refresh drops the branches the remote dropped: a refresh made here
+is a push, and a pool takes no delete in a push (`receive.denyDeletes`), so it
+adds and moves branches and drops none. `--force` means nothing to a refresh: it
 is refused when `--source` names only a remote source. The console's
 automatic push never refreshes: a refresh reaches the remote and may need a
 credential decision, which only a person asking for it can make.
