@@ -17,10 +17,10 @@ import (
 // holdPower holds sandboxID's power lock for the test, and returns what lets
 // go of it.
 func holdPower(t *testing.T, r interface {
-	lockPower(context.Context, string) (func(), error)
+	lockPower(context.Context, string, string) (func(), error)
 }, sandboxID string) func() {
 	t.Helper()
-	unlock, err := r.lockPower(context.Background(), sandboxID)
+	unlock, err := r.lockPower(context.Background(), sandboxID, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,18 +36,18 @@ func TestThePowerLockHoldsAcrossTwoAgentsOfAPool(t *testing.T) {
 	next := &sandboxCore{root: root, projectID: "prj", poolID: "pool"}
 
 	release := holdPower(t, old, "sbx_1")
-	if _, locked, _ := next.tryLockPower("sbx_1"); locked {
+	if _, locked, _ := next.tryLockPower("sbx_1", "test"); locked {
 		t.Fatal("the new agent took a power lock the old one holds")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	if _, err := next.lockPower(ctx, "sbx_1"); err == nil {
+	if _, err := next.lockPower(ctx, "sbx_1", "test"); err == nil {
 		t.Fatal("the new agent's wait for the lock ended while the old one held it")
 	}
 	release()
 	unlock := holdPower(t, next, "sbx_1")
 	defer unlock()
-	if _, locked, _ := old.tryLockPower("sbx_1"); locked {
+	if _, locked, _ := old.tryLockPower("sbx_1", "test"); locked {
 		t.Fatal("the old agent took the lock back from the new one")
 	}
 }
@@ -156,7 +156,7 @@ func TestARemovedSandboxsLocksAreReclaimedWithoutSplittingTheLock(t *testing.T) 
 	old.endBoot("sbx_1", boot, nil)
 	waited := make(chan func(), 1)
 	go func() {
-		unlock, err := next.lockPower(context.Background(), "sbx_1")
+		unlock, err := next.lockPower(context.Background(), "sbx_1", "test")
 		if err != nil {
 			t.Error(err)
 		}
@@ -166,7 +166,7 @@ func TestARemovedSandboxsLocksAreReclaimedWithoutSplittingTheLock(t *testing.T) 
 	old.forgetLocks("sbx_1")
 	release()
 	unlock := <-waited
-	if _, locked, _ := old.tryLockPower("sbx_1"); locked {
+	if _, locked, _ := old.tryLockPower("sbx_1", "test"); locked {
 		t.Fatal("the lock split in two over a removed file")
 	}
 	unlock()
@@ -193,7 +193,7 @@ func TestALockTreeThatCannotBeMadeIsAnError(t *testing.T) {
 	if err := os.WriteFile(dir, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	unlock, locked, err := core.tryLockPower("sbx_1")
+	unlock, locked, err := core.tryLockPower("sbx_1", "test")
 	if err == nil || locked || unlock != nil {
 		t.Fatalf("tryLockPower = %v, %v; want an error", locked, err)
 	}
@@ -201,7 +201,7 @@ func TestALockTreeThatCannotBeMadeIsAnError(t *testing.T) {
 	if err := os.Remove(dir); err != nil {
 		t.Fatal(err)
 	}
-	unlock, locked, err = core.tryLockPower("sbx_1")
+	unlock, locked, err = core.tryLockPower("sbx_1", "test")
 	if err != nil || !locked {
 		t.Fatalf("tryLockPower once the tree can be made = %v, %v", locked, err)
 	}
@@ -281,7 +281,7 @@ func TestLockFilesOfARemovedSandboxAreReaped(t *testing.T) {
 	root := layout.ContainerAt(t.TempDir())
 	core := &sandboxCore{root: root, projectID: "prj", poolID: "pool"}
 	for _, id := range []string{"sbx_gone", "sbx_kept", "sbx_held", "sbx_live"} {
-		unlock, err := core.lockPower(context.Background(), id)
+		unlock, err := core.lockPower(context.Background(), id, "test")
 		if err != nil {
 			t.Fatal(err)
 		}

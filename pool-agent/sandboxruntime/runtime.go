@@ -573,7 +573,7 @@ func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapi
 	// (ADR 0021 §3). Taking the same per-sandbox lock is what stops an auto-start
 	// (ADR 0017 §12) from racing the replacement — starting the container being
 	// removed, or finding none at all.
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "create")
 	if err != nil {
 		return nil, err
 	}
@@ -1833,7 +1833,7 @@ func (r *sandboxCore) UpdateSandbox(ctx context.Context, sandboxID string, req *
 // or between containers — is left alone: the create that gives it one sends its
 // whole secret set.
 func (r *sandboxCore) updateSandboxSecretEnv(ctx context.Context, sandboxID string, secretEnv map[string]string) error {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "secret update")
 	if err != nil {
 		return err
 	}
@@ -1861,7 +1861,7 @@ func (r *sandboxCore) updateSandboxSecretEnv(ctx context.Context, sandboxID stri
 // reads from elsewhere — the raw secrets SecretsFile holds — reaches the
 // sandbox. It holds the power lock as updateSandboxSecretEnv does.
 func (r *sandboxCore) redeliverRuntimeConfig(ctx context.Context, sandboxID string) error {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "runtime-config delivery")
 	if err != nil {
 		return err
 	}
@@ -1965,7 +1965,7 @@ func (r *sandboxCore) readFileSecretsRecord(sandboxID string) (fileSecretsRecord
 // policy (ADR 26-10-01-032 §5, ADR 26-10-16-470 §5), and a push that raced a
 // delete must not leave an entry nothing would ever remove.
 func (r *sandboxCore) updateSandboxProxyPolicy(ctx context.Context, sandboxID string, write func() error) error {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "proxy policy update")
 	if err != nil {
 		return err
 	}
@@ -2040,7 +2040,7 @@ func (r *DockerSandboxRuntime) reapSandbox(ctx context.Context, sandboxID string
 }
 
 func (r *DockerSandboxRuntime) removeSandbox(ctx context.Context, sandboxID string, purge bool) (resultErr error) {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "removal")
 	if err != nil {
 		return err
 	}
@@ -2247,7 +2247,7 @@ func (r *sandboxCore) reconcileSandboxMaterial(ctx context.Context, logger *slog
 // reapSandboxMaterial removes one orphan candidate's proxy material and policy
 // when nothing holds its lock and it still has no container.
 func (r *sandboxCore) reapSandboxMaterial(ctx context.Context, logger *slog.Logger, sandboxID string) {
-	unlock, locked, err := r.tryLockPower(sandboxID)
+	unlock, locked, err := r.tryLockPower(sandboxID, "material reap")
 	if err != nil {
 		logger.Warn("lock a sandbox before reaping its proxy material", "sandboxID", sandboxID, "error", err)
 		return

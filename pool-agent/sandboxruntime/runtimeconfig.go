@@ -298,7 +298,7 @@ func (r *sandboxCore) deliverRuntimeConfig(ctx context.Context, sandboxID string
 func (r *sandboxCore) ConvergeRuntimeConfig(ctx context.Context, sandboxID string, applied int64, advertised Advertised) error {
 	r.powerHandover.Store(sandboxID, advertised.ControlPlanePower)
 	r.rawSecretsTaken.Store(sandboxID, advertised.RawSecrets)
-	unlock, locked, err := r.tryLockPower(sandboxID)
+	unlock, locked, err := r.tryLockPower(sandboxID, "runtime-config convergence")
 	if err != nil || !locked {
 		return err
 	}
