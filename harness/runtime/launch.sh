@@ -1,13 +1,14 @@
 # shellcheck shell=sh # Sourced by each harness's generated launcher, never run.
 #
 # The shared harness launcher (ADR 26-11-06-596 §3). Every coding harness's
-# discobox-harness-run is generated from its declaration as a short list of
+# launcher, <id>-run, which `discobox-harness-run <id>` runs
+# (ADR 26-12-01-878), is generated from its declaration as a short list of
 # calls into these functions, in the order the lifecycle runs them: the
 # environment, source-scoped memory, folder trust, then the capture runtime's
 # preparation under the capture lock, and last the CLI itself.
 #
-# Installed at /usr/local/libexec/discobox/harness-runtime/launch.sh by every
-# coding harness's feature. Nothing here reads a declaration: what differs
+# Installed at /usr/local/libexec/discobox/<id>-runtime/launch.sh by every
+# coding harness's feature, each its own copy. Nothing here reads a declaration: what differs
 # between harnesses arrives as arguments the generator wrote.
 
 # The primary source's durable data, when the box has a source.

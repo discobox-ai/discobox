@@ -97,17 +97,21 @@ each bundle carries the copy it was built with, under its own id.
   (`runtime/types.ts`, ADR 26-11-06-596 §3). A capability is present exactly
   when the declaration selects it, and its own methods are required; a harness
   whose adapter lacks one is refused when it is loaded (`required` in
-  `runtime.ts`). The adapter is handed bounded helpers and the working
-  directory, never the sandbox's configuration.
+  `runtime.ts`). `settings` is the one a harness adds without a declaration
+  selecting it, to refine how its settings files are captured. The adapter is
+  handed bounded helpers and the working directory, never the sandbox's
+  configuration. A provider store's `plan` is given each login's value as
+  delivery can carry it, with every alias of a known sentinel made current.
 
 | Capability | Selected by | Required | Refinements, with their default |
 | --- | --- | --- | --- |
 | `credentials` | a capture definition | `logins`, `deliver`; `compose` unless the store retires logins; `replace` for a file store | `token` (key or access token), `renewable`, `signedOut`, `unsupported`; `renew` (a login the control plane renews) or `plan` (a store of many providers' logins) instead of one token per provider |
-| `native` | `credentials.store: native` | `export`, `import`; `handoff` or `credentials.replace` | `importWanted` (always) |
+| `native` | `credentials.store: native` | `export`, `import`; `handoff`, or `credentials.replace` writing the login into the store through the CLI | `importWanted` (always) |
 | `localState` | `localState.trust: local-state` | `prepare` | |
 | `systemTrust` | `localState.trust: system-layer` | `layer` | |
 | `sessions` | `launch.resumeNeedsSession` | `has` | |
-| `settings` | `environment.fromSettings` | `environment` | `normalize` (a settings file's own bookkeeping) |
+| `environment` | `environment.fromSettings` | `fromSettings` | |
+| `settings` | nothing: a harness adds it to refine capture | `normalize` (a settings file without the CLI's own bookkeeping) | without it, settings files are captured as written |
 
 A credential document's facts are the declaration's, not code: `single` (it
 holds one login at a time), `retire` (handoff removes the local login, which

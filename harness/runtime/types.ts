@@ -3,8 +3,9 @@
 // (harness.json, harness.Declaration in Go) the runtime reads.
 
 // Vendor is a document in a vendor's own shape: a CLI's credentials file or
-// native export, parsed from JSON. Its shape is the adapter's to know, so the
-// runtime never looks inside one.
+// native export, parsed from JSON. Its shape is the adapter's to know; the
+// runtime reads only the fields it names in a login's value (Login.value, and
+// OAuthLogin for the planning helpers).
 // oxlint-disable-next-line typescript/no-explicit-any
 export type Vendor = any
 
@@ -87,11 +88,23 @@ export interface Declaration {
   capture: Definition | { none: string }
 }
 
+// An OAuth login, as the planning helpers read it.
+export interface OAuthLogin {
+  type?: unknown
+  access?: unknown
+  refresh?: unknown
+  expires?: unknown
+  [field: string]: unknown
+}
+
 // One login in a credential document: its provider, its fields (value) and
 // the entry exactly as the document holds it (raw), and what names it in that
 // document (localId). path is the document's, which the runtime records.
 export interface Login {
   provider: string
+  // The runtime reads its key or access token (the default token), env,
+  // enterpriseUrl and apiEndpoint (a login it cannot save), and accountId,
+  // metadata.accountID or email (its account).
   value: Vendor
   localId: string
   raw: Vendor
@@ -216,7 +229,6 @@ export interface Renewal {
 // (ADR 26-11-06-596 §3), and the previous save's delivered entries and
 // secrets, by the secret name each entry's reference names.
 export interface PlanContext extends Helpers {
-  normalizeAliases<T>(value: T): T
   sentinels: Sentinels
   definition: Definition
   // The entries the previous save delivered, by the secret each names, and
@@ -229,10 +241,10 @@ export interface PlanContext extends Helpers {
   renewal(provider: string): Renewal | undefined
   // The renewable secret for an OAuth login, which the control plane
   // refreshes with its refresh token.
-  renewableSecret(renewal: Renewal, login: Vendor): NonNullable<PlanItem['value']>
+  renewableSecret(renewal: Renewal, login: OAuthLogin): NonNullable<PlanItem['value']>
   // What a login that nothing renews says: when it stops working, or that it
   // already has. undefined when it does not expire.
-  notice(provider: string, login: Vendor, again?: string): string | undefined
+  notice(provider: string, login: OAuthLogin | undefined, again?: string): string | undefined
 }
 
 export interface PrepareContext extends Helpers {
@@ -257,7 +269,9 @@ export interface Plan {
 // A built-in's vendor operations, by capability (ADR 26-11-06-596 §3). A
 // capability is present exactly when the declaration selects it (required in
 // runtime.ts says which), and its own methods are required; the few optional
-// ones are refinements with a stated default.
+// ones are refinements with a stated default. settings is the one capability
+// a harness adds without a declaration selecting it: it refines how its
+// settings files are captured, and by default they are captured as written.
 export interface Adapter {
   // A capture definition: the logins the CLI writes, and how they are saved,
   // delivered and handed off.
@@ -272,8 +286,10 @@ export interface Adapter {
   systemTrust?: SystemTrust
   // launch.resumeNeedsSession: whether there is a session to resume.
   sessions?: Sessions
-  // environment.fromSettings, and a settings file the CLI writes its own
-  // bookkeeping into.
+  // environment.fromSettings: environment derived from Discobox's settings
+  // file at every launch.
+  environment?: Environment
+  // A settings file the CLI writes its own bookkeeping into.
   settings?: Settings
 }
 
@@ -289,8 +305,11 @@ export interface Credentials {
   compose?(logins: Stored[], path: string): Vendor
   // Handoff: the document with the saved login replaced by the one the save
   // delivers (delivered), or with it removed when the store retires logins
-  // (delivered is then undefined). Required for a file store; a native store
-  // may hand off inside the store instead (native.handoff).
+  // (delivered is then undefined); the runtime writes it. Required for a file
+  // store. For a native store it writes the delivered login into the store
+  // through the CLI and returns the export as it was, which nothing writes;
+  // a store whose replacement takes several steps of its own, journaled,
+  // implements native.handoff instead.
   replace?(
     doc: Vendor,
     path: string,
@@ -303,7 +322,8 @@ export interface Credentials {
   // How a login becomes a secret. By default each provider's login is one
   // secret, its token, delivered as a reference. renew makes a login the
   // control plane renews; plan decides every secret of a store holding many
-  // providers' logins.
+  // providers' logins, and is given each login's value cleaned to what
+  // delivery carries, with every alias of a known sentinel made current.
   renew?(
     login: Accepted,
     doc: Vendor,
@@ -355,10 +375,14 @@ export interface Sessions {
   has(ctx: PrepareContext): boolean
 }
 
+export interface Environment {
+  // The variables Discobox's settings file (fromSettings) sets for the CLI;
+  // settings is undefined when the file is absent or does not parse.
+  fromSettings(settings: Vendor): Record<string, string>
+}
+
 export interface Settings {
-  // Environment derived from Discobox's settings file (fromSettings).
-  environment?(settings: Vendor): Record<string, string>
   // A settings file without the CLI's own bookkeeping, which is not the
   // user's intent.
-  normalize?(path: string, body: string): string
+  normalize(path: string, body: string): string
 }

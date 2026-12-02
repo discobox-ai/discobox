@@ -34,12 +34,12 @@ This file is what is particular to this vendor.
 
 ## Adapter operations
 
-- `credentials`: `logins`, `plan` (`normalize`: one secret per provider),
+- `credentials`: `logins`, `plan` (`planSecrets`: one secret per provider),
   `deliver`, `compose`.
 - `native`: `export` (`opencode auth export`), `import`: the launch-time sync
   of the delivered document into the database (below), and `handoff`: the
   journaled logout/import/switch that replaces a saved login.
-- `settings.environment`: `webSearch: false` denies the `websearch`
+- `environment.fromSettings`: `webSearch: false` denies the `websearch`
   permission.
 - The store declares `empty: "[]"`: an absent delivered document reads as no
   logins.
@@ -121,7 +121,7 @@ ChatGPT also has a headless sign-in, and the rest connect with a key.
   or with `discobox admin harness edit opencode
   .config/discobox/opencode-harness.json`. opencode 2 searches with every
   provider by default, through a keyless search service. The launcher's preparation reads
-  `webSearch` (`environment.fromSettings`, the adapter's `settings.environment`): `false` denies the `websearch` permission through
+  `webSearch` (the declaration's `environment.fromSettings`, read by the adapter's `environment` capability): `false` denies the `websearch` permission through
   `OPENCODE_CONFIG_CONTENT`, which takes the tool away from the model; `true`
   and `null` — the image's baseline — leave opencode's default.
 

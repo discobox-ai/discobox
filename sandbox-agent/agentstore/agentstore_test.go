@@ -312,7 +312,8 @@ func TestPinTakesTheNewestVersionInTheStore(t *testing.T) {
 
 // A box declares an agent per harness, in <id>-agent.conf, or in agent.conf
 // for a bundle that predates it (ADR 26-12-01-878 §3). Every one is pinned,
-// and an agent two files name is served once.
+// and a command two files name is served once, the current harness's: a
+// leftover agent.conf naming another package under it is not.
 func TestEveryDeclaredAgentIsServedOnce(t *testing.T) {
 	t.Parallel()
 	store := t.TempDir()
@@ -322,7 +323,7 @@ func TestEveryDeclaredAgentIsServedOnce(t *testing.T) {
 	writeFile(t, filepath.Join(b.imgDir, "@earendil-works/pi-coding-agent", "package.json"), "{\n  \"version\": \"1.0.0\"\n}\n", 0o644)
 	libexec := t.TempDir()
 	images := "AGENT_IMAGE_DIRS='" + b.imgDir + "'\n"
-	writeFile(t, filepath.Join(libexec, "agent.conf"), fmt.Sprintf("AGENT_PACKAGE=%s\nAGENT_BIN=%s\n", agentPackage, agentBin)+images, 0o644)
+	writeFile(t, filepath.Join(libexec, "agent.conf"), "AGENT_PACKAGE=claude-code-old\nAGENT_BIN="+agentBin+"\n"+images, 0o644)
 	writeFile(t, filepath.Join(libexec, "claude-code-agent.conf"), "AGENT_PACKAGE='"+agentPackage+"'\nAGENT_BIN='"+agentBin+"'\n"+images, 0o644)
 	writeFile(t, filepath.Join(libexec, "pi-agent.conf"), "AGENT_PACKAGE='@earendil-works/pi-coding-agent'\nAGENT_BIN='pi'\n"+images, 0o644)
 	every := func(args ...string) string {
@@ -346,8 +347,8 @@ func TestEveryDeclaredAgentIsServedOnce(t *testing.T) {
 		t.Fatalf("pi pinned at %q (%v), want the store's 1.7.0", target, err)
 	}
 	status := every("status")
-	if n := strings.Count(status, "package: "+agentPackage+"\n"); n != 1 {
-		t.Fatalf("status reports claude %d times, want once:\n%s", n, status)
+	if n := strings.Count(status, "package: "+agentPackage+"\n"); n != 1 || strings.Contains(status, "claude-code-old") {
+		t.Fatalf("status reports claude %d times, or the leftover package, want the current one once:\n%s", n, status)
 	}
 	if !strings.Contains(status, "package: @earendil-works/pi-coding-agent\n") {
 		t.Fatalf("status leaves out pi:\n%s", status)

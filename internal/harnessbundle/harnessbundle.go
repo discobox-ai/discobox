@@ -555,8 +555,9 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-// launcherScript is discobox-harness-run: the declared launch, as calls into
-// the shared launcher library.
+// launcherScript is the harness's launcher, <id>-run, which
+// `discobox-harness-run <id>` runs: the declared launch, as calls into the
+// shared launcher library.
 func launcherScript(d *harness.Declaration) ([]byte, error) {
 	var b strings.Builder
 	// The header names the harness by its id, a slug: nothing declared is

@@ -227,7 +227,7 @@ export function required(declaration: Declaration): string[] {
   }
   if (d.localState.trust.strategy === 'local-state') need.push('localState.prepare')
   if (d.localState.trust.strategy === 'system-layer') need.push('systemTrust.layer')
-  if (d.environment.fromSettings) need.push('settings.environment')
+  if (d.environment.fromSettings) need.push('environment.fromSettings')
   if (d.launch.resumeNeedsSession) need.push('sessions.has')
   return need
 }
@@ -297,7 +297,13 @@ function document(h: Harness, p: string, input: Input): Vendor | undefined {
     )
   if (own && native(h)) {
     if (!h.adapter.native) throw Error('adapter lacks native')
-    return h.adapter.native.export(helpers)
+    // A CLI that is not installed has no store to export.
+    try {
+      return h.adapter.native.export(helpers)
+    } catch (e) {
+      if (errno(e) === 'ENOENT') return undefined
+      throw e
+    }
   }
   try {
     return jsonc(read(p))
@@ -446,12 +452,7 @@ function reconsider(h: Harness, input: Input): Export {
 }
 // planContext is a provider store's planner's: the shared planning
 // machinery (ADR 26-11-06-596 §3).
-export function planContext(
-  h: Harness,
-  input: Input,
-  sentinels: Sentinels,
-  normalizeAliases: (value: unknown) => unknown,
-): PlanContext {
+export function planContext(h: Harness, input: Input, sentinels: Sentinels): PlanContext {
   const { definition } = h
   const before = previous(h, input)
   // The previous save's delivered entries, by the secret their reference
@@ -473,7 +474,6 @@ export function planContext(
   const secrets = new Map(before.secrets.map((s) => [s.envName, s]))
   return {
     ...helpers,
-    normalizeAliases: <T>(value: T): T => normalizeAliases(value) as T,
     sentinels,
     definition,
     previousEntries: entries,
@@ -657,7 +657,13 @@ export function capture(h: Harness, input: Input): Export {
   if (reading?.plan) {
     // A store of several providers' logins: the adapter decides each
     // login's secret, kept or new.
-    const result = reading.plan(accepted, planContext(h, input, currentSentinels, normalizeAliases))
+    // The planner reads each login's values as delivery can carry them,
+    // with every alias of a known sentinel made the current one.
+    const logins = accepted.map((e) => ({
+      ...e,
+      value: normalizeAliases(cleanValue(e.value)) as Vendor,
+    }))
+    const result = reading.plan(logins, planContext(h, input, currentSentinels))
     plans = result.plan
     if (result.skipped.length) {
       diagnostic(p, 'unsupported')
@@ -780,9 +786,11 @@ export function handoff(h: Harness, input: Input): { state: HandoffState } {
       const targetFile = (input.files || []).find((f) => f.path === p)
       if (!targetFile) return finish('retryable-failure')
       const target = resolveReferences(JSON.parse(targetFile.content), input.sentinels || {})
-      // The delivered login of the same provider and account.
+      // The delivered login of the same provider: of the same account where
+      // the provider keeps several side by side.
+      const several = h.definition.providers.find((p) => p.id === c.provider)?.multipleAccounts
       delivered = logins(h, target, p).find(
-        (l) => l.provider === c.provider && account(l.value) === (c.account ?? ''),
+        (l) => l.provider === c.provider && (!several || account(l.value) === (c.account ?? '')),
       )?.raw
       if (delivered === undefined) return finish('retryable-failure')
     }
@@ -936,8 +944,8 @@ export function prepare(h: Harness): string {
     try {
       settings = JSON.parse(read(d.environment.fromSettings))
     } catch {}
-    if (!adapter.settings?.environment) throw Error('adapter lacks settings.environment')
-    Object.assign(env, adapter.settings.environment(settings))
+    if (!adapter.environment) throw Error('adapter lacks environment')
+    Object.assign(env, adapter.environment.fromSettings(settings))
   }
   let out = ''
   for (const [name, value] of Object.entries(env)) {

@@ -26,23 +26,23 @@
 # Each harness in the box says which agent it installed, in its own
 # <id>-agent.conf (ADR 26-12-01-878 §3), or in agent.conf for a bundle that
 # predates that (ADR 0114 §7). Every command here serves each agent the box
-# declares, once however many files name it; DISCOBOX_AGENT_CONF names
-# exactly one. A box with none — the `shell` harness — makes every command a
-# no-op.
+# declares, once per command, since the pin is ~/.local/bin/<command>; a
+# current <id>-agent.conf comes before a leftover agent.conf naming the same
+# command. DISCOBOX_AGENT_CONF names exactly one. A box with none — the
+# `shell` harness — makes every command a no-op.
 set -eu
 
 if [ -z "${DISCOBOX_AGENT_CONF:-}" ]; then
 	libexec=${DISCOBOX_LIBEXEC_DIR:-/usr/local/libexec/discobox}
 	status=0
 	seen=
-	for conf in "$libexec/agent.conf" "$libexec"/*-agent.conf; do
+	for conf in "$libexec"/*-agent.conf "$libexec/agent.conf"; do
 		[ -r "$conf" ] || continue
 		agent=$(
-			AGENT_PACKAGE=
 			AGENT_BIN=
 			# shellcheck source=/dev/null
 			. "$conf"
-			printf '%s %s' "$AGENT_PACKAGE" "$AGENT_BIN"
+			printf '%s' "$AGENT_BIN"
 		) || agent=$conf
 		case "
 $seen
