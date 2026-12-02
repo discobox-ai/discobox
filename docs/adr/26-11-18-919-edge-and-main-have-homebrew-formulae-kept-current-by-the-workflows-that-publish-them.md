@@ -1,6 +1,6 @@
 # 26-11-18-919 — Edge and main have Homebrew formulae, kept current by the workflows that publish them
 
-- **Status**: Proposed (would supersede, in
+- **Status**: Accepted (supersedes, in
   [26-11-16-249](26-11-16-249-main-is-a-channel-built-into-its-own-repository-and-latest-is-no-channels-name.md),
   §1's Homebrew column for `edge` and `main`, §6's "reinstall from `--channel
   main`" for a CLI run as `discobox-main`, §7's "There is no Homebrew formula
@@ -8,6 +8,7 @@
   formula". The rest of 249 stands. Superseded rather than amended because
   main builds have shipped against 249.)
 - **Date**: 2026-11-18
+  Accepted by the owner by merging #1369, 2026-11-25.
 - **Issue**: [#1368](https://github.com/discobox-ai/discobox/issues/1368)
 - **Relates to**:
   [0105](0105-a-release-is-cut-as-a-prerelease-and-blessed-stable-later.md)
