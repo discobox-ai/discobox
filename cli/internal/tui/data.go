@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/discobox-ai/discobox/cli/internal/attention"
 	"github.com/discobox-ai/discobox/cli/internal/requestrole"
 	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
@@ -616,9 +617,10 @@ type SecretRejection struct {
 
 // occurrence names this refusal among others: the credential, where it was
 // refused, and when that was first seen — a refusal cleared and seen again is
-// a new one. It is what a dismissal of the band remembers.
+// a new one. It is what a dismissal of the band remembers, and what the bell
+// and `discobox notify` tell apart (attention.RefusalName).
 func (r SecretRejection) occurrence() string {
-	return r.SecretID + "\x00" + r.Host + "\x00" + r.FirstSeen.UTC().Format(time.RFC3339Nano)
+	return attention.RefusalName(r.SecretID, r.Host, r.FirstSeen)
 }
 
 // harnessOwned reports whether configuring a harness again is the remedy.
@@ -635,6 +637,13 @@ func (r SecretRejection) name() string {
 		return r.SecretName
 	}
 	return r.SecretID
+}
+
+// Notice is the refusal on one line: the credential, by the name the band
+// gives it, and the host that refused it. `discobox notify` says it
+// (ADR 26-12-02-939 §2).
+func (r SecretRejection) Notice() string {
+	return "credential " + r.name() + " refused by " + r.Host
 }
 
 // Pool is one of the project's pools, as the run options' Pool row offers it.
