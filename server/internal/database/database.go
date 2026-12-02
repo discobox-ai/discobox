@@ -140,6 +140,9 @@ func (db *DB) Migrate(ctx context.Context) error {
 	if err := migrateChildAuthority(write); err != nil {
 		return err
 	}
+	if err := dropRetiredIndexes(write); err != nil {
+		return err
+	}
 
 	// The engine's dirty set, which a binding written with an expiry marks in
 	// its own transaction (store.recordBindingEventTx).

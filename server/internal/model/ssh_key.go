@@ -14,7 +14,7 @@ import (
 // default user and is not a database resource.
 type SSHKey struct {
 	ID          string    `gorm:"primaryKey;type:text" json:"id" doc:"Stable SSH key ID"`
-	ProjectID   string    `gorm:"column:project_id;not null;type:text;index;uniqueIndex:idx_ssh_key_project_fingerprint,priority:1" json:"projectId" doc:"Project ID"`
+	ProjectID   string    `gorm:"column:project_id;not null;type:text;uniqueIndex:idx_ssh_key_project_fingerprint,priority:1" json:"projectId" doc:"Project ID"`
 	Name        string    `gorm:"column:name;not null;type:text;default:''" json:"name,omitempty" doc:"Optional label for the key"`
 	PublicKey   string    `gorm:"column:public_key;not null;type:text" json:"publicKey" doc:"Normalized authorized_keys(5) public key line (type and base64 blob only)"`
 	Fingerprint string    `gorm:"column:fingerprint;not null;type:text;uniqueIndex:idx_ssh_key_project_fingerprint,priority:2" json:"fingerprint" doc:"SHA256 fingerprint of the public key"`
