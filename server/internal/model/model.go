@@ -1408,13 +1408,16 @@ const (
 	SandboxPowerDownIdle  = "idle"
 	SandboxPowerDownSleep = "sleep"
 	SandboxPowerDownExit  = "exit"
+	// SandboxPowerDownBlocked is idle while waiting on a person
+	// (ADR 26-12-02-054).
+	SandboxPowerDownBlocked = "blocked"
 )
 
 // SandboxPowerDown is a power-down the sandbox asked for and the runtime
 // confirmed: idle for its pool's idle timeout, asleep at an agent's request,
-// or its primary terminal's shell exited.
+// its primary terminal's shell exited, or idle while waiting on a person.
 type SandboxPowerDown struct {
-	Reason string    `json:"reason" enum:"idle,sleep,exit"`
+	Reason string    `json:"reason" enum:"idle,sleep,exit,blocked"`
 	At     time.Time `json:"at"`
 }
 

@@ -213,6 +213,104 @@ func TestExitWinsOverSleepAndIdle(t *testing.T) {
 	}
 }
 
+// Idle while waiting on a person is blocked, which the runtime freezes; a
+// pending sleep still owns power-down (ADR 26-12-02-054 §2).
+func TestBlockedWinsOverIdleAndSleepOverBlocked(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status map[string]any
+		want   sandbox.PowerDownReason
+	}{
+		"blocked": {map[string]any{"idle": true, "blocked": true}, sandbox.PowerDownBlocked},
+		"sleep":   {map[string]any{"idle": true, "blocked": true, "sleep": map[string]any{"requestedAt": "x", "request": "agent"}}, sandbox.PowerDownSleep},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPowerFixture(t)
+			f.setRuntime(t, model.SandboxRuntimeStateRunning)
+			f.report(t, tc.status)
+			if _, err := f.reconciler.Reconcile(context.Background(), f.id); err != nil {
+				t.Fatal(err)
+			}
+			if len(f.provider.powerDowns) != 1 || f.provider.powerDowns[0] != tc.want {
+				t.Fatalf("power-downs = %v, want one %s", f.provider.powerDowns, tc.want)
+			}
+			if got := f.load(t).PowerDown; got == nil || got.Reason != string(tc.want) {
+				t.Fatalf("recorded power-down = %+v, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+// An answer to a sandbox's request, which marks its power reconcile, wakes it
+// when it went down blocked shortly before or since, and not when it went
+// down idle or the answer is older (ADR 26-12-02-054 §4).
+func TestAnAnswerWakesABlockedSandbox(t *testing.T) {
+	for name, tc := range map[string]struct {
+		blocked  bool
+		answered time.Duration
+		wake     bool
+	}{
+		"blocked, answered since":       {true, time.Minute, true},
+		"blocked, answered just before": {true, -time.Minute, true},
+		"blocked, answered long before": {true, -time.Hour, false},
+		"idle, answered since":          {false, time.Minute, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newPowerFixture(t)
+			f.setRuntime(t, model.SandboxRuntimeStateRunning)
+			f.report(t, map[string]any{"idle": true, "blocked": tc.blocked})
+			if _, err := f.reconciler.Reconcile(context.Background(), f.id); err != nil {
+				t.Fatal(err)
+			}
+			f.setRuntime(t, model.SandboxRuntimeStateSuspended)
+			if f.load(t).WakeAt != nil {
+				t.Fatal("a wake before any answer")
+			}
+			f.answer(t, f.now.Add(tc.answered))
+			f.now = f.now.Add(2 * time.Minute)
+			f.poolReady(t)
+			if _, err := f.reconciler.Reconcile(context.Background(), f.id); err != nil {
+				t.Fatal(err)
+			}
+			if woken := f.provider.starts == 1; woken != tc.wake {
+				t.Fatalf("started = %v, want %v", woken, tc.wake)
+			}
+		})
+	}
+}
+
+// answer records a credential request of the fixture's sandbox answered at.
+func (f *powerFixture) answer(t *testing.T, at time.Time) {
+	t.Helper()
+	if err := f.st.CreateSecretRequest(context.Background(), &model.SecretRequest{
+		ProjectID: "project-1", RequestedBy: "sandbox:" + f.sandboxID, SandboxID: f.sandboxID,
+		Use:    model.SecretRequestPart{Asked: true, Routes: []model.SecretRoute{{Hosts: []string{"api.example.com"}}}},
+		Status: model.SecretRequestStatusApproved, DecidedAt: &at,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A request answered while the blocked power-down is under way — after the
+// sandbox confirmed it, before it was recorded — wakes it at once: the
+// reconcile its answer marked may have read the sandbox too early to see it
+// go down (ADR 26-12-02-054 §4).
+func TestARequestAnsweredDuringABlockedPowerDownWakesIt(t *testing.T) {
+	f := newPowerFixture(t)
+	f.setRuntime(t, model.SandboxRuntimeStateRunning)
+	f.report(t, map[string]any{"idle": true, "blocked": true})
+	f.provider.during = func() { f.answer(t, f.now) }
+	result, err := f.reconciler.Reconcile(context.Background(), f.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.load(t).WakeAt; got == nil || !got.Equal(f.now) {
+		t.Fatalf("wake = %v, want now", got)
+	}
+	if !result.RequeueAt.Equal(f.now) {
+		t.Fatalf("requeue at %v, want now", result.RequeueAt)
+	}
+}
+
 // A refusal is the stored status having gone stale — a client attached since
 // — and nothing changes.
 func TestARefusedPowerDownChangesNothing(t *testing.T) {
@@ -345,6 +443,7 @@ func TestOnlyAStatusAskingForAPowerDownMarksIt(t *testing.T) {
 		`{"autostop":{"idleTimeoutSeconds":60}}`:                   false,
 		`{"autostop":{"idle":false}}`:                              false,
 		`{"autostop":{"idle":true}}`:                               true,
+		`{"autostop":{"idle":true,"blocked":true}}`:                true,
 		`{"autostop":{"sleep":{"requestedAt":"x","request":"a"}}}`: true,
 		`{"autostop":{"primaryExitedAt":"2026-11-16T00:00:00Z"}}`:  true,
 		`{"autostop":{"primaryExitedAt":null}}`:                    false,

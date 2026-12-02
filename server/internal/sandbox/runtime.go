@@ -757,6 +757,10 @@ const (
 	// PowerDownExit is a sandbox whose primary terminal's shell exited: the
 	// person has left it, so it is always stopped (ADR 26-11-16-372 §2).
 	PowerDownExit PowerDownReason = model.SandboxPowerDownExit
+	// PowerDownBlocked is a sandbox idle for its timeout while waiting on a
+	// person: frozen where the runtime can, as for sleep, stopped otherwise,
+	// and woken when the person answers (ADR 26-12-02-054 §§3–4).
+	PowerDownBlocked PowerDownReason = model.SandboxPowerDownBlocked
 )
 
 // Wake is when a sandbox asked to be started again, and the file that asked;

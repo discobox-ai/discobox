@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,13 @@ const (
 type sentinelMarks struct {
 	secrets  []string
 	bindings []model.SecretBinding
+	// answered are the discoboxes whose request an answer marked.
+	answered []string
+}
+
+func (m *sentinelMarks) MarkRequestAnsweredTx(_ context.Context, _ *store.Store, _ *gorm.DB, _, sandboxID string) error {
+	m.answered = append(m.answered, sandboxID)
+	return nil
 }
 
 func (m *sentinelMarks) MarkSecretHoldersDirtyTx(_ context.Context, _ *store.Store, _ *gorm.DB, _, secretID string) error {
@@ -200,6 +208,11 @@ func TestApprovingAnAgentRequestBindsTheSecretOnTheSandbox(t *testing.T) {
 	}
 	if _, err := svc.ApproveSecretRequest(ctx, "project-1", req.ID, approveUse(secret.ID)); !isStatus(err, http.StatusConflict) {
 		t.Fatalf("second approval = %v, want 409", err)
+	}
+	// The answer marks the discobox that asked, so one down waiting on it is
+	// woken; the refused second answer is no answer (ADR 26-12-02-054 §4).
+	if !slices.Equal(marks.answered, []string{testSandboxID}) {
+		t.Fatalf("answered = %v, want the asking discobox once", marks.answered)
 	}
 }
 
