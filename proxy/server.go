@@ -86,11 +86,13 @@ func NewServer(ctx context.Context, cfg Config, certs *CertificateBundle, resolv
 	recorder.ConfigureStreamSpool(cfg.Recording.StreamDir, cfg.Recording.StreamQueueSize)
 	recorder.ConfigureBodySpool(cfg.Recording.BodyDir)
 	recorder.ConfigureUnaudited(cfg.Recording.UnauditedClients)
+	recorder.ConfigureRetention(cfg.Recording.Retention)
 	recorder.ConfigureSpoolBudget(audit.SpoolBudget{
 		MaxBytes:   cfg.Recording.MaxSpoolBytes,
 		MaxPercent: cfg.Recording.MaxSpoolPercent,
 		HeadBytes:  cfg.Recording.BodyHeadBytes,
 	})
+	recorder.SetUsageRoutes(cfg.Usage.Clients)
 	c, err := cache.New(cache.Config{
 		Enabled:      cfg.Cache.Enabled,
 		Dir:          cfg.Cache.Dir,
@@ -232,6 +234,8 @@ func (s *Server) ApplyConfig(cfg Config) error {
 	s.cfg.Gateways = cfg.Gateways
 	s.cfg.Secrets = cfg.Secrets
 	s.cfg.Trusts = cfg.Trusts
+	s.cfg.Usage = cfg.Usage
+	s.audit.SetUsageRoutes(cfg.Usage.Clients)
 	s.http.setPolicy(flt, gateways)
 	s.http.swapper.Reconfigure(swapperConfig(cfg))
 	s.http.setTrusts(trusts)
@@ -365,9 +369,10 @@ func (s *Server) admit(conn net.Conn) bool {
 // The caller holds connMu, so Close either waits for the sweeper or stops it
 // from starting.
 //
-// With a SweepGate, its first pass waits on it, and so does dropping the
-// columns this schema retired, which it does first: a proxy still draining
-// beside this one writes the same database and trees (ADR 26-11-26-536 §3).
+// With a SweepGate, its first pass waits on it, and so do dropping the
+// columns this schema retired, which it does first, and starting the usage
+// extractor (ADR 26-12-01-953 §2): a proxy still draining beside this one
+// writes the same database and trees (ADR 26-11-26-536 §3).
 func (s *Server) startRetentionSweeper() {
 	retention := s.cfg.Recording.Retention
 	budgeted := s.audit.SpoolBudget().Enabled()
@@ -404,6 +409,9 @@ func (s *Server) startRetentionSweeper() {
 			}
 			s.retireColumns()
 		}
+		// The usage extractor passes over the same records and trees, so it
+		// starts behind the same gate.
+		s.audit.StartUsage()
 		if !sweeps {
 			return
 		}
@@ -576,6 +584,8 @@ func (s *Server) StopAccepting() {
 func (s *Server) Drain(ctx context.Context) error {
 	s.StopAccepting()
 	s.sweepOnce.Do(func() { close(s.sweepStop) })
+	// The usage extractor too: the proxy taking over reads the same records.
+	s.audit.StopUsage()
 	served := make(chan struct{})
 	go func() {
 		s.wg.Wait()

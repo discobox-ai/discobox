@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 
 	"github.com/discobox-ai/discobox/proxy/egress"
@@ -33,6 +34,7 @@ type Config struct {
 	Passthrough   PassthroughConfig
 	Gateways      GatewaysConfig
 	Secrets       SecretsConfig
+	Usage         UsageConfig
 	// PoolHosts are the hosts the pool serves its sandboxes itself — its Git
 	// origins and its bundle assets — which the proxy answers by forwarding to
 	// the pool rather than sending to the internet. Fixed for the life of the
@@ -182,6 +184,15 @@ type RecordingConfig struct {
 	// (pool-agent/proxyagent.EngineClientID): its polls of its driver's
 	// service are the pool's own bookkeeping, not a sandbox's traffic.
 	UnauditedClients []string
+}
+
+// UsageConfig is each client's usage routes (ADR 26-12-01-953 §3), keyed by
+// client ID (the sandbox ID): which of its requests carry a model provider's
+// usage, and in which format. A client absent has none declared, and keeps
+// the records it has. Runtime policy: ApplyConfig replaces it whole, and a
+// client whose routes changed has its records still in retention read again.
+type UsageConfig struct {
+	Clients map[string][]modelusage.Route
 }
 
 // AllowlistConfig is the destination policy (ADR 26-10-01-032 §6): each
@@ -354,6 +365,16 @@ func (c Config) Validate() error {
 	for _, client := range c.Secrets.Clients {
 		if err := validateSecretClient(client); err != nil {
 			return err
+		}
+	}
+	for clientID, routes := range c.Usage.Clients {
+		if strings.TrimSpace(clientID) == "" {
+			return errors.New("usage routes have an empty client ID")
+		}
+		for _, route := range routes {
+			if _, err := modelusage.Normalize(route); err != nil {
+				return fmt.Errorf("usage route for client %q: %w", clientID, err)
+			}
 		}
 	}
 	return nil
