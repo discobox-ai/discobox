@@ -53,6 +53,11 @@ type Service struct {
 	ExitCode *int
 	// Error is what the last run failed with, when it did.
 	Error string
+	// AccessToken is the secret the page this service serves requires, which
+	// the link that opens it carries: the desktop's (desktopField). Raw, like
+	// the IDs, because it is sent back rather than drawn; it only ever leaves
+	// here query-escaped inside a URL.
+	AccessToken string
 }
 
 // runnable reports whether this declaration can be acted on at all.

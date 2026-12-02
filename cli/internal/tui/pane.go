@@ -1998,7 +1998,7 @@ func (m *Model) paneHeaderFields() paneHeaderFields {
 	}
 	// Ahead of the ports, because it is the one thing in this header a person
 	// opens rather than reads.
-	if desktop := desktopField(m.st, box, m.forwardedPorts()); !desktop.empty() {
+	if desktop := desktopField(m.st, box, m.forwardedPorts(), m.desktop); !desktop.empty() {
 		fields = append(fields, desktop)
 	}
 	if listening := portsField(m.st, box, m.forwardedPorts()); !listening.empty() {

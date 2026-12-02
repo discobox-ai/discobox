@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"os/exec"
 	"strings"
@@ -17,17 +16,7 @@ const maxClipboardBytes = 64 * 1024
 // A missing text field reads the desktop selection. An empty text field sets
 // an empty selection. JSON makes cross-origin browser requests need a preflight.
 func (s *Server) serveClipboard(w http.ResponseWriter, r *http.Request) {
-	// The clipboard API also refuses arbitrary DNS names, which a browser
-	// could rebind. A forward can be reached by localhost or its numeric IP.
-	host, _, err := net.SplitHostPort(r.Host)
-	if err != nil {
-		host = strings.Trim(r.Host, "[]")
-	}
-	if !strings.EqualFold(host, "localhost") && net.ParseIP(host) == nil &&
-		(s.listenHost == "" || !strings.EqualFold(host, s.listenHost)) {
-		s.fail(w, http.StatusForbidden, errors.New("desktop: open the viewer using localhost or the forwarded IP address to use the clipboard"))
-		return
-	}
+	// The host was checked for every route (requireToken).
 	if !s.checkViewerOrigin(w, r) {
 		return
 	}

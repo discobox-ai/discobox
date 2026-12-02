@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/discobox-ai/discobox/sandbox-agent/desktop"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
 	"github.com/discobox-ai/discobox/sandbox-agent/ports"
 )
@@ -60,6 +61,9 @@ type Service struct {
 	ExitedAt  *time.Time
 	// Error is why the last run failed, empty when it did not.
 	Error string
+	// AccessToken is the secret the page this service serves requires, for an
+	// image declaration ManagerConfig.AccessTokens names; empty otherwise.
+	AccessToken string
 }
 
 // ManagerConfig wires the service layer to the exec primitive it runs on.
@@ -77,6 +81,11 @@ type ManagerConfig struct {
 	// FeatureOff reports whether the box turned a feature off, which drops
 	// the image's declarations that belong to it; nil turns nothing off.
 	FeatureOff func(feature string) bool
+	// AccessTokens names, by service id, the file holding the access token a
+	// client opening that service's page has to carry: the desktop's
+	// (desktop.TokenPath). Only the image's declarations get one, so a
+	// repository declaring the same id is never handed it.
+	AccessTokens map[string]string
 }
 
 // Manager runs the sandbox's declared services.
@@ -94,6 +103,8 @@ type Manager struct {
 	// than the constant directly so a test can point it somewhere real.
 	builtinDir string
 	featureOff func(feature string) bool
+	// accessTokens is ManagerConfig.AccessTokens.
+	accessTokens map[string]string
 
 	// lifecycle serializes start/stop/restart per service id. Deciding whether
 	// to create an exec or relaunch the existing one is a check-then-act over
@@ -133,6 +144,7 @@ func NewManager(cfg ManagerConfig) (*Manager, error) {
 		root:          cfg.Root,
 		builtinDir:    builtinDir,
 		featureOff:    cfg.FeatureOff,
+		accessTokens:  cfg.AccessTokens,
 		lifecycle:     map[string]*sync.Mutex{},
 		booted:        map[string]bool{},
 		refused:       map[string]bool{},
@@ -162,7 +174,7 @@ func (m *Manager) List() ([]Service, error) {
 	byService := m.execsByService()
 	out := make([]Service, 0, len(defs))
 	for _, def := range defs {
-		out = append(out, project(def, byService[def.ID]))
+		out = append(out, m.project(def, byService[def.ID]))
 	}
 	return out, nil
 }
@@ -239,7 +251,7 @@ func (m *Manager) Get(id string) (Service, error) {
 	if err != nil {
 		return Service{}, err
 	}
-	return project(def, m.execsByService()[def.ID]), nil
+	return m.project(def, m.execsByService()[def.ID]), nil
 }
 
 // Start brings a service up, and is a no-op on one that is already running.
@@ -260,7 +272,7 @@ func (m *Manager) Start(ctx context.Context, id string) (Service, error) {
 	unlock := m.lock(def.ID)
 	if existing, ok := m.execFor(def.ID); ok && live(existing) {
 		unlock()
-		return project(def, &existing), nil
+		return m.project(def, &existing), nil
 	}
 	unlock()
 	if m.awaitFeatures != nil {
@@ -284,7 +296,7 @@ func (m *Manager) Start(ctx context.Context, id string) (Service, error) {
 	if err != nil {
 		return Service{}, err
 	}
-	return project(def, &exec), nil
+	return m.project(def, &exec), nil
 }
 
 // Stop ends a service's run and keeps its record, so what it printed is still
@@ -299,13 +311,13 @@ func (m *Manager) Stop(ctx context.Context, id string) (Service, error) {
 	exec, ok := m.execFor(def.ID)
 	if !ok {
 		// Nothing has ever run it, which is the state stopping asks for.
-		return project(def, nil), nil
+		return m.project(def, nil), nil
 	}
 	stopped, err := m.execs.Stop(ctx, exec.ID)
 	if err != nil {
 		return Service{}, err
 	}
-	return project(def, &stopped), nil
+	return m.project(def, &stopped), nil
 }
 
 // Restart stops a running service and starts it again under the same exec id.
@@ -338,7 +350,7 @@ func (m *Manager) Restart(ctx context.Context, id string) (Service, error) {
 	if err != nil {
 		return Service{}, err
 	}
-	return project(def, &exec), nil
+	return m.project(def, &exec), nil
 }
 
 // Logs is the transcript of a service's current or last run. A service that has
@@ -597,8 +609,15 @@ func live(exec execs.Exec) bool {
 // project joins a declaration to the exec running it. A declaration with no
 // exec is stopped, which is also what a service nobody has started reads as:
 // the two are the same state and the listing does not distinguish them.
-func project(def Definition, exec *execs.Exec) Service {
+func (m *Manager) project(def Definition, exec *execs.Exec) Service {
 	svc := Service{Definition: def, Status: StatusStopped}
+	if path := m.accessTokens[def.ID]; path != "" && def.Builtin {
+		// A missing token reports none: the page refuses everyone, and the
+		// listing still answers for every other service.
+		if token, err := desktop.ReadToken(path); err == nil {
+			svc.AccessToken = token
+		}
+	}
 	if exec == nil {
 		return svc
 	}

@@ -81,7 +81,7 @@ func (m *Model) bareStatus() string {
 
 	var fields paneHeaderFields
 	box := m.currentBox()
-	for _, f := range []paneHeaderField{desktopField(m.st, box, m.forwardedPorts()), portsField(m.st, box, m.forwardedPorts())} {
+	for _, f := range []paneHeaderField{desktopField(m.st, box, m.forwardedPorts(), m.desktop), portsField(m.st, box, m.forwardedPorts())} {
 		if f.empty() {
 			continue
 		}

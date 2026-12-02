@@ -195,12 +195,13 @@ func TestDesktopFieldLinksTheForwardedDesktop(t *testing.T) {
 	st := newStyles(false)
 	ports := []Port{{Number: 6900, Protocol: "http", ServiceID: sandboxservices.DesktopID, ServiceName: "Desktop"}}
 
-	rendered := desktopField(st, Sandbox{Ports: ports}, tcpForwards(map[int]int{6900: 6901})).text()
+	rendered := desktopField(st, Sandbox{Ports: ports}, tcpForwards(map[int]int{6900: 6901}), desktopAccess{listed: true, token: "tok"}).text()
 	if got := ansi.Strip(rendered); got != "Desktop" {
 		t.Fatalf("desktopField = %q, want the declaration's name", got)
 	}
-	// The link points at the local end, which is the only end reachable here.
-	if !strings.Contains(rendered, "http://localhost:6901") {
+	// The link points at the local end, which is the only end reachable here,
+	// and carries the token the desktop refuses a request without.
+	if !strings.Contains(rendered, "http://localhost:6901/?token=tok") {
 		t.Fatalf("desktopField did not link the forwarded port: %q", rendered)
 	}
 	if strings.Contains(ansi.Strip(rendered), "6900") {
@@ -214,8 +215,25 @@ func TestDesktopFieldIsEmptyWithoutAForward(t *testing.T) {
 	t.Parallel()
 	st := newStyles(false)
 	ports := []Port{{Number: 6900, Protocol: "http", ServiceID: sandboxservices.DesktopID, ServiceName: "Desktop"}}
-	if got := desktopField(st, Sandbox{Ports: ports}, nil).text(); got != "" {
+	if got := desktopField(st, Sandbox{Ports: ports}, nil, desktopAccess{listed: true, token: "tok"}).text(); got != "" {
 		t.Fatalf("desktopField = %q, want empty with no forward", got)
+	}
+}
+
+// Until the service listing has answered, a link could open a refusal, so
+// there is none. A listing without a token is an older agent's, whose desktop
+// opens without one: its link carries none.
+func TestDesktopFieldWaitsForTheListingAndTakesAnOlderAgentsAsIs(t *testing.T) {
+	t.Parallel()
+	st := newStyles(false)
+	ports := []Port{{Number: 6900, Protocol: "http", ServiceID: sandboxservices.DesktopID, ServiceName: "Desktop"}}
+	forwards := tcpForwards(map[int]int{6900: 6901})
+	if got := desktopField(st, Sandbox{Ports: ports}, forwards, desktopAccess{}).text(); got != "" {
+		t.Fatalf("desktopField = %q, want empty before the listing answers", got)
+	}
+	older := desktopField(st, Sandbox{Ports: ports}, forwards, desktopAccess{listed: true}).text()
+	if !strings.Contains(older, "http://localhost:6901/") || strings.Contains(older, "token=") {
+		t.Fatalf("desktopField = %q, want a link with no token for a desktop that reported none", older)
 	}
 }
 
@@ -225,7 +243,7 @@ func TestTheDesktopIsRecognizedByIDNotByPortNumber(t *testing.T) {
 	t.Parallel()
 	st := newStyles(false)
 	elsewhere := []Port{{Number: 7100, Protocol: "http", ServiceID: sandboxservices.DesktopID, ServiceName: "Desktop"}}
-	if got := ansi.Strip(desktopField(st, Sandbox{Ports: elsewhere}, tcpForwards(map[int]int{7100: 7100})).text()); got != "Desktop" {
+	if got := ansi.Strip(desktopField(st, Sandbox{Ports: elsewhere}, tcpForwards(map[int]int{7100: 7100}), desktopAccess{listed: true, token: "tok"}).text()); got != "Desktop" {
 		t.Fatalf("a desktop on another port was not recognized: %q", got)
 	}
 	if got := ansi.Strip(portsField(st, Sandbox{Ports: elsewhere}, tcpForwards(map[int]int{7100: 7100})).text()); got != "" {
@@ -233,7 +251,7 @@ func TestTheDesktopIsRecognizedByIDNotByPortNumber(t *testing.T) {
 	}
 
 	plain := []Port{{Number: 6900, Protocol: "http"}}
-	if got := desktopField(st, Sandbox{Ports: plain}, tcpForwards(map[int]int{6900: 6900})).text(); got != "" {
+	if got := desktopField(st, Sandbox{Ports: plain}, tcpForwards(map[int]int{6900: 6900}), desktopAccess{listed: true, token: "tok"}).text(); got != "" {
 		t.Fatalf("an undeclared port on 6900 was treated as the desktop: %q", got)
 	}
 	if got := ansi.Strip(portsField(st, Sandbox{Ports: plain}, tcpForwards(map[int]int{6900: 6900})).text()); got != "http:6900" {

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -240,5 +242,44 @@ func TestProxyTargetsForwardsNamedPortsWhetherOrNotReported(t *testing.T) {
 	}
 	if got := proxyTargets(nil, requested[1:2]); !reflect.DeepEqual(got, []portforward.Target{{Network: portforward.TCP, Host: "localhost", Port: 9999}}) {
 		t.Fatalf("proxyTargets with no listing = %#v", got)
+	}
+}
+
+// The desktop refuses a browser without its access token, so proxy says the
+// link that opens it: the local end of the forward, with the token the
+// discobox reports on its desktop's service.
+func TestProxyDesktopLinkCarriesTheToken(t *testing.T) {
+	listing := `{"services":[{"id":"api","name":"API","status":"running"},` +
+		`{"id":"ai.discobox.desktop","name":"Desktop","status":"stopped","accessToken":"a/b+c"}]}`
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/projects/project-1/sandboxes/sbx-1/agent/services" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(listing))
+	}))
+	t.Cleanup(server.Close)
+	client, err := apiclientgen.NewClient(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	desktop := portforward.Target{Port: 6900, Protocol: "http", ServiceID: "ai.discobox.desktop"}
+	for address, want := range map[string]string{
+		"127.0.0.1":   "http://localhost:6901/?token=a%2Fb%2Bc",
+		"0.0.0.0":     "http://localhost:6901/?token=a%2Fb%2Bc",
+		"192.168.1.5": "http://192.168.1.5:6901/?token=a%2Fb%2Bc",
+		"::1":         "http://localhost:6901/?token=a%2Fb%2Bc",
+		"fd00::5":     "http://[fd00::5]:6901/?token=a%2Fb%2Bc",
+	} {
+		got, err := proxyDesktopLink(t.Context(), client, "project-1", "sbx-1", address, desktop, 6901)
+		if err != nil || got != want {
+			t.Errorf("bound at %s: link = %q, %v, want %q", address, got, err, want)
+		}
+	}
+	// An agent that predates the token reports none, and its desktop opens
+	// without one.
+	listing = `{"services":[{"id":"ai.discobox.desktop","name":"Desktop","status":"stopped"}]}`
+	if got, err := proxyDesktopLink(t.Context(), client, "project-1", "sbx-1", "127.0.0.1", desktop, 6901); err != nil || got != "http://localhost:6901/" {
+		t.Errorf("an older agent's desktop: link = %q, %v, want http://localhost:6901/", got, err)
 	}
 }

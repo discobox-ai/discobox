@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -26,12 +27,14 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/provisionspec"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+	"github.com/discobox-ai/discobox/pkg/sandboxservices"
 	"github.com/discobox-ai/discobox/pkg/sandboxuser"
 	sandboxtools "github.com/discobox-ai/discobox/pkg/tools"
 	"github.com/discobox-ai/discobox/sandbox-agent/agenttls"
 	"github.com/discobox-ai/discobox/sandbox-agent/autostop"
 	"github.com/discobox-ai/discobox/sandbox-agent/config"
 	"github.com/discobox-ai/discobox/sandbox-agent/credentials"
+	"github.com/discobox-ai/discobox/sandbox-agent/desktop"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
 	"github.com/discobox-ai/discobox/sandbox-agent/files"
 	harnesshooks "github.com/discobox-ai/discobox/sandbox-agent/hooks"
@@ -128,6 +131,10 @@ type Config struct {
 	// TLS is the keypair the agent serves its API over TLS alone with, as its
 	// pool reaches it (ADR 26-10-29-481 §3). nil serves plain HTTP alone.
 	TLS *agenttls.Keypair
+	// DesktopTokenPath is the desktop's access token: made at the agent's
+	// start when there is none, and reported on the desktop's service. Empty,
+	// as in a test that builds a router, makes none and reports none.
+	DesktopTokenPath string
 }
 
 func ConfigFromHarnessConfig(cfg config.Config) Config {
@@ -155,6 +162,7 @@ func ConfigFromHarnessConfig(cfg config.Config) Config {
 		Sources:               cfg.Sources,
 		Skills:                cfg.Skills,
 		SkillsSources:         cfg.SkillsSources,
+		DesktopTokenPath:      desktop.TokenPath,
 	}
 }
 
@@ -296,7 +304,12 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 	// directory an exec that names no workdir starts in. Asking the exec
 	// manager rather than reading the config keeps the two from disagreeing
 	// about where that is (ADR 0070 §1).
-	serviceManager, err := newServiceManager(execManager, cfg.Provision)
+	if err := ensureDesktopToken(execManager, cfg.DesktopTokenPath); err != nil {
+		// The desktop then refuses every request and its service reports no
+		// token; nothing else in the sandbox depends on it.
+		slog.Default().Warn("make the desktop access token", "path", cfg.DesktopTokenPath, "error", err)
+	}
+	serviceManager, err := newServiceManager(execManager, cfg.Provision, cfg.DesktopTokenPath)
 	if err != nil {
 		// A sandbox whose default workdir does not resolve is broken for every
 		// exec, not just for services, and it has to come up far enough to be
@@ -486,12 +499,15 @@ func runningLayer() string {
 // newServiceManager resolves where this sandbox's service declarations live
 // and wires the service layer to the exec primitive that runs them, and to
 // the features provisioning turned off.
-func newServiceManager(execManager *execs.Manager, tracker *provision.Tracker) (*services.Manager, error) {
+func newServiceManager(execManager *execs.Manager, tracker *provision.Tracker, desktopTokenPath string) (*services.Manager, error) {
 	root, err := execManager.SourceRoot()
 	if err != nil {
 		return nil, err
 	}
 	cfg := services.ManagerConfig{Execs: execManager, Root: root}
+	if desktopTokenPath != "" {
+		cfg.AccessTokens = map[string]string{sandboxservices.DesktopID: desktopTokenPath}
+	}
 	if tracker != nil {
 		cfg.FeatureOff = func(feature string) bool { return tracker.Status().Off(feature) }
 		cfg.AwaitFeatures = tracker.AwaitFeatures
@@ -529,7 +545,7 @@ func newPortsWatcher(cfg Config, execManager *execs.Manager, serviceManager *ser
 	}
 	watcher := ports.Config{
 		UID:             uid,
-		ExcludeTCPPorts: agentListenPorts(cfg.ListenAddress),
+		ExcludeTCPPorts: append(agentListenPorts(cfg.ListenAddress), desktop.InternalTCPPorts...),
 	}
 	// One seam, two directories behind it: the image's declarations and the
 	// repository's, which services.Discover already merges. A declaration that
@@ -540,6 +556,30 @@ func newPortsWatcher(cfg Config, execManager *execs.Manager, serviceManager *ser
 		watcher.Declared = serviceManager.Declarations
 	}
 	return ports.New(watcher), nil
+}
+
+// ensureDesktopToken makes the desktop's access token, owned by the user the
+// sandbox runs processes as, which is who the viewer runs as. It is made here,
+// at the agent's start, rather than by boot, because the agent starts on every
+// boot of every kind of box, and the token lives under /run: a machine's later
+// boots wire only its mounts (boot.wireMachineBoot). A token already there is
+// kept, so an agent restarted in place does not lock out an open viewer.
+func ensureDesktopToken(execManager *execs.Manager, path string) error {
+	if path == "" || runtime.GOOS != "linux" {
+		return nil
+	}
+	user, err := execManager.ResolveUser(execs.CreateRequest{})
+	if err != nil {
+		return err
+	}
+	uid, gid := os.Getuid(), os.Getgid()
+	if user != nil && user.UID != nil {
+		uid = int(*user.UID)
+	}
+	if user != nil && user.GID != nil {
+		gid = int(*user.GID)
+	}
+	return desktop.EnsureToken(path, uid, gid)
 }
 
 // newMetaFile is the sandbox's meta file, in the home of the identity the

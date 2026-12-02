@@ -78,6 +78,65 @@ The `boot` package binds both units to the sandbox user (`SocketUser=`,
 `User=`); the socket is 0600, and a client of any other uid gets a refused
 connection, never an autolaunch.
 
+## Access token
+
+The desktop is a shell in the sandbox, and an attached console forwards its
+port to the loopback of the machine it runs on, where any program, or a
+browser page through DNS rebinding, can reach it. So **every route requires
+the desktop's access token** (`token.go`, `requireToken`), checked before
+routing; the viewer fails closed with 503 when it has none. Why the token is
+on the desktop rather than on the forward is
+[ADR 26-12-02-780](../../docs/adr/26-12-02-780-the-desktop-asks-for-a-token-the-sandbox-makes-and-forwarding-stays.md).
+
+- **Made by the agent, per boot.** The agent writes `TokenPath`
+  (`/run/discobox/desktop/token`) at its start (`ensureDesktopToken` in
+  `sandbox-agent/server`) with `EnsureToken`: 32 random bytes in hex, 0600 and
+  owned by the sandbox user the viewer runs as. The agent, not `boot`,
+  because it starts on every boot of every kind of box, and a machine's later
+  boots wire only its mounts. A token already there is kept, so an agent
+  restarted in place does not lock out an open viewer. Under `/run`, so
+  nothing that outlives the boot (home, export, snapshot) holds it.
+- **Reported on the service listing.** The services manager sets
+  `accessToken` on the image's own `ai.discobox.desktop` declaration, and on
+  nothing else (`ManagerConfig.AccessTokens`). The console reads it from the
+  listing it already polls; `discobox proxy` reads it when the desktop's port
+  binds and prints the link. The listing is an `exec:read` route and rides the
+  agent's inventory, so the control plane keeps the last token it saw, and a
+  caller that can only read sees it. Using it takes the desktop's port, which
+  a caller reaches only through the box's TCP tunnel (`tcp:connect`) or the
+  server's HTTP proxy to its ports (`sandbox:http`), and either could open the
+  desktop before it had a token at all. The kept copy is dead once the box
+  reboots.
+- **Only the viewer's port.** The stack behind the viewer listens on 5900
+  (x11vnc, no password), 6000 (X), 6080 and 6081 (websockify; 6081 runs as the
+  sandbox user, so the port watcher would see it). Each skips the token, so
+  each is in `InternalTCPPorts`, which the port watcher never reports and so
+  nothing forwards. They are excluded on every box, the desktop's or not, as the
+  agent's own forwarders' ports are whether or not they run: the agent fixes
+  the list when it starts, and whether provisioning turns the desktop off is
+  known only later. A box's own service on one of these numbers, declared or
+  not, is not listed.
+- **Carried by the link, kept in a cookie.** The link
+  (`sandboxservices.DesktopURL`) opens `/?token=…`. A GET carrying the right
+  token gets an HttpOnly, `SameSite=Lax` cookie and a 303 back to the same URL
+  without it, so the token leaves the address bar and history. Lax rather than
+  Strict because a link opened from another site's page arrives cross-site,
+  and a Strict cookie set there is not sent on the redirect. Every later
+  request, the VNC websocket included, carries the cookie. Cookies are per
+  host, not per port, so every port forwarded to `localhost` is sent it: it
+  is named `discobox-desktop-` plus 16 hex digits of the token's SHA-256, so
+  two desktops each keep their own, and it holds a digest of the token, never
+  the token.
+- **Only by localhost or an address.** Since every forwarded port sees the
+  cookie, a page another box serves could rebind a name of its own onto this
+  port, where that name is its own origin. So every request must name the
+  viewer by `localhost`, an IP address, or its listen host (`viewerHost`),
+  checked before the token.
+- **Writes only from the viewer's own origin.** Every forwarded port on
+  `localhost` is the same site, so the cookie also rides along with requests
+  from a page another box serves there. Every request that is not GET or HEAD
+  passes `checkViewerOrigin`.
+
 ## One port
 
 The page, the noVNC client, the brand assets, the VNC websocket and the
@@ -112,9 +171,7 @@ available for the desktop's middle-click selection.
 Opening or refreshing the Clipboard panel reads the desktop selection. Copy
 writes that text to the browser clipboard on the person's click. The browser
 clipboard is read only through paste events. Clipboard requests use JSON, and
-the clipboard API and VNC upgrade check the browser Origin against the Host.
-Clipboard requests accept localhost, numeric IP addresses, and the viewer's
-configured listen host. The viewer page requires a top-level window.
+the clipboard API and VNC upgrade check the browser Origin against the Host. The viewer page requires a top-level window.
 
 Screenshot routes only serve named PNGs within the screenshot directory, with
 a sandbox CSP and MIME sniffing disabled.

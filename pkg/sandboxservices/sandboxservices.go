@@ -18,7 +18,12 @@
 // on it — and a string duplicated across two modules is a string that drifts.
 package sandboxservices
 
-import "strings"
+import (
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
+)
 
 // IDPrefix namespaces the service ids Discobox declares, so a client can
 // recognize one without matching on a port number or a filename.
@@ -41,3 +46,26 @@ const DesktopID = IDPrefix + "desktop"
 // Reserved reports whether an id is in the namespace only the image may
 // declare.
 func Reserved(id string) bool { return strings.HasPrefix(id, IDPrefix) }
+
+// DesktopTokenParam is the query parameter the desktop's link carries its
+// access token in, which the viewer trades for a cookie on the first request.
+// The desktop refuses a request without the token, because it is a shell in
+// the sandbox and its port is forwarded to a machine where any program can
+// reach it.
+const DesktopTokenParam = "token"
+
+// DesktopURL is the link that opens a desktop served at host:port, carrying
+// its access token. host is a name or an address, bracketed or not. An empty
+// token is a desktop that reported none, as one whose agent predates the
+// token does; the link then carries none.
+func DesktopURL(scheme, host string, port int, token string) string {
+	link := url.URL{
+		Scheme: scheme,
+		Host:   net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(port)),
+		Path:   "/",
+	}
+	if token != "" {
+		link.RawQuery = url.Values{DesktopTokenParam: {token}}.Encode()
+	}
+	return link.String()
+}
