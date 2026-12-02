@@ -167,9 +167,10 @@ func (r *sandboxCore) afterThaw(ctx context.Context, sandboxID string) {
 // PowerDownSandbox carries out a power-down the sandbox asked for, on what the
 // sandbox confirms under the power lock rather than on what its last status
 // said: that status is a poll and a push old, and a client may have attached
-// since (ADR 26-10-16-337 §5). A confirmed idle stops the sandbox. A confirmed
-// sleep freezes it (ADR 26-10-16-420 §2), and stops it if the freeze fails:
-// the agent asked to go down, and a stop is the power-down every runtime has.
+// since (ADR 26-10-16-337 §5). A confirmed idle or exit stops the sandbox. A
+// confirmed sleep or blocked freezes it (ADR 26-10-16-420 §2, ADR 26-12-02-054
+// §3), and stops it if the freeze fails: the sandbox asked to go down, and a
+// stop is the power-down every runtime has.
 //
 // A sleep whose stop then fails leaves the sandbox up with its request
 // consumed; its idle stop puts it down in time.
@@ -194,12 +195,12 @@ func (r *DockerSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID s
 		return Wake{}, err
 	}
 	slog.Default().Info("powering sandbox down on its own request", "sandboxId", sandboxID, "reason", reason, "wakeAt", wake.At)
-	if reason == PowerDownSleep {
+	if reason.Freezes() {
 		err := r.pauseLocked(ctx, sb)
 		if err == nil {
 			return wake, nil
 		}
-		slog.Default().Warn("could not freeze a sleeping sandbox; stopping it", "sandboxId", sandboxID, "error", err)
+		slog.Default().Warn("could not freeze a sandbox; stopping it", "sandboxId", sandboxID, "reason", reason, "error", err)
 	}
 	if err := r.stopLocked(ctx, sandboxID); err != nil {
 		return Wake{}, err

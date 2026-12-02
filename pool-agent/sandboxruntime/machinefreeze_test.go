@@ -140,14 +140,28 @@ func TestMachineSleepStopsWhereItCannotFreeze(t *testing.T) {
 	}
 }
 
-// An idle power-down stops a machine that could be frozen: only a sleep
-// freezes.
+// An idle power-down stops a machine that could be frozen: only a sleep, or
+// a sandbox idle while waiting on a person, freezes.
 func TestMachineIdleStillStops(t *testing.T) {
 	f, _ := freezeFixture(t, nil, "sbx_22")
 	if _, err := f.runtime.PowerDownSandbox(context.Background(), "sbx_22", PowerDownIdle); err != nil {
 		t.Fatal(err)
 	}
 	requireStatus(t, f.runtime, "sbx_22", StatusStopped, "idle")
+}
+
+// A sandbox idle while waiting on a person is frozen as a sleeping one is, so
+// its wait carries on when the answer thaws it (ADR 26-12-02-054 §3).
+func TestMachineBlockedFreezes(t *testing.T) {
+	f, inst := freezeFixture(t, nil, "sbx_24")
+	ctx := context.Background()
+	if _, err := f.runtime.PowerDownSandbox(ctx, "sbx_24", PowerDownBlocked); err != nil {
+		t.Fatal(err)
+	}
+	if state := f.runtime.engine.State(ctx, inst); state != engine.Paused {
+		t.Fatalf("machine is %s, want paused", state)
+	}
+	requireStatus(t, f.runtime, "sbx_24", StatusSuspended, "blocked")
 }
 
 // A suspend freezes a running machine, and again is a no-op. One that fails
