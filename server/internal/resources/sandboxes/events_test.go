@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -278,5 +279,49 @@ func TestSandboxEventPruneReconciler(t *testing.T) {
 	position, err := st.GetSandboxEventPosition(ctx)
 	if err != nil || position.PrunedThrough != 1 {
 		t.Fatalf("pruned through %d, %v; want a's created", position.PrunedThrough, err)
+	}
+}
+
+// A sandbox's stream carries its peers' approvals and leaves out the refused
+// credentials, which name a secret and a host; a person's carries both (ADR
+// 26-12-02-358 §3). Whatever else the event carries is sent as stored.
+func TestSandboxEventStreamWithholdsRefusalsFromASandbox(t *testing.T) {
+	ctx := context.Background()
+	svc, st := newBindingFixture(t)
+	createEventSandbox(t, st, "sandbox-a")
+	if err := st.CreateSecretRequest(ctx, &model.SecretRequest{ID: "sr-1", ProjectID: "project-1", RequestedBy: "sandbox-a", SandboxID: "sandbox-a", Status: model.SecretRequestStatusPending}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RecordSecretRejection(ctx, &model.SecretRejection{ProjectID: "project-1", SecretID: "secret-1", Host: "api.example.com", Reason: model.SecretRejectionReasonUnrefreshable, SandboxID: "sandbox-a"}); err != nil {
+		t.Fatal(err)
+	}
+	read := func(principal auth.Principal) map[string]json.RawMessage {
+		t.Helper()
+		stream, err := svc.OpenSandboxEvents(auth.WithPrincipal(ctx, principal), "project-1", nil)
+		if err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		events, err := stream.Next(ctx)
+		if err != nil || len(events) != 2 {
+			t.Fatalf("replay = %v, %v; want the sandbox and where the stream stands", events, err)
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(events[0].Data, &fields); err != nil {
+			t.Fatal(err)
+		}
+		return fields
+	}
+	person := read(auth.Principal{Type: auth.PrincipalTypeUser, UserID: "user-1"})
+	if person["rejections"] == nil || person["approvals"] == nil {
+		t.Fatalf("a person's event = %v, want approvals and rejections", person)
+	}
+	box := read(auth.Principal{Type: auth.PrincipalTypeSandbox, SandboxID: "sandbox-other", ProjectID: "project-1"})
+	if box["rejections"] != nil {
+		t.Fatalf("a sandbox's event carries %s", box["rejections"])
+	}
+	for field, value := range person {
+		if field != "rejections" && string(box[field]) != string(value) {
+			t.Fatalf("a sandbox's %s = %s, want %s as stored", field, box[field], value)
+		}
 	}
 }
