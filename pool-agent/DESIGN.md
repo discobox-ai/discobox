@@ -160,10 +160,10 @@ disk (`hostcheck.go`,
 in the project's data tree, because a filesystem whose journal aborted still
 reads as mounted `rw`. The check is bounded (10 s) and never runs twice at
 once. A full disk doesn't count as a failure. A host that fails the check
-reports `degraded`, not `schedulable`, and the condition
-`host: {status: failed, reason, since}`. Otherwise it reports
-`host: {status: ready}`. The agent stays `ready`, because it still answers,
-and the server repairs a host whose failure lasts. Every report also declares the one
+reports `degraded`, not `schedulable`, and the health condition `host`
+`failed`, with its message and since; otherwise `host` `ok`. The agent stays
+`ready`, because it still answers, and the server repairs a host whose
+failure lasts. Every report also declares the one
 platform the pool hosts (`Bootstrap.HostedPlatform`, ADR 0145 §1): the OS
 the pool names for its sandboxes, which its provider writes into the bootstrap
 (`sandboxOs`), on the agent's own architecture, which on every driver is its
@@ -198,23 +198,30 @@ rules (ADR 0145 §6), never as a host path. Richer pressure/condition details ca
 JSON blob for display. Repeating the report is what restores readiness the
 control plane cleared after a failed reconcile.
 
-**A nearly full disk makes the pool unschedulable, never not-ready**
+**Health conditions are typed, and schedulable is derived from them here**
 ([ADR 26-11-26-003](../docs/adr/26-11-26-003-a-pool-whose-disk-is-nearly-full-takes-no-new-sandboxes-and-says-why.md)).
-Each report reads `statfs` on the project's data tree (the same figure as
-`availableStorageBytes`) and calls the disk nearly full when what an
-unprivileged writer can still use is under `min(5 GiB, 5% of the
-filesystem)` (`diskpressure.go`). Such a pool reports `schedulable: false`
-with `unschedulableReason`, a sentence naming the free space, size and
-threshold, which the server keeps on the pool, `discobox admin pool get`
-shows, and a create on the pool fails with at once; the `disk` condition
-carries the same figures (`status` `ok`, `low` or `unknown`) for display. The
-first report after space is freed is schedulable again, with no reason. It
-stays `ready`: the server refuses every request into the boxes of a pool that
-is not ready, and on a Docker pool those boxes are where its space is freed.
-A machine pool's boxes are on its driver, so its disk is the pool machine's
-own (Git cache, origins, box records) and its reason says so. A disk that
-cannot be measured is not called full. The server still compares no request
-against free space (ADR 0029 §2).
+Each report carries `healthConditions`: one `pkg/poolhealth.Condition` per
+check, each with its own `status`, `message` and `since`
+(`healthconditions.go` keeps since across reports and logs a change once).
+The agent reports `schedulable` only while every condition is ok or
+unmeasured; the server never derives it. They are two kinds of state:
+
+- `disk` (`diskpressure.go`) is a **hold**. Each report reads `statfs` on the
+  project's data tree (the same figure as `availableStorageBytes`) and calls
+  the disk `low` when what an unprivileged writer can still use is under
+  `min(5 GiB, 5% of the filesystem)`. The pool is unschedulable, not
+  degraded, until a report finds space again. A machine pool's boxes are on
+  its driver, so its disk is the pool machine's own (Git cache, origins,
+  box records), and its message says so. An unmeasured disk is `unknown`
+  and holds nothing. The byte figures ride the display `conditions.disk`.
+- `host` (`hostcheck.go`) is a **failure**: the host can't write its disk.
+  The pool is unschedulable and degraded, and the server repairs it.
+
+The pool stays `ready` either way: the server refuses every request into the
+boxes of a pool that isn't ready, and on a Docker pool those boxes are where
+a disk's space is freed. A create on the pool fails at once with the
+messages of the conditions that aren't ok. The server still compares no
+request against free space (ADR 0029 §2).
 
 ## Child Processes
 

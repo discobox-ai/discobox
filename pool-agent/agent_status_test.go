@@ -13,6 +13,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/pkg/platform"
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 )
 
@@ -300,23 +301,20 @@ func (c *recordingStatusClient) waitForReport(t *testing.T, after int, match fun
 	}
 }
 
-func diskConditionOf(t *testing.T, call StatusRequest) map[string]any {
+func healthOf(t *testing.T, call StatusRequest, kind string) poolhealth.Condition {
 	t.Helper()
-	conditions, ok := call.Conditions.(map[string]any)
+	c, ok := poolhealth.Find(call.HealthConditions, kind)
 	if !ok {
-		t.Fatalf("conditions = %#v, want a map", call.Conditions)
+		t.Fatalf("health conditions = %#v, want a %s condition", call.HealthConditions, kind)
 	}
-	disk, ok := conditions["disk"].(map[string]any)
-	if !ok {
-		t.Fatalf("disk condition = %#v, want a map", conditions["disk"])
-	}
-	return disk
+	return c
 }
 
-// A pool whose disk is nearly full stops taking new boxes and says why, and
-// takes them again once space is freed (#1098). It stays ready throughout: the
-// boxes already on it are how its space gets freed, and a pool that is not
-// ready refuses every request into them.
+// A pool whose disk is nearly full stops taking new boxes and says why in
+// its own `disk` health condition, and takes them again once space is freed
+// (#1098, ADR 26-11-26-003). It is a hold, not a failure: the pool stays ready
+// and is not degraded, so the boxes already on it can still be reached, and
+// they are how its space gets freed.
 func TestStatusReporterReportsANearlyFullDiskUnschedulable(t *testing.T) {
 	client := newRecordingStatusClient()
 	bootstrap, identity, logger := testReporterArgs()
@@ -332,40 +330,49 @@ func TestStatusReporterReportsANearlyFullDiskUnschedulable(t *testing.T) {
 	client.mu.Lock()
 	first := client.calls[0]
 	client.mu.Unlock()
-	if !first.Ready || !first.Schedulable {
-		t.Fatalf("report with 40 GiB free = ready %t schedulable %t, want a pool that schedules", first.Ready, first.Schedulable)
+	if !first.Ready || !first.Schedulable || first.Degraded {
+		t.Fatalf("report with 40 GiB free = ready %t schedulable %t degraded %t, want a pool that schedules", first.Ready, first.Schedulable, first.Degraded)
 	}
-	if got := diskConditionOf(t, first); got["status"] != "ok" || got["thresholdBytes"] != int64(total/100*5) {
-		t.Fatalf("disk condition = %#v, want ok with a threshold of 5%% of the disk", got)
+	if c := healthOf(t, first, poolhealth.TypeDisk); c.Status != poolhealth.StatusOK || c.Message != "" {
+		t.Fatalf("disk condition = %#v, want ok with no message", c)
+	}
+	conditions, _ := first.Conditions.(map[string]any)
+	if figures, _ := conditions["disk"].(map[string]any); figures["thresholdBytes"] != int64(total/100*5) {
+		t.Fatalf("disk figures = %#v, want a threshold of 5%% of the disk", conditions["disk"])
 	}
 
 	disk.set(140 << 20)
 	low := client.waitForReport(t, client.count(), func(call StatusRequest) bool { return !call.Schedulable })
-	if !low.Ready {
-		t.Fatal("pool with a nearly full disk reported not ready, want ready and unschedulable")
+	if !low.Ready || low.Degraded {
+		t.Fatalf("pool with a nearly full disk = ready %t degraded %t, want ready and not degraded: it is held, not failed", low.Ready, low.Degraded)
 	}
 	if low.AvailableStorageBytes != 140<<20 {
 		t.Fatalf("available storage = %d, want the 140 MiB free", low.AvailableStorageBytes)
 	}
-	const reason = "the pool's disk is nearly full: 140.0 MiB free of 98.0 GiB, under the 4.9 GiB threshold; it takes no new boxes until space is freed"
-	if low.UnschedulableReason != reason {
-		t.Fatalf("unschedulable reason = %q, want %q", low.UnschedulableReason, reason)
+	const message = "the pool's disk is nearly full: 140.0 MiB free of 98.0 GiB, under the 4.9 GiB threshold; it takes no new boxes until space is freed"
+	held := healthOf(t, low, poolhealth.TypeDisk)
+	if held.Status != poolhealth.StatusLow || held.Message != message || held.Since == nil {
+		t.Fatalf("disk condition = %#v, want low with %q and since", held, message)
 	}
-	if got := diskConditionOf(t, low); got["status"] != "low" || got["message"] != reason {
-		t.Fatalf("disk condition = %#v, want low with the reason as its message", got)
+	if host := healthOf(t, low, poolhealth.TypeHost); host.Status != poolhealth.StatusOK {
+		t.Fatalf("host condition = %#v, want the host ok: a full disk is not a failed host", host)
+	}
+	later := client.waitForReport(t, client.count(), func(StatusRequest) bool { return true })
+	if c := healthOf(t, later, poolhealth.TypeDisk); c.Since == nil || !c.Since.Equal(*held.Since) {
+		t.Fatalf("disk since on a later report = %v, want it kept from when it went low, %v", c.Since, held.Since)
 	}
 
 	disk.set(20 << 30)
 	back := client.waitForReport(t, client.count(), func(call StatusRequest) bool { return call.Schedulable })
-	if got := diskConditionOf(t, back); !back.Ready || back.UnschedulableReason != "" || got["status"] != "ok" || got["message"] != nil {
-		t.Fatalf("report after space was freed = ready %t, reason %q, disk %#v, want ready and ok with no reason", back.Ready, back.UnschedulableReason, got)
+	if c := healthOf(t, back, poolhealth.TypeDisk); !back.Ready || c.Status != poolhealth.StatusOK || c.Message != "" {
+		t.Fatalf("report after space was freed = ready %t, disk %#v, want ready and ok with no message", back.Ready, c)
 	}
 }
 
 // A machine pool's own disk is checked the same way (ADR 26-11-26-003 §5):
 // it holds the Git cache, origins and box records a create needs. Its boxes
-// are on the driver, so the reason names the pool machine's disk and does not
-// send anyone into a box to free it.
+// are on the driver, so the message names the pool machine's disk and does
+// not send anyone into a box to free it.
 func TestStatusReporterHoldsAMachinePoolWithANearlyFullDisk(t *testing.T) {
 	client := newRecordingStatusClient()
 	bootstrap, identity, logger := testReporterArgs()
@@ -385,8 +392,8 @@ func TestStatusReporterHoldsAMachinePoolWithANearlyFullDisk(t *testing.T) {
 	if !call.Ready || call.Schedulable {
 		t.Fatalf("machine pool with 512 MiB of 20 GiB free = ready %t schedulable %t, want ready and unschedulable", call.Ready, call.Schedulable)
 	}
-	if !strings.HasPrefix(call.UnschedulableReason, "the pool machine's own disk (its Git cache, origins and box records) is nearly full: 512.0 MiB free of 20.0 GiB") {
-		t.Fatalf("unschedulable reason = %q, want one naming the pool machine's own disk", call.UnschedulableReason)
+	if c := healthOf(t, call, poolhealth.TypeDisk); !strings.HasPrefix(c.Message, "the pool machine's own disk (its Git cache, origins and box records) is nearly full: 512.0 MiB free of 20.0 GiB") {
+		t.Fatalf("disk message = %q, want one naming the pool machine's own disk", c.Message)
 	}
 }
 
@@ -405,12 +412,12 @@ func TestLowDiskThreshold(t *testing.T) {
 		{total: 98 << 30, free: 140 << 20, low: true},    // #1094's pool
 		{total: 0, free: 0, low: false},                  // a filesystem reporting nothing
 	} {
-		reason, condition := diskCondition(FilesystemUsage{TotalBytes: tc.total, FreeBytes: tc.free}, true, true)
-		if low := reason != ""; low != tc.low {
-			t.Errorf("disk of %d with %d free: reason %q, want low %t (condition %#v)", tc.total, tc.free, reason, tc.low, condition)
+		condition, _ := diskCondition(FilesystemUsage{TotalBytes: tc.total, FreeBytes: tc.free}, true, true)
+		if low := condition.Status == poolhealth.StatusLow; low != tc.low {
+			t.Errorf("disk of %d with %d free: %#v, want low %t", tc.total, tc.free, condition, tc.low)
 		}
 	}
-	if reason, condition := diskCondition(FilesystemUsage{}, false, true); reason != "" || condition["status"] != "unknown" {
-		t.Errorf("unmeasured disk = reason %q, condition %#v, want none and unknown", reason, condition)
+	if condition, figures := diskCondition(FilesystemUsage{}, false, true); condition.Status != poolhealth.StatusUnknown || !condition.Healthy() || figures != nil {
+		t.Errorf("unmeasured disk = %#v, figures %#v, want unknown, healthy and no figures", condition, figures)
 	}
 }

@@ -106,6 +106,7 @@ type Peer = apigen.Peer
 type Pool = apigen.Pool
 type PoolCPUUsage = apigen.PoolCPUUsage
 type PoolFilesystemUsage = apigen.PoolFilesystemUsage
+type PoolHealthCondition = apigen.PoolHealthCondition
 type PoolHeldSandboxesBody = apigen.PoolHeldSandboxesBody
 type PoolHostCredential = apigen.PoolHostCredential
 type PoolMachineSize = apigen.PoolMachineSize

@@ -16,6 +16,7 @@ import (
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/pkg/platform"
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/auth"
@@ -111,7 +112,7 @@ func (s *Service) UpdatePoolStatus(ctx context.Context, poolID string, input ser
 			WebSocket:           input.SentinelWebSocket.Or(false),
 			FormPlaces:          input.SentinelFormPlaces.Or(false),
 			SourceDefaultBranch: input.SourceDefaultBranch.Or(false),
-		}, input.Ready, input.Schedulable, input.UnschedulableReason.Or(""), input.Degraded, input.AvailableCpuVcpus, input.AvailableMemoryBytes, input.AvailableStorageBytes, services.RawMessage(input.Conditions))
+		}, input.Ready, input.Schedulable, healthConditions(input.HealthConditions), input.Degraded, input.AvailableCpuVcpus, input.AvailableMemoryBytes, input.AvailableStorageBytes, services.RawMessage(input.Conditions))
 		if err != nil {
 			return err
 		}
@@ -667,4 +668,22 @@ func (s *Service) CompletePoolSandboxSuspend(ctx context.Context, poolID, sandbo
 		return apperrors.NewStatusError(http.StatusServiceUnavailable, "sandbox service is unavailable")
 	}
 	return s.sandboxReporter.CompleteSandboxSuspend(ctx, pool.ProjectID, sb.ID, requestID, epoch)
+}
+
+// healthConditions is the agent's typed health conditions as the store keeps
+// them (ADR 26-11-26-003). The schema has bounded them already.
+func healthConditions(reported []serverapi.PoolHealthCondition) []poolhealth.Condition {
+	if len(reported) == 0 {
+		return nil
+	}
+	out := make([]poolhealth.Condition, 0, len(reported))
+	for _, c := range reported {
+		condition := poolhealth.Condition{Type: c.Type, Status: c.Status, Message: c.Message.Or("")}
+		if since, ok := c.Since.Get(); ok {
+			since = since.UTC()
+			condition.Since = &since
+		}
+		out = append(out, condition)
+	}
+	return out
 }
