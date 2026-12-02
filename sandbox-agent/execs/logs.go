@@ -26,6 +26,17 @@ const logBucketDuration = 15 * time.Second
 // stop) can lose, independent of the time-based trigger.
 const flushSizeThreshold = 256 * 1024
 
+// logEncoderWindow is the zstd window a logger compresses with. A bucket is
+// compressed on its own (EncodeAll), so matches never reach past the one
+// being flushed. A full bucket is flushSizeThreshold of output as base64 in
+// JSON lines, one per recorded write: about 350 KiB when the writes are large,
+// inside this window, and up to ~640 KiB when they are small reads (a
+// spinner), where a match further back than the window is lost — measured, a
+// ratio of 17.29 against 17.32 at the default window. zstd's default window is
+// 8 MiB, and the encoder sizes its history and tables to the window: ~18 MB
+// held for the shim's whole life, against ~2.6 MB at this size.
+const logEncoderWindow = 512 * 1024
+
 const zstdCodec = "zstd"
 
 // flushTimeout bounds each individual flush write to the LogSink. It is
@@ -96,7 +107,10 @@ func NewAsyncLogger(sink LogSink, execID string, onFlushErr func(error)) (*Async
 	// encoders, and EncodeAll takes them round-robin, so even one caller
 	// touches every one. Each holds its own tables and history, ~18 MB
 	// measured, and an exec-shim on a 64-CPU host grew to ~400 MB of them.
-	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault), zstd.WithEncoderConcurrency(1))
+	encoder, err := zstd.NewWriter(nil,
+		zstd.WithEncoderLevel(zstd.SpeedDefault),
+		zstd.WithEncoderConcurrency(1),
+		zstd.WithWindowSize(logEncoderWindow))
 	if err != nil {
 		return nil, err
 	}
