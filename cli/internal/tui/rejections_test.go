@@ -31,6 +31,32 @@ func TestTheRefusedBandNamesTheCredentialAndTheHost(t *testing.T) {
 // A harness's refused login is a warning with nothing to press: the band names
 // the harness and the host and offers only its dismiss, and its key opens
 // nothing. Signing in again is not something this window can start.
+// A harness's refused login is a warning with nothing to press (ADR
+// 26-12-01-379 §5): no call, and the key it names is the one that dismisses it.
+func TestTheRefusedHarnessBandIsAWarningToDismiss(t *testing.T) {
+	t.Parallel()
+	m, _ := workspaceWithRejection(t, harnessRejection())
+
+	row := ansi.Strip(m.viewRejectedBanner(160))
+	if strings.Contains(row, "click") {
+		t.Fatalf("band = %q, want no call to press", row)
+	}
+	// A box can provoke the refusal, so the band points away from it.
+	if !strings.Contains(row, "sign in again in a new discobox you trust") {
+		t.Fatalf("band = %q, want it to say to sign in again in a box you trust", row)
+	}
+	if !strings.HasSuffix(strings.TrimRight(row, " "), m.leader()+" "+bannerDismissKey+"  ✕") {
+		t.Fatalf("band = %q, want it to end on the dismiss key and its ✕", row)
+	}
+	if strings.Contains(row, m.leader()+" "+rejectedKey) {
+		t.Fatalf("band = %q, want no key that does nothing", row)
+	}
+}
+
+// A credential no harness owns is replaced out here: replacing a value is not
+// something that can be done from inside the box.
+
+// The inert band offers only dismissal.
 func TestTheRefusedHarnessBandHasNothingToPress(t *testing.T) {
 	t.Parallel()
 	m, ds := workspaceWithRejection(t, harnessRejection())
@@ -203,6 +229,26 @@ func TestTheRefusedBandDoesNotThrob(t *testing.T) {
 
 	if cmd := m.armBannerPulse(); cmd != nil || m.pulsing {
 		t.Fatal("the refused credential's band got a clock")
+	}
+}
+
+// On a narrow window the harness band drops its advice whole rather than cut
+// it: "sign in again in…" would point at the box the refusal showed in.
+func TestTheRefusedHarnessBandNeverCutsItsAdvice(t *testing.T) {
+	t.Parallel()
+	m, _ := workspaceWithRejection(t, harnessRejection())
+	m.requests = map[string][]CredentialRequest{m.paneBox.ID: {waitingRequest()}}
+	for width := 60; width <= 200; width++ {
+		row := ansi.Strip(m.viewRejectedBanner(width))
+		if strings.Contains(row, "sign in") && !strings.Contains(row, signInElsewhere) {
+			t.Fatalf("band at %d = %q, want the advice whole or not at all", width, row)
+		}
+		if strings.Contains(row, "waiting") && !strings.Contains(row, "waiting behind it") {
+			t.Fatalf("band at %d = %q, want the waiting note whole or not at all", width, row)
+		}
+	}
+	if row := ansi.Strip(m.viewRejectedBanner(90)); !strings.Contains(row, "sign-in refused") || strings.Contains(row, "sign in") {
+		t.Fatalf("band at 90 = %q, want the headline and no advice", row)
 	}
 }
 

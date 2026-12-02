@@ -905,11 +905,14 @@ Key properties:
   instead, never read ahead: a bidirectional gRPC stream sends more only after
   it hears back, so reading it to the end first would deadlock. It is
   retryable only if all of it had been sent when the 401 arrived.
-  A `403` is retried the same way, on a request a harness declared answers for
-  its login (a sentinel whose resolver named a report scope that covers the
-  request, `Result.Declared`): a harness that reads it as a dead login is
-  stranded by it as by a 401. It is never reported, since anywhere a 403 is
-  what the credential may not do, and a report spends a renewal (#1022).
+  A status a harness declared on the rule covering the request
+  (`ReportRule.Statuses`, carried per sentinel as `Result.Refusing`) is retried
+  and reported exactly as a 401 is, for the sentinels whose rule declared it,
+  and whichever refusing status either attempt got: Claude Code declares `403`,
+  which Anthropic answers a revoked login with. Any other status, a `403` no
+  rule declared included, is passed through unretried and unreported, since
+  elsewhere it is what the credential may not do, and a report spends a renewal
+  ([ADR 26-12-01-379](../docs/adr/26-12-01-379-a-harness-declares-the-statuses-that-refuse-its-login-and-the-proxy-reports-them.md)).
   The retry is a credential the first attempt did not carry, so it is
   authorized before it is sent, over `Match` of the request about to go — not
   over what the first attempt managed to resolve, since a sentinel that was
@@ -917,9 +920,10 @@ Key properties:
   unresolved transiently is not sent as the retry, and the displaced values are
   sent only when they cover every sentinel the first attempt swapped: either
   would put a sentinel on the wire as itself. A refusal there is the third outcome
-  beside the two above: nothing is re-sent, the upstream's own 401 is what the
-  sandbox gets, and the refusal is recorded as a blocked row carrying that same
-  status, because no 403 was ever sent for it.
+  beside the two above: nothing is re-sent, the upstream's own refusal (its 401,
+  or a status the harness declared) is what the sandbox gets, and the refusal is
+  recorded as a blocked row carrying that same status, because the proxy sent no
+  refusal of its own for it.
 - **A credential the retry could not save is reported back.** The response path
   is the only place that learns a credential has stopped working, so it tells
   the resolver: `rejected` when there was nothing different to send, and

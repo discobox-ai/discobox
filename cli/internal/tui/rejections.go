@@ -156,14 +156,31 @@ func (m *Model) viewRejectedBanner(width int) string {
 	// would leave the dead credential bound to the harness and the new one
 	// belonging to nobody. It is last in the sentence because it is the first
 	// thing a narrow window should drop.
-	if waiting := len(m.pendingFor(box)); waiting > 0 {
-		subject += st.attentionHint.Render("  ·  " + plural(waiting, "request", "requests") + " waiting behind it")
+	waiting := ""
+	if n := len(m.pendingFor(box)); n > 0 {
+		waiting = plural(n, "request", "requests") + " waiting behind it"
 	}
-	// A harness's refused login is a warning with nothing to press, so it has
-	// no call, and the key it names is the one that does something to it: the
-	// dismiss, beside the ✕ that is the same thing.
+	// A harness's refused login has nothing to press, so its band names the
+	// key that dismisses it, beside the ✕ that does the same, and no chip.
+	//
+	// A box can provoke a refusal of its harness's login (a 403 the harness
+	// declared, for a model or policy it may not use), so the band never
+	// leaves a person to sign in again in the box it shows on: a login typed
+	// there is readable by the code running there. Its parts are dropped
+	// whole on a narrow window, never cut: "sign in again in…" would say the
+	// opposite of what the whole does.
 	if rejection.harnessOwned() {
-		return bannerRow(st, alertPalette, width, subject, "", m.leader()+" "+bannerDismissKey, 0)
+		key := m.leader() + " " + bannerDismissKey
+		sep := st.attentionHint.Render("  ·  ")
+		fields := []string{subject, st.attentionHint.Render(signInElsewhere)}
+		if waiting != "" {
+			fields = append(fields, st.attentionHint.Render(waiting))
+		}
+		subject = strings.Join(fitFields(fields, sep, bannerSubjectRoom(st, alertPalette, width, key)), sep)
+		return bannerRow(st, alertPalette, width, subject, "", key, 0)
+	}
+	if waiting != "" {
+		subject += st.attentionHint.Render("  ·  " + waiting)
 	}
 	call := bannerChip(st, "click to replace it on this machine", colAlertChip)
 	return bannerRow(st, alertPalette, width, subject, call, m.leader()+" "+rejectedKey, 0)

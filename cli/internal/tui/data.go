@@ -623,7 +623,9 @@ func (r SecretRejection) occurrence() string {
 	return attention.RefusalName(r.SecretID, r.Host, r.FirstSeen)
 }
 
-// harnessOwned reports whether configuring a harness again is the remedy.
+// harnessOwned reports whether the refused credential is a harness's shared
+// login, replaced by signing in again in a box and saving the change rather
+// than from the band (ADR 26-12-01-379 §5).
 func (r SecretRejection) harnessOwned() bool { return r.HarnessConfigID != "" }
 
 // name is what to call the refused credential on one line: the variable it
