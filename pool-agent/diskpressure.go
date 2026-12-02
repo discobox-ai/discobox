@@ -1,6 +1,10 @@
 package poolagent
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
+)
 
 // lowDiskFloorBytes and lowDiskPercent set when a pool's disk is nearly full:
 // free space under the smaller of the two. The floor alone would flag a small
@@ -18,37 +22,37 @@ func lowDiskThresholdBytes(total int64) int64 {
 }
 
 // diskCondition reads the pool's disk as statfs found it (ADR 26-11-26-003
-// §1): why the pool takes no new boxes when the disk is nearly full, empty
-// when it is not, and the `disk` condition the status report carries. A disk
-// it could not measure is not called full: an unmeasured pool schedules, and
-// its condition says the disk is unknown.
+// §1): the `disk` health condition, low when the disk is nearly full and
+// unknown when it could not be measured, and the figures behind it for the
+// report's display conditions. A disk not measured does not hold the pool.
+// Since is left to the reporter, which knows when the status last changed.
 //
 // boxesOnDisk is a pool whose boxes' trees are on this disk, a Docker pool's,
 // where freeing space in its boxes frees it. A machine pool's boxes are on
 // its driver, and this disk is the pool machine's own (ADR 26-11-26-003 §5).
-func diskCondition(usage FilesystemUsage, measured, boxesOnDisk bool) (reason string, condition map[string]any) {
+func diskCondition(usage FilesystemUsage, measured, boxesOnDisk bool) (poolhealth.Condition, map[string]any) {
 	if !measured {
-		return "", map[string]any{"status": "unknown"}
+		return poolhealth.Condition{Type: poolhealth.TypeDisk, Status: poolhealth.StatusUnknown}, nil
 	}
 	threshold := lowDiskThresholdBytes(usage.TotalBytes)
-	condition = map[string]any{
-		"status":         "ok",
+	figures := map[string]any{
 		"freeBytes":      usage.FreeBytes,
 		"totalBytes":     usage.TotalBytes,
 		"thresholdBytes": threshold,
 	}
 	if usage.FreeBytes >= threshold {
-		return "", condition
+		return poolhealth.Condition{Type: poolhealth.TypeDisk, Status: poolhealth.StatusOK}, figures
 	}
 	whose := "the pool's disk"
 	if !boxesOnDisk {
 		whose = "the pool machine's own disk (its Git cache, origins and box records)"
 	}
-	reason = fmt.Sprintf("%s is nearly full: %s free of %s, under the %s threshold; it takes no new boxes until space is freed",
-		whose, formatDiskBytes(usage.FreeBytes), formatDiskBytes(usage.TotalBytes), formatDiskBytes(threshold))
-	condition["status"] = "low"
-	condition["message"] = reason
-	return reason, condition
+	return poolhealth.Condition{
+		Type:   poolhealth.TypeDisk,
+		Status: poolhealth.StatusLow,
+		Message: fmt.Sprintf("%s is nearly full: %s free of %s, under the %s threshold; it takes no new boxes until space is freed",
+			whose, formatDiskBytes(usage.FreeBytes), formatDiskBytes(usage.TotalBytes), formatDiskBytes(threshold)),
+	}, figures
 }
 
 // formatDiskBytes is a byte count in binary units, to one decimal place.

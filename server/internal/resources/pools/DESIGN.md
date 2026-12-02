@@ -440,7 +440,7 @@ field its owner saves by more than one path names each:
 | `PublicKey`, `KeyType` | pool's maker | `ControlPlane.EnrollPool`, once per box it makes (ADR 26-10-24-953 §4) |
 | `RegisteredAt` | pool agent | its first `UpdatePoolStatus` heartbeat |
 | `Platform`, `ImageKind`, `SentinelGrants`, `SentinelGenerations`, `SentinelBodyPlaces`, `SentinelWebSocket`, `SourceDefaultBranch`, `PoolSyncListAge`, `SecretMetadata` | pool agent | every `UpdatePoolStatus` heartbeat |
-| `Ready`, `Schedulable`, `UnschedulableReason`, `Degraded`, capacity, `Conditions`, `LastSeenAt`, `StatusReportedAt` | pool agent | `UpdatePoolStatus` heartbeats |
+| `Ready`, `Schedulable`, `HealthConditions`, `Degraded`, capacity, `Conditions`, `LastSeenAt`, `StatusReportedAt` | pool agent | `UpdatePoolStatus` heartbeats |
 | `Resources`, `ResourcesReportedAt` | pool agent | `ReportPoolResources` |
 | `ProvisionProgress`, `ProvisionProgressAt` | provider driver | `ControlPlane.ReportPoolProvisionProgress` |
 | `State`, `ErrorMessage`, `ObservedGeneration`, `ReconciledAt` | reconciler | `PoolReconciler`, and nothing else |
@@ -519,9 +519,11 @@ There are two cases:
   dials directly and gets no answer from). A pass that succeeded repairs
   nothing. Its provider reached the host, so the silence may be the
   server's own: a server that slept, or one its pools can't reach.
-- **Its own report says so.** A fresh report carries the agent's `host`
-  condition `failed` (the host can't write its disk, `Pool.HostFailure`), and
-  has for longer than the bound. Such a pool already takes no new sandbox,
+- **Its own report says so.** A fresh report carries the agent's typed
+  `host` health condition `failed` (the host can't write its disk,
+  `Pool.HostFailure`; ADR 26-11-26-003), and has for longer than the bound.
+  A `disk` condition that is `low` is a hold, not a failure, and is never
+  repaired: a restart frees no space. Such a pool already takes no new sandbox,
   since it reports itself unschedulable.
 
 A plain `ErrPoolNotReachable` (a provider that doesn't answer, a container

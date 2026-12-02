@@ -1,8 +1,9 @@
 package model
 
 import (
-	"encoding/json"
 	"time"
+
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 )
 
 const PoolHeartbeatTimeout = 90 * time.Second
@@ -53,10 +54,6 @@ func (p *Pool) InService() bool {
 
 var PoolHealthStatuses = []string{PoolHealthUnknown, PoolHealthReady, PoolHealthNotReady, PoolHealthOffline}
 
-// PoolHostConditionFailed is the status the pool agent's `host` condition
-// carries when its host cannot write its own disk (ADR 26-12-01-798 §4).
-const PoolHostConditionFailed = "failed"
-
 // PoolHostFailure is what a pool's agent last reported of a host that cannot
 // write its own disk: why, and since when.
 type PoolHostFailure struct {
@@ -64,24 +61,14 @@ type PoolHostFailure struct {
 	Since  time.Time
 }
 
-// HostFailure is the host failure the pool's last status report carried, and
-// false when it carried none: a host that writes, an agent from before the
-// check, or conditions that do not parse. It says nothing of whether that
+// HostFailure is the host failure the pool's last status report carried, its
+// typed `host` health condition failed (ADR 26-11-26-003), and false when it
+// carried none: a host that writes, or an agent from before the check. It says nothing of whether that
 // report is fresh; Health does.
 func (p *Pool) HostFailure() (PoolHostFailure, bool) {
-	if len(p.Conditions) == 0 {
+	host, ok := poolhealth.Find(p.HealthConditions, poolhealth.TypeHost)
+	if !ok || host.Status != poolhealth.StatusFailed || host.Since == nil {
 		return PoolHostFailure{}, false
 	}
-	var conditions struct {
-		Host *struct {
-			Status string    `json:"status"`
-			Reason string    `json:"reason"`
-			Since  time.Time `json:"since"`
-		} `json:"host"`
-	}
-	if err := json.Unmarshal(p.Conditions, &conditions); err != nil || conditions.Host == nil ||
-		conditions.Host.Status != PoolHostConditionFailed {
-		return PoolHostFailure{}, false
-	}
-	return PoolHostFailure{Reason: conditions.Host.Reason, Since: conditions.Host.Since}, true
+	return PoolHostFailure{Reason: host.Message, Since: *host.Since}, true
 }

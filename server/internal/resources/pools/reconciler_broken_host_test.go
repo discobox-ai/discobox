@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -230,7 +231,11 @@ func TestReconcileDoesNotRepairOverThePreviousRunsSilence(t *testing.T) {
 func hostFailed(since time.Time) func(*model.Pool) {
 	return func(pool *model.Pool) {
 		pool.Schedulable, pool.Degraded = false, true
-		pool.Conditions = model.RawJSON(fmt.Sprintf(`{"agent":{"status":"ready"},"host":{"status":"failed","reason":"the host cannot write /var/lib/discobox: read-only file system","since":%q}}`, since.UTC().Format(time.RFC3339)))
+		since := since.UTC()
+		pool.HealthConditions = []poolhealth.Condition{
+			{Type: poolhealth.TypeHost, Status: poolhealth.StatusFailed, Message: "the pool's host cannot write its disk: /var/lib/discobox: read-only file system", Since: &since},
+			{Type: poolhealth.TypeDisk, Status: poolhealth.StatusOK},
+		}
 	}
 }
 
