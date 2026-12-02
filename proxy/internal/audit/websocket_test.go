@@ -159,7 +159,7 @@ func TestWebSocketSpoolRedactsAndTruncatesByMessage(t *testing.T) {
 	recorder, dir := openSweptRecorder(t)
 	recorder.ConfigureStreamSpool(filepath.Join(dir, "streams"), 64)
 	recorder.SetRedactor(func(string) Redactor { return fixedRedactor{} })
-	record, session, err := recorder.BeginUpgradeStream("sbx-1", "websocket", "")
+	record, session, err := recorder.BeginUpgradeStream("sbx-1", "websocket", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
