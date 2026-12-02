@@ -418,6 +418,8 @@ func TestParseImageMetadataRejectsABadRejectionScope(t *testing.T) {
 		"a port":          {Host: "api.example.com:443"},
 		"a relative path": {Host: "api.example.com", Paths: []string{"v1/messages"}},
 		"a query":         {Host: "api.example.com", Paths: []string{"/v1/messages?beta=true"}},
+		"a listed 401":    {Host: "api.example.com", Statuses: []int{401}},
+		"a 5xx status":    {Host: "api.example.com", Statuses: []int{503}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			label, err := json.Marshal(harness.ImageMetadata{Harness: &harness.Image{
@@ -437,14 +439,14 @@ func TestParseImageMetadataRejectsABadRejectionScope(t *testing.T) {
 // The scope is read from the label as the manifest spells it, and snapshotted
 // onto the config with its host in the spelling the proxy reports.
 func TestSnapshotImageMetadataCarriesRejectionScope(t *testing.T) {
-	label := `{"harness":{"id":"claude-code","name":"Claude Code","secrets":[{"name":"API_KEY","rejectionScope":[{"host":"API.Example.com","paths":["/v1/messages"]}]},{"name":"OTHER"}]}}`
+	label := `{"harness":{"id":"claude-code","name":"Claude Code","secrets":[{"name":"API_KEY","rejectionScope":[{"host":"API.Example.com","paths":["/v1/messages"],"statuses":[403]}]},{"name":"OTHER"}]}}`
 	metadata, err := parseBundle("sha256:abc", bundleLabels(label))
 	if err != nil {
 		t.Fatalf("parse image metadata: %v", err)
 	}
 	config := &model.HarnessConfig{Slug: "claude-code"}
 	snapshotImageMetadata(config, metadata)
-	want := []model.HarnessSecretRejectionRule{{Host: "api.example.com", Paths: []string{"/v1/messages"}}}
+	want := []model.HarnessSecretRejectionRule{{Host: "api.example.com", Paths: []string{"/v1/messages"}, Statuses: []int{403}}}
 	if len(config.Secrets) != 2 || !reflect.DeepEqual(config.Secrets[0].RejectionScope, want) || config.Secrets[1].RejectionScope != nil {
 		t.Fatalf("secrets = %#v, want API_KEY scoped to %v and OTHER unscoped", config.Secrets, want)
 	}
@@ -481,6 +483,42 @@ func TestSeedBuiltInsRewritesABuiltInWhoseSecretDeclarationsMoved(t *testing.T) 
 		t.Fatal(err)
 	}
 	want := []model.HarnessSecretRejectionRule{{Host: "api.example.com", Paths: []string{"/v1/messages"}}}
+	if len(got.Secrets) != 1 || !reflect.DeepEqual(got.Secrets[0].RejectionScope, want) {
+		t.Fatalf("secrets = %#v, want API_KEY scoped to %v", got.Secrets, want)
+	}
+}
+
+// A stored config whose scope predates statuses is rewritten when its bundle
+// declares them, at the same digest: the equality check reads every field of
+// a rule, so a stored login gains the statuses its harness declares
+// (ADR 26-12-01-379 §1).
+func TestSeedBuiltInsRewritesABuiltInWhoseRejectionStatusesMoved(t *testing.T) {
+	ctx := context.Background()
+	st := newTestStore(t)
+	const bundle = "discobox-harness-claude-code:v1"
+	if err := st.CreateHarnessConfig(ctx, &model.HarnessConfig{
+		ProjectID: "project-1", Slug: "claude-code", Name: "Claude Code", BuiltIn: true,
+		Bundle: bundle, BundleDigest: "sha256:same",
+		Secrets: []model.HarnessConfigSecret{{Name: "API_KEY", Required: true, RejectionScope: []model.HarnessSecretRejectionRule{{Host: "api.example.com", Paths: []string{"/v1/messages"}}}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	declared := imageMetadata{BundleDigest: "sha256:same", ImageMetadata: harness.ImageMetadata{
+		Harness: &harness.Image{ID: "claude-code", Name: "Claude Code", Secrets: []harness.Secret{{
+			Name: "API_KEY", Required: true,
+			RejectionScope: []harness.RejectionRule{{Host: "api.example.com", Paths: []string{"/v1/messages"}, Statuses: []int{403}}},
+		}}},
+	}}
+	inspector := &stubInspector{byImage: map[string]imageMetadata{bundle: declared}}
+	svc := &Service{store: st, inspector: inspector, harnesses: bundleReferences(map[string]string{"claude-code": bundle})}
+	if err := svc.SeedBuiltIns(ctx, "project-1"); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	got, err := st.GetHarnessConfigBySlug(ctx, "project-1", "claude-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []model.HarnessSecretRejectionRule{{Host: "api.example.com", Paths: []string{"/v1/messages"}, Statuses: []int{403}}}
 	if len(got.Secrets) != 1 || !reflect.DeepEqual(got.Secrets[0].RejectionScope, want) {
 		t.Fatalf("secrets = %#v, want API_KEY scoped to %v", got.Secrets, want)
 	}

@@ -332,7 +332,8 @@ func (m *Model) viewBanner(width int) string {
 //
 // It dispatches on what was drawn rather than on what the model would draw now.
 // Each band opens the question or remedy it is about, because answering it is
-// the dialog.
+// the dialog — except a harness's refused login, which has none to open and
+// only says where it is fixed (openRejectedRemedy).
 func (m *Model) pressBanner() tea.Cmd {
 	switch m.banner.kind {
 	case bannerRejected:
@@ -449,17 +450,34 @@ var (
 // of doing. The two cells of band in front of the key are part of the right, so
 // the gap survives a subject long enough to be cut back against it.
 func bannerRow(st *styles, palette bannerPalette, width int, subject, call, key string, minSubjectWidth int) string {
-	head := palette.markStyle(st).Render(" " + palette.mark + "  ")
-	keyed := st.attentionText.Render(key) + st.attentionHint.Render(" ") + st.attentionText.Render(bannerClose)
+	head, keyed, bare := bannerEnds(st, palette, key)
 	right := st.attentionHint.Render("  or  ") + keyed
 	// The mark whole, two cells of air, the chip, and a cell before the key's
 	// own gap — spreadCenterPin keeps each of them — then the key. Less room
 	// than that and the call goes. A subject can also reserve space for its
 	// leading text. Leave room for an ellipsis if the rest is clipped.
 	if call == "" || lipgloss.Width(head)+3+lipgloss.Width(call)+lipgloss.Width(right)+minSubjectWidth > width {
-		call, right = "", st.attentionHint.Render("  ")+keyed
+		call, right = "", bare
 	}
 	return highlight(st, padANSI(spreadCenterPin(head+subject, call, right, width), width), palette.bg)
+}
+
+// bannerEnds is a band's pinned ends: the mark, the key with its ✕, and the
+// right end of a band with no call, which is that key behind its two cells of
+// band.
+func bannerEnds(st *styles, palette bannerPalette, key string) (head, keyed, bare string) {
+	head = palette.markStyle(st).Render(" " + palette.mark + "  ")
+	keyed = st.attentionText.Render(key) + st.attentionHint.Render(" ") + st.attentionText.Render(bannerClose)
+	return head, keyed, st.attentionHint.Render("  ") + keyed
+}
+
+// bannerSubjectRoom is how wide a subject may be on a band with no call: the
+// row less the two ends bannerRow pins there. A subject composed of parts
+// drops them whole to fit it (fitFields), rather than leaving bannerRow to
+// cut one mid-word.
+func bannerSubjectRoom(st *styles, palette bannerPalette, width int, key string) int {
+	head, _, bare := bannerEnds(st, palette, key)
+	return width - lipgloss.Width(head) - lipgloss.Width(bare)
 }
 
 // bannerChip is a call to action drawn as a button: bold text in a field of its

@@ -745,15 +745,16 @@ chip reading `click to ap…` is a button with a typo on it.
 **The refused credential's band** (`rejections.go`, ADR 0132) says which
 credential was refused and where, because that sentence is the one thing nobody
 inside a discobox can work out: from in there, a credential the upstream refuses
-looks exactly like Discobox failing to deliver one. Its call is the remedy that
-fits the credential. A harness's shared login is replaced the way it was made
-(ADR 26-11-02-152): the press says to sign in again in the box with the
-harness's own login and save the change, which replaces the refused login in
-place for every box on the harness (`signInAgainDialog`). Any other secret's
-value is replaced out here, from the same card the secrets screen opens, and
-its call says *on this machine*. The harness login's remedy names a fresh
-discobox, not the one the refusal showed in, and says that a save shares the
-box's settings files too. A refusal stays up over the harness-changes band
+looks exactly like Discobox failing to deliver one. A secret's value is
+replaced out here, from the same card the secrets screen opens, and its call
+says *on this machine*. A harness's shared login is a warning with nothing to
+press (ADR 26-12-01-379 §5): it is replaced by signing in again in a box and
+saving the change (ADR 26-11-02-152), which is the person's to do there, so its
+band has no chip and names the dismiss key in place of leader+`K`, and a press
+on it, its key or its command opens nothing and only reports where it is fixed.
+The band and that report say to sign in again in a new discobox the person
+trusts: a box can provoke the refusal, and a login typed into it is readable
+there. A refusal stays up over the harness-changes band
 (`bannerWanted`): the refusal is the control plane's record and a pending
 change is the box's own report, which must not be able to take it down. The
 rejections it draws from are polled
