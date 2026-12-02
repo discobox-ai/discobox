@@ -760,6 +760,7 @@ func sandboxAgentAutostopStatus(in autostop.State) sandboxapi.SandboxAgentAutost
 		return out
 	}
 	out.Idle = sandboxapi.NewOptBool(in.Idle)
+	out.Blocked = sandboxapi.NewOptBool(in.Blocked)
 	if !in.PrimaryExitedAt.IsZero() {
 		out.PrimaryExitedAt = sandboxapi.NewOptDateTime(in.PrimaryExitedAt)
 	}
