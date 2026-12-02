@@ -779,6 +779,13 @@ docker exec discobox-vm-$P find /var/lib/discobox/identity -name agent.key   # .
   is `poolauth.EncodePublicKey` of a key you generate (`provider_instance_id`
   naming nothing, so nothing provisions it) and a `sandboxes` row on it
   (`created_by_user_id` is required), and mint with that key as above.
+  To resolve a sentinel there (`resolve-sandbox-secret`, an OAuth renewal):
+  create the secret and a sandbox binding through the API (a `ttlSeconds`
+  within the secret's limit), then insert the `sandbox_secrets` row yourself,
+  since no pool delivers it: `id` (any; plain SQL skips the hook that mints
+  one), `project_id`, `sandbox_id` (the `sandboxes` row above), `binding_id`,
+  `secret_id`, `env_name`, `sentinel`. Mint with `Scopes: secret:resolve`. A local `http://` token URL
+  is accepted, so a stand-in token endpoint can play 429, 5xx or a refusal.
 - The asset store is `.tmp/discobox/cache/assets/blobs/sha256/`. A blob removed
   or damaged there (`dd conv=notrunc`) is what exercises refetch and the
   digest check on the way out; a damaged one must never come back whole —
