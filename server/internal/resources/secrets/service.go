@@ -40,8 +40,11 @@ type Service struct {
 	// renewals is, per secret ID, the value generation a rejection last forced
 	// a renewal of and when, which bounds how often a refused value may spend
 	// a refresh token. See renewedRecently.
+	// backoffs is, per secret ID, the backoff its value is under after a
+	// renewal that got no verdict. See backingOff. Both maps share renewalsMu.
 	renewalsMu sync.Mutex
 	renewals   map[string]spentRenewal
+	backoffs   map[string]renewalBackoff
 	// holders marks the sentinel delivery of the discoboxes a change reaches,
 	// in the transaction that makes it, so each is sent the result.
 	holders SecretHolders

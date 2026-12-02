@@ -37,3 +37,4 @@
   from the secret reloaded under the final handoff locks, not the earlier
   preparation read: an intervening edit must record its current revision.
 - A rejection row is evidence any sandbox holding the secret can draw — a 401 on a good credential sent where the upstream does not read it — so it reaches another sandbox only as advice, and only at hosts that sandbox's own grants reach (`sandboxCredential`). Never hand it to a sandbox as a verdict, or with where, or by whom, it was seen.
+- A token endpoint's silence is judged only from what the endpoint did, never from the caller's own cancellation: a renewal cut short because the resolve or report it runs for went away starts no backoff and logs nothing against the endpoint (`renewalFailed`). A backoff holds every box on the secret off, so one box's abandoned request must not start one (ADR 26-12-01-840 §2).

@@ -590,13 +590,19 @@ func TestATokenEndpointOutageIsNotAVerdict(t *testing.T) {
 		t.Fatalf("token endpoint calls = %d, want the renewal to have been attempted", n)
 	}
 
-	// And nothing is suppressed: the next report tries the renewal again, which
-	// is what makes this recoverable rather than sticky.
+	// The next report, inside the backoff the outage started, does not call the
+	// endpoint again and still records nothing: the endpoint is left alone
+	// until the backoff passes (ADR 26-12-01-840 §2), and nothing about the
+	// credential is sticky. That it renews once the backoff has passed is
+	// TestARenewalIsTriedAgainOnceItsBackoffPasses's.
 	if err := svc.RecordSandboxSecretRejection(ctx, "pool-1", "sb-1", "SENTINEL-A", "api.anthropic.com", resourcesecrets.SecretRejectedOutcome, ""); err != nil {
 		t.Fatalf("record second rejection: %v", err)
 	}
-	if n := calls.Load(); n != 2 {
-		t.Fatalf("token endpoint calls = %d, want the renewal retried rather than suppressed", n)
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("token endpoint calls = %d, want the endpoint left alone during the backoff", n)
+	}
+	if got := mustRejections(t, st); len(got) != 0 {
+		t.Fatalf("rejections = %v, want none: a renewal skipped for a backoff is not a verdict", got)
 	}
 }
 
