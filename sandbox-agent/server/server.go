@@ -31,6 +31,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sandboxuser"
 	sandboxtools "github.com/discobox-ai/discobox/pkg/tools"
 	"github.com/discobox-ai/discobox/sandbox-agent/agenttls"
+	"github.com/discobox-ai/discobox/sandbox-agent/approvalwait"
 	"github.com/discobox-ai/discobox/sandbox-agent/autostop"
 	"github.com/discobox-ai/discobox/sandbox-agent/config"
 	"github.com/discobox-ai/discobox/sandbox-agent/credentials"
@@ -184,7 +185,10 @@ type agentRuntime struct {
 	store      *agentstore.Store
 	portsWatch *ports.Watcher
 	autostop   *autostop.Policy
-	listenAddr string
+	// approvalWaits are the waits the credentials relay records and the
+	// idle stop reads.
+	approvalWaits *approvalwait.Tracker
+	listenAddr    string
 	// awaitSources is the readiness gate — a push-delivered sandbox's working
 	// tree, or the first runtime-config document a pool delivers — nil when
 	// there is nothing to wait for. Built once and shared, because
@@ -355,6 +359,10 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 	idleStopConfig.Execs = execManager.List
 	idleStopConfig.PrimaryStatus = manager.PrimaryProgramStatus
 	idleStopConfig.Primary = manager.CurrentPrimary
+	// The credentials relay records the waits it carries, and the idle stop
+	// reads them (ADR 26-12-02-054 §1).
+	approvalWaits := &approvalwait.Tracker{}
+	idleStopConfig.Waits = approvalWaits
 	idleStopConfig.IdleTimeout = appliedAgent.IdleTimeoutDuration()
 	if home, owner, err := runUserHome(execManager); err != nil {
 		slog.Default().Warn("sandbox agent wakes disabled", "error", err)
@@ -456,15 +464,16 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		protected.Mount("/", generated)
 	})
 	return agentRuntime{
-		router:       router,
-		terminals:    manager,
-		execs:        execManager,
-		services:     serviceManager,
-		store:        localStore,
-		portsWatch:   portsWatch,
-		autostop:     idleStop,
-		listenAddr:   cfg.ListenAddress,
-		awaitSources: awaitSources,
+		router:        router,
+		terminals:     manager,
+		execs:         execManager,
+		services:      serviceManager,
+		store:         localStore,
+		portsWatch:    portsWatch,
+		autostop:      idleStop,
+		approvalWaits: approvalWaits,
+		listenAddr:    cfg.ListenAddress,
+		awaitSources:  awaitSources,
 
 		sourceConverger: sourceConverger,
 	}, nil
@@ -826,7 +835,7 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 			logger.Debug("sandbox agent hook collector stopped", "error", err)
 		}
 	}()
-	go serveCredentials(ctx, logger, cfg.CredentialsBridgePath, cfg.RawSecrets)
+	go serveCredentials(ctx, logger, cfg.CredentialsBridgePath, cfg.RawSecrets, built.approvalWaits)
 	// The sources converge on the document the intake holds: the one it
 	// restored at start, here, and each one delivered after, from the
 	// handler (ADR 0126 §4).
@@ -895,14 +904,15 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 //
 // The raw secrets are asked for over the same relay (ADR 26-10-27-840 §3),
 // from when it is up until ctx ends; the relay's endpoint does not serve them.
-func serveCredentials(ctx context.Context, logger *slog.Logger, bridgePath string, raw *rawsecrets.Holder) {
+// The waits for an answer it relays are recorded in waits, for the idle stop.
+func serveCredentials(ctx context.Context, logger *slog.Logger, bridgePath string, raw *rawsecrets.Holder, waits *approvalwait.Tracker) {
 	if bridgePath == "" {
 		bridgePath = credentials.DefaultBridgeConfigPath
 	}
 	if err := sourcesready.Wait(ctx, bridgePath, logger); err != nil {
 		return
 	}
-	relay, err := credentials.New(bridgePath)
+	relay, err := credentials.New(bridgePath, waits)
 	if err != nil {
 		logger.Info("sandbox credentials endpoint not started", "reason", err)
 		return

@@ -332,6 +332,21 @@ service, a forward. The next attach starts the box again and resumes the
 harness. To leave work running, detach from the box instead of exiting the
 shell.
 
+### Waiting on a person does not lose the wait
+
+A box that idles out while waiting on a person (your primary terminal's
+program reports `blocked`, or a `discobox-access` wait is polling a pending
+request) is not stopped as an idle box is. Where the pool can, it is frozen,
+and answering the request starts it again on its own, so a background
+`discobox-access … --wait` carries on from where it froze. The clock ran on
+while it was frozen, so a wait whose `--timeout` passed meanwhile ends on its
+next poll with the request still pending (exit status 3): run the resume
+command it prints, and it reads the answer. Where the pool can only stop the
+box, the answer still starts it. Your harness is then relaunched with
+a note in `~/.discobox/wake/.done/blocked` naming each request and the
+`discobox-access wait …` command that resumes its wait. Run it before asking
+again: the request is still there, answered or not.
+
 ### Hold the box up with a lease
 
 Before leaving anything running that must outlast you — a long build or test
