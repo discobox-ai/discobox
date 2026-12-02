@@ -567,3 +567,8 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   plain text, which the transport returns as an error (`plainStatusError`),
   not a response: tests serve it that way, and serve the 409 after
   `running` rather than accepting the call the moment the box reads running.
+- **Text a box wrote is never where a program reads its options.** Passing
+  it as an argument rather than splicing it into a script is not enough: a
+  box's title starting with `-` is an option to `osascript` (`-e` runs it as
+  a statement, on the user's machine). Put it after `--`, or behind a fixed
+  first argument (`desknotify`'s `osascriptArgs`).

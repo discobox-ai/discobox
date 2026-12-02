@@ -32,6 +32,8 @@ transport helpers where OpenAPI does not model the stream.
 | `internal/github` | Reading a GitHub issue or pull request as its page shows it — the issue, its sub-issues, its whole timeline, and for a pull request (an issue to this API, so the same read) its branches, reviewers, review threads and checks (`pull.go`) — commenting on one, closing or reopening it, and merging a pull request (by one of the ways its repository allows, naming the head commit that was read), over the REST API as the person at this machine (`GH_TOKEN`, `GITHUB_TOKEN`, then `gh auth token`; anonymous with none). A re-read of an issue nothing has happened to is one request — its `updated_at`, trusted for ten minutes with a token, since a reaction does not move it — and with no token an issue is read at most every five minutes (`AnonymousRefresh`): GitHub allows 60 anonymous requests an hour. An open pull request's checks are the exception: a check finishing moves no `updated_at`, so with a token they are read again on every re-read that is otherwise answered from the last one, and so is whether it can merge (`mergeable_state`), which moves with the base branch. With no token neither is: the re-read stays one request, and GitHub answers "unknown" to a reader it does not know, so a full read does not wait for that answer either. The checks are also not the pull request — a token that may not read them leaves the page without them, a failed read of them leaves the ones known, and a list that is not whole says so (`ChecksPartial`). A read the person asked for (`full`) is always a full one. It also owns which command is this machine's gh login (`LoginCommand`, `LoggedIn`): the credential dialog offers it for a GitHub request, and a credential stored from it keeps that command as what renews it (`tui_credentials.go`). The console's issue tab is its one reader of GitHub; the data source (`tui_issue.go`) turns its answers into the console's own types, making every string safe to draw on the way, since anyone who can comment on an issue writes them: names, paths, branches and diffs with `terminalSafe`, and what is written to be read (titles, bodies, commit messages) with `pageSafe`, which drops a page's invisible break hints and keeps the joiners an emoji sequence is made with. A pull request's files changed are not read from GitHub at all: they are discobox-review run in the discobox (`PullReview`, in `tui_terminal.go`), between the two commits the tab read. |
 | `internal/hostskill` | The embedded skill for the agent on the user's machine, and the audience marker shared by its installer and sandbox creation. See [Host agent skill](#host-agent-skill). |
 | `internal/clientconfig` | `client.yaml`, this client's own configuration file: its settings, loading, the in-place edit of `run.skills` that `discobox admin skills` makes (ADR 26-10-14-894 §3), and the generated reference and schema (ADR 26-10-09-389). See [Client Configuration](#client-configuration-adr-26-10-09-389). |
+| `internal/attention` | The one rule for when a discobox has started waiting on its person (ADR 26-12-02-939 §1): an approval request ID or a refusal (`RefusalName`) the consumer has never seen on that box (nothing is forgotten while the box exists, so a short read makes nothing new again). Shared by `discobox notify` and the console's bell so the two announce the same things. |
+| `internal/desknotify` | Raising one desktop notification: freedesktop's `Notify` on the session D-Bus (Linux), Notification Center through `osascript` (macOS). Windows has none yet (ADR 26-12-02-939 §3); a caller falls back to the terminal bell. |
 | `internal/keys` | The leader: its default, its `DISCOBOX_LEADER` override, normalization, and the bytes a raw stream matches it as. Owned here because the console's panes and a plain attach must reserve the same key. |
 
 ## UI Dependency Direction
@@ -1758,6 +1760,37 @@ first each discobox's state now, then each change (`events.go`).
 - The console reads the same stream through the same `readSandboxEvents`, to
   know which box to read again rather than to draw an event (`sandboxFollow`;
   "Many Servers" above).
+
+## Telling the Host (`discobox notify`)
+
+`discobox notify` raises a desktop notification when a discobox starts
+waiting on its person, with no console open
+([ADR 26-12-02-939](../docs/adr/26-12-02-939-discobox-notify-tells-the-host-when-a-box-waits-on-a-person.md);
+`notify.go`).
+
+- It follows the event stream of every server `ls` lists (`servers`), one
+  goroutine each, over the same loop `discobox events` uses
+  (`streamSandboxEvents`). A server down or refusing a connection is waited
+  for, said once; one answering 4xx is no longer followed. It never starts a
+  server (`autoStart` false).
+- Each event's `approvals` and `rejections` go through
+  `attention.Seen`. What is new raises one notification for the box, its
+  lines in the console band's words (`CredentialRequest.Notice`,
+  `SecretRejection.Notice`) from one inbox read and one refusals read
+  through `apiDataSource`, the console's own decoding; a plainer line when a
+  read fails. A refusal on several boxes (a harness's) is announced once.
+  The stream's opening snapshot is not a baseline: what is already waiting
+  is announced once. Harness changes notify nothing.
+- `desknotify` raises it. When that fails the bell rings on stderr (and
+  always, with `--bell`), and the reason is printed when it differs from the
+  last one printed. Every notification is also a line on stdout.
+- A box is named as `ls` names it, its display name from one read of the
+  box when announcing (the event's `name` is the handle); a primary nobody
+  registered by the name it offers, when more than one server is followed.
+  Names are only said: what is remembered is keyed by the server's address,
+  which a name resolving mid-run cannot change.
+- One per user: `notify.lock` in the CLI state directory, the holder's pid
+  named to a second.
 
 ## Sandbox Display Name
 
