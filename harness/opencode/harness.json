@@ -61,6 +61,7 @@
     "store": {
       "strategy": "native",
       "document": ".config/discobox/opencode-credentials.json",
+      "empty": "[]",
       "database": ".local/share/opencode/opencode.db",
       "importFailure": "could not load the configured opencode credentials; starting without them"
     }

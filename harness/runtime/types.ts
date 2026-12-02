@@ -54,12 +54,24 @@ export interface Definition {
   handoffCommand?: string[]
 }
 
+// Where a harness's logins live, and what its documents are like
+// (credentials.store). Every path in capture's credentialFiles is a credential
+// document; document is the store's own and comes first, and any other is a
+// file the CLI shares with other state of its own.
 export interface Store {
   strategy: 'none' | 'file' | 'native'
   none?: string
   document: string
   database?: string
   importFailure?: string
+  // The document holds one login at a time: one a save selects replaces it.
+  single?: boolean
+  // Handoff removes the local login rather than replacing it: the saved
+  // login is delivered somewhere else (an environment variable), so the
+  // document carries nothing of it.
+  retire?: boolean
+  // What an absent delivered document reads as, when not {}.
+  empty?: string
 }
 
 // The parts of a declaration the runtime reads.
@@ -75,20 +87,23 @@ export interface Declaration {
   capture: Definition | { none: string }
 }
 
-// One login in a vendor document.
-export interface Entry {
+// One login in a credential document: its provider, its fields (value) and
+// the entry exactly as the document holds it (raw), and what names it in that
+// document (localId). path is the document's, which the runtime records.
+export interface Login {
   provider: string
   value: Vendor
   localId: string
   raw: Vendor
   active?: boolean
+  path?: string
 }
 
 // A login as a document stores it, which is all reconsideration needs.
-export type Stored = Pick<Entry, 'provider' | 'raw'>
+export type Stored = Pick<Login, 'provider' | 'raw'>
 
 // A login the export accepted, with the provider and the token it spends.
-export interface Accepted extends Entry {
+export interface Accepted extends Login {
   prov: Provider
   token: string
   knownName?: string
@@ -177,7 +192,6 @@ export interface CommandOptions {
 export interface Helpers {
   REFRESH: string
   FAR_FUTURE: number
-  HANDLED: symbol
   hash(value: unknown): string
   json(value: unknown): string
   reference(name: string): { $secret: string }
@@ -190,29 +204,35 @@ export interface Helpers {
   parse(text: string, format: SettingSpec['format']): Vendor
 }
 
-export interface CaptureContext extends Helpers {
-  input: Input
-  baselineFile(path: string): string | undefined
-  diagnostic(path: string, code: string): void
-  protect(...paths: string[]): void
+// Renewing an OAuth login from the control plane: the provider's public
+// client (harnesscapture.Provider's oauth).
+export interface Renewal {
+  tokenUrl: string
+  clientId: string
+  tokenRequestEncoding?: string
 }
 
+// What a provider store's planner is handed: the shared planning machinery
+// (ADR 26-11-06-596 §3), and the previous save's delivered entries and
+// secrets, by the secret name each entry's reference names.
 export interface PlanContext extends Helpers {
   normalizeAliases<T>(value: T): T
-  previous: { files: File[]; secrets: { envName: string; type: string; host?: string }[] }
   sentinels: Sentinels
   definition: Definition
-}
-
-export interface ApplyContext extends Helpers {
-  path: string
-  second?: SecondDocument
-}
-
-export interface SecondDocument {
-  path: string
-  doc: Vendor
-  have: Entry[]
+  // The entries the previous save delivered, by the secret each names, and
+  // what each secret was.
+  previousEntries: ReadonlyMap<string, Vendor>
+  previousSecret(envName: string): { type?: string; host?: string } | undefined
+  // A secret's name for a provider: <PREFIX>_<PROVIDER>_CREDENTIAL.
+  secretName(prefix: string, provider: string): string
+  // How the control plane renews a provider's OAuth logins, if it can.
+  renewal(provider: string): Renewal | undefined
+  // The renewable secret for an OAuth login, which the control plane
+  // refreshes with its refresh token.
+  renewableSecret(renewal: Renewal, login: Vendor): NonNullable<PlanItem['value']>
+  // What a login that nothing renews says: when it stops working, or that it
+  // already has. undefined when it does not expire.
+  notice(provider: string, login: Vendor, again?: string): string | undefined
 }
 
 export interface PrepareContext extends Helpers {
@@ -234,72 +254,111 @@ export interface Plan {
   skipped: string[]
 }
 
-// A built-in's vendor operations. Which are required follows from its
-// declaration (operations in runtime.ts); the rest describe the vendor's
-// documents where they differ from the default.
+// A built-in's vendor operations, by capability (ADR 26-11-06-596 §3). A
+// capability is present exactly when the declaration selects it (required in
+// runtime.ts says which), and its own methods are required; the few optional
+// ones are refinements with a stated default.
 export interface Adapter {
-  // The logins in a vendor document. Required with a capture definition.
-  entries?(doc: Vendor): Entry[]
-  // The secret a login spends; by default its key or access token.
-  material?(entry: Entry): unknown
-  // A vendor document holding these logins, for reconsideration.
-  compose?(values: Stored[], path: string): Vendor
-  // The delivered documents for the logins a capture saved.
-  files?(documents: Planned[], path: string): File[]
-  // Replace one login in the vendor document at handoff, returning the
-  // document to write, or HANDLED when the adapter wrote its own.
-  apply?(
+  // A capture definition: the logins the CLI writes, and how they are saved,
+  // delivered and handed off.
+  credentials?: Credentials
+  // credentials.store.strategy native: the CLI's own store.
+  native?: NativeStore
+  // localState.trust.strategy local-state: trust and onboarding the CLI keeps
+  // in its own files.
+  localState?: LocalState
+  // localState.trust.strategy system-layer: the CLI's system layer, trusting
+  // a folder.
+  systemTrust?: SystemTrust
+  // launch.resumeNeedsSession: whether there is a session to resume.
+  sessions?: Sessions
+  // environment.fromSettings, and a settings file the CLI writes its own
+  // bookkeeping into.
+  settings?: Settings
+}
+
+export interface Credentials {
+  // The logins in one credential document: as the CLI wrote it, as a save
+  // delivered it, or as reconsideration composes it.
+  logins(doc: Vendor, path: string): Login[]
+  // The credential documents delivering the logins a save planned, each
+  // written into the document its login came from (planned.source.path).
+  deliver(planned: Planned[]): File[]
+  // A document holding exactly these logins, for reconsideration. Required
+  // unless the store retires logins, which leaves nothing to reconsider.
+  compose?(logins: Stored[], path: string): Vendor
+  // Handoff: the document with the saved login replaced by the one the save
+  // delivers (delivered), or with it removed when the store retires logins
+  // (delivered is then undefined). Required for a file store; a native store
+  // may hand off inside the store instead (native.handoff).
+  replace?(
     doc: Vendor,
+    path: string,
     credential: Credential,
-    wanted: Vendor,
-    current: Entry,
-    ctx: ApplyContext,
+    delivered: Vendor | undefined,
+    current: Login,
+    ctx: Helpers,
   ): Vendor
 
-  // The secrets for a store of many providers' logins.
-  plan?(accepted: Accepted[], ctx: PlanContext): Plan
-  // The secret and delivered entry for a login the control plane renews.
-  login?(
-    entry: Accepted,
+  // How a login becomes a secret. By default each provider's login is one
+  // secret, its token, delivered as a reference. renew makes a login the
+  // control plane renews; plan decides every secret of a store holding many
+  // providers' logins.
+  renew?(
+    login: Accepted,
     doc: Vendor,
     envName: string,
   ): { value: PlanItem['value']; entry: Vendor } | undefined
+  plan?(logins: Accepted[], ctx: PlanContext): Plan
 
-  // A native store: export it, import a delivered document at launch, and
-  // replace a login in it at handoff.
-  exportNative?(ctx: Helpers): Vendor
-  importNative?(ctx: PrepareContext): void
+  // Reading a login. token: what it spends (by default its key or access
+  // token). renewable: whether the control plane renews it as the CLI wrote
+  // it (by default when it holds the delivered placeholders). signedOut: a
+  // login the CLI cleared, which is not saved. unsupported: a login that
+  // cannot be saved, which is protected.
+  token?(login: Login): unknown
+  renewable?(login: Login): boolean
+  signedOut?(login: Login, token: unknown): boolean
+  unsupported?(login: Login): boolean
+}
+
+export interface NativeStore {
+  // The store as the CLI's own export reads it: what logins() reads.
+  export(ctx: Helpers): Vendor
+  // Import the delivered document before launch (guarded by the runtime).
+  import(ctx: PrepareContext): void
+  // Whether there is anything to import; by default always.
   importWanted?(ctx: PrepareContext): boolean
-  handoffNative?(
+  // Hand a login off inside the store, journaled, instead of
+  // credentials.replace on the export.
+  handoff?(
     input: Input,
     credential: Credential,
-    wanted: Vendor,
+    delivered: Vendor,
     doc: Vendor,
     ctx: Helpers,
   ): HandoffState
+}
 
-  // Whether the CLI has a session for ctx.cwd to resume
-  // (launch.resumeNeedsSession).
-  hasSession?(ctx: PrepareContext): boolean
-  // Local trust and onboarding (trust strategy local-state).
-  prepareLocalState?(ctx: PrepareContext): void
-  // The system layer trusting ctx.cwd (trust strategy system-layer).
-  systemTrust?(ctx: TrustContext): string
+export interface LocalState {
+  // Trust ctx.cwd and finish onboarding, in the CLI's own files.
+  prepare(ctx: PrepareContext): void
+}
+
+export interface SystemTrust {
+  // The system layer trusting ctx.cwd beside every folder it already trusts.
+  layer(ctx: TrustContext): string
+}
+
+export interface Sessions {
+  // Whether the CLI has a session for ctx.cwd to resume.
+  has(ctx: PrepareContext): boolean
+}
+
+export interface Settings {
   // Environment derived from Discobox's settings file (fromSettings).
-  launchEnvironment?(settings: Vendor): Record<string, string>
-
-  // Vendor document semantics.
-  emptyDocument?: string
-  optionalDocument?: boolean
-  retiresLogin?: boolean
-  singleCredential?: boolean
-  renewable?(entry: Entry): boolean
-  settings?(path: string, body: string): string
-  signedOut?(entry: Entry, token: unknown): boolean
-  unsupported?(entry: Entry): boolean
-  moreEntries?(source: Entry[], ctx: CaptureContext): void
-  documentEntries?(doc: Vendor, path: string): Stored[]
-  reconsidered?(out: Export, current: File[]): void
-  secondDocument?(credential: Credential, ctx: Helpers): SecondDocument | undefined
-  wanted?(target: Vendor, credential: Credential): Vendor
+  environment?(settings: Vendor): Record<string, string>
+  // A settings file without the CLI's own bookkeeping, which is not the
+  // user's intent.
+  normalize?(path: string, body: string): string
 }

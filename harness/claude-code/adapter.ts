@@ -7,7 +7,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import type { Adapter, Entry, File, OAuth, Provider, Vendor } from '../runtime/types.ts'
+import type { Adapter, File, OAuth, Provider, Vendor } from '../runtime/types.ts'
 
 const LOCAL_STATE = '.claude.json'
 
@@ -83,191 +83,144 @@ export function credentialsFile(
   }
 }
 
-const entries = (doc: Vendor): Entry[] =>
-  doc.claudeAiOauth
-    ? [
-        {
-          provider: 'anthropic',
-          value: doc.claudeAiOauth,
-          localId: 'claudeAiOauth',
-          raw: doc.claudeAiOauth,
-        },
-      ]
-    : []
-
 export default {
-  // Signing out removes the credentials file.
-  optionalDocument: true,
-  entries,
-  material: (e) => e.value.key || e.value.accessToken,
-  // A subscription login is always one the control plane renews.
-  renewable: () => true,
-
-  // The API key is the second document's.
-  moreEntries(source, ctx) {
-    try {
-      const state = ctx.input.baselineOnly
-        ? ctx.resolveReferences(
-            JSON.parse(ctx.baselineFile(LOCAL_STATE) || '{}'),
-            ctx.input.sentinels || {},
-          )
-        : JSON.parse(ctx.read(LOCAL_STATE))
-      if (state.primaryApiKey)
-        source.push({
-          provider: 'anthropic-key',
-          value: { key: state.primaryApiKey },
-          localId: 'primaryApiKey',
-          raw: state.primaryApiKey,
-        })
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') {
-        ctx.diagnostic(LOCAL_STATE, 'partial')
-        ctx.protect(LOCAL_STATE)
+  credentials: {
+    // The subscription login is .claude/.credentials.json's; the API key is
+    // the second document's, .claude.json, which also holds onboarding and
+    // trust.
+    logins: (doc, path) =>
+      path === LOCAL_STATE
+        ? doc.primaryApiKey
+          ? [
+              {
+                provider: 'anthropic-key',
+                value: { key: doc.primaryApiKey },
+                localId: 'primaryApiKey',
+                raw: doc.primaryApiKey,
+              },
+            ]
+          : []
+        : doc.claudeAiOauth
+          ? [
+              {
+                provider: 'anthropic',
+                value: doc.claudeAiOauth,
+                localId: 'claudeAiOauth',
+                raw: doc.claudeAiOauth,
+              },
+            ]
+          : [],
+    token: (l) => l.value.key || l.value.accessToken,
+    // A subscription login is always one the control plane renews.
+    renewable: () => true,
+    // Claude Code clears both tokens after signing out. There is no local
+    // login to preserve, so let the file installer restore delivery.
+    signedOut: (l, token) =>
+      l.provider === 'anthropic' &&
+      (token === '' || token == null) &&
+      (l.value.refreshToken === '' || l.value.refreshToken == null),
+    renew(l, _doc, envName) {
+      if (l.provider !== 'anthropic') return undefined
+      const value = oauth(l.value, l.prov)
+      return {
+        value: { ...value },
+        entry: JSON.parse(credentialsFile(value, envName).content).claudeAiOauth,
       }
-    }
-  },
-  documentEntries: (doc, path) =>
-    path === LOCAL_STATE
-      ? doc.primaryApiKey
-        ? [{ provider: 'anthropic-key', raw: doc.primaryApiKey }]
-        : []
-      : entries(doc),
-  compose: (values, path) =>
-    path === LOCAL_STATE
-      ? { primaryApiKey: values[0].raw, hasCompletedOnboarding: true }
-      : { claudeAiOauth: values[0].raw },
-  // Preserve a literal onboarding-only document without inventing a login.
-  reconsidered(out, current) {
-    if (!out.files.some((f) => f.path === LOCAL_STATE)) {
-      const seed = current.find((f) => f.path === LOCAL_STATE)
-      if (seed) out.files.push(seed)
-    }
-  },
-
-  // Claude Code clears both tokens after signing out. There is no local
-  // login to preserve, so let the file installer restore delivery.
-  signedOut: (e, token) =>
-    e.provider === 'anthropic' &&
-    (token === '' || token == null) &&
-    (e.value.refreshToken === '' || e.value.refreshToken == null),
-
-  login(e, _doc, envName) {
-    if (e.provider !== 'anthropic') return undefined
-    const value = oauth(e.value, e.prov)
-    return {
-      value: { ...value },
-      entry: JSON.parse(credentialsFile(value, envName).content).claudeAiOauth,
-    }
+    },
+    // An API key delivered into .claude.json only creates the file: the
+    // onboarding and trust there are the box's own.
+    deliver: (planned) =>
+      planned.map((t) => ({
+        path: t.source.path ?? '',
+        ...(t.provider === 'anthropic-key' ? { createOnly: true } : {}),
+        content:
+          JSON.stringify(
+            t.provider === 'anthropic'
+              ? { claudeAiOauth: t.entry }
+              : { primaryApiKey: t.entry, hasCompletedOnboarding: true },
+            null,
+            2,
+          ) + '\n',
+      })),
+    compose: (logins, path) =>
+      path === LOCAL_STATE
+        ? { primaryApiKey: logins[0].raw, hasCompletedOnboarding: true }
+        : { claudeAiOauth: logins[0].raw },
+    replace(doc, path, _credential, delivered) {
+      if (path === LOCAL_STATE) doc.primaryApiKey = delivered
+      else doc.claudeAiOauth = delivered
+      return doc
+    },
   },
 
-  files: (documents, path) =>
-    documents.map((t) => ({
-      path: t.provider === 'anthropic' ? path : LOCAL_STATE,
-      ...(t.provider === 'anthropic-key' ? { createOnly: true } : {}),
-      content:
-        JSON.stringify(
-          t.provider === 'anthropic'
-            ? { claudeAiOauth: t.entry }
-            : { primaryApiKey: t.entry, hasCompletedOnboarding: true },
-          null,
-          2,
-        ) + '\n',
-    })),
-
-  secondDocument(c, ctx) {
-    if (c.provider !== 'anthropic-key') return undefined
-    const doc = JSON.parse(ctx.read(LOCAL_STATE))
-    return {
-      path: LOCAL_STATE,
-      doc,
-      have: [
-        {
-          localId: 'primaryApiKey',
-          raw: doc.primaryApiKey,
-          value: { key: doc.primaryApiKey },
-          provider: c.provider,
-        },
-      ],
-    }
-  },
-  wanted: (target, c) =>
-    c.provider === 'anthropic-key'
-      ? target.primaryApiKey
-      : entries(target).find((e) => e.provider === c.provider)?.raw,
-  apply(doc, _c, wanted, _current, ctx) {
-    if (ctx.second) {
-      ctx.second.doc.primaryApiKey = wanted
-      ctx.atomic(ctx.path, ctx.json(ctx.second.doc))
-      return ctx.HANDLED
-    }
-    doc.claudeAiOauth = wanted
-    return doc
+  sessions: {
+    // Claude Code keeps a directory's conversations as projects/<name>/*.jsonl
+    // in its config directory, where the name is the cwd with every character
+    // outside [A-Za-z0-9] made "-", and a name over 200 characters is its first
+    // 200, "-" and a hash, found by that prefix (Claude Code 2.1.331). A
+    // conversation file is written with its first message, so none means the
+    // launch prompt never reached Claude Code, and `--continue` would exit 1 on
+    // "No conversation found to continue".
+    has(ctx) {
+      const projects = path.join(
+        process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME || '', '.claude'),
+        'projects',
+      )
+      const name = ctx.cwd.replace(/[^a-zA-Z0-9]/g, '-')
+      let dirs = [name]
+      if (name.length > 200) {
+        const prefix = name.slice(0, 200) + '-'
+        try {
+          dirs = fs.readdirSync(projects).filter((dir) => dir.startsWith(prefix))
+        } catch {
+          dirs = []
+        }
+      }
+      return dirs.some((dir) => {
+        try {
+          return fs.readdirSync(path.join(projects, dir)).some((file) => file.endsWith('.jsonl'))
+        } catch {
+          return false
+        }
+      })
+    },
   },
 
-  // Claude Code keeps a directory's conversations as projects/<name>/*.jsonl
-  // in its config directory, where the name is the cwd with every character
-  // outside [A-Za-z0-9] made "-", and a name over 200 characters is its first
-  // 200, "-" and a hash, found by that prefix (Claude Code 2.1.331). A
-  // conversation file is written with its first message, so none means the
-  // launch prompt never reached Claude Code, and `--continue` would exit 1 on
-  // "No conversation found to continue".
-  hasSession(ctx) {
-    const projects = path.join(
-      process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME || '', '.claude'),
-      'projects',
-    )
-    const name = ctx.cwd.replace(/[^a-zA-Z0-9]/g, '-')
-    let dirs = [name]
-    if (name.length > 200) {
-      const prefix = name.slice(0, 200) + '-'
+  localState: {
+    // Trust and onboarding are sandbox-local state. Merge only owned fields;
+    // user preferences and a newer local login remain untouched.
+    prepare(ctx) {
+      let state: Vendor = {}
       try {
-        dirs = fs.readdirSync(projects).filter((dir) => dir.startsWith(prefix))
-      } catch {
-        dirs = []
+        state = JSON.parse(ctx.read(LOCAL_STATE))
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
       }
-    }
-    return dirs.some((dir) => {
+      if (!state || typeof state !== 'object' || Array.isArray(state))
+        throw Error('invalid local state')
+      // Install the API-key sentinel from the same current context the agent
+      // publishes for credential import guards, preserving a newer local login.
+      let context: Vendor = {}
       try {
-        return fs.readdirSync(path.join(projects, dir)).some((file) => file.endsWith('.jsonl'))
-      } catch {
-        return false
+        context = JSON.parse(ctx.read('.config/discobox/harness-sentinels.json'))
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
       }
-    })
-  },
-
-  // Trust and onboarding are sandbox-local state. Merge only owned fields;
-  // user preferences and a newer local login remain untouched.
-  prepareLocalState(ctx) {
-    let state: Vendor = {}
-    try {
-      state = JSON.parse(ctx.read(LOCAL_STATE))
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
-    }
-    if (!state || typeof state !== 'object' || Array.isArray(state))
-      throw Error('invalid local state')
-    // Install the API-key sentinel from the same current context the agent
-    // publishes for credential import guards, preserving a newer local login.
-    let context: Vendor = {}
-    try {
-      context = JSON.parse(ctx.read('.config/discobox/harness-sentinels.json'))
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
-    }
-    const key = context.sentinels?.ANTHROPIC_API_KEY
-    if (
-      key &&
-      (!state.primaryApiKey ||
-        (context.knownSentinels?.ANTHROPIC_API_KEY || []).includes(state.primaryApiKey))
-    )
-      state.primaryApiKey = key
-    state.hasCompletedOnboarding = true
-    state.hasSeenAutoDefaultNudge = true
-    state.projects ||= {}
-    state.projects[ctx.cwd] = {
-      ...state.projects[ctx.cwd],
-      hasTrustDialogAccepted: true,
-    }
-    ctx.atomic(LOCAL_STATE, ctx.json(state))
+      const key = context.sentinels?.ANTHROPIC_API_KEY
+      if (
+        key &&
+        (!state.primaryApiKey ||
+          (context.knownSentinels?.ANTHROPIC_API_KEY || []).includes(state.primaryApiKey))
+      )
+        state.primaryApiKey = key
+      state.hasCompletedOnboarding = true
+      state.hasSeenAutoDefaultNudge = true
+      state.projects ||= {}
+      state.projects[ctx.cwd] = {
+        ...state.projects[ctx.cwd],
+        hasTrustDialogAccepted: true,
+      }
+      ctx.atomic(LOCAL_STATE, ctx.json(state))
+    },
   },
 } satisfies Adapter

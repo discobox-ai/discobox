@@ -93,7 +93,8 @@
     ],
     "store": {
       "strategy": "file",
-      "document": ".codex/auth.json"
+      "document": ".codex/auth.json",
+      "single": true
     }
   },
   "hooks": {

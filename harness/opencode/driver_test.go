@@ -367,7 +367,7 @@ func (e *syncEnv) run(t *testing.T) {
 // runtime's helpers, as the runtime's prepare does once its guard passed.
 const importScript = `const [runtime, adapter] = process.argv.slice(1);
 const { helpers } = await import(runtime);
-(await import(adapter)).default.importNative({ ...helpers, cwd: process.cwd() });`
+(await import(adapter)).default.native.import({ ...helpers, cwd: process.cwd() });`
 
 // attempt runs the import with extra in its environment and answers how it went.
 func (e *syncEnv) attempt(t *testing.T, extra ...string) (string, error) {

@@ -223,6 +223,15 @@ type Store struct {
 	// ImportFailure is said when a native import fails; the CLI still
 	// starts.
 	ImportFailure string `json:"importFailure,omitempty"`
+	// Single: the document holds one login at a time, so one a save
+	// selects replaces whatever it held.
+	Single bool `json:"single,omitempty"`
+	// Retire: handoff removes the local login rather than replacing it,
+	// since the saved login is delivered somewhere else (an environment
+	// variable) and the document carries nothing of it.
+	Retire bool `json:"retire,omitempty"`
+	// Empty is what an absent delivered document reads as, when not {}.
+	Empty string `json:"empty,omitempty"`
 }
 
 // Hooks is how the CLI's lifecycle reaches discobox-hook-publish.
@@ -579,6 +588,9 @@ func (d *Declaration) Validate(fsys fs.FS) error {
 		if s.None == "" {
 			fail("credential store none needs a reason")
 		}
+		if s.Single || s.Retire || s.Empty != "" {
+			fail("credential store none describes no document")
+		}
 	case "file":
 		homeRelative("credentials.store.document", s.Document)
 	case "native":
@@ -589,6 +601,9 @@ func (d *Declaration) Validate(fsys fs.FS) error {
 		}
 	default:
 		fail("credential store %q is not none, file or native", s.Strategy)
+	}
+	if s := d.Credentials.Store; s.Empty != "" && !json.Valid([]byte(s.Empty)) {
+		fail("credentials.store.empty is not JSON")
 	}
 
 	// Hooks.
