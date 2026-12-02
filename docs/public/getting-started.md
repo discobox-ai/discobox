@@ -262,3 +262,30 @@ You can change the console prefix with `DISCOBOX_LEADER` or
 `discobox console --leader ctrl+b`. A remote endpoint can be selected with
 `--server SERVER`; connection and provider failures concern that server's
 host, which may be different from your machine.
+
+### VPN and proxy software on Windows
+
+Some VPN and proxy tools add a layered service provider (LSP) to Windows
+networking, and it loads into every program that uses the network. Discobox
+talks to the pool VM through sockets that WSL hands back to it, and an LSP can
+refuse them. Every operation in the pool VM then fails with
+`HRESULT 0x8007273D (WSAEOPNOTSUPP: operation not supported)`, and the pool
+keeps retrying. The error names the component when Discobox can find it, for
+example `ASProxy64.dll`. `netsh winsock show catalog` lists every provider;
+entries that are not from Microsoft are the ones to look at.
+
+WSL exempts its own programs from LSPs, but not Discobox's. To fix it, do one
+of these:
+
+- Switch the tool to a mode without the LSP, or uninstall it.
+- Exempt `discobox-server.exe`, the program that receives those sockets, from
+  LSPs by setting its Winsock application category to `LSP_SYSTEM`. This needs
+  administrator rights. Tools that make the `WSCSetApplicationCategory` call,
+  such as `NoLsp.exe`, can do it. The server's own network traffic then no
+  longer passes through the LSP; if the tool is your organization's VPN or
+  security software, check with whoever manages it first. Each Discobox
+  version stages its own copy of `discobox-server.exe`, so exempt it again
+  after an upgrade. `discobox.exe` does not need it.
+
+Then restart the server with `discobox admin server shutdown`; the next command
+starts it again.

@@ -1267,6 +1267,22 @@ for the server process, and the CLI passes its own environment to a server it
 autolaunches — so exporting it is enough, once an already-running server has
 been shut down rather than reused.
 
+### A Winsock LSP in the server is explained, not refused at startup
+
+A guest process's stdio comes back from the service as Winsock sockets, and COM
+unmarshals them inside `discobox-server.exe`, through that process's Winsock
+catalog. A third-party layered service provider there (VPN and proxy tools
+install them; WSL exempts only its own executables) can refuse them, and every
+guest exec then fails with `HRESULT_FROM_WIN32(WSAEOPNOTSUPP)`. The pool fails
+and is retried with the ordinary reconcile backoff; there is no attempt cap.
+
+`hrErr`, which every COM failure goes through, explains that code: it names it,
+and reads the catalog (`winsockError`) to name the layered providers and the
+fix. The catalog is read only when the error happens. It is not a startup
+precondition like `EnsureInstalled`: not every LSP refuses these sockets, and
+refusing a host for one that would not is the invented failure the rule above
+forbids. Exempting the server is ADR 26-11-24-372's.
+
 ### A VM left by a killed server is ended, not waited out
 
 A wslc session is not persistent: its VM ends when the process that created it

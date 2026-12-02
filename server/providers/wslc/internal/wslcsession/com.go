@@ -71,6 +71,9 @@ func parseGUID(s string) (GUID, error) {
 type hresultError int32
 
 func (h hresultError) Error() string {
+	if uint32(h) == hrWSAEOPNOTSUPP {
+		return fmt.Sprintf("HRESULT 0x%08X (WSAEOPNOTSUPP: operation not supported)", uint32(h))
+	}
 	return fmt.Sprintf("HRESULT 0x%08X", uint32(h))
 }
 
@@ -83,6 +86,7 @@ const (
 	hrErrorAlreadyExists uint32 = 0x800700B7 // HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS); CreateSession returns this for a display name a live VM already holds.
 	hrRPCETooLate        uint32 = 0x80010119 // RPC_E_TOO_LATE; CoInitializeSecurity was already called by something else in this process.
 	hrRPCXBadStubData    uint32 = 0x800706F7 // HRESULT_FROM_WIN32(RPC_X_BAD_STUB_DATA); the service unmarshalled this call as a layout it did not arrive in.
+	hrWSAEOPNOTSUPP      uint32 = 0x8007273D // HRESULT_FROM_WIN32(WSAEOPNOTSUPP); a Winsock layer in this process refused a socket handle the service returned (see winsockError).
 )
 
 func isHRESULT(err error, code uint32) bool {
@@ -90,12 +94,15 @@ func isHRESULT(err error, code uint32) bool {
 	return errors.As(err, &he) && he.code() == code
 }
 
+// hrErr turns a failed HRESULT into an error. Every COM call's failure goes
+// through it, so a code whose cause lies outside the call - a Winsock layer
+// installed by another program - is explained here once, for all of them.
 func hrErr(hr uintptr) error {
 	v := int32(hr)
 	if v >= 0 {
 		return nil
 	}
-	return hresultError(v)
+	return winsockError(hresultError(v))
 }
 
 const (
