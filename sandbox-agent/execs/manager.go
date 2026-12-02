@@ -751,7 +751,7 @@ func (m *Manager) ObserveRuntime(ctx context.Context, id string) {
 // It is what catches an end the shim could not write — killed, out of memory,
 // or a unit stopped from outside — and demotes the exec to lost.
 func (m *Manager) ObserveUnit(ctx context.Context, unit string) {
-	id := execIDFromUnit(unit)
+	id := ExecIDFromUnit(unit)
 	if id == "" {
 		return
 	}
@@ -771,9 +771,21 @@ func (m *Manager) ObserveUnit(ctx context.Context, unit string) {
 	}
 }
 
-// execIDFromUnit recovers an exec id from its unit name, including the "-gN"
+// IsExecUnit reports whether a unit name, with or without its ".service", is
+// an exec's: every generation of every exec's unit is named
+// "discobox-exec-<id>[-gN]".
+func IsExecUnit(name string) bool {
+	return strings.HasPrefix(name, "discobox-exec-")
+}
+
+// UnitSlice is the control group slice an exec's unit runs in, relative to
+// the box's cgroup root: systemd's own for a system unit, since no Slice= is
+// set (unitProperties).
+const UnitSlice = "system.slice"
+
+// ExecIDFromUnit recovers an exec id from its unit name, including the "-gN"
 // suffix a relaunched exec's unit carries (ADR 0038 §2).
-func execIDFromUnit(unit string) string {
+func ExecIDFromUnit(unit string) string {
 	id, ok := strings.CutPrefix(unitBaseName(unit), "discobox-exec-")
 	if !ok {
 		return ""

@@ -972,8 +972,9 @@ user waits on every single start.
   pipes open past the kill, so without it the poll outlasts its deadline.
 - **The status wait holds only on the current version.** `GET .../status/wait`
   answers at once unless the caller named the version it has now — one
-  opaque token joining the port snapshot's signal, the harness capture's and
-  provisioning's (`statuswait.Wait`, ADR 26-11-09-062, ADR 26-11-11-560 §6);
+  opaque token joining the port snapshot's signal, the harness capture's,
+  provisioning's and the out-of-memory kills' (`statuswait.Wait`, ADR
+  26-11-09-062, ADR 26-11-11-560 §6, ADR 26-12-01-242 §3);
   the hold is the agent's (`statuswait.Hold`), never a parameter. A change to
   any must move the version, and a tick or rescan that changed nothing must not, or the pool
   re-pushes the same status twice a second.
@@ -1175,3 +1176,19 @@ user waits on every single start.
   ticker. Treat an error as a wake: look again. `monitors.Queue.Wait` and
   `monitors.Reconciler.Run` both missed it; `terminal/capture_watch.go`
   reads it.
+
+## The kernel log
+
+- **In a container, `/dev/kmsg` is not the box's: any line in it may have
+  been written, or caused, by another box.** It is the pool VM's (or the
+  Docker host's) log, every box's root can write to it, and another box can
+  name a cgroup of its own after this box's exec unit (`oomwatch`). Take only
+  facility-0 records, which userspace cannot write, and attribute a line only
+  with a fact the kernel keeps in this box's own cgroup tree, as a unit's
+  `oom_kill` rising with it; never on what the line's text names alone (ADR
+  26-12-01-242 §2).
+- **Never compare a `/dev/kmsg` timestamp with `/proc` times.** The log's
+  clock stops while the host is suspended and `/proc/<pid>/stat`'s start time
+  does not, so a box on a laptop that has slept reads every line as older
+  than itself. Read the log from where it stands (`Seek` to its end) instead
+  of filtering its backlog by time.
