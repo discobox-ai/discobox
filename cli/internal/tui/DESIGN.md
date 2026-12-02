@@ -745,15 +745,14 @@ chip reading `click to ap…` is a button with a typo on it.
 **The refused credential's band** (`rejections.go`, ADR 0132) says which
 credential was refused and where, because that sentence is the one thing nobody
 inside a discobox can work out: from in there, a credential the upstream refuses
-looks exactly like Discobox failing to deliver one. Its call is the remedy that
-fits the credential. A harness's shared login is replaced the way it was made
-(ADR 26-11-02-152): the press says to sign in again in the box with the
-harness's own login and save the change, which replaces the refused login in
-place for every box on the harness (`signInAgainDialog`). Any other secret's
-value is replaced out here, from the same card the secrets screen opens, and
-its call says *on this machine*. The harness login's remedy names a fresh
-discobox, not the one the refusal showed in, and says that a save shares the
-box's settings files too. A refusal stays up over the harness-changes band
+looks exactly like Discobox failing to deliver one. Its call is the remedy, where
+there is one. A harness's shared login has none this window can start (ADR
+26-12-01-379 §5): its band is a warning with no call and is inert, the
+palette's remedy command is off with the reason, the refusal's own key opens
+nothing and says why on the status line, and the key the band names is the
+dismiss. Any other secret's value is
+replaced out here, from the same card the secrets screen opens, and its call
+says *on this machine*. A refusal stays up over the harness-changes band
 (`bannerWanted`): the refusal is the control plane's record and a pending
 change is the box's own report, which must not be able to take it down. The
 rejections it draws from are polled
@@ -826,11 +825,14 @@ that only answered on its text would be a bar that mostly does nothing. It owns
 the gesture rather than falling through to the chrome's selection: a bar you
 click must not also start a drag-select of its own text. The span and the kind
 go the moment the band does, so a stale hit test cannot act on something nobody
-is looking at.
+is looking at. A band with nothing to open — a harness's refused login — is
+recorded as **inert** (`bannerSpan.inert`): only its ✕ is a button, and the
+rest of it is text the selection can take, the refused host included.
 
 **A click opens what the band is about** (`pressBanner`): the credential
-dialog, the remedy for a refused credential, or the harness-changes review —
-the same place the band's leader key goes.
+dialog, the card for a refused secret, or the harness-changes review — the
+same place the band's leader key goes. An inert band is not pressed, and the
+key it names is the dismiss.
 
 Because the bands take their rows from the panes rather than adding them to the
 frame, the panes are re-laid out when one appears or goes — and the geometry is

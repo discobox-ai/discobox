@@ -19,7 +19,7 @@ func TestTheRefusedBandNamesTheCredentialAndTheHost(t *testing.T) {
 	m, _ := workspaceWithRejection(t, harnessRejection())
 
 	row := ansi.Strip(m.viewRejectedBanner(120))
-	for _, want := range []string{"Claude Code", "refused", "api.anthropic.com", "click to sign in"} {
+	for _, want := range []string{"Claude Code", "refused", "api.anthropic.com"} {
 		t.Run(want, func(t *testing.T) {
 			if !strings.Contains(row, want) {
 				t.Fatalf("band = %q, want it to say %q", row, want)
@@ -28,18 +28,67 @@ func TestTheRefusedBandNamesTheCredentialAndTheHost(t *testing.T) {
 	}
 }
 
-// A harness's refused login is replaced the way it was made: signing in again
-// in a discobox and saving the change (ADR 26-11-02-152). The bar says so.
-func TestTheRefusedHarnessBandSaysToSignInAgain(t *testing.T) {
+// A harness's refused login is a warning with nothing to press: the band names
+// the harness and the host and offers only its dismiss, and its key opens
+// nothing. Signing in again is not something this window can start.
+func TestTheRefusedHarnessBandHasNothingToPress(t *testing.T) {
+	t.Parallel()
+	m, ds := workspaceWithRejection(t, harnessRejection())
+	before := len(ds.calls())
+
+	row := ansi.Strip(m.viewRejectedBanner(120))
+	if !strings.Contains(row, "Claude Code sign-in refused") || !strings.Contains(row, "api.anthropic.com") {
+		t.Fatalf("band = %q, want it still to warn", row)
+	}
+	if strings.Contains(strings.ToLower(row), "click to") {
+		t.Fatalf("band = %q, want no call to action on a harness's refused login", row)
+	}
+
+	drain(t, m, m.openRejectedRemedy(m.paneBox), 0)
+	if m.dialog != nil {
+		t.Fatalf("dialog = %s, want nothing opened for a harness's refused login", describe(m.dialog))
+	}
+	if calls := ds.calls(); len(calls) != before {
+		t.Fatalf("calls = %v, want nothing read", calls[before:])
+	}
+	// The key says why it did nothing, and what does something: the dismiss.
+	if want := m.leader() + " " + bannerDismissKey; !strings.Contains(m.status, "nothing to open") || !strings.Contains(m.status, want) {
+		t.Fatalf("status = %q, want it to say nothing opens and name %q", m.status, want)
+	}
+
+	// The palette agrees: its remedy is off, with the reason, rather than an
+	// enabled command that does nothing.
+	box := m.paneBox
+	if c := commandNamed(t, m, &box, "rejections"); c.enabled || !strings.Contains(c.why, "nothing to open") {
+		t.Fatalf("rejections command = enabled %v (%s), want it off with the reason", c.enabled, c.why)
+	}
+}
+
+// A refused secret's remedy is still in the palette.
+func TestTheRefusedSecretIsRemediedFromThePalette(t *testing.T) {
+	t.Parallel()
+	m, _ := workspaceWithRejection(t, secretRejection())
+	box := m.paneBox
+	if c := commandNamed(t, m, &box, "rejections"); !c.enabled {
+		t.Fatalf("rejections command off (%s), want it on for a refused secret", c.why)
+	}
+}
+
+// The key a harness's band names is the one that does something to it: the
+// dismiss, not the refusal's own key, which opens nothing there. A secret's
+// band still names its own key, which opens the card.
+func TestTheRefusedHarnessBandNamesTheDismissKey(t *testing.T) {
 	t.Parallel()
 	m, _ := workspaceWithRejection(t, harnessRejection())
-
-	row := strings.ToLower(ansi.Strip(m.viewRejectedBanner(120)))
-	if !strings.Contains(row, "sign in again") {
-		t.Fatalf("band = %q, want it to say to sign in again", row)
+	row := ansi.Strip(m.viewRejectedBanner(120))
+	if want := m.leader() + " " + bannerDismissKey + "  ✕"; !strings.HasSuffix(strings.TrimRight(row, " "), want) {
+		t.Fatalf("band = %q, want it to end %q", row, want)
 	}
-	if strings.Contains(row, "on this machine") {
-		t.Fatalf("band = %q, want no remedy sent outside the box", row)
+
+	m, _ = workspaceWithRejection(t, secretRejection())
+	row = ansi.Strip(m.viewRejectedBanner(120))
+	if want := m.leader() + " " + rejectedKey + "  ✕"; !strings.HasSuffix(strings.TrimRight(row, " "), want) {
+		t.Fatalf("band = %q, want it to end %q", row, want)
 	}
 }
 
@@ -157,28 +206,6 @@ func TestTheRefusedBandDoesNotThrob(t *testing.T) {
 	}
 }
 
-// Pressing it for a harness's login says how to sign in again — in the box,
-// then save the change — and reads nothing: there is no setup out here to open.
-func TestPressingTheRefusedBandExplainsSigningInAgain(t *testing.T) {
-	t.Parallel()
-	m, ds := workspaceWithRejection(t, harnessRejection())
-	before := len(ds.calls())
-
-	drain(t, m, m.openRejectedRemedy(m.paneBox), 0)
-
-	if m.dialog == nil || m.dialog.kind != dlgMessage {
-		t.Fatalf("dialog = %s, want the sign-in explanation", describe(m.dialog))
-	}
-	for _, want := range []string{"Sign in again in a new discobox", "save it", "replaces the refused login"} {
-		if !strings.Contains(m.dialog.body, want) {
-			t.Fatalf("body = %q, want %q", m.dialog.body, want)
-		}
-	}
-	if calls := ds.calls(); len(calls) != before {
-		t.Fatalf("calls = %v, want nothing read for a harness's login", calls[before:])
-	}
-}
-
 // A refused login is the control plane's record, and a pending harness change
 // is the box's own report: the change never takes the refusal down, or a box
 // could turn "your login was refused" into "click to review and save".
@@ -197,23 +224,8 @@ func TestARefusedHarnessLoginStaysUpOverAHarnessChange(t *testing.T) {
 	}
 }
 
-// The refused login's remedy does not send the person back into the box it
-// showed in, which may be what provoked it, and says what a save shares.
-func TestTheSignInAgainDialogNamesAFreshBoxAndWhatASaveShares(t *testing.T) {
-	t.Parallel()
-	body := signInAgainDialog(harnessRejection()).body
-	for _, want := range []string{"new discobox", "rather than the box this refusal showed in", "can run commands"} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("dialog body %q does not say %q", body, want)
-		}
-	}
-	if strings.Contains(body, "in this discobox") {
-		t.Fatalf("dialog body %q sends the person back into this box", body)
-	}
-}
-
-// And for anything else, the card that replaces the value — which is the whole
-// of that remedy.
+// Pressing it for any other secret opens the card that replaces the value —
+// which is the whole of that remedy.
 func TestPressingTheRefusedBandOpensTheSecretCard(t *testing.T) {
 	t.Parallel()
 	m, ds := workspaceWithRejection(t, secretRejection())
