@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
+	"github.com/discobox-ai/discobox/sandbox-agent/execs/execstest"
 	agentstore "github.com/discobox-ai/discobox/sandbox-agent/store"
 	"github.com/discobox-ai/discobox/sandbox-agent/terminal"
 )
@@ -18,42 +19,7 @@ import (
 // after the wait began or after the resume point it was given, and every
 // answer carries a resume point from which nothing is missed (ADR 0137 §3).
 func TestWaitAnswersWithTheNamedHook(t *testing.T) {
-	publicKey, signToken := sandboxAgentTestSigner(t)
-	st := openAgentStore(t)
-	runner := &sandboxAgentFakeRunner{}
-	cfg := testConfigWithRunner(t, publicKey, runner)
-	cfg.Store = st
-	cfg.ExecAuditRecorder = nil
-	cfg.Resources.SampleInterval = time.Hour
-	router, err := NewRouter(cfg)
-	if err != nil {
-		t.Fatalf("new router: %v", err)
-	}
-	execManager, err := execs.NewManagerWithConfig(execs.ManagerConfig{
-		WorkingRoot: cfg.WorkingRoot,
-		RuntimeDir:  cfg.RuntimeDir,
-		Units:       runner,
-		Audit:       st,
-		Env:         map[string]string{"PATH": "/usr/bin"},
-	})
-	if err != nil {
-		t.Fatalf("new exec manager: %v", err)
-	}
-	service, err := terminal.NewService(terminal.ServiceConfig{
-		Execs:       execManager,
-		Harness:     cfg.Harness,
-		WorkingRoot: cfg.WorkingRoot,
-		RuntimeDir:  cfg.RuntimeDir,
-		Units:       runner,
-		Installer:   cfg.Installer,
-	})
-	if err != nil {
-		t.Fatalf("new terminal service: %v", err)
-	}
-	term, err := service.Create(context.Background(), terminal.CreateRequest{})
-	if err != nil {
-		t.Fatalf("create terminal: %v", err)
-	}
+	st, term, wait := newTerminalWaitFixture(t, true)
 	record := func(event string) agentstore.HarnessHookRecord {
 		t.Helper()
 		hook, err := st.RecordHarnessHook(context.Background(), agentstore.HarnessHookRecord{TerminalID: term.ID, Provider: "claude", Event: event})
@@ -61,25 +27,6 @@ func TestWaitAnswersWithTheNamedHook(t *testing.T) {
 			t.Fatalf("record hook: %v", err)
 		}
 		return hook
-	}
-	type result struct {
-		Reason      string `json:"reason"`
-		ResumeAfter string `json:"resumeAfter"`
-		Hook        struct {
-			ID    string `json:"id"`
-			Event string `json:"event"`
-		} `json:"hook"`
-	}
-	wait := func(body string) (int, result) {
-		t.Helper()
-		resp := httptest.NewRecorder()
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/projects/project-1/sandboxes/sandbox-1/execs/"+term.ID+"/wait", strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+signToken("project-1", "sandbox-1", "worker-1", ScopeExecRead))
-		router.ServeHTTP(resp, req)
-		var out result
-		_ = json.Unmarshal(resp.Body.Bytes(), &out)
-		return resp.Code, out
 	}
 
 	// Recorded while the wait is under way: a hook not named is passed over.
@@ -126,4 +73,104 @@ func TestWaitAnswersWithTheNamedHook(t *testing.T) {
 	if code, _ := wait(`{"until":{"hookEvents":["Stop"],"after":"` + got.ResumeAfter + `","fromLastInput":true},"timeoutSeconds":1}`); code != http.StatusBadRequest {
 		t.Fatalf("wait after a point and from the last input = %d, want 400", code)
 	}
+}
+
+// A wait on a terminal whose program has exited answers exit, whatever it
+// waited for and wherever it counts from: it will never go quiet, report or
+// run a hook again. Here its shim is gone, as after the post-exit linger;
+// during the linger the shim answers the same.
+func TestWaitOnAnEndedTerminalAnswersExit(t *testing.T) {
+	_, _, wait := newTerminalWaitFixture(t, false)
+	for _, until := range []string{
+		`{"exit":true}`,
+		`{"quietSeconds":1}`,
+		`{"programStates":[{"state":"idle"}]}`,
+		`{"hookEvents":["Stop"]}`,
+		`{"quietSeconds":1,"fromLastInput":true}`,
+		`{"hookEvents":["Stop"],"fromLastInput":true}`,
+	} {
+		code, got := wait(`{"until":` + until + `,"timeoutSeconds":5}`)
+		if code != http.StatusOK || got.Reason != "exit" {
+			t.Errorf("wait until %s = %d %+v, want exit", until, code, got)
+		}
+	}
+}
+
+// terminalWaitResult is the part of a terminal wait's answer these tests read.
+type terminalWaitResult struct {
+	Reason      string `json:"reason"`
+	ResumeAfter string `json:"resumeAfter"`
+	Hook        struct {
+		ID    string `json:"id"`
+		Event string `json:"event"`
+	} `json:"hook"`
+}
+
+// newTerminalWaitFixture is an agent router with one terminal made through it,
+// and a call of that terminal's wait. Its shim is execstest's stand-in.
+// Running, the shim holds every wait until it runs out: a program that runs on
+// and has not gone quiet. Otherwise its program exited at once and its unit
+// was stopped, so the shim is gone too, as after the post-exit linger.
+func newTerminalWaitFixture(t *testing.T, running bool) (*agentstore.Store, execs.Exec, func(body string) (int, terminalWaitResult)) {
+	t.Helper()
+	publicKey, signToken := sandboxAgentTestSigner(t)
+	st := openAgentStore(t)
+	runner := execstest.NewUnits(t)
+	if !running {
+		exitCode := int64(0)
+		runner.Exit = &exitCode
+	}
+	cfg := testConfigWithRunner(t, publicKey, runner)
+	cfg.Store = st
+	cfg.ExecAuditRecorder = nil
+	cfg.Resources.SampleInterval = time.Hour
+	router, err := NewRouter(cfg)
+	if err != nil {
+		t.Fatalf("new router: %v", err)
+	}
+	execManager, err := execs.NewManagerWithConfig(execs.ManagerConfig{
+		WorkingRoot: cfg.WorkingRoot,
+		RuntimeDir:  cfg.RuntimeDir,
+		Units:       runner,
+		Audit:       st,
+		Env:         map[string]string{"PATH": "/usr/bin"},
+	})
+	if err != nil {
+		t.Fatalf("new exec manager: %v", err)
+	}
+	service, err := terminal.NewService(terminal.ServiceConfig{
+		Execs:       execManager,
+		Harness:     cfg.Harness,
+		WorkingRoot: cfg.WorkingRoot,
+		RuntimeDir:  cfg.RuntimeDir,
+		Units:       runner,
+		Installer:   cfg.Installer,
+	})
+	if err != nil {
+		t.Fatalf("new terminal service: %v", err)
+	}
+	term, err := service.Create(context.Background(), terminal.CreateRequest{})
+	if err != nil {
+		t.Fatalf("create terminal: %v", err)
+	}
+	if term, err = execManager.Start(context.Background(), term.ID); err != nil {
+		t.Fatalf("start terminal: %v", err)
+	}
+	if !running {
+		if err := runner.Stop(context.Background(), term.Unit); err != nil {
+			t.Fatalf("stop terminal unit: %v", err)
+		}
+	}
+	wait := func(body string) (int, terminalWaitResult) {
+		t.Helper()
+		resp := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/projects/project-1/sandboxes/sandbox-1/execs/"+term.ID+"/wait", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+signToken("project-1", "sandbox-1", "worker-1", ScopeExecRead))
+		router.ServeHTTP(resp, req)
+		var out terminalWaitResult
+		_ = json.Unmarshal(resp.Body.Bytes(), &out)
+		return resp.Code, out
+	}
+	return st, term, wait
 }

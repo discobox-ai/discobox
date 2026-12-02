@@ -14,6 +14,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/sandbox-agent/nestedbridge"
 	"github.com/discobox-ai/discobox/sandbox-agent/runuser"
+	"github.com/discobox-ai/discobox/sandbox-agent/shimruntime"
 )
 
 func TestManagerMergesConfigEnvWithRequestOverrides(t *testing.T) {
@@ -1221,5 +1222,57 @@ func TestDescribeExecNamesTheCommandAskedForAndItsTitle(t *testing.T) {
 				t.Fatalf("describeExec = %q, want %q", got, tc.want)
 			}
 		})
+	}
+}
+
+// A terminal call to an exec with no shim socket says why: one that has not
+// ended is not up yet, and is asked again; one that exited is gone, and a wait
+// on it ends on exit; one lost with its boot may be revived. A missing socket
+// alone cannot tell them apart.
+func TestManagerTerminalCallsTellNotUpFromEnded(t *testing.T) {
+	manager, err := NewManagerWithConfig(ManagerConfig{
+		WorkingRoot: "/workspace",
+		RuntimeDir:  t.TempDir(),
+		Units:       &fakeUnitManager{},
+		Audit:       newRecordingAudit(),
+	})
+	if err != nil {
+		t.Fatalf("new manager: %v", err)
+	}
+	created, err := manager.Create(context.Background(), CreateRequest{Command: []string{"codex"}})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if created.Status.Ended() {
+		t.Fatalf("created exec status = %s, want one not ended", created.Status)
+	}
+	if _, err := manager.Screen(context.Background(), created.ID, 0); !errors.Is(err, ErrNotUp) {
+		t.Fatalf("screen of an exec not up yet err = %v, want ErrNotUp", err)
+	}
+	if _, err := manager.AwaitTerminal(context.Background(), created.ID, ShimWait{TimeoutSeconds: 1}); !errors.Is(err, ErrNotUp) {
+		t.Fatalf("wait on an exec not up yet err = %v, want ErrNotUp", err)
+	}
+
+	exited := created
+	exited.Status = StatusExited
+	if err := writeRuntime(created.RuntimePath, exited); err != nil {
+		t.Fatalf("write runtime: %v", err)
+	}
+	if _, err := manager.Screen(context.Background(), created.ID, 0); !errors.Is(err, ErrSessionGone) {
+		t.Fatalf("screen of an ended exec err = %v, want ErrSessionGone", err)
+	}
+	if err := manager.Input(context.Background(), created.ID, []shimruntime.InputPart{{Text: "hi"}}); !errors.Is(err, ErrSessionGone) || errors.Is(err, ErrExecLost) {
+		t.Fatalf("input to an exited exec err = %v, want ErrSessionGone and not ErrExecLost", err)
+	}
+
+	// Lost with its boot: refused as gone, but not known to have exited, so
+	// a wait does not take it for an exit.
+	lost := created
+	lost.Status = StatusLost
+	if err := writeRuntime(created.RuntimePath, lost); err != nil {
+		t.Fatalf("write runtime: %v", err)
+	}
+	if _, err := manager.AwaitTerminal(context.Background(), created.ID, ShimWait{TimeoutSeconds: 1}); !errors.Is(err, ErrExecLost) || !errors.Is(err, ErrSessionGone) {
+		t.Fatalf("wait on a lost exec err = %v, want ErrExecLost, an ErrSessionGone", err)
 	}
 }

@@ -351,15 +351,15 @@ type ShimInput struct {
 }
 
 // ShimWait is the body of a shim's POST /wait: what to wait for, from when,
-// and for how long. The shim answers quiet, exit and the program's status;
-// hook events are the agent's to watch.
+// and for how long. The shim answers quiet and the program's status, and exit
+// once the program has exited, whatever the wait named: nothing else it
+// waits on can hold after that. Hook events are the agent's to watch.
 type ShimWait struct {
 	// Since is the point the wait counts from (ADR 26-11-04-204 §4): quiet
 	// from no earlier than it, and a program status only from a report after
 	// it. Absent, the call.
 	Since          *time.Time                 `json:"since,omitempty"`
 	QuietSeconds   int                        `json:"quietSeconds,omitempty"`
-	Exit           bool                       `json:"exit,omitempty"`
 	Program        []shimruntime.ProgramMatch `json:"program,omitempty"`
 	TimeoutSeconds int                        `json:"timeoutSeconds"`
 }
@@ -388,8 +388,17 @@ func (r *shimRuntime) handleScreen(w http.ResponseWriter, req *http.Request) {
 }
 
 // handleInput writes input to the terminal the way an attach's input frames
-// are written, and counts as access for the same reason typing does.
+// are written, and counts as access for the same reason typing does. A
+// terminal whose program has exited is refused as the agent refuses one whose
+// shim is gone: the shim lingers for late attachers to replay its output, not
+// to be typed into, and the PTY takes the write without anything reading it.
 func (r *shimRuntime) handleInput(w http.ResponseWriter, req *http.Request) {
+	select {
+	case <-r.exited:
+		http.Error(w, ExecEndedMessage, http.StatusConflict)
+		return
+	default:
+	}
 	var body ShimInput
 	if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, maxShimInputBytes)).Decode(&body); err != nil {
 		http.Error(w, "input body: "+err.Error(), http.StatusBadRequest)
@@ -439,14 +448,10 @@ func (r *shimRuntime) handleWait(w http.ResponseWriter, req *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(req.Context(), timeout)
 	defer cancel()
-	var done <-chan struct{}
-	if body.Exit {
-		done = r.exited
-	}
 	await := shimruntime.Await{
 		Quiet:   time.Duration(max(body.QuietSeconds, 0)) * time.Second,
 		Program: body.Program,
-		Done:    done,
+		Done:    r.exited,
 	}
 	if body.Since != nil {
 		await.Since = *body.Since
