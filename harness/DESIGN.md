@@ -603,6 +603,11 @@ the credential; only what an upstream makes of one of them draws or clears
 the refused credential's band. A harness whose API answers the same
 everywhere declares none
 ([ADR 26-10-13-595](../docs/adr/26-10-13-595-a-harness-names-the-requests-whose-refusal-means-its-login-is-dead.md)).
+A rule may also list `statuses`: the `4xx` statuses besides `401` that mean
+its upstream refused the credential, which the proxy then retries and reports
+as a `401`. A `401` is always one and is never listed, and `407`, `429` and a
+duplicate are refused
+([ADR 26-12-01-379](../docs/adr/26-12-01-379-a-harness-declares-the-statuses-that-refuse-its-login-and-the-proxy-reports-them.md)).
 Each harness's `DESIGN.md` names its scope, if it has one.
 
 A browser sign-in's callback reaches a box through the console's workspace

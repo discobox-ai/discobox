@@ -28,3 +28,12 @@
   refreshed. Its legacy `Files` may still mix personal account files with the
   bundle baseline; copying them would leak personal state into another config.
 - A writer that changes a binding on someone else's behalf (`removeStrandedBindingsTx` taking a stranded route) reads that binding with `store.LockSecretBinding` in its transaction and takes only what it means to from the row as it now stands. Why: `UpdateSecretBinding` writes every saved column, so writing back a copy listed earlier would undo a person's concurrent edit (delegate turned off, raw taken away, a shorter expiry), recorded as the harness's change (#1105 review).
+- **A field added to a harness secret's declaration is carried at every copy,
+  the equality in `sameSecretDeclarations` included.** A rejection rule is
+  copied field by field from `harness.RejectionRule` to
+  `model.HarnessSecretRejectionRule` (`rejectionScope`), compared there, and
+  copied again into the resolve response, the pool agent's body and the
+  proxy's rule; nothing fails when one copy drops a field. Leaving it out of
+  the equality is the worst of them: a stored built-in at the same bundle
+  digest is never rewritten, and keeps its old declaration for good. Add the
+  field to the seed test that rewrites a built-in whose declarations moved.

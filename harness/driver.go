@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
@@ -171,10 +172,16 @@ type RejectionRule struct {
 	// "/v1/messages" and "/v1/messages/batches", never "/v1/messagesX". The
 	// query is not part of the match. Empty is every path on the host.
 	Paths []string `json:"paths,omitempty"`
+	// Statuses are the statuses besides 401 that mean the upstream refused
+	// the credential on a request this rule covers (ADR 26-12-01-379 §1): the
+	// proxy retries and reports them as it does a 401, and passes any other
+	// through untouched. A 401 always refuses and is never listed. Empty is a
+	// 401 alone.
+	Statuses []int `json:"statuses,omitempty"`
 }
 
 // Validate reports whether the rule names a host and paths a request can be
-// matched against.
+// matched against, and statuses that can say a credential was refused.
 func (r RejectionRule) Validate() error {
 	host := strings.ToLower(strings.TrimSpace(r.Host))
 	if host == "" {
@@ -193,6 +200,23 @@ func (r RejectionRule) Validate() error {
 		if !strings.HasPrefix(path, "/") || strings.ContainsAny(path, "?#") {
 			return fmt.Errorf("rejectionScope path %q must be an absolute path with no query", path)
 		}
+	}
+	seen := map[int]bool{}
+	for _, status := range r.Statuses {
+		switch {
+		case status == http.StatusUnauthorized:
+			// Listing it would read as if a 401 could be left out.
+			return errors.New("rejectionScope status 401 always refuses and is not listed")
+		case status == http.StatusProxyAuthRequired, status == http.StatusTooManyRequests:
+			// A 407 is about the proxy and a 429 is load: neither is the
+			// upstream's view of the credential.
+			return fmt.Errorf("rejectionScope status %d does not say the credential was refused", status)
+		case status < 400 || status > 499:
+			return fmt.Errorf("rejectionScope status %d must be a 4xx", status)
+		case seen[status]:
+			return fmt.Errorf("rejectionScope status %d is listed twice", status)
+		}
+		seen[status] = true
 	}
 	return nil
 }

@@ -357,7 +357,9 @@ func TestLauncherInitializesLocalState(t *testing.T) {
 // for whether it is alive: the self-hosted runner poll refuses a subscription
 // login that works, and event logging accepts whatever it is sent. Both
 // credentials name /v1/messages, so neither of those draws or clears the
-// sign-in band (ADR 26-10-13-595).
+// sign-in band (ADR 26-10-13-595). Anthropic refuses a revoked login there
+// with 403 permission_error, which Claude Code reads as a dead login, so both
+// declare 403 a refusal (ADR 26-12-01-379 §4).
 func TestImageScopesRejectionsToInference(t *testing.T) {
 	raw, err := os.ReadFile("image.json")
 	if err != nil {
@@ -372,8 +374,8 @@ func TestImageScopesRejectionsToInference(t *testing.T) {
 	}
 	for _, secret := range image.Harness.Secrets {
 		scope := secret.RejectionScope
-		if len(scope) != 1 || scope[0].Host != "api.anthropic.com" || !slices.Equal(scope[0].Paths, []string{"/v1/messages"}) {
-			t.Errorf("%s rejectionScope = %#v, want api.anthropic.com /v1/messages", secret.Name, scope)
+		if len(scope) != 1 || scope[0].Host != "api.anthropic.com" || !slices.Equal(scope[0].Paths, []string{"/v1/messages"}) || !slices.Equal(scope[0].Statuses, []int{403}) {
+			t.Errorf("%s rejectionScope = %#v, want api.anthropic.com /v1/messages refused by 403", secret.Name, scope)
 		}
 		for _, rule := range scope {
 			if err := rule.Validate(); err != nil {
