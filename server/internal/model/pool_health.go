@@ -75,3 +75,41 @@ func (p *Pool) HostFailure() (PoolHostFailure, bool) {
 	}
 	return PoolHostFailure{Reason: conditions.Host.Reason, Since: conditions.Host.Since}, true
 }
+
+// PoolSandboxEdgeRefused is the status the pool agent's `sandboxEdge`
+// condition carries when its edge refuses the credential its sandboxes reach
+// it with (ADR 26-12-01-339 §4).
+const PoolSandboxEdgeRefused = "refused"
+
+// PoolSandboxEdgeRefusal is what a pool's agent last reported of its edge
+// refusing its sandboxes' credential: the credential, by its expiry, which is
+// all the server's record of it keeps; since when; and why.
+type PoolSandboxEdgeRefusal struct {
+	Expires time.Time
+	Since   time.Time
+	Reason  string
+}
+
+// SandboxEdgeRefusal is the refusal the pool's last status report carried,
+// and false when it carried none: an edge that takes the credential, a pool
+// with none, an agent from before the probe, or conditions that do not parse.
+// Like HostFailure, it says nothing of whether that report is fresh.
+func (p *Pool) SandboxEdgeRefusal() (PoolSandboxEdgeRefusal, bool) {
+	if len(p.Conditions) == 0 {
+		return PoolSandboxEdgeRefusal{}, false
+	}
+	var conditions struct {
+		SandboxEdge *struct {
+			Status  string    `json:"status"`
+			Expires time.Time `json:"expires"`
+			Since   time.Time `json:"since"`
+			Reason  string    `json:"reason"`
+		} `json:"sandboxEdge"`
+	}
+	if err := json.Unmarshal(p.Conditions, &conditions); err != nil || conditions.SandboxEdge == nil ||
+		conditions.SandboxEdge.Status != PoolSandboxEdgeRefused || conditions.SandboxEdge.Expires.IsZero() {
+		return PoolSandboxEdgeRefusal{}, false
+	}
+	edge := conditions.SandboxEdge
+	return PoolSandboxEdgeRefusal{Expires: edge.Expires, Since: edge.Since, Reason: edge.Reason}, true
+}

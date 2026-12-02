@@ -4,9 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -36,7 +41,7 @@ func TestPoolEdgeIsTheAddressLastResolvedAndTheCredentialPlaced(t *testing.T) {
 	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
 	expires := now.Add(24 * time.Hour)
 	writeCredential(t, path, machine.Credential{Header: "X-Archil-Token", Token: "first", Expires: expires})
-	edge := newPoolEdge("7302-pool.edge.example", path)
+	edge := newPoolEdge("7302-pool.edge.example", "https://7302-pool.edge.example/healthz", path)
 	edge.now = func() time.Time { return now }
 	lookups := 0
 	answer := []netip.Addr{netip.MustParseAddr("2001:db8::7"), netip.MustParseAddr("::ffff:192.0.2.7")}
@@ -87,7 +92,7 @@ func TestPoolEdgeIsTheAddressLastResolvedAndTheCredentialPlaced(t *testing.T) {
 func TestPoolEdgeLeavesOutACredentialItCannotHand(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sandbox-edge-credential.json")
-	edge := newPoolEdge("7302-pool.edge.example", path)
+	edge := newPoolEdge("7302-pool.edge.example", "https://7302-pool.edge.example/healthz", path)
 	edge.lookup = func(context.Context, string) ([]netip.Addr, error) {
 		return []netip.Addr{netip.MustParseAddr("192.0.2.7")}, nil
 	}
@@ -136,7 +141,7 @@ func TestPoolEdgeLeavesOutACredentialItCannotHand(t *testing.T) {
 // yet, as just after the agent starts, they wait for it rather than hand a
 // sandbox no address.
 func TestPoolEdgeLooksUpOutsideItsLock(t *testing.T) {
-	edge := newPoolEdge("7302-pool.edge.example", filepath.Join(t.TempDir(), "none.json"))
+	edge := newPoolEdge("7302-pool.edge.example", "https://7302-pool.edge.example/healthz", filepath.Join(t.TempDir(), "none.json"))
 	now := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
 	edge.now = func() time.Time { return now }
 	answer := "192.0.2.7"
@@ -193,5 +198,103 @@ func TestPoolHopEdgeNamesThePoolsHost(t *testing.T) {
 	}
 	if hop.form != hopEdge || hop.edgeHost != "7302-pool.edge.example" {
 		t.Fatalf("hop = %s at %q, want the edge form at the pool's host", hop.form, hop.edgeHost)
+	}
+	// Only an edge that checks a credential has one its sandboxes are
+	// handed, which the agent probes at its own health route there.
+	if edge := sandboxPoolEdge(hop, machine.Capabilities{}); edge != nil {
+		t.Fatalf("an edge that checks no credential is probed at %q, want none", edge.probeURL)
+	}
+	edge := sandboxPoolEdge(hop, machine.Capabilities{URLs: machine.URLCapabilities{Credential: true}})
+	if edge == nil || edge.probeURL != "https://7302-pool.edge.example/healthz" {
+		t.Fatalf("sandboxes' edge = %+v, want it probed at the pool URL's /healthz", edge)
+	}
+}
+
+// The agent probes its own edge with the credential its sandboxes are handed
+// and reports what the edge made of it, by the credential's expiry and never
+// its token (ADR 26-12-01-339 §§3–4): a 401 is the edge refusing it, first
+// seen when it first was; any other answer, its own 503 while it starts
+// included, is the edge taking it. A probe nothing answers keeps the verdict
+// about the same credential, and drops one about another; with no credential
+// to hand out there is none.
+func TestPoolEdgeProbeReportsWhetherItsEdgeTakesTheSandboxesCredential(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		accepted = "current"
+		answer   = http.StatusOK
+	)
+	edgeServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.URL.Path != "/healthz" || r.ProtoMajor != 1 {
+			t.Errorf("probe %s %s, want GET /healthz over HTTP/1.1", r.Proto, r.URL.Path)
+		}
+		if r.Header.Get("X-Archil-Token") != accepted {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(answer)
+	}))
+	defer edgeServer.Close()
+
+	path := filepath.Join(t.TempDir(), "sandbox-edge-credential.json")
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	expires := now.Add(24 * time.Hour)
+	edge := newPoolEdge("7302-pool.edge.example", edgeServer.URL+"/healthz", path)
+	edge.now = func() time.Time { return now }
+	edge.probeClient = edgeServer.Client()
+	ctx := context.Background()
+
+	edge.probe(ctx)
+	if got := edge.condition(); got != nil {
+		t.Fatalf("condition with no credential placed = %v, want none", got)
+	}
+
+	writeCredential(t, path, machine.Credential{Header: "X-Archil-Token", Token: "current", Expires: expires})
+	for _, status := range []int{http.StatusOK, http.StatusServiceUnavailable} {
+		mu.Lock()
+		answer = status
+		mu.Unlock()
+		edge.probe(ctx)
+		want := map[string]any{"status": "accepted", "expires": expires.Format(time.RFC3339Nano)}
+		if got := edge.condition(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("condition with the agent answering %d = %v, want %v", status, got, want)
+		}
+	}
+
+	// Revoked at the provider: refused, since the first probe that saw it.
+	mu.Lock()
+	accepted = "renewed"
+	mu.Unlock()
+	refusedAt := now
+	edge.probe(ctx)
+	now = now.Add(poolEdgeProbeEvery)
+	edge.probe(ctx)
+	got := edge.condition()
+	if got["status"] != "refused" || got["expires"] != expires.Format(time.RFC3339Nano) || got["since"] != refusedAt.Format(time.RFC3339Nano) {
+		t.Fatalf("condition with the credential refused = %v, want refused since %s", got, refusedAt)
+	}
+	if reason, _ := got["reason"].(string); !strings.Contains(reason, "401") || strings.Contains(reason, "current") {
+		t.Fatalf("reason = %q, want the edge's 401 and never the token", reason)
+	}
+
+	// Nothing answers: the verdict about this credential stands.
+	edgeServer.CloseClientConnections()
+	unanswered := newPoolEdge("7302-pool.edge.example", "https://127.0.0.1:1/healthz", path)
+	unanswered.verdict, unanswered.now = edge.verdict, edge.now
+	unanswered.probe(ctx)
+	if got := unanswered.condition(); got["status"] != "refused" {
+		t.Fatalf("condition after an unanswered probe = %v, want the refusal kept", got)
+	}
+	// The server placed another, which nothing has judged yet.
+	writeCredential(t, path, machine.Credential{Header: "X-Archil-Token", Token: "renewed", Expires: expires.Add(time.Hour)})
+	unanswered.probe(ctx)
+	if got := unanswered.condition(); got != nil {
+		t.Fatalf("condition after an unanswered probe of a new credential = %v, want none", got)
+	}
+	// Answered: taken.
+	edge.probe(ctx)
+	if got := edge.condition(); got["status"] != "accepted" || got["expires"] != expires.Add(time.Hour).Format(time.RFC3339Nano) {
+		t.Fatalf("condition with the renewed credential = %v, want it accepted", got)
 	}
 }
