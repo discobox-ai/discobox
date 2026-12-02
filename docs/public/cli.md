@@ -5012,8 +5012,9 @@ is one that was idle for its pool's idle timeout, "paused (asleep)" or
 exited)" one whose primary terminal's shell exited, and "paused (waiting on
 you)" or "stopped (waiting on you)" one that was idle for its pool's idle
 timeout while waiting on a person, which answering its request starts again.
-A plain "stopped" was
-stopped by a person, or went down any other way, a crash among them.
+A plain "stopped" was stopped by a person or went down another way, such
+as a crash. One stopped by a restart of its pool's VM says when and why in
+ERROR until it runs again.
 
 A discobox is idle while nothing is using it: its screen not changing, no
 client attached, and no keepalive lease taken inside it ("discobox-power
@@ -7320,6 +7321,8 @@ point a later --after resumes from.
 
 A discobox still starting is waited on until it runs, within --for, and one
 whose start fails ends the wait with why. wait never starts a stopped one.
+A pool that cannot be reached for a while, as while its VM is restarted, is
+waited out within --for; if the restart stops the discobox, wait says so.
 ~~~~
 
 ```text
