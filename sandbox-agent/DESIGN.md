@@ -1330,6 +1330,18 @@ signer. Error output never includes exporter stderr or parse fragments.
   (`store.ExecLogChunk`) rather than tmpfs files, so transcripts survive a
   pool container restart; see ADR 0028 for why and the read-staleness
   tradeoff that follows from batching.
+- A shim lives as long as its command and is idle most of that time, so what
+  it holds between bursts of output is kept small: the emulator keeps
+  scrollback as rendered strings, not cells; the transcript's zstd encoder
+  compresses with a window about a bucket's size (`logEncoderWindow`, 512 KiB;
+  a bucket of many small writes runs past it, for a negligible loss of ratio),
+  not zstd's 8 MiB default, which sized its tables to ~18 MB; and the shim process
+  collects at GOGC=50 (`shimGCPercent`), so it keeps less of the heap a burst
+  grew, with a 64 MiB soft memory limit (`shimMemoryLimit`) only as a backstop
+  far above an idle shim's heap — a limit near the live heap thrashes the
+  collector. Each is skipped when `GOGC` or `GOMEMLIMIT` sets it, and both are
+  set in the process, not as the unit's environment, which the shim passes on
+  to its command.
 - The screen also records when what the program shows last changed — the
   screen's text, or the title to a *different* value — reported on the shim's
   `/status` as `screenChangedAt` and cleared with the run like
