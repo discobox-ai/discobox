@@ -113,6 +113,9 @@ components:
             properties:
                 clientId:
                     type: string
+                clientSecret:
+                    description: Vendor-supplied OAuth client metadata used during token renewal.
+                    type: string
                 encoding:
                     type: string
                 tokenUrl:

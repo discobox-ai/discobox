@@ -5675,14 +5675,21 @@ func (s *HarnessCaptureFileChange) SetShadowed(val OptBool) {
 
 // Ref: #/components/schemas/HarnessCaptureOAuth
 type HarnessCaptureOAuth struct {
-	ClientId string    `json:"clientId"`
-	Encoding OptString `json:"encoding"`
-	TokenUrl string    `json:"tokenUrl"`
+	ClientId string `json:"clientId"`
+	// Vendor-supplied OAuth client metadata used during token renewal.
+	ClientSecret OptString `json:"clientSecret"`
+	Encoding     OptString `json:"encoding"`
+	TokenUrl     string    `json:"tokenUrl"`
 }
 
 // GetClientId returns the value of ClientId.
 func (s *HarnessCaptureOAuth) GetClientId() string {
 	return s.ClientId
+}
+
+// GetClientSecret returns the value of ClientSecret.
+func (s *HarnessCaptureOAuth) GetClientSecret() OptString {
+	return s.ClientSecret
 }
 
 // GetEncoding returns the value of Encoding.
@@ -5698,6 +5705,11 @@ func (s *HarnessCaptureOAuth) GetTokenUrl() string {
 // SetClientId sets the value of ClientId.
 func (s *HarnessCaptureOAuth) SetClientId(val string) {
 	s.ClientId = val
+}
+
+// SetClientSecret sets the value of ClientSecret.
+func (s *HarnessCaptureOAuth) SetClientSecret(val OptString) {
+	s.ClientSecret = val
 }
 
 // SetEncoding sets the value of Encoding.

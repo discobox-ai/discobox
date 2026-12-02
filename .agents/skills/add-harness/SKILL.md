@@ -62,7 +62,8 @@ plane refreshes.
 
 ## 1. Probe the CLI
 
-Install it into the scratchpad (`npm install --prefix <scratch> <pkg>`), and
+Install it into the scratchpad. For npm use `npm install --prefix <scratch> <pkg>`.
+For native archives verify and unpack the pinned build. Then
 answer each of these with evidence. [probing-a-cli.md](probing-a-cli.md) has
 the techniques.
 
@@ -156,12 +157,12 @@ may use any executable that implements the JSON command contract.
 
 | File | Contract |
 | --- | --- |
-| `provision.yaml` | the harness's feature (`sandbox-agent/provision/DESIGN.md`): `requires` the platform features the CLI runs on (`node`; omp `bun` too); a `cli` step, `run: install-cli.sh` with `check: check-cli.sh`; `file` steps for `agent.conf` → `/usr/local/libexec/discobox/agent.conf`, hook/system config, `capture.sh` → `/usr/local/libexec/discobox/<id>-capture` (`0755`) with the exporter helpers, `launch.sh` → `/usr/local/bin/discobox-harness-run` (`0755`) |
-| `install-cli.sh` | executable; `exec /usr/local/libexec/discobox/npm-global install <pkg>` — never `npm install -g`, which installs with whatever npm PATH finds into its default prefix (on boxd one user's nvm; see `sandbox-agent/provision/DESIGN.md`, "Where a feature installs") |
-| `check-cli.sh` | executable; `exec /usr/local/libexec/discobox/npm-global check <pkg>`, and both scripts copied by the `Dockerfile` |
+| `provision.yaml` | the harness's feature (`sandbox-agent/provision/DESIGN.md`): `requires` the platform features the CLI runs on (`node`; omp `bun` too); a CLI install and check for npm, or a digest-pinned download and link step for a native archive; `file` steps for `agent.conf` → `/usr/local/libexec/discobox/agent.conf`, hook/system config, `capture.sh` → `/usr/local/libexec/discobox/<id>-capture` (`0755`) with the exporter helpers, `launch.sh` → `/usr/local/bin/discobox-harness-run` (`0755`) |
+| `install-cli.sh` (npm) | executable; `exec /usr/local/libexec/discobox/npm-global install <pkg>` — never `npm install -g`, which installs with whatever npm PATH finds into its default prefix (on boxd one user's nvm; see `sandbox-agent/provision/DESIGN.md`, "Where a feature installs") |
+| `check-cli.sh` | executable. For npm, use `npm-global check <pkg>`. For a native download, check the pinned version and link. Copy the scripts in the `Dockerfile`. |
 | `Dockerfile` | The bundle alone, as every harness's: one `FROM scratch AS bundle` stage that labels `io.discobox.image.v1` from `HARNESS_METADATA` through `${HARNESS_METADATA:?...}` and `COPY`s every file `provision.yaml` names, and it, into `/features/<id>/` (`harness/feature_test.go` checks the copy is whole). No harness is an image: a box applies the bundle |
 | `image.json` | `apiVersion`, `platformAPIVersion` (`discobox.ai/platform/v1`, which registration requires), `env` (auto-update off, policy env), `harness.{id,name,description,vendor,icon,accentColor,homepage,secrets,files,saveBack}`: the description worded for a person picking a harness, the icon SVG path data alone in a 24×24 view box from a source whose licence allows it (`harness/DESIGN.md`, Presentation and sign-in), and a provider's `signIn` when a client outside a box can start the CLI's own login (`pkg/harnesscapture`, `SignIn`), naming the same `clientId` and `tokenUrl` as its `oauth`. No `runCommand` — the convention is the command. No `config`: a configure command or its ports is refused at registration (ADR 26-11-02-152) |
-| `agent.conf` | `AGENT_PACKAGE`, `AGENT_BIN` for the pool-cached version store |
+| `agent.conf` | `AGENT_PACKAGE`, `AGENT_BIN` for the pool-cached version store, plus the native distribution metadata when applicable |
 | `driver.go` | `ID()` and `Definition()` naming `Bundle: harness.BundleRef("discobox-harness-<id>")` |
 | `launch.sh` | the prompt from `discobox-harness-prompt --message` when `DISCOBOX_PROMPT_FILE` is set (never `"$@"`: nothing but `--resume` is typed after the command, ADR 26-12-01-209), passed so the CLI cannot read it as flags or files (omp: after `--`); `--resume` → the CLI's resume when a session exists, else a fresh launch with the prompt; any other argument ignored; `exec` the CLI with the policy flags |
 | `capture.sh`, `<id>-normalize.cjs` | the save-back export and handoff (see below) |
@@ -361,3 +362,20 @@ harness among the precedents if it is now the clearest example of something.
   before logout. Test an import failure after a successful logout, and another
   account being promoted: retry must finish the accepted import and restore the
   captured active choice without deleting or overriding unrelated/newer logins.
+
+## Native archives
+
+Antigravity uses core's native agent store. Verify each pinned archive against
+the upstream SHA-512 and record its SHA-256 in the provisioning manifest.
+Set the native baseline version, discovery URL and artifact origin in
+`agent.conf`. The store partitions the cache by Linux architecture and uses
+the same pins, upgrade and retention behavior as npm.
+
+Probe updater suppression using the binary's logs. For Antigravity,
+`AGY_CLI_DISABLE_AUTO_UPDATE=true` disables it, while `1` still starts the
+updater. Test onboarding with both credential types. Antigravity can show its
+terms and interaction-collection choice even when a Gemini key is configured.
+Leave that choice in the vendor UI. Replay the sentinel against both a
+successful startup and HTTP 401. Antigravity attempts its own renewal when a
+delivered refresh field contains a nonempty placeholder, so deliver an empty
+refresh field.

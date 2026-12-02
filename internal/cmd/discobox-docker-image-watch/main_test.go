@@ -51,8 +51,8 @@ func loadDockerImageSpecs(t *testing.T) ([]imageSpec, string) {
 
 func TestDockerImageSpecsBuildAllDevImagesAndUpdateEnv(t *testing.T) {
 	specs, _ := loadDockerImageSpecs(t)
-	if len(specs) != 11 {
-		t.Fatalf("image specs = %d, want base, the pool-agent bundle, the agent, platform, and seven harnesses' bundles", len(specs))
+	if len(specs) != 12 {
+		t.Fatalf("image specs = %d, want base, the pool-agent bundle, the agent, platform, and eight harnesses' bundles", len(specs))
 	}
 
 	gotNames := make([]string, 0, len(specs))
@@ -74,7 +74,7 @@ func TestDockerImageSpecsBuildAllDevImagesAndUpdateEnv(t *testing.T) {
 	// alone, and the sandbox agent ships only as the agent bundle (ADR
 	// 26-10-24-953 §2).
 	wantNames := []string{baseSpecName, poolAgentBundleSpecName, agentSpecName, "platform"}
-	for _, name := range []string{"codex", "claude-code", "opencode", "copilot", "omp", "pi", "shell"} {
+	for _, name := range []string{"codex", "claude-code", "opencode", "copilot", "omp", "pi", "antigravity", "shell"} {
 		wantNames = append(wantNames, "harness-"+name)
 	}
 	if !reflect.DeepEqual(gotNames, wantNames) {
@@ -85,6 +85,7 @@ func TestDockerImageSpecsBuildAllDevImagesAndUpdateEnv(t *testing.T) {
 		"DISCOBOX_AGENT_BUNDLE",
 		"DISCOBOX_POOL_AGENT_BUNDLE",
 		"DISCOBOX_HARNESS_CODEX_BUNDLE",
+		"DISCOBOX_HARNESS_ANTIGRAVITY_BUNDLE",
 		"DISCOBOX_HARNESS_CLAUDE_CODE_BUNDLE",
 		"DISCOBOX_HARNESS_OPENCODE_BUNDLE",
 		"DISCOBOX_HARNESS_COPILOT_BUNDLE",
@@ -559,7 +560,7 @@ func TestBundleBuildArgsNameTheirBuilder(t *testing.T) {
 
 func TestCaptureAssetsBelongToHarnessBundles(t *testing.T) {
 	specs, root := loadDockerImageSpecs(t)
-	for _, name := range []string{"claude-code", "codex", "copilot", "omp", "opencode", "pi", "shell"} {
+	for _, name := range []string{"claude-code", "codex", "copilot", "omp", "opencode", "pi", "antigravity", "shell"} {
 		spec, ok := specNamed(specs, "harness-"+name)
 		if !ok {
 			t.Fatalf("missing %s bundle", name)

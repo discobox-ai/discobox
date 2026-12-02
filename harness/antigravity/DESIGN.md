@@ -1,0 +1,31 @@
+# Antigravity harness
+
+The `antigravity` harness provides Google's `agy` CLI in Linux boxes. Its
+bundle pins the amd64 and arm64 archives by digest. Core's native agent store
+handles later discovery, caching and explicit upgrades. The bundle disables
+the vendor updater with `AGY_CLI_DISABLE_AUTO_UPDATE=true`.
+
+The launcher adds the current directory to Antigravity's local workspace trust
+list under the harness capture lock. It turns on tool auto-approval and passes
+the requested prompt as one argument. Google may show its own terms and
+telemetry choices during sign-in. The launcher adds a Discobox instruction to
+the personal `~/.gemini/AGENTS.md`. Antigravity discovers skills in the
+standard `.agents/skills` directory and reads instructions from the workspace.
+
+Consumer OAuth uses Antigravity's file-based storage. Save-back exchanges a
+local login for a sentinel through the normal harness change flow. The control
+plane stores the refresh token and renews the login with the vendor client
+metadata from the registered bundle. Only the access-token sentinel enters
+subsequent boxes. The save-back document excludes local trust and
+credential-bearing provider settings.
+
+A Gemini API key can be created as a Discobox secret and bound to this harness
+as `GEMINI_API_KEY`. The launcher selects the Gemini provider for that session.
+The binding persists through the normal secret configuration. The CLI itself
+reads its API key from the environment.
+
+Antigravity negotiates OSC 7501 and reports a blocked state at the sign-in
+prompt. Other transitions still need verification. The CLI exposes only
+user and workspace hook locations. Discobox publishes no hook events from
+those layers because they have no established way to protect the platform’s
+entries from workspace overrides.

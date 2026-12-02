@@ -421,7 +421,10 @@ coding harnesses; shell carries no capture implementation.
   A harness bundle's feature declares what it installed in
   `/usr/local/libexec/discobox/agent.conf` (`AGENT_PACKAGE`, `AGENT_BIN`, and
   optionally `AGENT_IMAGE_DIRS`, where its own copy is read from when not
-  Discobox's npm prefix), and the platform does the rest from
+  Discobox's npm prefix). Core also supports native distributions with an
+  explicit baseline version, HTTPS manifest origin and artifact origin. Native
+  cache entries are partitioned by architecture and validated against the
+  upstream archive checksum before activation. Core runs the store from
   `/etc/profile.d/sandbox-agent-store.sh`: `discobox-agent-store pin` points
   `~/.local/bin/<bin>` at the newest version in the store, once per sandbox and
   never again (a pin for another package of the same command, left by an
@@ -484,6 +487,8 @@ coding harnesses; shell carries no capture implementation.
     on the base image's Bun.
   - [`pi`](pi/DESIGN.md) — pi (`@earendil-works/pi-coding-agent`), the agent
     omp descends from, on the base image's Node.
+  - [`antigravity`](antigravity/DESIGN.md) — Google’s native Antigravity CLI
+    with consumer Google OAuth and Gemini API-key bindings.
   - [`shell`](shell/DESIGN.md) — the login shell, and the end of the
     resolution chain.
 - `registry` is the list of harnesses a release ships, exposed as

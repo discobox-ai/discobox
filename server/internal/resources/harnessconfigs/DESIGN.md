@@ -478,6 +478,10 @@ overrides survive. A credential marked keep retains the current binding and
 value, including a renewal since capture. Receipt replay never reapplies it.
 There is one save mode, with no force parameter or revision-conflict retry.
 
+OAuth capture takes the client ID, vendor client secret, token URL, and
+request encoding from the registered provider. Capture candidates supply the
+login tokens. The server seals the resulting secret and uses it for renewal.
+
 Provider destination policy follows ADR 26-11-04-772: capture and bundle refresh
 select by delivered credential type, including numbered accounts, and append
 independent `Secret.RouteConstraints` for owned secrets. Previous route lists

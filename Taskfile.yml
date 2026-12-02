@@ -637,12 +637,14 @@ tasks:
       - task: build:harness-bundle
         vars: { HARNESS: omp }
       - task: build:harness-bundle
+        vars: { HARNESS: antigravity }
+      - task: build:harness-bundle
         vars: { HARNESS: pi }
       - task: build:harness-bundle
         vars: { HARNESS: shell }
 
   build:harness-bundle:
-    desc: Build one harness's bundle (HARNESS=codex|claude-code|opencode|copilot|omp|pi|shell)
+    desc: Build one harness's bundle (HARNESS=codex|claude-code|opencode|copilot|omp|pi|antigravity|shell)
     requires:
       vars: [HARNESS]
     vars:
@@ -1217,6 +1219,7 @@ tasks:
           harness/opencode/Dockerfile:. \
           harness/copilot/Dockerfile:. \
           harness/omp/Dockerfile:. \
+          harness/antigravity/Dockerfile:. \
           harness/pi/Dockerfile:. \
           harness/shell/Dockerfile:.; do
           dockerfile="${entry%:*}"
@@ -2632,12 +2635,14 @@ tasks:
       - task: release:harness-bundle
         vars: { HARNESS: omp }
       - task: release:harness-bundle
+        vars: { HARNESS: antigravity }
+      - task: release:harness-bundle
         vars: { HARNESS: pi }
       - task: release:harness-bundle
         vars: { HARNESS: shell }
 
   release:harness-bundle:
-    desc: Build and push one harness's bundle (HARNESS=claude-code|codex|opencode|copilot|omp|pi|shell)
+    desc: Build and push one harness's bundle (HARNESS=claude-code|codex|opencode|copilot|omp|pi|antigravity|shell)
     requires:
       vars: [HARNESS]
     vars:

@@ -27,6 +27,7 @@ const credentialPath = {
   omp: ".config/discobox/omp-credentials.json",
   opencode: ".config/discobox/opencode-credentials.json",
   codex: ".codex/auth.json",
+  antigravity: ".gemini/antigravity-cli/antigravity-oauth-token",
   "claude-code": ".claude/.credentials.json",
   copilot: ".copilot/config.json",
 };
@@ -183,7 +184,7 @@ function material(id, e) {
   const v = e.value;
   return id === "claude-code"
     ? v.key || v.accessToken
-    : id === "codex"
+    : id === "codex" || id === "antigravity"
       ? v.key || v.access_token
       : id === "copilot"
         ? v.token
@@ -355,6 +356,7 @@ function reconsider(id, definition, normalizer, input) {
               OPENAI_API_KEY: null,
               last_refresh: "2100-01-01T00:00:00Z",
             };
+    else if (id === "antigravity") document = normalizer.document(values[0].raw);
     combined.push({
       path: p,
       content: json(resolveReferences(document, virtual)),
@@ -633,6 +635,9 @@ function capture(id, definition, normalizer, input) {
             normalizer.oauthAuthFile(got.tokens, envName).content,
           ).tokens;
           if (item.entry.account_id === null) delete item.entry.account_id;
+        } else if (id === "antigravity") {
+          if (!item.kept) item.value = normalizer.oauth(e.value);
+          item.entry = normalizer.placeholder(t);
         } else {
           item.type = "token";
           item.value = { token: e.token };
@@ -712,6 +717,9 @@ function capture(id, definition, normalizer, input) {
               : { primaryApiKey: t.entry, hasCompletedOnboarding: true },
           ),
         });
+    if (id === "antigravity") {
+      output.files.push({ path: p, content: json(normalizer.document(documents[0].entry)) });
+    }
     if (id === "codex") {
       const t = documents[0];
       output.files.push({
@@ -918,6 +926,7 @@ function handoff(id, input, normalizer) {
       atomic(p, json(targetDoc));
       continue;
     } else if (id === "claude-code") doc.claudeAiOauth = wanted;
+    else if (id === "antigravity") doc = normalizer.document(wanted);
     else if (id === "codex") {
       if (c.provider === "openai-key") {
         doc = { OPENAI_API_KEY: wanted };

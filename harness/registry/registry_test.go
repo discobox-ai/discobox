@@ -18,7 +18,7 @@ func TestDefinitionsCoverKnownHarnesses(t *testing.T) {
 		}
 		byID[definition.ID] = definition
 	}
-	for _, id := range []string{"claude-code", "codex", "opencode", "copilot", "omp", "pi"} {
+	for _, id := range []string{"claude-code", "codex", "opencode", "copilot", "omp", "pi", "antigravity"} {
 		if _, ok := byID[id]; !ok {
 			t.Fatalf("missing definition %q", id)
 		}

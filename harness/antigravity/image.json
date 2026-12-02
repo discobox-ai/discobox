@@ -1,0 +1,225 @@
+{
+  "apiVersion": "discobox.ai/image/v1",
+  "platformAPIVersion": "discobox.ai/platform/v1",
+  "env": {
+    "AGY_CLI_DISABLE_AUTO_UPDATE": "true"
+  },
+  "harness": {
+    "id": "antigravity",
+    "name": "Antigravity",
+    "description": "Google Antigravity coding harness.",
+    "secrets": [
+      {
+        "name": "ANTIGRAVITY_OAUTH_TOKEN",
+        "delivery": "file",
+        "routes": [
+          {
+            "hosts": [
+              "www.googleapis.com"
+            ],
+            "methods": [
+              "GET"
+            ],
+            "paths": [
+              "/oauth2/v2/userinfo"
+            ]
+          },
+          {
+            "hosts": [
+              "daily-cloudcode-pa.googleapis.com"
+            ],
+            "methods": [
+              "POST"
+            ],
+            "paths": [
+              "/v1internal:loadCodeAssist",
+              "/v1internal:retrieveUserQuotaSummary",
+              "/v1internal:fetchUserInfo",
+              "/v1internal:fetchAvailableModels",
+              "/v1internal:listExperiments",
+              "/v1internal:streamGenerateContent",
+              "/v1internal:onboardUser",
+              "/v1internal:fetchAdminControls"
+            ]
+          },
+          {
+            "hosts": [
+              "daily-cloudcode-pa.googleapis.com"
+            ],
+            "methods": [
+              "GET"
+            ],
+            "paths": [
+              "/v1internal/cascadeNuxes"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "GEMINI_API_KEY",
+        "routes": [
+          {
+            "hosts": [
+              "generativelanguage.googleapis.com"
+            ],
+            "methods": [
+              "GET"
+            ],
+            "paths": [
+              "/v1beta/models",
+              "/v1beta/models/**"
+            ]
+          },
+          {
+            "hosts": [
+              "generativelanguage.googleapis.com"
+            ],
+            "methods": [
+              "POST"
+            ],
+            "paths": [
+              "/v1beta/models/**"
+            ]
+          }
+        ]
+      }
+    ],
+    "files": [],
+    "saveBack": {
+      "version": 1,
+      "watch": [
+        ".gemini/antigravity-cli/settings.json",
+        ".gemini/antigravity-cli/antigravity-oauth-token"
+      ],
+      "exportCommand": [
+        "/usr/local/libexec/discobox/antigravity-capture",
+        "export"
+      ],
+      "handoffCommand": [
+        "/usr/local/libexec/discobox/antigravity-capture",
+        "handoff"
+      ],
+      "providers": [
+        {
+          "id": "google-consumer",
+          "envName": "ANTIGRAVITY_OAUTH_TOKEN",
+          "types": [
+            "oauth"
+          ],
+          "routes": [
+            {
+              "hosts": [
+                "www.googleapis.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [
+                "/oauth2/v2/userinfo"
+              ]
+            },
+            {
+              "hosts": [
+                "daily-cloudcode-pa.googleapis.com"
+              ],
+              "methods": [
+                "POST"
+              ],
+              "paths": [
+                "/v1internal:loadCodeAssist",
+                "/v1internal:retrieveUserQuotaSummary",
+                "/v1internal:fetchUserInfo",
+                "/v1internal:fetchAvailableModels",
+                "/v1internal:listExperiments",
+                "/v1internal:streamGenerateContent",
+                "/v1internal:onboardUser",
+                "/v1internal:fetchAdminControls"
+              ]
+            },
+            {
+              "hosts": [
+                "daily-cloudcode-pa.googleapis.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [
+                "/v1internal/cascadeNuxes"
+              ]
+            }
+          ],
+          "oauth": {
+            "tokenUrl": "https://oauth2.googleapis.com/token",
+            "clientId": "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com",
+            "encoding": "form",
+            "clientSecret": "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"
+          }
+        },
+        {
+          "id": "gemini-api-key",
+          "envName": "GEMINI_API_KEY",
+          "types": [
+            "token"
+          ],
+          "routes": [
+            {
+              "hosts": [
+                "generativelanguage.googleapis.com"
+              ],
+              "methods": [
+                "GET"
+              ],
+              "paths": [
+                "/v1beta/models",
+                "/v1beta/models/**"
+              ]
+            },
+            {
+              "hosts": [
+                "generativelanguage.googleapis.com"
+              ],
+              "methods": [
+                "POST"
+              ],
+              "paths": [
+                "/v1beta/models/**"
+              ]
+            }
+          ]
+        }
+      ],
+      "settings": [
+        {
+          "path": ".gemini/antigravity-cli/settings.json",
+          "format": "json",
+          "exclude": [
+            "trustedWorkspaces",
+            "sandboxProxy",
+            "env",
+            "gcp",
+            "customModelsConfig",
+            "mcpServers",
+            "headers",
+            "apiKey"
+          ]
+        }
+      ],
+      "credentialFiles": [
+        ".gemini/antigravity-cli/antigravity-oauth-token"
+      ],
+      "credentialSettings": [
+        {
+          "path": ".gemini/antigravity-cli/antigravity-oauth-token",
+          "format": "json",
+          "fields": {
+            "auth_method": "string",
+            "token.access_token": "secret",
+            "token.token_type": "string",
+            "token.refresh_token": "placeholder",
+            "token.expiry": "string"
+          }
+        }
+      ]
+    }
+  }
+}

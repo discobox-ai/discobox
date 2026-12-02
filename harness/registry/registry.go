@@ -2,6 +2,7 @@ package registry
 
 import (
 	"github.com/discobox-ai/discobox/harness"
+	"github.com/discobox-ai/discobox/harness/antigravity"
 	claudecode "github.com/discobox-ai/discobox/harness/claude-code"
 	codexcli "github.com/discobox-ai/discobox/harness/codex-cli"
 	"github.com/discobox-ai/discobox/harness/copilot"
@@ -19,6 +20,7 @@ func DefaultDrivers() []harness.Driver {
 		copilot.Driver{},
 		omp.Driver{},
 		pi.Driver{},
+		antigravity.Driver{},
 		// Last because nobody picks it for an agent: its reserved slug withholds
 		// a run command. It is otherwise an ordinary registry harness (ADR
 		// 0043), and not a fallback (ADR 0048); the one path that ends at it is

@@ -1145,7 +1145,7 @@ signer. Error output never includes exporter stderr or parse fragments.
   Written only when absent: direnv reads exactly one config, so a prefix
   somebody adds by hand has nowhere else to live.
 - The agent version a harness sandbox runs is chosen from the pool-cached
-  version store, by `/etc/profile.d/sandbox-agent-store.sh` calling the image's
+  version store installed by core, with `/etc/profile.d/sandbox-agent-store.sh` calling
   `discobox-agent-store`
   ([ADR 0114](../docs/adr/0114-a-sandbox-pins-its-agent-version-from-a-pool-cached-store.md)).
   The login sequence is the hook because the harness command is *typed* into a

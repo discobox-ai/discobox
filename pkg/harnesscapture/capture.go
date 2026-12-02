@@ -67,9 +67,10 @@ func (p Provider) CredentialRoutes(credentialType string) []Route {
 }
 
 type OAuth struct {
-	TokenURL string `json:"tokenUrl"`
-	ClientID string `json:"clientId"`
-	Encoding string `json:"encoding,omitempty"`
+	TokenURL     string `json:"tokenUrl"`
+	ClientID     string `json:"clientId"`
+	ClientSecret string `json:"clientSecret,omitempty"`
+	Encoding     string `json:"encoding,omitempty"`
 }
 
 // Route is one place a credential may be sent, as a harness bundle declares
