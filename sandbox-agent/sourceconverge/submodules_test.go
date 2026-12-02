@@ -106,8 +106,13 @@ func TestDeliveredSubmodulesAreCheckedOutAndTheRestNamed(t *testing.T) {
 		t.Fatalf("the submodule's history = %q, want all of it", got)
 	}
 	gitDir := read(filepath.Join(target, "vendor", "lib"), "rev-parse", "--absolute-git-dir")
-	if want := filepath.Join(target, ".git", "modules", "vendor", "lib"); gitDir != want {
-		t.Fatalf("the submodule's Git directory = %s, want %s", gitDir, want)
+	// Compared as files: on Windows git spells the path with forward slashes
+	// and the long name where the temporary directory has a short one.
+	wantDir := filepath.Join(target, ".git", "modules", "vendor", "lib")
+	if got, err := os.Stat(gitDir); err != nil {
+		t.Fatalf("the submodule's Git directory %s: %v", gitDir, err)
+	} else if wantInfo, err := os.Stat(wantDir); err != nil || !os.SameFile(got, wantInfo) {
+		t.Fatalf("the submodule's Git directory = %s, want %s", gitDir, wantDir)
 	}
 
 	want := []UninitializedSubmodule{{Path: "skipped", Reason: SubmoduleNotCheckedOut}}
