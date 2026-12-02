@@ -100,7 +100,16 @@ discobox terminal is up.`,
 //
 // leaderFlag is --leader, empty when it was not given: the environment's leader
 // is already resolved on the App, and only an explicit flag displaces it.
+//
+// The window needs a terminal on stdin and stdout. Without one (a script, CI,
+// `ssh host discobox console`) it refuses plainly, before asking the server
+// anything, rather than leaving Bubble Tea to try /dev/tty and fail with its
+// own error. `run` and `attach` check this themselves and fall back to their
+// byte stream, so only `console` and `configure` ever reach this refusal.
 func (a *App) runConsole(cmd *cobra.Command, leaderFlag string, options ...tui.Option) error {
+	if !canOpenWindow(cmd) {
+		return fmt.Errorf("%s needs a terminal on stdin and stdout", cmd.CommandPath())
+	}
 	leaderKey := a.leader()
 	if leaderFlag != "" {
 		var err error
