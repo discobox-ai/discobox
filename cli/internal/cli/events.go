@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -46,6 +47,15 @@ words as power= is: why=idle when it was idle for its pool's idle timeout,
 why=sleep when an agent in it went to sleep, why=exit when its primary
 terminal's shell exited. A discobox stopped by a person, or one that went
 down any other way, a crash among them, has none.
+
+A line is also printed when what the console would show a band for changes:
+approvals=N is how many requests the discobox filed wait on a person
+(credentials, host trust and the rest, with their kinds after the count when
+they are not all credential requests), rejected=N how many credentials an
+upstream refused are shown on it, and harness-changes that it offers a
+harness change to save. Each is left out when there is none. A script that
+remembers the request IDs, refusals and candidate it has seen (-o json) can
+tell a new one from one it was told about before.
 
 It begins with each discobox's state now, then follows. A dropped connection is
 resumed where it left off: no event is printed twice and none is skipped. When
@@ -113,6 +123,28 @@ type sandboxEventData struct {
 	ParentSandboxID    string            `json:"parentSandboxId,omitempty"`
 	CreatedBySandboxID string            `json:"createdBySandboxId,omitempty"`
 	PowerDownReason    string            `json:"powerDownReason,omitempty"`
+	// Approvals, Rejections and HarnessChanges are what raises a console
+	// band on the discobox (ADR 26-12-02-358 §1).
+	Approvals      []sandboxEventApproval      `json:"approvals,omitempty"`
+	Rejections     []sandboxEventRejection     `json:"rejections,omitempty"`
+	HarnessChanges *sandboxEventHarnessChanges `json:"harnessChanges,omitempty"`
+}
+
+type sandboxEventApproval struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+}
+
+type sandboxEventRejection struct {
+	SecretID        string     `json:"secretId"`
+	Host            string     `json:"host"`
+	FirstSeen       *time.Time `json:"firstSeen,omitempty"`
+	HarnessConfigID string     `json:"harnessConfigId,omitempty"`
+}
+
+type sandboxEventHarnessChanges struct {
+	CandidateID string `json:"candidateId"`
+	State       string `json:"state"`
 }
 
 type sandboxEventProgram struct {
@@ -279,6 +311,39 @@ func (a *App) writeSandboxEvent(cmd *cobra.Command, event sandboxEvent) error {
 	if tags := sandboxmeta.FormatTags(data.Tags); tags != "" {
 		fields = append(fields, "tags="+terminalSafe(tags))
 	}
+	if approvals := formatApprovals(data.Approvals); approvals != "" {
+		fields = append(fields, "approvals="+terminalSafe(approvals))
+	}
+	if len(data.Rejections) > 0 {
+		fields = append(fields, "rejected="+strconv.Itoa(len(data.Rejections)))
+	}
+	if data.HarnessChanges != nil {
+		fields = append(fields, "harness-changes")
+	}
 	_, err := fmt.Fprintln(out, strings.Join(fields, "  "))
 	return err
+}
+
+// formatApprovals is how many requests wait on a person, followed by their
+// kinds when any is not a credential request: "2", or "2(credential,trust)".
+func formatApprovals(approvals []sandboxEventApproval) string {
+	if len(approvals) == 0 {
+		return ""
+	}
+	var kinds []string
+	onlyCredentials := true
+	for _, approval := range approvals {
+		if approval.Kind != "credential" {
+			onlyCredentials = false
+		}
+		if !slices.Contains(kinds, approval.Kind) {
+			kinds = append(kinds, approval.Kind)
+		}
+	}
+	count := strconv.Itoa(len(approvals))
+	if onlyCredentials {
+		return count
+	}
+	slices.Sort(kinds)
+	return count + "(" + strings.Join(kinds, ",") + ")"
 }

@@ -1640,7 +1640,12 @@ first each discobox's state now, then each change (`events.go`).
   `state=`,
   `desired=` when it is not `present`, `power=`, `agent=` with the
   program's state, what it is blocked on and its app, and `tags=` when it has
-  any (ADR 26-11-01-560 §2). In a box with the discobox API it reads the
+  any (ADR 26-11-01-560 §2). Then what raises a console band on the box, each
+  only when present (ADR 26-12-02-358 §5): `approvals=N`, with the kinds in
+  parentheses when any is not a credential request (`formatApprovals`),
+  `rejected=N`, and `harness-changes`. The text line gives counts, never a
+  candidate ID or secret; `-o json` carries the IDs, so a script can tell a
+  new one from one it has seen. In a box with the discobox API it reads the
   box's whole project, as `ls` does. `-o json` is one line of
   JSON per event (`writeTerminalSafeJSONLine`): its `id`, `event` and `data`.
 

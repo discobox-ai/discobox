@@ -710,6 +710,13 @@ exception bars has a second header rather than an exception. Work that is ready
 ahead of spawn gets no band: the header and the list already say `ready`, and the band
 is for something that needs somebody.
 
+The server's sandbox event stream carries what raises each of the three on a
+box (`approvals`, `rejections`, `harnessChanges`;
+[ADR 26-12-02-358](../../../docs/adr/26-12-02-358-the-sandbox-event-stream-carries-what-raises-a-console-band.md)),
+so `discobox events` and anything watching it see a band come up without a
+console. The console itself still polls the inbox, the refusals and each
+box's harness changes; any rule for what raises a band changes on both sides.
+
 **The refusal outranks the request** — which is the opposite of what it looks
 like it should be, since a request is a person being waited on right now. The
 two are usually the same event: the agent takes the 401, concludes it needs a
