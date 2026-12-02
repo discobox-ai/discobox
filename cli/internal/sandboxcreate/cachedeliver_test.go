@@ -22,6 +22,7 @@ import (
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/cli/internal/sandboxgit"
+	"github.com/discobox-ai/discobox/pkg/sourcecache"
 )
 
 // fakePool stands in for the control plane and one pool: a single bare
@@ -526,4 +527,100 @@ func TestADeliveredSandboxIsNotDeliveredAgain(t *testing.T) {
 
 func (p *fakePool) PullSandboxSource(context.Context, *apimodel.PullSandboxSourceBody, apiclientgen.PullSandboxSourceParams) (apiclientgen.PullSandboxSourceRes, error) {
 	panic("unexpected credential loan")
+}
+
+// A checked-out submodule's commit travels with the superproject that records
+// it, so the box can check the submodule out at that commit: the pool has
+// nothing else to fetch it from (a submodule at a local path, or a private
+// one, is out of the box's reach).
+func TestACheckedOutSubmoduleIsDeliveredWithItsSuperproject(t *testing.T) {
+	pool := newFakePool(t)
+	library := t.TempDir()
+	deliverGit(t, library, "init", "--quiet", "--initial-branch=main")
+	deliverCommit(t, library, "lib")
+	work := t.TempDir()
+	deliverGit(t, work, "init", "--quiet", "--initial-branch=main")
+	deliverCommit(t, work, "a")
+	deliverGit(t, work, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", library, "third_party/lib")
+	deliverGit(t, work, "commit", "--quiet", "-m", "add submodule")
+	head := deliverGit(t, work, "rev-parse", "HEAD")
+	gitlink := deliverGit(t, work, "rev-parse", "HEAD:third_party/lib")
+
+	source := apimodel.GitSource{LocalDirectory: apiclientgen.NewOptString(work), Checkout: branchCheckout(head, "main")}
+	if err := DeliverSource(t.Context(), pool, "p", cacheSandbox("sbx-one", source), NewLocalSources(map[string]string{"": work}), pool.server.URL, "token", nil, DeliveryOptions{}); err != nil {
+		t.Fatalf("deliver: %v", err)
+	}
+	if got := pool.refs("sbx-one", "primary"); got["refs/heads/main"] != head {
+		t.Fatalf("delivered refs = %v, want main at %s", got, head)
+	}
+	cmd := exec.CommandContext(t.Context(), "git", "--git-dir="+pool.cache, "cat-file", "-e", gitlink+"^{commit}") //nolint:gosec // the test's own repository and an object id it made
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("the pool lacks submodule third_party/lib's commit %s, which the delivered superproject records: the box can only leave it empty", gitlink)
+	}
+}
+
+// Every checked-out submodule, at every depth, is a ref of its own in the
+// source's namespace, beside the commit whose tree they were read from; one
+// this machine never checked out has no ref, and hides what it nests.
+func TestNestedSubmodulesAreDeliveredAndUninitialisedOnesAreNot(t *testing.T) {
+	pool := newFakePool(t)
+	inner := t.TempDir()
+	deliverGit(t, inner, "init", "--quiet", "--initial-branch=main")
+	deliverCommit(t, inner, "inner")
+	outer := t.TempDir()
+	deliverGit(t, outer, "init", "--quiet", "--initial-branch=main")
+	deliverCommit(t, outer, "outer")
+	deliverGit(t, outer, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", inner, "deep")
+	deliverGit(t, outer, "commit", "--quiet", "-m", "nest")
+	skipped := t.TempDir()
+	deliverGit(t, skipped, "init", "--quiet", "--initial-branch=main")
+	deliverCommit(t, skipped, "skipped")
+
+	work := t.TempDir()
+	deliverGit(t, work, "init", "--quiet", "--initial-branch=main")
+	deliverCommit(t, work, "a")
+	deliverGit(t, work, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", outer, "vendor/outer")
+	deliverGit(t, work, "-c", "protocol.file.allow=always", "submodule", "update", "--init", "--recursive", "--quiet")
+	deliverGit(t, work, "-c", "protocol.file.allow=always", "submodule", "add", "--quiet", skipped, "skipped")
+	deliverGit(t, work, "commit", "--quiet", "-m", "add submodules")
+	deliverGit(t, work, "submodule", "deinit", "--quiet", "--force", "skipped")
+	head := deliverGit(t, work, "rev-parse", "HEAD")
+
+	source := apimodel.GitSource{LocalDirectory: apiclientgen.NewOptString(work), Checkout: branchCheckout(head, "main")}
+	if err := DeliverSource(t.Context(), pool, "p", cacheSandbox("sbx-one", source), NewLocalSources(map[string]string{"": work}), pool.server.URL, "token", nil, DeliveryOptions{}); err != nil {
+		t.Fatalf("deliver: %v", err)
+	}
+	got := pool.refs("sbx-one", "primary")
+	want := map[string]string{
+		"refs/heads/main":                             head,
+		sourcecache.SubmodulesConsideredRef:           head,
+		sourcecache.SubmoduleRef("vendor/outer"):      deliverGit(t, work, "rev-parse", "HEAD:vendor/outer"),
+		sourcecache.SubmoduleRef("vendor/outer/deep"): deliverGit(t, work+"/vendor/outer", "rev-parse", "HEAD:deep"),
+	}
+	for ref, object := range want {
+		if got[ref] != object {
+			t.Errorf("%s = %q, want %s", ref, got[ref], object)
+		}
+	}
+	if object, ok := got[sourcecache.SubmoduleRef("skipped")]; ok {
+		t.Errorf("an uninitialised submodule was delivered at %s", object)
+	}
+}
+
+// A source with no submodules is delivered as it was before submodules were:
+// no considered ref, and nothing under the submodules' prefix.
+func TestASourceWithNoSubmodulesNamesNone(t *testing.T) {
+	pool := newFakePool(t)
+	work := t.TempDir()
+	deliverGit(t, work, "init", "--quiet", "--initial-branch=main")
+	head := deliverCommit(t, work, "a")
+	source := apimodel.GitSource{LocalDirectory: apiclientgen.NewOptString(work), Checkout: branchCheckout(head, "main")}
+	if err := DeliverSource(t.Context(), pool, "p", cacheSandbox("sbx-one", source), NewLocalSources(map[string]string{"": work}), pool.server.URL, "token", nil, DeliveryOptions{}); err != nil {
+		t.Fatalf("deliver: %v", err)
+	}
+	for ref := range pool.refs("sbx-one", "primary") {
+		if ref == sourcecache.SubmodulesConsideredRef || strings.HasPrefix(ref, sourcecache.SubmoduleRefPrefix) {
+			t.Errorf("a source with no submodules was delivered with %s", ref)
+		}
+	}
 }

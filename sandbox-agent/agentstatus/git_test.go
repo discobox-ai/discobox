@@ -57,6 +57,32 @@ func TestComputeGitStatusCleanRepo(t *testing.T) {
 	}
 }
 
+// An uninitialised submodule is clean to git, so the source's materialization
+// record of what it left uninitialised rides beside git's answer.
+func TestComputeGitStatusNamesUninitialisedSubmodules(t *testing.T) {
+	dir := t.TempDir()
+	runGitCommand(t, dir, "init", "-b", "main")
+	runGitCommand(t, dir, "commit", "--allow-empty", "-m", "initial")
+	report := `[{"path":"third_party/lib","reason":"not_checked_out"},{"path":"done","reason":"remote_source"}]`
+	if err := os.WriteFile(filepath.Join(dir, ".git", "discobox-submodules.json"), []byte(report), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// One brought in since: the box has it now.
+	if err := os.MkdirAll(filepath.Join(dir, "done"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "done", ".git"), []byte("gitdir: ../.git/modules/done\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := ComputeGitStatus(context.Background(), []sandboxconfig.Source{{Slug: "primary", Target: dir}}, nil)[0]
+	if !got.Clean {
+		t.Fatalf("clean = false, want git's answer; porcelain=%q", got.Porcelain)
+	}
+	if len(got.UninitializedSubmodules) != 1 || got.UninitializedSubmodules[0].Path != "third_party/lib" || got.UninitializedSubmodules[0].Reason != "not_checked_out" {
+		t.Fatalf("uninitialised submodules = %+v, want third_party/lib, not checked out", got.UninitializedSubmodules)
+	}
+}
+
 // TestComputeGitStatusRunsAsGivenUser proves the git status shell-out
 // actually applies the passed user's credential (via execs.AgentSysProcAttr)
 // rather than silently ignoring it: sandbox-agent's server runs as root while

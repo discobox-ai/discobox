@@ -5157,6 +5157,7 @@ func (m *Model) helpText() string {
 		"      *  dirty      uncommitted changes, held only by the discobox.",
 		"                    Archiving now loses them",
 		"      ⇡  ready      clean committed work ahead of the spawn commit",
+		"         partial    clean, but a submodule is not checked out",
 		"         clean      as it was cut",
 		"         -          the agent has not reported yet",
 		"",

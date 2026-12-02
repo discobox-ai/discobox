@@ -71,3 +71,10 @@
   first writer used plain `json.Marshal`, which passes C1 controls and
   bidirectional overrides raw. It was the third time one form of output was
   escaped while another of the same text was not.
+
+- **A read of the agent's git status that fails to decode is silent.**
+  `agentGitSourceStatus` treats it as no report and draws `-`, without the
+  newer-server explanation. So a field or enum value the agent adds blanks
+  every older CLI's git columns; see sandbox-agent/REVIEW.md ("Add a field or
+  enum value to the git status only with its cost named"). Making this read
+  tolerant is what lifts that cost.

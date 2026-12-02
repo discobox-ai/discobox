@@ -7,6 +7,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1190,6 +1191,47 @@ func TestResolveRunSourceWarnsAboutWorkLeftOut(t *testing.T) {
 	}
 	if len(warnings) != 1 || !strings.Contains(warnings[0], "1 uncommitted change left out (--include-dirty carries them)") {
 		t.Fatalf("warnings = %q", warnings)
+	}
+}
+
+// A submodule this machine has not checked out is not brought in, and the
+// create says which; with uncommitted work carried, so is the work inside a
+// submodule that is, since a submodule arrives at its commit.
+func TestResolveRunSourceNamesSubmodulesItDoesNotBringIn(t *testing.T) {
+	library := newRunSourceTestRepoIn(t, t.TempDir(), "library")
+	other := newRunSourceTestRepoIn(t, t.TempDir(), "other")
+	repo := newRunSourceTestRepo(t)
+	git := runSourceTestGit(t, repo)
+	git("-c", "protocol.file.allow=always", "submodule", "add", "-q", library, "lib")
+	git("-c", "protocol.file.allow=always", "submodule", "add", "-q", other, "third party/other")
+	git("commit", "-q", "-m", "submodules")
+	git("submodule", "deinit", "-q", "--force", "third party/other")
+	if err := os.WriteFile(filepath.Join(repo, "lib", "edited.txt"), []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		dirty IncludeDirty
+		want  []string
+	}{
+		{IncludeDirtyNever, []string{"1 submodule is not brought in: third party/other (not checked out here)"}},
+		{IncludeDirtyAlways, []string{"1 submodule is not brought in: third party/other (not checked out here)", "uncommitted changes inside lib left out"}},
+	} {
+		var warnings []string
+		opts := runSourceOptions{Platform: linuxSandbox, IncludeDirty: tc.dirty, Warn: func(w string) { warnings = append(warnings, w) }}
+		source, err := resolveRunSource(context.Background(), repo, opts)
+		if err != nil {
+			t.Fatalf("resolveRunSource (include-dirty %s): %v", tc.dirty, err)
+		}
+		testLocalSources(source).Close()
+		for _, want := range tc.want {
+			if !slices.ContainsFunc(warnings, func(w string) bool { return strings.Contains(w, want) }) {
+				t.Errorf("include-dirty %s: warnings = %q, want one saying %q", tc.dirty, warnings, want)
+			}
+		}
+		if tc.dirty == IncludeDirtyNever && slices.ContainsFunc(warnings, func(w string) bool { return strings.Contains(w, "inside lib") }) {
+			t.Errorf("include-dirty false named the work inside a submodule apart from the work left out: %q", warnings)
+		}
 	}
 }
 

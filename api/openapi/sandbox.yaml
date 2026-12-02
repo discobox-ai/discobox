@@ -561,6 +561,11 @@ components:
                 truncated:
                     description: Whether porcelain output was truncated to the capture limit.
                     type: boolean
+                uninitializedSubmodules:
+                    description: Each submodule the box's checkout of this source left uninitialised, and still is, with why. git status counts an uninitialised submodule as clean, so clean alone does not say the box has everything the source holds. Absent when every submodule was checked out, or the source has none.
+                    items:
+                        $ref: '#/components/schemas/SandboxAgentUninitializedSubmodule'
+                    type: array
             required:
                 - slug
                 - target
@@ -1112,6 +1117,27 @@ components:
                     type: string
             required:
                 - portsVersion
+            type: object
+        SandboxAgentUninitializedSubmodule:
+            additionalProperties: false
+            properties:
+                error:
+                    description: Why a submodule that was delivered could not be checked out.
+                    type: string
+                path:
+                    description: The submodule's path from the source's root, slash-separated.
+                    type: string
+                reason:
+                    description: 'Why it was left uninitialised: not_checked_out, the client that delivered the source did not have it checked out, or its repository there lacked the recorded commit; remote_source, the source is a remote URL, whose submodules are not delivered; not_delivered, the client that delivered the source delivers no submodules; failed, it was delivered and could not be checked out (error says why).'
+                    enum:
+                        - not_checked_out
+                        - remote_source
+                        - not_delivered
+                        - failed
+                    type: string
+            required:
+                - path
+                - reason
             type: object
         SandboxAutostopConfirmRequest:
             additionalProperties: false
