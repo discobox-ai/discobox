@@ -291,12 +291,10 @@ sandbox create requests.
   the `pull` route anonymously, then the credential policy
   (`chooseCredentialDelivery`, the create's own), with `fillCredential`
   shared with the create's lend. Its local form fetches into the same client
-  cache `deliverRemote` uses and pushes, with the `discobox-refresh` push
-  option (`sourcecache.RefreshPushOption`), `refs/remotes/origin/*` and
-  `refs/tags/*`; what moved is git's porcelain report. The branches the remote
-  dropped are found by a `--dry-run --prune` push — a push's own read, which
-  a discobox delivering to one it created may make, where a fetch of the
-  origin it may not — and dropped in a push of their own, first.
+  cache `deliverRemote` uses, pruned so no tag the remote dropped is pushed
+  back, and pushes `refs/remotes/origin/*` and `refs/tags/*`; what moved is
+  git's porcelain report. It drops no branch: a pool takes no delete in a
+  push, so only the pool's own refresh drops what the remote dropped.
 - A non-Git directory is captured in a temporary repository after copy consent.
   Before create, `pending.go` publishes a self-contained bare repository and
   versioned manifest under `<os.UserConfigDir()>/discobox/client/pending-sources`.

@@ -3,6 +3,14 @@
 - **Status**: Accepted
 - **Date**: 2026-11-24
   Accepted by the owner by merging #1733, 2026-11-25.
+- **§§1, 4 amended**: 2026-12-02, before anything shipped against it (owner,
+  on #1777). A refresh made on this machine (`local`) adds and moves the
+  namespace's remote-tracking branches and tags but drops none: it is a push,
+  and the cache keeps `receive.denyDeletes` for every push, so no push option
+  or hook grants a delete. Only the pool's own refresh drops the branches the
+  remote no longer has. The pool's refuse-a-refresh-push-that-writes-branches
+  check in §4 goes with it: a member's push is trusted as before, and the
+  client's refresh pushes only `refs/remotes/origin/*` and `refs/tags/*`.
 - **Issue**: [#1730](https://github.com/discobox-ai/discobox/issues/1730)
 - **Extends**:
   [26-10-23-948](26-10-23-948-a-pool-pulls-a-cached-source-first-and-a-client-supplies-what-the-pull-could-not.md)
