@@ -137,7 +137,7 @@ def main():
         etc = tmp / "etc"
         libexec = tmp / "libexec"
         etc.mkdir()
-        (libexec / "harness-runtime").mkdir(parents=True)
+        (libexec / "codex-runtime").mkdir(parents=True)
         # These mountpoints exist in a discobox; create them on an empty CI host.
         Path("/etc/codex").mkdir(parents=True, exist_ok=True)
         Path("/usr/local/libexec/discobox").mkdir(parents=True, exist_ok=True)
@@ -146,8 +146,8 @@ def main():
         # The files the codex-cli feature installs that a launch runs, where
         # its steps install them.
         for name in ("main.mjs", "runtime.mjs", "settings.mjs"):
-            (libexec / "harness-runtime" / name).write_bytes((FEATURE / "harness-runtime" / name).read_bytes())
-        (libexec / "harness-runtime/launch.sh").write_text((FEATURE / "harness-runtime/launch.sh").read_text().replace(
+            (libexec / "codex-runtime" / name).write_bytes((FEATURE / "runtime" / name).read_bytes())
+        (libexec / "codex-runtime/launch.sh").write_text((FEATURE / "runtime/launch.sh").read_text().replace(
             "/.discobox/data-per-source/primary", str(tmp / "no-source-data")))
         (libexec / "codex-capture").write_bytes((FEATURE / "capture.sh").read_bytes())
         (libexec / "codex-capture").chmod(0o755)
@@ -159,7 +159,7 @@ def main():
         baseline = re.sub(r'^(approval_policy|sandbox_mode) = .*\n', "", baseline, flags=re.M)
         (libexec / "codex-system-config.toml").write_text(baseline)
         (etc / "config.toml").write_text(baseline)
-        launcher = FEATURE / "discobox-harness-run"
+        launcher = FEATURE / "run"
         for name in ("repo", 'other.cwd with "quotes" $dollars and apostrophe\'', "no-source", "nested-repo/subdir"):
             cwd = tmp / name
             cwd.mkdir(parents=True)

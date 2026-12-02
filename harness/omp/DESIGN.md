@@ -39,11 +39,11 @@ This file is what is particular to this vendor.
 
 ## Adapter operations
 
-- `exportNative` (`omp auth export`), `entries`, `plan` (`normalize`: one
-  secret per account), `files`, `compose`, `wanted` (the same account),
-  `apply` (`omp auth import` of the one replaced login).
-- `importWanted` and `importNative`: a delivered document is imported at
-  launch, behind the runtime's guard.
+- `credentials`: `logins`, `plan` (`normalize`: one secret per account),
+  `deliver`, `compose`, `replace` (`omp auth import` of the one replaced
+  login; the runtime finds it by provider and account).
+- `native`: `export` (`omp auth export`), `importWanted` and `import`: a
+  delivered document is imported at launch, behind the runtime's guard.
 
 ## Credentials and settings
 
@@ -74,7 +74,7 @@ way when its port is taken on the user's machine.
   access tokens, `refresh` a placeholder (or the sentinel, for GitHub Copilot,
   which stores its token in both), and `expires` far future where the control
   plane renews. The launcher's preparation imports it before starting omp, on every launch
-  (the adapter's `importNative`, behind the runtime's guard).
+  (the adapter's `native.import`, behind the runtime's guard).
   An imported sentinel goes out as the request's credential and is never
   refreshed. omp reads ChatGPT's `chatgpt-account-id` from the access token's
   claims, which a sentinel does not carry.

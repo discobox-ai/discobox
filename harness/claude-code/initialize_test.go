@@ -51,7 +51,7 @@ func TestInitializationWaitsForCredentialHandoffLock(t *testing.T) {
 	box := harnesstest.Stage(t, ".").Install(t, nil)
 	launchStub := "#!/bin/sh\nexit 0\n"
 	box.Stub(t, "claude", launchStub)
-	cmd := box.Command(t, "/usr/local/bin/discobox-harness-run")
+	cmd := box.Command(t, box.Launcher)
 	cmd.Env = append(cmd.Env, "HOME="+home)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

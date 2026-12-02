@@ -152,7 +152,9 @@ type Box struct {
 	// Home is the sandbox user's home.
 	Home string
 	// Bin holds the stubs put ahead of PATH.
-	Bin      string
+	Bin string
+	// Launcher is the harness's installed launcher, by its path in a box.
+	Launcher string
 	env      []string
 	replacer *strings.Replacer
 }
@@ -171,7 +173,7 @@ func (s *Staged) Install(t testing.TB, paths map[string]string) *Box {
 		t.Skip("a harness's feature runs on Linux")
 	}
 	dir := t.TempDir()
-	b := &Box{Root: filepath.Join(dir, "root"), Home: filepath.Join(dir, "home"), Bin: filepath.Join(dir, "bin")}
+	b := &Box{Root: filepath.Join(dir, "root"), Home: filepath.Join(dir, "home"), Bin: filepath.Join(dir, "bin"), Launcher: s.Declaration().Launcher()}
 	rewrites := map[string]string{SourceDataPath: filepath.Join(dir, "no-source-data")}
 	for _, prefix := range rooted {
 		if prefix != SourceDataPath {
@@ -282,11 +284,11 @@ func (b *Box) Command(t testing.TB, path string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// Launch runs the installed discobox-harness-run with args and returns its
+// Launch runs the harness's installed launcher with args and returns its
 // standard output and exit status.
 func (b *Box) Launch(t testing.TB, args ...string) (string, int) {
 	t.Helper()
-	cmd := b.Command(t, harnessbundle.Launcher, args...)
+	cmd := b.Command(t, b.Launcher, args...)
 	out, err := cmd.Output()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {

@@ -38,11 +38,12 @@ This file is what is particular to this vendor.
 
 ## Adapter operations
 
-- `entries`, `material`, `login` (the ChatGPT sign-in, `oauth`, with the
-  account's claims), `files`, `compose`, `apply`; `singleCredential`: one
-  login at a time.
-- `systemTrust`: the system layer's `projects` map, every folder trusted so
-  far plus this one, ahead of the baseline.
+- `credentials`: `logins`, `token`, `renewable`, `renew` (the ChatGPT
+  sign-in, `oauth`, with the account's claims), `deliver`, `compose`,
+  `replace`. The store is `single` (one login at a time), declared in
+  `credentials.store`.
+- `systemTrust.layer`: the system layer's `projects` map, every folder
+  trusted so far plus this one, ahead of the baseline.
 - `oauth` and `oauthAuthFile` are also what `scripts/nested-codex-auth.sh`
   builds a nested login from.
 

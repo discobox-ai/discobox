@@ -139,14 +139,14 @@ func TestImageLaunchesCodexWithSourceScopedMemory(t *testing.T) {
 	if err := json.Unmarshal(staged.Label(), &image); err != nil {
 		t.Fatal(err)
 	}
-	// The manifest names no command: the launcher is installed under the
-	// conventional name and the runtime types that (ADR 0086 §3). Declaring one
-	// here would be an override, and would silently outrank the convention.
-	if len(image.Harness.RunCommand) != 0 || len(image.Harness.RelaunchCommand) != 0 {
-		t.Fatalf("manifest overrides the harness-run convention: run=%v relaunch=%v",
-			image.Harness.RunCommand, image.Harness.RelaunchCommand)
+	// The manifest names its run command: the base's dispatcher given this
+	// harness's id, which runs the launcher installed under that id
+	// (ADR 26-12-01-878 §2).
+	if run, relaunch := []string{harness.RunCommand, "codex"}, []string{harness.RunCommand, "codex", harness.ResumeFlag}; !slices.Equal(image.Harness.RunCommand, run) || !slices.Equal(image.Harness.RelaunchCommand, relaunch) {
+		t.Fatalf("manifest names run=%v relaunch=%v, want run=%v relaunch=%v",
+			image.Harness.RunCommand, image.Harness.RelaunchCommand, run, relaunch)
 	}
-	if got, want := staged.Installs(harnessbundle.LauncherSource), "/usr/local/bin/"+harness.RunCommand; got != want {
+	if got, want := staged.Installs(harnessbundle.LauncherSource), "/usr/local/libexec/discobox/codex-run"; got != want {
 		t.Fatalf("the feature installs the launcher at %q, want %q", got, want)
 	}
 	script := string(staged.FeatureFile(t, harnessbundle.LauncherSource))
@@ -207,7 +207,7 @@ func TestLaunchTrustsTheFolderInTheSystemLayer(t *testing.T) {
 	if err := os.MkdirAll(other, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cmd := box.Command(t, "/usr/local/bin/discobox-harness-run", "hi")
+	cmd := box.Command(t, box.Launcher, "hi")
 	cmd.Dir = other
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)

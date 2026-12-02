@@ -16,6 +16,7 @@ import (
 
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/harness/internal/harnesstest"
+	"github.com/discobox-ai/discobox/internal/harnessbundle"
 )
 
 // TestImageDeclaresNoCredentials pins the half of the contract the image owns.
@@ -57,11 +58,12 @@ func TestImageDeclaresNoCredentials(t *testing.T) {
 	if len(settings) != 2 || settings["webSearch"] != nil {
 		t.Fatalf("baseline settings = %v, want the about line and opencode's own web search default", settings)
 	}
-	// The manifest names no command: the launcher is installed under the
-	// conventional name and the runtime types that (ADR 0086 §3).
-	if len(image.Harness.RunCommand) != 0 || len(image.Harness.RelaunchCommand) != 0 {
-		t.Fatalf("manifest overrides the harness-run convention: run=%v relaunch=%v",
-			image.Harness.RunCommand, image.Harness.RelaunchCommand)
+	// The manifest names its run command: the base's dispatcher given this
+	// harness's id, which runs the launcher installed under that id
+	// (ADR 26-12-01-878 §2).
+	if run, relaunch := []string{harness.RunCommand, "opencode"}, []string{harness.RunCommand, "opencode", harness.ResumeFlag}; !slices.Equal(image.Harness.RunCommand, run) || !slices.Equal(image.Harness.RelaunchCommand, relaunch) {
+		t.Fatalf("manifest names run=%v relaunch=%v, want run=%v relaunch=%v",
+			image.Harness.RunCommand, image.Harness.RelaunchCommand, run, relaunch)
 	}
 	// The version a sandbox runs comes from the pool-cached store (ADR 0114),
 	// so opencode's own updater stays off.
@@ -72,7 +74,7 @@ func TestImageDeclaresNoCredentials(t *testing.T) {
 	if !feature.Runs(t, "/usr/local/libexec/discobox/npm-global install '@opencode/cli'") {
 		t.Error("the feature does not install opencode's CLI")
 	}
-	if got, want := feature.Installs(harness.RunCommand), "/usr/local/bin/"+harness.RunCommand; got != want {
+	if got, want := feature.Installs(harnessbundle.LauncherSource), "/usr/local/libexec/discobox/opencode-run"; got != want {
 		t.Errorf("the feature installs the launcher at %q, want %q", got, want)
 	}
 	conf := feature.FeatureFile(t, "agent.conf")
@@ -375,7 +377,7 @@ func (e *syncEnv) attempt(t *testing.T, extra ...string) (string, error) {
 	logPath := filepath.Join(e.home, "..", "calls")
 	_ = os.Remove(logPath)
 	cmd := exec.CommandContext(t.Context(), "node", "--input-type=module", "-e", importScript, //nolint:gosec // The installed runtime and adapter under test.
-		e.box.Path("/usr/local/libexec/discobox/harness-runtime/runtime.mjs"),
+		e.box.Path("/usr/local/libexec/discobox/opencode-runtime/runtime.mjs"),
 		e.box.Path("/usr/local/libexec/discobox/opencode-adapter.mjs"))
 	cmd.Dir = e.home
 	cmd.Env = append(os.Environ(), "HOME="+e.home, "PATH="+e.box.Bin+string(os.PathListSeparator)+os.Getenv("PATH"),
@@ -509,7 +511,7 @@ func runWrapperIn(t *testing.T, files map[string]string, stub string, extra map[
 	for key, value := range extra {
 		box.Env(key + "=" + value)
 	}
-	cmd := box.Command(t, "/usr/local/bin/"+harness.RunCommand, args...)
+	cmd := box.Command(t, box.Launcher, args...)
 	// What a caller's own stdin holds, which opencode must never read as
 	// more of the message.
 	cmd.Stdin = strings.NewReader("caller's stdin\n")

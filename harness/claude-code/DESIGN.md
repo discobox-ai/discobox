@@ -36,15 +36,16 @@ This file is what is particular to this vendor.
 
 ## Adapter operations
 
-- `entries`, `material`, `login` (the renewable subscription login, `oauth`),
-  `files`, `compose`, `apply`.
-- `moreEntries`, `documentEntries`, `secondDocument`, `wanted`,
-  `reconsidered`: the API key is a second document, `.claude.json`, which also
-  holds the box's trust map and is never exported as a file.
-- `signedOut`: a signed-out credentials file is no login to keep.
-- `hasSession`: whether this directory has a conversation to continue (see
+- `credentials`: `logins` reads both credential documents (`capture.credentialFiles`):
+  the store's own, `.claude/.credentials.json` (the subscription login), and
+  `.claude.json` (the API key), which it shares with the box's onboarding and
+  trust map and is never exported as a file; `token`; `renewable`; `renew`
+  (the subscription login, `oauth`); `signedOut`: a signed-out credentials
+  file is no login to keep; `deliver` (each login into the document it came
+  from; the API key's only creates `.claude.json`), `compose`, `replace`.
+- `sessions.has`: whether this directory has a conversation to continue (see
   [Resume](#resume)).
-- `prepareLocalState`: the trust and onboarding merge, and the API key's
+- `localState.prepare`: the trust and onboarding merge, and the API key's
   sentinel, preserving a newer local login.
 - `oauth` and `credentialsFile` are also what `scripts/nested-claude-auth.sh`
   builds a nested login from.
@@ -100,10 +101,11 @@ This file is what is particular to this vendor.
 
 **A resume continues only a conversation there is.** `claude --continue` with
 none for its directory exits 1, leaving the login shell, and a primary
-relaunched before anyone sent a message has none. So the generated launcher
-passes `--resume-check claude-code-capture` to the shared launcher, which
-continues only when `claude-code-capture session` (the adapter's `hasSession`)
-finds a conversation file where Claude Code looks for this directory's
+relaunched before anyone sent a message has none. So its launcher
+(`/usr/local/libexec/discobox/claude-code-run`) passes
+`--resume-check claude-code-capture` to the shared launcher, which continues
+only when `claude-code-capture session` (the adapter's `sessions.has`) finds a
+conversation file where Claude Code looks for this directory's
 (`adapter.ts` says how it names them), and otherwise starts a fresh session
 with the prompt, which no conversation means was never sent. A check that
 cannot answer (the runtime fails to load) is said, and the launch starts fresh
@@ -141,7 +143,7 @@ metadata the file does. The delivered credentials file's expiry is far out,
 so Claude Code never tries to rotate a sentinel.
 
 - The launcher's preparation (`localState.trust: local-state`, the adapter's
-  `prepareLocalState`, under the capture lock) merges onboarding, the
+  `localState.prepare`, under the capture lock) merges onboarding, the
   auto-mode nudge marker, and trust for the actual current directory into
   `.claude.json`, preserving other projects, preferences and newer local
   credentials. Malformed state is left intact and startup fails. The capture
@@ -185,7 +187,7 @@ so Claude Code never tries to rotate a sentinel.
   works and its event logging accepts anything, so neither is evidence
   ([ADR 26-10-13-595](../../docs/adr/26-10-13-595-a-harness-names-the-requests-whose-refusal-means-its-login-is-dead.md)).
 - Cleared OAuth tokens in an export represent sign-out (the adapter's
-  `signedOut`) and leave delivery restorable; a remaining refresh token stays
+  `credentials.signedOut`) and leave delivery restorable; a remaining refresh token stays
   protected.
 
 ## Hooks

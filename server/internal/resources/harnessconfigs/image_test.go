@@ -342,11 +342,17 @@ func TestHarnessManifestsDeclareNoBaseFacts(t *testing.T) {
 		if manifest.Harness == nil {
 			continue
 		}
-		// Naming a command is an override of the harness-run convention, and
-		// nothing Discobox ships takes one (ADR 0086 §3).
-		if len(manifest.Harness.RunCommand) != 0 || len(manifest.Harness.RelaunchCommand) != 0 {
-			t.Errorf("%s overrides the harness-run convention: run=%v relaunch=%v",
-				match, manifest.Harness.RunCommand, manifest.Harness.RelaunchCommand)
+		// A built-in names the base's dispatcher given its own id, and only
+		// that (ADR 26-12-01-878 §2); the shell, whose terminal is the shell,
+		// names nothing.
+		run, relaunch := []string(nil), []string(nil)
+		if manifest.Harness.ID != harness.ShellSlug {
+			run = []string{harness.RunCommand, manifest.Harness.ID}
+			relaunch = []string{harness.RunCommand, manifest.Harness.ID, harness.ResumeFlag}
+		}
+		if !slices.Equal(manifest.Harness.RunCommand, run) || !slices.Equal(manifest.Harness.RelaunchCommand, relaunch) {
+			t.Errorf("%s names run=%v relaunch=%v, want run=%v relaunch=%v",
+				match, manifest.Harness.RunCommand, manifest.Harness.RelaunchCommand, run, relaunch)
 		}
 	}
 }
