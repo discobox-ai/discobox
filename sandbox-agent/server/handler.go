@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/files"
 	"github.com/discobox-ai/discobox/sandbox-agent/intake"
 	"github.com/discobox-ai/discobox/sandbox-agent/meta"
+	"github.com/discobox-ai/discobox/sandbox-agent/oomwatch"
 	"github.com/discobox-ai/discobox/sandbox-agent/ports"
 	"github.com/discobox-ai/discobox/sandbox-agent/provision"
 	"github.com/discobox-ai/discobox/sandbox-agent/rawsecrets"
@@ -48,7 +50,11 @@ type handler struct {
 	sources           []sandboxconfig.Source
 	execUser          *execs.User
 	ports             *ports.Watcher
-	autostop          *autostop.Policy
+	// oomKills records the kernel's out-of-memory kills in the sandbox (ADR
+	// 26-12-01-242 §2). Nil on darwin, which has neither cgroups nor the
+	// kernel log they are read from.
+	oomKills *oomwatch.Watcher
+	autostop *autostop.Policy
 	// meta is the sandbox's meta file (ADR 0136), nil when the sandbox user's
 	// home did not resolve.
 	meta *meta.File
@@ -575,14 +581,14 @@ func (h *handler) ListHarnessHooks(ctx context.Context, params sandboxapi.ListHa
 }
 
 // WaitSandboxAgentStatus answers with the version of what wakes the pool — the
-// listening ports, the harness configuration capture, and the state of the
-// box's provisioning and its features — holding a caller that names the
-// current one until any changes (ADR 26-11-03-815 §2, ADR 26-11-09-062, ADR
-// 26-11-11-560 §6). The hold is the agent's to bound, and the request's context
+// listening ports, the harness configuration capture, the state of the box's
+// provisioning and its features, and its out-of-memory kills — holding a
+// caller that names the current one until any changes (ADR 26-11-03-815 §2,
+// ADR 26-11-09-062, ADR 26-11-11-560 §6, ADR 26-12-01-242 §3). The hold is the agent's to bound, and the request's context
 // ends it early when the pool hangs up. The field keeps its ports name so a
 // pool and agent upgraded apart still read each other.
 func (h *handler) WaitSandboxAgentStatus(ctx context.Context, params sandboxapi.WaitSandboxAgentStatusParams) (*sandboxapi.SandboxAgentStatusWaitResponse, error) {
-	version := statuswait.Wait(ctx, params.After.Or(""), statuswait.Hold, h.ports.Changes(), h.terminals.HarnessConfigChangeSignal(), h.provision.Changes())
+	version := statuswait.Wait(ctx, params.After.Or(""), statuswait.Hold, h.ports.Changes(), h.terminals.HarnessConfigChangeSignal(), h.provision.Changes(), h.oomKills.Changes())
 	return &sandboxapi.SandboxAgentStatusWaitResponse{PortsVersion: version}, nil
 }
 
@@ -670,6 +676,9 @@ func (h *handler) GetSandboxAgentStatus(ctx context.Context, _ sandboxapi.GetSan
 	// It takes the per-variable secret metadata too, so the pool may send it
 	// (ADR 26-12-03-730).
 	response.SecretMetadata = sandboxapi.NewOptBool(true)
+	if kills, ok := sandboxAgentOOMKills(h.oomKills.Kills(), terminals); ok {
+		response.OomKills = sandboxapi.NewOptSandboxAgentOOMKills(kills)
+	}
 	// The box's provisioning rides it too, so the console shows a feature
 	// still provisioning without entering the box (ADR 26-10-16-423 §6).
 	if h.provision != nil {
@@ -916,6 +925,34 @@ func sandboxAgentResourceUsage(in resources.Usage) sandboxapi.OptSandboxAgentRes
 		out.Processes = append(out.Processes, entry)
 	}
 	return sandboxapi.NewOptSandboxAgentResourceUsage(out)
+}
+
+// sandboxAgentOOMKills is the out-of-memory kills the status reports: none
+// while there have been none. The exec a kill was in is reported as its
+// terminal only when it is one; a one-shot command is not.
+func sandboxAgentOOMKills(in oomwatch.Kills, terminals []execs.Exec) (sandboxapi.SandboxAgentOOMKills, bool) {
+	if in.Count <= 0 || in.Last == nil {
+		return sandboxapi.SandboxAgentOOMKills{}, false
+	}
+	last := sandboxapi.SandboxAgentOOMKill{At: in.Last.At}
+	if in.Last.Command != "" {
+		last.Command = sandboxapi.NewOptString(in.Last.Command)
+	}
+	if in.Last.PID > 0 {
+		last.Pid = sandboxapi.NewOptInt64(in.Last.PID)
+	}
+	if in.Last.ExecID != "" && slices.ContainsFunc(terminals, func(exec execs.Exec) bool {
+		return exec.ID == in.Last.ExecID && terminal.HarnessID(exec) != ""
+	}) {
+		last.TerminalId = sandboxapi.NewOptString(in.Last.ExecID)
+	}
+	if in.Last.Limit != "" {
+		last.Limit = sandboxapi.NewOptSandboxAgentOOMKillLimit(sandboxapi.SandboxAgentOOMKillLimit(in.Last.Limit))
+	}
+	if in.Last.LimitBytes > 0 {
+		last.LimitBytes = sandboxapi.NewOptInt64(in.Last.LimitBytes)
+	}
+	return sandboxapi.SandboxAgentOOMKills{Count: in.Count, Last: last}, true
 }
 
 func sandboxAgentGitSourceStatus(in agentstatus.GitSourceStatus) sandboxapi.SandboxAgentGitSourceStatus {

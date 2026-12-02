@@ -1160,6 +1160,9 @@ components:
                 provision:
                     $ref: '#/components/schemas/SandboxAgentProvisionStatus'
                     description: The sandbox's provisioning this boot, its /run/discobox/provision.json (ADR 26-10-16-423 §6). Absent from a sandbox agent that predates it.
+                oomKills:
+                    $ref: '#/components/schemas/SandboxAgentOOMKills'
+                    description: The kernel's out-of-memory kills in the sandbox this boot. Absent while there have been none, and from a sandbox agent that predates it.
                 observedAt:
                     format: date-time
                     type: string
@@ -1168,6 +1171,50 @@ components:
                 - sessions
                 - ports
                 - observedAt
+            type: object
+        SandboxAgentOOMKills:
+            additionalProperties: false
+            description: How many processes the kernel's out-of-memory killer has killed in the sandbox this boot, and the last of them.
+            properties:
+                count:
+                    format: int64
+                    type: integer
+                last:
+                    $ref: '#/components/schemas/SandboxAgentOOMKill'
+            required:
+                - count
+                - last
+            type: object
+        SandboxAgentOOMKill:
+            additionalProperties: false
+            description: One out-of-memory kill. Every field but at is present only where the sandbox agent could attribute it - the process from the kernel log's line for the kill, logged while the agent ran, which in a container is taken only for a process in one of the sandbox's own terminals or commands whose own count of kills rose with it.
+            properties:
+                at:
+                    description: When the sandbox agent saw the kill.
+                    format: date-time
+                    type: string
+                command:
+                    description: The killed process's command name.
+                    type: string
+                pid:
+                    description: The process's ID as the kernel numbers it - in a container, its ID where the container runs.
+                    format: int64
+                    type: integer
+                terminalId:
+                    description: The terminal the process was in.
+                    type: string
+                limit:
+                    description: Which memory ran out - the box's own (a container's limit, or a machine's memory), or the memory where a container runs (a pool VM's, or a Docker host's), which other boxes share. Absent for a limit on a group inside the box.
+                    enum:
+                        - box
+                        - host
+                    type: string
+                limitBytes:
+                    description: The size of the memory that ran out, where the sandbox agent knows it - the total memory where the box runs. Never set for a container's own limit.
+                    format: int64
+                    type: integer
+            required:
+                - at
             type: object
         SandboxAgentSourceState:
             additionalProperties: false

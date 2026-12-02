@@ -185,10 +185,29 @@ type errString string
 func (e errString) Error() string { return string(e) }
 
 func TestIsExecUnit(t *testing.T) {
-	if !isExecUnit("discobox-exec-ex_1.service") {
+	if !IsExecUnit("discobox-exec-ex_1.service") {
 		t.Error("an exec unit was not recognized")
 	}
-	if isExecUnit("docker.service") || isExecUnit(strings.ToUpper("discobox-exec-ex_1")) {
+	if IsExecUnit("docker.service") || IsExecUnit(strings.ToUpper("discobox-exec-ex_1")) {
 		t.Error("a unit that is not an exec was recognized as one")
+	}
+}
+
+// The kernel's out-of-memory killer taking one process in an exec's control
+// group — a build the agent started, say — must not take the whole terminal
+// with it: systemd's default OOMPolicy=stop stops the unit, killing the shell,
+// the shim and the harness, and the exec is then only ever "lost".
+func TestUnitPropertiesKeepTheTerminalThroughAnOutOfMemoryKill(t *testing.T) {
+	req := StartRequest{ID: "exec-test", Unit: "discobox-exec-test", Command: []string{"true"}}
+	byName := map[string]sddbus.Property{}
+	for _, prop := range unitProperties(req, []string{"/usr/local/bin/discobox-sandbox-agent", "exec-shim"}) {
+		byName[prop.Name] = prop
+	}
+	prop, ok := byName["OOMPolicy"]
+	if !ok {
+		t.Fatal("unit properties set no OOMPolicy, so systemd's default (stop) stops the whole terminal on one out-of-memory kill")
+	}
+	if got := prop.Value.Value(); got != "continue" {
+		t.Errorf("OOMPolicy = %v, want continue", got)
 	}
 }
