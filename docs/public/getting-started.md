@@ -70,6 +70,13 @@ its boxes in a virtual machine that may use up to half of your computer's
 memory. On Windows that memory is not always given back while the VM runs. To
 set a smaller size, see [Memory and CPUs](concepts.md#memory-and-cpus).
 
+The pool's boxes share that VM's memory. When it runs out, the kernel kills
+one process to free some, and it may be in a box other than the one that grew:
+`discobox ls` then says `out of memory` in the ERROR column of the box it was
+in. Give a box memory of its own with `discobox run --memory 4g`, so a process
+that outgrows it is the one killed, or give the pool more with
+`discobox admin pool update POOL --memory 8g`.
+
 Discobox writes an SSH alias for each box to its local state directory. It
 can also add Include lines for them to your SSH config, if you agree. The
 first time Discobox syncs the SSH config at a terminal, it asks, with Yes
