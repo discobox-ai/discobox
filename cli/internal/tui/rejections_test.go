@@ -184,6 +184,19 @@ func TestTheRefusedHarnessBandNeverCutsItsAdvice(t *testing.T) {
 	}
 }
 
+// The report a press gives is cut from the middle on a narrow status line, and
+// no cut may leave "sign in again" without where: a box can provoke the
+// refusal, so the advice never reads as "sign in again" here.
+func TestTheRefusedHarnessReportNeverLosesWhereToSignIn(t *testing.T) {
+	t.Parallel()
+	for room := 1; room <= 80; room++ {
+		got := truncateMiddle(signInElsewhere, room)
+		if strings.Contains(got, "sign in again") && !strings.Contains(got, "new discobox you trust") {
+			t.Fatalf("report at %d = %q, want where to sign in kept with it", room, got)
+		}
+	}
+}
+
 // Pressing it for a harness's login, or its key, opens nothing and reads
 // nothing: it only says where the login is fixed. The band stays until it is
 // dismissed or the refusal clears.
@@ -193,7 +206,7 @@ func TestPressingTheRefusedHarnessBandOpensNothing(t *testing.T) {
 	before := len(ds.calls())
 
 	msg, ok := m.openRejectedRemedy(m.paneBox)().(statusMsg)
-	if !ok || msg.err || !strings.Contains(msg.text, "new discobox you trust") {
+	if !ok || msg.err || msg.text != signInElsewhere {
 		t.Fatalf("report = %#v, want where the login is fixed", msg)
 	}
 

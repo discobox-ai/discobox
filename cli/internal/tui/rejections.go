@@ -217,7 +217,11 @@ func (m *Model) openRejectedRemedy(box Sandbox) tea.Cmd {
 		return m.report(false, "nothing refused on this discobox")
 	}
 	if rejection.harnessOwned() {
-		return m.report(false, "%s: %s and save its harness change", rejectionHeadline(rejection), signInElsewhere)
+		// The band above names the harness; the report is only the advice.
+		// A status line too narrow for it is cut from the middle, keeping
+		// two thirds from the end, so the advice ends on where to sign in:
+		// any cut that keeps "sign in again" keeps that too.
+		return m.report(false, "%s", signInElsewhere)
 	}
 	m.busy = "reading " + rejection.name() + "…"
 	// The credential's own server, not the one the header names: the fix goes
