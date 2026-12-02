@@ -132,7 +132,7 @@ func TestCursorSaysWhyABoxPoweredItselfDown(t *testing.T) {
 	boxes := agentBoxes()
 	boxes[5].State = StateStopped
 	boxes[5].Agent = programstatus.Status{}
-	boxes[5].PowerDown = "stopped while idle"
+	boxes[5].Down = "stopped while idle"
 	l := listForTest(Session{}, boxes)
 	l.width = 150
 	out := ansi.Strip(l.view(newStyles(true), &zones{}, true))

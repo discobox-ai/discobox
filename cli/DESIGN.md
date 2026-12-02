@@ -1132,9 +1132,19 @@ A box down from a power-down it asked for itself says why beside that state
 (`runtime.powerDown`): `stopped (idle)`, `paused (asleep)`, `stopped (shell
 exited)` in tables, the picker and completion (`sandboxDisplayState`), and a
 sentence in place of the name under the console's cursor
-(`tui.Sandbox.PowerDown`); there a reason this CLI does not know is left
+(`tui.Sandbox.Down`); there a reason this CLI does not know is left
 unsaid. `discobox events` keeps the API's word, `why=idle|sleep|exit` after
 `power=`, as it does for the state.
+
+A box a restart of its pool's VM stopped (`runtime.poolRestart`,
+[ADR 26-12-02-200](../docs/adr/26-12-02-200-a-pool-restart-that-stops-boxes-is-recorded-and-each-box-says-why-it-stopped.md)
+§5) says so until it runs again: `stopped: its pool's VM was restarted at
+<time>: <reason>` in `ERROR` when there is no reconcile failure
+(`sandboxMessage`), and in the same place under the console's cursor, the
+later of it and a power-down (`downSentence`), with no warning on the row.
+`discobox events` prints `why=pool-restart`. `wait` refused because the box
+is not running adds the restart to its refusal. The pool's `lastRestart`
+is `LAST RESTART` in `admin pool get` and a line on the console's pool card.
 
 Which *name* that is, is `nameMatch` (`internal/cli/shell.go`), and `rm` is the
 command that made the distinction necessary. The NAME column is
@@ -2134,12 +2144,25 @@ take `DISCOBOX` first and always — none picks a box — and the terminal by
   `repairing` is waited out by `waitForSandboxCtx` within `--for` (exit 124,
   and the state on stderr, when it passes) and the call made again; `error`
   ends with `sandboxFailureReason`; any other state not running is named,
-  never started. A refusal is read from either form it comes in — the
+  never started, with the pool restart that stopped it when one did. A
+  refusal is read from either form it comes in — the
   agent's JSON, or a hop's plain text such as the pool's 404, which the
-  transport returns as `plainStatusError` (`refusal`, which `capture`
-  shares). On a running
-  box only a 409 on the primary terminal is called again
-  (`primaryTerminalNotUp`), each second for at most `terminalStartGrace` and
+  transport returns as `plainStatusError` (`refusal`, which `capture` shares). On a running
+  box two refusals are called again. One is the pool not reached
+  ([ADR 26-12-02-200](../docs/adr/26-12-02-200-a-pool-restart-that-stops-boxes-is-recorded-and-each-box-says-why-it-stopped.md)
+  §6): the server's 409 `sandbox pool is not reachable` (its words for a
+  pool whose agent is not there to ask, said while the pool may still read
+  ready), its 502 `the discobox's pool could not be reached`, or a
+  502, 503 or 504 in a hop's plain text (`poolNotReached`); or, while the
+  box reads running on a pool that reads not ready (`awaitTerminalBox`'s
+  `poolDown`), any 409, 502, 503 or 504, which covers the server's 409 once
+  the pool's heartbeat is stale. The agent's own JSON 502 or 503 from a
+  ready pool is lasting and is never called again. It is said once on stderr and called again
+  after 1 s, backing off to 5 s, until it answers, the box reads otherwise,
+  or `--for` passes (exit 124), with no bound of its own: a broken pool
+  host is restarted only after minutes. The other is a 409 on the primary
+  terminal (`primaryTerminalNotUp`), each second for at most
+  `terminalStartGrace` and
   within `--for`: it is the primary not started yet, or one that ended, and
   nothing tells those apart (a restarted box still lists its last run's
   primary, ended), so an ended one costs the grace rather than a start
