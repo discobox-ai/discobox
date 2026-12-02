@@ -20,7 +20,7 @@ import (
 // does: the archive or delete that closes the sandbox's open asks
 // (DenySandboxOpenRequestsTx) takes the same lock.
 func (s *Store) CreateHostTrustRequest(ctx context.Context, req *model.HostTrustRequest) error {
-	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
+	return s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
 		if err := lockProject(tx, req.ProjectID); err != nil {
 			return err
 		}
@@ -31,7 +31,11 @@ func (s *Store) CreateHostTrustRequest(ctx context.Context, req *model.HostTrust
 		if box.DesiredState == model.DesiredStateDeleted || box.DesiredState == model.DesiredStateArchived {
 			return apperrors.NewStatusError(http.StatusConflict, "an archived or deleting sandbox cannot ask to trust a host")
 		}
-		return tx.Create(req).Error
+		if err := tx.Create(req).Error; err != nil {
+			return err
+		}
+		txStore.attentionChanged(req.SandboxID)
+		return nil
 	})
 }
 
@@ -59,21 +63,20 @@ func (s *Store) FindPendingHostTrustRequest(ctx context.Context, projectID, sand
 // UpdateHostTrustRequestIfPending saves a still-pending request, refusing with
 // ErrGenerationConflict once it has been answered.
 func (s *Store) UpdateHostTrustRequestIfPending(ctx context.Context, req *model.HostTrustRequest) error {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return err
-	}
-	result := write.Model(&model.HostTrustRequest{}).
-		Where("project_id = ? AND id = ? AND status = ?", req.ProjectID, req.ID, model.HostTrustRequestStatusPending).
-		Select("*").
-		Updates(req)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return ErrGenerationConflict
-	}
-	return nil
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		result := tx.Model(&model.HostTrustRequest{}).
+			Where("project_id = ? AND id = ? AND status = ?", req.ProjectID, req.ID, model.HostTrustRequestStatusPending).
+			Select("*").
+			Updates(req)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrGenerationConflict
+		}
+		txStore.attentionChanged(req.SandboxID)
+		return nil
+	})
 }
 
 func (s *Store) GetHostTrustRequest(ctx context.Context, projectID, requestID string) (*model.HostTrustRequest, error) {
@@ -104,7 +107,7 @@ func (s *Store) ListHostTrustRequests(ctx context.Context, projectID, status str
 // transaction, and only while req is still pending: two people answering the
 // same ask produce one trust, and the second is told it lost.
 func (s *Store) ApproveHostTrustRequest(ctx context.Context, req *model.HostTrustRequest, trust *model.HostTrust) error {
-	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
+	return s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
 		if err := tx.Create(trust).Error; err != nil {
 			return err
 		}
@@ -119,6 +122,7 @@ func (s *Store) ApproveHostTrustRequest(ctx context.Context, req *model.HostTrus
 		}
 		req.Status = model.HostTrustRequestStatusApproved
 		req.TrustID = trust.ID
+		txStore.attentionChanged(req.SandboxID)
 		return nil
 	})
 }

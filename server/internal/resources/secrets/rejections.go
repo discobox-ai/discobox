@@ -263,11 +263,9 @@ func (s *Service) recordRejection(ctx context.Context, projectID, secretID, host
 // dropStaleRejections removes and filters out the rejections nothing has
 // observed lately (see rejectionStaleAfter).
 //
-// On the read rather than on a sweep of its own, because this is the only thing
-// that asks and the answer is only wrong while somebody is looking at it. The
-// package already mints a binding on a read path for the same kind of reason: a
-// reconciler chasing rows nobody is reading would be more machinery for a
-// smaller guarantee.
+// The expiry sweep (RejectionExpiryReconciler) clears them as they age out,
+// for the sandbox events that carry them; this is the listing not waiting on
+// it, since the sweep may be a scan interval behind.
 func (s *Service) dropStaleRejections(ctx context.Context, rejections []model.SecretRejection) ([]model.SecretRejection, error) {
 	live := rejections[:0]
 	for _, rejection := range rejections {
@@ -311,35 +309,42 @@ func (s *Service) ListSecretRejections(ctx context.Context, projectID string) ([
 	if len(rejections) == 0 {
 		return rejections, nil
 	}
+	// Which harness config owns a secret is the store's one derivation
+	// (SecretHarnessOwners), which the sandbox events read too. The config's
+	// name and the variable the secret is delivered in come from the config
+	// and its binding, which is what a person recognizes it by on the
+	// harness's own card.
+	owned, err := s.store.SecretHarnessOwners(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
 	configs, err := s.store.ListHarnessConfigs(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
-	// Which harness config owns a secret, and what it calls it. A secret the
-	// config created (its configured secret IDs) is named by that config; the variable it is
-	// delivered in comes from the binding, which is what a person recognizes it
-	// by on the harness's own card.
 	type owner struct {
 		id, name, envName string
 	}
 	owners := map[string]owner{}
 	for _, cfg := range configs {
-		for _, secretID := range cfg.ConfiguredSecretIDs {
-			owners[secretID] = owner{id: cfg.ID, name: cfg.Name}
-		}
-		bindings, err := s.store.ListSecretBindings(ctx, projectID, store.SecretBindingFilter{TargetKind: model.SecretBindingTargetHarnessConfig, TargetID: cfg.ID})
-		if err != nil {
-			return nil, err
-		}
-		for _, binding := range bindings {
-			found, ok := owners[binding.SecretID]
-			if !ok || !binding.Use {
+		var bindings []model.SecretBinding
+		for secretID, configID := range owned {
+			if configID != cfg.ID {
 				continue
 			}
-			if found.id == cfg.ID && found.envName == "" {
-				found.envName = binding.EnvName
-				owners[binding.SecretID] = found
+			if bindings == nil {
+				if bindings, err = s.store.ListSecretBindings(ctx, projectID, store.SecretBindingFilter{TargetKind: model.SecretBindingTargetHarnessConfig, TargetID: cfg.ID}); err != nil {
+					return nil, err
+				}
 			}
+			found := owner{id: cfg.ID, name: cfg.Name}
+			for _, binding := range bindings {
+				if binding.SecretID == secretID && binding.Use {
+					found.envName = binding.EnvName
+					break
+				}
+			}
+			owners[secretID] = found
 		}
 	}
 	for i := range rejections {

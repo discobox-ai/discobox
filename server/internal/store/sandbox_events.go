@@ -3,8 +3,8 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"maps"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -35,21 +35,28 @@ import (
 // and the last state of those it deleted.
 type sandboxEventBatch struct {
 	touched []string
-	seen    map[string]struct{}
+	// seen holds every touched sandbox; true when only its agent status was
+	// written, so its approvals and refusals are its latest event's (ADR
+	// 26-12-02-358 Consequences: the heartbeat path keeps to one read of the
+	// row).
+	seen    map[string]bool
 	deleted []model.SandboxEventData
 	// backfill records a sandbox's first event as an update: the sandbox
 	// was created before there were events.
 	backfill bool
 }
 
-func (b *sandboxEventBatch) touch(sandboxID string) {
+// touch notes a sandbox; statusOnly when the write was its agent status
+// alone, which leaves its approvals and refusals as they were.
+func (b *sandboxEventBatch) touch(sandboxID string, statusOnly bool) {
 	if b.seen == nil {
-		b.seen = map[string]struct{}{}
+		b.seen = map[string]bool{}
 	}
-	if _, ok := b.seen[sandboxID]; ok {
+	if was, ok := b.seen[sandboxID]; ok {
+		b.seen[sandboxID] = was && statusOnly
 		return
 	}
-	b.seen[sandboxID] = struct{}{}
+	b.seen[sandboxID] = statusOnly
 	b.touched = append(b.touched, sandboxID)
 }
 
@@ -62,24 +69,33 @@ func (s *Store) inSandboxTx(ctx context.Context, fn func(txStore *Store, tx *gor
 	return s.Transaction(ctx, fn)
 }
 
-// sandboxChanged notes a sandbox this transaction wrote.
+// sandboxChanged notes a sandbox this transaction wrote, or whose approvals
+// or refusals it may have moved.
 func (s *Store) sandboxChanged(sandboxID string) {
-	s.sandboxEvents.touch(sandboxID)
+	s.sandboxEvents.touch(sandboxID, false)
+}
+
+// sandboxStatusChanged notes a sandbox whose agent status alone this
+// transaction wrote.
+func (s *Store) sandboxStatusChanged(sandboxID string) {
+	s.sandboxEvents.touch(sandboxID, true)
 }
 
 // sandboxDeleted notes a sandbox this transaction is deleting, with the state
 // it had: the row will be gone when the batch is recorded.
 func (s *Store) sandboxDeleted(sandbox *model.Sandbox) {
-	s.sandboxEvents.deleted = append(s.sandboxEvents.deleted, sandboxEventData(sandbox, time.Time{}))
+	// Its approvals are closed and its refusals no longer shown with it: a
+	// deleted sandbox has nothing waiting on a person.
+	s.sandboxEvents.deleted = append(s.sandboxEvents.deleted, sandboxEventData(sandbox, time.Time{}, sandboxAttention{}))
 }
 
 // sandboxEventColumns are what an event is projected from.
 // The handle, the meta name and the agent status are what Sandbox.ListedName
 // reads; the generations and the error are what Sandbox.DisplayState reads
-// besides the two axes.
+// besides the two axes. The harness config determines which refusals match.
 var sandboxEventColumns = []string{
 	"id", "project_id", "name", "meta_name", "desired_state", "state", "runtime_state", "agent_status", "tags", "created_by_sandbox_id", "parent_sandbox_id",
-	"generation", "observed_generation", "repair_generation", "error_message", "event_seq", "power_down",
+	"generation", "observed_generation", "repair_generation", "error_message", "event_seq", "power_down", "harness_config_id",
 }
 
 type pendingSandboxEvent struct {
@@ -94,31 +110,49 @@ func (b *sandboxEventBatch) record(tx *gorm.DB) error {
 		return nil
 	}
 	now := time.Now().UTC()
+	// Locked before the counter is, so that the counter is the last lock
+	// taken even by a caller that did not write the rows itself (the
+	// backfill, a refusal shown on every sandbox of a harness); a row this
+	// transaction wrote is already its own. In ID order, so two batches
+	// noting the same sandboxes take them in one order.
+	sandboxes, err := lockSandboxesForEvents(tx, b.touched)
+	if err != nil {
+		return err
+	}
+	previous, err := latestSandboxEvents(tx, sandboxes)
+	if err != nil {
+		return err
+	}
+	var reread []*model.Sandbox
+	for _, sandbox := range sandboxes {
+		if _, known := previous[sandbox.EventSeq]; !known || !b.seen[sandbox.ID] {
+			reread = append(reread, sandbox)
+		}
+	}
+	attention, err := loadSandboxAttention(tx, reread)
+	if err != nil {
+		return err
+	}
 	var pending []pendingSandboxEvent
 	for _, sandboxID := range b.touched {
-		// Locked before the counter is, so that the counter is the last lock
-		// taken even by a caller that did not write the row itself (the
-		// backfill); a row this transaction wrote is already its own.
-		var sandbox model.Sandbox
-		err := tx.Model(&model.Sandbox{}).Clauses(clause.Locking{Strength: "UPDATE"}).
-			Select(sandboxEventColumns).Where("id = ?", sandboxID).Take(&sandbox).Error
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		sandbox, ok := sandboxes[sandboxID]
+		if !ok {
 			continue
 		}
-		if err != nil {
-			return err
+		last, known := previous[sandbox.EventSeq]
+		share, read := attention[sandboxID]
+		if known && !read && b.seen[sandboxID] {
+			share = sandboxAttention{approvals: last.Approvals, rejections: last.Rejections}
 		}
-		data := sandboxEventData(&sandbox, now)
+		data := sandboxEventData(sandbox, now, share)
 		eventType := model.SandboxEventCreated
 		if b.backfill {
 			eventType = model.SandboxEventUpdated
 		}
 		if sandbox.EventSeq != 0 {
-			same, err := sameAsSandboxEvent(tx, sandbox.EventSeq, data)
-			if err != nil {
-				return err
-			}
-			if same {
+			// An event this server cannot read is no match: the next one
+			// replaces it.
+			if known && last.SameState(data) {
 				continue
 			}
 			eventType = model.SandboxEventUpdated
@@ -186,7 +220,7 @@ func BackfillSandboxEvents(db *gorm.DB) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		batch := sandboxEventBatch{backfill: true}
 		for _, sandboxID := range stale {
-			batch.touch(sandboxID)
+			batch.touch(sandboxID, false)
 		}
 		return batch.record(tx)
 	})
@@ -205,23 +239,22 @@ func staleSandboxEvents(db *gorm.DB, sandboxes []model.Sandbox) ([]string, error
 				seqs = append(seqs, sandbox.EventSeq)
 			}
 		}
-		latest := map[int64]model.SandboxEventData{}
-		if len(seqs) > 0 {
-			var events []model.SandboxEvent
-			if err := db.Select("seq", "data").Where("seq IN ?", seqs).Find(&events).Error; err != nil {
-				return nil, err
-			}
-			for _, event := range events {
-				var data model.SandboxEventData
-				// One this server cannot read is stale, and replaced.
-				if json.Unmarshal(event.Data, &data) == nil {
-					latest[event.Seq] = data
-				}
-			}
+		latest, err := sandboxEventsBySeq(db, seqs)
+		if err != nil {
+			return nil, err
+		}
+		rows := make([]*model.Sandbox, len(chunk))
+		for i := range chunk {
+			rows[i] = &chunk[i]
+		}
+		attention, err := loadSandboxAttention(db, rows)
+		if err != nil {
+			return nil, err
 		}
 		for i := range chunk {
+			// One this server cannot read is stale, and replaced.
 			previous, ok := latest[chunk[i].EventSeq]
-			if !ok || !previous.SameState(sandboxEventData(&chunk[i], time.Time{})) {
+			if !ok || !previous.SameState(sandboxEventData(&chunk[i], time.Time{}, attention[chunk[i].ID])) {
 				stale = append(stale, chunk[i].ID)
 			}
 		}
@@ -229,19 +262,65 @@ func staleSandboxEvents(db *gorm.DB, sandboxes []model.Sandbox) ([]string, error
 	return stale, nil
 }
 
-func sameAsSandboxEvent(tx *gorm.DB, seq int64, data model.SandboxEventData) (bool, error) {
-	var last model.SandboxEvent
-	err := tx.Select("data").Where("seq = ?", seq).Take(&last).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return false, nil
+// lockSandboxesForEvents reads and locks the rows of the sandboxes given, in
+// ID order, keyed by ID. A sandbox gone since it was noted is absent.
+func lockSandboxesForEvents(tx *gorm.DB, sandboxIDs []string) (map[string]*model.Sandbox, error) {
+	ids := slices.Clone(sandboxIDs)
+	slices.Sort(ids)
+	out := make(map[string]*model.Sandbox, len(ids))
+	for start := 0; start < len(ids); start += attentionPage {
+		var rows []model.Sandbox
+		if err := tx.Model(&model.Sandbox{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Select(sandboxEventColumns).Where("id IN ?", ids[start:min(start+attentionPage, len(ids))]).
+			Order("id ASC").Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for i := range rows {
+			out[rows[i].ID] = &rows[i]
+		}
 	}
-	if err != nil {
-		return false, err
+	return out, nil
+}
+
+// latestSandboxEvents reads the latest event of each sandbox given that has
+// one, keyed by its Seq.
+func latestSandboxEvents(tx *gorm.DB, sandboxes map[string]*model.Sandbox) (map[int64]model.SandboxEventData, error) {
+	seqs := make([]int64, 0, len(sandboxes))
+	for _, sandbox := range sandboxes {
+		if sandbox.EventSeq != 0 {
+			seqs = append(seqs, sandbox.EventSeq)
+		}
 	}
-	// An event this server cannot read is no match: the next one replaces it.
-	var previous model.SandboxEventData
-	readable := json.Unmarshal(last.Data, &previous) == nil
-	return readable && previous.SameState(data), nil
+	slices.Sort(seqs)
+	out := map[int64]model.SandboxEventData{}
+	for start := 0; start < len(seqs); start += attentionPage {
+		page, err := sandboxEventsBySeq(tx, seqs[start:min(start+attentionPage, len(seqs))])
+		if err != nil {
+			return nil, err
+		}
+		maps.Copy(out, page)
+	}
+	return out, nil
+}
+
+// sandboxEventsBySeq reads the events of the Seqs given, keyed by Seq. One
+// this server cannot read is absent.
+func sandboxEventsBySeq(db *gorm.DB, seqs []int64) (map[int64]model.SandboxEventData, error) {
+	out := map[int64]model.SandboxEventData{}
+	if len(seqs) == 0 {
+		return out, nil
+	}
+	var events []model.SandboxEvent
+	if err := db.Select("seq", "data").Where("seq IN ?", seqs).Find(&events).Error; err != nil {
+		return nil, err
+	}
+	for _, event := range events {
+		var data model.SandboxEventData
+		if json.Unmarshal(event.Data, &data) == nil {
+			out[event.Seq] = data
+		}
+	}
+	return out, nil
 }
 
 func insertSandboxEvent(tx *gorm.DB, seq int64, eventType string, data model.SandboxEventData) error {
@@ -291,8 +370,9 @@ func allocateSandboxEventSeqs(tx *gorm.DB, n int) (int64, error) {
 	return log.Head, nil
 }
 
-// sandboxEventData projects a sandbox onto what its events report.
-func sandboxEventData(sandbox *model.Sandbox, at time.Time) model.SandboxEventData {
+// sandboxEventData projects a sandbox onto what its events report, with its
+// share of the approval and refusal tables.
+func sandboxEventData(sandbox *model.Sandbox, at time.Time, attention sandboxAttention) model.SandboxEventData {
 	data := model.SandboxEventData{
 		ProjectID:    sandbox.ProjectID,
 		SandboxID:    sandbox.ID,
@@ -305,7 +385,9 @@ func sandboxEventData(sandbox *model.Sandbox, at time.Time) model.SandboxEventDa
 		DisplayState: sandbox.DisplayState(),
 		ErrorMessage: sandbox.ErrorMessage,
 		// An empty map is no tags, as the listing serves it.
-		Tags: maps.Clone(sandbox.Tags),
+		Tags:       maps.Clone(sandbox.Tags),
+		Approvals:  attention.approvals,
+		Rejections: attention.rejections,
 	}
 	if len(data.Tags) == 0 {
 		data.Tags = nil
@@ -330,8 +412,27 @@ func sandboxEventData(sandbox *model.Sandbox, at time.Time) model.SandboxEventDa
 		// A stopped sandbox keeps the last status it posted, and says nothing
 		// about now.
 		data.Program = primaryProgramStatus(sandbox.AgentStatus)
+		data.HarnessChanges = offeredHarnessChanges(sandbox.AgentStatus)
 	}
 	return data
+}
+
+// offeredHarnessChanges is the harness change candidate the sandbox's agent
+// status offers to save, or nil when it offers none. Whether the candidate
+// differs from the stored config is not decided here: only the sandbox holds
+// its files (ADR 26-12-02-358 §1).
+func offeredHarnessChanges(status []byte) *model.SandboxEventHarnessChanges {
+	if len(status) == 0 {
+		return nil
+	}
+	var document struct {
+		Candidate string `json:"harnessConfigCandidate"`
+		State     string `json:"harnessConfigState"`
+	}
+	if json.Unmarshal(status, &document) != nil || document.Candidate == "" || !model.HarnessChangeOffered(document.State) {
+		return nil
+	}
+	return &model.SandboxEventHarnessChanges{CandidateID: document.Candidate, State: document.State}
 }
 
 // primaryProgramStatus is the program status of the primary session, by the

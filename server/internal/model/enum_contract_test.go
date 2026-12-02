@@ -45,6 +45,8 @@ func TestModelEnumsMatchAPISchema(t *testing.T) {
 		// affordance rather than a value a project is ever served as.
 		{"sandbox upgrade policy", model.SandboxUpgradePolicies, values(apigen.ProjectSandboxUpgradePolicy("").AllValues())},
 		{"git source purpose", model.GitSourcePurposes, values(apigen.GitSourcePurpose("").AllValues())},
+		// The inbox's kinds, which a sandbox event's approvals name too.
+		{"approval kind", model.ApprovalKinds, values(apigen.ApprovalRequestKind("").AllValues())},
 	}
 
 	for _, tc := range cases {
@@ -86,6 +88,7 @@ func TestModelEnumConstsAreRegistered(t *testing.T) {
 		"SandboxRuntimeState":  {model.SandboxRuntimeStates},
 		"DesiredState":         {model.SandboxDesiredStates, model.PoolDesiredStates},
 		"SandboxUpgradePolicy": {model.SandboxUpgradePolicies},
+		"ApprovalKind":         {model.ApprovalKinds},
 	}
 
 	for name, value := range stringConstsInPackage(t) {
