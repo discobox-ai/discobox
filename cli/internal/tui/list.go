@@ -1295,6 +1295,11 @@ func (l *sandboxList) row(st *styles, z *zones, s Sandbox, i, y int, focused boo
 		addCol(st.dimText.Render(pad(createdText(s, l.now()), 8)), 9)
 		addCol(usage(st, s), usageWidth+1)
 		addCol(padANSI(diffText(st, s), 11), 11)
+		// The tokens are the last column, and the first given up: a
+		// narrowing window keeps what the discobox has changed over what it
+		// has spent, which its banner says in full, and keeps the name the
+		// room for its qualifier and tags (tokensNameRoom).
+		cols.addKeeping(tokens(st, s), tokensWidth+1, tokensNameRoom)
 	}
 	tail := cols.text
 
@@ -1842,8 +1847,20 @@ type tailColumns struct {
 // get" drift the moment either is tuned.
 const nameReserve = 20
 
+// tokensNameRoom is what the name keeps beside the tokens column: room for a
+// name with the qualifier of a discobox from another machine, or a few tags,
+// which say which discobox a row is where the tokens only say what it spent.
+const tokensNameRoom = 50
+
 func (t *tailColumns) add(text string, w int) {
-	if t.width-lipgloss.Width(t.text)-w < nameReserve {
+	t.addKeeping(text, w, nameReserve)
+}
+
+// addKeeping adds a column only if the name keeps at least reserve cells
+// beside it: for a column that gives way to what the name carries with it,
+// the qualifier and the tags, rather than only to the name itself.
+func (t *tailColumns) addKeeping(text string, w, reserve int) {
+	if t.width-lipgloss.Width(t.text)-w < reserve {
 		return
 	}
 	t.text += padANSI(text, w)
@@ -1853,20 +1870,26 @@ func (t *tailColumns) add(text string, w int) {
 // the state and the git position are read without help; "1.2 GiB" beside "94%"
 // is not, and the units alone do not say which is memory and which is disk.
 //
-// Only the usage columns are labeled. A header over every column would spell
-// out what the rows already make plain, and cost a line to do it.
+// Only the usage and tokens columns are labeled. A header over every column
+// would spell out what the rows already make plain, and cost a line to do it.
+//
+// It budgets the same columns in the same widths row does, so a column the
+// row drops on a narrowing window is dropped here too, and a label never sits
+// over a cell the row gave up.
 func (l *sandboxList) header(st *styles, glyph bool) string {
 	cols := &tailColumns{width: l.width}
 	if !glyph {
-		cols.add("", 10)
+		cols.add("", 11)
 	}
 	cols.add("", 9)
 	cols.add("", 2)
+	cols.add("", 2)
 	cols.add("", 15)
 	cols.add("", 8)
-	cols.add("", 8)
+	cols.add("", 9)
 	cols.add(usageHeader(st), usageWidth+1)
 	cols.add("", 11)
+	cols.addKeeping(tokensHeader(st), tokensWidth+1, tokensNameRoom)
 	if strings.TrimSpace(ansi.Strip(cols.text)) == "" {
 		// Every labeled column dropped off this window, so there is nothing
 		// to label and the line is not worth spending.
@@ -1888,15 +1911,17 @@ func (l *sandboxList) headOffset(glyph bool) int {
 func (l *sandboxList) nameSpace(glyph bool) int {
 	cols := &tailColumns{width: l.width}
 	if !glyph {
-		cols.add("", 10)
+		cols.add("", 11)
 	}
 	cols.add("", 9)
 	cols.add("", 2)
+	cols.add("", 2)
 	cols.add("", 15)
 	cols.add("", 8)
-	cols.add("", 8)
+	cols.add("", 9)
 	cols.add("", usageWidth+1)
 	cols.add("", 11)
+	cols.addKeeping("", tokensWidth+1, tokensNameRoom)
 	return max(l.width-l.headOffset(glyph)-lipgloss.Width(cols.text), 4)
 }
 
