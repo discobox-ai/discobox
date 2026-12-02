@@ -9,25 +9,25 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/layout"
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 )
 
-// A host that writes reports a ready host condition, and leaves nothing
-// behind in the directories it checked.
+// A host that writes reports an ok host condition, and leaves nothing behind
+// in the directories it checked.
 func TestHostCheckReportsAHostThatWrites(t *testing.T) {
 	dir := t.TempDir()
 	check := newHostCheck("pool-1", dir, dir, filepath.Join(dir, "not-made-yet"))
-	condition, failed := check.condition(time.Now())
-	if failed || condition["status"] != "ready" {
-		t.Fatalf("condition = %#v, failed %t; want a ready host", condition, failed)
+	if condition := check.condition(time.Now()); condition.Type != poolhealth.TypeHost || condition.Status != poolhealth.StatusOK {
+		t.Fatalf("condition = %#v, want an ok host", condition)
 	}
 	if _, err := os.Stat(filepath.Join(dir, hostCheckFile("pool-1"))); !os.IsNotExist(err) {
 		t.Fatalf("the check's file is left behind: %v", err)
 	}
 }
 
-// A write the host refuses is a failed host, reported with its reason and
-// the time it was first seen, which later failures keep; a host that writes
-// again is ready again.
+// A write the host refuses is a failed host, reported with a message naming
+// why and the time it was first seen, which later failures keep; a host that
+// writes again is ok again.
 func TestHostCheckReportsAWriteTheHostRefuses(t *testing.T) {
 	dir := t.TempDir()
 	// A regular file where a directory is checked: every write under it
@@ -38,16 +38,16 @@ func TestHostCheckReportsAWriteTheHostRefuses(t *testing.T) {
 	}
 	check := newHostCheck("pool-1", blocked)
 	first := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
-	condition, failed := check.condition(first)
-	if !failed || condition["status"] != "failed" {
-		t.Fatalf("condition = %#v, failed %t; want a failed host", condition, failed)
+	condition := check.condition(first)
+	if condition.Status != poolhealth.StatusFailed || condition.Healthy() {
+		t.Fatalf("condition = %#v, want a failed host", condition)
 	}
-	if reason, _ := condition["reason"].(string); !strings.Contains(reason, blocked) {
-		t.Fatalf("reason = %q, want it to name %s", reason, blocked)
+	if !strings.HasPrefix(condition.Message, "the pool's host cannot write its disk: ") || !strings.Contains(condition.Message, blocked) {
+		t.Fatalf("message = %q, want it to say the host cannot write and name %s", condition.Message, blocked)
 	}
-	condition, _ = check.condition(first.Add(time.Minute))
-	if condition["since"] != first.Format(time.RFC3339) {
-		t.Fatalf("since = %v, want the first failure, %s", condition["since"], first.Format(time.RFC3339))
+	condition = check.condition(first.Add(time.Minute))
+	if condition.Since == nil || !condition.Since.Equal(first) {
+		t.Fatalf("since = %v, want the first failure, %s", condition.Since, first)
 	}
 
 	if err := os.Remove(blocked); err != nil {
@@ -56,14 +56,14 @@ func TestHostCheckReportsAWriteTheHostRefuses(t *testing.T) {
 	if err := os.Mkdir(blocked, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if condition, failed := check.condition(first.Add(2 * time.Minute)); failed || condition["status"] != "ready" {
-		t.Fatalf("condition = %#v, failed %t; want the host ready once it writes again", condition, failed)
+	if condition := check.condition(first.Add(2 * time.Minute)); condition.Status != poolhealth.StatusOK {
+		t.Fatalf("condition = %#v, want the host ok once it writes again", condition)
 	}
 }
 
 // A report from a host that cannot write its disk takes no new sandbox, is
-// degraded, and says why in its host condition; the agent itself still
-// answers, so it is ready.
+// degraded, and says why in its own `host` health condition, apart from the
+// disk's; the agent itself still answers, so it is ready.
 func TestStatusReporterReportsAHostThatCannotWrite(t *testing.T) {
 	client := newRecordingStatusClient()
 	bootstrap, identity, logger := testReporterArgs()
@@ -88,14 +88,16 @@ func TestStatusReporterReportsAHostThatCannotWrite(t *testing.T) {
 	if !call.Ready || call.Schedulable || !call.Degraded {
 		t.Fatalf("report = ready %t schedulable %t degraded %t, want a ready pool, degraded and taking no sandbox", call.Ready, call.Schedulable, call.Degraded)
 	}
-	conditions, _ := call.Conditions.(map[string]any)
-	host, _ := conditions["host"].(map[string]any)
-	if host["status"] != "failed" || host["reason"] == "" || host["since"] == "" {
-		t.Fatalf("host condition = %#v, want a failed host with its reason and since", conditions["host"])
+	host, ok := poolhealth.Find(call.HealthConditions, poolhealth.TypeHost)
+	if !ok || host.Status != poolhealth.StatusFailed || host.Message == "" || host.Since == nil {
+		t.Fatalf("host condition = %#v, want a failed host with its message and since", host)
+	}
+	if disk, ok := poolhealth.Find(call.HealthConditions, poolhealth.TypeDisk); !ok || !disk.Healthy() {
+		t.Fatalf("disk condition = %#v, want its own condition, apart from the host's", disk)
 	}
 }
 
-// A host that writes reports a ready host condition on every report.
+// A host that writes reports an ok host condition on every report.
 func TestStatusReporterReportsAHostThatWrites(t *testing.T) {
 	client := newRecordingStatusClient()
 	bootstrap, identity, logger := testReporterArgs()
@@ -109,8 +111,7 @@ func TestStatusReporterReportsAHostThatWrites(t *testing.T) {
 
 	client.mu.Lock()
 	defer client.mu.Unlock()
-	conditions, _ := client.calls[0].Conditions.(map[string]any)
-	if host, _ := conditions["host"].(map[string]any); host["status"] != "ready" {
-		t.Fatalf("host condition = %#v, want a ready host", conditions["host"])
+	if host, ok := poolhealth.Find(client.calls[0].HealthConditions, poolhealth.TypeHost); !ok || host.Status != poolhealth.StatusOK {
+		t.Fatalf("host condition = %#v, want an ok host", host)
 	}
 }

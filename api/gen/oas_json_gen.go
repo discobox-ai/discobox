@@ -25646,9 +25646,13 @@ func (s *Pool) encodeFields(e *jx.Encoder) {
 		e.Bool(s.Schedulable)
 	}
 	{
-		if s.UnschedulableReason.Set {
-			e.FieldStart("unschedulableReason")
-			s.UnschedulableReason.Encode(e)
+		if s.HealthConditions != nil {
+			e.FieldStart("healthConditions")
+			e.ArrStart()
+			for _, elem := range s.HealthConditions {
+				elem.Encode(e)
+			}
+			e.ArrEnd()
 		}
 	}
 	{
@@ -25793,7 +25797,7 @@ var jsonFieldsNameOfPool = [48]string{
 	22: "health",
 	23: "ready",
 	24: "schedulable",
-	25: "unschedulableReason",
+	25: "healthConditions",
 	26: "degraded",
 	27: "hostCredential",
 	28: "provisionProgress",
@@ -26098,15 +26102,22 @@ func (s *Pool) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"schedulable\"")
 			}
-		case "unschedulableReason":
+		case "healthConditions":
 			if err := func() error {
-				s.UnschedulableReason.Reset()
-				if err := s.UnschedulableReason.Decode(d); err != nil {
+				s.HealthConditions = make([]PoolHealthCondition, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem PoolHealthCondition
+					if err := elem.Decode(d); err != nil {
+						return err
+					}
+					s.HealthConditions = append(s.HealthConditions, elem)
+					return nil
+				}); err != nil {
 					return err
 				}
 				return nil
 			}(); err != nil {
-				return errors.Wrap(err, "decode field \"unschedulableReason\"")
+				return errors.Wrap(err, "decode field \"healthConditions\"")
 			}
 		case "degraded":
 			requiredBitSet[3] |= 1 << 2
@@ -26949,6 +26960,153 @@ func (s PoolHealth) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *PoolHealth) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s *PoolHealthCondition) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields encodes fields.
+func (s *PoolHealthCondition) encodeFields(e *jx.Encoder) {
+	{
+		e.FieldStart("type")
+		e.Str(s.Type)
+	}
+	{
+		e.FieldStart("status")
+		e.Str(s.Status)
+	}
+	{
+		if s.Message.Set {
+			e.FieldStart("message")
+			s.Message.Encode(e)
+		}
+	}
+	{
+		if s.Since.Set {
+			e.FieldStart("since")
+			s.Since.Encode(e, json.EncodeDateTime)
+		}
+	}
+}
+
+var jsonFieldsNameOfPoolHealthCondition = [4]string{
+	0: "type",
+	1: "status",
+	2: "message",
+	3: "since",
+}
+
+// Decode decodes PoolHealthCondition from json.
+func (s *PoolHealthCondition) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode PoolHealthCondition to nil")
+	}
+	var requiredBitSet [1]uint8
+
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		switch string(k) {
+		case "type":
+			requiredBitSet[0] |= 1 << 0
+			if err := func() error {
+				v, err := d.Str()
+				s.Type = string(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"type\"")
+			}
+		case "status":
+			requiredBitSet[0] |= 1 << 1
+			if err := func() error {
+				v, err := d.Str()
+				s.Status = string(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"status\"")
+			}
+		case "message":
+			if err := func() error {
+				s.Message.Reset()
+				if err := s.Message.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"message\"")
+			}
+		case "since":
+			if err := func() error {
+				s.Since.Reset()
+				if err := s.Since.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"since\"")
+			}
+		default:
+			return errors.Errorf("unexpected field %q", k)
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode PoolHealthCondition")
+	}
+	// Validate required fields.
+	var failures []validate.FieldError
+	for i, mask := range [1]uint8{
+		0b00000011,
+	} {
+		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
+			// Mask only required fields and check equality to mask using XOR.
+			//
+			// If XOR result is not zero, result is not equal to expected, so some fields are missed.
+			// Bits of fields which would be set are actually bits of missed fields.
+			missed := bits.OnesCount8(result)
+			for bitN := 0; bitN < missed; bitN++ {
+				bitIdx := bits.TrailingZeros8(result)
+				fieldIdx := i*8 + bitIdx
+				var name string
+				if fieldIdx < len(jsonFieldsNameOfPoolHealthCondition) {
+					name = jsonFieldsNameOfPoolHealthCondition[fieldIdx]
+				} else {
+					name = strconv.Itoa(fieldIdx)
+				}
+				failures = append(failures, validate.FieldError{
+					Name:  name,
+					Error: validate.ErrFieldRequired,
+				})
+				// Reset bit.
+				result &^= 1 << bitIdx
+			}
+		}
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *PoolHealthCondition) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *PoolHealthCondition) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
@@ -61686,9 +61844,13 @@ func (s *UpdatePoolStatusBody) encodeFields(e *jx.Encoder) {
 		e.Bool(s.Schedulable)
 	}
 	{
-		if s.UnschedulableReason.Set {
-			e.FieldStart("unschedulableReason")
-			s.UnschedulableReason.Encode(e)
+		if s.HealthConditions != nil {
+			e.FieldStart("healthConditions")
+			e.ArrStart()
+			for _, elem := range s.HealthConditions {
+				elem.Encode(e)
+			}
+			e.ArrEnd()
 		}
 	}
 	{
@@ -61753,7 +61915,7 @@ var jsonFieldsNameOfUpdatePoolStatusBody = [20]string{
 	8:  "platform",
 	9:  "ready",
 	10: "schedulable",
-	11: "unschedulableReason",
+	11: "healthConditions",
 	12: "sentinelBodyPlaces",
 	13: "sentinelWebSocket",
 	14: "sentinelFormPlaces",
@@ -61896,15 +62058,22 @@ func (s *UpdatePoolStatusBody) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"schedulable\"")
 			}
-		case "unschedulableReason":
+		case "healthConditions":
 			if err := func() error {
-				s.UnschedulableReason.Reset()
-				if err := s.UnschedulableReason.Decode(d); err != nil {
+				s.HealthConditions = make([]PoolHealthCondition, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem PoolHealthCondition
+					if err := elem.Decode(d); err != nil {
+						return err
+					}
+					s.HealthConditions = append(s.HealthConditions, elem)
+					return nil
+				}); err != nil {
 					return err
 				}
 				return nil
 			}(); err != nil {
-				return errors.Wrap(err, "decode field \"unschedulableReason\"")
+				return errors.Wrap(err, "decode field \"healthConditions\"")
 			}
 		case "sentinelBodyPlaces":
 			if err := func() error {

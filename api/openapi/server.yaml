@@ -3671,9 +3671,11 @@ components:
                 schedulable:
                     description: Whether the pool accepts new sandboxes
                     type: boolean
-                unschedulableReason:
-                    description: Why the pool's agent takes no new sandboxes, when that is its own call, such as its disk being nearly full. A create on a ready pool that names one fails at once with it. Absent while the pool schedules, and from an agent that names no reason.
-                    type: string
+                healthConditions:
+                    description: What the pool's agent checked of its own host as of its last report, one condition per check, each with its own status and message. The agent derives schedulable from them. A create on a ready pool that is not schedulable fails at once with the messages of the conditions that are not ok. Shown only while the pool is ready and in service; absent from an agent that reports none.
+                    items:
+                        $ref: '#/components/schemas/PoolHealthCondition'
+                    type: array
                 degraded:
                     description: Whether the pool should be used only as fallback capacity
                     type: boolean
@@ -3698,7 +3700,7 @@ components:
                     format: int64
                     type: integer
                 conditions:
-                    description: 'Agent-reported condition details, for display. One is read: host, which says whether the pool''s host can write its own disk, {status: ready} or {status: failed, reason, since}; a failure that lasts has the pool restarted.'
+                    description: 'Agent-reported diagnostic details, including the sandboxEdge credential verdict. What the agent checked of its own host is healthConditions.'
                 resources:
                     additionalProperties: true
                     description: |
@@ -7194,10 +7196,12 @@ components:
                     type: boolean
                 schedulable:
                     type: boolean
-                unschedulableReason:
-                    description: "Why the agent reports the pool unschedulable, when that is its own call: today only its disk being nearly full. Sent with schedulable false; an agent from before reasons sends none."
-                    maxLength: 1000
-                    type: string
+                healthConditions:
+                    description: "What the agent checked of its own host, one condition per check: disk (nearly full, a hold) and host (cannot write its disk, a failure the server repairs). The agent derives schedulable from them. An agent from before health conditions sends none."
+                    items:
+                        $ref: '#/components/schemas/PoolHealthCondition'
+                    maxItems: 16
+                    type: array
                 sentinelBodyPlaces:
                     description: "The agent takes a sentinel route's body block, and its proxy swaps a sentinel at the body places it names. Declared on every report; an agent from before body places sends none, and is sent no route with a body block."
                     type: boolean
@@ -7414,6 +7418,30 @@ components:
                 machineToken:
                     description: The host also carries a credential its driver gives every machine that is not isolated (boxd's in-VM token, which acts on the org as the provider's user). discobox sets no expiry on it and never renews or revokes it.
                     type: boolean
+            type: object
+        PoolHealthCondition:
+            additionalProperties: false
+            description: One thing a pool's agent checked of its own host, as of one status report.
+            properties:
+                type:
+                    description: "What was checked: disk, the free space on the disk the pool's data is on, which holds the pool unschedulable while nearly full; or host, whether the host can write its disk, which fails the pool and has it repaired."
+                    maxLength: 64
+                    type: string
+                status:
+                    description: "ok; unknown, when it could not be measured, which does not keep the pool from scheduling; low, for a nearly full disk; or failed, for a host that cannot write."
+                    maxLength: 32
+                    type: string
+                message:
+                    description: What is wrong, in words for a person. Set on a condition that is not ok.
+                    maxLength: 1000
+                    type: string
+                since:
+                    description: When the condition entered its status, as the agent saw it.
+                    format: date-time
+                    type: string
+            required:
+                - type
+                - status
             type: object
         PoolProvisionProgress:
             additionalProperties: false

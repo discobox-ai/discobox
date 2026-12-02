@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pool-agent/createprotocol"
 
 	"github.com/discobox-ai/discobox/pkg/imagecache"
@@ -1003,13 +1004,17 @@ func TestInitialIncompatibleAgentUsesRecoveryInsteadOfBootstrapSilence(t *testin
 	lease.Release()
 }
 
-// heldPool is a ready pool whose agent reported it unschedulable, saying why.
+// heldPool is a ready pool whose agent reported it unschedulable, with a low
+// disk condition saying why; none when reason is empty.
 func heldPool(id, reason string) *model.Pool {
 	pool := activePool(id)
 	now := time.Now()
 	pool.StatusReportedAt = &now
 	pool.Schedulable = false
-	pool.UnschedulableReason = reason
+	pool.HealthConditions = []poolhealth.Condition{{Type: poolhealth.TypeHost, Status: poolhealth.StatusOK}}
+	if reason != "" {
+		pool.HealthConditions = append(pool.HealthConditions, poolhealth.Condition{Type: poolhealth.TypeDisk, Status: poolhealth.StatusLow, Message: reason, Since: &now})
+	}
 	return pool
 }
 
@@ -1081,7 +1086,7 @@ func TestHeldUnschedulableNeedsAReadyPoolWithAReason(t *testing.T) {
 	}
 	unsaid := heldPool("pool-1", "")
 	if err := heldUnschedulable(unsaid); err != nil {
-		t.Fatalf("held on a pool whose agent gave no reason = %v, want none", err)
+		t.Fatalf("held on a pool whose agent reports no condition that is not ok = %v, want none", err)
 	}
 	schedules := heldPool("pool-1", "the pool's disk is nearly full")
 	schedules.Schedulable = true
@@ -1119,5 +1124,19 @@ func TestPoolProviderCreateWaitsForAHeldPoolBeingReplaced(t *testing.T) {
 	defer cancel()
 	if _, _, err := provider.Create(ctx, sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{PoolID: "pool-1"}); err != nil {
 		t.Fatalf("create on a held pool being replaced = %v, want it to wait for the new pool", err)
+	}
+}
+
+// A pool held for two conditions at once, a host that cannot write and a
+// nearly full disk, is refused with both messages: each condition says its
+// own (ADR 26-11-26-003 §3), and placement does not tell them apart.
+func TestHeldUnschedulableNamesEveryConditionThatIsNotOK(t *testing.T) {
+	pool := heldPool("pool-1", "the pool's disk is nearly full")
+	since := time.Now()
+	pool.HealthConditions[0] = poolhealth.Condition{Type: poolhealth.TypeHost, Status: poolhealth.StatusFailed, Message: "the pool's host cannot write its disk: read-only file system", Since: &since}
+	var held *sandbox.PoolUnschedulable
+	if err := heldUnschedulable(pool); !errors.As(err, &held) ||
+		held.Reason != "the pool's host cannot write its disk: read-only file system; the pool's disk is nearly full" {
+		t.Fatalf("held = %v, want both conditions' messages, the host's first as reported", err)
 	}
 }

@@ -8,6 +8,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 )
 
 // hostCheckTimeout bounds one check of the host's disk. A disk that hangs a
@@ -58,25 +60,27 @@ func newHostCheck(poolID string, dirs ...string) *hostCheck {
 	return &hostCheck{dirs: unique, file: hostCheckFile(poolID), timeout: hostCheckTimeout}
 }
 
-// condition checks the host and answers the `host` condition a status report
-// carries, and whether the host failed: {status: ready}, or {status: failed,
-// reason, since}.
-func (c *hostCheck) condition(now time.Time) (map[string]any, bool) {
+// condition checks the host and answers the `host` health condition a status
+// report carries (ADR 26-11-26-003): ok, or failed with why and since the
+// first failing check of this run.
+func (c *hostCheck) condition(now time.Time) poolhealth.Condition {
 	err := c.check()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err == nil {
 		c.since = time.Time{}
-		return map[string]any{"status": "ready"}, false
+		return poolhealth.Condition{Type: poolhealth.TypeHost, Status: poolhealth.StatusOK}
 	}
 	if c.since.IsZero() {
-		c.since = now
+		c.since = now.UTC()
 	}
-	return map[string]any{
-		"status": "failed",
-		"reason": err.Error(),
-		"since":  c.since.UTC().Format(time.RFC3339),
-	}, true
+	since := c.since
+	return poolhealth.Condition{
+		Type:    poolhealth.TypeHost,
+		Status:  poolhealth.StatusFailed,
+		Message: "the pool's host cannot write its disk: " + err.Error(),
+		Since:   &since,
+	}
 }
 
 // check runs one check, or waits on the one still running, for at most the

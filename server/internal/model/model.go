@@ -23,6 +23,7 @@ import (
 	"github.com/discobox-ai/discobox/internal/originkey"
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/pkg/platform"
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
@@ -861,18 +862,20 @@ type Pool struct {
 	KeyType            string `gorm:"column:key_type;type:text;default:'ed25519'" json:"keyType,omitempty" doc:"Pool agent key type"`
 	Ready              bool   `gorm:"column:ready;not null;default:false" json:"ready" doc:"Whether the pool host is alive and healthy"`
 	Schedulable        bool   `gorm:"column:schedulable;not null;default:false" json:"schedulable" doc:"Whether the pool accepts new sandboxes"`
-	// UnschedulableReason is why the agent reports the pool unschedulable,
-	// when that is its own call: today only a nearly full disk (ADR
-	// 26-11-26-003 §3). Each heartbeat rewrites it, empty while the pool
-	// schedules. A stored one outlives an agent that stops reporting, so it
-	// is read only on a ready pool: placement's heldUnschedulable gates on
-	// IsReady, and services.PoolToAPI masks it as it masks Schedulable.
-	UnschedulableReason   string  `gorm:"column:unschedulable_reason;type:text;not null;default:''" json:"unschedulableReason,omitempty" doc:"Why the pool's agent takes no new sandboxes, when that is its own call"`
-	Degraded              bool    `gorm:"column:degraded;not null;default:false" json:"degraded" doc:"Whether the pool should be used only as fallback capacity"`
-	AvailableCPUVCPUs     float64 `gorm:"column:available_cpu_vcpus;not null;default:0" json:"availableCpuVcpus" doc:"Agent-reported available CPU capacity in vCPUs"`
-	AvailableMemoryBytes  int64   `gorm:"column:available_memory_bytes;not null;default:0" json:"availableMemoryBytes" doc:"Agent-reported available memory capacity in bytes"`
-	AvailableStorageBytes int64   `gorm:"column:available_storage_bytes;not null;default:0" json:"availableStorageBytes" doc:"Agent-reported available storage capacity in bytes"`
-	Conditions            RawJSON `gorm:"column:conditions;type:text" json:"conditions,omitempty" doc:"Agent-reported condition details, for display. One is read: host, which says whether the pool's host can write its own disk, {status: ready} or {status: failed, reason, since}; a failure that lasts has the pool restarted"`
+	// HealthConditions is what the agent checked of its own host as of its
+	// last report, one typed condition per check (ADR 26-11-26-003): `disk`
+	// (a hold) and `host` (a failure the reconciler repairs, ADR
+	// 26-12-01-798 §5). The agent derives Schedulable from them; the server
+	// never does. Each heartbeat rewrites them. Stored ones outlive an agent
+	// that stops reporting, so they are read only on a ready pool in
+	// service: placement's heldUnschedulable, and services.PoolToAPI, which
+	// masks them as it masks Schedulable. The repair reads HostFailure.
+	HealthConditions      []poolhealth.Condition `gorm:"column:health_conditions;type:text;serializer:json" json:"healthConditions,omitempty" doc:"What the pool's agent checked of its own host as of its last report"`
+	Degraded              bool                   `gorm:"column:degraded;not null;default:false" json:"degraded" doc:"Whether the pool should be used only as fallback capacity"`
+	AvailableCPUVCPUs     float64                `gorm:"column:available_cpu_vcpus;not null;default:0" json:"availableCpuVcpus" doc:"Agent-reported available CPU capacity in vCPUs"`
+	AvailableMemoryBytes  int64                  `gorm:"column:available_memory_bytes;not null;default:0" json:"availableMemoryBytes" doc:"Agent-reported available memory capacity in bytes"`
+	AvailableStorageBytes int64                  `gorm:"column:available_storage_bytes;not null;default:0" json:"availableStorageBytes" doc:"Agent-reported available storage capacity in bytes"`
+	Conditions            RawJSON                `gorm:"column:conditions;type:text" json:"conditions,omitempty" doc:"Agent-reported diagnostic details, including the sandboxEdge credential verdict. What the agent checked of its host is healthConditions"`
 	// ProvisionProgress is what the provider driver is doing to bring this host
 	// up, for a client whose sandbox is waiting for a pool to take it. Unlike
 	// Conditions it is not agent-reported: the phases it names — fetching a VM

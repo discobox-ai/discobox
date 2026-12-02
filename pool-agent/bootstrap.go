@@ -19,6 +19,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/controlplane"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/poolauth"
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pkg/wire"
 )
 
@@ -393,15 +394,17 @@ type StatusRequest struct {
 	FirstReport bool `json:"firstReport,omitempty"`
 	Ready       bool `json:"ready"`
 	Schedulable bool `json:"schedulable"`
-	// UnschedulableReason is why the agent reports the pool unschedulable,
-	// when it is its own call: today only a nearly full disk (ADR
-	// 26-11-26-003 §3). Empty while it schedules.
-	UnschedulableReason   string  `json:"unschedulableReason,omitempty"`
-	Degraded              bool    `json:"degraded"`
-	AvailableCPUVCPUs     float64 `json:"availableCpuVcpus"`
-	AvailableMemoryBytes  int64   `json:"availableMemoryBytes"`
-	AvailableStorageBytes int64   `json:"availableStorageBytes"`
-	Conditions            any     `json:"conditions,omitempty"`
+	// HealthConditions is what the agent checked of its own host, one typed
+	// condition per check, each with its own status and message (ADR
+	// 26-11-26-003). Schedulable is derived from them here; the server reads
+	// them only as signals: to repair a failed host, and to tell a create
+	// why the pool takes none.
+	HealthConditions      []poolhealth.Condition `json:"healthConditions,omitempty"`
+	Degraded              bool                   `json:"degraded"`
+	AvailableCPUVCPUs     float64                `json:"availableCpuVcpus"`
+	AvailableMemoryBytes  int64                  `json:"availableMemoryBytes"`
+	AvailableStorageBytes int64                  `json:"availableStorageBytes"`
+	Conditions            any                    `json:"conditions,omitempty"`
 }
 
 // SandboxState is one observation about one sandbox.

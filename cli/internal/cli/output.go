@@ -25,6 +25,7 @@ import (
 	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 	"github.com/discobox-ai/discobox/cli/internal/tui"
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 )
@@ -528,7 +529,10 @@ func (a *App) writePool(cmd *cobra.Command, pool *apimodel.Pool) error {
 		fmt.Fprintf(tw, "HOST CREDENTIAL\t%s\n", formatPoolHostCredential(credential, time.Now()))
 	}
 	fmt.Fprintf(tw, "UPDATED\t%s\n", formatTime(pool.UpdatedAt))
-	if message := poolMessage(*pool); message != "" {
+	for _, condition := range poolUnhealthyConditions(*pool) {
+		fmt.Fprintf(tw, "CONDITION\t%s\n", truncateTableValue(formatPoolHealthCondition(condition), 120))
+	}
+	if message := poolStateMessage(*pool); message != "" {
 		fmt.Fprintf(tw, "MESSAGE\t%s\n", truncateTableValue(message, 120))
 	}
 	summary, snapshots := poolSnapshotsSummary(*pool)
@@ -698,6 +702,19 @@ func formatPoolCapacity(pool apimodel.Pool) string {
 // would be narration of an operation in flight, and operations are not a thing
 // the control plane records (ADR 0017 §2).
 func poolMessage(pool apimodel.Pool) string {
+	if message := poolStateMessage(pool); message != "" {
+		return message
+	}
+	if unhealthy := poolUnhealthyConditions(pool); len(unhealthy) > 0 {
+		c := unhealthy[0]
+		return terminalSafe(poolhealth.Text(c.Type, c.Status, c.Message.Or("")))
+	}
+	return ""
+}
+
+// poolStateMessage is the pool's own error, or that it is not up yet: what
+// poolMessage says before any health condition its agent reports.
+func poolStateMessage(pool apimodel.Pool) string {
 	if message, ok := pool.ErrorMessage.Get(); ok && strings.TrimSpace(message) != "" {
 		return message
 	}
@@ -707,11 +724,34 @@ func poolMessage(pool apimodel.Pool) string {
 		}
 		return string(sandboxcreate.StepWaitingForPool)
 	}
-	if pool.Ready && !pool.Schedulable {
-		// The agent's own words: printed as text, never as terminal control.
-		return terminalSafe(pool.UnschedulableReason.Or(""))
-	}
 	return ""
+}
+
+// poolUnhealthyConditions is the health conditions the pool's agent reports
+// that keep it from taking boxes (ADR 26-11-26-003): each says its own
+// message. Ok and unmeasured ones are left out.
+func poolUnhealthyConditions(pool apimodel.Pool) []apimodel.PoolHealthCondition {
+	var out []apimodel.PoolHealthCondition
+	for _, c := range pool.HealthConditions {
+		if !poolhealth.HealthyStatus(c.Status) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// formatPoolHealthCondition is one condition as `pool get` prints it: its
+// type and status, since when, and its message. The agent's words are
+// printed as text, never as terminal control.
+func formatPoolHealthCondition(c apimodel.PoolHealthCondition) string {
+	head := terminalSafe(c.Type + " " + c.Status)
+	if since, ok := c.Since.Get(); ok {
+		head += " since " + formatTime(since)
+	}
+	if message := c.Message.Or(""); message != "" {
+		return head + ": " + terminalSafe(message)
+	}
+	return head
 }
 
 func (a *App) writeSecret(cmd *cobra.Command, secret *apimodel.Secret) error {
