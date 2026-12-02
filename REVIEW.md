@@ -339,6 +339,11 @@ Global review expectations:
   overwrite the failure evidence it is meant to preserve. Adoption tests use a
   sandbox-created child and assert a nonempty creator: comparing absent
   creator IDs cannot detect a regression that clears one.
+- The UX smoke run's builder choice is pinned twice: in `test/ux-smoke/run.py`
+  and in its unit test, `test/ux-smoke/test_runner.py`, which fakes every
+  command the choice runs. `ci:ux-smoke` runs the unit test first, so a change
+  to how the smoke picks or prepares its builder changes the fake in the same
+  change, or CI fails before the smoke starts.
 - A restart regression proving a running terminal program survived checks its
   process state, such as a nonce kept only in its shell's memory. Terminal IDs
   survive an in-place relaunch, so an unchanged ID and running status cannot

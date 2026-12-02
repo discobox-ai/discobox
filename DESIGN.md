@@ -556,18 +556,25 @@ Dockerfile verification reuses the Taskfile build recipes with test-only tags,
 so checking a Dockerfile cannot move the watcher-owned `:local` tags underneath
 a running development server.
 
-In local-build mode (the Linux default), the watcher exports OCI bundles with
-the host daemon's own builder when the daemon keeps images in containerd's
-store, which is what lets that builder export a layout; only on the classic
-store does it prepare `buildx:builder`, a docker-container builder, and select
-it for them. The host's own is preferred because it runs each step through the
-daemon's runtime, which in a discobox carries the proxy and its CA into the
-step (ADR 0020); a docker-container builder runs steps with its own and has no
-way out of the box. The two images retain the host Docker builder and their
-local parent image. macOS and Windows default to describing builds for the
-pool and do not initialize or require host Docker; there the server builds
-the images on a pool's daemon, and the bundles too, saving each bundle as the
-layout it serves pools from (`server/internal/devbundles`).
+Every local buildx build takes its builder from `buildx:local-builder`: the
+watcher's OCI bundle exports in local-build mode (the Linux default),
+`test:darwin-bundles`, `vm:build`/`vm:build-kernel`, and the UX smoke run. It
+picks the host daemon's own builder when the daemon keeps images in
+containerd's store, which is what lets that builder export a layout and build
+for several platforms; only on the classic store does it pick the
+docker-container builder it is given (`BUILDX_BUILDER`), which its caller then
+prepares: `buildx:builder` for the Taskfile's builds and the watcher, the smoke
+run its own run-scoped one. Choosing only reads Docker's state, so the watcher
+bounds it as a probe; preparing is builder setup. The host's own is preferred
+because it runs each step through the daemon's runtime, which in a discobox
+carries the proxy and its CA into the step (ADR 0020); a docker-container
+builder runs steps with its own and has no way out of the box. Only the
+release's emulated fallbacks, for a machine without depot, build on the
+docker-container builder directly. The two images retain the host Docker
+builder and their local parent image. macOS and Windows default to describing
+builds for the pool and do not initialize or require host Docker; there the
+server builds the images on a pool's daemon, and the bundles too, saving each
+bundle as the layout it serves pools from (`server/internal/devbundles`).
 `DISCOBOX_DEV_DOCKER_IMAGE_BUILD` overrides the platform's mode.
 
 The pool VM guest — the kernel, initrd, and root filesystem a VM-backed pool
