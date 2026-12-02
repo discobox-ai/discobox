@@ -536,3 +536,10 @@
   is the box's whole use of the credential, in every variable
   (`bindingplan.Use`): worded by the asked variable, it hid that a binding
   of the same secret in another variable goes.
+- **A poll that returned nothing for a server is not that server saying
+  "none".** `pollEveryServer` drops a server's last answer when a read fails,
+  so a beat can come back short. Anything that compares one beat with the
+  last (the bell's `attention.Seen`, a dismissal) must not take what went
+  missing as gone and what comes back as new: the bell rang again for every
+  request on a server that missed a beat until it remembered what it had
+  seen.
