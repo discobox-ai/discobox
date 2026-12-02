@@ -826,6 +826,7 @@ func (d *apiDataSource) listHere(ctx context.Context, focus string) ([]tui.Sandb
 		out = append(out, toTUISandbox(sb, hostID))
 	}
 	d.refreshHarnessChanges(ctx, out, read)
+	d.attachLoginPlans(ctx, out)
 	return out, nil
 }
 
@@ -952,6 +953,37 @@ func (d *apiDataSource) readSandbox(ctx context.Context, id string) (*apimodel.S
 		return nil, err
 	}
 	return sb, nil
+}
+
+// attachLoginPlans adds to each discobox the plan windows of its logins, as
+// their secrets hold them: the account's newest, whichever discobox's response
+// reported them. One secret listing serves every row, and only when a row
+// names a login. A listing that fails leaves the plans out this beat.
+func (d *apiDataSource) attachLoginPlans(ctx context.Context, sandboxes []tui.Sandbox) {
+	if !slices.ContainsFunc(sandboxes, func(sb tui.Sandbox) bool { return len(sb.Tokens.LoginIDs) > 0 }) {
+		return
+	}
+	res, err := d.client.ListSecrets(ctx, apiclientgen.ListSecretsParams{ProjectId: d.projectID})
+	if err != nil {
+		return
+	}
+	body, err := expectResponse[apimodel.ListSecretsBody](res)
+	if err != nil {
+		return
+	}
+	plans := map[string]tui.SecretPlan{}
+	for _, secret := range body.GetSecrets() {
+		if plan, ok := tuiSecretPlan(secret); ok {
+			plans[secret.ID] = plan
+		}
+	}
+	for i := range sandboxes {
+		for _, id := range sandboxes[i].Tokens.LoginIDs {
+			if plan, ok := plans[id]; ok {
+				sandboxes[i].Tokens.Plans = append(sandboxes[i].Tokens.Plans, plan)
+			}
+		}
+	}
 }
 
 // Resources is what Discobox has on this machine and what it is using of it.
@@ -1089,6 +1121,21 @@ func toTUIUsage(sb apimodel.Sandbox) tui.Usage {
 	return usage
 }
 
+// toTUITokens is a discobox's model tokens for its row and banner, unknown
+// until a pool has reported a count.
+func toTUITokens(sb apimodel.Sandbox) tui.Tokens {
+	usage, ok := sandboxModelUsage(sb)
+	if !ok {
+		return tui.Tokens{}
+	}
+	tokens := tui.Tokens{Known: true, Total: tokenTotals(usage.Total), LoginIDs: usage.PlanSecretIds}
+	if task, ok := usage.Task.Get(); ok {
+		counts := tokenTotals(task.Total)
+		tokens.Task = &counts
+	}
+	return tokens
+}
+
 // percentOf rounds a share to whole percent and clamps it to 0..100. A rate
 // sampled a moment apart from its denominator can exceed it slightly, and a
 // row reading "103%" is a measurement artifact rather than a finding.
@@ -1177,6 +1224,7 @@ func toTUISandbox(sb apimodel.Sandbox, hostID string) tui.Sandbox {
 	}
 	row.ImageUnavailable = sb.Runtime.ErrorReason.Or("") == apiclientgen.SandboxRuntimeErrorReasonImageUnavailable
 	row.Usage = toTUIUsage(sb)
+	row.Tokens = toTUITokens(sb)
 	if source, ok := sb.Config.Source.Get(); ok {
 		// What the run options offer to cut a new discobox from, spelled the
 		// way SOURCE takes it. A remote source is the URL the discobox clones; a
