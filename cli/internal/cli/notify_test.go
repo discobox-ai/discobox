@@ -165,10 +165,17 @@ func TestASecondNotifierRefusesToStart(t *testing.T) {
 	setHome(t, t.TempDir())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// The first notifier asks for the stream only once it holds the lock, so
+	// the second is started after that: started at once, either could win.
+	streaming := make(chan struct{}, 1)
 	srv := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasSuffix(r.URL.Path, "/events") {
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.(http.Flusher).Flush()
+			select {
+			case streaming <- struct{}{}:
+			default:
+			}
 			<-r.Context().Done()
 			return
 		}
@@ -182,22 +189,23 @@ func TestASecondNotifierRefusesToStart(t *testing.T) {
 	first.SetErr(&bytes.Buffer{})
 	done := make(chan error, 1)
 	go func() { done <- first.ExecuteContext(ctx) }()
+	select {
+	case <-streaming:
+	case err := <-done:
+		t.Fatalf("first notifier ended before following: %v", err)
+	case <-time.After(30 * time.Second):
+		t.Fatal("first notifier never asked for the stream")
+	}
 
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		second := NewRootCommand()
-		second.SetArgs([]string{"--server", srv.URL, "--project", "proj_1", "notify"})
-		second.SetOut(&bytes.Buffer{})
-		second.SetErr(&bytes.Buffer{})
-		short, stop := context.WithTimeout(ctx, 200*time.Millisecond)
-		err := second.ExecuteContext(short)
-		stop()
-		if err != nil && strings.Contains(err.Error(), "already running") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("second notifier: %v, want it refused while the first runs", err)
-		}
+	second := NewRootCommand()
+	second.SetArgs([]string{"--server", srv.URL, "--project", "proj_1", "notify"})
+	second.SetOut(&bytes.Buffer{})
+	second.SetErr(&bytes.Buffer{})
+	short, stop := context.WithTimeout(ctx, 10*time.Second)
+	err := second.ExecuteContext(short)
+	stop()
+	if err == nil || !strings.Contains(err.Error(), "already running") {
+		t.Fatalf("second notifier: %v, want it refused while the first runs", err)
 	}
 	cancel()
 	if err := <-done; err != nil {
