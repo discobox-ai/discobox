@@ -7010,9 +7010,11 @@ UNTIL is one of:
   finished         the agent ended its turn
   idle[=DURATION]  no output or input for DURATION (default 5s)
   exit             the terminal's program exited
-  HOOK             a harness hook, such as Stop or Notification (hook:NAME
-                   for a hook named like one of the words above; a word a
-                   letter or two from one of them is refused as a typo)
+  HOOK             a hook the discobox's harness publishes, such as Stop or
+                   Notification; a word a letter or two from one of the
+                   words above is refused as a typo
+  hook:NAME        any hook, unchecked: one named like a word above, or one
+                   something other than the harness publishes
 
 blocked and finished are what the agent reports of itself, and a discobox
 tagged needs-input or blocked whose agent ended its turn is also blocked, with

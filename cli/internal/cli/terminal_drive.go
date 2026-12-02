@@ -233,7 +233,10 @@ screen yet: capture says so on stderr and exits 124, without waiting for it.`,
 
 // waitUntil is what `wait --until` asked for, as the wait route takes it.
 type waitUntil struct {
-	hooks   []string
+	hooks []string
+	// bare are the hooks named by a bare word, which the box's harness must
+	// publish; one written hook:NAME is not checked (ADR 26-12-01-879 §3).
+	bare    []string
 	program []apimodel.SandboxExecWaitProgramState
 	quiet   time.Duration
 	exit    bool
@@ -248,9 +251,10 @@ var blockedKinds = []string{
 }
 
 // parseWaitUntil reads each --until: blocked[:KIND], finished, idle[=DURATION],
-// exit, or a hook by name, hook:NAME for one named like a keyword
-// (ADR 26-11-04-204 §3). A word that looks like a misspelled keyword is
-// refused rather than waited on as a hook (nearWaitKeyword).
+// exit, or a hook by name, hook:NAME for one named like a keyword or one the
+// box's harness does not publish (ADR 26-11-04-204 §3, ADR 26-12-01-879 §3).
+// A word that looks like a misspelled keyword is refused rather than waited
+// on as a hook (nearWaitKeyword).
 func parseWaitUntil(values []string) (waitUntil, error) {
 	var until waitUntil
 	if len(values) == 0 {
@@ -303,6 +307,7 @@ func parseWaitUntil(values []string) (waitUntil, error) {
 				return until, fmt.Errorf("unknown --until %q; did you mean %q? (hook:%s for a hook of that name)", value, suggestion, value)
 			}
 			until.hooks = append(until.hooks, value)
+			until.bare = append(until.bare, value)
 		}
 	}
 	return until, nil
@@ -387,9 +392,11 @@ UNTIL is one of:
   finished         the agent ended its turn
   idle[=DURATION]  no output or input for DURATION (default 5s)
   exit             the terminal's program exited
-  HOOK             a harness hook, such as Stop or Notification (hook:NAME
-                   for a hook named like one of the words above; a word a
-                   letter or two from one of them is refused as a typo)
+  HOOK             a hook the discobox's harness publishes, such as Stop or
+                   Notification; a word a letter or two from one of the
+                   words above is refused as a typo
+  hook:NAME        any hook, unchecked: one named like a word above, or one
+                   something other than the harness publishes
 
 blocked and finished are what the agent reports of itself, and a discobox
 tagged needs-input or blocked whose agent ended its turn is also blocked, with
@@ -421,6 +428,9 @@ whose start fails ends the wait with why. wait never starts a stopped one.`,
 			if err != nil {
 				return err
 			}
+			if err := checkHarnessHooks(cmd.Context(), api, projectID, sandboxID, until.bare); err != nil {
+				return err
+			}
 			// A --for given, even 0s, is a limit: 0s makes one call of the
 			// route (its shortest, 1s) and then gives up. Only leaving --for
 			// out waits without one.
@@ -450,6 +460,53 @@ whose start fails ends the wait with why. wait never starts a stopped one.`,
 	cmd.Flags().DurationVar(&limit, "for", 0, "give up after `DURATION`")
 	cmd.Flags().StringVar(&after, "after", "", "count only what happens after resume `POINT`")
 	return cmd
+}
+
+// checkHarnessHooks refuses a hook named by a bare --until word that the
+// box's harness does not publish, by its own name or its canonical one, so
+// a typo or a hook the shell harness never sends fails now rather than at
+// --for (ADR 26-12-01-879 §3). The list is the box's harness's, whatever the
+// terminal: its wiring is box-wide. A harness whose bundle declares no list is
+// not checked, and hook:NAME never reaches here.
+func checkHarnessHooks(ctx context.Context, api *apiclientgen.Client, projectID, sandboxID string, hooks []string) error {
+	if len(hooks) == 0 {
+		return nil
+	}
+	res, err := api.GetSandbox(ctx, apiclientgen.GetSandboxParams{ProjectId: projectID, SandboxId: sandboxID})
+	if err != nil {
+		return err
+	}
+	sandbox, err := expectResponse[apimodel.Sandbox](res)
+	if err != nil {
+		return err
+	}
+	config, ok := sandbox.HarnessConfig.Get()
+	if !ok {
+		return nil
+	}
+	declared, ok := config.HookEvents.Get()
+	if !ok {
+		return nil
+	}
+	for _, hook := range hooks {
+		if slices.ContainsFunc(declared, func(event apimodel.HarnessHookEvent) bool {
+			return event.Name == hook || event.CanonicalName.Or("") == hook
+		}) {
+			continue
+		}
+		harnessName := cmp.Or(config.Name, config.Slug)
+		if len(declared) == 0 {
+			return fmt.Errorf("--until %s: this discobox's harness, %s, publishes no hooks; wait on finished, blocked, idle or exit, or write hook:%s for a hook something else in the discobox publishes",
+				terminalSafe(hook), terminalSafe(harnessName), terminalSafe(hook))
+		}
+		names := make([]string, 0, len(declared))
+		for _, event := range declared {
+			names = append(names, event.Name)
+		}
+		return fmt.Errorf("--until %s: this discobox's harness, %s, publishes no hook by that name; it publishes %s. Write hook:%s for a hook something else in the discobox publishes",
+			terminalSafe(hook), terminalSafe(harnessName), terminalSafe(strings.Join(names, ", ")), terminalSafe(hook))
+	}
+	return nil
 }
 
 // waitTerminal waits on the terminal until something in until holds or the
