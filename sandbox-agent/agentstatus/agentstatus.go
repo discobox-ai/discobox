@@ -16,6 +16,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/programstatus"
 	"github.com/discobox-ai/discobox/sandbox-agent/ports"
 	"github.com/discobox-ai/discobox/sandbox-agent/resources"
+	"github.com/discobox-ai/discobox/sandbox-agent/sourceconverge"
 )
 
 // GitSourceStatus is the observed git state of one mounted source.
@@ -42,6 +43,12 @@ type GitSourceStatus struct {
 	DiffFiles   int    `json:"diffFiles"`
 	DiffAdded   int    `json:"diffAdded"`
 	DiffDeleted int    `json:"diffDeleted"`
+
+	// UninitializedSubmodules is each submodule the source's materialization
+	// left uninitialised and that still is, with why (ADR 26-12-01-215 §4).
+	// Clean is git's answer, which counts an uninitialised submodule as
+	// clean; a reader that shows a source as clean reads this beside it.
+	UninitializedSubmodules []sourceconverge.UninitializedSubmodule `json:"uninitializedSubmodules,omitempty"`
 }
 
 // SessionStatus is the observed record of one harness terminal.

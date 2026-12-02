@@ -12,6 +12,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
+	"github.com/discobox-ai/discobox/sandbox-agent/sourceconverge"
 )
 
 const (
@@ -59,6 +60,7 @@ func gitStatusForSource(ctx context.Context, source sandboxconfig.Source, user *
 	status.Truncated = truncated
 	status.Branch, status.HeadCommit, status.Ahead, status.Behind = parseBranchHeader(output)
 	status.Clean = !hasFileChanges(output)
+	status.UninitializedSubmodules = sourceconverge.UninitializedSubmodules(source.Target)
 	// The diff stat lets a listing show what a sandbox has changed without
 	// running git from outside — the point of reporting status at all. A base
 	// the repository does not have (or a failure of any kind) drops the stat,

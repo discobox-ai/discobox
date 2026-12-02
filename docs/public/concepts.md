@@ -14,9 +14,12 @@ among parallel tasks.
 `discobox run SOURCE [PROMPT...]` creates a box. A source can be a local
 repository, a repository URL or `OWNER/REPO`. A local source starts at the
 checked-out commit. Uncommitted changes come along only with
-`--include-dirty`, and they arrive in the box still uncommitted. `-i` adds
-more sources. Given a directory that is not a Git repository, run asks at a
-terminal whether to copy it. Without a terminal, run copies it without asking.
+`--include-dirty`, and they arrive in the box still uncommitted. Checked-out
+submodules in a local source arrive at the commits the source records.
+`discobox run` names any submodule that arrives empty because it was
+left unchecked out. `-i` adds more sources. Given a directory that is not a
+Git repository, run asks at a terminal whether to copy it. Without a terminal,
+run copies it without asking.
 
 The box fetches its source through a read-only origin. Your host's files
 stay separate. `discobox push BOX` delivers your local commits into an
