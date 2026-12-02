@@ -225,7 +225,7 @@ func (a *App) readSandboxEvents(ctx context.Context, projectID, cursor string, o
 		}
 		return false, &sandboxEventsRefused{message: message}
 	}
-	return true, sse.Read(resp.Body, onField, func(id, event, data string) error {
+	return true, sse.Read(resp.Body, 1<<20, onField, func(id, event, data string) error {
 		decoded := sandboxEvent{ID: id, Event: event}
 		if data != "" {
 			if err := json.Unmarshal([]byte(data), &decoded.Data); err != nil {
