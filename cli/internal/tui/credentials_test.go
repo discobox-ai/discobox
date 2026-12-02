@@ -2,6 +2,7 @@ package tui
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -425,6 +426,65 @@ func TestTheBandMovesTheChromeItPushesDown(t *testing.T) {
 		}
 		if _, _, ok := m.tabAt(m.width/2+4, tabRowBefore+1); !ok {
 			t.Fatal("the tab strip does not answer on the row it moved to")
+		}
+	})
+}
+
+// A short window has both ends of the terminal in view at once, so the band is
+// drawn once, under the header, and costs the panes one row rather than two —
+// and the hit test, recorded as the band is drawn, answers only where it is.
+func TestAShortWindowDrawsTheBandOnlyAtTheTop(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ds := newFakeSource(testSandboxes()...)
+		d, m, _ := openWorkspace(t, ds, "enter")
+		d.dispatch(tea.WindowSizeMsg{Width: m.screenWidth, Height: bannerBothMinHeight - 1})
+		d.wait("the short window", func() bool { return m.height == bannerBothMinHeight-1 })
+
+		rowsBefore := m.paneRows()
+		_, originBefore := m.paneOrigin(m.terminals.visible())
+
+		ds.mu.Lock()
+		ds.requests = []CredentialRequest{waitingRequest()}
+		ds.mu.Unlock()
+		d.dispatch(tickMsg{})
+		d.wait("the banner drawn", func() bool { return m.banner.live })
+
+		lines := frame(m)
+		if len(lines) != m.height {
+			t.Fatalf("frame = %d rows with the band up, want the window's %d", len(lines), m.height)
+		}
+		if m.paneRows() != rowsBefore-1 {
+			t.Fatalf("paneRows = %d, want one fewer than %d: the band is drawn once", m.paneRows(), rowsBefore)
+		}
+		if _, origin := m.paneOrigin(m.terminals.visible()); origin != originBefore+1 {
+			t.Fatalf("pane origin = %d, want one below %d", origin, originBefore)
+		}
+		if !slices.Equal(m.banner.rows, []int{1}) {
+			t.Fatalf("banner rows = %v, want only the one under the header", m.banner.rows)
+		}
+		var drawn int
+		for _, line := range lines {
+			if strings.Contains(line, "credential request") {
+				drawn++
+			}
+		}
+		if drawn != 1 {
+			t.Fatalf("the band is on %d rows of the frame, want 1:\n%s", drawn, strings.Join(lines, "\n"))
+		}
+		x := m.banner.start + 1
+		if m.bannerAt(x, len(lines)-2) {
+			t.Fatal("the row above the keys answers as the band, which is not drawn there")
+		}
+
+		// Grown past the threshold, the lower copy comes back and takes its row.
+		d.dispatch(tea.WindowSizeMsg{Width: m.screenWidth, Height: bannerBothMinHeight})
+		d.wait("the lower band", func() bool { return len(m.banner.rows) == 2 })
+		if m.paneRows() != bannerBothMinHeight-4-2 {
+			t.Fatalf("paneRows = %d at %d rows, want both bands taken off", m.paneRows(), bannerBothMinHeight)
+		}
+		if got := m.banner.rows[1]; got != len(frame(m))-2 {
+			t.Fatalf("the lower band is on row %d, want just above the keys", got)
 		}
 	})
 }

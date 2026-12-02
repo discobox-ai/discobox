@@ -1463,7 +1463,7 @@ func wheelLines(wheel tea.MouseWheelMsg) int {
 
 // paneRows is the body rows the workspace has for its boxes: the window less
 // the header, the box's own two edges, and the message and keys rows under
-// them — less what the credential band costs when there is one, which is two
+// them — less what the credential band costs when there is one (bannerCost),
 // rows taken from the panes rather than added to the frame.
 //
 // Every row it counts is either above the boxes, where bannerTop moves them
@@ -1546,12 +1546,12 @@ func (m *Model) paneOrigin(p *pane) (x, y int) {
 		return 0, 0
 	}
 	// The credential band's top row sits between the header and the boxes, so
-	// the grids start a row lower while it is up — one row, not two: the band
-	// below the boxes takes a row from their height and nothing from where
-	// they begin. This is the one place that answers where a pane's first cell
-	// is: the hardware cursor is placed through it and every mouse event is
-	// translated through it, so an offset applied anywhere else would move one
-	// and not the other.
+	// the grids start a row lower while it is up — one row, never two: the
+	// band below the boxes, when it is drawn, takes a row from their height
+	// and nothing from where they begin. This is the one place that answers
+	// where a pane's first cell is: the hardware cursor is placed through it
+	// and every mouse event is translated through it, so an offset applied
+	// anywhere else would move one and not the other.
 	top := 2 + m.bannerTop()
 	if p != nil && !m.hasScreen(p) && m.shells.index(p) >= 0 {
 		// A shell tab: its box starts where the terminals' box ends, or at the
@@ -1590,9 +1590,9 @@ func (m *Model) viewPaneWindow() string {
 	}
 	// A credential request waiting on this discobox — or a refused credential
 	// to replace, or a harness change to save — gets a band of its own under
-	// the header *and* one
-	// above the keys. Whichever it is, the one thing this screen has to do is say so
-	// — on a screen that is mostly terminal, whichever end of it you are
+	// the header and, on a window tall enough (bannerBottom), one above the
+	// keys. Whichever it is, the one thing this screen has to do is say so —
+	// on a screen that is mostly terminal, whichever end of it you are
 	// reading. Both are rows the workspace only has while there is something
 	// to say, so nothing is spent on either the rest of the time. See
 	// banner.go.
@@ -1649,15 +1649,18 @@ func (m *Model) viewPaneWindow() string {
 	}
 	rows = append(rows, bodyRows...)
 	if banner != "" {
-		rows = append(rows, bannerIndent+banner+pad+" ")
 		// The whole band is the target, not the words in it: a bar this size
 		// that only answered on its text would be a bar that mostly does
-		// nothing. Both rows are recorded here, as they are drawn, rather than
+		// nothing. Its rows are recorded here, as they are drawn, rather than
 		// where they ought to be — the index into these rows *is* the screen
 		// row, so a band that moved would take its hit test with it.
 		// The kind was recorded when the bar was composed; this fills in
 		// where it landed.
-		m.banner.rows = []int{1, len(rows) - 1}
+		m.banner.rows = []int{1}
+		if m.bannerBottom() > 0 {
+			rows = append(rows, bannerIndent+banner+pad+" ")
+			m.banner.rows = append(m.banner.rows, len(rows)-1)
+		}
 		m.banner.start, m.banner.end = 0, max(m.width-1, 0)
 		m.banner.closeStart += lipgloss.Width(bannerIndent)
 		m.banner.closeEnd += lipgloss.Width(bannerIndent)
