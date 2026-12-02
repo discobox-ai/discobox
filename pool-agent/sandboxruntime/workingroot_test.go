@@ -25,7 +25,11 @@ type fakeArchiveDaemon struct {
 	layers map[string][]byte
 	// mounts are each container's Docker mount destinations.
 	mounts map[string][]string
-	puts   []archivePut
+	// dead are containers a removal began on and something cut short. One
+	// whose layer is nil had it released: Docker still lists it, dead, and
+	// fails a read of its filesystem.
+	dead map[string]bool
+	puts []archivePut
 }
 
 type archivePut struct {
@@ -47,6 +51,7 @@ func (d *fakeArchiveDaemon) runtime(t *testing.T) *DockerSandboxRuntime {
 			d.mu.Lock()
 			_, ok := d.layers[id]
 			mounts := d.mounts[id]
+			dead := d.dead[id]
 			d.mu.Unlock()
 			w.Header().Set("Content-Type", "application/json")
 			if !ok {
@@ -58,7 +63,11 @@ func (d *fakeArchiveDaemon) runtime(t *testing.T) *DockerSandboxRuntime {
 			for _, m := range mounts {
 				list = append(list, `{"Type":"bind","Source":"/host`+m+`","Destination":"`+m+`"}`)
 			}
-			_, _ = w.Write([]byte(`{"Id":"` + id + `","Mounts":[` + strings.Join(list, ",") + `]}`))
+			state := `{"Status":"running","Running":true}`
+			if dead {
+				state = `{"Status":"dead","Dead":true}`
+			}
+			_, _ = w.Write([]byte(`{"Id":"` + id + `","State":` + state + `,"Mounts":[` + strings.Join(list, ",") + `]}`))
 			return
 		}
 		if len(parts) < 3 || parts[len(parts)-1] != "archive" {
@@ -70,6 +79,12 @@ func (d *fakeArchiveDaemon) runtime(t *testing.T) *DockerSandboxRuntime {
 		defer d.mu.Unlock()
 		switch r.Method {
 		case http.MethodGet:
+			if d.dead[id] && d.layers[id] == nil {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"message":"RWLayer of container ` + id + ` is unexpectedly nil"}`))
+				return
+			}
 			layer, ok := d.layers[id]
 			if !ok {
 				w.Header().Set("Content-Type", "application/json")
@@ -221,6 +236,41 @@ func TestAWorkingRootUnderADockerMountIsNotStashed(t *testing.T) {
 	}
 	if _, err := os.Stat(r.workingRootStashPath("sbx_1")); !os.IsNotExist(err) {
 		t.Fatalf("a stash was written (%v), want none for a mounted working root", err)
+	}
+}
+
+// A container whose removal a daemon restart cut short is left dead with no
+// writable layer: there is nothing in it to keep, and reading it fails. An
+// archive or rebuild retried after the restart must go on to remove it, not
+// fail on the read every time.
+func TestADeadContainerWithNoLayerHasNothingToStash(t *testing.T) {
+	daemon := &fakeArchiveDaemon{
+		layers: map[string][]byte{"ctr_dead": nil},
+		dead:   map[string]bool{"ctr_dead": true},
+	}
+	r := daemon.runtime(t)
+	if err := r.stashWorkingRoot(context.Background(), "sbx_1", "ctr_dead"); err != nil {
+		t.Fatalf("stashWorkingRoot of a dead container with no layer: %v, want nothing to stash", err)
+	}
+	if _, err := os.Stat(r.workingRootStashPath("sbx_1")); !os.IsNotExist(err) {
+		t.Fatalf("a stash was written (%v), want none", err)
+	}
+}
+
+// A removal whose layer release failed leaves the container dead with its
+// layer: Docker gives the layer back. Dead is not gone, so what the layer holds
+// at the working root is still kept before the next removal.
+func TestADeadContainerWithItsLayerIsStashed(t *testing.T) {
+	daemon := &fakeArchiveDaemon{
+		layers: map[string][]byte{"ctr_dead": workingRootArchive(t, map[string]string{"notes.txt": "kept"})},
+		dead:   map[string]bool{"ctr_dead": true},
+	}
+	r := daemon.runtime(t)
+	if err := r.stashWorkingRoot(context.Background(), "sbx_1", "ctr_dead"); err != nil {
+		t.Fatalf("stashWorkingRoot of a dead container with its layer: %v", err)
+	}
+	if _, err := os.Stat(r.workingRootStashPath("sbx_1")); err != nil {
+		t.Fatalf("no stash was written (%v), want the layer's working root kept", err)
 	}
 }
 
