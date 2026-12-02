@@ -3108,8 +3108,8 @@ The one exception is a raw binding's, on a route outside the protocol (below).
   it. A delegate part names no variable.
 - **The environment verb** (`Environment`) answers with every variable a
   credential is delivered in for the certificate's sandbox, and the sentinel
-  in each, so a process started before a grant takes up the new variable
-  (`discobox-access env`). It reads SecretsFile's `environment`, which
+  in each (a raw binding's file path, below), so a process started before a
+  grant takes up the new variable (`discobox-access env`). It reads SecretsFile's `environment`, which
   `sandboxruntime` writes (`SetSandboxEnvironment`, by
   `publishCredentialEnvironment`) whenever it records a sandbox's secret
   environment — on create and on every update that carries one — less the
@@ -3131,8 +3131,13 @@ The one exception is a raw binding's, on a route outside the protocol (below).
   plane by the sentinel (`secretResolver.ResolveRaw`,
   `/pool-agent/{poolId}/resolve-sandbox-raw-secret`) and never written. One the
   control plane denies is left out. `Environment` names a file-delivered one
-  by its path (`sandboxconfig.RawSecretPath`) and leaves an env-delivered one
-  out: it never hands a process a value. `list` says which credentials the
+  by its path (`sandboxconfig.RawSecretPath`), and an env-delivered one's
+  path in `agentcreds.RawFileVar`'s variable, so a running harness's tool
+  calls can read it, unless a credential is delivered in a variable of that
+  name (ADR 26-12-01-794): it never hands a process a value. `list` and a
+  granted request's status carry that variable on the credential
+  (`fileVar`, `nameRawFiles`), decided from the same record by the same
+  rule (`rawFileVar`), so the CLI never decides it. `list` says which credentials the
   sandbox holds raw (`raw`); an agent cannot ask for one raw — only a person
   makes a binding raw.
 - **`policyPublisher` owns the proxy's per-client policy**, merging the
