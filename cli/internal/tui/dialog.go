@@ -284,6 +284,9 @@ const (
 	toneAccent
 	toneAlert
 	toneOK
+	// toneWarn is what needs attention but refuses nothing: a route a person
+	// may keep, told what it will do.
+	toneWarn
 )
 
 func (t tone) style(st *styles) lipgloss.Style {
@@ -296,6 +299,8 @@ func (t tone) style(st *styles) lipgloss.Style {
 		return st.statusER
 	case toneOK:
 		return st.statusOK
+	case toneWarn:
+		return st.statusWA
 	default:
 		return st.name
 	}

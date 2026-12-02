@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -157,7 +158,7 @@ reading it from the value gets it wrong, and is kept when the value changes.
 		if err != nil {
 			return err
 		}
-		body, err := createSecretBody(cmd.Flags(), name, secretType, ttl, value)
+		body, err := createSecretBody(cmd.Flags(), cmd.ErrOrStderr(), name, secretType, ttl, value)
 		if err != nil {
 			return err
 		}
@@ -225,7 +226,7 @@ it none, so it is sent nowhere.
 		if err != nil {
 			return err
 		}
-		body, err := updateSecretBody(cmd.Flags(), name, ttl, value)
+		body, err := updateSecretBody(cmd.Flags(), cmd.ErrOrStderr(), name, ttl, value)
 		if err != nil {
 			return err
 		}
@@ -498,11 +499,11 @@ rebound with admin binding create --replaces instead.
 		if err != nil {
 			return err
 		}
-		useRoutes, err := routeFlagValues("--route", routes)
+		useRoutes, err := routeFlagValues(cmd.ErrOrStderr(), "--route", routes)
 		if err != nil {
 			return err
 		}
-		handedOn, err := routeFlagValues("--delegate-route", delegateRoutes)
+		handedOn, err := routeFlagValues(cmd.ErrOrStderr(), "--delegate-route", delegateRoutes)
 		if err != nil {
 			return err
 		}
@@ -849,13 +850,18 @@ func (a *App) writeApprovedBinding(cmd *cobra.Command, client *apiclientgen.Clie
 // routeFlagValues reads a repeatable --route flag into what the API takes:
 // one route per flag, read by secretroute.Parse — commas belong to the route,
 // between its methods, hosts, paths, fields or tools. None is nil, which
-// leaves the list out and the server its default.
-func routeFlagValues(flag string, values []string) ([]apimodel.SecretRouteInput, error) {
+// leaves the list out and the server its default. A route naming a method the
+// HTTP Method Registry does not is taken as typed, with a warning on stderr
+// that it matches only requests using that method (ADR 26-12-02-140 §3).
+func routeFlagValues(stderr io.Writer, flag string, values []string) ([]apimodel.SecretRouteInput, error) {
 	var routes []apimodel.SecretRouteInput
 	for _, value := range values {
 		route, err := secretroute.Parse(value)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", flag, err)
+		}
+		if warning := secretroute.MethodWarning(route); warning != "" {
+			fmt.Fprintf(stderr, "warning: route %q: %s\n", strings.TrimSpace(value), warning)
 		}
 		routes = append(routes, apiroute.Input(route))
 	}
@@ -915,7 +921,7 @@ const (
 	maxBindingTTLUpdateFlagUsage    = "Longest a binding of this secret may last: 1h, 3d, 2w, 1mo, or forever (omit to leave it as it is)"
 )
 
-func createSecretBody(flags *pflag.FlagSet, name, secretType string, ttl *lifetime.Flag, valueOpts secretValueOptions) (*apimodel.CreateSecretBody, error) {
+func createSecretBody(flags *pflag.FlagSet, stderr io.Writer, name, secretType string, ttl *lifetime.Flag, valueOpts secretValueOptions) (*apimodel.CreateSecretBody, error) {
 	secretType = strings.TrimSpace(secretType)
 	if strings.TrimSpace(name) == "" {
 		return nil, fmt.Errorf("secret name is required")
@@ -946,7 +952,7 @@ func createSecretBody(flags *pflag.FlagSet, name, secretType string, ttl *lifeti
 	// A secret with no routes is sent nowhere (ADR 26-10-27-880 §1), so one
 	// made here says where it may go: '*' is how a person says anywhere
 	// (ADR 26-10-27-939).
-	routes, ok, err := secretRoutesFlags(flags)
+	routes, ok, err := secretRoutesFlags(flags, stderr)
 	if err != nil {
 		return nil, err
 	}
@@ -963,8 +969,8 @@ const secretRouteFlagUsage = "Where the secret may be sent, whoever holds it, as
 
 // secretRoutesFlags reads --route, and --clear-route where the command has
 // it. ok reports whether either was given; --clear-route is an empty list,
-// which clears.
-func secretRoutesFlags(flags *pflag.FlagSet) (routes []apimodel.SecretRouteInput, ok bool, err error) {
+// which clears. Warnings of a route go to stderr.
+func secretRoutesFlags(flags *pflag.FlagSet, stderr io.Writer) (routes []apimodel.SecretRouteInput, ok bool, err error) {
 	if listCleared(flags, "route") {
 		return []apimodel.SecretRouteInput{}, true, nil
 	}
@@ -975,14 +981,14 @@ func secretRoutesFlags(flags *pflag.FlagSet) (routes []apimodel.SecretRouteInput
 	if err != nil {
 		return nil, false, err
 	}
-	routes, err = routeFlagValues("--route", values)
+	routes, err = routeFlagValues(stderr, "--route", values)
 	if err != nil {
 		return nil, false, err
 	}
 	return routes, true, nil
 }
 
-func updateSecretBody(flags *pflag.FlagSet, name string, ttl *lifetime.Flag, valueOpts secretValueOptions) (*apimodel.UpdateSecretBody, error) {
+func updateSecretBody(flags *pflag.FlagSet, stderr io.Writer, name string, ttl *lifetime.Flag, valueOpts secretValueOptions) (*apimodel.UpdateSecretBody, error) {
 	body := &apimodel.UpdateSecretBody{}
 	if flags.Changed("name") {
 		body.SetName(apiclientgen.NewOptString(strings.TrimSpace(name)))
@@ -1004,7 +1010,7 @@ func updateSecretBody(flags *pflag.FlagSet, name string, ttl *lifetime.Flag, val
 		}
 		body.SetValue(apiclientgen.NewOptSecretValue(value))
 	}
-	if routes, ok, err := secretRoutesFlags(flags); err != nil {
+	if routes, ok, err := secretRoutesFlags(flags, stderr); err != nil {
 		return nil, err
 	} else if ok {
 		body.SetRoutes(apiclientgen.NewOptNilSecretRouteInputArray(routes))

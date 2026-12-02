@@ -1500,6 +1500,9 @@ One spelling per meaning across the tree ([ADR 26-10-23-600](../docs/adr/26-10-2
   `@ROUTE,…` (and `--from-json`'s `routes`) are hosts-only — a host,
   `*.suffix` or `*`, optionally `=blocked` — and a richer route is refused
   there with `secret bind --route` named. `-s KEY@HOST`'s host is exact.
+  A `--route` naming a method the HTTP Method Registry does not is sent as
+  typed, with a `warning:` line on stderr (`routeFlagValues`,
+  `secretroute.MethodWarning`; ADR 26-12-02-140); the command still succeeds.
 - **A command's flag never takes a root flag's name.** `--project` is the root's
   "which project", so the project as a target is `--project-wide`
   (`command_conventions_test.go` checks every command).
