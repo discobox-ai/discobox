@@ -95,11 +95,40 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   is present and stopping, stopped or suspended. Startup backfill appends
   current snapshots where old JSON lacks the recorded message, retaining history
   and sequence numbers.
+- An event also carries what raises a console band on the sandbox
+  ([ADR 26-12-02-358](../../../docs/adr/26-12-02-358-the-sandbox-event-stream-carries-what-raises-a-console-band.md)):
+  its pending approval requests of every inbox kind (`approvals`), the
+  refusals shown on it (`rejections`), and the harness change its agent
+  status offers (`harnessChanges`, from `agent_status`). The first two live in
+  their own tables, so their writers note the sandboxes they move
+  (`sandbox_attention.go`): filing a request or closing one notes the sandbox
+  that asked (`attentionChanged`; `DenySandboxOpenRequestsTx` also notes the
+  requesters of adoptions naming the archived child); a new refusal, one
+  moving to another sandbox and a cleared one note every sandbox it shows on
+  (`noteRejectionsTx`: each sandbox on the harness config that owns the
+  secret, else the one that last hit it). A refusal seen again where it was
+  notes nothing. A change to which config owns a secret is not followed:
+  configs gain only secrets they just created, and a reset deletes them,
+  clearing their refusals. Owner and refusal are derived once, here
+  (`SecretHarnessOwners`, `rejectionShownOn`), and only on a sandbox whose
+  desired state is present. A refusal aged out is cleared, and noted, by the
+  secrets resource's expiry sweep (`ClearSecretRejectionsSeenBefore`).
+- A writer that notes a sandbox whose row it does not hold gets that row
+  locked by the event record at commit, after every row it already holds. One
+  that also holds another sandbox's row locks the noted ones with it, in ID
+  order, before writing: `DenySandboxOpenRequestsTx` and
+  `clearSandboxChildrenTx` lock the adoption requesters they note together
+  with the archived or purged sandbox.
 - `Store.Transaction` records the batch just before the outermost transaction
   commits. Each noted sandbox is projected from the row as committed
   (`sandboxEventData`) and compared with its latest event, so a write that moved
   nothing reported — a heartbeat, a restamp, a rolled-back savepoint — records
-  nothing.
+  nothing. The noted rows are locked in one statement in ID order, their latest
+  events read in one, and their approvals and refusals in one query a table
+  (`loadSandboxAttention`), whatever the batch's size. A sandbox noted only by
+  `UpdateSandboxAgentStatus` (`sandboxStatusChanged`) takes its approvals and
+  refusals from its latest event instead, so the heartbeat stays one read of
+  the row.
 - The projection gaining a field leaves every latest event without it.
   `BackfillSandboxEvents`, on every start, compares each sandbox with its
   latest event and records an update for the ones that differ, so a stream

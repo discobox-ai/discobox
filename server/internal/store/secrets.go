@@ -318,7 +318,7 @@ func (s *Store) UpdateSecret(ctx context.Context, secret *model.Secret) error {
 	// is: a row saying a credential was refused, standing against a credential
 	// that is no longer there, is the state this must not leave behind. The
 	// same goes for an ask for a new value, which the write has answered.
-	if err := s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
+	if err := s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
 		// When the value stays, so do the fields that describe it: they have
 		// a writer of their own (MarkSecretValueStale), and a row read before
 		// that write must not put the old ones back (store DESIGN, "Field
@@ -349,11 +349,11 @@ func (s *Store) UpdateSecret(ctx context.Context, secret *model.Secret) error {
 		// the same, so it is the same credential an upstream refused. It still
 		// answers the ask for a new value, which it has.
 		if replacedValue {
-			if err := s.clearSecretRejections(tx, sealed.ProjectID, sealed.ID); err != nil {
+			if err := txStore.clearSecretRejections(tx, sealed.ProjectID, sealed.ID); err != nil {
 				return err
 			}
 		}
-		return answerRefreshRequests(tx, sealed.ProjectID, sealed.ID, &model.SecretRefreshAnswer{
+		return txStore.answerRefreshRequestsTx(tx, sealed.ProjectID, sealed.ID, &model.SecretRefreshAnswer{
 			AnsweredAt: time.Now().UTC(),
 			Via:        model.SecretRefreshViaUpdate,
 		})
@@ -452,11 +452,13 @@ func (s *Store) FindPendingRefreshRequest(ctx context.Context, projectID, secret
 // CreateSecretRefreshRequest opens a refresh request. A second open one on the
 // same secret is a constraint error the caller reads as already open.
 func (s *Store) CreateSecretRefreshRequest(ctx context.Context, req *model.SecretRefreshRequest) error {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return err
-	}
-	return write.Create(req).Error
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		if err := tx.Create(req).Error; err != nil {
+			return err
+		}
+		txStore.attentionChanged(req.SandboxID)
+		return nil
+	})
 }
 
 // GetSecretRefreshRequest reads one refresh request of a project.
@@ -486,63 +488,84 @@ func (s *Store) ListSecretRefreshRequests(ctx context.Context, projectID, status
 
 // SetRefreshRequestSandbox records the discobox that most recently needed an
 // open refresh request's value, so the window's banner follows the work.
+//
+// The request moves from the discobox that needed it before to this one, and
+// both are noted: its approval leaves the one and joins the other.
 func (s *Store) SetRefreshRequestSandbox(ctx context.Context, projectID, requestID, sandboxID string) error {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return err
-	}
-	return write.Model(&model.SecretRefreshRequest{}).
-		Where("project_id = ? AND id = ? AND status = ?", projectID, requestID, model.SecretRefreshStatusPending).
-		Update("sandbox_id", sandboxID).Error
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		open := tx.Model(&model.SecretRefreshRequest{}).
+			Where("project_id = ? AND id = ? AND status = ?", projectID, requestID, model.SecretRefreshStatusPending)
+		var before []string
+		if err := open.Session(&gorm.Session{}).Pluck("sandbox_id", &before).Error; err != nil {
+			return err
+		}
+		if len(before) == 0 || before[0] == sandboxID {
+			return nil
+		}
+		if err := open.Update("sandbox_id", sandboxID).Error; err != nil {
+			return err
+		}
+		txStore.attentionChanged(before[0], sandboxID)
+		return nil
+	})
 }
 
 // AnswerRefreshRequest closes one open refresh request with how it was
 // answered. It returns ErrGenerationConflict when the request is no longer
 // open: somebody answered first.
 func (s *Store) AnswerRefreshRequest(ctx context.Context, projectID, requestID string, answer *model.SecretRefreshAnswer) error {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return err
-	}
-	res := write.Model(&model.SecretRefreshRequest{}).
-		Where("project_id = ? AND id = ? AND status = ?", projectID, requestID, model.SecretRefreshStatusPending).
-		Select("status", "answer", "closed_at").
-		Updates(&model.SecretRefreshRequest{Status: model.SecretRefreshStatusAnswered, Answer: answer, ClosedAt: closedAt(answer.AnsweredAt)})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return ErrGenerationConflict
-	}
-	return nil
+	return s.closeRefreshRequest(ctx, projectID, requestID, func(open *gorm.DB) *gorm.DB {
+		return open.Select("status", "answer", "closed_at").
+			Updates(&model.SecretRefreshRequest{Status: model.SecretRefreshStatusAnswered, Answer: answer, ClosedAt: closedAt(answer.AnsweredAt)})
+	})
 }
 
 // DismissRefreshRequest closes one open refresh request without a value. It
 // returns ErrGenerationConflict when the request is no longer open.
 func (s *Store) DismissRefreshRequest(ctx context.Context, projectID, requestID string) error {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return err
-	}
-	res := write.Model(&model.SecretRefreshRequest{}).
-		Where("project_id = ? AND id = ? AND status = ?", projectID, requestID, model.SecretRefreshStatusPending).
-		Updates(map[string]any{"status": model.SecretRefreshStatusDismissed, "closed_at": closedAt(time.Now())})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return ErrGenerationConflict
-	}
-	return nil
+	return s.closeRefreshRequest(ctx, projectID, requestID, func(open *gorm.DB) *gorm.DB {
+		return open.Updates(map[string]any{"status": model.SecretRefreshStatusDismissed, "closed_at": closedAt(time.Now())})
+	})
 }
 
-// answerRefreshRequests closes every open refresh request on a secret with
+// closeRefreshRequest applies closing to one open refresh request and notes
+// the discobox it was waiting on. It returns ErrGenerationConflict when the
+// request is no longer open.
+func (s *Store) closeRefreshRequest(ctx context.Context, projectID, requestID string, closing func(open *gorm.DB) *gorm.DB) error {
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		open := tx.Model(&model.SecretRefreshRequest{}).
+			Where("project_id = ? AND id = ? AND status = ?", projectID, requestID, model.SecretRefreshStatusPending)
+		var waiting []string
+		if err := open.Session(&gorm.Session{}).Pluck("sandbox_id", &waiting).Error; err != nil {
+			return err
+		}
+		res := closing(open)
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrGenerationConflict
+		}
+		txStore.attentionChanged(waiting...)
+		return nil
+	})
+}
+
+// answerRefreshRequestsTx closes every open refresh request on a secret with
 // one answer: a new value was written, so none of them is waiting on anything.
-func answerRefreshRequests(tx *gorm.DB, projectID, secretID string, answer *model.SecretRefreshAnswer) error {
-	return tx.Model(&model.SecretRefreshRequest{}).
-		Where("project_id = ? AND secret_id = ? AND status = ?", projectID, secretID, model.SecretRefreshStatusPending).
-		Select("status", "answer", "closed_at").
-		Updates(&model.SecretRefreshRequest{Status: model.SecretRefreshStatusAnswered, Answer: answer, ClosedAt: closedAt(answer.AnsweredAt)}).Error
+func (s *Store) answerRefreshRequestsTx(tx *gorm.DB, projectID, secretID string, answer *model.SecretRefreshAnswer) error {
+	open := tx.Model(&model.SecretRefreshRequest{}).
+		Where("project_id = ? AND secret_id = ? AND status = ?", projectID, secretID, model.SecretRefreshStatusPending)
+	var waiting []string
+	if err := open.Session(&gorm.Session{}).Pluck("sandbox_id", &waiting).Error; err != nil {
+		return err
+	}
+	if err := open.Select("status", "answer", "closed_at").
+		Updates(&model.SecretRefreshRequest{Status: model.SecretRefreshStatusAnswered, Answer: answer, ClosedAt: closedAt(answer.AnsweredAt)}).Error; err != nil {
+		return err
+	}
+	s.attentionChanged(waiting...)
+	return nil
 }
 
 // UpdateSecretValueIfUnchanged replaces a secret's encrypted value only if its
@@ -580,7 +603,7 @@ func (s *Store) UpdateSecretValueIfUnchanged(ctx context.Context, secret *model.
 }
 
 func (s *Store) DeleteSecret(ctx context.Context, projectID, secretID string) error {
-	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
+	return s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
 		sec, err := firstByID[model.Secret](tx.Where("project_id = ?", projectID), "id", secretID)
 		if err != nil {
 			return err
@@ -595,14 +618,19 @@ func (s *Store) DeleteSecret(ctx context.Context, projectID, secretID string) er
 		if _, err := deleteSecretBindingsBySecretTx(tx, projectID, secretID); err != nil {
 			return err
 		}
-		if err := tx.Where("project_id = ? AND secret_id = ? AND status = ?", projectID, secretID, model.SecretRefreshStatusPending).
-			Delete(&model.SecretRefreshRequest{}).Error; err != nil {
+		open := tx.Where("project_id = ? AND secret_id = ? AND status = ?", projectID, secretID, model.SecretRefreshStatusPending)
+		var waiting []string
+		if err := open.Session(&gorm.Session{}).Model(&model.SecretRefreshRequest{}).Pluck("sandbox_id", &waiting).Error; err != nil {
 			return err
 		}
+		if err := open.Delete(&model.SecretRefreshRequest{}).Error; err != nil {
+			return err
+		}
+		txStore.attentionChanged(waiting...)
 		if err := s.deleteSandboxSecretsBySecret(tx, secretID); err != nil {
 			return err
 		}
-		if err := s.clearSecretRejections(tx, projectID, secretID); err != nil {
+		if err := txStore.clearSecretRejections(tx, projectID, secretID); err != nil {
 			return err
 		}
 		return tx.Delete(sec).Error
@@ -615,7 +643,7 @@ func (s *Store) DeleteSecret(ctx context.Context, projectID, secretID string) er
 // requests (DenySandboxOpenRequestsTx) takes the same lock, so no request is
 // filed after it to wait on an agent that is gone.
 func (s *Store) CreateSecretRequest(ctx context.Context, req *model.SecretRequest) error {
-	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
 		if req.SandboxID != "" {
 			if err := lockProject(tx, req.ProjectID); err != nil {
 				return err
@@ -628,7 +656,11 @@ func (s *Store) CreateSecretRequest(ctx context.Context, req *model.SecretReques
 				return apperrors.NewStatusError(http.StatusConflict, "an archived or deleting sandbox cannot request a credential")
 			}
 		}
-		return tx.Create(req).Error
+		if err := tx.Create(req).Error; err != nil {
+			return err
+		}
+		txStore.attentionChanged(req.SandboxID)
+		return nil
 	})
 }
 
@@ -718,35 +750,32 @@ func (s *Store) ListSecretRequests(ctx context.Context, projectID, status string
 // pending status. It returns ErrGenerationConflict if the request is no longer
 // pending (concurrent approve or deny beat this caller).
 func (s *Store) UpdateSecretRequestIfPending(ctx context.Context, req *model.SecretRequest) error {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return err
-	}
 	if req.Status != model.SecretRequestStatusPending && req.DecidedAt == nil {
 		req.DecidedAt = closedAt(time.Now())
 	}
-	result := write.Model(&model.SecretRequest{}).
-		Where("project_id = ? AND id = ? AND status = ?", req.ProjectID, req.ID, model.SecretRequestStatusPending).
-		Select("*").
-		Updates(req)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return ErrGenerationConflict
-	}
-	return nil
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		result := tx.Model(&model.SecretRequest{}).
+			Where("project_id = ? AND id = ? AND status = ?", req.ProjectID, req.ID, model.SecretRequestStatusPending).
+			Select("*").
+			Updates(req)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return ErrGenerationConflict
+		}
+		txStore.attentionChanged(req.SandboxID)
+		return nil
+	})
 }
 
 // AnswerOpenRefreshRequests closes every open refresh request on a secret
 // with the answer given, for a writer that knows more about the value than an
 // ordinary update does.
 func (s *Store) AnswerOpenRefreshRequests(ctx context.Context, projectID, secretID string, answer *model.SecretRefreshAnswer) error {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return err
-	}
-	return answerRefreshRequests(write, projectID, secretID, answer)
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		return txStore.answerRefreshRequestsTx(tx, projectID, secretID, answer)
+	})
 }
 
 // denySandboxSecretRequestsTx closes a sandbox's open secret requests as

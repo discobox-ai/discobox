@@ -90,7 +90,7 @@ func (s *Store) CheckAdoption(ctx context.Context, projectID, requesterID, child
 }
 
 func (s *Store) CreateAdoptionRequest(ctx context.Context, req *model.AdoptionRequest) error {
-	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
+	return s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
 		if err := lockProject(tx, req.ProjectID); err != nil {
 			return err
 		}
@@ -106,7 +106,11 @@ func (s *Store) CreateAdoptionRequest(ctx context.Context, req *model.AdoptionRe
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		return tx.Create(req).Error
+		if err := tx.Create(req).Error; err != nil {
+			return err
+		}
+		txStore.attentionChanged(req.RequesterSandboxID)
+		return nil
 	})
 }
 
@@ -182,6 +186,7 @@ func (s *Store) decideAdoptionRequest(ctx context.Context, projectID, requestID,
 		if err := tx.Save(req).Error; err != nil {
 			return err
 		}
+		txStore.attentionChanged(req.RequesterSandboxID)
 		result = req
 		return nil
 	})
@@ -214,13 +219,20 @@ func (s *Store) ReleaseSandbox(ctx context.Context, projectID, sandboxID, parent
 }
 
 func (s *Store) clearSandboxChildrenTx(tx *gorm.DB, projectID, parentID string) error {
+	adopters, err := pendingAdoptersTx(tx, projectID, parentID)
+	if err != nil {
+		return err
+	}
 	var children []model.Sandbox
-	// Lock children and the purged sandbox together in the global row order.
-	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ? AND (parent_sandbox_id = ? OR id = ?)", projectID, parentID, parentID).Order("id ASC").Find(&children).Error; err != nil {
+	// Lock children, the purged sandbox and the sandboxes asking to adopt it
+	// together in the global row order: closing those asks notes their
+	// requesters (DenySandboxOpenRequestsTx), whose rows the event record
+	// locks at commit, after this one.
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ? AND (parent_sandbox_id = ? OR id = ? OR id IN ?)", projectID, parentID, parentID, adopters).Order("id ASC").Find(&children).Error; err != nil {
 		return err
 	}
 	for _, child := range children {
-		if child.ID == parentID {
+		if child.ID == parentID || child.ParentSandboxID == nil || *child.ParentSandboxID != parentID {
 			continue
 		}
 		if err := tx.Model(&model.Sandbox{}).Where("id = ?", child.ID).Update("parent_sandbox_id", nil).Error; err != nil {
@@ -231,13 +243,34 @@ func (s *Store) clearSandboxChildrenTx(tx *gorm.DB, projectID, parentID string) 
 	return nil
 }
 
+// pendingAdoptersTx is the sandboxes with an open adoption request naming
+// sandboxID as the child, other than itself. Under the project lock, which
+// filing one takes, the set cannot grow.
+func pendingAdoptersTx(tx *gorm.DB, projectID, sandboxID string) ([]string, error) {
+	adopters := []string{}
+	err := tx.Model(&model.AdoptionRequest{}).
+		Where("project_id = ? AND child_sandbox_id = ? AND requester_sandbox_id <> ? AND status = ?", projectID, sandboxID, sandboxID, model.SecretRequestStatusPending).
+		Distinct().Order("requester_sandbox_id ASC").Pluck("requester_sandbox_id", &adopters).Error
+	return adopters, err
+}
+
 // denySandboxAdoptionRequestsTx closes as denied by system the open adoption
-// requests a sandbox filed or is the child of (DenySandboxOpenRequestsTx).
-func denySandboxAdoptionRequestsTx(tx *gorm.DB, projectID, sandboxID string) error {
-	return tx.Model(&model.AdoptionRequest{}).
+// requests a sandbox filed or is the child of (DenySandboxOpenRequestsTx),
+// noting each sandbox that filed one: a request naming this sandbox as the
+// child was another's approval.
+func (s *Store) denySandboxAdoptionRequestsTx(tx *gorm.DB, projectID, sandboxID string) error {
+	open := tx.Model(&model.AdoptionRequest{}).
 		Where("project_id = ? AND (requester_sandbox_id = ? OR child_sandbox_id = ?) AND status = ?",
-			projectID, sandboxID, sandboxID, model.SecretRequestStatusPending).
-		Updates(map[string]any{
-			"status": model.SecretRequestStatusDenied, "decided_at": closedAt(time.Now()), "decided_by": model.SecretBindingActorSystem,
-		}).Error
+			projectID, sandboxID, sandboxID, model.SecretRequestStatusPending)
+	var requesters []string
+	if err := open.Session(&gorm.Session{}).Order("requester_sandbox_id ASC").Distinct().Pluck("requester_sandbox_id", &requesters).Error; err != nil {
+		return err
+	}
+	if err := open.Updates(map[string]any{
+		"status": model.SecretRequestStatusDenied, "decided_at": closedAt(time.Now()), "decided_by": model.SecretBindingActorSystem,
+	}).Error; err != nil {
+		return err
+	}
+	s.attentionChanged(requesters...)
+	return nil
 }
