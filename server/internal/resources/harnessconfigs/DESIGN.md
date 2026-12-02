@@ -46,9 +46,14 @@ true of it, and true *by rule* rather than by slug:
   every `io.discobox.image.v1.<NN>-<name>` layer the bundle carries, then its
   own `io.discobox.image.v1` — before validating the merged result and
   snapshotting the run/relaunch argv, save-back definition, files, secret
-  declarations, env, volumes, additional groups, declared egress hosts and
-  presentation onto the config (`snapshotImageMetadata`). Nothing re-reads
-  the labels afterward, so listing configs reads only the stored snapshot. A bundle that still declares the retired configure command or
+  declarations, env, volumes, additional groups, declared egress hosts, presentation, and
+  declared hook events with their canonical names, looked up by the
+  declared hook provider (`HookEvents`; nil is undeclared, empty publishes
+  none, ADR 26-12-01-879 §2) onto the config
+  (`snapshotImageMetadata`). Seeding re-snapshots a built-in whose hook list
+  differs from its bundle's, as it does one whose secret declarations do, so
+  a moved canonical table reaches it. Nothing re-reads the labels
+  afterward, so listing configs reads only the stored snapshot. A bundle that still declares the retired configure command or
   ports is refused when its manifest is decoded (`harness`), naming
   ADR 26-11-02-152.
 - The **platform bundle** is the one the server's release pins
