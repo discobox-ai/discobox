@@ -5911,6 +5911,11 @@ type HarnessConfig struct {
 	// Hosts the registered bundle declares it needs, snapshotted from its label. Part of the harness
 	// level's allow list; they never restrict anything by themselves.
 	ImageEgressHosts OptNilStringArray `json:"imageEgressHosts"`
+	// The hook events the registered bundle declares its harness publishes, snapshotted from its label.
+	// "discobox wait --until" refuses a hook named by a bare word that is none of them, by its own name
+	// or its canonical one. Null when the bundle declares no list, and then nothing is checked; empty
+	// for a harness that publishes no hook, such as shell.
+	HookEvents OptNilHarnessHookEventArray `json:"hookEvents"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// Supplementary OS groups (already present in the image, e.g. "docker") the sandbox user is added to
@@ -5994,6 +5999,11 @@ func (s *HarnessConfig) GetEgress() OptEgressPolicy {
 // GetImageEgressHosts returns the value of ImageEgressHosts.
 func (s *HarnessConfig) GetImageEgressHosts() OptNilStringArray {
 	return s.ImageEgressHosts
+}
+
+// GetHookEvents returns the value of HookEvents.
+func (s *HarnessConfig) GetHookEvents() OptNilHarnessHookEventArray {
+	return s.HookEvents
 }
 
 // GetSchema returns the value of Schema.
@@ -6124,6 +6134,11 @@ func (s *HarnessConfig) SetEgress(val OptEgressPolicy) {
 // SetImageEgressHosts sets the value of ImageEgressHosts.
 func (s *HarnessConfig) SetImageEgressHosts(val OptNilStringArray) {
 	s.ImageEgressHosts = val
+}
+
+// SetHookEvents sets the value of HookEvents.
+func (s *HarnessConfig) SetHookEvents(val OptNilHarnessHookEventArray) {
+	s.HookEvents = val
 }
 
 // SetSchema sets the value of Schema.
@@ -6694,6 +6709,36 @@ func (s *HarnessConfigSelection) SetKeepFiles(val []string) {
 // SetReplaceCredentials sets the value of ReplaceCredentials.
 func (s *HarnessConfigSelection) SetReplaceCredentials(val []string) {
 	s.ReplaceCredentials = val
+}
+
+// One hook event a harness publishes, by the name it publishes it under and Claude Code's name for
+// it. A wait on a hook matches either.
+// Ref: #/components/schemas/HarnessHookEvent
+type HarnessHookEvent struct {
+	// The event's name, as the harness publishes it.
+	Name string `json:"name"`
+	// Claude Code's name for the event. Absent when Claude Code has none.
+	CanonicalName OptString `json:"canonicalName"`
+}
+
+// GetName returns the value of Name.
+func (s *HarnessHookEvent) GetName() string {
+	return s.Name
+}
+
+// GetCanonicalName returns the value of CanonicalName.
+func (s *HarnessHookEvent) GetCanonicalName() OptString {
+	return s.CanonicalName
+}
+
+// SetName sets the value of Name.
+func (s *HarnessHookEvent) SetName(val string) {
+	s.Name = val
+}
+
+// SetCanonicalName sets the value of CanonicalName.
+func (s *HarnessHookEvent) SetCanonicalName(val OptString) {
+	s.CanonicalName = val
 }
 
 // Ref: #/components/schemas/HarnessHookLog
@@ -11807,6 +11852,69 @@ func (o OptNilHarnessConfigSecretArray) Get() (v []HarnessConfigSecret, ok bool)
 
 // Or returns value if set, or given parameter if does not.
 func (o OptNilHarnessConfigSecretArray) Or(d []HarnessConfigSecret) []HarnessConfigSecret {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptNilHarnessHookEventArray returns new OptNilHarnessHookEventArray with value set to v.
+func NewOptNilHarnessHookEventArray(v []HarnessHookEvent) OptNilHarnessHookEventArray {
+	return OptNilHarnessHookEventArray{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptNilHarnessHookEventArray is optional nullable []HarnessHookEvent.
+type OptNilHarnessHookEventArray struct {
+	Value []HarnessHookEvent
+	Set   bool
+	Null  bool
+}
+
+// IsSet returns true if OptNilHarnessHookEventArray was set.
+func (o OptNilHarnessHookEventArray) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptNilHarnessHookEventArray) Reset() {
+	var v []HarnessHookEvent
+	o.Value = v
+	o.Set = false
+	o.Null = false
+}
+
+// SetTo sets value to v.
+func (o *OptNilHarnessHookEventArray) SetTo(v []HarnessHookEvent) {
+	o.Set = true
+	o.Null = false
+	o.Value = v
+}
+
+// IsNull returns true if value is Null.
+func (o OptNilHarnessHookEventArray) IsNull() bool { return o.Null }
+
+// SetToNull sets value to null.
+func (o *OptNilHarnessHookEventArray) SetToNull() {
+	o.Set = true
+	o.Null = true
+	var v []HarnessHookEvent
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptNilHarnessHookEventArray) Get() (v []HarnessHookEvent, ok bool) {
+	if o.Null {
+		return v, false
+	}
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptNilHarnessHookEventArray) Or(d []HarnessHookEvent) []HarnessHookEvent {
 	if v, ok := o.Get(); ok {
 		return v
 	}
