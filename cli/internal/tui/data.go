@@ -11,6 +11,7 @@ import (
 	"github.com/discobox-ai/discobox/cli/internal/attention"
 	"github.com/discobox-ai/discobox/cli/internal/requestrole"
 	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
 	"github.com/discobox-ai/discobox/pkg/provisionspec"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
@@ -108,6 +109,26 @@ type Usage struct {
 	MemoryPercent int
 	DiskBytes     int64
 	DiskPercent   int
+}
+
+// Tokens is a discobox's model tokens, as its pool's proxy read them from each
+// model response that crossed the wire: tokens, not money (ADR 26-12-01-953
+// §7). They reach the console on the resource report's cadence.
+//
+// Known is false until a pool has reported a count, and the row draws a dot
+// rather than a zero then: zero would claim the discobox used nothing.
+type Tokens struct {
+	Known bool
+	Total modelusage.Counts
+	// Task is the tokens since the discobox's latest send, nil when nothing
+	// was sent to it.
+	Task *modelusage.Counts
+	// LoginIDs are the secrets its responses reported plan windows for, and
+	// Plans each one's windows as the secret holds them (ADR 26-12-01-953
+	// §8): the account's, shared by every discobox signed in with it, so the
+	// banner shows them beside the tokens and never as this discobox's share.
+	LoginIDs []string
+	Plans    []SecretPlan
 }
 
 // Resources is what Discobox has on this machine and what it is using of it.
@@ -394,6 +415,7 @@ type Sandbox struct {
 	Ports []Port
 
 	Usage   Usage
+	Tokens  Tokens
 	Diff    DiffStat
 	Created time.Time // when the sandbox was created
 	Upgrade bool      // running an image older than its harness config resolves to
@@ -1766,6 +1788,12 @@ type Secret struct {
 	// and never the tokens themselves.
 	OAuth *SecretOAuth
 
+	// Plan is the subscription plan windows the newest response that spent
+	// it reported (ADR 26-12-01-953 §8): the account's, shared by every
+	// discobox signed in with it, so shown here and never on a discobox. Nil
+	// when no response reported any.
+	Plan *SecretPlan
+
 	// RefreshCommand is the command a token suggests for its own renewal,
 	// run only on a person's say-so (ADR 26-09-25-122). ValueTTL is how long a
 	// value lasts, and StaleAt when the current one stops being trusted; zero
@@ -1779,6 +1807,13 @@ type Secret struct {
 	// from the value. A chosen one outlives the value it was set against.
 	Format    string
 	FormatSet bool
+}
+
+// SecretPlan is a secret's plan windows and when the response that carried
+// them was exchanged: they are only as fresh as that.
+type SecretPlan struct {
+	ObservedAt time.Time
+	Windows    []modelusage.PlanWindow
 }
 
 // SecretOAuth is the half of an OAuth credential that can be shown: where it

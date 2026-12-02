@@ -775,6 +775,9 @@ func describeSecret(secret Secret, now time.Time) []section {
 		}
 		credential.fields = append(credential.fields, field{label: "value", value: stale, tone: toneDim})
 	}
+	if plan := secret.Plan; plan != nil && len(plan.Windows) > 0 {
+		credential.fields = append(credential.fields, planField(*plan, now))
+	}
 	if secret.OAuth == nil {
 		return []section{credential}
 	}
@@ -1869,4 +1872,25 @@ func (m *Model) showBindingDecision(e BindingDecision, back func() tea.Cmd) tea.
 	}
 	m.dialog = d
 	return nil
+}
+
+// planField is a secret's plan windows, each window's share used and when it
+// resets, then how old they are: "5h 42% resets 2h · 7d 90% · 4m ago". A
+// window nearly spent is said as an alert.
+func planField(plan SecretPlan, now time.Time) field {
+	windows := make([]string, 0, len(plan.Windows)+1)
+	f := field{label: "plan usage", tone: toneDim}
+	for _, window := range plan.Windows {
+		text := fmt.Sprintf("%s %d%%", window.Name, int(window.Utilization*100+0.5))
+		if window.ResetsAt.After(now) {
+			text += " resets " + shortDuration(window.ResetsAt.Sub(now))
+		}
+		windows = append(windows, text)
+		if window.Utilization >= 0.9 {
+			f.tone = toneAlert
+		}
+	}
+	windows = append(windows, ago(plan.ObservedAt, now))
+	f.value = strings.Join(windows, " · ")
+	return f
 }
