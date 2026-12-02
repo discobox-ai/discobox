@@ -138,6 +138,9 @@ type sandboxEventData struct {
 	ParentSandboxID    string            `json:"parentSandboxId,omitempty"`
 	CreatedBySandboxID string            `json:"createdBySandboxId,omitempty"`
 	PowerDownReason    string            `json:"powerDownReason,omitempty"`
+	// PoolRestart is the restart of its pool's host that stopped the
+	// discobox, until it runs again (ADR 26-12-02-200 §3).
+	PoolRestart *sandboxEventPoolRestart `json:"poolRestart,omitempty"`
 	// Approvals, Rejections and HarnessChanges are what raises a console
 	// band on the discobox (ADR 26-12-02-358 §1).
 	Approvals      []sandboxEventApproval      `json:"approvals,omitempty"`
@@ -160,6 +163,11 @@ type sandboxEventRejection struct {
 type sandboxEventHarnessChanges struct {
 	CandidateID string `json:"candidateId"`
 	State       string `json:"state"`
+}
+
+type sandboxEventPoolRestart struct {
+	At     time.Time `json:"at"`
+	Reason string    `json:"reason"`
 }
 
 type sandboxEventProgram struct {
@@ -362,8 +370,13 @@ func (a *App) writeSandboxEvent(cmd *cobra.Command, event sandboxEvent) error {
 		power = "-"
 	}
 	fields = append(fields, "power="+terminalSafe(power))
-	if data.PowerDownReason != "" {
+	switch {
+	case data.PowerDownReason != "":
 		fields = append(fields, "why="+terminalSafe(data.PowerDownReason))
+	case data.PoolRestart != nil:
+		// Why in a word, as power-down reasons are; -o json carries the
+		// restart's time and reason.
+		fields = append(fields, "why=pool-restart")
 	}
 	if program := data.Program; program != nil {
 		agent := program.State

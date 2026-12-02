@@ -457,9 +457,19 @@ func (d cacheDelivery) pinOnce(ctx context.Context, pinURL string, body []byte) 
 	case http.StatusConflict:
 		// A pool, or its agent, that is still coming up; any other conflict
 		// is an answer.
-		return pinResult{}, strings.Contains(message, "is not reachable"), err
+		return pinResult{}, PoolNotReachable(message), err
 	}
 	return pinResult{}, false, err
+}
+
+// PoolNotReachable reports whether a 409's message is the server's refusal of
+// a call into a discobox whose pool, or the pool's agent, is not there to ask
+// yet: a condition a caller may wait out, where any other conflict is an
+// answer. The server begins it "sandbox pool is not reachable"; one from
+// before it did names "pool agent is not reachable" instead, so the match is
+// of the words they share. message is the refusal's text or its raw body.
+func PoolNotReachable(message string) bool {
+	return strings.Contains(message, "is not reachable")
 }
 
 // remoteNamed is the name this repository configures the remote at remoteURL

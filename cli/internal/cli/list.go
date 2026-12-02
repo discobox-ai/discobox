@@ -58,8 +58,9 @@ is one that was idle for its pool's idle timeout, "paused (asleep)" or
 exited)" one whose primary terminal's shell exited, and "paused (waiting on
 you)" or "stopped (waiting on you)" one that was idle for its pool's idle
 timeout while waiting on a person, which answering its request starts again.
-A plain "stopped" was
-stopped by a person, or went down any other way, a crash among them.
+A plain "stopped" was stopped by a person or went down another way, such
+as a crash. One stopped by a restart of its pool's VM says when and why in
+ERROR until it runs again.
 
 A discobox is idle while nothing is using it: its screen not changing, no
 client attached, and no keepalive lease taken inside it ("discobox-power
