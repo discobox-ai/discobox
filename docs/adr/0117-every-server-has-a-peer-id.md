@@ -2,6 +2,7 @@
 
 - **Status**: Accepted
 - **Supersedes**: [0098](0098-a-server-serves-its-own-peer-id.md) §2 — the ID is no longer absent on a server that does not listen for peers — and [0052](0052-iroh-is-an-optional-endpoint-scheme.md) §6's "a key is loaded only for an endpoint that is bound". The iroh endpoint itself stays opt-in.
+- **The Consequences' "as the SSH host key already is" superseded by**: [26-12-01-961](26-12-01-961-the-ssh-host-key-is-kept-sealed-in-the-database.md) — the SSH host key is kept sealed in the database, not in the data directory.
 - **Date**: 2026-09-11
 
 ## Context
