@@ -161,3 +161,16 @@
   store against the other. Why: ADRs 26-12-10-585 and 26-12-10-628 decided
   them alike, and the peer re-check once moved to the current-read store
   after the fact (e622cc89f).
+- A document the server stores whole and serves under a typed schema
+  (`Sandbox.usage`, from `sandboxes.model_usage`) is decoded into its current
+  Go type and encoded again as it is served (`servedModelUsage`), and one that
+  cannot be decoded is served as absent. Why: the API conversion decodes every
+  field through the generated type, so a stored row missing a field a later
+  schema requires would fail the listing that carries it, the failure the
+  open `resources` objects are kept open against.
+- A field added to a model served through `services.Convert` (a harness
+  config, a secret) with a JSON name is added to its schema in
+  `api/openapi/server.yaml` in the same change, or tagged `json:"-"`. Why:
+  the conversion decodes through the generated type, which refuses a field
+  the schema does not name, so the snapshot `imageUsageRoutes` made every
+  harness listing answer 500 until the schema named it.

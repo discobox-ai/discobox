@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 
 	"gorm.io/gorm"
 
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/proxy/egress"
 	"github.com/discobox-ai/discobox/proxy/gateway"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
@@ -69,11 +71,15 @@ func (r *sandboxProxyPolicyReconciler) Reconcile(ctx context.Context, id string)
 	if err != nil {
 		return reconcile.Result{}, err
 	}
+	usage, err := sandboxUsageRoutes(ctx, r.store, sb)
+	if err != nil {
+		return reconcile.Result{}, err
+	}
 	provider, err := r.providers.ResolveForSandbox(ctx, sb)
 	if err != nil {
 		return reconcile.Result{}, err
 	}
-	_, _, err = provider.Update(ctx, sandboxRefFromSandbox(sb), sb.ProviderState, UpdateOptions{Egress: &policy, Gateways: gateways})
+	_, _, err = provider.Update(ctx, sandboxRefFromSandbox(sb), sb.ProviderState, UpdateOptions{Egress: &policy, Gateways: gateways, UsageRoutes: usage})
 	if errors.Is(err, ErrNotFound) {
 		// Its pool holds nothing by its id yet: its create carries the
 		// policy, and marks this again once it has run.
@@ -95,6 +101,24 @@ func sandboxGateways(ctx context.Context, appStore *store.Store, projectID strin
 		routes = append(routes, row.Route())
 	}
 	return routes, nil
+}
+
+// sandboxUsageRoutes is the usage routes of a sandbox's harness (ADR
+// 26-12-01-953 §3), never nil: an update carrying none replaces what the pool
+// holds with nothing. A sandbox whose harness config is gone has none.
+func sandboxUsageRoutes(ctx context.Context, appStore *store.Store, sb *model.Sandbox) ([]modelusage.Route, error) {
+	routes := []modelusage.Route{}
+	if sb.HarnessConfigID == nil || strings.TrimSpace(*sb.HarnessConfigID) == "" {
+		return routes, nil
+	}
+	cfg, err := appStore.GetHarnessConfig(ctx, sb.ProjectID, strings.TrimSpace(*sb.HarnessConfigID))
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return routes, nil
+	case err != nil:
+		return nil, fmt.Errorf("read harness config usage routes: %w", err)
+	}
+	return append(routes, cfg.ImageUsageRoutes...), nil
 }
 
 // MarkProxyPolicyChangedTx marks the proxy policy delivery of every sandbox
@@ -134,6 +158,26 @@ func (s *Service) MarkPoolSentinelsTx(ctx context.Context, txStore *store.Store,
 	}
 	for _, sandboxID := range ids {
 		if err := s.engine.MarkDirtyDriftTx(ctx, txDB, SentinelsResourceType, SandboxDirtyID(projectID, sandboxID)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// MarkPoolProxyPolicyTx marks the proxy policy delivery of every present
+// sandbox on a pool, in the caller's transaction: its agent now takes another
+// part of it (usage routes, ADR 26-12-01-953 §3), so each sandbox's is sent
+// again. Like MarkPoolSentinelsTx, a pool's report earns it, so it is drift.
+func (s *Service) MarkPoolProxyPolicyTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB, projectID, poolID string) error {
+	if s.engine == nil {
+		return nil
+	}
+	ids, err := txStore.ListPresentSandboxIDs(ctx, projectID, poolID, "")
+	if err != nil {
+		return err
+	}
+	for _, sandboxID := range ids {
+		if err := s.engine.MarkDirtyDriftTx(ctx, txDB, SandboxProxyPolicyResourceType, SandboxDirtyID(projectID, sandboxID)); err != nil {
 			return err
 		}
 	}
