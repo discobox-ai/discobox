@@ -17,21 +17,22 @@ import { jsonc, parse, project } from './settings.mjs'
 import type {
   Accepted,
   Adapter,
-  CaptureContext,
   CommandOptions,
   Credential,
+  Credentials,
   Declaration,
   Definition,
-  Entry,
   Export,
   File,
   HandoffState,
   Helpers,
   Input,
+  Login,
+  PlanContext,
   PlanItem,
   Planned,
   PrepareContext,
-  SecondDocument,
+  Renewal,
   Sentinels,
   Stored,
   Vendor,
@@ -39,8 +40,6 @@ import type {
 
 const REFRESH = 'discobox-refresh-happens-in-the-control-plane'
 const FAR_FUTURE = 4102444800000
-// HANDLED is what an adapter's apply returns when it wrote its own document.
-const HANDLED = Symbol('handled')
 
 // errno is a filesystem error's code, or undefined for anything else.
 const errno = (e: unknown): string | undefined =>
@@ -184,7 +183,6 @@ function cleanValue(value: Vendor): Record<string, unknown> {
 const helpers: Helpers = {
   REFRESH,
   FAR_FUTURE,
-  HANDLED,
   hash,
   json,
   reference,
@@ -207,23 +205,30 @@ export interface Harness {
   dir?: string
 }
 
-// operations are the adapter operations each declared strategy selects; an
+// required is what each declared strategy requires of the adapter, as
+// capability.method; a capability's optional refinements are not listed. An
 // adapter missing one is refused when its harness is loaded, never discovered
-// mid-transaction. A name joined by | is satisfied by any of them; a flag
-// (retiresLogin) by being true.
-export function operations(declaration: Declaration): string[] {
+// mid-transaction.
+export function required(declaration: Declaration): string[] {
   const d = declaration
+  const store = d.credentials.store
   const need: string[] = []
-  // A login handoff retires rather than replaces is in no delivered
-  // document, so there is nothing to compose for reconsideration.
-  if (!('none' in d.capture)) need.push('entries', 'compose|retiresLogin', 'files')
-  if (d.credentials.store.strategy === 'native') need.push('exportNative', 'importNative')
-  if (d.credentials.store.strategy !== 'none' && !('none' in d.capture))
-    need.push(d.credentials.store.strategy === 'native' ? 'handoffNative|apply' : 'apply')
-  if (d.localState.trust.strategy === 'local-state') need.push('prepareLocalState')
-  if (d.localState.trust.strategy === 'system-layer') need.push('systemTrust')
-  if (d.environment.fromSettings) need.push('launchEnvironment')
-  if (d.launch.resumeNeedsSession) need.push('hasSession')
+  if (!('none' in d.capture)) {
+    need.push('credentials.logins', 'credentials.deliver')
+    // A login handoff retires is in no delivered document, so there is
+    // nothing to compose for reconsideration.
+    if (!store.retire) need.push('credentials.compose')
+    // A native store can hand off inside the store instead.
+    if (store.strategy === 'file') need.push('credentials.replace')
+  }
+  if (store.strategy === 'native') {
+    need.push('native.export', 'native.import')
+    if (!('none' in d.capture)) need.push('native.handoff|credentials.replace')
+  }
+  if (d.localState.trust.strategy === 'local-state') need.push('localState.prepare')
+  if (d.localState.trust.strategy === 'system-layer') need.push('systemTrust.layer')
+  if (d.environment.fromSettings) need.push('settings.environment')
+  if (d.launch.resumeNeedsSession) need.push('sessions.has')
   return need
 }
 // harness assembles one harness from its declaration, save-back definition
@@ -234,11 +239,12 @@ export function harness(
   definition: Definition,
   adapter: Adapter,
 ): Harness {
-  const offered = adapter as Record<string, unknown>
-  const missing = operations(declaration).filter(
-    (op) =>
-      !op.split('|').some((name) => typeof offered[name] === 'function' || offered[name] === true),
-  )
+  const has = (name: string) => {
+    const [capability, method] = name.split('.')
+    const offered = (adapter as Record<string, Record<string, unknown> | undefined>)[capability]
+    return typeof offered?.[method] === 'function'
+  }
+  const missing = required(declaration).filter((op) => !op.split('|').some(has))
   if (missing.length) throw Error('adapter lacks ' + missing.join(', '))
   return { id, declaration, definition, adapter, store: declaration.credentials.store }
 }
@@ -256,33 +262,47 @@ export async function installed(id: string, metadata: string): Promise<Harness> 
   return { ...harness(id, declaration, definition, module.default), dir }
 }
 const native = (h: Harness): boolean => h.store.strategy === 'native'
-const entries = (h: Harness, doc: Vendor): Entry[] => {
-  if (!h.adapter.entries) throw Error('adapter lacks entries')
-  return h.adapter.entries(doc)
+const credentials = (h: Harness): Credentials => {
+  if (!h.adapter.credentials) throw Error('adapter lacks credentials')
+  return h.adapter.credentials
 }
-const material = (h: Harness, e: Entry): unknown =>
-  h.adapter.material ? h.adapter.material(e) : e.value.key || e.value.access
+const logins = (h: Harness, doc: Vendor, p: string): Login[] =>
+  credentials(h)
+    .logins(doc, p)
+    .map((l) => ({ ...l, path: p }))
+const token = (h: Harness, l: Login): unknown =>
+  h.adapter.credentials?.token ? h.adapter.credentials.token(l) : l.value.key || l.value.access
+// A login's account, which tells two of one provider apart.
+const account = (value: Vendor): string =>
+  value?.accountId || value?.metadata?.accountID || value?.email || ''
+// documents are a harness's credential documents: the store's own first.
+const documents = (h: Harness): string[] => {
+  const own = h.store.document
+  return [own, ...h.definition.credentialFiles.filter((p) => p !== own)]
+}
 
-function load(h: Harness, input: Input): Vendor {
-  const p = h.store.document
+// document reads one credential document, or undefined when there is none:
+// a missing document holds no logins. The store's own is the CLI's export
+// when the store is native; baselineOnly reads the delivered one.
+function document(h: Harness, p: string, input: Input): Vendor | undefined {
+  const own = p === h.store.document
   if (input.baselineOnly)
     return resolveReferences(
       JSON.parse(
         (input.baseline?.files || []).find((f) => f.path === p)?.content ||
-          h.adapter.emptyDocument ||
+          (own && h.store.empty) ||
           '{}',
       ),
       input.sentinels || {},
     )
-  if (native(h)) {
-    if (!h.adapter.exportNative) throw Error('adapter lacks exportNative')
-    return h.adapter.exportNative(helpers)
+  if (own && native(h)) {
+    if (!h.adapter.native) throw Error('adapter lacks native')
+    return h.adapter.native.export(helpers)
   }
   try {
     return jsonc(read(p))
   } catch (e) {
-    // A CLI that removes its document on sign-out is signed out without one.
-    if (h.adapter.optionalDocument && errno(e) === 'ENOENT') return {}
+    if (errno(e) === 'ENOENT') return undefined
     throw e
   }
 }
@@ -322,14 +342,14 @@ function previous(h: Harness, input: Input) {
   const secrets: { envName: string; type: string; host?: string }[] = []
   for (const f of files) {
     if (!definition.credentialFiles.includes(f.path)) continue
-    let rows: Entry[]
+    let rows: Login[]
     try {
-      rows = entries(h, JSON.parse(f.content))
+      rows = logins(h, JSON.parse(f.content), f.path)
     } catch {
       continue
     }
     for (const e of rows) {
-      const name = (material(h, e) as { $secret?: unknown } | undefined)?.$secret
+      const name = (token(h, e) as { $secret?: unknown } | undefined)?.$secret
       if (typeof name !== 'string' || !name) continue
       const p = definition.providers.find((p) => p.id === e.provider)
       if (!p) continue
@@ -337,8 +357,8 @@ function previous(h: Harness, input: Input) {
       // always one, otherwise the delivered placeholder says it is.
       const renewable =
         !!p.oauth &&
-        (h.adapter.renewable
-          ? h.adapter.renewable(e)
+        (h.adapter.credentials?.renewable
+          ? h.adapter.credentials.renewable(e)
           : e.value.type === 'oauth' &&
             e.value.refresh === REFRESH &&
             e.value.expires === FAR_FUTURE)
@@ -350,7 +370,8 @@ function previous(h: Harness, input: Input) {
 // Reconsideration combines the immutable selected local entries with the
 // current server documents. It never consults the working sandbox's files.
 function reconsider(h: Harness, input: Input): Export {
-  const { definition, adapter } = h
+  const { definition } = h
+  const store = h.store
   const request = input.reconsider
   if (!request) throw Error('reconsider')
   const selected = new Map(
@@ -372,16 +393,15 @@ function reconsider(h: Harness, input: Input): Export {
   const virtual: Sentinels = {}
   const found = new Set<string>()
   const envOf = (raw: unknown) => JSON.stringify(raw).match(/"\$secret"\s*:\s*"(\w+)"/)?.[1]
-  // A harness whose handoff retires the local login keeps no delivered
+  // A store whose handoff retires the local login keeps no delivered
   // document to reconsider.
-  const documents = !adapter.retiresLogin
+  const reconsidered = !store.retire
+  const compose = credentials(h).compose
+  if (reconsidered && !compose) throw Error('adapter lacks credentials.compose')
   for (const p of definition.credentialFiles) {
-    if (!documents) continue
-    const rows = (file: File | undefined): Stored[] => {
-      if (!file) return []
-      const doc = JSON.parse(file.content)
-      return adapter.documentEntries ? adapter.documentEntries(doc, p) : entries(h, doc)
-    }
+    if (!reconsidered || !compose) continue
+    const rows = (file: File | undefined): Stored[] =>
+      file ? logins(h, JSON.parse(file.content), p) : []
     const byEnv = new Map<string, Stored>()
     for (const e of rows(current.find((f) => f.path === p))) {
       const name = envOf(e.raw)
@@ -390,19 +410,18 @@ function reconsider(h: Harness, input: Input): Export {
     for (const e of rows(local.find((f) => f.path === p))) {
       const name = envOf(e.raw)
       if (!name || !selected.has(name)) continue
-      if (adapter.singleCredential) byEnv.clear()
+      if (store.single) byEnv.clear()
       byEnv.set(name, e)
       found.add(name)
     }
     if (!byEnv.size) continue
     for (const name of byEnv.keys()) virtual[name] = 'capture-reconsider-' + hash(name)
-    if (!adapter.compose) throw Error('adapter lacks compose')
     combined.push({
       path: p,
-      content: json(resolveReferences(adapter.compose([...byEnv.values()], p), virtual)),
+      content: json(resolveReferences(compose([...byEnv.values()], p), virtual)),
     })
   }
-  if (documents && [...selected.keys()].some((name) => !found.has(name)))
+  if (reconsidered && [...selected.keys()].some((name) => !found.has(name)))
     throw Error('selected credential has no captured reference')
   const out = capture(h, {
     version: 1,
@@ -413,10 +432,88 @@ function reconsider(h: Harness, input: Input): Export {
   if (out.protectedPaths.length || out.diagnostics.length)
     throw Error('current credentials cannot be safely projected')
   out.files = out.files.filter((f) => definition.credentialFiles.includes(f.path))
-  if (adapter.reconsidered) adapter.reconsidered(out, current)
+  // A document the CLI shares with other state (not the store's own) is
+  // kept as it is when the projection holds no login for it: it carries the
+  // CLI's onboarding, not only a login.
+  for (const p of definition.credentialFiles) {
+    if (p === store.document || out.files.some((f) => f.path === p)) continue
+    const seed = current.find((f) => f.path === p)
+    if (seed) out.files.push(seed)
+  }
   out.credentials = out.credentials.filter((c) => !selected.has(c.envName))
   out.credentials.push(...selected.values())
   return out
+}
+// planContext is a provider store's planner's: the shared planning
+// machinery (ADR 26-11-06-596 §3).
+export function planContext(
+  h: Harness,
+  input: Input,
+  sentinels: Sentinels,
+  normalizeAliases: (value: unknown) => unknown,
+): PlanContext {
+  const { definition } = h
+  const before = previous(h, input)
+  // The previous save's delivered entries, by the secret their reference
+  // names.
+  const entries = new Map<string, Vendor>()
+  for (const f of before.files) {
+    if (f.path !== h.store.document) continue
+    let rows: Login[]
+    try {
+      rows = credentials(h).logins(JSON.parse(f.content), f.path)
+    } catch {
+      continue
+    }
+    for (const e of rows) {
+      const name = JSON.stringify(e.raw).match(/"\$secret"\s*:\s*"([A-Za-z_][A-Za-z0-9_]*)"/)?.[1]
+      if (name) entries.set(name, e.raw)
+    }
+  }
+  const secrets = new Map(before.secrets.map((s) => [s.envName, s]))
+  return {
+    ...helpers,
+    normalizeAliases: <T>(value: T): T => normalizeAliases(value) as T,
+    sentinels,
+    definition,
+    previousEntries: entries,
+    previousSecret: (envName) => secrets.get(envName),
+    secretName: (prefix, provider) =>
+      prefix +
+      '_' +
+      provider
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '') +
+      '_CREDENTIAL',
+    renewal(provider) {
+      const oauth = definition.providers.find((p) => p.id === provider)?.oauth
+      if (!oauth) return undefined
+      const out: Renewal = { tokenUrl: oauth.tokenUrl, clientId: oauth.clientId }
+      if (oauth.encoding) out.tokenRequestEncoding = oauth.encoding
+      return out
+    },
+    renewableSecret(renewal, login) {
+      const value: NonNullable<PlanItem['value']> = {
+        token: login.access,
+        refreshToken: login.refresh,
+        tokenUrl: renewal.tokenUrl,
+        clientId: renewal.clientId,
+      }
+      if (renewal.tokenRequestEncoding) value.tokenRequestEncoding = renewal.tokenRequestEncoding
+      if (Number(login.expires) > 0) value.accessTokenExpiresAt = Number(login.expires)
+      return value
+    },
+    notice(provider, login, again = 'Sign in to it again, or with an API key.') {
+      if (!login || login.type !== 'oauth') return undefined
+      const expires = Number(login.expires) || 0
+      if (expires <= 0 || expires >= FAR_FUTURE) return undefined
+      const day = new Date(expires).toISOString().slice(0, 10)
+      if (expires <= Date.now())
+        return `${provider}'s sign-in expired ${day}, and Discobox cannot renew it. ${again}`
+      return `${provider}'s sign-in expires ${day}, and Discobox cannot renew it. Sign in again and save the change after that, or sign in with an API key.`
+    },
+  }
 }
 export function capture(h: Harness, input: Input): Export {
   if (input.reconsider) return reconsider(h, input)
@@ -448,7 +545,7 @@ export function capture(h: Harness, input: Input): Export {
       if (content === undefined) continue
       const normalize = (body: string) => {
         // The vendor's own bookkeeping in a settings file is not user intent.
-        if (adapter.settings) body = adapter.settings(spec.path, body)
+        if (adapter.settings?.normalize) body = adapter.settings.normalize(spec.path, body)
         // The bundled harness settings explain their editor in `about`.
         // Only this known metadata path and string field are descriptive;
         // Other ordinary preferences remain intact.
@@ -480,29 +577,26 @@ export function capture(h: Harness, input: Input): Export {
       if (errno(e) !== 'ENOENT') diagnostic(spec.path, 'partial')
     }
   }
+  // The logins in every credential document. One the store's own cannot be
+  // read protects them all and ends the export; one in another document
+  // (shared with the CLI's other state) protects that document alone.
   const p = h.store.document
-  let doc: Vendor
-  try {
-    doc = load(h, input)
-  } catch (e) {
-    if (errno(e) !== 'ENOENT') {
-      diagnostic(p, 'partial')
-      protect(...definition.credentialFiles)
+  const docs = new Map<string, Vendor>()
+  const source: Login[] = []
+  for (const path of documents(h)) {
+    try {
+      const doc = document(h, path, input)
+      if (doc === undefined) continue
+      source.push(...logins(h, doc, path))
+      docs.set(path, doc)
+    } catch {
+      diagnostic(path, 'partial')
+      if (path === p) {
+        protect(...definition.credentialFiles)
+        return output
+      }
+      protect(path)
     }
-    return output
-  }
-  let source: Entry[]
-  try {
-    source = entries(h, doc)
-  } catch {
-    diagnostic(p, 'partial')
-    protect(...definition.credentialFiles)
-    return output
-  }
-  // A login the vendor keeps in a second document.
-  if (adapter.moreEntries) {
-    const context: CaptureContext = { ...helpers, input, baselineFile, diagnostic, protect }
-    adapter.moreEntries(source, context)
   }
   const known = knownBindings(input)
   const currentSentinels: Sentinels = { ...input.sentinels }
@@ -517,36 +611,37 @@ export function capture(h: Harness, input: Input): Export {
       )
     return value
   }
+  const reading = adapter.credentials
   const accepted: Accepted[] = []
   for (const e of source) {
     const prov = definition.providers.find((p) => p.id === e.provider),
-      token = material(h, e)
+      spent = token(h, e)
     // A login the CLI signed out of leaves nothing to preserve; the file
     // installer restores delivery.
-    if (adapter.signedOut && adapter.signedOut(e, token)) continue
-    if (prov?.manualRoutes && !known.has(token as string)) {
+    if (reading?.signedOut && reading.signedOut(e, spent)) continue
+    if (prov?.manualRoutes && !known.has(spent as string)) {
       diagnostic(p, 'endpoint-policy')
       protect(...definition.credentialFiles)
       continue
     }
     if (
       !prov ||
-      typeof token !== 'string' ||
-      !token ||
-      token.startsWith('!') ||
-      token.includes('{{') ||
-      token.startsWith('discobox-') ||
+      typeof spent !== 'string' ||
+      !spent ||
+      spent.startsWith('!') ||
+      spent.includes('{{') ||
+      spent.startsWith('discobox-') ||
       e.value.env ||
       e.value.enterpriseUrl ||
       e.value.apiEndpoint ||
       e.value.metadata?.enterpriseUrl ||
-      !!(adapter.unsupported && adapter.unsupported(e))
+      !!(reading?.unsupported && reading.unsupported(e))
     ) {
       diagnostic(p, 'unsupported')
       protect(...definition.credentialFiles)
       continue
     }
-    const knownName = known.get(token)
+    const knownName = known.get(spent)
     if (
       knownName &&
       knownName !== prov.envName &&
@@ -556,19 +651,13 @@ export function capture(h: Harness, input: Input): Export {
       protect(...definition.credentialFiles)
       continue
     }
-    accepted.push({ ...e, prov, token, knownName })
+    accepted.push({ ...e, prov, token: spent, knownName })
   }
   let plans: PlanItem[] = []
-  if (adapter.plan) {
+  if (reading?.plan) {
     // A store of several providers' logins: the adapter decides each
     // login's secret, kept or new.
-    const result = adapter.plan(accepted, {
-      ...helpers,
-      normalizeAliases: <T>(value: T): T => normalizeAliases(value) as T,
-      previous: previous(h, input),
-      sentinels: currentSentinels,
-      definition,
-    })
+    const result = reading.plan(accepted, planContext(h, input, currentSentinels, normalizeAliases))
     plans = result.plan
     if (result.skipped.length) {
       diagnostic(p, 'unsupported')
@@ -586,10 +675,10 @@ export function capture(h: Harness, input: Input): Export {
       try {
         // A login the control plane renews is the vendor's to describe;
         // anything else is its token, delivered as a reference.
-        const login = adapter.login && adapter.login(e, doc, envName)
-        if (login) {
-          item.value = login.value
-          item.entry = login.entry
+        const renewed = reading?.renew && reading.renew(e, docs.get(e.path ?? p), envName)
+        if (renewed) {
+          item.value = renewed.value
+          item.entry = renewed.entry
         } else {
           item.type = 'token'
           item.value = { token: e.token }
@@ -601,7 +690,7 @@ export function capture(h: Harness, input: Input): Export {
         protect(...definition.credentialFiles)
       }
     }
-  const documents: Planned[] = []
+  const planned: Planned[] = []
   for (const item of plans) {
     const e = accepted.find(
       (e) =>
@@ -616,17 +705,14 @@ export function capture(h: Harness, input: Input): Export {
       type: item.type,
       localId: e.localId,
       generation: hash(e.raw),
-      account: e.value.accountId || e.value.metadata?.accountID || e.value.email || '',
+      account: account(e.value),
       keep,
     }
     if (!keep) credential.value = item.value
     output.credentials.push(credential)
-    documents.push({ ...item, source: e })
+    planned.push({ ...item, source: e })
   }
-  if (documents.length) {
-    if (!adapter.files) throw Error('adapter lacks files')
-    output.files.push(...adapter.files(documents, p))
-  }
+  if (planned.length) output.files.push(...credentials(h).deliver(planned))
   output.protectedPaths = [...new Set(output.protectedPaths)]
   return output
 }
@@ -649,73 +735,83 @@ function live(h: Harness): boolean {
       } catch {}
   return false
 }
+// handoff replaces each saved login, in the document that holds it, with the
+// one the save delivers (or removes it, for a store that retires logins),
+// only while it is still the login that was saved.
 export function handoff(h: Harness, input: Input): { state: HandoffState } {
-  const { adapter } = h
+  const { adapter, store } = h
   const finish = (state: HandoffState) => ({ state })
   const pending = (input.credentials || []).filter((c) => !c.keep)
   if (!pending.length) return finish('applied')
   if (native(h) && live(h)) return finish('retryable-failure')
-  let doc: Vendor
-  try {
-    doc = load(h, { baselineOnly: false })
-  } catch {
-    return finish('retryable-failure')
-  }
-  let have = entries(h, doc)
-  let changed = false
-  for (const c of pending) {
-    let p = h.store.document,
-      second: SecondDocument | undefined
-    // A login the vendor keeps in a second document is replaced there.
-    if (adapter.secondDocument) {
+  // Every credential document, as it is now; a missing one holds no logins.
+  const docs = new Map<string, Vendor>()
+  const reload = (): boolean => {
+    docs.clear()
+    for (const p of documents(h)) {
       try {
-        second = adapter.secondDocument(c, helpers)
+        docs.set(p, document(h, p, { baselineOnly: false }) ?? {})
       } catch {
-        return finish('retryable-failure')
-      }
-      if (second) {
-        p = second.path
-        have = second.have
+        return false
       }
     }
-    const targetFile = (input.files || []).find((f) => f.path === p)
-    let wanted: Vendor
-    if (!adapter.retiresLogin) {
+    return true
+  }
+  if (!reload()) return finish('retryable-failure')
+  const changed = new Set<string>()
+  for (const c of pending) {
+    // The document holding this login, by what names it there. One no
+    // document holds any more was in the document the save delivers it in.
+    const delivers = (p: string) => {
+      const file = (input.files || []).find((f) => f.path === p)
+      if (!file) return false
+      try {
+        return logins(h, JSON.parse(file.content), p).some((l) => l.provider === c.provider)
+      } catch {
+        return false
+      }
+    }
+    const p =
+      documents(h).find((p) => logins(h, docs.get(p), p).some((l) => l.localId === c.localId)) ??
+      documents(h).find(delivers) ??
+      store.document
+    let delivered: Vendor
+    if (!store.retire) {
+      const targetFile = (input.files || []).find((f) => f.path === p)
       if (!targetFile) return finish('retryable-failure')
       const target = resolveReferences(JSON.parse(targetFile.content), input.sentinels || {})
-      wanted = adapter.wanted
-        ? adapter.wanted(target, c)
-        : entries(h, target).find((e) => e.provider === c.provider)?.raw
-      if (wanted === undefined) return finish('retryable-failure')
+      // The delivered login of the same provider and account.
+      delivered = logins(h, target, p).find(
+        (l) => l.provider === c.provider && account(l.value) === (c.account ?? ''),
+      )?.raw
+      if (delivered === undefined) return finish('retryable-failure')
     }
-    if (adapter.handoffNative) {
+    if (adapter.native?.handoff) {
       // A native store the adapter replaces a login in, journaled.
       let state: HandoffState
       try {
-        state = adapter.handoffNative(input, c, wanted, doc, helpers)
+        state = adapter.native.handoff(input, c, delivered, docs.get(p), helpers)
       } catch {
         return finish('retryable-failure')
       }
       if (state !== 'applied') return finish(state)
-      doc = load(h, { baselineOnly: false })
-      have = entries(h, doc)
+      if (!reload()) return finish('retryable-failure')
       continue
     }
-    const current = have.find((e) => e.localId === c.localId)
+    const current = logins(h, docs.get(p), p).find((l) => l.localId === c.localId)
     if (!current) {
       // A retired login already gone is retired.
-      if (adapter.retiresLogin) continue
+      if (store.retire) continue
       return finish('local-conflict')
     }
-    if (!adapter.retiresLogin && hash(current.raw) === hash(wanted)) continue
+    if (!store.retire && hash(current.raw) === hash(delivered)) continue
     if (hash(current.raw) !== c.generation) return finish('local-conflict')
-    if (!adapter.apply) throw Error('adapter lacks apply')
-    const next = adapter.apply(doc, c, wanted, current, { ...helpers, path: p, second })
-    if (next === HANDLED) continue
-    doc = next
-    changed = true
+    const replace = credentials(h).replace
+    if (!replace) throw Error('adapter lacks credentials.replace')
+    docs.set(p, replace(docs.get(p), p, c, delivered, current, helpers))
+    changed.add(p)
   }
-  if (changed && !native(h)) atomic(h.store.document, json(doc))
+  if (!native(h)) for (const p of changed) atomic(p, json(docs.get(p)))
   return finish('applied')
 }
 // guard reports whether the delivered document may be imported into the
@@ -775,10 +871,10 @@ export function guard(h: Harness): boolean {
     (spec.multipleAccounts &&
       name.startsWith(spec.envName + '_') &&
       /^(?:[2-9]|[1-9][0-9]+)$/.test(name.slice(spec.envName.length + 1)))
-  for (const e of entries(h, doc)) {
+  for (const e of logins(h, doc, p)) {
     const spec = definition.providers.find((p) => p.id === e.provider)
     if (!spec) return false
-    const value = material(h, e)
+    const value = token(h, e)
     let name = Object.keys(context.sentinels).find(
       (name) =>
         allowed(spec, name) &&
@@ -816,20 +912,20 @@ export function prepare(h: Harness): string {
     store: h.store,
   }
   if (d.localState.trust.strategy === 'local-state') {
-    if (!adapter.prepareLocalState) throw Error('adapter lacks prepareLocalState')
-    adapter.prepareLocalState(context)
+    if (!adapter.localState) throw Error('adapter lacks localState')
+    adapter.localState.prepare(context)
   }
   if (native(h)) {
+    if (!adapter.native) throw Error('adapter lacks native')
     // A store that cannot be shown to hold only what Discobox delivered is
     // left as it is: a local login is never replaced by an older document.
     let importing = false
     try {
-      importing = (!adapter.importWanted || adapter.importWanted(context)) && guard(h)
+      importing = (!adapter.native.importWanted || adapter.native.importWanted(context)) && guard(h)
     } catch {}
     if (importing)
       try {
-        if (!adapter.importNative) throw Error('adapter lacks importNative')
-        adapter.importNative(context)
+        adapter.native.import(context)
       } catch {
         process.stderr.write('discobox: ' + h.store.importFailure + '\n')
       }
@@ -840,8 +936,8 @@ export function prepare(h: Harness): string {
     try {
       settings = JSON.parse(read(d.environment.fromSettings))
     } catch {}
-    if (!adapter.launchEnvironment) throw Error('adapter lacks launchEnvironment')
-    Object.assign(env, adapter.launchEnvironment(settings))
+    if (!adapter.settings?.environment) throw Error('adapter lacks settings.environment')
+    Object.assign(env, adapter.settings.environment(settings))
   }
   let out = ''
   for (const [name, value] of Object.entries(env)) {
@@ -854,8 +950,8 @@ export function prepare(h: Harness): string {
 // directory (launch.resumeNeedsSession). It reads only the CLI's own state,
 // so it takes no lock.
 export function session(h: Harness): boolean {
-  if (!h.adapter.hasSession) throw Error('adapter lacks hasSession')
-  return h.adapter.hasSession({
+  if (!h.adapter.sessions) throw Error('adapter lacks sessions')
+  return h.adapter.sessions.has({
     ...helpers,
     command,
     cwd: process.cwd(),
@@ -875,7 +971,7 @@ export function trust(h: Harness, cwd: string): void {
     'utf8',
   )
   const previous = fs.existsSync(layer) ? fs.readFileSync(layer, 'utf8') : undefined
-  const content = h.adapter.systemTrust({
+  const content = h.adapter.systemTrust.layer({
     ...helpers,
     previous,
     baseline,

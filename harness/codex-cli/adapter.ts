@@ -6,8 +6,8 @@
 // (/etc/codex/config.toml), so a later direct `codex` start sees it too.
 import type {
   Adapter,
-  Entry,
   File,
+  Login,
   OAuth,
   PlanItem,
   Provider,
@@ -115,7 +115,7 @@ export function oauthAuthFile(tokens: Account, envName = 'CODEX_OAUTH_TOKEN'): F
   }
 }
 
-const entries = (doc: Vendor): Entry[] =>
+const logins = (doc: Vendor): Login[] =>
   doc.OPENAI_API_KEY
     ? [
         {
@@ -145,51 +145,52 @@ const document = (e: Pick<Stored, 'provider'>, raw: Vendor): Vendor =>
       }
 
 export default {
-  entries,
-  material: (e) => e.value.key || e.value.access_token,
-  // A ChatGPT sign-in is always one the control plane renews.
-  renewable: () => true,
-  // One login at a time: a selected one replaces whatever the file held.
-  singleCredential: true,
-  compose: (values) => document(values[0], values[0].raw),
-
-  login(e, doc, envName) {
-    if (e.provider !== 'openai') return undefined
-    const got = oauth(doc, e.prov)
-    const entry = JSON.parse(oauthAuthFile(got.tokens, envName).content).tokens
-    if (entry.account_id === null) delete entry.account_id
-    return { value: got.secret, entry }
-  },
-
-  files: (documents, path) => {
-    const t = documents[0]
-    return [
-      {
-        path,
-        content: JSON.stringify(document(t, t.entry), null, 2) + '\n',
-      },
-    ]
-  },
-
-  apply(doc, c, wanted) {
-    if (c.provider === 'openai-key') return { OPENAI_API_KEY: wanted }
-    doc.tokens = wanted
-    doc.OPENAI_API_KEY = null
-    doc.last_refresh = '2100-01-01T00:00:00Z'
-    return doc
+  // One login at a time (credentials.store.single): an API key or a ChatGPT
+  // sign-in, never both.
+  credentials: {
+    logins,
+    token: (l) => l.value.key || l.value.access_token,
+    // A ChatGPT sign-in is always one the control plane renews.
+    renewable: () => true,
+    renew(l, doc, envName) {
+      if (l.provider !== 'openai') return undefined
+      const got = oauth(doc, l.prov)
+      const entry = JSON.parse(oauthAuthFile(got.tokens, envName).content).tokens
+      if (entry.account_id === null) delete entry.account_id
+      return { value: got.secret, entry }
+    },
+    deliver: (planned) => {
+      const t = planned[0]
+      return [
+        {
+          path: t.source.path ?? '',
+          content: JSON.stringify(document(t, t.entry), null, 2) + '\n',
+        },
+      ]
+    },
+    compose: (stored) => document(stored[0], stored[0].raw),
+    replace(doc, _path, c, delivered) {
+      if (c.provider === 'openai-key') return { OPENAI_API_KEY: delivered }
+      doc.tokens = delivered
+      doc.OPENAI_API_KEY = null
+      doc.last_refresh = '2100-01-01T00:00:00Z'
+      return doc
+    },
   },
 
   // The system layer owns folder trust, so a later direct `codex` start sees
   // it too. User preferences and portable capture never carry paths. Projects
   // go before any table header, so they stay a top-level inline TOML value.
-  systemTrust(ctx) {
-    const previous = ctx.previous === undefined ? {} : ctx.parse(ctx.previous, 'toml')
-    const paths = new Set(Object.keys(previous.projects || {}))
-    paths.add(ctx.cwd)
-    const projects = [...paths]
-      .sort()
-      .map((path) => `${JSON.stringify(path)}={trust_level="trusted"}`)
-      .join(',')
-    return `projects={${projects}}\n${ctx.baseline}`
+  systemTrust: {
+    layer(ctx) {
+      const previous = ctx.previous === undefined ? {} : ctx.parse(ctx.previous, 'toml')
+      const paths = new Set(Object.keys(previous.projects || {}))
+      paths.add(ctx.cwd)
+      const projects = [...paths]
+        .sort()
+        .map((path) => `${JSON.stringify(path)}={trust_level="trusted"}`)
+        .join(',')
+      return `projects={${projects}}\n${ctx.baseline}`
+    },
   },
 } satisfies Adapter

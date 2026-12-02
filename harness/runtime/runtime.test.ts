@@ -5,7 +5,15 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { capture, guard, handoff, harness, prepare, resolveReferences } from './runtime.ts'
+import {
+  capture,
+  guard,
+  handoff,
+  harness,
+  planContext,
+  prepare,
+  resolveReferences,
+} from './runtime.ts'
 import type { Harness } from './runtime.ts'
 import { project } from './settings.mjs'
 import type {
@@ -377,11 +385,8 @@ test('OMP normalization keeps account bindings across export order', () => {
           }),
         },
       ],
-      secrets: [
-        { envName: base, type: 'oauth' },
-        { envName: base + '_2', type: 'oauth' },
-      ],
     }
+    const sentinels = { [base]: 'sentinel-a', [base + '_2']: 'sentinel-b' }
     const result = ompNormalize(
       {
         version: 1,
@@ -406,9 +411,7 @@ test('OMP normalization keeps account bindings across export order', () => {
           },
         ],
       },
-      previous,
-      { [base]: 'sentinel-a', [base + '_2']: 'sentinel-b' },
-      f.definition,
+      planContext(f.h, { baseline: { files: previous.files }, sentinels }, sentinels, (x) => x),
     )
     assert.equal(must(result.plan.find((p) => p.kept)).envName, base)
     assert.equal(must(result.plan.find((p) => !p.kept)).envName, base + '_2')

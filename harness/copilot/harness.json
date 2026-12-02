@@ -98,7 +98,8 @@
     ],
     "store": {
       "strategy": "file",
-      "document": ".copilot/config.json"
+      "document": ".copilot/config.json",
+      "retire": true
     }
   },
   "hooks": {
