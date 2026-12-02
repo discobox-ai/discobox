@@ -85,10 +85,10 @@ jobs:
           echo "::error::HOMEBREW_TAP_TOKEN is not set, so the tap was not told about $RELEASE_TAG"
           exit 1
       # A plain run, because Nix is already installed by the step above
-      # (ADR 0066 §2). One dispatch updates both formulae; only `discobox` can
+      # (ADR 0066 §2). One dispatch updates every formula; only `discobox` can
       # have moved here, since the release that just became stable was already
       # the newest dot release when it was cut — unless it was not, which is
-      # exactly the case where letting the tap recompute both beats telling it
+      # exactly the case where letting the tap recompute them all beats telling it
       # which one to write.
       - run: nix develop -c go tool task brew:refresh
 

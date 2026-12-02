@@ -405,28 +405,39 @@ flowchart LR
   share manifests across builds and releases. The platform bundle shares only
   its unchanged layers, since its in-box CLI layer carries each build's
   version and so moves its manifests. A main CLI whose build is gone says so
-  when it stages its server or images, and how to install the newest.
+  when it stages its server or images, and how to install the newest: `brew
+  upgrade discobox-main` when it runs as `discobox-main`, the install script
+  otherwise. After publishing, the build tells the tap (below) and prunes;
+  each runs whether or not the other failed.
 
 The two package channels are fed in opposite directions, and the difference is
 ownership.
 
 The Homebrew tap is ours, so it **pulls**: `discobox-ai/homebrew-tap` generates
-both formulae from this repository's public releases with
-`scripts/brew-formula.sh` — `discobox` from the newest blessed release,
-`discobox-beta` (`--beta`) from the newest dot release — needing no credential of
-ours to read them and its own `GITHUB_TOKEN` to commit. They are two formulae
-rather than one because Homebrew will not link two that install the same file,
-and holding both at once is the point; `discobox-beta` installs its command under
-that name, and the CLI reads which one it is off `argv[0]`. The beta formula was
-`discobox-dev`: it also links a `discobox-dev` command, which prints that it is
-now `discobox-beta`, and `--dev` still writes the old formula until the tap's
-own workflow renames it. `brew:refresh` is
-one dispatch that recomputes both, and is the only thing that starts the tap.
+its formulae from public releases with `scripts/brew-formula.sh` — `discobox`
+from the newest blessed release, the beta formula from the newest dot release —
+needing no credential of ours to read them and its own `GITHUB_TOKEN` to commit.
+They are separate formulae because Homebrew will not link two that install the
+same file, and holding them side by side is the point; each but `discobox`
+installs its command under the formula's name, and the CLI reads which one it is
+off `argv[0]`. The beta formula was `discobox-dev`: `--beta` writes
+`discobox-beta`, which also links a `discobox-dev` command that prints that it
+is now `discobox-beta`, and `--dev` still writes the old formula until the tap's
+own workflow renames it. The generator also writes `discobox-edge` (`--edge`)
+and `discobox-main` (`--main`, from `discobox-ai/discobox-main`) (ADR
+26-11-18-919 §1); the tap serves them once its workflow asks for them, and
+resolves each channel by the installer's rules (§2) — edge being the newer by
+version core of the newest blessed release and the newest prerelease, blessed
+winning a tie, not the first release in the list. `brew:refresh` is one
+dispatch that has the tap recompute every formula it serves, and is the only
+thing that starts the tap: `release.yml` sends it for every tag,
+`main-build.yml` for every main build it publishes, and `promote.yml` for every
+blessing.
 The tap deliberately has no cron: a backstop that covers for a broken release
 step is a backstop that stops anyone noticing the step is broken. So a release
-that cannot reach the tap fails rather than quietly leaving `brew install` a
-version behind. `brew:publish -- [--beta] TAG` remains
-the by-hand override for a tag the tap's own rule will not take.
+or main build that cannot reach the tap fails rather than quietly leaving `brew
+install` a version behind. `brew:publish -- [--beta | --edge | --main] TAG`
+remains the by-hand override for a tag the tap's own rule will not take.
 
 winget cannot be inverted, because `microsoft/winget-pkgs` is not ours and
 nothing there can pull from us. So `winget:publish` **pushes**: it opens a pull

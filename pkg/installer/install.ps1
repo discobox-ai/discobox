@@ -214,8 +214,9 @@ function Install-Discobox {
         return $tag
     }
 
-    # The release a channel is at, with the same rules the Homebrew tap uses
-    # for its two formulae, plus edge (ADR 0110 section 3) and main.
+    # The release a channel is at (ADR 0110 section 3, and main). The Homebrew
+    # tap resolves its formulae by these same rules (ADR 26-11-18-919
+    # section 2), so a change here is one the tap has to make too.
     function Resolve-DiscoboxChannel([string]$Name) {
         if ($Name -eq 'main') { return Resolve-DiscoboxMain }
         try {

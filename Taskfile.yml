@@ -111,15 +111,19 @@ vars:
           --prerelease) printf yes ;;
         esac
       done
-  # Which Homebrew channel a brew: target acts on: `task brew:publish -- --beta
-  # v1.2.3` writes discobox-beta.rb rather than discobox.rb (ADR 0105, the
-  # formula renamed by ADR 26-11-16-249).
-  BREW_BETA:
+  # Which Homebrew channel a brew: target acts on, empty for stable: `task
+  # brew:publish -- --beta v1.2.3` writes discobox-beta.rb rather than
+  # discobox.rb (ADR 0105, the formula renamed by ADR 26-11-16-249), and
+  # --edge and --main write discobox-edge.rb and discobox-main.rb (ADR
+  # 26-11-18-919).
+  BREW_CHANNEL:
     sh: |
       args="{{.CLI_ARGS}}"
       for word in $args; do
         case "$word" in
-          --beta) printf yes ;;
+          --beta) printf beta ;;
+          --edge) printf edge ;;
+          --main) printf main ;;
         esac
       done
   # Whether that tag is a dot release: exactly vMAJOR.MINOR.PATCH.
@@ -129,7 +133,7 @@ vars:
   # This is the *beta* channel's rule, not the stable one (ADR 0105). A dot
   # release moves ghcr's :latest and the discobox-beta formula the moment it is
   # cut; an explicit prerelease exists only under its own tag, reachable by
-  # pinning. Whether a release is *stable* is not a property of its tag at all —
+  # pinning or through the opt-in edge channel. Whether a release is *stable* is not a property of its tag at all —
   # it is a human clearing the prerelease box on GitHub, later.
   #
   # Computed once because several things ask it and copies of the rule would
@@ -1707,7 +1711,7 @@ tasks:
         [ "$found" -gt 0 ] || { echo "release:verify: no binaries found" >&2; exit 1; }
 
   brew:publish:
-    desc: Push a Homebrew formula for a tag to the tap (task brew:publish -- [--beta] [--prerelease] TAG)
+    desc: Push a Homebrew formula for a tag to the tap (task brew:publish -- [--beta | --edge | --main] [--prerelease] TAG)
     # Nothing automatic runs this. The tap updates itself from this repository's
     # public releases (see its update-formula workflow), which is why no token
     # for it is stored here; this is the button for publishing a tag the tap's
@@ -1717,8 +1721,8 @@ tasks:
     # it requires being someone who may already write to the tap.
     vars:
       TAP_REPO: '{{.TAP_REPO | default "discobox-ai/homebrew-tap"}}'
-      # Which of the tap's two formulae this writes (ADR 0105).
-      NAME: '{{if .BREW_BETA}}discobox-beta{{else}}discobox{{end}}'
+      # Which of the tap's formulae this writes (ADR 0105, ADR 26-11-18-919).
+      NAME: 'discobox{{with .BREW_CHANNEL}}-{{.}}{{end}}'
       FORMULA: '{{.BREW_OUT | default (printf "build/%s.rb" .NAME)}}'
     cmds:
       # Before generating: refusing after downloading a release's assets wastes
@@ -1730,15 +1734,22 @@ tasks:
           v*) ;;
           *) echo "brew:publish: expected a v* tag, got '$tag'" >&2; exit 1 ;;
         esac
-        # Neither channel serves an explicit prerelease: discobox-beta tracks the
-        # newest dot release, not every tag that ever built, and `brew install
-        # discobox` should give the version people are meant to run. So a
-        # v1.2.3-rc1 reaching either is a decision somebody makes out loud.
-        if [ -z "{{.DOT_RELEASE}}" ] && [ -z "{{.ALLOW_PRERELEASE}}" ]; then
-          echo "brew:publish: $tag is a prerelease, and neither tap channel serves one." >&2
-          echo "Publish it anyway with: task brew:publish -- {{if .BREW_BETA}}--beta {{end}}--prerelease $tag" >&2
-          exit 1
-        fi
+        # Neither stable nor beta serves an explicit prerelease: discobox-beta
+        # tracks the newest dot release, not every tag that ever built, and
+        # `brew install discobox` should give the version people are meant to
+        # run. So a v1.2.3-rc1 reaching either is a decision somebody makes out
+        # loud. Edge and main serve nothing but such builds, and
+        # brew-formula.sh keeps a main build to the main formula.
+        case "{{.BREW_CHANNEL}}" in
+          edge | main) ;;
+          *)
+            if [ -z "{{.DOT_RELEASE}}" ] && [ -z "{{.ALLOW_PRERELEASE}}" ]; then
+              echo "brew:publish: $tag is a prerelease, and neither the stable nor the beta formula serves one." >&2
+              echo "Publish it anyway with: task brew:publish -- {{if .BREW_CHANNEL}}--{{.BREW_CHANNEL}} {{end}}--prerelease $tag" >&2
+              exit 1
+            fi
+            ;;
+        esac
       - task: brew:formula
         vars: { BREW_OUT: '{{.FORMULA}}' }
       - |
@@ -1950,15 +1961,6 @@ tasks:
           exit 1
         fi
         go run ./internal/cmd/discobox-installers -version "$tag" -out build/release/bin "$@"
-
-  release:dot:
-    desc: Print yes when the release tag is a dot release, nothing otherwise
-    # So a workflow can ask the question the publish targets already ask, rather
-    # than a second copy of the rule in YAML — which could not express it
-    # anyway, since GitHub expressions have no pattern matching (ADR 0066 §1).
-    silent: true
-    cmds:
-      - printf %s '{{.DOT_RELEASE}}'
 
   release:require-dot:
     desc: Fail unless the release tag is a dot release
@@ -2175,12 +2177,14 @@ tasks:
             "- Not validated on Windows: this project releases from Linux and macOS.")"
 
   brew:refresh:
-    desc: Tell the tap to regenerate both formulae from this repository's releases
-    # One dispatch, both channels: the tap recomputes discobox-beta from the
-    # newest dot release and discobox from the newest release a human has
-    # marked stable, and commits whichever actually moved (ADR 0105). So the
-    # same call is right after a tag is cut and after a release is blessed, and
-    # neither caller has to know which formula it is about to change.
+    desc: Tell the tap to regenerate every formula from this repository's releases and main builds
+    # One dispatch, every channel: the tap recomputes each formula it serves
+    # from discobox-ai/discobox's releases (discobox-main's from
+    # discobox-ai/discobox-main, the repository it reads for itself; nothing
+    # here is passed to it), and commits whichever actually moved (ADR 0105,
+    # ADR 26-11-18-919). So the same call is right after a tag is cut, after a
+    # release is blessed and after a main build is published, and no caller has
+    # to know which formula it is about to change.
     #
     # This is the *only* thing that updates the tap. There is no cron poll
     # behind it, deliberately: a backstop that quietly covers for a broken
@@ -2204,15 +2208,17 @@ tasks:
       - echo "asked {{.TAP_REPO}} to update its formula"
 
   brew:formula:
-    desc: Write a Homebrew formula for a released tag to BREW_OUT (task brew:formula -- [--beta] TAG)
+    desc: Write a Homebrew formula for a released tag to BREW_OUT (task brew:formula -- [--beta | --edge | --main] TAG)
     # The rule lives in scripts/brew-formula.sh so the tap's own update workflow
     # runs exactly this, without needing a Go toolchain to reach it — including
-    # which of the two formulae it is writing.
+    # which of the formulae it is writing. The assets come from where the tag
+    # was published, a main build's from MAIN_REPO; with no RELEASE_REPO to
+    # derive that from, the script's own default for the channel.
     vars:
-      NAME: '{{if .BREW_BETA}}discobox-beta{{else}}discobox{{end}}'
+      NAME: 'discobox{{with .BREW_CHANNEL}}-{{.}}{{end}}'
       BREW_OUT: '{{.BREW_OUT | default (printf "build/%s.rb" .NAME)}}'
     cmds:
-      - scripts/brew-formula.sh {{if .BREW_BETA}}--beta {{end}}"{{.TAG}}" "{{.RELEASE_REPO}}" "{{.BREW_OUT}}"
+      - scripts/brew-formula.sh {{with .BREW_CHANNEL}}--{{.}} {{end}}"{{.TAG}}" "{{if .RELEASE_REPO}}{{.PUBLISH_REPO}}{{end}}" "{{.BREW_OUT}}"
 
   release:images:
     desc: Build and push the multi-arch sandbox base image, the pool, agent and platform bundles, and the harness bundles for RELEASE_TAG
