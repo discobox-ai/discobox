@@ -1,9 +1,12 @@
 # 26-12-01-215 — A local source's checked-out submodules are delivered with it, and the rest are named
 
-- **Status**: Proposed (would add to [26-10-10-545](26-10-10-545-git-reaches-a-pool-only-from-a-client-and-is-cached-there-per-remote.md)
+- **Status**: Accepted (adds to [26-10-10-545](26-10-10-545-git-reaches-a-pool-only-from-a-client-and-is-cached-there-per-remote.md)
   §3's table of what a delivery puts in a source's namespace, and to §6's
   checkout in the sandbox; supersedes nothing)
 - **Date**: 2026-12-01
+
+  Accepted by the owner by merging #1891, 2026-12-02.
+
 - **Issue**: [#1838](https://github.com/discobox-ai/discobox/issues/1838)
 - **Relates to**: [26-10-10-545](26-10-10-545-git-reaches-a-pool-only-from-a-client-and-is-cached-there-per-remote.md)
   (per-remote cache, namespaces, §7's confinement),
