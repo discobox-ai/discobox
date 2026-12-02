@@ -1,6 +1,11 @@
 # 26-12-02-200 — A pool restart that stops boxes is recorded, and each box says why it stopped
 
-- **Status**: Accepted (amends [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
+- **Status**: Accepted (§3 amended before implementation landed: a box's
+  `reason` is the provider's own fixed words for what it found, not the
+  pool's whole reason, since every box with the API enabled reads it and the
+  pool's reason can carry an error's text; and the record is served only
+  while the box is stopping, stopped or suspended, so a box a use started
+  before the record was written never reads as stopped by it. Amends [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
   §1, the event data gaining `poolRestart`; keeps [0017](0017-resource-state-is-desired-and-observed-with-no-operations.md)
   §13 as it stands)
 - **Date**: 2026-12-02

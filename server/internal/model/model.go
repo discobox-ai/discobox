@@ -878,7 +878,12 @@ type Pool struct {
 	// its provider writes with its record of the machine (ADR 26-11-23-445
 	// §8), so a size asked since shows as waiting rather than in force. Nil
 	// is no machine of its own, or one made at its driver's default.
-	PoolMachineSize   *PoolMachineSize `gorm:"column:pool_machine_size;type:text;serializer:json" json:"poolMachineSize,omitempty" doc:"The size the pool's own machine was made at. Absent where it has none, or one made at the provider's default."`
+	PoolMachineSize *PoolMachineSize `gorm:"column:pool_machine_size;type:text;serializer:json" json:"poolMachineSize,omitempty" doc:"The size the pool's own machine was made at. Absent where it has none, or one made at the provider's default."`
+	// LastRestart is the last repair that stopped the host the pool's boxes
+	// run in (ADR 26-12-02-200 §2), written by the pool reconciler through
+	// Store.RecordPoolRestart alone. The next such repair replaces it and
+	// nothing else clears it: it is history, not the pool's state.
+	LastRestart       *PoolRestart `gorm:"column:last_restart;type:text;serializer:json" json:"lastRestart,omitempty" doc:"The last restart of the pool's host that stopped its boxes. Kept until the next one."`
 	ResourceLifecycle `gorm:"embedded"`
 	RegisteredAt      *time.Time `gorm:"column:registered_at" json:"registeredAt,omitempty" doc:"Registration timestamp" format:"date-time"`
 	LastSeenAt        *time.Time `gorm:"column:last_seen_at;index" json:"lastSeenAt,omitempty" doc:"Last heartbeat timestamp" format:"date-time"`
@@ -908,6 +913,29 @@ type Pool struct {
 }
 
 func (Pool) TableName() string { return "pools" }
+
+// PoolRestart is a repair that stopped the host a pool's boxes run in
+// (ADR 26-12-02-200 §2): when it began, why, and the boxes it stopped.
+type PoolRestart struct {
+	At time.Time `json:"at" doc:"When the restart began" format:"date-time"`
+	// Reason is the reconciler's reason for repairing, then the provider's
+	// cause for stopping the host.
+	Reason string `json:"reason" doc:"Why the pool's host was restarted"`
+	// SandboxIDs are the pool's boxes that read starting, running, stopping
+	// or suspended when it began.
+	SandboxIDs []string `json:"sandboxIds" doc:"The discoboxes the restart stopped"`
+}
+
+// SandboxPoolRestart is a pool restart that stopped this sandbox
+// (ADR 26-12-02-200 §3, as amended): the pool's record's at, and as reason
+// only the provider's cause (sandbox.PoolRepair.Cause). The pool's reason
+// carries the reconciler's, which is pool error text, and a sandbox's record
+// reaches every box of its project that may call the API, through its read
+// and the event stream, where pool errors are not sent (ADR 26-11-23-743 §2).
+type SandboxPoolRestart struct {
+	At     time.Time `json:"at" format:"date-time"`
+	Reason string    `json:"reason"`
+}
 
 func (p *Pool) BeforeCreate(_ *gorm.DB) error {
 	if p.ID == "" {
@@ -1319,6 +1347,12 @@ type Sandbox struct {
 	// it is never the reason for a later stop. Read it through
 	// CurrentPowerDown, which answers only while the sandbox is down.
 	PowerDown *SandboxPowerDown `gorm:"column:power_down;type:text;serializer:json" json:"-"`
+	// PoolRestart is the pool restart that stopped this sandbox, when one did
+	// (ADR 26-12-02-200 §3). Store.RecordPoolRestart writes it, the next
+	// restart replaces it, and the first state report after it that observes
+	// the sandbox running clears it. It is a record, not a state: the
+	// sandbox is stopped because its container is.
+	PoolRestart *SandboxPoolRestart `gorm:"column:pool_restart;type:text;serializer:json" json:"-"`
 	// AutomaticRepair is the last repair nobody typed: the one recorded when an
 	// action found this sandbox failed with no container (ADR 26-10-12-711).
 	// Its generation is what bounds automatic repair to one. A sandbox that
@@ -1455,6 +1489,23 @@ func (s *Sandbox) CurrentPowerDown() *SandboxPowerDown {
 	switch s.RuntimeState {
 	case SandboxRuntimeStateStopping, SandboxRuntimeStateStopped, SandboxRuntimeStateSuspended:
 		return s.PowerDown
+	}
+	return nil
+}
+
+// CurrentPoolRestart is the pool restart the sandbox is down from: its
+// recorded one while it is present and stopping, stopped or suspended, and
+// nil otherwise (ADR 26-12-02-200 §3). The record says why the sandbox
+// stopped, so it is not reported of one a use is starting again, nor of one
+// archived since, whose pool no longer reports on it; the record itself stays
+// until a report observes the sandbox running.
+func (s *Sandbox) CurrentPoolRestart() *SandboxPoolRestart {
+	if s.PoolRestart == nil || s.DesiredState != DesiredStatePresent {
+		return nil
+	}
+	switch s.RuntimeState {
+	case SandboxRuntimeStateStopping, SandboxRuntimeStateStopped, SandboxRuntimeStateSuspended:
+		return s.PoolRestart
 	}
 	return nil
 }

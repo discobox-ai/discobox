@@ -495,13 +495,18 @@ const sandboxDiscoboxAPIColumn = "discobox_api"
 // beside its own, which AttachSandboxHarnessConfig alone writes.
 const sandboxAttachedHarnessColumn = "attached_harness_config_ids"
 
+// sandboxPoolRestartColumn is the pool restart that stopped the sandbox
+// (ADR 26-12-02-200 §3), which RecordPoolRestart writes and the state reports
+// clear: a whole-row save of a copy read before a restart would drop it.
+const sandboxPoolRestartColumn = "pool_restart"
+
 // sandboxEventSeqColumn is the sandbox's latest event, which the event
 // recorder alone writes (ADR 26-10-29-316 §2): a row saved back from a copy
 // read before an event would point it at an older one.
 const sandboxEventSeqColumn = "event_seq"
 
 // sandboxOmittedColumns is what UpdateSandbox never writes.
-var sandboxOmittedColumns = append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxEventSeqColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create")
+var sandboxOmittedColumns = append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create")
 
 // CancelSandboxWakeTx is what every power instruction from outside writes: no
 // scheduled start, and a new epoch, whether or not a wake was set — the race

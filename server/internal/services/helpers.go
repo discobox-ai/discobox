@@ -355,6 +355,9 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, basis SandboxUpgr
 	if powerDown := sandbox.CurrentPowerDown(); powerDown != nil {
 		runtime["powerDown"] = powerDown
 	}
+	if poolRestart := sandbox.CurrentPoolRestart(); poolRestart != nil {
+		runtime["poolRestart"] = poolRestart
+	}
 	if len(sandbox.AgentStatus) > 0 {
 		status := sandbox.AgentStatus
 		if sandbox.HarnessChangeID != "" && sandbox.HarnessConfigID != nil {
