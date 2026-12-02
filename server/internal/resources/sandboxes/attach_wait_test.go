@@ -290,6 +290,11 @@ func TestAnActionAnswersADeadlineWithTheRefusal(t *testing.T) {
 	if !errors.Is(err, sandbox.ErrPoolNotReachable) {
 		t.Fatalf("await past its deadline = %v, want the pool's refusal (%v)", err, sandbox.ErrPoolNotReachable)
 	}
+	// An observe is refused at once, begun with the words clients wait out.
+	_, _, err = service.AcquireSandboxHTTPClient(ctx, "project-1", "sb-1", nil, services.SandboxObserve)
+	if !errors.Is(err, sandbox.ErrPoolNotReachable) || !strings.HasPrefix(err.Error(), poolNotReachableRefusal+": ") {
+		t.Fatalf("observe refused with %v, want it begun with %q, which clients wait out", err, poolNotReachableRefusal)
+	}
 
 	// A cancel is the caller leaving, and is told so.
 	cancelCtx, cancelNow := context.WithCancel(ctx)
@@ -329,6 +334,13 @@ func TestAnActionGivesUpOnAPoolHostAtTheCeiling(t *testing.T) {
 	_, _, err = service.AcquireSandboxHTTPClient(ctx, "project-1", "sb-1", nil, services.SandboxAction("exec attach"))
 	if !errors.Is(err, sandbox.ErrPoolNotReachable) {
 		t.Fatalf("await at the ceiling = %v, want the host's own refusal (%v)", err, sandbox.ErrPoolNotReachable)
+	}
+	// An observe (a terminal wait) is refused at once. The pool reads ready,
+	// so the words are all a client has to tell this refusal apart by: the
+	// same as the gate's (ADR 26-12-02-200 §6).
+	_, _, err = service.AcquireSandboxHTTPClient(ctx, "project-1", "sb-1", nil, services.SandboxObserve)
+	if !errors.Is(err, sandbox.ErrPoolNotReachable) || !strings.HasPrefix(err.Error(), poolNotReachableRefusal+": ") {
+		t.Fatalf("observe refused with %v, want it begun with %q, which clients wait out", err, poolNotReachableRefusal)
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("await at the ceiling = %v, want the refusal rather than the caller's deadline", err)

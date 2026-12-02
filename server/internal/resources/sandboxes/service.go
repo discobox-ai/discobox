@@ -712,7 +712,7 @@ func (s *Service) acquireSandboxHTTPClient(ctx context.Context, projectID, sandb
 		}
 		return nil, sandboxModel, apperrors.StatusError{
 			Status:  http.StatusConflict,
-			Message: fmt.Sprintf("sandbox pool is not reachable: pool=%s state=%s ready=%t", pool.ID, pool.State, pool.IsReady()),
+			Message: fmt.Sprintf("%s: pool=%s state=%s ready=%t", poolNotReachableRefusal, pool.ID, pool.State, pool.IsReady()),
 			// A pool that is not up yet is a condition a wait can resolve, and
 			// the sentinel is how an action's wait tells it apart from the
 			// refusals that are answers.
@@ -731,14 +731,20 @@ func (s *Service) acquireSandboxHTTPClient(ctx context.Context, projectID, sandb
 		// The row outlives the host: a pool whose container is being replaced,
 		// or whose agent has not passed its healthcheck yet, still reads ready
 		// until its agent is noticed gone. The driver that can see that says
-		// so, and it is the same condition as the gate above.
+		// so, and it is the same condition as the gate above, begun with the
+		// same words: a client waiting out the pool (discobox wait) knows the
+		// two by them alone, since the pool still reads ready (ADR 26-12-02-200 §6).
 		if errors.Is(err, sandbox.ErrPoolNotReachable) {
-			return nil, sandboxModel, apperrors.StatusError{Status: http.StatusConflict, Message: err.Error(), Cause: err}
+			return nil, sandboxModel, apperrors.StatusError{Status: http.StatusConflict, Message: poolNotReachableRefusal + ": " + err.Error(), Cause: err}
 		}
 		return nil, nil, err
 	}
 	return lease, sandboxModel, nil
 }
+
+// poolNotReachableRefusal begins the 409 a call into a sandbox is refused with
+// while its pool's agent is not there to ask. Clients match it: keep it.
+const poolNotReachableRefusal = "sandbox pool is not reachable"
 
 func authorizeRequestedScopes(ctx context.Context, scopes []string) error {
 	if len(scopes) == 0 {
