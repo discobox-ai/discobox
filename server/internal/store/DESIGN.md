@@ -95,7 +95,9 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   `Sandbox.CurrentPowerDown`: the recorded power-down, only while the sandbox
   is present and stopping, stopped or suspended. `poolRestart` is
   `Sandbox.CurrentPoolRestart`: the recorded pool restart, only while the
-  sandbox is present and stopping, stopped or suspended. Startup backfill appends
+  sandbox is present and stopping, stopped or suspended. `oomKill` is
+  `Sandbox.LastOOMKill`, read from `agent_status` running or not (ADR
+  26-12-01-242 §3), its box limit's size from `size_memory_bytes`. Startup backfill appends
   current snapshots where old JSON lacks the recorded message, retaining history
   and sequence numbers.
 - An event also carries what raises a console band on the sandbox

@@ -542,6 +542,13 @@ func sandboxRuntimeToAPI(sandbox *model.Sandbox, basis SandboxUpgradeBasis) (ser
 			Reason: restart.Reason,
 		})
 	}
+	if kill := sandbox.LastOOMKill(); kill != nil {
+		converted, err := Convert[serverapi.OptSandboxOOMKill](kill)
+		if err != nil {
+			return serverapi.SandboxRuntime{}, fmt.Errorf("sandbox oomKill: %w", err)
+		}
+		runtime.OomKill = converted
+	}
 	if len(sandbox.AgentStatus) > 0 {
 		status := sandbox.AgentStatus
 		if sandbox.HarnessChangeID != "" && sandbox.HarnessConfigID != nil {
