@@ -4856,7 +4856,8 @@ Examples:
 ~~~~text
 Print a line each time a discobox in the project is created, archived or
 deleted, powers up or down, is renamed, or the program in it starts or stops
-working, finishes, or is blocked on a person.
+working, finishes, or is blocked on a person, or the kernel kills a process
+in it for want of memory.
 
 Each line names the discobox as "discobox ls" does, without what its program
 says it is doing, then gives its ID. A discobox nobody named is called by its
@@ -4877,6 +4878,10 @@ upstream refused are shown on it, and harness-changes that it offers a
 harness change to save. Each is left out when there is none. A script that
 remembers the request IDs, refusals and candidate it has seen (-o json) can
 tell a new one from one it was told about before.
+
+A discobox in which the kernel has killed a process for want of memory says
+how many it has killed since it started, oom-kills=, and the last one's name,
+quoted, oom-killed=, whether it is running or not.
 
 It begins with each discobox's state now, then follows. A dropped connection is
 resumed where it left off: no event is printed twice and none is skipped. When
@@ -5013,6 +5018,16 @@ timeout while waiting on a person, which answering its request starts again.
 A plain "stopped" was stopped by a person or went down another way, such
 as a crash. One stopped by a restart of its pool's VM says when and why in
 ERROR until it runs again.
+
+AGENT is what the program in a running discobox's primary terminal last said
+it was doing. Once that terminal has ended it says how: "exited", "failed" or
+"lost", or "oom-killed" when the kernel killed it for want of memory.
+
+ERROR is the discobox's error, or its features' provisioning. Without
+either, it says the last process the kernel killed in it for want of memory
+since it started: its name, the terminal it was in, and whether the memory
+that ran out was the discobox's own (discobox run --memory) or what it shares
+with other discoboxes.
 
 A discobox is idle while nothing is using it: its screen not changing, no
 client attached, and no keepalive lease taken inside it ("discobox-power

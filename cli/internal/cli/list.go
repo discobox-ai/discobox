@@ -62,6 +62,16 @@ A plain "stopped" was stopped by a person or went down another way, such
 as a crash. One stopped by a restart of its pool's VM says when and why in
 ERROR until it runs again.
 
+AGENT is what the program in a running discobox's primary terminal last said
+it was doing. Once that terminal has ended it says how: "exited", "failed" or
+"lost", or "oom-killed" when the kernel killed it for want of memory.
+
+ERROR is the discobox's error, or its features' provisioning. Without
+either, it says the last process the kernel killed in it for want of memory
+since it started: its name, the terminal it was in, and whether the memory
+that ran out was the discobox's own (discobox run --memory) or what it shares
+with other discoboxes.
+
 A discobox is idle while nothing is using it: its screen not changing, no
 client attached, and no keepalive lease taken inside it ("discobox-power
 keepalive"). A background program alone does not keep it up. Its pool sets
