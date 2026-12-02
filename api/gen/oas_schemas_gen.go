@@ -2621,6 +2621,12 @@ func (s *CreateSecretBindingBodyTargetKind) UnmarshalText(data []byte) error {
 
 // Ref: #/components/schemas/CreateSecretBody
 type CreateSecretBody struct {
+	// Allow a directly authenticated user to retrieve the current access token. Set only at creation.
+	AllowReveal OptBool `json:"allowReveal"`
+	// Display identifier for the account.
+	Account OptString `json:"account"`
+	// Display name for the account tier.
+	Plan OptString `json:"plan"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// Let a person bind the value itself, raw, to a discobox (ADR 26-10-27-840 §1). Off by default.
@@ -2652,6 +2658,21 @@ type CreateSecretBody struct {
 	// Secret type.
 	Type  CreateSecretBodyType `json:"type"`
 	Value SecretValue          `json:"value"`
+}
+
+// GetAllowReveal returns the value of AllowReveal.
+func (s *CreateSecretBody) GetAllowReveal() OptBool {
+	return s.AllowReveal
+}
+
+// GetAccount returns the value of Account.
+func (s *CreateSecretBody) GetAccount() OptString {
+	return s.Account
+}
+
+// GetPlan returns the value of Plan.
+func (s *CreateSecretBody) GetPlan() OptString {
+	return s.Plan
 }
 
 // GetSchema returns the value of Schema.
@@ -2707,6 +2728,21 @@ func (s *CreateSecretBody) GetType() CreateSecretBodyType {
 // GetValue returns the value of Value.
 func (s *CreateSecretBody) GetValue() SecretValue {
 	return s.Value
+}
+
+// SetAllowReveal sets the value of AllowReveal.
+func (s *CreateSecretBody) SetAllowReveal(val OptBool) {
+	s.AllowReveal = val
+}
+
+// SetAccount sets the value of Account.
+func (s *CreateSecretBody) SetAccount(val OptString) {
+	s.Account = val
+}
+
+// SetPlan sets the value of Plan.
+func (s *CreateSecretBody) SetPlan(val OptString) {
+	s.Plan = val
 }
 
 // SetSchema sets the value of Schema.
@@ -3380,6 +3416,8 @@ func (*ErrorModelStatusCode) resolvePoolAssetRes()                      {}
 func (*ErrorModelStatusCode) resolveSandboxRawSecretRes()               {}
 func (*ErrorModelStatusCode) resolveSandboxSecretRes()                  {}
 func (*ErrorModelStatusCode) restartSandboxRes()                        {}
+func (*ErrorModelStatusCode) revealSecretRes()                          {}
+func (*ErrorModelStatusCode) saveHarnessLoginRes()                      {}
 func (*ErrorModelStatusCode) saveSandboxHarnessConfigChangesRes()       {}
 func (*ErrorModelStatusCode) setDefaultHarnessConfigRes()               {}
 func (*ErrorModelStatusCode) setDefaultPoolRes()                        {}
@@ -6800,6 +6838,221 @@ func (s *HarnessHookLogsResponse) SetHooks(val []HarnessHookLog) {
 }
 
 func (*HarnessHookLogsResponse) listHarnessHooksRes() {}
+
+// Ref: #/components/schemas/HarnessLoginCredential
+type HarnessLoginCredential struct {
+	Provider string                     `json:"provider"`
+	EnvName  string                     `json:"envName"`
+	Type     HarnessLoginCredentialType `json:"type"`
+	Value    HarnessLoginValue          `json:"value"`
+	// Display identifier for the account.
+	Account OptString `json:"account"`
+	// Display name for the account tier.
+	Plan OptString `json:"plan"`
+}
+
+// GetProvider returns the value of Provider.
+func (s *HarnessLoginCredential) GetProvider() string {
+	return s.Provider
+}
+
+// GetEnvName returns the value of EnvName.
+func (s *HarnessLoginCredential) GetEnvName() string {
+	return s.EnvName
+}
+
+// GetType returns the value of Type.
+func (s *HarnessLoginCredential) GetType() HarnessLoginCredentialType {
+	return s.Type
+}
+
+// GetValue returns the value of Value.
+func (s *HarnessLoginCredential) GetValue() HarnessLoginValue {
+	return s.Value
+}
+
+// GetAccount returns the value of Account.
+func (s *HarnessLoginCredential) GetAccount() OptString {
+	return s.Account
+}
+
+// GetPlan returns the value of Plan.
+func (s *HarnessLoginCredential) GetPlan() OptString {
+	return s.Plan
+}
+
+// SetProvider sets the value of Provider.
+func (s *HarnessLoginCredential) SetProvider(val string) {
+	s.Provider = val
+}
+
+// SetEnvName sets the value of EnvName.
+func (s *HarnessLoginCredential) SetEnvName(val string) {
+	s.EnvName = val
+}
+
+// SetType sets the value of Type.
+func (s *HarnessLoginCredential) SetType(val HarnessLoginCredentialType) {
+	s.Type = val
+}
+
+// SetValue sets the value of Value.
+func (s *HarnessLoginCredential) SetValue(val HarnessLoginValue) {
+	s.Value = val
+}
+
+// SetAccount sets the value of Account.
+func (s *HarnessLoginCredential) SetAccount(val OptString) {
+	s.Account = val
+}
+
+// SetPlan sets the value of Plan.
+func (s *HarnessLoginCredential) SetPlan(val OptString) {
+	s.Plan = val
+}
+
+type HarnessLoginCredentialType string
+
+const (
+	HarnessLoginCredentialTypeToken HarnessLoginCredentialType = "token"
+	HarnessLoginCredentialTypeOAuth HarnessLoginCredentialType = "oauth"
+)
+
+// AllValues returns all HarnessLoginCredentialType values.
+func (HarnessLoginCredentialType) AllValues() []HarnessLoginCredentialType {
+	return []HarnessLoginCredentialType{
+		HarnessLoginCredentialTypeToken,
+		HarnessLoginCredentialTypeOAuth,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s HarnessLoginCredentialType) MarshalText() ([]byte, error) {
+	switch s {
+	case HarnessLoginCredentialTypeToken:
+		return []byte(s), nil
+	case HarnessLoginCredentialTypeOAuth:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *HarnessLoginCredentialType) UnmarshalText(data []byte) error {
+	switch HarnessLoginCredentialType(data) {
+	case HarnessLoginCredentialTypeToken:
+		*s = HarnessLoginCredentialTypeToken
+		return nil
+	case HarnessLoginCredentialTypeOAuth:
+		*s = HarnessLoginCredentialTypeOAuth
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
+// Ref: #/components/schemas/HarnessLoginFile
+type HarnessLoginFile struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+}
+
+// GetPath returns the value of Path.
+func (s *HarnessLoginFile) GetPath() string {
+	return s.Path
+}
+
+// GetContent returns the value of Content.
+func (s *HarnessLoginFile) GetContent() string {
+	return s.Content
+}
+
+// SetPath sets the value of Path.
+func (s *HarnessLoginFile) SetPath(val string) {
+	s.Path = val
+}
+
+// SetContent sets the value of Content.
+func (s *HarnessLoginFile) SetContent(val string) {
+	s.Content = val
+}
+
+// Ref: #/components/schemas/HarnessLoginSaved
+type HarnessLoginSaved struct {
+	Revision int64 `json:"revision"`
+}
+
+// GetRevision returns the value of Revision.
+func (s *HarnessLoginSaved) GetRevision() int64 {
+	return s.Revision
+}
+
+// SetRevision sets the value of Revision.
+func (s *HarnessLoginSaved) SetRevision(val int64) {
+	s.Revision = val
+}
+
+func (*HarnessLoginSaved) saveHarnessLoginRes() {}
+
+// Ref: #/components/schemas/HarnessLoginValue
+type HarnessLoginValue struct {
+	Token                string    `json:"token"`
+	RefreshToken         OptString `json:"refreshToken"`
+	AccessTokenExpiresAt OptInt64  `json:"accessTokenExpiresAt"`
+	Scopes               []string  `json:"scopes"`
+	SubscriptionType     OptString `json:"subscriptionType"`
+}
+
+// GetToken returns the value of Token.
+func (s *HarnessLoginValue) GetToken() string {
+	return s.Token
+}
+
+// GetRefreshToken returns the value of RefreshToken.
+func (s *HarnessLoginValue) GetRefreshToken() OptString {
+	return s.RefreshToken
+}
+
+// GetAccessTokenExpiresAt returns the value of AccessTokenExpiresAt.
+func (s *HarnessLoginValue) GetAccessTokenExpiresAt() OptInt64 {
+	return s.AccessTokenExpiresAt
+}
+
+// GetScopes returns the value of Scopes.
+func (s *HarnessLoginValue) GetScopes() []string {
+	return s.Scopes
+}
+
+// GetSubscriptionType returns the value of SubscriptionType.
+func (s *HarnessLoginValue) GetSubscriptionType() OptString {
+	return s.SubscriptionType
+}
+
+// SetToken sets the value of Token.
+func (s *HarnessLoginValue) SetToken(val string) {
+	s.Token = val
+}
+
+// SetRefreshToken sets the value of RefreshToken.
+func (s *HarnessLoginValue) SetRefreshToken(val OptString) {
+	s.RefreshToken = val
+}
+
+// SetAccessTokenExpiresAt sets the value of AccessTokenExpiresAt.
+func (s *HarnessLoginValue) SetAccessTokenExpiresAt(val OptInt64) {
+	s.AccessTokenExpiresAt = val
+}
+
+// SetScopes sets the value of Scopes.
+func (s *HarnessLoginValue) SetScopes(val []string) {
+	s.Scopes = val
+}
+
+// SetSubscriptionType sets the value of SubscriptionType.
+func (s *HarnessLoginValue) SetSubscriptionType(val OptString) {
+	s.SubscriptionType = val
+}
 
 // An image-declared path the sandbox-agent wires from a primary volume during boot.
 // Ref: #/components/schemas/HarnessVolume
@@ -12626,6 +12879,69 @@ func (o OptNilSecretRouteInputArray) Get() (v []SecretRouteInput, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptNilSecretRouteInputArray) Or(d []SecretRouteInput) []SecretRouteInput {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptNilString returns new OptNilString with value set to v.
+func NewOptNilString(v string) OptNilString {
+	return OptNilString{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptNilString is optional nullable string.
+type OptNilString struct {
+	Value string
+	Set   bool
+	Null  bool
+}
+
+// IsSet returns true if OptNilString was set.
+func (o OptNilString) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptNilString) Reset() {
+	var v string
+	o.Value = v
+	o.Set = false
+	o.Null = false
+}
+
+// SetTo sets value to v.
+func (o *OptNilString) SetTo(v string) {
+	o.Set = true
+	o.Null = false
+	o.Value = v
+}
+
+// IsNull returns true if value is Null.
+func (o OptNilString) IsNull() bool { return o.Null }
+
+// SetToNull sets value to null.
+func (o *OptNilString) SetToNull() {
+	o.Set = true
+	o.Null = true
+	var v string
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptNilString) Get() (v string, ok bool) {
+	if o.Null {
+		return v, false
+	}
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptNilString) Or(d string) string {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -22159,6 +22475,10 @@ func (*ReadSandboxFileOK) readSandboxFileRes() {}
 
 // Ref: #/components/schemas/RefreshSecretBody
 type RefreshSecretBody struct {
+	// Display identifier for the account.
+	Account OptString `json:"account"`
+	// Display name for the account tier.
+	Plan OptString `json:"plan"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// Host ID of the client writing the value, recorded with the answer.
@@ -22177,6 +22497,16 @@ type RefreshSecretBody struct {
 	Value string `json:"value"`
 	// How the value was produced.
 	Via RefreshSecretBodyVia `json:"via"`
+}
+
+// GetAccount returns the value of Account.
+func (s *RefreshSecretBody) GetAccount() OptString {
+	return s.Account
+}
+
+// GetPlan returns the value of Plan.
+func (s *RefreshSecretBody) GetPlan() OptString {
+	return s.Plan
 }
 
 // GetSchema returns the value of Schema.
@@ -22217,6 +22547,16 @@ func (s *RefreshSecretBody) GetValue() string {
 // GetVia returns the value of Via.
 func (s *RefreshSecretBody) GetVia() RefreshSecretBodyVia {
 	return s.Via
+}
+
+// SetAccount sets the value of Account.
+func (s *RefreshSecretBody) SetAccount(val OptString) {
+	s.Account = val
+}
+
+// SetPlan sets the value of Plan.
+func (s *RefreshSecretBody) SetPlan(val OptString) {
+	s.Plan = val
 }
 
 // SetSchema sets the value of Schema.
@@ -31516,8 +31856,51 @@ func (s *SandboxUser) SetUID(val OptInt64) {
 	s.UID = val
 }
 
+// Ref: #/components/schemas/SaveHarnessLoginBody
+type SaveHarnessLoginBody struct {
+	Revision    int64                    `json:"revision"`
+	Credentials []HarnessLoginCredential `json:"credentials"`
+	Files       []HarnessLoginFile       `json:"files"`
+}
+
+// GetRevision returns the value of Revision.
+func (s *SaveHarnessLoginBody) GetRevision() int64 {
+	return s.Revision
+}
+
+// GetCredentials returns the value of Credentials.
+func (s *SaveHarnessLoginBody) GetCredentials() []HarnessLoginCredential {
+	return s.Credentials
+}
+
+// GetFiles returns the value of Files.
+func (s *SaveHarnessLoginBody) GetFiles() []HarnessLoginFile {
+	return s.Files
+}
+
+// SetRevision sets the value of Revision.
+func (s *SaveHarnessLoginBody) SetRevision(val int64) {
+	s.Revision = val
+}
+
+// SetCredentials sets the value of Credentials.
+func (s *SaveHarnessLoginBody) SetCredentials(val []HarnessLoginCredential) {
+	s.Credentials = val
+}
+
+// SetFiles sets the value of Files.
+func (s *SaveHarnessLoginBody) SetFiles(val []HarnessLoginFile) {
+	s.Files = val
+}
+
 // Ref: #/components/schemas/Secret
 type Secret struct {
+	// Allow a directly authenticated user to retrieve the current access token. Set only at creation.
+	AllowReveal OptBool `json:"allowReveal"`
+	// Display identifier for the account.
+	Account OptString `json:"account"`
+	// Display name for the account tier.
+	Plan OptString `json:"plan"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// The value itself may be handed to a discobox by a raw binding a person makes (ADR 26-10-27-840
@@ -31561,6 +31944,21 @@ type Secret struct {
 	// Where the credential may be sent, whoever holds it (ADR 26-10-02-924); every request it is sent in
 	// must fall on one.
 	Routes OptNilSecretRouteArray `json:"routes"`
+}
+
+// GetAllowReveal returns the value of AllowReveal.
+func (s *Secret) GetAllowReveal() OptBool {
+	return s.AllowReveal
+}
+
+// GetAccount returns the value of Account.
+func (s *Secret) GetAccount() OptString {
+	return s.Account
+}
+
+// GetPlan returns the value of Plan.
+func (s *Secret) GetPlan() OptString {
+	return s.Plan
 }
 
 // GetSchema returns the value of Schema.
@@ -31656,6 +32054,21 @@ func (s *Secret) GetRouteConstraints() [][]SecretRoute {
 // GetRoutes returns the value of Routes.
 func (s *Secret) GetRoutes() OptNilSecretRouteArray {
 	return s.Routes
+}
+
+// SetAllowReveal sets the value of AllowReveal.
+func (s *Secret) SetAllowReveal(val OptBool) {
+	s.AllowReveal = val
+}
+
+// SetAccount sets the value of Account.
+func (s *Secret) SetAccount(val OptString) {
+	s.Account = val
+}
+
+// SetPlan sets the value of Plan.
+func (s *Secret) SetPlan(val OptString) {
+	s.Plan = val
 }
 
 // SetSchema sets the value of Schema.
@@ -34430,6 +34843,71 @@ func (s *SecretRequestStatus) UnmarshalText(data []byte) error {
 	}
 }
 
+// Ref: #/components/schemas/SecretReveal
+type SecretReveal struct {
+	Token     string      `json:"token"`
+	ExpiresAt OptDateTime `json:"expiresAt"`
+	Revision  int64       `json:"revision"`
+}
+
+// GetToken returns the value of Token.
+func (s *SecretReveal) GetToken() string {
+	return s.Token
+}
+
+// GetExpiresAt returns the value of ExpiresAt.
+func (s *SecretReveal) GetExpiresAt() OptDateTime {
+	return s.ExpiresAt
+}
+
+// GetRevision returns the value of Revision.
+func (s *SecretReveal) GetRevision() int64 {
+	return s.Revision
+}
+
+// SetToken sets the value of Token.
+func (s *SecretReveal) SetToken(val string) {
+	s.Token = val
+}
+
+// SetExpiresAt sets the value of ExpiresAt.
+func (s *SecretReveal) SetExpiresAt(val OptDateTime) {
+	s.ExpiresAt = val
+}
+
+// SetRevision sets the value of Revision.
+func (s *SecretReveal) SetRevision(val int64) {
+	s.Revision = val
+}
+
+// SecretRevealHeaders wraps SecretReveal with response headers.
+type SecretRevealHeaders struct {
+	CacheControl string
+	Response     SecretReveal
+}
+
+// GetCacheControl returns the value of CacheControl.
+func (s *SecretRevealHeaders) GetCacheControl() string {
+	return s.CacheControl
+}
+
+// GetResponse returns the value of Response.
+func (s *SecretRevealHeaders) GetResponse() SecretReveal {
+	return s.Response
+}
+
+// SetCacheControl sets the value of CacheControl.
+func (s *SecretRevealHeaders) SetCacheControl(val string) {
+	s.CacheControl = val
+}
+
+// SetResponse sets the value of Response.
+func (s *SecretRevealHeaders) SetResponse(val SecretReveal) {
+	s.Response = val
+}
+
+func (*SecretRevealHeaders) revealSecretRes() {}
+
 // Where a secret may be sent (ADR 26-10-27-880 §4). A request falls on the route when its host,
 // method, path and protocol block all match; the most specific route of a list a request falls on
 // decides it, host first, then path, and a blocked one among the most specific refuses.
@@ -36346,6 +36824,10 @@ func (s *UpdateSecretBindingBodyRaw) UnmarshalText(data []byte) error {
 
 // Ref: #/components/schemas/UpdateSecretBody
 type UpdateSecretBody struct {
+	// Display identifier for the account.
+	Account OptNilString `json:"account"`
+	// Display name for the account tier.
+	Plan OptNilString `json:"plan"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// Let a person bind the value itself, raw, to a discobox (ADR 26-10-27-840 §1); false deletes the
@@ -36380,6 +36862,16 @@ type UpdateSecretBody struct {
 	// Secret name.
 	Name  OptString      `json:"name"`
 	Value OptSecretValue `json:"value"`
+}
+
+// GetAccount returns the value of Account.
+func (s *UpdateSecretBody) GetAccount() OptNilString {
+	return s.Account
+}
+
+// GetPlan returns the value of Plan.
+func (s *UpdateSecretBody) GetPlan() OptNilString {
+	return s.Plan
 }
 
 // GetSchema returns the value of Schema.
@@ -36430,6 +36922,16 @@ func (s *UpdateSecretBody) GetName() OptString {
 // GetValue returns the value of Value.
 func (s *UpdateSecretBody) GetValue() OptSecretValue {
 	return s.Value
+}
+
+// SetAccount sets the value of Account.
+func (s *UpdateSecretBody) SetAccount(val OptNilString) {
+	s.Account = val
+}
+
+// SetPlan sets the value of Plan.
+func (s *UpdateSecretBody) SetPlan(val OptNilString) {
+	s.Plan = val
 }
 
 // SetSchema sets the value of Schema.

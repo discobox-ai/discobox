@@ -114,3 +114,11 @@ func (h *Handler) DeleteHarnessConfig(ctx context.Context, params serverapi.Dele
 	}
 	return &serverapi.DeleteHarnessConfigNoContent{}, nil
 }
+
+func (h *Handler) SaveHarnessLogin(ctx context.Context, req *serverapi.SaveHarnessLoginBody, params serverapi.SaveHarnessLoginParams) (serverapi.SaveHarnessLoginRes, error) {
+	revision, err := h.services.HarnessConfigs.SaveHarnessLogin(ctx, params.ProjectId, params.HarnessConfigId, *req)
+	if err != nil {
+		return apiError(err), nil
+	}
+	return &serverapi.HarnessLoginSaved{Revision: revision}, nil
+}

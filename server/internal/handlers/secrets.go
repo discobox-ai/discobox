@@ -20,11 +20,13 @@ func (h *Handler) ListSecrets(ctx context.Context, params serverapi.ListSecretsP
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := services.Convert[apimodel.ListSecretsBody](struct {
-		Secrets any `json:"secrets"`
-	}{Secrets: secs})
-	if err != nil {
-		return nil, err
+	body := apimodel.ListSecretsBody{Secrets: make([]apimodel.Secret, 0, len(secs))}
+	for i := range secs {
+		sec, err := secretResponse(&secs[i])
+		if err != nil {
+			return nil, err
+		}
+		body.Secrets = append(body.Secrets, sec)
 	}
 	return &body, nil
 }
@@ -34,7 +36,7 @@ func (h *Handler) CreateSecret(ctx context.Context, req *apimodel.CreateSecretBo
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := services.Convert[apimodel.Secret](sec)
+	body, err := secretResponse(sec)
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +48,7 @@ func (h *Handler) GetSecret(ctx context.Context, params serverapi.GetSecretParam
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := services.Convert[apimodel.Secret](sec)
+	body, err := secretResponse(sec)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +60,7 @@ func (h *Handler) UpdateSecret(ctx context.Context, req *apimodel.UpdateSecretBo
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := services.Convert[apimodel.Secret](sec)
+	body, err := secretResponse(sec)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +72,7 @@ func (h *Handler) RefreshSecret(ctx context.Context, req *apimodel.RefreshSecret
 	if err != nil {
 		return apiError(err), nil
 	}
-	body, err := services.Convert[apimodel.Secret](sec)
+	body, err := secretResponse(sec)
 	if err != nil {
 		return nil, err
 	}
@@ -458,4 +460,23 @@ func (h *Handler) ListSecretRefreshes(ctx context.Context, params serverapi.List
 		return nil, err
 	}
 	return &body, nil
+}
+
+func (h *Handler) RevealSecret(ctx context.Context, params serverapi.RevealSecretParams) (serverapi.RevealSecretRes, error) {
+	result, err := h.services.Secrets.RevealSecret(ctx, params.ProjectId, params.SecretId)
+	if err != nil {
+		return apiError(err), nil
+	}
+	return &serverapi.SecretRevealHeaders{CacheControl: "no-store", Response: result}, nil
+}
+
+func secretResponse(secret *model.Secret) (apimodel.Secret, error) {
+	result, err := services.Convert[apimodel.Secret](secret)
+	if secret.Account != "" {
+		result.Account = serverapi.NewOptString(secret.Account)
+	}
+	if secret.Plan != "" {
+		result.Plan = serverapi.NewOptString(secret.Plan)
+	}
+	return result, err
 }

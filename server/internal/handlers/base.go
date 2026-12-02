@@ -48,6 +48,10 @@ func problemErrorHandler(_ context.Context, w http.ResponseWriter, _ *http.Reque
 
 	e := new(jx.Encoder)
 	body := errorModel(status, err)
+	var decodeErr *ogenerrors.DecodeRequestError
+	if errors.As(err, &decodeErr) && decodeErr.OperationContext.ID == "save-harness-login" {
+		body.Detail = serverapi.NewOptString("invalid harness login request body")
+	}
 	body.Encode(e)
 	_, _ = e.WriteTo(w)
 }

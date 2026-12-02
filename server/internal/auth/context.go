@@ -175,3 +175,9 @@ func ActorFromContext(ctx context.Context) string {
 	principal, _ := PrincipalFromContext(ctx)
 	return principal.Actor()
 }
+
+// DirectUser returns the identity authenticated by this server.
+func DirectUser(ctx context.Context) (Principal, bool) {
+	p, ok := PrincipalFromContext(ctx)
+	return p, ok && p.Type == PrincipalTypeUser && p.UserID != "" && !p.Asserted()
+}
