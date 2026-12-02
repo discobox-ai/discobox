@@ -1880,6 +1880,21 @@ components:
             required:
                 - base
             type: object
+        PoolHostMemoryPressure:
+            additionalProperties: true
+            description: The server's machine critically short of memory while a pool's VM runs on it.
+            properties:
+                reason:
+                    description: 'The machine''s latest figures, for a person, each whole and joined by "; " - such as how much memory is available, and how much swap is in use - so a client short of room can drop whole figures from the end rather than cut one.'
+                    type: string
+                since:
+                    description: When the shortage was first seen.
+                    format: date-time
+                    type: string
+            required:
+                - reason
+                - since
+            type: object
         PoolMachineSize:
             additionalProperties: true
             description: The size of a pool's own machine, made at or asked.
@@ -3743,6 +3758,9 @@ components:
                     description: Agent-reported available storage capacity in bytes
                     format: int64
                     type: integer
+                hostMemoryPressure:
+                    $ref: '#/components/schemas/PoolHostMemoryPressure'
+                    description: Present while the machine running the pool's VM, which is the server's own, is critically short of memory, so the pool's boxes may stall and its VM restart. Only a pool whose provider runs its VM on the server's machine carries it; it clears about a minute after the shortage ends.
                 conditions:
                     description: 'Agent-reported diagnostic details, including the sandboxEdge credential verdict. What the agent checked of its own host is healthConditions.'
                 resources:

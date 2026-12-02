@@ -49,7 +49,9 @@ func PoolToAPI(ctx context.Context, pool *model.Pool) (apimodel.Pool, error) {
 // §2). It copies those fields and no others, so a field added to Pool reaches
 // a discobox only once it is added here. Left out: the provider instance and
 // its configuration, the agent's key, the host credential, proxy, outbound and
-// egress settings, conditions, resources, provisioning progress and errors.
+// egress settings, conditions, resources, provisioning progress and errors,
+// and the server's own machine's memory pressure (ADR 26-12-02-595 §2),
+// which describes the person's machine rather than the pool's room.
 func sandboxPoolView(pool apimodel.Pool) apimodel.Pool {
 	return apimodel.Pool{
 		ID:                    pool.ID,

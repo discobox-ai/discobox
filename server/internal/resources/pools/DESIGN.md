@@ -498,6 +498,7 @@ field its owner saves by more than one path names each:
 | `Resources`, `ResourcesReportedAt` | pool agent | `ReportPoolResources` |
 | `ProvisionProgress`, `ProvisionProgressAt` | provider driver | `ControlPlane.ReportPoolProvisionProgress` |
 | `State`, `ErrorMessage`, `ObservedGeneration`, `ReconciledAt` | reconciler | `PoolReconciler`, and nothing else |
+| `HostMemoryPressure` | the server's host memory watch | `Service.WatchHostMemory` through `Store.RecordHostMemoryPressure`, on every pool whose provider declares `PoolVMOnServerHost` (see [The machine under a local pool VM](#the-machine-under-a-local-pool-vm)) |
 | `RuntimeState`, `HostCredential`, `PoolMachineSize` | runtime provider, within its reconcile pass | the provider sets them on the pool (`HostCredential` when it places a credential of its own on the pool's host: a disco-vm driver's key or sentinel; `PoolMachineSize` when it makes or adopts a disco-vm pool machine); `PoolReconciler` persists them as the pass settles, and `ControlPlane.RecordPoolHost` mid-pass, ungated by generation, where the host's agent may ask for what they name before then (a placed key), the pass may end waiting on a machine it just made, or a repair's count must outlive a pass that dies part way (a disco-vm repair, ADR 26-12-01-848 §1) |
 | `ApplyFailure` | reconciler | `PoolReconciler`, with the write its pass ends with (`UpdatePoolWithGeneration`, which the intent writer leaves out); a repair stamps `RepairedAt` before `begin` (ADR 26-12-08-241) |
 | `LastRestart`, and each stopped box's `PoolRestart` | reconciler, after a repair that stopped the boxes | `Store.RecordPoolRestart`, a narrow write; `UpdatePoolWithGeneration` and the intent writer leave the column out, and a box's record is cleared only by the state report that sees it running (ADR 26-12-02-200 §§2–3) |
@@ -534,6 +535,32 @@ Two rules follow from it:
   state forward. The create reconcile converges the generation before the agent
   registers, so a drift re-check that preserved `State` would strand a
   registered pool in `registering`.
+
+## The machine under a local pool VM
+
+A pool whose provider runs its VM on the server's own machine (vz, libkrun,
+wslc: `ProviderDefinition.PoolVMOnServerHost`) can stall when that machine
+runs out of memory, and the pool agent, inside the guest, can't see it. The
+server reads the machine itself (ADR 26-12-02-595):
+
+```mermaid
+flowchart LR
+    probe["hostmemory.Watch<br/>every 10 s, per-OS rule"] -->|"first reading, on change,<br/>once a minute"| record["Store.RecordHostMemoryPressure"]
+    record --> pools[("every local pool's<br/>hostMemoryPressure")]
+    pools --> reads["pool and sandbox reads"]
+    reads --> ls["ls: a stderr warning per pool"]
+    reads --> console["console: the machine row"]
+```
+
+- `server/internal/hostmemory` judges each OS by its own measure and holds a
+  raised warning until a minute after the last critical reading. Swap in use
+  never raises it by itself.
+- The first report writes whatever it reads, so a warning a previous server
+  process left behind clears within one reading of start.
+- It is the person's machine, not the pool's room, so a discobox's read of
+  its pool leaves it out (`sandboxPoolView`).
+- `Engine.RepairPool` names it in the log line of a VM restart for a Docker
+  daemon that does not answer.
 
 ## Explicit start authorization
 

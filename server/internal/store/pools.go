@@ -676,3 +676,38 @@ func (s *Store) BeginPoolHealthChecks(ctx context.Context) error {
 	return write.WithContext(ctx).Model(&model.Pool{}).Where("1 = 1").
 		UpdateColumn("health_check_started_at", time.Now().UTC()).Error
 }
+
+// RecordHostMemoryPressure sets what the server reads of its own machine's
+// memory on every pool whose provider runs its VM on that machine, those of
+// providerTypes, and clears it from every other (ADR 26-12-02-595 §2).
+// Nil is no warning.
+//
+// It writes only the rows whose value differs, so the host memory watch can
+// call it on every report and touch nothing while nothing changed. It is a
+// narrow update of its own column, like the telemetry writers above, and
+// leaves updated_at alone: the pool did not change, the machine under it did.
+func (s *Store) RecordHostMemoryPressure(ctx context.Context, providerTypes []string, pressure *model.PoolHostMemoryPressure) error {
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return err
+	}
+	local := write.Model(&model.SandboxProviderInstance{}).Select("id").Where("type IN ?", providerTypes)
+	others := write.WithContext(ctx).Model(&model.Pool{}).Where("host_memory_pressure IS NOT NULL")
+	if pressure == nil || len(providerTypes) == 0 {
+		return others.UpdateColumn("host_memory_pressure", nil).Error
+	}
+	encoded, err := json.Marshal(pressure)
+	if err != nil {
+		return err
+	}
+	return write.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.Pool{}).
+			Where("host_memory_pressure IS NOT NULL AND provider_instance_id NOT IN (?)", local).
+			UpdateColumn("host_memory_pressure", nil).Error; err != nil {
+			return err
+		}
+		return tx.Model(&model.Pool{}).
+			Where("provider_instance_id IN (?) AND (host_memory_pressure IS NULL OR host_memory_pressure <> ?)", local, string(encoded)).
+			UpdateColumn("host_memory_pressure", string(encoded)).Error
+	})
+}
