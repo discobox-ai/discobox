@@ -1,6 +1,6 @@
 # 26-12-01-379 — A harness declares the statuses that refuse its login, and the proxy reports them
 
-- **Status**: Proposed (narrows
+- **Status**: Accepted (narrows
   [26-11-11-539](26-11-11-539-a-replaced-secret-value-reaches-the-proxy-cache-and-a-rejection-report-names-the-value-it-refused.md)
   §3: a `403` inside a declared rejection scope is retried, and reported, only
   where the harness declared it, and a rule that declares no status retries
@@ -13,6 +13,9 @@
   "a refused harness login says to sign in again there and save": the band for
   a harness's refused login is a warning with no action, §5)
 - **Date**: 2026-12-01
+
+  Accepted by the owner by merging #1913, 2026-12-02.
+
 - **Issue**: [#1141](https://github.com/discobox-ai/discobox/issues/1141)
 
 ## Context
