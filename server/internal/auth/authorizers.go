@@ -148,9 +148,12 @@ const (
 var sandboxRole = []sandboxRoleRoute{
 	{method: http.MethodGet, path: "sandboxes"},
 	{method: http.MethodPost, path: "sandboxes"},
-	// The project's sandbox event stream, whole, as the listing above is:
-	// an event carries nothing the listing does not, and a box narrows the
-	// stream to the boxes it watches itself (ADR 26-11-01-560 §1).
+	// The project's sandbox event stream, whole, as the listing above is,
+	// and a box narrows the stream to the boxes it watches itself (ADR
+	// 26-11-01-560 §1). An event also carries each box's pending approval
+	// IDs and kinds and its offered harness change, which the listing does
+	// not; its refused credentials are withheld from a box's stream by the
+	// sandboxes resource (ADR 26-12-02-358 §3).
 	{method: http.MethodGet, path: "events"},
 	{method: http.MethodGet, path: "sandboxes/*", names: childDiscobox},
 	{method: http.MethodPost, path: "sandboxes/*/secret-bindings", names: childDiscobox},

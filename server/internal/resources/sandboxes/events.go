@@ -1,12 +1,14 @@
 package sandboxes
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
 	"time"
 
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
+	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
 	services "github.com/discobox-ai/discobox/server/internal/services"
@@ -32,6 +34,9 @@ type sandboxEventStream struct {
 	// of the events: when that read comes back short, every event of the
 	// project up to it has been seen.
 	head int64
+	// withholdRejections is set on a sandbox's stream: a refusal names a
+	// secret and a host, and is a person's to fix (ADR 26-12-02-358 §3).
+	withholdRejections bool
 }
 
 // OpenSandboxEvents starts a stream of a project's sandbox events after
@@ -41,6 +46,9 @@ func (s *Service) OpenSandboxEvents(ctx context.Context, projectID string, lastE
 		return nil, apperrors.NotFound(err, "project not found")
 	}
 	stream := &sandboxEventStream{store: s.store, projectID: projectID}
+	if principal, ok := auth.PrincipalFromContext(ctx); !ok || principal.Type == auth.PrincipalTypeSandbox {
+		stream.withholdRejections = true
+	}
 	if lastEventID == nil {
 		stream.replay = true
 		return stream, nil
@@ -87,7 +95,7 @@ func (st *sandboxEventStream) Next(ctx context.Context) ([]services.SandboxStrea
 	}
 	out := make([]services.SandboxStreamEvent, 0, len(events))
 	for _, event := range events {
-		out = append(out, streamEvent(event))
+		out = append(out, st.streamEvent(event))
 		st.cursor = event.Seq
 	}
 	// A short read saw every event of the project up to the head read before
@@ -117,7 +125,7 @@ func (st *sandboxEventStream) replayState(ctx context.Context) ([]services.Sandb
 	}
 	st.cursor, st.head = position.Head, position.Head
 	for _, event := range events {
-		out = append(out, streamEvent(event))
+		out = append(out, st.streamEvent(event))
 		st.cursor = max(st.cursor, event.Seq)
 	}
 	// Where the stream stands, always, even where that is its last event's
@@ -128,9 +136,29 @@ func (st *sandboxEventStream) replayState(ctx context.Context) ([]services.Sandb
 	return out, nil
 }
 
-func streamEvent(event model.SandboxEvent) services.SandboxStreamEvent {
+func (st *sandboxEventStream) streamEvent(event model.SandboxEvent) services.SandboxStreamEvent {
 	seq := event.Seq
-	return services.SandboxStreamEvent{ID: &seq, Type: event.Type, Data: json.RawMessage(event.Data)}
+	return services.SandboxStreamEvent{ID: &seq, Type: event.Type, Data: st.eventData(event.Data)}
+}
+
+// eventData is an event's data as this stream's reader may see it. The field
+// is removed from the JSON as stored, so whatever else the event carries is
+// sent as it was written; data this server cannot read at all is not sent to
+// a reader rejections are withheld from.
+func (st *sandboxEventStream) eventData(stored model.RawJSON) json.RawMessage {
+	if !st.withholdRejections || !bytes.Contains(stored, []byte(`"rejections"`)) {
+		return json.RawMessage(stored)
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(stored, &fields) != nil {
+		return json.RawMessage(`{}`)
+	}
+	delete(fields, "rejections")
+	withheld, err := json.Marshal(fields)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return withheld
 }
 
 // SandboxEventPruneResourceType is the reconcile resource that applies the

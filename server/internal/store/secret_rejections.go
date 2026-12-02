@@ -25,11 +25,11 @@ import (
 // The first sighting is kept as well as the last: how long a credential has
 // been dead is what tells an hour of confusion from a minute of it, and only
 // the first report knows when it started.
+//
+// A new refusal notes the sandboxes it shows on, as does one that moves to
+// another sandbox; a refusal seen again where it was notes nothing (ADR
+// 26-12-02-358 §2).
 func (s *Store) RecordSecretRejection(ctx context.Context, rejection *model.SecretRejection) error {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return err
-	}
 	now := time.Now().UTC()
 	if rejection.FirstSeenAt.IsZero() {
 		rejection.FirstSeenAt = now
@@ -38,7 +38,24 @@ func (s *Store) RecordSecretRejection(ctx context.Context, rejection *model.Secr
 	if rejection.Count <= 0 {
 		rejection.Count = 1
 	}
-	return write.Clauses(clause.OnConflict{
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		var standing []model.SecretRejection
+		if err := tx.Where("project_id = ? AND secret_id = ? AND host = ?", rejection.ProjectID, rejection.SecretID, rejection.Host).
+			Limit(1).Find(&standing).Error; err != nil {
+			return err
+		}
+		if err := upsertSecretRejection(tx, rejection); err != nil {
+			return err
+		}
+		if len(standing) == 1 && standing[0].SandboxID == rejection.SandboxID {
+			return nil
+		}
+		return txStore.noteRejectionsTx(tx, append(standing, *rejection))
+	})
+}
+
+func upsertSecretRejection(tx *gorm.DB, rejection *model.SecretRejection) error {
+	return tx.Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "project_id"}, {Name: "secret_id"}, {Name: "host"}},
 		DoUpdates: clause.Assignments(map[string]any{
 			// first_seen_at is deliberately absent: it belongs to the standing
@@ -85,12 +102,9 @@ func (s *Store) ListSecretRejections(ctx context.Context, projectID string) ([]m
 
 // ClearSecretRejection drops the rejection standing for one secret and host.
 func (s *Store) ClearSecretRejection(ctx context.Context, projectID, secretID, host string) error {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return err
-	}
-	return write.Where("project_id = ? AND secret_id = ? AND host = ?", projectID, secretID, host).
-		Delete(&model.SecretRejection{}).Error
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		return txStore.deleteSecretRejectionsTx(tx, tx.Where("project_id = ? AND secret_id = ? AND host = ?", projectID, secretID, host))
+	})
 }
 
 // ClearSecretRejections drops every rejection standing against a secret,
@@ -100,14 +114,52 @@ func (s *Store) ClearSecretRejection(ctx context.Context, projectID, secretID, h
 // so nothing recorded about it is still true. A credential that is still wrong
 // is refused again within the minute, and says so again.
 func (s *Store) ClearSecretRejections(ctx context.Context, projectID, secretID string) error {
-	write, err := s.getWrite(ctx)
-	if err != nil {
-		return err
-	}
-	return s.clearSecretRejections(write, projectID, secretID)
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		return txStore.clearSecretRejections(tx, projectID, secretID)
+	})
 }
 
 func (s *Store) clearSecretRejections(tx *gorm.DB, projectID, secretID string) error {
-	return tx.Where("project_id = ? AND secret_id = ?", projectID, secretID).
-		Delete(&model.SecretRejection{}).Error
+	return s.deleteSecretRejectionsTx(tx, tx.Where("project_id = ? AND secret_id = ?", projectID, secretID))
+}
+
+// deleteSecretRejectionsTx deletes the refusals matched, noting the sandboxes
+// they were shown on.
+func (s *Store) deleteSecretRejectionsTx(tx *gorm.DB, matched *gorm.DB) error {
+	var gone []model.SecretRejection
+	if err := matched.Session(&gorm.Session{}).Find(&gone).Error; err != nil {
+		return err
+	}
+	if len(gone) == 0 {
+		return nil
+	}
+	if err := matched.Delete(&model.SecretRejection{}).Error; err != nil {
+		return err
+	}
+	return s.noteRejectionsTx(tx, gone)
+}
+
+// ClearSecretRejectionsSeenBefore drops every refusal last seen before
+// before, noting the sandboxes each was shown on. It is the refusals'
+// expiry: guarded on the sighting in the delete itself, so one seen again
+// since a caller read it stays.
+func (s *Store) ClearSecretRejectionsSeenBefore(ctx context.Context, before time.Time) error {
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		return txStore.deleteSecretRejectionsTx(tx, tx.Where("last_seen_at < ?", before.UTC()))
+	})
+}
+
+// OldestSecretRejectionSighting is the earliest last sighting of any standing
+// refusal, or nil when none stands: when the next one ages out is that plus
+// the refusals' lifetime.
+func (s *Store) OldestSecretRejectionSighting(ctx context.Context) (*time.Time, error) {
+	read, err := s.getRead(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var rejections []model.SecretRejection
+	if err := read.Select("last_seen_at").Order("last_seen_at ASC").Limit(1).Find(&rejections).Error; err != nil || len(rejections) == 0 {
+		return nil, err
+	}
+	return &rejections[0].LastSeenAt, nil
 }

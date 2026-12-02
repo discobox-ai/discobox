@@ -1531,9 +1531,11 @@ func (UnimplementedHandler) StopSandboxService(ctx context.Context, params StopS
 //
 // The project's sandbox state changes as server-sent events (ADR 26-10-29-316). An event is sent
 // when a sandbox is created or deleted, and when its existence, its power state, its display state,
-// the state of the program in its primary session, its tags or its name change; its data is a
-// SandboxEventData, the sandbox's whole state. A sandbox allowed to call the API reads its whole
-// project's stream, as it lists its sandboxes (ADR 26-11-01-560).
+// the state of the program in its primary session, its tags, its name, the requests it waits on a
+// person for, the refused credentials shown on it or the harness change it offers change; its data
+// is a SandboxEventData, the sandbox's whole state. A sandbox allowed to call the API reads its
+// whole project's stream, as it lists its sandboxes (ADR 26-11-01-560), without the refused
+// credentials.
 // Events are sandbox.created, sandbox.updated and sandbox.deleted, each with an id that increases in
 // the order the changes committed, and reset. With no cursor the stream begins with the latest event
 // of every sandbox in the project - its current state - and goes on with each change. With a cursor

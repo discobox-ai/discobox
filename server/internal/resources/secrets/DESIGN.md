@@ -657,14 +657,23 @@ condemned.
 
 What is stored is live state, not history: one `SecretRejection` per secret and
 host, cleared when the value is replaced, when an `accepted` report retracts it,
-and when nothing has re-reported it for `rejectionStaleAfter` (30m, dropped on
-the read). That last one matters because a clearance can only come from the
+and when nothing has re-reported it for `rejectionStaleAfter` (30m). That one
+is swept as it falls due (`RejectionExpiryReconciler`, the
+`secretRejectionExpiry` reconcile resource), because sandbox events carry the
+refusals shown on each box and are followed with no console reading them
+([ADR 26-12-02-358](../../../../docs/adr/26-12-02-358-the-sandbox-event-stream-carries-what-raises-a-console-band.md));
+the listing also drops a stale row on the read, so it never waits on the
+sweep. The expiry matters because a clearance can only come from the
 proxy process that reported the rejection: restart the pool agent, or delete the
 discobox that hit the failure, and a credential fixed upstream would otherwise
 keep a band nobody can dismiss.
 
-Two readers see the rows. The project's (`ListSecretRejections`) feeds the
-console and drops a stale row on the read. A sandbox's list of what it holds
+Three readers see the rows. The project's (`ListSecretRejections`) feeds the
+console and drops a stale row on the read. The sandbox events' projection
+shows each refusal on the boxes the console would, while their desired
+state is present (`store.loadSandboxAttention`). Which harness config owns a refused secret is
+derived once, in the store (`SecretHarnessOwners`), for the listing and the
+events alike. A sandbox's list of what it holds
 (`ListSandboxCredentials`) carries each standing rejection of a secret it
 holds at a host one of its grants may send it to (`secretroute.HostAllowed`
 over the grant's route lists), with host, reason and when, so `discobox-access
