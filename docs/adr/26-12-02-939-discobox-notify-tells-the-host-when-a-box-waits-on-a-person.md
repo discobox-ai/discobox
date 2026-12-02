@@ -44,17 +44,19 @@ request by its ID, a refusal by secret, host and first-seen
 ### 1. One rule for what is new: an occurrence not seen before
 
 Both consumers ask the same question of the same names. A box *has* a set
-of occurrences per kind. An occurrence is **new** when the consumer did not
-see it on that box the last time it looked. Its names are the ones 358 §1
+of occurrences per kind. An occurrence is **new** when the consumer has
+never seen it on that box. Its names are the ones 358 §1
 and the console's dismissals already use:
 
 - an **approval** by its request ID, of any kind the inbox lists;
 - a **refusal** by secret ID, host and first-seen.
 
-Seeing a box again replaces what is remembered of it, so an occurrence that
-goes and later comes back (a refusal recorded again has a new first-seen) is
-new again, and nothing is remembered for a box that no longer has anything.
-The rule lives in one package both import (`cli/internal/attention`), and
+An occurrence is remembered for as long as its box exists, since a name is
+one occurrence's alone: a request ID is never reused, and a refusal cleared
+and recorded again has a new first-seen, so it is new again. A read that
+comes back without a box's occurrences (a server that did not answer this
+beat) therefore cannot make them new when the next read has them. The rule
+lives in one package both import (`cli/internal/attention`), and
 the console's `SecretRejection.occurrence` is that package's name for a
 refusal.
 
@@ -76,7 +78,13 @@ server, 0116), each in its own project as `ls` reads it, and for each event
 applies §1 to the box's `approvals` and `rejections`. A new occurrence
 raises one notification for the box, which names:
 
-- the box (its name, and its server's when the client lists more than one);
+- the box (its name, and its server's when the client lists more than one).
+  The name is the one `ls` shows (the box's display name), read once for
+  the notification, since the event's `name` is still the handle the box
+  was created with (26-12-01-572 is Proposed). The agent in the box can set
+  that name like any title: a notification is a
+  prompt to look, and what is approved is approved where the request is
+  shown by what the box cannot set (the console's card, `secret request`);
 - what it waits on, and the agent's stated purpose: the request's
   justification, read with one inbox read when the event brings a new
   approval (358 §1 keeps request contents off the event); for a refusal, the
@@ -85,6 +93,9 @@ raises one notification for the box, which names:
 It prints the same as a line on its own output, so a terminal it runs in is
 a log of what it said.
 
+- **A refusal shown on several boxes is announced once.** A refusal owned
+  by a harness config is on every box running it (358 §1); one notification,
+  naming the first box the stream brought it on, says it.
 - **What is already waiting when it starts is announced, once.** The stream
   opens with each box's state now (316). A person who starts the notifier
   wants to know a box is already waiting on them; a box whose request has
@@ -96,19 +107,20 @@ a log of what it said.
   that refuses the stream (4xx) is reported and no longer followed. The
   notifier ends with an error only when it follows no server at all.
 - **One per user.** It holds a lock in the client's state directory, and a
-  second `discobox notify` refuses to start, naming the first. Two would
-  announce everything twice.
-- **Starting it on login** is the person's: a line in their session's
-  autostart, a systemd user unit or a launchd agent. The docs show each.
+  second `discobox notify` refuses to start, naming the first's process.
+  Two would announce everything twice.
+- **Starting it on login** is the person's: an autostart entry, a systemd
+  user unit or a launchd agent. The command's help names them.
 
 ### 3. Backends: freedesktop and macOS first, the bell everywhere
 
-- **Linux and the BSDs**: `org.freedesktop.Notifications.Notify` on the
+- **Linux**: `org.freedesktop.Notifications.Notify` on the
   session D-Bus (pure Go, `github.com/godbus/dbus/v5`, already in the
   workspace), which every desktop's notification daemon serves.
-- **macOS**: Notification Centre through `osascript` `display
-  notification`, with the text passed as arguments rather than spliced into
-  the script.
+- **macOS**: Notification Center through `osascript` `display
+  notification`, with the text passed as arguments after `--` rather than
+  spliced into the script, so a box's text is never AppleScript or one of
+  `osascript`'s own options.
 - **The terminal bell** on the notifier's own terminal, when no native
   notification could be raised (no session bus, no daemon, `osascript`
   missing or refused), and always with `--bell`.
@@ -116,8 +128,9 @@ a log of what it said.
   needs an application identity (an AUMID on a Start-menu shortcut) that the
   installer does not register. Deferred below.
 
-A failed native notification is reported once and falls back to the bell;
-it never stops the notifier.
+A failed native notification rings the bell instead, and its reason is
+printed each time it differs from the last one printed; it never stops the
+notifier.
 
 ### 4. The console rings the bell for a box it is not showing
 

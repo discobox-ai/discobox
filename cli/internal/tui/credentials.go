@@ -530,6 +530,39 @@ func credentialName(req CredentialRequest) string {
 	return "a credential"
 }
 
+// kindNoun is what a request asks for, said to a person: the band's word for
+// it, and `discobox notify`'s (Notice).
+func (r CredentialRequest) kindNoun() string {
+	switch {
+	case r.APIAccess:
+		return "API access request"
+	case r.Adoption != nil:
+		return "adoption request"
+	case r.Trust != nil:
+		return "trust request"
+	case r.Refresh != nil:
+		// A token this discobox already has, wanting a new value.
+		return "refresh request"
+	}
+	return "credential request"
+}
+
+// Notice is the request on one line, in the band's words: what it asks for,
+// what it is about, and the reason its agent gave. `discobox notify` says it,
+// so a notification and the band name a request alike (ADR 26-12-02-939 §2).
+// Its parts are as the data source escaped them.
+func (r CredentialRequest) Notice() string {
+	// An API access, adoption or trust request's name says what it is.
+	line := credentialName(r)
+	if r.Trust == nil && r.Adoption == nil && !r.APIAccess {
+		line = r.kindNoun() + " (" + line + ")"
+	}
+	if why := strings.Join(strings.Fields(r.Justification), " "); why != "" {
+		line += ": " + why
+	}
+	return line
+}
+
 // secretNameTaken reports whether the project already holds a secret by this
 // name: a secret's name is unique in its project.
 func secretNameTaken(secrets []Secret, name string) bool {
@@ -660,24 +693,18 @@ func (m *Model) viewCredentialBanner(width int) string {
 	}
 	st := m.st
 	subject := credentialName(pending[0])
-	what := "credential request"
+	what := pending[0].kindNoun()
 	minSubjectWidth := 0
-	if pending[0].APIAccess {
-		what = "API access request"
-	} else if pending[0].Adoption != nil {
-		what = "adoption request"
-	} else if pending[0].Trust != nil {
-		// The name already says the host, so it is not said twice.
-		what = "trust request"
-	} else if pending[0].Refresh != nil {
-		// A token this discobox already has, wanting a new value.
-		what = "refresh request"
-	} else if route := singleHTTPRoute(pending[0].routes()); len(pending) == 1 && route != "" {
-		// The banner clips from the right, so lead with the route.
-		what = route
-		minSubjectWidth = lipgloss.Width(route) + 1
-	} else if host := pending[0].where(); host != "" {
-		subject += " for " + host
+	// Any other kind's name already says what it is about, so only a
+	// credential request says where it is for.
+	if what == "credential request" {
+		if route := singleHTTPRoute(pending[0].routes()); len(pending) == 1 && route != "" {
+			// The banner clips from the right, so lead with the route.
+			what = route
+			minSubjectWidth = lipgloss.Width(route) + 1
+		} else if host := pending[0].where(); host != "" {
+			subject += " for " + host
+		}
 	}
 	if len(pending) > 1 {
 		one, many := "credential request", "credential requests"

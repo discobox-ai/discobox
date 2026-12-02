@@ -153,12 +153,39 @@ type sandboxEventProgram struct {
 	App   string `json:"app,omitempty"`
 }
 
-// followSandboxEvents prints events until the command is interrupted,
-// reconnecting with the last event's ID whenever the stream drops. The first
-// connection's failure is the command's; a later one is waited out, since the
-// cursor makes a reconnect lose nothing.
+// followSandboxEvents prints events until the command is interrupted. The
+// first connection's failure is the command's; a later one is waited out,
+// since the cursor makes a reconnect lose nothing.
 func (a *App) followSandboxEvents(cmd *cobra.Command, projectID, sandboxID string) error {
-	ctx := cmd.Context()
+	return a.streamSandboxEvents(cmd.Context(), projectID, func(event sandboxEvent) error {
+		if sandboxID != "" && event.Event != sandboxEventReset && event.Data.SandboxID != sandboxID {
+			return nil
+		}
+		if err := a.writeSandboxEvent(cmd, event); err != nil {
+			return eventsOutputError{err}
+		}
+		return nil
+	}, func(err error, connected bool) error {
+		var refused *sandboxEventsRefused
+		var output eventsOutputError
+		if !connected || errors.As(err, &refused) || errors.As(err, &output) {
+			if err == nil {
+				err = errors.New("the server ended the event stream")
+			}
+			return err
+		}
+		return nil
+	})
+}
+
+// streamSandboxEvents follows a project's event stream until ctx ends,
+// reconnecting with the last ID the stream gave whenever it drops, after the
+// server's `retry:`. onEvent is given every event that says something (one
+// with only an ID moves the cursor). onDrop is asked after each connection
+// ends, with how it ended and whether any connection was ever opened: an
+// error from it ends the follow with that error, nil reconnects. The follow
+// ends with nil when ctx does.
+func (a *App) streamSandboxEvents(ctx context.Context, projectID string, onEvent func(sandboxEvent) error, onDrop func(err error, connected bool) error) error {
 	cursor := ""
 	retry := defaultEventsRetry
 	connected := false
@@ -173,17 +200,10 @@ func (a *App) followSandboxEvents(cmd *cobra.Command, projectID, sandboxID strin
 			if event.ID != "" {
 				cursor = event.ID
 			}
-			// An event with only an ID moves the cursor and says nothing.
 			if event.Event == "" {
 				return nil
 			}
-			if sandboxID != "" && event.Event != sandboxEventReset && event.Data.SandboxID != sandboxID {
-				return nil
-			}
-			if err := a.writeSandboxEvent(cmd, event); err != nil {
-				return eventsOutputError{err}
-			}
-			return nil
+			return onEvent(event)
 		})
 		connected = connected || opened
 		select {
@@ -192,12 +212,7 @@ func (a *App) followSandboxEvents(cmd *cobra.Command, projectID, sandboxID strin
 			return nil
 		default:
 		}
-		var refused *sandboxEventsRefused
-		var output eventsOutputError
-		if !connected || errors.As(err, &refused) || errors.As(err, &output) {
-			if err == nil {
-				err = errors.New("the server ended the event stream")
-			}
+		if err := onDrop(err, connected); err != nil {
 			return err
 		}
 		select {
