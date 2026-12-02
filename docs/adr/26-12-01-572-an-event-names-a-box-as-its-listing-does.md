@@ -1,9 +1,10 @@
 # 26-12-01-572 — An event names a box as its listing does
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-01
+  Accepted by the owner by merging #1894, 2026-12-02
 - **Issue**: [#1871](https://github.com/discobox-ai/discobox/issues/1871)
-- **Would amend**:
+- **Amends**:
   [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
   §1: an event carries the box's name, not only its handle, and a change to
   the name is an event (§§1–2 here);
