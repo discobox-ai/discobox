@@ -1351,10 +1351,14 @@ discobox-access request ... --wait`, built with `CGO_ENABLED=0 go build
 or it races the listener (`connection refused`).
 
 The CLI's rendering of a power-down: a stub API (`python3 -I`) answering
-`GET /projects/default/sandboxes` with `{"sandboxes":[…]}` (each runtime
-needs `desiredState` `present`, `state` `ready`, `runtimeState`, `displayState`,
-`generation`, `observedGeneration`) and `/healthz`; `./build/discobox --server
-http://127.0.0.1:<port> ls`.
+`GET /projects/default/sandboxes` with `{"sandboxes":[…]}` and `/healthz`;
+`./build/discobox --server http://127.0.0.1:<port> ls`. Each sandbox needs the
+schema's required `id`, `projectId`, `createdByUserId`, `displayName`,
+`config.name`, `createdAt`, `updatedAt` and `runtime`, whose own required
+fields are `desiredState` (`present`), `state` (`ready`), `generation` and
+`observedGeneration`. The power-down is `runtime.powerDown` (`{"reason":
+"blocked","at":…}`), and the CLI says it only beside a `displayState` of
+`stopping`, `stopped` or `suspended`; set `runtimeState` to match.
 
 # Verifying the files API (`sandbox-agent/files`, `.../files/*`)
 
