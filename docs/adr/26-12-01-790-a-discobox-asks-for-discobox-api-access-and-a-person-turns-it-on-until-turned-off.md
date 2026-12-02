@@ -1,11 +1,12 @@
 # 26-12-01-790 — A discobox asks for discobox API access, and a person turns it on until a person turns it off
 
-- **Status**: Proposed. Amends
+- **Status**: Accepted. Amends
   [26-10-27-880](26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md)
   §9 with an addition: beside a person setting `DiscoboxAPI` at create or on
   an existing sandbox, a person may set it by approving the sandbox's own
   request. Nothing else in §9 changes.
 - **Date**: 2026-12-01
+  Accepted by the owner by merging #1890, 2026-12-02
 - **Issue**: [#1823](https://github.com/discobox-ai/discobox/issues/1823), split
   from [#527](https://github.com/discobox-ai/discobox/issues/527)
 - **Relates to**:
