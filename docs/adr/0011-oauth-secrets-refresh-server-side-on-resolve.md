@@ -1,7 +1,10 @@
 # 0011 — OAuth secrets refresh server-side, on resolve
 
 - **Status**: Accepted (§2 narrowed for an originating sandbox by
-  [26-10-26-573](26-10-26-573-a-harness-exports-local-configuration-back-to-its-config.md))
+  [26-10-26-573](26-10-26-573-a-harness-exports-local-configuration-back-to-its-config.md);
+  §4 narrowed for a token past its stated expiry whose renewal got no
+  verdict by
+  [26-12-01-840](26-12-01-840-an-expired-oauth-token-whose-renewal-went-unanswered-is-not-handed-out.md))
 - **Date**: 2026-07-22
 
 ## Context
