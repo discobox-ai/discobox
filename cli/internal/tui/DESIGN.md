@@ -558,11 +558,13 @@ keystroke to hit by accident, and `g` is already the top of every list here.
 
 **The workspace says it loudly, at both ends.** Looking at one discobox is the
 one place the window knows you are already attending to it, so the request gets
-a band of its own under the header *and* one above the keys, naming what is
-being asked for and the leader key that answers it. Two, because the screen
-between them is a full terminal: whichever end of it you are reading, the
-question is in reach. The bands exist only while something is waiting, and so
-does the hit test, which is re-recorded by every draw. The band itself is
+a band of its own under the header *and*, on a window of 30 rows or more, one
+above the keys, naming what is being asked for and the leader key that answers
+it. Two, because the screen between them is a full terminal: whichever end of
+it you are reading, the question is in reach. A shorter window has both ends in
+view at once and no row of terminal to spare, so it draws only the top one. The
+bands exist only while something is waiting, and so does the hit test, which is
+re-recorded by every draw. The band itself is
 `banner.go` — see **The attention band** below.
 
 **The leader answers on `g`, not on the list's letter** (`credentialsLeaderKey`).
@@ -685,7 +687,10 @@ The workspace is one screen of terminal with a header above it and a hints line
 below, and the band is the one exception it allows: a bar painted across the
 window, drawn **twice** — under the header and again above the keys — so that
 whichever end of a full screen of output you are reading, the same thing is in
-reach. `banner.go` owns it; each band supplies only its own sentence.
+reach. Below `bannerBothMinHeight` (30 rows) only the top copy is drawn: the
+whole window is in view at once there, and the repeat would cost a row of a
+terminal that has few. `banner.go` owns it; each band supplies only its own
+sentence.
 
 There are three, in this order of precedence, and **only one is ever on screen**
 (`bannerShowing`): a credential an upstream has refused (`rejections.go`), then
@@ -840,8 +845,10 @@ frame, the panes are re-laid out when one appears or goes — and the geometry i
   hardware cursor (`paneOrigin`, and `paneCursor` through it) and every mouse
   hit test measure down from the header, and only what is *above* the boxes
   moves them.
-- `bannerCost` (0 or 2) is how much shorter the boxes are, which is what
-  `paneRows` spends.
+- `bannerCost` (0, 1 or 2) is how much shorter the boxes are, which is what
+  `paneRows` spends: `bannerTop` plus `bannerBottom`, the lower copy, which a
+  short window does not draw. The band's hit-test rows are recorded as it is
+  drawn, so they follow whichever copies are on the frame.
 
 A single number answering both
 "how far down did the boxes move" and "how much shorter are they" is exactly the

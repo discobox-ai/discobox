@@ -14,8 +14,9 @@ import (
 // the terminal you came here to watch.
 //
 // There are three of them and they are the same object — a bar painted across
-// the window, under the header and again above the keys, that says one thing and
-// does that one thing when it is pressed. A credential request is a person
+// the window, under the header and again above the keys (only under the header
+// on a short window: bannerBottom), that says one thing and does that one thing
+// when it is pressed. A credential request is a person
 // being waited on (credentials.go); a refused credential is one that has to be
 // replaced (rejections.go); and a harness change is settings or a login this
 // box made that can be saved for every box on its harness
@@ -63,9 +64,10 @@ type bannerSpan struct {
 	// kind is which band was drawn, so a press answers the bar that is on
 	// screen rather than the one the model would compose now.
 	kind bannerKind
-	// rows is every row the band was drawn on. There are two: one under the
-	// header and one above the status line, so the same bar is in reach
-	// wherever the eye is on a screen that is mostly terminal.
+	// rows is every row the band was drawn on: one under the header and, on a
+	// window tall enough to spare it (bannerBottom), one above the status line,
+	// so the same bar is in reach wherever the eye is on a screen that is
+	// mostly terminal.
 	rows       []int
 	start, end int
 	// closeStart and closeEnd are the dismiss button's cells, both ends
@@ -276,16 +278,33 @@ func (m *Model) bannerTop() int {
 	return 1
 }
 
-// bannerCost is how many rows the panes give up for the band: the one above
-// them and the one below.
-//
-// It is a separate answer from bannerTop on purpose. The two were one number
-// while there was one band, and a single number meaning both "how far down did
-// the boxes move" and "how much shorter are they" is exactly the shape that
-// puts a terminal's cursor a row away from the cell it is drawn in.
-func (m *Model) bannerCost() int { return 2 * m.bannerTop() }
+// bannerBothMinHeight is the shortest window that draws the band at both ends.
+// The second copy is there so the question is in reach at whichever end of a
+// screenful of terminal you are reading; on a short window both ends are in
+// view at once, and the row it costs is a row of terminal that window cannot
+// spare.
+const bannerBothMinHeight = 30
 
-// bannerAt reports whether a press landed on either band.
+// bannerBottom is how many rows the band takes below the boxes: its second
+// copy, above the keys, or nothing when there is no band or the window is too
+// short to spend a row on repeating it.
+func (m *Model) bannerBottom() int {
+	if m.height < bannerBothMinHeight {
+		return 0
+	}
+	return m.bannerTop()
+}
+
+// bannerCost is how many rows the panes give up for the band: the one above
+// them and, when it is drawn, the one below.
+//
+// It is a separate answer from bannerTop on purpose. A single number meaning
+// both "how far down did the boxes move" and "how much shorter are they" is
+// exactly the shape that puts a terminal's cursor a row away from the cell it
+// is drawn in.
+func (m *Model) bannerCost() int { return m.bannerTop() + m.bannerBottom() }
+
+// bannerAt reports whether a press landed on the band, on any row it was drawn on.
 func (m *Model) bannerAt(x, y int) bool {
 	s := m.banner
 	if !s.live || x < s.start || x > s.end {
