@@ -139,6 +139,26 @@
           }
         }
       ]
-    }
+    },
+    "usage": [
+      {
+        "hosts": [
+          "api.openai.com"
+        ],
+        "paths": [
+          "/v1/responses"
+        ],
+        "format": "openai-responses"
+      },
+      {
+        "hosts": [
+          "chatgpt.com"
+        ],
+        "paths": [
+          "/backend-api/codex/responses"
+        ],
+        "format": "openai-responses"
+      }
+    ]
   }
 }
