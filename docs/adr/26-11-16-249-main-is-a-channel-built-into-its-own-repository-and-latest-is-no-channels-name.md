@@ -1,6 +1,11 @@
 # 26-11-16-249 — Main is a channel, built into its own repository, and `latest` is no channel's name
 
-- **Status**: Accepted
+- **Status**: Accepted (§1's Homebrew column for `edge` and `main`, §6's
+  "reinstall from `--channel main`" for a CLI run as `discobox-main`, §7's
+  "There is no Homebrew formula for main", and the rejected alternative "A
+  `discobox-main` Homebrew formula" superseded by
+  [26-11-18-919](26-11-18-919-edge-and-main-have-homebrew-formulae-kept-current-by-the-workflows-that-publish-them.md):
+  edge and main have formulae; the rest stands)
 - **Date**: 2026-11-16
 - Accepted by the owner by merging #1244, 2026-11-17
 - **Amends**:
