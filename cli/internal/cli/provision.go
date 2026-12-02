@@ -129,7 +129,7 @@ func (a *App) readProvisionLogs(ctx context.Context, projectID, sandboxID string
 	// handlerFailed is a read ended by its handling of an event, which is
 	// returned as it is: any other error is the stream's own.
 	handlerFailed := false
-	err = sse.Read(body, nil, func(_, event, data string) error {
+	err = sse.Read(body, 1<<20, nil, func(_, event, data string) error {
 		err := handleProvisionLogEvent(event, data, onStatus, onLine, idle)
 		handlerFailed = err != nil
 		return err

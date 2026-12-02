@@ -579,6 +579,13 @@ components:
                     nullable: true
                     readOnly: true
                     type: array
+                imageUsageRoutes:
+                    description: Routes on which the registered bundle's model traffic carries a provider's token usage, snapshotted from its label. A discobox on the harness has its model tokens counted on them.
+                    items:
+                        $ref: '#/components/schemas/UsageRoute'
+                    nullable: true
+                    readOnly: true
+                    type: array
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/HarnessConfig.json
@@ -2103,10 +2110,254 @@ components:
                 - virtualBytes
                 - residentBytes
             type: object
+        ModelTokenCounts:
+            additionalProperties: false
+            description: The tokens of one model's responses, summed as the pool proxy read them from what crossed the wire.
+            properties:
+                model:
+                    description: The model the responses name; empty for responses that named none.
+                    type: string
+                requests:
+                    description: Responses read, whether or not they carried tokens.
+                    format: int64
+                    type: integer
+                inputTokens:
+                    description: Fresh input tokens, apart from cache reads and writes.
+                    format: int64
+                    type: integer
+                cacheReadTokens:
+                    format: int64
+                    type: integer
+                cacheWriteTokens:
+                    format: int64
+                    type: integer
+                outputTokens:
+                    format: int64
+                    type: integer
+                reasoningTokens:
+                    description: The part of outputTokens the provider reports as reasoning, already counted in it.
+                    format: int64
+                    type: integer
+            required:
+                - model
+                - requests
+                - inputTokens
+                - cacheReadTokens
+                - cacheWriteTokens
+                - outputTokens
+                - reasoningTokens
+            type: object
+        PlanWindow:
+            additionalProperties: false
+            description: One window of a subscription plan, as a response on its login reported it.
+            properties:
+                name:
+                    description: The window, as the provider names it, such as 5h or 7d.
+                    type: string
+                utilization:
+                    description: The share of the window used, from 0 to 1.
+                    format: double
+                    type: number
+                resetsAt:
+                    description: When the window resets.
+                    format: date-time
+                    type: string
+                status:
+                    description: The provider's status for the window, such as allowed.
+                    type: string
+            required:
+                - name
+                - utilization
+            type: object
+        SecretPlan:
+            additionalProperties: false
+            description: The newest plan windows a response that spent the secret reported. They are the account's, which every discobox signed in with it shares, so they are shown on the secret, never divided among discoboxes. As fresh as the last response that carried them.
+            properties:
+                observedAt:
+                    description: When the response that carried them was exchanged.
+                    format: date-time
+                    type: string
+                windows:
+                    items:
+                        $ref: '#/components/schemas/PlanWindow'
+                    type: array
+            required:
+                - observedAt
+                - windows
+            type: object
+        SandboxModelUsageReport:
+            additionalProperties: false
+            description: A sandbox's model tokens as its pool's proxy counted them, and the plan windows its responses carried.
+            properties:
+                seriesId:
+                    description: Names the pool's running total. A total that starts again on a pool, rebuilt or purged, is a new series rather than a decrease.
+                    type: string
+                models:
+                    description: The running total per model.
+                    items:
+                        $ref: '#/components/schemas/ModelTokenCounts'
+                    type: array
+                task:
+                    $ref: '#/components/schemas/SandboxTaskUsageReport'
+                plans:
+                    description: Per secret its responses spent, the newest plan windows they reported.
+                    items:
+                        $ref: '#/components/schemas/SandboxPlanReport'
+                    type: array
+            required:
+                - models
+            type: object
+        SandboxTaskUsageReport:
+            additionalProperties: false
+            description: The tokens of a sandbox's responses since its latest send.
+            properties:
+                since:
+                    description: The latest send.
+                    format: date-time
+                    type: string
+                start:
+                    description: Where the range summed begins. Later than since when the responses before it are no longer kept.
+                    format: date-time
+                    type: string
+                models:
+                    items:
+                        $ref: '#/components/schemas/ModelTokenCounts'
+                    type: array
+            required:
+                - since
+                - start
+                - models
+            type: object
+        SandboxPlanReport:
+            additionalProperties: false
+            properties:
+                secretId:
+                    type: string
+                observedAt:
+                    format: date-time
+                    type: string
+                windows:
+                    items:
+                        $ref: '#/components/schemas/PlanWindow'
+                    type: array
+            required:
+                - secretId
+                - observedAt
+                - windows
+            type: object
+        UsageRoute:
+            additionalProperties: false
+            description: "Where a model provider's usage format applies: the requests to one of hosts whose path matches one of paths, each read as a secret route's are."
+            properties:
+                format:
+                    description: "The usage format, a provider's wire format: anthropic-messages or openai-responses."
+                    type: string
+                hosts:
+                    items:
+                        type: string
+                    type: array
+                paths:
+                    items:
+                        type: string
+                    nullable: true
+                    type: array
+            required:
+                - hosts
+                - format
+            type: object
+        SandboxModelUsage:
+            additionalProperties: true
+            description: "A discobox's model tokens, as its pool's proxy read them from each model response that crossed the wire: tokens, not money, and only on the routes its harness declares. Open to fields a later server adds, so an older client still reads the discobox carrying them."
+            properties:
+                models:
+                    description: The running total per model.
+                    items:
+                        $ref: '#/components/schemas/ModelTokenCounts'
+                    type: array
+                total:
+                    $ref: '#/components/schemas/TokenTotals'
+                    description: The running total over every model.
+                task:
+                    $ref: '#/components/schemas/SandboxTaskUsage'
+                    description: The tokens since the discobox's latest send. Absent before its first.
+                planSecretIds:
+                    description: "The secrets the discobox's responses reported subscription plan windows for: its logins. The windows are the account's and are on each secret (Secret.planUsage), never on the discobox."
+                    items:
+                        type: string
+                    type: array
+                reportedAt:
+                    description: When a pool last reported them.
+                    format: date-time
+                    type: string
+            required:
+                - models
+                - total
+                - reportedAt
+            type: object
+        SandboxTaskUsage:
+            additionalProperties: true
+            description: The tokens of a discobox's responses since its latest send.
+            properties:
+                since:
+                    description: The latest send.
+                    format: date-time
+                    type: string
+                start:
+                    description: Where the range summed begins. Later than since when the responses before it are no longer kept.
+                    format: date-time
+                    type: string
+                models:
+                    items:
+                        $ref: '#/components/schemas/ModelTokenCounts'
+                    type: array
+                total:
+                    $ref: '#/components/schemas/TokenTotals'
+            required:
+                - since
+                - start
+                - models
+                - total
+            type: object
+        TokenTotals:
+            additionalProperties: true
+            description: The tokens of several models' responses, summed.
+            properties:
+                requests:
+                    description: Responses read, whether or not they carried tokens.
+                    format: int64
+                    type: integer
+                inputTokens:
+                    description: Fresh input tokens, apart from cache reads and writes.
+                    format: int64
+                    type: integer
+                cacheReadTokens:
+                    format: int64
+                    type: integer
+                cacheWriteTokens:
+                    format: int64
+                    type: integer
+                outputTokens:
+                    format: int64
+                    type: integer
+                reasoningTokens:
+                    description: The part of outputTokens the provider reports as reasoning, already counted in it.
+                    format: int64
+                    type: integer
+            required:
+                - requests
+                - inputTokens
+                - cacheReadTokens
+                - cacheWriteTokens
+                - outputTokens
+                - reasoningTokens
+            type: object
         SandboxResourceConsumption:
             additionalProperties: true
             description: One sandbox's consumption, as the pool agent computed it from the counters that sandbox reported.
             properties:
+                models:
+                    $ref: '#/components/schemas/SandboxModelUsageReport'
+                    description: The sandbox's model tokens, counted by the pool's proxy. Absent from a pool that counts none.
                 sandboxId:
                     type: string
                 observedAt:
@@ -5039,10 +5290,70 @@ components:
                 - requestId
                 - status
             type: object
+        HTTPAuditUsage:
+            additionalProperties: false
+            description: "The model response's tokens, read from its recording by the pool proxy, for an exchange on a route a harness declared a usage format for. Absent for any other exchange. A WebSocket connection's own row carries none: each response it carried is listed in its detail."
+            properties:
+                state:
+                    description: "pending (not read yet), recorded, none (the response carried no usage, or could not be read; reason says why), unavailable (its recording was reclaimed before it was read), or connection (a WebSocket connection's own row once its recording was read: no response itself, so never counted)."
+                    type: string
+                format:
+                    description: The usage format the response was read in.
+                    type: string
+                reason:
+                    description: Why the response's usage could not be read.
+                    type: string
+                model:
+                    description: The model the response names.
+                    type: string
+                responseId:
+                    description: The response's own ID.
+                    type: string
+                inputTokens:
+                    description: Fresh input tokens, apart from cache reads and writes.
+                    format: int64
+                    type: integer
+                cacheReadTokens:
+                    format: int64
+                    type: integer
+                cacheWriteTokens:
+                    format: int64
+                    type: integer
+                outputTokens:
+                    format: int64
+                    type: integer
+                reasoningTokens:
+                    description: The part of outputTokens the provider reports as reasoning, already counted in it.
+                    format: int64
+                    type: integer
+            required:
+                - state
+            type: object
+        HTTPAuditWebSocketResponse:
+            additionalProperties: false
+            description: "One model response a WebSocket connection carried, read from the message that ended it."
+            properties:
+                createdAt:
+                    description: When the message was observed.
+                    format: date-time
+                    type: string
+                position:
+                    description: The message's position in the connection's recording.
+                    format: int64
+                    type: integer
+                usage:
+                    $ref: '#/components/schemas/HTTPAuditUsage'
+            required:
+                - createdAt
+                - position
+                - usage
+            type: object
         HTTPAuditExchange:
             additionalProperties: false
             description: One HTTP exchange a pool proxy audited. The method, URL and host are what a sandbox sent; headers and bodies stay on the pool. Recorded by the pool proxy from what crossed the wire, so the sandbox cannot alter the row.
             properties:
+                usage:
+                    $ref: '#/components/schemas/HTTPAuditUsage'
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/HTTPAuditExchange.json
@@ -5129,6 +5440,13 @@ components:
             additionalProperties: false
             description: "One audited HTTP exchange in full: every field the pool proxy's recorder wrote about it. Headers are stored already redacted, so a credential swapped into a request is never in one. The bodies and the upgraded stream themselves stay on the pool and are read through the recording route."
             properties:
+                usage:
+                    $ref: '#/components/schemas/HTTPAuditUsage'
+                responses:
+                    description: The model responses a WebSocket connection carried, in the order they came.
+                    items:
+                        $ref: '#/components/schemas/HTTPAuditWebSocketResponse'
+                    type: array
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/HTTPAuditExchangeDetail.json
@@ -6049,6 +6367,9 @@ components:
         Sandbox:
             additionalProperties: false
             properties:
+                usage:
+                    $ref: '#/components/schemas/SandboxModelUsage'
+                    description: "The discobox's model tokens, as its pool's proxy read them from each model response that crossed the wire: tokens, not money, and only on the routes its harness declares. Absent until a pool has reported any. A subscription's plan windows are the account's, not the discobox's: planSecretIds names the secrets they are on (Secret.planUsage)."
                 discoboxApi:
                     description: The discobox may call the discobox API through its pool, in the sandbox role, acting only on the discoboxes it leads (ADR 26-10-27-880 §9).
                     type: boolean
@@ -6842,6 +7163,9 @@ components:
                     description: Display name for the account tier
                     type: string
                     maxLength: 256
+                planUsage:
+                    $ref: '#/components/schemas/SecretPlan'
+                    description: The subscription plan windows the newest response that spent this secret reported; absent for a secret no response reported any for.
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/Secret.json
@@ -7738,6 +8062,9 @@ components:
                     type: boolean
                 poolSyncListAge:
                     description: "The agent takes a pool-sync's knownPoolsAgeMs, and spares what was made on its host after the control plane read the pool set. Declared on every report; an agent from before it sends none, and is sent the bare set."
+                    type: boolean
+                usageRoutes:
+                    description: "The agent takes a sandbox's usage routes, and its proxy reads the tokens of each model response on them. Declared on every report; an agent from before it sends none, and is sent no usage routes."
                     type: boolean
             required:
                 - ready
