@@ -900,8 +900,8 @@ func toTUISandbox(sb apimodel.Sandbox, hostID string) tui.Sandbox {
 		// that axis into a presentation state, including running with a warning
 		// (ADR 26-11-07-519); presence also includes stopped containers.
 		HasRuntime: sb.Runtime.RuntimeState.IsSet(),
-		Message:    sandboxMessage(sb),
-		PowerDown:  powerDownSentence(sb),
+		Message:    sandboxReconcileMessage(sb),
+		Down:       downSentence(sb),
 		Created:    sb.CreatedAt,
 	}
 	row.PoolID = sb.PoolId.Or("")
