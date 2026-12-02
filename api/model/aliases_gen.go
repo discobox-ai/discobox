@@ -220,6 +220,7 @@ type SandboxHarnessSecretsResponse = apigen.SandboxHarnessSecretsResponse
 type SandboxInventoryEntry = apigen.SandboxInventoryEntry
 type SandboxMemoryConsumption = apigen.SandboxMemoryConsumption
 type SandboxMeta = apigen.SandboxMeta
+type SandboxOOMKill = apigen.SandboxOOMKill
 type SandboxPoolRestart = apigen.SandboxPoolRestart
 type SandboxPowerDown = apigen.SandboxPowerDown
 type SandboxProviderCatalogItem = apigen.SandboxProviderCatalogItem
