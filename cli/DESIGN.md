@@ -1703,7 +1703,7 @@ positional requires it first (`admin terminal screen DISCOBOX TERMINAL_ID`)
   name, as described above.
 - A row's detail is `discobox ls`'s answer in the same words: the runtime state,
   the CHANGES word from `sandboxGitState.changes` (dirty, ready,
-  clean), and when it was last touched — so the choice between two discoboxes
+  partial, clean), and when it was last touched — so the choice between two discoboxes
   can be made on which one holds work. The git word is dropped rather than drawn
   as `-` when no agent has reported: a blank cell reads as a column, a dash
   mid-sentence reads as a value. The detail is fuzzy-matched like every other

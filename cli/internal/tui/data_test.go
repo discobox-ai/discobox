@@ -43,6 +43,25 @@ func TestSandboxBase(t *testing.T) {
 	}
 }
 
+// A working tree git calls clean but that lacks submodules the box never got
+// is partial; dirt and committed work still say more.
+func TestSandboxChangesNamesAPartialCheckout(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		git  GitState
+		want string
+	}{
+		{GitState{Known: true, Commit: "1111111", Partial: true}, "partial"},
+		{GitState{Known: true, Commit: "1111111", Partial: true, Dirty: true}, "dirty"},
+		{GitState{Known: true, Commit: "2222222", Partial: true}, "ready"},
+		{GitState{Known: true, Commit: "1111111"}, "clean"},
+	} {
+		if got := (Sandbox{Commit: "1111111", Git: tc.git}).changes(); got != tc.want {
+			t.Errorf("changes(%+v) = %q, want %q", tc.git, got, tc.want)
+		}
+	}
+}
+
 // Attach asks the power axis, not the lifecycle one. The case that matters is
 // the errored box with a healthy container: displayState reports `error` for a
 // latched failure whatever the container is doing (ADR 0034 §5), and refusing

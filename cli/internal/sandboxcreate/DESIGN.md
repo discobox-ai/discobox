@@ -245,7 +245,21 @@ sandbox create requests.
   a pin naming every ref of the delivery, then one `git push --atomic` of what
   the pool could not create. A local checkout is delivered out of the
   `LocalSources` the create returned — its branch at the pinned commit, its
-  snapshot, and its remote's branches (as `refs/remotes/origin/*`) and tags. A
+  snapshot, and its remote's branches (as `refs/remotes/origin/*`) and tags.
+  Its checked-out submodules go first (`submodules.go`,
+  [ADR 26-12-01-215](../../../docs/adr/26-12-01-215-a-local-sources-checked-out-submodules-are-delivered-with-it-and-the-rest-are-named.md)):
+  each gitlink of the delivered tree (the snapshot's when dirty) whose path here
+  is a repository of its own holding the commit, recursively, pinned and pushed
+  from that repository under `sourcecache.SubmoduleRef` — one component per
+  path, escaped, so a nested submodule's ref is not beneath its parent's — before
+  the branch, which a sandbox clones as soon as it lands; the delivered tree is
+  named under `sourcecache.SubmodulesConsideredRef` with the branch whenever it
+  has a gitlink. A gitlink whose path the tree spells, or a link resolves,
+  outside the source (`localPath`, `checkedOutHere`) is never run in or pushed
+  from, and a shallow one is not pushed, since a cache is never shallow; both
+  are left out like an uninitialised one. The create warns (`warnSubmodules`) of the submodules not
+  checked out here, and, when it carries uncommitted work, of the work inside
+  delivered ones, which arrive at their commit. A
   remote URL is listed with `ls-remote`, and only when the pool lacks
   something fetched into this client's bare cache of that remote
   (`clientGitCacheRoot`, `<user cache dir>/discobox/client/git`): first what

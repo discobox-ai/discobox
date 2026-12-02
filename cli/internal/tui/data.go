@@ -184,6 +184,9 @@ type GitState struct {
 	Branch string
 	Commit string // head, short
 	Dirty  bool   // uncommitted content in the working tree
+	// Partial marks a working tree missing submodules the box never got,
+	// which git calls clean.
+	Partial bool
 }
 
 // Port is one TCP port a sandbox serves — observed listening, or declared by a
@@ -1016,6 +1019,8 @@ func (s Sandbox) changes() string {
 		return "dirty"
 	case s.ahead():
 		return "ready"
+	case s.Git.Known && s.Git.Partial:
+		return "partial"
 	case s.Git.Known:
 		return "clean"
 	default:

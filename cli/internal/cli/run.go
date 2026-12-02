@@ -151,6 +151,15 @@ checked out in SOURCE, and uncommitted changes there are left behind, with a
 warning naming how many. --include-dirty carries them in as a snapshot on top of
 that commit.
 
+A local source's submodules come with it when they are checked out in SOURCE:
+each arrives at the commit SOURCE records, with its history, whether its URL is
+a public repository, a private one or a path on this machine. One that is not
+checked out there is left empty in the discobox, run names it, and ls shows the
+discobox as partial rather than clean; git submodule update --init in the
+discobox fetches it from its own remote. Uncommitted changes inside a submodule
+stay behind even with --include-dirty, and run says which submodules had them.
+A repository URL's submodules are never brought in.
+
 The source keeps its own path inside the discobox, so /home/you/src/app is
 /home/you/src/app in there too. That holds for a directory under /home, /Users,
 /mnt, /workspace, /Volumes, /media, /srv, /opt, /data or /var/home; everywhere

@@ -15,6 +15,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/gitprogress"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+	"github.com/discobox-ai/discobox/pkg/sourcecache"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
 )
 
@@ -120,9 +121,12 @@ func (r *repository) prepare(ctx context.Context, source sandboxconfig.RuntimeSo
 		if err := r.configureOrigin(ctx, spec); err != nil {
 			return false, err
 		}
-		return true, nil
+	} else if err := r.configureUpstream(ctx, spec.UpstreamURL); err != nil {
+		return false, err
 	}
-	if err := r.configureUpstream(ctx, spec.UpstreamURL); err != nil {
+	// After origin is the source's own remote, which a submodule's relative
+	// URL is resolved against.
+	if err := r.checkoutSubmodules(ctx, pool, spec); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -143,7 +147,7 @@ func (r *repository) unmarkedCheckout(ctx context.Context) (string, bool) {
 	if _, err := os.Lstat(filepath.Join(gitDir, materializingMarker)); err == nil {
 		return "", false
 	}
-	origin, err := r.configValues(ctx, "remote.origin.url")
+	origin, err := r.configValues(ctx, r.dir, "remote.origin.url")
 	if err != nil || len(origin) != 1 || (!strings.HasPrefix(origin[0], "/") && !filepath.IsAbs(origin[0])) {
 		return "", false
 	}
@@ -201,7 +205,7 @@ func (r *repository) clone(ctx context.Context, originURL string, spec sandboxco
 	if err != nil {
 		return false, err
 	}
-	if refs == "" {
+	if !holdsSource(refs) {
 		return false, nil
 	}
 	scratch, err := r.makeScratch()
@@ -234,6 +238,20 @@ func (r *repository) clone(ctx context.Context, originURL string, spec sandboxco
 		return false, err
 	}
 	return true, nil
+}
+
+// holdsSource reports whether an origin's ls-remote lists anything but the
+// submodules a client delivers first (ADR 26-12-01-215 §2): those land
+// before the source's own refs, and a clone of them alone would have no
+// branch to check out.
+func holdsSource(refs string) bool {
+	for _, line := range strings.Split(refs, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 2 && !strings.HasPrefix(fields[1], sourcecache.SubmoduleRefPrefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // makeScratch removes what earlier attempts left — only directories this
@@ -413,7 +431,7 @@ func (r *repository) ensurePoolRemote(ctx context.Context, pool, originURL, help
 	if err := r.ensureConfig(ctx, configSetting{"remote." + pool + ".url", []string{originURL}}); err != nil {
 		return err
 	}
-	fetch, err := r.configValues(ctx, "remote."+pool+".fetch")
+	fetch, err := r.configValues(ctx, r.dir, "remote."+pool+".fetch")
 	if err != nil {
 		return err
 	}
@@ -457,7 +475,7 @@ func credentialConfig(originURL, helper string) []configSetting {
 // ensureConfig makes a key hold exactly the setting's values, rewriting it
 // only when it differs, so an unchanged repository is not touched.
 func (r *repository) ensureConfig(ctx context.Context, setting configSetting) error {
-	current, err := r.configValues(ctx, setting.key)
+	current, err := r.configValues(ctx, r.dir, setting.key)
 	if err != nil {
 		return err
 	}
@@ -477,9 +495,10 @@ func (r *repository) ensureConfig(ctx context.Context, setting configSetting) er
 	return nil
 }
 
-// configValues reads a key's values; an unset key is none, not an error.
-func (r *repository) configValues(ctx context.Context, key string) ([]string, error) {
-	out, err := r.rawOutput(ctx, r.dir, nil, "config", "--null", "--get-all", key)
+// configValues reads a key's values in the repository at dir; an unset key is
+// none, not an error.
+func (r *repository) configValues(ctx context.Context, dir, key string) ([]string, error) {
+	out, err := r.rawOutput(ctx, dir, nil, "config", "--null", "--get-all", key)
 	if err != nil {
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 1 {

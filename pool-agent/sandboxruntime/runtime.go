@@ -1511,7 +1511,10 @@ func buildSandboxDocument(paths sandboxpath.Paths, projectID, sandboxID, poolID,
 				UpstreamURL:   strings.TrimSpace(optString(source.git.UpstreamUrl)),
 				DefaultBranch: strings.TrimSpace(optString(source.git.DefaultBranch)),
 				PoolRemote:    sourcePoolRemote(source.git),
-				Workspace:     sourceWorkspace(source.git),
+				// A remote URL's submodules are never delivered, and the
+				// sandbox says so of each (ADR 26-12-01-215 §5).
+				RemoteURLSource: gitSourceIsRemoteURL(source.git),
+				Workspace:       sourceWorkspace(source.git),
 				// The client still owes this one: the sandbox holds its harness
 				// launch until the delivery lands and this pool agent reports
 				// the sandbox settled.
@@ -4049,6 +4052,23 @@ func firstGitBranch(ctx context.Context, repo string, uid, gid int) string {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// gitSourceIsRemoteURL reports whether a source names a remote and no
+// directory on any client's machine. The control plane forwards a
+// cache-delivered source's directory whenever it has one, and a remote-URL
+// one's URL only as its upstreamUrl, so in the cache a source with no
+// directory is a remote URL; a source the sandbox clones itself is one when it
+// names a URL to clone.
+func gitSourceIsRemoteURL(source workerapimodel.GitSource) bool {
+	if strings.TrimSpace(optString(source.LocalDirectory)) != "" {
+		return false
+	}
+	if gitSourceCacheKey(source) != "" {
+		return true
+	}
+	_, ok := source.URL.Get()
+	return ok
 }
 
 // gitSourceClientDelivers reports whether a client delivers this source,
