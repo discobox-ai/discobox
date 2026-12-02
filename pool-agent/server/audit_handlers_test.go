@@ -34,7 +34,7 @@ type recordingAuditReader struct {
 	artifactErr  error
 
 	getID  auditid.ExchangeID
-	getRow *proxy.AuditHTTPExchange
+	getRow *proxy.AuditHTTPExchangeDetail
 	getErr error
 
 	dnsQuery proxy.AuditDNSQueryOptions
@@ -47,10 +47,16 @@ func (r *recordingAuditReader) ListDNS(_ context.Context, sandboxID string, quer
 	return r.dnsRows, r.err
 }
 
-func (r *recordingAuditReader) GetHTTP(_ context.Context, sandboxID string, id auditid.ExchangeID) (*proxy.AuditHTTPExchange, error) {
+func (r *recordingAuditReader) GetHTTP(_ context.Context, sandboxID string, id auditid.ExchangeID) (*proxy.AuditHTTPExchangeDetail, error) {
 	r.calls++
 	r.sandboxID, r.getID = sandboxID, id
 	return r.getRow, r.getErr
+}
+
+func (r *recordingAuditReader) Usage(_ context.Context, sandboxID string, _ time.Time) (proxy.AuditUsage, error) {
+	r.calls++
+	r.sandboxID = sandboxID
+	return proxy.AuditUsage{}, r.err
 }
 
 func (r *recordingAuditReader) OpenHTTPArtifact(_ context.Context, sandboxID string, id auditid.ExchangeID, artifact string) (*proxy.AuditArtifact, error) {
@@ -375,7 +381,7 @@ func TestSandboxReadsNeverStartAStoppedSandbox(t *testing.T) {
 // it is narrowed exactly as the list is.
 func TestPoolGetHTTPAuditRelaysTheWholeRow(t *testing.T) {
 	createdAt := time.Date(2026, 9, 17, 10, 0, 0, 0, time.UTC)
-	reader := &recordingAuditReader{getRow: &proxy.AuditHTTPExchange{
+	reader := &recordingAuditReader{getRow: &proxy.AuditHTTPExchangeDetail{HTTPExchange: proxy.AuditHTTPExchange{
 		ID: 7, CreatedAt: createdAt, EnqueuedAt: createdAt, WrittenAt: createdAt.Add(2 * time.Second),
 		ClientID: "sandbox-1", Method: "POST", URL: "https://api.github.com/x", Host: "api.github.com", Status: 201,
 		RequestHeaders:   `{"Authorization":["[REDACTED]"],"Accept":["application/json"]}`,
@@ -385,7 +391,7 @@ func TestPoolGetHTTPAuditRelaysTheWholeRow(t *testing.T) {
 		AppliedRuleID:    "rule-1",
 		CacheKey:         "key-1",
 		ResponseBodyFile: "response-7", ResponseBodyFormat: "raw", ResponseBytes: 2048,
-	}}
+	}}}
 	router, sign := newAuditRouter(t, reader)
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
 		"/api/project/project-1/pool/pool-1/audit/http/http_7", nil)
@@ -447,7 +453,7 @@ func TestPoolGetHTTPAuditRequiresAuditReadAndReportsNotFound(t *testing.T) {
 		{name: "bare row number", scope: ScopeAuditRead, id: "7", wantStatus: http.StatusBadRequest},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reader := &recordingAuditReader{getErr: tc.err, getRow: &proxy.AuditHTTPExchange{ID: 7}}
+			reader := &recordingAuditReader{getErr: tc.err, getRow: &proxy.AuditHTTPExchangeDetail{HTTPExchange: proxy.AuditHTTPExchange{ID: 7}}}
 			router, sign := newAuditRouter(t, reader)
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet,
 				"/api/project/project-1/pool/pool-1/audit/http/"+tc.id, nil)
