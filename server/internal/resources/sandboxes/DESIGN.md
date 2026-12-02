@@ -1366,7 +1366,10 @@ failures and a silent startup timeout propagate to the sandbox error.
 requires a settled, present sandbox and a compatible target.
 
 A persisted `PendingHarnessChange` carries the proposed manifest separately from
-its effective spec, with a generation bump and dirty mark. Reconciliation asks
+its effective spec, with a generation bump and dirty mark. It carries no skills:
+it waits in the sandbox's row, which skills are kept out of, and a harness
+change never changes them, so applying it keeps the sandbox's own
+(ADR 26-12-02-624 §1). Reconciliation asks
 the pool to reserve its stopped runtime using that proposal's ID. A runtime
 refusal clears the proposal and records the refusal without changing the
 selected harness. A transient connection failure keeps the proposal retryable,

@@ -58,7 +58,13 @@ func (s *Service) prepareHarnessChange(ctx context.Context, sb *model.Sandbox, c
 	if err != nil {
 		return nil, err
 	}
-	return &model.SandboxHarnessChange{ID: changeID, Manifest: candidate.SandboxManifest}, nil
+	// The proposal carries no skills. It waits in the sandbox's row, which
+	// is written many times a minute, and skills are kept out of that row
+	// (ADR 26-12-02-624 §1). A harness change never changes them: they are
+	// fixed at create, and applying it keeps the sandbox's own.
+	manifest := candidate.SandboxManifest
+	manifest.Skills = nil
+	return &model.SandboxHarnessChange{ID: changeID, Manifest: manifest}, nil
 }
 
 // A proposal is durable before we ask the pool for a fence. Until that fence
@@ -106,7 +112,11 @@ func (r *SandboxReconciler) applyHarnessChange(ctx context.Context, sb *model.Sa
 			return reconcile.ErrSuperseded
 		}
 		current.IncrementGeneration()
+		// The skills are the sandbox's own, which a proposal never carries
+		// (prepareHarnessChange) and a harness change never changes.
+		skills := current.Skills
 		current.SandboxManifest = proposal.Manifest
+		current.Skills = skills
 		current.HarnessChangeID = proposal.ID
 		current.PendingHarnessChange = nil
 		current.PendingHarnessConfigID = nil
