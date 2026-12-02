@@ -16,7 +16,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,6 +26,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/wire"
 	"github.com/discobox-ai/discobox/proxy/bridge"
+	"github.com/discobox-ai/discobox/sandbox-agent/approvalwait"
 )
 
 const poolServerName = "discobox-pool-proxy"
@@ -128,6 +131,18 @@ func TestRelayDialsUnixURLWithMTLS(t *testing.T) {
 			Value:    "raw-for-" + r.TLS.PeerCertificates[0].Subject.CommonName,
 		}}})
 	})
+	// A request is pending until its second read, and a trust stays pending.
+	var requestReads atomic.Int32
+	mux.HandleFunc("GET "+agentcreds.PathRequests+"/{id}", func(w http.ResponseWriter, r *http.Request) {
+		status := agentcreds.StatusPending
+		if requestReads.Add(1) > 1 {
+			status = agentcreds.StatusDenied
+		}
+		_ = json.NewEncoder(w).Encode(agentcreds.RequestStatus{RequestID: r.PathValue("id"), Status: status})
+	})
+	mux.HandleFunc("GET "+agentcreds.PathTrustRequests+"/{id}", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(agentcreds.TrustRequestStatus{RequestID: r.PathValue("id"), Status: agentcreds.StatusPending})
+	})
 	server := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -156,7 +171,8 @@ func TestRelayDialsUnixURLWithMTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	relay, err := New(configPath)
+	waits := &approvalwait.Tracker{}
+	relay, err := New(configPath, waits)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -180,6 +196,26 @@ func TestRelayDialsUnixURLWithMTLS(t *testing.T) {
 	agentcreds.NewHandler(relay).ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, sandboxconfig.RawSecretsRoute, nil))
 	if recorder.Code == http.StatusOK || strings.Contains(recorder.Body.String(), "raw-for-") {
 		t.Fatalf("loopback endpoint answered the raw secrets route: %d %s", recorder.Code, recorder.Body.String())
+	}
+
+	// A pending answer it relays is a wait in flight, and a settled one ends
+	// it (ADR 26-12-02-054 §1).
+	if _, err := relay.RequestStatus(t.Context(), "sr_1"); err != nil {
+		t.Fatalf("RequestStatus: %v", err)
+	}
+	if _, err := relay.TrustRequestStatus(t.Context(), "tr_1"); err != nil {
+		t.Fatalf("TrustRequestStatus: %v", err)
+	}
+	want := []approvalwait.Wait{{Kind: approvalwait.KindRequest, ID: "sr_1"}, {Kind: approvalwait.KindTrust, ID: "tr_1"}}
+	if got := waits.InFlight(time.Now()); !slices.Equal(got, want) {
+		t.Fatalf("waits in flight = %+v, want %+v", got, want)
+	}
+	if _, err := relay.RequestStatus(t.Context(), "sr_1"); err != nil {
+		t.Fatalf("RequestStatus: %v", err)
+	}
+	want = want[1:]
+	if got := waits.InFlight(time.Now()); !slices.Equal(got, want) {
+		t.Fatalf("waits in flight after the answer = %+v, want %+v", got, want)
 	}
 
 	// The pool renews the sandbox's certificate while it runs, delivering new

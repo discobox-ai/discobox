@@ -155,3 +155,26 @@ func TestAutostopStatusReportsTheExitOnlyUnderTheControlPlane(t *testing.T) {
 		t.Fatalf("primaryExitedAt = %v with no exit, want absent", got.PrimaryExitedAt)
 	}
 }
+
+// The pool may ask to confirm blocked, and a sandbox not waiting on a person
+// refuses it (ADR 26-12-02-054 §2); blocked travels only once the control
+// plane holds the power, beside idle.
+func TestAutostopConfirmTakesBlockedAndTheStatusReportsIt(t *testing.T) {
+	router, _, poolToken := runtimeConfigRouterWithPool(t)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, autostopConfirmPath, bytes.NewBufferString(`{"reason":"blocked"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+poolToken("worker-1", ScopeAutostopConfirm))
+	resp := httptest.NewRecorder()
+	router.ServeHTTP(resp, req)
+	if resp.Code != http.StatusConflict {
+		t.Fatalf("confirm blocked while not waiting = %d %s, want 409", resp.Code, resp.Body.String())
+	}
+	state := autostop.State{Idle: true, Blocked: true}
+	if got := sandboxAgentAutostopStatus(state); got.Blocked.Set {
+		t.Fatalf("blocked = %v without the control plane, want absent", got.Blocked)
+	}
+	state.ControlPlanePower = true
+	if got, ok := sandboxAgentAutostopStatus(state).Blocked.Get(); !ok || !got {
+		t.Fatalf("blocked = %v, %v, want true", got, ok)
+	}
+}
