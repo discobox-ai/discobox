@@ -41,6 +41,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/discobox-ai/discobox/pkg/hostscope"
@@ -227,6 +228,12 @@ func Normalize(r Route) (Route, error) {
 
 // normalizeHost reads one host pattern: an exact name, `*.suffix`, or `*`.
 func normalizeHost(host string) (string, error) {
+	// Before hostscope.Normalize, which reads "https://h" as host "https" and
+	// port "//h".
+	if trimmed := strings.TrimSpace(host); isURL(trimmed) {
+		name, _, _ := strings.Cut(urlRoute(trimmed), "/")
+		return "", fmt.Errorf("route host %q is a URL: a route names a host, %q", host, name)
+	}
 	host = hostscope.Normalize(host)
 	if host == AnyHost {
 		return host, nil
@@ -376,6 +383,9 @@ func sortedSet(list []string) []string {
 // nothing reads any more.
 func Parse(text string) (Route, error) {
 	text = strings.TrimSpace(text)
+	if meant, ok := urlTyped(text); ok {
+		return Route{}, fmt.Errorf("route %q: a route takes a host and path, not a URL: %q", text, meant)
+	}
 	if rest, ok := strings.CutSuffix(text, "blocked"); ok {
 		if rest, ok := strings.CutSuffix(strings.TrimSpace(rest), "="); ok {
 			route, err := parseOpen(rest)
@@ -507,6 +517,55 @@ func knownMethod(word string) bool {
 	return slices.Contains(knownMethods, strings.ToUpper(word))
 }
 
+// registeredMethods are the method names of the IANA HTTP Method Registry
+// (https://www.iana.org/assignments/http-methods), sorted, leaving out `*`,
+// which is reserved and no method. It is copied by hand: a method the
+// registry gains is added here by an ordinary change. A route may name any
+// method token (ADR 26-12-02-140 §1); this list only says which ones a person
+// is warned of, so it is never read on the path that decides a request.
+var registeredMethods = []string{
+	"ACL", "BASELINE-CONTROL", "BIND", "CHECKIN", "CHECKOUT", "CONNECT", "COPY",
+	"DELETE", "GET", "HEAD", "LABEL", "LINK", "LOCK", "MERGE", "MKACTIVITY",
+	"MKCALENDAR", "MKCOL", "MKREDIRECTREF", "MKWORKSPACE", "MOVE", "OPTIONS",
+	"ORDERPATCH", "PATCH", "POST", "PRI", "PROPFIND", "PROPPATCH", "PUT",
+	"QUERY", "REBIND", "REPORT", "SEARCH", "TRACE", "UNBIND", "UNCHECKOUT",
+	"UNLINK", "UNLOCK", "UPDATE", "UPDATEREDIRECTREF", "VERSION-CONTROL",
+}
+
+func registeredMethod(method string) bool {
+	_, found := slices.BinarySearch(registeredMethods, method)
+	return found
+}
+
+// UnregisteredMethods are the methods a route names that the HTTP Method
+// Registry does not, in the route's order, each once. Such a route is valid
+// and matches only requests that use the method; this is advice for the
+// person who typed or approves it, and never refuses anything.
+func UnregisteredMethods(r Route) []string {
+	var out []string
+	for _, method := range r.Methods {
+		if !registeredMethod(method) && !slices.Contains(out, method) {
+			out = append(out, method)
+		}
+	}
+	return out
+}
+
+// MethodWarning is what a person is told of a route naming a method the
+// registry does not, or "" for a route that names none: the methods, and that
+// the route stands and matches only requests that use them.
+func MethodWarning(r Route) string {
+	methods := UnregisteredMethods(r)
+	switch len(methods) {
+	case 0:
+		return ""
+	case 1:
+		return methods[0] + " is not a registered HTTP method; the route matches only requests that use it"
+	}
+	list := strings.Join(methods[:len(methods)-1], ", ") + " and " + methods[len(methods)-1]
+	return list + " are not registered HTTP methods; the route matches only requests that use them"
+}
+
 // allMethods reports whether a word is a comma list of nothing but known
 // methods, in any case.
 func allMethods(word string) bool {
@@ -612,6 +671,56 @@ func FromLegacy(host, path string, blocked bool) (Route, error) {
 		route.Paths = []string{path + "/**"}
 	}
 	return Normalize(route)
+}
+
+// isURL reports whether a word starts with a URL scheme and "://": a
+// "://" after a "/" is in a path, not a scheme.
+func isURL(word string) bool {
+	scheme, _, ok := strings.Cut(word, "://")
+	if !ok || scheme == "" || !unicode.IsLetter(rune(scheme[0])) {
+		return false
+	}
+	return !strings.ContainsFunc(scheme, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '+' && r != '-' && r != '.'
+	})
+}
+
+// urlTyped reports whether a typed route's host word is a URL, and if so the
+// route it meant: the typed text with only that word changed (urlRoute), so
+// its methods, its blocks and its =blocked all stand. A suggestion never
+// allows more than what was typed.
+func urlTyped(text string) (string, bool) {
+	words := strings.Fields(text)
+	if len(words) > 1 && isMethodsWord(words[0]) {
+		words = words[1:]
+	}
+	if len(words) == 0 || !isURL(words[0]) {
+		return "", false
+	}
+	word := words[0]
+	return strings.Replace(text, word, urlRoute(word), 1), true
+}
+
+// urlRoute is the route a URL typed in a route's place meant: its scheme
+// and any user and password removed, its query and fragment dropped, and its
+// host lower-cased. A =blocked the word ends in is kept.
+func urlRoute(url string) string {
+	url, blocked := strings.CutSuffix(url, BlockedSuffix)
+	_, rest, _ := strings.Cut(url, "://")
+	if i := strings.IndexAny(rest, "?#"); i >= 0 {
+		rest = rest[:i]
+	}
+	host, path, _ := strings.Cut(rest, "/")
+	if i := strings.LastIndex(host, "@"); i >= 0 {
+		host = host[i+1:]
+	}
+	if path != "" {
+		path = "/" + path
+	}
+	if blocked {
+		path += BlockedSuffix
+	}
+	return strings.ToLower(host) + path
 }
 
 // hasControl reports whether text holds a control character. A route is

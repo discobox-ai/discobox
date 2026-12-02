@@ -125,3 +125,8 @@
   A reading that keeps one escape encoded (`%2F`) still decodes every other
   escape in that segment: keeping the whole segment as sent hid a `%3B`
   beside a `%2F` from the parameter readings.
+- **A route an error suggests must never allow more than what was typed.**
+  A refusal that offers a corrected route (a URL typed as one, `urlTyped`)
+  changes only the part it refuses and keeps the methods, the blocks and
+  `=blocked`: an approver copies it as it is, and a suggestion that dropped
+  `=blocked` would open what they meant to close.

@@ -90,3 +90,24 @@ reading as a form place.
 paths, or one that contains `/*/**` by the same segment-glob containment the
 proof uses. It is how a summary of a grant names its breadth (the console's
 credential request summary), so breadth follows matching, not spelling.
+
+# Methods
+
+A route method is any upper-case token (RFC 9110 §9.1), and `Normalize` keeps
+any (ADR 26-12-02-140): `PURGE` and `BAN` take credentials on real APIs.
+`registeredMethods` is the IANA HTTP Method Registry, copied by hand, and
+`UnregisteredMethods`/`MethodWarning` say which methods a route names outside
+it. That is advice for a person typing or approving a route, and nothing on
+the path that decides a request reads it. `knownMethods`, the seven common
+methods, is only what `Parse` reads a lone word as when telling a method from
+a host: many registered methods (`search`, `copy`) are also host names.
+
+A URL typed as a route, or written as a host, is refused as a URL, with the
+route it meant: the typed text with only its host word changed. A host word
+is a URL when it starts with a scheme and `://`. The host check runs before
+`hostscope.Normalize`, which read `https://h` as host `https` and port `//h`:
+a host written as a URL through the API used to be stored as host `https`, a
+route that matched nothing. A stored route was normalized, so it holds no
+`://` and reads as before. What is normalized from raw input each time it is
+read, a harness image's declared routes and a box's policy documents, is now
+refused where it named one.
