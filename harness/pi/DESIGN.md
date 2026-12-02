@@ -32,10 +32,10 @@ This file is what is particular to this vendor.
 
 ## Adapter operations
 
-- `entries`, `material` (a Copilot login's GitHub token is its refresh field),
-  `plan` (`normalize`: one secret per provider), `files`, `compose`, `apply`.
-- `unsupported`: a ChatGPT subscription; `settings`: pi's changelog marker is
-  not a preference.
+- `credentials`: `logins`, `token` (a Copilot login's GitHub token is its
+  refresh field), `unsupported` (a ChatGPT subscription), `plan` (`normalize`:
+  one secret per provider), `deliver`, `compose`, `replace`.
+- `settings.normalize`: pi's changelog marker is not a preference.
 
 ## Credentials and settings
 

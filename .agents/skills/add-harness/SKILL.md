@@ -13,9 +13,13 @@ A built-in harness is one declaration and one vendor adapter
 [`harness/DESIGN.md`](../../../harness/DESIGN.md#built-in-harness-shape)):
 `harness/<dir>/harness.json` says what it is, how it installs and launches,
 its environment, settings, local state, credentials, hooks and capture, and
-`adapter.ts` holds the vendor operations those choices select. Its bundle —
+`adapter.ts` implements the capabilities those choices select. Its bundle —
 label, provision steps, launcher, capture command — is generated from them, on
-a shared launcher and capture runtime. So most of the work is finding out,
+a shared launcher and capture runtime, and installs only under its own id
+([ADR 26-12-01-878](../../../docs/adr/26-12-01-878-a-built-in-harness-installs-under-its-own-id-and-names-its-run-command.md)):
+the launcher `/usr/local/libexec/discobox/<id>-run`, the runtime
+`<id>-runtime/` and the version store's `<id>-agent.conf` beside it, reached
+through the base's dispatcher, `discobox-harness-run <id>`. So most of the work is finding out,
 **from the CLI itself**, how it authenticates, where it keeps state, how it is
 told to trust and auto-approve, and where a system-owned hook layer lives —
 and then declaring what you found, and writing the operations no declaration
@@ -155,16 +159,16 @@ Write these down before writing scripts; most become ADR sections.
 ## 3. Write `harness/<dir>/`
 
 The shape is fixed; fill it in. Nothing else in the folder: no Dockerfile,
-`provision.yaml`, launcher, capture script, `agent.conf` or Go driver — the
+`provision.yaml`, launcher, capture script, `<id>-agent.conf` or Go driver — the
 generator (`go run ./internal/cmd/discobox-harness-bundle stage <id>`) makes
 them, and validation refuses what does not fit.
 
 | File | Contract |
 | --- | --- |
-| `harness.json` | The declaration, `schema: 1` (`harness.Declaration`; read a sibling's). Every part configured or declared absent with its reason. `install`: `requires` (`core`, `node`; omp `bun` too), the npm `package` and `executable`, any `osPackages` and install `env`. `launch`: fixed `args`, `resume` (and `resumeNeedsSession`, with an adapter `hasSession`, when the CLI's resume fails with nothing to resume), the `prompt` form (`positional`, `separator`, `option`, `option-joined`; `leadingAt: space` for a CLI that reads `@x` as a file after `--`), `home` and `retry` when the CLI needs them. `environment`: `static` (the manifest's env: updater off, policy), launcher `defaults`, `aliases` (with a `profile` script for login shells), `fromSettings`, `volumes`. `settings`: seed `files`, `policy` assets with their vendor `layer`. `localState`: `trust` and `memory` strategies. `credentials`: `secrets` (routes, `delivery`, `rejectionScope`), `egressHosts`, the `store` strategy. `hooks`: the `provider` and a `command` (generated from `events`), `extension` or `plugin` transport. `capture`: the save-back definition without its commands. No `runCommand` — the convention is the command — and no `config` (ADR 26-11-02-152) |
-| `adapter.ts` | TypeScript, `export default { ... } satisfies Adapter` (`harness/runtime/types.ts`), with the vendor operations the declaration selects: `entries`, `files`, `compose` (or `retiresLogin: true`) and `apply` (or `handoffNative`) with a capture definition; `plan` for a store of many providers' logins; `login` for one login the control plane renews; `exportNative` and `importNative` for a native store; `prepareLocalState`, `systemTrust`, `launchEnvironment` for those strategies; `material` and the rest only where the vendor's documents differ from the default. The runtime refuses an adapter missing one (`operations` in `harness/runtime/runtime.ts`), and `go tool task check:ts` typechecks, lints and formats it. Erasable TypeScript only, `import type` for types, `.ts` on relative imports: the generator compiles it file by file. Each operation is a named vendor fact, tested; never a lifecycle of its own or a second launcher |
+| `harness.json` | The declaration, `schema: 1` (`harness.Declaration`; read a sibling's). Every part configured or declared absent with its reason. `install`: `requires` (`core`, `node`; omp `bun` too), the npm `package` and `executable`, any `osPackages` and install `env`. `launch`: fixed `args`, `resume` (and `resumeNeedsSession`, with an adapter `sessions.has`, when the CLI's resume fails with nothing to resume), the `prompt` form (`positional`, `separator`, `option`, `option-joined`; `leadingAt: space` for a CLI that reads `@x` as a file after `--`), `home` and `retry` when the CLI needs them. `environment`: `static` (the manifest's env: updater off, policy), launcher `defaults`, `aliases` (with a `profile` script for login shells), `fromSettings`, `volumes`. `settings`: seed `files`, `policy` assets with their vendor `layer`. `localState`: `trust` and `memory` strategies. `credentials`: `secrets` (routes, `delivery`, `rejectionScope`), `egressHosts`, the `store`: its `strategy` and `document`, and the facts about its documents — `single` (one login at a time, codex), `retire` (handoff removes the local login, which is delivered in the environment, copilot), `empty` (what an absent delivered document reads as, when not `{}`; opencode's `[]`). A missing document holds no logins for every harness. `hooks`: the `provider` and a `command` (generated from `events`), `extension` or `plugin` transport. `capture`: the save-back definition without its commands; every path in its `credentialFiles` is a credential document, the store's own first. No `runCommand`: the generator gives the label `discobox-harness-run <id>` and its `--resume` relaunch. No `config` (ADR 26-11-02-152) |
+| `adapter.ts` | TypeScript, `export default { ... } satisfies Adapter` (`harness/runtime/types.ts`): implement the capabilities its declaration selects (`required` in `harness/runtime/runtime.ts`), each with its required methods. `credentials` with a capture definition: `logins(doc, path)` for every credential document, `deliver` (each login into the document it came from), `compose` (unless the store is `retire`) and `replace` (or, for a native store, `native.handoff`); `plan` for a store of many providers' logins (the secret names, kept logins, renewable secret and expiry notice are the runtime's `PlanContext`; decide only which login is which secret); `renew` for one login the control plane renews; `token`, `renewable`, `signedOut`, `unsupported` only where the vendor's documents differ from the default. `native` (`export`, `import`, optional `importWanted`) for a native store; `localState.prepare`, `systemTrust.layer`, `sessions.has`, `settings.environment` for those strategies, and `settings.normalize` for a settings file the CLI writes its own bookkeeping into. The runtime refuses an adapter missing a required method, and `go tool task check:ts` typechecks, lints and formats it. Erasable TypeScript only, `import type` for types, `.ts` on relative imports: the generator compiles it file by file. Each method is a named vendor fact, tested; never a lifecycle of its own or a second launcher |
 | `assets/` | Literal files the declaration names, nothing else: a policy file, an SDK hook entry point. An asset nothing names fails validation. A JavaScript hook (opencode, omp, pi) publishes an allowlist of events, and each payload is an allowlist too, never a list of field names to drop: the transcript travels under many names. Projecting by shape (scalars, a tool's input) holds only while nothing large is a scalar — pi's `before_agent_start.systemPrompt` is a string, so pi's extension names the fields it keeps per event; check every scalar of every published event's type |
-| `DESIGN.md` | The vendor's semantics, the evidence for them, and what is not supported: its identity table, what it declares and why, its adapter operations, its credentials and settings, its hooks and policy layer |
+| `DESIGN.md` | The vendor's semantics, the evidence for them, and what is not supported: its identity table, what it declares and why, its adapter's capabilities, its credentials and settings, its hooks and policy layer |
 
 A strategy the shape does not have — a new trust mechanism, a store neither
 `file` nor `native`, a prompt form — is a change to the shape: its validation
@@ -216,7 +220,7 @@ changes, and the agent store replaces a pin into the old package's directory.
   not `StopFailure`).
 - `internal/harnessbundle/testdata/labels/<dir>.json`: the label it publishes,
   copied from what the generator stages, which the golden test holds it to.
-- `internal/harnessbundle/testdata/features/<dir>/`: the launcher,
+- `internal/harnessbundle/testdata/features/<dir>/`: the launcher (`<id>-run`),
   `provision.yaml` and the other scripts the generator writes for it, from
   `go test ./internal/harnessbundle -update`. Read them as the box will run
   them before committing them.
@@ -242,7 +246,7 @@ In `harness/<id>/`, mirroring the siblings:
 - **Hooks**: every expected event has exactly one publisher with a 1–3 s
   timeout; every published event has a canonical name or is listed as having
   none.
-- **Manifest**: secrets, delivery, policy env, no command override, read from
+- **Manifest**: secrets, delivery, policy env, the run command naming its id, read from
   the staged label (`Stage(...).Label()`), and the feature installs each file
   where the contract says (`Installs`, `Installed`).
 - **The export, behaviorally**, in `harness/runtime/runtime.test.ts` and

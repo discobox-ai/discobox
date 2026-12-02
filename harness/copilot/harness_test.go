@@ -52,16 +52,17 @@ func TestImagePolicy(t *testing.T) {
 	if image.Env["COPILOT_AUTO_UPDATE"] != "false" {
 		t.Errorf("COPILOT_AUTO_UPDATE = %q, want \"false\"", image.Env["COPILOT_AUTO_UPDATE"])
 	}
-	// The manifest names no command: the launcher is installed under the
-	// conventional name and the runtime types that (ADR 0086 §3).
-	if len(image.Harness.RunCommand) != 0 || len(image.Harness.RelaunchCommand) != 0 {
-		t.Fatalf("manifest overrides the harness-run convention: run=%v relaunch=%v",
-			image.Harness.RunCommand, image.Harness.RelaunchCommand)
+	// The manifest names its run command: the base's dispatcher given this
+	// harness's id, which runs the launcher installed under that id
+	// (ADR 26-12-01-878 §2).
+	if run, relaunch := []string{harness.RunCommand, "copilot"}, []string{harness.RunCommand, "copilot", harness.ResumeFlag}; !slices.Equal(image.Harness.RunCommand, run) || !slices.Equal(image.Harness.RelaunchCommand, relaunch) {
+		t.Fatalf("manifest names run=%v relaunch=%v, want run=%v relaunch=%v",
+			image.Harness.RunCommand, image.Harness.RelaunchCommand, run, relaunch)
 	}
 	feature := harnesstest.Stage(t, ".")
 	for source, want := range map[string]string{
-		harnessbundle.LauncherSource: "/usr/local/bin/" + harness.RunCommand,
-		"agent.conf":                 "/usr/local/libexec/discobox/agent.conf",
+		harnessbundle.LauncherSource: "/usr/local/libexec/discobox/copilot-run",
+		"agent.conf":                 "/usr/local/libexec/discobox/copilot-agent.conf",
 	} {
 		if got := feature.Installs(source); got != want {
 			t.Errorf("the feature installs %s at %q, want %q", source, got, want)

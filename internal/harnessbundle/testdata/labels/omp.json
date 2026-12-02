@@ -8,8 +8,16 @@
   "harness": {
     "id": "omp",
     "name": "omp",
-    "description": "oh-my-pi, a coding agent that signs in to many model providers.",
-    "homepage": "https://github.com/can1357/oh-my-pi",
+    "description": "omp (oh-my-pi) coding harness, with any provider it signs in to.",
+    "runCommand": [
+      "discobox-harness-run",
+      "omp"
+    ],
+    "relaunchCommand": [
+      "discobox-harness-run",
+      "omp",
+      "--resume"
+    ],
     "files": [
       {
         "path": ".omp/agent/extensions/discobox-hooks.js",

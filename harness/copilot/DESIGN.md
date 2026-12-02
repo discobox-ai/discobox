@@ -33,10 +33,13 @@ This file is what is particular to this vendor.
 
 ## Adapter operations
 
-- `entries` (the token `lastLoggedInUser` names), `material`, `files` (none:
-  the login is delivered in the environment), `apply`.
-- `retiresLogin`: handoff removes the acknowledged plaintext token rather
-  than replacing it (the environment's sentinel is delivered on restart), and reconsideration has no document to compose.
+- `credentials`: `logins` (the token `lastLoggedInUser` names), `token`,
+  `deliver` (none: the login is delivered in the environment), `replace`
+  (removes the acknowledged token and its sibling key).
+- The store is `retire` (declared in `credentials.store`): handoff removes
+  the acknowledged plaintext token rather than replacing it (the
+  environment's sentinel is delivered on restart), and reconsideration has no
+  document to compose.
 
 ## Credentials and settings
 

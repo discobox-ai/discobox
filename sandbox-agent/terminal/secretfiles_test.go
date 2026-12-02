@@ -281,7 +281,7 @@ func TestRestoreSecretFilesWithClaudeCapture(t *testing.T) {
 				t.Fatal(err)
 			}
 			//nolint:gosec // Runs the checked-in exporter with fixed fixture paths.
-			cmd := exec.CommandContext(t.Context(), node, filepath.Join(root, "harness-runtime/main.mjs"), "claude-code", filepath.Join(root, "claude-code-image.json"), "export")
+			cmd := exec.CommandContext(t.Context(), node, filepath.Join(root, "claude-code-runtime/main.mjs"), "claude-code", filepath.Join(root, "claude-code-image.json"), "export")
 			cmd.Env = append(os.Environ(), "HOME="+home)
 			cmd.Stdin = bytes.NewBufferString(`{"version":1,"baseline":{"files":[]},"sentinels":{}}`)
 			data, err := cmd.Output()

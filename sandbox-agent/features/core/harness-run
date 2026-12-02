@@ -5,12 +5,33 @@
 # under this name. The prompt is not on that line: a wrapper reads it with
 # discobox-harness-prompt, from the file DISCOBOX_PROMPT_FILE names.
 #
-# This is the base image's copy, for an image that installs no agent. It execs
-# nothing, so the user is left at the prompt they are already sitting at rather
-# than at a `command not found` — the terminal is a working shell either way,
-# and saying so once beats leaving them to wonder.
+# A built-in harness's run command is `discobox-harness-run <id>`, and this is
+# the dispatcher it names (ADR 26-12-01-878 §2): given the id of a harness
+# installed in the box, it runs that harness's launcher,
+# /usr/local/libexec/discobox/<id>-run, with the rest of its words. Every
+# harness installs under its own id, so two can share a box and this one
+# command reaches each.
 #
-# A harness image overwrites this file. The `shell` harness never reaches it:
-# its terminal *is* the login shell, so nothing is typed into it at all.
+# Anything else is the base's default, for a box whose harness installs no
+# launcher: it runs nothing, so the user is left at the prompt they are
+# already sitting at rather than at a `command not found`. A third-party
+# harness may still install its own launcher over this file, as the
+# convention always allowed. The `shell` harness never reaches it: its
+# terminal *is* the login shell, so nothing is typed into it at all.
+#
+# An id is a slug, checked before it names a path. The first word of a box
+# with no harness may be a prompt's, so a word that names no installed
+# launcher is not an error, only the default.
+libexec=${DISCOBOX_LIBEXEC_DIR:-/usr/local/libexec/discobox}
+case ${1-} in
+'' | -* | *[!a-z0-9-]*) ;;
+*)
+	if [ -x "$libexec/$1-run" ]; then
+		harness=$1
+		shift
+		exec "$libexec/$harness-run" "$@"
+	fi
+	;;
+esac
 printf '%s\n' "discobox: this image installs no harness; you are in a plain shell." >&2
 exit 0

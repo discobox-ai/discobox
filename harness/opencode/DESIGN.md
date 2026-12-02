@@ -34,12 +34,15 @@ This file is what is particular to this vendor.
 
 ## Adapter operations
 
-- `exportNative` (`opencode auth export`), `entries`, `plan` (`normalize`: one
-  secret per provider), `files`, `compose`.
-- `importNative`: the launch-time sync of the delivered document into the
-  database (below), and `handoffNative`: the journaled logout/import/switch
-  that replaces a saved login.
-- `launchEnvironment`: `webSearch: false` denies the `websearch` permission.
+- `credentials`: `logins`, `plan` (`normalize`: one secret per provider),
+  `deliver`, `compose`.
+- `native`: `export` (`opencode auth export`), `import`: the launch-time sync
+  of the delivered document into the database (below), and `handoff`: the
+  journaled logout/import/switch that replaces a saved login.
+- `settings.environment`: `webSearch: false` denies the `websearch`
+  permission.
+- The store declares `empty: "[]"`: an absent delivered document reads as no
+  logins.
 
 ## Launch prompt
 
@@ -131,7 +134,7 @@ ChatGPT also has a headless sign-in, and the rest connect with a key.
   sentinel, where the access token is also the refresh field), and `expires`
   far future where the control plane renews the token, so opencode never
   attempts a refresh the sandbox could not complete. The launcher's preparation
-  imports it (the adapter's `importNative`) before opencode starts. Each
+  imports it (the adapter's `native.import`) before opencode starts. Each
   `opencode auth` command is a standalone server start (10 to 40 seconds on a loaded machine),
   so it runs nothing while what it last synced is still what is delivered;
   otherwise it exports (unless there is no database yet), logs out and
@@ -147,7 +150,7 @@ ChatGPT also has a headless sign-in, and the rest connect with a key.
   saved, and on a sandbox that ran opencode 1 the switch keeps it active over
   opencode's own import of the same file. The adapter is the one place the
   image's entries are made (`own`).
-- **Handoff** after a save (the adapter's `handoffNative`) journals the
+- **Handoff** after a save (the adapter's `native.handoff`) journals the
   acknowledged entry's digest and active choice before retiring its native ID.
   The journal contains no credentials; it lets a retry resume after logout
   succeeded but import failed. After import, the saved account is switched
@@ -167,7 +170,7 @@ ChatGPT also has a headless sign-in, and the rest connect with a key.
   or with `discobox admin harness edit opencode
   .config/discobox/opencode-harness.json`. opencode 2 searches with every
   provider by default, through a keyless search service. The launcher's preparation reads
-  `webSearch` (`environment.fromSettings`, the adapter's `launchEnvironment`): `false` denies the `websearch` permission through
+  `webSearch` (`environment.fromSettings`, the adapter's `settings.environment`): `false` denies the `websearch` permission through
   `OPENCODE_CONFIG_CONTENT`, which takes the tool away from the model; `true`
   and `null` — the image's baseline — leave opencode's default.
 

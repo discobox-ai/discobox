@@ -9,8 +9,16 @@
   "harness": {
     "id": "pi",
     "name": "pi",
-    "description": "A minimal coding agent that signs in to many model providers.",
-    "homepage": "https://github.com/badlogic/pi-mono",
+    "description": "pi coding harness, with any provider it signs in to.",
+    "runCommand": [
+      "discobox-harness-run",
+      "pi"
+    ],
+    "relaunchCommand": [
+      "discobox-harness-run",
+      "pi",
+      "--resume"
+    ],
     "files": [
       {
         "path": ".pi/agent/extensions/discobox-hooks.js",

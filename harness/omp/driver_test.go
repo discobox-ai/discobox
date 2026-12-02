@@ -15,6 +15,7 @@ import (
 
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/harness/internal/harnesstest"
+	"github.com/discobox-ai/discobox/internal/harnessbundle"
 )
 
 // The paths the image's pieces agree on, and only these tests hold them to it.
@@ -87,11 +88,12 @@ func TestImageManifest(t *testing.T) {
 	if _, ok := files[credentialsPath]; ok {
 		t.Fatal("manifest declares a baseline credentials file")
 	}
-	// The manifest names no command: the launcher is installed under the
-	// conventional name and the runtime types that (ADR 0086 §3).
-	if len(image.Harness.RunCommand) != 0 || len(image.Harness.RelaunchCommand) != 0 {
-		t.Fatalf("manifest overrides the harness-run convention: run=%v relaunch=%v",
-			image.Harness.RunCommand, image.Harness.RelaunchCommand)
+	// The manifest names its run command: the base's dispatcher given this
+	// harness's id, which runs the launcher installed under that id
+	// (ADR 26-12-01-878 §2).
+	if run, relaunch := []string{harness.RunCommand, "omp"}, []string{harness.RunCommand, "omp", harness.ResumeFlag}; !slices.Equal(image.Harness.RunCommand, run) || !slices.Equal(image.Harness.RelaunchCommand, relaunch) {
+		t.Fatalf("manifest names run=%v relaunch=%v, want run=%v relaunch=%v",
+			image.Harness.RunCommand, image.Harness.RelaunchCommand, run, relaunch)
 	}
 }
 
@@ -156,10 +158,10 @@ func TestImagePolicy(t *testing.T) {
 	}
 	feature := harnesstest.Stage(t, ".")
 	for source, want := range map[string]string{
-		"assets/discobox.yml": overlayPath,
-		"profile.sh":          "/etc/profile.d/omp-proxy.sh",
-		harness.RunCommand:    "/usr/local/bin/" + harness.RunCommand,
-		"agent.conf":          "/usr/local/libexec/discobox/agent.conf",
+		"assets/discobox.yml":        overlayPath,
+		"profile.sh":                 "/etc/profile.d/omp-proxy.sh",
+		harnessbundle.LauncherSource: "/usr/local/libexec/discobox/omp-run",
+		"agent.conf":                 "/usr/local/libexec/discobox/omp-agent.conf",
 	} {
 		if got := feature.Installs(source); got != want {
 			t.Errorf("the feature installs %s at %q, want %q", source, got, want)
@@ -230,7 +232,7 @@ func TestLaunchImportsTheCredentials(t *testing.T) {
 			log := filepath.Join(t.TempDir(), "log")
 			box.Stub(t, "omp", "#!/bin/sh\nprintf '%s\\n' \"$*\" >>\"$LOG\"\n"+failure+"\n")
 			box.Env("LOG=" + log)
-			cmd := box.Command(t, "/usr/local/bin/"+harness.RunCommand)
+			cmd := box.Command(t, box.Launcher)
 			var stderr strings.Builder
 			cmd.Stderr = &stderr
 			if out, err := cmd.Output(); err != nil {
@@ -305,7 +307,7 @@ func TestLaunchStartsWhenPreparationFails(t *testing.T) {
 	if err := os.WriteFile(box.Path(staged.Declaration().CaptureCommand()), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil { //nolint:gosec // The installed capture command, standing in for a broken runtime.
 		t.Fatal(err)
 	}
-	cmd := box.Command(t, "/usr/local/bin/discobox-harness-run", "fix", "it")
+	cmd := box.Command(t, box.Launcher, "fix", "it")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
