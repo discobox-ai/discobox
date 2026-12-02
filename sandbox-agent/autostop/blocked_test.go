@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -139,7 +140,11 @@ func TestTheBlockedNoteMakesTheWakeDirectoryTheRunUsers(t *testing.T) {
 		return &programstatus.Status{State: programstatus.Blocked}, nil
 	}
 	p.wakeDir = filepath.Join(t.TempDir(), "home", ".discobox", "wake")
-	p.wakeOwner = &Owner{UID: os.Getuid(), GID: os.Getgid()}
+	// Ownership is POSIX-only (the agent runs in a Linux or macOS guest):
+	// Windows has no uid to hand them to, so there only the making is checked.
+	if runtime.GOOS != "windows" {
+		p.wakeOwner = &Owner{UID: os.Getuid(), GID: os.Getgid()}
+	}
 	if _, err := p.Confirm(ReasonBlocked); err != nil {
 		t.Fatal(err)
 	}
