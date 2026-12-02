@@ -98,9 +98,18 @@ is the server's deadline: the server reads it as the pool not answering
 (ADR 26-11-24-783 §2), leaves the box `archiving`, and retries. It is never a
 refusal, which the server would settle as `failed`.
 
-At most one abandoned call is in flight per machine. A second can only begin
-once the first has returned. A goroutine left behind is therefore bounded by
-the machines with a hung driver, not by the server's retries.
+At most one abandoned call is in flight per sandbox machine. A second can only
+begin once the first has returned, since every driving of the machine holds its
+power lock and waits for the first. A goroutine left behind is therefore
+bounded by the machines with a hung driver, not by the server's retries.
+
+The abandoned call is marked in the pool's lock tree, as the power lock and the
+boot mark are (ADR 26-11-26-536 §4). The mark is a shared file lock on
+`<machine>.abandoned`, held for as long as the call runs. A waiter in another
+process of the pool polls it: during a handover the old agent may let go of the
+power lock with a stop still running, and the new agent must not start the
+machine under it. The mark goes when the call returns, or when the process
+holding it exits, which ends the call too.
 
 What an abandoned archive leaves: the marker written, the harness fence
 removed, `stopping` published, the proxy material still in place. A retry
@@ -185,10 +194,3 @@ adds nothing for it.
 - **A cap on an abandoned call's goroutine.** The call is left running
   because nothing can stop it. Revisit if a driver is seen hanging on many
   machines at once.
-
-## Open, for implementation
-
-- The seam's name and where the per-machine record of abandoned calls lives
-  on `MachineSandboxRuntime`.
-- Whether the triage's test (`machinepowerlock_test.go`) keeps its shape with
-  `lockPower`'s new operation argument, and a test for each case of §2.
