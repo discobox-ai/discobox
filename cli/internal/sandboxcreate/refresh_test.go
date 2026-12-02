@@ -96,21 +96,28 @@ func TestARefreshThePoolMadeIsTheWholeOfIt(t *testing.T) {
 }
 
 // When the pool cannot reach the remote, this machine fetches it and pushes
-// what moved, as a refresh: the remote's branches, a new one, and one the
-// remote dropped, and never the box's own branch.
+// what was added or moved: the remote's branches and a new one. It never
+// drops a branch the remote dropped (only a refresh by the pool does), never
+// touches the box's own branch, and never pushes a tag only this machine's
+// cache holds.
 func TestARefreshThePoolCannotReachIsMadeHere(t *testing.T) {
 	pool, remoteWork, source := refreshFixture(t)
 	delivered := pool.refs("sbx-one", "primary")
 	second := deliverCommit(t, remoteWork, "b")
 	deliverGit(t, remoteWork, "branch", "staging")
 	deliverGit(t, remoteWork, "branch", "-D", "release")
+	cache, err := clientCachePath(source.URL.Value.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	deliverGit(t, cache, "--git-dir=.", "update-ref", "refs/tags/stray", delivered["refs/heads/main"])
 	pool.answers = append(pool.answers, refreshAnswer(apiclientgen.SourceRefreshStatusUnreachable))
 	result, err := RefreshSource(t.Context(), pool, pool.server.URL, "token", "p", "sbx-one", source, RefreshOptions{})
 	if err != nil {
 		t.Fatalf("refresh: %v", err)
 	}
 	first := shortID(delivered["refs/heads/main"])
-	if want := "refs/remotes/origin/main " + first + " " + shortID(second) + "|refs/remotes/origin/release  |refs/remotes/origin/staging  " + shortID(second); updateList(result) != want {
+	if want := "refs/remotes/origin/main " + first + " " + shortID(second) + "|refs/remotes/origin/staging  " + shortID(second); updateList(result) != want {
 		t.Fatalf("updates = %s, want %s", updateList(result), want)
 	}
 	if old := result.Updates[0].Old; old != delivered["refs/heads/main"] {
@@ -120,7 +127,7 @@ func TestARefreshThePoolCannotReachIsMadeHere(t *testing.T) {
 		t.Fatalf("refresh = %+v", result)
 	}
 	got := pool.refs("sbx-one", "primary")
-	if got["refs/remotes/origin/main"] != second || got["refs/remotes/origin/staging"] != second || got["refs/remotes/origin/release"] != "" {
+	if got["refs/remotes/origin/main"] != second || got["refs/remotes/origin/staging"] != second || got["refs/remotes/origin/release"] != delivered["refs/remotes/origin/release"] || got["refs/tags/stray"] != "" {
 		t.Fatalf("namespace after the refresh = %v", got)
 	}
 	if got["refs/heads/main"] != delivered["refs/heads/main"] || got["refs/tags/v1"] != delivered["refs/tags/v1"] {
@@ -132,6 +139,16 @@ func TestARefreshThePoolCannotReachIsMadeHere(t *testing.T) {
 	pool.answers = append(pool.answers, refreshAnswer(apiclientgen.SourceRefreshStatusUnreachable))
 	if result, err = RefreshSource(t.Context(), pool, pool.server.URL, "token", "p", "sbx-one", source, RefreshOptions{}); err != nil || len(result.Updates) != 0 || pool.pushes.Load() != pushes {
 		t.Fatalf("a refresh of a current source = %+v, %v, %d pushes", result, err, pool.pushes.Load()-pushes)
+	}
+
+	// One branch named: still no tag only this machine's cache holds.
+	deliverGit(t, cache, "--git-dir=.", "update-ref", "refs/tags/stray2", delivered["refs/heads/main"])
+	pool.answers = append(pool.answers, refreshAnswer(apiclientgen.SourceRefreshStatusUnreachable))
+	if _, err = RefreshSource(t.Context(), pool, pool.server.URL, "token", "p", "sbx-one", source, RefreshOptions{Branch: "staging"}); err != nil {
+		t.Fatalf("refresh of staging: %v", err)
+	}
+	if got := pool.refs("sbx-one", "primary"); got["refs/tags/stray2"] != "" {
+		t.Fatalf("a refresh of one branch pushed a tag only this machine held: %v", got)
 	}
 
 	// One branch the remote does not have is named.

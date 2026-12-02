@@ -123,8 +123,9 @@ func (s *Service) refreshSandboxSource(ctx context.Context, sb *model.Sandbox, s
 	}
 	result, err := provider.RefreshSource(ctx, sandboxRefFromSandbox(sb), sourcecache.RefreshRequest{Key: *source.CacheKey, Remote: sourceRemote(source), SandboxID: sb.ID, Slug: slug, Branch: branch, Credential: credential})
 	if errors.Is(err, sandbox.ErrPoolAgentUnsupported) {
-		// Neither way of refreshing reaches such a pool: it has no refresh
-		// route, and takes no refresh push either.
+		// Such a pool has no refresh route. It is refused with that reason
+		// rather than answered unreachable, which would send the client to
+		// fetch on its own machine with nothing to say why.
 		return nil, apperrors.NewStatusError(http.StatusConflict, "the discobox's pool is too old to refresh a source; upgrade the pool")
 	}
 	if err != nil {

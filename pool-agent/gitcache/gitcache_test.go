@@ -81,12 +81,7 @@ func (w *work) push(s *Store, path, sandboxID, slug, caller string, refspecs ...
 	config := ReceiveConfig()
 	env := []string{"GIT_NAMESPACE=" + Namespace(sandboxID, slug)}
 	if caller == "" {
-		extra, memberEnv, err := s.MemberReceiveConfig()
-		if err != nil {
-			w.t.Fatal(err)
-		}
-		config = append(config, extra...)
-		env = append(env, memberEnv...)
+		config = append(config, MemberReceiveConfig()...)
 	} else {
 		extra, hookEnv, err := s.SandboxReceiveConfig(path, caller, sandboxID, slug)
 		if err != nil {

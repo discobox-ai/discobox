@@ -111,52 +111,60 @@ func (s *Store) refreshNamespace(ctx context.Context, path, namespace, prefix, b
 		}
 	}
 	nsPrefix := "refs/namespaces/" + namespace + "/"
-	held, err := refsWithin(ctx, path, nsPrefix+"refs/remotes/origin/", nsPrefix+"refs/tags/")
+	var moved []sourcecache.RefUpdate
+	// Read and written under the cache's shared-write lock, each write
+	// naming the value it read: a concurrent refresh, delivery or Sweep
+	// either runs wholly before or after this one, or this one fails rather
+	// than overwrite what it did not see.
+	err = s.writeShared(path, func() error {
+		held, err := refsWithin(ctx, path, nsPrefix+"refs/remotes/origin/", nsPrefix+"refs/tags/")
+		if err != nil {
+			return err
+		}
+		current := map[string]string{}
+		for ref, object := range held {
+			current[strings.TrimPrefix(ref, nsPrefix)] = object
+		}
+		var deletes, writes bytes.Buffer
+		if branch == "" {
+			// Pruned like a fetch with --prune: branches only, never tags,
+			// which a remote that drops one has not taken back from anyone.
+			for ref, object := range current {
+				if _, ok := want[ref]; ok || !strings.HasPrefix(ref, "refs/remotes/origin/") {
+					continue
+				}
+				fmt.Fprintf(&deletes, "delete %s %s\n", nsPrefix+ref, object)
+				moved = append(moved, sourcecache.RefUpdate{Ref: ref, Old: object})
+			}
+		}
+		for ref, object := range want {
+			old := current[ref]
+			switch {
+			case old == object:
+				continue
+			case old == "":
+				fmt.Fprintf(&writes, "create %s %s\n", nsPrefix+ref, object)
+			default:
+				fmt.Fprintf(&writes, "update %s %s %s\n", nsPrefix+ref, object, old)
+			}
+			moved = append(moved, sourcecache.RefUpdate{Ref: ref, Old: old, New: object})
+		}
+		// Deletes in a transaction of their own, first: a branch cannot be
+		// created beneath the name of one that still exists.
+		if deletes.Len() > 0 {
+			if _, err := git(ctx, path, deletes.Bytes(), nil, "update-ref", "--stdin"); err != nil {
+				return fmt.Errorf("drop branches the remote no longer has: %w", err)
+			}
+		}
+		if writes.Len() > 0 {
+			if _, err := git(ctx, path, writes.Bytes(), nil, "update-ref", "--stdin"); err != nil {
+				return fmt.Errorf("write the remote's refs into the namespace: %w", err)
+			}
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	current := map[string]string{}
-	for ref, object := range held {
-		current[strings.TrimPrefix(ref, nsPrefix)] = object
-	}
-
-	var moved []sourcecache.RefUpdate
-	var deletes, writes bytes.Buffer
-	if branch == "" {
-		// Pruned like a fetch with --prune: branches only, never tags,
-		// which a remote that drops one has not taken back from anyone.
-		for ref, object := range current {
-			if _, ok := want[ref]; ok || !strings.HasPrefix(ref, "refs/remotes/origin/") {
-				continue
-			}
-			fmt.Fprintf(&deletes, "delete %s %s\n", nsPrefix+ref, object)
-			moved = append(moved, sourcecache.RefUpdate{Ref: ref, Old: object})
-		}
-	}
-	for ref, object := range want {
-		old := current[ref]
-		if old == object {
-			continue
-		}
-		fmt.Fprintf(&writes, "update %s %s\n", nsPrefix+ref, object)
-		moved = append(moved, sourcecache.RefUpdate{Ref: ref, Old: old, New: object})
-	}
-	// Deletes in a transaction of their own, first: a branch cannot be
-	// created beneath the name of one that still exists.
-	if deletes.Len() > 0 {
-		// A delete takes packed-refs.lock, which every user of the cache
-		// shares.
-		if err := s.writeShared(path, func() error {
-			_, err := git(ctx, path, deletes.Bytes(), nil, "update-ref", "--stdin")
-			return err
-		}); err != nil {
-			return nil, fmt.Errorf("drop branches the remote no longer has: %w", err)
-		}
-	}
-	if writes.Len() > 0 {
-		if _, err := git(ctx, path, writes.Bytes(), nil, "update-ref", "--stdin"); err != nil {
-			return nil, fmt.Errorf("write the remote's refs into the namespace: %w", err)
-		}
 	}
 	sort.Slice(moved, func(i, j int) bool { return moved[i].Ref < moved[j].Ref })
 	return moved, nil
