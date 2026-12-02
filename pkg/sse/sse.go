@@ -2,9 +2,10 @@
 // event stream speaks (ADR 26-10-29-316). Shared because two clients follow
 // that stream: the CLI's `discobox events`, and the `discobox-box` monitor
 // in a box (ADR 26-11-01-560); the CLI reads the sandbox agent's provisioning
-// log with it too. It reads the format only; what an event's data means, and
-// where a client resumes, are each caller's. It also holds the heartbeat both
-// streams send and their readers count on.
+// log with it too, and the pool proxy reads recorded model responses with it
+// (ADR 26-12-01-953). It reads the format only; what an event's data means,
+// and where a client resumes, are each caller's. It also holds the heartbeat
+// both streams send and their readers count on.
 package sse
 
 import (
@@ -32,10 +33,12 @@ const QuietAfter = 3 * PingEvery
 // with an ID and nothing else is handed on with no type, as the cursor move
 // it is: an EventSource takes its ID and dispatches nothing. A data-only
 // block has the type `message`. Comments are skipped, and every other field,
-// such as `retry`, goes to onField.
-func Read(r io.Reader, onField func(field, value string), onEvent func(id, event, data string) error) error {
+// such as `retry`, goes to onField. maxLine bounds one line, and a longer one
+// ends the read with bufio.ErrTooLong; an event that a stream ends before its
+// blank line is dropped, as an EventSource drops it.
+func Read(r io.Reader, maxLine int, onField func(field, value string), onEvent func(id, event, data string) error) error {
 	scanner := bufio.NewScanner(r)
-	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	scanner.Buffer(make([]byte, min(64*1024, maxLine)), maxLine)
 	var id, event string
 	var data []string
 	for scanner.Scan() {
