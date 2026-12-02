@@ -744,3 +744,68 @@ func TestHarnessCaptureRoutesForwardWithExplicitScopes(t *testing.T) {
 		})
 	}
 }
+
+// An input that types text is a send, and the pool records its time as the
+// sandbox's last send as it relays it, whole; keys alone are not.
+func TestSandboxInputRecordsASendThatTypesText(t *testing.T) {
+	var relayed []string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		relayed = append(relayed, string(body))
+		if strings.Contains(string(body), "closed input") {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":"the exec's input is closed"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"resumeAfter":"1"}`))
+	}))
+	t.Cleanup(upstream.Close)
+	baseURL, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := newProxyTestRuntime(t, baseURL)
+	publicKey, sign := testPoolTokenSigner(t)
+	router, err := NewRouter(Config{
+		Identity:              Identity{ProjectID: "project-1", PoolID: "pool-1"},
+		Runtime:               runtime,
+		ControlPlanePublicKey: publicKey,
+	})
+	if err != nil {
+		t.Fatalf("new router: %v", err)
+	}
+	input := func(body string) int {
+		t.Helper()
+		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/project/project-1/pool/pool-1/sandboxes/sandbox-1/execs/exec-1/input", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+sign("project-1", "pool-1", "sandbox-1", ScopeExecWrite))
+		req.Header.Set(sandboxAgentAuthorizationHeader, "Bearer sandbox-token")
+		resp := httptest.NewRecorder()
+		router.ServeHTTP(resp, req)
+		return resp.Code
+	}
+
+	input(`{"input":[{"key":"Enter"}]}`)
+	if at, err := runtime.LastSend(t.Context(), "sandbox-1"); err != nil || !at.IsZero() {
+		t.Fatalf("last send after a key = %v, %v; want none", at, err)
+	}
+	before := time.Now().UTC()
+	long := `{"input":[{"text":"` + strings.Repeat("x", maxSendBody) + `"},{"key":"Enter"}]}`
+	input(long)
+	if len(relayed) != 2 || relayed[1] != long {
+		t.Fatalf("the agent was relayed %d bytes of a %d-byte input", len(relayed[len(relayed)-1]), len(long))
+	}
+	if at, _ := runtime.LastSend(t.Context(), "sandbox-1"); !at.IsZero() {
+		t.Fatalf("an input too large to read was recorded as a send at %v", at)
+	}
+	// Text the agent refused typed nothing, so it starts no task.
+	if code := input(`{"input":[{"text":"into a closed input"}]}`); code != http.StatusConflict {
+		t.Fatalf("refused input status = %d", code)
+	}
+	if at, _ := runtime.LastSend(t.Context(), "sandbox-1"); !at.IsZero() {
+		t.Fatalf("an input the agent refused was recorded as a send at %v", at)
+	}
+	input(`{"input":[{"text":"fix the flaky test"},{"key":"Enter"}]}`)
+	if at, err := runtime.LastSend(t.Context(), "sandbox-1"); err != nil || at.Before(before) {
+		t.Fatalf("last send after typed text = %v, %v; want after %v", at, err, before)
+	}
+}
