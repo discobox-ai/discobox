@@ -177,6 +177,11 @@ func terminalKeyParts(keys []string) ([]apimodel.SandboxExecInputPart, error) {
 	return parts, nil
 }
 
+// terminalExitedNote tells a person reading a capture that the terminal's
+// program has exited: its screen is the last it drew, and nothing typed into
+// it is read. It goes to stderr, so what is piped on is still only the screen.
+const terminalExitedNote = "The terminal's program has exited: this is its last screen, and it takes no more input."
+
 func (a *App) newCaptureCommand() *cobra.Command {
 	var terminal string
 	var scrollback int64
@@ -192,7 +197,9 @@ Every row of the screen is printed, blank ones included, so a row can be found
 by its place on the screen; --trim drops the blank rows below the last line
 written. A discobox that is not running is read from the screen it last
 posted, and says so on stderr. One still starting, or being repaired, has no
-screen yet: capture says so on stderr and exits 124, without waiting for it.`,
+screen yet: capture says so on stderr and exits 124, without waiting for it.
+A terminal whose program has exited shows its last screen for a while, and
+says so on stderr too.`,
 		Example: `  discobox capture mybox
   discobox capture mybox --scrollback 200 --trim`,
 		Args:              cobra.ExactArgs(1),
@@ -217,6 +224,9 @@ screen yet: capture says so on stderr and exits 124, without waiting for it.`,
 				return writeTerminalSafeJSON(cmd.OutOrStdout(), screen)
 			}
 			noteStoredAnswer(cmd, screen.ObservedAt.Or(time.Time{}))
+			if screen.Exited {
+				fmt.Fprintln(cmd.ErrOrStderr(), terminalExitedNote)
+			}
 			text := screenText(screen)
 			if !trim {
 				text = strings.Join(append(slices.Clone(screen.Scrollback), screen.Lines...), "\n") + "\n"
@@ -401,9 +411,10 @@ UNTIL is one of:
 blocked and finished are what the agent reports of itself, and a discobox
 tagged needs-input or blocked whose agent ended its turn is also blocked, with
 that tag as its kind; a harness that reports nothing is waited on by a HOOK,
-idle or exit. Repeat --until to wait
-for whichever comes first. By default only what happens after the last input
-sent to the terminal counts, so "send" then "wait" never misses the answer.
+idle or exit. Repeat --until to wait for whichever comes first. A terminal
+whose program has exited ends any wait with exit. By default only what
+happens after the last input sent to the terminal counts, so "send" then
+"wait" never misses the answer.
 Without --for, wait has no time limit; with it, wait exits 124 when DURATION
 passes, and --for 0s checks once. It prints what held, or timeout, then the
 point a later --after resumes from.
@@ -610,13 +621,13 @@ const terminalStartGrace = 30 * time.Second
 
 // primaryTerminalNotUp reports whether a refused terminal wait on a running
 // discobox may be its primary terminal not started yet: the agent's 409 for
-// the primary. The agent answers 409 for a terminal that has ended too, which
-// is final, and nothing it answers tells the two apart — not the terminals it
-// lists either, since a previous run's primary stays listed, ended, until a
-// restarted box launches its new one. So every such 409 is called again, for
-// terminalStartGrace at most: an ended terminal costs that long before its
-// refusal, where taking the not-yet-started one for final is the very
-// failure of a wait right after a start.
+// the primary. A terminal whose program exited in this boot is answered exit,
+// not refused; but the agent also answers 409 for a primary lost with an
+// earlier boot, which a restarted box revives in place, and for a terminal
+// lost for good, and nothing it answers tells those apart. So every such 409
+// is called again, for terminalStartGrace at most: a terminal lost for good
+// costs that long before its refusal, where taking the not-yet-started one
+// for final is the very failure of a wait right after a start.
 func primaryTerminalNotUp(status int, params apiclientgen.WaitSandboxExecParams) bool {
 	return status == http.StatusConflict && params.ExecId == primaryExecID
 }

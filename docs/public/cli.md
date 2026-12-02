@@ -4628,6 +4628,8 @@ by its place on the screen; --trim drops the blank rows below the last line
 written. A discobox that is not running is read from the screen it last
 posted, and says so on stderr. One still starting, or being repaired, has no
 screen yet: capture says so on stderr and exits 124, without waiting for it.
+A terminal whose program has exited shows its last screen for a while, and
+says so on stderr too.
 ~~~~
 
 ```text
@@ -7253,9 +7255,10 @@ UNTIL is one of:
 blocked and finished are what the agent reports of itself, and a discobox
 tagged needs-input or blocked whose agent ended its turn is also blocked, with
 that tag as its kind; a harness that reports nothing is waited on by a HOOK,
-idle or exit. Repeat --until to wait
-for whichever comes first. By default only what happens after the last input
-sent to the terminal counts, so "send" then "wait" never misses the answer.
+idle or exit. Repeat --until to wait for whichever comes first. A terminal
+whose program has exited ends any wait with exit. By default only what
+happens after the last input sent to the terminal counts, so "send" then
+"wait" never misses the answer.
 Without --for, wait has no time limit; with it, wait exits 124 when DURATION
 passes, and --for 0s checks once. It prints what held, or timeout, then the
 point a later --after resumes from.
