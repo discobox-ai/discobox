@@ -4866,6 +4866,15 @@ why=sleep when an agent in it went to sleep, why=exit when its primary
 terminal's shell exited. A discobox stopped by a person, or one that went
 down any other way, a crash among them, has none.
 
+A line is also printed when what the console would show a band for changes:
+approvals=N is how many requests the discobox filed wait on a person
+(credentials, host trust and the rest, with their kinds after the count when
+they are not all credential requests), rejected=N how many credentials an
+upstream refused are shown on it, and harness-changes that it offers a
+harness change to save. Each is left out when there is none. A script that
+remembers the request IDs, refusals and candidate it has seen (-o json) can
+tell a new one from one it was told about before.
+
 It begins with each discobox's state now, then follows. A dropped connection is
 resumed where it left off: no event is printed twice and none is skipped. When
 the server no longer has the events since then, it says so ("reset") and

@@ -227,3 +227,69 @@ func TestSandboxEventCarriesTheNameAndTheHandle(t *testing.T) {
 		}
 	}
 }
+
+// What raises a console band is on the line, each only when present, and
+// carried whole by -o json, so a script can tell a new request, refusal or
+// candidate from one it has seen.
+func TestSandboxEventShowsWhatRaisesABand(t *testing.T) {
+	ctx := context.Background()
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		for i, data := range []string{
+			`"approvals":[{"id":"sr_1","kind":"credential"},{"id":"sr_2","kind":"credential"}]`,
+			`"approvals":[{"id":"ht_1","kind":"trust"},{"id":"sr_1","kind":"credential"}],"rejections":[{"secretId":"sec_1","host":"api.example.com","firstSeen":"2026-12-02T10:00:00Z","harnessConfigId":"hc_1"}],"harnessChanges":{"candidateId":"cand_1","state":"pending"}`,
+			`"tags":{"role":"worker"}`,
+		} {
+			fmt.Fprintf(w, "id: %d\nevent: sandbox.updated\ndata: {\"sandboxId\":\"sbx_a\",\"state\":\"ready\",\"runtimeState\":\"running\",%s}\n\n", i+1, data)
+		}
+	}))
+	defer server.Close()
+	read := func(output string) []string {
+		app := &App{serverURL: server.URL, autoStart: autoStartServerFalse, output: output}
+		cmd := &cobra.Command{}
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		if _, err := app.readSandboxEvents(ctx, "proj_1", "", nil, nil, func(event sandboxEvent) error { return app.writeSandboxEvent(cmd, event) }); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Split(strings.TrimSpace(out.String()), "\n")
+	}
+	lines := read("")
+	if len(lines) != 3 {
+		t.Fatalf("printed:\n%s", strings.Join(lines, "\n"))
+	}
+	if !strings.Contains(lines[0], "approvals=2") || strings.Contains(lines[0], "approvals=2(") || strings.Contains(lines[0], "rejected=") || strings.Contains(lines[0], "harness-changes") {
+		t.Fatalf("line %q, want two credential requests alone", lines[0])
+	}
+	for _, want := range []string{"approvals=2(credential,trust)", "rejected=1", "harness-changes"} {
+		if !strings.Contains(lines[1], want) {
+			t.Fatalf("line %q lacks %q", lines[1], want)
+		}
+	}
+	for _, absent := range []string{"approvals=", "rejected=", "harness-changes"} {
+		if strings.Contains(lines[2], absent) {
+			t.Fatalf("line %q has %q, which nothing raises", lines[2], absent)
+		}
+	}
+
+	var event struct {
+		Data struct {
+			Approvals      []map[string]string `json:"approvals"`
+			Rejections     []map[string]string `json:"rejections"`
+			HarnessChanges map[string]string   `json:"harnessChanges"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(read("json")[1]), &event); err != nil {
+		t.Fatal(err)
+	}
+	if len(event.Data.Approvals) != 2 || event.Data.Approvals[0]["id"] != "ht_1" || event.Data.Approvals[0]["kind"] != "trust" {
+		t.Fatalf("approvals = %v", event.Data.Approvals)
+	}
+	if len(event.Data.Rejections) != 1 || event.Data.Rejections[0]["secretId"] != "sec_1" || event.Data.Rejections[0]["host"] != "api.example.com" ||
+		event.Data.Rejections[0]["firstSeen"] != "2026-12-02T10:00:00Z" || event.Data.Rejections[0]["harnessConfigId"] != "hc_1" {
+		t.Fatalf("rejections = %v", event.Data.Rejections)
+	}
+	if event.Data.HarnessChanges["candidateId"] != "cand_1" || event.Data.HarnessChanges["state"] != "pending" {
+		t.Fatalf("harness changes = %v", event.Data.HarnessChanges)
+	}
+}
