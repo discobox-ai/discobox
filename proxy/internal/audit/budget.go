@@ -155,6 +155,12 @@ func (r *Recorder) EnforceBudget(ctx context.Context) (BudgetResult, error) {
 	}
 	result.Limit = r.budget.limit(total)
 
+	// The bodies of records still pending, whichever proxy wrote them; a
+	// pass that cannot tell holds none of them, as one before them did not.
+	pending, err := r.pendingUsageBodies(ctx)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("read the records pending usage: %w", err))
+	}
 	var entries []spoolEntry
 	// bytes is what is on disk; deferred is the open spools' tails, which no
 	// pass can reclaim until they close.
@@ -195,7 +201,10 @@ func (r *Recorder) EnforceBudget(ctx context.Context) (BudgetResult, error) {
 				}
 				return nil
 			}
-			if r.spoolIsOpen(path) {
+			// A response body the usage extractor waits to read is left
+			// alone as an open spool is, for at most UsageHoldDeadline
+			// (ADR 26-12-01-953 §2): its tail is where a stream's usage is.
+			if r.spoolIsOpen(path) || r.heldForUsage(path) || pending[spoolKey(path)] {
 				size := openSpoolSize(root, path, info.Size())
 				bytes += size
 				deferred += max(0, size-head)
