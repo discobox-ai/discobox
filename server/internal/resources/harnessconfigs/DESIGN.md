@@ -513,3 +513,16 @@ Conversion and reparenting preserve identity and personal state. Legacy files
 are split against the old bundle before conversion, refusing if it cannot be
 read. A bundle update explicitly detaches a child. Parents with children cannot
 be deleted or converted into children. Relationships never cross projects.
+
+## Saving a login outside a sandbox
+
+A directly authenticated project member can submit normalized files and
+credentials with the harness config revision they read. The server checks
+that revision under the config lock and applies the same validation, owned
+secret writes, binding replacement, and file patch as sandbox save-back.
+External saves require registered credential routes and derive OAuth refresh
+settings from the locked provider definition. A committed save advances the
+revision. Saved files are read when a runtime is created or rebuilt. Running
+boxes keep their delivered file templates and receive secret value changes
+through ordinary binding reconciliation. Sandbox saves retain their separate
+receipt and acknowledgment flow.

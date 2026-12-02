@@ -44,7 +44,9 @@ func TestCaptureAndBundleRefreshIntersectOwnedProviderPolicy(t *testing.T) {
 		if tc.owned {
 			cfg.ConfiguredSecretIDs = append(cfg.ConfiguredSecretIDs, tc.id)
 		}
-		if err = s.store.Transaction(ctx, func(tx *store.Store, db *gorm.DB) error { return s.bindHarnessSecret(ctx, tx, db, cfg, tc.env, tc.id) }); err != nil {
+		if err = s.store.Transaction(ctx, func(tx *store.Store, db *gorm.DB) error {
+			return s.bindHarnessSecret(ctx, tx, db, cfg, tc.env, tc.id, nil)
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}

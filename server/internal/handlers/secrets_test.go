@@ -527,3 +527,7 @@ func TestAHarnessConfigWithABlockedCaptureRouteSerializes(t *testing.T) {
 func (fakeSecretService) CreateSandboxSecretBinding(context.Context, string, string, svcapi.CreateSandboxSecretBindingBody) (*model.SecretGrantReceipt, error) {
 	return nil, nil
 }
+
+func (fakeSecretService) RevealSecret(context.Context, string, string) (serverapi.SecretReveal, error) {
+	return serverapi.SecretReveal{}, nil
+}

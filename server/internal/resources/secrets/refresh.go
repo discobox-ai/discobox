@@ -292,7 +292,7 @@ func (s *Service) RefreshSecret(ctx context.Context, projectID, secretID string,
 	requestID := strings.TrimSpace(input.RequestId.Or(""))
 
 	err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
-		sec, err := txStore.GetSecret(ctx, projectID, secretID)
+		sec, err := txStore.LockSecret(ctx, projectID, secretID)
 		if err != nil {
 			return apperrors.NotFound(err, "secret not found")
 		}
@@ -324,6 +324,7 @@ func (s *Service) RefreshSecret(ctx context.Context, projectID, secretID string,
 			return apperrors.NewStatusError(http.StatusBadRequest, "invalid secret value")
 		}
 		sec.EncryptedValue = valueBytes
+		sec.Account, sec.Plan = input.Account.Or(""), input.Plan.Or("")
 		sec.ValueWritten(now, expiresAt)
 		if err := txStore.UpdateSecret(ctx, sec); err != nil {
 			return err

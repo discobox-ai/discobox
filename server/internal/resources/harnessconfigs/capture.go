@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"time"
+	"unicode/utf8"
 
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/pkg/hostscope"
@@ -21,6 +23,10 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+func unboundCredentialTemplate() error {
+	return apperrors.NewStatusError(http.StatusBadRequest, "credential template references an unbound secret")
+}
 
 func captureConflict() error {
 	return apperrors.NewStatusError(http.StatusConflict, "harness assignment or candidate no longer matches; capture the local configuration again")
@@ -293,92 +299,13 @@ func (s *Service) commitCapture(ctx context.Context, p, b, configID string, c ha
 		if box.HarnessConfigID == nil || *box.HarnessConfigID != configID {
 			return captureConflict()
 		}
-		bindings, err := tx.ListTargetUseBindings(ctx, p, model.SecretBindingTargetHarnessConfig, configID)
-		if err != nil {
-			return err
-		}
-		// Every secret bound here, locked in ID order: a person's binding
-		// write and a sync of configured routes lock secrets in that order
-		// too, so none waits on another in the opposite order.
-		secretIDs := make([]string, 0, len(bindings))
-		for _, binding := range bindings {
-			secretIDs = append(secretIDs, binding.SecretID)
-		}
-		slices.Sort(secretIDs)
-		for _, secretID := range slices.Compact(secretIDs) {
-			var sec model.Secret
-			if err := db.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ? AND id = ?", p, secretID).First(&sec).Error; err != nil {
-				return err
-			}
-		}
 		if c.Baseline.ManifestDigest != cfg.ManifestDigest {
 			return captureDefinitionConflict()
 		}
 		if c.Baseline.HarnessConfigID != configID {
 			return captureConflict()
 		}
-		if cfg.SaveBack == nil {
-			return apperrors.NewStatusError(http.StatusBadRequest, "harness does not support configuration capture")
-		}
-		if err := cfg.SaveBack.ValidateCandidate(c); err != nil {
-			return apperrors.NewStatusError(http.StatusBadRequest, "invalid harness configuration candidate")
-		}
-		files := make([]harnesscapture.File, 0, len(c.Files))
-		for _, change := range c.Files {
-			if change.File != nil {
-				files = append(files, *change.File)
-			}
-		}
-		references, err := cfg.SaveBack.ReferencedSecrets(files)
-		if err != nil {
-			return apperrors.NewStatusError(http.StatusBadRequest, "invalid credential template")
-		}
-		available := map[string]bool{}
-		for _, binding := range bindings {
-			available[binding.EnvName] = true
-		}
-		for _, credential := range c.Credentials {
-			if !credential.Keep {
-				available[credential.EnvName] = true
-			}
-		}
-		for _, env := range references {
-			if !available[env] {
-				return apperrors.NewStatusError(http.StatusBadRequest, "credential template references an unbound secret")
-			}
-		}
-		// The config and secret rows remain locked. Every write below rolls back
-		// together if validation or delivery preparation fails.
-		//
-		// A save patches the saved set at every path and never a person's
-		// override (ADR 26-11-04-711 §2): what a box wrote stays what a plain
-		// reset takes back, and at a path an override holds it is shadowed.
-		for _, change := range c.Files {
-			index := slices.IndexFunc(cfg.ConfiguredFiles, func(f model.HarnessConfigFile) bool { return f.Path == change.Path })
-			if change.Remove {
-				if index >= 0 {
-					cfg.ConfiguredFiles = slices.Delete(cfg.ConfiguredFiles, index, index+1)
-				}
-				continue
-			}
-			f := change.File
-			file := model.HarnessConfigFile{Path: f.Path, Content: f.Content, CreateOnly: f.CreateOnly}
-			if index >= 0 {
-				cfg.ConfiguredFiles[index] = file
-			} else {
-				cfg.ConfiguredFiles = append(cfg.ConfiguredFiles, file)
-			}
-		}
-		for _, credential := range c.Credentials {
-			if err := s.applyCapturedCredential(ctx, tx, db, cfg, bindings, credential); err != nil {
-				return err
-			}
-		}
-		if err := s.syncConfiguredSecretRoutes(ctx, tx, db, cfg); err != nil {
-			return err
-		}
-
-		if err := tx.UpdateHarnessConfig(ctx, cfg); err != nil {
+		if err := s.applyCapture(ctx, tx, db, cfg, c, nil); err != nil {
 			return err
 		}
 		baseline, err := tx.CaptureBaseline(ctx, p, configID)
@@ -398,22 +325,135 @@ func (s *Service) commitCapture(ctx context.Context, p, b, configID string, c ha
 			return err
 		}
 		if s.dirtier == nil {
-			return errors.New("harness capture requires the reconcile engine")
+			return errors.New("harness configuration saves require the reconcile engine")
 		}
-		return s.dirtier.MarkDirtyTx(ctx, db, HarnessConfigResourceType, configID)
+		return s.dirtier.MarkDirtyTx(ctx, db, HarnessConfigResourceType, cfg.ID)
 	})
 	return receipt, err
 }
 
-func (s *Service) applyCapturedCredential(ctx context.Context, tx *store.Store, db *gorm.DB, cfg *model.HarnessConfig, bindings []model.SecretBinding, c harnesscapture.Credential) error {
+// applyCapture validates and applies a save with the config row held by its caller.
+func (s *Service) applyCapture(ctx context.Context, tx *store.Store, db *gorm.DB, cfg *model.HarnessConfig, c harnesscapture.Candidate, loginMetadata map[string]loginDisplay) error {
+	external := loginMetadata != nil
+	bindings, err := tx.ListTargetUseBindings(ctx, cfg.ProjectID, model.SecretBindingTargetHarnessConfig, cfg.ID)
+	if err != nil {
+		return err
+	}
+	// Every secret bound here, locked in ID order: a person's binding
+	// write and a sync of configured routes lock secrets in that order
+	// too, so none waits on another in the opposite order.
+	secretIDs := make([]string, 0, len(bindings))
+	for _, binding := range bindings {
+		secretIDs = append(secretIDs, binding.SecretID)
+	}
+	slices.Sort(secretIDs)
+	for _, secretID := range slices.Compact(secretIDs) {
+		var sec model.Secret
+		if err := db.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ? AND id = ?", cfg.ProjectID, secretID).First(&sec).Error; err != nil {
+			return err
+		}
+	}
+	if cfg.SaveBack == nil {
+		return apperrors.NewStatusError(http.StatusBadRequest, "harness does not support configuration capture")
+	}
+	if err := cfg.SaveBack.ValidateCandidate(c); err != nil {
+		return apperrors.NewStatusError(http.StatusBadRequest, "invalid harness configuration candidate")
+	}
+	files := make([]harnesscapture.File, 0, len(c.Files))
+	for _, change := range c.Files {
+		if change.File != nil {
+			files = append(files, *change.File)
+		}
+	}
+	references, err := cfg.SaveBack.ReferencedSecrets(files)
+	if err != nil {
+		return apperrors.NewStatusError(http.StatusBadRequest, "invalid credential template")
+	}
+	if !external {
+		available := make(map[string]bool, len(bindings)+len(c.Credentials))
+		for _, binding := range bindings {
+			available[binding.EnvName] = true
+		}
+		for _, credential := range c.Credentials {
+			if !credential.Keep {
+				available[credential.EnvName] = true
+			}
+		}
+		for _, env := range references {
+			if !available[env] {
+				return unboundCredentialTemplate()
+			}
+		}
+	}
+	// The config and secret rows remain locked. Every write below rolls back
+	// together if validation or delivery preparation fails.
+	//
+	// A save patches the saved set at every path and never a person's
+	// override (ADR 26-11-04-711 §2): what a box wrote stays what a plain
+	// reset takes back, and at a path an override holds it is shadowed.
+	for _, change := range c.Files {
+		index := slices.IndexFunc(cfg.ConfiguredFiles, func(f model.HarnessConfigFile) bool { return f.Path == change.Path })
+		if change.Remove {
+			if index >= 0 {
+				cfg.ConfiguredFiles = slices.Delete(cfg.ConfiguredFiles, index, index+1)
+			}
+			continue
+		}
+		f := change.File
+		file := model.HarnessConfigFile{Path: f.Path, Content: f.Content, CreateOnly: f.CreateOnly}
+		if index >= 0 {
+			cfg.ConfiguredFiles[index] = file
+		} else {
+			cfg.ConfiguredFiles = append(cfg.ConfiguredFiles, file)
+		}
+	}
+	for _, credential := range c.Credentials {
+		if err := s.applyCapturedCredential(ctx, tx, db, cfg, bindings, credential, loginMetadata); err != nil {
+			return err
+		}
+	}
+	if err := s.syncConfiguredSecretRoutes(ctx, tx, db, cfg); err != nil {
+		return err
+	}
+
+	if external && len(references) > 0 {
+		// Read the bindings left after the route sync. Raw delivery cannot
+		// render a file reference and expired bindings supply no sentinel.
+		finalBindings, err := tx.ListTargetUseBindings(ctx, cfg.ProjectID, model.SecretBindingTargetHarnessConfig, cfg.ID)
+		if err != nil {
+			return err
+		}
+		now := time.Now()
+		for _, env := range references {
+			if !slices.ContainsFunc(finalBindings, func(binding model.SecretBinding) bool {
+				return binding.EnvName == env && binding.Raw == "" && binding.Live(now)
+			}) {
+				return unboundCredentialTemplate()
+			}
+		}
+	}
+
+	if err := tx.UpdateHarnessConfig(ctx, cfg); err != nil {
+		if external && errors.Is(err, store.ErrGenerationConflict) {
+			return harnessLoginConflict()
+		}
+		return err
+	}
+	return nil
+}
+
+func (s *Service) applyCapturedCredential(ctx context.Context, tx *store.Store, db *gorm.DB, cfg *model.HarnessConfig, bindings []model.SecretBinding, c harnesscapture.Credential, loginMetadata map[string]loginDisplay) error {
+	external := loginMetadata != nil
 	provider, ok := cfg.SaveBack.Provider(c.Provider, c.EnvName)
 	if !ok {
 		return captureConflict()
 	}
 	var existingID string
+	var bindingRoutes []model.SecretRoute
 	for _, binding := range bindings {
 		if binding.EnvName == c.EnvName {
 			existingID = binding.SecretID
+			bindingRoutes = binding.Routes
 		}
 	}
 	if c.Keep {
@@ -422,7 +462,7 @@ func (s *Service) applyCapturedCredential(ctx context.Context, tx *store.Store, 
 		}
 		return nil
 	}
-	if provider.ManualRoutes != "" {
+	if provider.ManualRoutes != "" || (external && len(provider.CredentialRoutes(c.Type)) == 0) {
 		return apperrors.NewStatusError(http.StatusBadRequest, "this provider requires explicit endpoint routes; create a secret with those routes and bind it to the harness config")
 	}
 	var value model.SecretValue
@@ -475,7 +515,12 @@ func (s *Service) applyCapturedCredential(ctx context.Context, tx *store.Store, 
 		}
 		secret = &model.Secret{ID: newID, ProjectID: cfg.ProjectID, Name: name, MaxBindingTTL: 0}
 	}
+	display := loginMetadata[c.EnvName]
+	if utf8.RuneCountInString(display.account) > 256 || utf8.RuneCountInString(display.plan) > 256 {
+		return apperrors.NewStatusError(http.StatusBadRequest, "credential display metadata exceeds the size limit")
+	}
 	secret.Type = c.Type
+	secret.Account, secret.Plan = display.account, display.plan
 	secret.EncryptedValue = raw
 	// Registered policy initializes a new secret and independently narrows an
 	// existing one, preserving all prior denials (ADR 26-11-04-772). Old
@@ -510,6 +555,9 @@ func (s *Service) applyCapturedCredential(ctx context.Context, tx *store.Store, 
 		if err := tx.UpdateSecret(ctx, secret); err != nil {
 			return err
 		}
+		if err := s.bindHarnessSecret(ctx, tx, db, cfg, c.EnvName, secret.ID, bindingRoutes); err != nil {
+			return err
+		}
 		if routesChanged {
 			if err := s.removeStrandedBindingsTx(ctx, tx, db, &prior, secret, "the routes a saved "+c.Provider+" login declares"); err != nil {
 				return err
@@ -520,13 +568,13 @@ func (s *Service) applyCapturedCredential(ctx context.Context, tx *store.Store, 
 				return err
 			}
 		}
-	} else {
-		if err := tx.CreateSecret(ctx, secret); err != nil {
-			return err
-		}
-		cfg.ConfiguredSecretIDs = append(cfg.ConfiguredSecretIDs, secret.ID)
+		return nil
 	}
-	return s.bindHarnessSecret(ctx, tx, db, cfg, c.EnvName, secret.ID)
+	if err := tx.CreateSecret(ctx, secret); err != nil {
+		return err
+	}
+	cfg.ConfiguredSecretIDs = append(cfg.ConfiguredSecretIDs, secret.ID)
+	return s.bindHarnessSecret(ctx, tx, db, cfg, c.EnvName, secret.ID, nil)
 }
 
 // A preview crosses the same untrusted boundary as a candidate. Validate file

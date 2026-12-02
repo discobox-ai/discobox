@@ -1405,6 +1405,24 @@ func (UnimplementedHandler) RestartSandboxService(ctx context.Context, params Re
 	return r, ht.ErrNotImplemented
 }
 
+// RevealSecret implements reveal-secret operation.
+//
+// Reveal the current token of an opted-in secret.
+//
+// POST /projects/{projectId}/secrets/{secretId}/reveal
+func (UnimplementedHandler) RevealSecret(ctx context.Context, params RevealSecretParams) (r RevealSecretRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// SaveHarnessLogin implements save-harness-login operation.
+//
+// Save a login to a harness config at the supplied revision.
+//
+// POST /projects/{projectId}/harness-configs/{harnessConfigId}/logins
+func (UnimplementedHandler) SaveHarnessLogin(ctx context.Context, req *SaveHarnessLoginBody, params SaveHarnessLoginParams) (r SaveHarnessLoginRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // SaveSandboxHarnessConfigChanges implements save-sandbox-harness-config-changes operation.
 //
 // Save applies the chosen candidate patch over current saved settings and credentials, even if
