@@ -64,7 +64,7 @@ type Declaration struct {
 type Install struct {
 	None string `json:"none,omitempty"`
 	// Requires are the platform features the CLI runs on; core always, whose
-	// no-op discobox-harness-run the launcher replaces.
+	// discobox-harness-run dispatches to the harness's launcher.
 	Requires   []string `json:"requires,omitempty"`
 	Package    string   `json:"package,omitempty"`
 	Executable string   `json:"executable,omitempty"`
@@ -80,8 +80,9 @@ type OSPackages struct {
 	Debian []string `json:"debian,omitempty"`
 }
 
-// Launch is how the shared launcher turns `discobox-harness-run [--resume]
-// <prompt words>` into the CLI's argv.
+// Launch is how the harness's launcher, <id>-run, which
+// `discobox-harness-run <id> [--resume] <prompt words>` runs, turns those
+// words into the CLI's argv.
 type Launch struct {
 	None string `json:"none,omitempty"`
 	// Args are always passed, before the prompt or resume arguments.
@@ -90,7 +91,7 @@ type Launch struct {
 	Resume []string `json:"resume,omitempty"`
 	// ResumeNeedsSession is for a CLI whose resume fails when there is no
 	// session to resume: a relaunch resumes only when the adapter's
-	// hasSession finds one for the working directory, and otherwise starts
+	// sessions.has finds one for the working directory, and otherwise starts
 	// fresh with the prompt, which then never reached the CLI.
 	ResumeNeedsSession bool   `json:"resumeNeedsSession,omitempty"`
 	Prompt             Prompt `json:"prompt"`
@@ -139,7 +140,7 @@ type Environment struct {
 	Aliases []Alias `json:"aliases,omitempty"`
 	Profile string  `json:"profile,omitempty"`
 	// FromSettings is a Discobox settings file in the home the adapter's
-	// launchEnvironment derives variables from at every launch.
+	// environment.fromSettings derives variables from at every launch.
 	FromSettings string `json:"fromSettings,omitempty"`
 	// Volumes are the manifest's volumes.
 	Volumes []Volume `json:"volumes,omitempty"`
@@ -179,9 +180,9 @@ type LocalState struct {
 
 // Trust is how a folder the CLI starts in is trusted.
 type Trust struct {
-	// Strategy is "none", "local-state" (the adapter's prepareLocalState,
-	// under the capture lock) or "system-layer" (the adapter's systemTrust
-	// rewrites Layer as root, under Lock).
+	// Strategy is "none", "local-state" (the adapter's localState.prepare,
+	// under the capture lock) or "system-layer" (the adapter's
+	// systemTrust.layer rewrites Layer as root, under Lock).
 	Strategy string `json:"strategy"`
 	None     string `json:"none,omitempty"`
 	Layer    string `json:"layer,omitempty"`

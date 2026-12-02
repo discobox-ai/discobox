@@ -172,12 +172,14 @@ declaration required. It preserved behaviour, but neither a reader nor the
 type checker could tell from it what a harness must implement. Instead:
 
 - **The adapter is capabilities, each with required methods.** Credentials,
-  a native store, local state, system-layer trust, sessions and settings are
-  separate interfaces, present exactly when the declaration selects them
-  (credentials when capture is declared, a native store when the store is
-  native, and so on). A capability's own methods are required; the few
-  optional ones are refinements with a stated default, such as which field
-  of a login is its token.
+  a native store, local state, system-layer trust, sessions and environment
+  from settings are separate interfaces, present exactly when the declaration
+  selects them (credentials when capture is declared, a native store when the
+  store is native, and so on). A capability's own methods are required; the
+  few optional ones are refinements with a stated default, such as which
+  field of a login is its token. One capability, settings, no declaration
+  selects: a harness adds it to refine how its settings files are captured,
+  which are otherwise captured as written.
 - **Facts about a credential document are declared, not coded.** Whether a
   missing document means signed out, whether it holds one login at a time,
   whether handoff retires a login rather than replacing it, and what an

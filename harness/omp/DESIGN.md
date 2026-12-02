@@ -39,7 +39,7 @@ This file is what is particular to this vendor.
 
 ## Adapter operations
 
-- `credentials`: `logins`, `plan` (`normalize`: one secret per account),
+- `credentials`: `logins`, `plan` (`planSecrets`: one secret per account),
   `deliver`, `compose`, `replace` (`omp auth import` of the one replaced
   login; the runtime finds it by provider and account).
 - `native`: `export` (`omp auth export`), `importWanted` and `import`: a

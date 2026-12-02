@@ -14,11 +14,11 @@ import type { Adapter, Plan, PlanContext, PlanItem, Vendor } from '../runtime/ty
 // A planned secret, and the label omp shows its login by.
 type Planned = PlanItem & { label: string }
 
-// normalize decides each login's secret: kept, replaced in place for the same
+// planSecrets decides each login's secret: kept, replaced in place for the same
 // account, or the provider's next free name. The planning machinery is the
 // runtime's (ctx); what is omp's is that one provider holds several
 // accounts, told apart by accountId and email.
-export function normalize(exported: Vendor, ctx: PlanContext): Plan {
+export function planSecrets(exported: Vendor, ctx: PlanContext): Plan {
   // Which secret each credential is. omp keeps several accounts of one
   // provider side by side, and exports them in whatever order its store
   // holds them, which a sign-in replacing one can change — so a position
@@ -167,15 +167,14 @@ export default {
         ]),
         raw: e,
       })),
-    plan(accepted, ctx) {
-      const clean = {
-        version: 1,
-        credentials: accepted.map((e) => ({
-          provider: e.provider,
-          credential: ctx.cleanValue(e.value),
-        })),
-      }
-      const result = normalize(ctx.normalizeAliases(clean), ctx)
+    plan(logins, ctx) {
+      const result = planSecrets(
+        {
+          version: 1,
+          credentials: logins.map((e) => ({ provider: e.provider, credential: e.value })),
+        },
+        ctx,
+      )
       for (const item of result.plan)
         item.entry = {
           provider: item.provider,

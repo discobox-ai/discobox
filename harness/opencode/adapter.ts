@@ -33,10 +33,10 @@ interface Stored {
   value: Vendor
 }
 
-// normalize decides each stored credential's secret: kept or new. The
+// planSecrets decides each stored credential's secret: kept or new. The
 // planning machinery is the runtime's (ctx); what is opencode's is that one
 // provider's credential is the one it uses, the active one.
-export function normalize(stored: Vendor, ctx: PlanContext): Plan {
+export function planSecrets(stored: Vendor, ctx: PlanContext): Plan {
   const byIntegration = new Map<string, Vendor[]>()
   for (const entry of stored) {
     if (!entry || typeof entry.integrationID !== 'string' || !entry.value) continue
@@ -312,7 +312,7 @@ function handoff(
   return 'applied'
 }
 
-// importNative makes opencode's store hold exactly the delivered credentials
+// importDelivered makes opencode's store hold exactly the delivered credentials
 // among the ones the image owns (ADR 26-10-15-848 §3, §4). Every opencode
 // command starts a standalone server of its own, which took 10 to 40 seconds
 // each in a busy sandbox, so it runs only the ones that change something:
@@ -335,7 +335,7 @@ function handoff(
 // Every step's failure is counted rather than fatal, so one credential that
 // could not be changed does not stop the rest; any failure leaves what was
 // synced unrecorded, so the next launch tries again.
-function importNative(ctx: PrepareContext): void {
+function importDelivered(ctx: PrepareContext): void {
   const home = process.env.HOME!
   const data = path.join(process.env.XDG_DATA_HOME || path.join(home, '.local/share'), 'opencode')
   const synced = path.join(
@@ -402,9 +402,11 @@ export default {
         raw: e,
         active: e.active,
       })),
-    plan(accepted, ctx) {
-      const clean = accepted.map((e) => ({ ...e.raw, value: ctx.cleanValue(e.value) }))
-      const result = normalize(ctx.normalizeAliases(clean), ctx)
+    plan(logins, ctx) {
+      const result = planSecrets(
+        logins.map((e) => ({ ...e.raw, value: e.value })),
+        ctx,
+      )
       for (const item of result.plan)
         item.entry = {
           integrationID: item.provider,
@@ -435,17 +437,17 @@ export default {
   // journaled (handoff, above).
   native: {
     export: (ctx) => JSON.parse(opencode(ctx, ['auth', 'export'])),
-    import: importNative,
+    import: importDelivered,
     handoff,
   },
 
-  settings: {
+  environment: {
     // Web search is Discobox's setting, edited in the box and saved as a
     // harness change like opencode's own. opencode 2 searches the web with
     // every provider by default, so only "off" needs saying, and a
     // permission rule denying the tool is what removes it from what the
     // model is offered.
-    environment: (settings): Record<string, string> =>
+    fromSettings: (settings): Record<string, string> =>
       settings && settings.webSearch === false
         ? { OPENCODE_CONFIG_CONTENT: '{"permission":{"websearch":"deny"}}' }
         : {},
