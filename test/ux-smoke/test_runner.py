@@ -35,11 +35,11 @@ class BuilderReadinessTest(unittest.TestCase):
 
         def command(args, **kwargs):
             calls.append(args)
-            if args[:2] == ["docker", "info"]:
-                return ('[["driver-type", "io.containerd.snapshotter.v1"]]'
-                        if containerd else '[]')
-            if args[:3] == ["docker", "context", "show"]:
-                return "host-context\n"
+            if args[:5] == ["go", "tool", "task", "--silent", "buildx:local-builder"]:
+                # The Taskfile's choice: the host context's builder on
+                # containerd's store, else the builder it was given.
+                self.assertEqual(args[5:], ["BUILDX_BUILDER=ux-smoke-test"])
+                return "host-context\n" if containerd else "ux-smoke-test\n"
             if "--bootstrap" in args and bootstrap_fails:
                 raise RuntimeError("builder unavailable")
             return ""
@@ -51,6 +51,7 @@ class BuilderReadinessTest(unittest.TestCase):
             raise BuildsStarted()
 
         with patch.object(runner.shutil, "which", return_value="tool"), \
+                patch.object(runner.subprocess, "check_output", return_value="/go-cache\n"), \
                 patch.object(runner, "command", side_effect=command), \
                 patch.object(runner, "build_stack", side_effect=build_stack) as builds:
             if bootstrap_fails:
@@ -63,6 +64,9 @@ class BuilderReadinessTest(unittest.TestCase):
                 builds.assert_called_once()
         creates = [args for args in calls if args[:3] == ["docker", "buildx", "create"]]
         self.assertEqual(len(creates), 0 if containerd else 1)
+        self.assertEqual(runner.ENV["GOCACHE"], "/go-cache")
+        self.assertFalse([args for args in calls if args[:1] == ["docker"] and args[1:2] != ["buildx"]],
+                         "the smoke probed Docker's store itself instead of taking the Taskfile's choice")
 
     def test_fallback_ready_before_builds(self):
         self.check_builder(containerd=False)

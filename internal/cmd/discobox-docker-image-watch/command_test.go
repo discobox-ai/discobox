@@ -124,3 +124,52 @@ func TestChattyProbeKeepsTotalDeadline(t *testing.T) {
 		t.Fatalf("probe did not stop promptly: %v", time.Since(start))
 	}
 }
+
+// Choosing the bundle builder only reads Docker's state, so a wedged daemon
+// fails the watcher's start at the probe deadline, though go runs the choice.
+func TestLocalBundleBuilderChoiceIsAProbe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script on PATH")
+	}
+	oldProbe, oldBuild := *dockerCommandTimeout, *buildCommandTimeout
+	*dockerCommandTimeout, *buildCommandTimeout = 100*time.Millisecond, time.Minute
+	t.Cleanup(func() { *dockerCommandTimeout, *buildCommandTimeout = oldProbe, oldBuild })
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "go"), []byte("#!/bin/sh\nexec sleep 60\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	start := time.Now()
+	_, err := localBundleBuilder(t.Context(), dir)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "past its") {
+		t.Fatalf("choice failure = %v", err)
+	}
+	if time.Since(start) > 3*time.Second {
+		t.Fatalf("choice did not stop at the probe deadline: %v", time.Since(start))
+	}
+}
+
+// The builder the Taskfile chose is the one prepared and the one returned.
+func TestLocalBundleBuilderPreparesTheChosenBuilder(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script on PATH")
+	}
+	dir := t.TempDir()
+	script := "#!/bin/sh\necho \"$*\" >> calls\ncase \"$*\" in *buildx:local-builder) echo chosen ;; esac\n"
+	if err := os.WriteFile(filepath.Join(dir, "go"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	builder, err := localBundleBuilder(t.Context(), dir)
+	if err != nil || builder != "chosen" {
+		t.Fatalf("localBundleBuilder = %q, %v", builder, err)
+	}
+	calls, err := os.ReadFile(filepath.Join(dir, "calls"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "tool task --silent buildx:local-builder\ntool task buildx:builder BUILDX_BUILDER=chosen\n"
+	if string(calls) != want {
+		t.Fatalf("go calls = %q, want %q", calls, want)
+	}
+}

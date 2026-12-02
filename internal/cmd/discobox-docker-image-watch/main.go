@@ -31,8 +31,6 @@ const developmentImageManifestFile = ".tmp/discobox-dev-images.json"
 var dockerCommandTimeout = flag.Duration("docker-command-timeout", 30*time.Second, "Deadline for Docker inspection and tag commands")
 var buildCommandTimeout = flag.Duration("build-command-timeout", 30*time.Minute, "How long a Docker build or builder setup may go without output before it is stopped")
 
-var bundleBuilder = flag.String("bundle-builder", "discobox", "Buildx builder for local OCI bundle exports when the host daemon's own cannot export them")
-
 // bundleLayoutDir is where the watcher exports each bundle, as the OCI image
 // layout tar <name>/<hex>.tar named by the digest of the manifest it holds,
 // for the server to serve from (ADR 26-10-16-423 §13).
@@ -401,47 +399,31 @@ func findRepoRoot() (string, error) {
 	}
 }
 
-// localBundleBuilder is the buildx builder local OCI bundle exports use: the
-// host daemon's own when it keeps images in containerd's store, which is what
-// lets its builder export an OCI layout; otherwise the docker-container
-// builder -bundle-builder names, prepared here. The host's own is preferred
-// because it runs a build's steps through the daemon's runtime, which inside
-// a discobox is what carries the proxy and its CA into them (ADR 0020); a
-// docker-container builder runs them with its own. It is named, never left to
-// buildx, which would take whichever builder is selected (BUILDX_BUILDER, the
-// last `docker buildx use`): the daemon's own is the builder named after its
-// Docker context.
+// localBundleBuilder is the buildx builder local OCI bundle exports use, as
+// the Taskfile's buildx:local-builder chooses it for every local buildx build:
+// the host daemon's own on containerd's image store, whose steps run through
+// the daemon's runtime and so, inside a discobox, through the proxy and its
+// CA (ADR 0020); otherwise the docker-container builder, prepared here by
+// buildx:builder, which does nothing for the daemon's own. It is named, never
+// left to buildx, which would take whichever builder is selected
+// (BUILDX_BUILDER, the last `docker buildx use`).
 func localBundleBuilder(ctx context.Context, repoRoot string) (string, error) {
-	out, err := commandOutput(ctx, repoRoot, "docker", "info", "--format", "{{json .DriverStatus}}")
-	if err != nil {
-		return "", fmt.Errorf("read the host daemon's image store: %w", err)
+	cmd, deadline := command(ctx, repoRoot, "go", "tool", "task", "--silent", localBuilderTask)
+	defer deadline.stop()
+	var out bytes.Buffer
+	cmd.Stdout = io.MultiWriter(&out, deadline)
+	cmd.Stderr = io.MultiWriter(os.Stderr, deadline)
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("choose the bundle builder: %w", commandError(deadline.ctx, cmd, err))
 	}
-	if containerdImageStore([]byte(out)) {
-		context, err := commandOutput(ctx, repoRoot, "docker", "context", "show")
-		if err != nil {
-			return "", fmt.Errorf("read the host daemon's Docker context: %w", err)
-		}
-		return strings.TrimSpace(context), nil
+	builder := strings.TrimSpace(out.String())
+	if builder == "" {
+		return "", errors.New("choose the bundle builder: " + localBuilderTask + " printed no builder")
 	}
-	if err := runCommand(ctx, repoRoot, "go", "tool", "task", "buildx:builder", "BUILDX_BUILDER="+*bundleBuilder); err != nil {
-		return "", fmt.Errorf("prepare bundle builder: %w", err)
+	if err := runCommand(ctx, repoRoot, "go", "tool", "task", "buildx:builder", "BUILDX_BUILDER="+builder); err != nil {
+		return "", fmt.Errorf("prepare bundle builder %s: %w", builder, err)
 	}
-	return *bundleBuilder, nil
-}
-
-// containerdImageStore reports whether `docker info`'s DriverStatus, as JSON,
-// is the containerd image store's.
-func containerdImageStore(driverStatus []byte) bool {
-	var status [][]string
-	if err := json.Unmarshal(driverStatus, &status); err != nil {
-		return false
-	}
-	for _, pair := range status {
-		if len(pair) == 2 && pair[0] == "driver-type" && pair[1] == "io.containerd.snapshotter.v1" {
-			return true
-		}
-	}
-	return false
+	return builder, nil
 }
 
 // dockerImageSpecs lists every image the watcher builds. builder is the
@@ -1104,7 +1086,7 @@ func devImageTag(prefix, imageID string) string {
 // one that has gone quiet is stopped.
 func command(ctx context.Context, dir, name string, args ...string) (*exec.Cmd, *commandDeadline) {
 	deadline := &commandDeadline{limit: *dockerCommandTimeout}
-	if name == "go" || (len(args) > 0 && (args[0] == "build" || (args[0] == "buildx" && len(args) > 1 && args[1] == "build"))) {
+	if (name == "go" && !localBuilderProbe(args)) || (len(args) > 0 && (args[0] == "build" || (args[0] == "buildx" && len(args) > 1 && args[1] == "build"))) {
 		deadline.limit, deadline.idle = *buildCommandTimeout, true
 	}
 	bounded, cancel := context.WithCancelCause(ctx)
@@ -1115,6 +1097,18 @@ func command(ctx context.Context, dir, name string, args ...string) (*exec.Cmd, 
 	cancelProcessTree(cmd)
 	cmd.WaitDelay = time.Second
 	return cmd, deadline
+}
+
+// localBuilderTask is the Taskfile task that names the builder every local
+// buildx build uses. It only reads Docker's state, so although go runs it, it
+// is a probe and keeps a probe's total deadline: a wedged daemon fails the
+// watcher's start promptly rather than after the build deadline. The watcher
+// is itself started through go tool task, so the task binary is already
+// built by then.
+const localBuilderTask = "buildx:local-builder"
+
+func localBuilderProbe(args []string) bool {
+	return len(args) > 0 && args[0] == "tool" && args[len(args)-1] == localBuilderTask
 }
 
 // commandDeadline cancels a command once its limit passes: since it started,
