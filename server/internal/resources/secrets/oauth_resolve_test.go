@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
@@ -287,7 +289,10 @@ func TestResolveOAuthServesStaleTokenWhenRefreshFails(t *testing.T) {
 	ctx := context.Background()
 	svc, st := newResolveFixture(t)
 
-	// A server that always 400s the refresh (e.g. a revoked refresh token).
+	// A server that always 400s the refresh (e.g. a revoked refresh token): a
+	// refusal, a verdict on the credential. The expired token is still served,
+	// so the upstream's 401 is what tells the harness a person has to sign in
+	// (ADR 26-12-01-840 §1).
 	failSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, `{"error":"invalid_grant"}`, http.StatusBadRequest)
 	}))
@@ -312,6 +317,141 @@ func TestResolveOAuthServesStaleTokenWhenRefreshFails(t *testing.T) {
 	// Refresh failed, but a token is on hand: serve it and let use-time 401 decide.
 	if res.Value == nil || res.Value.Token != "stale-but-present" {
 		t.Fatalf("resolved token = %#v, want stale-but-present", res.Value)
+	}
+}
+
+// An expired token whose renewal got no verdict is certain to be refused, and a
+// harness reads that refusal as a dead login: "Login expired · Please run
+// /login", for a login that is fine (#1801). So the resolve answers 503, which
+// the pool holds and answers as transient, and the token is not handed out
+// (ADR 26-12-01-840 §1). Whatever kept the renewal from a verdict.
+func TestResolveOAuthAnswersTransientlyForAnExpiredTokenWhoseRenewalGotNoVerdict(t *testing.T) {
+	unreachable := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	unreachable.Close()
+	for name, tokenURL := range map[string]func(t *testing.T) string{
+		"rate limited": func(t *testing.T) string { return erroringTokenEndpoint(t, http.StatusTooManyRequests, "") },
+		"erroring":     func(t *testing.T) string { return erroringTokenEndpoint(t, http.StatusBadGateway, "") },
+		"unparseable":  func(t *testing.T) string { return erroringTokenEndpoint(t, http.StatusOK, "<html>") },
+		"unreachable":  func(*testing.T) string { return unreachable.URL },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			svc, st := newResolveFixture(t)
+			//nolint:gosec // Test literals, not real credentials.
+			sec := mustOAuthSecret(t, st, "claude", model.SecretValue{
+				Token:                "expired-yesterday",
+				RefreshToken:         "rt-good",
+				TokenURL:             tokenURL(t),
+				ClientID:             "client-x",
+				AccessTokenExpiresAt: time.Now().UTC().Add(-19 * time.Hour).UnixMilli(),
+			})
+			mustBind(t, st, sec.ID, model.SecretBindingTargetProject, "project-1")
+			createSandbox(t, st, "sb-1", "pool-1")
+			mustAssign(t, st, "sb-1", sec.ID, "SENTINEL-OC")
+
+			res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OC", "api.anthropic.com")
+			mustBeTransient(t, res, err)
+		})
+	}
+}
+
+// A token still inside its stated expiry almost always works, so a renewal
+// that got no verdict leaves it served and the upstream to decide (ADR 0011
+// §4): holding those requests would turn a short endpoint outage into 503s for
+// boxes that would have worked.
+func TestResolveOAuthServesATokenInsideItsExpiryWhenRenewalGotNoVerdict(t *testing.T) {
+	ctx := context.Background()
+	svc, st := newResolveFixture(t)
+
+	//nolint:gosec // Test literals, not real credentials.
+	sec := mustOAuthSecret(t, st, "claude", model.SecretValue{
+		Token:                "two-minutes-left",
+		RefreshToken:         "rt-good",
+		TokenURL:             erroringTokenEndpoint(t, http.StatusServiceUnavailable, ""),
+		ClientID:             "client-x",
+		AccessTokenExpiresAt: time.Now().UTC().Add(2 * time.Minute).UnixMilli(),
+	})
+	mustBind(t, st, sec.ID, model.SecretBindingTargetProject, "project-1")
+	createSandbox(t, st, "sb-1", "pool-1")
+	mustAssign(t, st, "sb-1", sec.ID, "SENTINEL-OC")
+
+	res, err := svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OC", "api.anthropic.com")
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	if res.Value == nil || res.Value.Token != "two-minutes-left" {
+		t.Fatalf("resolved token = %#v, want two-minutes-left", res.Value)
+	}
+}
+
+// A renewal the token endpoint turned away for now (a 429, a 5xx, a timeout)
+// is not tried again by every resolve that follows. A token past its expiry is
+// not cached by the pool, so every request from every discobox holding it
+// resolves again; were each to renew, a rate-limited endpoint would be kept
+// rate-limited by the very requests waiting on it (ADR 26-12-01-840 §2). Each
+// of those resolves is answered transiently meanwhile, never with the dead
+// token.
+func TestResolveOAuthBacksOffAfterATransientRenewalFailure(t *testing.T) {
+	ctx := context.Background()
+	svc, st := newResolveFixture(t)
+
+	var calls atomic.Int32
+	limited := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("User-Agent") == "discobox-sandbox-agent (port probe)" {
+			return
+		}
+		calls.Add(1)
+		w.Header().Set("Retry-After", "60")
+		http.Error(w, `{"type":"error","error":{"type":"rate_limit_error"}}`, http.StatusTooManyRequests)
+	}))
+	t.Cleanup(limited.Close)
+
+	//nolint:gosec // Test literals, not real credentials.
+	sec := mustOAuthSecret(t, st, "claude", model.SecretValue{
+		Token:                "expired-yesterday",
+		RefreshToken:         "rt-good",
+		TokenURL:             limited.URL,
+		ClientID:             "client-x",
+		AccessTokenExpiresAt: time.Now().UTC().Add(-19 * time.Hour).UnixMilli(),
+	})
+	mustBind(t, st, sec.ID, model.SecretBindingTargetProject, "project-1")
+	for _, sb := range []string{"sb-1", "sb-2", "sb-3"} {
+		createSandbox(t, st, sb, "pool-1")
+		mustAssign(t, st, sb, sec.ID, "SENTINEL-"+sb)
+	}
+
+	for range 3 {
+		for _, sb := range []string{"sb-1", "sb-2", "sb-3"} {
+			res, err := svc.ResolveSandboxSecret(ctx, "pool-1", sb, "SENTINEL-"+sb, "api.anthropic.com")
+			mustBeTransient(t, res, err)
+		}
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("token endpoint called %d times for 9 resolves within its Retry-After, want 1", got)
+	}
+}
+
+// erroringTokenEndpoint is a token endpoint that answers every refresh with
+// status and body.
+func erroringTokenEndpoint(t *testing.T, status int, body string) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+// mustBeTransient fails unless a resolve answered 503 and handed nothing out.
+func mustBeTransient(t *testing.T, res *model.SandboxSecretResolution, err error) {
+	t.Helper()
+	var status apperrors.StatusError
+	if !errors.As(err, &status) || status.StatusCode() != http.StatusServiceUnavailable {
+		t.Fatalf("resolve = %#v, %v; want a 503 the pool holds as transient", res, err)
+	}
+	if res != nil {
+		t.Fatalf("resolve handed out %#v alongside its error", res)
 	}
 }
 

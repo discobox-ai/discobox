@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -31,6 +35,55 @@ const tokenRenewTimeout = 30 * time.Second
 // erroring. Only the refusal says anything about the credential, and only the
 // refusal is worth a person's time (ADR 0132 §3).
 var errRenewalRefused = errors.New("token renewal refused")
+
+// errRenewalBackingOff marks a renewal not attempted because the last renewal
+// of the same value got no verdict and its backoff has not passed. Like the
+// failure that started the backoff, it says nothing about the credential.
+var errRenewalBackingOff = errors.New("token renewal backing off after a renewal that got no answer")
+
+// The backoff after a renewal that got no verdict (ADR 26-12-01-840 §2): it
+// starts at renewalBackoffFloor and doubles with each further failure of the
+// same value, unless the endpoint said how long to wait, and never runs past
+// renewalBackoffMax. The cap stays under rejectionRefreshCooldown, so a
+// rejection report is never held off longer than it holds itself off, and an
+// endpoint asking for an hour does not keep every box waiting an hour.
+const (
+	renewalBackoffFloor = 5 * time.Second
+	renewalBackoffMax   = 5 * time.Minute
+)
+
+// unansweredRenewal is a token endpoint answering without a verdict on the
+// credential (a 429, a 5xx), with what it said and how long it asked to be
+// left alone, if it did.
+type unansweredRenewal struct {
+	err        error
+	status     string
+	retryAfter time.Duration
+}
+
+func (u unansweredRenewal) Error() string { return u.err.Error() }
+func (u unansweredRenewal) Unwrap() error { return u.err }
+
+// retryAfter reads a Retry-After header, seconds or an HTTP date, as a wait
+// from now. Anything unreadable, or already past, is no wait. It is clamped at
+// renewalBackoffMax, which is all the backoff would wait anyway, and a number
+// of seconds too large to read is the longest wait, not none.
+func retryAfter(header string, now time.Time) time.Duration {
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return 0
+	}
+	var wait time.Duration
+	if secs, err := strconv.ParseUint(header, 10, 64); err == nil || errors.Is(err, strconv.ErrRange) {
+		if err != nil || secs > uint64(renewalBackoffMax/time.Second) {
+			return renewalBackoffMax
+		}
+		wait = time.Duration(secs) * time.Second
+	} else if at, err := http.ParseTime(header); err == nil {
+		wait = at.Sub(now)
+	}
+	return max(0, min(wait, renewalBackoffMax))
+}
 
 // errValueReplaced marks a forced renewal finding that the value it was forced
 // for has been replaced since: there is nothing to renew for that refusal.
@@ -110,23 +163,35 @@ func needsRenewal(secretType string, val *model.SecretValue, now time.Time) bool
 // onto one upstream renewal, and the persisted write is guarded by the row's
 // updated_at so a renewal in another process cannot be clobbered.
 //
-// It never fails the resolve on a renewal error: if the renewal fails but a
-// (soon-to-expire) token is still on hand, that token is served and the error
-// is left for use-time verification. Only a total absence of a usable token
-// surfaces as an error.
+// When the renewal fails and a token is on hand, that token is served and the
+// upstream is left to decide whether it still works (ADR 0011 §4), with one
+// exception: a token already past its stated expiry, whose renewal got no
+// verdict, is certain to be refused, and a harness reads that refusal as a dead
+// login. That resolve answers 503 instead, which the pool holds and answers as
+// transient, so the box retries rather than asking a person to sign in again
+// (ADR 26-12-01-840 §1). A refused renewal still serves the token: a person
+// does have to sign in then, and the upstream's 401 is what says so. Having no
+// token at all fails the resolve.
 func (s *Service) ensureFresh(ctx context.Context, secret *model.Secret, val *model.SecretValue) (*model.SecretValue, error) {
-	if !renews(secret.Type) || !needsRenewal(secret.Type, val, time.Now().UTC()) {
+	now := time.Now().UTC()
+	if !renews(secret.Type) || !needsRenewal(secret.Type, val, now) {
 		return val, nil
 	}
 	renewed, err, _ := s.renewing.Do(secret.ID, func() (any, error) {
 		return s.renewLocked(ctx, secret.ProjectID, secret.ID, "")
 	})
 	if err != nil {
-		if val != nil && strings.TrimSpace(val.Token) != "" {
-			// Serve the token we have; a 401 upstream is the authority on liveness.
-			return val, nil
+		if val == nil || strings.TrimSpace(val.Token) == "" {
+			return nil, err
 		}
-		return nil, err
+		if !errors.Is(err, errRenewalRefused) && tokenExpired(val, now) {
+			return nil, apperrors.StatusError{
+				Status:  http.StatusServiceUnavailable,
+				Message: "the secret's OAuth access token has expired and could not be renewed yet; try again shortly",
+				Cause:   err,
+			}
+		}
+		return val, nil
 	}
 	fresh, ok := renewed.(*model.SecretValue)
 	if !ok {
@@ -170,11 +235,19 @@ func (s *Service) renewLocked(ctx context.Context, projectID, secretID, refused 
 	if !canRenew(secret.Type, val) {
 		return val, nil
 	}
+	generation := secret.ValueGeneration()
+	if s.backingOff(secretID, generation, time.Now()) {
+		// Not logged: a rate-limited endpoint would otherwise log once per
+		// request from every box. The failure that started it was.
+		return nil, errRenewalBackingOff
+	}
 
 	renewed, err := refreshOAuthToken(ctx, val)
 	if err != nil {
+		s.renewalFailed(ctx, secret, val, err)
 		return nil, err
 	}
+	s.clearBackoff(secretID)
 
 	prevRevision := secret.Revision
 	//nolint:gosec // Secret values are marshaled before store encryption.
@@ -199,6 +272,108 @@ func (s *Service) renewLocked(ctx context.Context, projectID, secretID, refused 
 		return nil, err
 	}
 	return renewed, nil
+}
+
+// tokenExpired reports whether the token's stated expiry has passed. A token
+// of unknown expiry has not.
+func tokenExpired(val *model.SecretValue, now time.Time) bool {
+	expiry := tokenExpiry(val)
+	return !expiry.IsZero() && !now.Before(expiry)
+}
+
+// renewalBackoff is the backoff a secret's value is under after a renewal of
+// it got no verdict: no renewal of it is attempted before until. step is the
+// wait the last failure set when the endpoint named none, which the next one
+// doubles.
+type renewalBackoff struct {
+	generation string
+	until      time.Time
+	step       time.Duration
+}
+
+// backingOff reports whether a renewal of this value must wait.
+//
+// The backoff is kept in memory, per process, for the same reason
+// renewedRecently is: a restart forgets it and costs one renewal. It is per
+// value: a value a person replaced since is renewed straight away.
+func (s *Service) backingOff(secretID, generation string, now time.Time) bool {
+	s.renewalsMu.Lock()
+	defer s.renewalsMu.Unlock()
+	b, ok := s.backoffs[secretID]
+	return ok && b.generation == generation && now.Before(b.until)
+}
+
+// backOff starts or extends the backoff of a value whose renewal got no
+// verdict, and returns how long it runs.
+func (s *Service) backOff(secretID, generation string, retryAfter time.Duration, now time.Time) time.Duration {
+	s.renewalsMu.Lock()
+	defer s.renewalsMu.Unlock()
+	if s.backoffs == nil {
+		s.backoffs = map[string]renewalBackoff{}
+	}
+	step := renewalBackoffFloor
+	if prev, ok := s.backoffs[secretID]; ok && prev.generation == generation {
+		step = min(prev.step*2, renewalBackoffMax)
+	}
+	wait := step
+	if retryAfter > 0 {
+		wait = min(retryAfter, renewalBackoffMax)
+	}
+	s.backoffs[secretID] = renewalBackoff{generation: generation, until: now.Add(wait), step: step}
+	return wait
+}
+
+// clearBackoff ends a secret's backoff once a renewal of it succeeds. Nothing
+// else sweeps the set; it is bounded by the project's secrets, as renewals is.
+func (s *Service) clearBackoff(secretID string) {
+	s.renewalsMu.Lock()
+	defer s.renewalsMu.Unlock()
+	delete(s.backoffs, secretID)
+}
+
+// renewalFailed logs a renewal the token endpoint did not grant, and backs the
+// secret off when the failure was no verdict on the credential (ADR
+// 26-12-01-840 §§2–3). A refusal is logged without a backoff: it is a verdict,
+// and what follows it is the rejection's to decide (ADR 0132).
+//
+// A renewal cut short by its caller going away (the request it renews for
+// canceled) is neither: the endpoint was never heard from, so nothing is
+// logged against it and no other box is held off for it.
+func (s *Service) renewalFailed(ctx context.Context, secret *model.Secret, val *model.SecretValue, err error) {
+	if ctx.Err() != nil {
+		return
+	}
+	attrs := []any{"projectId", secret.ProjectID, "secretId", secret.ID, "tokenHost", tokenHost(val.TokenURL), "error", withoutURL(err)}
+	if errors.Is(err, errRenewalRefused) {
+		slog.WarnContext(ctx, "OAuth token renewal refused", attrs...)
+		return
+	}
+	var unanswered unansweredRenewal
+	errors.As(err, &unanswered)
+	wait := s.backOff(secret.ID, secret.ValueGeneration(), unanswered.retryAfter, time.Now())
+	attrs = append(attrs, "status", unanswered.status, "retryAfter", unanswered.retryAfter, "backoff", wait)
+	slog.WarnContext(ctx, "OAuth token renewal got no answer about the credential; backing off", attrs...)
+}
+
+// withoutURL is a renewal error for a log line. A request that got no answer
+// fails with a *url.Error, whose message is the whole token URL, query
+// included; tokenHost is what the line says of where it went.
+func withoutURL(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return fmt.Errorf("%s token endpoint: %w", urlErr.Op, urlErr.Err)
+	}
+	return err
+}
+
+// tokenHost is the host a token URL names, for a log line: the URL itself
+// may carry a query nobody asked to have logged.
+func tokenHost(tokenURL string) string {
+	u, err := url.Parse(strings.TrimSpace(tokenURL))
+	if err != nil {
+		return ""
+	}
+	return u.Host
 }
 
 // tokenResolutionExpiry caps the binding expiry the proxy caches against by the

@@ -262,7 +262,9 @@ one place that decrypts and hands out a value:
   persistent**: consent is "the login was saved", not the 8-hour token
   TTL, so tokens rotate silently without re-approval.
 - A failed refresh is not fatal while a token is still on hand: it is served and
-  a use-time `401` from upstream is left as the authority on liveness.
+  a use-time `401` from upstream is left as the authority on liveness — unless
+  the token is already past its expiry and the refresh got no verdict, which
+  answers the resolve transiently instead (see `secrets/DESIGN.md` "OAuth").
 
 This is why the OAuth path uses `/login` rather than `claude setup-token`: only
 `/login` yields a rotating refresh token; `setup-token` mints a single

@@ -96,9 +96,14 @@ func refreshOAuthToken(ctx context.Context, val *model.SecretValue) (*model.Secr
 		return nil, fmt.Errorf("%w: %s", errRenewalRefused, upstreamAnswer(resp.Status, body))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		// A 5xx, or anything else it chose to say. The endpoint is having a bad
-		// day; the credential has not been judged.
-		return nil, fmt.Errorf("oauth refresh failed: %s", upstreamAnswer(resp.Status, body))
+		// A 5xx, a 429, or anything else it chose to say. The endpoint is
+		// having a bad day; the credential has not been judged. How long it
+		// asked to be left alone is what the backoff waits for.
+		return nil, unansweredRenewal{
+			err:        fmt.Errorf("oauth refresh failed: %s", upstreamAnswer(resp.Status, body)),
+			status:     resp.Status,
+			retryAfter: retryAfter(resp.Header.Get("Retry-After"), time.Now()),
+		}
 	}
 	var out oauthTokenResponse
 	if err := json.Unmarshal(body, &out); err != nil {

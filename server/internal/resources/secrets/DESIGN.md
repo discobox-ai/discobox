@@ -619,16 +619,20 @@ is perfectly good. A renewal that produced a new token clears everything and
 says nothing — the proxy dropped its cached copy on the way here, so the next
 request carries the new value.
 
-**Only an answer is a verdict** (`renewal`, in `oauth.go`). A 4xx from the token
-endpoint is a refusal and is recorded; an unreachable or 5xx endpoint, a value
-that will not decrypt, a forced refresh that joined a *non*-forced one on the
-shared singleflight, and a value replaced since it was refused (below) are all
-`renewalUnavailable` — nothing is recorded, and the next report tries again. Recording one of those would ask a person to redo a
-sign-in they do not need, and then suppress the renewal that would have worked.
+**Only an answer is a verdict** (`renewal`, in `renew.go`). A 4xx other than
+`429` from the token endpoint is a refusal and is recorded (`refusedStatus`);
+an unreachable, `429` or 5xx endpoint, a renewal skipped for that secret's
+backoff ("OAuth", below), a value that will not decrypt, a forced refresh that
+joined a *non*-forced one on the shared singleflight, and a value replaced
+since it was refused (below) are all `renewalUnavailable` — nothing is
+recorded, and a later report tries again once any backoff has passed.
+Recording one of those would ask a person to redo a sign-in they do not need,
+and then suppress the renewal that would have worked.
 
-Three windows bound the work, and they are deliberately different lengths: the
+Four windows bound the work, and they are deliberately different lengths: the
 proxy reports one rejection a minute, a standing rejection is re-judged no more
-often than `rejectionJudgeCooldown` (5m), and a renewal stands for
+often than `rejectionJudgeCooldown` (5m), a renewal that got no verdict holds
+off the next for at most `renewalBackoffMax` (5m, "OAuth"), and a renewal stands for
 `rejectionRefreshCooldown` (10m, `renewedRecently`, in memory). The last is the
 longest because it guards a refresh token that rotates on use, and it is what
 stops the quiet failure: a lapsed subscription can hold a good refresh token, so
@@ -731,8 +735,25 @@ expiry, collapsed onto one upstream refresh by a singleflight group so a
 rotating refresh token is spent once, persisted behind a `revision` guard so
 a concurrent rotation elsewhere wins rather than being clobbered, and the
 resolution's expiry is capped by the token's own so the proxy re-resolves as it
-ages out. A failed refresh serves the token on hand; only having no token at
-all fails the resolve. See ADR 0011.
+ages out. See ADR 0011.
+
+A failed refresh serves the token on hand, and the upstream decides whether it
+still works — except a token already past its stated expiry whose refresh got
+no verdict (unreachable, a timeout, a `429`, a `5xx`, an unparseable answer, or
+a backoff). That one is certain to draw a `401`, which a harness reads as a
+dead login, so the resolve answers `503` instead: the pool holds the request and
+answers it as transient, and the token is never sent. A refused refresh still
+serves the token, since only signing in again fixes that and the `401` is what
+says so. Having no token at all fails the resolve. See ADR 26-12-01-840 §1.
+
+A refresh that gets no verdict backs that secret's value off (`backingOff`,
+in memory, per process, per value generation, beside `renewals`): no refresh
+of it, on resolve or forced by a rejection, calls the endpoint until its
+`Retry-After` or an exponential step (5 s doubling, capped at 5 min) passes,
+and a success ends it. Without it, every request from every box holding an
+expired token resolves again and refreshes again, keeping a rate-limited
+endpoint rate-limited. That failure and every refusal are logged at `WARN`;
+refreshes skipped during a backoff are not. See ADR 26-12-01-840 §§2–3.
 
 The refresh request is JSON unless the secret records
 `tokenRequestEncoding: form`, which sends it form-encoded as RFC 6749 defines
