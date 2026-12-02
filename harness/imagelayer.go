@@ -3,6 +3,7 @@ package harness
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -322,6 +323,32 @@ func mergeHarness(base, over *Image) *Image {
 	// A host is its own identity, so egress hosts accumulate: a layer adds the
 	// hosts it needs and removes none the image beneath it needed.
 	merged.EgressHosts = mergeStringSet(append([]string(nil), merged.EgressHosts...), over.EgressHosts)
+	merged.Hooks = mergeHooks(merged.Hooks, over.Hooks)
+	return &merged
+}
+
+// mergeHooks merges a layer's hook declaration over the one beneath, as
+// every other list merges (ADR 0086): a layer adds the events its own wiring
+// publishes and removes none the wiring beneath it publishes, and a provider
+// it names wins. A layer that declares nothing inherits the declaration, and
+// one that declares only an empty list still makes the merged one declared.
+func mergeHooks(base, over *ImageHooks) *ImageHooks {
+	if over == nil {
+		return base
+	}
+	merged := ImageHooks{Events: []string{}}
+	if base != nil {
+		merged.Provider = base.Provider
+		merged.Events = append(merged.Events, base.Events...)
+	}
+	if provider := strings.TrimSpace(over.Provider); provider != "" {
+		merged.Provider = provider
+	}
+	for _, event := range over.Events {
+		if !slices.Contains(merged.Events, event) {
+			merged.Events = append(merged.Events, event)
+		}
+	}
 	return &merged
 }
 

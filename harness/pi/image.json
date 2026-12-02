@@ -455,6 +455,20 @@
           }
         }
       ]
+    },
+    "hooks": {
+      "provider": "pi",
+      "events": [
+        "session_start",
+        "session_shutdown",
+        "before_agent_start",
+        "tool_call",
+        "tool_result",
+        "session_before_compact",
+        "session_compact",
+        "session_compact_failed",
+        "agent_settled"
+      ]
     }
   }
 }

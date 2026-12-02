@@ -72,6 +72,22 @@ type Image struct {
 	// restricted discobox on it, and never restrict anything themselves
 	// (ADR 26-10-01-032 §3).
 	EgressHosts []string `json:"egressHosts,omitempty"`
+	// Hooks is what the image's own hook wiring publishes (ADR 26-12-01-879
+	// §1). nil is undeclared — a bundle from before the field, or one
+	// Discobox did not build — and `wait --until` checks nothing against it.
+	Hooks *ImageHooks `json:"hooks,omitempty"`
+}
+
+// ImageHooks is the hook events a harness's wiring publishes, and the
+// provider it publishes them under (`discobox-hook-publish --provider`), which
+// is what a hook's canonical name is looked up by (CanonicalHookEvent). The
+// provider need not be the harness's ID: codex's ID is "codex", and its hooks
+// publish as "codex-cli".
+type ImageHooks struct {
+	Provider string `json:"provider,omitempty"`
+	// Events is never nil once declared: an empty list is a harness that
+	// publishes no hook, as shell.
+	Events []string `json:"events"`
 }
 
 // retiredImageKeys are harness keys a bundle once declared for the configure
