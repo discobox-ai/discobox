@@ -1,6 +1,7 @@
 # 0024 — SSH is a control-plane ingress onto execs, and forwarded TCP terminates inside the sandbox
 
 - **Status**: Accepted
+- **The Consequence that the server holds its host key in its data directory, and that rotating it makes every enrolled client's `known_hosts` entry mismatch, superseded by**: [26-12-01-961](26-12-01-961-the-ssh-host-key-is-kept-sealed-in-the-database.md) — the key is a sealed `server_state` row, and a changed key costs a client a refreshed pin. That the key is never regenerated implicitly stands.
 - **Date**: 2026-08-06
 
 ## Context
