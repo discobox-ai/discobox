@@ -1,10 +1,11 @@
 # 26-12-01-840 — An expired OAuth token whose renewal went unanswered is not handed out
 
-- **Status**: Proposed (would narrow [0011](0011-oauth-secrets-refresh-server-side-on-resolve.md)
-  §4: a failed renewal would still serve a token on hand while the token is
+- **Status**: Accepted (narrows [0011](0011-oauth-secrets-refresh-server-side-on-resolve.md)
+  §4: a failed renewal still serves a token on hand while the token is
   inside its stated expiry, but a token past it, whose renewal got no verdict,
-  would make the resolve transient instead)
+  makes the resolve transient instead)
 - **Date**: 2026-12-01
+- Accepted by the owner by merging #1905, 2026-12-02
 - **Issue**: [#1801](https://github.com/discobox-ai/discobox/issues/1801)
 - **Relates to**: [26-10-14-482](26-10-14-482-a-sentinel-the-control-plane-could-not-resolve-is-never-sent.md)
   §2 (a transient resolve is held, then answered `503`),
