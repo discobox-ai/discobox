@@ -1,17 +1,15 @@
 # 26-12-01-878 — A built-in harness installs under its own id and names its run command
 
-- **Status**: Accepted (narrows [0086](0086-a-harness-image-extends-the-base-and-its-manifest-is-override-only.md)
+- **Status**: Proposed (would narrow [0086](0086-a-harness-image-extends-the-base-and-its-manifest-is-override-only.md)
   §3 for built-ins: each declares a run command naming its id, and the base's
-  `discobox-harness-run` dispatches on it; amends
+  `discobox-harness-run` dispatches on it; would amend
   [0114](0114-a-sandbox-pins-its-agent-version-from-a-pool-cached-store.md) §7:
   the store reads one `agent.conf` per installed harness)
 - **Date**: 2026-12-01
-  Accepted by the owner, 2026-12-01, in the session delivering #1474, as its
-  direction to rework that PR ("you can include the new ADR in this PR and/or
-  amend the current ADR. But please refactor as such."), with the second
-  amendment of
+  Proposed in #1474, at the owner's direction to rework that PR, with the
+  second amendment of
   [26-11-06-596](26-11-06-596-built-in-harnesses-have-one-declaration-and-one-vendor-adapter.md),
-  in whose implementation it lands.
+  in whose implementation it lands; accepted when the owner merges #1474.
 - **Issue**: [#745](https://github.com/discobox-ai/discobox/issues/745)
 - **Relates to**: [26-10-16-423](26-10-16-423-a-harness-is-a-provisioning-bundle-and-the-agent-provisions-any-box.md)
   (a harness is a bundle a box applies), [26-11-02-152](26-11-02-152-a-harness-is-set-up-in-the-box-it-runs-in-and-configure-is-removed.md)
