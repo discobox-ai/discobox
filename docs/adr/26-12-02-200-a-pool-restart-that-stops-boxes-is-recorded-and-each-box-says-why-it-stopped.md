@@ -1,9 +1,11 @@
 # 26-12-02-200 — A pool restart that stops boxes is recorded, and each box says why it stopped
 
-- **Status**: Proposed (would amend [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
+- **Status**: Accepted (amends [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
   §1, the event data gaining `poolRestart`; keeps [0017](0017-resource-state-is-desired-and-observed-with-no-operations.md)
   §13 as it stands)
 - **Date**: 2026-12-02
+
+  Accepted by the owner by merging #1942, 2026-12-02.
 - **Issue**: [#1713](https://github.com/discobox-ai/discobox/issues/1713)
 - **Relates to**: [0017](0017-resource-state-is-desired-and-observed-with-no-operations.md)
   §§9 and 13 (no desired power state; a recovered box stays stopped until
