@@ -141,15 +141,24 @@ func update(svc *resourceproviders.Service, config string) error {
 	return err
 }
 
-type catalog struct{ manager *sandbox.ProviderManager }
+type catalog struct {
+	manager *sandbox.ProviderManager
+	items   []resourceproviders.SandboxProviderCatalogItem
+}
 
 func (c catalog) ListSandboxProviderCatalog() []resourceproviders.SandboxProviderCatalogItem {
-	return nil
+	return c.items
 }
 
 func (c catalog) SandboxProviderManager() *sandbox.ProviderManager { return c.manager }
 
 func newTestService(t *testing.T) (*resourceproviders.Service, *store.Store, *sandbox.ProviderManager) {
+	t.Helper()
+	return newCatalogService(t, nil)
+}
+
+// newCatalogService is newTestService whose catalog lists items.
+func newCatalogService(t *testing.T, items []resourceproviders.SandboxProviderCatalogItem) (*resourceproviders.Service, *store.Store, *sandbox.ProviderManager) {
 	t.Helper()
 
 	ctx := context.Background()
@@ -175,7 +184,7 @@ func newTestService(t *testing.T) (*resourceproviders.Service, *store.Store, *sa
 
 	st := store.New(db.Write, db.Read)
 	manager := sandbox.NewProviderManager(st)
-	return resourceproviders.NewService(st, catalog{manager: manager}, nil), st, manager
+	return resourceproviders.NewService(st, catalog{manager: manager, items: items}, nil), st, manager
 }
 
 // newKeyedFixture is a provider type with a secret field, whose factory

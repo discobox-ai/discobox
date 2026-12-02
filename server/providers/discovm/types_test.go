@@ -194,6 +194,23 @@ func TestPrivilegedFieldsAreTheCheckedEndpoints(t *testing.T) {
 	}
 }
 
+// A Privileged field's description, as disco-vm writes it, offers nothing a
+// write of it is refused (ADR 26-11-11-080 §3): never http, whatever the
+// driver itself allows for a test. The providers service's catalog adds the
+// rule the write is held to.
+func TestPrivilegedFieldsOfferNothingTheServerRefuses(t *testing.T) {
+	for _, name := range Types() {
+		for _, f := range Definition(name).ConfigFields {
+			if !f.Privileged {
+				continue
+			}
+			if strings.Contains(f.Description, "http to") || strings.Contains(f.Description, "loopback") {
+				t.Errorf("%s's %s offers what the server refuses: %q", name, f.Key, f.Description)
+			}
+		}
+	}
+}
+
 // A type whose name is taken fails its registration, never a user's server.
 func TestRegisterRefusesATakenName(t *testing.T) {
 	isolateStateRoot(t)

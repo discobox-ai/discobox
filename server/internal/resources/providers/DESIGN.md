@@ -97,10 +97,13 @@ flowchart LR
   refused (400) unless it carries every secret field in the same body, and
   unless the new endpoint is one the server's `providerEndpoints` policy
   allows: public, over TLS, or listed by the operator (`checkPrivilegedWrite`,
-  ADR 26-11-11-080 §§3–4). A field left as it is is not checked again. A
-  value the vm upgrade carried from the server's environment
-  (`CarriedEndpoints`) is the operator's, and its mark goes when a write
-  changes the field.
+  ADR 26-11-11-080 §§3–4). The catalog appends that rule
+  (`sandbox.EndpointRule`) to every such field's description; it does not
+  check the provider's own text, which states the field's form and, for
+  disco-vm's drivers, offers no other rule (`discovm`'s test). A field left
+  as it is is not checked again. A value the vm upgrade carried from the
+  server's environment (`CarriedEndpoints`) is the operator's, and its mark
+  goes when a write changes the field.
 - Startup reconciliation (`EnsureExistingSandboxProviderInstances`), run from
   `internal/service.Service.Start` once the reconcile engine is up, resolves
   every instance in every project, disabled ones included, except one whose

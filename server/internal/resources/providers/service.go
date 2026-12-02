@@ -80,8 +80,14 @@ func providerConfigFieldToService(field sandboxesvc.ProviderConfigField) service
 		Label: field.Label,
 		Type:  field.Type,
 	}
-	if field.Description != "" {
-		out.Description = services.OptString{Value: field.Description, Set: true}
+	description := field.Description
+	if field.Privileged {
+		// A write of it is held to the endpoint policy (checkPrivilegedWrite),
+		// whatever the provider's own description says it takes.
+		description = strings.TrimSpace(description + " " + sandbox.EndpointRule)
+	}
+	if description != "" {
+		out.Description = services.OptString{Value: description, Set: true}
 	}
 	if field.Placeholder != "" {
 		out.Placeholder = services.OptString{Value: field.Placeholder, Set: true}
