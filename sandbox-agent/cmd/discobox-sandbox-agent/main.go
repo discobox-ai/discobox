@@ -477,6 +477,7 @@ func runDesktop(args []string) int {
 	flags.StringVar(&cfg.WebsockifyURL, "websockify", desktop.DefaultWebsockify, "VNC websocket proxy to front")
 	flags.StringVar(&cfg.NoVNCDir, "novnc-dir", desktop.DefaultNoVNCDir, "directory holding the noVNC client")
 	flags.StringVar(&cfg.BrandDir, "brand-dir", desktop.DefaultBrandDir, "directory holding the brand assets")
+	flags.StringVar(&cfg.TokenPath, "token-file", desktop.TokenPath, "file holding the access token every request must carry")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}

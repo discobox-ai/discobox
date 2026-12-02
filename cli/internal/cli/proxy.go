@@ -2,8 +2,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,6 +16,7 @@ import (
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/cli/internal/portforward"
+	"github.com/discobox-ai/discobox/pkg/sandboxservices"
 )
 
 // proxyPollInterval is how often the sandbox is asked what it is listening on.
@@ -47,6 +50,12 @@ already has 8080. Ports that appear while the command runs are bound as they
 appear, and the command prints every bind and every connection it forwards. A
 port a service under .discobox/services declares is printed with that service's
 name and id, so the list says what each port is.
+
+The discobox's desktop is forwarded like any other port, but it only opens
+with its access key, which the discobox makes anew each time it boots. Once
+the desktop's port is bound the command prints the link that opens it, key
+included. Anyone who has that link can use the desktop, so share it as you
+would a password.
 
 Only ports the discobox's user holds are found on their own. A port held by
 root — a server started with sudo, a nested Docker container's published port,
@@ -128,7 +137,23 @@ func (a *App) runProxy(ctx context.Context, client *apiclientgen.Client, project
 	forwarder := portforward.New(ctx, portforward.Options{
 		Dialer:      dialer,
 		BindAddress: opts.address,
-		Observe:     func(event portforward.Event) { say(event.String()) },
+		Observe: func(event portforward.Event) {
+			say(event.String())
+			// The desktop refuses a browser without its access token, so
+			// the port alone does not open it: the link that does is said
+			// once it is bound. Off the forwarder's goroutine, because it
+			// asks the server.
+			if event.Kind == portforward.Bound && event.Target.ServiceID == sandboxservices.DesktopID {
+				go func() {
+					link, err := proxyDesktopLink(ctx, client, projectID, sandboxID, opts.address, event.Target, event.Local)
+					if err != nil {
+						say(fmt.Sprintf("the desktop cannot be linked: %v", err))
+						return
+					}
+					say("open the desktop at " + link)
+				}()
+			}
+		},
 	})
 	defer forwarder.Close()
 
@@ -223,6 +248,41 @@ func parseProxyPorts(values []string) ([]portforward.Target, error) {
 		out = append(out, portforward.Target{Network: network, Host: dialHostForPort(nil, network), Port: port})
 	}
 	return out, nil
+}
+
+// proxyDesktopLink is the URL that opens a discobox's desktop through the local
+// end of its forward: the desktop refuses a request without its access token,
+// which the discobox reports on its desktop's service, so the link carries it.
+// A desktop that reported none, as one whose agent predates the token, opens
+// without it, and its link carries none.
+func proxyDesktopLink(ctx context.Context, client *apiclientgen.Client, projectID, sandboxID, address string, target portforward.Target, local int) (string, error) {
+	services, _, err := listSandboxServices(ctx, client, projectID, sandboxID)
+	if err != nil {
+		return "", err
+	}
+	for _, service := range services {
+		if service.ID != sandboxservices.DesktopID {
+			continue
+		}
+		scheme := "http"
+		if target.Protocol == "https" {
+			scheme = "https"
+		}
+		return sandboxservices.DesktopURL(scheme, linkHost(address), local, service.AccessToken.Or("")), nil
+	}
+	return "", errors.New("the discobox lists no desktop service")
+}
+
+// linkHost is the host a browser on this machine reaches a forward bound at
+// address by: localhost for a loopback or wildcard bind — the name, which
+// under WSL2 Windows' browser also resolves to the forward — and the address
+// itself otherwise.
+func linkHost(address string) string {
+	ip := net.ParseIP(address)
+	if address == "" || strings.EqualFold(address, "localhost") || ip != nil && (ip.IsLoopback() || ip.IsUnspecified()) {
+		return "localhost"
+	}
+	return address
 }
 
 // fetchSandboxPortTargets reads the sandbox and returns what it says its own

@@ -907,3 +907,57 @@ func TestStartReprovisionedStartsWhatAFailedFeatureKeptDown(t *testing.T) {
 		t.Fatalf("%d launches, want only api's", got)
 	}
 }
+
+// The access token is the image's declaration's alone: an image service the
+// manager was not given a token for carries none, and a token file that is
+// missing reports none rather than failing the listing.
+func TestOnlyANamedImageServiceCarriesAnAccessToken(t *testing.T) {
+	requireGuestPaths(t)
+	root, builtin := t.TempDir(), t.TempDir()
+	for name, body := range map[string]string{
+		"10-desktop.yaml": "id: ai.discobox.desktop\nname: Desktop\nport: 6900\nprotocol: http\n",
+		"20-other.yaml":   "id: ai.discobox.other\nname: Other\nport: 7000\nprotocol: http\n",
+	} {
+		if err := os.WriteFile(filepath.Join(builtin, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	execManager, err := execs.NewManagerWithConfig(execs.ManagerConfig{
+		WorkingRoot: root,
+		RuntimeDir:  filepath.Join(shorttmp.Dir(t), "rt"),
+		Env:         map[string]string{"PATH": "/usr/bin", "SHELL": "/bin/sh"},
+		Units:       execstest.NewUnits(t),
+	})
+	if err != nil {
+		t.Fatalf("new exec manager: %v", err)
+	}
+	manager, err := NewManager(ManagerConfig{Execs: execManager, Root: root, BuiltinDir: builtin,
+		AccessTokens: map[string]string{"ai.discobox.desktop": token}})
+	if err != nil {
+		t.Fatalf("new service manager: %v", err)
+	}
+	listed, err := manager.List()
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	got := map[string]string{}
+	for _, service := range listed {
+		got[service.ID] = service.AccessToken
+	}
+	if got["ai.discobox.desktop"] != "secret" || got["ai.discobox.other"] != "" || len(got) != 2 {
+		t.Fatalf("access tokens = %v, want the desktop's alone", got)
+	}
+	if service, err := manager.Get("ai.discobox.desktop"); err != nil || service.AccessToken != "secret" {
+		t.Fatalf("get = %q, %v, want the token", service.AccessToken, err)
+	}
+	if err := os.Remove(token); err != nil {
+		t.Fatal(err)
+	}
+	if service, err := manager.Get("ai.discobox.desktop"); err != nil || service.AccessToken != "" {
+		t.Fatalf("with no token file: get = %q, %v, want no token and no error", service.AccessToken, err)
+	}
+}

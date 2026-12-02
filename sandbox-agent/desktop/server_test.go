@@ -32,11 +32,34 @@ func newTestServer(t *testing.T) (*Server, string) {
 		FeedbackDir: dir,
 		Display:     ":91",
 		ScaleEnvDir: filepath.Join(t.TempDir(), "scale-env"),
+		TokenPath:   writeTestToken(t),
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	return server, dir
+}
+
+// viewerURL is a path as a browser on the forward asks for it, by localhost:
+// the viewer refuses any other name (viewerHost).
+func viewerURL(target string) string {
+	if strings.HasPrefix(target, "/") {
+		return "http://localhost:6900" + target
+	}
+	return target
+}
+
+// testToken is every test viewer's access token, and do carries it in the
+// viewer's cookie: what a browser does once it has opened the desktop's link.
+const testToken = "0123456789abcdef"
+
+func writeTestToken(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(path, []byte(testToken+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func do(t *testing.T, server *Server, method, target string, body any) *httptest.ResponseRecorder {
@@ -49,7 +72,8 @@ func do(t *testing.T, server *Server, method, target string, body any) *httptest
 		}
 		reader = strings.NewReader(string(encoded))
 	}
-	request := httptest.NewRequestWithContext(t.Context(), method, target, reader)
+	request := httptest.NewRequestWithContext(t.Context(), method, viewerURL(target), reader)
+	request.AddCookie(&http.Cookie{Name: cookieName(testToken), Value: cookieValue(testToken)})
 	recorder := httptest.NewRecorder()
 	server.ServeHTTP(recorder, request)
 	return recorder
@@ -940,6 +964,7 @@ func TestViewerRejectsCrossOriginClipboardAndVNC(t *testing.T) {
 			request := httptest.NewRequestWithContext(t.Context(), test.method, "http://"+addresses.host+test.path, strings.NewReader("{}"))
 			request.Header.Set("Origin", addresses.origin)
 			request.Header.Set("Content-Type", "application/json")
+			request.AddCookie(&http.Cookie{Name: cookieName(testToken), Value: cookieValue(testToken)})
 			recorder := httptest.NewRecorder()
 			server.ServeHTTP(recorder, request)
 			if recorder.Code != http.StatusForbidden {
@@ -950,6 +975,7 @@ func TestViewerRejectsCrossOriginClipboardAndVNC(t *testing.T) {
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://other.example/api/clipboard", strings.NewReader("{}"))
 	request.Header.Set("Origin", "http://other.example")
 	request.Header.Set("Content-Type", "application/json")
+	request.AddCookie(&http.Cookie{Name: cookieName(testToken), Value: cookieValue(testToken)})
 	recorder := httptest.NewRecorder()
 	server.ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusForbidden {

@@ -148,6 +148,9 @@ func sandboxService(in services.Service) sandboxapi.SandboxService {
 	if in.Error != "" {
 		out.Error = sandboxapi.NewOptString(in.Error)
 	}
+	if in.AccessToken != "" {
+		out.AccessToken = sandboxapi.NewOptString(in.AccessToken)
+	}
 	return out
 }
 

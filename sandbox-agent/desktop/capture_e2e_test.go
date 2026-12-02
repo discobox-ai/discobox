@@ -16,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/discobox-ai/discobox/pkg/sandboxservices"
 )
 
 // What a note is saved with, drawn by a real browser and checked as bytes.
@@ -90,6 +92,9 @@ func TestTheCapturesABrowserDrawsAreTheBytesTheStoreKeeps(t *testing.T) {
 	// — the same two things the real page does.
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /__harness/{$}", func(w http.ResponseWriter, _ *http.Request) {
+		// The cookie a browser holds once it has opened the desktop's link,
+		// which the viewer's routes require.
+		http.SetCookie(w, &http.Cookie{Name: cookieName(testToken), Value: cookieValue(testToken), Path: "/"})
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprintf(w, harnessPage, frameW, frameH, regionX, regionY, regionW, regionH)
 	})
@@ -428,6 +433,7 @@ func TestThePageBootsInABrowser(t *testing.T) {
 		NoVNCDir:    novnc,
 		Display:     ":91",
 		ScaleEnvDir: filepath.Join(t.TempDir(), "scale-env"),
+		TokenPath:   writeTestToken(t),
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -445,7 +451,10 @@ func TestThePageBootsInABrowser(t *testing.T) {
 	})))
 	defer origin.Close()
 
-	browser.open(t, origin.URL+"/")
+	// Opened the way the console opens it, with the token in the link: the
+	// page boots only if the browser takes the cookie the link is traded for
+	// and sends it with the page's own requests.
+	browser.open(t, origin.URL+"/?"+sandboxservices.DesktopTokenParam+"="+testToken)
 
 	await(t, browser, booted, "the page never asked for /api/session; its modules did not load or it threw on the way up")
 }

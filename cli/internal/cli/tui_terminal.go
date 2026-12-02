@@ -169,6 +169,7 @@ func tuiService(service apimodel.SandboxService) tui.Service {
 		ExecID:      service.ExecId.Or(""),
 		StartedAt:   service.StartedAt.Or(time.Time{}),
 		Error:       terminalSafe(service.Error.Or("")),
+		AccessToken: service.AccessToken.Or(""),
 	}
 	if code, ok := service.ExitCode.Get(); ok {
 		exit := int(code)

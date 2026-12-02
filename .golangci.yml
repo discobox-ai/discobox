@@ -83,6 +83,12 @@ linters:
         text: "G306:"
         linters:
           - gosec
+      # A test builds the cookie a client sends, whose attributes a request
+      # never carries.
+      - path: _test\.go
+        text: "G124:"
+        linters:
+          - gosec
 
 formatters:
   enable:

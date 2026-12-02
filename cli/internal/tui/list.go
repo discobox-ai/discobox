@@ -1718,13 +1718,21 @@ func tagsField(st *styles, s Sandbox) paneHeaderField {
 // forwarded ports: an offer to open a desktop that cannot be reached is worse
 // than not offering. The label is the declaration's own name, so the sandbox
 // says what to call it.
-func desktopField(st *styles, s Sandbox, forwarded map[portKey]int) paneHeaderField {
+//
+// The link carries the desktop's access token, which the box reports on its
+// service listing: the desktop is a shell in the box and its forwarded port is
+// open to every program on this machine, so the viewer refuses a request that
+// does not have it. Until the listing has answered there is no link, for the
+// same reason as no forward: the link would open a refusal. A listing that
+// gives no token is a box whose agent predates it, whose desktop opens without
+// one, and its link carries none.
+func desktopField(st *styles, s Sandbox, forwarded map[portKey]int, access desktopAccess) paneHeaderField {
 	for _, port := range s.Ports {
 		if port.ServiceID != sandboxservices.DesktopID {
 			continue
 		}
 		local, ok := forwarded[port.key()]
-		if !ok {
+		if !ok || !access.listed {
 			return paneHeaderField{}
 		}
 		scheme, web := portScheme(port.Protocol)
@@ -1735,9 +1743,18 @@ func desktopField(st *styles, s Sandbox, forwarded map[portKey]int) paneHeaderFi
 		if label == "" {
 			label = "Desktop"
 		}
-		return paneHeaderField{spans: []headerSpan{linkSpan(st, label, scheme+"://localhost:"+itoa(local))}}
+		link := sandboxservices.DesktopURL(scheme, "localhost", local, access.token)
+		return paneHeaderField{spans: []headerSpan{linkSpan(st, label, link)}}
 	}
 	return paneHeaderField{}
+}
+
+// desktopAccess is what the box's service listing said of its desktop: whether
+// it has answered, and the access token it reported, empty for a desktop that
+// reported none.
+type desktopAccess struct {
+	listed bool
+	token  string
 }
 
 // portEntry is one port in its group: the number on its own, or `local->remote`

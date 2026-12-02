@@ -1956,6 +1956,13 @@ instead (below).
 - A port a service declares (ADR 0076) is printed with the service's name and
   id. The declaration can arrive after the port is bound, so a bound port whose
   service changes emits its own event (`Renamed`) rather than staying unnamed.
+- A forward is open to every program on this machine, so the desktop
+  (`sandboxservices.DesktopID`), a shell in the box, refuses a request without
+  its access token (`sandbox-agent/desktop/DESIGN.md`). When its port binds,
+  `proxy` reads the token from the box's service listing and prints the link
+  that carries it (`proxyDesktopLink`, built by `sandboxservices.DesktopURL`,
+  as the console's is). A box that reports no token, one whose agent predates
+  it, gets a link without one.
 - `--port` narrows the set to the ports named — `8080`, `8080/tcp`, or
   `5353/udp` — and forwards them whether or not the listing mentions them yet.
   Naming a port asserts it is there, and the report is a poll behind

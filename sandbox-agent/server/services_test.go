@@ -52,3 +52,16 @@ func TestServiceReportsEachDeclaredPortWithItsProtocol(t *testing.T) {
 		}
 	}
 }
+
+// A service's access token goes out on the wire as accessToken, and a service
+// with none carries no field at all.
+func TestServiceCarriesItsAccessToken(t *testing.T) {
+	with := sandboxService(services.Service{Definition: services.Definition{ID: "ai.discobox.desktop", Name: "Desktop"}, AccessToken: "secret"})
+	if got := with.AccessToken.Or(""); got != "secret" {
+		t.Errorf("accessToken = %q, want secret", got)
+	}
+	without := sandboxService(services.Service{Definition: services.Definition{ID: "api", Name: "API"}})
+	if _, ok := without.AccessToken.Get(); ok {
+		t.Error("a service with no token carried an accessToken")
+	}
+}

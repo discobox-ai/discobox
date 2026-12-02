@@ -12,6 +12,7 @@ import (
 	"charm.land/lipgloss/v2"
 
 	"github.com/discobox-ai/discobox/pkg/programstatus"
+	"github.com/discobox-ai/discobox/pkg/sandboxservices"
 	"github.com/discobox-ai/discobox/termpane"
 )
 
@@ -128,6 +129,9 @@ type workspace struct {
 	// listings overlap, so no one answer is proof the kill has landed. See
 	// endPane.
 	ending map[string]bool
+	// desktop is what the box's service listing said of its desktop, which
+	// the desktop link is drawn from (desktopField).
+	desktop desktopAccess
 	// forward holds the workspace's port forward: the local ports standing in
 	// for what the discobox is serving, which the header draws as arrows. It
 	// lives as long as the attach, parked or not, and closes with the
@@ -550,8 +554,12 @@ func (m *Model) workspaceServices(msg workspaceServicesMsg) tea.Cmd {
 	}
 	declared := make(map[string]bool, len(msg.services))
 	var cmds []tea.Cmd
+	m.desktop = desktopAccess{listed: true}
 	for i, service := range msg.services {
 		declared[service.ID] = true
+		if service.ID == sandboxservices.DesktopID {
+			m.desktop.token = service.AccessToken
+		}
 		paneID := servicePaneID(service.ID)
 		existing := m.paneByExec(paneID)
 		if !service.paneWorthy() {

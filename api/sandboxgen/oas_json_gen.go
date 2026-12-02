@@ -14445,6 +14445,12 @@ func (s *SandboxService) Encode(e *jx.Encoder) {
 // encodeFields encodes fields.
 func (s *SandboxService) encodeFields(e *jx.Encoder) {
 	{
+		if s.AccessToken.Set {
+			e.FieldStart("accessToken")
+			s.AccessToken.Encode(e)
+		}
+	}
+	{
 		if s.DeclaredPorts != nil {
 			e.FieldStart("declaredPorts")
 			e.ArrStart()
@@ -14544,23 +14550,24 @@ func (s *SandboxService) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSandboxService = [16]string{
-	0:  "declaredPorts",
-	1:  "description",
-	2:  "error",
-	3:  "execId",
-	4:  "exitCode",
-	5:  "exitedAt",
-	6:  "fileName",
-	7:  "id",
-	8:  "name",
-	9:  "observedAt",
-	10: "path",
-	11: "pid",
-	12: "ports",
-	13: "problem",
-	14: "startedAt",
-	15: "status",
+var jsonFieldsNameOfSandboxService = [17]string{
+	0:  "accessToken",
+	1:  "declaredPorts",
+	2:  "description",
+	3:  "error",
+	4:  "execId",
+	5:  "exitCode",
+	6:  "exitedAt",
+	7:  "fileName",
+	8:  "id",
+	9:  "name",
+	10: "observedAt",
+	11: "path",
+	12: "pid",
+	13: "ports",
+	14: "problem",
+	15: "startedAt",
+	16: "status",
 }
 
 // Decode decodes SandboxService from json.
@@ -14568,10 +14575,20 @@ func (s *SandboxService) Decode(d *jx.Decoder) error {
 	if s == nil {
 		return errors.New("invalid: unable to decode SandboxService to nil")
 	}
-	var requiredBitSet [2]uint8
+	var requiredBitSet [3]uint8
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
+		case "accessToken":
+			if err := func() error {
+				s.AccessToken.Reset()
+				if err := s.AccessToken.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"accessToken\"")
+			}
 		case "declaredPorts":
 			if err := func() error {
 				s.DeclaredPorts = make([]SandboxServicePort, 0)
@@ -14650,7 +14667,7 @@ func (s *SandboxService) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"fileName\"")
 			}
 		case "id":
-			requiredBitSet[0] |= 1 << 7
+			requiredBitSet[1] |= 1 << 0
 			if err := func() error {
 				v, err := d.Str()
 				s.ID = string(v)
@@ -14662,7 +14679,7 @@ func (s *SandboxService) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"id\"")
 			}
 		case "name":
-			requiredBitSet[1] |= 1 << 0
+			requiredBitSet[1] |= 1 << 1
 			if err := func() error {
 				v, err := d.Str()
 				s.Name = string(v)
@@ -14743,7 +14760,7 @@ func (s *SandboxService) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"startedAt\"")
 			}
 		case "status":
-			requiredBitSet[1] |= 1 << 7
+			requiredBitSet[2] |= 1 << 0
 			if err := func() error {
 				if err := s.Status.Decode(d); err != nil {
 					return err
@@ -14761,9 +14778,10 @@ func (s *SandboxService) Decode(d *jx.Decoder) error {
 	}
 	// Validate required fields.
 	var failures []validate.FieldError
-	for i, mask := range [2]uint8{
-		0b10000000,
-		0b10000001,
+	for i, mask := range [3]uint8{
+		0b00000000,
+		0b00000011,
+		0b00000001,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.

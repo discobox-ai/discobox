@@ -8151,6 +8151,14 @@ func (s *SandboxRuntimeConfigSource) SetTarget(val OptString) {
 // of the exec running it.
 // Ref: #/components/schemas/SandboxService
 type SandboxService struct {
+	// The secret a person's browser has to present to the page this service
+	// serves, for a service that refuses requests without one. A client opening
+	// the service puts it in the link, as the token query parameter. Only the
+	// sandbox's desktop (ai.discobox.desktop) has one: the desktop is a shell in
+	// the sandbox, and its port is forwarded to the attached machine's loopback,
+	// where any program there could otherwise open it. It is made anew each time
+	// the discobox boots.
+	AccessToken OptString `json:"accessToken"`
 	// Ports the declaration says this service serves, in the order it names them, each with its protocol.
 	//  A TCP port and a UDP port with the same number are two entries. A declared port is reported and
 	// forwarded whether or not anything observable is listening on it - it exists for the ports
@@ -8197,6 +8205,11 @@ type SandboxService struct {
 	// process that ended by itself successfully. Nothing is restarted
 	// automatically.
 	Status SandboxServiceStatus `json:"status"`
+}
+
+// GetAccessToken returns the value of AccessToken.
+func (s *SandboxService) GetAccessToken() OptString {
+	return s.AccessToken
 }
 
 // GetDeclaredPorts returns the value of DeclaredPorts.
@@ -8277,6 +8290,11 @@ func (s *SandboxService) GetStartedAt() OptDateTime {
 // GetStatus returns the value of Status.
 func (s *SandboxService) GetStatus() SandboxServiceStatus {
 	return s.Status
+}
+
+// SetAccessToken sets the value of AccessToken.
+func (s *SandboxService) SetAccessToken(val OptString) {
+	s.AccessToken = val
 }
 
 // SetDeclaredPorts sets the value of DeclaredPorts.

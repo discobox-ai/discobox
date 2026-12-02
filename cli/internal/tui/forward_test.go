@@ -143,13 +143,29 @@ func desktopSandboxes() []Sandbox {
 	return sandboxes
 }
 
+// desktopToken is the access token desktopSource's box reports for its
+// desktop, and desktopURL the link the header opens it with.
+const (
+	desktopToken = "t0k/en+"
+	desktopURL   = "http://localhost:6901/?token=t0k%2Fen%2B"
+)
+
+// desktopSource is a source over desktopSandboxes whose box reports its
+// desktop on the service listing, with the access token the link carries. The
+// desktop declares nothing to run, so it is listed stopped and has no tab.
+func desktopSource() *fakeSource {
+	ds := newFakeSource(desktopSandboxes()...)
+	ds.services = []Service{{ID: sandboxservices.DesktopID, Name: "Desktop", Status: "stopped", AccessToken: desktopToken}}
+	return ds
+}
+
 // A header link is a link to the terminal — Ctrl-click follows the OSC 8 — but
 // the gesture people actually make at one is a plain click, and that opens it
 // too, through whatever this machine opens URLs with.
 func TestClickingAHeaderLinkOpensIt(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		ds := newFakeSource(desktopSandboxes()...)
+		ds := desktopSource()
 		d, m, _ := openWorkspace(t, ds, "enter")
 		d.wait("the forward", func() bool { return m.forward != nil })
 		// Wide enough that the header beside the tree has room for every link.
@@ -168,7 +184,7 @@ func TestClickingAHeaderLinkOpensIt(t *testing.T) {
 
 		x, y := at(t, m, "Desktop")
 		tap(t, m, x, y)
-		if got := <-opened; got != "http://localhost:6901" {
+		if got := <-opened; got != desktopURL {
 			t.Errorf("clicking the desktop opened %q, want the local end of its forward", got)
 		}
 
@@ -194,7 +210,7 @@ func TestClickingAHeaderLinkOpensIt(t *testing.T) {
 		// meant: the page opens once.
 		x, y = at(t, m, "Desktop")
 		doublePress(t, m, x, y)
-		if got := <-opened; got != "http://localhost:6901" {
+		if got := <-opened; got != desktopURL {
 			t.Errorf("double-clicking the desktop opened %q first, want the local end of its forward", got)
 		}
 		select {
@@ -223,7 +239,7 @@ func TestClickingAHeaderLinkOpensIt(t *testing.T) {
 func TestAHeaderLinkLightsUnderThePointer(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		ds := newFakeSource(desktopSandboxes()...)
+		ds := desktopSource()
 		d, m, _ := openWorkspace(t, ds, "enter")
 		d.wait("the forward", func() bool { return m.forward != nil })
 		// The frame is rebuilt with color on, so what a real terminal is sent is
@@ -236,13 +252,13 @@ func TestAHeaderLinkLightsUnderThePointer(t *testing.T) {
 		x, y := at(t, m, "Desktop")
 		send(t, m, tea.MouseMotionMsg{X: x, Y: y, Button: tea.MouseNone})
 
-		live := hyperlink("http://localhost:6901", m.st.hover.Render("Desktop"))
+		live := hyperlink(desktopURL, m.st.hover.Render("Desktop"))
 		if raw := rawFrame(m); !strings.Contains(raw, live) {
 			t.Errorf("the pointer on the desktop link did not light it:\n%q", raw)
 		}
 		// Lit or not, it stays a link: the OSC 8 is what a Ctrl-click follows, and
 		// losing it under the pointer would take that away exactly there.
-		if raw := rawFrame(m); !strings.Contains(raw, "http://localhost:6901") {
+		if raw := rawFrame(m); !strings.Contains(raw, desktopURL) {
 			t.Errorf("the lit link lost its OSC 8:\n%q", raw)
 		}
 

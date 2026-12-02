@@ -4893,6 +4893,12 @@ appear, and the command prints every bind and every connection it forwards. A
 port a service under .discobox/services declares is printed with that service's
 name and id, so the list says what each port is.
 
+The discobox's desktop is forwarded like any other port, but it only opens
+with its access key, which the discobox makes anew each time it boots. Once
+the desktop's port is bound the command prints the link that opens it, key
+included. Anyone who has that link can use the desktop, so share it as you
+would a password.
+
 Only ports the discobox's user holds are found on their own. A port held by
 root — a server started with sudo, a nested Docker container's published port,
 a systemd unit — is not reported, so it is forwarded only once a service under

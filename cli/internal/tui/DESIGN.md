@@ -872,6 +872,18 @@ The link is drawn only when the forward has bound it, the same rule
 `portEntry` follows: an offer to open something unreachable is worse than no
 offer.
 
+**The link carries the desktop's access token** (`?token=`, query-escaped).
+The forward is open to every program on this machine, and the desktop is a
+shell in the box, so the viewer refuses a request without the token (see
+`sandbox-agent/desktop/DESIGN.md`). The box reports the token as
+`accessToken` on the desktop's service. The workspace already polls that
+listing, so `workspaceServices` keeps what it said as `desktopAccess`. Until
+the listing has answered, no link is drawn: a link without the token opens a
+refusal. A listing with no token is a box whose agent predates it, whose
+desktop opens without one, and its link carries none. The token is never
+drawn, only sent inside the URL (`sandboxservices.DesktopURL`, which
+`discobox proxy` builds its link with too).
+
 ## A row's tags in the tree are a line of their own
 
 The tree's column is too narrow to share: beside the name a row's tags only

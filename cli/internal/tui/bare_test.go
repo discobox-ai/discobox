@@ -164,7 +164,7 @@ func TestABareAttachSaysItsMessageOnTheStatusLine(t *testing.T) {
 func TestABareAttachCentersItsLinks(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		ds := newFakeSource(desktopSandboxes()...)
+		ds := desktopSource()
 		d, m, _ := openBare(t, ds)
 		d.wait("the forward", func() bool { return m.forward != nil })
 		ds.forward.bind(Binding{Port: 6900, Local: 6901})

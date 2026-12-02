@@ -30019,6 +30019,14 @@ func (s *SandboxSecretInput) SetValue(val string) {
 // of the exec running it.
 // Ref: #/components/schemas/SandboxService
 type SandboxService struct {
+	// The secret a person's browser has to present to the page this service
+	// serves, for a service that refuses requests without one. A client opening
+	// the service puts it in the link, as the token query parameter. Only the
+	// sandbox's desktop (ai.discobox.desktop) has one: the desktop is a shell in
+	// the sandbox, and its port is forwarded to the attached machine's loopback,
+	// where any program there could otherwise open it. It is made anew each time
+	// the discobox boots.
+	AccessToken OptString `json:"accessToken"`
 	// Set only when this was answered from the discobox's last inventory rather than by the discobox,
 	// which was not running - when the discobox posted it (ADR 26-10-11-657). Absent from a live answer.
 	ObservedAt OptDateTime `json:"observedAt"`
@@ -30065,6 +30073,11 @@ type SandboxService struct {
 	ExitedAt  OptDateTime `json:"exitedAt"`
 	// Why the last run failed, when it did.
 	Error OptString `json:"error"`
+}
+
+// GetAccessToken returns the value of AccessToken.
+func (s *SandboxService) GetAccessToken() OptString {
+	return s.AccessToken
 }
 
 // GetObservedAt returns the value of ObservedAt.
@@ -30145,6 +30158,11 @@ func (s *SandboxService) GetExitedAt() OptDateTime {
 // GetError returns the value of Error.
 func (s *SandboxService) GetError() OptString {
 	return s.Error
+}
+
+// SetAccessToken sets the value of AccessToken.
+func (s *SandboxService) SetAccessToken(val OptString) {
+	s.AccessToken = val
 }
 
 // SetObservedAt sets the value of ObservedAt.

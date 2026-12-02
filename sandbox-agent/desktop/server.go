@@ -77,6 +77,9 @@ type Config struct {
 	// NoVNCDir and BrandDir are served read-only as /novnc/ and /brand/.
 	NoVNCDir string
 	BrandDir string
+	// TokenPath is the file holding the access token every request has to
+	// carry. See token.go.
+	TokenPath string
 }
 
 func (c *Config) applyDefaults() {
@@ -104,6 +107,9 @@ func (c *Config) applyDefaults() {
 	if c.BrandDir == "" {
 		c.BrandDir = DefaultBrandDir
 	}
+	if c.TokenPath == "" {
+		c.TokenPath = TokenPath
+	}
 }
 
 // Server is the desktop viewer: a branded page, the noVNC client it loads, a
@@ -120,6 +126,11 @@ type Server struct {
 	brand      http.Handler
 	prompt     string
 	handler    http.Handler
+
+	tokenPath string
+	// tokenMu guards token, which is read from tokenPath on first use.
+	tokenMu sync.Mutex
+	token   string
 
 	// releaseOnce guards the readiness notification, which lets the desktop
 	// session start. It fires exactly once, whatever gets there first.
@@ -199,6 +210,7 @@ func New(log *slog.Logger, cfg Config) (*Server, error) {
 		novnc:      http.StripPrefix("/novnc/", http.FileServer(http.Dir(cfg.NoVNCDir))),
 		brand:      http.StripPrefix("/brand/", http.FileServer(http.Dir(cfg.BrandDir))),
 		prompt:     prompt(store.MarkdownPath()),
+		tokenPath:  cfg.TokenPath,
 	}
 	s.handler = s.routes()
 	return s, nil
@@ -234,7 +246,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/feedback", s.serveFeedbackCreate)
 	mux.HandleFunc("PATCH /api/feedback/{id}", s.serveFeedbackUpdate)
 	mux.HandleFunc("DELETE /api/feedback/{id}", s.serveFeedbackDelete)
-	return mux
+	return s.requireToken(mux)
 }
 
 // ServeHTTP lets the server be mounted directly, which the tests do.
