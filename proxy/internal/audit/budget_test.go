@@ -225,7 +225,7 @@ func TestBudgetCutsAStreamOnAFrameBoundary(t *testing.T) {
 	// Deep enough that no chunk below is dropped.
 	recorder.ConfigureStreamSpool(filepath.Join(dir, "streams"), 64)
 
-	record, session, err := recorder.BeginUpgradeStream("sbx-1", "opaque", "")
+	record, session, err := recorder.BeginUpgradeStream("sbx-1", "opaque", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

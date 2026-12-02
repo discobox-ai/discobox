@@ -647,7 +647,7 @@ func (h *httpProxy) setupHandlers() {
 				attribute.String("proxy.http.upgrade_type", auditProtocol),
 				attribute.Int("http.response.status_code", resp.StatusCode),
 			)
-			streamRecord, stream, err := h.audit.BeginUpgradeStream(meta.client.ID, captureProtocol, strings.Join(resp.Header.Values("Sec-WebSocket-Extensions"), ","))
+			streamRecord, stream, err := h.audit.BeginUpgradeStream(meta.client.ID, captureProtocol, strings.Join(resp.Header.Values("Sec-WebSocket-Extensions"), ","), usageFormatOf(h.audit, ctx.Req, meta, true))
 			if err != nil {
 				meta.cacheError = err.Error()
 				recordSpanError(meta.span, err)
@@ -777,6 +777,13 @@ func (h *httpProxy) auditEvent(req *http.Request, resp *http.Response, meta *req
 		RequestBodyBytes:     requestBodyBytes,
 		RequestBodyError:     requestBodyError,
 	}
+}
+
+// usageFormat is the usage format the client's routes give a request, as the
+// client sent it: a gateway's rewrite is the copy roundTrip sends, never req
+// (ADR 26-12-01-953 §3).
+func usageFormatOf(recorder *audit.Recorder, req *http.Request, meta *requestMeta, upgrade bool) string {
+	return recorder.UsageFormat(meta.client.ID, req.Method, req.Host, meta.url(req), upgrade)
 }
 
 // swapSecrets substitutes sentinel placeholder credentials in req for their
@@ -1716,6 +1723,7 @@ func (s *upgradedResponseStream) auditEvent(duration time.Duration) audit.HTTPEv
 		RequestBodyError:     requestBodyError,
 		Upgrade:              true,
 		UpgradeType:          s.upgradeType,
+		UsageFormat:          usageFormatOf(s.audit, s.req, s.meta, true),
 		UpgradeC2SBytes:      s.c2sBytes.Load(),
 		UpgradeS2CBytes:      s.s2cBytes.Load(),
 	}
@@ -1840,6 +1848,14 @@ func (s *responseStream) finish(aborted bool, readErr error) {
 			}
 			cacheSpan.End()
 		}
+		// A model response's body is read for its usage once its row is
+		// written; the hold keeps the spool budget off it until then, and is
+		// taken before its spool closes so no budget pass falls between
+		// (ADR 26-12-01-953 §2).
+		usageFormat := usageFormatOf(s.audit, s.req, s.meta, false)
+		if usageFormat != "" && s.bodyRecord != nil {
+			s.audit.HoldForUsage(s.bodyRecord.File)
+		}
 		responseBodyFile, responseBodyFormat, responseBodyBytes, responseBodyError := s.responseBodyMetadata(cacheStored)
 		responseBodyError = mergeResponseBodyError(responseBodyError, readErr)
 		requestBodyFile, requestBodyFormat, requestBodyBytes, requestBodyError := s.meta.requestBodyMetadata()
@@ -1876,6 +1892,7 @@ func (s *responseStream) finish(aborted bool, readErr error) {
 			ResponseBodyFormat:   responseBodyFormat,
 			ResponseBodyBytes:    responseBodyBytes,
 			ResponseBodyError:    responseBodyError,
+			UsageFormat:          usageFormat,
 		}
 		s.audit.RecordHTTP(event)
 		s.meta.span.SetAttributes(attribute.Int("http.response.status_code", s.status), attribute.Bool("proxy.cache.stored", cacheStored))

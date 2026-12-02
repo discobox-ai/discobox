@@ -72,6 +72,14 @@ func (r *Recorder) Sweep(ctx context.Context, cutoff time.Time) (SweepResult, er
 			errs = append(errs, fmt.Errorf("delete expired dns audit rows: %w", res.Error))
 		}
 		result.DNSRows = res.RowsAffected
+		// A WebSocket response's row goes by age as an exchange's does; the
+		// rollup outlives both (ADR 26-12-01-953 §5).
+		if err := db.Where("created_at < ?", cutoff).Delete(&WebSocketResponse{}).Error; err != nil {
+			errs = append(errs, fmt.Errorf("delete expired websocket response rows: %w", err))
+		}
+		if err := db.Where("observed_at < ?", cutoff).Delete(&PlanObservation{}).Error; err != nil {
+			errs = append(errs, fmt.Errorf("delete expired plan observations: %w", err))
+		}
 	}
 	for _, dir := range []string{r.streamDir, r.bodyDir} {
 		files, bytes, err := r.sweepSpoolDir(ctx, dir, cutoff)
