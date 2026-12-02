@@ -120,7 +120,11 @@ reconcilers the service needs. `NewApp` then applies the setters, calls
    this run whether or not the release moved; the upgrade watch goes on it.
 4. Starts the pool bootstrap-token cleanup owned by `pools.ControlPlane`, and
    the asset service (`assets.Service.Start`): its hourly removal by
-   reference, and resolving the release's bundle references.
+   reference, and resolving the release's bundle references. Then pinning
+   the sandboxes from before bundles (`StartPinningUndelivered`), and the
+   host memory watch (`pools.Service.WatchHostMemory`, ADR 26-12-02-595),
+   which keeps every local pool VM's pool carrying whether the server's own
+   machine is critically short of memory. Both end with `ctx`.
 5. Runs `providers.Service.EnsureExistingSandboxProviderInstances`, resolving
    every enabled provider instance. An instance that does not resolve is
    logged and its pools marked for retry; only a store error stops the engine

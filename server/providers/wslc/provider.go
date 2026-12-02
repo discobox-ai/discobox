@@ -209,8 +209,9 @@ func Definition() sandbox.ProviderDefinition {
 		// Each pool VM is sized from the pool's own size first (see vmsize).
 		// Every box of a pool is a container in its VM, so no box is larger
 		// than the VM a pool size sets.
-		SizeFields:    dockerworker.SizeFields(),
-		BoxesInPoolVM: true,
+		SizeFields:         dockerworker.SizeFields(),
+		BoxesInPoolVM:      true,
+		PoolVMOnServerHost: true,
 		ConfigFields: append([]sandbox.ProviderConfigField{
 			{Key: "sandboxBaseImage", Label: "Sandbox Base Image", Type: "string", Placeholder: dockerworker.DefaultSandboxBaseImage, Description: "Sandbox base image that every sandbox runs with its platform delivered, and the pool's own container runs provisioned as a pool.", Advanced: true},
 			{Key: "cpuCount", Label: "VM vCPUs", Type: "number", Placeholder: strconv.Itoa(vmsize.Host().VCPUs), Description: "Defaults to every host CPU. A pool's own cpuVcpus overrides it for that pool."},

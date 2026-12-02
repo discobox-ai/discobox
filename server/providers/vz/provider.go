@@ -354,8 +354,9 @@ func Definition() sandbox.ProviderDefinition {
 		// Each pool VM is sized from the pool's own size first (see vmsize).
 		// Every box of a pool is a container in its VM, so no box is larger
 		// than the VM a pool size sets.
-		SizeFields:    dockerworker.SizeFields(),
-		BoxesInPoolVM: true,
+		SizeFields:         dockerworker.SizeFields(),
+		BoxesInPoolVM:      true,
+		PoolVMOnServerHost: true,
 		ConfigFields: append([]sandbox.ProviderConfigField{
 			{Key: "guestImage", Label: "Guest Image", Type: "string", Placeholder: DefaultGuestImage, Description: "Published guest image carrying the kernel, initrd, and root filesystem.", Advanced: true},
 			{Key: "guestImageDir", Label: "Guest Artifact Directory", Type: "string", Description: "Boot these artifacts instead of the published image, and fail if they are missing.", Advanced: true},
