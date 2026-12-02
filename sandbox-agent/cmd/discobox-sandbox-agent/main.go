@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"syscall"
 	"time"
 
@@ -519,7 +520,42 @@ func runDesktopPrepareSession(args []string) int {
 	return 0
 }
 
+// shimGCPercent and shimMemoryLimit are the exec-shim's garbage collector
+// settings. A shim lives as long as its command, idle most of that time, and
+// keeps the heap a burst of output (a build, a test run) grew it to, up to
+// twice its live heap at Go's default GOGC=100. Measured, a TTY shim flooded
+// with output holds ~11 MB live and settles at ~25 MB; at GOGC=50 it settles
+// at ~20 MB, for ~7% more CPU while the burst lasts.
+//
+// GOGC scales with the live heap. A fixed limit near it does not: a shim
+// whose live heap neared a 16 MiB limit spent ~23 times the CPU collecting.
+// So the limit is only a soft backstop for an outlier, several times the
+// steady state, never the setting an ordinary shim collects by. What can
+// reach it is a heap that really is that large: the transcript's queue has no
+// cap (execs.AsyncLogger), and output streaming while a flush waits out a busy
+// sqlite (up to its flushTimeout) piles up there. The collector then runs back
+// to back, capped by the runtime at half the shim's CPU, until the flush
+// drains the queue; without the limit the same shim would keep that heap.
+const (
+	shimGCPercent   = 50
+	shimMemoryLimit = 64 << 20
+)
+
+// tuneShimGC sets shimGCPercent and shimMemoryLimit, each unless GOGC or
+// GOMEMLIMIT already set it. They are set in the process, not as the unit's
+// environment: the shim hands its own environment to the command it runs,
+// and a user's Go program must not inherit the shim's settings.
+func tuneShimGC() {
+	if _, set := os.LookupEnv("GOGC"); !set {
+		debug.SetGCPercent(shimGCPercent)
+	}
+	if _, set := os.LookupEnv("GOMEMLIMIT"); !set {
+		debug.SetMemoryLimit(shimMemoryLimit)
+	}
+}
+
 func runExecShim(args []string) int {
+	tuneShimGC()
 	parsed, err := execs.ParseShimArgs(args)
 	if err != nil {
 		slog.Error("parse exec shim arguments", "error", err)
