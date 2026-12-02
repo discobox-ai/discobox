@@ -41,11 +41,51 @@ import (
 type sandboxEdgeRecord struct {
 	PlacedAt time.Time `json:"placedAt"`
 	Expires  time.Time `json:"expires"`
+	// Refusals is how many credentials in a row were placed because the
+	// pool's agent reported its edge refusing the one before: zero after a
+	// placing for any other reason. It spaces the next such placing
+	// (refusalRenewAfter). Absent in a record from before it, which reads
+	// as zero.
+	Refusals int `json:"refusals,omitempty"`
 }
 
 // renewAt is when the credential is replaced: half its life.
 func (r sandboxEdgeRecord) renewAt() time.Time {
 	return halfLife(r.PlacedAt, r.Expires)
+}
+
+// sandboxEdgeRefusalRenewAfter is how long a credential is kept, refused or
+// not, when the one before it was not placed over a refusal.
+var sandboxEdgeRefusalRenewAfter = time.Minute
+
+// refusalRenewAfter is how long this credential is kept, refused or not:
+// sandboxEdgeRefusalRenewAfter, doubled for each refusal in a row that placed
+// it, up to half its life. Each placing mints a token the driver neither
+// keeps nor revokes until it expires, so an edge that refuses every new one
+// too, or a probe that misreads its edge, falls back to the half-life's rate
+// rather than minting one a minute.
+func (r sandboxEdgeRecord) refusalRenewAfter() time.Duration {
+	half := r.Expires.Sub(r.PlacedAt) / 2
+	after := sandboxEdgeRefusalRenewAfter
+	for range r.Refusals {
+		if after >= half {
+			break
+		}
+		after *= 2
+	}
+	return min(after, half)
+}
+
+// refused reports whether the pool's agent, in a status report still fresh,
+// says its edge refuses this credential, named by its expiry, and it has been
+// kept refusalRenewAfter (ADR 26-12-01-339 §4). A refusal of a credential
+// since replaced says nothing of this one.
+func (r sandboxEdgeRecord) refused(pool *model.Pool, now time.Time) bool {
+	if health := pool.Health(now); health != model.PoolHealthReady && health != model.PoolHealthNotReady {
+		return false
+	}
+	refusal, ok := pool.SandboxEdgeRefusal()
+	return ok && refusal.Expires.Equal(r.Expires) && now.Sub(r.PlacedAt) >= r.refusalRenewAfter()
 }
 
 func halfLife(from, expires time.Time) time.Time {
@@ -54,13 +94,14 @@ func halfLife(from, expires time.Time) time.Time {
 
 // ensureSandboxEdge mints the credential the pool's sandboxes reach its
 // listener with, a pool URL of its own, and places it, unless the one
-// recorded is still in its first half-life, or force (a repair, which places
-// everything again, so a file lost from the machine's disk is put back); and
-// records it. A driver whose
+// recorded is still in its first half-life and its edge is not reported
+// refusing it, or force (a repair, which places everything again, so a file
+// lost from the machine's disk is put back); and records it. A driver whose
 // URLs need none places nothing and keeps no record. A renewal that fails
-// keeps the pool on the credential it holds while that still works, and is
-// tried again on the next reconcile: a pool that works is never failed over a
-// credential it does not need yet.
+// keeps the pool on the credential it holds while unexpired, and is tried
+// again on the next reconcile: a pool that works is never failed over a
+// credential it does not need yet, and one whose edge refuses it gains
+// nothing by failing, which would only have it repaired.
 func (h *poolMachine) ensureSandboxEdge(ctx context.Context, pool *model.Pool, inst engine.Instance, guest machine.Guest, record *poolRuntimeState, force bool) error {
 	if !h.engine.Driver.Capabilities().URLs.Credential {
 		record.SandboxEdge = nil
@@ -68,8 +109,16 @@ func (h *poolMachine) ensureSandboxEdge(ctx context.Context, pool *model.Pool, i
 	}
 	now := time.Now()
 	current := record.SandboxEdge
-	if current != nil && now.Before(current.renewAt()) && !force {
+	refused := current != nil && current.refused(pool, now)
+	if current != nil && now.Before(current.renewAt()) && !force && !refused {
 		return nil
+	}
+	// A placing over a refusal counts the refusals in a row, which space
+	// the next; a placing for any other reason starts the count again.
+	refusals := 0
+	if refused && now.Before(current.renewAt()) && !force {
+		refusals = current.Refusals + 1
+		slog.WarnContext(ctx, "placing a new credential for the pool's sandboxes: its agent reports its edge refusing the one placed", "pool", pool.ID, "placed", current.PlacedAt, "expires", current.Expires, "refusalsInARow", refusals)
 	}
 	endpoint, err := h.engine.URL(ctx, inst, machine.URLPool)
 	if err == nil {
@@ -89,7 +138,7 @@ func (h *poolMachine) ensureSandboxEdge(ctx context.Context, pool *model.Pool, i
 		}
 		return fmt.Errorf("place the credential pool %s's sandboxes reach its listener with: %w", pool.ID, notReachable(err))
 	}
-	record.SandboxEdge = &sandboxEdgeRecord{PlacedAt: now, Expires: endpoint.Credential.Expires}
+	record.SandboxEdge = &sandboxEdgeRecord{PlacedAt: now, Expires: endpoint.Credential.Expires, Refusals: refusals}
 	return nil
 }
 

@@ -205,3 +205,10 @@
   is due (`ensureSandboxEdge`). A bare `Engine.URL` in `converge`, `placement`
   or a lease is a finding. Why: `placement` first called it twice a pass,
   minting two live 24-hour tokens a minute per pool and throwing both away.
+- Bound every early renewal of the sandboxes' credential the way the
+  half-life one is bounded: by something kept in the pool's record, backing
+  off to the half-life when the trigger persists (`refusalRenewAfter`). Why:
+  a renewal on the agent's reported refusal (ADR 26-12-01-339) first came
+  due every minute for as long as the report stood. An edge that refused
+  every new token, or a probe that misread its edge, would have minted about
+  1440 live 24-hour tokens per pool a day.

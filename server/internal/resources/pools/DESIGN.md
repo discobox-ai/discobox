@@ -449,7 +449,13 @@ The rule that keeps the split honest: **agent calls write facts and mark the
 pool dirty; the reconciler alone writes `State`, `ErrorMessage`, and
 `ObservedGeneration`** (ADR 0017 §10 — a report is an observation, never
 intent). A heartbeat from a pool the reconciler holds `registering` or
-`offline` marks it dirty for exactly this reason.
+`offline` marks it dirty for exactly this reason. So does one that newly
+carries a `sandboxEdge` refusal: one the report before did not carry for that
+credential, matched by its expiry (`newSandboxEdgeRefusal`). The reconcile it
+marks places a new credential for the pool's sandboxes, rather than the drift
+scan ([discovm](../../../providers/discovm/DESIGN.md),
+[ADR 26-12-01-339](../../../../docs/adr/26-12-01-339-a-pool-probes-its-edge-with-its-sandboxes-credential-and-a-refusal-is-renewed-and-shown.md)
+§4).
 
 Two rules follow from it:
 

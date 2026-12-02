@@ -394,9 +394,10 @@ too, and the server holds two (`pooledge.go`, ADR 26-11-16-619 §2):
 - **The sandboxes'**, one token they all share: minted for them from the
   pool URL (`ensureSandboxEdge`), placed beside the bootstrap
   (`bundle.SandboxEdgeCredentialFile`) and recorded on the pool's row without
-  its token (`sandboxEdge`); replaced by half its life, or by a repair,
-  which places everything again; kept over a renewal
-  that fails while it still works. It is no part of the placement or its
+  its token (`sandboxEdge`); replaced by half its life, by a repair,
+  which places everything again, or as the pool's agent reports its edge
+  refusing it (below); kept over a renewal that fails while it is
+  unexpired. It is no part of the placement or its
   fingerprint: the agent reads it as it decides each sandbox's runtime-config
   document, so a renewal restarts nothing
   ([pool-agent](../../../pool-agent/DESIGN.md#the-hop)). This is how the
@@ -404,6 +405,19 @@ too, and the server holds two (`pooledge.go`, ADR 26-11-16-619 §2):
   token's life and renewal (owner, 2026-11-21): the bootstrap is read once at
   start and is in the placement's fingerprint, so a token renewed in it would
   restart the agent and proxy at every renewal.
+
+The agent probes its edge with the sandboxes' credential once a minute and
+reports the verdict as its `sandboxEdge` condition
+([pool-agent](../../../pool-agent/DESIGN.md#the-hop), ADR 26-12-01-339). The
+status intake marks the pool for a reconcile when a report newly carries a
+refusal (`newSandboxEdgeRefusal`), and `ensureSandboxEdge` replaces the
+credential when a fresh report says the edge refuses the one recorded, named by
+its expiry (`model.Pool.SandboxEdgeRefusal`), once it has been kept a minute,
+doubled for each refusal in a row that placed it (`Refusals` in the record),
+up to half its life: an edge that refuses every new credential falls back to
+the half-life's rate of minting. A placing for any other reason starts the
+count again. A report about a credential since replaced replaces nothing
+more.
 
 On such a driver each URL lookup mints a token, so the server reads a pool
 machine's URLs, the placement's included, through `serviceEndpoints`: held in
