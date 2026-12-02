@@ -411,3 +411,67 @@ func TestRequireExitDistinguishesCompletionFromDetach(t *testing.T) {
 		}
 	}
 }
+
+// An Error frame no handler takes is the stream failing, not the command
+// finishing: a session that requires the exit refuses it.
+func TestRequireExitRefusesAnUnhandledErrorFrame(t *testing.T) {
+	for _, required := range []bool{false, true} {
+		t.Run(fmt.Sprintf("required=%t", required), func(t *testing.T) {
+			conn, remote := newPipe(t)
+			go func() {
+				defer remote.Close()
+				_ = frame.Write(remote, frame.Error, []byte("attach failed"))
+			}()
+			session := New(Options{Conn: conn, Stdout: io.Discard, Stderr: io.Discard, RequireExit: required, Kind: "command"})
+			err := session.Run(context.Background())
+			if required != errors.Is(err, ErrNoExit) {
+				t.Fatalf("Run=%v, want ErrNoExit=%t", err, required)
+			}
+			if !required && err != nil {
+				t.Fatalf("Run=%v, want nil", err)
+			}
+		})
+	}
+}
+
+// The input finding the stream closed says nothing about whether the exit
+// came first: a session that requires the exit leaves that to the output
+// reader, which reports the exit when it came and the cut when it did not.
+func TestRequireExitWaitsForOutputWhenInputFindsTheStreamClosed(t *testing.T) {
+	for _, exited := range []bool{false, true} {
+		t.Run(fmt.Sprintf("exited=%t", exited), func(t *testing.T) {
+			conn, remote := newPipe(t)
+			inputDone := make(chan struct{})
+			go func() {
+				defer remote.Close()
+				<-inputDone
+				// Give Run the input's error before the output decides.
+				time.Sleep(20 * time.Millisecond)
+				_ = frame.Write(remote, frame.Stdout, []byte("tick\n"))
+				if exited {
+					zero := int64(0)
+					payload, _ := frame.EncodeExit("exited", &zero, "")
+					_ = frame.Write(remote, frame.Exit, payload)
+				}
+			}()
+			var stdout strings.Builder
+			session := New(Options{
+				Conn: conn, Stdout: &stdout, Stderr: io.Discard, RequireExit: true, Kind: "command",
+				CopyInput: func(context.Context, *Session) error {
+					close(inputDone)
+					return net.ErrClosed
+				},
+			})
+			err := session.Run(context.Background())
+			if exited && err != nil {
+				t.Fatalf("Run=%v, want the exit's success", err)
+			}
+			if !exited && !errors.Is(err, ErrNoExit) {
+				t.Fatalf("Run=%v, want ErrNoExit", err)
+			}
+			if stdout.String() != "tick\n" {
+				t.Fatalf("stdout=%q, want the output sent before the end", stdout.String())
+			}
+		})
+	}
+}
