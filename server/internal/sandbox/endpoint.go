@@ -34,6 +34,16 @@ type EndpointPolicy struct {
 // wraps.
 var ErrEndpointRefused = errors.New("endpoint refused")
 
+// EndpointRule is CheckEndpoint's rule as the provider catalog states it,
+// after the description of each Privileged field (the providers service's
+// catalog): the provider's description says what the field names and in
+// which form (a URL or a HOST:PORT), and this says which of those values a
+// write may set (ADR 26-11-11-080 §3). It names no form, since each field
+// takes one only, and it speaks of a write: a value carried from the
+// server's own environment was never checked, and may be http. Change it
+// with CheckEndpoint.
+const EndpointRule = "A value set here must be reached over TLS, never http, at a public host unless the server's operator allows that host."
+
 // CheckEndpoint refuses an endpoint value a write sets: a URL that is not
 // https, or a HOST:PORT (which the driver reaches over TLS whatever it says),
 // whose host is, or resolves to, an address that is not public, unless the

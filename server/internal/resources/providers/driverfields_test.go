@@ -159,3 +159,31 @@ func TestAPrivilegedEndpointNeedsTheKeyAndTheEndpointPolicy(t *testing.T) {
 		t.Fatalf("a create naming a private endpoint = %v, want 400", err)
 	}
 }
+
+// The catalog states the endpoint policy after every Privileged field's
+// description, and only there: a write of the field is held to it whatever
+// the provider's own text says (ADR 26-11-11-080 §3).
+func TestTheCatalogStatesTheEndpointRuleOnPrivilegedFields(t *testing.T) {
+	svc, _, _ := newCatalogService(t, []resourceproviders.SandboxProviderCatalogItem{{
+		ID: "driverish", Name: "driverish",
+		ConfigFields: []sandbox.ProviderConfigField{
+			{Key: "driver.tokenUrl", Label: "Token URL", Type: "string", Privileged: true, Description: "Where the key is exchanged; it is sent the key."},
+			{Key: "driver.addr", Label: "Address", Type: "string", Privileged: true},
+			{Key: "driver.region", Label: "Region", Type: "string", Description: "The region."},
+		},
+	}})
+	items, err := svc.ListSandboxProviderCatalogItems(context.Background())
+	if err != nil || len(items) != 1 {
+		t.Fatalf("catalog = %v, %v", items, err)
+	}
+	want := map[string]string{
+		"driver.tokenUrl": "Where the key is exchanged; it is sent the key. " + sandbox.EndpointRule,
+		"driver.addr":     sandbox.EndpointRule,
+		"driver.region":   "The region.",
+	}
+	for _, field := range items[0].ConfigFields.Value {
+		if got := field.Description.Value; got != want[field.Key] {
+			t.Errorf("%s's description = %q, want %q", field.Key, got, want[field.Key])
+		}
+	}
+}

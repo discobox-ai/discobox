@@ -121,6 +121,10 @@ archil), sealed in the row as any secret field is. Every driver field is
 `Immutable` (§5); a `Privileged` one is an endpoint the key is sent to,
 `Advanced` and marked `Privileged`, which the providers service checks on
 the write that sets it and which needs the key in the same write (§§3–4).
+Its description is disco-vm's, which says what it names and in which form
+and never which values are taken; the providers service's catalog adds the
+rule its check holds a write to, so what disco-vm's own command line takes
+(`http` to loopback) is never offered.
 A field disco-vm adds shows up with no change here, but for a `Privileged`
 one, which `TestPrivilegedFieldsAreTheCheckedEndpoints` holds back. A field
 disco-vm marks `Required` must be set at creation. A boxd provider stored

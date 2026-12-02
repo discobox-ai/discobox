@@ -47,7 +47,7 @@ func TestConfigPaths(t *testing.T) {
 // An endpoint is public and over TLS, unless the operator allows it or it is
 // carried (ADR 26-11-11-080 §3).
 func TestCheckEndpoint(t *testing.T) {
-	policy := EndpointPolicy{Allowed: []string{"boxd.internal", "10.0.0.5:9443"}}
+	policy := EndpointPolicy{Allowed: []string{"boxd.internal", "10.0.0.5:9443", "127.0.0.1:18592", "localhost"}}
 	ctx := context.Background()
 	for _, tc := range []struct {
 		value   string
@@ -60,6 +60,10 @@ func TestCheckEndpoint(t *testing.T) {
 		{"10.0.0.5:9443", false, ""},
 		{"10.0.0.5:9444", false, "not a public address"},
 		{"http://203.0.113.9/token", false, "https"},
+		// The operator's list widens which hosts are taken, never the
+		// scheme: http to a loopback address it allows is still refused.
+		{"http://127.0.0.1:18592", false, "https"},
+		{"http://localhost:18592/token", false, "https"},
 		{"https://[::1]:8443/t", false, "not a public address"},
 		{"https://169.254.169.254/latest", false, "not a public address"},
 		{"https://100.64.1.1/t", false, "not a public address"},
