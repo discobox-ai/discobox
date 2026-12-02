@@ -100,6 +100,11 @@ walk rather than from now; "discobox admin pool resources" shows the shared
 figures and when that walk was. DISK is "-" until a walk has measured the
 discobox.
 
+A warning follows the list, on stderr, for each pool whose VM runs on a
+machine that is critically short of memory: the pool's discoboxes may stall,
+and its VM restart, until memory is freed. It goes about a minute after the
+shortage does.
+
 Every server is listed: the primary, and the ones "discobox admin remote"
 registered, with a SERVER column once there is more than one. A registered server that does
 not answer is left out, and says so on stderr.`,
@@ -160,7 +165,14 @@ not answer is left out, and says so on stderr.`,
 					serverOf[row.sandbox.ID] = row.server.name
 				}
 			}
-			return a.writeSandboxes(cmd, sandboxes, serverOf)
+			if err := a.writeSandboxes(cmd, sandboxes, serverOf); err != nil {
+				return err
+			}
+			// After the table, so it is the last thing read.
+			for _, warning := range hostMemoryWarnings(sandboxes, serverOf) {
+				note("%s", warning)
+			}
+			return nil
 		},
 	}
 	cmd.Flags().StringVar(&filter.parent, "parent", "", "Only list children of this discobox ID; me for the calling discobox")

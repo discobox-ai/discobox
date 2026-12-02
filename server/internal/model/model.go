@@ -768,6 +768,14 @@ const (
 	PoolHostKeySentinel = "sentinel"
 )
 
+// PoolHostMemoryPressure is the server's machine critically short of memory
+// while a pool's VM runs on it (ADR 26-12-02-595): the latest figures, and
+// since when.
+type PoolHostMemoryPressure struct {
+	Reason string    `json:"reason"`
+	Since  time.Time `json:"since"`
+}
+
 // Pool is the user-visible sharing boundary sandboxes are scheduled into,
 // and its own runtime host (ADR-0006).
 //
@@ -931,10 +939,18 @@ type Pool struct {
 	// as it was because what moved in it did not apply (ADR 26-12-08-241
 	// §1), written by the pool reconciler alone, with the write its pass
 	// ends with. A pass that settles without keeping the box clears it.
-	ApplyFailure      *PoolApplyFailure `gorm:"column:apply_failure;type:text;serializer:json" json:"applyFailure,omitempty" doc:"The in-place update of the pool's box that has failed on every reconcile since it began: the pool keeps running what it last provisioned. Absent once one applies."`
-	ResourceLifecycle `gorm:"embedded"`
-	RegisteredAt      *time.Time `gorm:"column:registered_at" json:"registeredAt,omitempty" doc:"Registration timestamp" format:"date-time"`
-	LastSeenAt        *time.Time `gorm:"column:last_seen_at;index" json:"lastSeenAt,omitempty" doc:"Last heartbeat timestamp" format:"date-time"`
+	ApplyFailure *PoolApplyFailure `gorm:"column:apply_failure;type:text;serializer:json" json:"applyFailure,omitempty" doc:"The in-place update of the pool's box that has failed on every reconcile since it began: the pool keeps running what it last provisioned. Absent once one applies."`
+	// HostMemoryPressure is the server's own machine being critically short
+	// of memory, on a pool whose provider runs its VM on that machine
+	// (ADR 26-12-02-595 §2). The server's host memory watch is its only
+	// writer (store.RecordHostMemoryPressure). The writers that save the
+	// whole row (EnrollPool, UpdatePoolStatus) read it under a row lock in
+	// the same transaction, as they do for every other telemetry column, so
+	// they write back what is there. Nil is no warning.
+	HostMemoryPressure *PoolHostMemoryPressure `gorm:"column:host_memory_pressure;type:text;serializer:json" json:"hostMemoryPressure,omitempty" doc:"The machine running the pool's VM, which is the server's own, is critically short of memory. Absent when it is not, and on a pool whose VM runs elsewhere."`
+	ResourceLifecycle  `gorm:"embedded"`
+	RegisteredAt       *time.Time `gorm:"column:registered_at" json:"registeredAt,omitempty" doc:"Registration timestamp" format:"date-time"`
+	LastSeenAt         *time.Time `gorm:"column:last_seen_at;index" json:"lastSeenAt,omitempty" doc:"Last heartbeat timestamp" format:"date-time"`
 
 	// PoolMachineAskedSize is AskedPoolMachineSize, on the pool's read alone
 	// and only where its provider declares the pool-machine size fields, so

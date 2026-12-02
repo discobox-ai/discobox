@@ -67,8 +67,17 @@ A provider declares that it runs each pool's VM on the server's own machine
 (`ProviderDefinition.PoolVMOnServerHost`: vz, libkrun, wslc). Every pool of
 such a provider carries `hostMemoryPressure: {reason, since}` while the
 machine is critical, and nothing once it clears. `since` is when the warning
-was raised; `reason` is the latest figures, in a sentence (`1.1 GiB of
-32 GiB available; swap 7.8 GiB used`).
+was raised; `reason` is the latest figures, each whole, joined by `; `
+(`1.1 GiB of 32 GiB available; swap 7.8 GiB used`), which the API promises,
+so a client short of room drops whole figures rather than cutting one.
+
+The declaration is the same fact as `VMInfo.HostedHere`, which the same
+three drivers report. It is a second place for it because `HostedHere` is
+learned from a running driver's `InspectVM`, inside its engine, and the
+watch must know which pools to mark with no provider resolved and no VM
+asked: the pools service reads it from the definition, beside
+`BoxesInPoolVM`. A test pins which providers declare it, and a review note
+holds a new provider to setting both or neither.
 
 It is a pool field, not a server-wide status, because it is the pool that is
 at risk: a server with only remote pools has nothing to warn about, and the
@@ -79,9 +88,12 @@ It is stored on the pool row, written by the watch:
 
 - on each change of verdict, and once a minute besides, which marks a pool
   created while the machine was already critical and refreshes the figures;
-- in one statement over every such pool, which writes no row already
-  holding the same value. Nothing else writes the column, and no other
-  writer of the pool row selects it.
+- in one transaction over every pool, which marks every such pool not
+  already holding the same value and clears any other, and writes nothing
+  else. Nothing else writes the column. The writers that save the whole pool
+  row (enrollment, the agent's heartbeat) read it under a row lock in the
+  same transaction, as they already do for every other telemetry column, so
+  they write back what is there.
 - The server's first sample writes the verdict whatever it is, so a mark a
   previous server process left behind is cleared, or confirmed, within 10 s
   of start.

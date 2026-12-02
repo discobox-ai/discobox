@@ -82,3 +82,10 @@
   bodies in `sandbox_skills`. A fingerprint computed without those bodies
   differs from the container's and can trigger a rebuild. Ordinary reads
   expose the names without loading the bodies.
+- A whole-row `Save` of a pool (`EnrollPool`, `UpdatePoolStatus`) reads the
+  row it saves under a row lock in the same transaction. Why: it writes back
+  every column, the ones other writers own included (`resources`,
+  `provision_progress`, `host_memory_pressure`), so a copy read before the
+  transaction would put an older value back over theirs. A new writer of a
+  pool column that does not want to rely on that writes it narrowly
+  (`RecordHostMemoryPressure`), and a new whole-row writer reads locked.

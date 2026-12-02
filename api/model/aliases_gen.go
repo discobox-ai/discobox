@@ -114,6 +114,7 @@ type PoolFilesystemUsage = apigen.PoolFilesystemUsage
 type PoolHealthCondition = apigen.PoolHealthCondition
 type PoolHeldSandboxesBody = apigen.PoolHeldSandboxesBody
 type PoolHostCredential = apigen.PoolHostCredential
+type PoolHostMemoryPressure = apigen.PoolHostMemoryPressure
 type PoolMachineSize = apigen.PoolMachineSize
 type PoolMemoryUsage = apigen.PoolMemoryUsage
 type PoolOutboundProbe = apigen.PoolOutboundProbe

@@ -153,6 +153,11 @@ type Resources struct {
 	// you can reclaim.
 	DiskCacheBytes int64
 	DiskKnown      bool
+	// HostMemory is the server's sentence of its machine's figures while a
+	// pool VM runs on it and it is critically short of memory, "" otherwise
+	// (ADR 26-12-02-595 §3). It is drawn whether or not the figures above
+	// are known: it is the server's reading, not the agent's.
+	HostMemory string
 }
 
 // DiffStat is what a sandbox has changed: committed and uncommitted tracked

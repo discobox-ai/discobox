@@ -886,7 +886,7 @@ func (d *apiDataSource) Resources(ctx context.Context) (tui.Resources, error) {
 	if err != nil {
 		return tui.Resources{}, err
 	}
-	var out tui.Resources
+	out := tui.Resources{HostMemory: hostMemoryReason(body.GetPools())}
 	for _, pool := range body.GetPools() {
 		report, ok := poolResourceReport(&pool)
 		if !ok {

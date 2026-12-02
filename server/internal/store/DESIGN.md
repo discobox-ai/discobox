@@ -256,6 +256,10 @@ save silently replays a stale value.
 - Agent telemetry is written as narrow column updates, never a row `Save`:
   `UpdateSandboxAgentStatus`, `UpdateSandboxResources`,
   `RecordPoolProvisionProgress`, `RecordPoolResources`.
+- `RecordHostMemoryPressure` is the one writer of a pool's
+  `host_memory_pressure`: one narrow update over every pool of the providers
+  that run their VM on the server's machine, writing only rows whose value
+  differs, and leaving `updated_at` alone (ADR 26-12-02-595 §2).
 - Pool status ownership is split between the pool's maker (`EnrollPool`, its
   key alone; `RecordPoolHost`, the provider's runtime state, host
   credential and pool machine size alone, while its reconcile still runs, with no generation
