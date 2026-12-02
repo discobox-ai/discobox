@@ -1,10 +1,12 @@
 # 26-12-01-209 — A harness reads its prompt from a file the agent writes
 
-- **Status**: Proposed (would supersede [0086](0086-a-harness-image-extends-the-base-and-its-manifest-is-override-only.md)
-  §3's `'<prompt>'` argument and §4's mechanism: the prompt would still reach
-  the harness on every launch, but through a file named in the environment,
-  never on the typed command line)
+- **Status**: Accepted
+- **Supersedes in part**: [0086](0086-a-harness-image-extends-the-base-and-its-manifest-is-override-only.md)
+  §3's `'<prompt>'` argument and §4's mechanism: the prompt still reaches the
+  harness on every launch, but through a file named in the environment, never
+  on the typed command line
 - **Date**: 2026-12-01
+- Accepted by the owner by merging #1916, 2026-12-02
 - **Issue**: [#1837](https://github.com/discobox-ai/discobox/issues/1837)
 - **Relates to**: [0086](0086-a-harness-image-extends-the-base-and-its-manifest-is-override-only.md)
   §§3–4 (the harness-run convention), [0027](0027-harness-terminals-run-as-a-shells-typed-in-job.md)
