@@ -56,6 +56,7 @@ import (
 	"github.com/discobox-ai/discobox/pool-agent/imagereap"
 	"github.com/discobox-ai/discobox/pool-agent/proxyagent"
 
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	workerclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 )
@@ -272,6 +273,13 @@ type Runtime interface {
 	// still occupying the disk they occupied while running, so anything
 	// accounting for storage has to see them (ADR 0071 resource accounting §7).
 	StoredSandboxIDs(ctx context.Context) ([]string, error)
+	// RecordSend records that a send was relayed to the sandbox's terminal at
+	// at, and LastSend reads the latest, zero for a sandbox never sent to: a
+	// task is the sandbox's model responses since its latest send (ADR
+	// 26-12-01-953 §6). It outlives the agent, and goes with the sandbox's
+	// tree.
+	RecordSend(ctx context.Context, sandboxID string, at time.Time) error
+	LastSend(ctx context.Context, sandboxID string) (time.Time, error)
 	GetSandbox(ctx context.Context, sandboxID string) (*Sandbox, error)
 	// AwaitSnapshot answers a SnapshotPendingError when CreateSandbox of req
 	// would wait for its plan's snapshot, and nil when it would not, and
@@ -548,6 +556,46 @@ func (r *DockerSandboxRuntime) ListSandboxes(ctx context.Context) ([]*Sandbox, e
 // another pool's data even on a shared daemon.
 func (r *sandboxCore) StoredSandboxIDs(context.Context) ([]string, error) {
 	return storedSandboxIDs(r.sandboxesRoot())
+}
+
+// RecordSend writes the time into the sandbox's tree, beside what is mounted
+// into it. A sandbox with no tree has nothing to count a task against.
+func (r *sandboxCore) RecordSend(_ context.Context, sandboxID string, at time.Time) error {
+	if err := sendSandboxID(sandboxID); err != nil {
+		return err
+	}
+	path := r.root.SandboxLastSend(r.projectID, r.poolID, sandboxID)
+	if _, err := os.Stat(filepath.Dir(path)); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return fsdurable.WriteFile(path, []byte(at.UTC().Format(time.RFC3339Nano)+"\n"), 0o600)
+}
+
+// sendSandboxID refuses an ID that would name a path outside the pool's
+// sandbox trees.
+func sendSandboxID(sandboxID string) error {
+	if sandboxID == "" || sandboxID == "." || sandboxID == ".." || strings.ContainsAny(sandboxID, `/\`) {
+		return fmt.Errorf("invalid sandbox ID %q", sandboxID)
+	}
+	return nil
+}
+
+// LastSend reads what RecordSend wrote; zero when it never ran.
+func (r *sandboxCore) LastSend(_ context.Context, sandboxID string) (time.Time, error) {
+	if err := sendSandboxID(sandboxID); err != nil {
+		return time.Time{}, err
+	}
+	data, err := os.ReadFile(r.root.SandboxLastSend(r.projectID, r.poolID, sandboxID))
+	if errors.Is(err, os.ErrNotExist) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Parse(time.RFC3339Nano, strings.TrimSpace(string(data)))
 }
 
 // storedSandboxIDs is the pool-scoped core of the above, split out the way the
@@ -1024,6 +1072,12 @@ func (r *sandboxCore) stageSandbox(ctx context.Context, sandboxID string, req *w
 	// 26-10-16-470 §5).
 	gateways, _ := req.Gateways.Get()
 	if err := proxyagent.SetSandboxGateways(r.root, r.projectID, r.poolID, sandboxID, gatewayRoutes(gateways)); err != nil {
+		return nil, err
+	}
+	// So do its harness's usage routes, so its first model response is
+	// counted (ADR 26-12-01-953 §3).
+	usage, _ := req.UsageRoutes.Get()
+	if err := proxyagent.SetSandboxUsage(r.root, r.projectID, r.poolID, sandboxID, usageRoutes(usage)); err != nil {
 		return nil, err
 	}
 	// Everything else the sandbox is told is its runtime-config document,
@@ -1905,6 +1959,13 @@ func (r *sandboxCore) UpdateSandbox(ctx context.Context, sandboxID string, req *
 				return nil, err
 			}
 		}
+		if usage, ok := req.UsageRoutes.Get(); ok {
+			if err := r.updateSandboxProxyPolicy(ctx, sandboxID, func() error {
+				return proxyagent.SetSandboxUsage(r.root, r.projectID, r.poolID, sandboxID, usageRoutes(usage))
+			}); err != nil {
+				return nil, err
+			}
+		}
 		// Whether the push changed what the sandbox's runtime-config document
 		// reads (its raw sentinels, its secret environment), which is then
 		// delivered once, below.
@@ -2130,6 +2191,16 @@ func (r *sandboxCore) removeProxyRecord(ctx context.Context, sandboxID string) e
 		return err
 	}
 	return proxyagent.RemoveSandboxMaterial(r.root, r.projectID, r.poolID, sandboxID)
+}
+
+// usageRoutes is a sandbox's usage routes as the proxy holds them.
+func usageRoutes(in []workerapimodel.UsageRoute) []modelusage.Route {
+	var out []modelusage.Route
+	for _, route := range in {
+		paths, _ := route.Paths.Get()
+		out = append(out, modelusage.Route{Hosts: route.Hosts, Paths: paths, Format: route.Format})
+	}
+	return out
 }
 
 // gatewayRoutes reads the control plane's gateways as the proxy applies them.
@@ -3360,7 +3431,9 @@ type MemorySandboxRuntime struct {
 	diskUsageErr error
 	// archived stands in for the on-disk marker: an entry here has no sandbox
 	// in the map (archiving drops the container) but is still held as data.
-	archived   map[string]struct{}
+	archived map[string]struct{}
+	// lastSends is each sandbox's latest send (RecordSend).
+	lastSends  map[string]time.Time
 	gitOrigins map[string]map[string]string
 	// sourceCaches is each sandbox's cache-delivered sources, by slug, and
 	// the cache each is in.
@@ -3394,6 +3467,24 @@ func (r *MemorySandboxRuntime) ListSandboxes(context.Context) ([]*Sandbox, error
 		out = append(out, cloneSandbox(sb))
 	}
 	return out, nil
+}
+
+// RecordSend keeps the time in memory, which is this runtime's disk.
+func (r *MemorySandboxRuntime) RecordSend(_ context.Context, sandboxID string, at time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.lastSends == nil {
+		r.lastSends = map[string]time.Time{}
+	}
+	r.lastSends[sandboxID] = at.UTC()
+	return nil
+}
+
+// LastSend reads what RecordSend kept.
+func (r *MemorySandboxRuntime) LastSend(_ context.Context, sandboxID string) (time.Time, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.lastSends[sandboxID], nil
 }
 
 // StoredSandboxIDs is the containers plus the archived entries, which is what
