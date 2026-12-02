@@ -14,7 +14,7 @@
 # which turns each into its schema and example; the installer logo; the
 # harness settings parser, and the packages pnpm installs for it). It names no
 # output (api/gen/*.go, api/sandboxgen, api/openapi/sandbox.yaml, derived from
-# server.yaml, the *_gen.go aliases, the schemas and examples, settings.cjs,
+# server.yaml, the *_gen.go aliases, the schemas and examples, settings.mjs,
 # docs/public/cli.md), so a run does not set itself off; every generator also
 # writes only a file whose bytes changed (pkg/genfile).
 #

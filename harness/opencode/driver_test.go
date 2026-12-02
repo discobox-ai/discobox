@@ -365,7 +365,7 @@ func (e *syncEnv) run(t *testing.T) {
 	}
 }
 
-// importScript runs the installed adapter's importNative with the installed
+// importScript runs the installed adapter's native.import with the installed
 // runtime's helpers, as the runtime's prepare does once its guard passed.
 const importScript = `const [runtime, adapter] = process.argv.slice(1);
 const { helpers } = await import(runtime);

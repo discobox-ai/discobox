@@ -41,7 +41,7 @@ These apply to every harness; a harness's own pitfalls are in its
   resume, never fail to the login shell. A relaunch reaches a primary whose
   harness never got a message (a re-attach after a stop, the tour's hand-off);
   Claude Code's `--continue` exits 1 there (issue #1421), so its declaration
-  sets `launch.resumeNeedsSession` and its adapter's `hasSession` finds the
+  sets `launch.resumeNeedsSession` and its adapter's `sessions.has` finds the
   conversation, and otherwise the launcher starts fresh with the prompt, which
   was never sent. Check the vendor CLI's no-session behaviour when adding or
   changing a harness's resume, and record it in that harness's own

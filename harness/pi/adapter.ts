@@ -3,15 +3,15 @@
 //
 // pi keeps every provider's login in .pi/agent/auth.json, one entry per
 // provider, as an API key or an OAuth login. Background save-back makes each
-// a secret of its own (normalize, below).
+// a secret of its own (planSecrets, below).
 
 import type { Adapter, Plan, PlanContext, PlanItem, Vendor } from '../runtime/types.ts'
 
-// normalize decides each login's secret: kept, when it still holds the
+// planSecrets decides each login's secret: kept, when it still holds the
 // sentinel delivered for a previous one, or new. The planning machinery is
 // the runtime's (ctx); what is pi's is which logins can be saved, and a
 // Copilot login's exchange.
-export function normalize(auth: Vendor, ctx: PlanContext): Plan {
+export function planSecrets(auth: Vendor, ctx: PlanContext): Plan {
   const copilotAccess = 'discobox-copilot-token-is-exchanged-in-the-sandbox'
 
   // copilotHost is the GitHub API host a Copilot login's GitHub token is
@@ -153,9 +153,8 @@ export default {
     // pi reads a ChatGPT subscription's account from the sign-in's own token,
     // which no sandbox is given.
     unsupported: (l) => l.provider === 'openai-codex' && l.value.type === 'oauth',
-    plan(accepted, ctx) {
-      const clean = Object.fromEntries(accepted.map((e) => [e.provider, ctx.cleanValue(e.value)]))
-      const result = normalize(ctx.normalizeAliases(clean), ctx)
+    plan(logins, ctx) {
+      const result = planSecrets(Object.fromEntries(logins.map((e) => [e.provider, e.value])), ctx)
       for (const item of result.plan) item.entry = ctx.cleanValue(item.entry)
       return result
     },

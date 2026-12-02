@@ -27,7 +27,7 @@ import type {
   SettingSpec,
   Vendor,
 } from './types.ts'
-import { normalize as ompNormalize } from '../omp/adapter.ts'
+import { planSecrets as ompPlanSecrets } from '../omp/adapter.ts'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 // must is x, asserted present.
@@ -387,7 +387,7 @@ test('OMP normalization keeps account bindings across export order', () => {
       ],
     }
     const sentinels = { [base]: 'sentinel-a', [base + '_2']: 'sentinel-b' }
-    const result = ompNormalize(
+    const result = ompPlanSecrets(
       {
         version: 1,
         credentials: [
@@ -411,7 +411,7 @@ test('OMP normalization keeps account bindings across export order', () => {
           },
         ],
       },
-      planContext(f.h, { baseline: { files: previous.files }, sentinels }, sentinels, (x) => x),
+      planContext(f.h, { baseline: { files: previous.files }, sentinels }, sentinels),
     )
     assert.equal(must(result.plan.find((p) => p.kept)).envName, base)
     assert.equal(must(result.plan.find((p) => !p.kept)).envName, base + '_2')
@@ -575,6 +575,46 @@ test(
     }
   },
 )
+
+test('a native store whose CLI is not installed exports nothing and protects nothing', () => {
+  const f = fixture('omp')
+  const old = process.env.PATH
+  process.env.PATH = path.join(f.home, 'no-bin')
+  try {
+    const out = f.run()
+    assert.deepEqual(out.credentials, [])
+    assert.deepEqual(out.diagnostics, [])
+    assert.deepEqual(out.protectedPaths, [])
+  } finally {
+    process.env.PATH = old
+    f.close()
+  }
+})
+
+test('a one-login store hands off a login whose account the delivered entry leaves out', () => {
+  const f = fixture('claude-code')
+  try {
+    f.write('.claude/.credentials.json', {
+      claudeAiOauth: {
+        accessToken: 'real-access',
+        refreshToken: 'real-refresh',
+        expiresAt: 1,
+        scopes: ['user:inference'],
+        email: 'someone@example.com',
+      },
+    })
+    const out = f.run()
+    assert.equal(out.credentials.length, 1)
+    const sentinels = { [out.credentials[0].envName]: 'accepted-sentinel' }
+    const files = render(out.files, sentinels)
+    const ack = { version: 1, credentials: out.credentials, files, sentinels }
+    assert.equal(handoff(f.h, ack).state, 'applied')
+    const stored = readJSON(path.join(f.home, '.claude/.credentials.json'))
+    assert.equal(stored.claudeAiOauth.accessToken, 'accepted-sentinel')
+  } finally {
+    f.close()
+  }
+})
 
 test('Codex captures edits from actual rendered bundle config and retains portable trust', () => {
   const f = fixture('codex')
