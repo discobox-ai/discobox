@@ -6,7 +6,10 @@
   [0114](0114-a-sandbox-pins-its-agent-version-from-a-pool-cached-store.md) §7:
   the store reads one `agent.conf` per installed harness)
 - **Date**: 2026-12-01
-  Accepted by the owner on #1474, 2026-12-01, with the second amendment of
+  Accepted by the owner, 2026-12-01, in the session delivering #1474, as its
+  direction to rework that PR ("you can include the new ADR in this PR and/or
+  amend the current ADR. But please refactor as such."), with the second
+  amendment of
   [26-11-06-596](26-11-06-596-built-in-harnesses-have-one-declaration-and-one-vendor-adapter.md),
   in whose implementation it lands.
 - **Issue**: [#745](https://github.com/discobox-ai/discobox/issues/745)
