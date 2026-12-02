@@ -23,9 +23,12 @@ import (
 // implementation; the pool agent only relays what it returns.
 type AuditReader interface {
 	ListHTTP(ctx context.Context, sandboxID string, query proxy.AuditQuery) ([]proxy.AuditHTTPExchange, error)
-	GetHTTP(ctx context.Context, sandboxID string, id auditid.ExchangeID) (*proxy.AuditHTTPExchange, error)
+	GetHTTP(ctx context.Context, sandboxID string, id auditid.ExchangeID) (*proxy.AuditHTTPExchangeDetail, error)
 	OpenHTTPArtifact(ctx context.Context, sandboxID string, id auditid.ExchangeID, artifact string) (*proxy.AuditArtifact, error)
 	ListDNS(ctx context.Context, sandboxID string, query proxy.AuditDNSQueryOptions) ([]proxy.AuditDNSQuery, error)
+	// Usage reads a sandbox's model tokens, and those since taskSince when
+	// it is set (ADR 26-12-01-953 §§5–6), which the resource report carries.
+	Usage(ctx context.Context, sandboxID string, taskSince time.Time) (proxy.AuditUsage, error)
 }
 
 // PoolListHTTPAudit relays the pool proxy's HTTP audit (ADR 0130 §4).
@@ -163,7 +166,8 @@ func (s *sandboxService) PoolGetHTTPAudit(ctx context.Context, params workerapi.
 // deliberately not carried: they are paths on the pool's disk, and what a
 // caller can do about them is read them through the artifact route, which the
 // recorded flags say is possible.
-func poolHTTPAuditExchangeDetail(row proxy.AuditHTTPExchange) workerapimodel.PoolHTTPAuditExchangeDetail {
+func poolHTTPAuditExchangeDetail(read proxy.AuditHTTPExchangeDetail) workerapimodel.PoolHTTPAuditExchangeDetail {
+	row := read.HTTPExchange
 	// A response served through the cache is recorded by reference to its
 	// entry, with no spool file of its own (ADR 26-10-08-698 §1).
 	responseBodyRecorded := row.ResponseBodyFile != "" || row.ResponseBodyFormat == proxy.AuditBodyFormatCache
@@ -199,6 +203,14 @@ func poolHTTPAuditExchangeDetail(row proxy.AuditHTTPExchange) workerapimodel.Poo
 		StreamDroppedChunks:  workerapi.NewOptInt64(int64(row.StreamDroppedChunks)),
 		StreamDroppedBytes:   workerapi.NewOptInt64(int64(row.StreamDroppedBytes)),
 		Tunnel:               poolHTTPAuditTunnel(row),
+		Usage:                poolAuditUsage(row.Usage),
+	}
+	for _, response := range read.Responses {
+		detail.Responses = append(detail.Responses, workerapimodel.PoolAuditWebSocketResponse{
+			CreatedAt: response.CreatedAt,
+			Position:  response.Position,
+			Usage:     poolAuditUsage(response.Usage).Value,
+		})
 	}
 	for value, field := range map[string]*workerapi.OptString{
 		row.BlockedReason:      &detail.BlockedReason,
@@ -220,6 +232,33 @@ func poolHTTPAuditExchangeDetail(row proxy.AuditHTTPExchange) workerapimodel.Poo
 		}
 	}
 	return detail
+}
+
+// poolAuditUsage is a record's tokens, absent for a record no usage format
+// was declared for.
+func poolAuditUsage(usage proxy.AuditUsageRecord) workerapi.OptPoolAuditUsage {
+	if usage.State == "" {
+		return workerapi.OptPoolAuditUsage{}
+	}
+	out := workerapi.PoolAuditUsage{
+		State:            usage.State,
+		InputTokens:      workerapi.NewOptInt64(usage.InputTokens),
+		CacheReadTokens:  workerapi.NewOptInt64(usage.CacheReadTokens),
+		CacheWriteTokens: workerapi.NewOptInt64(usage.CacheWriteTokens),
+		OutputTokens:     workerapi.NewOptInt64(usage.OutputTokens),
+		ReasoningTokens:  workerapi.NewOptInt64(usage.ReasoningTokens),
+	}
+	for value, field := range map[string]*workerapi.OptString{
+		usage.Format:     &out.Format,
+		usage.Reason:     &out.Reason,
+		usage.Model:      &out.Model,
+		usage.ResponseID: &out.ResponseId,
+	} {
+		if value != "" {
+			*field = workerapi.NewOptString(value)
+		}
+	}
+	return workerapi.NewOptPoolAuditUsage(out)
 }
 
 // splitAuditList reads one of the comma-joined lists the recorder stores.
@@ -372,6 +411,7 @@ func poolHTTPAuditExchange(row proxy.AuditHTTPExchange) workerapimodel.PoolHTTPA
 		ResponseBytes:    workerapi.NewOptInt64(row.ResponseBytes),
 		Upgrade:          workerapi.NewOptBool(row.Upgrade),
 		Tunnel:           poolHTTPAuditTunnel(row),
+		Usage:            poolAuditUsage(row.Usage),
 	}
 	if row.BlockedReason != "" {
 		exchange.BlockedReason = workerapi.NewOptString(row.BlockedReason)
