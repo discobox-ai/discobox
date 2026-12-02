@@ -98,10 +98,10 @@ func (s *Service) UpdatePoolStatus(ctx context.Context, poolID string, input ser
 	// 26-11-03-329 §3). A report that turns the pool active and ready has
 	// its sandboxes' due wakes sent, in the same transaction (ADR
 	// 26-11-15-829 §2), which is why the pool is read before it is written.
-	var pool *model.Pool
+	var pool, before *model.Pool
 	err = s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
-		before, err := txStore.GetPoolByID(ctx, poolID)
-		if err != nil {
+		var err error
+		if before, err = txStore.GetPoolByID(ctx, poolID); err != nil {
 			return err
 		}
 		reported, sentinelsChanged, err := txStore.UpdatePoolStatus(ctx, poolID, hosts, runs, store.AgentDeclarations{
@@ -152,12 +152,31 @@ func (s *Service) UpdatePoolStatus(ctx context.Context, poolID string, input ser
 	// dirty mark rather than by writing State here (ADR 0017 §10); the mark is
 	// what promotes the pool to `active` promptly instead of waiting for the
 	// drift scan.
-	if (pool.State == model.PoolStateOffline || pool.State == model.PoolStateRegistering) && s.pools != nil {
+	// So is a report that newly finds the pool's edge refusing its sandboxes'
+	// credential: the reconcile it marks places a new one (ADR 26-12-01-339
+	// §4), rather than the drift scan.
+	refused := newSandboxEdgeRefusal(before, pool)
+	if refused {
+		slog.WarnContext(ctx, "pool agent reports its edge refusing its sandboxes' credential; reconciling the pool to place a new one", "poolId", pool.ID)
+	}
+	if (refused || pool.State == model.PoolStateOffline || pool.State == model.PoolStateRegistering) && s.pools != nil {
 		if err := s.pools.SchedulePoolReconciliation(ctx, pool.ProjectID, pool.ID); err != nil {
 			return nil, err
 		}
 	}
 	return pool, nil
+}
+
+// newSandboxEdgeRefusal reports whether after, a pool as its status report
+// left it, carries a refusal of its sandboxes' edge credential that before did
+// not carry for that credential, named by its expiry.
+func newSandboxEdgeRefusal(before, after *model.Pool) bool {
+	refusal, ok := after.SandboxEdgeRefusal()
+	if !ok {
+		return false
+	}
+	previous, was := before.SandboxEdgeRefusal()
+	return !was || !previous.Expires.Equal(refusal.Expires)
 }
 
 // MintSandboxAgentStatusTokens mints short-lived sandbox-agent tokens for the

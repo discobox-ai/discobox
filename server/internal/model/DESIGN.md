@@ -264,12 +264,23 @@ row:
 
 The agent also reports `available*` capacity and a `conditions` JSON
 document. Both are for display and diagnostics, and the control plane
-doesn't interpret either for scheduling. One condition is read:
-`conditions.host` (`{status: ready}`, or
-`{status: failed, reason, since}`, `Pool.HostFailure`). A failed host
-that lasts past its bound is repaired by the pool reconciler
-([ADR 26-12-01-798](../../../docs/adr/26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md)
-§5). The agent's `schedulable` false is what keeps the host out of
+doesn't interpret either for scheduling. Two conditions are read:
+
+- `conditions.host` (`{status: ready}`, or
+  `{status: failed, reason, since}`, `Pool.HostFailure`). A failed host
+  that lasts past its bound is repaired by the pool reconciler
+  ([ADR 26-12-01-798](../../../docs/adr/26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md)
+  §5).
+- `conditions.sandboxEdge` (`{status: accepted, expires}`, or
+  `{status: refused, expires, since, reason}`, `Pool.SandboxEdgeRefusal`):
+  what the agent's probe of its edge made of the credential its sandboxes
+  are handed, named by its expiry and never its token. A refusal marks the
+  pool for a reconcile, which places a new credential
+  ([discovm](../../providers/discovm/DESIGN.md),
+  [ADR 26-12-01-339](../../../docs/adr/26-12-01-339-a-pool-probes-its-edge-with-its-sandboxes-credential-and-a-refusal-is-renewed-and-shown.md)
+  §4).
+
+The agent's `schedulable` false is what keeps the host out of
 placement. Placement is a gate, not a search (`Store.SchedulablePoolForSandbox`):
 the sandbox's pool must be unrevoked, desired `present`, currently healthy,
 and schedulable. `Pool.Health` derives health from `StatusReportedAt` and the

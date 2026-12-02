@@ -105,6 +105,19 @@ name, which the edge routes by, so a stale address still reaches the pool.
 The opening request is HTTP/1.1 alone. A renewed credential or a moved
 address is the next tunnel's, with no restart; an open tunnel is not cut.
 
+When the forwarder cannot reach the pool and the client's connection starts
+with an HTTP proxy request (`CONNECT`, or absolute form), it answers `502 Bad
+Gateway` with the reason, rather than a bare reset; a client that speaks
+anything else (SOCKS, TLS) is closed. A tunnel that sends the edge file's credential
+and whose opening is answered `401` (`wstunnel.RefusedError`; the tunnel
+listener never answers one) is the edge refusing that credential, and the 502
+says so in
+`X-Discobox-Pool-Edge-Refused` (`bridge.EdgeRefusedHeader`, ADR 26-12-01-339
+§1), so a client can tell it from a pool that is briefly down. A tunnel with
+no edge file sends no credential, and a 401 in front of it (an edge a person
+runs, with an authentication of its own) is answered unmarked: nothing the
+pool's server places would mend it.
+
 A connection whose first request is an HTTP proxy request (`CONNECT`, or an
 absolute-form `http://` request) for an IP address in one of the sandbox's own
 subnets (`nestedbridge.LocalSubnets`, read per request) is connected directly,
