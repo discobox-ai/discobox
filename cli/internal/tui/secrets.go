@@ -750,6 +750,9 @@ func describeSecret(secret Secret, now time.Time) []section {
 			value, tone = where+" · blocked", toneAccent
 		}
 		credential.fields = append(credential.fields, field{label: label, value: value, tone: tone})
+		if warning := secretroute.MethodWarning(route); warning != "" {
+			credential.fields = append(credential.fields, field{value: warning, tone: toneWarn})
+		}
 	}
 	// How the value is renewed, for a token that has a lifetime
 	// (ADR 26-09-25-122).
@@ -1300,12 +1303,25 @@ func secretRouteRows(section string, routes []secretroute.Route) []formRow {
 		row := textRow(secretRouteKey+strconv.Itoa(i), label, "e.g. GET api.github.com/repos/*/*/pulls/**", value)
 		row.section = section
 		row.hint = secretroute.Syntax + " · a host is exact, *.h is beneath h, * for any host · =blocked refuses · with none it is sent nowhere"
+		row.note = routeNote
 		if i == len(routes) && i > 0 {
 			row.input.Placeholder = "another route (optional)"
 		}
 		rows = append(rows, row)
 	}
 	return rows
+}
+
+// routeNote is what a typed route is warned of: a method the HTTP Method
+// Registry does not name, which the route keeps and matches only requests
+// using (ADR 26-12-02-140 §3). Text that is not a route yet says nothing
+// here; submitting it says why.
+func routeNote(text string) string {
+	route, err := secretroute.Parse(text)
+	if err != nil {
+		return ""
+	}
+	return secretroute.MethodWarning(route)
 }
 
 // secretRouteKey prefixes the keys of the route rows.

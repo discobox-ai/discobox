@@ -80,6 +80,11 @@ type formRow struct {
 	// dim draws show's value quietly, for a value worked out rather than
 	// given.
 	dim func(f *form) bool
+	// note is what a typed row's value should be told and refuses nothing,
+	// or "": drawn in the warning color on the line under the form, in place
+	// of the hint, while the cursor is on the row. A refusal is the form's
+	// err, which still wins.
+	note func(value string) string
 }
 
 // form is the rows and where the cursor is in them.
@@ -599,6 +604,11 @@ func (f *form) hint(st *styles, inner int) string {
 	// what the highlighted one means, which its row cuts short.
 	if f.listing && row.choices[f.listAt].hint != "" {
 		hint = row.choices[f.listAt].hint
+	}
+	if row.note != nil {
+		if note := row.note(row.input.Value()); note != "" {
+			style, hint = st.statusWA, note
+		}
 	}
 	if f.err != "" {
 		// The refusal replaces the explanation: the row is being told why it
