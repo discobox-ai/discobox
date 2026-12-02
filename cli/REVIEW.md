@@ -560,10 +560,11 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   `starting`/`repairing` box is still in that state rather than pass on a
   refusal that tells to start it (`captureRefused`, #1711). Advice in a
   refusal follows the box's state on the server too (`underwayState`): fix
-  wrong advice where it is written, not in one client. The agent's 409 also means a terminal that
-  has ended, and neither the message nor the terminal listing tells them
-  apart: a restarted box lists its last run's primary, ended, until the new
-  one is up. Retry it bounded instead of guessing it final. The pool's 404 is
+  wrong advice where it is written, not in one client. A wait on a terminal whose program exited in this boot
+  answers exit. The agent's 409 can mean a primary lost with an earlier
+  boot or a primary that has yet to start. A restarted box lists its last
+  run's primary, lost, until the new one is up. Retry the 409 within the
+  grace period. The pool's 404 is
   plain text, which the transport returns as an error (`plainStatusError`),
   not a response: tests serve it that way, and serve the 409 after
   `running` rather than accepting the call the moment the box reads running.
