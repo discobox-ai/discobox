@@ -27,6 +27,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/devbundles"
 	"github.com/discobox-ai/discobox/server/internal/harnessdefs"
 
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	services "github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -865,6 +866,7 @@ func snapshotImageMetadata(config *model.HarnessConfig, inspected imageMetadata)
 	config.Volumes = append([]harness.Volume{}, metadata.Volumes...)
 	config.AdditionalGroups = append([]string{}, metadata.AdditionalGroups...)
 	config.ImageEgressHosts = egress.Normalize(image.EgressHosts)
+	config.ImageUsageRoutes = usageRoutes(image.Usage)
 	config.HookEvents = declaredHookEvents(image)
 }
 
@@ -887,6 +889,18 @@ func declaredHookEvents(image *harness.Image) []model.HarnessHookEvent {
 // hook list, canonical names included, and the same way declared or not.
 func sameHookEvents(a, b []model.HarnessHookEvent) bool {
 	return (a == nil) == (b == nil) && slices.Equal(a, b)
+}
+
+// usageRoutes is the usage routes a bundle declares, normalized as the proxy
+// matches them; the label was validated before it was snapshotted.
+func usageRoutes(declared []modelusage.Route) []modelusage.Route {
+	var routes []modelusage.Route
+	for _, route := range declared {
+		if normalized, err := modelusage.Normalize(route); err == nil {
+			routes = append(routes, normalized)
+		}
+	}
+	return routes
 }
 
 // bundleFiles is the file set a bundle's manifest declares, as Files

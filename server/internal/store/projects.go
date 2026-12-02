@@ -231,6 +231,7 @@ func (s *Store) DeleteProject(ctx context.Context, projectID string) error {
 			&model.AdoptionRequest{},
 			&model.APIAccessRequest{},
 			&model.SecretRefreshRequest{},
+			&model.SecretPlanObservation{},
 			&model.Secret{},
 			&model.SandboxProviderInstance{},
 			&model.ProjectSkillsSource{},

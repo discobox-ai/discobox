@@ -92,3 +92,9 @@
   transaction would put an older value back over theirs. A new writer of a
   pool column that does not want to rely on that writes it narrowly
   (`RecordHostMemoryPressure`), and a new whole-row writer reads locked.
+- A table keyed by a secret is deleted on every path that deletes secrets:
+  `DeleteSecret`, `DeleteProject`'s scoped list, and a sandbox's anonymous
+  secrets (`deleteSandboxSecretsTx`). The plan windows a pool observed
+  (`secret_plan_observations`) were first deleted only by `DeleteSecret`, so a
+  project's delete or a sandbox's inline credentials left them behind under
+  secret IDs nothing named.

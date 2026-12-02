@@ -1235,6 +1235,12 @@ fetch its pool to find out what it is using. Storing the per-sandbox array in
 both places would duplicate the bulk of the payload and leave two copies free to
 disagree the moment one write succeeded and the other did not.
 
+An entry's model tokens (`models`) are not stored with it: they are a running
+total per proxy series rather than a sample, so they land in their own rows and
+are served summed as `Sandbox.usage`, and their plan windows land on the
+secrets that spent them (see the
+[pools design](internal/resources/pools/DESIGN.md)).
+
 `resources` and `resources_observed_at` are in `observedSandboxColumns` for the
 same reason the state columns are: they are written only by the report path, and
 a slow load-modify-save elsewhere must not replay a stale CPU rate over a newer

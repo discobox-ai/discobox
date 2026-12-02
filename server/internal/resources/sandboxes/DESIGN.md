@@ -1109,6 +1109,14 @@ one a discobox created (`CreatedBySandboxID`), restricted or not
   engine looks up the sandbox's pool assignment when claiming either job,
   including marks persisted before the cap was introduced. Failed updates
   use the engine's per-row retry schedule.
+- **Usage routes ride the same push.** The routes the sandbox's harness
+  config declares for counting model tokens (`ImageUsageRoutes`, ADR
+  26-12-01-953 §3) are sent with the create and every policy push, always as
+  a list so a removed route is taken away, and only to a pool whose agent
+  declared `usageRoutes` (`poolAgentClient.takesUsage`); one that predates
+  them is sent none. A pool's declaration flipping marks the push of its
+  sandboxes (`MarkPoolProxyPolicyTx`); a harness re-snapshot that changes the
+  routes marks it as an egress-host change does.
 - **Every create is followed by a push.** `updateAfterCreate`, the write
   that ends each create attempt, failed ones included, marks the delivery in
   its own transaction, so a push merged before the create, and taken by the
