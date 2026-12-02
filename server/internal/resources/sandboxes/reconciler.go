@@ -882,6 +882,10 @@ func (r *SandboxReconciler) createOptionsFromSandbox(ctx context.Context, sb *mo
 			if cfg.Revision != baseline.ConfigRevision {
 				return opts, store.ErrGenerationConflict
 			}
+			// Its harness's usage routes go to the pool proxy with its
+			// egress, so its first model response is counted (ADR
+			// 26-12-01-953 §3).
+			opts.UsageRoutes = cfg.ImageUsageRoutes
 			opts.ResolvedHarnessConfig = &ResolvedHarnessConfig{
 				SaveBack:         cfg.SaveBack,
 				CaptureBaseline:  &baseline,

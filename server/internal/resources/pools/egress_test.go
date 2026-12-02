@@ -21,6 +21,11 @@ func (r *recordedDelivery) MarkPoolSentinelsTx(_ context.Context, _ *store.Store
 	return nil
 }
 
+func (r *recordedDelivery) MarkPoolProxyPolicyTx(_ context.Context, _ *store.Store, _ *gorm.DB, projectID, poolID string) error {
+	r.marked = append(r.marked, projectID+"/"+poolID+"/")
+	return nil
+}
+
 func (r *recordedDelivery) MarkPoolDueWakesTx(_ context.Context, _ *store.Store, _ *gorm.DB, before, after *model.Pool) error {
 	r.wakes = append(r.wakes, fmt.Sprintf("%s/%s %s,ready=%t -> %s,ready=%t", after.ProjectID, after.ID, before.State, before.Ready, after.State, after.Ready))
 	return nil
