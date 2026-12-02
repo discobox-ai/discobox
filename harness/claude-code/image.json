@@ -192,6 +192,17 @@
           }
         }
       ]
-    }
+    },
+    "usage": [
+      {
+        "hosts": [
+          "api.anthropic.com"
+        ],
+        "paths": [
+          "/v1/messages"
+        ],
+        "format": "anthropic-messages"
+      }
+    ]
   }
 }

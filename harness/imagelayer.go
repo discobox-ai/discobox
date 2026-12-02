@@ -3,8 +3,11 @@ package harness
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 )
 
 const (
@@ -322,6 +325,9 @@ func mergeHarness(base, over *Image) *Image {
 	// A host is its own identity, so egress hosts accumulate: a layer adds the
 	// hosts it needs and removes none the image beneath it needed.
 	merged.EgressHosts = mergeStringSet(append([]string(nil), merged.EgressHosts...), over.EgressHosts)
+	// Usage routes accumulate as egress hosts do: a layer declares the
+	// providers it reaches and removes none the image beneath it declared.
+	merged.Usage = mergeUsage(slices.Clone(merged.Usage), over.Usage)
 	return &merged
 }
 
@@ -374,6 +380,17 @@ func mergeSecrets(base, over []Secret) []Secret {
 		}
 		if !replaced {
 			base = append(base, secret)
+		}
+	}
+	return base
+}
+
+func mergeUsage(base, over []modelusage.Route) []modelusage.Route {
+	for _, route := range over {
+		if !slices.ContainsFunc(base, func(existing modelusage.Route) bool {
+			return existing.Format == route.Format && slices.Equal(existing.Hosts, route.Hosts) && slices.Equal(existing.Paths, route.Paths)
+		}) {
+			base = append(base, route)
 		}
 	}
 	return base
