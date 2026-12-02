@@ -242,7 +242,10 @@ reconcile's ensure is not run on every idle report, and the wake timer lives on
 a dirty row no other reconcile returns over.
 
 - **Power-down.** The reconcile sends the provider `PowerDown` with the reason —
-  `exit` wins over `sleep`, which wins over `idle` — for a sandbox observed
+  `exit` wins over `sleep`, which wins over `blocked` (`autostop.blocked`: idle
+  while waiting on a person,
+  [ADR 26-12-02-054](../../../../docs/adr/26-12-02-054-a-box-idle-while-waiting-on-a-person-powers-down-as-blocked-and-the-answer-wakes-it.md)),
+  which wins over `idle` — for a sandbox observed
   running. The stored status
   is never acted on as it stands: the runtime asks the sandbox to confirm under
   its power lock, and `ErrPowerDownRefused` is the instruction having nothing
@@ -250,7 +253,8 @@ a dirty row no other reconcile returns over.
   power down (its pool answered so, or the row is bound to none yet), and the
   reconcile ends rather than retrying for as long as the stored status reads
   idle. The runtime state is corrected only by the pool's next complete sync,
-  which omits a sandbox it does not hold. Exit and idle are always a stop; sleep is the runtime's to freeze if it can,
+  which omits a sandbox it does not hold. Exit and idle always stop the sandbox. The runtime can freeze it on
+  sleep or blocked power-downs,
   which a Docker pool does, and a machine pool on a driver that can freeze
   ([ADR 26-11-21-395](../../../../docs/adr/26-11-21-395-a-machine-pool-freezes-a-sleeping-sandbox-where-its-driver-can-and-stops-it-where-it-cannot.md)):
   the sandbox then reports `suspended`, is not
@@ -261,6 +265,21 @@ a dirty row no other reconcile returns over.
   stop or a crash. They are read through `Sandbox.CurrentPowerDown`, which
   answers only while the sandbox is down; an outside instruction or the pool
   seeing it start again clears them.
+- **An answer wakes a blocked sandbox** (ADR 26-12-02-054 §4). Answering
+  a request a sandbox made — a credential or trust request approved or
+  denied (the secrets service, through `SecretHolders.MarkRequestAnsweredTx`),
+  an adoption or API-access request decided — marks that sandbox's power
+  reconcile in the answer's own transaction (`MarkRequestAnsweredTx`), so no
+  crash loses it. The reconcile (`wakeAnswered`), on every run and again right
+  after it records a power-down, wakes a sandbox whose recorded power-down is
+  `blocked` when any of its requests was answered since
+  `blockedAnswerLookback` before that power-down: the sandbox confirmed on a
+  wait it last saw up to a minute before, and a reconcile an answer marked may
+  have read the row before the power-down was recorded. The wake is written
+  through `RecordSandboxPowerDownIfEpoch` on the epoch the reconcile read, so
+  the reconcile stays the one writer of `WakeAt`, and the sandbox starts (a
+  frozen one thaws) as any due wake does. An answer the sandbox had already
+  seen costs one thaw.
 - **Suspend.** `SuspendSandbox` is a power instruction beside stop
   ([ADR 26-10-16-420](../../../../docs/adr/26-10-16-420-a-docker-pool-freezes-a-sleeping-sandbox-and-a-person-can-suspend-one.md)):
   provider `Suspend`, never a use, never a stop in its place — a pool that

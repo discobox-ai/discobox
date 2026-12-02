@@ -68,9 +68,9 @@ type SandboxEventData struct {
 	CreatedBySandboxID string `json:"createdBySandboxId,omitempty"`
 	ParentSandboxID    string `json:"parentSandboxId,omitempty"`
 	// PowerDownReason is why the sandbox is down when it powered itself down
-	// (Sandbox.CurrentPowerDown): idle, sleep or exit. Absent while it is up,
-	// and when it was stopped from outside or went down on its own.
-	PowerDownReason string `json:"powerDownReason,omitempty" enum:"idle,sleep,exit"`
+	// (Sandbox.CurrentPowerDown): idle, sleep, exit or blocked. Absent while
+	// it is up, and when it was stopped from outside or went down on its own.
+	PowerDownReason string `json:"powerDownReason,omitempty" enum:"idle,sleep,exit,blocked"`
 	// Approvals are the requests waiting on a person that this sandbox filed,
 	// of every kind the approval inbox lists, sorted by ID (ADR 26-12-02-358
 	// §1): what raises the console's request band and its `!`.
