@@ -40,6 +40,7 @@ var ErrPoolAgentUnsupported = contract.ErrPoolAgentUnsupported
 const PowerDownIdle = contract.PowerDownIdle
 const PowerDownSleep = contract.PowerDownSleep
 const PowerDownExit = contract.PowerDownExit
+const PowerDownBlocked = contract.PowerDownBlocked
 
 var ErrImageUnavailable = contract.ErrImageUnavailable
 var ErrNotRunning = contract.ErrNotRunning
