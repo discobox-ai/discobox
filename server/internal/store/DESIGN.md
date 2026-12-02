@@ -79,8 +79,12 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   `CompleteSandboxSuspendTx`, `RecordSandboxPowerDownIfEpoch`; see the wake
   columns under Field Ownership).
   One called outside a transaction opens one (`inSandboxTx`). A new writer of
-  `desired_state`, `state`, `runtime_state`, `agent_status`, `tags` or `power_down` must do
-  the same. `parent_sandbox_id` is projected and written by adoption, release
+  `desired_state`, `state`, `runtime_state`, `agent_status`, `tags`,
+  `meta_name` or `power_down` must do the same. An event's `name` is
+  `Sandbox.ListedName` of the row (its meta name, else its primary terminal's
+  window title, else its handle; [ADR 26-12-01-572](../../../docs/adr/26-12-01-572-an-event-names-a-box-as-its-listing-does.md)),
+  and its `handle` the `name` column, so a rename or a retitle that changes
+  the name is an update and one a given name hides is not. `parent_sandbox_id` is projected and written by adoption, release
   and purge cleanup. `created_by_sandbox_id` is projected too, and written only at
   create. `displayState` is `Sandbox.DisplayState` of the row, so its error
   and generations are read for it, and `UpdateSandbox`, their writer, notes

@@ -288,6 +288,27 @@ func TestTitle(t *testing.T) {
 	}
 }
 
+// Name is Title without the msg: the part a sandbox event carries, which a
+// msg never changes.
+func TestName(t *testing.T) {
+	cases := []struct{ name, title, fallback, want string }{
+		{"", "", "", ""},
+		{"", "", "brave-otter", "brave-otter"},
+		{"  Daily check ", "Reaper cleanup", "brave-otter", "Daily check"},
+		{"", " Reaper cleanup ", "brave-otter", "Reaper cleanup"},
+		{"", "\x07", "brave-otter", "brave-otter"},
+		{"", "Reaper\x1b]0;x\x07 \u202ecleanup", "brave-otter", "Reaper]0;x cleanup"},
+	}
+	for _, tc := range cases {
+		if got := Name(tc.name, tc.title, tc.fallback); got != tc.want {
+			t.Errorf("Name(%q, %q, %q) = %q, want %q", tc.name, tc.title, tc.fallback, got, tc.want)
+		}
+		if got, title := Name(tc.name, tc.title, tc.fallback), Title(tc.name, tc.title, tc.fallback, ""); got != title {
+			t.Errorf("Name(%q, %q, %q) = %q, but Title with no msg = %q", tc.name, tc.title, tc.fallback, got, title)
+		}
+	}
+}
+
 func TestParseTags(t *testing.T) {
 	got, err := ParseTags([]string{"repo=a/b", "wip", "note=x=y"})
 	if err != nil {

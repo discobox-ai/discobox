@@ -473,8 +473,8 @@ func TestSandboxEventLogIsReadOnTheWriteHandle(t *testing.T) {
 }
 
 // An event carries the sandbox's tags and the sandbox that created it, and
-// the meta write records one when the tags change, and only then (ADR
-// 26-11-01-560 §2).
+// the meta write records one when the tags or the name change, and only then
+// (ADR 26-11-01-560 §2, ADR 26-12-01-572 §2).
 func TestSandboxEventsCarryTagsAndCreator(t *testing.T) {
 	ctx := context.Background()
 	s, db := newTestStoreWithDB(t, false)
@@ -511,14 +511,29 @@ func TestSandboxEventsCarryTagsAndCreator(t *testing.T) {
 	}
 	cursor = events[0].Seq
 
-	// A name and a description are not an event's; a report that changes
-	// only them, or nothing, records nothing.
+	// The box's name is an event's (ADR 26-12-01-572 §2): a rename records
+	// one, naming the box by its new name beside its handle.
+	at = at.Add(time.Second)
+	if err := s.UpdateSandboxMeta(ctx, "project-1", sandbox.ID, sandboxmeta.Meta{Name: "renamed", Tags: map[string]string{"issue": "427"}}, at); err != nil {
+		t.Fatalf("meta: %v", err)
+	}
+	events = sandboxEvents(t, s, cursor)
+	if len(events) != 1 || events[0].Type != model.SandboxEventUpdated {
+		t.Fatalf("after a rename: %+v, want one sandbox.updated", events)
+	}
+	if data := eventData(t, events[0]); data.Name != "renamed" || data.Handle != "alpha" {
+		t.Fatalf("renamed data = %+v, want name renamed and handle alpha", data)
+	}
+	cursor = events[0].Seq
+
+	// A description is not an event's; a report that changes only it, or
+	// nothing, records nothing.
 	at = at.Add(time.Second)
 	if err := s.UpdateSandboxMeta(ctx, "project-1", sandbox.ID, sandboxmeta.Meta{Name: "renamed", Description: "d", Tags: map[string]string{"issue": "427"}}, at); err != nil {
 		t.Fatalf("meta: %v", err)
 	}
 	if got := sandboxEvents(t, s, cursor); len(got) != 0 {
-		t.Fatalf("a rename recorded %+v", got)
+		t.Fatalf("a description recorded %+v", got)
 	}
 	// An older report loses, and records nothing.
 	if err := s.UpdateSandboxMeta(ctx, "project-1", sandbox.ID, sandboxmeta.Meta{}, at.Add(-time.Minute)); err != nil {
@@ -668,5 +683,183 @@ func TestSandboxEventsCarryReconcileWarnings(t *testing.T) {
 		if event.Seq != all[i].Seq || string(event.Data) != string(all[i].Data) {
 			t.Fatal("history was rewritten")
 		}
+	}
+}
+
+// An event names a box the way its listing does: once the box is named, its
+// events carry that name, not the handle it was created with.
+func TestSandboxEventsNameTheBoxAsItsListingDoes(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	createTestPool(t, s, "project-1", "pool-1")
+	sandbox := &model.Sandbox{ID: "sandbox-1", ProjectID: "project-1", PoolID: "pool-1", CreatedByUserID: "user-1", Name: "kind_hawking"}
+	sandbox.DesiredState = model.DesiredStatePresent
+	sandbox.State = model.SandboxStateReady
+	if err := s.CreateSandbox(ctx, sandbox); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := s.UpdateSandboxMeta(ctx, "project-1", sandbox.ID, sandboxmeta.Meta{Name: "Greeting and wait"}, time.Now().UTC()); err != nil {
+		t.Fatalf("meta: %v", err)
+	}
+	named, err := s.GetSandbox(ctx, "project-1", sandbox.ID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	named.RuntimeState = model.SandboxRuntimeStateStopping
+	if err := s.UpdateSandbox(ctx, named); err != nil {
+		t.Fatalf("power: %v", err)
+	}
+	events := sandboxEvents(t, s, 0)
+	if got := eventData(t, events[len(events)-1]).Name; got != "Greeting and wait" {
+		t.Fatalf("latest event names the box %q, want %q, the name ls shows", got, "Greeting and wait")
+	}
+}
+
+// titledAgentStatus is an agent status whose primary session titled its
+// window title and reported msg.
+func titledAgentStatus(title, msg string) model.RawJSON {
+	status, err := json.Marshal(map[string]any{"sessions": []any{map[string]any{
+		"terminalId": "t-1", "primary": true, "title": title,
+		"programStatus": map[string]any{"state": "working", "app": "claude-code", "msg": msg},
+	}}})
+	if err != nil {
+		panic(err)
+	}
+	return status
+}
+
+// A harness retitling its window renames a box nobody named, and so is an
+// event; a new msg is not, and neither is a retitle a given name hides (ADR
+// 26-12-01-572 §2): the name, not the status it is read from, is compared.
+func TestSandboxEventsRecordARetitleThatRenamesTheBox(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	createTestPool(t, s, "project-1", "pool-1")
+	sandbox := &model.Sandbox{ID: "sandbox-1", ProjectID: "project-1", PoolID: "pool-1", CreatedByUserID: "user-1", Name: "kind_hawking"}
+	sandbox.DesiredState = model.DesiredStatePresent
+	sandbox.State = model.SandboxStateReady
+	sandbox.RuntimeState = model.SandboxRuntimeStateRunning
+	if err := s.CreateSandbox(ctx, sandbox); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	events := sandboxEvents(t, s, 0)
+	if data := eventData(t, events[0]); data.Name != "kind_hawking" || data.Handle != "kind_hawking" {
+		t.Fatalf("created data = %+v, want the handle as both name and handle", data)
+	}
+	cursor := events[0].Seq
+	status := func(title, msg string) {
+		t.Helper()
+		if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, titledAgentStatus(title, msg), time.Now().UTC(), nil); err != nil {
+			t.Fatalf("agent status: %v", err)
+		}
+	}
+
+	status("Greeting and wait", "saying hello")
+	events = sandboxEvents(t, s, cursor)
+	if len(events) != 1 || eventData(t, events[0]).Name != "Greeting and wait" {
+		t.Fatalf("after a title: %+v, want one event naming the box by it", events)
+	}
+	cursor = events[0].Seq
+
+	status("Greeting and wait", "waiting")
+	if got := sandboxEvents(t, s, cursor); len(got) != 0 {
+		t.Fatalf("a new msg recorded %+v", got)
+	}
+
+	if err := s.UpdateSandboxMeta(ctx, "project-1", sandbox.ID, sandboxmeta.Meta{Name: "Daily check"}, time.Now().UTC()); err != nil {
+		t.Fatalf("meta: %v", err)
+	}
+	events = sandboxEvents(t, s, cursor)
+	if len(events) != 1 || eventData(t, events[0]).Name != "Daily check" {
+		t.Fatalf("after naming: %+v, want one event naming the box by its given name", events)
+	}
+	cursor = events[0].Seq
+
+	status("Something else", "waiting")
+	if got := sandboxEvents(t, s, cursor); len(got) != 0 {
+		t.Fatalf("a retitle under a given name recorded %+v", got)
+	}
+}
+
+// A box named before events carried its name has a latest event naming it by
+// its handle. The backfill database.Migrate runs gives it one naming it as
+// its listing does, once (ADR 26-12-01-572 §4).
+func TestBackfillSandboxEventsNamesABoxItsLatestEventCalledByItsHandle(t *testing.T) {
+	ctx := context.Background()
+	s, db := newTestStoreWithDB(t, false)
+	createTestPool(t, s, "project-1", "pool-1")
+	for _, id := range []string{"sandbox-named", "sandbox-plain"} {
+		sandbox := &model.Sandbox{ID: id, ProjectID: "project-1", PoolID: "pool-1", CreatedByUserID: "user-1", Name: id}
+		sandbox.DesiredState = model.DesiredStatePresent
+		sandbox.State = model.SandboxStateReady
+		if err := s.CreateSandbox(ctx, sandbox); err != nil {
+			t.Fatalf("create: %v", err)
+		}
+	}
+	// The name written, and every latest event rewritten, as an older server
+	// left them: named by the handle, with no handle field.
+	if err := db.Write.Model(&model.Sandbox{}).Where("id = ?", "sandbox-named").
+		UpdateColumn("meta_name", "Greeting and wait").Error; err != nil {
+		t.Fatalf("raw meta name: %v", err)
+	}
+	for _, event := range sandboxEvents(t, s, 0) {
+		var data map[string]any
+		if err := json.Unmarshal(event.Data, &data); err != nil {
+			t.Fatal(err)
+		}
+		delete(data, "handle")
+		data["name"] = event.SandboxID
+		old, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Write.Model(&model.SandboxEvent{}).Where("seq = ?", event.Seq).UpdateColumn("data", string(old)).Error; err != nil {
+			t.Fatalf("raw event: %v", err)
+		}
+	}
+	cursor := sandboxEvents(t, s, 0)[1].Seq
+	for range 2 {
+		if err := store.BackfillSandboxEvents(db.Write); err != nil {
+			t.Fatalf("backfill: %v", err)
+		}
+	}
+	events := sandboxEvents(t, s, cursor)
+	if len(events) != 2 {
+		t.Fatalf("backfilled %+v, want one sandbox.updated for each, the handle added to both", events)
+	}
+	byID := map[string]model.SandboxEventData{}
+	for _, event := range events {
+		if event.Type != model.SandboxEventUpdated {
+			t.Fatalf("backfilled %+v, want sandbox.updated", event)
+		}
+		byID[event.SandboxID] = eventData(t, event)
+	}
+	if data := byID["sandbox-named"]; data.Name != "Greeting and wait" || data.Handle != "sandbox-named" {
+		t.Fatalf("named box's data = %+v, want its given name and its handle", data)
+	}
+	if data := byID["sandbox-plain"]; data.Name != "sandbox-plain" || data.Handle != "sandbox-plain" {
+		t.Fatalf("plain box's data = %+v, want its handle as both", data)
+	}
+}
+
+// A box created with a name has it from its created event on (ADR
+// 26-12-01-572 §2, amending 26-11-16-207 §3).
+func TestSandboxCreatedEventCarriesTheSeededName(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	createTestPool(t, s, "project-1", "pool-1")
+	seeded := "Fix login flake"
+	sandbox := &model.Sandbox{ID: "sandbox-1", ProjectID: "project-1", PoolID: "pool-1", CreatedByUserID: "user-1", Name: "kind_hawking", MetaName: &seeded}
+	sandbox.DesiredState = model.DesiredStatePresent
+	sandbox.State = model.SandboxStatePending
+	if err := s.CreateSandbox(ctx, sandbox); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	events := sandboxEvents(t, s, 0)
+	if len(events) != 1 || events[0].Type != model.SandboxEventCreated {
+		t.Fatalf("after create: %+v, want one sandbox.created", events)
+	}
+	if data := eventData(t, events[0]); data.Name != seeded || data.Handle != "kind_hawking" {
+		t.Fatalf("created data = %+v, want name %q and handle kind_hawking", data, seeded)
 	}
 }

@@ -43,7 +43,7 @@ flowchart LR
 - **Events are read through a local struct**, never `api/gen`'s types:
   runtime code does not use the public API's DTOs (the root `REVIEW.md`).
   Each field mirrors `SandboxEventData` in `server.yaml`. A box is called by
-  its configured name, the event's; its state is the event's `displayState`,
+  its name, the event's (as its listing names it, without the msg); its state is the event's `displayState`,
   which the server combines by its one rule (`Sandbox.DisplayState`). It
   never combines the axes itself.
 - **One event per change, keyed per box.** A box's state, its terminal and

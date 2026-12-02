@@ -34,7 +34,7 @@ type state struct {
 
 // boxState is a box as its last event left it.
 type boxState struct {
-	// Name is its configured name, the one its events carry.
+	// Name is what its events call it: its name as its listing names it.
 	Name string `json:"name"`
 	// State is its display state, from its existence and power.
 	State string `json:"state"`
