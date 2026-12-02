@@ -4062,6 +4062,115 @@ func (o OptNilStringArray) Or(d []string) []string {
 	return d
 }
 
+// NewOptNilUsageRouteArray returns new OptNilUsageRouteArray with value set to v.
+func NewOptNilUsageRouteArray(v []UsageRoute) OptNilUsageRouteArray {
+	return OptNilUsageRouteArray{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptNilUsageRouteArray is optional nullable []UsageRoute.
+type OptNilUsageRouteArray struct {
+	Value []UsageRoute
+	Set   bool
+	Null  bool
+}
+
+// IsSet returns true if OptNilUsageRouteArray was set.
+func (o OptNilUsageRouteArray) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptNilUsageRouteArray) Reset() {
+	var v []UsageRoute
+	o.Value = v
+	o.Set = false
+	o.Null = false
+}
+
+// SetTo sets value to v.
+func (o *OptNilUsageRouteArray) SetTo(v []UsageRoute) {
+	o.Set = true
+	o.Null = false
+	o.Value = v
+}
+
+// IsNull returns true if value is Null.
+func (o OptNilUsageRouteArray) IsNull() bool { return o.Null }
+
+// SetToNull sets value to null.
+func (o *OptNilUsageRouteArray) SetToNull() {
+	o.Set = true
+	o.Null = true
+	var v []UsageRoute
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptNilUsageRouteArray) Get() (v []UsageRoute, ok bool) {
+	if o.Null {
+		return v, false
+	}
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptNilUsageRouteArray) Or(d []UsageRoute) []UsageRoute {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptPoolAuditUsage returns new OptPoolAuditUsage with value set to v.
+func NewOptPoolAuditUsage(v PoolAuditUsage) OptPoolAuditUsage {
+	return OptPoolAuditUsage{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPoolAuditUsage is optional PoolAuditUsage.
+type OptPoolAuditUsage struct {
+	Value PoolAuditUsage
+	Set   bool
+}
+
+// IsSet returns true if OptPoolAuditUsage was set.
+func (o OptPoolAuditUsage) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPoolAuditUsage) Reset() {
+	var v PoolAuditUsage
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPoolAuditUsage) SetTo(v PoolAuditUsage) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPoolAuditUsage) Get() (v PoolAuditUsage, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPoolAuditUsage) Or(d PoolAuditUsage) PoolAuditUsage {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptPoolHTTPAuditTunnel returns new OptPoolHTTPAuditTunnel with value set to v.
 func NewOptPoolHTTPAuditTunnel(v PoolHTTPAuditTunnel) OptPoolHTTPAuditTunnel {
 	return OptPoolHTTPAuditTunnel{
@@ -5077,6 +5186,172 @@ func (o OptURI) Or(d url.URL) url.URL {
 // PoolArchiveSandboxNoContent is response for PoolArchiveSandbox operation.
 type PoolArchiveSandboxNoContent struct{}
 
+// The model response's tokens, read from its recording by the pool proxy, for an exchange on a route
+// a harness declared a usage format for. Absent for any other exchange. A WebSocket connection's own
+// row carries none: each response it carried is listed in its detail.
+// Ref: #/components/schemas/PoolAuditUsage
+type PoolAuditUsage struct {
+	// Pending (not read yet), recorded, none (the response carried no usage, or could not be read;
+	// reason says why), unavailable (its recording was reclaimed before it was read), or connection (a
+	// WebSocket connection's own row once its recording was read: no response itself, so never counted).
+	State string `json:"state"`
+	// The usage format the response was read in.
+	Format OptString `json:"format"`
+	// Why the response's usage could not be read.
+	Reason OptString `json:"reason"`
+	// The model the response names.
+	Model OptString `json:"model"`
+	// The response's own ID.
+	ResponseId OptString `json:"responseId"`
+	// Fresh input tokens, apart from cache reads and writes.
+	InputTokens      OptInt64 `json:"inputTokens"`
+	CacheReadTokens  OptInt64 `json:"cacheReadTokens"`
+	CacheWriteTokens OptInt64 `json:"cacheWriteTokens"`
+	OutputTokens     OptInt64 `json:"outputTokens"`
+	// The part of outputTokens the provider reports as reasoning, already counted in it.
+	ReasoningTokens OptInt64 `json:"reasoningTokens"`
+}
+
+// GetState returns the value of State.
+func (s *PoolAuditUsage) GetState() string {
+	return s.State
+}
+
+// GetFormat returns the value of Format.
+func (s *PoolAuditUsage) GetFormat() OptString {
+	return s.Format
+}
+
+// GetReason returns the value of Reason.
+func (s *PoolAuditUsage) GetReason() OptString {
+	return s.Reason
+}
+
+// GetModel returns the value of Model.
+func (s *PoolAuditUsage) GetModel() OptString {
+	return s.Model
+}
+
+// GetResponseId returns the value of ResponseId.
+func (s *PoolAuditUsage) GetResponseId() OptString {
+	return s.ResponseId
+}
+
+// GetInputTokens returns the value of InputTokens.
+func (s *PoolAuditUsage) GetInputTokens() OptInt64 {
+	return s.InputTokens
+}
+
+// GetCacheReadTokens returns the value of CacheReadTokens.
+func (s *PoolAuditUsage) GetCacheReadTokens() OptInt64 {
+	return s.CacheReadTokens
+}
+
+// GetCacheWriteTokens returns the value of CacheWriteTokens.
+func (s *PoolAuditUsage) GetCacheWriteTokens() OptInt64 {
+	return s.CacheWriteTokens
+}
+
+// GetOutputTokens returns the value of OutputTokens.
+func (s *PoolAuditUsage) GetOutputTokens() OptInt64 {
+	return s.OutputTokens
+}
+
+// GetReasoningTokens returns the value of ReasoningTokens.
+func (s *PoolAuditUsage) GetReasoningTokens() OptInt64 {
+	return s.ReasoningTokens
+}
+
+// SetState sets the value of State.
+func (s *PoolAuditUsage) SetState(val string) {
+	s.State = val
+}
+
+// SetFormat sets the value of Format.
+func (s *PoolAuditUsage) SetFormat(val OptString) {
+	s.Format = val
+}
+
+// SetReason sets the value of Reason.
+func (s *PoolAuditUsage) SetReason(val OptString) {
+	s.Reason = val
+}
+
+// SetModel sets the value of Model.
+func (s *PoolAuditUsage) SetModel(val OptString) {
+	s.Model = val
+}
+
+// SetResponseId sets the value of ResponseId.
+func (s *PoolAuditUsage) SetResponseId(val OptString) {
+	s.ResponseId = val
+}
+
+// SetInputTokens sets the value of InputTokens.
+func (s *PoolAuditUsage) SetInputTokens(val OptInt64) {
+	s.InputTokens = val
+}
+
+// SetCacheReadTokens sets the value of CacheReadTokens.
+func (s *PoolAuditUsage) SetCacheReadTokens(val OptInt64) {
+	s.CacheReadTokens = val
+}
+
+// SetCacheWriteTokens sets the value of CacheWriteTokens.
+func (s *PoolAuditUsage) SetCacheWriteTokens(val OptInt64) {
+	s.CacheWriteTokens = val
+}
+
+// SetOutputTokens sets the value of OutputTokens.
+func (s *PoolAuditUsage) SetOutputTokens(val OptInt64) {
+	s.OutputTokens = val
+}
+
+// SetReasoningTokens sets the value of ReasoningTokens.
+func (s *PoolAuditUsage) SetReasoningTokens(val OptInt64) {
+	s.ReasoningTokens = val
+}
+
+// One model response a WebSocket connection carried, read from the message that ended it.
+// Ref: #/components/schemas/PoolAuditWebSocketResponse
+type PoolAuditWebSocketResponse struct {
+	// When the message was observed.
+	CreatedAt time.Time `json:"createdAt"`
+	// The message's position in the connection's recording.
+	Position int64          `json:"position"`
+	Usage    PoolAuditUsage `json:"usage"`
+}
+
+// GetCreatedAt returns the value of CreatedAt.
+func (s *PoolAuditWebSocketResponse) GetCreatedAt() time.Time {
+	return s.CreatedAt
+}
+
+// GetPosition returns the value of Position.
+func (s *PoolAuditWebSocketResponse) GetPosition() int64 {
+	return s.Position
+}
+
+// GetUsage returns the value of Usage.
+func (s *PoolAuditWebSocketResponse) GetUsage() PoolAuditUsage {
+	return s.Usage
+}
+
+// SetCreatedAt sets the value of CreatedAt.
+func (s *PoolAuditWebSocketResponse) SetCreatedAt(val time.Time) {
+	s.CreatedAt = val
+}
+
+// SetPosition sets the value of Position.
+func (s *PoolAuditWebSocketResponse) SetPosition(val int64) {
+	s.Position = val
+}
+
+// SetUsage sets the value of Usage.
+func (s *PoolAuditWebSocketResponse) SetUsage(val PoolAuditUsage) {
+	s.Usage = val
+}
+
 type PoolBearerAuth struct {
 	Token string
 	Roles []string
@@ -5300,6 +5575,7 @@ type PoolDiscoverCreateProtocolSwitchingProtocols struct{}
 // method are what a sandbox sent; headers and bodies stay on the pool.
 // Ref: #/components/schemas/PoolHTTPAuditExchange
 type PoolHTTPAuditExchange struct {
+	Usage OptPoolAuditUsage `json:"usage"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// True when the proxy refused the request itself and never sent it -- by its destination policy, by
@@ -5346,6 +5622,11 @@ type PoolHTTPAuditExchange struct {
 	UpgradeType OptString `json:"upgradeType"`
 	// Request URL, with any swapped query value left as its sentinel.
 	URL string `json:"url"`
+}
+
+// GetUsage returns the value of Usage.
+func (s *PoolHTTPAuditExchange) GetUsage() OptPoolAuditUsage {
+	return s.Usage
 }
 
 // GetSchema returns the value of Schema.
@@ -5441,6 +5722,11 @@ func (s *PoolHTTPAuditExchange) GetUpgradeType() OptString {
 // GetURL returns the value of URL.
 func (s *PoolHTTPAuditExchange) GetURL() string {
 	return s.URL
+}
+
+// SetUsage sets the value of Usage.
+func (s *PoolHTTPAuditExchange) SetUsage(val OptPoolAuditUsage) {
+	s.Usage = val
 }
 
 // SetSchema sets the value of Schema.
@@ -5545,6 +5831,9 @@ func (s *PoolHTTPAuditExchange) SetURL(val string) {
 // artifact route.
 // Ref: #/components/schemas/PoolHTTPAuditExchangeDetail
 type PoolHTTPAuditExchangeDetail struct {
+	Usage OptPoolAuditUsage `json:"usage"`
+	// The model responses a WebSocket connection carried, in the order they came.
+	Responses []PoolAuditWebSocketResponse `json:"responses"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// Header names the gateway removed, set, or added; their values are redacted from requestHeaders.
@@ -5647,6 +5936,16 @@ type PoolHTTPAuditExchangeDetail struct {
 	URL string `json:"url"`
 	// When the recorder wrote the row, which is when it became readable.
 	WrittenAt OptDateTime `json:"writtenAt"`
+}
+
+// GetUsage returns the value of Usage.
+func (s *PoolHTTPAuditExchangeDetail) GetUsage() OptPoolAuditUsage {
+	return s.Usage
+}
+
+// GetResponses returns the value of Responses.
+func (s *PoolHTTPAuditExchangeDetail) GetResponses() []PoolAuditWebSocketResponse {
+	return s.Responses
 }
 
 // GetSchema returns the value of Schema.
@@ -5872,6 +6171,16 @@ func (s *PoolHTTPAuditExchangeDetail) GetURL() string {
 // GetWrittenAt returns the value of WrittenAt.
 func (s *PoolHTTPAuditExchangeDetail) GetWrittenAt() OptDateTime {
 	return s.WrittenAt
+}
+
+// SetUsage sets the value of Usage.
+func (s *PoolHTTPAuditExchangeDetail) SetUsage(val OptPoolAuditUsage) {
+	s.Usage = val
+}
+
+// SetResponses sets the value of Responses.
+func (s *PoolHTTPAuditExchangeDetail) SetResponses(val []PoolAuditWebSocketResponse) {
+	s.Responses = val
 }
 
 // SetSchema sets the value of Schema.
@@ -6438,7 +6747,11 @@ type PoolSandboxCreateRequest struct {
 	ProvisionEgress OptEgressPolicy `json:"provisionEgress"`
 	// The sandbox's project's gateways (ADR 26-10-16-470), recorded with the pool proxy beside the
 	// egress policy. Absent or empty is none.
-	Gateways              OptNilGatewayArray       `json:"gateways"`
+	Gateways OptNilGatewayArray `json:"gateways"`
+	// The routes on which the sandbox's harness's model traffic carries a provider's usage, recorded
+	// with the pool proxy beside the egress policy. Absent or empty is none: nothing the sandbox sends
+	// is counted.
+	UsageRoutes           OptNilUsageRouteArray    `json:"usageRoutes"`
 	ResolvedHarnessConfig OptResolvedHarnessConfig `json:"resolvedHarnessConfig"`
 	SandboxId             string                   `json:"sandboxId"`
 	// Sentinel placeholder values injected into this sandbox. The pool registers them with the proxy so
@@ -6520,6 +6833,11 @@ func (s *PoolSandboxCreateRequest) GetProvisionEgress() OptEgressPolicy {
 // GetGateways returns the value of Gateways.
 func (s *PoolSandboxCreateRequest) GetGateways() OptNilGatewayArray {
 	return s.Gateways
+}
+
+// GetUsageRoutes returns the value of UsageRoutes.
+func (s *PoolSandboxCreateRequest) GetUsageRoutes() OptNilUsageRouteArray {
+	return s.UsageRoutes
 }
 
 // GetResolvedHarnessConfig returns the value of ResolvedHarnessConfig.
@@ -6615,6 +6933,11 @@ func (s *PoolSandboxCreateRequest) SetProvisionEgress(val OptEgressPolicy) {
 // SetGateways sets the value of Gateways.
 func (s *PoolSandboxCreateRequest) SetGateways(val OptNilGatewayArray) {
 	s.Gateways = val
+}
+
+// SetUsageRoutes sets the value of UsageRoutes.
+func (s *PoolSandboxCreateRequest) SetUsageRoutes(val OptNilUsageRouteArray) {
+	s.UsageRoutes = val
 }
 
 // SetResolvedHarnessConfig sets the value of ResolvedHarnessConfig.
@@ -7295,6 +7618,9 @@ type PoolSandboxUpdateRequest struct {
 	// Replacement gateways, sent with egress and recorded the same way (ADR 26-10-16-470 §5); absent
 	// leaves them as they are, and an empty list removes them.
 	Gateways OptNilGatewayArray `json:"gateways"`
+	// Replacement usage routes, sent with egress and recorded the same way; absent leaves them as they
+	// are, and an empty list removes them.
+	UsageRoutes OptNilUsageRouteArray `json:"usageRoutes"`
 	// Replacement sentinel placeholder set for a running sandbox. The pool re-registers them with the
 	// proxy so newly bound secrets resolve without a restart.
 	Sentinels OptNilStringArray `json:"sentinels"`
@@ -7341,6 +7667,11 @@ func (s *PoolSandboxUpdateRequest) GetEgress() OptEgressPolicy {
 // GetGateways returns the value of Gateways.
 func (s *PoolSandboxUpdateRequest) GetGateways() OptNilGatewayArray {
 	return s.Gateways
+}
+
+// GetUsageRoutes returns the value of UsageRoutes.
+func (s *PoolSandboxUpdateRequest) GetUsageRoutes() OptNilUsageRouteArray {
+	return s.UsageRoutes
 }
 
 // GetSentinels returns the value of Sentinels.
@@ -7401,6 +7732,11 @@ func (s *PoolSandboxUpdateRequest) SetEgress(val OptEgressPolicy) {
 // SetGateways sets the value of Gateways.
 func (s *PoolSandboxUpdateRequest) SetGateways(val OptNilGatewayArray) {
 	s.Gateways = val
+}
+
+// SetUsageRoutes sets the value of UsageRoutes.
+func (s *PoolSandboxUpdateRequest) SetUsageRoutes(val OptNilUsageRouteArray) {
+	s.UsageRoutes = val
 }
 
 // SetSentinels sets the value of Sentinels.
@@ -8891,4 +9227,45 @@ func (s *SourceDelivery) SetHost(val OptString) {
 // SetPath sets the value of Path.
 func (s *SourceDelivery) SetPath(val OptString) {
 	s.Path = val
+}
+
+// Where a model provider's usage format applies: the requests to one of hosts whose path matches one
+// of paths, each read as a secret route's are.
+// Ref: #/components/schemas/UsageRoute
+type UsageRoute struct {
+	// The usage format, a provider's wire format: anthropic-messages or openai-responses. A pool's proxy
+	// leaves out a route in a format it does not read.
+	Format string            `json:"format"`
+	Hosts  []string          `json:"hosts"`
+	Paths  OptNilStringArray `json:"paths"`
+}
+
+// GetFormat returns the value of Format.
+func (s *UsageRoute) GetFormat() string {
+	return s.Format
+}
+
+// GetHosts returns the value of Hosts.
+func (s *UsageRoute) GetHosts() []string {
+	return s.Hosts
+}
+
+// GetPaths returns the value of Paths.
+func (s *UsageRoute) GetPaths() OptNilStringArray {
+	return s.Paths
+}
+
+// SetFormat sets the value of Format.
+func (s *UsageRoute) SetFormat(val string) {
+	s.Format = val
+}
+
+// SetHosts sets the value of Hosts.
+func (s *UsageRoute) SetHosts(val []string) {
+	s.Hosts = val
+}
+
+// SetPaths sets the value of Paths.
+func (s *UsageRoute) SetPaths(val OptNilStringArray) {
+	s.Paths = val
 }
