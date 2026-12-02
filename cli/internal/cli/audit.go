@@ -245,7 +245,7 @@ func httpAuditTable(follow bool) auditTable[apimodel.HTTPAuditExchange] {
 		columns: []auditColumn{
 			{name: "TIME", width: 12}, {name: "POOL", width: 22}, {name: "ID", width: 12},
 			{name: "DISCOBOX", width: 22}, {name: "METHOD", width: 7}, {name: "STATUS", width: 7},
-			{name: "REFUSED BY", width: 10}, {name: "SECRETS", width: 22}, {name: "URL"},
+			{name: "REFUSED BY", width: 10}, {name: "SECRETS", width: 22}, {name: "TOKENS", width: 20}, {name: "URL"},
 		},
 		row: func(e apimodel.HTTPAuditExchange) []string {
 			return []string{
@@ -257,6 +257,7 @@ func httpAuditTable(follow bool) auditTable[apimodel.HTTPAuditExchange] {
 				httpAuditStatus(e),
 				httpAuditRefuser(e.Blocked, e.BlockedReason.Or("")),
 				terminalSafe(strings.Join(e.SwappedSecretIds, ",")),
+				httpAuditTokens(e.Usage),
 				truncateTableValue(terminalSafe(e.URL), 100),
 			}
 		},
