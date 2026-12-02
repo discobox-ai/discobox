@@ -3683,6 +3683,12 @@ func (s *SandboxAgentAutostopSleep) SetRequestedAt(val time.Time) {
 // sandbox chose.
 // Ref: #/components/schemas/SandboxAgentAutostopStatus
 type SandboxAgentAutostopStatus struct {
+	// Present once the pool has handed the sandbox's power to the control plane, and true when the
+	// sandbox is idle (idle is true) and waiting on a person - its primary terminal's program reports
+	// blocked, or a wait for a credential or trust request's answer is in flight in it. The control
+	// plane powers it down as blocked after fresh confirmation, frozen where its pool can, and answering
+	// the request starts it again.
+	Blocked OptBool `json:"blocked"`
 	// Always true from a sandbox agent that can hand its power to the control plane - report idle, sleep
 	// and wake rather than power itself off. The pool hands it over only to a sandbox that says so (ADR
 	// 26-10-16-337 §8).
@@ -3717,6 +3723,11 @@ type SandboxAgentAutostopStatus struct {
 	// The earliest wake in the future, from ~/.discobox/wake. Present only once the pool has handed the
 	// sandbox's power to the control plane.
 	WakeAt OptDateTime `json:"wakeAt"`
+}
+
+// GetBlocked returns the value of Blocked.
+func (s *SandboxAgentAutostopStatus) GetBlocked() OptBool {
+	return s.Blocked
 }
 
 // GetControlPlanePower returns the value of ControlPlanePower.
@@ -3772,6 +3783,11 @@ func (s *SandboxAgentAutostopStatus) GetWake() OptString {
 // GetWakeAt returns the value of WakeAt.
 func (s *SandboxAgentAutostopStatus) GetWakeAt() OptDateTime {
 	return s.WakeAt
+}
+
+// SetBlocked sets the value of Blocked.
+func (s *SandboxAgentAutostopStatus) SetBlocked(val OptBool) {
+	s.Blocked = val
 }
 
 // SetControlPlanePower sets the value of ControlPlanePower.
@@ -6157,7 +6173,8 @@ func (s *SandboxAgentUninitializedSubmoduleReason) UnmarshalText(data []byte) er
 // Ref: #/components/schemas/SandboxAutostopConfirmRequest
 type SandboxAutostopConfirmRequest struct {
 	// Idle when the sandbox reported itself idle; sleep when it reported an eligible sleep request; exit
-	// when it reported its primary terminal's shell has exited.
+	// when it reported its primary terminal's shell has exited; blocked when it reported itself idle
+	// while waiting on a person.
 	Reason SandboxAutostopConfirmRequestReason `json:"reason"`
 }
 
@@ -6172,13 +6189,15 @@ func (s *SandboxAutostopConfirmRequest) SetReason(val SandboxAutostopConfirmRequ
 }
 
 // Idle when the sandbox reported itself idle; sleep when it reported an eligible sleep request; exit
-// when it reported its primary terminal's shell has exited.
+// when it reported its primary terminal's shell has exited; blocked when it reported itself idle
+// while waiting on a person.
 type SandboxAutostopConfirmRequestReason string
 
 const (
-	SandboxAutostopConfirmRequestReasonIdle  SandboxAutostopConfirmRequestReason = "idle"
-	SandboxAutostopConfirmRequestReasonSleep SandboxAutostopConfirmRequestReason = "sleep"
-	SandboxAutostopConfirmRequestReasonExit  SandboxAutostopConfirmRequestReason = "exit"
+	SandboxAutostopConfirmRequestReasonIdle    SandboxAutostopConfirmRequestReason = "idle"
+	SandboxAutostopConfirmRequestReasonSleep   SandboxAutostopConfirmRequestReason = "sleep"
+	SandboxAutostopConfirmRequestReasonExit    SandboxAutostopConfirmRequestReason = "exit"
+	SandboxAutostopConfirmRequestReasonBlocked SandboxAutostopConfirmRequestReason = "blocked"
 )
 
 // AllValues returns all SandboxAutostopConfirmRequestReason values.
@@ -6187,6 +6206,7 @@ func (SandboxAutostopConfirmRequestReason) AllValues() []SandboxAutostopConfirmR
 		SandboxAutostopConfirmRequestReasonIdle,
 		SandboxAutostopConfirmRequestReasonSleep,
 		SandboxAutostopConfirmRequestReasonExit,
+		SandboxAutostopConfirmRequestReasonBlocked,
 	}
 }
 
@@ -6198,6 +6218,8 @@ func (s SandboxAutostopConfirmRequestReason) MarshalText() ([]byte, error) {
 	case SandboxAutostopConfirmRequestReasonSleep:
 		return []byte(s), nil
 	case SandboxAutostopConfirmRequestReasonExit:
+		return []byte(s), nil
+	case SandboxAutostopConfirmRequestReasonBlocked:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -6215,6 +6237,9 @@ func (s *SandboxAutostopConfirmRequestReason) UnmarshalText(data []byte) error {
 		return nil
 	case SandboxAutostopConfirmRequestReasonExit:
 		*s = SandboxAutostopConfirmRequestReasonExit
+		return nil
+	case SandboxAutostopConfirmRequestReasonBlocked:
+		*s = SandboxAutostopConfirmRequestReasonBlocked
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)

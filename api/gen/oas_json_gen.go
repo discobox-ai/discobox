@@ -48323,6 +48323,8 @@ func (s *SandboxPowerDownReason) Decode(d *jx.Decoder) error {
 		*s = SandboxPowerDownReasonSleep
 	case SandboxPowerDownReasonExit:
 		*s = SandboxPowerDownReasonExit
+	case SandboxPowerDownReasonBlocked:
+		*s = SandboxPowerDownReasonBlocked
 	default:
 		*s = SandboxPowerDownReason(v)
 	}
