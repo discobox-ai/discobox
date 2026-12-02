@@ -524,6 +524,7 @@ func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.R
 			SentinelBodyPlaces:   true,
 			SourceDefaultBranch:  true,
 			PoolSyncListAge:      true,
+			UsageRoutes:          true,
 			SentinelWebSocket:    true,
 			SentinelFormPlaces:   true,
 			SecretMetadata:       true,
@@ -765,7 +766,7 @@ func Serve(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap
 			// collected rather than polling every sandbox a second time, so it
 			// only runs where the poller does (ADR 0071 resource accounting §2).
 			if resourceClient, ok := reporter.(PoolResourceClient); ok {
-				startPoolResourceReporter(ctx, logger, root, bootstrap, identity, runtime, poller, resourceClient)
+				startPoolResourceReporter(ctx, logger, root, bootstrap, identity, runtime, poller, resourceClient, audit)
 			}
 		}
 	}

@@ -21,6 +21,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
 	"github.com/discobox-ai/discobox/pkg/layout"
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/pkg/wire"
 	"github.com/discobox-ai/discobox/proxy"
@@ -60,6 +61,10 @@ type secretsDoc struct {
 	// Gateways are, per sandbox, its project's gateways (ADR 26-10-16-470).
 	// A header value from the server's environment is its variable's name.
 	Gateways map[string][]gateway.Route `json:"gateways,omitempty"`
+	// Usage is, per sandbox, its harness's usage routes (ADR 26-12-01-953
+	// §3): where its model traffic carries a provider's usage, which the
+	// proxy reads each response's tokens on.
+	Usage map[string][]modelusage.Route `json:"usage,omitempty"`
 	// Environment is, per sandbox, each variable a credential is delivered
 	// in and the sentinel delivered there: the sandbox's secret environment
 	// less what its harness reads from a file. The credentials broker answers
@@ -217,6 +222,18 @@ func SetSandboxGateways(root layout.Root, projectID, poolID string, sandboxID st
 	})
 }
 
+// SetSandboxUsage records a sandbox's usage routes for the proxy by updating
+// SecretsFile. None removes the sandbox's entry.
+func SetSandboxUsage(root layout.Root, projectID, poolID string, sandboxID string, routes []modelusage.Route) error {
+	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) {
+		if len(routes) == 0 {
+			delete(doc.Usage, sandboxID)
+			return
+		}
+		doc.Usage[sandboxID] = slices.Clone(routes)
+	})
+}
+
 // SetSandboxEnvironment records the variables a sandbox's credentials are
 // delivered in, each with its sentinel, by updating SecretsFile. None removes
 // the sandbox's entry.
@@ -242,6 +259,7 @@ func RemoveSandboxPolicy(root layout.Root, projectID, poolID string, sandboxID s
 		delete(doc.Egress, sandboxID)
 		delete(doc.Passthrough, sandboxID)
 		delete(doc.Gateways, sandboxID)
+		delete(doc.Usage, sandboxID)
 		delete(doc.Environment, sandboxID)
 	})
 }
@@ -265,6 +283,9 @@ func updateSecretsDoc(root layout.Root, projectID, poolID string, update func(*s
 	}
 	if doc.Gateways == nil {
 		doc.Gateways = map[string][]gateway.Route{}
+	}
+	if doc.Usage == nil {
+		doc.Usage = map[string][]modelusage.Route{}
 	}
 	if doc.Environment == nil {
 		doc.Environment = map[string]map[string]string{}
@@ -1098,6 +1119,16 @@ func (p *policyPublisher) apply() error {
 	for clientID, routes := range p.file.Gateways {
 		gateways[clientID] = slices.Clone(routes)
 	}
+	usage := make(map[string][]modelusage.Route, len(p.file.Usage))
+	for clientID, routes := range p.file.Usage {
+		// A route in a format this proxy does not read, from a newer
+		// control plane, is left out rather than refusing the whole policy.
+		for _, route := range routes {
+			if normalized, err := modelusage.Normalize(route); err == nil {
+				usage[clientID] = append(usage[clientID], normalized)
+			}
+		}
+	}
 	trusts := p.trusts
 	p.mu.Unlock()
 
@@ -1110,6 +1141,7 @@ func (p *policyPublisher) apply() error {
 	cfg.Allowlist = proxy.AllowlistConfig{Clients: allowlist}
 	cfg.Passthrough = proxy.PassthroughConfig{Clients: passthrough}
 	cfg.Gateways = proxy.GatewaysConfig{Clients: gateways}
+	cfg.Usage = proxy.UsageConfig{Clients: usage}
 	return p.server.ApplyConfig(cfg)
 }
 

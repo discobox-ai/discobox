@@ -1,17 +1,22 @@
 package server
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
-	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 	"github.com/go-chi/chi/v5"
+
+	sandboxapi "github.com/discobox-ai/discobox/api/sandboxgen"
+	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 )
 
 const sandboxAgentAuthorizationHeader = "X-Discobox-Sandbox-Agent-Authorization"
@@ -46,7 +51,7 @@ func registerSandboxProxyRoutes(router chi.Router, service *sandboxService) {
 	router.Method(http.MethodGet, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/execs/{execId}", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
 	router.Method(http.MethodDelete, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/execs/{execId}", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
 	router.Method(http.MethodGet, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/execs/{execId}/logs", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
-	router.Method(http.MethodPost, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/execs/{execId}/input", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
+	router.Method(http.MethodPost, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/execs/{execId}/input", service.onUse(needsSandbox, service.recordSend(service.sandboxAgentProxyHandler())))
 	router.Method(http.MethodPost, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/execs/{execId}/attach", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
 	router.Method(http.MethodGet, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/execs/{execId}/attach", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
 	router.Method(http.MethodPost, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/execs/{execId}/start", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
@@ -151,6 +156,85 @@ func (s *sandboxService) sandboxAgentProxyHandler() http.Handler {
 		}
 		s.forwardToSandboxAgent(w, r)
 	})
+}
+
+// maxSendBody bounds what recordSend reads of an input request to decide
+// whether it is a send: the input route takes typed text, not files.
+const maxSendBody = 1 << 20
+
+// recordSend records, as the sandbox's last send, an input that types text
+// into a terminal and that the sandbox's agent took (ADR 26-12-01-953 §6):
+// the sandbox's model responses from then on are its current task. Keys alone
+// (an Enter submitting what was sent, a C-c) start no task, and neither does
+// what an attached person types, which never comes this way, nor an input the
+// agent refused (an exec gone, its input closed), which typed nothing. The
+// time is taken before the input is relayed, so the task's range starts
+// before the first response to it. The record is the pool's, made as it
+// relays the input; a failure to keep it costs the task figure, never the
+// input.
+func (s *sandboxService) recordSend(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		at := time.Now().UTC()
+		body, err := io.ReadAll(io.LimitReader(r.Body, maxSendBody+1))
+		// What was read goes back in front of what was not, so the agent is
+		// relayed the request whole however large it is.
+		r.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.MultiReader(bytes.NewReader(body), r.Body), r.Body}
+		if err != nil || len(body) > maxSendBody || !typesText(body) || s.runtime == nil {
+			next.ServeHTTP(w, r)
+			return
+		}
+		answered := &statusRecorder{ResponseWriter: w}
+		next.ServeHTTP(answered, r)
+		if answered.status < 200 || answered.status > 299 {
+			return
+		}
+		if err := s.runtime.RecordSend(r.Context(), chi.URLParam(r, "sandboxId"), at); err != nil {
+			slog.WarnContext(r.Context(), "record a discobox's last send", "sandboxId", chi.URLParam(r, "sandboxId"), "error", err)
+		}
+	})
+}
+
+// statusRecorder keeps the status a handler answered with.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusRecorder) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *statusRecorder) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// Unwrap lets http.ResponseController reach the writer underneath.
+func (w *statusRecorder) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+// typesText reports whether an input request's body, the sandbox API's
+// input body, types any text.
+func typesText(body []byte) bool {
+	var input sandboxapi.SandboxExecInputBody
+	if input.UnmarshalJSON(body) != nil {
+		return false
+	}
+	for _, part := range input.Input {
+		if text, ok := part.Text.Get(); ok && text != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // forwardToSandboxAgent sends an authorized request on to the sandbox's agent,
