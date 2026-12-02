@@ -139,6 +139,23 @@
           }
         }
       ]
+    },
+    "hooks": {
+      "provider": "codex-cli",
+      "events": [
+        "SessionStart",
+        "SessionEnd",
+        "PreToolUse",
+        "PermissionRequest",
+        "PostToolUse",
+        "UserPromptSubmit",
+        "PreCompact",
+        "PostCompact",
+        "SubagentStart",
+        "SubagentStop",
+        "Stop",
+        "Interrupt"
+      ]
     }
   }
 }
