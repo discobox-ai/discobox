@@ -1,6 +1,6 @@
 # 26-11-16-207 — A box is named at creation by seeding its meta name
 
-- **Status**: Accepted
+- **Status**: Accepted (§3 amended by [26-12-01-572](26-12-01-572-an-event-names-a-box-as-its-listing-does.md): the created event carries the seeded meta name as its `name`)
 - **Date**: 2026-11-16
   Accepted by the owner by merging #1246, 2026-11-16
 - **Amends**:

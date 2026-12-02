@@ -1,6 +1,6 @@
 # 26-11-19-075 — A box's name never holds what its program is doing, and its handle is called a handle
 
-- **Status**: Proposed
+- **Status**: Proposed (§5's window for the event's `name` dropped, and the event's `name` made the box's name, by [26-12-01-572](26-12-01-572-an-event-names-a-box-as-its-listing-does.md))
 - **Date**: 2026-11-19
 - **Issue**: [#1462](https://github.com/discobox-ai/discobox/issues/1462)
 - **Would supersede**:
