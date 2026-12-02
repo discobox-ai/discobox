@@ -95,14 +95,17 @@ Global review expectations:
   exempt: a directory on memory (`rawsecrets`, which refuses any other), and
   a user's own output under an in-progress name the program reports (the
   CLI's export to `<file>.partial`).
-- Changing how a sandbox is named on screen (`sandboxmeta.Title`,
-  `services.SandboxDisplayName`) also updates every place that tells a person
-  or an agent the rule, most of them off the change's path: the `SandboxMeta.name`
-  and `displayName` descriptions in `api/openapi/server.yaml`, the `Meta.Name`
+- Changing how a sandbox is named on screen (`sandboxmeta.Name` and `Title`,
+  `model.Sandbox.ListedName` and `DisplayName`) also updates every place that
+  tells a person or an agent the rule, most of them off the change's path: the
+  `SandboxMeta.name`, `displayName` and `SandboxEventData.name` descriptions in
+  `api/openapi/server.yaml`, the `Meta.Name`
   comment, `writeSandboxName` in `cli/internal/cli/rename.go`, the comments on
   the console's `windowTitle` and `paneName`, the rename dialog in
-  `cli/internal/tui/DESIGN.md`, the in-box `discobox` skill
-  (`sandbox-agent/features/core/skills/discobox/SKILL.md`), and the status
+  `cli/internal/tui/DESIGN.md`, the in-box `discobox` and `discobox-monitor`
+  skills (`sandbox-agent/features/core/skills/`; the monitor's names a
+  watched box by the event's `name`), the `discobox events` line in
+  `cli/DESIGN.md`, and the status
   line of every ADR the rule supersedes. The rule changed three times in two
   days, and each change left some of these describing the rule before it.
 - The console's rename dialog prefills what the box is called (`askRename`),

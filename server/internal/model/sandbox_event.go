@@ -36,9 +36,16 @@ func (SandboxEvent) TableName() string { return "sandbox_events" }
 // and nothing else (ADR 26-10-29-316 §1). Adding a field changes the
 // contract, `SandboxEventData` in server.yaml.
 type SandboxEventData struct {
-	ProjectID    string    `json:"projectId"`
-	SandboxID    string    `json:"sandboxId"`
-	Name         string    `json:"name"`
+	ProjectID string `json:"projectId"`
+	SandboxID string `json:"sandboxId"`
+	// Name is what the sandbox is called, as its listing names it without
+	// the msg (Sandbox.ListedName; ADR 26-12-01-572 §1): its given name, else
+	// its primary terminal's window title, else its handle, else its ID. A
+	// change to it is an event (§2).
+	Name string `json:"name"`
+	// Handle is the generated handle the sandbox was created with
+	// (Sandbox.Name), which a rename leaves alone (§3).
+	Handle       string    `json:"handle"`
 	At           time.Time `json:"at"`
 	DesiredState string    `json:"desiredState"`
 	State        string    `json:"state"`

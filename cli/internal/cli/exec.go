@@ -165,7 +165,7 @@ func (a *App) selectDiscoboxCommand(cmd *cobra.Command, args []string) (app *App
 //
 // listedName also matches the NAME `discobox ls` prints, which is that
 // configured name only until something titles the discobox's primary terminal
-// and the window title takes the column (SandboxDisplayName, server-side). It
+// and the window title takes the column (Sandbox.DisplayName, server-side). It
 // is therefore the only name the user of a running discobox ever sees, and it
 // is free-form text a harness chose: two discoboxes running the same agent
 // commonly carry the same one. Arguments that can only be discoboxes take it —

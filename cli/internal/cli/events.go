@@ -34,8 +34,12 @@ func (a *App) newEventsCommand() *cobra.Command {
 		Use:   "events [DISCOBOX]",
 		Short: "Print discoboxes' state changes as they happen",
 		Long: `Print a line each time a discobox in the project is created, archived or
-deleted, powers up or down, or the program in it starts or stops working,
-finishes, or is blocked on a person.
+deleted, powers up or down, is renamed, or the program in it starts or stops
+working, finishes, or is blocked on a person.
+
+Each line names the discobox as "discobox ls" does, without what its program
+says it is doing, then gives its ID. A discobox nobody named is called by its
+primary terminal's window title, so a new title is a line too.
 
 A discobox that powered itself down says why after its power, in the server's
 words as power= is: why=idle when it was idle for its pool's idle timeout,
@@ -90,9 +94,13 @@ type sandboxEvent struct {
 }
 
 type sandboxEventData struct {
-	ProjectID    string               `json:"projectId,omitempty"`
-	SandboxID    string               `json:"sandboxId,omitempty"`
+	ProjectID string `json:"projectId,omitempty"`
+	SandboxID string `json:"sandboxId,omitempty"`
+	// Name is what the discobox is called, as "discobox ls" names it
+	// without its program's msg; Handle is the handle it was created with
+	// (ADR 26-12-01-572).
 	Name         string               `json:"name,omitempty"`
+	Handle       string               `json:"handle,omitempty"`
 	At           *time.Time           `json:"at,omitempty"`
 	DesiredState string               `json:"desiredState,omitempty"`
 	State        string               `json:"state,omitempty"`

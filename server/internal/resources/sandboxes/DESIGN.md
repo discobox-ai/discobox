@@ -1005,7 +1005,7 @@ share one pool VM a field larger than the pool's own (§§6, 7). See
 ## Display name
 
 `Sandbox.displayName` is what a listing calls a sandbox, computed on the server
-(`services.SandboxDisplayName`) so `discobox ls`, the console, and any other
+(`model.Sandbox.DisplayName`) so `discobox ls`, the console, and any other
 client agree. It is `title: msg` (`sandboxmeta.Title`, shared with the console;
 [ADR 26-10-31-618](../../../../docs/adr/26-10-31-618-a-sandboxs-name-is-followed-by-what-its-program-reports.md)).
 The title is the name in the sandbox's meta when one is set
@@ -1019,7 +1019,10 @@ is what a person or the agent chose, and replaces it. The msg says what the work
 is doing (a harness reports one while it works or waits on a person, none while
 idle), and only ever follows the title. It counts only while the sandbox is
 running: a stopped one's row keeps the last report, which describes nothing
-happening.
+happening. The title alone, without the msg (`model.Sandbox.ListedName`,
+`sandboxmeta.Name`), is the `name` a sandbox event carries, so `discobox
+events` and `discobox ls` call a box the same thing
+([ADR 26-12-01-572](../../../../docs/adr/26-12-01-572-an-event-names-a-box-as-its-listing-does.md)).
 
 It reads the name from the `meta_name` column and the title and msg out of the
 newest primary session in the last agent-status report already on the row
@@ -1042,7 +1045,8 @@ omits. A create's meta name (`config.metaName`, never `config.name`, the
 handle; ADR 26-11-16-207), description and tags are checked as a meta change
 is, the name normalized, and written to the row unobserved, so its first
 listing carries all three (the name as `displayName`) and its created event
-the tags (an event carries no name or description, ADR 26-10-29-316 §1);
+the name and the tags (an event carries no description, ADR 26-10-29-316 §1,
+ADR 26-12-01-572 §2);
 until the first report they are the create-time ones, which the reconciler
 also hands the pool as the seed for the file. The sandbox agent
 seeds the file only when it has none, so a later edit inside the box survives

@@ -46,9 +46,8 @@ const (
 	eventReset   = "reset"
 )
 
-// name is what an event calls the box: its configured name, the one the
-// stream carries, else its ID. The display name follows its program's title,
-// which the stream leaves out (ADR 26-10-29-316 §1).
+// name is what an event calls the box: its name as its listing names it,
+// without its program's msg (ADR 26-12-01-572 §1), else its ID.
 func (e boxEvent) name() string {
 	if name := strings.TrimSpace(e.Name); name != "" {
 		return name

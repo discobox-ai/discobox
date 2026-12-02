@@ -1124,7 +1124,7 @@ unsaid. `discobox events` keeps the API's word, `why=idle|sleep|exit` after
 
 Which *name* that is, is `nameMatch` (`internal/cli/shell.go`), and `rm` is the
 command that made the distinction necessary. The NAME column is
-`SandboxDisplayName`: `title: msg`, where the title is the name the discobox
+`displayName` (`model.Sandbox.DisplayName`): `title: msg`, where the title is the name the discobox
 was given when it has one (`run --name` or `discobox rename`, ADR
 26-11-16-207), else the primary terminal's
 window title, and the configured name only until there is one of those, and
@@ -1614,9 +1614,10 @@ first each discobox's state now, then each change (`events.go`).
   any later one; a later 5xx or network failure is waited out.
 - `DISCOBOX` filters client-side, by the ID `resolveListedSandbox` gives; the
   route has no filter. A `reset` is printed whatever the filter.
-- A line is the time, what happened, the configured name (the event's; a
-  display name follows the program's title, and would make every title an
-  event) and ID, then `state=`,
+- A line is the time, what happened, the name (the event's: what `ls`
+  calls the box without its program's msg, so the two match by name; ADR
+  26-12-01-572; `-o json` carries the `handle` beside it) and ID, then
+  `state=`,
   `desired=` when it is not `present`, `power=`, `agent=` with the
   program's state, what it is blocked on and its app, and `tags=` when it has
   any (ADR 26-11-01-560 §2). In a box with the discobox API it reads the
@@ -1626,7 +1627,7 @@ first each discobox's state now, then each change (`events.go`).
 ## Sandbox Display Name
 
 The NAME a sandbox listing shows is `Sandbox.displayName`, computed by the
-server (`services.SandboxDisplayName`) and read verbatim here — `discobox ls`, the
+server (`model.Sandbox.DisplayName`) and read verbatim here — `discobox ls`, the
 console list, and any other client name a sandbox the same way because none of them
 derives it. The console's window title and primary tab are the exception: they
 apply the same rule (`sandboxmeta.Title`) to the msg and title the attached

@@ -89,7 +89,7 @@ func (s *Service) describeAdoption(ctx context.Context, req *model.AdoptionReque
 		return err
 	} // A request outlives its sandboxes' purge as a record, closed if it was open.
 	req.CurrentParentSandboxID = child.ParentSandboxID
-	req.ChildName = services.SandboxDisplayName(child)
+	req.ChildName = child.DisplayName()
 	requester, err := s.store.GetSandbox(ctx, req.ProjectID, req.RequesterSandboxID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -97,7 +97,7 @@ func (s *Service) describeAdoption(ctx context.Context, req *model.AdoptionReque
 		}
 		return err
 	}
-	req.RequesterName = services.SandboxDisplayName(requester)
+	req.RequesterName = requester.DisplayName()
 	outer, err := s.store.EffectiveSandboxEgress(ctx, requester)
 	if err != nil {
 		return err

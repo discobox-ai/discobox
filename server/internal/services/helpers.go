@@ -14,10 +14,8 @@ import (
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
-	"github.com/discobox-ai/discobox/pkg/programstatus"
 	"github.com/discobox-ai/discobox/pkg/provisionspec"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
-	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/pkg/sandboxuser"
 	"github.com/discobox-ai/discobox/proxy/egress"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
@@ -390,7 +388,7 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, basis SandboxUpgr
 		"id":              sandbox.ID,
 		"projectId":       sandbox.ProjectID,
 		"createdByUserId": sandbox.CreatedByUserID,
-		"displayName":     SandboxDisplayName(sandbox),
+		"displayName":     sandbox.DisplayName(),
 		"createdAt":       sandbox.CreatedAt,
 		"updatedAt":       sandbox.UpdatedAt,
 		"config":          config,
@@ -438,7 +436,7 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, basis SandboxUpgr
 	if sandbox.Tags == nil {
 		meta["tags"] = map[string]string{}
 	}
-	if name := sandboxMetaName(sandbox); name != "" {
+	if name := sandbox.GivenName(); name != "" {
 		meta["name"] = name
 	}
 	if sandbox.Description != nil && *sandbox.Description != "" {
@@ -648,69 +646,6 @@ func SandboxUpgrade(sandbox *model.Sandbox, basis SandboxUpgradeBasis) map[strin
 		upgrade["reason"] = target.upgradeReason(sandbox)
 	}
 	return upgrade
-}
-
-// SandboxDisplayName is the name a listing shows for a sandbox: its resolved
-// title — the name in its meta when one is set (ADR 26-10-12-026 §3), else the
-// window title its primary terminal last set, else its configured name, else
-// its ID — followed, while the sandbox is running and its program has one, by
-// the msg that program last reported over OSC 7501, as "title: msg"
-// (sandboxmeta.Title; ADR 26-10-31-618). The title says what the box is or is
-// about, and the msg what it is doing now; a set name is what a person or the
-// agent chose to call it, which outranks what the harness happened to write,
-// and replaces the terminal title.
-//
-// It is computed here, next to the display state it sits beside on the wire, so
-// every client names a sandbox the same way rather than each rediscovering the
-// rule.
-func SandboxDisplayName(sandbox *model.Sandbox) string {
-	if sandbox == nil {
-		return ""
-	}
-	title, msg := sandboxPrimaryTerminalTitleAndMsg(sandbox)
-	if sandbox.RuntimeState != model.SandboxRuntimeStateRunning {
-		// A stopped sandbox's row keeps the last status its agent posted,
-		// and nothing is doing what that msg says in a box that is off.
-		msg = ""
-	}
-	fallback := strings.TrimSpace(sandbox.Name)
-	if fallback == "" {
-		fallback = sandbox.ID
-	}
-	return sandboxmeta.Title(sandboxMetaName(sandbox), title, fallback, msg)
-}
-
-// sandboxMetaName is the name the sandbox's meta holds, as the row last
-// recorded it: empty when nobody has named the sandbox.
-func sandboxMetaName(sandbox *model.Sandbox) string {
-	if sandbox.MetaName == nil {
-		return ""
-	}
-	return strings.TrimSpace(*sandbox.MetaName)
-}
-
-// sandboxPrimaryTerminalTitleAndMsg is what the sandbox's primary terminal
-// last said of itself (programstatus.PrimaryTitleAndMsg), as sandbox-agent
-// reported it with the rest of its status (ADR 0030, ADR 26-10-16-424) —
-// already on the sandbox row, so naming a listing wakes nothing.
-func sandboxPrimaryTerminalTitleAndMsg(sandbox *model.Sandbox) (title, msg string) {
-	if len(sandbox.AgentStatus) == 0 {
-		return "", ""
-	}
-	// Decoded through a local struct rather than the generated schema type:
-	// the column is whatever sandbox-agent last wrote, and rows written by an
-	// older or newer agent carry fields this server does not know. The
-	// generated type forbids those (additionalProperties: false), so decoding
-	// through it would fail the whole payload over a field nothing here reads
-	// — and a stopped sandbox's row is never rewritten, so that loss would be
-	// permanent.
-	var status struct {
-		Sessions json.RawMessage `json:"sessions"`
-	}
-	if err := json.Unmarshal(sandbox.AgentStatus, &status); err != nil {
-		return "", ""
-	}
-	return programstatus.PrimaryTitleAndMsg(status.Sessions)
 }
 
 func SandboxesToAPI(ctx context.Context, sandboxes []model.Sandbox, basis SandboxUpgradeBasis) ([]serverapi.Sandbox, error) {

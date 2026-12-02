@@ -188,7 +188,9 @@ discobox-monitor enable discobox-box --name w -o id=sbx_abc,sbx_def -o watch=ter
   - **`box.request` / `box.request.answered`:** a secret request from it
     pending, and then approved or denied. You see requests only from the
     boxes this box leads.
-- A box is called by the name it was created with, not its window title.
+- A box is called by its name as `discobox ls` shows it, without what its
+  program is doing: the name it was given, else its window title, else the
+  name it was created with.
 - An instance that names only ids ends itself once every one is gone.
 
 The other built-ins:
