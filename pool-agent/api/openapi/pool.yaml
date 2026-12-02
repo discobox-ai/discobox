@@ -707,6 +707,26 @@ components:
                         type: string
                     type: array
             type: object
+        UsageRoute:
+            additionalProperties: false
+            description: "Where a model provider's usage format applies: the requests to one of hosts whose path matches one of paths, each read as a secret route's are."
+            properties:
+                format:
+                    description: "The usage format, a provider's wire format: anthropic-messages or openai-responses. A pool's proxy leaves out a route in a format it does not read."
+                    type: string
+                hosts:
+                    items:
+                        type: string
+                    type: array
+                paths:
+                    items:
+                        type: string
+                    nullable: true
+                    type: array
+            required:
+                - hosts
+                - format
+            type: object
         Gateway:
             additionalProperties: false
             description: One of the sandbox's project's gateways (ADR 26-10-16-470), as proxy/gateway.Route reads it. A request beneath match is forwarded to target, with match's path replaced by target's, once every other policy has decided on it as the sandbox sent it.
@@ -1113,6 +1133,12 @@ components:
                         $ref: '#/components/schemas/Gateway'
                     nullable: true
                     type: array
+                usageRoutes:
+                    description: "The routes on which the sandbox's harness's model traffic carries a provider's usage, recorded with the pool proxy beside the egress policy. Absent or empty is none: nothing the sandbox sends is counted."
+                    items:
+                        $ref: '#/components/schemas/UsageRoute'
+                    nullable: true
+                    type: array
                 resolvedHarnessConfig:
                     "$ref": "#/components/schemas/ResolvedHarnessConfig"
                 sandboxId:
@@ -1290,12 +1316,72 @@ components:
             required:
             - queries
             type: object
+        PoolAuditUsage:
+            additionalProperties: false
+            description: "The model response's tokens, read from its recording by the pool proxy, for an exchange on a route a harness declared a usage format for. Absent for any other exchange. A WebSocket connection's own row carries none: each response it carried is listed in its detail."
+            properties:
+                state:
+                    description: "pending (not read yet), recorded, none (the response carried no usage, or could not be read; reason says why), unavailable (its recording was reclaimed before it was read), or connection (a WebSocket connection's own row once its recording was read: no response itself, so never counted)."
+                    type: string
+                format:
+                    description: The usage format the response was read in.
+                    type: string
+                reason:
+                    description: Why the response's usage could not be read.
+                    type: string
+                model:
+                    description: The model the response names.
+                    type: string
+                responseId:
+                    description: The response's own ID.
+                    type: string
+                inputTokens:
+                    description: Fresh input tokens, apart from cache reads and writes.
+                    format: int64
+                    type: integer
+                cacheReadTokens:
+                    format: int64
+                    type: integer
+                cacheWriteTokens:
+                    format: int64
+                    type: integer
+                outputTokens:
+                    format: int64
+                    type: integer
+                reasoningTokens:
+                    description: The part of outputTokens the provider reports as reasoning, already counted in it.
+                    format: int64
+                    type: integer
+            required:
+                - state
+            type: object
+        PoolAuditWebSocketResponse:
+            additionalProperties: false
+            description: "One model response a WebSocket connection carried, read from the message that ended it."
+            properties:
+                createdAt:
+                    description: When the message was observed.
+                    format: date-time
+                    type: string
+                position:
+                    description: The message's position in the connection's recording.
+                    format: int64
+                    type: integer
+                usage:
+                    $ref: '#/components/schemas/PoolAuditUsage'
+            required:
+                - createdAt
+                - position
+                - usage
+            type: object
         PoolHTTPAuditExchange:
             additionalProperties: false
             description: |-
                 One HTTP exchange the pool proxy audited. The URL, host and
                 method are what a sandbox sent; headers and bodies stay on the pool.
             properties:
+                usage:
+                    $ref: '#/components/schemas/PoolAuditUsage'
                 "$schema":
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/PoolHTTPAuditExchange.json
@@ -1383,6 +1469,13 @@ components:
                 upgraded stream themselves stay on the pool and are read through the
                 artifact route.
             properties:
+                usage:
+                    $ref: '#/components/schemas/PoolAuditUsage'
+                responses:
+                    description: The model responses a WebSocket connection carried, in the order they came.
+                    items:
+                        $ref: '#/components/schemas/PoolAuditWebSocketResponse'
+                    type: array
                 "$schema":
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/PoolHTTPAuditExchangeDetail.json
@@ -1812,6 +1905,12 @@ components:
                     description: Replacement gateways, sent with egress and recorded the same way (ADR 26-10-16-470 §5); absent leaves them as they are, and an empty list removes them.
                     items:
                         $ref: '#/components/schemas/Gateway'
+                    nullable: true
+                    type: array
+                usageRoutes:
+                    description: Replacement usage routes, sent with egress and recorded the same way; absent leaves them as they are, and an empty list removes them.
+                    items:
+                        $ref: '#/components/schemas/UsageRoute'
                     nullable: true
                     type: array
                 sentinels:
