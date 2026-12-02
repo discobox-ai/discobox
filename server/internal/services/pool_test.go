@@ -71,8 +71,9 @@ func secretPool() *model.Pool {
 		Conditions:        model.RawJSON(`{"leak":"condition"}`),
 		ProvisionProgress: model.RawJSON(`{"phase":"leak-phase"}`), ProvisionProgressAt: &now,
 		Resources: model.RawJSON(`{"leak":"resources"}`), ResourcesReportedAt: &now,
-		HostCredential: &model.PoolHostCredential{Key: "issued", Scope: "leak-scope", KeyID: "leak-key-id"},
-		RegisteredAt:   &now, LastSeenAt: &now, StatusReportedAt: &now,
+		HostCredential:     &model.PoolHostCredential{Key: "issued", Scope: "leak-scope", KeyID: "leak-key-id"},
+		HostMemoryPressure: &model.PoolHostMemoryPressure{Reason: "leak-host-memory", Since: now},
+		RegisteredAt:       &now, LastSeenAt: &now, StatusReportedAt: &now,
 		ProviderInstance: &model.SandboxProviderInstance{ID: "prov-1", ProjectID: "proj-1", Type: "archil", Name: "leak-provider",
 			Config: model.RawJSON(`{"region":"leak-region","endpoint":"https://leak-endpoint.example"}`), SecretFields: []string{"apiKey"}},
 		ResourceLifecycle: model.ResourceLifecycle{State: model.PoolStateActive, DesiredState: model.DesiredStatePresent, ErrorMessage: &errorMessage},
@@ -81,8 +82,8 @@ func secretPool() *model.Pool {
 
 // A discobox reads a pool's identity, platform, room and lifecycle, and
 // nothing else of it: not its provider instance or configuration, its agent's
-// key, its host credential, proxy, egress, conditions, resources or errors
-// (ADR 26-11-23-743 §2). A person reads all of it.
+// key, its host credential, proxy, egress, conditions, resources, errors or
+// its machine's memory pressure (ADR 26-11-23-743 §2). A person reads all of it.
 func TestPoolAPISendsADiscoboxOnlyWhatPlacementNeeds(t *testing.T) {
 	sandboxCtx := auth.WithPrincipal(context.Background(), auth.Principal{Type: auth.PrincipalTypeSandbox, SandboxID: "sbx-1", ProjectID: "proj-1"})
 	view, err := PoolToAPI(sandboxCtx, secretPool())
@@ -126,6 +127,11 @@ func TestPoolAPISendsADiscoboxOnlyWhatPlacementNeeds(t *testing.T) {
 	if person.PoolMachineCpuVcpus.Or(0) != 2 || person.PoolMachineMemoryBytes.Or(0) != 4<<30 || !ok || machine.Cpus.Or(0) != 1 || machine.MemoryBytes.Or(0) != 2<<30 {
 		t.Fatalf("a person's pool read: machine asked %v vCPUs, %v bytes, runs at %+v; want 2, 4 GiB and 1, 2 GiB",
 			person.PoolMachineCpuVcpus, person.PoolMachineMemoryBytes, person.PoolMachineSize)
+	}
+	// The server's own machine short of memory (ADR 26-12-02-595 §2): a
+	// person's, not a discobox's.
+	if pressure, ok := person.HostMemoryPressure.Get(); !ok || pressure.Reason != "leak-host-memory" {
+		t.Fatalf("a person's pool read: host memory pressure %+v, want its reason", person.HostMemoryPressure)
 	}
 	if asked, ok := person.PoolMachineAskedSize.Get(); !ok || asked.Cpus.Or(0) != 2 || asked.MemoryBytes.Or(0) != 4<<30 {
 		t.Fatalf("a person's pool read: machine's resolved size asked %+v, want 2 vCPUs, 4 GiB", person.PoolMachineAskedSize)

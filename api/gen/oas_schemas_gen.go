@@ -12971,6 +12971,52 @@ func (o OptPoolHostCredentialKey) Or(d PoolHostCredentialKey) PoolHostCredential
 	return d
 }
 
+// NewOptPoolHostMemoryPressure returns new OptPoolHostMemoryPressure with value set to v.
+func NewOptPoolHostMemoryPressure(v PoolHostMemoryPressure) OptPoolHostMemoryPressure {
+	return OptPoolHostMemoryPressure{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPoolHostMemoryPressure is optional PoolHostMemoryPressure.
+type OptPoolHostMemoryPressure struct {
+	Value PoolHostMemoryPressure
+	Set   bool
+}
+
+// IsSet returns true if OptPoolHostMemoryPressure was set.
+func (o OptPoolHostMemoryPressure) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPoolHostMemoryPressure) Reset() {
+	var v PoolHostMemoryPressure
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPoolHostMemoryPressure) SetTo(v PoolHostMemoryPressure) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPoolHostMemoryPressure) Get() (v PoolHostMemoryPressure, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPoolHostMemoryPressure) Or(d PoolHostMemoryPressure) PoolHostMemoryPressure {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptPoolMachineSize returns new OptPoolMachineSize with value set to v.
 func NewOptPoolMachineSize(v PoolMachineSize) OptPoolMachineSize {
 	return OptPoolMachineSize{
@@ -17789,6 +17835,10 @@ type Pool struct {
 	AvailableMemoryBytes int64 `json:"availableMemoryBytes"`
 	// Agent-reported available storage capacity in bytes.
 	AvailableStorageBytes int64 `json:"availableStorageBytes"`
+	// Present while the machine running the pool's VM, which is the server's own, is critically short of
+	// memory, so the pool's boxes may stall and its VM restart. Only a pool whose provider runs its VM
+	// on the server's machine carries it; it clears about a minute after the shortage ends.
+	HostMemoryPressure OptPoolHostMemoryPressure `json:"hostMemoryPressure"`
 	// Agent-reported condition details, for display. One is read: host, which says whether the pool's
 	// host can write its own disk, {status: ready} or {status: failed, reason, since}; a failure that
 	// lasts has the pool restarted.
@@ -17984,6 +18034,11 @@ func (s *Pool) GetAvailableMemoryBytes() int64 {
 // GetAvailableStorageBytes returns the value of AvailableStorageBytes.
 func (s *Pool) GetAvailableStorageBytes() int64 {
 	return s.AvailableStorageBytes
+}
+
+// GetHostMemoryPressure returns the value of HostMemoryPressure.
+func (s *Pool) GetHostMemoryPressure() OptPoolHostMemoryPressure {
+	return s.HostMemoryPressure
 }
 
 // GetConditions returns the value of Conditions.
@@ -18214,6 +18269,11 @@ func (s *Pool) SetAvailableMemoryBytes(val int64) {
 // SetAvailableStorageBytes sets the value of AvailableStorageBytes.
 func (s *Pool) SetAvailableStorageBytes(val int64) {
 	s.AvailableStorageBytes = val
+}
+
+// SetHostMemoryPressure sets the value of HostMemoryPressure.
+func (s *Pool) SetHostMemoryPressure(val OptPoolHostMemoryPressure) {
+	s.HostMemoryPressure = val
 }
 
 // SetConditions sets the value of Conditions.
@@ -18732,6 +18792,59 @@ func (s *PoolHostCredentialKey) UnmarshalText(data []byte) error {
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
+}
+
+// The server's machine critically short of memory while a pool's VM runs on it.
+// Ref: #/components/schemas/PoolHostMemoryPressure
+type PoolHostMemoryPressure struct {
+	// The machine's latest figures, for a person, each whole and joined by "; " - such as how much
+	// memory is available, and how much swap is in use - so a client short of room can drop whole
+	// figures from the end rather than cut one.
+	Reason string `json:"reason"`
+	// When the shortage was first seen.
+	Since           time.Time `json:"since"`
+	AdditionalProps PoolHostMemoryPressureAdditional
+}
+
+// GetReason returns the value of Reason.
+func (s *PoolHostMemoryPressure) GetReason() string {
+	return s.Reason
+}
+
+// GetSince returns the value of Since.
+func (s *PoolHostMemoryPressure) GetSince() time.Time {
+	return s.Since
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *PoolHostMemoryPressure) GetAdditionalProps() PoolHostMemoryPressureAdditional {
+	return s.AdditionalProps
+}
+
+// SetReason sets the value of Reason.
+func (s *PoolHostMemoryPressure) SetReason(val string) {
+	s.Reason = val
+}
+
+// SetSince sets the value of Since.
+func (s *PoolHostMemoryPressure) SetSince(val time.Time) {
+	s.Since = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *PoolHostMemoryPressure) SetAdditionalProps(val PoolHostMemoryPressureAdditional) {
+	s.AdditionalProps = val
+}
+
+type PoolHostMemoryPressureAdditional map[string]jx.Raw
+
+func (s *PoolHostMemoryPressureAdditional) init() PoolHostMemoryPressureAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
 }
 
 // The size of a pool's own machine, made at or asked.

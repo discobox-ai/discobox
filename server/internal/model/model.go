@@ -732,6 +732,14 @@ const (
 	PoolHostKeySentinel = "sentinel"
 )
 
+// PoolHostMemoryPressure is the server's machine critically short of memory
+// while a pool's VM runs on it (ADR 26-12-02-595): the latest figures, and
+// since when.
+type PoolHostMemoryPressure struct {
+	Reason string    `json:"reason"`
+	Since  time.Time `json:"since"`
+}
+
 // Pool is the user-visible sharing boundary sandboxes are scheduled into,
 // and its own runtime host (ADR-0006).
 //
@@ -852,10 +860,18 @@ type Pool struct {
 	// its provider writes with its record of the machine (ADR 26-11-23-445
 	// §8), so a size asked since shows as waiting rather than in force. Nil
 	// is no machine of its own, or one made at its driver's default.
-	PoolMachineSize   *PoolMachineSize `gorm:"column:pool_machine_size;type:text;serializer:json" json:"poolMachineSize,omitempty" doc:"The size the pool's own machine was made at. Absent where it has none, or one made at the provider's default."`
-	ResourceLifecycle `gorm:"embedded"`
-	RegisteredAt      *time.Time `gorm:"column:registered_at" json:"registeredAt,omitempty" doc:"Registration timestamp" format:"date-time"`
-	LastSeenAt        *time.Time `gorm:"column:last_seen_at;index" json:"lastSeenAt,omitempty" doc:"Last heartbeat timestamp" format:"date-time"`
+	PoolMachineSize *PoolMachineSize `gorm:"column:pool_machine_size;type:text;serializer:json" json:"poolMachineSize,omitempty" doc:"The size the pool's own machine was made at. Absent where it has none, or one made at the provider's default."`
+	// HostMemoryPressure is the server's own machine being critically short
+	// of memory, on a pool whose provider runs its VM on that machine
+	// (ADR 26-12-02-595 §2). The server's host memory watch is its only
+	// writer (store.RecordHostMemoryPressure). The writers that save the
+	// whole row (EnrollPool, UpdatePoolStatus) read it under a row lock in
+	// the same transaction, as they do for every other telemetry column, so
+	// they write back what is there. Nil is no warning.
+	HostMemoryPressure *PoolHostMemoryPressure `gorm:"column:host_memory_pressure;type:text;serializer:json" json:"hostMemoryPressure,omitempty" doc:"The machine running the pool's VM, which is the server's own, is critically short of memory. Absent when it is not, and on a pool whose VM runs elsewhere."`
+	ResourceLifecycle  `gorm:"embedded"`
+	RegisteredAt       *time.Time `gorm:"column:registered_at" json:"registeredAt,omitempty" doc:"Registration timestamp" format:"date-time"`
+	LastSeenAt         *time.Time `gorm:"column:last_seen_at;index" json:"lastSeenAt,omitempty" doc:"Last heartbeat timestamp" format:"date-time"`
 
 	// PoolMachineAskedSize is AskedPoolMachineSize, on the pool's read alone
 	// and only where its provider declares the pool-machine size fields, so

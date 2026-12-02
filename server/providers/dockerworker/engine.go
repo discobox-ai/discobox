@@ -383,8 +383,13 @@ func (e *Engine) RepairPool(ctx context.Context, _ *model.Project, provider *mod
 			return err
 		}
 		if answerErr != nil {
-			slog.WarnContext(ctx, "restarting pool VM whose Docker daemon does not answer",
-				"pool_id", pool.ID, "error", answerErr)
+			attrs := []any{"pool_id", pool.ID, "error", answerErr}
+			// A guest that stalled for want of memory on the machine
+			// under it says so beside the restart (ADR 26-12-02-595 §4).
+			if pressure := pool.HostMemoryPressure; pressure != nil {
+				attrs = append(attrs, "host_memory_pressure", pressure.Reason, "host_memory_pressure_since", pressure.Since)
+			}
+			slog.WarnContext(ctx, "restarting pool VM whose Docker daemon does not answer", attrs...)
 			replaceVM = true
 		} else {
 			lease.Release()

@@ -72,3 +72,11 @@
   the whole row from a copy read before that save passes the guard and puts
   the old record back: on Postgres it would drop the sentinel record a pool's
   proxy is about to ask for (#1586 review).
+
+- A whole-row `Save` of a pool (`EnrollPool`, `UpdatePoolStatus`) reads the
+  row it saves under a row lock in the same transaction. Why: it writes back
+  every column, the ones other writers own included (`resources`,
+  `provision_progress`, `host_memory_pressure`), so a copy read before the
+  transaction would put an older value back over theirs. A new writer of a
+  pool column that does not want to rely on that writes it narrowly
+  (`RecordHostMemoryPressure`), and a new whole-row writer reads locked.

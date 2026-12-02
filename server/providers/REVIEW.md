@@ -334,3 +334,13 @@
   (`RestartPoolBuilder`). Why: each runs with the outbound environment,
   whose proxy credentials its stderr may echo into the pool's recorded
   error.
+
+- A provider whose driver reports its VM `HostedHere` declares
+  `PoolVMOnServerHost` in its definition, and the other way round (vz,
+  libkrun, wslc). Why: they are one fact read in two places. `HostedHere`
+  is what the engine learns from a running driver; the definition is what
+  the pools service reads with no provider resolved, to mark the pools whose
+  VM shares the server's machine with its memory (ADR 26-12-02-595 §2). A
+  provider that set one alone would either restart a VM for a guest that a
+  network path silenced, or have its pools miss the memory warning.
+  `TestPoolVMOnServerHostIsTheHostedHereProviders` pins the set.
