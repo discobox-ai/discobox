@@ -31,6 +31,7 @@ func TestTheStateSaysWhyADiscoboxPoweredItselfDown(t *testing.T) {
 		{apiclientgen.SandboxRuntimeDisplayStateStopped, apiclientgen.SandboxPowerDownReasonIdle, "stopped (idle)"},
 		{apiclientgen.SandboxRuntimeDisplayStateSuspended, apiclientgen.SandboxPowerDownReasonSleep, "paused (asleep)"},
 		{apiclientgen.SandboxRuntimeDisplayStateStopping, apiclientgen.SandboxPowerDownReasonExit, "stopping (shell exited)"},
+		{apiclientgen.SandboxRuntimeDisplayStateSuspended, apiclientgen.SandboxPowerDownReasonBlocked, "paused (waiting on you)"},
 		// A reason a newer server knows and this CLI does not is left unsaid.
 		{apiclientgen.SandboxRuntimeDisplayStateStopped, "hibernate", "stopped"},
 		// A power-down is never said of a box that is up again.
