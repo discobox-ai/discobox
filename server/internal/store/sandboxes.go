@@ -87,7 +87,9 @@ func (s *Store) ListSandboxRefsNeedingReconcile(ctx context.Context) ([]SandboxO
 // is gone (ADR 0022 §3), and a server before #928 settled a failed one as
 // converged, so ListSandboxRefsNeedingReconcile is blind to it; this is the
 // scan's backstop for those, as ListArchivedSandboxRefsExpiredBefore is for
-// retention. The set is small: a sandbox is in it only while its purge runs.
+// retention. It reads every sandbox row, as ListSandboxRefsNeedingReconcile
+// does in the same pass: desired_state carries no index, being a small enum
+// that an index would cost every write for (#1956).
 func (s *Store) ListSandboxRefsBeingDeleted(ctx context.Context) ([]SandboxOperationRef, error) {
 	read, err := s.getRead(ctx)
 	if err != nil {
@@ -120,7 +122,9 @@ func (s *Store) ListSandboxRefsBeingDeleted(ctx context.Context) ([]SandboxOpera
 // helper derives it: nothing can drift out of agreement with a value that is
 // never written down. It is computed here rather than in SQL because date
 // arithmetic is not portable between SQLite and Postgres, and the archived set
-// is small — a sandbox is only in it between an archive and its purge.
+// is small — a sandbox is only in it between an archive and its purge. Finding
+// that set reads every sandbox row, as ListSandboxRefsBeingDeleted does: state
+// and desired_state carry no index (#1956).
 func (s *Store) ListArchivedSandboxRefsExpiredBefore(ctx context.Context, defaultRetention time.Duration, now time.Time) ([]SandboxOperationRef, error) {
 	read, err := s.getRead(ctx)
 	if err != nil {

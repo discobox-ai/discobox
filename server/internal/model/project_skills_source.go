@@ -20,7 +20,7 @@ const idPrefixProjectSkillsSource = "skills"
 // delivered by the client.
 type ProjectSkillsSource struct {
 	ID        string `gorm:"primaryKey;type:text" json:"id" doc:"Stable skills source ID"`
-	ProjectID string `gorm:"column:project_id;not null;type:text;index;uniqueIndex:idx_project_skills_source,priority:1" json:"projectId" doc:"Project ID"`
+	ProjectID string `gorm:"column:project_id;not null;type:text;uniqueIndex:idx_project_skills_source,priority:1" json:"projectId" doc:"Project ID"`
 	URL       string `gorm:"column:url;not null;type:text;uniqueIndex:idx_project_skills_source,priority:2" json:"url" doc:"The skills repository's remote Git URL"`
 	// Ref is empty for the repository's default branch.
 	Ref string `gorm:"column:ref;not null;type:text;default:'';uniqueIndex:idx_project_skills_source,priority:3" json:"ref,omitempty" doc:"The branch, tag or commit to check out"`

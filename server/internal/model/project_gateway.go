@@ -21,7 +21,7 @@ const idPrefixProjectGateway = "gw"
 // stored as gateway.Normalize writes them.
 type ProjectGateway struct {
 	ID             string                 `gorm:"primaryKey;type:text"`
-	ProjectID      string                 `gorm:"column:project_id;not null;type:text;index;uniqueIndex:idx_project_gateway_name,priority:1;uniqueIndex:idx_project_gateway_match,priority:1"`
+	ProjectID      string                 `gorm:"column:project_id;not null;type:text;uniqueIndex:idx_project_gateway_name,priority:1;uniqueIndex:idx_project_gateway_match,priority:1"`
 	Name           string                 `gorm:"column:name;not null;type:text;uniqueIndex:idx_project_gateway_name,priority:2"`
 	Match          string                 `gorm:"column:match_url;not null;type:text;uniqueIndex:idx_project_gateway_match,priority:2"`
 	Target         string                 `gorm:"column:target_url;not null;type:text"`

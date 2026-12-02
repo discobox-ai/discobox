@@ -229,6 +229,13 @@ create and repair refuse with 409 until a bundle is registered for it. A
 sandbox's own `image`/`image_digest` stay: a container from before bundles is
 fingerprinted by them until the sandbox is pinned to its bundles.
 
+`dropRetiredIndexes`, after `AutoMigrate`, drops every index a model no
+longer declares (`retiredIndexes`) with `DROP INDEX IF EXISTS`, the same
+statement on both drivers and a no-op once each is gone: single-column
+indexes that lead a composite on the same table, and those on a boolean or
+lifecycle enum. A retired name is never declared again, or every start would
+make and drop it; `TestNoModelDeclaresARetiredIndex` holds that.
+
 `AutoMigrate` creates tables, adds and widens columns, and creates missing
 indexes, but never drops any of them, never alters an index that already exists
 under the same name, and cannot tell a rename from an addition. Retiring a column from a model needs an explicit
