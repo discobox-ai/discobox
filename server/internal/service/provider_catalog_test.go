@@ -286,18 +286,18 @@ func TestServiceSandboxProviderCatalog(t *testing.T) {
 		t.Fatalf("statuses = %#v, want recording", statuses)
 	}
 	catalog := svc.ListSandboxProviderCatalog()
-	hasDigitalOcean := false
+	hasLibkrun := false
 	hasDocker := false
 	for _, item := range catalog {
 		switch item.ID {
-		case "digitalocean":
-			hasDigitalOcean = true
+		case "libkrun":
+			hasLibkrun = true
 		case "docker":
 			hasDocker = true
 		}
 	}
-	if !hasDigitalOcean || !hasDocker {
-		t.Fatalf("catalog = %#v, want digitalocean and docker", catalog)
+	if !hasLibkrun || !hasDocker {
+		t.Fatalf("catalog = %#v, want libkrun and docker", catalog)
 	}
 }
 
@@ -553,43 +553,6 @@ func existingDefaultHostMounts(t *testing.T) []string {
 		}
 	}
 	return mounts
-}
-
-func TestServiceResolvesDigitalOceanProviderInstance(t *testing.T) {
-	ctx := context.Background()
-	svc, _, st, projectID := newSandboxTestService(t, nil)
-
-	// The token is sealed in the row, and the provider is built from the
-	// config with it joined back in (ADR 26-10-31-694 §1).
-	instance := &model.SandboxProviderInstance{
-		ProjectID: projectID,
-		Type:      "digitalocean",
-		Name:      "do",
-		Config: []byte(`{
-			"controlPlaneUrl": "https://control.example",
-			"region": "sfo3",
-			"size": "s-1vcpu-1gb",
-			"image": "ubuntu-24-04-x64",
-			"tags": "sandbox,ci"
-		}`),
-	}
-	if err := store.SetSandboxProviderSecrets(instance, map[string]json.RawMessage{"token": json.RawMessage(`"token-1"`)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := st.CreateSandboxProviderInstance(ctx, instance); err != nil {
-		t.Fatalf("create provider instance: %v", err)
-	}
-	stored, err := st.GetSandboxProviderInstance(ctx, projectID, instance.ID)
-	if err != nil {
-		t.Fatalf("read provider instance: %v", err)
-	}
-	provider, err := svc.SandboxProviderManager().ResolveInstance(ctx, stored)
-	if err != nil {
-		t.Fatalf("resolve digitalocean provider: %v", err)
-	}
-	if got := provider.Definition().Name; got != "DigitalOcean" {
-		t.Fatalf("definition name = %q", got)
-	}
 }
 
 type recordingSandboxProvider struct {

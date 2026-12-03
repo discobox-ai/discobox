@@ -1443,42 +1443,23 @@ mediator, and the result comes back from `registry.discobox.internal` (ADR
 
 # Verifying a pool reached over a control-plane channel (ADR 26-10-30-875)
 
-An `exec` provider with no `controlPlaneUrl` on this host's own Docker makes a
-real channel pool without boxd: the server must open the channel to the
-agent's published port, or the pool never registers.
+The only provider that makes a channel pool is `vm` on a remote driver (boxd)
+with no `controlPlaneUrl`: see
+[Verifying a machine pool](#verifying-a-machine-pool-machinesandboxruntime-a-disco-vm-drivers-provider-type)
+for making one, which needs a boxd key. Without one, the channel is driven
+end to end in tests: `server/providers/poolruntime/channel_test.go` and
+`channel_redial_test.go` (the server's side, a dropped channel's redial
+grace included), `pool-agent/cpchannel/cpchannel_test.go` (the agent's) and
+`server/providers/discovm/pooledge_test.go`. Name a change to it that only
+these exercise as unverified at runtime.
 
-- Run the isolated server above with `DISCOBOX_ENV_FILE=<checkout>/.env` (the
-  dev bundles are local images only that env resolves), its own data dirs and
-  listeners in the environment, which win over the file.
-- The driver script: `ensure-vm`/`inspect-vm` print
-  `{"id":"local","status":"running","address":"127.0.0.1"}`,
-  `docker-endpoint` prints `unix:///var/run/docker.sock`, `harness-endpoint`
-  prints `http://127.0.0.1:<port>`, and the provider is
-  `admin provider create --type exec --config '{"command":["<script>"],"agentPort":<port>}'`.
-  It must also answer `pool-outbound` (stdout `{"runtime": <$DISCOBOX_VM_OUTBOUND>,
-  "appliedRevision": "<any stable string>", "restartRequired": false}`), or the
-  pool fails `exec backend must implement pool-outbound boot delivery`.
-- A hop cutting the pool (an edge restart, #1218): have `harness-endpoint`
-  print a port of a ~60-line Go TCP relay to `agentPort` that, on SIGUSR1,
-  closes its listener and every connection and refuses for a set time. Then
-  create an exec (`curl --unix-socket` POST `.../execs`), cut, and send the
-  attach as a raw upgrade (`curl --http1.1 -H 'Connection: Upgrade' -H
-  'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' -H 'Sec-WebSocket-Key: …'`)
-  0.5s later; the CLI's `exec` creates and attaches in one go, so it cannot
-  land the attach alone in the gap. A channel gets the redial grace
-  (`channelRedialGrace`: a redial every second for 30s after it drops) only
-  once it has been open a minute, so wait that long before cutting
-  it. Build `main`'s server from `git archive HEAD` in the scratchpad for
-  the before.
-- Evidence: the server logs `pool control-plane channel open`, and the
-  pool's own box — its container `discobox-vm-<poolId>` on this host's
-  Docker, not a sandbox — shows the rest under `docker exec`: the agent's
-  `journalctl -u discobox-pool-agent` logs `waiting for the control plane to
-  open its channel` then `control-plane channel open`, and
-  `/etc/discobox/pool-agent/bootstrap.json` has `controlPlaneChannel: true`
-  and the socket URL. `docker exec <it> curl --unix-socket
-  /run/discobox/control-plane.sock http://cp/projects` is a 401 (`...reaches
-  only that pool's routes`), `/healthz` a 200.
+- Evidence on a real channel pool: the server logs `pool control-plane
+  channel open`; the agent's `journalctl -u discobox-pool-agent` logs
+  `waiting for the control plane to open its channel` then `control-plane
+  channel open`, and `/etc/discobox/pool-agent/bootstrap.json` has
+  `controlPlaneChannel: true` and the socket URL. `curl --unix-socket
+  /run/discobox/control-plane.sock http://cp/projects` on the pool machine is
+  a 401 (`...reaches only that pool's routes`), `/healthz` a 200.
 - Restart the server: the agent logs `control-plane channel closed`, then
   `open` again within seconds, the same pid.
 

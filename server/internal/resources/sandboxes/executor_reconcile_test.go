@@ -20,7 +20,7 @@ func TestReconcileSandboxNoCapacityFailsFast(t *testing.T) {
 	ctx := context.Background()
 	appStore := newExecutorTestStore(t)
 
-	provider := &model.SandboxProviderInstance{ID: "provider-1", ProjectID: "project-1", Type: "digitalocean", Name: "do"}
+	provider := &model.SandboxProviderInstance{ID: "provider-1", ProjectID: "project-1", Type: "docker", Name: "docker"}
 	if err := appStore.CreateSandboxProviderInstance(ctx, provider); err != nil {
 		t.Fatalf("create provider: %v", err)
 	}
