@@ -280,8 +280,9 @@ func (p *Provider) ReconcilePool(ctx context.Context, manager sandbox.PoolManage
 // orphans, and the reaper would delete their data and proxy material.
 //
 // The read's start goes with it, because the retries below can hold the set for
-// seconds while a sibling pool's row commits and that pool starts making things
-// on the host. The agent spares what was made after the read (pool-sync in
+// seconds, or minutes when the agent answers slowly (poolSyncAttemptTimeout
+// bounds each attempt), while a sibling pool's row commits and that pool starts
+// making things on the host. The agent spares what was made after the read (pool-sync in
 // pool-agent/DESIGN.md).
 func (p *Provider) syncKnownPools(ctx context.Context, manager sandbox.PoolManager, provider *model.SandboxProviderInstance, pool *model.Pool) (int, error) {
 	listedAt := time.Now()

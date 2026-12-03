@@ -803,9 +803,12 @@ is missing from it; the agent spares what was made after the read
 takes the time just before, and sends its age to an agent that declared
 `poolSyncListAge`, any other the bare set. What the agent declared is read again
 from the primary on each attempt, and an attempt whose pool has no status
-report yet is retried; the attempts are bounded by `poolSyncRetryBackoff`
-(about 15s), after which that pass syncs nothing and logs `pool-sync failed`,
-and the next reconcile tries again.
+report yet is retried. `poolSyncRetryBackoff` caps the waits between attempts
+(about 15s in all) and `poolSyncAttemptTimeout` (a minute) caps each attempt,
+so a pass whose agent answers slowly can hold the set for minutes, and the age
+it sends says so. Waiting for a first report is bounded by the backoff alone:
+past it that pass syncs nothing and logs `pool-sync failed`, and the next
+reconcile tries again.
 
 The watcher's initial drift scan and its event loop both run in the
 background: provider initialization starts the watcher and returns

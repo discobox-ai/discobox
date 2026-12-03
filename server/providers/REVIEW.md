@@ -11,9 +11,17 @@
   itself lists them before it reads the rows, as the Docker drift watcher
   does. Why: a pool's row commits before its runtime exists, so rows read
   first, or from a replica that lags them, miss a pool created a moment ago,
-  and its fresh container is removed as an orphan (#1473). Pool-sync does
-  not yet keep that order: the agent scans after the server read the list
-  (#1643).
+  and its fresh container is removed as an orphan (#1473). Pool-sync cannot
+  keep that order, since the control plane pushes the set and the agent
+  scans after it is read. It sends the set's age instead, to an agent that
+  declared `poolSyncListAge`, and the agent spares what was made since, less
+  `poolSyncListMargin`; an older agent is sent the bare set and spares
+  nothing (#1643).
+- When a retry loop gains a per-attempt bound, recheck every doc and comment
+  that quotes the loop's total. Why: pool-sync's attempts were described as
+  bounded by `poolSyncRetryBackoff` (about 15s) after #1876 gave each attempt
+  a one-minute `poolSyncAttemptTimeout`, which made the pass, and the age of
+  the set it sends, minutes long (#1643).
 - Provider code can run inside a pool's own reconcile: `ReconcilePool` and
   `RepairPool`, and `Initialize`, which the pool reconciler's resolve runs
   whenever it rebuilds the provider (after an update, or a startup resolve

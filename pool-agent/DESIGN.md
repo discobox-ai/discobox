@@ -1094,8 +1094,9 @@ it: the engine's `RemovePool` removes that pool's directories itself
 (`layout.PoolTrees`), which is the only removal a project's last pool gets.
 
 The set is read before the agent scans, and the sync's retries can hold it for
-seconds, so a sibling pool whose row commits in between is missing from it
-while already owning containers and directories here. The request carries the
+seconds, or minutes when the agent answers slowly, so a sibling pool whose row
+commits in between is missing from it while already owning containers and
+directories here. The request carries the
 set's age (`knownPoolsAgeMs`), measured by the control plane as each attempt is
 sent, to an agent that declared `poolSyncListAge` (how the control plane reads
 the set and the declaration:
