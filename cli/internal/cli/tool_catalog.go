@@ -11,6 +11,7 @@ import (
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
+	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 	"github.com/discobox-ai/discobox/pkg/tools"
 )
 
@@ -143,7 +144,7 @@ func sandboxTools(ctx context.Context, client *apiclientgen.Client, projectID, s
 		return nil, time.Time{}, nil
 	}
 	if problem, ok := res.(*apiclientgen.ErrorResponseStatusCode); ok && problem.StatusCode == http.StatusConflict {
-		return nil, time.Time{}, fmt.Errorf("%w: %w", errSandboxToolsNotReadable, responseError(res))
+		return nil, time.Time{}, fmt.Errorf("%w: %w", errSandboxToolsNotReadable, sandboxcreate.ResponseError(res))
 	}
 	body, err := expectResponse[apimodel.SandboxToolsResponse](res)
 	if err != nil {

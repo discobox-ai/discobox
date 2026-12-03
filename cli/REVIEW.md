@@ -429,8 +429,9 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   its own copy of the rule, let an ordinary push or a start through to one.
 
 - **Escape decoded API errors before printing them.** Preparation failures can
-  carry feature logs from the sandbox. `responseError` escapes generated error
-  messages at the CLI boundary; a JSON escape becomes an active terminal control
+  carry feature logs from the sandbox. `sandboxcreate.ResponseError` keeps the
+  server's problem as a `ProblemError`, whose `Error` escapes its text
+  (`displaySafe`) at the CLI boundary; a JSON escape becomes an active terminal control
   after decoding unless the decoded string is escaped again.
 
 ## Public CLI reference
