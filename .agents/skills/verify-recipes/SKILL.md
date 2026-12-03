@@ -150,9 +150,14 @@ and `admin box purge` (it takes `</dev/null`, no `--yes`).
 
 # Verifying `discobox notify` and the console's bell (ADR 26-12-02-939)
 
-Both need a box that files a request. Where creating a box is off limits (an
-archil box creates no containers) or the dev pool has none, drive the real
-binaries against a stand-in API instead: a small Python `ThreadingHTTPServer`
+Both need a box that files a request. With the dev loop up: `d run -d -H
+shell --no-source -p x`, `d rename` it (so the notification's name is shown
+to be the listed one, not the handle), then `d exec <box> --
+discobox-access request -name N -env-var V -hosts H -justification '...'`
+for each request; `d rm` and `admin box purge` deny them afterwards. For
+the paths one box cannot reach (a refusal on several boxes, a server
+restart, a reset), drive the real binaries against a stand-in API instead:
+a small Python `ThreadingHTTPServer`
 that answers `/projects`, `/projects/<p>`, `.../sandboxes` (and
 `.../sandboxes/<id>` for the listed name), `.../approval-requests`,
 `.../secret-rejections` from a JSON file, and `.../events` by tailing a file
