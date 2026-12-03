@@ -206,7 +206,9 @@ const (
 	// the harness config installs, and the variable is deliberately **not**
 	// exported. The sentinel is still minted and still published to the
 	// sandbox's secret map, so a credential document can bind it by name;
-	// only the environment export is withheld.
+	// only the environment export is withheld. A launcher may write the file
+	// itself for a binding with no document, as Claude Code's does for
+	// CLAUDE_CODE_OAUTH_TOKEN (ADR 26-12-03-730).
 	//
 	// Withholding it is the point, not a tidiness preference. A CLI that reads
 	// both prefers the variable, and a credential arriving that way carries

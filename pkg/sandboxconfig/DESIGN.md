@@ -242,7 +242,11 @@ See [ADR 0055](../../docs/adr/0055-a-delivered-source-settles-before-its-sandbox
 Secret values (resolved sentinels) are excluded from `Document` entirely —
 see `docs/adr/0012-sandbox-config-is-three-attribute-owned-layers.md` §3.
 They travel in the runtime-config document's `SecretEnv` (sentinels only), which
-the sandbox agent writes to `/run/discobox/secrets/secrets.json`. Only the
+the sandbox agent writes to `/run/discobox/secrets/secrets.json`. Beside it,
+`SecretMetadata` says per variable what its credential was recorded to be
+(scopes and plan, never the credential; ADR 26-12-03-730), written to
+`SecretMetadataFile` before `secrets.json`. The pool sends it only to a sandbox
+whose status advertised `secretMetadata`. Only the
 harness's secret declarations ride the image layer (`ImageLayer.Secrets`), and
 the sandbox reads them for `Delivery` alone: a file-delivered secret must not
 also be exported as an env var.

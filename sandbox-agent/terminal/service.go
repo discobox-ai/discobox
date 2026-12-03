@@ -80,11 +80,15 @@ type ServiceConfig struct {
 	// SecretEnv returns the sandbox's current secret-bound
 	// envName->sentinel map, read live from the secrets file (ADR 0012 §3)
 	// for rendering harness files. Execution environments are owned by Execs.
-	SecretEnv    func() map[string]string
-	ExecDefaults config.ExecDefaults
-	Units        execs.UnitManager
-	Installer    Installer
-	PrimaryState PrimaryStateStore
+	SecretEnv func() map[string]string
+	// SecretMetadata returns the per-variable secret metadata beside the
+	// secrets file (ADR 26-12-03-730), which the capture manager publishes to
+	// the harness's launcher with the sentinels. Nil is none.
+	SecretMetadata func() map[string]sandboxconfig.SecretMetadata
+	ExecDefaults   config.ExecDefaults
+	Units          execs.UnitManager
+	Installer      Installer
+	PrimaryState   PrimaryStateStore
 	// Prompt is the sandbox's initial prompt, retained so the primary terminal
 	// can be relaunched on demand (it is ignored once the primary has launched
 	// once and relaunch uses the harness's relaunch command instead).

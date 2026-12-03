@@ -660,6 +660,9 @@ func (r *SandboxReconciler) createOptionsFromSandbox(ctx context.Context, sb *mo
 		if opts.SentinelGenerations, err = r.store.SentinelGenerations(ctx, sb.ProjectID, assignments); err != nil {
 			return CreateOptions{}, fmt.Errorf("list sentinel value generations: %w", err)
 		}
+		if opts.SecretMetadata, err = r.store.SecretMetadata(ctx, sb.ProjectID, assignments); err != nil {
+			return CreateOptions{}, fmt.Errorf("list secret metadata: %w", err)
+		}
 		// Merged from the levels as they stand, so a new container is restricted
 		// from its first request (ADR 26-10-01-032 §5). A failed read fails the
 		// reconcile rather than running unrestricted.

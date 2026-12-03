@@ -305,6 +305,7 @@ func (s *Store) UpdatePoolStatus(ctx context.Context, poolID string, hosts platf
 		stored.SentinelFormPlaces = takes.FormPlaces
 		stored.SourceDefaultBranch = takes.SourceDefaultBranch
 		stored.PoolSyncListAge = takes.PoolSyncListAge
+		stored.SecretMetadata = takes.SecretMetadata
 		stored.Ready = ready
 		// A pool whose agent does not declare the OS the pool names takes no
 		// sandbox until it does (ADR 26-11-11-963 §1).
@@ -356,16 +357,21 @@ type AgentDeclarations struct {
 	// PoolSyncListAge: it takes a pool-sync's knownPoolsAgeMs (#1643). It is
 	// read on each pool-sync, so a change of it resends nothing.
 	PoolSyncListAge bool
+	// SecretMetadata: it takes each secret-bound variable's recorded scopes
+	// and plan (ADR 26-12-03-730). They ride with the sentinels, so a change
+	// of it sends them again.
+	SecretMetadata bool
 }
 
 // sentinelShapeChanged reports whether the agent now takes its sandboxes'
 // sentinels in another shape than stored records, which has them sent again.
-// It names the sentinel declarations alone: another declaration changing
-// resends nothing.
+// It names the declarations that ride with the sentinels alone: another
+// declaration changing resends nothing.
 func (d AgentDeclarations) sentinelShapeChanged(stored *model.Pool) bool {
 	return stored.SentinelGrants != d.Grants || stored.SentinelGenerations != d.Generations ||
 		stored.SentinelBodyPlaces != d.BodyPlaces || stored.SentinelWebSocket != d.WebSocket ||
-		stored.SentinelFormPlaces != d.FormPlaces
+		stored.SentinelFormPlaces != d.FormPlaces ||
+		stored.SecretMetadata != d.SecretMetadata
 }
 
 // RecordPoolProvisionProgress stores what a provider driver is doing to bring a
