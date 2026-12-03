@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
 )
@@ -218,7 +219,10 @@ func NewMatcher(allow []string) Matcher {
 }
 
 // Allows reports whether host, with or without a port, is allowed. An IP
-// literal is matched against IP and CIDR entries only, never a domain.
+// literal is matched against IP and CIDR entries only, never a domain. A
+// zoned IPv6 literal (fe80::1%eth0) is an IP literal too, matched with its
+// zone dropped: no entry names a link (ValidateEntry refuses one), so an IP
+// entry covers that address on every link.
 func (m Matcher) Allows(host string) bool {
 	_, ok := m.Match(host)
 	return ok
@@ -231,8 +235,11 @@ func (m Matcher) Match(host string) (string, bool) {
 		host = only
 	}
 	host = strings.TrimSuffix(strings.Trim(host, "[]"), ".")
-	if ip := net.ParseIP(host); ip != nil {
-		return m.matchIP(ip)
+	// netip, not net.ParseIP: the dialer reads a zoned literal as the address
+	// it names, which net.ParseIP refuses and would leave to the domain
+	// entries, where "*" admits it.
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return m.matchIP(net.IP(addr.AsSlice()))
 	}
 	for _, pattern := range m.domains {
 		if matchDomain(pattern, host) {
