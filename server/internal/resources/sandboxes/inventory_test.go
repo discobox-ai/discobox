@@ -209,13 +209,51 @@ func TestReadSandboxInventoryRefusesWhatWasNotPosted(t *testing.T) {
 }
 
 // A sandbox that has posted nothing — it never ran, or last ran before
-// inventories — is refused, saying that reading does not start it.
+// inventories — is refused, saying that reading does not start it. One whose
+// start is already under way says that instead: telling the caller to start a
+// sandbox that is starting is wrong advice (#1711).
 func TestReadSandboxInventoryRefusesASandboxThatPostedNothing(t *testing.T) {
+	ctx := context.Background()
 	service, _, _ := attachWaitFixture(t)
-	_, err := service.ReadSandboxInventory(metaCaller(), "project-1", "sb-1", execReadScope, services.InventoryRead{Part: services.InventoryExecs})
+	read := func(part services.InventoryPart) error {
+		_, err := service.ReadSandboxInventory(metaCaller(), "project-1", "sb-1", execReadScope, services.InventoryRead{Part: part, ID: "exec-1"})
+		return err
+	}
+
+	// The fixture's sandbox is still being created: it reads starting.
+	for _, part := range []services.InventoryPart{services.InventoryExecs, services.InventoryScreen} {
+		err := read(part)
+		wantStatus(t, err, http.StatusConflict, "is still starting and has posted nothing to read yet")
+		if strings.Contains(err.Error(), "discobox start") {
+			t.Fatalf("error = %q, want no advice to start a discobox already starting", err)
+		}
+	}
+
+	sb, err := service.store.GetSandbox(ctx, "project-1", "sb-1")
+	if err != nil {
+		t.Fatalf("get sandbox: %v", err)
+	}
+	sb.SetState(model.SandboxStateReady)
+	if err := service.store.UpdateSandbox(ctx, sb); err != nil {
+		t.Fatalf("update sandbox: %v", err)
+	}
+	reportRuntimeState(t, service, model.SandboxRuntimeStateStopped)
+	err = read(services.InventoryExecs)
 	wantStatus(t, err, http.StatusConflict, "has posted nothing to read")
-	if !strings.Contains(err.Error(), "does not start it") {
-		t.Fatalf("error = %q, want it to say reading does not start the discobox", err)
+	if !strings.Contains(err.Error(), "does not start it") || !strings.Contains(err.Error(), "discobox start sb-1") {
+		t.Fatalf("error = %q, want it to say reading does not start the stopped discobox, and how to", err)
+	}
+}
+
+// A posted inventory that lacks a part is refused in the same terms: a
+// sandbox starting again says it is still starting rather than to start it.
+func TestReadSandboxInventoryRefusesAMissingPartOfAStartingSandbox(t *testing.T) {
+	service, _, _ := inventoryFixture(t)
+	// inventoryFixture's sandbox is still being created: it reads starting.
+	_, err := service.ReadSandboxInventory(metaCaller(), "project-1", "sb-1", execReadScope, services.InventoryRead{Part: services.InventoryTools})
+	wantStatus(t, err, http.StatusConflict, "is still starting, and what it last posted has no tools")
+	if strings.Contains(err.Error(), "discobox start") {
+		t.Fatalf("error = %q, want no advice to start a discobox already starting", err)
 	}
 }
 

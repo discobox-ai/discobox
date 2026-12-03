@@ -336,7 +336,9 @@ posted, plus `observedAt`. After a harness switch, the new `currentHarnessId` al
 selected config, including in cached status sessions; historical `harnessId`,
 unknown fields and timestamps stay as posted (ADR 26-10-24-650 §4).
 A live answer has no `observedAt`. A sandbox that
-has posted nothing is a 409.
+has posted nothing, or lacks the part read, is a 409: one starting or being
+repaired says so (`underwayState`), any other tells the caller that reading
+does not start it and how to.
 
 Reprovision is an inspect too, so it never starts a sandbox either, but it
 acts and has nothing to answer from an inventory: the same refusal, or a
