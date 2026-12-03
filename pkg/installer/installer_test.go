@@ -675,6 +675,19 @@ func powerShells(t *testing.T) []string {
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
 		t.Skip("install.ps1 refuses an Intel Mac")
 	}
+	found := findPowerShells()
+	if len(found) == 0 {
+		t.Skip("no PowerShell to run install.ps1 with")
+	}
+	return found
+}
+
+// findPowerShells lists the PowerShells install.ps1 can run under here, none
+// on an Intel Mac, which it refuses.
+func findPowerShells() []string {
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
+		return nil
+	}
 	var found []string
 	names := []string{"pwsh"}
 	if runtime.GOOS == "windows" {
@@ -684,9 +697,6 @@ func powerShells(t *testing.T) []string {
 		if path, err := exec.LookPath(name); err == nil {
 			found = append(found, path)
 		}
-	}
-	if len(found) == 0 {
-		t.Skip("no PowerShell to run install.ps1 with")
 	}
 	return found
 }
@@ -1142,7 +1152,8 @@ func isResume(r string) bool {
 }
 
 // bothInstallers runs the v1.1.0 installer in each language this machine can
-// run, keyed by name, with env added to the fake's.
+// run, keyed by name, with env added to the fake's: one missing does not skip
+// the other.
 func bothInstallers(t *testing.T) map[string]func(t *testing.T, s *server, env ...string) installResult {
 	t.Helper()
 	run := map[string]func(t *testing.T, s *server, env ...string) installResult{}
@@ -1151,10 +1162,13 @@ func bothInstallers(t *testing.T) map[string]func(t *testing.T, s *server, env .
 			return runShell(t, s, s.script(t, "v1.1.0", ShellName), env)
 		}
 	}
-	for _, shell := range powerShells(t) {
+	for _, shell := range findPowerShells() {
 		run[filepath.Base(shell)+"/install.ps1"] = func(t *testing.T, s *server, env ...string) installResult {
 			return runPowerShell(t, shell, s, s.script(t, "v1.1.0", PowerShellName), false, env, "")
 		}
+	}
+	if len(run) == 0 {
+		t.Skip("neither sh with curl nor a PowerShell to run an installer with")
 	}
 	return run
 }
