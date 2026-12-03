@@ -48,9 +48,16 @@ func (p *auditPoolProvider) ListHTTPAudit(ctx context.Context, pool *model.Pool,
 	hang := p.hang[pool.ID]
 	p.mu.Unlock()
 	if hang {
-		// A host that accepts the connection and never answers.
-		<-ctx.Done()
-		return nil, ctx.Err()
+		// A host that accepts the connection and never answers. It gives up on
+		// its own only long after any deadline the read should have set, so a
+		// read that sets none fails on that error rather than running until
+		// the test binary's timeout.
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(auditHangCap):
+			return nil, errors.New("hung pool was never cut off by a deadline")
+		}
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -237,11 +244,20 @@ func TestListHTTPAuditUnknownPoolIsNotFound(t *testing.T) {
 	}
 }
 
+// auditHangCap is how long the fake's hung pool waits before giving up on its
+// own: far past the deadline TestListHTTPAuditBoundsAPoolThatNeverAnswers sets.
+const auditHangCap = 30 * time.Second
+
 // One host that never answers must not hold the read: it gets its deadline,
 // is reported, and every other pool's answer still arrives.
+//
+// The deadline bounds each pool's whole read, the healthy pool's store lookup
+// included, so it has to be one that read meets on a loaded runner: 50ms did
+// not on a Windows runner, whose SQLite lookup took 62ms (#2050). The hung
+// pool still waits it out, so this is what the test costs.
 func TestListHTTPAuditBoundsAPoolThatNeverAnswers(t *testing.T) {
 	previous := auditPoolReadTimeout
-	auditPoolReadTimeout = 50 * time.Millisecond
+	auditPoolReadTimeout = 2 * time.Second
 	t.Cleanup(func() { auditPoolReadTimeout = previous })
 
 	svc, provider := newAuditService(t)
@@ -251,7 +267,9 @@ func TestListHTTPAuditBoundsAPoolThatNeverAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListHTTPAudit() error = %v", err)
 	}
-	if elapsed := time.Since(started); elapsed > 5*time.Second {
+	// Slack for a loaded runner, still well short of both the fake's own cap
+	// and the 20s production default a lost override would fall back to.
+	if elapsed := time.Since(started); elapsed > auditPoolReadTimeout+5*time.Second {
 		t.Fatalf("read took %s; a hung pool held it past its deadline", elapsed)
 	}
 	var hung *services.UnavailableAuditPool
