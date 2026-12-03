@@ -3391,7 +3391,14 @@ there is more than one to choose, the server when
 `Session.Servers` has more than one, and what is brought in beside the source —
 `--no-project-skills` (Project skills, on unless turned off: the project's
 skills repositories, which the create copies in ahead of the rest, ADR
-26-10-14-894 §2), `--user-skills`, `--skills` and `-i`. The cursor opens in the list and Enter
+26-10-14-894 §2), `--user-skills`, `--skills` and `-i` — then the discobox's
+own egress level (`--egress-deny-by-default`, `--egress-allow`,
+`--egress-passthrough`), which the run options panel has too. A `discobox run`
+that leaves its source unsaid opens the card with those rows holding its own
+egress flags (`prefill`), and the rows are what the card's create sends
+(`optionSet.egress`); one that names its source is created as given, without
+the card. A value typed into an egress row is comma-separated, as the flag is
+(`option.commas`). The cursor opens in the list and Enter
 there creates, so a create that changes nothing is Enter twice. The settings
 open folded, as their rule and the chip strip's summary of what they are set to
 (the harness always, anything else only once chosen), with the command preview
@@ -3400,7 +3407,7 @@ press on the folded line, unfolds them for the rest of the card. Tab is the only
 way down into the settings and goes round (list → each setting → list); ↑↓ in
 the list stop at its ends, so they stay on the one thing most creates choose
 between. Enter on a setting creates too, except on a repeated row (skills,
-additional sources), where it asks for another value and the field returns to
+additional sources, the egress lists), where it asks for another value and the field returns to
 the card.
 
 - **The source answered is this one discobox's, not a filter.** `request` takes

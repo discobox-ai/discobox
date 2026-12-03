@@ -532,3 +532,74 @@ func TestTheOptionsPanelScrollsItsRowsOnAShortTerminal(t *testing.T) {
 		}
 	}
 }
+
+// The egress rows are run's egress flags: left alone they send no level, and
+// set they send the discobox's own, name it in the strip, and write its flags
+// in the command; a run's own flags open the rows holding them.
+func TestTheEgressRowsSendTheDiscoboxsOwnLevel(t *testing.T) {
+	t.Parallel()
+	st := newStyles(false)
+	o := newOptions(Session{Directory: "/src"})
+	if req := o.request("", "/src"); req.Egress != nil {
+		t.Fatalf("Egress = %+v, want none when no row is set", req.Egress)
+	}
+	if strings.Contains(o.command(""), "--egress") || strings.Contains(o.chips(st), "egress") {
+		t.Fatal("rows left alone are not worth a flag or a chip")
+	}
+
+	o.opts[optEgressDeny].cycle(1)
+	o.opts[optEgressAllow].items = []string{"github.com", "*.pypi.org"}
+	req := o.request("", "/src")
+	if req.Egress == nil || !req.Egress.DenyByDefault || !slices.Equal(req.Egress.Allow, []string{"github.com", "*.pypi.org"}) || req.Egress.Passthrough != nil {
+		t.Fatalf("Egress = %+v, want restricted to the two hosts and no passthrough", req.Egress)
+	}
+	if cmd := o.command(""); !strings.Contains(cmd, "--egress-deny-by-default --egress-allow github.com --egress-allow '*.pypi.org'") {
+		t.Fatalf("command = %q, want the egress flags", cmd)
+	}
+	if chips := o.chips(st); !strings.Contains(chips, "egress restricted +2") {
+		t.Fatalf("chips = %q, want the restriction named", chips)
+	}
+
+	// An allow list alone restricts nothing, but it is still the level sent.
+	o.opts[optEgressDeny].cycle(1)
+	if req := o.request("", "/src"); req.Egress == nil || req.Egress.DenyByDefault || len(req.Egress.Allow) != 2 {
+		t.Fatalf("Egress = %+v, want the allow list without the restriction", req.Egress)
+	}
+
+	prefilled := newOptions(Session{Directory: "/src"})
+	prefilled.prefill(RunRequest{Egress: &Egress{DenyByDefault: true, Allow: []string{"github.com"}, Passthrough: []string{"pinned.example.com"}}})
+	if req := prefilled.request("", "/src"); req.Egress == nil || !req.Egress.DenyByDefault ||
+		!slices.Equal(req.Egress.Allow, []string{"github.com"}) || !slices.Equal(req.Egress.Passthrough, []string{"pinned.example.com"}) {
+		t.Fatalf("Egress = %+v, want the run's own level back", req.Egress)
+	}
+}
+
+// An egress row's value is a comma-separated list, as its flag reads it: one
+// value typed with commas is that many entries, so the create sends what the
+// preview's flag would; an empty entry comes back to the field, as the flag
+// refuses one.
+func TestTheEgressRowsTakeCommaSeparatedEntries(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(t, newFakeSource())
+	send(t, m, keyPress("ctrl+o"))
+	m.opts.moveTo(optEgressAllow)
+	send(t, m, keyPress("enter"))
+	if m.dialog == nil || m.dialog.kind != dlgInput {
+		t.Fatal("Enter on Egress allow should ask for a host")
+	}
+	send(t, m, typeString("github.com, *.pypi.org")...)
+	send(t, m, keyPress("enter"))
+	if got := m.opts.opts[optEgressAllow].items; !slices.Equal(got, []string{"github.com", "*.pypi.org"}) {
+		t.Fatalf("items = %q, want the two entries", got)
+	}
+
+	send(t, m, keyPress("enter"))
+	send(t, m, typeString("a.example,,b.example")...)
+	send(t, m, keyPress("enter"))
+	if m.dialog == nil || m.dialog.kind != dlgInput || !m.dialog.err {
+		t.Fatal("an empty entry should come back to the field")
+	}
+	if got := m.opts.opts[optEgressAllow].items; len(got) != 2 {
+		t.Fatalf("items = %q, want nothing added from the refused value", got)
+	}
+}

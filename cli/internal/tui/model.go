@@ -3240,6 +3240,14 @@ func (m *Model) askForItem(opt *option, value, problem string, card *createCard)
 		switch {
 		case v == "":
 			return nil
+		case opt.commas:
+			entries, ok := commaEntries(v)
+			if !ok {
+				m.askForItem(opt, v, "an entry is empty: separate entries with one comma", card)
+				return nil
+			}
+			opt.items = append(opt.items, entries...)
+			return nil
 		case !opt.checked:
 			opt.items = append(opt.items, v)
 			return nil
@@ -3254,6 +3262,19 @@ func (m *Model) askForItem(opt *option, value, problem string, card *createCard)
 		d.back = m.createDialog(card)
 	}
 	m.dialog = d
+}
+
+// commaEntries is a comma-separated value as its flag reads it, each entry
+// trimmed; ok is false when one is empty, which the flag refuses too.
+func commaEntries(v string) ([]string, bool) {
+	var out []string
+	for _, entry := range strings.Split(v, ",") {
+		if entry = strings.TrimSpace(entry); entry == "" {
+			return nil, false
+		}
+		out = append(out, entry)
+	}
+	return out, true
 }
 
 // itemResolvedMsg is what the check of a repeated row's source came back with.

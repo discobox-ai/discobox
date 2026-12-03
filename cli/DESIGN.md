@@ -3399,8 +3399,8 @@ with `admin box update DISCOBOX --discobox-api[=false]`.
 `--egress-allow`, `--egress-deny-by-default` and `--egress-passthrough` on both
 creates (`addEgressFlags`) set the new discobox's own egress level in its
 create request, so a restricted box is restricted from its first request
-rather than once an update lands. `run` carries the level to the console's
-create as `RunRequest.Egress`, like `--bind`, and `sandboxcreate` sends it as
+rather than once an update lands. `run` hands the level to the window as
+`RunRequest.Egress`, like `--bind`, and `sandboxcreate` sends it as
 `PromptOptions.Egress`.
 
 `--from-json` (`runJSONRequest`, `run_json.go`) reads the whole request from stdin
