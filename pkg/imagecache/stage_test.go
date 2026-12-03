@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -472,5 +473,52 @@ func TestRecordingConcurrentlyLosesNothing(t *testing.T) {
 	}
 	if len(idx.Manifests) != writers*each {
 		t.Fatalf("the index holds %d entries, want %d: a read-modify-write lost some", len(idx.Manifests), writers*each)
+	}
+}
+
+// A caller that takes the index lock again the moment it lets go must not keep
+// it from another caller in the same process for all of its sections: the one
+// waiting gets a turn within a section or two. Polled on the file lock alone,
+// the waiter slept through every release and waited for all twenty, so a slow
+// disk turned many short sections into one wait past the lock's bound. The
+// bound checked is half of them, well clear of both, because a mutex hands
+// itself over in turn only once its waiter has waited a moment.
+func TestIndexLockTakesTurnsWithinAProcess(t *testing.T) {
+	layout := Open(t.TempDir())
+	if err := layout.init(); err != nil {
+		t.Fatal(err)
+	}
+	const sections, section = 20, 25 * time.Millisecond
+	var done atomic.Int32
+	held := make(chan struct{})
+	finished := make(chan error, 1)
+	go func() {
+		for i := range sections {
+			unlock, err := Open(layout.Dir()).lockIndex()
+			if err != nil {
+				finished <- err
+				return
+			}
+			if i == 0 {
+				close(held)
+			}
+			time.Sleep(section)
+			done.Add(1)
+			unlock()
+		}
+		finished <- nil
+	}()
+	<-held
+	unlock, err := layout.lockIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := done.Load()
+	unlock()
+	if err := <-finished; err != nil {
+		t.Fatal(err)
+	}
+	if after >= sections/2 {
+		t.Fatalf("the waiter got the lock after %d of the other caller's %d sections, want a turn within the first few", after, sections)
 	}
 }
