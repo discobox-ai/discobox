@@ -821,6 +821,22 @@ func TestWaitOnAPoolOutage(t *testing.T) {
 		}
 	})
 
+	// A box that reads stopped is refused at once, even while its pool reads
+	// registering: that is every agent replacement, and a restart that
+	// stopped the box is recorded before its new agent can report it.
+	t.Run("a stopped box on a registering pool", func(t *testing.T) {
+		box := sandboxJSON("stopped", "")
+		box = box[:len(box)-1] + `,"pool":{"id":"pool-1","projectId":"project-1","name":"local","providerInstanceId":"provider-1","cpuVcpus":0,"memoryBytes":0,"storageBytes":0,` +
+			`"ready":false,"schedulable":false,"degraded":false,"availableCpuVcpus":0,"availableMemoryBytes":0,"availableStorageBytes":0,` +
+			`"desiredState":"present","state":"registering","generation":1,"observedGeneration":1,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}}`
+		server, waits := serve(func(int) string { return box }, http.StatusConflict, "application/json", `{"error":"cannot wait sandbox: it is not running"}`)
+		defer server.Close()
+		_, errOut, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "30s")
+		if err == nil || !strings.Contains(err.Error(), "is stopped; wait does not start it") || *waits != 1 || strings.Contains(errOut, "waiting") {
+			t.Fatalf("wait on a stopped box: err %v, %d calls, stderr %q; want it refused at once", err, *waits, errOut)
+		}
+	})
+
 	// Once the pool's agent has been silent a while, or its repair has begun,
 	// the server refuses a call into the box with a 409 of its own, and the
 	// box's pool reads not ready: that is ridden out too, until the pool is

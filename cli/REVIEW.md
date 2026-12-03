@@ -511,4 +511,8 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   not reachable", which comes while the pool still reads ready), and on a 409/502/503/504 while
   the box reads running on a pool that is not ready (`awaitTerminalBox`'s
   `poolDown`). Never retry the agent's own JSON 502/503 from a ready pool:
-  it answered, and its answer is the result (ADR 26-12-02-200 §6).
+  it answered, and its answer is the result (ADR 26-12-02-200 §6). A box
+  that reads stopped is refused at once, whatever its pool reads: a pool
+  reads `registering` for every agent replacement, not only a restart that
+  stopped boxes, and a restart is recorded before its new agent can report
+  a box stopped.
