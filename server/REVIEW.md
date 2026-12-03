@@ -71,3 +71,14 @@
   after an update; the key left out `Name` and `Disabled` on purpose so a
   rename or a disable does not rebuild the provider and power its pools' VMs
   off (#1556).
+- A test that lowers a package-level deadline to make one fake stall end
+  lowers it for everything that deadline bounds, the work meant to succeed
+  included: a store lookup, a healthy peer's read. Set it to seconds a loaded
+  runner meets, never milliseconds, and give the stalling fake its own much
+  longer cap that ends in an error, so a missing deadline fails on that error
+  rather than at the test binary's timeout. Keep the test's elapsed check
+  measured against the raised deadline, not loosened to the fake's cap, or a
+  read held well past its deadline still passes. Why: 50ms on
+  `auditPoolReadTimeout` also cut off the healthy pool's SQLite lookup on a
+  Windows runner (#2050), the same mistake the root `REVIEW.md` records for
+  the watcher's `dockerCommandTimeout`.
