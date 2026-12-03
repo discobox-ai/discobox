@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -160,6 +161,9 @@ func TestProvisionLogsServeStatusThenLines(t *testing.T) {
 			t.Errorf("record %+v", record)
 		}
 	}
+	// A step's stdout and stderr are two pipes, read as they come: the
+	// order between them is the box's, not the route's.
+	slices.Sort(said)
 	want := "alpha: alpha says hello\nalpha: fetch https://h.example/x?token=REDACTED\nbeta: beta says hello"
 	if got := strings.Join(said, "\n"); got != want {
 		t.Errorf("lines:\n%s\nwant:\n%s", got, want)
