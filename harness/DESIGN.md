@@ -252,14 +252,16 @@ coding harnesses; shell carries no capture implementation.
   single spaces and hands its agent that single string — an agent CLI takes its
   prompt as one positional, so a wrapper that forwards `"$@"` unchanged asks it
   to "fix". The prompt is text, never an option: each wrapper hands it where
-  its agent cannot parse it as a flag — after `--`, or joined to its flag
-  (`--prompt=<prompt>`) — so a prompt that starts with a dash ("--verbose does
-  nothing") is still the prompt. This is the wrapper's half of the convention
+  its agent cannot parse it as a flag — after `--`, joined to its flag, or
+  (opencode) in a file its launch plugin reads, see
+  [opencode's design](opencode/DESIGN.md#launch-prompt) — so a prompt that
+  starts with a dash ("--verbose does nothing") is still the prompt. This is the wrapper's half of the convention
   and part of what a third-party harness bundle signs up for; the runtime types the words as the
   user's shell split them and does not rejoin them, because what is on screen
   is an editable command line the user may extend. Each included `launch.sh` is
   tested by running it under a POSIX shell with a stubbed agent
-  (`internal/launchertest`).
+  (`internal/launchertest`, or opencode's own `runWrapper`, which also stubs
+  its credentials store and reads the launch plugin's handoff).
 - **The prompt trails every launch**, relaunch included (ADR 0086 §4). A
   wrapper resuming a session ignores it — each included launcher replaces it
   with its own resume flag, except where one finding nothing to resume starts

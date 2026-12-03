@@ -7,6 +7,7 @@ set -eu
 # The prompt trails a resume too (ADR 0086 §4), so a user whose first launch
 # failed can still see what the sandbox was asked to do. The resumed session
 # already contains it, so `--continue` replaces it rather than re-sending it.
+launch=
 if [ "${1-}" = "--resume" ]; then
 	set -- --continue
 elif [ "$#" -gt 0 ]; then
@@ -14,16 +15,26 @@ elif [ "$#" -gt 0 ]; then
 	# command is typed, so `discobox run . fix the failing tests` arrives here
 	# as four arguments. Joining everything after the flags back together with
 	# single spaces is the wrapper's half of the convention (ADR 0086 §3).
-	#
-	# opencode's positional argument is the project directory, not a prompt,
-	# so the TUI submits --prompt=<prompt> once it is ready. The joined form
-	# keeps a leading dash in the prompt from being parsed as a flag.
 	prompt="$1"
 	shift
 	for word in "$@"; do
 		prompt="$prompt $word"
 	done
-	set -- "--prompt=$prompt"
+	set --
+	# opencode's positional argument is the project directory, not a prompt.
+	# Its --prompt is not used either: the TUI submits that before the model
+	# registry holds the project's providers, so the prompt went to opencode's
+	# built-in free model (opencode 2.4,
+	# https://github.com/anomalyco/opencode/issues/66110). Once that is fixed,
+	# `set -- "--prompt=$prompt"` here replaces the launch plugin.
+	#
+	# Instead the TUI starts empty, and the image's launch plugin submits the
+	# prompt once the registry has loaded, on the model the TUI then chooses,
+	# and says which. The prompt reaches it in a file of its own, never an
+	# argument or the environment every command opencode runs would inherit.
+	launch=$(mktemp -d "${TMPDIR:-/tmp}/discobox-opencode-launch.XXXXXX")
+	printf '%s' "$prompt" >"$launch/prompt"
+	export DISCOBOX_OPENCODE_LAUNCH="$launch"
 fi
 
 # The configured credentials live in opencode's database, which only opencode
@@ -38,8 +49,41 @@ fi
 # by default, so only "off" needs saying, and a permission rule denying the
 # tool is what removes it from what the model is offered.
 SETTINGS="$HOME/.config/discobox/opencode-harness.json"
+
+# What the launcher says goes on top of the inline config layers the box's
+# environment already holds, a user's own included: it adds to them and never
+# replaces one. A value that is not a JSON object is one opencode could not
+# read either, and is replaced; so is a field inside one that an edit has to
+# go into and cannot (a `permission` that is not an object, `plugins` that is
+# not an array), and only that field. No edit can then fail, or undo another:
+# what the launcher has to say never stops opencode from starting.
+empty='{}'
+layer() {
+	printf '%s' "${1:-$empty}" | jq -c 'if type == "object" then . else error("not an object") end' 2>/dev/null || printf '%s' "$empty"
+}
+config=$(layer "${OPENCODE_CONFIG_CONTENT-}")
+said=
 if [ -f "$SETTINGS" ] && [ "$(jq -r '.webSearch == false' "$SETTINGS" 2>/dev/null || true)" = true ]; then
-	export OPENCODE_CONFIG_CONTENT='{"permission":{"websearch":"deny"}}'
+	config=$(printf '%s' "$config" | jq -c '.permission = ((.permission | objects) // {}) | .permission.websearch = "deny"')
+	said=1
+fi
+
+# The launch plugin, named only by a launch that has a prompt: through
+# opencode's and its TUI's environment config layers, which add to the plugins
+# every other layer names. An opencode started inside the box inherits both
+# layers, and with them the plugin, which finds no prompt of its own and does
+# nothing (launch-plugin/); a launch inside it names the plugin once.
+if [ -n "$launch" ]; then
+	plugin=/usr/local/libexec/discobox/opencode-launch-plugin
+	# shellcheck disable=SC2016 # jq's $p, not the shell's
+	add_plugin='.plugins = (((.plugins | arrays) // []) - [$p]) + [$p]'
+	config=$(printf '%s' "$config" | jq -c --arg p "$plugin" "$add_plugin")
+	OPENCODE_CLI_CONFIG_CONTENT=$(layer "${OPENCODE_CLI_CONFIG_CONTENT-}" | jq -c --arg p "$plugin" "$add_plugin")
+	export OPENCODE_CLI_CONFIG_CONTENT
+	said=1
+fi
+if [ -n "$said" ]; then
+	export OPENCODE_CONFIG_CONTENT="$config"
 fi
 
 # --standalone runs opencode's server inside this process rather than in the
