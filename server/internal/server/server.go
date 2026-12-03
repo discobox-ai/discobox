@@ -37,7 +37,7 @@ import (
 
 // Run loads configuration, initializes storage and services, and starts the HTTP server.
 func Run(ctx context.Context) error {
-	config.LoadEnvFile()
+	endpoint.LoadServerEnvFile()
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)

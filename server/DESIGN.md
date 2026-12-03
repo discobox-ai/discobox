@@ -738,7 +738,7 @@ replace a variable already set. Its one TCP listener is the token-guarded
 loopback pprof listener ([Runtime Observability](#runtime-observability)),
 which serves no API.
 
-`config.LoadEnvFile` reads `.discobox-server.env`, or the file
+`endpoint.LoadServerEnvFile` reads `.discobox-server.env`, or the file
 `DISCOBOX_ENV_FILE` names, before `config.Load` reads the environment. The name
 is deliberately not `.env`: a server that loads whatever `.env` sits in the
 directory it was started from silently reconfigures a hand-built binary from an
