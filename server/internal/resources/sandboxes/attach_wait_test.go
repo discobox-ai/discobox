@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -33,10 +34,15 @@ type provisioningProvider struct {
 	recordingProvider
 	ready    atomic.Bool
 	hostDown atomic.Bool
+	// refused, when set, runs each time the acquire answers "not yet".
+	refused func()
 }
 
 func (p *provisioningProvider) AcquireHTTPClient(context.Context, sandbox.SandboxRef, []byte, []string, sandbox.Use) (*transport.HTTPClientLease, error) {
 	if !p.ready.Load() {
+		if p.refused != nil {
+			p.refused()
+		}
 		return nil, sandbox.ErrNotFound
 	}
 	if p.hostDown.Load() {
@@ -47,7 +53,7 @@ func (p *provisioningProvider) AcquireHTTPClient(context.Context, sandbox.Sandbo
 
 // attachWaitFixture is a sandbox on a ready pool whose provider is still
 // provisioning it.
-func attachWaitFixture(t *testing.T) (*Service, *provisioningProvider) {
+func attachWaitFixture(t *testing.T) (*Service, *provisioningProvider, *database.DB) {
 	t.Helper()
 	ctx := context.Background()
 	db, err := database.New(database.Config{DSN: ":memory:"})
@@ -93,14 +99,14 @@ func attachWaitFixture(t *testing.T) (*Service, *provisioningProvider) {
 	manager.SetDefault("test")
 
 	service := NewService(appStore, manager, "user-1", nil)
-	return service, provider
+	return service, provider, db
 }
 
 // The launcher creates a sandbox and attaches to it immediately, which is the
 // whole point of ADR 0039: the attach lands while the sandbox is still being
 // provisioned and waits for it instead of being told "sandbox not found".
 func TestAnActionWaitsForProvisioning(t *testing.T) {
-	service, provider := attachWaitFixture(t)
+	service, provider, _ := attachWaitFixture(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -154,7 +160,7 @@ func TestAnActionWaitsForProvisioning(t *testing.T) {
 // attach landing then waits for the host rather than failing with "health check
 // is starting".
 func TestAnActionWaitsForAPoolHostComingUp(t *testing.T) {
-	service, provider := attachWaitFixture(t)
+	service, provider, _ := attachWaitFixture(t)
 	provider.ready.Store(true)
 	provider.hostDown.Store(true)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -208,7 +214,7 @@ func TestAnActionWaitsForAPoolHostComingUp(t *testing.T) {
 // the server itself, and it waits out that window instead of refusing the
 // credential it was asked about.
 func TestAServerActionWaitsForAPoolHeartbeat(t *testing.T) {
-	service, provider := attachWaitFixture(t)
+	service, provider, _ := attachWaitFixture(t)
 	provider.ready.Store(true)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -262,7 +268,7 @@ func TestAServerActionWaitsForAPoolHeartbeat(t *testing.T) {
 // same answer the stall budget and the host ceiling give: "context deadline
 // exceeded" would tell its caller nothing.
 func TestAnActionAnswersADeadlineWithTheRefusal(t *testing.T) {
-	service, provider := attachWaitFixture(t)
+	service, provider, _ := attachWaitFixture(t)
 	provider.ready.Store(true)
 	ctx := context.Background()
 
@@ -300,7 +306,7 @@ func TestAnActionAnswersADeadlineWithTheRefusal(t *testing.T) {
 // budget for as long as the pool keeps reconciling. What comes back is the
 // host's own refusal, which names what never became true — not a deadline.
 func TestAnActionGivesUpOnAPoolHostAtTheCeiling(t *testing.T) {
-	service, provider := attachWaitFixture(t)
+	service, provider, _ := attachWaitFixture(t)
 	provider.ready.Store(true)
 	provider.hostDown.Store(true)
 	restore := sandboxPoolHostWaitCeiling
@@ -341,7 +347,7 @@ func TestAnActionGivesUpOnAPoolHostAtTheCeiling(t *testing.T) {
 // while the push is outstanding, and an unobserved generation while the
 // reconciler materializes what was pushed.
 func TestAnActionWaitsForSourceDelivery(t *testing.T) {
-	service, provider := attachWaitFixture(t)
+	service, provider, _ := attachWaitFixture(t)
 	provider.ready.Store(true)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -404,7 +410,7 @@ func TestAnActionWaitsForSourceDelivery(t *testing.T) {
 // heartbeat, and the complete state sync restamping every sandbox it hosts —
 // and a mark that moved for those could never expire.
 func TestProvisioningMarkIgnoresLiveness(t *testing.T) {
-	service, _ := attachWaitFixture(t)
+	service, _, _ := attachWaitFixture(t)
 	ctx := context.Background()
 
 	mark := func() provisioningMark {
@@ -457,7 +463,7 @@ func TestProvisioningMarkIgnoresLiveness(t *testing.T) {
 // matters most while a sandbox is waiting on a pool that is not ready, because
 // then the sandbox row does not change at all.
 func TestProvisioningMarkSeesProgress(t *testing.T) {
-	service, _ := attachWaitFixture(t)
+	service, _, _ := attachWaitFixture(t)
 	ctx := context.Background()
 
 	mark := func() provisioningMark {
@@ -497,7 +503,7 @@ func TestProvisioningMarkSeesProgress(t *testing.T) {
 // from this sandbox's own row and the pool hosting it, so a busy project cannot
 // hold a stalled sandbox open.
 func TestProvisioningMarkIgnoresOtherSandboxes(t *testing.T) {
-	service, _ := attachWaitFixture(t)
+	service, _, _ := attachWaitFixture(t)
 	ctx := context.Background()
 
 	sb, err := service.store.GetSandbox(ctx, "project-1", "sb-1")
@@ -564,15 +570,24 @@ func TestSandboxCanBecomeReachableAnswersTerminalConditions(t *testing.T) {
 // A client that goes away takes its wait with it, rather than holding a
 // request open until the stall budget runs out.
 func TestAnActionEndsWithItsCaller(t *testing.T) {
-	service, _ := attachWaitFixture(t)
+	service, provider, _ := attachWaitFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
+
+	// The provider's first "not yet" says the call is in the wait.
+	waiting := make(chan struct{})
+	var once sync.Once
+	provider.refused = func() { once.Do(func() { close(waiting) }) }
 
 	done := make(chan error, 1)
 	go func() {
 		_, _, err := service.AcquireSandboxHTTPClient(ctx, "project-1", "sb-1", nil, services.SandboxAction("exec attach"))
 		done <- err
 	}()
-	time.Sleep(50 * time.Millisecond)
+	select {
+	case <-waiting:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the action never reached the wait")
+	}
 	cancel()
 
 	select {
@@ -582,6 +597,32 @@ func TestAnActionEndsWithItsCaller(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("await outlived its caller")
+	}
+}
+
+// A caller that leaves while the wait looks again at a sandbox the pool has
+// not been given yet is told it left, not that the sandbox is missing: the
+// read the cancel cut short says nothing about the sandbox.
+func TestAnActionCancelledDuringItsRowReadEndsAsCancelled(t *testing.T) {
+	service, provider, db := attachWaitFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// The provider's "not yet" arms the cancel; it lands as the wait's next
+	// read of the sandbox row starts, after the attempt has returned.
+	var armed atomic.Bool
+	provider.refused = func() { armed.Store(true) }
+	if err := db.Write.Callback().Query().Before("gorm:query").Register("test:cancel_on_reread", func(tx *gorm.DB) {
+		if tx.Statement.Table == "sandboxes" && armed.CompareAndSwap(true, false) {
+			cancel()
+		}
+	}); err != nil {
+		t.Fatalf("register query callback: %v", err)
+	}
+
+	_, _, err := service.AcquireSandboxHTTPClient(ctx, "project-1", "sb-1", nil, services.SandboxAction("exec attach"))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("acquire cancelled during the wait's row read = %v, want context.Canceled", err)
 	}
 }
 
@@ -595,7 +636,7 @@ func (*provisioningProvider) ImportTree(_ context.Context, _ sandbox.SandboxRef,
 
 func initialBootstrapFixture(t *testing.T) (*Service, *model.Pool) {
 	t.Helper()
-	service, _ := attachWaitFixture(t)
+	service, _, _ := attachWaitFixture(t)
 	ctx := context.Background()
 	pool, err := service.store.GetPool(ctx, "project-1", "pool-1")
 	if err != nil {

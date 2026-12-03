@@ -39,7 +39,7 @@ func (p *metaAgentProvider) AcquireHTTPClient(context.Context, sandbox.SandboxRe
 
 func metaFixture(t *testing.T, agent http.HandlerFunc) *Service {
 	t.Helper()
-	service, _ := attachWaitFixture(t)
+	service, _, _ := attachWaitFixture(t)
 	server := httptest.NewServer(agent)
 	t.Cleanup(server.Close)
 	manager := sandbox.NewProviderManager(service.store)
@@ -246,7 +246,7 @@ func TestUpdateSandboxMetaRefusesAnInvalidChangeWithoutAskingTheSandbox(t *testi
 }
 
 func TestListSandboxesFiltersOnRecordedTags(t *testing.T) {
-	service, _ := attachWaitFixture(t)
+	service, _, _ := attachWaitFixture(t)
 	ctx := context.Background()
 	if err := service.store.UpdateSandboxMeta(ctx, "project-1", "sb-1", sandboxmeta.Meta{Tags: map[string]string{"wip": "", "ticket": "ENG-12"}}, time.Now()); err != nil {
 		t.Fatal(err)

@@ -397,6 +397,9 @@ from attach to every action).
 - A caller's deadline also ends the wait, and is answered like the stall
   budget and the host ceiling: with the last refusal, which names what never
   became true. A cancel is the caller leaving, and gets the context's error.
+  Wherever in a pass the context ends, nothing a read it cut short returned is
+  classified: such a read says "sandbox not found", or returns no row, and that
+  is the context's answer, not the sandbox's.
 - Ordinary readiness uses a stall timeout, not a duration cap. Progress restarts it, so an
   image pull that keeps reporting takes as long as it takes while a sandbox that
   has gone silent gives up. Tiers below take budgets that fit inside it, so the
