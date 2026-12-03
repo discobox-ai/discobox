@@ -2982,11 +2982,6 @@ type DeleteSSHKeyNoContent struct{}
 
 func (*DeleteSSHKeyNoContent) deleteSSHKeyRes() {}
 
-// DeleteSandboxAccepted is response for DeleteSandbox operation.
-type DeleteSandboxAccepted struct{}
-
-func (*DeleteSandboxAccepted) deleteSandboxRes() {}
-
 // DeleteSandboxExecNoContent is response for DeleteSandboxExec operation.
 type DeleteSandboxExecNoContent struct{}
 
@@ -24789,6 +24784,42 @@ func (s *SandboxAgentStatusToken) SetSandboxId(val string) {
 func (s *SandboxAgentStatusToken) SetToken(val string) {
 	s.Token = val
 }
+
+// What archiving a sandbox answers: how long its project keeps an archived sandbox,
+// and when this one is purged automatically unless it is unarchived first.
+// Ref: #/components/schemas/SandboxArchive
+type SandboxArchive struct {
+	// How long the project keeps an archived sandbox before purging it, in seconds. The project's own
+	// setting, or the server's default when the project has not set one.
+	ArchiveRetentionSeconds int64 `json:"archiveRetentionSeconds"`
+	// When the sandbox is purged automatically unless it is unarchived first, by the
+	// retention as it is set now: a later change to the project's retention moves it.
+	// An archive still completing counts its retention from when it completes, so the
+	// purge comes no earlier than this. Absent when the sandbox is already being purged.
+	PurgeAt OptDateTime `json:"purgeAt"`
+}
+
+// GetArchiveRetentionSeconds returns the value of ArchiveRetentionSeconds.
+func (s *SandboxArchive) GetArchiveRetentionSeconds() int64 {
+	return s.ArchiveRetentionSeconds
+}
+
+// GetPurgeAt returns the value of PurgeAt.
+func (s *SandboxArchive) GetPurgeAt() OptDateTime {
+	return s.PurgeAt
+}
+
+// SetArchiveRetentionSeconds sets the value of ArchiveRetentionSeconds.
+func (s *SandboxArchive) SetArchiveRetentionSeconds(val int64) {
+	s.ArchiveRetentionSeconds = val
+}
+
+// SetPurgeAt sets the value of PurgeAt.
+func (s *SandboxArchive) SetPurgeAt(val OptDateTime) {
+	s.PurgeAt = val
+}
+
+func (*SandboxArchive) deleteSandboxRes() {}
 
 // The last repair recorded for this sandbox without anybody asking for one: an
 // action found it failed with no container on its pool, and it was rebuilt once.

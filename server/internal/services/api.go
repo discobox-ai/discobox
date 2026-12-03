@@ -164,6 +164,15 @@ var (
 	SandboxObserve = SandboxUse{Kind: sandbox.UseObserve}
 )
 
+// SandboxArchive is what archiving a sandbox answers: the archive retention its
+// project applies, and when the sandbox is purged by it unless it is unarchived
+// first (ADR 0022 §4). PurgeAt is zero when the sandbox was already being
+// purged, which an archive does not take back.
+type SandboxArchive struct {
+	Retention time.Duration
+	PurgeAt   time.Time
+}
+
 // SandboxService manages sandboxes within a project.
 type SandboxService interface {
 	CreateAdoptionRequest(context.Context, string, CreateAdoptionRequestBody) (*model.AdoptionRequest, error)
@@ -187,7 +196,7 @@ type SandboxService interface {
 	UpdateSandbox(ctx context.Context, projectID, sandboxID string, input UpdateSandboxBody) (*model.Sandbox, error)
 	// DeleteSandbox archives; UnarchiveSandbox restores; PurgeSandbox destroys
 	// the data and confirms it before returning (ADR 0022 §§2-3).
-	DeleteSandbox(ctx context.Context, projectID, sandboxID string) error
+	DeleteSandbox(ctx context.Context, projectID, sandboxID string) (SandboxArchive, error)
 	UnarchiveSandbox(ctx context.Context, projectID, sandboxID string) error
 	PurgeSandbox(ctx context.Context, projectID, sandboxID string) error
 	StartSandbox(ctx context.Context, projectID, sandboxID string, input StartSandboxBody) (*model.Sandbox, error)

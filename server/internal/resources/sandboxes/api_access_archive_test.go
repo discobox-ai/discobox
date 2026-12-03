@@ -23,7 +23,7 @@ func TestArchivingASandboxClosesItsOpenAPIAccessRequest(t *testing.T) {
 		t.Fatalf("create request: %v", err)
 	}
 
-	if err := svc.DeleteSandbox(ctx, "project-1", "sb-1"); err != nil {
+	if _, err := svc.DeleteSandbox(ctx, "project-1", "sb-1"); err != nil {
 		t.Fatalf("archive sandbox: %v", err)
 	}
 
@@ -91,7 +91,7 @@ func TestArchivingASandboxDeniesOnlyItsOwnOpenRequests(t *testing.T) {
 	adoptedByOther := adoption("sb-2", "sb-1")
 	otherAdoption := adoption("sb-2", "sb-3")
 
-	if err := svc.DeleteSandbox(ctx, "project-1", "sb-1"); err != nil {
+	if _, err := svc.DeleteSandbox(ctx, "project-1", "sb-1"); err != nil {
 		t.Fatalf("archive sandbox: %v", err)
 	}
 

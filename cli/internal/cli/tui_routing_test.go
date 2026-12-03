@@ -81,3 +81,37 @@ func TestConsoleSnapshotsKeepIndependentServersWithTheSameBoxID(t *testing.T) {
 		t.Fatalf("peer aliases produced %d duplicate boxes", len(listing.Sandboxes))
 	}
 }
+
+// The console's archive says, like rm, when the archived box is purged and
+// how to bring it back: the key that lists archived boxes, which the archived
+// row has just left, and then its unarchive key (#1549).
+func TestConsoleArchiveSaysWhenItIsPurged(t *testing.T) {
+	useTempServersFile(t)
+	fallback := fakeServerHandler("alpha", sandboxA)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/sandboxes/"+sandboxA) {
+			writeSandboxArchive(w)
+			return
+		}
+		fallback.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	app := &App{serverURL: server.URL, projectID: "project-1"}
+	client, err := app.apiClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds, err := newAPIDataSource(t.Context(), app, client, "project-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	note, err := ds.Do(t.Context(), tui.VerbArchive, sandboxA, tui.CredentialUI{})
+	if err != nil {
+		t.Fatalf("archive: %v", err)
+	}
+	for _, want := range []string{rmPurgeAt.Local().Format("2006-01-02 15:04 MST"), "A lists archived boxes and U unarchives it"} {
+		if !strings.Contains(note, want) {
+			t.Fatalf("note = %q, want it to say %q", note, want)
+		}
+	}
+}

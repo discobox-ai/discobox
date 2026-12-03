@@ -1471,7 +1471,7 @@ func TestSandboxDeleteContinuesAfterFailure(t *testing.T) {
 			_, _ = w.Write([]byte(`{"title":"delete failed","detail":"sandbox is busy"}`))
 			return
 		}
-		w.WriteHeader(http.StatusAccepted)
+		writeSandboxArchive(w)
 	}))
 	t.Cleanup(server.Close)
 

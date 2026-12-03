@@ -276,7 +276,8 @@ func TestTransferStreamsBetweenServersAndArchivesTheSource(t *testing.T) {
 			w.WriteHeader(http.StatusAccepted)
 		case r.Method == http.MethodDelete:
 			sourceDeleted = true
-			w.WriteHeader(http.StatusAccepted)
+			writeSandboxArchive(w)
+			return
 		case strings.HasSuffix(r.URL.Path, "/sandboxes"):
 			_, _ = w.Write([]byte(`{"sandboxes":[` + transferSandboxJSON("sbx_1", "my-box", "running") + `]}`))
 			return
@@ -332,7 +333,8 @@ func TestTransferKeepLeavesTheSourceInPlace(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodDelete {
 			sourceDeleted = true
-			w.WriteHeader(http.StatusAccepted)
+			writeSandboxArchive(w)
+			return
 		} else if strings.HasSuffix(r.URL.Path, "/sandboxes") {
 			_, _ = w.Write([]byte(`{"sandboxes":[` + transferSandboxJSON("sbx_1", "my-box", "stopped") + `]}`))
 			return

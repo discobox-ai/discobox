@@ -304,17 +304,17 @@ func (s *routerTestServices) UpdateSandbox(_ context.Context, projectID, sandbox
 
 // DeleteSandbox archives: the row survives with desired state archived, which
 // is what lets unarchive and the retention purge find it again (ADR 0022 §2).
-func (s *routerTestServices) DeleteSandbox(_ context.Context, projectID, sandboxID string) error {
+func (s *routerTestServices) DeleteSandbox(_ context.Context, projectID, sandboxID string) (services.SandboxArchive, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	sandbox, err := s.getSandbox(projectID, sandboxID)
 	if err != nil {
-		return err
+		return services.SandboxArchive{}, err
 	}
 	sandbox.DesiredState = model.DesiredStateArchived
 	sandbox.SetState(model.SandboxStateArchived)
-	return nil
+	return services.SandboxArchive{Retention: 24 * time.Hour, PurgeAt: sandbox.StateChangedAt.Add(24 * time.Hour)}, nil
 }
 
 func (s *routerTestServices) UnarchiveSandbox(_ context.Context, projectID, sandboxID string) error {

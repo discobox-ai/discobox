@@ -81,7 +81,7 @@ func TestNoIntentTakesBackASandboxBeingDeleted(t *testing.T) {
 		t.Fatalf("create sandbox: %v", err)
 	}
 
-	if err := svc.DeleteSandbox(ctx, sandbox.ProjectID, sandbox.ID); err != nil {
+	if _, err := svc.DeleteSandbox(ctx, sandbox.ProjectID, sandbox.ID); err != nil {
 		t.Fatalf("archive of a sandbox being deleted = %v, want it accepted", err)
 	}
 	_, err := svc.recordSandboxIntent(ctx, sandbox.ProjectID, sandbox.ID, model.DesiredStatePresent, false)

@@ -5441,6 +5441,27 @@ components:
             required:
                 - from
             type: object
+        SandboxArchive:
+            additionalProperties: false
+            description: |-
+                What archiving a sandbox answers: how long its project keeps an archived sandbox,
+                and when this one is purged automatically unless it is unarchived first.
+            properties:
+                archiveRetentionSeconds:
+                    description: How long the project keeps an archived sandbox before purging it, in seconds. The project's own setting, or the server's default when the project has not set one.
+                    format: int64
+                    type: integer
+                purgeAt:
+                    description: |-
+                        When the sandbox is purged automatically unless it is unarchived first, by the
+                        retention as it is set now: a later change to the project's retention moves it.
+                        An archive still completing counts its retention from when it completes, so the
+                        purge comes no earlier than this. Absent when the sandbox is already being purged.
+                    format: date-time
+                    type: string
+            required:
+                - archiveRetentionSeconds
+            type: object
         Sandbox:
             additionalProperties: false
             properties:
@@ -10757,6 +10778,10 @@ paths:
                     type: string
             responses:
                 202:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SandboxArchive'
                     description: Accepted
                 default:
                     content:
