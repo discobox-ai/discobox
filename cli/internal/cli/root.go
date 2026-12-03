@@ -48,6 +48,10 @@ type App struct {
 	autoStart      autoStartServer
 	color          colorWhen
 	errOut         io.Writer
+	// machine is the session a `run --machine` talks to its program through,
+	// once it has one; Execute ends a run that failed before then with the
+	// error event the session would have written.
+	machine *machineSession
 
 	// sandboxConfigPath is where the discobox this CLI runs in, if any, keeps
 	// its sandbox config (see ownSandboxID). Only a test points it elsewhere.
@@ -216,7 +220,9 @@ See "%[1]s run --help" for everything run takes.`, name),
 					if err != nil {
 						return err
 					}
-					if !canAskInline(cmd) {
+					// A program driving the command is asked its questions,
+					// never git's own (ADR 26-12-03-272 §3).
+					if !canAskInline(cmd) || machineRequested(cmd) {
 						ctx = sandboxgit.WithNoninteractive(ctx)
 					}
 					cmd.SetContext(ctx)
