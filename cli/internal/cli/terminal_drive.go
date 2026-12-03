@@ -388,7 +388,8 @@ reports nothing is waited on by a HOOK, idle or exit. Repeat --until to wait
 for whichever comes first. By default only what happens after the last input
 sent to the terminal counts, so "send" then "wait" never misses the answer.
 Without --for, wait has no time limit; with it, wait exits 124 when DURATION
-passes. It prints what held, then the point a later --after resumes from.
+passes, and --for 0s checks once. It prints what held, or timeout, then the
+point a later --after resumes from.
 
 A discobox still starting is waited on until it runs, within --for, and one
 whose start fails ends the wait with why. wait never starts a stopped one.`,
@@ -410,8 +411,11 @@ whose start fails ends the wait with why. wait never starts a stopped one.`,
 			if err != nil {
 				return err
 			}
+			// A --for given, even 0s, is a limit: 0s makes one call of the
+			// route (its shortest, 1s) and then gives up. Only leaving --for
+			// out waits without one.
 			var deadline time.Time
-			if limit > 0 {
+			if cmd.Flags().Changed("for") {
 				deadline = time.Now().Add(limit)
 			}
 			result, err := a.waitTerminal(cmd.Context(), cmd.ErrOrStderr(), api, apiclientgen.WaitSandboxExecParams{ProjectId: projectID, SandboxId: sandboxID, ExecId: terminalID}, until, after, deadline)

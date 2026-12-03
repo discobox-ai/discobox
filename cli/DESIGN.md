@@ -2105,7 +2105,9 @@ take `DISCOBOX` first and always — none picks a box — and the terminal by
   `hook:NAME`. Its first call counts from the terminal's last input
   (`fromLastInput`) unless `--after` names a point; one that runs out its 60s
   is made again from the resume point it answered, until something holds or
-  `--for` passes (exit 124). It prints what held as `--until` would write it,
+  `--for` passes (exit 124). A `--for` given is a limit even at `0s`, which
+  makes one call at the route's shortest bound (1s) and gives up; only
+  leaving `--for` out waits without one. It prints what held as `--until` would write it,
   then the resume point (`waitAnswer`). The route is an observe, refused
   while the box is not running ([ADR 26-10-12-711](../docs/adr/26-10-12-711-using-a-failed-discobox-with-no-container-repairs-it-once.md)
   §1), so a refused call reads the box (`awaitTerminalBox`): `starting` or
@@ -2120,7 +2122,10 @@ take `DISCOBOX` first and always — none picks a box — and the terminal by
   within `--for`: it is the primary not started yet, or one that ended, and
   nothing tells those apart (a restarted box still lists its last run's
   primary, ended), so an ended one costs the grace rather than a start
-  failing the wait. Any other refusal stands. A failure is the server's
+  failing the wait. A `--for` that passes inside that grace, as `--for 0s`
+  always does, ends with the refusal rather than exit 124: an ended terminal
+  answers the same 409, and a timeout would hide that final failure. Any other
+  refusal stands. A failure is the server's
   `errorMessage`, or else the agent's report by the server's own rule
   (`sandboxcreate.ProvisionFailure`).
 
