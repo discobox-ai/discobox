@@ -37,6 +37,11 @@ type Service struct {
 	// renewing collapses concurrent resolves of the same OAuth secret onto a single upstream renewal, so a rotating refresh token is
 	// spent once.
 	renewing singleflight.Group
+	// lifeMu guards stopped; work counts the renewals running detached from
+	// the callers that started them, which Stop waits for. See renew.
+	lifeMu  sync.Mutex
+	stopped bool
+	work    sync.WaitGroup
 	// renewals is, per secret ID, the value generation a rejection last forced
 	// a renewal of and when, which bounds how often a refused value may spend
 	// a refresh token. See renewedRecently.
