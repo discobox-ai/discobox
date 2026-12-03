@@ -4,8 +4,9 @@
   create, §3, and "a future need starts from a clean slate" superseded by
   [26-11-23-445](26-11-23-445-a-box-may-ask-for-a-cpu-and-memory-size-and-its-pools-size-is-the-default.md);
   §2's "a pool that is genuinely out of disk fails the way any full disk
-  fails a write" superseded for new sandboxes by
-  [26-11-26-003](26-11-26-003-a-pool-whose-disk-is-nearly-full-takes-no-new-sandboxes-and-says-why.md))
+  fails a write" would be superseded for new sandboxes by
+  [26-11-26-003](26-11-26-003-a-pool-whose-disk-is-nearly-full-takes-no-new-sandboxes-and-says-why.md),
+  Proposed)
 - **Date**: 2026-08-08
 - **Supersedes**: [ADR 0003](0003-promote-pool-to-a-first-class-primitive.md)
   §4's "apply per-sandbox limits inside the pool envelope". Everything else in

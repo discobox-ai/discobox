@@ -1,17 +1,19 @@
 # 26-11-26-003 — A pool whose disk is nearly full takes no new sandboxes, and says why
 
-- **Status**: Accepted (supersedes [0029](0029-sandboxes-have-no-per-sandbox-resource-requests.md)
+- **Status**: Proposed (would supersede [0029](0029-sandboxes-have-no-per-sandbox-resource-requests.md)
   §2's "a pool that is genuinely out of disk fails the way any full disk
   fails a write" for new sandboxes; the rest of 0029 §2, no capacity gating
-  on a sandbox's request or on the pool's reported `available*`, stands.
-  Amends [26-12-01-798](26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md)
-  §4–5: the host failure is reported as the typed `host` health condition,
-  not `conditions.host`)
+  on a sandbox's request or on the pool's reported `available*`, would
+  stand. Would amend [26-12-01-798](26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md)
+  §4–5: the host failure would be reported as the typed `host` health
+  condition, not `conditions.host`)
 - **Date**: 2026-11-26; amended 2026-12-02, before it merged, by the owner's
-  decision on #1098 that a full disk and a host that can't write are two
-  conditions with two messages, and the agent derives schedulable from them
-- Accepted by the owner, who chose on #1098 to land it with its
-  implementation rather than on its own; merging that PR accepts it.
+  decision while #1098 was delivered that a full disk and a host that can't
+  write are two conditions with two messages, and the agent derives
+  schedulable from them
+- The owner chose, while #1098 was delivered, to land it with its
+  implementation in [#1945](https://github.com/discobox-ai/discobox/pull/1945)
+  rather than on its own: merging #1945 accepts it.
 - **Issue**: [#1098](https://github.com/discobox-ai/discobox/issues/1098),
   split from [#1094](https://github.com/discobox-ai/discobox/issues/1094)
 - **Relates to**: [26-11-23-445](26-11-23-445-a-box-may-ask-for-a-cpu-and-memory-size-and-its-pools-size-is-the-default.md)
