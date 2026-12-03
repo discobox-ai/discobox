@@ -1,9 +1,14 @@
 package oomwatch
 
 import (
+	"bytes"
+	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -349,5 +354,108 @@ func TestNilWatcherRecordsNothing(t *testing.T) {
 	var w *Watcher
 	if got := w.Kills(); got.Count != 0 || got.Last != nil || w.Changes() != nil {
 		t.Fatalf("nil watcher: %+v", got)
+	}
+}
+
+// A read of a group's counter that fails keeps the group's count: the next
+// read counts only the kills since, not every kill the group has had.
+func TestWatcherKeepsAGroupsCountThroughAFailedRead(t *testing.T) {
+	box := newFakeBox(t, false)
+	box.setCount("user.slice", 2)
+	w := box.watcher()
+	w.check()
+	box.write(filepath.Join(box.cgroup, "user.slice", "memory.events"), "")
+	w.check()
+	box.setCount("user.slice", 2)
+	w.check()
+	if got := w.Kills().Count; got != 2 {
+		t.Fatalf("count = %d after a failed read, want the 2 already counted", got)
+	}
+	box.setCount("user.slice", 3)
+	w.check()
+	if got := w.Kills().Count; got != 3 {
+		t.Fatalf("count = %d, want 3", got)
+	}
+}
+
+// lockedBuffer is a log the reader writes from its own goroutine.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// The kernel log reader does not stop at a failure: it opens the log again,
+// and says each new error once.
+func TestReadKmsgRetriesAFailure(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kmsg")
+	// A directory opens, and fails to read.
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var log lockedBuffer
+	w := newWatcher(Config{KmsgPath: path, StatePath: filepath.Join(t.TempDir(), "state.json"), Logger: slog.New(slog.NewTextHandler(&log, nil))})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		w.readKmsg(ctx, make(chan kmsgRecord))
+		close(done)
+	}()
+	waitFor(t, &log, "level=WARN")
+	// The log changes under it; reading a plain file from its end meets
+	// its end, a new error, which shows the reader tried again.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, &log, "EOF")
+	cancel()
+	<-done
+	// Each error once: the directory's, then the file's end.
+	if n := strings.Count(log.String(), "level=WARN"); n != 2 {
+		t.Errorf("%d warnings, want one for each error:\n%s", n, log.String())
+	}
+}
+
+// A box with no kernel log says so once, at Info, and stops looking.
+func TestReadKmsgStopsWithoutALog(t *testing.T) {
+	var log lockedBuffer
+	w := newWatcher(Config{KmsgPath: filepath.Join(t.TempDir(), "kmsg"), StatePath: filepath.Join(t.TempDir(), "state.json"), Logger: slog.New(slog.NewTextHandler(&log, nil))})
+	done := make(chan struct{})
+	go func() {
+		w.readKmsg(context.Background(), make(chan kmsgRecord))
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reader kept looking for a kernel log the box does not have")
+	}
+	if out := log.String(); strings.Count(out, "no kernel log") != 1 || !strings.Contains(out, "level=INFO") || strings.Contains(out, "level=WARN") {
+		t.Errorf("log = %q, want one Info line", out)
+	}
+}
+
+func waitFor(t *testing.T, log *lockedBuffer, text string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(log.String(), text) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no %q in the log:\n%s", text, log.String())
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }
