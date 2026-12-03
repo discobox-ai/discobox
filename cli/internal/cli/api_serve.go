@@ -52,7 +52,8 @@ machine that speaks HTTP: an admin UI, a script.
 The socket is a unix socket only you can open, in the CLI's state directory
 unless --listen names another. A custom socket must be in a private directory.
 The unregistered primary is listed under its address label (usually "local"),
-or "_primary" if a registered server already has that name. Behind it:
+or "_primary" if a registered server already has that name. Started without
+--server, that name also works as another command's --server. Behind it:
 
   GET /v1/servers                        the servers, the primary first, read
                                          again on every request, so a server
@@ -315,10 +316,7 @@ func (h *apiHandler) serverSet() ([]apiServerEntry, error) {
 	}
 	primary := h.app.serverURL
 	if !h.chosen {
-		primary = endpoint.DefaultEndpoint()
-		if reg.Primary != "" {
-			primary = reg.Primary
-		}
+		primary = reg.unchosenPrimary()
 	}
 	servers := reg.serverSet(primary, apiServerKey)
 	set := make([]apiServerEntry, 0, len(servers))
@@ -328,12 +326,8 @@ func (h *apiHandler) serverSet() ([]apiServerEntry, error) {
 			Primary: entry.primary, Registered: entry.registered,
 		})
 	}
-	if !set[0].Registered {
-		set[0].ID = addressPeerID(primary)
-		if _, collision := reg.byName(set[0].Name); collision {
-			// Registered names cannot start with an underscore.
-			set[0].Name = "_primary"
-		}
+	if name, ok := reg.unregisteredPrimaryName(primary); ok {
+		set[0].Name, set[0].ID = name, addressPeerID(primary)
 	}
 	return set, nil
 }

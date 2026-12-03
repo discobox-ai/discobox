@@ -292,11 +292,14 @@ func serverKey(address string) string {
 }
 
 // resolveServerName settles which server is the primary. --server and
-// DISCOBOX_SERVER name it when chosen says one of them was given, as an address
-// or a registered server's name (ADR 0116 §3); otherwise it is the primary
-// `discobox admin remote primary` recorded, and the local server when none was
-// (ADR 0135). An address always has a scheme and a registered name never can,
-// so which one was written is never a guess.
+// DISCOBOX_SERVER name it when chosen says one of them was given, as an address,
+// a registered server's name (ADR 0116 §3), or the name `discobox admin api
+// serve` lists the unregistered primary under (unregisteredPrimaryName);
+// otherwise it is the primary `discobox admin remote primary` recorded, and the
+// local server when none was (ADR 0135). An address always has a scheme and a
+// name never can, so which one was written is never a guess. A registered name
+// wins over the primary's label, as the listing already says: the primary is
+// then "_primary".
 func (a *App) resolveServerName(chosen bool) error {
 	value := strings.TrimSpace(a.serverURL)
 	if chosen && (value == "" || strings.Contains(value, "://")) {
@@ -307,17 +310,46 @@ func (a *App) resolveServerName(chosen bool) error {
 		return err
 	}
 	if !chosen {
-		if reg.Primary != "" {
-			a.serverURL = reg.Primary
-		}
+		a.serverURL = reg.unchosenPrimary()
 		return nil
 	}
-	i, ok := reg.byName(value)
-	if !ok {
-		return fmt.Errorf("--server %q is neither an address nor a registered server; `discobox admin remote` lists the registered ones", value)
+	if i, ok := reg.byName(value); ok {
+		a.serverURL = reg.Servers[i].Address
+		return nil
 	}
-	a.serverURL = reg.Servers[i].Address
-	return nil
+	primary := reg.unchosenPrimary()
+	if name, ok := reg.unregisteredPrimaryName(primary); ok && name == value {
+		a.serverURL = primary
+		return nil
+	}
+	return fmt.Errorf("--server %q is neither an address nor a registered server; `discobox admin remote` lists the registered ones", value)
+}
+
+// unchosenPrimary is the primary a command run without --server or
+// DISCOBOX_SERVER reaches: the one `discobox admin remote primary` recorded,
+// and the local server when none was.
+func (r serverRegistry) unchosenPrimary() string {
+	if r.Primary != "" {
+		return r.Primary
+	}
+	return endpoint.DefaultEndpoint()
+}
+
+// unregisteredPrimaryName is the name `discobox admin api serve` lists the
+// primary at address under when nobody registered it: its address label, or
+// "_primary" when a registered server already has that name, since registered
+// names cannot start with an underscore. ok is false when the primary is
+// registered, and then goes by its registered name. Registration is judged as
+// the API's listing judges it (apiServerKey), so the two never disagree on whether it is registered.
+func (r serverRegistry) unregisteredPrimaryName(address string) (string, bool) {
+	if r.serverSet(address, apiServerKey)[0].registered {
+		return "", false
+	}
+	name := addressLabel(address)
+	if _, collision := r.byName(name); collision {
+		return "_primary", true
+	}
+	return name, true
 }
 
 // serverChosen reports whether this invocation names its server itself, with

@@ -160,6 +160,35 @@ func TestServerFlagTakesARegisteredName(t *testing.T) {
 	}
 }
 
+// --server takes the name `admin api serve` lists an unregistered primary
+// under, so a program can pass back the name the API gave it: its address
+// label, or "_primary" when a registered server already has that label.
+func TestServerFlagTakesTheUnregisteredPrimarysLabel(t *testing.T) {
+	useTempServersFile(t)
+	primary := "unix:///tmp/discobox-test/server.sock"
+	t.Setenv(endpoint.AddressEnv, primary)
+	registerForTest(t, registeredServer{Name: "lab", Address: "discobox://10.0.0.5:8443"})
+
+	app := &App{serverURL: addressLabel(primary)}
+	if err := app.resolveServerName(true); err != nil {
+		t.Fatalf("resolveServerName(%q) error = %v", addressLabel(primary), err)
+	}
+	if app.serverURL != primary {
+		t.Fatalf("serverURL = %q, want the unregistered primary %q", app.serverURL, primary)
+	}
+
+	// A registered server named like the label keeps the label; the
+	// unregistered primary is then "_primary", as admin api serve lists it.
+	registerForTest(t, registeredServer{Name: addressLabel(primary), Address: "discobox://10.0.0.6:8443"})
+	app = &App{serverURL: "_primary"}
+	if err := app.resolveServerName(true); err != nil {
+		t.Fatalf("resolveServerName(%q) error = %v", "_primary", err)
+	}
+	if app.serverURL != primary {
+		t.Fatalf("serverURL = %q, want the unregistered primary %q", app.serverURL, primary)
+	}
+}
+
 // A primary that is also registered is one server, listed once under the name
 // it was registered as.
 func TestServersListsARegisteredPrimaryOnce(t *testing.T) {
