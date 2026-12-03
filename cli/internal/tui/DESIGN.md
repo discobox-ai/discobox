@@ -540,8 +540,8 @@ chosen; minutes to a day, not a binding's weeks and months), which the edit card
 changes for any token.
 
 **It is polled, not pushed.** The requests are read on the same 5s tick as the
-listing; there is no client-facing event stream to subscribe to
-([ADR 0061](../../../docs/adr/0061-the-client-facing-project-event-stream-is-removed.md)),
+listing; the sandbox event stream the listing follows does not carry them
+([ADR 26-12-03-793](../../../docs/adr/26-12-03-793-the-console-follows-the-sandbox-event-stream.md)),
 and an approval is answered on human time anyway. One read serves both the row
 and the workspace: `setCredentialRequests` indexes by discobox and stamps the
 count onto the rows, so the draw stays a pure function of what the list holds.
@@ -1372,6 +1372,19 @@ is on screen is the header's to say.
 question just asked: how that snapshot is kept, and why no one server can hold
 it up, is the data source's (`cli/DESIGN.md`, "Many Servers"). The window's part
 is that a poll is cheap and may return the same rows twice.
+
+**What is on screen is read afresh; the rest follows the stream.** Every
+`List` names the box the window is looking at (`listFocus`: the open
+workspace's box, or else the row under the cursor), which the data source reads
+from its server whatever else it does, so its title, diff stat and ports are
+never older than a beat. The data source keeps everything else from its
+servers' event streams, and says when one moved (`ListingChanged`): the window
+waits on that as a listener (`awaitListingChange`) and reads the listing then,
+through the same one-at-a-time `refresh` the beat uses, so a box starting or
+stopping is drawn when it happens rather than on the next 5s
+([ADR 26-12-03-793](../../../docs/adr/26-12-03-793-the-console-follows-the-sandbox-event-stream.md)).
+The beat stays: it is what reads the focus, and all there is when no server
+streams.
 
 **Slow is said, fast is silent.** There is no spinner on the listing: an
 indicator that runs on every refresh is one nobody reads, and every refresh

@@ -640,7 +640,7 @@ func TestLauncherListsEveryServerAndRoutesToIt(t *testing.T) {
 		t.Fatalf("Session().Servers = %v, want the primary then beta", session.Servers)
 	}
 
-	listing, err := ds.List(context.Background())
+	listing, err := ds.List(context.Background(), tui.ListFocus{})
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
@@ -660,7 +660,7 @@ func TestLauncherListsEveryServerAndRoutesToIt(t *testing.T) {
 
 	// A server that stops answering is reported, not waited on.
 	other.Close()
-	listing, err = ds.List(context.Background())
+	listing, err = ds.List(context.Background(), tui.ListFocus{})
 	if err != nil {
 		t.Fatalf("List() with beta down error = %v", err)
 	}
@@ -830,14 +830,18 @@ func TestAnAnsweredRequestIsNotPutBackByAStaleRead(t *testing.T) {
 
 // hangingServer is a server that takes the connection and then thinks about
 // it forever, counting what it was asked. Its requests are released before it
-// is closed, so a test never waits on one it is done with.
+// is closed, so a test never waits on one it is done with. The event stream
+// the window dials beside its listing hangs too, and is not counted: it is
+// one request for the window's life, not one a poll sends.
 func hangingServer(t *testing.T) (*httptest.Server, func() int) {
 	t.Helper()
 	gone := make(chan struct{})
 	var asked atomic.Int64
 	// The port probe is not a client; see ignoringPortProbe.
 	server := httptest.NewServer(ignoringPortProbe(func(_ http.ResponseWriter, r *http.Request) {
-		asked.Add(1)
+		if !strings.HasSuffix(r.URL.Path, "/events") {
+			asked.Add(1)
+		}
 		select {
 		case <-gone:
 		case <-r.Context().Done():
@@ -860,7 +864,7 @@ func TestLauncherDoesNotWaitOnAServerThatHangs(t *testing.T) {
 
 	ds := launcherDataSource(t, primary.URL)
 	started := time.Now()
-	listing, err := ds.List(context.Background())
+	listing, err := ds.List(context.Background(), tui.ListFocus{})
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
@@ -882,7 +886,7 @@ func TestLauncherDoesNotWaitOnAServerThatHangs(t *testing.T) {
 	}
 
 	for range 3 {
-		listing, err := ds.List(context.Background())
+		listing, err := ds.List(context.Background(), tui.ListFocus{})
 		if err != nil {
 			t.Fatalf("List() error = %v", err)
 		}
@@ -924,7 +928,7 @@ func TestASlowServerIsListedWhenItAnswers(t *testing.T) {
 	registerForTest(t, registeredServer{Name: "beta", Address: slow.URL})
 
 	ds := launcherDataSource(t, primary.URL)
-	listing, err := ds.List(context.Background())
+	listing, err := ds.List(context.Background(), tui.ListFocus{})
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
@@ -934,7 +938,7 @@ func TestASlowServerIsListedWhenItAnswers(t *testing.T) {
 
 	deadline := time.Now().Add(30 * time.Second)
 	for !time.Now().After(deadline) {
-		listing, err := ds.List(context.Background())
+		listing, err := ds.List(context.Background(), tui.ListFocus{})
 		if err != nil {
 			t.Fatalf("List() error = %v", err)
 		}
@@ -982,7 +986,7 @@ func TestTheOnlyServerIsWaitedForHoweverSlowItIs(t *testing.T) {
 
 	ds := launcherDataSource(t, slow.URL)
 	started := time.Now()
-	listing, err := ds.List(context.Background())
+	listing, err := ds.List(context.Background(), tui.ListFocus{})
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
@@ -1006,7 +1010,7 @@ func TestAListingSaysWhenEachServerAnswered(t *testing.T) {
 
 	ds := launcherDataSource(t, primary.URL)
 	before := time.Now()
-	listing, err := ds.List(context.Background())
+	listing, err := ds.List(context.Background(), tui.ListFocus{})
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
@@ -1032,7 +1036,7 @@ func TestAListingSaysWhenEachServerAnswered(t *testing.T) {
 	beta.listing.asking, beta.listing.answeredAt = true, old
 	ds.mu.Unlock()
 
-	listing, err = ds.List(context.Background())
+	listing, err = ds.List(context.Background(), tui.ListFocus{})
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
@@ -1050,7 +1054,7 @@ func TestTheOnlyServersListingSaysWhenItAnswered(t *testing.T) {
 	t.Chdir(t.TempDir())
 	ds := launcherDataSource(t, fakeServer(t, "alpha", sandboxA).URL)
 	before := time.Now()
-	listing, err := ds.List(context.Background())
+	listing, err := ds.List(context.Background(), tui.ListFocus{})
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
@@ -1071,7 +1075,7 @@ func TestLauncherKeepsListingWhenThePrimaryIsDown(t *testing.T) {
 	registerForTest(t, registeredServer{Name: "beta", Address: other.URL})
 
 	ds := launcherDataSource(t, down)
-	listing, err := ds.List(context.Background())
+	listing, err := ds.List(context.Background(), tui.ListFocus{})
 	if err != nil {
 		t.Fatalf("List() with the primary down error = %v, want the other servers listed", err)
 	}
@@ -1092,7 +1096,7 @@ func TestLauncherWithOneServerReportsItsFailure(t *testing.T) {
 	if ds.servers != nil {
 		t.Fatalf("one server was set up as %d", len(ds.servers))
 	}
-	if _, err := ds.List(context.Background()); err == nil {
+	if _, err := ds.List(context.Background(), tui.ListFocus{}); err == nil {
 		t.Fatal("List() with the only server down reported no error")
 	}
 }
@@ -1357,7 +1361,7 @@ func TestLauncherSettlesThePrimaryNameBeforeItListsAnything(t *testing.T) {
 	if got := ds.servers[0].name; got != "Alpha" {
 		t.Fatalf("the primary is called %q before anything listed, want the name it offers", got)
 	}
-	listing, err := ds.List(context.Background())
+	listing, err := ds.List(context.Background(), tui.ListFocus{})
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}
@@ -2050,7 +2054,7 @@ func TestConsoleListingMarksANewerServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listing, err := ds.List(context.Background())
+	listing, err := ds.List(context.Background(), tui.ListFocus{})
 	if err != nil {
 		t.Fatalf("List() error = %v", err)
 	}

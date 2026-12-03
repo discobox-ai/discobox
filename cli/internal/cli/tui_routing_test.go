@@ -41,7 +41,7 @@ func TestConsoleSnapshotsKeepIndependentServersWithTheSameBoxID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	listing, err := ds.List(t.Context())
+	listing, err := ds.List(t.Context(), tui.ListFocus{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestConsoleSnapshotsKeepIndependentServersWithTheSameBoxID(t *testing.T) {
 	ds.servers[0].id = "same-peer"
 	ds.servers[1].id = "same-peer"
 	ds.mu.Unlock()
-	listing, err = ds.List(t.Context())
+	listing, err = ds.List(t.Context(), tui.ListFocus{})
 	if err != nil {
 		t.Fatal(err)
 	}
