@@ -548,6 +548,13 @@ contract that no whole-row save touches), served as `runtime.deleteError` and
 shown in the CLI's `ERROR` column, so a purge nobody is waiting on still says
 why (ADR 26-12-05-146). Nothing clears them: the row goes with the purge.
 
+A sandbox on a pool whose provider type this server cannot build
+(`ProviderManager.Buildable`: a removed provider's rows, or a `vz` row on
+Linux) is the one purge that asks no provider: its row is deleted alone, as
+its pool's is, since nothing this server could build reaches what it ran,
+and logged as such (ADR 26-12-03-800 §4). `CreateSandbox` refuses such a
+pool (409): a sandbox placed there would never be built (§3).
+
 Repair (ADR 0035) is archive, unarchive, and start as one operation, for a
 sandbox that is wedged — typically a settled failure whose container or
 disposable pool-host state is broken while its durable tree is fine. It is one

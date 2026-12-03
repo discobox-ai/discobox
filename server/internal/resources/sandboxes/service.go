@@ -199,6 +199,12 @@ func (s *Service) CreateSandbox(ctx context.Context, projectID string, input ser
 	if err != nil {
 		return nil, apperrors.NotFound(err, "provider instance not found")
 	}
+	// A pool whose provider type this server cannot build is never converged,
+	// so a sandbox placed on it would never be built: it takes none, as its
+	// provider takes no new pools (ADR 26-12-03-800 §3).
+	if s.sandboxProviders != nil && !s.sandboxProviders.Buildable(providerInstance.Type) {
+		return nil, apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf("pool %q is on provider instance %q of type %q, which this server does not run, and takes no new sandboxes", pool.Name, providerInstance.Name, providerInstance.Type))
+	}
 	cpuVCPUs, memoryBytes, err := s.resolveSandboxSize(providerInstance, pool, config.CpuVcpus.Or(0), config.MemoryBytes.Or(0))
 	if err != nil {
 		return nil, err
