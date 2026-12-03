@@ -2360,12 +2360,12 @@ take `DISCOBOX` first and always — none picks a box — and the terminal by
   after 1 s, backing off to 5 s, until it answers, the box reads otherwise,
   or `--for` passes (exit 124), with no bound of its own: a broken pool
   host is restarted only after minutes. The other is a 409 on the primary
-   terminal (`primaryTerminalNotUp`), each second for at most `terminalStartGrace` and
-   within `--for`. The primary may be starting or may have been lost with an
-   earlier boot, so both cases get the same grace. A restarted box still lists
-   its last run's primary until it revives it in place. If `--for` passes within
-   that grace, including with `--for 0s`, wait returns the refusal so a lost
-   primary's 409 stays visible. Any other refusal stands. A failure is the server's
+  terminal (`primaryTerminalNotUp`), each second for at most `terminalStartGrace` and
+  within `--for`. The primary may be starting or may have been lost with an
+  earlier boot, so both cases get the same grace. A restarted box still lists
+  its last run's primary until it revives it in place. If `--for` passes within
+  that grace, including with `--for 0s`, wait returns the refusal so a lost
+  primary's 409 stays visible. Any other refusal stands. A failure is the server's
   `errorMessage`, or else the agent's report by the server's own rule
   (`sandboxcreate.ProvisionFailure`).
 
