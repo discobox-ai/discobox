@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/moby/moby/client"
+
+	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
 )
 
 // containerDaemon is a Docker daemon holding one container per sandbox ID
@@ -44,10 +46,10 @@ func newContainerDaemon(t *testing.T, sandboxIDs ...string) (*DockerSandboxRunti
 	const projectID, poolID = "proj_a", "pool_a"
 	labels := func(sandboxID string) map[string]string {
 		return map[string]string{
-			sandboxLabelManaged: "true",
-			sandboxLabelProject: projectID,
-			sandboxLabelPool:    poolID,
-			sandboxLabelSandbox: sandboxID,
+			agentcontainers.LabelManaged: "true",
+			agentcontainers.LabelProject: projectID,
+			agentcontainers.LabelPool:    poolID,
+			sandboxLabelSandbox:          sandboxID,
 		}
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -238,5 +240,57 @@ func TestDockerReaperOrphanContainerClockAndNoAnswer(t *testing.T) {
 	r.reapOrphanContainers(ctx, quietLogger(), heldSet(), now.Add(3*sandboxVolumeRetention))
 	if got := daemon.sandboxes(); len(got) != 0 {
 		t.Fatalf("containers after the new clock ran out = %v, want none", got)
+	}
+}
+
+// The reaper of unknown pools removes an unknown pool's sandboxes and
+// snapshot builds by the same identity a pool's deletion does
+// (agentcontainers.OwnedBy), and keeps this pool's, a known sibling's, and
+// anything that carries an unknown pool's labels but is no container its agent
+// made.
+func TestSyncKnownPoolsRemovesOnlyUnknownPoolsAgentContainers(t *testing.T) {
+	const listing = `[
+	{"Id":"own-sandbox","Names":["/own"],"Labels":{"discobox.sandbox.managed":"true","discobox.project_id":"proj_a","discobox.pool_id":"pool_a"}},
+	{"Id":"sibling-sandbox","Names":["/sib"],"Labels":{"discobox.sandbox.managed":"true","discobox.project_id":"proj_a","discobox.pool_id":"pool_b"}},
+	{"Id":"gone-sandbox","Names":["/gone"],"Labels":{"discobox.sandbox.managed":"true","discobox.project_id":"proj_a","discobox.pool_id":"pool_gone"}},
+	{"Id":"gone-build","Names":["/discobox-snapshot-pool_gone-abc"],"Labels":{"discobox.project_id":"proj_a","discobox.pool_id":"pool_gone"}},
+	{"Id":"misnamed-build","Names":["/discobox-snapshot-pool_b-abc"],"Labels":{"discobox.project_id":"proj_a","discobox.pool_id":"pool_gone"}}
+]`
+	var mu sync.Mutex
+	removed := map[string]bool{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/containers/json"):
+			// Both of the reaper's listings see every container: what it
+			// removes is decided by the reaper, not by the daemon's filter.
+			_, _ = w.Write([]byte(listing))
+		case r.Method == http.MethodDelete && strings.Contains(r.URL.Path, "/containers/"):
+			mu.Lock()
+			removed[r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]] = true
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	cli, err := client.New(client.WithHost("tcp://"+strings.TrimPrefix(server.URL, "http://")), client.WithHTTPClient(server.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := testDockerRuntime(&DockerSandboxRuntime{client: cli, root: withTestRoot(t), projectID: "proj_a", poolID: "pool_a"})
+	if err := r.SyncKnownPools(t.Context(), []string{"pool_b"}); err != nil {
+		t.Fatalf("SyncKnownPools: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	var got []string
+	for id := range removed {
+		got = append(got, id)
+	}
+	slices.Sort(got)
+	if want := []string{"gone-build", "gone-sandbox"}; !slices.Equal(got, want) {
+		t.Fatalf("removed %v, want %v", got, want)
 	}
 }
