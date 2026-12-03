@@ -6,8 +6,10 @@
 # provisions, and stay out of here so the platform cannot come to depend on
 # them unnoticed. Node is the one exception (ADR 26-11-19-780): every harness
 # but shell needs it on a box's first run, so it is built in below, and the
-# node feature still checks for it and installs it where an image lacks it. It
-# is Ubuntu 26.04 LTS (resolute), the one Linux
+# node feature still checks for it and installs it where an image lacks it.
+# Apt packages features declare are another matter: some are preinstalled
+# below, only to spare a first box the wait, and the features still declare
+# them (ADR 26-12-02-547). It is Ubuntu 26.04 LTS (resolute), the one Linux
 # this repository builds on (see "Ubuntu" in the root DESIGN.md), and the
 # features provision onto any Debian-family image.
 #
@@ -140,12 +142,26 @@ RUN set -eu \
     && chmod 0755 /usr/local/sbin/apt-get-retry \
     && echo "apt reads $first, then $second, then $third"
 
-# Common apt requirements of core, build, cli, python and shells-editors
-# (ADR 26-11-06-664). Keep in sync with their provision.yaml declarations.
-# This layer precedes all application inputs; binaries live in separate bundles.
-# systemd and the tools a working box is expected to have. apt's own
-# cache-cleaning drop-in is removed: it fights the build caches children
-# mount, and no image wants a container mutating its package state.
+# The image's apt packages, in stages (ADR 26-12-02-547): the image's own
+# first, then two stages installed only so a first box provisions faster. Those
+# hold packages features declare, which feature provisioning would otherwise
+# install on the user's machine: the features still declare them, the
+# provisioner skips a set the dpkg database already holds
+# (sandbox-agent/provision, packagesSatisfied), and a custom base that lacks
+# one installs it at boot. A test holds those stages and the features they
+# name to each other, both ways (sandbox_base_image_test.go): a stage's
+# comment names its features after "Preinstalled for provisioning:".
+#
+# apt's own cache-cleaning drop-in is removed: it fights the build caches
+# children mount, and no image wants a container mutating its package state.
+
+# The image's own: what ADR 26-10-16-423 §10 says it holds (git,
+# build-essential, python3, pipx, curl, jq, ripgrep), systemd and dbus to boot
+# (and nftables: an archil machine needs it, named here rather than left to
+# docker-ce's dependency on it), what the Docker and gh repositories below are
+# fetched and checked with, and core's packages (sudo and passwd for the
+# sandbox's account, procps for the agent's resource report, sftp-server for
+# `discobox cp`).
 RUN set -eux \
     && cat /etc/apt/mirrors/ubuntu.list \
     && apt-get-retry update \
@@ -154,48 +170,126 @@ RUN set -eux \
         ca-certificates \
         curl \
         dbus \
-        expect \
-        file \
         git \
         gnupg \
         iproute2 \
         iptables \
         jq \
-        less \
         nftables \
-        openssh-client \
         openssh-sftp-server \
         passwd \
-        patch \
         pipx \
-        poppler-utils \
         procps \
+        python3 \
+        ripgrep \
+        sudo \
+        systemd \
+        systemd-sysv \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -f /etc/apt/apt.conf.d/docker-clean
+
+# Preinstalled for provisioning: build, cli, core, direnv, python,
+# shells-editors. Their packages, less what the stage above already installs
+# (all of core's).
+RUN set -eux \
+    && cat /etc/apt/mirrors/ubuntu.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        direnv \
+        expect \
+        file \
+        less \
+        openssh-client \
+        patch \
+        poppler-utils \
         psmisc \
         python-is-python3 \
-        python3 \
         python3-pip \
         python3-requests \
         python3-venv \
-        ripgrep \
         screen \
         shellcheck \
         socat \
         sqlite3 \
-        sudo \
-        systemd \
-        systemd-sysv \
         tmux \
         unzip \
         vim \
         xz-utils \
         zsh \
     && apt-get clean \
-    && rm -rf /var/lib/apt/lists/* \
-    && rm -f /etc/apt/apt.conf.d/docker-clean
+    && rm -rf /var/lib/apt/lists/*
+
+# Preinstalled for provisioning: browser, desktop. The desktop's packages and
+# the browser's runtime libraries (its Ubuntu list; the browser build itself is
+# a download provisioning fetches). The largest stage, and the last apt one: a
+# change to its list rebuilds it and the Docker, gh, Node, Go and uv layers
+# after it, which rebuild in a fraction of its time, where the other order
+# would rebuild it on every one of their pin bumps (ADR 26-12-02-547 §2).
+RUN set -eux \
+    && cat /etc/apt/mirrors/ubuntu.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        dbus-x11 \
+        elementary-xfce-icon-theme \
+        fonts-liberation \
+        greybird-gtk-theme \
+        libasound2t64 \
+        libatk-bridge2.0-0t64 \
+        libatk1.0-0t64 \
+        libatspi2.0-0t64 \
+        libcairo2 \
+        libcups2t64 \
+        libcurl4t64 \
+        libdbus-1-3 \
+        libexpat1 \
+        libgbm1 \
+        libglib2.0-0t64 \
+        libgtk-3-0t64 \
+        libnspr4 \
+        libnss3 \
+        libnss3-tools \
+        libpango-1.0-0 \
+        librsvg2-bin \
+        libudev1 \
+        libvulkan1 \
+        libx11-6 \
+        libxcb1 \
+        libxcomposite1 \
+        libxdamage1 \
+        libxext6 \
+        libxfixes3 \
+        libxkbcommon0 \
+        libxrandr2 \
+        novnc \
+        p11-kit-modules \
+        python3-websockify \
+        python3-xdg \
+        scrot \
+        thunar \
+        x11-xserver-utils \
+        x11vnc \
+        xclip \
+        xdg-utils \
+        xdotool \
+        xfce4-appfinder \
+        xfce4-panel \
+        xfce4-session \
+        xfce4-settings \
+        xfce4-terminal \
+        xfdesktop4 \
+        xfwm4 \
+        xserver-xorg-core \
+        xserver-xorg-video-dummy \
+        xterm \
+        xvfb \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
 
 # Docker from Docker's own repository, with buildx and Compose v2,
 # socket-activated: the daemon starts when something first connects to it.
-# Kept apart from the layer above so a Docker update does not invalidate it.
+# Kept apart from the package layers above so a Docker update does not
+# invalidate them.
 # A pool's container runs none of it: its daemon's socket is bound in.
 #
 # It is Docker's resolute suite, not Ubuntu's docker.io.
