@@ -137,9 +137,9 @@ func TestEveryOAuthRefreshAttemptLogsItsOutcome(t *testing.T) {
 			level:   "WARN",
 			attrs:   map[string]any{"callerGone": false},
 		},
-		"answer never read": {
+		"caller stops waiting": {
 			// The endpoint processes the refresh, rotating the pair, but the
-			// caller gives up before the answer is read.
+			// resolve gives up before the service stores the pair.
 			handler: func(cancel context.CancelFunc) http.HandlerFunc {
 				return func(w http.ResponseWriter, _ *http.Request) {
 					cancel()
@@ -147,9 +147,9 @@ func TestEveryOAuthRefreshAttemptLogsItsOutcome(t *testing.T) {
 					_, _ = w.Write([]byte(`{"access_token":"at-new","refresh_token":"rt-new","expires_in":28800}`))
 				}
 			},
-			outcome: "unknown",
-			level:   "WARN",
-			attrs:   map[string]any{"callerGone": true},
+			outcome: "rotated",
+			level:   "INFO",
+			attrs:   map[string]any{"stored": true},
 		},
 		"granted unusably": {
 			// A 2xx spends the refresh token; one that is not a token loses
@@ -180,6 +180,12 @@ func TestEveryOAuthRefreshAttemptLogsItsOutcome(t *testing.T) {
 			svc, sec := renewalLogFixture(t, srv.URL)
 
 			_, _ = svc.ResolveSandboxSecret(ctx, "pool-1", "sb-1", "SENTINEL-OC", "api.anthropic.com")
+
+			stopCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+			defer stop()
+			if err := svc.Stop(stopCtx); err != nil {
+				t.Fatalf("wait for renewal to finish: %v", err)
+			}
 
 			rec := oneRenewalLine(t, logs(), sec, "expiring")
 			if rec["outcome"] != tc.outcome || rec["level"] != tc.level {
