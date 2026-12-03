@@ -56,7 +56,13 @@ true of it, and true *by rule* rather than by slug:
   resolves: the release manifest's `Bundles.Platform`, `platformBundle` in
   `server.yaml`, or the compiled-in `harness.PlatformBundleRef`; none
   configured is an error), inspected once per registration or seeding pass
-  (`platformBundle`). A harness bundle carrying a `10-platform`
+  (`platformBundle`). Every built-in composes on it, so one failed fetch would
+  skip them all: a fetch whose layer read is cut part-way (a reset stream or
+  connection, a read timeout) is retried with a bounded backoff
+  (`platformBundle.fetch`, about fifteen seconds; `transientFetchError`). A
+  failed request or a retryable status is go-containerregistry's transport's
+  to retry, and anything else — a refusal, a missing tag, a host that does
+  not resolve — answers at once. A harness bundle carrying a `10-platform`
   or `10-sandbox-base` layer of its own was built `FROM` the platform, and is
   refused: a harness extends a harness, never the platform. A harness names
   the `platformAPIVersion` it needs, which must be the one the platform's
@@ -166,8 +172,11 @@ true of it, and true *by rule* rather than by slug:
   serve when the default project has none, because sandbox create resolves a
   harness or refuses (ADR 0048) and the causes are all outside the product: a
   bundle published without its manifest labels, a daemon that is not running, a
-  registry out of reach. It re-inspects each built-in to say why, since it only
-  runs on a server that is about to fail anyway.
+  registry out of reach. Before it refuses, it seeds once more, so a platform
+  fetch that failed through its retries and works now seeds the built-ins
+  instead of failing the start. The reasons it gives are the built-ins that
+  pass skipped and why, so they are what is still wrong; a fetch failure among
+  them says the next start fetches again.
 
 ## A resolved digest reaches the sandboxes running it
 

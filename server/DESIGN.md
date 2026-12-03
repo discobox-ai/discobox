@@ -785,11 +785,12 @@ has not bound its listeners, so the CLI reports it from the launch log
 A server that seeded **no harness** does not hand over at all. Seeding tolerates
 an image it cannot inspect, because the harnesses that did seed still run;
 seeding none of them leaves a project where every sandbox create refuses
-(ADR 0048), so startup fails naming what was wrong with each image
-(`harnessconfigs.EnsureHarnessAvailable`) rather than becoming ready and
-answering every request with the same error. Any harness config satisfies it,
-so a server whose images are briefly unreachable still starts on a project that
-seeded on an earlier boot.
+(ADR 0048), so startup seeds once more and then fails naming what was wrong
+with each bundle (`harnessconfigs.EnsureHarnessAvailable`) rather than
+becoming ready and answering every request with the same error. Any harness
+config satisfies it, so a server whose bundles are briefly unreachable still
+starts on a project that seeded on an earlier boot, and one whose bundles
+were unreachable only for the first pass starts on the second.
 
 Handing over is not yet being ready. There are three states
 (`health.StatusStarting`, `health.StatusUpgradingPools`, `health.StatusReady`):
