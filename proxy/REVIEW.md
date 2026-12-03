@@ -120,6 +120,12 @@
   written). A difference on a dialable name is the same bypass again: an IPv6
   literal is `::1` to `Normalize` with or without brackets or a port, as it is
   to `authorityHostname` and egress `Match`.
+- Egress `Match` reads a host as an IP literal whenever the dialer does: with
+  `netip.ParseAddr`, never `net.ParseIP`, which refuses a zoned literal
+  (`fe80::1%eth0`, `::ffff:10.1.2.3%eth0`) the dialer still dials. Read as a
+  name, an open `*` admitted any address in that form (#2022). The readers
+  above do not agree on a zoned literal yet: `Normalize` and
+  `authorityHostname` keep its zone (#2032).
 - A 401 is evidence about a swapped credential only if the credential reached
   the upstream. A gateway that removes or sets the header it was swapped into
   makes the answer the gateway's: never retry or report it.

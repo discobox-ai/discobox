@@ -75,6 +75,30 @@ func TestMatcherAllows(t *testing.T) {
 	}
 }
 
+// A zoned IPv6 literal is an IP the dialer reaches, so it is matched as one:
+// never by a domain entry, and by an IP or CIDR entry with its zone dropped.
+func TestMatcherMatchesAZonedIPv6LiteralAsAnIP(t *testing.T) {
+	m := NewMatcher([]string{"*"})
+	for _, host := range []string{"[fe80::1%eth0]:443", "[fe80::1%eth0]", "fe80::1%eth0", "[::ffff:10.1.2.3%eth0]:443"} {
+		if got, ok := m.Match(host); ok {
+			t.Errorf(`Match(%q) = %q under an allow of "*", want no match: "*" matches no IP literal`, host, got)
+		}
+	}
+	for _, tt := range []struct{ entry, host string }{
+		{"fe80::1", "[fe80::1%eth0]:443"},
+		{"fe80::1", "fe80::1%ETH1"},
+		{"fe80::/10", "[fe80::2%eth0]"},
+		{"10.0.0.0/8", "[::ffff:10.1.2.3%eth0]:443"},
+	} {
+		if got, ok := NewMatcher([]string{tt.entry}).Match(tt.host); !ok || got != tt.entry {
+			t.Errorf("NewMatcher(%q).Match(%q) = %q, %v; want %q, true", tt.entry, tt.host, got, ok, tt.entry)
+		}
+	}
+	if NewMatcher([]string{"fe80::1"}).Allows("[fe80::2%eth0]:443") {
+		t.Error("an IP entry matched another address on a named link")
+	}
+}
+
 func TestCovers(t *testing.T) {
 	restricted := func(allow ...string) Policy { return Policy{Allow: allow, DenyByDefault: true} }
 	tests := []struct {

@@ -1091,7 +1091,9 @@ pattern (matched by `egress`'s own domain rule, so `github.com` is that host
 alone and `*.github.com` every name beneath it), an IP, or a CIDR — never a
 port. An IP literal is matched against IP and CIDR entries only, never a
 domain, so a client that resolves names itself is held to the IPs it was
-allowed. It also owns the merge rule and the coverage check the control plane
+allowed. A zoned IPv6 literal (`fe80::1%eth0`) is an IP literal, matched with
+its zone dropped: no entry names a link, so an IP entry covers its address on
+every link. It also owns the merge rule and the coverage check the control plane
 refuses a wider child with, so validation, merging, and enforcement cannot
 read an entry three ways.
 
