@@ -86,18 +86,25 @@ func TestProgressingBuildOutlastsBuildDeadline(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script on PATH")
 	}
+	// The idle deadline is forty times the gap between progress lines, so only
+	// a scheduler stall of nearly two seconds on a loaded machine could cut the
+	// build off; the build still runs past the deadline measured from its start.
 	old := *buildCommandTimeout
-	*buildCommandTimeout = time.Second
+	*buildCommandTimeout = 2 * time.Second
 	t.Cleanup(func() { *buildCommandTimeout = old })
 	dir := t.TempDir()
-	// Three seconds of build, one progress line every 200ms.
-	script := "#!/bin/sh\ni=0\nwhile [ $i -lt 15 ]; do echo \"#7 fetched $i\"; i=$((i+1)); sleep 0.2; done\n"
+	// At least 2.5s of build, one progress line every 50ms.
+	script := "#!/bin/sh\ni=0\nwhile [ $i -lt 50 ]; do echo \"#7 fetched $i\"; i=$((i+1)); sleep 0.05; done\n"
 	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	start := time.Now()
 	if err := runCommand(t.Context(), dir, "docker", "buildx", "build", "."); err != nil {
 		t.Fatalf("progressing build was cut off: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed <= *buildCommandTimeout {
+		t.Fatalf("build took %v, not past its %v deadline", elapsed, *buildCommandTimeout)
 	}
 }
 

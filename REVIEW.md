@@ -404,6 +404,13 @@ Global review expectations:
   test's own time limit, or a command the deadline never cut off ends on its
   own and passes as a recovery.
 
+- A watcher test that lowers `buildCommandTimeout` and expects a progressing
+  build to survive is protected by the deadline minus the gap between the
+  fake build's outputs, not by the deadline: a scheduler stall that long
+  between two writes cuts the build off. Keep that margin at seconds (a 1s
+  deadline over 200ms writes flaked under load). Assert the build ran past
+  the deadline, or the test proves nothing about silence over total time.
+
 - A real-box restart regression keeps its fixtures and progress markers off
   `/tmp`, which Docker sandboxes mount as tmpfs and clear on restart. Keep
   markers on the persistent root filesystem, and give a marker written by a
