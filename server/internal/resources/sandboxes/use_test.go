@@ -266,7 +266,7 @@ func TestAnActionCancelledDuringItsRepairEndsAsCancelled(t *testing.T) {
 
 	_, _, err := service.AcquireSandboxHTTPClient(ctx, "project-1", "sb-1", nil, services.SandboxAction("exec attach"))
 	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("acquire cancelled during its repair = %v, want context.Canceled", err)
+		t.Fatalf("acquire canceled during its repair = %v, want context.Canceled", err)
 	}
 }
 
