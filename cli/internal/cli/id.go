@@ -32,7 +32,9 @@ func resolveShortID(value, name string, ids []string) (string, error) {
 	case 1:
 		return matches[0], nil
 	default:
-		return "", fmt.Errorf("short %s %q is ambiguous; matches %s", name, id, strings.Join(matches, ", "))
+		// The matches come from a listing, and an exec's or terminal's ID is
+		// whatever its box's agent answered.
+		return "", fmt.Errorf("short %s %q is ambiguous; matches %s", name, id, terminalSafe(strings.Join(matches, ", ")))
 	}
 }
 

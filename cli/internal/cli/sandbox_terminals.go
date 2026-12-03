@@ -216,9 +216,10 @@ func (a *App) newSandboxTerminalDeleteCommand() *cobra.Command {
 				return err
 			}
 			if a.output == "json" {
-				return writeJSON(cmd.OutOrStdout(), map[string]any{"deleted": true, "terminalId": terminalID})
+				return writeTerminalSafeJSON(cmd.OutOrStdout(), map[string]any{"deleted": true, "terminalId": terminalID})
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "deleted terminal %s\n", terminalID)
+			// A short ID resolves to the ID the box listed, which is the box's text.
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "deleted terminal %s\n", terminalSafe(terminalID))
 			return err
 		},
 	}
@@ -282,7 +283,7 @@ func (a *App) writeSandboxTerminal(cmd *cobra.Command, terminal *apimodel.Sandbo
 		return nil
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), terminal)
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), terminal)
 	}
 	return a.writeSandboxTerminals(cmd, []apimodel.SandboxExec{*terminal}, terminal.ObservedAt.Or(time.Time{}))
 }
@@ -290,10 +291,10 @@ func (a *App) writeSandboxTerminal(cmd *cobra.Command, terminal *apimodel.Sandbo
 func (a *App) writeSandboxTerminals(cmd *cobra.Command, terminals []apimodel.SandboxExec, observedAt time.Time) error {
 	terminals = sortedByRecency(terminals, func(t apimodel.SandboxExec) time.Time { return t.CreatedAt })
 	if a.quiet {
-		return writeResourceIDs(cmd.OutOrStdout(), terminals, func(t apimodel.SandboxExec) string { return t.ID })
+		return writeResourceIDs(cmd.OutOrStdout(), terminals, func(t apimodel.SandboxExec) string { return terminalSafe(t.ID) })
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), storedAnswerJSON("terminals", terminals, observedAt))
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), storedAnswerJSON("terminals", terminals, observedAt))
 	}
 	defer noteStoredAnswer(cmd, observedAt)
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
@@ -316,13 +317,13 @@ func (a *App) writeSandboxTerminals(cmd *cobra.Command, terminals []apimodel.San
 			command = terminal.StartupCommand
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			terminal.ID,
-			terminal.CurrentHarnessId.Or(terminal.HarnessId.Or("")),
-			terminal.Status,
+			terminalSafe(terminal.ID),
+			terminalSafe(terminal.CurrentHarnessId.Or(terminal.HarnessId.Or(""))),
+			terminalSafe(string(terminal.Status)),
 			pid,
 			exitCode,
-			truncateTableValue(terminal.Workdir, 36),
-			truncateTableValue(strings.Join(command, " "), 48),
+			truncateTableValue(terminalSafe(terminal.Workdir), 36),
+			truncateTableValue(terminalSafe(strings.Join(command, " ")), 48),
 			formatTime(terminal.CreatedAt),
 		)
 	}

@@ -405,7 +405,7 @@ func (a *App) writeSandboxExec(cmd *cobra.Command, exec *apimodel.SandboxExec) e
 		return nil
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), exec)
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), exec)
 	}
 	return a.writeSandboxExecs(cmd, []apimodel.SandboxExec{*exec}, exec.ObservedAt.Or(time.Time{}))
 }
@@ -413,10 +413,10 @@ func (a *App) writeSandboxExec(cmd *cobra.Command, exec *apimodel.SandboxExec) e
 func (a *App) writeSandboxExecs(cmd *cobra.Command, execs []apimodel.SandboxExec, observedAt time.Time) error {
 	execs = sortedByRecency(execs, func(exec apimodel.SandboxExec) time.Time { return exec.CreatedAt })
 	if a.quiet {
-		return writeResourceIDs(cmd.OutOrStdout(), execs, func(exec apimodel.SandboxExec) string { return exec.ID })
+		return writeResourceIDs(cmd.OutOrStdout(), execs, func(exec apimodel.SandboxExec) string { return terminalSafe(exec.ID) })
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), storedAnswerJSON("execs", execs, observedAt))
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), storedAnswerJSON("execs", execs, observedAt))
 	}
 	defer noteStoredAnswer(cmd, observedAt)
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
@@ -431,13 +431,13 @@ func (a *App) writeSandboxExecs(cmd *cobra.Command, execs []apimodel.SandboxExec
 			exitCode = fmt.Sprint(value)
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%t\t%s\t%s\t%s\n",
-			exec.ID,
-			exec.Status,
+			terminalSafe(exec.ID),
+			terminalSafe(string(exec.Status)),
 			pid,
 			exitCode,
 			exec.Tty,
-			truncateTableValue(exec.Workdir, 36),
-			truncateTableValue(strings.Join(exec.Command, " "), 48),
+			truncateTableValue(terminalSafe(exec.Workdir), 36),
+			truncateTableValue(terminalSafe(strings.Join(exec.Command, " ")), 48),
 			formatTime(exec.CreatedAt),
 		)
 	}

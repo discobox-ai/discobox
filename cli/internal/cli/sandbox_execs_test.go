@@ -1,9 +1,17 @@
 package cli
 
 import (
+	"bytes"
+	"net/url"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/spf13/cobra"
+
+	apiclientgen "github.com/discobox-ai/discobox/api/gen"
+	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/pkg/sandboxshell"
 )
 
@@ -160,5 +168,113 @@ func TestPreferredShellEnvRecognizesNushell(t *testing.T) {
 	t.Setenv("NU_VERSION", "0.115.1")
 	if got, want := preferredShellEnv(), []string{sandboxshell.PreferredEnv + "=nu"}; !slices.Equal(got, want) {
 		t.Fatalf("env = %v, want %v", got, want)
+	}
+}
+
+// hostileJSON is hostile as a JSON string's contents, for a fake server's answer.
+const hostileJSON = `web\u001b]0;pwned\u0007\u001b[2J\u202e`
+
+// An exec or terminal record is the sandbox agent's answer, passed through
+// unchanged, so its ID, workdir and command are text the box wrote: in every
+// output form a control sequence in any of them is shown, not obeyed.
+func TestExecAndTerminalListingsAreTerminalSafe(t *testing.T) {
+	t.Parallel()
+	records := []apimodel.SandboxExec{{
+		ID:             hostile,
+		Status:         apiclientgen.SandboxExecStatus(hostile),
+		Workdir:        hostile,
+		Command:        []string{hostile},
+		StartupCommand: []string{hostile},
+		HarnessId:      apiclientgen.NewOptString(hostile),
+	}}
+	for list, write := range map[string]func(*App, *cobra.Command) error{
+		"execs":     func(a *App, cmd *cobra.Command) error { return a.writeSandboxExecs(cmd, records, time.Time{}) },
+		"exec":      func(a *App, cmd *cobra.Command) error { return a.writeSandboxExec(cmd, &records[0]) },
+		"terminals": func(a *App, cmd *cobra.Command) error { return a.writeSandboxTerminals(cmd, records, time.Time{}) },
+		"terminal":  func(a *App, cmd *cobra.Command) error { return a.writeSandboxTerminal(cmd, &records[0]) },
+	} {
+		for form, app := range map[string]*App{
+			"table": {},
+			"quiet": {quiet: true},
+			"json":  {output: "json"},
+		} {
+			var stdout bytes.Buffer
+			cmd := &cobra.Command{}
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&bytes.Buffer{})
+			if err := write(app, cmd); err != nil {
+				t.Fatalf("%s %s: write: %v", list, form, err)
+			}
+			for _, raw := range []string{"\x1b", "\x07", "\u202e"} {
+				if strings.Contains(stdout.String(), raw) {
+					t.Errorf("%s %s: %q reached the terminal raw:\n%q", list, form, raw, stdout.String())
+				}
+			}
+		}
+	}
+}
+
+// terminal rm resolves a short ID to the ID the box listed, so the ID it
+// confirms is the box's text: shown, in every output form, not obeyed.
+func TestTerminalRemoveConfirmationIsTerminalSafe(t *testing.T) {
+	t.Parallel()
+	const execs = "/api/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/execs"
+	id := "termx" + hostile
+	for _, output := range []string{"", "json"} {
+		server := completionServer(t, map[string]string{
+			execs: `{"execs":[{"id":"termx` + hostileJSON + `","harnessId":"shell","status":"running","command":["sh"],"workdir":"/","tty":true,"createdAt":"2026-01-01T00:00:00Z"}]}`,
+			// The CLI escapes the ID into the path; the server sees it escaped once.
+			execs + "/" + url.PathEscape(id): `{}`,
+		})
+		root := NewRootCommand()
+		var stdout bytes.Buffer
+		root.SetOut(&stdout)
+		root.SetErr(&bytes.Buffer{})
+		args := []string{"--server", server.URL, "--project", "project-1", "admin", "terminal", "rm", "sbx_h1ssjzhp60emtc2n", "termx"}
+		if output != "" {
+			args = append(args, "-o", output)
+		}
+		root.SetArgs(args)
+		if err := root.Execute(); err != nil {
+			t.Fatalf("output %q: terminal rm: %v", output, err)
+		}
+		if !strings.Contains(stdout.String(), "termx") {
+			t.Fatalf("output %q: terminal rm printed %q, want the deleted ID", output, stdout.String())
+		}
+		for _, raw := range []string{"\x1b", "\x07", "\u202e"} {
+			if strings.Contains(stdout.String(), raw) {
+				t.Errorf("output %q: %q reached the terminal raw:\n%q", output, raw, stdout.String())
+			}
+		}
+	}
+}
+
+// A completion's description is drawn in the shell's menu, so the box's
+// command, harness and status in it are escaped; the value stays the ID the
+// shell types back, and an ID that holds a tab or a control is not offered,
+// since the shell would draw what follows the tab as the description.
+func TestExecAndTerminalCompletionDescriptionsAreTerminalSafe(t *testing.T) {
+	t.Parallel()
+	server := completionServer(t, map[string]string{
+		"/api/projects/project-1/sandboxes/sbx_h1ssjzhp60emtc2n/execs": `{"execs":[{"id":"exec-1","harnessId":"` + hostileJSON + `","status":"` + hostileJSON + `","command":["` + hostileJSON + `"],"workdir":"/","tty":true,"createdAt":"2026-01-01T00:00:00Z"},` +
+			`{"id":"exec-2\t` + hostileJSON + `","harnessId":"shell","status":"running","command":["sh"],"workdir":"/","tty":true,"createdAt":"2026-01-01T00:00:00Z"}]}`,
+	})
+	for _, list := range []string{"exec", "terminal"} {
+		root := NewRootCommand()
+		setFlag(t, root, "server", server.URL)
+		setFlag(t, root, "project", "project-1")
+		cmd := findCommand(t, root, "admin", list, "logs")
+		completions, _ := cmd.ValidArgsFunction(cmd, []string{"sbx_h1ssjzhp60emtc2n"}, "")
+		assertCompletionValues(t, completions, "exec-1")
+		for _, completion := range completions {
+			if strings.HasPrefix(completion, "exec-2") {
+				t.Errorf("%s completion offered an ID holding a tab: %q", list, completion)
+			}
+			for _, raw := range []string{"\x1b", "\x07", "\u202e"} {
+				if strings.Contains(completion, raw) {
+					t.Errorf("%s completion %q carries %q raw", list, completion, raw)
+				}
+			}
+		}
 	}
 }

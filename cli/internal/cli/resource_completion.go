@@ -246,7 +246,10 @@ func (a *App) listTerminalCompletions(ctx context.Context, _ *apiclientgen.Clien
 	completions := make([]string, 0, len(terminals)+1)
 	completions = append(completions, completionItem(primaryExecID, "the discobox's primary terminal, relaunched if stopped"))
 	for _, terminal := range terminals {
-		completions = append(completions, completionItem(terminal.ID, completionDescription(terminal.CurrentHarnessId.Or(terminal.HarnessId.Or("")), string(terminal.Status))))
+		if !completableBoxID(terminal.ID) {
+			continue
+		}
+		completions = append(completions, completionItem(terminal.ID, terminalSafe(completionDescription(terminal.CurrentHarnessId.Or(terminal.HarnessId.Or("")), string(terminal.Status)))))
 	}
 	return completions, nil
 }
@@ -259,9 +262,21 @@ func (a *App) listExecCompletions(ctx context.Context, _ *apiclientgen.Client, p
 	execs = sortedByRecency(execs, func(exec apimodel.SandboxExec) time.Time { return exec.CreatedAt })
 	completions := make([]string, 0, len(execs))
 	for _, exec := range execs {
-		completions = append(completions, completionItem(exec.ID, completionDescription(strings.Join(exec.Command, " "), string(exec.Status))))
+		if !completableBoxID(exec.ID) {
+			continue
+		}
+		completions = append(completions, completionItem(exec.ID, terminalSafe(completionDescription(strings.Join(exec.Command, " "), string(exec.Status)))))
 	}
 	return completions, nil
+}
+
+// completableBoxID reports whether an ID a box listed can be offered as a
+// completion value. The value is typed back as it is, so it cannot be escaped;
+// one holding a tab or any other non-printing rune is left out instead, since
+// the shell takes what follows a tab as the description it draws, and no ID a
+// person could type holds one.
+func completableBoxID(id string) bool {
+	return terminalSafe(id) == id
 }
 
 func completionItem(value, description string) string {

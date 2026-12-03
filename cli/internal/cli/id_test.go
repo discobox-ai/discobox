@@ -36,6 +36,20 @@ func TestResolveShortIDErrors(t *testing.T) {
 	}
 }
 
+// An exec's or terminal's ID is its box's text, so the IDs an ambiguous short
+// ID matched are escaped in the error that lists them.
+func TestResolveShortIDAmbiguityIsTerminalSafe(t *testing.T) {
+	_, err := resolveShortID("termx", "exec ID", []string{"termx1" + hostile, "termx2" + hostile})
+	if err == nil {
+		t.Fatal("expected ambiguous short ID error")
+	}
+	for _, raw := range []string{"\x1b", "\x07", "\u202e"} {
+		if strings.Contains(err.Error(), raw) {
+			t.Errorf("error %q carries %q raw", err, raw)
+		}
+	}
+}
+
 // A provider instance answers to its name, as a pool does; one name two
 // instances share is refused with the IDs to choose between.
 func TestResolveProviderIDTakesAName(t *testing.T) {
