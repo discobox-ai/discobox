@@ -1360,6 +1360,22 @@ func TestABindingAboutToLapseDoesNotReadAsNever(t *testing.T) {
 	}
 }
 
+// An access token in its last minute says the seconds it has, not "in never";
+// one at its expiry is stale.
+func TestAnAccessTokenAboutToGoStaleDoesNotReadAsNever(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	if got := accessTokenExpiry(now.Add(20*time.Second), now); got != "in 20s" {
+		t.Fatalf("token stale = %q, want the seconds left", got)
+	}
+	if got := accessTokenExpiry(now, now); !strings.HasPrefix(got, "expired") {
+		t.Fatalf("token stale at its expiry = %q, want expired", got)
+	}
+	if got := bindingExpiry(SecretBinding{Expires: now}, now); got != "expired" {
+		t.Fatalf("binding at its expiry = %q, want expired", got)
+	}
+}
+
 // The row's count is taken when it is drawn, so a binding that lapses between
 // reads stops being counted without waiting for the next one.
 func TestTheRowStopsCountingABindingWhenItLapses(t *testing.T) {

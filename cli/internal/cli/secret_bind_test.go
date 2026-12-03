@@ -687,3 +687,35 @@ func TestHistoryKeepsEventAndGrantAttributionSeparate(t *testing.T) {
 		t.Fatalf("history = %+v", history)
 	}
 }
+
+// A binding in its last minute is still live: it reads as the seconds it has
+// left, never as lapsed or as lasting forever.
+func TestBindingInItsLastMinuteReadsAsSecondsLeft(t *testing.T) {
+	now := time.Date(2026, 11, 30, 14, 0, 0, 0, time.UTC)
+	expires := apiclientgen.NewOptDateTime(now.Add(20 * time.Second))
+	if got := bindingLastsText(expires, now); !strings.HasPrefix(got, "lasts 20 seconds") {
+		t.Errorf("bindingLastsText = %q, want it to last 20 seconds", got)
+	}
+	route := [][]apimodel.SecretRoute{{{Hosts: []string{"example.com"}}}}
+	bound := []apimodel.BoundSecret{{BindingId: "sbd_1", SecretId: "sec_1", SecretName: apiclientgen.NewOptString("dur"), From: apiclientgen.BoundSecretFromSandbox, FromId: "sbx-1", Use: true, EnvVar: apiclientgen.NewOptString("DUR"), Routes: route, ExpiresAt: expires}}
+	var out bytes.Buffer
+	if err := writeBoundSecrets(&out, bound, map[string]string{"sbx-1": "box"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "20 seconds left") {
+		t.Errorf("listing:\n%s\nwant 20 seconds left", out.String())
+	}
+
+	// One the server still lists but the clock already sees as past (skew, or
+	// a read at the moment it lapses) is lapsed, never "forever left".
+	for _, at := range []time.Time{now, now.Add(-time.Second)} {
+		bound[0].ExpiresAt = apiclientgen.NewOptDateTime(at)
+		out.Reset()
+		if err := writeBoundSecrets(&out, bound, map[string]string{"sbx-1": "box"}, now); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(out.String(), "lapsed") || strings.Contains(out.String(), "forever") {
+			t.Errorf("listing with the expiry %v from now:\n%s\nwant lapsed", at.Sub(now), out.String())
+		}
+	}
+}

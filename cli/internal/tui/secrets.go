@@ -804,10 +804,10 @@ func describeSecret(secret Secret, now time.Time) []section {
 // already has — the control plane refreshes it on the way past, so a stale one
 // is ordinary rather than broken.
 func accessTokenExpiry(at, now time.Time) string {
-	if at.Before(now) {
-		return "expired " + ago(at, now) + ", renewed on next use"
+	if left := lifetime.Left(at, now); left > 0 {
+		return "in " + shortDuration(left)
 	}
-	return "in " + shortDuration(at.Sub(now).Round(time.Minute))
+	return "expired " + ago(at, now) + ", renewed on next use"
 }
 
 // bindingCreateItem is the row that starts a binding from inside the bindings
@@ -953,37 +953,23 @@ func (m *Model) confirmUnbind(secretName string, b SecretBinding, back, after fu
 // what it is: "expires  expires in 47m" is the row's phrasing put under the
 // row's own heading.
 func bindingLifeLeft(b SecretBinding, now time.Time) string {
-	switch {
-	case b.Expires.IsZero():
+	if b.Expires.IsZero() {
 		return "never"
-	case b.Expires.Before(now):
-		return "expired"
-	default:
-		return "in " + shortDuration(bindingLeft(b, now))
 	}
-}
-
-// bindingLeft is the time a live binding has left, to the minute while there
-// are minutes of it. Rounded to the minute under one, half a minute rounds to
-// zero, which shortDuration says as "never": a binding about to lapse read as
-// one that never would.
-func bindingLeft(b SecretBinding, now time.Time) time.Duration {
-	left := b.Expires.Sub(now)
-	if left < time.Minute {
-		return max(left.Round(time.Second), time.Second)
+	if left := lifetime.Left(b.Expires, now); left > 0 {
+		return "in " + shortDuration(left)
 	}
-	return left.Round(time.Minute)
+	return "expired"
 }
 
 func bindingExpiry(b SecretBinding, now time.Time) string {
-	switch {
-	case b.Expires.IsZero():
+	if b.Expires.IsZero() {
 		return "never expires"
-	case b.Expires.Before(now):
-		return "expired"
-	default:
-		return "expires in " + shortDuration(bindingLeft(b, now))
 	}
+	if left := lifetime.Left(b.Expires, now); left > 0 {
+		return "expires in " + shortDuration(left)
+	}
+	return "expired"
 }
 
 func (m *Model) unbind(bindingID string, after func() tea.Cmd) tea.Cmd {

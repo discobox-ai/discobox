@@ -136,6 +136,26 @@ func Seconds(d time.Duration) int64 {
 	return int64(d / time.Second)
 }
 
+// Left is the time something that lapses at expires still has at now, as it
+// is said: to the minute while there are minutes of it, to the second in its
+// last minute, and never less than a second while it is live. Rounded to the
+// minute throughout, under half a minute rounds to zero, which Label says as
+// "forever": a binding about to lapse read as one that never would.
+//
+// It is zero once expires is at or before now; a caller says that as lapsed.
+// Expires must be a real time: a binding that never lapses has no expiry to
+// count down to, and is the caller's to say before asking.
+func Left(expires, now time.Time) time.Duration {
+	left := expires.Sub(now)
+	switch {
+	case left <= 0:
+		return 0
+	case left < time.Minute:
+		return max(left.Round(time.Second), time.Second)
+	}
+	return left.Round(time.Minute)
+}
+
 // Label says a lifetime the way it is read back — "1 hour", "2 days",
 // "forever" — in the largest unit that divides it exactly, so a week is a week
 // rather than 168 hours.
