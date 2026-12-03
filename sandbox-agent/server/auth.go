@@ -312,6 +312,14 @@ func reprovisionRoute(path string) bool {
 	return len(segments) == 6 && segments[0] == "api" && segments[1] == "projects" && segments[3] == "sandboxes" && segments[5] == "reprovision"
 }
 
+// provisionLogsRoute is the provisioning log route, told by its whole route
+// like the reprovision route. Its scope is exec:read: reading the log is
+// reading a process's output (ADR 26-11-25-752 §5).
+func provisionLogsRoute(path string) bool {
+	segments := strings.Split(strings.Trim(path, "/"), "/")
+	return len(segments) == 7 && segments[0] == "api" && segments[1] == "projects" && segments[3] == "sandboxes" && segments[5] == "provision" && segments[6] == "logs"
+}
+
 // routedPath is the path as ogen's router reads it: escapes decoded but an
 // escaped slash's, so `cache/%63lear` is `cache/clear`, as the generated
 // router dispatches it. A route the generated router serves is told by this,
@@ -391,6 +399,12 @@ func requiredRequestScope(r *http.Request) string {
 	// does, and is gated the same way (ADR 26-11-11-560 §5).
 	if r.Method == http.MethodPost && reprovisionRoute(routedPath(r)) {
 		return ScopeExecWrite
+	}
+	if provisionLogsRoute(routedPath(r)) {
+		if r.Method == http.MethodGet {
+			return ScopeExecRead
+		}
+		return ""
 	}
 	// The status route reports git/session/connection telemetry and nothing
 	// else, so it is gated on its own narrow scope rather than exec:read.

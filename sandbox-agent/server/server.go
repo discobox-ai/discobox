@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"encoding/json"
@@ -124,6 +125,10 @@ type Config struct {
 	// declared services wait for their provisioning dependencies, and the status report
 	// carries its document. nil waits for nothing and reports none.
 	Provision *provision.Tracker
+	// ProvisionLogs is the directory of Provision's feature logs, which the
+	// provisioning log route serves (ADR 26-11-25-752 §4); empty is
+	// provision.LogDir.
+	ProvisionLogs string
 	// ClearCaches empties the sandbox's declared cache paths in place and
 	// returns them (boot.ClearCaches). nil answers the cache-clear route that
 	// the agent clears nothing.
@@ -422,6 +427,7 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		rawSecrets:        cfg.RawSecrets,
 		sourceConverger:   sourceConverger,
 		provision:         cfg.Provision,
+		provisionLogs:     cmp.Or(cfg.ProvisionLogs, provision.LogDir),
 		files:             fileService,
 		clearCaches:       cfg.ClearCaches,
 		reprovision:       cfg.Reprovision,
@@ -465,6 +471,9 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}/unix/attach", handler.attachUnixTunnelHTTP)
 		protected.Get("/api/projects/{projectId}/sandboxes/{sandboxId}/udp/attach", handler.attachUDPTunnelHTTP)
 		protected.Handle("/api/projects/{projectId}/sandboxes/{sandboxId}/git-repositories/*", http.HandlerFunc(handler.serveGitRepositoryHTTP))
+		// The provisioning log is a stream whose lines are worth sending as
+		// they come, which the generated encoder's copy never flushes.
+		protected.With(flushEachWrite).Get("/api/projects/{projectId}/sandboxes/{sandboxId}/provision/logs", generated.ServeHTTP)
 		protected.Mount("/", generated)
 	})
 	return agentRuntime{

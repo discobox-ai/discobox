@@ -183,6 +183,8 @@ func TestSandboxRolePowersTheDiscoboxesItCreated(t *testing.T) {
 		{"reprovision its worker", roleLead, http.MethodPost, "/projects/default/sandboxes/sbx-worker/agent/reprovision", http.StatusOK},
 		{"reprovision a person's discobox", roleLead, http.MethodPost, "/projects/default/sandboxes/sbx-persons/agent/reprovision", http.StatusForbidden},
 		{"reprovision its creator", roleWorker, http.MethodPost, "/projects/default/sandboxes/sbx-lead/agent/reprovision", http.StatusForbidden},
+		{"read its worker's provisioning log", roleLead, http.MethodGet, "/projects/default/sandboxes/sbx-worker/agent/provision/logs", http.StatusOK},
+		{"read a person's provisioning log", roleLead, http.MethodGet, "/projects/default/sandboxes/sbx-persons/agent/provision/logs", http.StatusForbidden},
 		{"start a person's discobox", roleLead, http.MethodPost, "/projects/default/sandboxes/sbx-persons/start", http.StatusForbidden},
 		{"stop its creator", roleWorker, http.MethodPost, "/projects/default/sandboxes/sbx-lead/stop", http.StatusForbidden},
 		{"stop itself", roleWorker, http.MethodPost, "/projects/default/sandboxes/sbx-worker/stop", http.StatusForbidden},
