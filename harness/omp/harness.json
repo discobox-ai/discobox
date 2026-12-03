@@ -216,16 +216,15 @@
             "hosts": [
               "*.githubcopilot.com",
               "githubcopilot.com"
-            ]
-          },
-          {
-            "hosts": [
-              "*.githubcopilot.com",
-              "githubcopilot.com"
             ],
             "paths": [
               "/agents/swe/internal/memory/**",
+              "/chat/completions/**",
+              "/embeddings/**",
               "/mcp/readonly/**",
+              "/models/**",
+              "/responses/**",
+              "/telemetry/**",
               "/v1/messages/**"
             ]
           },
@@ -238,24 +237,6 @@
               "/copilot_internal/**",
               "/repos/github/copilot-cli/releases/**"
             ]
-          },
-          {
-            "hosts": [
-              "*.githubcopilot.com",
-              "githubcopilot.com"
-            ],
-            "paths": [
-              "/agents/**",
-              "/mcp/**"
-            ],
-            "blocked": true
-          },
-          {
-            "hosts": [
-              "*.github.com",
-              "github.com"
-            ],
-            "blocked": true
           }
         ]
       },
