@@ -52,7 +52,7 @@ func poolLogsHandler(service services.PoolService) http.Handler {
 			return
 		}
 		// The stream is what holds the driver's resources — a journalctl on the
-		// pool host, an SSH connection to a droplet — and a read of an idle
+		// pool host, a guest process over a VM's session — and a read of an idle
 		// followed log blocks until the next line, which may never come. So the
 		// client going away closes it here rather than waiting for the copy
 		// below to notice on its next write.

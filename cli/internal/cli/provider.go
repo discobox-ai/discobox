@@ -107,8 +107,8 @@ subcommand runs. Use --help=<provider> to show provider-specific options.
 
 Examples:
   discobox admin provider create --help
-  discobox admin provider create --help=digitalocean
-  discobox admin provider create --type digitalocean --ssh-keys 12345 --secret token=@do-token --secret sshPrivateKey=@id_ed25519
+  discobox admin provider create --help=docker
+  discobox admin provider create --type docker --name docker
   discobox admin provider create --type boxd --name boxd --driver-region fra --secret driver.apiKey=@boxd-key`,
 		FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 		DisableFlagParsing: true,
@@ -116,7 +116,7 @@ Examples:
 	}
 	cmd.Flags().Var(helpFlag, "help", "Show create help; use --help=PROVIDER for provider-specific flags")
 	cmd.Flags().Lookup("help").NoOptDefVal = "true"
-	cmd.Flags().String("type", "digitalocean", "Provider type")
+	cmd.Flags().String("type", "docker", "Provider type")
 	cmd.Flags().String("name", "", "Provider instance name")
 	cmd.Flags().String("config", "", "Provider config JSON or @path")
 	cmd.Flags().StringArray("secret", nil, secretFlagUsage)

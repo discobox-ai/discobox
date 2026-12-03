@@ -113,7 +113,7 @@ func newPoolAgentTestService(t *testing.T) (*service.Service, *store.Store, *dat
 	if err != nil {
 		t.Fatalf("init defaults: %v", err)
 	}
-	provider := &model.SandboxProviderInstance{ID: "provider-auth", ProjectID: project.ID, Type: "digitalocean", Name: "do"}
+	provider := &model.SandboxProviderInstance{ID: "provider-auth", ProjectID: project.ID, Type: "docker", Name: "docker"}
 	if err := appStore.CreateSandboxProviderInstance(ctx, provider); err != nil {
 		t.Fatalf("create provider: %v", err)
 	}

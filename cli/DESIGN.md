@@ -2160,7 +2160,7 @@ would reflect over the optionals instead and fail on every unset one.
 
 `discobox admin pool console [POOL]` attaches this terminal to a root shell on
 the machine hosting a pool's runtime — a WSL guest, a libkrun microVM, a
-droplet, the local Docker host — for debugging that backend
+vz VM, the local Docker host — for debugging that backend
 ([ADR 0051](../docs/adr/0051-the-pool-console-attaches-through-the-driver.md)).
 
 It reuses the attach machinery rather than inventing a second one: the same
