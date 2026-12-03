@@ -153,9 +153,13 @@ func (p *poolAgentClient) Create(ctx context.Context, ref sandbox.SandboxRef, st
 // own isolated daemon (the agent simply sees no other pools).
 //
 // listedAt is when the read of knownPoolIDs began. The set goes with its age,
-// taken here on this process's monotonic clock as the request is made, not
-// with listedAt itself: the agent subtracts the age from its own clock, so
-// skew between the two clocks never moves its "made since the list" cutoff.
+// taken here as the request is made, not with listedAt itself: the agent
+// subtracts the age from its own clock, so skew between the two clocks never
+// moves its "made since the list" cutoff. The age is read on the wall clock,
+// not the monotonic one, which stands still while the machine sleeps: across a
+// suspend mid-sync it would leave the sleep out, and the agent would reap a
+// sibling committed after the read but before the suspend. The wall clock
+// overstates the age across a sleep instead, which spares more.
 // An agent that has not declared it takes the age is sent the bare set, and
 // reaps as it always did.
 func (p *poolAgentClient) SyncKnownPools(ctx context.Context, projectID string, knownPoolIDs []string, listedAt time.Time) error {
@@ -166,7 +170,7 @@ func (p *poolAgentClient) SyncKnownPools(ctx context.Context, projectID string, 
 	defer release()
 	req := &poolapimodel.PoolSyncRequest{KnownPoolIds: knownPoolIDs}
 	if p.takesListAge {
-		req.KnownPoolsAgeMs = poolclient.NewOptInt64(max(time.Since(listedAt), 0).Milliseconds())
+		req.KnownPoolsAgeMs = poolclient.NewOptInt64(max(time.Now().Round(0).Sub(listedAt.Round(0)), 0).Milliseconds())
 	}
 	if err := client.PoolSync(ctx, req, poolclient.PoolSyncParams{ProjectId: projectID, PoolId: p.poolID}); err != nil {
 		return mapPoolClientError(err)
