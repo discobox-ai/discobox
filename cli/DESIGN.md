@@ -3321,7 +3321,11 @@ pull that keeps reporting is not cut off.
 - **The attach** has `watchProvisioning`, a loop that exists to read. Its first
   read waits one interval, so an attach onto a running discobox connects inside
   it and asks the server nothing at all: narration costs a request only when
-  there is a wait worth narrating.
+  there is a wait worth narrating. Once the record shows a wait on
+  provisioning, and on a terminal only, it also follows the discobox's
+  provisioning log stream until readiness is decided, and draws the items
+  waited on and their log under the line
+  ([ADR 26-11-25-752](../docs/adr/26-11-25-752-a-box-serves-its-provisioning-log-per-item-or-combined-and-a-client-waiting-on-it-tails-it.md) §7).
 - **The wait for a discobox to park ready for its source** narrates out of the
   reads it is already making. `awaitSourceRequested` polls the discobox anyway,
   and everything it is waiting for — the image pull above all, since the
@@ -3330,7 +3334,8 @@ pull that keeps reporting is not cut off.
   so the longest step in a create is not a silent one.
 
 `statusLine` is where it lands for the commands: one rewritable line on a
-terminal, appended lines off one, and cleared before the stream is handed to
+terminal, with up to a few rows under it while a provisioning wait draws them
+(`setDetail`, bounded by the terminal's height), appended lines off one, and cleared before the stream is handed to
 anything else. The console renders the same reports on its busy line instead;
 see the console's design doc.
 
@@ -3374,7 +3379,7 @@ The download narrates before the console's window opens, not inside it. The
 window needs a server to list from, so the download is already over by the time
 there is a window. Pool preload is narrated by the sandbox create wait.
 
-**While it is up it owns the row it is on, so everything else the command
+**While it is up it owns the rows it drew, so everything else the command
 writes to that stream goes through it.** A line that stays goes through
 `print`, which erases the row, writes the line where the scrollback keeps it,
 and draws the status line again underneath; written past it instead, a report

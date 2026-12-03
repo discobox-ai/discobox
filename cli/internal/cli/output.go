@@ -1760,6 +1760,18 @@ func terminalWidth(w io.Writer) int {
 	return width
 }
 
+func terminalHeight(w io.Writer) int {
+	file, ok := w.(*os.File)
+	if !ok {
+		return 0
+	}
+	_, height, err := term.GetSize(int(file.Fd()))
+	if err != nil || height <= 0 {
+		return 0
+	}
+	return height
+}
+
 // formatRawJSON is a JSON value on one line.
 func formatRawJSON(raw []byte) string {
 	if len(raw) == 0 {

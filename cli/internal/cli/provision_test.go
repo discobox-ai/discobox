@@ -1,0 +1,226 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
+	"github.com/discobox-ai/discobox/pkg/provisionspec"
+)
+
+const provisionTestStatus = `{"state":"provisioning","ready":false,"updatedAt":"2026-12-01T10:00:00Z","run":2,` +
+	`"features":{"core":{"state":"ready","how":"installed","startedAt":"2026-12-01T10:00:00Z","endedAt":"2026-12-01T10:00:41Z","run":2},` +
+	`"node":{"state":"provisioning","step":"install","stepStartedAt":"2026-12-01T10:00:41Z","startedAt":"2026-12-01T10:00:41Z","run":2},` +
+	`"go":{"state":"pending","async":true}}}`
+
+// The route is read at its own path, with the query asked; the items are
+// listed, and with lines asked for, each is printed escaped, its item named
+// when several are shown.
+func TestProvisionReadsTheStreamAndPrints(t *testing.T) {
+	var query string
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/projects/proj_1/sandboxes/sbx_1/agent/provision/logs" {
+			t.Errorf("path = %q", r.URL.Path)
+		}
+		query = r.URL.RawQuery
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "event: status\ndata: %s\n\n", provisionTestStatus)
+		fmt.Fprint(w, "event: line\ndata: {\"item\":\"node\",\"time\":\"2026-12-01T10:00:42Z\",\"run\":2,\"step\":\"install\",\"stream\":\"stdout\",\"text\":\"added \\u001b[31m3 packages\"}\n\n")
+		fmt.Fprint(w, "event: line\ndata: {\"item\":\"node\",\"time\":\"2026-12-01T10:00:43Z\",\"run\":2,\"step\":\"install\",\"stream\":\"agent\",\"text\":\"applied\"}\n\n")
+	}))
+	defer server.Close()
+	app := &App{serverURL: server.URL, autoStart: autoStartServerFalse}
+	cmd := &cobra.Command{}
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetContext(context.Background())
+	printer := &provisionPrinter{cmd: cmd, withItem: true}
+	err := app.readProvisionLogs(cmd.Context(), "proj_1", "sbx_1", provisionLogQuery{items: []string{"node", "core"}, tail: 7, run: 2, follow: true}, printer.items, printer.line)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if query != "follow=true&item=node&item=core&run=2&tail=7" {
+		t.Errorf("query %q", query)
+	}
+	printed := out.String()
+	for _, want := range []string{"ITEM", "core", "installed", "41s", "node", "install", "go", "pending (background)", "node | added \\x1b[31m3 packages", "node | -- install: applied"} {
+		if !strings.Contains(printed, want) {
+			t.Errorf("printed:\n%s\nwant %q", printed, want)
+		}
+	}
+	if strings.Contains(printed, "\x1b") {
+		t.Errorf("a raw escape reached the terminal:\n%q", printed)
+	}
+}
+
+// A discobox whose route is missing on the way predates the log; one that
+// is not running is refused with what the server said.
+func TestProvisionLogsRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		body   string
+		check  func(error) bool
+	}{
+		{http.StatusNotFound, "404 page not found\n", func(err error) bool { return errors.Is(err, errProvisionLogsUnsupported) }},
+		{http.StatusConflict, `{"error":"discobox sbx_1 is not running"}`, func(err error) bool {
+			var refused *provisionLogsRefused
+			return errors.As(err, &refused) && refused.code == http.StatusConflict && strings.Contains(refused.message, "not running")
+		}},
+	} {
+		server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, _ *http.Request) {
+			if strings.HasPrefix(tc.body, "{") {
+				w.Header().Set("Content-Type", "application/json")
+			} else {
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			}
+			w.WriteHeader(tc.status)
+			fmt.Fprint(w, tc.body)
+		}))
+		app := &App{serverURL: server.URL, autoStart: autoStartServerFalse}
+		err := app.readProvisionLogs(context.Background(), "proj_1", "sbx_1", provisionLogQuery{}, func(provisionspec.Status) error { return nil }, func(provisionspec.LogRecord) error { return nil })
+		server.Close()
+		if !tc.check(err) {
+			t.Errorf("%d: err = %v", tc.status, err)
+		}
+	}
+}
+
+// A wait draws the items readiness waits for and the log of those running,
+// tells a blocking item's failure with its last lines in lines that stay,
+// and takes its rows down when readiness is decided.
+func TestFollowProvisionWaitDrawsAndTellsAFailure(t *testing.T) {
+	failed := strings.Replace(provisionTestStatus, `"node":{"state":"provisioning","step":"install"`, `"node":{"state":"failed","error":"exit status 1"`, 1)
+	failed = strings.Replace(failed, `"state":"provisioning","ready":false`, `"state":"failed","ready":false`, 1)
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("follow") != "true" {
+			t.Errorf("query %q", r.URL.RawQuery)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "event: status\ndata: %s\n\n", provisionTestStatus)
+		fmt.Fprint(w, "event: line\ndata: {\"item\":\"node\",\"stream\":\"stderr\",\"text\":\"npm ERR! nope\"}\n\n")
+		fmt.Fprint(w, "event: line\ndata: {\"item\":\"go\",\"stream\":\"stdout\",\"text\":\"background chatter\"}\n\n")
+		w.(http.Flusher).Flush()
+		time.Sleep(3 * provisionWaitRedraw)
+		fmt.Fprintf(w, "event: status\ndata: %s\n\n", failed)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	app := &App{serverURL: server.URL, autoStart: autoStartServerFalse}
+	var (
+		mu      sync.Mutex
+		drawn   [][]string
+		printed []string
+	)
+	wait := provisionWait{
+		line: func(string) {},
+		detail: func(rows []string) {
+			mu.Lock()
+			defer mu.Unlock()
+			drawn = append(drawn, rows)
+		},
+		print: func(format string, args ...any) {
+			mu.Lock()
+			defer mu.Unlock()
+			printed = append(printed, fmt.Sprintf(format, args...))
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if !app.followProvisionWait(ctx, "proj_1", "sbx_1", wait) {
+		t.Fatal("the follow failed")
+	}
+	if ctx.Err() != nil {
+		t.Fatal("the follow did not end when readiness failed")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	var sawLog bool
+	for _, rows := range drawn {
+		joined := strings.Join(rows, "\n")
+		if strings.Contains(joined, "background chatter") || strings.Contains(joined, "  go  ") {
+			t.Errorf("drew a background item:\n%s", joined)
+		}
+		if strings.Contains(joined, "  node  provisioning  install") && strings.Contains(joined, "node | npm ERR! nope") {
+			sawLog = true
+		}
+	}
+	if !sawLog {
+		t.Errorf("drew %q, want node's line and its log", drawn)
+	}
+	if last := drawn[len(drawn)-1]; last != nil {
+		t.Errorf("left %q drawn", last)
+	}
+	if len(printed) != 1 || !strings.Contains(printed[0], "node failed to provision: exit status 1") || !strings.Contains(printed[0], "npm ERR! nope") {
+		t.Errorf("printed %q", printed)
+	}
+}
+
+// The window shows only the item picked when one is.
+func TestProvisionWaitShowsThePickedItem(t *testing.T) {
+	view := &sandboxcreate.ProvisionWait{Lines: 3, Item: "core"}
+	view.Status(provisionspec.Status{Features: map[string]provisionspec.FeatureStatus{
+		"core": {State: provisionspec.StateProvisioning}, "node": {State: provisionspec.StateProvisioning},
+	}})
+	view.Line(provisionspec.LogRecord{Item: "node", Text: "n"})
+	view.Line(provisionspec.LogRecord{Item: "core", Text: "c\rprogress 50%\rprogress 90%"})
+	rows := strings.Join(view.Rows(time.Now()), "\n")
+	if strings.Contains(rows, "    node") || !strings.Contains(rows, "    progress 90%") {
+		t.Errorf("rows:\n%s", rows)
+	}
+}
+
+// A discobox that is not running lists what it last reported: the list
+// asked alone succeeds, with a note of why, naming the box once; lines asked
+// for fail. The list alone asks for the least of the log.
+func TestProvisionListsWhatAStoppedBoxReported(t *testing.T) {
+	var tails []string
+	refusal := `{"error":"discobox ` + reprovisionSandboxID + ` is not running"}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/projects/project-1/sandboxes":
+			_, _ = w.Write([]byte(`{"sandboxes":[` + reprovisionSandbox(`{}`) + `]}`))
+		case "/projects/project-1/sandboxes/" + reprovisionSandboxID:
+			_, _ = w.Write([]byte(reprovisionSandbox(`{"state":"failed","ready":true,"features":{"go":{"state":"failed","async":true,"error":"download: EOF"}}}`)))
+		case "/projects/project-1/sandboxes/" + reprovisionSandboxID + "/agent/provision/logs":
+			tails = append(tails, r.URL.Query().Get("tail"))
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(refusal))
+		default:
+			http.Error(w, `{"error":"unexpected"}`, http.StatusTeapot)
+		}
+	}))
+	defer server.Close()
+	out := runCLI(t, server.URL, "provision", reprovisionSandboxID)
+	for _, want := range []string{"go", "download: EOF", "discobox " + reprovisionSandboxID + " is not running; listed what it last reported"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Count(out, reprovisionSandboxID) != 1 {
+		t.Errorf("the box is not named once:\n%s", out)
+	}
+	if refused := runCLIRefused(t, server.URL, "provision", "-f", reprovisionSandboxID); !strings.Contains(refused, "not running") {
+		t.Errorf("following refused with %q", refused)
+	}
+	if len(tails) == 0 || tails[0] != "1" {
+		t.Errorf("the list alone asked tail %q", tails)
+	}
+	// A refusal that does not name the box, as a pool's may not, is given
+	// its name.
+	refusal = `{"error":"sandbox pool is not assigned"}`
+	if out := runCLI(t, server.URL, "provision", reprovisionSandboxID); !strings.Contains(out, "discobox "+reprovisionSandboxID+": sandbox pool is not assigned; listed") {
+		t.Errorf("the refusal does not name the box:\n%s", out)
+	}
+}
