@@ -22,6 +22,7 @@ import (
 	"github.com/discobox-ai/discobox/internal/filelock"
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
 	hc "github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/sandbox-agent/config"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
 	"github.com/discobox-ai/discobox/sandbox-agent/statuswait"
@@ -76,6 +77,7 @@ type captureManager struct {
 	recoveryPath string
 	user         *execs.User
 	secrets      func() map[string]string
+	metadata     func() map[string]sandboxconfig.SecretMetadata
 	failed       bool
 	run          func(context.Context, []string, any, any) error
 }
@@ -95,7 +97,7 @@ func newCaptureManager(s *Service, cfg ServiceConfig) (*captureManager, error) {
 	if dir == "" {
 		dir = CaptureStateDirectory
 	}
-	m := &captureManager{execs: cfg.Execs, definition: *cfg.Harness.SaveBack, path: filepath.Join(dir, "state.json"), home: home, user: s.defaultUser, secrets: cfg.SecretEnv}
+	m := &captureManager{execs: cfg.Execs, definition: *cfg.Harness.SaveBack, path: filepath.Join(dir, "state.json"), home: home, user: s.defaultUser, secrets: cfg.SecretEnv, metadata: cfg.SecretMetadata}
 	if cfg.CaptureRecoveryDir != "" {
 		m.recoveryPath = filepath.Join(cfg.CaptureRecoveryDir, "checkpoint.json")
 	}
@@ -1146,10 +1148,18 @@ func invalidateCaptureState(dir string) error {
 // from a fresh login. This user-readable context contains no real credentials;
 // exporters never consume it as authority for capture or server validation.
 func (m *captureManager) publishSentinelContext() error {
+	// The metadata rides along so the launcher can render a bound login's file
+	// with what its credential was recorded to be (ADR 26-12-03-730). Like
+	// the sentinels, it is not a credential.
+	var metadata map[string]sandboxconfig.SecretMetadata
+	if m.metadata != nil {
+		metadata = m.metadata()
+	}
 	data, err := json.Marshal(struct {
-		Sentinels      map[string]string   `json:"sentinels"`
-		KnownSentinels map[string][]string `json:"knownSentinels"`
-	}{m.sentinels(), m.state.KnownSentinels})
+		Sentinels      map[string]string                       `json:"sentinels"`
+		KnownSentinels map[string][]string                     `json:"knownSentinels"`
+		Metadata       map[string]sandboxconfig.SecretMetadata `json:"metadata,omitempty"`
+	}{m.sentinels(), m.state.KnownSentinels, metadata})
 	if err != nil {
 		return err
 	}

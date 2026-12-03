@@ -1316,6 +1316,82 @@ test("Claude initialization preserves a local login and preferences across resta
  }finally{f.close();}
 });
 
+test("Claude initialization logs in from a bound OAuth token with no credential document", () => {
+  const f = fixture("claude-code");
+  try {
+    f.write(".config/discobox/harness-sentinels.json", {sentinels: {CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-sentinel"}});
+    initialize("claude-code", f.normalizer);
+    const p = path.join(f.home, ".claude/.credentials.json");
+    assert(fs.existsSync(p), "no .claude/.credentials.json: Claude Code answers Not logged in");
+    const oauth = JSON.parse(fs.readFileSync(p, "utf8")).claudeAiOauth;
+    assert.equal(oauth.accessToken, "sk-ant-oat01-sentinel");
+    assert(oauth.expiresAt > Date.now() + 365 * 24 * 3600e3);
+  } finally { f.close(); }
+});
+
+test("Claude initialization's OAuth file takes its binding's recorded scopes and plan, and is kept, not saved, by capture", () => {
+  const f = fixture("claude-code");
+  try {
+    const sentinels = {CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-sentinel"};
+    const p = path.join(f.home, ".claude/.credentials.json");
+    f.write(".config/discobox/harness-sentinels.json", {sentinels});
+    initialize("claude-code", f.normalizer);
+    assert.equal(fs.statSync(p).mode & 0o777, 0o600);
+    let oauth = JSON.parse(fs.readFileSync(p, "utf8")).claudeAiOauth;
+    // A setup token's scope, which Claude Code needs beside a file-read token.
+    assert.deepEqual(oauth.scopes, ["user:inference"]);
+    assert(!("subscriptionType" in oauth));
+    // The metadata arrives after the first launch: init's own file follows it.
+    f.write(".config/discobox/harness-sentinels.json", {sentinels, metadata: {
+      CLAUDE_CODE_OAUTH_TOKEN: {scopes: ["user:inference", "user:profile"], subscriptionType: "max"},
+    }});
+    initialize("claude-code", f.normalizer);
+    oauth = JSON.parse(fs.readFileSync(p, "utf8")).claudeAiOauth;
+    assert.deepEqual(oauth.scopes, ["user:inference", "user:profile"]);
+    assert.equal(oauth.subscriptionType, "max");
+    assert.equal(oauth.accessToken, "sk-ant-oat01-sentinel");
+    const out = f.run({...f.input, sentinels});
+    assert.deepEqual(out.credentials.map(c => [c.envName, c.keep]), [["CLAUDE_CODE_OAUTH_TOKEN", true]]);
+    assert(!JSON.stringify(out).includes("sk-ant-oat01-sentinel"));
+  } finally { f.close(); }
+});
+
+test("Claude initialization keeps a delivered or local OAuth login and rewrites an old alias", () => {
+  const f = fixture("claude-code");
+  try {
+    const p = path.join(f.home, ".claude/.credentials.json");
+    const login = {claudeAiOauth: {accessToken: "sk-ant-oat01-local", refreshToken: "r", expiresAt: 1, scopes: ["user:profile"]}};
+    f.write(".config/discobox/harness-sentinels.json", {
+      sentinels: {CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-current"},
+      knownSentinels: {CLAUDE_CODE_OAUTH_TOKEN: ["sk-ant-oat01-old"]},
+    });
+    f.write(".claude/.credentials.json", login);
+    initialize("claude-code", f.normalizer);
+    assert.deepEqual(JSON.parse(fs.readFileSync(p, "utf8")), login);
+    f.write(".claude/.credentials.json", {claudeAiOauth: {...login.claudeAiOauth, accessToken: "sk-ant-oat01-old"}});
+    initialize("claude-code", f.normalizer);
+    const oauth = JSON.parse(fs.readFileSync(p, "utf8")).claudeAiOauth;
+    assert.equal(oauth.accessToken, "sk-ant-oat01-current");
+    assert.deepEqual(oauth.scopes, ["user:inference"]);
+    // A local login over init's own file is the person's: it is kept.
+    f.write(".claude/.credentials.json", login);
+    initialize("claude-code", f.normalizer);
+    assert.deepEqual(JSON.parse(fs.readFileSync(p, "utf8")), login);
+    f.write(".claude/.credentials.json", "{broken");
+    assert.throws(() => initialize("claude-code", f.normalizer));
+    assert.equal(fs.readFileSync(p, "utf8"), "{broken");
+  } finally { f.close(); }
+});
+
+test("Claude initialization writes no OAuth file without a bound token", () => {
+  const f = fixture("claude-code");
+  try {
+    f.write(".config/discobox/harness-sentinels.json", {sentinels: {ANTHROPIC_API_KEY: "sk-ant-api03-sentinel"}});
+    initialize("claude-code", f.normalizer);
+    assert(!fs.existsSync(path.join(f.home, ".claude/.credentials.json")));
+  } finally { f.close(); }
+});
+
 test("account-specific provider is protected and asks for explicit endpoint policy", () => {
   const f = fixture("pi");
   try {

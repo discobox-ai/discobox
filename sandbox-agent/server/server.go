@@ -100,6 +100,9 @@ type Config struct {
 	// Serve wires this to a live secretswatch.Watcher; callers that build a
 	// router directly (e.g. tests) may leave it nil.
 	SecretEnv func() map[string]string
+	// SecretMetadata returns the per-variable secret metadata beside it (ADR
+	// 26-12-03-730), wired by Serve with SecretEnv. Nil is none.
+	SecretMetadata func() map[string]sandboxconfig.SecretMetadata
 	// RawSecrets holds the sandbox's raw secrets (ADR 26-10-27-840). Serve
 	// builds one and keeps it filled from the pool; callers that build a
 	// router directly may leave it nil, which holds none.
@@ -286,6 +289,7 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		WorkingRoot:        cfg.WorkingRoot,
 		RuntimeDir:         cfg.RuntimeDir,
 		SecretEnv:          cfg.SecretEnv,
+		SecretMetadata:     cfg.SecretMetadata,
 		ExecDefaults:       cfg.ExecDefaults,
 		Units:              cfg.ExecUnitManager,
 		Installer:          cfg.Installer,
@@ -738,10 +742,11 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 		logger = slog.Default()
 	}
 	if cfg.SecretEnv == nil {
-		watcher := secretswatch.Watch(ctx, "", func(err error) {
+		watcher := secretswatch.Watch(ctx, "", "", func(err error) {
 			logger.Warn("sandbox agent secrets watch", "error", err)
 		})
 		cfg.SecretEnv = watcher.Env
+		cfg.SecretMetadata = watcher.Metadata
 	}
 	if cfg.RawSecrets == nil {
 		var owner rawsecrets.Owner

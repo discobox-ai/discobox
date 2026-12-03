@@ -58,6 +58,7 @@ type SandboxSkillFile = poolagentapi.SandboxSkillFile
 type SandboxSkillsSource = poolagentapi.SandboxSkillsSource
 type SandboxUpdateConfig = poolagentapi.SandboxUpdateConfig
 type SandboxUser = poolagentapi.SandboxUser
+type SecretMetadata = poolagentapi.SecretMetadata
 type SentinelGrant = poolagentapi.SentinelGrant
 type SentinelRoute = poolagentapi.SentinelRoute
 type SentinelRouteBody = poolagentapi.SentinelRouteBody

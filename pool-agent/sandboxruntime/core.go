@@ -60,6 +60,10 @@ type sandboxCore struct {
 	// that its agent takes raw secrets (ADR 26-10-27-840), as powerHandover
 	// does for the power.
 	rawSecretsTaken sync.Map
+	// secretMetadataTaken holds, per sandbox, whether its status last
+	// advertised that its agent takes secret metadata (ADR 26-12-03-730), as
+	// rawSecretsTaken does for raw secrets.
+	secretMetadataTaken sync.Map
 	// booting holds the boot under way of each sandbox whose box is started
 	// and whose sandbox agent has not answered yet (see beginBoot); bootMu
 	// orders its changes with the boot marks they hand over.
