@@ -26,7 +26,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path"
@@ -89,6 +91,10 @@ const (
 	// writes both within the one kill; they reach the agent by different
 	// paths, and a unit's counter can be read before the box-wide sum moves.
 	matchWindow = 10 * time.Second
+	// kmsgRetryFirst and kmsgRetryLongest bound the wait before the kernel log is
+	// opened again after a failure.
+	kmsgRetryFirst   = time.Second
+	kmsgRetryLongest = time.Minute
 )
 
 // Config says where the watcher reads. Its zero value reads the real paths.
@@ -329,11 +335,21 @@ func (w *Watcher) check() {
 	rise := int64(0)
 	current := map[string]int64{}
 	for _, group := range groups {
-		count, ok := readOOMKill(group)
-		if !ok {
+		name := filepath.Base(group)
+		count, err := readOOMKill(group)
+		if errors.Is(err, fs.ErrNotExist) {
+			// Removed since it was listed: forgotten, as a group that is gone.
 			continue
 		}
-		name := filepath.Base(group)
+		if err != nil {
+			// A read that failed says nothing of a group still there: it
+			// keeps its count, or its next read would count every kill it
+			// has had again.
+			if last := w.st.Groups[name]; last > 0 {
+				current[name] = last
+			}
+			continue
+		}
 		// A group removed and made again starts from zero; one that is gone
 		// is forgotten, so its next instance does too.
 		if last := w.st.Groups[name]; count > last {
@@ -349,8 +365,8 @@ func (w *Watcher) check() {
 
 	unitsMoved := false
 	for _, group := range units {
-		count, ok := readOOMKill(group)
-		if !ok {
+		count, err := readOOMKill(group)
+		if err != nil {
 			continue
 		}
 		name := filepath.Base(group)
@@ -509,18 +525,55 @@ func (w *Watcher) saveLocked() {
 // boot can be compared with. A kill from then is still counted, unnamed. A
 // box that cannot read the log names no kill.
 func (w *Watcher) readKmsg(ctx context.Context, out chan<- kmsgRecord) {
+	// A box without a log (a Windows guest, a container not given
+	// /dev/kmsg) never has one: it says so once and does not look again.
+	// Any other failure to open or read the log is retried for as long as
+	// the agent runs, so a kill after it is named once the log reads again,
+	// and is said once for each new error, not on each retry.
+	logged := ""
+	delay := kmsgRetryFirst
+	for {
+		read, err := w.readKmsgOnce(ctx, out)
+		if ctx.Err() != nil {
+			return
+		}
+		if !read && errors.Is(err, fs.ErrNotExist) {
+			w.cfg.Logger.Info("out-of-memory kills will not name their process: no kernel log", "path", w.cfg.KmsgPath)
+			return
+		}
+		if read {
+			logged, delay = "", kmsgRetryFirst
+		}
+		if err.Error() != logged {
+			logged = err.Error()
+			w.cfg.Logger.Warn("out-of-memory kills will not name their process until the kernel log reads again", "path", w.cfg.KmsgPath, "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+		delay = min(delay*2, kmsgRetryLongest)
+	}
+}
+
+// readKmsgOnce reads the kernel log from its end until a read fails, and
+// says whether it read a record before it did.
+func (w *Watcher) readKmsgOnce(ctx context.Context, out chan<- kmsgRecord) (read bool, err error) {
 	file, err := os.Open(w.cfg.KmsgPath)
 	if err != nil {
-		w.cfg.Logger.Info("out-of-memory kills will not name their process: kernel log unreadable", "error", err)
-		return
+		return false, err
 	}
-	go func() {
-		<-ctx.Done()
-		_ = file.Close()
+	stop := context.AfterFunc(ctx, func() { _ = file.Close() })
+	defer func() {
+		if stop() {
+			_ = file.Close()
+		}
 	}()
+	// The log is read from now: a record from before has a timestamp on a
+	// clock a suspended box cannot compare with its kills.
 	if _, err := file.Seek(0, io.SeekEnd); err != nil {
-		w.cfg.Logger.Info("out-of-memory kills will not name their process: kernel log unseekable", "error", err)
-		return
+		return false, err
 	}
 	// Each read of /dev/kmsg returns one record, and fails with EINVAL on a
 	// buffer too small for it.
@@ -528,17 +581,14 @@ func (w *Watcher) readKmsg(ctx context.Context, out chan<- kmsgRecord) {
 	for {
 		n, err := file.Read(buf)
 		if err != nil {
-			if ctx.Err() != nil {
-				return
-			}
 			// EPIPE: records were overwritten before they were read; the
 			// next read carries on from the oldest still held.
 			if isEPIPE(err) {
 				continue
 			}
-			w.cfg.Logger.Info("stop reading the kernel log", "error", err)
-			return
+			return read, err
 		}
+		read = true
 		record, ok := parseKmsgRecord(string(buf[:n]))
 		if !ok {
 			continue
@@ -546,15 +596,15 @@ func (w *Watcher) readKmsg(ctx context.Context, out chan<- kmsgRecord) {
 		select {
 		case out <- record:
 		case <-ctx.Done():
-			return
+			return read, ctx.Err()
 		}
 	}
 }
 
-func readOOMKill(group string) (int64, bool) {
+func readOOMKill(group string) (int64, error) {
 	data, err := os.ReadFile(filepath.Join(group, "memory.events"))
 	if err != nil {
-		return 0, false
+		return 0, err
 	}
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	for scanner.Scan() {
@@ -562,11 +612,12 @@ func readOOMKill(group string) (int64, bool) {
 		if !ok || key != "oom_kill" {
 			continue
 		}
-		count, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
-		return count, err == nil
+		return strconv.ParseInt(strings.TrimSpace(value), 10, 64)
 	}
-	return 0, false
+	return 0, errNoOOMKillCount
 }
+
+var errNoOOMKillCount = errors.New("memory.events has no oom_kill count")
 
 // boxCgroupRoot is the box's root in the cgroup tree as mounted at
 // cgroupRoot: the group of the box's init (PID 1), above its own init.scope.
