@@ -887,6 +887,16 @@ tasks:
       # a failure in one module no longer stops the later ones from running.
       - go test {{.WORKSPACE_PACKAGES}}
 
+  test:race:
+    desc: Run root and nested module tests under the race detector
+    # test:all under -race, in one `go test` for the same reason. Its own CI
+    # job on Linux rather than part of ci:test: -race multiplies the suite's
+    # time, and the race detector needs cgo, which the Windows job's plain Go
+    # does not promise. Set CGO_ENABLED on the command so an exported 0 cannot
+    # win over it.
+    cmds:
+      - CGO_ENABLED=1 go test -race {{.WORKSPACE_PACKAGES}}
+
   build:lint-tool:
     desc: Build the golangci-lint binary the per-module checks share
     # `go tool -n` is a dry run: it prints where the binary is or would be
