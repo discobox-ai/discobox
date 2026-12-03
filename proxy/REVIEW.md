@@ -152,10 +152,18 @@
   it swaps only a sentinel that is the whole value at a named place — the
   JSON string at a pointer (`MatchBody`), or a form field's decoded value
   (`MatchForm`) — never one inside a longer string or a base64 token, so
-  each body kind has its own walk, and `Apply` swaps exactly what it found,
+  each body kind has its own walk (a JSON body's is over
+  `secretroute.ParseDocument`'s strings), and `Apply` swaps exactly what it found,
   through `BodyUses`, writing it back in that body's own encoding (a JSON
   string, or `url.QueryEscape`). A new body kind is a third walk of the same
   shape, never a scan for a sentinel anywhere in the body.
+- Every place a sentinel is read out of JSON, a body place or a WebSocket
+  message place, goes through `secretroute`'s strict reader
+  (`ParseDocument`, `ParseMessage`), never a decoder of its own. A lenient
+  one (`encoding/json`'s tokenizer) turns an unpaired surrogate into U+FFFD,
+  so the proxy reads a document differently from an origin that rejects or
+  keeps it; that was fixed once for messages and once again for bodies
+  (#1455).
 - The resolver is a stable construction dependency, not reloadable config. It
   must be preserved across `ApplyConfig`; only the sentinel set and swap tuning
   come from `Config.Secrets`.
