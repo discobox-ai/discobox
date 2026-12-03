@@ -148,3 +148,26 @@ func TestDeletingAPoolWhoseProviderFailsToBuildRetries(t *testing.T) {
 		t.Fatal("pool row dropped on a build error, want it kept for the retry")
 	}
 }
+
+// A provider of a type this server cannot build, such as one whose provider
+// was removed from the server, takes no new pools either, enabled or not: a
+// pool made on it would never be converged (ADR 26-12-03-800 §3).
+func TestCreatePoolOnAProviderThatCannotBeBuiltIsRefused(t *testing.T) {
+	svc := newSizeFixture(t)
+	ctx := context.Background()
+	if err := svc.store.CreateSandboxProviderInstance(ctx, &model.SandboxProviderInstance{ID: "prov-gone", ProjectID: "project-1", Type: "digitalocean", Name: "Gone"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := svc.CreatePool(ctx, "project-1", services.CreatePoolBody{Name: "late", ProviderInstanceId: "prov-gone"})
+	var status apperrors.StatusError
+	if !errors.As(err, &status) || status.Status != http.StatusConflict || !strings.Contains(err.Error(), "Gone") {
+		t.Fatalf("create on a provider that cannot be built = %v, want a 409 naming the provider", err)
+	}
+	pools, err := svc.store.ListPools(ctx, "project-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pools) != 0 {
+		t.Fatalf("stored %d pools, want none", len(pools))
+	}
+}

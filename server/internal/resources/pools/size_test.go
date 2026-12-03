@@ -61,6 +61,13 @@ func newSizeFixture(t *testing.T) *Service {
 		Name:       machineType,
 		SizeFields: []sandbox.SizeField{sandbox.SizeCPU, sandbox.SizeMemory, sandbox.SizePoolMachineCPU, sandbox.SizePoolMachineMemory},
 	})
+	// Each type is buildable here, as every type with a definition is on a
+	// real server; a type that is not takes no pools at all.
+	for _, providerType := range []string{sizedType, unsizedType, machineType} {
+		manager.RegisterFactory(providerType, func(context.Context, *model.SandboxProviderInstance) (sandbox.Provider, error) {
+			return nil, errors.New("not built in this test")
+		})
+	}
 	return NewService(appStore, manager, nil, &recordedDelivery{})
 }
 
