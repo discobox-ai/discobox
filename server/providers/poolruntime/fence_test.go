@@ -16,6 +16,7 @@ import (
 
 	"github.com/discobox-ai/vm/pkg/machine"
 
+	"github.com/discobox-ai/discobox/pool-agent/provisioner"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 )
 
@@ -37,6 +38,11 @@ type fenceGuest struct {
 }
 
 func (g *fenceGuest) Exec(_ context.Context, req machine.ExecRequest) (machine.Process, error) {
+	// Every copy is followed by the restore of its directories' modes,
+	// provisioner's and not the fence's: it is answered and not recorded.
+	if len(req.Argv) > 2 && req.Argv[2] == provisioner.RestoreDirModes {
+		return &doneProcess{}, nil
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.events = append(g.events, "exec "+strings.Join(req.Argv, " "))
