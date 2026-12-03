@@ -452,6 +452,15 @@ type Model struct {
 	// the provisioning watch, which runs until it is told to stop.
 	stopNarrating func()
 
+	// provisionWait is the busy line's report while an attach waits on
+	// provisioning, with the item rows and log drawn under it in the waiting
+	// dialog and the opening workspace (watchProvisioning).
+	provisionWait provisionWaitView
+
+	// provisioning is the provisioning view whose log is being read
+	// (openProvisioning), until its card goes.
+	provisioning *provisionView
+
 	// exec hands a terminal-owning action to the runtime, which releases the
 	// terminal around it. It is a field only so a test can run one without a
 	// terminal to release; nothing in the window ever replaces it.
@@ -950,6 +959,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// whatever this message did, on whichever way out of here, a drop the
 	// panel no longer has the keys for is let go (syncFilesDrop).
 	defer m.syncFilesDrop()
+	// A provisioning view no longer on screen, nor under a card that goes
+	// back to it, stops reading its box's log (syncProvisioning).
+	defer m.syncProvisioning()
 	// Every DA1 the window asks is counted, and every answer settles one,
 	// whichever asked it (queryreplies.go).
 	if isProbeSettled(msg) && m.attributesOwed > 0 {
@@ -1359,9 +1371,13 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	case auditBodyMsg:
 		return m.auditBody(msg)
 
+	case provisionViewMsg:
+		return m.provisionViewed(msg)
+
 	case provisioningDoneMsg:
 		// The attach can finish, so the report on it goes and what is
 		// underneath — the pane it was covering — comes forward.
+		m.provisionWait.rows = nil
 		if m.windowWaiting() {
 			m.dialog = nil
 		}
@@ -1531,6 +1547,8 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 			return m.openServices()
 		case auditKey:
 			return m.openAudit(m.currentBox())
+		case provisioningKey:
+			return m.openProvisioning(m.currentBox())
 		case allBoxesKey:
 			return m.showAllBoxes()
 		case filesPanelKey:
@@ -3655,6 +3673,10 @@ func (m *Model) waitDialog(title, body string) *dialog {
 	// the reassurance, not an offer, so it names no key.
 	d.keys = []hint{pressing("Esc closes this window", "esc"), says("the discobox carries on")}
 	d.onCancel = func() tea.Cmd { return m.exit(nil) }
+	d.shortcuts = map[string]func() tea.Cmd{provisionItemKey: func() tea.Cmd {
+		m.provisionWait.pick.next()
+		return nil
+	}}
 	return d
 }
 

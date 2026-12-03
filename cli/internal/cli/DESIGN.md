@@ -132,6 +132,24 @@ Tables show PARENT; JSON preserves the creator beside it.
 provisioning watcher as attach. Canceling ends the request and the watcher;
 the status row is cleared before terminal output begins.
 
+## Provisioning log
+
+`provision DISCOBOX` (`provision.go`) reads the sandbox agent's provisioning
+log stream (`.../agent/provision/logs`, server-sent events: a `status`, then
+`line`s) with raw HTTP and `pkg/sse`, since the generated client buffers the
+body ([ADR 26-11-25-752](../../../docs/adr/26-11-25-752-a-box-serves-its-provisioning-log-per-item-or-combined-and-a-client-waiting-on-it-tails-it.md) §7).
+It lists the items, and prints lines when asked for (`-f`, `--item`, `--tail`,
+`--run`), escaped (`sandboxcreate.ProvisionLogText`). A discobox that cannot
+serve it (not running, or older) lists what it last posted and says why.
+
+The provisioning watcher of `run`, `attach`, `exec` and the console
+(`watchProvisioning`) follows the same stream once the record shows a wait
+on provisioning, and on a terminal draws `sandboxcreate.ProvisionWait`'s rows
+under its line (`statusLine.setDetail`, as many as the terminal's height
+allows): the items readiness waits for and the last lines of those running.
+A blocking item's failure is printed with its last lines, in lines that
+stay. Off a terminal the line alone is written, as before.
+
 ## Serving the API to a local program
 
 `admin api serve` (`api_serve.go`, ADR 26-11-17-264) puts every server's API

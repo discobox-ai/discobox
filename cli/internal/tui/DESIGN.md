@@ -3668,6 +3668,37 @@ the newest one where the busy line goes.
   say. It reports nothing at all for a discobox that is already up, so attaching
   to a running one still shows only `attach…`.
 
+## Provisioning: the items and the log
+
+What `discobox provision` lists and follows, the console shows in two places
+([ADR 26-11-25-752](../../../docs/adr/26-11-25-752-a-box-serves-its-provisioning-log-per-item-or-combined-and-a-client-waiting-on-it-tails-it.md)
+§8; `provisioning.go`). Both draw `sandboxcreate`'s escaped rows, the CLI's.
+
+- **Under the wait.** `WatchProvisioning` takes a `ProvisionWaitUI`: the CLI's
+  watcher draws its rows through it, as lines on the narration feed
+  (`narrationLine.drawRows`, dropped with a stale generation like any step).
+  The waiting dialog's body is the report and the rows (`showWait`), and the
+  opening workspace draws them under its line, as many as fit. `i`
+  (`provisionItemKey`) picks whose log they show, every running item's then
+  each in turn; the pick is a `provisionPick` the watcher reads before each
+  redraw, and is offered only when there is more than one. A blocking item's
+  failure is a warning: the attach reports the failure it ends on.
+- **The provisioning view**, `p` in a box's menu beside services and
+  `provisioning` in the palette: a readable card of the items with their
+  times and errors and the log, read with `DataSource.ProvisionLogs` and
+  followed while the card is up (`provisionViewMsg`, batched so a tail of
+  hundreds of lines draws once). A card read to its end stays there as lines
+  arrive; `i` picks an item's log. The stream is cancelled once the card is
+  neither up nor under a card that goes back to it (`syncProvisioning`, after
+  every message): a box done provisioning sends nothing that would end it. A
+  discobox that cannot serve it, stopped or older, shows what it last
+  reported and why there is no log.
+- **Raw, by exception.** `ProvisionLogs` hands this package the box's
+  `provisionspec` values as written, against [REVIEW.md](REVIEW.md)'s rule to
+  escape in the mapping: the view filters by item name and recomputes times
+  as it redraws. Everything drawn of them goes through `sandboxcreate`
+  (`ProvisionTable`, `ProvisionLogText`, `OneLine`), never a field of its own.
+
 ## Files
 
 | file | what it holds |
@@ -3713,6 +3744,7 @@ the newest one where the busy line goes.
 | `audit.go` | the audit screen: the followed timeline over the workspace, its search, and a record's card |
 | `fuzzy.go` | the fzf-style matcher the audit search filters and lights with |
 | `narration.go` | what a slow operation is doing, on the busy line |
+| `provisioning.go` | a discobox's provisioning items and log: under the waiting dialog, and the box menu's provisioning view |
 | `tui.go` | `Run`: the program the CLI starts against a `DataSource` |
 | `secrets.go` | the secrets screen (`F4`): the three tables' focus and frame, the secrets table, a secret's card and bindings, the secret and binding forms |
 | `requests.go` | the secrets screen's lower table: the credential, refresh and trust requests waiting on a person |

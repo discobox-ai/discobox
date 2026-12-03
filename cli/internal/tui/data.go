@@ -11,6 +11,7 @@ import (
 	"github.com/discobox-ai/discobox/cli/internal/requestrole"
 	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
+	"github.com/discobox-ai/discobox/pkg/provisionspec"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/pkg/sourceref"
 	"github.com/discobox-ai/discobox/termpane"
@@ -2216,7 +2217,19 @@ type DataSource interface {
 	//
 	// It reports nothing for a sandbox with nothing left to provision, so a
 	// window that starts one against a running discobox draws no line at all.
-	WatchProvisioning(ctx context.Context, sandboxID string, report func(string))
+	// Once the discobox serves its provisioning log, ui is given the items the
+	// wait is on and the log of those running, as the CLI's wait draws them.
+	WatchProvisioning(ctx context.Context, sandboxID string, report func(string), ui ProvisionWaitUI)
+
+	// ProvisionLogs reads a discobox's provisioning log: onStatus is given its
+	// status first and again whenever it changes, and onLine each line, every
+	// item's merged in time order, tail of each item's before the rest. With
+	// follow it reads on until ctx ends; without, it returns once what was
+	// kept is read. Every string it gives was written by the discobox, as it
+	// wrote it, by exception to escaping in the mapping (DESIGN.md): drawn
+	// only through sandboxcreate, which escapes it. A discobox that cannot
+	// serve its log gives what it last reported to onStatus and returns why.
+	ProvisionLogs(ctx context.Context, sandboxID string, tail int, follow bool, onStatus func(provisionspec.Status), onLine func(provisionspec.LogRecord)) error
 
 	// DeliverSource delivers the source a discobox is still waiting for, when
 	// this machine can, and does nothing otherwise: the delivery `discobox push`
@@ -2700,4 +2713,19 @@ type BindingDecision struct {
 	// are, for a rebound, the binding of another secret whose variable this
 	// one took, and that secret's name (ADR 26-11-19-927 §8).
 	SecretName, ReplacedID, ReplacedSecret string
+}
+
+// ProvisionWaitUI is what a window waiting on a discobox's provisioning draws
+// under its report (ADR 26-11-25-752 §8). Each is called from the watch's own
+// goroutine.
+type ProvisionWaitUI struct {
+	// Rows is given the rows to draw: the items the wait is on and the last
+	// lines of their log, escaped; nil once there is nothing to draw.
+	Rows func(rows []string)
+	// Pick is given the items whose log may be picked, and answers the one
+	// picked, "" for every running one.
+	Pick func(items []string) string
+	// Failed is told of an item readiness waited for that failed: its error,
+	// then its last lines.
+	Failed func(lines []string)
 }
