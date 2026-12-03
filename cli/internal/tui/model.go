@@ -636,7 +636,7 @@ func (m *Model) made() *Sandbox {
 // harnesses are read here rather than when their screen is opened because the
 // run options offer them as the harness to run.
 func (m *Model) Init() tea.Cmd {
-	cmds := []tea.Cmd{textarea.Blink, probeProgramStatus(), m.loadSession(), m.refresh(), m.loadResources(), m.loadCredentialRequests(), m.loadHarnesses(), m.loadPools(), m.tick(), m.startShimmer()}
+	cmds := []tea.Cmd{textarea.Blink, probeProgramStatus(), m.loadSession(), m.refresh(), m.awaitListingChange(), m.loadResources(), m.loadCredentialRequests(), m.loadHarnesses(), m.loadPools(), m.tick(), m.startShimmer()}
 	// An attach opens on its workspace rather than on the prompt, from the row
 	// the command already has: waiting for the listing to come back would hold
 	// the attach behind a request it does not need. The listing is still read,
@@ -693,7 +693,11 @@ var listen = func(cmd tea.Cmd) tea.Cmd { return cmd }
 
 // refreshEvery is how often the listing is re-read. A sandbox's state changes
 // without anything here asking it to — it starts, it stops, an upgrade appears
-// — so the window follows the server rather than waiting to be told.
+// — so the window follows the server rather than waiting to be told. Where a
+// server streams its events, the data source decides what a beat costs: the
+// box in focus, the boxes an event marked, and a whole listing only now and
+// then (ADR 26-12-03-793); an event also wakes the window between beats
+// (awaitListingChange).
 const refreshEvery = 5 * time.Second
 
 // listingSlowAfter is how long a refresh may be out before the window says it
@@ -815,13 +819,48 @@ func (m *Model) refresh() tea.Cmd {
 	if !m.listPoll.start(m.now()) {
 		return nil
 	}
+	focus := m.listFocus()
 	return tea.Batch(
 		func() tea.Msg {
-			listing, err := m.ds.List(m.ctx)
+			listing, err := m.ds.List(m.ctx, focus)
 			return listLoadedMsg{listing: listing, err: err}
 		},
 		tick(listingSlowAfter, func(time.Time) tea.Msg { return listingSlowMsg{} }),
 	)
+}
+
+// listFocus is the box a listing reads afresh (DataSource.List): the open
+// workspace's box, or else the row under the list's cursor. It is the box
+// whose title, diff stat and ports somebody is reading, so it is the one
+// that must not wait for the data source's next whole listing.
+func (m *Model) listFocus() ListFocus {
+	if m.hasWorkspace() || m.wsOpening {
+		return ListFocus{Server: m.paneBox.Server, ID: m.paneBox.ID}
+	}
+	if s := m.list.current(); s != nil {
+		return ListFocus{Server: s.Server, ID: s.ID}
+	}
+	return ListFocus{}
+}
+
+// awaitListingChange waits for the data source to say the listing moved — an
+// event on a server's stream — and reads it then, rather than on the next
+// beat. It is a listener (listen): it waits by design, and is set again each
+// time it fires. A data source with nothing to tell it waits on the beat.
+func (m *Model) awaitListingChange() tea.Cmd {
+	changed := m.ds.ListingChanged()
+	if changed == nil {
+		return nil
+	}
+	ctx := m.ctx
+	return listen(func() tea.Msg {
+		select {
+		case <-changed:
+			return listingChangedMsg{}
+		case <-ctx.Done():
+			return nil
+		}
+	})
 }
 
 // loadResources rides the same beat as refresh but is its own command, so a
@@ -861,6 +900,10 @@ type resourcesLoadedMsg struct {
 }
 
 type tickMsg struct{}
+
+// listingChangedMsg is the data source saying the listing has moved since it
+// was read (awaitListingChange).
+type listingChangedMsg struct{}
 
 // listingSlowMsg comes due listingSlowAfter after a refresh went out, and says
 // nothing on its own: whether the refresh is still out is what decides.
@@ -1234,6 +1277,11 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	case renewalSkippedMsg:
 		delete(m.renewing, msg.requestID)
 		return nil
+
+	case listingChangedMsg:
+		// One read however many events woke it: refresh is one at a time,
+		// and a change while one is out asks for exactly one more.
+		return tea.Batch(m.refresh(), m.awaitListingChange())
 
 	case tickMsg:
 		cmds := []tea.Cmd{m.reread(), m.tick()}

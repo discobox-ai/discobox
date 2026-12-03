@@ -1217,6 +1217,13 @@ type Addresses struct {
 // has stopped — so the workspace never has to know its concrete id.
 const ExecPrimary = "primary"
 
+// ListFocus names the one box List reads afresh: the box the window is
+// looking at, on the server Sandbox.Server names.
+type ListFocus struct {
+	Server string
+	ID     string
+}
+
 // Listing is what one refresh of the list found: the discoboxes, and the
 // servers that were asked and did not answer, whose discoboxes are missing
 // from it rather than gone (ADR 0116 §4). The primary is one of those servers:
@@ -2176,7 +2183,19 @@ type DataSource interface {
 	// (ADR 0116 §4). It is polled, so it answers with what the servers have
 	// said rather than waiting on every one of them: the same rows may come
 	// back twice, and a server that is slow is listed when it answers.
-	List(ctx context.Context) (Listing, error)
+	//
+	// focus is the box the window is looking at, which is read afresh on
+	// every call however the rest is kept: what no event carries — its
+	// title, its diff stat, its ports — is current for the box on screen
+	// (ADR 26-12-03-793 §2). The zero focus reads none.
+	List(ctx context.Context, focus ListFocus) (Listing, error)
+
+	// ListingChanged is told, without content, each time the listing has
+	// moved since it was last read: a box's event arrived on a server's
+	// stream (ADR 26-12-03-793 §1). The window reads the listing then
+	// rather than on its next beat. Nil when nothing tells it, and the beat
+	// is all there is.
+	ListingChanged() <-chan struct{}
 
 	// Resources is what Discobox has on this machine and what it is using of
 	// it, polled on the same beat as List. It is separate from List because it

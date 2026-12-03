@@ -35,6 +35,7 @@ func (d *apiDataSource) BoxSettings(ctx context.Context, sandboxID string) (tui.
 // request by the same body. The harness goes by its config ID, which the
 // window holds, rather than through the selector --harness takes.
 func (d *apiDataSource) UpdateBox(ctx context.Context, sandboxID string, update tui.BoxSettingsUpdate) error {
+	defer d.changedBox(sandboxID)
 	change := sandboxChange{
 		name:            update.Name,
 		harnessConfigID: update.Harness,

@@ -37,3 +37,17 @@
   mark is set when another server's App builds its client, not when the App
   is made: the server set makes one per registered server, and marking there
   skipped the catch-all for nearly every command once any was registered.
+
+- **In the console's follow copy, an event never takes a mark away.**
+  `sandboxFollow` reads a marked box after the event that marked it, and a
+  read already in flight lands after any event that arrives meanwhile. The
+  first draft cleared a deleted box's mark, and a whole listing or the box's
+  own read answered before the delete put the row back for up to a minute;
+  a delete now drops the row and marks it, so it is read again to its 404.
+
+- **A data-source call that changes a box marks it (`changedBox`).** The
+  window reads the listing right after an action and takes that read as the
+  server's word on it (`settleArchives`, the poll's follow-up). With the
+  stream up, a listing reads only marked boxes and the focus, so an action
+  that does not mark its box draws the old row until its event lands. A new
+  verb, or any other call that writes a box, defers `d.changedBox(id)`.

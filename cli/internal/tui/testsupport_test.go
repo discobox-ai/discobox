@@ -69,6 +69,11 @@ type timerMsg struct {
 type fakeSource struct {
 	serverSources map[string]*fakeSource
 
+	// focuses is the focus each List was asked with, in order, and changed
+	// what ListingChanged hands the window: nil unless a test tells it.
+	focuses []ListFocus
+	changed chan struct{}
+
 	createdVariants       []NewHarnessVariant
 	variantErr            error
 	harnessChanges        HarnessChanges
@@ -520,9 +525,10 @@ func (f *fakeSource) SaveLastSource(_ context.Context, source string) error {
 	return nil
 }
 
-func (f *fakeSource) List(context.Context) (Listing, error) {
+func (f *fakeSource) List(_ context.Context, focus ListFocus) (Listing, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.focuses = append(f.focuses, focus)
 	if f.listErr != nil {
 		return Listing{}, f.listErr
 	}
@@ -531,6 +537,15 @@ func (f *fakeSource) List(context.Context) (Listing, error) {
 		Unreachable: append([]string(nil), f.unreachable...),
 		Listed:      maps.Clone(f.listed),
 	}, nil
+}
+
+func (f *fakeSource) ListingChanged() <-chan struct{} { return f.changed }
+
+// listFocuses is the focus of every List so far.
+func (f *fakeSource) listFocuses() []ListFocus {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]ListFocus(nil), f.focuses...)
 }
 
 func (f *fakeSource) Resources(context.Context) (Resources, error) {
