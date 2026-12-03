@@ -5185,6 +5185,9 @@ func (s *SandboxAgentProgramStatusState) UnmarshalText(data []byte) error {
 type SandboxAgentProvisionFeature struct {
 	// Whether the feature is provisioned in the background, after the sandbox is ready.
 	Async OptBool `json:"async"`
+	// When the feature became ready or failed in the run named by run. A done feature keeps its times
+	// until a later run provisions it again.
+	EndedAt OptDateTime `json:"endedAt"`
 	// Why the feature failed.
 	Error OptString `json:"error"`
 	// Where a ready feature came from. installed - this boot installed or wired some of it; adopted -
@@ -5195,11 +5198,18 @@ type SandboxAgentProvisionFeature struct {
 	Progress OptSandboxAgentProvisionProgress `json:"progress"`
 	// Why the feature is off.
 	Reason OptString `json:"reason"`
+	// The provisioning run startedAt and endedAt belong to.
+	Run OptInt `json:"run"`
+	// When the feature's first step started in the run named by run. Absent while it is pending or off,
+	// and for a feature that run found ready.
+	StartedAt OptDateTime `json:"startedAt"`
 	// Pending, provisioning, ready, failed, or off - the project turned it off, and it is not to be
 	// installed by hand.
 	State SandboxAgentProvisionFeatureState `json:"state"`
 	// The step being applied now.
 	Step OptString `json:"step"`
+	// When the step named by step started. Absent when no step is being applied.
+	StepStartedAt OptDateTime `json:"stepStartedAt"`
 	// The version the adopted copy reported.
 	Version OptString `json:"version"`
 }
@@ -5207,6 +5217,11 @@ type SandboxAgentProvisionFeature struct {
 // GetAsync returns the value of Async.
 func (s *SandboxAgentProvisionFeature) GetAsync() OptBool {
 	return s.Async
+}
+
+// GetEndedAt returns the value of EndedAt.
+func (s *SandboxAgentProvisionFeature) GetEndedAt() OptDateTime {
+	return s.EndedAt
 }
 
 // GetError returns the value of Error.
@@ -5234,6 +5249,16 @@ func (s *SandboxAgentProvisionFeature) GetReason() OptString {
 	return s.Reason
 }
 
+// GetRun returns the value of Run.
+func (s *SandboxAgentProvisionFeature) GetRun() OptInt {
+	return s.Run
+}
+
+// GetStartedAt returns the value of StartedAt.
+func (s *SandboxAgentProvisionFeature) GetStartedAt() OptDateTime {
+	return s.StartedAt
+}
+
 // GetState returns the value of State.
 func (s *SandboxAgentProvisionFeature) GetState() SandboxAgentProvisionFeatureState {
 	return s.State
@@ -5244,6 +5269,11 @@ func (s *SandboxAgentProvisionFeature) GetStep() OptString {
 	return s.Step
 }
 
+// GetStepStartedAt returns the value of StepStartedAt.
+func (s *SandboxAgentProvisionFeature) GetStepStartedAt() OptDateTime {
+	return s.StepStartedAt
+}
+
 // GetVersion returns the value of Version.
 func (s *SandboxAgentProvisionFeature) GetVersion() OptString {
 	return s.Version
@@ -5252,6 +5282,11 @@ func (s *SandboxAgentProvisionFeature) GetVersion() OptString {
 // SetAsync sets the value of Async.
 func (s *SandboxAgentProvisionFeature) SetAsync(val OptBool) {
 	s.Async = val
+}
+
+// SetEndedAt sets the value of EndedAt.
+func (s *SandboxAgentProvisionFeature) SetEndedAt(val OptDateTime) {
+	s.EndedAt = val
 }
 
 // SetError sets the value of Error.
@@ -5279,6 +5314,16 @@ func (s *SandboxAgentProvisionFeature) SetReason(val OptString) {
 	s.Reason = val
 }
 
+// SetRun sets the value of Run.
+func (s *SandboxAgentProvisionFeature) SetRun(val OptInt) {
+	s.Run = val
+}
+
+// SetStartedAt sets the value of StartedAt.
+func (s *SandboxAgentProvisionFeature) SetStartedAt(val OptDateTime) {
+	s.StartedAt = val
+}
+
 // SetState sets the value of State.
 func (s *SandboxAgentProvisionFeature) SetState(val SandboxAgentProvisionFeatureState) {
 	s.State = val
@@ -5287,6 +5332,11 @@ func (s *SandboxAgentProvisionFeature) SetState(val SandboxAgentProvisionFeature
 // SetStep sets the value of Step.
 func (s *SandboxAgentProvisionFeature) SetStep(val OptString) {
 	s.Step = val
+}
+
+// SetStepStartedAt sets the value of StepStartedAt.
+func (s *SandboxAgentProvisionFeature) SetStepStartedAt(val OptDateTime) {
+	s.StepStartedAt = val
 }
 
 // SetVersion sets the value of Version.
@@ -5544,6 +5594,11 @@ type SandboxAgentProvisionStatus struct {
 	// provisioning.
 	Ready bool                          `json:"ready"`
 	Retry OptSandboxAgentProvisionRetry `json:"retry"`
+	// The number of the provisioning run this reports. Every line the run writes to a feature's log
+	// carries it. Absent from a sandbox that numbers none.
+	Run OptInt `json:"run"`
+	// When that run started.
+	RunStartedAt OptDateTime `json:"runStartedAt"`
 	// Pending - not started; provisioning - a feature is still being provisioned; ready - every feature
 	// is; failed - all are done, and one failed or readiness did.
 	State     SandboxAgentProvisionStatusState `json:"state"`
@@ -5568,6 +5623,16 @@ func (s *SandboxAgentProvisionStatus) GetReady() bool {
 // GetRetry returns the value of Retry.
 func (s *SandboxAgentProvisionStatus) GetRetry() OptSandboxAgentProvisionRetry {
 	return s.Retry
+}
+
+// GetRun returns the value of Run.
+func (s *SandboxAgentProvisionStatus) GetRun() OptInt {
+	return s.Run
+}
+
+// GetRunStartedAt returns the value of RunStartedAt.
+func (s *SandboxAgentProvisionStatus) GetRunStartedAt() OptDateTime {
+	return s.RunStartedAt
 }
 
 // GetState returns the value of State.
@@ -5598,6 +5663,16 @@ func (s *SandboxAgentProvisionStatus) SetReady(val bool) {
 // SetRetry sets the value of Retry.
 func (s *SandboxAgentProvisionStatus) SetRetry(val OptSandboxAgentProvisionRetry) {
 	s.Retry = val
+}
+
+// SetRun sets the value of Run.
+func (s *SandboxAgentProvisionStatus) SetRun(val OptInt) {
+	s.Run = val
+}
+
+// SetRunStartedAt sets the value of RunStartedAt.
+func (s *SandboxAgentProvisionStatus) SetRunStartedAt(val OptDateTime) {
+	s.RunStartedAt = val
 }
 
 // SetState sets the value of State.
@@ -9751,6 +9826,20 @@ type StreamSandboxExecResourcesOK struct {
 //
 // Kept to satisfy the io.Reader interface.
 func (s StreamSandboxExecResourcesOK) Read(p []byte) (n int, err error) {
+	if s.Data == nil {
+		return 0, io.EOF
+	}
+	return s.Data.Read(p)
+}
+
+type StreamSandboxProvisionLogsOK struct {
+	Data io.Reader
+}
+
+// Read reads data from the Data reader.
+//
+// Kept to satisfy the io.Reader interface.
+func (s StreamSandboxProvisionLogsOK) Read(p []byte) (n int, err error) {
 	if s.Data == nil {
 		return 0, io.EOF
 	}

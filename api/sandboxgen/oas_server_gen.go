@@ -377,6 +377,29 @@ type Handler interface {
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/execs/{execId}/resources/stream
 	StreamSandboxExecResources(ctx context.Context, params StreamSandboxExecResourcesParams) (StreamSandboxExecResourcesOK, error)
+	// StreamSandboxProvisionLogs implements stream-sandbox-provision-logs operation.
+	//
+	// Streams the sandbox's provisioning log as server-sent events, every item's or the named items',
+	// their lines merged in time order. The first event is a status event, the sandbox's provisioning as
+	// it stands (a SandboxAgentProvisionStatus). Each line event's data is one line of an item's log -
+	// item, the feature it is of; time, when the sandbox read it; run, the provisioning run it belongs
+	// to; step, the step that wrote it; stream, stdout, stderr, or agent for a line the sandbox wrote
+	// itself (where a run or a step starts, and how a step ended); and text. A line written before the
+	// sandbox stamped its logs has only item and text. Without follow the stream ends once the lines
+	// asked for are sent. With follow it stays open, sending each new line as it is written and a status
+	// event each time the provisioning changes, until the client leaves; it does not end when
+	// provisioning does.
+	// The sandbox keeps each item's current log and the one before it. Before a line leaves the sandbox,
+	// the values of URL query parameters named like a credential (token, sig, signature, key, secret,
+	// password, auth, and their common spellings) and a URL's password are replaced with REDACTED. That
+	// is best effort: a credential printed any other way is served as it was, so the log is not safe to
+	// share.
+	// It is answered on a running sandbox whether or not it is ready, and conflicts when the sandbox is
+	// not running, which this never starts: starting it would begin a new run. Its last reported
+	// provisioning is in its status.
+	//
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/provision/logs
+	StreamSandboxProvisionLogs(ctx context.Context, params StreamSandboxProvisionLogsParams) (StreamSandboxProvisionLogsOK, error)
 	// UpdateSandboxAgentMeta implements update-sandbox-agent-meta operation.
 	//
 	// Applies a change to the sandbox's meta file, ~/.discobox/meta.json under the sandbox user's home,

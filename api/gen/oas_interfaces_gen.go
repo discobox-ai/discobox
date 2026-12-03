@@ -637,6 +637,10 @@ type StreamSandboxExecResourcesRes interface {
 	streamSandboxExecResourcesRes()
 }
 
+type StreamSandboxProvisionLogsRes interface {
+	streamSandboxProvisionLogsRes()
+}
+
 type SuspendSandboxRes interface {
 	suspendSandboxRes()
 }

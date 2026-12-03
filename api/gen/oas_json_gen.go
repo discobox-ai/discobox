@@ -39515,18 +39515,46 @@ func (s *SandboxAgentProvisionFeature) encodeFields(e *jx.Encoder) {
 			s.Progress.Encode(e)
 		}
 	}
+	{
+		if s.StartedAt.Set {
+			e.FieldStart("startedAt")
+			s.StartedAt.Encode(e, json.EncodeDateTime)
+		}
+	}
+	{
+		if s.EndedAt.Set {
+			e.FieldStart("endedAt")
+			s.EndedAt.Encode(e, json.EncodeDateTime)
+		}
+	}
+	{
+		if s.StepStartedAt.Set {
+			e.FieldStart("stepStartedAt")
+			s.StepStartedAt.Encode(e, json.EncodeDateTime)
+		}
+	}
+	{
+		if s.Run.Set {
+			e.FieldStart("run")
+			s.Run.Encode(e)
+		}
+	}
 }
 
-var jsonFieldsNameOfSandboxAgentProvisionFeature = [9]string{
-	0: "state",
-	1: "how",
-	2: "version",
-	3: "async",
-	4: "step",
-	5: "log",
-	6: "reason",
-	7: "error",
-	8: "progress",
+var jsonFieldsNameOfSandboxAgentProvisionFeature = [13]string{
+	0:  "state",
+	1:  "how",
+	2:  "version",
+	3:  "async",
+	4:  "step",
+	5:  "log",
+	6:  "reason",
+	7:  "error",
+	8:  "progress",
+	9:  "startedAt",
+	10: "endedAt",
+	11: "stepStartedAt",
+	12: "run",
 }
 
 // Decode decodes SandboxAgentProvisionFeature from json.
@@ -39627,6 +39655,46 @@ func (s *SandboxAgentProvisionFeature) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"progress\"")
+			}
+		case "startedAt":
+			if err := func() error {
+				s.StartedAt.Reset()
+				if err := s.StartedAt.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"startedAt\"")
+			}
+		case "endedAt":
+			if err := func() error {
+				s.EndedAt.Reset()
+				if err := s.EndedAt.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"endedAt\"")
+			}
+		case "stepStartedAt":
+			if err := func() error {
+				s.StepStartedAt.Reset()
+				if err := s.StepStartedAt.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"stepStartedAt\"")
+			}
+		case "run":
+			if err := func() error {
+				s.Run.Reset()
+				if err := s.Run.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"run\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)
@@ -40088,15 +40156,29 @@ func (s *SandboxAgentProvisionStatus) encodeFields(e *jx.Encoder) {
 		e.FieldStart("features")
 		s.Features.Encode(e)
 	}
+	{
+		if s.Run.Set {
+			e.FieldStart("run")
+			s.Run.Encode(e)
+		}
+	}
+	{
+		if s.RunStartedAt.Set {
+			e.FieldStart("runStartedAt")
+			s.RunStartedAt.Encode(e, json.EncodeDateTime)
+		}
+	}
 }
 
-var jsonFieldsNameOfSandboxAgentProvisionStatus = [6]string{
+var jsonFieldsNameOfSandboxAgentProvisionStatus = [8]string{
 	0: "state",
 	1: "ready",
 	2: "error",
 	3: "updatedAt",
 	4: "retry",
 	5: "features",
+	6: "run",
+	7: "runStartedAt",
 }
 
 // Decode decodes SandboxAgentProvisionStatus from json.
@@ -40171,6 +40253,26 @@ func (s *SandboxAgentProvisionStatus) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"features\"")
+			}
+		case "run":
+			if err := func() error {
+				s.Run.Reset()
+				if err := s.Run.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"run\"")
+			}
+		case "runStartedAt":
+			if err := func() error {
+				s.RunStartedAt.Reset()
+				if err := s.RunStartedAt.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"runStartedAt\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)

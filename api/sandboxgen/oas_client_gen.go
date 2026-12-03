@@ -396,6 +396,29 @@ type Invoker interface {
 	//
 	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/execs/{execId}/resources/stream
 	StreamSandboxExecResources(ctx context.Context, params StreamSandboxExecResourcesParams) (StreamSandboxExecResourcesOK, error)
+	// StreamSandboxProvisionLogs invokes stream-sandbox-provision-logs operation.
+	//
+	// Streams the sandbox's provisioning log as server-sent events, every item's or the named items',
+	// their lines merged in time order. The first event is a status event, the sandbox's provisioning as
+	// it stands (a SandboxAgentProvisionStatus). Each line event's data is one line of an item's log -
+	// item, the feature it is of; time, when the sandbox read it; run, the provisioning run it belongs
+	// to; step, the step that wrote it; stream, stdout, stderr, or agent for a line the sandbox wrote
+	// itself (where a run or a step starts, and how a step ended); and text. A line written before the
+	// sandbox stamped its logs has only item and text. Without follow the stream ends once the lines
+	// asked for are sent. With follow it stays open, sending each new line as it is written and a status
+	// event each time the provisioning changes, until the client leaves; it does not end when
+	// provisioning does.
+	// The sandbox keeps each item's current log and the one before it. Before a line leaves the sandbox,
+	// the values of URL query parameters named like a credential (token, sig, signature, key, secret,
+	// password, auth, and their common spellings) and a URL's password are replaced with REDACTED. That
+	// is best effort: a credential printed any other way is served as it was, so the log is not safe to
+	// share.
+	// It is answered on a running sandbox whether or not it is ready, and conflicts when the sandbox is
+	// not running, which this never starts: starting it would begin a new run. Its last reported
+	// provisioning is in its status.
+	//
+	// GET /api/projects/{projectId}/sandboxes/{sandboxId}/provision/logs
+	StreamSandboxProvisionLogs(ctx context.Context, params StreamSandboxProvisionLogsParams) (StreamSandboxProvisionLogsOK, error)
 	// UpdateSandboxAgentMeta invokes update-sandbox-agent-meta operation.
 	//
 	// Applies a change to the sandbox's meta file, ~/.discobox/meta.json under the sandbox user's home,
@@ -6855,6 +6878,216 @@ func (c *Client) sendStreamSandboxExecResources(ctx context.Context, params Stre
 
 	stage = "DecodeResponse"
 	result, err := decodeStreamSandboxExecResourcesResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// StreamSandboxProvisionLogs invokes stream-sandbox-provision-logs operation.
+//
+// Streams the sandbox's provisioning log as server-sent events, every item's or the named items',
+// their lines merged in time order. The first event is a status event, the sandbox's provisioning as
+// it stands (a SandboxAgentProvisionStatus). Each line event's data is one line of an item's log -
+// item, the feature it is of; time, when the sandbox read it; run, the provisioning run it belongs
+// to; step, the step that wrote it; stream, stdout, stderr, or agent for a line the sandbox wrote
+// itself (where a run or a step starts, and how a step ended); and text. A line written before the
+// sandbox stamped its logs has only item and text. Without follow the stream ends once the lines
+// asked for are sent. With follow it stays open, sending each new line as it is written and a status
+// event each time the provisioning changes, until the client leaves; it does not end when
+// provisioning does.
+// The sandbox keeps each item's current log and the one before it. Before a line leaves the sandbox,
+// the values of URL query parameters named like a credential (token, sig, signature, key, secret,
+// password, auth, and their common spellings) and a URL's password are replaced with REDACTED. That
+// is best effort: a credential printed any other way is served as it was, so the log is not safe to
+// share.
+// It is answered on a running sandbox whether or not it is ready, and conflicts when the sandbox is
+// not running, which this never starts: starting it would begin a new run. Its last reported
+// provisioning is in its status.
+//
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/provision/logs
+func (c *Client) StreamSandboxProvisionLogs(ctx context.Context, params StreamSandboxProvisionLogsParams) (StreamSandboxProvisionLogsOK, error) {
+	res, err := c.sendStreamSandboxProvisionLogs(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendStreamSandboxProvisionLogs(ctx context.Context, params StreamSandboxProvisionLogsParams) (res StreamSandboxProvisionLogsOK, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("stream-sandbox-provision-logs"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/provision/logs"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, StreamSandboxProvisionLogsOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [5]string
+	pathParts[0] = "/api/projects/"
+	{
+		// Encode "projectId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "projectId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.ProjectId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/sandboxes/"
+	{
+		// Encode "sandboxId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "sandboxId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.StringToString(params.SandboxId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[3] = encoded
+	}
+	pathParts[4] = "/provision/logs"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeQueryParams"
+	q := uri.NewQueryEncoder()
+	{
+		// Encode "item" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "item",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if params.Item != nil {
+				return e.EncodeArray(func(e uri.Encoder) error {
+					for i, item := range params.Item {
+						if err := func() error {
+							return e.EncodeValue(conv.StringToString(item))
+						}(); err != nil {
+							return errors.Wrapf(err, "[%d]", i)
+						}
+					}
+					return nil
+				})
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "tail" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "tail",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Tail.Get(); ok {
+				return e.EncodeValue(conv.IntToString(val))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "run" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "run",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Run.Get(); ok {
+				return e.EncodeValue(conv.IntToString(val))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "follow" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "follow",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Follow.Get(); ok {
+				return e.EncodeValue(conv.BoolToString(val))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	u.RawQuery = q.Values().Encode()
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer body.Close()
+
+	stage = "DecodeResponse"
+	result, err := decodeStreamSandboxProvisionLogsResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}

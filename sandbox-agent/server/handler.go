@@ -69,6 +69,11 @@ type handler struct {
 	sourceConverger *sourceconverge.Converger
 	// provision is the box's provisioning this boot; nil reports none.
 	provision *provision.Tracker
+	// provisionLogs is where its features' logs are.
+	provisionLogs string
+	// provisionLogPoll is how often a followed provisioning log is read
+	// for new lines and the document for a change; zero is a quarter second.
+	provisionLogPoll time.Duration
 	// files is the files API (ADR 26-10-22-499), nil when its helper cannot
 	// be found.
 	files *files.Service
@@ -1378,6 +1383,10 @@ func sandboxAgentProvisionStatus(status provisionspec.Status) sandboxapi.Sandbox
 	if status.Error != "" {
 		out.Error = sandboxapi.NewOptString(status.Error)
 	}
+	if status.Run > 0 {
+		out.Run = sandboxapi.NewOptInt(status.Run)
+		out.RunStartedAt = sandboxapi.NewOptDateTime(status.RunStartedAt)
+	}
 	if retry := status.Retry; retry != nil {
 		out.Retry = sandboxapi.NewOptSandboxAgentProvisionRetry(sandboxapi.SandboxAgentProvisionRetry{
 			Attempt: retry.Attempt,
@@ -1394,6 +1403,18 @@ func sandboxAgentProvisionStatus(status provisionspec.Status) sandboxapi.Sandbox
 			Log:     optStringNonEmpty(feature.Log),
 			Reason:  optStringNonEmpty(feature.Reason),
 			Error:   optStringNonEmpty(feature.Error),
+		}
+		if !feature.StartedAt.IsZero() {
+			item.StartedAt = sandboxapi.NewOptDateTime(feature.StartedAt)
+		}
+		if !feature.EndedAt.IsZero() {
+			item.EndedAt = sandboxapi.NewOptDateTime(feature.EndedAt)
+		}
+		if !feature.StepStartedAt.IsZero() {
+			item.StepStartedAt = sandboxapi.NewOptDateTime(feature.StepStartedAt)
+		}
+		if feature.Run > 0 {
+			item.Run = sandboxapi.NewOptInt(feature.Run)
 		}
 		if feature.How != "" {
 			item.How = sandboxapi.NewOptSandboxAgentProvisionFeatureHow(sandboxapi.SandboxAgentProvisionFeatureHow(feature.How))
