@@ -894,6 +894,19 @@ set `pprofListen` in `server.yaml`: the environment variable does not reach a
 server the CLI launches as a systemd user unit, which takes only the variables
 the CLI forwards.
 
+A server's output is kept in `<stateDir>/server.log` (`endpoint.ServerLogPath`),
+which `discobox admin server logs` reads back. Its size is checked when a launch
+opens it: past 8 MiB it is rotated once to `server.log.1`, so one long-running
+process can take it past the limit until its next start. The CLI writes it for a
+server it autolaunches; the dev loop writes it too: `.wnb.yaml` starts the
+server through `discobox-dev-server` (`internal/cmd`), which copies the output
+to the terminal and the log and exits with the server's status. It loads the env
+file the server loads before resolving the path, so a `DISCOBOX_STATE_DIR` set
+in `.env` moves the log too. Each start appends a `=== discobox server launch`
+banner, with the pid and commit under `task dev`, and the dev loop closes each
+run with a `=== discobox server exit` line, so a dev server's history survives
+scrollback and hot-reload restarts. The path is printed on every start.
+
 ## Intent and Reconcile Flow
 
 ```mermaid

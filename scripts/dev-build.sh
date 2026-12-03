@@ -27,6 +27,10 @@ exe=$(go env GOEXE)
 (cd cli && go build -o "../$stage/discobox$exe" ./cmd/discobox)
 if [ "$mode" = server ]; then
 	(cd server && go build -gcflags="all=-N -l" -o "../$stage/discobox-server$exe" ./cmd/discobox-server)
+	# The run step .wnb.yaml starts the server through, which keeps its output
+	# in the server log. Built and published here, beside the server, because
+	# this is where a running binary is replaced safely on Windows.
+	go build -o "$stage/discobox-dev-server$exe" ./internal/cmd/discobox-dev-server
 	# Signing must finish before publication (a no-op off macOS).
 	go tool task sign "SIGN_BINARY=$stage/discobox-server$exe"
 fi
@@ -70,5 +74,6 @@ publish() {
 # replacing a running binary. Neither path copies bytes into the live output.
 publish "discobox$exe"
 if [ "$mode" = server ]; then
+	publish "discobox-dev-server$exe"
 	publish "discobox-server$exe"
 fi
