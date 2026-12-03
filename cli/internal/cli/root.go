@@ -269,12 +269,13 @@ See "%[1]s run --help" for everything run takes.`, name),
 	_ = cmd.PersistentFlags().MarkHidden("iroh-log")
 	// Long form only: -p is run's prompt, and a persistent -p here would be
 	// run's too.
-	cmd.PersistentFlags().StringVar(&app.projectID, "project", envOrDefault("DISCOBOX_PROJECT", defaultProjectAlias), "Project ID for this invocation; use default for the user's default project")
-	// Advanced: everything a project is for lives under `discobox admin`, and a
-	// user with one project — which is everyone until they make a second —
-	// gains nothing from a flag on every command's help. It keeps working for
-	// the scripts and the launcher that pass it; it just stops being offered.
-	_ = cmd.PersistentFlags().MarkHidden("project")
+	// The supported way for a program to pick the project per call: a host
+	// tool that drives the CLI passes it on each invocation, so help and the
+	// CLI reference offer it.
+	cmd.PersistentFlags().StringVar(&app.projectID, "project", envOrDefault("DISCOBOX_PROJECT", defaultProjectAlias), "run against the project with this `ID`; defaults to DISCOBOX_PROJECT, and to \"default\", your default project, when that is unset")
+	// Its default is said in words: one taken from DISCOBOX_PROJECT is this
+	// shell's, and would differ between help and the CLI reference.
+	cmd.PersistentFlags().Lookup("project").DefValue = ""
 	// Not a chdir: nothing about this invocation's working directory changes.
 	cmd.PersistentFlags().StringVar(&app.token, "token", os.Getenv("DISCOBOX_TOKEN"), "bearer `TOKEN` for API requests")
 	// A default taken from DISCOBOX_TOKEN is a credential, never printed.
