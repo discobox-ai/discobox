@@ -98,6 +98,12 @@ func (h *Handler) ReprovisionSandbox(context.Context, serverapi.ReprovisionSandb
 	return sandboxAgentRuntimeNotImplemented(), nil
 }
 
+// StreamSandboxProvisionLogs is forwarded to the sandbox's agent by the
+// reverse proxy, which answers it.
+func (h *Handler) StreamSandboxProvisionLogs(context.Context, serverapi.StreamSandboxProvisionLogsParams) (serverapi.StreamSandboxProvisionLogsRes, error) {
+	return sandboxAgentRuntimeNotImplemented(), nil
+}
+
 func (h *Handler) SendSandboxExecInput(context.Context, *serverapi.SandboxExecInputBody, serverapi.SendSandboxExecInputParams) (serverapi.SendSandboxExecInputRes, error) {
 	return sandboxAgentRuntimeNotImplemented(), nil
 }
