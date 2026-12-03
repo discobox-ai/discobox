@@ -60,3 +60,12 @@
   lock.** It is their sum plus a download margin. A new wait under the lock,
   or a longer timeout, goes into it too, or the second of two concurrent first
   runs is told to kill a holder doing its job.
+- **Never treat the lock wait's progress phase as one-shot.** A consumer of
+  `OnProgress` must not close a channel on it, nor expect exactly one unless
+  the holder wrote its record before the wait began and neither lets go nor
+  exits during it. The wait reports again whenever its description of the
+  holder changes, and that changes under one holder: `filelock.TryAcquire`
+  locks before it writes the record and `filelock.Lock.Release` clears it
+  before it unlocks, so a poll in either gap reports an unnamed holder, and a
+  record whose pid exited or was reused stops being trusted. A test that
+  closed a channel on the phase panicked (#2019).
