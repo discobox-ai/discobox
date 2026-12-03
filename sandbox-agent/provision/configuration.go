@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -254,7 +253,7 @@ func (r *Runner) configure(ctx context.Context, plan *featurePlan) ([]Outcome, e
 	return outcomes, nil
 }
 
-func (r *Runner) configurationInPlace(ctx context.Context, out io.Writer, plan *featurePlan, step provisionspec.Step) (bool, error) {
+func (r *Runner) configurationInPlace(ctx context.Context, out Output, plan *featurePlan, step provisionspec.Step) (bool, error) {
 	feature := plan.feature
 	if step.Run != "" {
 		return r.check(ctx, out, plan, step.Check)

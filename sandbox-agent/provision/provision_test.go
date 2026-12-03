@@ -47,11 +47,11 @@ func newBox(t *testing.T) *box {
 		Root:     b.root,
 		Records:  Records{Dir: filepath.Join(b.root, "opt/discobox/provision")},
 		Platform: ubuntu,
-		Command: func(ctx context.Context, out io.Writer, dir string, env []string, name string, args ...string) error {
+		Command: func(ctx context.Context, out Output, dir string, env []string, name string, args ...string) error {
 			switch name {
 			case "dpkg-query":
 				if b.packages[args[len(args)-1]] {
-					_, err := io.WriteString(out, "install ok installed\t1.0\n")
+					_, err := io.WriteString(out.Stdout, "install ok installed\t1.0\n")
 					return err
 				}
 				return errors.New("package missing")
@@ -249,7 +249,7 @@ func TestEnvProfileIsSourceable(t *testing.T) {
 	}
 	out := filepath.Join(t.TempDir(), "out")
 	b := newBox(t)
-	err := b.runner.command(context.Background(), os.Stderr, "/", []string{"PATH=/b:/usr/bin:/bin"}, "/bin/sh", "-c", `. "$1"; . "$1"; printf '%s|%s' "$A" "$PATH" > "$2"`, "sh", path, out)
+	err := b.runner.command(context.Background(), outputTo(os.Stderr), "/", []string{"PATH=/b:/usr/bin:/bin"}, "/bin/sh", "-c", `. "$1"; . "$1"; printf '%s|%s' "$A" "$PATH" > "$2"`, "sh", path, out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -533,7 +533,9 @@ steps:
 	if b.read("opt/tool") != "old" {
 		t.Error("a mismatched download replaced the file")
 	}
+	// opt/discobox holds the box's records, the run's number among them.
 	entries, _ := os.ReadDir(filepath.Join(b.root, "opt"))
+	entries = slices.DeleteFunc(entries, func(entry os.DirEntry) bool { return entry.Name() == "discobox" })
 	if len(entries) != 1 {
 		t.Errorf("left behind: %v", entries)
 	}

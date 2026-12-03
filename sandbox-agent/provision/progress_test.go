@@ -243,7 +243,7 @@ steps:
 func TestAPackagesStepHasAptReportItsProgress(t *testing.T) {
 	b, _, _ := progressBox(t)
 	var ran []string
-	b.runner.Command = func(_ context.Context, _ io.Writer, _ string, env []string, name string, args ...string) error {
+	b.runner.Command = func(_ context.Context, _ Output, _ string, env []string, name string, args ...string) error {
 		switch name {
 		case "dpkg-query":
 			return fmt.Errorf("package missing")

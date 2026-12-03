@@ -2,7 +2,6 @@ package provision
 
 import (
 	"context"
-	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,7 +18,7 @@ func TestDockerProxyInstalledBeforeSocketSetup(t *testing.T) {
 	tracker := b.tracked()
 	b.runner.Booted = true
 	observed := false
-	b.runner.Command = func(_ context.Context, _ io.Writer, _ string, _ []string, name string, args ...string) error {
+	b.runner.Command = func(_ context.Context, _ Output, _ string, _ []string, name string, args ...string) error {
 		for _, arg := range append([]string{name}, args...) {
 			if filepath.Base(arg) != "socket-activation.sh" {
 				continue
