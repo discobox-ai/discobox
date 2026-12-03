@@ -584,6 +584,17 @@ type Result struct {
 	// BodyPlaces are the body places a value was substituted at; the request
 	// body was rewritten.
 	BodyPlaces []string
+	// Echoes are the forms in which what was swapped in may come back: each
+	// value as itself, as the inside of a JSON string, and in the encodings
+	// a raw value is watched for, and each base64 token the swap re-encoded
+	// with a value inside; and for a query swap, what it wrote (the spliced
+	// value and the stretch it rewrote, eachQueryValue), since the splice
+	// keeps the client's spelling of the rest. Whatever keeps a record of
+	// what the upstream sends back on this exchange keeps them out of it (an
+	// upgraded connection's capture, StreamSession.Redact): an upstream may
+	// repeat what it was sent. They are the credential, and are never
+	// written anywhere.
+	Echoes [][]byte
 }
 
 // Swapped reports whether any value in the request was substituted.
@@ -653,13 +664,19 @@ func (s *Swapper) Apply(ctx context.Context, req *http.Request, clientID string,
 	}
 	var res Result
 
-	res.Headers, res.QueryParams, _ = eachValue(req, func(value string) (string, bool) {
+	var written []string
+	res.Headers, res.QueryParams, _, written = eachValue(req, func(value string) (string, bool) {
 		return s.swapValue(ctx, st, clientID, at, value, &res)
 	})
-	if swapped, ok := s.applyBody(ctx, st, clientID, at, body, &res, nil); ok {
+	var values []string
+	if swapped, ok := s.applyBody(ctx, st, clientID, at, body, &res, &values); ok {
 		req.Body = io.NopCloser(bytes.NewReader(swapped))
 		req.ContentLength = int64(len(swapped))
 		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(swapped)), nil }
+		noteEchoes(&res, values, nil)
+	}
+	for _, form := range written {
+		addEcho(&res, form)
 	}
 
 	dedupe(&res.Headers)
@@ -701,7 +718,7 @@ func (s *Swapper) Match(req *http.Request, clientID string) ([]string, error) {
 		})
 		return "", false
 	}
-	_, _, pairs := eachValue(req, collect)
+	_, _, pairs, _ := eachValue(req, collect)
 	// carries reports whether text holds one of the client's sentinels,
 	// without counting it as found.
 	carries := func(text ...string) bool {
@@ -750,7 +767,7 @@ var ErrQueryNameSentinel = errors.New("the query carries a credential's sentinel
 // is authorized and what is substituted cannot come apart. ApplyPrevious scans
 // a subset of it — headers only, from its own loop, because a request whose
 // query was swapped is never retried at all.
-func eachValue(req *http.Request, visit func(value string) (string, bool)) (headers, params []string, pairs []formPair) {
+func eachValue(req *http.Request, visit func(value string) (string, bool)) (headers, params []string, pairs []formPair, written []string) {
 	for name, values := range req.Header {
 		for i, value := range values {
 			swapped, ok := visit(value)
@@ -762,9 +779,9 @@ func eachValue(req *http.Request, visit func(value string) (string, bool)) (head
 		}
 	}
 	if req.URL != nil && req.URL.RawQuery != "" {
-		req.URL.RawQuery, params, pairs = eachQueryValue(req.URL.RawQuery, visit)
+		req.URL.RawQuery, params, pairs, written = eachQueryValue(req.URL.RawQuery, visit)
 	}
-	return headers, params, pairs
+	return headers, params, pairs, written
 }
 
 // eachQueryValue calls visit with the decoded value of every parameter in
@@ -774,8 +791,11 @@ func eachValue(req *http.Request, visit func(value string) (string, bool)) (head
 // for the swapped values, as a form body place keeps its body. The query is
 // read as a form body is (formPairs), and every non-empty pair is returned in
 // pairs; a parameter that cannot be read is not visited, and is sent as it
-// is, for Match to refuse when it carries a sentinel.
-func eachQueryValue(rawQuery string, visit func(value string) (string, bool)) (query string, params []string, pairs []formPair) {
+// is, for Match to refuse when it carries a sentinel. written is, for each
+// value it changed, the value as written into the query and the stretch the
+// splice rewrote: the spelling an upstream repeating its URL sends back, which
+// keeps bytes the client chose and so is no re-encoding of the value.
+func eachQueryValue(rawQuery string, visit func(value string) (string, bool)) (query string, params []string, pairs []formPair, written []string) {
 	var out strings.Builder
 	last := 0
 	for _, p := range formPairs(rawQuery) {
@@ -790,13 +810,15 @@ func eachQueryValue(rawQuery string, visit func(value string) (string, bool)) (q
 		if !ok {
 			continue
 		}
+		spliced, stretch := spliceQueryValue(p.rawValue, p.value, swapped)
 		out.WriteString(rawQuery[last:p.start])
-		out.WriteString(spliceQueryValue(p.rawValue, p.value, swapped))
+		out.WriteString(spliced)
 		last = p.end
 		params = append(params, p.name)
+		written = append(written, spliced, stretch)
 	}
 	out.WriteString(rawQuery[last:])
-	return out.String(), params, pairs
+	return out.String(), params, pairs, written
 }
 
 // spliceQueryValue is rawValue, the written form of the query value value,
@@ -808,8 +830,9 @@ func eachQueryValue(rawQuery string, visit func(value string) (string, bool)) (q
 // which it meant. The stretch is written with escapeQueryValue. In a value
 // holding two sentinels the bytes between them are inside the stretch, so a
 // "+" there goes out as "%20": the scan reports no spans to splice apart, and
-// such a value is rare enough to state rather than handle.
-func spliceQueryValue(rawValue, value, swapped string) string {
+// such a value is rare enough to state rather than handle. stretch is what it
+// wrote in place of the bytes the swap changed.
+func spliceQueryValue(rawValue, value, swapped string) (spliced, stretch string) {
 	// at[i] is where value's byte i starts in rawValue; at[len(value)] is
 	// its end. rawValue unescapes (formPairs read it), so each decoded byte
 	// is one written byte or a three-byte escape.
@@ -829,7 +852,8 @@ func spliceQueryValue(rawValue, value, swapped string) string {
 	for suffix < len(value)-prefix && suffix < len(swapped)-prefix && value[len(value)-1-suffix] == swapped[len(swapped)-1-suffix] {
 		suffix++
 	}
-	return rawValue[:at[prefix]] + escapeQueryValue(swapped[prefix:len(swapped)-suffix]) + rawValue[at[len(value)-suffix]:]
+	stretch = escapeQueryValue(swapped[prefix : len(swapped)-suffix])
+	return rawValue[:at[prefix]] + stretch + rawValue[at[len(value)-suffix]:], stretch
 }
 
 // escapeQueryValue percent-encodes swapped bytes of a query value so that
@@ -841,13 +865,50 @@ func escapeQueryValue(value string) string {
 }
 
 func (s *Swapper) swapValue(ctx context.Context, st *settings, clientID string, at destination, value string, res *Result) (string, bool) {
+	var values []string
 	out := swapSentinels(value, st.sentinels[clientID], func(sentinel string) (string, bool) {
-		return s.resolve(ctx, st, clientID, sentinel, at, res)
+		resolved, ok := s.resolve(ctx, st, clientID, sentinel, at, res)
+		if ok {
+			values = append(values, resolved)
+		}
+		return resolved, ok
 	})
 	if out.encoded {
 		res.Encoded = true
 	}
+	if out.swapped {
+		noteEchoes(res, values, out.tokens)
+	}
 	return out.value, out.swapped
+}
+
+// noteEchoes adds to res.Echoes the forms values, swapped into a request,
+// may come back in: each value as itself, as the inside of a JSON string, and
+// in the encodings a raw value is watched for; and each base64 token the swap
+// re-encoded with a value inside it (an `Authorization: Basic` token, written
+// by swapEncoded), as itself and URL-escaped. A query swap adds what it wrote
+// as well (eachQueryValue), since the splice keeps bytes the client chose.
+func noteEchoes(res *Result, values, tokens []string) {
+	for _, value := range values {
+		for _, form := range rawForms(value) {
+			addEcho(res, form)
+		}
+		if quoted := encodeJSON(value); len(quoted) > 2 {
+			addEcho(res, string(quoted[1:len(quoted)-1]))
+		}
+	}
+	for _, token := range tokens {
+		addEcho(res, token)
+		addEcho(res, url.QueryEscape(token))
+		addEcho(res, url.PathEscape(token))
+	}
+}
+
+// addEcho adds form to res.Echoes once.
+func addEcho(res *Result, form string) {
+	if form != "" && !slices.ContainsFunc(res.Echoes, func(echo []byte) bool { return string(echo) == form }) {
+		res.Echoes = append(res.Echoes, []byte(form))
+	}
 }
 
 // lookupFunc returns the value to substitute for a sentinel, and whether there
@@ -862,6 +923,8 @@ type swapOutcome struct {
 	// encoded reports that at least one substitution happened inside a
 	// base64-encoded token rather than in the value's own text.
 	encoded bool
+	// tokens are the base64 tokens rewritten with a value inside.
+	tokens []string
 }
 
 // swapSentinels substitutes every sentinel in value, both where it appears
@@ -869,9 +932,10 @@ type swapOutcome struct {
 // encoded.go). Encoded tokens are handled first so a substituted real value is
 // never itself decoded and rescanned.
 func swapSentinels(value string, sentinels []string, lookup lookupFunc) swapOutcome {
-	out, encoded := swapEncoded(value, sentinels, lookup)
+	out, tokens := swapEncoded(value, sentinels, lookup)
 	out, literal := replaceSentinels(out, sentinels, lookup)
-	return swapOutcome{value: out, swapped: encoded || literal, encoded: encoded}
+	encoded := len(tokens) > 0
+	return swapOutcome{value: out, swapped: encoded || literal, encoded: encoded, tokens: tokens}
 }
 
 // replaceSentinels substitutes every resolvable sentinel appearing literally in
@@ -1141,11 +1205,13 @@ func (s *Swapper) ApplyPrevious(req *http.Request, clientID string) Result {
 	var res Result
 	for name, values := range req.Header {
 		for i, value := range values {
+			var swapped []string
 			out := swapSentinels(value, sentinels, func(sentinel string) (string, bool) {
 				prev, ok := s.previousFor(clientID, sentinel, host, now)
 				if !ok {
 					return "", false
 				}
+				swapped = append(swapped, prev.value)
 				// The retry spends the same secret the rejected attempt did, so
 				// its audit row names it too.
 				noteSwap(&res, prev.secretID)
@@ -1161,6 +1227,7 @@ func (s *Swapper) ApplyPrevious(req *http.Request, clientID string) Result {
 			if out.swapped {
 				req.Header[name][i] = out.value
 				res.Headers = append(res.Headers, http.CanonicalHeaderKey(name))
+				noteEchoes(&res, swapped, out.tokens)
 			}
 		}
 	}

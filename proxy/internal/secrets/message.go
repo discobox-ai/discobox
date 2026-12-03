@@ -160,14 +160,12 @@ func carriedSentinels(value string, all []string) []string {
 // when nothing in it changed, and what was swapped; a transient failure that
 // outlasted the window is in Result.Errors, and such a message is not sent.
 //
-// echoes are the forms of every value swapped in: the value as itself, as the
-// inside of a JSON string, and in the encodings a raw value is watched for.
-// The connection's capture keeps them out of what the origin sends back,
-// which may repeat what it was sent (ADR 26-11-06-442 §4); they are never
-// written anywhere.
-func (s *Swapper) ApplyMessage(ctx context.Context, clientID, host, path string, uses MessageUses, retryUntil time.Time) (out []byte, res Result, echoes [][]byte) {
+// Result.Echoes holds the forms of every value swapped in, which the
+// connection's capture keeps out of what the origin sends back (ADR
+// 26-11-06-442 §4).
+func (s *Swapper) ApplyMessage(ctx context.Context, clientID, host, path string, uses MessageUses, retryUntil time.Time) (out []byte, res Result) {
 	if uses.Empty() || !s.Active(clientID) {
-		return nil, res, nil
+		return nil, res
 	}
 	st := s.settings.Load()
 	at := destination{host: extractHost(host), path: path, retryUntil: retryUntil}
@@ -176,18 +174,10 @@ func (s *Swapper) ApplyMessage(ctx context.Context, clientID, host, path string,
 	dedupe(&res.SecretIDs)
 	dedupe(&res.Sentinels)
 	if !changed || len(res.Errors) > 0 {
-		return nil, res, nil
+		return nil, res
 	}
-	for _, value := range values {
-		forms := rawForms(value)
-		if quoted := encodeJSON(value); len(quoted) > 2 {
-			forms = append(forms, string(quoted[1:len(quoted)-1]))
-		}
-		for _, form := range forms {
-			echoes = append(echoes, []byte(form))
-		}
-	}
-	return out, res, echoes
+	noteEchoes(&res, values, nil)
+	return out, res
 }
 
 // Revision moves each time Reconfigure installs a configuration. A message

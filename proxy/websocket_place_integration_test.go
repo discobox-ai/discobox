@@ -181,11 +181,13 @@ type wsOrigin struct {
 	// until stop is closed.
 	stall, stop chan struct{}
 
-	mu       sync.Mutex
-	offered  []string
-	frames   chan wsFrame
-	conn     net.Conn
-	upgrades int
+	mu      sync.Mutex
+	offered []string
+	// handshakes are the upgrade requests the origin answered.
+	handshakes []*http.Request
+	frames     chan wsFrame
+	conn       net.Conn
+	upgrades   int
 }
 
 func newWSOrigin() *wsOrigin {
@@ -197,6 +199,7 @@ func newWSOrigin() *wsOrigin {
 		}
 		o.mu.Lock()
 		o.offered = append(o.offered, r.Header.Get("Sec-WebSocket-Extensions"))
+		o.handshakes = append(o.handshakes, r.Clone(context.Background()))
 		o.conn = conn
 		o.upgrades++
 		o.mu.Unlock()
@@ -310,14 +313,23 @@ type wsClient struct {
 // dial upgrades to host, offering extensions.
 func (p *wsProxy) dial(ctx context.Context, t *testing.T, host, extensions string) *wsClient {
 	t.Helper()
+	header := ""
+	if extensions != "" {
+		header = "Sec-WebSocket-Extensions: " + extensions + "\r\n"
+	}
+	return p.dialTarget(ctx, t, host, "/?v=10&encoding=json", header)
+}
+
+// dialTarget upgrades to target on host, its request carrying the header
+// lines header (each ending in CRLF) besides the handshake's own.
+func (p *wsProxy) dialTarget(ctx context.Context, t *testing.T, host, target, header string) *wsClient {
+	t.Helper()
 	conn := dialProxyMTLS(ctx, t, p.addr, p.client)
 	t.Cleanup(func() { _ = conn.Close() })
 	port := p.origin.Listener.Addr().(*net.TCPAddr).Port
 	authority := net.JoinHostPort(host, strconv.Itoa(port))
-	request := fmt.Sprintf("GET http://%s/?v=10&encoding=json HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n", authority, authority)
-	if extensions != "" {
-		request += "Sec-WebSocket-Extensions: " + extensions + "\r\n"
-	}
+	request := fmt.Sprintf("GET http://%s%s HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n", authority, target, authority)
+	request += header
 	if _, err := io.WriteString(conn, request+"\r\n"); err != nil {
 		t.Fatal(err)
 	}

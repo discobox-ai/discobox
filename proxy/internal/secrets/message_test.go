@@ -73,7 +73,7 @@ func TestApplyMessageSwapsAtEachPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out, res, echoes := sw.ApplyMessage(context.Background(), "sandbox-1", "gateway.discord.gg:443", "/", uses, time.Now().Add(time.Second))
+	out, res := sw.ApplyMessage(context.Background(), "sandbox-1", "gateway.discord.gg:443", "/", uses, time.Now().Add(time.Second))
 	if want := `{"op":2, "d":{"token":"real\"value</>"} ,"x":"real\"value</>"}`; string(out) != want {
 		t.Fatalf("message = %s\nwant      %s", out, want)
 	}
@@ -83,7 +83,7 @@ func TestApplyMessageSwapsAtEachPlace(t *testing.T) {
 	// What the capture keeps out of the origin's answers: the value, and it
 	// as the inside of a JSON string.
 	var forms []string
-	for _, echo := range echoes {
+	for _, echo := range res.Echoes {
 		forms = append(forms, string(echo))
 	}
 	for _, want := range []string{`real"value</>`, `real\"value</>`} {
@@ -94,13 +94,13 @@ func TestApplyMessageSwapsAtEachPlace(t *testing.T) {
 
 	denied := bodySwapper("", ErrDenied)
 	uses, _ = denied.MatchMessage("sandbox-1", []byte(`{"t":"bxd_SENTINEL"}`), true, nil)
-	if out, res, _ := denied.ApplyMessage(context.Background(), "sandbox-1", "h", "/", uses, time.Now().Add(time.Second)); out != nil || len(res.Errors) > 0 {
+	if out, res := denied.ApplyMessage(context.Background(), "sandbox-1", "h", "/", uses, time.Now().Add(time.Second)); out != nil || len(res.Errors) > 0 {
 		t.Fatalf("a denial changed the message: %s %+v", out, res)
 	}
 
 	down := bodySwapper("", errors.New("control plane unreachable"))
 	uses, _ = down.MatchMessage("sandbox-1", []byte(`{"t":"bxd_SENTINEL"}`), true, nil)
-	if out, res, _ := down.ApplyMessage(context.Background(), "sandbox-1", "h", "/", uses, time.Now().Add(50*time.Millisecond)); out != nil || len(res.Errors) == 0 {
+	if out, res := down.ApplyMessage(context.Background(), "sandbox-1", "h", "/", uses, time.Now().Add(50*time.Millisecond)); out != nil || len(res.Errors) == 0 {
 		t.Fatalf("a transient failure sent: %s %+v", out, res)
 	}
 }
