@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -202,6 +203,9 @@ func TestLogReaderMergesTailsAndRedacts(t *testing.T) {
 // Following reads only ended lines, and reads on into the log a later run
 // starts, once what was left of the one before has been.
 func TestLogReaderFollowsAcrossRotation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a log is rotated under its readers on the Linux box that provisions, which Windows refuses")
+	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "a.log")
 	appendTo := func(text string) {
@@ -376,7 +380,9 @@ func TestLogReaderReadsATailFromTheEnd(t *testing.T) {
 	if offset, _ := reader.cursors[0].file.Seek(0, io.SeekCurrent); offset != int64(b.Len()) {
 		t.Fatalf("left at %d, want the end, %d", offset, b.Len())
 	}
-	all, err := (&LogReader{Dir: dir, Items: []string{"f"}}).Read(0)
+	whole := &LogReader{Dir: dir, Items: []string{"f"}}
+	defer whole.Close()
+	all, err := whole.Read(0)
 	if err != nil || len(all) != 2000 {
 		t.Fatalf("every line: %d, %v", len(all), err)
 	}
