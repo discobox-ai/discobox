@@ -145,12 +145,9 @@ func (h *handler) resolveExecID(ctx context.Context, execID string) (string, err
 		}
 		return exec.ID, nil
 	}
-	if exec, ok := h.execs.Get(execID); ok && terminal.HarnessID(exec) != "" {
-		switch exec.Status {
-		case execs.StatusExited, execs.StatusFailed, execs.StatusLost:
-			if _, err := h.terminals.Revive(ctx, execID); err != nil {
-				return "", err
-			}
+	if exec, ok := h.execs.Get(execID); ok && terminal.HarnessID(exec) != "" && exec.Status.Ended() {
+		if _, err := h.terminals.Revive(ctx, execID); err != nil {
+			return "", err
 		}
 	}
 	return execID, nil
