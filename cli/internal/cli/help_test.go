@@ -72,11 +72,41 @@ func TestRootHelpListsCommandsByGroup(t *testing.T) {
 	}
 }
 
+// A program picks the project per call with --project: help and the CLI
+// reference both offer it.
+func TestRootHelpOffersProjectSelector(t *testing.T) {
+	help := rootHelp(t)
+	if !strings.Contains(help, "--project") {
+		t.Errorf("discobox --help does not offer --project:\n%s", help)
+	}
+	var ref bytes.Buffer
+	if err := WriteReference(&ref); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(ref.String(), "| --project |") {
+		t.Error("the CLI reference does not list --project")
+	}
+	// admin project's arguments name the project; the flag scopes nothing
+	// there, so its help leaves it out and passing it still parses.
+	for _, path := range [][]string{{"admin", "project"}, {"admin", "project", "ls"}} {
+		root := NewRootCommand()
+		var out bytes.Buffer
+		root.SetOut(&out)
+		root.SetArgs(append(append([]string{"--project", "p"}, path...), "--help"))
+		if err := root.Execute(); err != nil {
+			t.Fatalf("%v --help: %v", path, err)
+		}
+		if strings.Contains(out.String(), "--project") {
+			t.Errorf("%v help offers --project:\n%s", path, out.String())
+		}
+	}
+}
+
 // What help stops offering keeps working: the transport flags, ps, shell, id
 // and tui are hidden, and id is `admin id` now.
 func TestRootHelpHidesWhatKeepsWorking(t *testing.T) {
 	help := rootHelp(t)
-	for _, flag := range []string{"--auto-start-server", "--iroh-log", "--iroh-relay", "--project"} {
+	for _, flag := range []string{"--auto-start-server", "--iroh-log", "--iroh-relay"} {
 		if strings.Contains(help, flag) {
 			t.Errorf("help offers %s", flag)
 		}

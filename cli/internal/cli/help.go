@@ -170,7 +170,7 @@ func writeHelp(out io.Writer, cmd *cobra.Command, style helpStyle, full bool) {
 		writeCommandList(&b, cmd, style)
 	}
 
-	local, inherited := helpFlags(cmd.LocalFlags()), helpFlags(cmd.InheritedFlags())
+	local, inherited := helpFlags(cmd.LocalFlags()), helpFlags(offeredInheritedFlags(cmd))
 	width := 0
 	for _, row := range append(slices.Clone(local), inherited...) {
 		width = max(width, len(row.name))
@@ -226,6 +226,30 @@ func writeCommandList(b *strings.Builder, cmd *cobra.Command, style helpStyle) {
 		write(group.Title, byGroup[group.ID])
 	}
 	write("Commands:", byGroup[""])
+}
+
+// ignoresGlobalFlagsAnnotation names, comma-separated, the root flags a command
+// group takes no notice of. Help and the reference leave them out of the
+// group's inherited flags; they still parse, so a script passing one on every
+// call runs.
+const ignoresGlobalFlagsAnnotation = "discobox.ignores-global-flags"
+
+// offeredInheritedFlags is cmd's inherited flags less those it or a parent
+// says it ignores.
+func offeredInheritedFlags(cmd *cobra.Command) *pflag.FlagSet {
+	ignored := map[string]bool{}
+	for c := cmd; c != nil; c = c.Parent() {
+		for _, name := range strings.Split(c.Annotations[ignoresGlobalFlagsAnnotation], ",") {
+			ignored[name] = true
+		}
+	}
+	offered := pflag.NewFlagSet(cmd.Name(), pflag.ContinueOnError)
+	cmd.InheritedFlags().VisitAll(func(flag *pflag.Flag) {
+		if !ignored[flag.Name] {
+			offered.AddFlag(flag)
+		}
+	})
+	return offered
 }
 
 // helpFlag is one flag's row: its names and value, and its description.
