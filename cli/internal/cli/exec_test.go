@@ -890,3 +890,74 @@ func TestExecWorkdirIsSentAndTheCommandKeepsItsOwn(t *testing.T) {
 		})
 	}
 }
+
+// `discobox exec -d` starts the command as an exec of its own and returns
+// with its ID, attaching nothing: it is how a server is left running, since a
+// command's background processes end with its exec.
+func TestExecDetachStartsTheCommandAndPrintsItsID(t *testing.T) {
+	const sandboxID = "sbx_23x11jnw03w11nf2"
+	execsPath := "/api/projects/project-1/sandboxes/" + sandboxID + "/execs"
+	var createBody map[string]any
+	var started bool
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == execsPath:
+			if got := r.URL.Query().Get("wait"); got != "ready" {
+				t.Fatalf("create wait = %q, want ready", got)
+			}
+			if err := json.NewDecoder(r.Body).Decode(&createBody); err != nil {
+				t.Fatalf("decode create body: %v", err)
+			}
+			_, _ = w.Write([]byte(`{"exec":{"id":"ex_1","status":"created","command":["python","server.py"],"workdir":"","tty":false,"createdAt":"2026-01-01T00:00:00Z"}}`))
+		case r.Method == http.MethodPost && r.URL.Path == execsPath+"/ex_1/start":
+			started = true
+			_, _ = w.Write([]byte(`{"id":"ex_1","status":"running","pid":42,"command":["python","server.py"],"workdir":"","tty":false,"createdAt":"2026-01-01T00:00:00Z"}`))
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	var stdout, stderr strings.Builder
+	cmd := NewRootCommand()
+	cmd.SetOut(&stdout)
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"--server", server.URL, "--project", "project-1", "exec", "-d", sandboxID, "--", "python", "server.py"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("execute exec -d: %v", err)
+	}
+	if !started {
+		t.Fatal("exec -d never started the exec")
+	}
+	if got := stdout.String(); got != "ex_1\n" {
+		t.Fatalf("stdout = %q, want the exec's ID alone", got)
+	}
+	if !strings.Contains(stderr.String(), "admin exec logs "+sandboxID+" ex_1") {
+		t.Fatalf("stderr = %q, want where its output is", stderr.String())
+	}
+	if command, _ := createBody["command"].([]any); !slices.Equal(command, []any{"python", "server.py"}) {
+		t.Fatalf("create body command = %v, want [python server.py]", createBody["command"])
+	}
+	if tty, _ := createBody["tty"].(bool); tty {
+		t.Fatal("a detached exec asked for a terminal")
+	}
+}
+
+// A detached exec has nobody to type into a shell, so -d needs a command.
+func TestExecDetachRefusesAShell(t *testing.T) {
+	const sandboxID = "sbx_23x11jnw03w11nf2"
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+	}))
+	t.Cleanup(server.Close)
+
+	cmd := NewRootCommand()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs([]string{"--server", server.URL, "--project", "project-1", "exec", "-d", sandboxID})
+	err := cmd.Execute()
+	if err == nil || !strings.Contains(err.Error(), "--detach needs a command") {
+		t.Fatalf("exec -d with no command = %v, want it refused", err)
+	}
+}

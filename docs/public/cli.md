@@ -4711,15 +4711,29 @@ the discobox's PATH once its login profile and the directory's .envrc have
 loaded, so a shell the repository's dev environment provides counts. Otherwise
 it is the discobox user's login shell, from that user's passwd entry.
 
-Stdin is always attached, and a PTY is allocated only when this terminal is one,
+Stdin is attached, and a PTY is allocated only when this terminal is one,
 so piping and redirecting behave like a local command. Signals are forwarded to
 the remote process, and exec exits with its exit code. If an interrupt stops
 getting through — the discobox or the server has gone quiet — Ctrl-C again says
 so, and one more quits exec and leaves the command where it is.
+
+Everything a command starts ends with it. A process it leaves running in the
+background — "cmd &", nohup — is stopped about a minute after the command
+returns, and setsid or a daemon that forks is no way to keep one either. To
+leave a server or any other long-running process up, run it with --detach (-d)
+instead, in the foreground of its own command:
+
+  discobox exec -d mybox -- python server.py
+
+not "discobox exec mybox -- sh -c 'nohup python server.py &'". A detached exec
+takes no stdin and has no terminal; exec prints its ID and returns, and it
+keeps running until its command exits or the discobox stops. Its output is
+"discobox admin exec logs DISCOBOX EXEC_ID", and its pid in the discobox is in
+"discobox admin exec ls DISCOBOX".
 ~~~~
 
 ```text
-discobox exec [--workdir DIR] [DISCOBOX] [--] [CMD...] [flags]
+discobox exec [--workdir DIR] [-d] [DISCOBOX] [--] [CMD...] [flags]
 ```
 
 Examples:
@@ -4731,12 +4745,14 @@ Examples:
   discobox exec sbx_01hq ls -la
   discobox exec -- git log --oneline
   discobox exec --workdir '~' mybox -- sha256sum big.bin
+  discobox exec -d mybox -- python server.py --port 8080
 ```
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --detach, -d | bool | false | Start the command, print its exec ID and return, leaving it running until it exits; the way to keep a server up Value when passed without an argument: true. |
 | --help, -h | bool | false | help for exec Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a registered server's name; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
