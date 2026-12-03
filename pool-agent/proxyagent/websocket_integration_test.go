@@ -16,7 +16,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -135,11 +134,11 @@ func TestWebSocketSwapsWhileThePolicyIsRepublished(t *testing.T) {
 	conn, reader := dialTestWebSocket(t, waitForProxyAddr(t, server), material, origin.URL)
 	defer conn.Close()
 
-	var wg sync.WaitGroup
+	const stalled = 10 * time.Second
 	stop := make(chan struct{})
-	wg.Add(1)
+	stopped := make(chan struct{})
 	go func() {
-		defer wg.Done()
+		defer close(stopped)
 		for i := 0; ; i++ {
 			select {
 			case <-stop:
@@ -153,8 +152,25 @@ func TestWebSocketSwapsWhileThePolicyIsRepublished(t *testing.T) {
 			}
 		}
 	}()
+	// Stop the republisher on every way out, a failure included, before the
+	// cleanups close the server and remove its files: one still running then
+	// would report after the test ended, which panics the test binary. A
+	// republisher held by a lock cycle never returns, so the wait is bounded.
+	defer func() {
+		close(stop)
+		select {
+		case <-stopped:
+		case <-time.After(stalled):
+			t.Errorf("the republisher did not stop within %s", stalled)
+		}
+	}()
 
+	// The guard is on progress, not on the whole run: a lock cycle between
+	// deciding and publishing stops the acks outright, while the race
+	// detector only slows them, to tens a second against an unthrottled
+	// republisher (#1672). A bound on the total failed that slow, healthy run.
 	done := make(chan error, 1)
+	acked := make(chan struct{}, 1)
 	go func() {
 		for i := range messages {
 			msg := fmt.Sprintf(`{"op":2,"d":{"token":%q,"seq":%d}}`, sentinel, i)
@@ -171,19 +187,29 @@ func TestWebSocketSwapsWhileThePolicyIsRepublished(t *testing.T) {
 				done <- fmt.Errorf("message %d: got opcode %d %q, want the origin's ack", i, opcode, payload)
 				return
 			}
+			select {
+			case acked <- struct{}{}:
+			default:
+			}
 		}
 		done <- nil
 	}()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
+	guard := time.NewTimer(stalled)
+	defer guard.Stop()
+wait:
+	for {
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatal(err)
+			}
+			break wait
+		case <-acked:
+			guard.Reset(stalled)
+		case <-guard.C:
+			t.Fatalf("no message acked for %s while republishing: a lock cycle between deciding and publishing", stalled)
 		}
-	case <-time.After(30 * time.Second):
-		t.Fatal("messages and republishing did not finish: a lock cycle between deciding and publishing")
 	}
-	close(stop)
-	wg.Wait()
 	if swapped.Load() != messages || leaked.Load() != 0 {
 		t.Fatalf("origin got %d swapped and %d other messages, want %d swapped", swapped.Load(), leaked.Load(), messages)
 	}
