@@ -338,7 +338,7 @@ func PlaceBoxFiles(ctx context.Context, guest machine.Guest, files ...BoxFile) e
 	if err != nil {
 		return err
 	}
-	return guest.CopyTo(ctx, "/", tree)
+	return provisioner.Place(ctx, guest, "/", tree)
 }
 
 // unitsError is the units step's failure: ErrPoolSlotDraining for a refusal

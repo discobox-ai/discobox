@@ -264,6 +264,12 @@
   archive transfer. Record its fixed executor deadline before waiting for
   that silent response; phase heartbeat ticks are display only.
 
+- A tree placed in a disco-vm machine (a pool's box, `poolruntime`) goes
+  through `provisioner.Place` or `provisioner.Provision`, never a bare
+  `guest.CopyTo`: the archil and boxd guests' copy, cut short, leaves the
+  directories it found `0700` for good, and `Place` restores them after each
+  copy. See `pool-agent/REVIEW.md`, "A machine's placement" (#1990).
+
 - A fenced pool box (`BoxPlacement.Fence`, a held driver's pool machine) gets
   nothing of the pool's placed or run before `FenceBox` reads its rule set
   back: not the agent, not a unit. `poolMachine.converge` places the
