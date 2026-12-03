@@ -15,10 +15,12 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/discobox-ai/discobox/pkg/controlplane"
+	"github.com/discobox-ai/discobox/pkg/endpoint"
 	"github.com/discobox-ai/discobox/pkg/execstream/client"
 	"github.com/discobox-ai/discobox/pkg/imagecache"
 	"github.com/discobox-ai/discobox/pkg/releasemanifest"
 	"github.com/discobox-ai/discobox/pkg/serverstage"
+	"github.com/discobox-ai/discobox/pkg/version"
 )
 
 func (a *App) newServerCommand() *cobra.Command {
@@ -378,6 +380,7 @@ func requestServerShutdown(ctx context.Context, baseURL string, httpClient *http
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set(endpoint.ShutdownReasonHeader, fmt.Sprintf("discobox admin server shutdown, from CLI %s (process %d)", version.String(), os.Getpid()))
 	return httpClient.Do(req)
 }
 

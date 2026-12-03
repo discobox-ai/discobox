@@ -69,7 +69,7 @@ func TestShutdownExistingLocalServerUsesLocalEndpoint(t *testing.T) {
 		_ = httpServer.Serve(listener)
 	}()
 
-	shutdownExistingLocalServer(context.Background(), []string{raw, "http://127.0.0.1:1"})
+	shutdownExistingLocalServer(context.Background(), []string{raw, "http://127.0.0.1:1"}, "test")
 	if shutdowns.Load() != 1 {
 		t.Fatalf("shutdown requests = %d, want 1", shutdowns.Load())
 	}
@@ -77,7 +77,7 @@ func TestShutdownExistingLocalServerUsesLocalEndpoint(t *testing.T) {
 
 func TestShutdownExistingLocalServerIgnoresUnavailableSocket(t *testing.T) {
 	raw := "unix://" + filepath.Join(t.TempDir(), "missing.sock")
-	shutdownExistingLocalServer(context.Background(), []string{raw})
+	shutdownExistingLocalServer(context.Background(), []string{raw}, "test")
 }
 
 func TestShutdownExistingLocalServerFallsBackToHTTP(t *testing.T) {
@@ -107,7 +107,7 @@ func TestShutdownExistingLocalServerFallsBackToHTTP(t *testing.T) {
 	shutdownExistingLocalServer(ctx, []string{
 		"unix://" + filepath.Join(t.TempDir(), "missing.sock"),
 		"http://" + listener.Addr().String(),
-	})
+	}, "test")
 	if shutdowns.Load() != 1 {
 		t.Fatalf("shutdown requests = %d, want 1", shutdowns.Load())
 	}
