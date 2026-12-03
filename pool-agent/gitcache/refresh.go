@@ -139,10 +139,10 @@ func (s *Store) refreshNamespace(ctx context.Context, path, namespace, prefix, b
 		}
 		for ref, object := range want {
 			old := current[ref]
-			switch {
-			case old == object:
+			switch old {
+			case object:
 				continue
-			case old == "":
+			case "":
 				fmt.Fprintf(&writes, "create %s %s\n", nsPrefix+ref, object)
 			default:
 				fmt.Fprintf(&writes, "update %s %s %s\n", nsPrefix+ref, object, old)
