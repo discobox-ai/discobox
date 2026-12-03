@@ -91,9 +91,15 @@
   readable there, a save shares settings that can run commands — is not.
   `admin harness reset --include-overrides` is the one way back to a config
   with nothing but its bundle's files; a plain reset keeps a person's own.
-- **The status line owns its row while it is up.** Anything else written to that
+- **The status line owns its rows while it is up.** Anything else written to that
   stream goes through `print`, `note`, or `suspend`; written past it, a line
   comes out with the spinner glued to its front.
+- **A provisioning wait's rows and its item list write the same box fields
+  twice.** `sandboxcreate.ProvisionWait.Rows` and `ProvisionTable` each build
+  rows of an item's name, state and step; escape every field in both as the
+  row is built. The wait's rows once wrote the state raw while the list
+  escaped it, and the state is the box's word, not held to the states there
+  are.
 
 ## Flags
 

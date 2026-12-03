@@ -27,6 +27,7 @@ import (
 	"github.com/discobox-ai/discobox/internal/hostid"
 	"github.com/discobox-ai/discobox/internal/originkey"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
+	"github.com/discobox-ai/discobox/pkg/provisionspec"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/pkg/sourceref"
 	"github.com/discobox-ai/discobox/pkg/tools"
@@ -1387,8 +1388,36 @@ func (d *apiDataSource) create(ctx context.Context, req tui.RunRequest, report, 
 
 // WatchProvisioning says what a discobox that is not usable yet is being made
 // to do, on the same reading of the same record `discobox run` narrates from.
-func (d *apiDataSource) WatchProvisioning(ctx context.Context, sandboxID string, report func(string)) {
-	d.app.watchProvisioning(ctx, d.projectID, sandboxID, report)
+func (d *apiDataSource) WatchProvisioning(ctx context.Context, sandboxID string, report func(string), ui tui.ProvisionWaitUI) {
+	wait := provisionWait{line: report, detail: ui.Rows, pick: ui.Pick}
+	if ui.Failed != nil {
+		wait.print = func(format string, args ...any) { ui.Failed(strings.Split(fmt.Sprintf(format, args...), "\n")) }
+	}
+	d.app.watchProvisioning(ctx, d.projectID, sandboxID, wait)
+}
+
+// ProvisionLogs reads a discobox's provisioning log stream, the one
+// `discobox provision` reads. A discobox that cannot serve it, stopped or
+// older, gives what it last reported in its place, and why there is no log.
+func (d *apiDataSource) ProvisionLogs(ctx context.Context, sandboxID string, tail int, follow bool, onStatus func(provisionspec.Status), onLine func(provisionspec.LogRecord)) error {
+	err := d.app.readProvisionLogs(ctx, d.projectID, sandboxID, provisionLogQuery{tail: tail, follow: follow}, func(status provisionspec.Status) error {
+		onStatus(status)
+		return nil
+	}, func(record provisionspec.LogRecord) error {
+		onLine(record)
+		return nil
+	})
+	if !provisionLogsUnavailable(err) {
+		return err
+	}
+	client, clientErr := d.app.apiClient()
+	if clientErr != nil {
+		return err
+	}
+	if status, ok, readErr := recordedProvision(ctx, client, d.projectID, sandboxID); readErr == nil && ok {
+		onStatus(status)
+	}
+	return err
 }
 
 // DeliverSource delivers the source a parked discobox is waiting for before

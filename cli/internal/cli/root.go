@@ -305,6 +305,7 @@ See "%[1]s run --help" for everything run takes.`, name),
 	cmd.AddCommand(inGroup("automation", app.newCaptureCommand()))
 	cmd.AddCommand(inGroup("automation", app.newWaitCommand()))
 	cmd.AddCommand(inGroup("automation", app.newEventsCommand()))
+	cmd.AddCommand(inGroup("automation", app.newProvisionCommand()))
 	cmd.AddCommand(inGroup("automation", app.newAdoptCommand()))
 	cmd.AddCommand(inGroup("automation", app.newAPIAccessCommand()))
 	cmd.AddCommand(inGroup("automation", app.newReleaseCommand()))

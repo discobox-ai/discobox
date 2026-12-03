@@ -64,7 +64,18 @@ type statusLine struct {
 	// but nothing is drawn until it does. See suspend.
 	suspended bool
 	stop      chan struct{}
+	// detail is the rows drawn under the line on a terminal: the items a
+	// wait on provisioning waits for, and the last lines of their log (ADR
+	// 26-11-25-752 §7). rows is how many rows are drawn now, the line's
+	// own included, so erasing takes every one of them back down.
+	detail []string
+	rows   int
 }
+
+// maxStatusDetail bounds the rows drawn under a status line, and a terminal
+// too short for them gets fewer: the block is redrawn in place, and a row
+// scrolled off the top could not be erased.
+const maxStatusDetail = 10
 
 // The spinner is the braille cycle, in the window's own gold, and the text is
 // the amber the window paints its busy line in (`tui.colWarn`). Held as
@@ -148,23 +159,77 @@ func (l *statusLine) textWidth() int {
 	return width - runeLen(statusSpinnerFrames[0]) - 1
 }
 
-// draw writes the current line. The caller holds the mutex.
+// draw writes the current line, and the rows of detail under it. The caller
+// holds the mutex.
 //
 // Erase before writing rather than after: a shorter line must not leave the
 // tail of a longer one behind it.
 func (l *statusLine) draw() {
-	fmt.Fprintf(l.out, "\r\x1b[K%s", l.render())
-	l.shown = true
+	if l.rows > 1 {
+		l.erase()
+	}
+	var block strings.Builder
+	block.WriteString("\r\x1b[K")
+	block.WriteString(l.render())
+	for _, row := range l.detail {
+		block.WriteString("\n\r\x1b[K")
+		block.WriteString(row)
+	}
+	fmt.Fprint(l.out, block.String())
+	l.shown, l.rows = true, 1+len(l.detail)
 }
 
-// erase takes the row back down, leaving the cursor at the start of it. The
-// caller holds the mutex.
+// erase takes the rows back down, leaving the cursor at the start of the
+// first. The caller holds the mutex.
 func (l *statusLine) erase() {
 	if !l.shown {
 		return
 	}
-	fmt.Fprint(l.out, "\r\x1b[K")
-	l.shown = false
+	if l.rows > 1 {
+		fmt.Fprintf(l.out, "\x1b[%dA\r\x1b[J", l.rows-1)
+	} else {
+		fmt.Fprint(l.out, "\r\x1b[K")
+	}
+	l.shown, l.rows = false, 0
+}
+
+// setDetail replaces the rows drawn under the line, on a terminal; off one
+// there are none, so a script's stream gets the line's reports alone. Each
+// row is one row of the terminal, and what is drawn is bounded by
+// maxStatusDetail and the terminal's height. The rows are text a discobox
+// may have written: the caller escapes them.
+func (l *statusLine) setDetail(rows []string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.done || !l.tty {
+		return
+	}
+	limit := maxStatusDetail
+	if height := terminalHeight(l.out); height > 0 {
+		limit = min(limit, height-2)
+	}
+	if len(rows) > limit {
+		rows = rows[len(rows)-max(limit, 0):]
+	}
+	width := terminalWidth(l.out)
+	detail := make([]string, 0, len(rows))
+	for _, row := range rows {
+		detail = append(detail, oneLineKeepingIndent(row, width))
+	}
+	l.detail = detail
+	if l.shown && !l.suspended {
+		l.draw()
+	}
+}
+
+// oneLineKeepingIndent is oneLine for a row whose leading spaces are part of
+// how it is drawn.
+func oneLineKeepingIndent(text string, width int) string {
+	indent := len(text) - len(strings.TrimLeft(text, " "))
+	return strings.Repeat(" ", indent) + oneLine(text, max(width-indent, 0))
 }
 
 // print writes a line that stays, above the one being rewritten in place: the

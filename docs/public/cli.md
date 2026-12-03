@@ -4880,6 +4880,51 @@ Examples:
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a registered server's name; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
+## discobox provision
+
+~~~~text
+Show what a discobox provisions: each item (a feature such as core, node or
+a harness), its state, how it was provisioned, when it started and how long it
+took, the step it is on, and why it failed.
+
+With -f, then print the items' log, every item's lines merged in time order,
+and follow it until interrupted. --item reads one item's log (repeat it for
+more), --tail says how many lines come before following (0 for every line
+kept), and --run reads only one provisioning run's lines. --item, --tail or
+--run without -f prints those lines and stops.
+
+The discobox keeps each item's current log and the one before it. A URL's
+password, and the values of URL parameters named like a credential, are
+replaced with REDACTED, but a credential printed any other way is shown as it
+was: the log is not safe to share. A discobox that is not running cannot serve
+its log; its last reported items are shown instead.
+~~~~
+
+```text
+discobox provision DISCOBOX [flags]
+```
+
+Examples:
+
+```text
+  discobox provision mybox
+  discobox provision mybox -f
+  discobox provision mybox --item node --tail 0
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --follow, -f | bool | false | Print the log and follow it until interrupted Value when passed without an argument: true. |
+| --help, -h | bool | false | help for provision Value when passed without an argument: true. |
+| --item | stringArray | [] | Read only this &#96;ITEM&#96;'s log; repeat for more |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --run | int | 0 | Read only this provisioning &#96;RUN&#96;'s lines |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a registered server's name; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --tail | int | 200 | How many &#96;LINES&#96; of the log to print before following; 0 for every line kept |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+
 ## discobox proxy
 
 ~~~~text
