@@ -622,7 +622,7 @@ func TestAnActionCancelledDuringItsRowReadEndsAsCancelled(t *testing.T) {
 
 	_, _, err := service.AcquireSandboxHTTPClient(ctx, "project-1", "sb-1", nil, services.SandboxAction("exec attach"))
 	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("acquire cancelled during the wait's row read = %v, want context.Canceled", err)
+		t.Fatalf("acquire canceled during the wait's row read = %v, want context.Canceled", err)
 	}
 }
 
