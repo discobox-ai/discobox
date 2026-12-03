@@ -7,11 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 
 	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/harness"
@@ -25,6 +29,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/model"
 	services "github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
+	"golang.org/x/net/http2"
 	"gorm.io/gorm"
 )
 
@@ -32,8 +37,11 @@ type Service struct {
 	store     *store.Store
 	inspector imageInspector
 	// verified is shared by every inspector of bundles, whichever reads them.
-	verified             *verifiedBundles
-	harnesses            harnessdefs.References
+	verified  *verifiedBundles
+	harnesses harnessdefs.References
+	// platformFetchBackoff replaces the package's platformFetchBackoff when
+	// set, so a test need not wait out the real one.
+	platformFetchBackoff []time.Duration
 	requireBuiltInImages bool
 	sandboxes            SandboxRuntime
 	dirtier              Dirtier
@@ -425,31 +433,46 @@ func (s *Service) DeleteHarnessConfig(ctx context.Context, projectID, configID s
 // discoboxes saved to it. Best-effort per harness: one whose bundle cannot be
 // inspected is logged and skipped so an unavailable bundle never blocks startup.
 func (s *Service) SeedBuiltIns(ctx context.Context, projectID string) error {
+	_, err := s.seedBuiltIns(ctx, projectID)
+	return err
+}
+
+// skippedSeed is a built-in a seeding pass skipped, and why.
+type skippedSeed struct {
+	slug, bundle string
+	err          error
+}
+
+// seedBuiltIns is SeedBuiltIns, answering the built-ins it skipped.
+func (s *Service) seedBuiltIns(ctx context.Context, projectID string) ([]skippedSeed, error) {
+	var skipped []skippedSeed
 	if s.inspector == nil {
-		return nil
+		return skipped, nil
 	}
 	platformBundle := s.platformBundle()
 	attempted, resolved := 0, 0
 	for _, seed := range s.seeds() {
 		bundle := strings.TrimSpace(seed.Bundle)
 		if bundle == "" {
+			skipped = append(skipped, skippedSeed{slug: seed.Slug, err: errors.New("no bundle")})
 			continue
 		}
 		existing, err := s.store.GetHarnessConfigBySlug(ctx, projectID, seed.Slug)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return err
+			return nil, err
 		}
 		if existing != nil && !existing.BuiltIn {
-			return fmt.Errorf("built-in harness %s conflicts with a user-created harness config", seed.Slug)
+			return nil, fmt.Errorf("built-in harness %s conflicts with a user-created harness config", seed.Slug)
 		}
 		attempted++
 		metadata, inspectErr := s.resolveHarness(ctx, platformBundle, bundle)
 		if inspectErr != nil {
 			if s.requireBuiltInImages {
-				return fmt.Errorf("inspect release harness %s (bundle %s): %w", seed.Slug, bundle, inspectErr)
+				return nil, fmt.Errorf("inspect release harness %s (bundle %s): %w", seed.Slug, bundle, inspectErr)
 			}
 			slog.WarnContext(ctx, "skip built-in harness seed; bundle unavailable",
 				"slug", seed.Slug, "bundle", bundle, "error", inspectErr)
+			skipped = append(skipped, skippedSeed{slug: seed.Slug, bundle: bundle, err: inspectErr})
 			continue
 		}
 		resolved++
@@ -474,7 +497,7 @@ func (s *Service) SeedBuiltIns(ctx context.Context, projectID string) error {
 			}
 			snapshotImageMetadata(config, metadata)
 			if err := s.store.CreateHarnessConfig(ctx, config); err != nil {
-				return err
+				return nil, err
 			}
 			slog.InfoContext(ctx, "seeded built-in harness config",
 				"harnessConfigId", config.ID, "slug", seed.Slug, "bundle", bundle)
@@ -484,7 +507,7 @@ func (s *Service) SeedBuiltIns(ctx context.Context, projectID string) error {
 		splitFileOverrides(existing, bundleFiles(metadata))
 		snapshotImageMetadata(existing, metadata)
 		if err := s.publishSnapshot(ctx, existing); err != nil {
-			return err
+			return nil, err
 		}
 
 	}
@@ -492,7 +515,7 @@ func (s *Service) SeedBuiltIns(ctx context.Context, projectID string) error {
 		slog.ErrorContext(ctx, "all built-in harness seeds failed; existing harness configs retained; check development image watcher and bundle availability",
 			"projectId", projectID, "attempted", attempted)
 	}
-	return nil
+	return skipped, nil
 }
 
 // EnsureHarnessAvailable fails when a project has no harness config at all.
@@ -511,10 +534,13 @@ func (s *Service) SeedBuiltIns(ctx context.Context, projectID string) error {
 // or one whose only harness was registered by hand, has something to run
 // whatever this boot's bundles do.
 //
-// The reasons are re-inspected rather than remembered from the seeding pass:
-// this runs only when there is nothing to run, so it costs one inspection per
-// built-in on a server that is about to fail anyway, and it puts why each bundle
-// was unusable in the error instead of leaving it in a log line above it.
+// With none, it seeds once more before it gives up, and that pass's skipped
+// built-ins are the reasons it gives. Every built-in composes on the one
+// platform bundle, so a fetch of it that failed through its retries — a
+// registry resetting a stream as a frozen host resumes — skipped them all,
+// and a fetch that works now seeds them instead of failing the start (#1627).
+// The reasons are that pass's rather than the first's, so they are what is
+// still wrong, and in the error rather than in a log line above it.
 func (s *Service) EnsureHarnessAvailable(ctx context.Context, projectID string) error {
 	configs, err := s.store.ListHarnessConfigs(ctx, projectID)
 	if err != nil {
@@ -523,32 +549,37 @@ func (s *Service) EnsureHarnessAvailable(ctx context.Context, projectID string) 
 	if len(configs) > 0 {
 		return nil
 	}
-	seeds := s.seeds()
-	reasons := make([]string, 0, len(seeds))
-	platformBundle := s.platformBundle()
-	for _, seed := range seeds {
-		bundle := strings.TrimSpace(seed.Bundle)
-		switch {
-		case bundle == "":
-			reasons = append(reasons, fmt.Sprintf("%s: no bundle", seed.Slug))
-		case s.inspector == nil:
-			reasons = append(reasons, fmt.Sprintf("%s (%s): bundle inspection is unavailable", seed.Slug, bundle))
-		default:
-			if _, inspectErr := s.resolveHarness(ctx, platformBundle, bundle); inspectErr != nil {
-				reasons = append(reasons, fmt.Sprintf("%s (%s): %v", seed.Slug, bundle, inspectErr))
-				continue
-			}
-			// Inspectable now and still not seeded: whatever failed was the
-			// write, and SeedBuiltIns returned that error rather than skipping.
-			// Reported as its own reason so a puzzling case is not silently
-			// left out of a list of them.
-			reasons = append(reasons, fmt.Sprintf("%s (%s): bundle is available but no config was created", seed.Slug, bundle))
-		}
+	if s.inspector == nil {
+		return fmt.Errorf("project %s has no harness to run: bundle inspection is unavailable", projectID)
 	}
-	if len(reasons) == 0 {
+	skipped, err := s.seedBuiltIns(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	if configs, err = s.store.ListHarnessConfigs(ctx, projectID); err != nil {
+		return err
+	}
+	if len(configs) > 0 {
+		return nil
+	}
+	if len(skipped) == 0 {
 		return fmt.Errorf("project %s has no harness, and no built-in harnesses are defined", projectID)
 	}
-	return fmt.Errorf("project %s has no harness to run: %s", projectID, strings.Join(reasons, "; "))
+	reasons := make([]string, 0, len(skipped))
+	transient := false
+	for _, seed := range skipped {
+		if seed.bundle == "" {
+			reasons = append(reasons, fmt.Sprintf("%s: %v", seed.slug, seed.err))
+			continue
+		}
+		reasons = append(reasons, fmt.Sprintf("%s (%s): %v", seed.slug, seed.bundle, seed.err))
+		transient = transient || transientFetchError(seed.err)
+	}
+	reason := strings.Join(reasons, "; ")
+	if transient {
+		reason += " (a bundle that could not be fetched is fetched again when the server next starts)"
+	}
+	return fmt.Errorf("project %s has no harness to run: %s", projectID, reason)
 }
 
 // updateHarnessConfig saves config, and the egress level a person set on it
@@ -663,10 +694,13 @@ func (s *Service) resolveHarness(ctx context.Context, platformBundle *platformBu
 
 // platformBundle is the platform bundle this server's release pins, inspected
 // once by whatever resolves several harnesses on it, and only when one needs
-// it.
+// it. A transient failure to fetch it is retried (fetch); what it ends on, the
+// bundle or the error, is every harness's on it for the rest of the pass.
 type platformBundle struct {
 	inspector imageInspector
 	ref       string
+	// backoff is how long a transiently failed fetch waits before each retry.
+	backoff   []time.Duration
 	once      sync.Once
 	inspected bundleInspection
 	err       error
@@ -676,7 +710,11 @@ type platformBundle struct {
 // server configuration resolves (config.Load); none is an error at the first
 // harness that needs it, as a seed with no bundle is.
 func (s *Service) platformBundle() *platformBundle {
-	return &platformBundle{inspector: s.inspector, ref: strings.TrimSpace(s.harnesses.PlatformBundle)}
+	backoff := s.platformFetchBackoff
+	if backoff == nil {
+		backoff = platformFetchBackoff
+	}
+	return &platformBundle{inspector: s.inspector, ref: strings.TrimSpace(s.harnesses.PlatformBundle), backoff: backoff}
 }
 
 // admitPlatform admits a platform bundle by its layer, which the composition
@@ -694,12 +732,69 @@ func (p *platformBundle) inspect(ctx context.Context) (bundleInspection, error) 
 			p.err = fmt.Errorf("no platform bundle is configured: a harness's manifest is composed on one")
 			return
 		}
-		p.inspected, p.err = p.inspector.InspectBundle(ctx, p.ref, admitPlatform)
-		if p.err != nil {
-			p.err = fmt.Errorf("platform bundle: %w", p.err)
-		}
+		p.inspected, p.err = p.fetch(ctx)
 	})
 	return p.inspected, p.err
+}
+
+// platformFetchBackoff is how long a transiently failed fetch of the platform
+// bundle waits before each retry: about fifteen seconds in all, well inside the
+// time a CLI gives a server to start.
+var platformFetchBackoff = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
+
+// fetch inspects the platform bundle, trying again after a transient failure
+// to read it. Every built-in harness composes on this one bundle, so a single
+// reset stream while its layers are read would otherwise skip every seed at
+// once (#1627). Any other failure — a bundle refused for what it is, a
+// reference that does not resolve, a registry that refuses the request —
+// answers the same again and is returned at once.
+func (p *platformBundle) fetch(ctx context.Context) (bundleInspection, error) {
+	for attempt := 1; ; attempt++ {
+		inspected, err := p.inspector.InspectBundle(ctx, p.ref, admitPlatform)
+		if err == nil {
+			return inspected, nil
+		}
+		if !transientFetchError(err) {
+			return bundleInspection{}, fmt.Errorf("platform bundle: %w", err)
+		}
+		if attempt > len(p.backoff) || ctx.Err() != nil {
+			return bundleInspection{}, fmt.Errorf("fetch platform bundle %q: failed %d times: %w", p.ref, attempt, err)
+		}
+		delay := p.backoff[attempt-1]
+		slog.WarnContext(ctx, "platform bundle fetch failed; retrying",
+			"bundle", p.ref, "attempt", attempt, "retryIn", delay, "error", err)
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+}
+
+// transientFetchError reports whether err is a failure to read a bundle that
+// a later read can get past: a stream or connection cut, or a read timing out,
+// once the registry's answer has begun. go-containerregistry's transport
+// already retries a request that failed that way or that the registry answered
+// with a status asking for another try (remote's default retry, 5xx and 429
+// included); it cannot retry a layer whose body is cut part-way through, which
+// is what reaches here. Anything else is answered the same again.
+func transientFetchError(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return false
+	}
+	// net/http's own HTTP/2 stream error converts to x/net's.
+	if _, ok := errors.AsType[http2.StreamError](err); ok {
+		return true
+	}
+	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.ECONNABORTED) || errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	if netErr, ok := errors.AsType[net.Error](err); ok {
+		return netErr.Timeout()
+	}
+	return false
 }
 
 // conventionCommands resolves what a terminal types for this harness: the
