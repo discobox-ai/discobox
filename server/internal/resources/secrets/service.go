@@ -1207,7 +1207,7 @@ func (s *Service) handOut(ctx context.Context, r resolved) (*model.SandboxSecret
 		// Renew a near-expired token before handing it out, and cap the
 		// cache lifetime the proxy honors by the token's own expiry so it
 		// re-resolves — and renews again — as the token ages out.
-		renewed, err := s.ensureFresh(ctx, secret, val)
+		renewed, err := s.ensureFresh(ctx, secret, val, r.sandbox.ID)
 		if err != nil {
 			return nil, err
 		}

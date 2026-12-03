@@ -82,7 +82,7 @@ func TestAForcedRenewalOfAValueReplacedSinceItWasRefusedRenewsNothing(t *testing
 		t.Fatalf("generation = %q after a replacement, want it moved", stored.ValueGeneration())
 	}
 
-	if got := svc.forceRenew(ctx, refused); got != renewalUnavailable {
+	if got := svc.forceRenew(ctx, refused, ""); got != renewalUnavailable {
 		t.Fatalf("forceRenew = %v, want renewalUnavailable: the refused value has been replaced", got)
 	}
 	if n := minted.Load(); n != 0 {
@@ -211,7 +211,7 @@ func TestARenewalIsTriedAgainOnceItsBackoffPasses(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return svc.ensureFresh(ctx, stored, val)
+		return svc.ensureFresh(ctx, stored, val, "")
 	}
 
 	if _, err := fresh(); err == nil {
@@ -300,7 +300,7 @@ func TestARenewalItsCallerAbandonedStartsNoBackoff(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
-	if _, err := svc.ensureFresh(ctx, sec, val); err == nil {
+	if _, err := svc.ensureFresh(ctx, sec, val, ""); err == nil {
 		t.Fatal("ensureFresh served an expired token whose renewal never finished")
 	}
 	if svc.backingOff(sec.ID, sec.ValueGeneration(), time.Now()) {
