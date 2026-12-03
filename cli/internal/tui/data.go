@@ -1297,8 +1297,8 @@ type RunRequest struct {
 
 	// Egress is `--egress-allow`, `--egress-deny-by-default` and
 	// `--egress-passthrough`: the new discobox's own egress level, set by the
-	// create; nil sets none. Like Bind, the window carries it from `discobox
-	// run`'s own request (WithRun).
+	// create; nil sets none. It is the run options' Egress rows, or
+	// `discobox run`'s own flags on the request the window was opened on.
 	Egress *Egress
 
 	// Name, Description and Tags are `--name`, `--description` and `--tag`:

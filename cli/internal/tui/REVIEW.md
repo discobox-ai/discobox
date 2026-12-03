@@ -299,6 +299,19 @@
   another window may have written since. Anything that skips a write on that
   basis must still write what must survive on the way out (`saveDraftNow`).
 
+## The run options
+
+- **A row for a comma-separated flag splits the value it is typed** (`option.commas`).
+  The preview writes the row's entries as flags, which a StringSlice flag splits
+  on commas; a row that keeps `a,b` as one entry sends what the preview would
+  not, and the server refuses it only after Enter. The egress rows shipped that
+  way first.
+- **A new row is a line on every terminal.** Drive the run options panel and
+  the unfolded create card at 80x24 before adding one, with the Pool and
+  Server rows shown too. Neither scrolls its settings rows: the card drops its
+  command preview first and then loses its key line, and the panel, which has
+  no height budget at all, loses its bottom (#2036).
+
 ## Tests
 
 - **A command that waits by design goes through `listen`; a timer through
