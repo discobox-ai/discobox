@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -313,6 +314,7 @@ func TestEnsureRunningUnderTheLockWaitsOnAServerThatAppeared(t *testing.T) {
 				t.Fatal(err)
 			}
 			waiting := make(chan struct{})
+			var waitingOnce sync.Once
 			var resolved atomic.Bool
 			opts := LaunchOptions{
 				Endpoint: "http://" + addr, LockPath: lockPath,
@@ -324,8 +326,12 @@ func TestEnsureRunningUnderTheLockWaitsOnAServerThatAppeared(t *testing.T) {
 				// is refused only after it, and must still read as empty.
 				ProbeInterval: time.Millisecond, ReadyTimeout: time.Minute,
 				OnProgress: func(status health.Status) {
+					// The wait reports again whenever its account of the
+					// holder changes: Release clears the holder record before
+					// it unlocks, so a poll in that gap reports an unnamed
+					// holder. Only the first report signals.
 					if strings.HasPrefix(status.Phase, "waiting for the startup lock") {
-						close(waiting)
+						waitingOnce.Do(func() { close(waiting) })
 					}
 				},
 			}
