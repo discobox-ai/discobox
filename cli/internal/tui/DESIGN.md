@@ -2818,6 +2818,17 @@ the window; over the body it scrolls. Two things are still not cut: a form's
 rows, and the floor of three rows a body or a menu is left with, so a window
 too short for the answers and that floor is one the card overruns after all.
 
+The run options panel and the create card are held to the same rule, each by
+its own draw (`optionSet.view`, `createCard.view`), since neither is a body.
+Their option rows are what give way: they scroll under the cursor with a
+"↑ N more · ↓ N more" line (`scrollWindow`, `moreLine`), and the hint and the
+command they add up to stay, since those say what the row does and what Enter
+runs. The panel cuts its command preview only when even three rows would not
+fit beside it. The card drops its preview first, then scrolls its settings,
+and keeps the source list at its least, because the list is what Enter
+creates from. Only the rows drawn are marked, so a press lands on the row
+drawn under it.
+
 **A card of facts is a column, not a paragraph** (`section`, `field`, `line`,
 `answerLabel`). What a credential is, what a binding covers, what an agent is
 asking for: these are sets of facts an approval turns on, and a fact that has to

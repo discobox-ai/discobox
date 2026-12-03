@@ -274,3 +274,49 @@ func TestUserSkillsLeftAloneAreTheConfigurations(t *testing.T) {
 		t.Fatalf("command = %q, want --user-skills=false", cmd)
 	}
 }
+
+// The create card fits a short terminal with its options shown: the settings
+// scroll under Tab, each is reached, and the key line stays under them.
+func TestTheCreateCardScrollsItsOptionsOnAShortTerminal(t *testing.T) {
+	t.Parallel()
+	ds := newFakeSource(testSandboxes()...)
+	ds.session.Servers = []string{"alpha", "beta"}
+	ds.pools = testPools()
+	m := newTestModel(t, ds)
+	card := openCreateCard(t, m)
+	send(t, m, tea.WindowSizeMsg{Width: 80, Height: 20})
+
+	rows := card.rows()
+	for range rows {
+		send(t, m, keyPress("tab"))
+		text := plainFrame(m)
+		lines := strings.Split(text, "\n")
+		if len(lines) != m.height {
+			t.Fatalf("the window drew %d rows on a %d-line terminal:\n%s", len(lines), m.height, text)
+		}
+		cur := card.current()
+		if !strings.Contains(text, "Esc cancels") || !strings.Contains(text, "╰") {
+			t.Fatalf("on %s, want the key line and the border on screen:\n%s", cur.label, text)
+		}
+		found := false
+		for _, mark := range m.zones.marks {
+			if mark.what.kind != hitCreateRow {
+				continue
+			}
+			label := m.opts.opts[mark.what.idx].label
+			if !strings.Contains(lines[mark.y], label) {
+				t.Fatalf("the %s row is marked on line %d, which reads %q", label, mark.y, lines[mark.y])
+			}
+			found = found || m.opts.opts[mark.what.idx] == cur && strings.Contains(lines[mark.y], "❯")
+		}
+		if !found {
+			t.Fatalf("the %s setting the keyboard is on is not on screen:\n%s", cur.label, text)
+		}
+	}
+	// The source list scrolls here too, with a line of its own: the one that
+	// counts is under the options' rule.
+	text := plainFrame(m)
+	if _, settings, _ := strings.Cut(text, "Options · Tab"); !strings.Contains(settings, "↑ ") {
+		t.Fatalf("on the last setting, want the card to say settings are above the window:\n%s", text)
+	}
+}

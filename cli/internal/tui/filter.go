@@ -345,15 +345,8 @@ func (p *filterPicker) view(st *styles, z *zones, top, inner, height int) string
 		}
 		b.WriteString("\n")
 	}
-	if above, below := p.offset, len(lines)-end; above > 0 || below > 0 {
-		var more []string
-		if above > 0 {
-			more = append(more, "↑ "+itoa(above)+" more")
-		}
-		if below > 0 {
-			more = append(more, "↓ "+itoa(below)+" more")
-		}
-		b.WriteString(st.dimText.Render("  " + strings.Join(more, " · ")))
+	if more := moreLine(st, p.offset, len(lines)-end); more != "" {
+		b.WriteString(more)
 		b.WriteString("\n")
 	}
 	return b.String()

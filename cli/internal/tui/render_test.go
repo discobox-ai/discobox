@@ -341,7 +341,7 @@ func TestOptionsPanelShowsTheCommandItDescribes(t *testing.T) {
 			t.Errorf("command %q missing %q", command, want)
 		}
 	}
-	if !strings.Contains(m.opts.view(m.st, &m.zones, 120, m.prompt.Value()), "--harness codex") {
+	if !strings.Contains(m.opts.view(m.st, &m.zones, 120, 0, m.prompt.Value()), "--harness codex") {
 		t.Error("the panel should show the command it describes")
 	}
 	// And what the panel describes is what Enter asks for.
