@@ -113,7 +113,7 @@ func TestPullFetchesThroughTheBoxsSSHAndMergesWithout(t *testing.T) {
 	}
 	git := func(in string, args ...string) string {
 		t.Helper()
-		c := exec.Command("git", args...)
+		c := exec.CommandContext(t.Context(), "git", args...)
 		c.Dir = in
 		c.Env = append(os.Environ(), gitEnv...)
 		out, err := c.CombinedOutput()
@@ -236,7 +236,7 @@ func TestCheckPulledTextRefusesWhatGitPullWouldPrintRaw(t *testing.T) {
 	t.Chdir(dir)
 	git := func(args ...string) {
 		t.Helper()
-		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+		if out, err := exec.CommandContext(t.Context(), "git", args...).CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
