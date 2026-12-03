@@ -14,6 +14,12 @@ sandbox create requests.
   `policy=FILE` within one binding to merge independently parameterized files;
   inline `@ROUTE` values are mutually exclusive), builds the API
   body, and submits prompt sandbox creates.
+- `ResponseError` (`problem.go`) is the one mapping of an API response other
+  than the expected one to an error, for this package's calls and every CLI
+  command's: a server's RFC 9457 problem stays whole as a `ProblemError`
+  (status, type, title, detail, instance), so `run --machine` can report it as
+  data (ADR 26-12-03-272 §4), and its text is the escaped sentence a person
+  reads.
 - The console and inline harness pickers use the same choice labels and
   selection rules. An agent choice sets the project default, and Shell
   supplies an override for the current box.
