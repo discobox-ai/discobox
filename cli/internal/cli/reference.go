@@ -43,7 +43,7 @@ func WriteReference(w io.Writer) error {
 		flags := pflag.NewFlagSet("reference", pflag.ContinueOnError)
 		flags.AddFlagSet(cmd.LocalNonPersistentFlags())
 		flags.AddFlagSet(cmd.PersistentFlags())
-		flags.AddFlagSet(cmd.InheritedFlags())
+		flags.AddFlagSet(offeredInheritedFlags(cmd))
 		var rows []string
 		flags.VisitAll(func(f *pflag.Flag) {
 			if f.Hidden {

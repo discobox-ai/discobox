@@ -1061,14 +1061,18 @@ The registry is spelled `remote`, git's name for the same thing — `add`,
 `rename` and `rm` change it and running it bare lists it — because
 `admin server` already names the process.
 
-The global `--project` flag is hidden from help: it still works everywhere,
-and the console and scripts still pass it, but a project is advanced
-configuration and belongs with the rest of it under `discobox admin`.
+The global `--project` flag is the supported way for a program to choose the
+project per invocation (a host tool driving `discobox run --from-json`, the
+console), so help and the CLI reference offer it. `DISCOBOX_PROJECT` is its
+default, and `default` its own; creating and configuring projects stays
+under `discobox admin`.
 
 `discobox admin project` is the only command group not scoped by the global
-`--project` flag: its arguments name the project being acted on, resolved by
-`resolveProjectID` from the same selectors `--project` accepts (the `default`
-alias, a full or short ID, or the display name). `set-default` moves the flag
+`--project` flag, so its help and reference entries leave the flag out
+(`ignoresGlobalFlagsAnnotation`; it still parses): its arguments name the project being acted on, resolved by
+`resolveProjectID` from the `default` alias, a full or short ID, or the
+display name. The global `--project` is passed to the server as given, so it
+takes only a full ID or `default`. `set-default` moves the flag
 `default` resolves to, so it is how `--project`'s own default is chosen; there
 is no unset. `create --from` copies an existing project's configuration
 ([ADR 0023](../docs/adr/0023-projects-are-created-by-copy-and-deleted-only-when-empty.md)),
@@ -1403,11 +1407,14 @@ root's help and usage functions), the way rex draws it
   for a string, a custom type's name). Its description is drawn as a
   lowercase fragment (`lowerFirst`), so a usage may still be written as a
   sentence. A command's own flags are under `Options:`, the persistent flags
-  it inherits under `Global options:`, in one aligned column.
-- `--auto-start-server`, `--iroh-log`, `--iroh-relay` and `--project` are
-  hidden flags: they work, and help does not offer them. `--server` and
-  `--token` show no default: one is this machine's socket path, said in words,
-  and the other may be a credential from `DISCOBOX_TOKEN`.
+  it inherits under `Global options:`, in one aligned column. A group that
+  ignores a global flag names it in `ignoresGlobalFlagsAnnotation`, and its
+  help and reference entries leave it out (`offeredInheritedFlags`).
+- `--auto-start-server`, `--iroh-log` and `--iroh-relay` are hidden flags:
+  they work, and help does not offer them. `--server`, `--project` and
+  `--token` show no default: the first is this machine's socket path and the
+  second this shell's `DISCOBOX_PROJECT`, both said in words, and the last may
+  be a credential from `DISCOBOX_TOKEN`.
 - A command that draws its own help (`admin provider create`/`update`) keeps
   its help function.
 

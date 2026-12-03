@@ -49,10 +49,11 @@ func isResolvableShortID(id string) bool {
 	return true
 }
 
-// resolveProjectID accepts the same selectors the -p flag does — the "default"
-// alias, a full or short ID, or the display name — and resolves them to a
-// project ID. The alias is left for the server, which is the only side that
-// knows which project carries the user's default flag.
+// resolveProjectID accepts the "default" alias, a full or short ID, or the
+// display name, and resolves them to a project ID. (The global --project is
+// sent as given: a full ID or "default".) The alias is left for the server,
+// which is the only side that knows which project carries the user's default
+// flag.
 func (a *App) resolveProjectID(ctx context.Context, client *apiclientgen.Client, value string) (string, error) {
 	id, err := parseIDArg(value, "project ID")
 	if err != nil {
