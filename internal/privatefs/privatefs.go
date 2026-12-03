@@ -7,8 +7,8 @@
 // the read-only attribute at most and never touches the ACL, so a file lands
 // with whatever its parent directory grants. The private key files this
 // repository writes go through Restrict for that reason — the CLI's SSH
-// identity and state files directly, the server's SSH host key and iroh
-// endpoint key through WriteExclusive.
+// identity and state files directly, the server's SSH host key through
+// WriteExclusive.
 // The server's data directory, and the database in it, are not restricted.
 //
 // Shared because a key is only as private as the one place that forgets this,

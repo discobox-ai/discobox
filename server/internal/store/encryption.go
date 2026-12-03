@@ -68,8 +68,11 @@ var sealedColumns = []sealedColumn{
 // key holds its key, or sealed when no provider is configured — fails it,
 // naming the setting: it is not skipped.
 //
-// The pool-agent issuer key, which lives in server_state, is re-sealed by
-// its own manager.
+// The pool-agent issuer key and the iroh endpoint key, which live in
+// server_state, are re-sealed by the packages that own them. The iroh key is
+// opened before this runs (ADR 26-11-24-664 §3), which needs nothing of it:
+// a scope's data key wrapped by encryption.previous still unwraps, and
+// sealing makes the server scope's data key if it has none.
 func (s *Store) PrepareEncryption(ctx context.Context) (EncryptionReport, error) {
 	var report EncryptionReport
 	write, err := s.getWrite(ctx)
