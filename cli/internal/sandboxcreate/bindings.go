@@ -136,7 +136,7 @@ func NameBindingVariables(ctx context.Context, client secretReader, projectID st
 		}
 		secret, ok := res.(*apimodel.Secret)
 		if !ok {
-			return fmt.Errorf("--bind %s: %w", b.Secret, createResponseError(res))
+			return fmt.Errorf("--bind %s: %w", b.Secret, ResponseError(res))
 		}
 		env := secretenv.Name(secret.Name)
 		if env == "" || vars[env] {
