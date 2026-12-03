@@ -177,12 +177,12 @@ See "%[1]s run --help" for everything run takes.`, name),
 		// The flags in front of a subcommand are parsed by the command they
 		// were written on, which is the only way the ones whose own flag
 		// parsing is off ever see them. cobra's default hands every flag,
-		// wherever it stood, to the command it finally found; for `cp` and
-		// `tools ssh` that command parses none of them, so
+		// wherever it stood, to the command it finally found; for `cp`,
+		// `tools ssh` and `pull` that command parses none of them, so
 		// `discobox --server ... cp` silently talked to the default endpoint
 		// instead — and cannot simply parse them itself, since after the
-		// command name they are scp's and ssh's own (`-o` is one flag on this
-		// CLI and another on both of those).
+		// command name they are scp's, ssh's and git's own (`-o` is one flag
+		// on this CLI and another on all of those).
 		TraverseChildren: true,
 		// What rootArgs suggests a misspelled command from. Cobra fills this
 		// in when it makes the suggestions itself, which under
@@ -319,6 +319,7 @@ See "%[1]s run --help" for everything run takes.`, name),
 	cmd.AddCommand(inGroup("interface", app.newConsoleCommand()))
 	cmd.AddCommand(inGroup("files", app.newCPCommand()))
 	cmd.AddCommand(inGroup("files", app.newPushCommand()))
+	cmd.AddCommand(inGroup("files", app.newPullCommand()))
 	cmd.AddCommand(inGroup("files", app.newProxyCommand()))
 	cmd.AddCommand(inGroup("files", app.newToolsCommand(includeUserTools)))
 	cmd.AddCommand(inGroup("resources", app.newSecretCommand()))
