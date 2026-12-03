@@ -298,8 +298,8 @@ RUN set -eux \
         "$major" "$(dpkg --print-architecture)" "$key" \
         > /etc/apt/sources.list.d/nodesource.sources \
     && cat /etc/apt/mirrors/ubuntu.list \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends nodejs="$NODE_VERSION" \
+    && apt-get-retry update \
+    && apt-get-retry install -y --no-install-recommends nodejs="$NODE_VERSION" \
     && rm -f /etc/apt/sources.list.d/nodesource.sources "$key" \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* \
