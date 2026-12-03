@@ -72,6 +72,15 @@
   `writeJSON` while the new table escaped every cell. Grep for every writer
   of the resource and send each through `terminalSafe` or
   `writeTerminalSafeJSON`.
+- **A writer of a resource includes what is derived from it.** A short ID
+  resolved against a listing is the listed ID, so the line that confirms it
+  (`terminal rm`'s "deleted terminal"), an ambiguous-match error listing the
+  matches, and a completion's description are writers of that resource too.
+  Fixing the exec and terminal tables left exactly these three printing the
+  box's ID and command raw. A completion's value cannot be escaped, because
+  the shell types it back, so a box's ID that `terminalSafe` would change is
+  left out of the completions: zsh and fish take what follows a tab in it as
+  the description they draw.
 - **Bound the work done on text from a box.** A diff, parse or layout run over
   content a sandbox supplied has a cost bound, not only escaped output: a
   line-by-line diff's memory grows with lines times edits, and a settings
