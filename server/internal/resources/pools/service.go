@@ -102,6 +102,12 @@ func (s *Service) CreatePool(ctx context.Context, projectID string, input servic
 	if provider.Disabled {
 		return nil, apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf("provider instance %q is disabled and takes no new pools", provider.Name))
 	}
+	// A type this server cannot build never converges a pool, enabled or
+	// not: a removed provider's rows, or a local type on another OS (ADR
+	// 26-12-03-800 §3).
+	if s.providers != nil && !s.providers.Buildable(provider.Type) {
+		return nil, apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf("provider instance %q is of type %q, which this server does not run, and takes no new pools", provider.Name, provider.Type))
+	}
 	if err := s.checkPoolSize(provider, sizeOf(input)); err != nil {
 		return nil, err
 	}

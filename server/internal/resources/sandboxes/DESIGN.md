@@ -537,6 +537,12 @@ row asking for deletion whatever its generations say
 (`ListSandboxRefsBeingDeleted`), so a purge an earlier server settled as
 failed is retried too: `delete` starts it over as fresh delete intent, which
 clears the old failure and puts it back on the engine's backoff.
+A sandbox on a pool whose provider type this server cannot build
+(`ProviderManager.Buildable`: a removed provider's rows, or a `vz` row on
+Linux) is the one purge that asks no provider: its row is deleted alone, as
+its pool's is, since nothing this server could build reaches what it ran,
+and logged as such (ADR 26-12-03-800 §4). `CreateSandbox` refuses such a
+pool (409): a sandbox placed there would never be built (§3).
 
 Repair (ADR 0035) is archive, unarchive, and start as one operation, for a
 sandbox that is wedged — typically a settled failure whose container or
