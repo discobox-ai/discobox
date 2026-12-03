@@ -61,3 +61,21 @@ func TestUpgradeC2SBytesGiveBackAShortWrite(t *testing.T) {
 		t.Errorf("c2s bytes after a short write = %d, want 1", got)
 	}
 }
+
+// Once the stream has finished, its row is written and its session drops what
+// it is handed, so nothing the client sends after it may reach the origin: the
+// client connection lingers after the relay ends, and goproxy leaves the
+// client-to-origin copy running.
+func TestUpgradeRefusesWhatTheClientSendsOnceFinished(t *testing.T) {
+	source := &countingSource{}
+	stream := &upgradedResponseStream{source: source}
+	source.stream = stream
+	stream.finished.Store(true)
+
+	if n, err := stream.Write([]byte("late")); err == nil || n != 0 {
+		t.Fatalf("Write() after finish = %d, %v, want 0 and an error", n, err)
+	}
+	if source.stream.c2sBytes.Load() != 0 || source.observed != 0 {
+		t.Errorf("the origin was handed what the client sent after the stream finished")
+	}
+}

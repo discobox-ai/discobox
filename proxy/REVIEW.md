@@ -241,13 +241,34 @@
   just the bounded drop: `Server.Close` stops waiting for in-flight connections
   after 30s, so an enqueue after the close is reachable and would panic the
   proxy rather than drop.
+- A change to how a hijacked connection ends covers every path that takes
+  one over: a plain request's upgrade, goproxy's MITM loop (every `wss://`
+  connection), and a passthrough tunnel. Change it in `servedConn.Close`,
+  which they all close through, and test the MITM path too: the lingering
+  close for #1872 first covered only the plain upgrade its test drove.
+- A hijacked connection is closed (`servedConn.Close`, which lingers) only
+  once nothing else reads it, but for an upgrade relay's surviving direction,
+  which writes into a stream that refuses it. Half-close mid-stream with
+  `CloseWrite`, never `Close`: a passthrough tunnel's `closeWrite(client)` fell
+  back to `Close` while its own copy still read the client, and the linger
+  took a share of the client's bytes from the server.
+- Nothing the client sends after an upgraded stream's row is written reaches
+  the origin (`upgradedResponseStream.Write` refuses it). goproxy leaves the
+  relay's other direction running when one ends, and the client connection
+  lingers after that, so a stream that still passed writes on would send
+  bytes the audit never sees.
+- Bound everything a lingering close does with one deadline set first,
+  `CloseWrite` included: a TLS connection's `CloseWrite` waits for a write in
+  progress, and the relay can be stuck writing to a client that stopped
+  reading.
 - Whatever takes over a hijacked connection must close it when done, and
   `Server.Close` keeps the recorder open until then (`httpProxy.serveConn`
   waits for the close and the handler's return). A hijack path that never
   closes holds every shutdown for its full 30s. Closing the connection is not
-  the end of recording on it, though: a passthrough tunnel closes the client
-  before writing its close row, and an upgrade's relay or an h2 stream records
-  on goroutines no connection waits for. A row written off the serving
+  the end of recording on it, though: `Server.Close` closing a passthrough
+  tunnel's client ends its directions before it writes its close row, and an
+  upgrade's relay or an h2 stream records on goroutines no connection waits
+  for. A row written off the serving
   goroutine is counted in `httpProxy.recording` from when its work begins.
 - Only a 2xx retracts a rejection. A 3xx is frequently how an upstream says a
   session is dead.
