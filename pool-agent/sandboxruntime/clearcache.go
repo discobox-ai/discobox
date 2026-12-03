@@ -195,10 +195,13 @@ func (r *DockerSandboxRuntime) clearCache(drainCtx context.Context, run *cacheCl
 //     for one. Stopped sandboxes still use theirs, and the sandbox base image
 //     and the newest image of its repository stay (ADR 26-11-13-655).
 //
-// The two that ask another process to do the work are bounded (buildPruneTimeout
-// and imageReclaimTimeout): the start gate is closed for as long as this runs,
-// and a buildkitd or daemon that stops answering must not hold every start on
-// the pool off with it.
+// The steps that ask another process to do the work are bounded each on its own
+// (buildPruneTimeout, imageReclaimTimeout and snapshotClearTimeout): the start
+// gate is closed for as long as this runs, and a buildkitd or daemon that stops
+// answering must not hold every start on the pool off with it. Each step has
+// its own bound so that one slow step cannot starve the next: the reclaim's
+// label-filtered list reads every image on the daemon, and on a host daemon
+// holding thousands it can spend its whole bound listing.
 func (r *DockerSandboxRuntime) clearCaches(ctx context.Context) error {
 	var errs []error
 	for _, dir := range []struct{ name, path string }{
@@ -223,7 +226,9 @@ func (r *DockerSandboxRuntime) clearCaches(ctx context.Context) error {
 	// The reclaim keeps what arrived within its floor, and a snapshot taken a
 	// moment ago is no less a cache, so the snapshots are cleared by name:
 	// every one no container runs.
-	if err := r.clearSnapshots(reclaimCtx); err != nil {
+	snapshotCtx, cancelSnapshots := context.WithTimeout(ctx, snapshotClearTimeout)
+	defer cancelSnapshots()
+	if err := r.clearSnapshots(snapshotCtx); err != nil {
 		errs = append(errs, fmt.Errorf("remove unused snapshots: %w", err))
 	}
 	return errors.Join(errs...)
@@ -245,12 +250,17 @@ func (r *DockerSandboxRuntime) clearCaches(ctx context.Context) error {
 // than the floor (ADR 26-11-13-655 §4).
 const clearImageFloor = time.Hour
 
-// buildPruneTimeout and imageReclaimTimeout bound the steps of a clear that
-// wait on another process. A prune walks every cache record and can be slow on
-// a large store; an image pass matches the bound dockerworker gives its own.
-const (
-	buildPruneTimeout   = 10 * time.Minute
-	imageReclaimTimeout = 2 * time.Minute
+// buildPruneTimeout, imageReclaimTimeout and snapshotClearTimeout bound the
+// steps of a clear that wait on another process. A prune walks every cache
+// record and can be slow on a large store; an image pass matches the bound
+// dockerworker gives its own; the snapshot clear lists by reference alone
+// (poolSnapshotImages), so its cost follows the snapshots rather than the
+// daemon's images, and it gets the same bound to itself. Variables so tests can
+// shorten them.
+var (
+	buildPruneTimeout    = 10 * time.Minute
+	imageReclaimTimeout  = 2 * time.Minute
+	snapshotClearTimeout = 2 * time.Minute
 )
 
 // stopIfRunning stops a sandbox the way an explicit stop would, having looked
