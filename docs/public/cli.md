@@ -4714,8 +4714,9 @@ primary terminal's window title, so a new title is a line too.
 A discobox that powered itself down says why after its power, in the server's
 words as power= is: why=idle when it was idle for its pool's idle timeout,
 why=sleep when an agent in it went to sleep, why=exit when its primary
-terminal's shell exited. A discobox stopped by a person, or one that went
-down any other way, a crash among them, has none.
+terminal's shell exited. One a restart of its pool's VM stopped says
+why=pool-restart until it runs again. A discobox stopped by a person, or one
+that went down any other way, a crash among them, has none.
 
 It begins with each discobox's state now, then follows. A dropped connection is
 resumed where it left off: no event is printed twice and none is skipped. When
