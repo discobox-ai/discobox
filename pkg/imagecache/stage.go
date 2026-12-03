@@ -213,11 +213,11 @@ func (l *Layout) init() error {
 	if _, err := os.Stat(path); err == nil {
 		return nil
 	}
-	lock, err := l.lockIndex()
+	unlock, err := l.lockIndex()
 	if err != nil {
 		return err
 	}
-	defer func() { _ = lock.Release() }()
+	defer unlock()
 	if _, err := os.Stat(path); err == nil {
 		return nil
 	}

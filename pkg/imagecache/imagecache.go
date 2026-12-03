@@ -30,6 +30,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/discobox-ai/discobox/internal/filelock"
@@ -247,15 +248,15 @@ func (l *Layout) readIndex() (imageIndex, error) {
 // deleted by the next prune.
 //
 // The lock is taken without blocking and retried briefly, because what it
-// guards takes microseconds: a contended lock is a process about to release it.
-// One that stays busy is reported rather than waited on forever; the entry is
-// written again by the next staging, which finds every blob already present.
+// guards is short: a contended lock is a process about to release it. One that
+// stays busy is reported rather than waited on forever; the entry is written
+// again by the next staging, which finds every blob already present.
 func (l *Layout) updateIndex(change func(*imageIndex)) error {
-	lock, err := l.lockIndex()
+	unlock, err := l.lockIndex()
 	if err != nil {
 		return err
 	}
-	defer func() { _ = lock.Release() }()
+	defer unlock()
 	idx, err := l.readIndex()
 	if err != nil {
 		return err
@@ -264,22 +265,60 @@ func (l *Layout) updateIndex(change func(*imageIndex)) error {
 	return l.writeIndex(idx)
 }
 
-func (l *Layout) lockIndex() (*filelock.Lock, error) {
+// lockIndex takes the index lock and returns what releases it.
+//
+// Callers in this process queue on a mutex for the layout's directory before
+// they try the file lock, so the file lock's polled wait is only ever a wait
+// on another process. Polled among themselves, the caller that has just
+// released would take the lock straight back while the others sleep between
+// tries, and one caller recording many entries holds everyone else off for all
+// of them: on a slow disk, longer than the bound below. The mutex hands the
+// lock to its waiters in turn instead. Only the wait on the file lock is
+// bounded, and it starts once the mutex is held, so the bound is never spent
+// queueing behind this process's own sections. Behind another process that
+// keeps the file lock, the callers queued here time out one after another,
+// each after its own indexLockTimeout.
+func (l *Layout) lockIndex() (func(), error) {
+	mu := indexMutex(l.dir)
+	mu.Lock()
 	path := filepath.Join(l.dir, indexLockName)
 	deadline := time.Now().Add(indexLockTimeout)
 	for {
 		lock, err := filelock.TryAcquire(path)
 		if err == nil {
-			return lock, nil
+			return func() {
+				_ = lock.Release()
+				mu.Unlock()
+			}, nil
 		}
 		if !errors.Is(err, filelock.ErrBusy) {
+			mu.Unlock()
 			return nil, fmt.Errorf("lock %s: %w", path, err)
 		}
 		if time.Now().After(deadline) {
+			mu.Unlock()
 			return nil, fmt.Errorf("%s stayed locked by another process for %s", path, indexLockTimeout)
 		}
 		time.Sleep(indexLockPoll)
 	}
+}
+
+// indexMutexes holds one mutex per layout directory, shared by every Layout
+// this process opens on it.
+var (
+	indexMutexesMu sync.Mutex
+	indexMutexes   = map[string]*sync.Mutex{}
+)
+
+func indexMutex(dir string) *sync.Mutex {
+	indexMutexesMu.Lock()
+	defer indexMutexesMu.Unlock()
+	mu, ok := indexMutexes[dir]
+	if !ok {
+		mu = new(sync.Mutex)
+		indexMutexes[dir] = mu
+	}
+	return mu
 }
 
 const (
