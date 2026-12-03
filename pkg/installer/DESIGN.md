@@ -64,11 +64,13 @@ flowchart TD
 - **A download says it is moving.** The step line before the binary's download
   names its stamped size (`(50.2 MB)`, in MB of 1024² bytes as curl and
   PowerShell count), so a slow one never looks frozen. `install.sh` draws
-  curl's `--progress-bar` when stderr is a terminal and stays silent otherwise. `install.ps1` draws progress only on
-  PowerShell 7, as the caller's `$ProgressPreference` has it: Windows
-  PowerShell 5.1 downloads many times slower while drawing it, so there the
-  size line alone does the job. A source that fails on a terminal shows curl's
-  own error, then says the next source is being tried.
+  curl's `--progress-bar` when stderr is a terminal and stays silent
+  otherwise. `install.ps1` downloads through `HttpWebRequest`, which draws
+  nothing, so it calls `Write-Progress` itself, at most every 250 ms, and only
+  on PowerShell 7 as the caller's `$ProgressPreference` has it: Windows
+  PowerShell 5.1's progress display is slow enough to hold up the download it
+  reports, so there the size line alone does the job. A source that fails on a
+  terminal shows curl's own error, then says the next source is being tried.
 - **A dropped transfer resumes.** Each source gets up to five tries. Once a
   source has sent part of the file, a failed try (a dropped or stalled
   transfer, a reconnect that fails) is retried with a `Range` from the bytes
