@@ -1172,7 +1172,7 @@ on as and its "result", or its "error". A failure still makes the command fail.
 discobox admin box rm DISCOBOX_ID... [flags]
 ```
 
-Aliases: delete, remove.
+Aliases: delete, remove, archive.
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -5164,7 +5164,7 @@ on as and its "result", or its "error". A failure still makes the command fail.
 discobox rm DISCOBOX... [flags]
 ```
 
-Aliases: delete, remove.
+Aliases: delete, remove, archive.
 
 Examples:
 
@@ -5173,6 +5173,7 @@ Examples:
   discobox rm sbx_9qk5 sbx_2f7p
   discobox rm 'Fixing the flaky test'
   discobox delete mybox
+  discobox archive mybox
 ```
 
 | Flag | Type | Default | Description |

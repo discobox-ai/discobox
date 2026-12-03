@@ -27,12 +27,15 @@ import (
 //
 // `delete` is an alias rather than the name: rm is what the shell, docker and
 // kubectl all spell it, and the API's own verb still reaches the same command
-// for anyone who reads it there first. Purging has no root spelling — see
+// for anyone who reads it there first. `archive` is an alias too: it is the
+// word for what rm does to a discobox, the one its help, its done word and
+// `admin box unarchive` all use (the extra alias `trust rm` has in `revoke`).
+// Purging has no root spelling — see
 // `admin box purge`; destroying data now is not an everyday verb.
 func (a *App) newRemoveCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:     "rm DISCOBOX...",
-		Aliases: []string{"delete", "remove"},
+		Aliases: []string{"delete", "remove", "archive"},
 		Short:   "Archive discoboxes",
 		Long: `Archive discoboxes.
 
@@ -56,7 +59,8 @@ To destroy a discobox and its data now, use "discobox admin box purge".
 		Example: `  discobox rm mybox
   discobox rm sbx_9qk5 sbx_2f7p
   discobox rm 'Fixing the flaky test'
-  discobox delete mybox`,
+  discobox delete mybox
+  discobox archive mybox`,
 		Args:              cobra.MinimumNArgs(1),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {

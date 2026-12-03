@@ -310,7 +310,7 @@ takes that away. It is a person's to change.
 func (a *App) newSandboxDeleteCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:     "rm DISCOBOX_ID...",
-		Aliases: []string{"delete", "remove"},
+		Aliases: []string{"delete", "remove", "archive"},
 		Short:   "Archive a discobox",
 		Long: `Archive discoboxes.
 
