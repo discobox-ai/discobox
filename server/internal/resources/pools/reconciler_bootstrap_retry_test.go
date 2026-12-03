@@ -43,8 +43,8 @@ func (p *scriptedPoolProvider) ReconcilePool(ctx context.Context, _ sandbox.Pool
 	return p.call(ctx, "reconcile")
 }
 
-func (p *scriptedPoolProvider) RepairPool(ctx context.Context, _ sandbox.PoolManager, _ *model.Project, _ *model.SandboxProviderInstance, _ *model.Pool, _ string, _ func(context.Context) error) (sandbox.PoolRepair, error) {
-	return sandbox.PoolRepair{}, p.call(ctx, "repair")
+func (p *scriptedPoolProvider) RepairPool(ctx context.Context, _ sandbox.PoolManager, _ *model.Project, _ *model.SandboxProviderInstance, _ *model.Pool, _ string, _ func(context.Context) error, _ sandbox.HostStopped) error {
+	return p.call(ctx, "repair")
 }
 
 type bootstrapRetryFixture struct {

@@ -957,7 +957,7 @@ type PoolRestart struct {
 
 // SandboxPoolRestart is a pool restart that stopped this sandbox
 // (ADR 26-12-02-200 §3, as amended): the pool's record's at, and as reason
-// only the provider's cause (sandbox.PoolRepair.Cause). The pool's reason
+// only the provider's cause (sandbox.HostStopped). The pool's reason
 // carries the reconciler's, which is pool error text, and a sandbox's record
 // reaches every box of its project that may call the API, through its read
 // and the event stream, where pool errors are not sent (ADR 26-11-23-743 §2).

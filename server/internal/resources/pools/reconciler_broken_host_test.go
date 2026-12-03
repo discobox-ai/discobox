@@ -21,17 +21,22 @@ type brokenHostProvider struct {
 	stubPoolProvider
 	reconciled error
 	repairs    []string
-	// repaired is what each repair says it did to the pool's boxes.
-	repaired sandbox.PoolRepair
+	// stoppedFor is, when set, the cause each repair says it stopped the
+	// host for, which it says before begin, as a provider does once it has
+	// stopped the host and before a new one comes up.
+	stoppedFor string
 }
 
 func (p *brokenHostProvider) ReconcilePool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool, func(context.Context) error) error {
 	return p.reconciled
 }
 
-func (p *brokenHostProvider) RepairPool(ctx context.Context, _ sandbox.PoolManager, _ *model.Project, _ *model.SandboxProviderInstance, _ *model.Pool, reason string, begin func(context.Context) error) (sandbox.PoolRepair, error) {
+func (p *brokenHostProvider) RepairPool(ctx context.Context, _ sandbox.PoolManager, _ *model.Project, _ *model.SandboxProviderInstance, _ *model.Pool, reason string, begin func(context.Context) error, hostStopped sandbox.HostStopped) error {
 	p.repairs = append(p.repairs, reason)
-	return p.repaired, begin(ctx)
+	if p.stoppedFor != "" {
+		hostStopped(ctx, p.stoppedFor)
+	}
+	return begin(ctx)
 }
 
 // brokenHostPool is a registered pool, active since long ago, whose agent
@@ -298,7 +303,7 @@ func TestReconcileRecordsARepairThatStoppedThePoolsBoxes(t *testing.T) {
 			ctx := context.Background()
 			runtime := &brokenHostProvider{reconciled: errUnresponsiveHost}
 			if stopped {
-				runtime.repaired = sandbox.PoolRepair{BoxesStopped: true, Cause: "the pool's VM did not answer: its Docker daemon did not answer within 15s"}
+				runtime.stoppedFor = "the pool's VM did not answer: its Docker daemon did not answer within 15s"
 			}
 			appStore, reconciler, id := brokenHostPool(t, runtime, time.Now().Add(-time.Hour), nil)
 			for i, state := range []string{model.SandboxRuntimeStateRunning, model.SandboxRuntimeStateStopped} {
@@ -341,7 +346,7 @@ func TestReconcileRecordsARepairThatStoppedThePoolsBoxes(t *testing.T) {
 				t.Fatal("the pool records no restart")
 			}
 			if restart.At.Before(before.Add(-time.Second)) || !strings.HasPrefix(restart.Reason, "pool agent has not reported since") ||
-				!strings.HasSuffix(restart.Reason, "; "+runtime.repaired.Cause) {
+				!strings.HasSuffix(restart.Reason, "; "+runtime.stoppedFor) {
 				t.Fatalf("restart = %+v, want the repair's moment and its reason then the provider's cause", restart)
 			}
 			if len(restart.SandboxIDs) != 1 || restart.SandboxIDs[0] != "sandbox-0" {
@@ -349,7 +354,7 @@ func TestReconcileRecordsARepairThatStoppedThePoolsBoxes(t *testing.T) {
 			}
 			// A box is told the provider's cause alone, not the pool's
 			// failure text, which a box is not sent.
-			if running.PoolRestart == nil || !running.PoolRestart.At.Equal(restart.At) || running.PoolRestart.Reason != runtime.repaired.Cause {
+			if running.PoolRestart == nil || !running.PoolRestart.At.Equal(restart.At) || running.PoolRestart.Reason != runtime.stoppedFor {
 				t.Fatalf("running box records %+v, want the restart's time and the provider's cause", running.PoolRestart)
 			}
 			if idle.PoolRestart != nil {
