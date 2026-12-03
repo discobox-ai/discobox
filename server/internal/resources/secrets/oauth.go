@@ -8,8 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/discobox-ai/discobox/server/internal/model"
@@ -78,22 +80,32 @@ func refreshOAuthToken(ctx context.Context, val *model.SecretValue) (*model.Secr
 	}
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("Accept", "application/json")
+	// Whether the request reached the endpoint whole: past that point a
+	// refresh token may be spent even though no answer is read (#2007).
+	var sent atomic.Bool
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		WroteRequest: func(info httptrace.WroteRequestInfo) { sent.Store(info.Err == nil) },
+	}))
 
 	resp, err := tokenHTTPClient.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("oauth refresh request: %w", err)
+		err = fmt.Errorf("oauth refresh request: %w", err)
+		if sent.Load() {
+			return nil, unheardRenewal{err: err}
+		}
+		return nil, err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return nil, err
+		return nil, unheardRenewal{err: fmt.Errorf("oauth refresh response: %w", err)}
 	}
 	if refusedStatus(resp.StatusCode) {
 		// The endpoint answered, and its answer is about the credential: the
 		// refresh token is spent, revoked, or belongs to a session somebody
 		// ended elsewhere. That is a finding about the secret, and the one
 		// refresh failure a person has to act on (ADR 0132 §3).
-		return nil, fmt.Errorf("%w: %s", errRenewalRefused, upstreamAnswer(resp.Status, body))
+		return nil, newRefusedRenewal(resp.Status, body)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		// A 5xx, a 429, or anything else it chose to say. The endpoint is
@@ -105,12 +117,14 @@ func refreshOAuthToken(ctx context.Context, val *model.SecretValue) (*model.Secr
 			retryAfter: retryAfter(resp.Header.Get("Retry-After"), time.Now()),
 		}
 	}
+	// A 2xx is the endpoint granting the refresh, so the refresh token sent
+	// is spent: an answer that cannot be used has lost the pair it carried.
 	var out oauthTokenResponse
 	if err := json.Unmarshal(body, &out); err != nil {
-		return nil, fmt.Errorf("oauth refresh response: %w", err)
+		return nil, unheardRenewal{err: fmt.Errorf("oauth refresh response: %w", err)}
 	}
 	if strings.TrimSpace(out.AccessToken) == "" {
-		return nil, fmt.Errorf("oauth refresh response carried no access token")
+		return nil, unheardRenewal{err: fmt.Errorf("oauth refresh response carried no access token")}
 	}
 
 	rotated := *val

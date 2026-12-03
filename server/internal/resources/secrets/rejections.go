@@ -141,7 +141,7 @@ func (s *Service) RecordSandboxSecretRejection(ctx context.Context, poolID, sand
 		return s.recordRejection(ctx, assignment.ProjectID, secret.ID, host, standing.Reason, sandboxID)
 	}
 
-	verdict := s.judgeRejection(ctx, secret)
+	verdict := s.judgeRejection(ctx, secret, sandboxID)
 	switch verdict {
 	case verdictRecovered:
 		// The credential renewed. Whatever was recorded about it is about a
@@ -181,8 +181,8 @@ const (
 )
 
 // judgeRejection decides what a refused credential means, renewing it first
-// where renewing is possible.
-func (s *Service) judgeRejection(ctx context.Context, secret *model.Secret) verdict {
+// where renewing is possible, for the box that reported it.
+func (s *Service) judgeRejection(ctx context.Context, secret *model.Secret, sandboxID string) verdict {
 	if !renews(secret.Type) {
 		// An API key is what was stored, and what was stored was refused.
 		return verdict(model.SecretRejectionReasonUnrefreshable)
@@ -192,7 +192,7 @@ func (s *Service) judgeRejection(ctx context.Context, secret *model.Secret) verd
 		// The renewal is not the answer, whatever the token endpoint says.
 		return verdict(model.SecretRejectionReasonRejectedAfterRefresh)
 	}
-	switch s.forceRenew(ctx, secret) {
+	switch s.forceRenew(ctx, secret, sandboxID) {
 	case renewalRotated:
 		s.noteRenewal(secret)
 		return verdictRecovered
