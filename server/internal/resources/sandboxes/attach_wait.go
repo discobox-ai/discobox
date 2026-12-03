@@ -226,16 +226,17 @@ func (s *Service) awaitUsable(ctx context.Context, projectID, sandboxID string, 
 			report("")
 			return sandboxModel, nil
 		}
-		if ctx.Err() != nil {
-			// The caller's time ran out inside the attempt, and what its reads
-			// said then is about the context, not the sandbox: a store read
-			// cut short reads as "sandbox not found".
-			return sandboxModel, awaitEnded(ctx, refusal)
-		}
 		// An attempt reports a provider-side refusal without the row it read,
 		// and the row carries half of the question of whether waiting can help.
-		if sandboxModel == nil {
+		if sandboxModel == nil && ctx.Err() == nil {
 			sandboxModel, _ = s.store.GetSandbox(ctx, projectID, sandboxID, store.SandboxFromPrimary())
+		}
+		if ctx.Err() != nil {
+			// The caller's time ran out inside the attempt or the re-read, and
+			// what those reads said then is about the context, not the
+			// sandbox: a store read cut short reads as "sandbox not found", and
+			// a row it never returned makes the provider's "not yet" an answer.
+			return sandboxModel, awaitEnded(ctx, refusal)
 		}
 		if sandboxModel != nil && runtimeHasNoContainer(err) {
 			rebuilding, rebuildErr := s.rebuildOnUse(ctx, sandboxModel, use, &marked)

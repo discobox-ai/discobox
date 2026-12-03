@@ -77,7 +77,7 @@ func TestAuthorizeRequestedScopesAllowsASandboxOnlyAPushItsTerminalsAndHTTP(t *t
 // attach refuses it before asking anything of the sandbox, whatever scopes it
 // names.
 func TestAcquireForAnAttachRefusesAMissingSandboxCaller(t *testing.T) {
-	service, _ := attachWaitFixture(t)
+	service, _, _ := attachWaitFixture(t)
 	ctx := auth.WithPrincipal(context.Background(), auth.Principal{
 		Type: auth.PrincipalTypeSandbox, SandboxID: "sbx-lead", ProjectID: "proj-1", UserID: "user-1",
 	})

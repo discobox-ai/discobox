@@ -50,7 +50,7 @@ func reportRuntimeState(t *testing.T, service *Service, state string) {
 
 func inventoryFixture(t *testing.T) (*Service, *provisioningProvider, time.Time) {
 	t.Helper()
-	service, provider := attachWaitFixture(t)
+	service, provider, _ := attachWaitFixture(t)
 	provider.ready.Store(true)
 	observedAt := time.Date(2026, 10, 11, 0, 0, 30, 0, time.UTC)
 	if err := service.store.PutSandboxInventory(context.Background(), "project-1", "pool-1", "sb-1", "sha256:one", []byte(postedInventory), observedAt); err != nil {
@@ -173,7 +173,7 @@ func TestReadSandboxInventoryResolvesThePrimaryAsTheSandboxDoes(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			service, _ := attachWaitFixture(t)
+			service, _, _ := attachWaitFixture(t)
 			document := `{"execs":` + tc.execs + `,"screens":{"` + tc.want + `":{"lines":["the right screen"]}}}`
 			if err := service.store.PutSandboxInventory(context.Background(), "project-1", "pool-1", "sb-1", "sha256:one", []byte(document), time.Now().UTC()); err != nil {
 				t.Fatalf("put inventory: %v", err)
@@ -211,7 +211,7 @@ func TestReadSandboxInventoryRefusesWhatWasNotPosted(t *testing.T) {
 // A sandbox that has posted nothing — it never ran, or last ran before
 // inventories — is refused, saying that reading does not start it.
 func TestReadSandboxInventoryRefusesASandboxThatPostedNothing(t *testing.T) {
-	service, _ := attachWaitFixture(t)
+	service, _, _ := attachWaitFixture(t)
 	_, err := service.ReadSandboxInventory(metaCaller(), "project-1", "sb-1", execReadScope, services.InventoryRead{Part: services.InventoryExecs})
 	wantStatus(t, err, http.StatusConflict, "has posted nothing to read")
 	if !strings.Contains(err.Error(), "does not start it") {

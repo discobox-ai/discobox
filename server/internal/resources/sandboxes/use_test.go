@@ -240,6 +240,36 @@ func TestAnActionRepairsAFailedSandboxWithNoContainer(t *testing.T) {
 	}
 }
 
+// A caller that leaves while the action's repair is being recorded is told
+// it left: the repair's read of the row, cut short, reads as "sandbox not
+// found", which says nothing about whether the sandbox can be repaired.
+func TestAnActionCancelledDuringItsRepairEndsAsCancelled(t *testing.T) {
+	service, _, db := useFixture(t)
+	ctx, cancel := context.WithCancel(useContext(t))
+	defer cancel()
+
+	// The repair resolves its re-pin, then reads the row in its transaction;
+	// the cancel lands as that read starts.
+	var armed atomic.Bool
+	if err := db.Callback().Query().Before("gorm:query").Register("test:cancel_on_repair_read", func(tx *gorm.DB) {
+		switch tx.Statement.Table {
+		case "harness_configs":
+			armed.Store(true)
+		case "sandboxes":
+			if armed.CompareAndSwap(true, false) {
+				cancel()
+			}
+		}
+	}); err != nil {
+		t.Fatalf("register query callback: %v", err)
+	}
+
+	_, _, err := service.AcquireSandboxHTTPClient(ctx, "project-1", "sb-1", nil, services.SandboxAction("exec attach"))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("acquire cancelled during its repair = %v, want context.Canceled", err)
+	}
+}
+
 // One. A repair that fails leaves the discobox on the repair's own generation,
 // and no later use tries again: it is refused at once, with the failure the
 // repair answered, the repair's own, and the command that repairs it.

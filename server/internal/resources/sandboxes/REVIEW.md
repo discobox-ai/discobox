@@ -106,6 +106,18 @@
   (`ListSandboxRefsBeingDeleted`), and `delete` restarts one settled before
   that fix as fresh intent, so it is not stranded.
 
+## An action's wait
+
+- **In a pass of `awaitUsable`, a read whose error is dropped, or whose
+  missing row feeds the decision, is followed by a check of the caller's
+  context before anything is decided on it.** A store read cut short by a
+  cancel or a deadline returns no row, and with no row the provider's "not
+  yet" is returned as the answer: a client that left was told its sandbox
+  does not exist. Guarded after the attempt only, it came back through the
+  row's re-read below it, whose error was discarded (#2020). A read whose
+  error is returned as it is already carries the context's answer and needs
+  no check.
+
 ## Marks a pool observation earns
 
 - **A delivery a pool's report earns is marked as drift (`MarkDirtyDriftTx`),
