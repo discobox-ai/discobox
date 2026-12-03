@@ -18,11 +18,13 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
+	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
 
 	"github.com/discobox-ai/discobox/pkg/layout"
+	"github.com/discobox-ai/discobox/pool-agent/proxyagent"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/transport"
@@ -445,12 +447,12 @@ func TestContainerLabelsIdentifyPool(t *testing.T) {
 		&model.Pool{ID: "pool-1", ProjectID: "project-1"},
 	)
 	for key, want := range map[string]string{
-		LabelManaged:             "true",
-		LabelPoolAgent:           "true",
-		LabelProjectID:           "project-1",
-		LabelProviderInstanceID:  "provider-1",
-		LabelPoolID:              "pool-1",
-		"discobox.provider_type": "docker",
+		LabelManaged:                 "true",
+		LabelPoolAgent:               "true",
+		agentcontainers.LabelProject: "project-1",
+		LabelProviderInstanceID:      "provider-1",
+		agentcontainers.LabelPool:    "pool-1",
+		"discobox.provider_type":     "docker",
 	} {
 		if labels[key] != want {
 			t.Fatalf("labels[%q] = %q, want %q", key, labels[key], want)
@@ -810,7 +812,7 @@ func (d *refusingDaemonDriver) DeleteVM(context.Context, string) error {
 // it.
 func TestRemovePoolDeletesTheVMWhenItsDaemonIsUnreachable(t *testing.T) {
 	driver := &deadDaemonDriver{}
-	engine, err := New(Config{SandboxBaseImage: "worker-image"}, driver)
+	engine, err := New(Config{SandboxBaseImage: "worker-image", DedicatedDaemon: true}, driver)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -826,6 +828,28 @@ func TestRemovePoolDeletesTheVMWhenItsDaemonIsUnreachable(t *testing.T) {
 	}
 	if pool.RuntimeState != nil {
 		t.Error("pool runtime state survived removal")
+	}
+}
+
+// A daemon shared with other pools is not skipped when it cannot be reached:
+// DeleteVM is a no-op there, so the agent's containers would be left running
+// with nothing to remove them. The delete fails, and the reconciler retries it
+// until the daemon is back (ADR 26-11-19-441).
+func TestRemovePoolFailsWhenASharedDaemonIsUnreachable(t *testing.T) {
+	driver := &deadDaemonDriver{}
+	engine, err := New(Config{SandboxBaseImage: "worker-image"}, driver)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	pool := &model.Pool{ID: "pool-1", ProjectID: "prj", Ready: true}
+	if err := engine.RemovePool(t.Context(), &model.Project{}, &model.SandboxProviderInstance{}, pool); err == nil {
+		t.Fatal("RemovePool succeeded without reaching the shared daemon")
+	}
+	if driver.deleteCalls != 0 {
+		t.Errorf("DeleteVM calls = %d, want 0", driver.deleteCalls)
+	}
+	if !pool.Ready {
+		t.Error("a failed removal cleared the pool's runtime flags")
 	}
 }
 
@@ -933,6 +957,11 @@ type poolRemovalDaemon struct {
 	// noPoolContainer is a daemon whose pool container is already gone, as
 	// after a retry, holding the configured image instead.
 	noPoolContainer bool
+	// containers is the body of a container listing, none when empty.
+	containers string
+	// refuseRemove is the ID of a container whose removal the daemon
+	// refuses.
+	refuseRemove string
 
 	mu       sync.Mutex
 	requests []string
@@ -965,6 +994,16 @@ func (d *poolRemovalDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"Id":"state-removal"}`))
 	case r.Method == http.MethodPost && path == "/containers/state-removal/wait":
 		_, _ = w.Write([]byte(`{"StatusCode":0}`))
+	case r.Method == http.MethodGet && path == "/containers/json":
+		w.Header().Set("Content-Type", "application/json")
+		if d.containers == "" {
+			_, _ = w.Write([]byte(`[]`))
+			return
+		}
+		_, _ = w.Write([]byte(d.containers))
+	case d.refuseRemove != "" && r.Method == http.MethodDelete && path == "/containers/"+d.refuseRemove:
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"message":"device or resource busy"}`))
 	case r.Method == http.MethodPost || r.Method == http.MethodDelete:
 		w.WriteHeader(http.StatusNoContent)
 	default:
@@ -1030,6 +1069,126 @@ func TestRemovePoolRemovesItsStateTreesOnASharedDaemon(t *testing.T) {
 	volume := daemon.index("DELETE /volumes/" + legacyPoolVolumeName("pool-1"))
 	if stop < 0 || create < stop || wait < create || remove < wait || volume < remove {
 		t.Errorf("want stop < create < wait < remove container < remove volume, got %d %d %d %d %d; requests: %v", stop, create, wait, remove, volume, daemon.requests)
+	}
+}
+
+// agentContainers is a shared daemon's listing for project prj: pool-1's
+// sandbox and snapshot build, a sibling pool's of each, and a container that
+// carries pool-1's labels but is of no kind its agent makes. The daemon's own
+// label filter is not faked, so the engine sees every one of them.
+const agentContainers = `[
+	{"Id":"sandbox-1","Names":["/sandbox-1"],"State":"running","Labels":{"discobox.sandbox.managed":"true","discobox.project_id":"prj","discobox.pool_id":"pool-1"}},
+	{"Id":"build-1","Names":["/discobox-snapshot-pool-1-abc"],"State":"exited","Labels":{"discobox.project_id":"prj","discobox.pool_id":"pool-1"}},
+	{"Id":"sandbox-2","Names":["/sandbox-2"],"State":"running","Labels":{"discobox.sandbox.managed":"true","discobox.project_id":"prj","discobox.pool_id":"pool-2"}},
+	{"Id":"build-2","Names":["/discobox-snapshot-pool-2-abc"],"State":"running","Labels":{"discobox.project_id":"prj","discobox.pool_id":"pool-2"}},
+	{"Id":"other-1","Names":["/someone-elses"],"State":"running","Labels":{"discobox.project_id":"prj","discobox.pool_id":"pool-1"}},
+	{"Id":"other-project","Names":["/discobox-snapshot-pool-1-abc2"],"State":"running","Labels":{"discobox.project_id":"prj-2","discobox.pool_id":"pool-1"}}
+]`
+
+// On a daemon shared with other pools, deleting a pool removes the sandbox and
+// snapshot build containers its agent made, whether or not any agent of the
+// project is alive: nothing else would for a project's last pool (#1404). Its
+// agent is stopped first, so it starts nothing more, and they go before the
+// state trees they bind and the network they are on. A sibling pool's
+// containers, and a container of no agent kind, stay.
+func TestRemovePoolRemovesItsAgentContainersOnASharedDaemon(t *testing.T) {
+	daemon := &poolRemovalDaemon{containers: agentContainers}
+	server := httptest.NewServer(daemon)
+	t.Cleanup(server.Close)
+
+	engine, err := New(Config{SandboxBaseImage: "worker-image"}, &refusingDaemonDriver{host: server.URL})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := engine.RemovePool(t.Context(), &model.Project{}, &model.SandboxProviderInstance{}, &model.Pool{ID: "pool-1", ProjectID: "prj"}); err != nil {
+		t.Fatalf("RemovePool: %v", err)
+	}
+	daemon.mu.Lock()
+	defer daemon.mu.Unlock()
+	stop := daemon.index("POST /containers/pool-container/stop")
+	sandbox := daemon.index("DELETE /containers/sandbox-1")
+	build := daemon.index("DELETE /containers/build-1")
+	trees := daemon.index("POST /containers/create")
+	network := daemon.index("GET /networks/" + proxyagent.SandboxNetworkName("pool-1"))
+	if stop < 0 || sandbox < stop || build < stop || trees < sandbox || trees < build || network < trees {
+		t.Errorf("want stop < remove sandbox, build < state removal < network, got %d %d %d %d %d; requests: %v", stop, sandbox, build, trees, network, daemon.requests)
+	}
+	for _, kept := range []string{"sandbox-2", "build-2", "other-1", "other-project"} {
+		if daemon.index("DELETE /containers/"+kept) >= 0 {
+			t.Errorf("RemovePool removed %s, which is not pool-1's agent's; requests: %v", kept, daemon.requests)
+		}
+	}
+}
+
+// A removal the shared daemon refuses fails the delete, before the trees and
+// runtime go, so the reconciler's retry repeats the cleanup.
+func TestRemovePoolFailsWhenAnAgentContainerCannotBeRemoved(t *testing.T) {
+	daemon := &poolRemovalDaemon{containers: agentContainers, refuseRemove: "build-1"}
+	server := httptest.NewServer(daemon)
+	t.Cleanup(server.Close)
+
+	driver := &refusingDaemonDriver{host: server.URL}
+	engine, err := New(Config{SandboxBaseImage: "worker-image"}, driver)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := engine.RemovePool(t.Context(), &model.Project{}, &model.SandboxProviderInstance{}, &model.Pool{ID: "pool-1", ProjectID: "prj"}); err == nil {
+		t.Fatal("RemovePool succeeded although a snapshot build was left")
+	}
+	daemon.mu.Lock()
+	defer daemon.mu.Unlock()
+	if daemon.index("DELETE /containers/sandbox-1") < 0 {
+		t.Errorf("one refused removal stopped the others; requests: %v", daemon.requests)
+	}
+	if daemon.created != nil || daemon.index("DELETE /containers/"+ContainerName("pool-1")) >= 0 {
+		t.Errorf("the trees or pool container went although a build was left; requests: %v", daemon.requests)
+	}
+	if driver.deleteCalls != 0 {
+		t.Errorf("DeleteVM calls = %d, want 0", driver.deleteCalls)
+	}
+}
+
+func TestRemovePoolRemovesItsSnapshotBuildContainer(t *testing.T) {
+	const poolID = "pool-1"
+	const buildName = "discobox-snapshot-pool-1-build"
+	const buildID = "build-container"
+	var buildRemoved sync.Once
+	removed := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/containers/json"):
+			w.Header().Set("Content-Type", "application/json")
+			select {
+			case <-removed:
+				_, _ = w.Write([]byte(`[]`))
+			default:
+				_, _ = w.Write([]byte(`[{"Id":"build-container","Names":["/discobox-snapshot-pool-1-build"],"State":"running","Labels":{"discobox.pool_id":"pool-1","discobox.project_id":"project-1"}}]`))
+			}
+		case r.Method == http.MethodDelete && (strings.HasSuffix(r.URL.Path, "/containers/"+buildID) ||
+			strings.HasSuffix(r.URL.Path, "/containers/"+buildName)):
+			buildRemoved.Do(func() { close(removed) })
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"not found"}`))
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	driver := &refusingDaemonDriver{host: server.URL}
+	engine, err := New(Config{SandboxBaseImage: "worker-image"}, driver)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	project := &model.Project{ID: "project-1"}
+	pool := &model.Pool{ID: poolID, ProjectID: project.ID}
+	if err := engine.RemovePool(t.Context(), project, &model.SandboxProviderInstance{}, pool); err != nil {
+		t.Fatalf("RemovePool: %v", err)
+	}
+	select {
+	case <-removed:
+	default:
+		t.Fatalf("pool %s was removed but snapshot build container %s is still running", poolID, buildName)
 	}
 }
 
