@@ -292,6 +292,11 @@
 - Only a query parameter's value is swapped, so a sentinel in a name, or a
   bare `?SENTINEL`, is refused (`ErrQueryNameSentinel`). #1897 first let
   both through: a skipped place must be refused, not passed.
+- A capture is redacted where a value is whole, never one read at a time: a
+  WebSocket capture redacts the decoded message, a raw upgraded stream holds
+  back, per direction, the longest pattern less a byte (`spoolRedaction`) and
+  redacts as it writes. Why: redacting each chunk as it was read let a value
+  split across two reads reach the spool in halves.
 - A response that cannot carry a body (HEAD, 1xx, 204, 304; see
   `bodyAllowed`) leaves the handler with `http.NoBody` and nothing wrapped
   around it — on the upstream path and on a cache hit alike (`discardBody`).

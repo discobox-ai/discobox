@@ -3,6 +3,7 @@ package audit
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"io"
 	"net/http"
 	"os"
@@ -116,5 +117,84 @@ func TestBodySpoolRedactsAcrossWrites(t *testing.T) {
 		if !bytes.Equal(got, want) {
 			t.Fatalf("split %d: spooled %q, want %q", split, got, want)
 		}
+	}
+}
+
+// A raw upgraded stream is redacted however a value is split across the
+// reads of one direction, a value Redact added mid-stream included, while
+// the other direction's bytes go on interleaved; nothing of either is lost.
+func TestRawStreamRedactsAcrossReads(t *testing.T) {
+	const added = "HANDSHAKE-VALUE-abcdef"
+	client := []byte("auth " + redactSecret + " and " + added + " end")
+	server := []byte("echo " + added + "/" + redactSecret)
+	for split := 1; split < len(client); split += 2 {
+		recorder := &Recorder{enabled: true, openSpool: map[string]io.Closer{}}
+		recorder.SetRedactor(redactFor)
+		dir := t.TempDir()
+		recorder.ConfigureStreamSpool(dir, 1024)
+		record, session, err := recorder.BeginUpgradeStream("sb-raw", "opaque", "")
+		if err != nil || session == nil {
+			t.Fatalf("BeginUpgradeStream() = %v, %v", session, err)
+		}
+		session.Redact([][]byte{[]byte(added)})
+		for start := 0; start < max(len(client), len(server)); start += split {
+			if start < len(client) {
+				session.RecordChunk(StreamClientToServer, client[start:min(start+split, len(client))])
+			}
+			if start < len(server) {
+				session.RecordChunk(StreamServerToClient, server[start:min(start+split, len(server))])
+			}
+		}
+		_ = session.Close()
+		got := rawStreamPayloads(t, filepath.Join(dir, filepath.FromSlash(record.File)))
+		redact := func(b []byte) string {
+			b = bytes.ReplaceAll(b, []byte(redactSecret), []byte("[REDACTED]"))
+			return string(bytes.ReplaceAll(b, []byte(added), []byte("[REDACTED]")))
+		}
+		if got[byte(StreamClientToServer)] != redact(client) || got[byte(StreamServerToClient)] != redact(server) {
+			t.Fatalf("split %d: spooled %q, want %q and %q", split, got, redact(client), redact(server))
+		}
+	}
+}
+
+// rawStreamPayloads is what a raw stream spool holds, each direction's data
+// frames joined.
+func rawStreamPayloads(t *testing.T, path string) map[byte]string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := bytes.NewReader(data)
+	skip := func(n int64) {
+		if _, err := r.Seek(n, io.SeekCurrent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var u16 uint16
+	skip(int64(len(upgradeStreamFileMagic) + 1 + 8))
+	for range 2 {
+		if err := binary.Read(r, binary.BigEndian, &u16); err != nil {
+			t.Fatal(err)
+		}
+		skip(int64(u16))
+	}
+	out := map[byte]string{}
+	for {
+		kind, err := r.ReadByte()
+		if err != nil || kind != streamFrameTypeData {
+			return out
+		}
+		skip(8)
+		direction, _ := r.ReadByte()
+		var n uint32
+		if err := binary.Read(r, binary.BigEndian, &n); err != nil {
+			t.Fatal(err)
+		}
+		payload := make([]byte, n)
+		if _, err := io.ReadFull(r, payload); err != nil {
+			t.Fatal(err)
+		}
+		out[direction] += string(payload)
 	}
 }
