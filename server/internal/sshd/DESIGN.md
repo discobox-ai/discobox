@@ -231,7 +231,8 @@ public half unsealed, for `GET /ssh`; the PKCS#8 PEM private half sealed with
 `encryption.SSHHostKey` in the `server` scope, or unsealed on a server with no
 `encryption.provider`, and sealed again on the first start that has one. A
 sealed key with no provider to open it fails startup; nothing is generated in
-its place.
+its place. The server’s iroh identity is also kept sealed in the database
+(see [The Server’s Own Peer ID](../../DESIGN.md#the-servers-own-peer-id)).
 
 - **Created once, never regenerated.** No row means a new key; a create that
   conflicts with another process's row uses that row (first writer wins, as

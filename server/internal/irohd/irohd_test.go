@@ -5,96 +5,11 @@ import (
 	"crypto/rand"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
-	"github.com/discobox-ai/discobox/internal/privatefs"
-	"github.com/discobox-ai/discobox/internal/privatefs/privatefstest"
 	"github.com/discobox-ai/discobox/pkg/endpoint"
 )
-
-// The key is the server's address, so a restart must answer on the same one.
-func TestLoadOrCreateEndpointKeyIsStableAcrossCalls(t *testing.T) {
-	dir := t.TempDir()
-	first, err := LoadOrCreateEndpointKey(dir)
-	if err != nil {
-		t.Fatalf("LoadOrCreateEndpointKey() error = %v", err)
-	}
-	second, err := LoadOrCreateEndpointKey(dir)
-	if err != nil {
-		t.Fatalf("LoadOrCreateEndpointKey() second call error = %v", err)
-	}
-	if !first.Equal(second) {
-		t.Fatal("second call returned a different key; the server's address would change on restart")
-	}
-
-	firstID, err := EndpointID(first)
-	if err != nil {
-		t.Fatalf("EndpointID() error = %v", err)
-	}
-	secondID, err := EndpointID(second)
-	if err != nil {
-		t.Fatalf("EndpointID() error = %v", err)
-	}
-	if firstID != secondID {
-		t.Fatalf("endpoint ID changed: %s then %s", firstID, secondID)
-	}
-	if firstID.IsZero() {
-		t.Fatal("endpoint ID is zero")
-	}
-}
-
-func TestLoadOrCreateEndpointKeyWritesPrivateFile(t *testing.T) {
-	dir := t.TempDir()
-	// Widened first, so the key cannot pass by inheriting a private temporary
-	// directory, which is what a default Windows profile's is.
-	privatefstest.Widen(t, dir)
-	if _, err := LoadOrCreateEndpointKey(dir); err != nil {
-		t.Fatalf("LoadOrCreateEndpointKey() error = %v", err)
-	}
-	// Whatever "only this user" means on the platform running the test: a mode
-	// on Unix, an access list on Windows, which the mode would not have set.
-	if err := privatefs.Check(filepath.Join(dir, endpointKeyFileName)); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// A key an earlier Windows server wrote with nothing but its directory's ACL
-// is made private by the next load.
-func TestLoadOrCreateEndpointKeyRestrictsAnExistingKey(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("keys were always written 0600 on Unix, and there is no ACL to repair")
-	}
-	dir := t.TempDir()
-	if _, err := LoadOrCreateEndpointKey(dir); err != nil {
-		t.Fatalf("LoadOrCreateEndpointKey() error = %v", err)
-	}
-	path := filepath.Join(dir, endpointKeyFileName)
-	privatefstest.Widen(t, path)
-	if _, err := LoadOrCreateEndpointKey(dir); err != nil {
-		t.Fatalf("LoadOrCreateEndpointKey() on the existing key error = %v", err)
-	}
-	if err := privatefs.Check(path); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestLoadOrCreateEndpointKeyRequiresDataDir(t *testing.T) {
-	if _, err := LoadOrCreateEndpointKey(""); err == nil {
-		t.Fatal("LoadOrCreateEndpointKey(\"\") succeeded, want error")
-	}
-}
-
-func TestLoadOrCreateEndpointKeyRejectsCorruptFile(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, endpointKeyFileName), []byte("not a key"), 0o600); err != nil {
-		t.Fatalf("write endpoint key: %v", err)
-	}
-	if _, err := LoadOrCreateEndpointKey(dir); err == nil {
-		t.Fatal("LoadOrCreateEndpointKey() succeeded on a corrupt key, want error")
-	}
-}
 
 // A server with no enrolled IDs refuses everyone rather than admitting anyone:
 // the absent file must fail closed.
