@@ -1102,7 +1102,13 @@ that shape — `rm`, `start|stop|restart|pause`, and under `admin` the box
 archive, unarchive and purge, the skills add and remove, and every other
 multi-argument delete, remove and revoke — and its help says so
 (`actionManyJSONHelp`). `id` is what names the resource back to the CLI: for a
-directory of client.yaml's skills, the directory as the file keeps it. What the root command adds is the
+directory of client.yaml's skills, the directory as the file keeps it. `rm`
+and `admin box rm` also say, on stderr after their results, when each
+archived discobox is purged and the `admin box unarchive` command that restores
+it until then (`archiveSandbox`), from the purge time the DELETE answers with;
+the console's archive says the same on its report line, with `A` (the archived
+row leaves the list at once) then `U` as the way back (`archiveKept`). None asks first: archiving is the reversible step, and whether a box's
+state is safe to lose is not something the CLI can judge. What the root command adds is the
 reference rule (`resolveSandboxReference`): an argument is a name from the
 listing `discobox ls` shows, or an ID. Its candidates are that whole listing, archived
 discoboxes included, rather than the runtime candidates a picker offers —

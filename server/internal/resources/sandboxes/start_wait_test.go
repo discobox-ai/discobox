@@ -96,7 +96,7 @@ func TestLaterInstructionsSupersedeAWaitingStart(t *testing.T) {
 				cancel()
 				<-laterDone
 			case "archive":
-				_ = svc.DeleteSandbox(ctx, "project-1", "sb-1")
+				_, _ = svc.DeleteSandbox(ctx, "project-1", "sb-1")
 				_ = svc.UnarchiveSandbox(ctx, "project-1", "sb-1")
 			case "purge":
 				_ = svc.PurgeSandbox(ctx, "project-1", "sb-1")

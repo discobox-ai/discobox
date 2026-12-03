@@ -173,6 +173,7 @@ type SandboxAgentProvisionRetry = apigen.SandboxAgentProvisionRetry
 type SandboxAgentProvisionStatus = apigen.SandboxAgentProvisionStatus
 type SandboxAgentStatusEntry = apigen.SandboxAgentStatusEntry
 type SandboxAgentStatusToken = apigen.SandboxAgentStatusToken
+type SandboxArchive = apigen.SandboxArchive
 type SandboxAutomaticRepair = apigen.SandboxAutomaticRepair
 type SandboxBindingInput = apigen.SandboxBindingInput
 type SandboxCPUConsumption = apigen.SandboxCPUConsumption

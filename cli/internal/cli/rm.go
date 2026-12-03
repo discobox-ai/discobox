@@ -1,9 +1,13 @@
 package cli
 
 import (
+	"context"
+	"fmt"
+
 	"github.com/spf13/cobra"
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
+	apimodel "github.com/discobox-ai/discobox/api/model"
 )
 
 // newRemoveCommand implements `discobox rm`: the everyday counterpart to
@@ -49,6 +53,8 @@ config, and secrets are kept, so "discobox admin box unarchive" brings it back
 with its work intact. Archived discoboxes are purged automatically once the
 retention runs out: the project's own if it set one, otherwise the server's
 default -- 24h, though a development server commonly sets a far shorter one.
+For each discobox it archives, rm says on stderr when it will be purged and the
+command that restores it until then; stdout lists only the IDs archived.
 
 To destroy a discobox and its data now, use "discobox admin box purge".
 
@@ -77,7 +83,8 @@ To destroy a discobox and its data now, use "discobox admin box purge".
 			if err != nil {
 				return err
 			}
-			return a.runActionMany(cmd, args, "discobox", "archive", "archived", func(arg string) (string, error) {
+			var notes []string
+			err = a.runActionMany(cmd, args, "discobox", "archive", "archived", func(arg string) (string, error) {
 				// listedName: every argument here is a discobox, so the NAME
 				// `discobox ls` prints can be typed back. Two discoboxes under
 				// one window title make that argument ambiguous, and it is
@@ -86,15 +93,76 @@ To destroy a discobox and its data now, use "discobox admin box purge".
 				if err != nil {
 					return "", err
 				}
-				res, err := client.DeleteSandbox(cmd.Context(), apiclientgen.DeleteSandboxParams{ProjectId: projectID, SandboxId: sandboxID})
+				note, err := archiveSandbox(cmd.Context(), client, projectID, sandboxID)
 				if err != nil {
 					return "", err
 				}
-				if err := expectNoContent[apiclientgen.DeleteSandboxAccepted](res); err != nil {
-					return "", err
-				}
+				notes = append(notes, note)
 				return sandboxID, nil
 			})
+			printArchiveNotes(cmd, notes)
+			return err
 		},
+	}
+}
+
+// archiveSandbox archives one discobox and returns what to tell the person who
+// asked: when its project's archive retention purges it, and the command that
+// restores it until then (#1549). Archiving is safe only because it can be
+// taken back, and only for as long as that retention, which the person may
+// never have set or seen; the command that takes it back lives under admin.
+// Both `rm` spellings say it, so neither leaves the way back to the help text.
+//
+// The server answers with the retention resolved as the reconciler applies it
+// and the purge time, so this never computes either from settings it may not
+// see.
+func archiveSandbox(ctx context.Context, client *apiclientgen.Client, projectID, sandboxID string) (string, error) {
+	archive, err := deleteSandbox(ctx, client, projectID, sandboxID)
+	if err != nil {
+		return "", err
+	}
+	kept, ok := archiveKept(archive)
+	if !ok {
+		return sandboxID + " " + kept, nil
+	}
+	return fmt.Sprintf("%s is %s; until then %q restores it", sandboxID, kept, "discobox admin box unarchive "+sandboxID), nil
+}
+
+// deleteSandbox posts the archive and returns the server's answer to it, for
+// archiveSandbox and the console's archive alike.
+func deleteSandbox(ctx context.Context, client *apiclientgen.Client, projectID, sandboxID string) (apimodel.SandboxArchive, error) {
+	res, err := client.DeleteSandbox(ctx, apiclientgen.DeleteSandboxParams{ProjectId: projectID, SandboxId: sandboxID})
+	if err != nil {
+		return apimodel.SandboxArchive{}, err
+	}
+	archive, err := expectResponse[apimodel.SandboxArchive](res)
+	if err != nil {
+		return apimodel.SandboxArchive{}, err
+	}
+	return *archive, nil
+}
+
+// archiveKept says how long an archive answer keeps its discobox, and whether
+// it can be restored at all: one already being purged has no purge time, since
+// the archive took nothing back and nothing restores it.
+//
+// The purge time is an absolute local time, not formatTime's relative one: the
+// retention beside it already says how long, and the instant is what a person
+// plans against.
+func archiveKept(archive apimodel.SandboxArchive) (string, bool) {
+	purgeAt, ok := archive.PurgeAt.Get()
+	if !ok {
+		return "was already being purged; it cannot be unarchived", false
+	}
+	return fmt.Sprintf("kept until %s (archive retention %s) and then purged",
+		purgeAt.Local().Format("2006-01-02 15:04 MST"), formatSeconds(archive.ArchiveRetentionSeconds)), true
+}
+
+// printArchiveNotes writes archiveSandbox's notes to stderr, after every
+// result: stdout stays what scripts read, and the person reads the notes
+// beneath what they describe.
+func printArchiveNotes(cmd *cobra.Command, notes []string) {
+	for _, note := range notes {
+		fmt.Fprintln(cmd.ErrOrStderr(), note)
 	}
 }
