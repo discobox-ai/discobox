@@ -274,7 +274,9 @@ The required Linux `ci:ux-smoke` job boots an isolated Docker stack and drives
 the terminal, harness save/reset and adoption flows through real boxes. Its
 fixtures, bounds, ownership and failure evidence are described in
 [`test/ux-smoke/README.md`](test/ux-smoke/README.md). Portable `ci:test` stays
-independent of Docker.
+independent of Docker. The Linux `test-race` job runs the same suite under the
+race detector (`test:race`), apart from `ci:test` because `-race` multiplies
+its time and needs cgo, which the Windows job does not promise.
 
 Three layers, and the top one holds no logic (ADR 0066):
 
