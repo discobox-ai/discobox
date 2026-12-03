@@ -1002,8 +1002,10 @@ flowchart LR
   key and headers are redacted when recorded (copies; the live request is
   untouched), and every body spool is redacted as it is written, holding back
   the bytes a value could straddle until the next write or close. A generic
-  raw stream spool is redacted per chunk; WebSocket spools are redacted after
-  assembling and decompressing each message. Span attributes that carry request text —
+  raw stream spool holds back the same way, per direction: up to the longest
+  pattern less a byte of each direction waits for that direction's next chunk
+  or the close. WebSocket spools are redacted after assembling and
+  decompressing each message. Span attributes that carry request text —
   `url.full`, `proxy.gateway.forwarded_url`, `proxy.cache.key` — are redacted
   too.
 - **What it does not catch**: another encoding, a value split, hashed or
