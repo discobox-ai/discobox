@@ -1,6 +1,6 @@
 # 0139 — The first apply into a directory with no repository makes one
 
-- **Status**: Accepted
+- **Status**: Superseded by [26-12-02-789](26-12-02-789-pull-fetches-a-boxs-branch-and-git-pull-merges-it-on-the-host.md)
 - **Date**: 2026-09-21
 - **Supersedes**: [0045](0045-a-directory-with-no-repository-is-delivered-by-push.md)'s
   consequence that `discobox apply` fails back into such a directory; the rest
