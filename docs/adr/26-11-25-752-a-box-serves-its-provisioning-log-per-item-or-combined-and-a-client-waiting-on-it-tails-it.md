@@ -1,9 +1,10 @@
 # 26-11-25-752 — A box serves its provisioning log, per item or combined, and a client waiting on it tails it
 
-- **Status**: Proposed (would extend [26-10-16-423](26-10-16-423-a-harness-is-a-provisioning-bundle-and-the-agent-provisions-any-box.md)
-  §6's `provision.json` with a feature's times, and give the per-feature logs
+- **Status**: Accepted (extends [26-10-16-423](26-10-16-423-a-harness-is-a-provisioning-bundle-and-the-agent-provisions-any-box.md)
+  §6's `provision.json` with a feature's times, and gives the per-feature logs
   of `sandbox-agent/provision` a line format of their own)
 - **Date**: 2026-11-25
+  Accepted by the owner by merging #1854, 2026-11-29
 - **Issue**: [#1789](https://github.com/discobox-ai/discobox/issues/1789)
 - **Relates to**: [26-11-24-336](26-11-24-336-a-provisioning-step-reports-its-progress-and-the-agent-counts-what-the-box-receives.md)
   (Proposed), a running step's `progress` and the CLI's wait line, which §7
