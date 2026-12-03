@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -258,6 +259,19 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 		}
 	})
 
+	t.Run("WhatTheCommandLeftEndsWithTheExec", func(t *testing.T) {
+		// It waits out the shim's linger, so it runs beside the others.
+		t.Parallel()
+		agent := startContractAgent(t, newUnits, contractRuntimeDir(t), newContractAudit())
+		// `nohup server &` from a shell with job control, as a terminal's is:
+		// a job in a process group of its own, left running in the command's
+		// session after the command itself returned, and one that ignores
+		// SIGTERM. An exec owns everything it started (#1579), so it ends with
+		// the exec's unit, whichever manager runs it.
+		unit, pid := leaveRunning(t, agent, `set -m; nohup sh -c 'trap "" TERM; echo $$ > %q; while :; do sleep 1; done' </dev/null >/dev/null 2>&1 &`)
+		waitForUnitToEnd(t, agent, unit, pid)
+	})
+
 	t.Run("ConvergesAfterAgentRestart", func(t *testing.T) {
 		runtimeDir := contractRuntimeDir(t)
 		audit := newContractAudit()
@@ -493,6 +507,60 @@ func (a *contractAgent) waitFor(t *testing.T, id, what string, done func(Exec) b
 		return fmt.Sprintf("last read %s (exit code %v, error %q)", last.Status, last.ExitCode, last.Error)
 	})
 	return last
+}
+
+// leaveRunning runs script, which starts something in the background that
+// writes its pid to the file named by script's %q, and returns; it gives the
+// exec's unit and that pid once the command has settled. The process is killed
+// when the test ends, in case the exec did not end it and it is still that
+// process.
+func leaveRunning(t *testing.T, agent *contractAgent, script string) (unit string, pid int) {
+	t.Helper()
+	pidFile := filepath.Join(t.TempDir(), "server.pid")
+	exec := agent.run(t, fmt.Sprintf(script, pidFile))
+	agent.waitFor(t, exec.ID, "the command to return", settled)
+	waitUntil(t, "the background process to record its pid", func() bool {
+		data, err := os.ReadFile(pidFile)
+		pid, _ = strconv.Atoi(strings.TrimSpace(string(data)))
+		return err == nil && pid > 0
+	})
+	identity, err := processIdentity(pid)
+	if err != nil {
+		t.Fatalf("background process (pid %d) gone before its exec ended: %v", pid, err)
+	}
+	// Only while it is still that process: on a passing run it ended long
+	// ago, and the number may be someone else's by now.
+	t.Cleanup(func() {
+		if current, err := processIdentity(pid); err == nil && current == identity {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	return exec.Unit, pid
+}
+
+// waitForUnitToEnd waits past the shim's linger for unit to unload, and fails
+// if pid outlived it.
+func waitForUnitToEnd(t *testing.T, agent *contractAgent, unit string, pid int) {
+	t.Helper()
+	limit := exitLingerTimeout + 30*time.Second
+	deadline := time.Now().Add(limit)
+	for {
+		status, err := agent.units.Status(context.Background(), unit)
+		if err == nil && !status.Loaded {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("unit %s still loaded %s after its command returned", unit, limit)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	// A process that has exited counts as ended though nothing has reaped it
+	// yet: its parent is gone, and a box without a reaping init — a test
+	// container — may keep its zombie.
+	waitUntil(t, fmt.Sprintf("the background process (pid %d) to end with its exec", pid), func() bool {
+		info, err := inspectProcess(pid)
+		return err != nil || info.exited
+	})
 }
 
 func waitUntil(t *testing.T, what string, done func() bool) {
