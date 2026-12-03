@@ -179,12 +179,15 @@ func TestSecretRequestApproveFailsWhenRefused(t *testing.T) {
 	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/secret-requests" {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"secretRequests":[` + pendingRequestJSON("sreq_1", "use") + `]}`))
+			_, _ = w.Write([]byte(`{"secretRequests":[` + namedRequestJSON("sreq_1", "github", "use") + `]}`))
 			return
 		}
 		if r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/secret-requests/sreq_1" {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(pendingRequestJSON("sreq_1", "use")))
+			_, _ = w.Write([]byte(namedRequestJSON("sreq_1", "github", "use")))
+			return
+		}
+		if serveApproveSecretReads(w, r) {
 			return
 		}
 		if r.Method != http.MethodPost || r.URL.Path != "/projects/project-1/secret-requests/sreq_1/approve" {
@@ -274,9 +277,9 @@ func TestApproveTakesOneRoutePerFlag(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/secret-requests":
-			_, _ = w.Write([]byte(`{"secretRequests":[` + pendingRequestJSON("sreq_1", "use") + `]}`))
+			_, _ = w.Write([]byte(`{"secretRequests":[` + namedRequestJSON("sreq_1", "github", "use") + `]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/secret-requests/sreq_1":
-			_, _ = w.Write([]byte(pendingRequestJSON("sreq_1", "use")))
+			_, _ = w.Write([]byte(namedRequestJSON("sreq_1", "github", "use")))
 		case r.Method == http.MethodPost && r.URL.Path == "/projects/project-1/secret-requests/sreq_1/approve":
 			approved = nil
 			if err := json.NewDecoder(r.Body).Decode(&approved); err != nil {
@@ -284,6 +287,7 @@ func TestApproveTakesOneRoutePerFlag(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"id":"sreq_1","projectId":"project-1","requestedBy":"agent","status":"approved",` +
 				`"use":{"outcome":"approved"},"createdAt":"2026-06-17T00:00:00Z","updatedAt":"2026-06-17T00:00:00Z"}`))
+		case serveApproveSecretReads(w, r):
 		default:
 			t.Fatalf("unexpected request = %s %s", r.Method, r.URL.Path)
 		}
@@ -343,7 +347,7 @@ func TestAdminBindingUpdateSpellsThePersonsWords(t *testing.T) {
 // a part denied says so, and a part approved narrower than its roles says
 // the roles no longer describe it (ADR 26-11-02-022 §§3–4).
 func TestApproveSaysWhatWasGranted(t *testing.T) {
-	const asked = `{"id":"sreq_1","projectId":"project-1","requestedBy":"agent","status":"pending","sandboxId":"sbx_nfkv7n8v46gvn7t2","envName":"GH_TOKEN",` +
+	const asked = `{"id":"sreq_1","projectId":"project-1","requestedBy":"agent","status":"pending","sandboxId":"sbx_nfkv7n8v46gvn7t2","name":"github","envName":"GH_TOKEN",` +
 		`"use":{"routes":[{"hosts":["172.17.0.1"]}],"policies":[{"file":"roles/local.json","name":"local","digest":"d1","routes":[{"hosts":["172.17.0.1"]}]}]},` +
 		`"delegate":{"routes":[{"hosts":["172.17.0.1"]}]},"createdAt":"2026-06-17T00:00:00Z","updatedAt":"2026-06-17T00:00:00Z"}`
 	var approved map[string]any
@@ -372,6 +376,7 @@ func TestApproveSaysWhatWasGranted(t *testing.T) {
 			_, _ = w.Write([]byte(`{"id":"sbx_nfkv7n8v46gvn7t2","projectId":"project-1","createdByUserId":"user-1","displayName":"childbox",` +
 				`"config":{"name":"childbox","image":""},"runtime":{"state":"pending","desiredState":"present","generation":1,"observedGeneration":0},` +
 				`"createdAt":"2026-06-17T00:00:00Z","updatedAt":"2026-06-17T00:00:01Z"}`))
+		case serveApproveSecretReads(w, r):
 		default:
 			t.Fatalf("unexpected request = %s %s", r.Method, r.URL.Path)
 		}

@@ -5818,8 +5818,9 @@ leaves that as it is and alone goes when it lapses.
 use part is granted as the request asked, which is replace unless the discobox
 asked to add. secret request get shows what each would do first.
 
---secret names the secret that answers it when the request named one that is
-not a project secret's name, or to choose another. --route narrows where the
+The secret that answers it is the project secret the request names; --secret
+names another, by name or ID, and is needed when the request names none, a
+name no project secret has, or one several have. --route narrows where the
 use part may send it, --delegate-route what the delegate part may hand on;
 left out, a part is held to the routes it asked for. --for is how long each
 part approved lasts; left out, what the request asked for, else an hour,
@@ -5838,8 +5839,8 @@ variable, file the path of a file in memory holding it. It is yours to choose
 value anywhere; its pool only refuses a request carrying it off its routes.
 
 --replaces rebinds the variable from the discobox's own binding of another
-secret that holds it now, by its ID, as secret request get --secret
---replaces showed: that binding loses its use, keeping a delegation it also
+secret that holds it now, by its ID, as secret request get --replaces
+showed: that binding loses its use, keeping a delegation it also
 holds and what was handed on under it, and the variable keeps its sentinel
 unless the two secrets' sentinels have different shapes. Without it, a
 variable held by another secret is refused, naming the binding. A binding
@@ -5949,16 +5950,17 @@ and what granting it each way would do: as an addition, for its own lifetime
 beside what the discobox holds, or as a replacement of it, naming any routes a
 replacement would cut short or shadow.
 
---secret, on a pending request, shows what approving every part with that
-secret, the use part as the request asks, would do to the bindings the
+A pending request also shows what approving every part with the secret that
+answers it, the use part as the request asks, would do to the bindings the
 discobox already holds of it: a part approved to replace replaces them, so
-access it loses is read before it is approved. approve --secret says it again
-for the parts it approves.
+access it loses is read before it is approved. That secret is the project
+secret the request names, as approve answers with; --secret shows another,
+by name or ID. approve says it again for the parts it approves.
 
 A variable the discobox's own binding of another secret holds is rebound only
-when the approval names that binding (--replaces). get --secret --replaces
-shows what that does first: both secrets and their routes, what the binding
-loses and keeps, and whether the variable keeps its sentinel.
+when the approval names that binding (--replaces). get --replaces shows what
+that does first: both secrets and their routes, what the binding loses and
+keeps, and whether the variable keeps its sentinel.
 ~~~~
 
 ```text
@@ -5971,8 +5973,8 @@ discobox secret request get REQUEST_ID [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for get Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
-| --replaces | string |  | With --secret: show what rebinding the variable from this binding of another secret would do |
-| --secret | string |  | On a pending request: show what approving it with this secret, by name or ID, would replace |
+| --replaces | string |  | Show what rebinding the variable from this binding of another secret would do |
+| --secret | string |  | On a pending request: show what approving it with this secret, by name or ID, would replace (default the project secret the request names) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 

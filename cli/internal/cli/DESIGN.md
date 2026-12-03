@@ -80,10 +80,18 @@ approved; `--raw` is the use part's alone. The answer is reported part by
 part, a part approved with routes other than its roles resolved to saying the
 roles no longer describe it. `deny` denies the whole request.
 
+A person approving a part answers with a secret, which the server requires:
+`--secret`'s, else the project secret whose name is exactly the request's
+`name` (`requestedSecretID`). No such secret, several, or none named is
+refused before anything is sent, saying to pass `--secret`. `get` previews a
+pending request with the same secret, and previews none where approve would
+refuse. A discobox approving names none: the server answers with the secret
+it was delegated.
+
 What a part replaces (ADR 26-11-02-022 §5) is `pkg/bindingplan`'s rule, the
 one the server applies, read over the asking discobox's own sandbox-level
-bindings of the secret (`requestReplacements`): `get --secret` shows it for a
-pending request, and `approve --secret` reads it before sending and says it
+bindings of the secret that answers it (`requestReplacements`): `get` shows
+it for a pending request, and `approve` reads it before sending and says it
 after, part by part — the binding kept, the ones that go, one that loses its
 use or is split, a new one made.
 
@@ -103,7 +111,9 @@ only when the person names that binding (ADR 26-11-19-927): `approve
 rebind is read before anything is sent (`readRebind`, `secret_rebind.go`) and
 said as rows of its own: both secrets and their routes, what the replaced
 binding loses and keeps by `bindingplan.Rebind`, a value it handed over, and
-the sentinel by `bindingplan.KeepsSentinel`. `get --secret --replaces` and
+the sentinel by `bindingplan.KeepsSentinel`. The variable is rebound to the
+secret that answers the request, the one named by the request unless
+`--secret` names another. `get --replaces` and
 `admin binding create --replaces --dry-run` say it and send nothing; the
 grants rows name a held binding of another secret as rebound only with
 `--replaces`. Nothing fills `--replaces` in on the person's behalf.
