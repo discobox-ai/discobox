@@ -319,7 +319,7 @@ figure; a layer of a container no listed sandbox owns is in
 
 Whether the daemon is the pool's own is the bootstrap's `dedicatedDaemon`,
 which a provider that runs each pool in its own VM, its daemon on the pool's
-data disk, sets (libkrun, vz, wslc, DigitalOcean). On such a daemon every image
+data disk, sets (libkrun, vz, wslc). On such a daemon every image
 and container is the pool's, and a reader subtracts them from the filesystem's
 used figure to show what is not attributed. Otherwise (the host's daemon, or a
 backend that cannot vouch) only images carrying `harness.ReclaimLabel` or run

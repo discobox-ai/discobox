@@ -152,7 +152,7 @@ type storedProviderCredential struct {
 // definition cannot change what the migration moves (ADR 26-10-31-694 §4).
 //
 // The keys are the types' stored type strings — the ProviderType constants —
-// not their package names: the exec provider's package is execvm, its type
+// not their package names: the removed exec provider's package was execvm, its type
 // "exec".
 var storedProviderCredentials = map[string][]storedProviderCredential{
 	"digitalocean": {

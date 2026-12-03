@@ -21,8 +21,8 @@ import (
 
 // Driver is the VM abstraction beneath the dockerworker engine.
 //
-// Implementations target local Docker (the host is the "VM"), cloud VMs such
-// as DigitalOcean or EC2, or local hypervisors. Adding a backend means
+// Implementations target local Docker (the host is the "VM") or local
+// hypervisors. Adding a backend means
 // implementing Check, VM lifecycle, the two connection methods, PoolLogs, and
 // GuestImageBuildSpec; the engine handles everything Docker.
 type Driver interface {
@@ -55,7 +55,7 @@ type Driver interface {
 
 	// AcquireDockerClient returns a Docker API client for the daemon that
 	// hosts this pool's containers: the host daemon for the local driver, or
-	// the in-VM daemon (for example dialed over SSH or vsock) for VM drivers.
+	// the in-VM daemon (dialed over vsock or a relay) for VM drivers.
 	// The context bounds acquiring the client only: the lease must keep
 	// working after it ends, because the engine acquires under a readiness
 	// attempt's deadline and goes on using the lease once the attempt is done.
@@ -111,7 +111,7 @@ type VMSpec struct {
 
 // VMInfo is the driver-neutral VM runtime state.
 type VMInfo struct {
-	// ID identifies the instance at the backend (droplet ID, EC2 instance ID).
+	// ID identifies the instance at the backend (a container or VM ID).
 	// The local driver reports a static host identity.
 	ID string
 	// Status uses the shared runtime status vocabulary; the engine treats
@@ -161,10 +161,9 @@ func NewDockerClientLease(cli *client.Client, locality DaemonLocality, release f
 // decides whether this machine's image store is closer to it than its registry
 // is (ADR 0113 §4).
 //
-// Every driver answers it for every client it hands over, because for two of
+// Every driver answers it for every client it hands over, because for one of
 // them the answer is not fixed: the docker provider's daemon may be a remote
-// host, and the exec provider resolves an endpoint per pool that may be a
-// socket here or an ssh:// target anywhere.
+// host.
 type DaemonLocality int
 
 const (
@@ -214,7 +213,7 @@ func (l *DockerClientLease) Release() {
 
 // NewDockerClientForDialer builds a Docker API client whose connections use
 // the given dialer, for drivers that reach the in-VM daemon through a tunnel
-// such as SSH or vsock. The logical host stays the in-VM Unix socket.
+// such as vsock. The logical host stays the in-VM Unix socket.
 func NewDockerClientForDialer(dial func(ctx context.Context, network, addr string) (net.Conn, error)) (*client.Client, error) {
 	// Deliberately no WithHTTPClient: the client must build its own base
 	// transport so DialHijack — used to reach the daemon's embedded BuildKit at
@@ -226,15 +225,4 @@ func NewDockerClientForDialer(dial func(ctx context.Context, network, addr strin
 		client.WithHost("unix:///var/run/docker.sock"),
 		client.WithDialContext(dial),
 	)
-}
-
-// NewDockerClientForHost builds a Docker API client for a directly reachable
-// daemon endpoint such as unix:///path or tcp://host:port.
-//
-// Deliberately no WithHTTPClient, for NewDockerClientForDialer's reason and
-// one more: given a pre-built http.Client the client chose https for a plain
-// daemon, so every call to a unix:// or tcp:// endpoint (an exec provider's)
-// failed with "server gave HTTP response to HTTPS client".
-func NewDockerClientForHost(host string) (*client.Client, error) {
-	return client.New(client.WithHost(host))
 }

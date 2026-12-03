@@ -77,8 +77,8 @@ func StreamCommand(cmd *exec.Cmd, source string) (*sandbox.PoolLogStream, error)
 	cmd.Stdout = writer
 	cmd.Stderr = writer
 	// Its own process group, so stopping it stops what it started. A log
-	// command is routinely a shell around the tool that produces the output —
-	// the exec driver's whole contract is "run this script" — and killing only
+	// command is routinely a shell around the tool that produces the output,
+	// and killing only
 	// the shell leaves that child alive holding the write end of this stream.
 	group := newProcessGroup(cmd)
 	if err := cmd.Start(); err != nil {

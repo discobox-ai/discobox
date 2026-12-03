@@ -43,9 +43,7 @@ driver has:
 
   vz, libkrun     the guest VM's serial console, including the boot that failed
   docker          the Docker daemon's systemd journal on the machine running it
-  digitalocean    the droplet's Docker daemon journal, read over SSH
   wslc            the guest's journal, or its kernel ring buffer
-  exec            whatever the configured command prints for its logs operation
   vm              a remote driver's pool machine journal for this boot, or a
                   local driver's host pool agent log
 
