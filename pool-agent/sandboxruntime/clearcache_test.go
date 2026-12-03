@@ -3,10 +3,16 @@ package sandboxruntime
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/moby/moby/client"
 )
 
 func TestEmptyDirRemovesContentsAndKeepsRoot(t *testing.T) {
@@ -222,4 +228,52 @@ func TestCloseRunsShutOnceTheGateIsShut(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopen()
+}
+
+// A clear's snapshot clear is not starved by a slow image reclaim: on a
+// daemon whose label-filtered image list scans every image, the reclaim can
+// spend its whole bound listing, and the snapshots are still cleared after it.
+func TestClearCachesClearsSnapshotsWhenTheReclaimListIsSlow(t *testing.T) {
+	savedReclaim, savedPrune := imageReclaimTimeout, buildPruneTimeout
+	imageReclaimTimeout, buildPruneTimeout = 200*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { imageReclaimTimeout, buildPruneTimeout = savedReclaim, savedPrune })
+
+	var mu sync.Mutex
+	snapshotsListed := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Api-Version", "1.45")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/_ping"):
+			w.WriteHeader(http.StatusOK)
+		case strings.HasSuffix(r.URL.Path, "/containers/json"):
+			_, _ = w.Write([]byte(`[]`))
+		case strings.HasSuffix(r.URL.Path, "/images/json") && strings.Contains(r.URL.Query().Get("filters"), `"reference"`):
+			mu.Lock()
+			snapshotsListed = true
+			mu.Unlock()
+			_, _ = w.Write([]byte(`[]`))
+		case strings.HasSuffix(r.URL.Path, "/images/json"):
+			// The reclaim's label-only list, on a daemon with thousands of
+			// images: it answers no sooner than its caller gives up.
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	cli, err := client.New(client.WithHost("tcp://"+strings.TrimPrefix(server.URL, "http://")), client.WithHTTPClient(server.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := testDockerRuntime(&DockerSandboxRuntime{root: withTestRoot(t), client: cli, projectID: "proj_1", poolID: "pool_1"})
+
+	err = r.clearCaches(context.Background())
+	mu.Lock()
+	defer mu.Unlock()
+	if !snapshotsListed {
+		t.Fatalf("snapshots were never listed after the reclaim list ran out its bound; clear error: %v", err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "remove unused images") || strings.Contains(err.Error(), "remove unused snapshots") {
+		t.Fatalf("want only the reclaim to fail its bound, got: %v", err)
+	}
 }
