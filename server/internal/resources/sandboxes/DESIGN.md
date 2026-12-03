@@ -152,6 +152,9 @@ pool (`ErrNoContainer`) is repaired; still archived on the pool
 (`ErrArchived`) is an unarchive the pool has not caught up with, waited out,
 or one that failed, repaired; no runtime at all (`ErrNotFound`, which is also a create not yet placed
 on a pool) is waited out while it is being created and repaired otherwise.
+A not-found on a row that failed and settled is answered with the row's
+recorded failure, most often a create that failed before the pool held
+anything.
 
 A `start` or `restart` is a use of the sandbox, so one refused with
 `ErrNoContainer` goes the way an action does (below): the sandbox is repaired

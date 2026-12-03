@@ -1119,7 +1119,7 @@ func (s *Service) instructSandbox(ctx context.Context, projectID, sandboxID stri
 						if ctx.Err() != nil {
 							err = fmt.Errorf("pool %s compatibility probe did not finish: %w: %w", sb.PoolID, sandbox.ErrPoolProtocolTransition, err)
 						}
-						return sb, runtimeRefusal(err, instruction.String())
+						return sb, runtimeRefusal(err, instruction.String(), sb)
 					}
 				}
 				return sb, apperrors.StatusError{Status: http.StatusConflict, Message: "sandbox upgrade is still being provisioned", Cause: ErrSandboxProvisioning}
@@ -1133,7 +1133,7 @@ func (s *Service) instructSandbox(ctx context.Context, projectID, sandboxID stri
 			startEpoch = epoch
 		}
 		if err := instructSandbox(ctx, s.store, provider, sb, instruction, startEpoch, suspendID); err != nil {
-			return sb, runtimeRefusal(err, instruction.String())
+			return sb, runtimeRefusal(err, instruction.String(), sb)
 		}
 		if instruction == sandboxSuspend {
 			return sb, s.CompleteSandboxSuspend(ctx, projectID, sandboxID, suspendID, sb.WakeEpoch)
@@ -1148,11 +1148,11 @@ func (s *Service) instructSandbox(ctx context.Context, projectID, sandboxID stri
 
 // runtimeRefusal gives a refusal for want of a runtime the status it means,
 // for a power instruction or for the ensure an action makes before it is
-// forwarded; verb is what was being done ("start", "use"). The row is here, so
-// none of these is the sandbox missing: each says its runtime is not there,
-// and why. Left as plain errors they went out as a 500 naming nothing the
-// caller could do.
-func runtimeRefusal(err error, verb string) error {
+// forwarded; verb is what was being done ("start", "use"), and sb the row as
+// the caller read it. The row is here, so none of these is the sandbox
+// missing: each says its runtime is not there, and why. Left as plain errors
+// they went out as a 500 naming nothing the caller could do.
+func runtimeRefusal(err error, verb string, sb *model.Sandbox) error {
 	var message string
 	switch {
 	case errors.Is(err, sandbox.ErrPoolProtocolTransition):
@@ -1177,6 +1177,12 @@ func runtimeRefusal(err error, verb string) error {
 		// its healthcheck has not passed yet. It comes back on its own, and
 		// explicit starts wait for it within their request (ADR 26-11-04-167).
 		message = fmt.Sprintf("cannot %s sandbox: its pool's agent is not answering, as while it is being replaced or restarted; try again shortly (%v)", verb, err)
+	case errors.Is(err, ErrNotFound) && sb.State == model.SandboxStateFailed && sb.Converged() && sb.ErrorMessage != nil:
+		// The row's last intent failed and settled, and the pool holds
+		// nothing of it: most often a create that failed before the pool
+		// held anything. The recorded failure is the one account of it this
+		// side has, which the pool's not-found alone does not give.
+		message = fmt.Sprintf("cannot %s sandbox: it failed (%s), and has no runtime on its pool; repair it", verb, *sb.ErrorMessage)
 	case errors.Is(err, ErrNotFound):
 		// Not only the pool's 404: a sandbox whose create has not placed it on
 		// a pool yet reads the same way.
