@@ -33,11 +33,13 @@ Three things a person at a terminal gets, a program does not (#2030):
    stderr status line. `--from-json` is silent on stdout until it prints the
    box, minutes later on a cold pool.
 3. **Errors.** A failure is a sentence on stderr. A server's RFC 9457 problem
-   is flattened to text in `responseError` (`responses.go`) and lost.
+   is flattened to text, in `cli`'s `responseError` (`responses.go`) and
+   again in `sandboxcreate`'s copy of it, and lost.
 
 The issue also names `--project` being hidden and `--server local` not
 matching an unregistered primary. Those are small and independent of the
-protocol, so they are filed and delivered on their own issues, not here.
+protocol, so they are delivered on their own issues (#2046, #2047), not
+here.
 
 ## Decision
 
@@ -74,7 +76,11 @@ Every line on stdout is one object with a `type`:
   failed: an RFC 9457 problem document (§4).
 
 Exactly one `result` or `error` is written, last, and the exit status is zero
-only after a `result`. A consumer ignores a `type` it does not know, and a
+only after a `result`; a run refused before it starts (a `--server` that names
+nothing, a `client.yaml` it cannot read) still ends in its `error`. Every
+string in an event is escaped as `--from-json`'s output is: a control or
+bidirectional-override character a repository or a box wrote arrives as a
+`\u` escape, which decodes to the same text. A consumer ignores a `type` it does not know, and a
 field it does not know, so events can grow.
 
 ### 3. Questions and answers
@@ -83,14 +89,15 @@ In machine mode every question `run` would ask at a terminal is asked as an
 event instead, whatever stdin and stderr are: the source when none was
 named, the harness when the project has no default (now asked under
 `--from-json` too, in this mode only), copying a directory in no
-repository, lending git credentials to the pool, and the SSH config's
-Include lines.
+repository, and lending git credentials to the pool. Adding Include lines to
+this machine's SSH config is not asked: it is left alone, as without a
+terminal, and the line saying how to add them is a `note`.
 
 - **`id`** names this occurrence, unique within the run; a run can ask the
   git credentials question once per remote. **`kind`** names the question
-  and is stable: `source`, `harness`, `copy-directory`, `git-credentials`,
-  `ssh-include`. A program decides how to draw a question from
-  its kind and answers it by its id.
+  and is stable: `source`, `harness`, `copy-directory`, `git-credentials`.
+  A program decides how to draw a question from its kind and answers it by
+  its id.
 - **`choices`** are in the order a terminal lists them; each has an `id`,
   the `label` and `detail` the picker shows, and an `explanation` where the
   picker has one. **`default`** is the choice taken when nobody answers (it
@@ -107,8 +114,7 @@ Include lines.
 - **No timeout.** The question waits for an answer, the process being
   stopped, or stdin closing. Closing stdin says nobody will answer: each
   question then does what it does without a terminal today — the copy is
-  made, the SSH config is left alone, and the source, harness and git
-  credentials questions fail with today's text naming the flag that answers
+  made, and the source, harness and git credentials questions fail with today's text naming the flag that answers
   them. A program that wants today's behaviour closes stdin after the
   request.
 - **The flags stay the pre-answers.** `--git-credentials`, `-H`, SOURCE,
@@ -121,16 +127,17 @@ credential from git's credential helper alone.
 
 ### 4. Errors are problem documents
 
-The server's problem survives into the CLI's error: `responseError` returns a
-typed error keeping the problem's `type`, `title`, `status`, `detail` and
+The server's problem survives into the CLI's error: one `ResponseError`, in
+`sandboxcreate` and used by `cli` too, returns a typed error keeping the problem's `type`, `title`, `status`, `detail` and
 `instance`, and its text is what it prints today. The `error` event's
 `problem` takes those from the first problem in the error's chain, with
 `detail` the CLI's whole sentence — what a person would have read, the
 server's detail inside it. An error the CLI raised itself has no `status`
 or `type`, and a `title` saying what failed ("Question not answered",
-"Canceled", "Source not delivered", "Run failed"). A box created whose source
-could not be delivered carries its ID as the extension member `sandbox`, so a
-program knows a box exists to retry delivery into.
+"Canceled", "Source not delivered", "Run failed"). A run that fails after its
+box was created — its source not delivered, the SSH config sync after it —
+carries the box's ID as the extension member `sandbox`, so a program knows a
+box exists, to retry delivery into or to show.
 
 ### 5. `run` first; other commands by the same protocol
 

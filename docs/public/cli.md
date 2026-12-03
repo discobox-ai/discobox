@@ -5375,6 +5375,31 @@ its handle. No argument or other run flag may be given beside it:
     "includeDirty": true,
     "declaredSources": true
   }
+
+--machine is for a program that drives run, a desktop app above all: it is
+asked what a person would be, and told what a person would see. Stdout carries
+one JSON object per line, each with a "type": "progress" (a step of the wait,
+its "message"), "note" (a line that stays, its "level" info or warning),
+"question", and last of all either "result" (the discobox, as "sandbox") or
+"error" (an RFC 9457 problem document, as "problem", whose "sandbox" names a
+discobox that was created before the run failed). Text a repository or a
+discobox wrote is escaped as --from-json escapes it. The exit status is
+zero only after a result. A question has an "id" for this run, a "kind" that
+says which question it is (source, harness, copy-directory, git-credentials),
+a "prompt", its "choices" each with an "id" and "label", and
+the "default" taken when nobody answers. A question whose prompt is still
+being worked out, such as a directory's size, is sent again with the same id.
+Answer it with one JSON object on stdin:
+
+  {"answer": "1", "choice": "lend"}
+  {"answer": "1", "cancel": true}
+
+A question waits for its answer. Closing stdin says nobody will answer: each
+question then does what run does without a terminal, taking its default or
+failing with the flag that answers it. Flags answer a question before it is
+asked, and a question so answered is not sent. --machine creates without
+attaching. With --from-json, the request is read from stdin ahead of the
+answers.
 ~~~~
 
 ```text
@@ -5404,6 +5429,7 @@ Examples:
   discobox run -d --tag ticket=ENG-12 --tag wip --description 'Fix the flaky test' . 'fix the flaky test'
   discobox run -d --name 'Fix login flake' . 'fix the flaky login test'
   echo '{"source": ".", "prompt": "fix the failing tests"}' | discobox run --from-json
+  echo '{"source": ".", "prompt": "fix the failing tests"}' | discobox run --machine --from-json
   discobox run --raw . 'fix the failing tests'
   discobox run . fix the failing tests
   discobox run . -- prompt starting with --flag-like text
@@ -5429,6 +5455,7 @@ Examples:
 | --include, -i | stringArray | [] | Additional source to bring into the discobox, DIR, URL or GitHub OWNER/REPO, optionally with @REF; repeat for more than one. A local directory keeps its own absolute path inside the discobox where the discobox can hold that path, and is placed under the discobox's working root (/workspace on Linux) where it cannot; either way it is named after itself, so -i ../foo is the source foo |
 | --include-dirty | bool | false | Carry the uncommitted changes in each local source into the discobox, as a snapshot on top of its checked-out commit; without it only committed history goes in. A directory in no Git repository has no commit to start from, and is copied whatever this says Value when passed without an argument: true. |
 | --lend-git-credentials | bool | false | Deprecated: use --git-credentials=lend (false means ask) Value when passed without an argument: true. |
+| --machine | bool | false | For a program driving run: write its progress, questions and outcome to stdout as JSON lines, read the answers from stdin, and create without attaching Value when passed without an argument: true. |
 | --memory | size |  | Memory for the discobox, such as 8g or 512m, overriding its pool's; a provider that does not size a discobox refuses it (0 = the pool's, else the provider's default) |
 | --name | string |  | Name the new discobox from its creation, as "discobox rename" would afterwards: the name it is listed by, not its handle |
 | --no-project-skills | bool | false | Leave the project's skills repositories (discobox admin skills) out of this discobox. Otherwise they are added ahead of any --skills, which win on a skill of the same name Value when passed without an argument: true. |

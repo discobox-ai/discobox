@@ -57,7 +57,7 @@ func (a *App) newSSHConfigCommand() *cobra.Command {
 			// reporting goes.
 			notes := printedNotes(cmd.ErrOrStderr())
 			if write {
-				return a.writeEverySSHConfig(cmd.Context(), identityFile, inlineSSHIncludePrompt(cmd, nil), notes)
+				return a.writeEverySSHConfig(cmd.Context(), identityFile, inlineSSHIncludePrompt(cmd, nil, notes), notes)
 			}
 			// The written files are named after the project and the host key
 			// is verified under a name derived from it, so resolve what the

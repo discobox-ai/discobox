@@ -12,7 +12,7 @@ transport helpers where OpenAPI does not model the stream.
 | `internal/cmd/discobox-docs` | Offline public CLI reference exporter; see [the import contract](../docs/public-import.md). |
 | `cmd/discobox-clipwatch` | The Windows clipboard helper the Linux CLI carries and runs from WSL (`internal/clipwatch`). Windows only. |
 | `internal/cli` | Cobra command tree, output formatting, local server resolution and auto-start, console API adapter, and the attach transports and policy layered on `pkg/execstream/client`. Staging itself is the root module's `serverstage`. |
-| `internal/sandboxcreate` | UI-independent client-side sandbox request preparation and creation, including prompt options, source resolution, workspace snapshots, environment/secrets, local user identity, and source push delivery. See [`internal/sandboxcreate/DESIGN.md`](internal/sandboxcreate/DESIGN.md). |
+| `internal/sandboxcreate` | UI-independent client-side sandbox request preparation and creation, including prompt options, source resolution, workspace snapshots, environment/secrets, local user identity, and source push delivery; also the one mapping of an API error response to an error (`ResponseError`, keeping the server's problem as a `ProblemError`), which every command uses. See [`internal/sandboxcreate/DESIGN.md`](internal/sandboxcreate/DESIGN.md). |
 | `internal/sandboxgit` | The client's git transport to a sandbox: the worktree and origin repository URLs the control plane proxies, bearer-token auth on those requests, and the client-side ref names that record what has been sent. Shared by create and push; owns Git authentication execution policy and process-tree cancellation for source ref lookup, delivery and lending. |
 | `internal/sandboxpush` | `discobox push`: sending a local source's commits into the origin on its pool that its sandbox fetches from, under a lease (ADR 0058), and resolving locally whether there is anything to send (ADR 26-09-05-008). |
 | `internal/origin` | Resolves the client host a sandbox is created from, and a directory's project root (its repository root). Host identity itself is shared, in the root module's `internal/hostid`. |
@@ -153,7 +153,9 @@ transport helpers where OpenAPI does not model the stream.
   test decides it for both questions — the source, and copying a directory in
   no repository — so a run either asks both or neither: in the window, or
   inline for `-d` and `--raw` (`askRunSource`, offering what the card offers,
-  via `projectSources`). Piping stdout disables those questions. The
+  via `projectSources`). Piping stdout disables those questions, unless a
+  program drives the run with `--machine`: then both are asked of it as
+  events (`canAsk`), whatever the streams are. The
   [inline harness picker](internal/cli/DESIGN.md#harness-selection-for-inline-runs)
   uses stdin and stderr. Uncommitted work is never a question for `run`:
   `--include-dirty` is off unless given (see "Uncommitted Work at Create").
@@ -3211,7 +3213,8 @@ workspace, and the sandbox comes up with the files as uncommitted changes.
   a source to build and push to a Git remote. Nothing was declined
   there, so unlike a declined directory it keeps its source.
 - With no terminal there is nobody to ask and the directory is copied, the same
-  way a dirty workspace is.
+  way a dirty workspace is. A run a program drives with `--machine` asks it as
+  a `copy-directory` event, and copies when the program will not answer.
 
 See [ADR 0045](../docs/adr/0045-a-directory-with-no-repository-is-delivered-by-push.md),
 [ADR 0073](../docs/adr/0073-a-directory-with-no-repository-is-copied-only-when-asked.md)
@@ -3390,11 +3393,34 @@ with `admin box update DISCOBOX --discobox-api[=false]`.
 as one object whose fields are the run flags', with bindings as `secret`,
 `envVar`, `routes` and `delegate` and the API flag as `discoboxApi`. It fills the same
 `runCommandOptions` the flags do, so one validation and one create path serve
-both; it refuses any run flag or word beside it rather than merging two
-answers, forces `-d`, asks nothing (stdin is the request), and prints the
-created discobox as JSON. It exists for an agent in a discobox making another,
+both; it refuses any run flag or word beside it but `--machine` rather than
+merging two answers, forces `-d`, asks nothing (stdin is the request), and
+prints the created discobox as JSON. With `--machine` beside it, stdin goes on
+past the request with answers, and the run asks (below). It exists for an agent in a discobox making another,
 which would otherwise quote a prompt through a shell, and it is what the in-box
 skills teach.
+
+`--machine` (`machine.go`, ADR 26-12-03-272) makes `run` a conversation with
+the program that started it, with flags or with `--from-json`. A
+`machineSession` rides the command's context: stdout is JSON events, one per
+line (`progress`, `note`, `question`, then exactly one `result` or `error`),
+and stdin, past the request (one `json.Decoder` reads both), is answers.
+`pickOne` asks the session instead of drawing a picker, so every question
+`run` asks is an event; `pickerOptions.kind` names it (a question without one
+is never sent) and `unanswered` is what stdin ending takes, the choice the
+command makes without a terminal. There is no timeout. The SSH Include
+question is not asked of a program (`inlineSSHIncludePrompt`): the config is
+left alone and its hint is a note. The status line is sent to `io.Discard` and
+its steps and notes go to the session; stderr stays human text. Every event
+is written through `writeTerminalSafeJSON`, compacted to one line. Git's own
+prompts are not relayed (the command stays `sandboxgit.WithNoninteractive`),
+so lending reads the credential helper alone. An `error` event is an RFC 9457
+problem: `sandboxcreate.ResponseError` keeps the server's as a
+`ProblemError`, for the create's own calls and `cli`'s alike, and a
+`createdSandboxError` names the box a run that failed after creating it left
+behind. A run refused before it has a session — by the root's
+`PersistentPreRunE` — is ended in its error event by `failMachineRun`, from
+`Execute`.
 
 The SSH sync every create ends with (`syncSSHConfigAfterCreate`) is skipped,
 with a note, when the server refuses it with a 403: a discobox creating
