@@ -937,6 +937,20 @@ Key properties:
 Audit redaction covers every header whose value was swapped, in addition to
 the headers a gateway touches and credential-like header names.
 
+A swap also says the forms its values may come back in
+(`secrets.Result.Echoes`: each value, its JSON-string inside and raw-watch
+encodings, and any base64 token re-encoded around one). A query swap adds
+what it wrote, the spliced value and the stretch it rewrote: the splice keeps
+the client's spelling of the bytes the sentinel and the value share, so no
+re-encoding of the value matches what the upstream was sent. An upgrade's
+connection carries no audit row per message, only its capture, so the
+handshake's echoes, a 401 retry's included, are added to the connection's
+capture redactions as its stream opens, before it carries anything
+(`StreamSession.Redact`); a message swap's are added before that message is
+sent. An origin that repeats the handshake's credential in a message (an
+echo, a "connected as …" frame) reaches the sandbox unchanged and the capture
+without it.
+
 ## Raw Secrets
 
 A raw binding hands the sandbox the value itself rather than a sentinel
