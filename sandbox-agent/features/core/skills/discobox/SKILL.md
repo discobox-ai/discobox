@@ -70,7 +70,10 @@ jq '.features | map_values({state, how, step, progress, log, reason, error})' /r
 ```
 
 - `state` is `pending`, `provisioning`, `ready`, `failed` or `off`. `log` is
-  the feature's log; read it when one failed.
+  the feature's log; read it when one failed. Each line starts with when it
+  was written (UTC), the provisioning run, the step (`-` for none), and `|`
+  for its output, `!` for its errors or `#` for discobox's own note; the log
+  of the run before a large one is `<log>.1`.
 - `progress`, while a feature provisions, is how far its step has got: what
   the step says it is doing (`detail`, with `done`/`total` bytes or a
   `percent`), and what the whole box has `received` since the step started,
@@ -615,7 +618,9 @@ may run commands and login shells (`discobox exec`), copy files both ways
 what you last sent, and exits 1 saying why when the agent reports an error or
 its harness ends with a failure) and read their logs (`admin terminal logs`); start, stop, and restart them (`discobox
 start`, `stop`, `restart`); repair and upgrade them (`admin box repair`,
-`upgrade`), and run their failed provisioning again (`admin box reprovision`); archive them once their work is done (`discobox rm`), which keeps
+`upgrade`), and run their failed provisioning again (`admin box reprovision`), after
+reading what it provisions and why one failed (`discobox provision`, `-f` to
+follow its log); archive them once their work is done (`discobox rm`), which keeps
 their data for the project's retention so a person can still bring one back;
 list, start, stop, and restart their services and read their logs
 (`admin service`); reach their ports over HTTP, at

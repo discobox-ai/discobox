@@ -87,7 +87,7 @@ so, and one more quits exec and leaves the command where it is.`,
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
-				a.watchProvisioning(watching, projectID, sandboxID, status.set)
+				a.watchProvisioning(watching, projectID, sandboxID, statusLineWait(status))
 			}()
 			exec, err := a.createSandboxExec(cmd.Context(), projectID, sandboxID, body, true)
 			stopWatching()

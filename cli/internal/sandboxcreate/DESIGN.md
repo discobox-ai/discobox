@@ -370,6 +370,11 @@ sandbox create requests.
   ([ADR 0060](../../../docs/adr/0060-provisioning-progress-is-a-recorded-phase-the-client-polls.md)).
   The words are `Step` constants here so the two frontends cannot describe one
   stage differently; where the line is drawn and when it is cleared is theirs.
+  For the same reason the provisioning log's text is here, escaped
+  (`provisionlog.go`, [ADR 26-11-25-752](../../../docs/adr/26-11-25-752-a-box-serves-its-provisioning-log-per-item-or-combined-and-a-client-waiting-on-it-tails-it.md)
+  §§7–8): the item list (`ProvisionTable`), a log line (`ProvisionLogText`),
+  and a wait's rows and failure report (`ProvisionWait`). Reading the stream
+  and drawing these are the frontends'.
 - Delivery preparation does not claim a push occurred. Actual client transfers
   say "client fetching" or "client pushing"; recorded `fetching_source` says
   "pool fetching", and `materializing_source` says "sandbox checking out".
