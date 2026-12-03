@@ -527,15 +527,15 @@ func TestCreateSandboxBodySizesTheDiscobox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if body.Config.CpuVcpus.Or(0) != 0.5 || body.Config.MemoryBytes.Or(0) != 2<<30 {
-		t.Fatalf("size = %v, %v; want 0.5 vCPUs and 2 GiB", body.Config.CpuVcpus, body.Config.MemoryBytes)
+	if body.Config.Value.CpuVcpus.Or(0) != 0.5 || body.Config.Value.MemoryBytes.Or(0) != 2<<30 {
+		t.Fatalf("size = %v, %v; want 0.5 vCPUs and 2 GiB", body.Config.Value.CpuVcpus, body.Config.Value.MemoryBytes)
 	}
 	body, err = createSandboxBody(context.Background(), sandboxCreateOptions{name: "work"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if body.Config.CpuVcpus.Set || body.Config.MemoryBytes.Set {
-		t.Fatalf("unsized create sent %v, %v; want no size", body.Config.CpuVcpus, body.Config.MemoryBytes)
+	if body.Config.Value.CpuVcpus.Set || body.Config.Value.MemoryBytes.Set {
+		t.Fatalf("unsized create sent %v, %v; want no size", body.Config.Value.CpuVcpus, body.Config.Value.MemoryBytes)
 	}
 }
 
