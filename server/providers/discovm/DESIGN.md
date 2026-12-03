@@ -245,8 +245,8 @@ as ADR 26-10-09-106 §1 places it:
   has closed placement and before it touches the machine, until the pool
   reports a working host after one (`repairHeld`: a fresh report of a ready
   pool whose host hasn't failed), which the next ordinary pass clears. A
-  repair that finds the last one didn't hold force-removes the machine
-  instead, and `converge` makes it again from the base as it does a machine
+  repair that finds the last one didn't hold removes the machine instead
+  (a forced remove: stopped, then deleted), and `converge` makes it again from the base as it does a machine
   lost outside discobox: keys revoked, record reset but for the count, a
   new agent with no state
   ([ADR 26-12-01-848](../../../docs/adr/26-12-01-848-a-pool-repair-that-did-not-hold-recreates-the-machine.md)).

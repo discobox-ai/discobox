@@ -85,8 +85,17 @@ on each later repair.
 
 ### 3. A recreate removes the machine, and `converge` makes it again
 
-A recreate force-removes the pool's machine, without stopping it first, so
-a machine stuck starting (Archil's `pending`) goes as a stopped one does.
+A recreate removes the pool's machine with disco-vm's forced remove
+(`engine.Remove(…, force)`), which stops a machine that isn't stopped and
+then deletes it, so a machine stuck starting (Archil's `pending`) goes as a
+running one does. On archil the delete is refused (`sandbox_not_deletable`,
+409) if the sandbox runs again between the stop and the delete. A request
+to its port 7302 with a token starts a stopped sandbox, and the server's own
+calls to the pool's agent carry one: the control-plane channel's redial, and
+the pool-sync. The end-to-end run of this decision hit exactly that. The
+repair then fails, is recorded, and is tried again on the next repair. Closing
+the window is disco-vm's: its archil delete revokes the sandbox's port tokens
+only after the stop, and should revoke them first (Deferred).
 `converge` then finds no machine under the pool's name and does what it
 does for one lost outside discobox (ADR 26-10-23-551 §§1, 4): it revokes
 the pool's keys, forgets the URLs the server held for the old machine,
@@ -129,7 +138,7 @@ matched by text because that is all a guest operation's exit carries.
   pool agent keeps nothing on one, so `Upgrade` refuses it on every driver
   and would keep nothing of the pool's if it didn't. Making the pool machine
   with a data volume, and moving the agent's state onto it, is a separate
-  decision. Removing it also works on a machine stuck starting, which
+  decision. A forced remove also takes a machine stuck starting, which
   `Upgrade` (stopped machines only) refuses.
 - **Count a repair as held on any report after it (`LastSeenAt`).** A
   restarted agent that reports its host failed would then reset the
@@ -151,6 +160,14 @@ matched by text because that is all a guest operation's exit carries.
   as `machine.ErrGuestNotRunning`), so the reconciler repairs at once
   instead of after the bound. That still waits on disco-vm (ADR
   26-12-01-798, Deferred). Revisit once disco-vm types it.
+- **An archil delete that its own caller's traffic can't undo.** disco-vm's
+  archil `Destroy` stops the sandbox, then revokes its port tokens, then
+  deletes it. A token request between the stop and the revoke starts the
+  sandbox again, and the delete is refused (§3). Revoking the tokens before
+  the stop closes it, for a recreate and for a pool's delete alike. The same
+  wake can restart a machine that a repair's stop just stopped, so that stop
+  reports a failure for a machine that was stopped. Revisit once disco-vm
+  revokes first, and take its pin.
 
 ## Consequences
 
