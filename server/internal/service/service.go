@@ -303,7 +303,7 @@ func (s *Service) Start(ctx context.Context) error {
 
 // Stop shuts down the reconcile engine, waiting for in-flight reconciles, then
 // the asset service's background work, waiting until nothing writes its blob
-// store, then closes every provider.
+// store, and the secret service's token renewals, then closes every provider.
 //
 // Provider close is what releases a backend's own resources -- for wslc, the
 // COM session whose lifetime is the pool VM's. Losing the handle when the
@@ -315,12 +315,14 @@ func (s *Service) Start(ctx context.Context) error {
 // provider, and closing underneath it would fail the operation rather than let
 // it finish. The asset service stops after it for the same reason: a
 // reconcile may be fetching a bundle a pool's box is placed with.
+// The secret service waits for an OAuth token renewal in flight, which may
+// have spent the refresh token stored and must store the one that replaced it.
 func (s *Service) Stop(ctx context.Context) error {
 	var err error
 	if s.engine != nil {
 		err = s.engine.Stop(ctx)
 	}
-	err = errors.Join(err, s.assets.Stop(ctx))
+	err = errors.Join(err, s.assets.Stop(ctx), s.secrets.Stop(ctx))
 	s.SandboxProviderManager().Shutdown()
 	return err
 }

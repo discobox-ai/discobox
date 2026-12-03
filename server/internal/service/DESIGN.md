@@ -128,7 +128,9 @@ reconcilers the service needs. `NewApp` then applies the setters, calls
 
 `Service.Stop(ctx)` stops the engine first, waiting for in-flight reconciles,
 then the asset service, waiting for every fetch and resolution in flight,
-whoever started it, and the work it runs when the release moves, then shuts
+whoever started it, and the work it runs when the release moves, and the
+secret service, waiting for an OAuth token renewal in flight without canceling
+it (a refresh already sent has spent the stored refresh token), then shuts
 down the provider manager so providers release backend resources (for example
 a wslc pool VM session) deterministically.
 

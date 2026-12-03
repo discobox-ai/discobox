@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -264,18 +266,23 @@ func newInternalFixture(t *testing.T) (*Service, *store.Store) {
 }
 
 // A renewal its caller abandoned (the box's request canceled, the pool's
-// resolve timing out first) never heard from the endpoint: it starts no
-// backoff, which would hold every other box on the secret off for an endpoint
-// that may be fine.
+// resolve timing out first) is not abandoned itself: the caller stops waiting
+// at once, and the renewal carries on detached. The caller's going away says
+// nothing about the endpoint, so it starts no backoff; only the endpoint's own
+// answer, when it comes, does.
 func TestARenewalItsCallerAbandonedStartsNoBackoff(t *testing.T) {
 	svc, st := newInternalFixture(t)
 	release := make(chan struct{})
-	endpoint := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+	var released sync.Once
+	releaseEndpoint := func() { released.Do(func() { close(release) }) }
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		<-release
+		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
-	// Cleanups run last first: the handler is released before Close waits on it.
+	// Cleanups run last first: the handler is released before Close waits on
+	// it, so a failure before the release below fails rather than hangs.
 	t.Cleanup(endpoint.Close)
-	t.Cleanup(func() { close(release) })
+	t.Cleanup(releaseEndpoint)
 
 	//nolint:gosec // Test marshals a secret value before store encryption.
 	encrypted, err := json.Marshal(model.SecretValue{
@@ -300,11 +307,73 @@ func TestARenewalItsCallerAbandonedStartsNoBackoff(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
+	start := time.Now()
 	if _, err := svc.ensureFresh(ctx, sec, val, ""); err == nil {
 		t.Fatal("ensureFresh served an expired token whose renewal never finished")
 	}
+	if waited := time.Since(start); waited > 5*time.Second {
+		t.Fatalf("ensureFresh waited %v for a renewal its caller gave up on", waited)
+	}
 	if svc.backingOff(sec.ID, sec.ValueGeneration(), time.Now()) {
 		t.Fatal("a renewal its caller abandoned started a backoff")
+	}
+
+	// The endpoint answers the renewal still in flight, without a verdict:
+	// that, not the caller leaving, backs the secret off.
+	releaseEndpoint()
+	_, _, _ = svc.renewing.Do(sec.ID, func() (any, error) { return nil, nil }) // waits for the one in flight
+	if !svc.backingOff(sec.ID, sec.ValueGeneration(), time.Now()) {
+		t.Fatal("the endpoint's own 503 to the detached renewal started no backoff")
+	}
+}
+
+// A refresh the endpoint read and never answered may have rotated the pair:
+// it is told apart from one that never reached the endpoint, so it can be
+// logged as possibly having spent the refresh token.
+func TestARefreshSentAndUnansweredIsMarkedPossiblySpent(t *testing.T) {
+	hangUp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_ = conn.Close()
+	}))
+	t.Cleanup(hangUp.Close)
+	val := &model.SecretValue{RefreshToken: "refresh", TokenURL: hangUp.URL, ClientID: "client-1"}
+	if _, err := refreshOAuthToken(context.Background(), val); !errors.As(err, new(unheardRenewal)) {
+		t.Fatalf("refresh the endpoint hung up on = %v, want it marked possibly spent", err)
+	}
+
+	slow := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		// Read to the end, so the server notices the client hanging up.
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	t.Cleanup(slow.Close)
+	val.TokenURL = slow.URL
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := refreshOAuthToken(ctx, val); !errors.As(err, new(unheardRenewal)) {
+		t.Fatalf("refresh timed out after it was sent = %v, want it marked possibly spent", err)
+	}
+
+	garbled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("<html>renewed</html>"))
+	}))
+	t.Cleanup(garbled.Close)
+	val.TokenURL = garbled.URL
+	if _, err := refreshOAuthToken(context.Background(), val); !errors.As(err, new(unheardRenewal)) {
+		t.Fatalf("refresh answered 200 with no usable pair = %v, want it marked possibly spent", err)
+	}
+
+	closed := httptest.NewServer(http.NotFoundHandler())
+	val.TokenURL = closed.URL
+	closed.Close()
+	_, err := refreshOAuthToken(context.Background(), val)
+	if err == nil || errors.As(err, new(unheardRenewal)) {
+		t.Fatalf("refresh that never reached the endpoint = %v, want an error not marked possibly spent", err)
 	}
 }
 
@@ -320,5 +389,145 @@ func TestARenewalErrorIsLoggedWithoutItsURL(t *testing.T) {
 	}
 	if !errors.Is(withoutURL(err), context.DeadlineExceeded) {
 		t.Fatalf("logged error = %q, want the transport's cause kept", got)
+	}
+}
+
+func TestARenewalItsCallerAbandonedStoresTheRotatedPair(t *testing.T) {
+	svc, st := newInternalFixture(t)
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// The endpoint has rotated the pair; its answer arrives after the
+		// caller has given up.
+		time.Sleep(300 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": "rotated", "refresh_token": "refresh-rotated",
+			"expires_in": 3600, "token_type": "Bearer",
+		})
+	}))
+	t.Cleanup(endpoint.Close)
+
+	//nolint:gosec // Test marshals a secret value before store encryption.
+	encrypted, err := json.Marshal(model.SecretValue{
+		Token: "expiring", RefreshToken: "refresh", TokenURL: endpoint.URL, ClientID: "client-1",
+		AccessTokenExpiresAt: time.Now().Add(time.Minute).UnixMilli(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sec := &model.Secret{
+		ProjectID: "project-1", Name: "claude", Type: model.SecretTypeOAuth,
+		Routes:        []model.SecretRoute{{Hosts: []string{"*"}}},
+		MaxBindingTTL: 3600, EncryptedValue: encrypted,
+	}
+	if err := st.CreateSecret(context.Background(), sec); err != nil {
+		t.Fatalf("create secret: %v", err)
+	}
+	val, err := st.OpenSecretValue(context.Background(), sec)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, _ = svc.ensureFresh(ctx, sec, val, "")
+
+	var stored *model.SecretValue
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		row, err := st.GetSecret(context.Background(), "project-1", sec.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored, err = st.OpenSecretValue(context.Background(), row); err != nil {
+			t.Fatal(err)
+		}
+		if stored.RefreshToken == "refresh-rotated" {
+			break
+		}
+	}
+	if stored.RefreshToken != "refresh-rotated" {
+		t.Fatalf("stored refresh token = %q after the endpoint rotated it, want %q", stored.RefreshToken, "refresh-rotated")
+	}
+}
+
+// Stopping the service waits for a renewal in flight rather than canceling
+// it: a refresh already sent has spent the stored refresh token, and only
+// finishing it stores the pair that replaced it. Once stopped, no renewal
+// starts.
+func TestStopWaitsForARenewalInFlightAndStartsNoMore(t *testing.T) {
+	svc, st := newInternalFixture(t)
+	release := make(chan struct{})
+	var released sync.Once
+	releaseEndpoint := func() { released.Do(func() { close(release) }) }
+	var calls atomic.Int32
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": "rotated", "refresh_token": "refresh-rotated",
+			"expires_in": 3600, "token_type": "Bearer",
+		})
+	}))
+	t.Cleanup(endpoint.Close)
+	t.Cleanup(releaseEndpoint)
+
+	//nolint:gosec // Test marshals a secret value before store encryption.
+	encrypted, err := json.Marshal(model.SecretValue{
+		Token: "expiring", RefreshToken: "refresh", TokenURL: endpoint.URL, ClientID: "client-1",
+		AccessTokenExpiresAt: time.Now().Add(time.Minute).UnixMilli(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sec := &model.Secret{
+		ProjectID: "project-1", Name: "claude", Type: model.SecretTypeOAuth,
+		Routes:        []model.SecretRoute{{Hosts: []string{"*"}}},
+		MaxBindingTTL: 3600, EncryptedValue: encrypted,
+	}
+	if err := st.CreateSecret(context.Background(), sec); err != nil {
+		t.Fatalf("create secret: %v", err)
+	}
+	val, err := st.OpenSecretValue(context.Background(), sec)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A caller starts a renewal and leaves; the refresh is sent.
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { _, _ = svc.ensureFresh(ctx, sec, val, "") }()
+	for deadline := time.Now().Add(5 * time.Second); calls.Load() == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the renewal never reached the endpoint")
+		}
+	}
+	cancel()
+
+	short, cancelShort := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancelShort()
+	if err := svc.Stop(short); err == nil {
+		t.Fatal("Stop returned while a renewal was still in flight")
+	}
+	releaseEndpoint()
+	if err := svc.Stop(context.Background()); err != nil {
+		t.Fatalf("Stop after the renewal finished: %v", err)
+	}
+	row, err := st.GetSecret(context.Background(), "project-1", sec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := st.OpenSecretValue(context.Background(), row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.RefreshToken != "refresh-rotated" {
+		t.Fatalf("stored refresh token after Stop = %q, want the rotated one", stored.RefreshToken)
+	}
+
+	// Stopped: a renewal that would be due starts nothing.
+	if _, _, err := svc.renew(context.Background(), row, renewalAsk{}); !errors.Is(err, errStopped) {
+		t.Fatalf("renewal after Stop = %v, want it refused", err)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Fatalf("token endpoint calls = %d, want 1", n)
 	}
 }
