@@ -563,6 +563,25 @@ func TestAnActionIsAnsweredAtOnceWhenThePoolHoldsNothing(t *testing.T) {
 	}
 }
 
+// A create that failed before the pool held anything leaves the pool with
+// nothing to say about the sandbox but "not found". The row has the reason,
+// and an action on the sandbox is answered with it rather than with a guess
+// at why there is no runtime.
+func TestAnActionOnAFailedCreateIsAnsweredWithItsFailure(t *testing.T) {
+	service, provider, _ := useFixture(t)
+	ctx := useContext(t)
+	notFound := sandbox.ErrNotFound
+	provider.ensureErr.Store(&notFound)
+
+	_, _, err := service.AcquireSandboxHTTPClient(ctx, "project-1", "sb-1", nil, services.SandboxAction("attach"))
+	if err == nil {
+		t.Fatal("the action on a failed sandbox succeeded")
+	}
+	if !strings.Contains(err.Error(), createFailure) {
+		t.Fatalf("err = %v, want the sandbox's recorded failure %q", err, createFailure)
+	}
+}
+
 // A start is a command that wants an answer: it waits only for a rebuild it
 // found coming. A discobox still being created is refused at once, as before.
 func TestAStartDoesNotWaitForASandboxBeingCreated(t *testing.T) {

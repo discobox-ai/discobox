@@ -64,13 +64,13 @@ func (s *Service) ensureRunning(ctx context.Context, sb *model.Sandbox) error {
 	case errors.Is(err, sandbox.ErrPoolNotReachable):
 		return apperrors.StatusError{Status: http.StatusConflict, Message: err.Error(), Cause: err}
 	case errors.Is(err, ErrNoContainer), errors.Is(err, ErrArchived):
-		return runtimeRefusal(err, "use")
+		return runtimeRefusal(err, "use", sb)
 	case errors.Is(err, ErrNotFound):
 		// The pool holds nothing of a sandbox whose row has settled. That is
 		// an answer, unlike the acquire's own not-found for a sandbox no pool
 		// has been given yet, so it does not carry the sentinel the wait reads
 		// as "not yet": nothing is coming that would clear it.
-		return apperrors.NewStatusError(http.StatusConflict, runtimeRefusal(err, "use").Error())
+		return apperrors.NewStatusError(http.StatusConflict, runtimeRefusal(err, "use", sb).Error())
 	}
 	// The start itself failed, and the failure is what the caller can act on:
 	// a missing bind mount, an image that will not run. git prints a refused
