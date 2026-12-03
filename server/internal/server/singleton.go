@@ -58,6 +58,7 @@ func acquireSingleton(ctx context.Context, dataDir string, endpoints []string) (
 			handoff = true
 		}
 	}
+	reason := takeoverShutdownReason("needs data directory " + dataDir)
 	var starting health.Status
 	for {
 		lock, err := filelock.TryAcquire(path)
@@ -94,7 +95,7 @@ func acquireSingleton(ctx context.Context, dataDir string, endpoints []string) (
 				if !ok {
 					status = health.Status{}
 				}
-				observations <- observation{accepted: requestEndpointShutdown(probeCtx, raw), status: status}
+				observations <- observation{accepted: requestEndpointShutdown(probeCtx, raw, reason), status: status}
 			}()
 		}
 		for range endpoints {

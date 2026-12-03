@@ -857,6 +857,32 @@ cannot block a free lock or authorize shutdown. `Run` takes the lock first and
 releases it last, after listener and database cleanup. The kernel releases it
 on process death, including `SIGKILL`.
 
+## Why the Server Stopped
+
+A server that stops on purpose exits 0, and its teardown logs only `context
+canceled`, so each way it can be stopped logs one `shutting down: …` line
+before anything stops:
+
+- **A signal**, logged by `ShutdownOnSignal`, which builds the context
+  `cmd/discobox-server` hands to `Run`; `Run` itself only drains on that
+  context, so a caller of `Run` that cancels it some other way logs its own
+  cause. It logs SIGINT or SIGTERM before canceling (and makes it the
+  context's cause). On Windows, where Go folds Ctrl+C and Ctrl+Break into one
+  and a console close, logoff and system shutdown into the other, a console
+  control handler of its own, registered after Go's and so called before it,
+  records which event it was and passes it on.
+- **`POST /shutdown`**, logged by its route in `Run`. The caller says why in
+  `X-Discobox-Shutdown-Reason` (`endpoint.ShutdownReasonHeader`):
+  `admin server shutdown`, a CLI replacing an older server, or a server
+  taking over (its version, PID, what it needs, and any
+  `DISCOBOX_SERVER_HANDOFF`). The route logs that reason, quoted, with the
+  listener it came in on (`BaseContext`) and the peer as its transport knows
+  it: an iroh ID, a pool's stream, a unix socket's or named pipe's client PID
+  (`endpoint.PeerPID`), or the TCP address. A caller with no reason is an
+  older client, and logged as one.
+- **A listener failing**, logged by `serveAll` as it happens, ahead of the
+  services' teardown, as well as returned.
+
 ## Runtime Observability
 
 `internal/server` owns optional process-level OpenTelemetry metrics startup as

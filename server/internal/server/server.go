@@ -137,21 +137,13 @@ func Run(ctx context.Context) error {
 		// mid-flight. Liveness comes from ReadHeaderTimeout,
 		// IdleTimeout, and websocket keepalive pings on attach tunnels.
 		IdleTimeout: 120 * time.Second,
+		BaseContext: baseContext,
 		ConnContext: connContext,
 	}
-	// Gracefully shut down on context cancellation (e.g. SIGINT/SIGTERM) so the
+	// Gracefully shut down on context cancellation (SIGINT/SIGTERM) so the
 	// listeners are released promptly instead of dying with the process. Armed
 	// before the slow work below, so an interrupt during startup is honored.
-	// ctx is already canceled by the time this fires, so the drain deadline is
-	// derived from a fresh context; using ctx would abort the shutdown at once.
-	go func() { //nolint:gosec // G118: intentional detached context for post-cancellation drain.
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := httpServer.Shutdown(shutdownCtx); err != nil {
-			log.Printf("graceful shutdown: %v", err)
-		}
-	}()
+	go shutdownOnCancel(ctx, httpServer) //nolint:gosec // G118: intentional detached context for post-cancellation drain.
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- serveAll(httpServer, listeners) }()
 
@@ -298,17 +290,7 @@ func Run(ctx context.Context) error {
 	}
 	sshd.RegisterConnectRoute(router, sshServer)
 
-	router.Post("/shutdown", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusAccepted)
-		go func() {
-			time.Sleep(50 * time.Millisecond)
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if err := httpServer.Shutdown(shutdownCtx); err != nil {
-				log.Printf("shutdown request: %v", err)
-			}
-		}()
-	})
+	router.Post("/shutdown", shutdownRoute(httpServer.Shutdown))
 	// Runs however serve returns, not only on cancellation, so a listener error
 	// tears the backends down too. The HTTP server has already stopped
 	// accepting by then, so nothing new arrives mid-teardown.
@@ -382,7 +364,7 @@ func listenWithReclaim(ctx context.Context, raw string) (serverListener, error) 
 		if !errors.Is(err, syscall.EADDRINUSE) || !time.Now().Before(deadline) {
 			return serverListener{}, err
 		}
-		requestEndpointShutdown(ctx, raw)
+		requestEndpointShutdown(ctx, raw, takeoverShutdownReason("needs "+raw))
 		select {
 		case <-ctx.Done():
 			return serverListener{}, ctx.Err()
@@ -403,15 +385,15 @@ func cleanupListeners(listeners []serverListener) {
 // endpoints to shut down. It is best-effort: unreachable endpoints are ignored.
 // Every endpoint is contacted (not just the first per scheme) so a stray server
 // holding only one of them is still told to leave.
-func shutdownExistingLocalServer(ctx context.Context, endpoints []string) {
+func shutdownExistingLocalServer(ctx context.Context, endpoints []string, reason string) {
 	for _, endpoint := range endpoints {
-		requestEndpointShutdown(ctx, endpoint)
+		requestEndpointShutdown(ctx, endpoint, reason)
 	}
 }
 
-// requestEndpointShutdown POSTs /shutdown to a single endpoint, ignoring any
-// error (including an unreachable endpoint).
-func requestEndpointShutdown(ctx context.Context, raw string) bool {
+// requestEndpointShutdown POSTs /shutdown to a single endpoint, saying why in
+// reason, ignoring any error (including an unreachable endpoint).
+func requestEndpointShutdown(ctx context.Context, raw, reason string) bool {
 	shutdownCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	target, err := endpoint.Parse(raw)
@@ -426,6 +408,7 @@ func requestEndpointShutdown(ctx context.Context, raw string) bool {
 	if err != nil {
 		return false
 	}
+	req.Header.Set(endpoint.ShutdownReasonHeader, reason)
 	resp, err := client.Do(req)
 	if err != nil {
 		return false
@@ -443,7 +426,10 @@ func serveAll(server *http.Server, listeners []serverListener) error {
 	for _, listener := range listeners {
 		go func() {
 			if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				errCh <- err
+				// Logged here, not only returned: the services' teardown runs
+				// and logs before Run's caller prints what Run returned.
+				log.Printf("shutting down: listener %s failed: %v", listener.display, err)
+				errCh <- fmt.Errorf("%s: %w", listener.display, err)
 				return
 			}
 			errCh <- nil
@@ -494,8 +480,10 @@ func reportConfigFile(cfg *config.Config) {
 // enrolled identity its peer proved, for IrohPeerAuthenticator; a stream a
 // pool's guest opened carries its pool, which every request on it is held to
 // (ADR 26-10-30-875 §3). Both are type switches on the connection itself, so
-// a listener that wraps either kind of connection loses what it says.
+// a listener that wraps either kind of connection loses what it says. The
+// connection itself is kept too, for describePeer to name who sent a request.
 func connContext(ctx context.Context, conn net.Conn) context.Context {
+	ctx = context.WithValue(ctx, acceptedConnKey{}, conn)
 	switch conn := conn.(type) {
 	case *endpoint.IrohPeerConn:
 		return auth.WithIrohPeer(ctx, conn.Peer)
