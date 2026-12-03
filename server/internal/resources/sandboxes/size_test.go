@@ -9,11 +9,13 @@ import (
 	"testing"
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
+	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/sandboxexport"
 	"github.com/discobox-ai/discobox/server/internal/services"
+	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
 const gib = 1 << 30
@@ -41,11 +43,16 @@ func sizedPool(ctx context.Context, t *testing.T, svc *Service, providerType str
 	}}); err != nil {
 		t.Fatal(err)
 	}
+	// Declared as a Linux pool's agent declares it on its first report: a
+	// create naming no user waits for it (ADR 26-11-19-859).
+	if _, _, err := svc.store.UpdatePoolStatus(ctx, poolID, platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, false, 1, 1, 1, nil); err != nil {
+		t.Fatal(err)
+	}
 	return poolID
 }
 
 func createSized(ctx context.Context, svc *Service, name, poolID string, cpuVCPUs float64, memoryBytes int64) (*model.Sandbox, error) {
-	config := serverapi.SandboxCreateConfig{Name: name}
+	config := serverapi.SandboxCreateConfig{Name: serverapi.NewOptString(name)}
 	if cpuVCPUs != 0 {
 		config.CpuVcpus = serverapi.NewOptFloat64(cpuVCPUs)
 	}
@@ -55,7 +62,7 @@ func createSized(ctx context.Context, svc *Service, name, poolID string, cpuVCPU
 	return svc.CreateSandbox(ctx, "project-1", services.CreateSandboxBody{
 		HarnessName: serverapi.NewOptString("codex"),
 		PoolId:      serverapi.NewOptString(poolID),
-		Config:      config,
+		Config:      serverapi.NewOptSandboxCreateConfig(config),
 	})
 }
 
