@@ -20,7 +20,7 @@ func TestLoginRouteBoundsBodyWithEscapedResourceID(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusBadRequest)
 	}))
-	req := httptest.NewRequest(http.MethodPost, "/projects/p/harness-configs/hc%2Funknown/%6Cogins", bytes.NewReader(make([]byte, harnesscapture.MaxBytes+1)))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/projects/p/harness-configs/hc%2Funknown/%6Cogins", bytes.NewReader(make([]byte, harnesscapture.MaxBytes+1)))
 	router.ServeHTTP(httptest.NewRecorder(), req)
 }
 
@@ -29,7 +29,7 @@ func TestRevealIsNeverCacheableWhenAuthenticationFails(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	result := httptest.NewRecorder()
-	router.ServeHTTP(result, httptest.NewRequest(http.MethodPost, "/projects/p/secrets/s/%72eveal", nil))
+	router.ServeHTTP(result, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/projects/p/secrets/s/%72eveal", nil))
 	if result.Code != http.StatusUnauthorized || result.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal("unauthenticated reveal did not retain the no-store policy")
 	}

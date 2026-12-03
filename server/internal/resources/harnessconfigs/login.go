@@ -6,7 +6,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/discobox-ai/discobox/api/gen"
+	apigen "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/auth"
