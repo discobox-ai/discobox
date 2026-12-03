@@ -111,6 +111,12 @@
   (`--body ID`), so a command quoted that way makes a boolean flag look as if
   it took one: `--policy-as-asked discobox secret request get`. Quote a
   command in usage text with plain quotes.
+- **A group that ignores a global flag hides it from its own help.** Help
+  and the reference list inherited flags under every command, so a scoping
+  flag offered where it scopes nothing reads as a promise (`admin project
+  rm --project X` deletes the argument's project, not X). Name it in the
+  group's `ignoresGlobalFlagsAnnotation`, as `admin project` does for
+  `--project`; never shadow it with a flag of the same name.
 - **A typed value is a `pflag.Value`, parsed as it is set.** A length of time
   is `lifetime.Flag`, a size `byteSizeFlag`: a `StringVar` parsed in `RunE`
   is the pattern they replaced, five ways for five flags. Its `String` is
