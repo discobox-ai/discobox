@@ -532,23 +532,25 @@ offline.
 
 Every repair goes through `PoolReconciler.repairPool`
 ([ADR 26-12-02-200](../../../../docs/adr/26-12-02-200-a-pool-restart-that-stops-boxes-is-recorded-and-each-box-says-why-it-stopped.md)).
-`RepairPool` returns `sandbox.PoolRepair` beside its error. When
-`BoxesStopped` is set, the host the boxes run in was stopped (a pool VM
-replaced), and `repairPool` records it with `Store.RecordPoolRestart`,
-failed repair or not:
+`repairPool` hands `RepairPool` a `sandbox.HostStopped`, which the provider
+calls with its cause the moment it has stopped the host the boxes run in (a
+pool VM it replaces), before it starts a new one. That call records the
+restart with `Store.RecordPoolRestart`, whatever the repair then does, and
+before the new host's agent can report a box stopped, so no box reads
+stopped by a restart without saying so:
 
 - the pool's `lastRestart`: when the repair began, the reconciler's reason
-  then the provider's `Cause`, and the boxes it stopped;
+  then the provider's cause, and the boxes it stopped;
 - each of those boxes' `poolRestart`: the same `at`, and the provider's
-  `Cause` alone as its `reason`, since every box with the API enabled reads
+  cause alone as its `reason`, since every box with the API enabled reads
   it. It is served, and carried by its events, only while the box is down
   (`Sandbox.CurrentPoolRestart`).
 
 The boxes it stopped are the pool's rows whose `runtimeState` read up
 (`starting`, `running`, `stopping`, `suspended`) before the repair began
-(`ListSandboxIDsUpOnPool`). They are read first because the new agent's
-report, or a use that starts a box again, can land before `RepairPool`
-returns. A record that cannot be written is logged: failing the pass would
+(`ListSandboxIDsUpOnPool`). They are read first because a box the restart
+stopped reads stopped, or running again after a use, once the new agent
+reports. A record that cannot be written is logged: failing the pass would
 repair the pool again. Nothing starts the boxes (ADR 0017 §13); they start
 on use, as any stopped box does.
 

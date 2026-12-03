@@ -5,7 +5,12 @@
   pool's whole reason, since every box with the API enabled reads it and the
   pool's reason can carry an error's text; and the record is served only
   while the box is stopping, stopped or suspended, so a box a use started
-  before the record was written never reads as stopped by it. Amends [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
+  before the record was written never reads as stopped by it; and §1
+  amended likewise, taking the hook its Open for implementation offered: a
+  provider says it stopped the host by calling `sandbox.HostStopped`, which
+  `RepairPool` is given, as soon as the host is stopped, not in a value it
+  returns, so the restart is recorded before the new host's agent can report
+  a box stopped. Amends [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
   §1, the event data gaining `poolRestart`; keeps [0017](0017-resource-state-is-desired-and-observed-with-no-operations.md)
   §13 as it stands)
 - **Date**: 2026-12-02

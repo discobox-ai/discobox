@@ -108,7 +108,7 @@ func TestFakePoolMachineRepairPlacesTheSandboxesEdgeCredentialAgain(t *testing.T
 		t.Fatalf("EnsurePool() error = %v", err)
 	}
 	first := guestEdgeCredential(t, r, pool)
-	if _, err := r.RepairPool(ctx, nil, nil, pool, maker, "test", nil); err != nil {
+	if err := r.RepairPool(ctx, nil, nil, pool, maker, "test", nil, nil); err != nil {
 		t.Fatalf("RepairPool() error = %v", err)
 	}
 	if again := guestEdgeCredential(t, r, pool); again.Token == first.Token {
