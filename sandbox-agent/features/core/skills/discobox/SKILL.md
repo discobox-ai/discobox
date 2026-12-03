@@ -191,6 +191,10 @@ the pool yourself — `git fetch discobox && git rebase discobox/<branch>`
   HTTP link, bind a fixed port below the range or declare the port (below).
   The TCP cutoff is at least 32768 on Linux and 49152 on macOS, even if the
   kernel's range starts lower.
+- A server started through `discobox exec` must be its command, run with
+  `-d`: `discobox exec -d <box> -- python server.py --port 8080`. Everything
+  an exec starts ends with it, so `nohup server &` is killed about a minute
+  after the exec returns, and `setsid` is no way around that.
 - They can also use `discobox exec`, `discobox cp`, `discobox tools`, or
   `ssh <box-id>` after `discobox admin ssh-config --write`. The id is
   `sandboxId` in `sandbox.json`; nothing sets it in your environment.
