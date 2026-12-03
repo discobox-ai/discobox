@@ -472,12 +472,15 @@ func tree(t *testing.T, s *Store, i int) string {
 // gated is an asset host whose blob fetches wait until fetchConcurrency of
 // them are in flight together, or a while has passed, recording the most
 // that ever were: fetching one layer at a time, each is the whole wait.
+// full closes once, the first time fetchConcurrency are in flight: once the
+// first batch returns, inFlight can drop and climb back to it (#2041).
 type gated struct {
 	*assets
 	mu       sync.Mutex
 	inFlight int
 	most     int
 	full     chan struct{}
+	fullOnce sync.Once
 }
 
 func (g *gated) Fetch(ctx context.Context, path string) (io.ReadCloser, error) {
@@ -486,7 +489,7 @@ func (g *gated) Fetch(ctx context.Context, path string) (io.ReadCloser, error) {
 		g.inFlight++
 		g.most = max(g.most, g.inFlight)
 		if g.inFlight == fetchConcurrency {
-			close(g.full)
+			g.fullOnce.Do(func() { close(g.full) })
 		}
 		g.mu.Unlock()
 		select {
