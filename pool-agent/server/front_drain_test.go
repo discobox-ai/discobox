@@ -29,9 +29,14 @@ func TestADrainingFrontCarriesItsStreamsToTheirEnd(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	// A stream the way the sandbox proxy relays one: hijacked, and held by
-	// its handler for as long as it runs.
+	// its handler for as long as it runs. A request that asks no upgrade is
+	// answered plainly, so the test can tell the router has taken over.
 	go func() {
-		_ = front.serve(ctx, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = front.serve(ctx, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Upgrade") == "" {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 			conn, buffered, err := http.NewResponseController(w).Hijack()
 			if err != nil {
 				return
@@ -47,6 +52,28 @@ func TestADrainingFrontCarriesItsStreamsToTheirEnd(t *testing.T) {
 			}
 		}))
 	}()
+	// Until serve installs the router the front answers 503, by design; an
+	// upgrade sent before then would be refused.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+listener.Addr().String()+"/healthz", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode == http.StatusNoContent {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the router never took over the front")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 
 	var dialer net.Dialer
 	stream, err := dialer.DialContext(ctx, "tcp", listener.Addr().String())
