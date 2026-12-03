@@ -81,6 +81,9 @@ type runCommandOptions struct {
 	// fromJSON is --from-json: the request is read from stdin instead of the
 	// command line, and the created discobox printed as JSON (runJSONRequest).
 	fromJSON bool
+	// machine is --machine: the run talks to the program that started it,
+	// in JSON events on stdout and answers on stdin (ADR 26-12-03-272).
+	machine bool
 	// flags is every flag a run takes, which --from-json refuses beside it.
 	flags *pflag.FlagSet
 }
@@ -305,7 +308,32 @@ its handle. No argument or other run flag may be given beside it:
     "noSource": false,
     "includeDirty": true,
     "declaredSources": true
-  }`
+  }
+
+--machine is for a program that drives run, a desktop app above all: it is
+asked what a person would be, and told what a person would see. Stdout carries
+one JSON object per line, each with a "type": "progress" (a step of the wait,
+its "message"), "note" (a line that stays, its "level" info or warning),
+"question", and last of all either "result" (the discobox, as "sandbox") or
+"error" (an RFC 9457 problem document, as "problem", whose "sandbox" names a
+discobox that was created before the run failed). Text a repository or a
+discobox wrote is escaped as --from-json escapes it. The exit status is
+zero only after a result. A question has an "id" for this run, a "kind" that
+says which question it is (source, harness, copy-directory, git-credentials),
+a "prompt", its "choices" each with an "id" and "label", and
+the "default" taken when nobody answers. A question whose prompt is still
+being worked out, such as a directory's size, is sent again with the same id.
+Answer it with one JSON object on stdin:
+
+  {"answer": "1", "choice": "lend"}
+  {"answer": "1", "cancel": true}
+
+A question waits for its answer. Closing stdin says nobody will answer: each
+question then does what run does without a terminal, taking its default or
+failing with the flag that answers it. Flags answer a question before it is
+asked, and a question so answered is not sent. --machine creates without
+attaching. With --from-json, the request is read from stdin ahead of the
+answers.`
 
 const runCommandExample = `  discobox run . 'fix the failing tests'
   discobox run . -
@@ -326,21 +354,46 @@ const runCommandExample = `  discobox run . 'fix the failing tests'
   discobox run -d --name 'Fix login flake' . 'fix the flaky login test'
   discobox run --egress-deny-by-default --egress-allow github.com,pypi.org,files.pythonhosted.org . 'fix the failing tests'
   echo '{"source": ".", "prompt": "fix the failing tests"}' | discobox run --from-json
+  echo '{"source": ".", "prompt": "fix the failing tests"}' | discobox run --machine --from-json
   discobox run --raw . 'fix the failing tests'
   discobox run . fix the failing tests
   discobox run . -- prompt starting with --flag-like text
   discobox run`
 
-// runPrompt creates the discobox a run describes.
+// runPrompt creates the discobox a run describes. With --machine it does so
+// in conversation with the program that started it: every question is asked
+// it as an event, and the run ends in one result or error event.
+func (a *App) runPrompt(cmd *cobra.Command, opts *runCommandOptions, args []string) error {
+	if !opts.machine {
+		return a.createRunSandbox(cmd, opts, args, nil)
+	}
+	session := newMachineSession(cmd.OutOrStdout(), cmd.InOrStdin())
+	a.machine = session
+	cmd.SetContext(withMachineSession(cmd.Context(), session))
+	err := a.createRunSandbox(cmd, opts, args, session)
+	if err != nil {
+		session.fail(err)
+	}
+	return err
+}
+
+// createRunSandbox creates the discobox a run describes, talking to session
+// when a program drives the run and to this terminal when session is nil.
 //
 // args are the positional arguments: SOURCE and then the prompt as the shell
 // split it, after -p, which is the same prompt given as one argument. With
 // --no-source there is no SOURCE, and every one is the prompt. Which is which
 // is decided by position and the flag alone, never by what an argument looks
 // like.
-func (a *App) runPrompt(cmd *cobra.Command, opts *runCommandOptions, args []string) error {
+func (a *App) createRunSandbox(cmd *cobra.Command, opts *runCommandOptions, args []string, session *machineSession) error {
+	if session != nil {
+		if opts.raw {
+			return errors.New("--machine creates the discobox without attaching; --raw attaches to it")
+		}
+		opts.detach = true
+	}
 	if opts.fromJSON {
-		if err := opts.readJSONRequest(cmd, args); err != nil {
+		if err := opts.readJSONRequest(cmd, args, session); err != nil {
 			return err
 		}
 		args = nil
@@ -385,7 +438,14 @@ func (a *App) runPrompt(cmd *cobra.Command, opts *runCommandOptions, args []stri
 	// (ADR 0060). The line comes back down before anything else is
 	// written to stderr — and everything else this command writes there
 	// while it is up goes through it, since it owns the row it is on.
-	status := newStatusLine(cmd.ErrOrStderr(), a.color)
+	//
+	// A program driving the run is told the same things as events instead,
+	// and stderr is left to whatever a person would read there.
+	statusOut := cmd.ErrOrStderr()
+	if session != nil {
+		statusOut = io.Discard
+	}
+	status := newStatusLine(statusOut, a.color)
 	defer status.clear()
 	// Where a line that is not a phase of the wait goes: what a declared source
 	// resolved to, which SSH key was enrolled, which ssh_config was written.
@@ -398,7 +458,14 @@ func (a *App) runPrompt(cmd *cobra.Command, opts *runCommandOptions, args []stri
 	// starts. -d returns to the shell instead, where the scrollback is exactly
 	// where they belong.
 	notes := noteFunc(status.note)
-	if opts.detach {
+	warn := func(warning string) { notes("%s", warningLine(warning)) }
+	report := func(step sandboxcreate.Step) { status.set(string(step)) }
+	switch {
+	case session != nil:
+		notes = func(format string, args ...any) { session.note("info", fmt.Sprintf(format, args...)) }
+		warn = func(warning string) { session.note("warning", warning) }
+		report = func(step sandboxcreate.Step) { session.progress(string(step)) }
+	case opts.detach:
 		notes = status.print
 	}
 	// -p and the words after `run` are the same prompt, so a caller can use
@@ -407,6 +474,9 @@ func (a *App) runPrompt(cmd *cobra.Command, opts *runCommandOptions, args []stri
 	prompt := append(append([]string(nil), opts.promptFlag...), args...)
 	// JSON prompts are literal data, including a prompt containing only "-".
 	if !opts.fromJSON && len(prompt) == 1 && prompt[0] == "-" {
+		if session != nil {
+			return errors.New("--machine reads answers on stdin, so it cannot read the prompt there too; give it with -p or in a --from-json request")
+		}
 		text, err := readRunPrompt(cmd)
 		if err != nil {
 			return err
@@ -421,7 +491,7 @@ func (a *App) runPrompt(cmd *cobra.Command, opts *runCommandOptions, args []stri
 	// inline. Without anybody, SOURCE was required.
 	askSource := opts.source == "" && !opts.noSource
 	window := !opts.detach && !opts.raw && canOpenWindow(cmd)
-	if askSource && (opts.fromJSON || !window && !canAskInline(cmd)) {
+	if askSource && session == nil && (opts.fromJSON || !window && !canAskInline(cmd)) {
 		return errRunNeedsSource
 	}
 	// Until it is asked, the flags are checked against this directory: the
@@ -432,8 +502,9 @@ func (a *App) runPrompt(cmd *cobra.Command, opts *runCommandOptions, args []stri
 	}
 	opts.prompt.NoSource = opts.noSource
 	// A JSON request came in on stdin, so there is nobody on it to ask: a
-	// directory in no repository is copied.
-	if !opts.fromJSON {
+	// directory in no repository is copied. A program driving the run is
+	// asked, its request read from stdin or not.
+	if !opts.fromJSON || session != nil {
 		opts.prompt.ConfirmCopyDirectory = confirmCopyDirectory(cmd, status)
 	}
 	// A remote source git cannot look up without asking is asked about on the
@@ -445,7 +516,7 @@ func (a *App) runPrompt(cmd *cobra.Command, opts *runCommandOptions, args []stri
 	}
 	opts.prompt.SkipDeclaredSources = !opts.declaredSources
 	opts.prompt.ReportDeclaredSource = reportDeclaredSource(notes)
-	opts.prompt.Warn = func(warning string) { notes("%s", warningLine(warning)) }
+	opts.prompt.Warn = warn
 	opts.prompt.ReportInlineSecret = func(line string) { notes("%s", terminalSafe(line)) }
 	parsedOpts, err := sandboxcreate.ParsePromptOptions(opts.prompt, prompt)
 	if err != nil {
@@ -499,7 +570,7 @@ func (a *App) runPrompt(cmd *cobra.Command, opts *runCommandOptions, args []stri
 		case project.DefaultHarnessConfigId.Or("") != "":
 			getProject = func() (*apimodel.Project, error) { return project, nil }
 		default:
-			parsedOpts.Harness, err = a.askRunHarness(cmd, client, projectID, status, opts.fromJSON)
+			parsedOpts.Harness, err = a.askRunHarness(cmd, client, projectID, status, opts.fromJSON && session == nil)
 			if err != nil {
 				return err
 			}
@@ -514,7 +585,6 @@ func (a *App) runPrompt(cmd *cobra.Command, opts *runCommandOptions, args []stri
 	if err := a.newSandboxSettings(cmd.Context(), client, projectID, opts.pool, !opts.noProjectSkills, getProject, &parsedOpts); err != nil {
 		return err
 	}
-	report := func(step sandboxcreate.Step) { status.set(string(step)) }
 	sandbox, local, err := sandboxcreate.CreatePromptSandbox(cmd.Context(), client, projectID, a.serverURL, parsedOpts, report)
 	if sandbox == nil {
 		return err
@@ -524,29 +594,32 @@ func (a *App) runPrompt(cmd *cobra.Command, opts *runCommandOptions, args []stri
 	defer local.Close()
 	projectID = sandbox.ProjectId
 	if err != nil {
-		return fmt.Errorf("discobox %s is awaiting source%s; retry with %s: %w", sandbox.ID, local.RetainedSources(), a.sourceRetryCommand(projectID, sandbox.ID), err)
+		return a.sourceNotDelivered(projectID, sandbox.ID, local, err)
 	}
 	// A server that cannot reach this directory waits for us to push it.
 	gitServerURL, releaseGitServerURL, err := a.gitServerURL(cmd.Context())
 	if err != nil {
-		return fmt.Errorf("discobox %s is awaiting source%s; retry with %s: %w", sandbox.ID, local.RetainedSources(), a.sourceRetryCommand(projectID, sandbox.ID), err)
+		return a.sourceNotDelivered(projectID, sandbox.ID, local, err)
 	}
 	err = sandboxcreate.DeliverSource(cmd.Context(), client, projectID, sandbox, local, gitServerURL, a.token, report, credentialDeliveryOptions(cmd, status))
 	releaseGitServerURL()
 	local.Close()
 	if err != nil {
-		return fmt.Errorf("discobox %s is awaiting source%s; retry with %s: %w", sandbox.ID, local.RetainedSources(), a.sourceRetryCommand(projectID, sandbox.ID), err)
+		return a.sourceNotDelivered(projectID, sandbox.ID, local, err)
 	}
 	// Still under the status line, and named on it: the sync generates a key,
 	// enrolls it and rewrites two files, which is a wait like any other and the
 	// last thing between the create and the terminal. The window narrates the
 	// same step in the same words. The line comes down before either of the two
 	// things that follow — printing the discobox, or attaching to it.
-	status.set("syncing SSH config")
-	err = a.syncSSHConfigAfterCreate(cmd.Context(), client, projectID, inlineSSHIncludePrompt(cmd, status), notes)
+	report("syncing SSH config")
+	err = a.syncSSHConfigAfterCreate(cmd.Context(), client, projectID, inlineSSHIncludePrompt(cmd, status, notes), notes)
 	status.clear()
 	if err != nil {
-		return err
+		return &createdSandboxError{sandboxID: sandbox.ID, message: err.Error(), err: err}
+	}
+	if session != nil {
+		return session.result("sandbox", sandbox)
 	}
 	if opts.fromJSON {
 		return writeTerminalSafeJSON(cmd.OutOrStdout(), sandbox)
@@ -586,8 +659,18 @@ func addRunFlags(cmd *cobra.Command, opts *runCommandOptions) {
 	flags.BoolVar(&opts.discoboxAPI, "discobox-api", false, "Let the new discobox call the discobox API through its pool, acting only on the discoboxes it leads. A discobox creating one may set it only when it has it itself")
 	addSizeFlags(flags, &opts.cpuVCPUs, &opts.memory)
 	flags.BoolVar(&opts.fromJSON, "from-json", false, "Read the request from stdin as one JSON object instead of from flags, create the discobox without attaching, and print it as JSON")
+	flags.BoolVar(&opts.machine, "machine", false, "For a program driving run: write its progress, questions and outcome to stdout as JSON lines, read the answers from stdin, and create without attaching")
 	cmd.Flags().AddFlagSet(flags)
 	opts.flags = flags
+}
+
+func (a *App) sourceNotDelivered(projectID, sandboxID string, local *sandboxcreate.LocalSources, err error) error {
+	return &createdSandboxError{
+		sandboxID:   sandboxID,
+		undelivered: true,
+		message:     fmt.Sprintf("discobox %s is awaiting source%s; retry with %s: %v", sandboxID, local.RetainedSources(), a.sourceRetryCommand(projectID, sandboxID), err),
+		err:         err,
+	}
 }
 
 // errRunNeedsSource is a run with no SOURCE and nobody to ask for one.
@@ -619,11 +702,13 @@ func runSourceArgument(arg string) (string, error) {
 // collide with.
 const noSourceChoice = "--no-source"
 
-// askRunHarness chooses a harness when the project has no default.
-func (a *App) askRunHarness(cmd *cobra.Command, client *apiclientgen.Client, projectID string, status *statusLine, fromJSON bool) (string, error) {
+// askRunHarness chooses a harness when the project has no default. refuse is
+// a request read from stdin with nobody on it to ask.
+func (a *App) askRunHarness(cmd *cobra.Command, client *apiclientgen.Client, projectID string, status *statusLine, refuse bool) (string, error) {
 	ctx := cmd.Context()
 	const guidance = "this project has no default harness; pass -H <harness> for this box or run discobox admin harness set-default <harness>"
-	if fromJSON || !isTerminalStream(cmd.InOrStdin()) || !isTerminalStream(cmd.ErrOrStderr()) {
+	askable := machineSessionFrom(ctx) != nil || isTerminalStream(cmd.InOrStdin()) && isTerminalStream(cmd.ErrOrStderr())
+	if refuse || !askable {
 		return "", errors.New(guidance)
 	}
 	configs, err := a.listHarnessConfigs(ctx, client, projectID)
@@ -643,6 +728,7 @@ func (a *App) askRunHarness(cmd *cobra.Command, client *apiclientgen.Client, pro
 		empty:         sandboxcreate.NoRunHarness,
 		ambiguous:     guidance,
 		confirmSingle: true,
+		kind:          "harness",
 	})
 	if err != nil {
 		return "", err
@@ -684,6 +770,7 @@ func askRunSource(cmd *cobra.Command, client *apiclientgen.Client, projectID str
 	choice, err := pickOne(cmd, "Where should this discobox be cut from? (pass SOURCE to name another)", items, pickerOptions{
 		empty:     "no choice to make",
 		ambiguous: "pass SOURCE or --no-source",
+		kind:      "source",
 	})
 	if err != nil {
 		return "", false, err
@@ -765,7 +852,7 @@ func projectSources(ctx context.Context, client *apiclientgen.Client, projectID 
 // discobox that silently came up with nothing in it.
 func confirmCopyDirectory(cmd *cobra.Command, status *statusLine) sandboxcreate.ConfirmCopyDirectoryFunc {
 	return func(_ context.Context, directory sandboxcreate.DirectoryCopy) (bool, error) {
-		if !canAskInline(cmd) {
+		if !canAsk(cmd) {
 			return true, nil
 		}
 		defer status.suspend()()
@@ -789,9 +876,11 @@ func confirmCopyDirectory(cmd *cobra.Command, status *statusLine) sandboxcreate.
 				detail: "Create the discobox with nothing checked out in it",
 			},
 		}, pickerOptions{
-			empty:     "no choice to make",
-			ambiguous: "pass --no-source to leave it out",
-			live:      live,
+			empty:      "no choice to make",
+			ambiguous:  "pass --no-source to leave it out",
+			live:       live,
+			kind:       "copy-directory",
+			unanswered: "copy",
 		})
 		if err != nil {
 			return false, err
