@@ -3,6 +3,7 @@ package endpoint
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,10 @@ const (
 	// serverLogBanner opens every launch's output. logTail looks for the last
 	// one so a failure reports this run rather than the history above it.
 	serverLogBanner = "=== discobox server launch"
+	// serverLogExit closes a launch's output, where whoever ran the server
+	// waited for it and knows how it ended (the dev loop does; a detached
+	// autolaunch does not). It is not a banner: logTail reads past it.
+	serverLogExit = "=== discobox server exit"
 	// serverLogRotateBytes is where the current log becomes the previous one.
 	serverLogRotateBytes = 8 << 20
 	// serverLogTailBytes is how much of a launch an error carries, and
@@ -46,9 +51,12 @@ func ServerLogPath() string {
 // PreviousServerLogPath is the log rotated out of the way of the current one.
 func PreviousServerLogPath(path string) string { return path + ".1" }
 
-// openServerLog opens the log for a launch about to happen, rotating it first
-// when it has outgrown its limit and stamping it with what is being started.
-func openServerLog(path, command string, args []string) (*os.File, error) {
+// OpenServerLog opens the log for a launch, rotating it first when it has
+// outgrown its limit and stamping it with a banner whose text after the time is
+// launch: what is being started. The CLI's autolaunch names the command line;
+// the dev loop (internal/cmd/discobox-dev-server) adds the pid and commit, so
+// each hot-reload restart is told apart from the one before it.
+func OpenServerLog(path, launch string) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("create server log directory: %w", err)
 	}
@@ -60,12 +68,17 @@ func openServerLog(path, command string, args []string) (*os.File, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open server log: %w", err)
 	}
-	argv := strings.Join(append([]string{command}, args...), " ")
-	if _, err := fmt.Fprintf(file, "\n%s %s: %s\n", serverLogBanner, time.Now().Format(time.RFC3339), argv); err != nil {
+	if _, err := fmt.Fprintf(file, "\n%s %s: %s\n", serverLogBanner, time.Now().Format(time.RFC3339), launch); err != nil {
 		_ = file.Close()
 		return nil, fmt.Errorf("write server log: %w", err)
 	}
 	return file, nil
+}
+
+// WriteServerLogExit closes a launch's output with how its process ended.
+func WriteServerLogExit(log io.Writer, status string) error {
+	_, err := fmt.Fprintf(log, "%s %s: %s\n", serverLogExit, time.Now().Format(time.RFC3339), status)
+	return err
 }
 
 // lastServerLogLaunch is the end of the log, trimmed to the last launch it

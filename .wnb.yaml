@@ -32,7 +32,13 @@ run:
   # happens to hold an `.env` is not silently reconfigured by it. Here the dev
   # loop asks for it by name. godotenv does not replace a variable already set,
   # so the `task dev` environment still wins over the file.
-  command: DISCOBOX_ENV_FILE=.env ./build/discobox-server$(go env GOEXE)
+  #
+  # discobox-dev-server starts the server and copies its output to the
+  # terminal and to the server log (`discobox admin server logs`), one banner
+  # per restart naming its pid and commit, so a dev server's history outlives
+  # the terminal's scrollback. It exits with the server's status, so retry
+  # still sees a crash as one.
+  command: DISCOBOX_ENV_FILE=.env ./build/discobox-dev-server$(go env GOEXE) ./build/discobox-server$(go env GOEXE)
   # Long enough to let a shutdown that is draining sandboxes finish. A grace
   # this long is only safe because wnb stays responsive while stopping: Ctrl-C
   # a second time and the process group is killed immediately rather than

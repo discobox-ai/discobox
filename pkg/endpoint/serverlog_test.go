@@ -30,7 +30,7 @@ func TestOpenServerLogRotatesOnceItIsTooBig(t *testing.T) {
 	if err := os.WriteFile(path, make([]byte, serverLogRotateBytes), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	file, err := openServerLog(path, "/usr/local/bin/discobox", []string{"admin", "server"})
+	file, err := OpenServerLog(path, "/usr/local/bin/discobox admin server")
 	if err != nil {
 		t.Fatal(err)
 	}
