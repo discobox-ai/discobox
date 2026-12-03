@@ -50,6 +50,6 @@
   wait it got past.
 - Text copied from a pool onto its boxes (a `PoolRestart` reason) reaches
   every box with the API enabled, whoever made it. Copy only fixed provider
-  words (`sandbox.PoolRepair.Cause`), never an error, a pool's message or
+  words (the cause a provider passes `sandbox.HostStopped`), never an error, a pool's message or
   anything else that could carry another box's or the host's details; the
   pool's own record may say more (ADR 26-12-02-200 §3).
