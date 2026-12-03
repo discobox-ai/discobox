@@ -1362,10 +1362,11 @@ costs as much as the host has images, not as much as it returns, and a local
 Docker pool's agent talks to the host daemon, with every image on it. Why: the
 snapshot list took ~40s on a host with ~2,300 images and outlasted the
 resource report's 30s deadline on every pass (#1686). `imagereap`'s
-`labeledImages` still breaks this rule, under the cache clear's
-`imageReclaimTimeout`, which `clearSnapshots` shares: it filters by its reclaim
-label alone because its images span several repositories. That is known debt
-tracked in #1699, not a pattern to copy.
+`labeledImages` is the one exception, not a pattern to copy: its images span
+an open set of repositories, so it filters by its reclaim label alone and can
+spend its whole `imageReclaimTimeout` listing. Keep every other step of the
+cache clear on a deadline of its own (`snapshotClearTimeout`), never on the
+reclaim's, so a slow reclaim list cannot starve it (#1699).
 
 ## A handover
 

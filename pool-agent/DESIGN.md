@@ -1878,8 +1878,11 @@ forwards the request and waits; it records no state and orchestrates nothing.
 
 Each cache is cleared the way its owner survives while it keeps serving, and
 one failing does not stop the others. The steps that wait on another process
-(the prune, the image pass) are bounded, because the start gate stays closed
-until they return:
+(the prune, the image pass, the snapshot clear) are bounded, because the start
+gate stays closed until they return, and each has a bound of its own: the image
+pass's label-filtered list reads every image on the daemon, and on a host
+daemon holding thousands it can spend its whole bound listing, which must not
+leave the snapshot clear no time of its own:
 
 | Cache | How |
 | --- | --- |
