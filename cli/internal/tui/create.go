@@ -47,6 +47,9 @@ type createCard struct {
 	// offset is the first row of the list on screen, kept by the draw: only
 	// it knows how many the window has room for.
 	offset int
+	// rowOffset is the first of the settings on screen, kept by the draw the
+	// same way.
+	rowOffset int
 	// expanded is whether the settings have been unfolded. Once they have
 	// they stay so for the card, the list included: folding them again under
 	// a Tab back to the list would hide the row just changed.
@@ -328,8 +331,10 @@ func (c *createCard) requestFrom(source string) RunRequest {
 }
 
 // view draws the list, the settings under it, and the command they add up to,
-// in at most height lines. The list is what gives way on a short terminal: it
-// is the part that can be any length, and it scrolls under its cursor.
+// in at most height lines. On a short terminal the command gives way first,
+// then the settings, which scroll under their cursor down to the least of
+// them, and then the list, which scrolls under its own. The list keeps at
+// least its least: it is what Enter creates from.
 //
 // Folded, the settings are their rule and the strip under the composer, which
 // says what they are set to — the harness always, and anything else that was
@@ -341,21 +346,26 @@ func (c *createCard) view(st *styles, z *zones, top, inner, height int) string {
 	command := wrap(c.opts.commandFor(c.request()), inner)
 	summary := c.opts.mutedChips(st)
 
-	// Everything but the list: its rule, the blank and the rule over the
-	// settings, the settings, and the blank, the hint, the blank and the
-	// command under them. The command is the first thing to go.
-	fixed := 1 + 2 + len(rows) + 2
+	// Everything but the list and the settings: the list's rule, the blank
+	// and the rule over the settings, and the blank and the hint under them;
+	// then the blank and the command under that.
+	fixed := 1 + 2 + 2
+	settings := len(rows)
 	preview := 2 + len(command)
 	if !c.expanded {
-		fixed, preview = 1+2, 0
+		fixed, settings, preview = 1+2, 0, 0
 		if summary != "" {
 			fixed++
 		}
 	}
-	if height-fixed-preview < min(c.sources()+1, 3) {
+	least := min(c.sources()+1, dialogMinRows)
+	if height-fixed-settings-preview < least {
 		preview = 0
 	}
-	room := max(height-fixed-preview, 3)
+	if height-fixed-settings < least {
+		settings = max(height-fixed-least, min(len(rows), dialogMinRows))
+	}
+	room := max(height-fixed-settings-preview, dialogMinRows)
 
 	type listRow struct{ key, label, detail string }
 	list := make([]listRow, 0, c.sources()+1)
@@ -368,14 +378,8 @@ func (c *createCard) view(st *styles, z *zones, top, inner, height int) string {
 	}
 	list = append(list, listRow{key: "e", label: enterSourceChoice})
 
-	// One line goes to saying how much of the list is out of the window.
-	if len(list) > room {
-		room--
-	}
-	c.offset = min(c.offset, c.cursor)
-	c.offset = max(c.offset, c.cursor-room+1)
-	c.offset = min(max(c.offset, 0), max(len(list)-room, 0))
-	end := min(c.offset+room, len(list))
+	start, end := scrollWindow(c.offset, c.cursor, len(list), room)
+	c.offset = start
 
 	labelW := 14
 	for _, row := range list {
@@ -409,15 +413,8 @@ func (c *createCard) view(st *styles, z *zones, top, inner, height int) string {
 			st.dimText.Render(truncate(row.detail, detail)), inner))
 		b.WriteString("\n")
 	}
-	if above, below := c.offset, len(list)-end; above > 0 || below > 0 {
-		var more []string
-		if above > 0 {
-			more = append(more, "↑ "+itoa(above)+" more")
-		}
-		if below > 0 {
-			more = append(more, "↓ "+itoa(below)+" more")
-		}
-		b.WriteString(st.dimText.Render("  " + strings.Join(more, " · ")))
+	if more := moreLine(st, c.offset, len(list)-end); more != "" {
+		b.WriteString(more)
 		b.WriteString("\n")
 	}
 
@@ -445,13 +442,25 @@ func (c *createCard) view(st *styles, z *zones, top, inner, height int) string {
 	}
 	b.WriteString(sectionRule(st, "Options · Tab", inner))
 	b.WriteString("\n")
-	for i, idx := range rows {
-		opt := c.opts.opts[idx]
+	// In the list, the keyboard is on no setting, and the settings stay
+	// where they were left.
+	at := c.row
+	if at < 0 {
+		at = c.rowOffset
+	}
+	first, last := scrollWindow(c.rowOffset, at, len(rows), settings)
+	c.rowOffset = first
+	for i := first; i < last; i++ {
+		opt := c.opts.opts[rows[i]]
 		b.WriteString(opt.viewRow(st, z, optionRow{
 			value: c.display(opt), y: line(), inner: inner, cursor: i == c.row,
-			row:   hit{kind: hitCreateRow, idx: idx},
-			cycle: hit{kind: hitCreateCycle, idx: idx},
+			row:   hit{kind: hitCreateRow, idx: rows[i]},
+			cycle: hit{kind: hitCreateCycle, idx: rows[i]},
 		}))
+		b.WriteString("\n")
+	}
+	if more := moreLine(st, first, len(rows)-last); more != "" {
+		b.WriteString(more)
 		b.WriteString("\n")
 	}
 

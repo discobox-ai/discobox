@@ -4,6 +4,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // The chip strip always names the resolved harness.
@@ -408,7 +411,7 @@ func TestThePoolRowIsHiddenWithNothingToChoose(t *testing.T) {
 	ds.pools = []Pool{{ID: "pool-local", Name: "local", Default: true}}
 	m := newTestModel(t, ds)
 	send(t, m, keyPress("ctrl+o"))
-	if view := m.opts.view(m.st, &m.zones, 120, ""); strings.Contains(view, "Pool") {
+	if view := m.opts.view(m.st, &m.zones, 120, 0, ""); strings.Contains(view, "Pool") {
 		t.Fatalf("one pool is nothing to choose, but the panel shows the row:\n%s", view)
 	}
 	m.opts.moveTo(optInclude)
@@ -457,5 +460,75 @@ func TestARenamedPoolStaysChosen(t *testing.T) {
 	o.setPools(renamed)
 	if req := o.request("", "/src"); req.Pool != "graviton" || len(o.opts[optPool].choices) != 3 {
 		t.Fatalf("Pool = %q with choices %q, want the renamed pool", req.Pool, o.opts[optPool].choices)
+	}
+}
+
+// The panel fits the terminal it is drawn on: at 80x24, with the Pool and
+// Server rows both shown, its border, hint and command preview are on screen.
+func TestTheOptionsPanelFitsAShortTerminal(t *testing.T) {
+	t.Parallel()
+	ds := newFakeSource()
+	ds.session.Servers = []string{"alpha", "beta"}
+	ds.pools = testPools()
+	m := newTestModel(t, ds)
+	send(t, m, tea.WindowSizeMsg{Width: 80, Height: 24}, keyPress("ctrl+o"))
+	panel := m.opts.view(m.st, &m.zones, m.width, m.height, "")
+	if got := lipgloss.Height(panel); got > m.height {
+		t.Fatalf("the panel is %d lines on a %d-line terminal:\n%s", got, m.height, panel)
+	}
+	if got := lipgloss.Height(m.View().Content); got != m.height {
+		t.Fatalf("the window drew %d rows on a %d-line terminal:\n%s", got, m.height, frameText(m))
+	}
+	text := plainFrame(m)
+	if !strings.Contains(text, "╰") || !strings.Contains(text, "would run") ||
+		!strings.Contains(text, "discobox run .") || !strings.Contains(text, "--harness · ") {
+		t.Fatalf("want the border, the hint and the whole command on screen:\n%s", text)
+	}
+}
+
+// On a terminal too short for every row, the rows scroll under the cursor:
+// each is reached, with the border, its hint and the command still on screen,
+// and the row a press lands on is the row drawn there.
+func TestTheOptionsPanelScrollsItsRowsOnAShortTerminal(t *testing.T) {
+	t.Parallel()
+	ds := newFakeSource()
+	ds.session.Servers = []string{"alpha", "beta"}
+	ds.pools = testPools()
+	m := newTestModel(t, ds)
+	send(t, m, tea.WindowSizeMsg{Width: 80, Height: 20}, keyPress("ctrl+o"))
+
+	seen := map[int]bool{}
+	for range len(m.opts.opts) {
+		text := plainFrame(m)
+		lines := strings.Split(text, "\n")
+		if len(lines) != m.height {
+			t.Fatalf("the window drew %d rows on a %d-line terminal:\n%s", len(lines), m.height, text)
+		}
+		cur := m.opts.current()
+		if !strings.Contains(text, "╰") || !strings.Contains(text, "would run") ||
+			!strings.Contains(text, "discobox run") || !strings.Contains(text, string([]rune(cur.hint)[:12])) {
+			t.Fatalf("on %s, want the border, hint and command on screen:\n%s", cur.label, text)
+		}
+		if !strings.Contains(text, "more") {
+			t.Fatalf("want the panel to say rows are out of the window:\n%s", text)
+		}
+		for _, mark := range m.zones.marks {
+			if mark.what.kind != hitOptionRow {
+				continue
+			}
+			if label := m.opts.opts[mark.what.idx].label; !strings.Contains(lines[mark.y], label) {
+				t.Fatalf("the %s row is marked on line %d, which reads %q", label, mark.y, lines[mark.y])
+			}
+			if mark.what.idx == m.opts.cursor && !strings.Contains(lines[mark.y], "❯") {
+				t.Fatalf("the cursor row %s is drawn without its chevron: %q", cur.label, lines[mark.y])
+			}
+			seen[mark.what.idx] = true
+		}
+		send(t, m, keyPress("down"))
+	}
+	for i, opt := range m.opts.opts {
+		if m.opts.shown(i) && !seen[i] {
+			t.Errorf("the %s row was never on screen", opt.label)
+		}
 	}
 }

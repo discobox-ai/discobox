@@ -124,7 +124,10 @@ type optionSet struct {
 	gitPolicyError   bool
 	opts             []*option
 	cursor           int
-	session          Session
+	// offset is the first of the shown rows the panel has on screen, kept by
+	// the draw: only it knows how many the window has room for.
+	offset  int
+	session Session
 
 	// folder is the source of the folder the window is currently working in,
 	// chosen in the header: the directory or URL a create from it cuts from. It
@@ -1214,12 +1217,50 @@ func (o *optionSet) commandFor(req RunRequest) string {
 	return strings.Join(append(args, run...), " ")
 }
 
-func (o *optionSet) view(st *styles, z *zones, width int, prompt string) string {
+// view draws the panel in at most the box a dialog gets on a window of width
+// by height. The rows are what give way on a short terminal: they scroll under
+// the cursor, and the hint and the command they add up to stay on screen,
+// since those are what say what the row does and what Enter will run. The
+// command is cut only when even the least of the rows would not fit beside it.
+func (o *optionSet) view(st *styles, z *zones, width, height int, prompt string) string {
 	// The same box the dialogs get: this panel stands in place of the window
 	// exactly as they do, and two modal surfaces at two sizes read as two
 	// different kinds of thing.
 	boxWidth := dialogWidth(width)
 	inner := max(boxWidth-dialogChromeWidth, 20)
+
+	var shown []int
+	for i := range o.opts {
+		if o.shown(i) {
+			shown = append(shown, i)
+		}
+	}
+	command := wrap(o.command(prompt), inner)
+
+	// The lines the rows share the box with: the title, the key line and the
+	// blank under them; the blank and the hint under the rows; and the blank,
+	// "would run" and the command under that.
+	const head, foot = 3, 2
+	preview := 2 + len(command)
+	room := len(shown)
+	if avail := dialogHeight(height) - dialogChromeHeight; height > 0 && head+room+foot+preview > avail {
+		least := min(len(shown), dialogMinRows)
+		room = max(avail-head-foot-preview, least)
+		if over := head + room + foot + preview - avail; over > 0 {
+			// The command's lines go last first, and "would run" with the
+			// last of them: a heading over nothing says nothing.
+			command = command[:max(len(command)-over, 0)]
+			if len(command) == 0 {
+				preview = 0
+			} else {
+				command[len(command)-1] = truncate(command[len(command)-1]+"…", inner)
+				preview = 2 + len(command)
+			}
+		}
+	}
+	at := max(slices.Index(shown, o.cursor), 0)
+	start, end := scrollWindow(o.offset, at, len(shown), room)
+	o.offset = start
 
 	var b strings.Builder
 	b.WriteString(st.dialogTitle.Render("New Discobox"))
@@ -1240,13 +1281,9 @@ func (o *optionSet) view(st *styles, z *zones, width int, prompt string) string 
 	// it, and the blank between them and the rows. Counted off the builder
 	// rather than written out, so a line added above the rows moves the marks
 	// with it.
-	rowsTop := strings.Count(b.String(), "\n") + dialogPadTop
-
-	y := rowsTop
-	for i, opt := range o.opts {
-		if !o.shown(i) {
-			continue
-		}
+	y := strings.Count(b.String(), "\n") + dialogPadTop
+	for _, i := range shown[o.offset:end] {
+		opt := o.opts[i]
 		b.WriteString(opt.viewRow(st, z, optionRow{
 			value: opt.display(), y: y, inner: inner, cursor: i == o.cursor,
 			row:   hit{kind: hitOptionRow, idx: i},
@@ -1255,18 +1292,53 @@ func (o *optionSet) view(st *styles, z *zones, width int, prompt string) string 
 		b.WriteString("\n")
 		y++
 	}
-
-	b.WriteString("\n")
-	b.WriteString(st.dimText.Render(truncate(o.current().hint, inner)))
-	b.WriteString("\n\n")
-	b.WriteString(st.dimText.Render("would run"))
-	b.WriteString("\n")
-	for _, l := range wrap(o.command(prompt), inner) {
-		b.WriteString(st.command.Render(l))
+	if more := moreLine(st, o.offset, len(shown)-end); more != "" {
+		b.WriteString(more)
 		b.WriteString("\n")
 	}
 
+	b.WriteString("\n")
+	b.WriteString(st.dimText.Render(truncate(o.current().hint, inner)))
+	if preview > 0 {
+		b.WriteString("\n\n")
+		b.WriteString(st.dimText.Render("would run"))
+		for _, l := range command {
+			b.WriteString("\n")
+			b.WriteString(st.command.Render(l))
+		}
+	}
+
 	return st.dialog.Width(boxWidth).Render(b.String())
+}
+
+// scrollWindow is which of n rows a part of a card that scrolls draws in room
+// lines: from offset, moved only as far as keeps the row at cursor on screen.
+// When they do not all fit, one of the lines goes to saying how many are out
+// of the window (moreLine), and the rows get one fewer.
+func scrollWindow(offset, cursor, n, room int) (start, end int) {
+	if n > room {
+		room = max(room-1, 1)
+	}
+	offset = min(offset, cursor)
+	offset = max(offset, cursor-room+1)
+	offset = min(max(offset, 0), max(n-room, 0))
+	return offset, min(offset+room, n)
+}
+
+// moreLine says how many rows are out of the window above it and below it, or
+// nothing when every row is on screen.
+func moreLine(st *styles, above, below int) string {
+	var more []string
+	if above > 0 {
+		more = append(more, "↑ "+itoa(above)+" more")
+	}
+	if below > 0 {
+		more = append(more, "↓ "+itoa(below)+" more")
+	}
+	if len(more) == 0 {
+		return ""
+	}
+	return st.dimText.Render("  " + strings.Join(more, " · "))
 }
 
 // optionLabelW is the label column of an option row, in the panel and on the

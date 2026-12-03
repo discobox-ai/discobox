@@ -4017,7 +4017,7 @@ func (m *Model) view() tea.View {
 		return tea.NewView(m.withSides(m.place(func() string { return m.dialog.view(m.st, &m.zones, m.width, m.height) })))
 	}
 	if m.optionsOpen {
-		return tea.NewView(m.withSides(m.place(func() string { return m.opts.view(m.st, &m.zones, m.width, m.prompt.Value()) })))
+		return tea.NewView(m.withSides(m.place(func() string { return m.opts.view(m.st, &m.zones, m.width, m.height, m.prompt.Value()) })))
 	}
 
 	// The new discobox card stands in place of the window the way a dialog
