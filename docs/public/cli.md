@@ -5022,6 +5022,55 @@ Examples:
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
+## discobox pull
+
+~~~~text
+Bring a discobox's commits into this machine's checkout with git pull.
+
+This is git pull with DISCOBOX where git takes the repository. Each BRANCH is
+a branch in the discobox's working tree; without one, the branch it has
+checked out. The branches are fetched into refs/remotes/discobox-<ID>/, then
+"git pull" merges them into the branch checked out here, or rebases onto them
+with --rebase, as your git configuration says. git pull's options are passed to
+it as they are.
+
+The fetch reaches the discobox over this CLI's own connection, the way
+"discobox tools ssh" does: nothing is written to your ssh_config, no remote
+is added, and the discobox needs no credentials of its own. The first pull
+enrolls an ssh key in the project, as "tools ssh" does.
+
+DISCOBOX is the NAME "discobox ls" prints, an ID, or a short prefix of one;
+without it the only discobox there is, or a pick. It is the first argument
+that is not an option, or the one after --. A long option of git pull's that
+takes its value as the next word (--depth 3) is recognized only spelled in
+full; --depth=3 always works. discobox's own flags go before "pull".
+
+--source SLUG pulls from the working tree of that source of the discobox
+rather than its primary one.
+~~~~
+
+```text
+discobox pull [GIT_PULL_OPTION...] [DISCOBOX [BRANCH...]] [flags]
+```
+
+Examples:
+
+```text
+  discobox pull mybox
+  discobox pull --rebase mybox
+  discobox pull mybox main
+  discobox pull --source docs mybox
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for pull Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+
 ## discobox push
 
 ~~~~text
