@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/discobox-ai/discobox/pkg/sse"
 	services "github.com/discobox-ai/discobox/server/internal/services"
 )
 
@@ -25,8 +26,9 @@ const (
 	// every server sharing the database serves every change.
 	sandboxEventPollInterval = 500 * time.Millisecond
 	// sandboxEventPingInterval is how long an idle stream goes before a
-	// comment, so that a proxy between does not reap the connection.
-	sandboxEventPingInterval = 15 * time.Second
+	// comment, so that a proxy between does not reap the connection. Its
+	// readers take a stream that is quiet for sse.QuietAfter as dead.
+	sandboxEventPingInterval = sse.PingEvery
 	// sandboxEventRetry is what a client is told to wait before reconnecting.
 	sandboxEventRetry = 2 * time.Second
 )
