@@ -798,6 +798,11 @@ type Pool struct {
 	// agent has not declared it is sent none: its decoder refuses a field it
 	// does not know.
 	SentinelGenerations bool `gorm:"column:sentinel_generations;not null;default:false" json:"-"`
+	// SecretMetadata is whether the pool's agent takes each secret-bound
+	// variable's recorded scopes and plan (ADR 26-12-03-730), declared on
+	// every status report. A pool whose agent has not declared it is sent
+	// none: its decoder refuses a field it does not know.
+	SecretMetadata bool `gorm:"column:secret_metadata;not null;default:false" json:"-"`
 	// SentinelBodyPlaces is whether the pool's agent takes a sentinel route's
 	// body block and its proxy swaps a sentinel at the places it names
 	// (#1012), declared on every status report. A pool whose agent has not

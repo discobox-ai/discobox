@@ -658,6 +658,9 @@ func (h *handler) GetSandboxAgentStatus(ctx context.Context, _ sandboxapi.GetSan
 	// their values, so the pool may name them in a document (ADR
 	// 26-10-27-840).
 	response.RawSecrets = sandboxapi.NewOptBool(true)
+	// It takes the per-variable secret metadata too, so the pool may send it
+	// (ADR 26-12-03-730).
+	response.SecretMetadata = sandboxapi.NewOptBool(true)
 	// The box's provisioning rides it too, so the console shows a feature
 	// still provisioning without entering the box (ADR 26-10-16-423 §6).
 	if h.provision != nil {

@@ -43,10 +43,11 @@ func runtimeConfigRouterWithPoolConfig(t *testing.T, configure func(*Config)) (h
 	root := t.TempDir()
 	in, err := intake.Open(context.Background(), intake.Config{
 		Layout: intake.Layout{
-			ConfigDir:   filepath.Join(root, "etc"),
-			ProxyDir:    filepath.Join(root, "etc", "proxy"),
-			SecretsPath: filepath.Join(root, "run", "secrets.json"),
-			StatePath:   filepath.Join(root, "var", "runtime-config.json"),
+			ConfigDir:          filepath.Join(root, "etc"),
+			ProxyDir:           filepath.Join(root, "etc", "proxy"),
+			SecretsPath:        filepath.Join(root, "run", "secrets.json"),
+			SecretMetadataPath: filepath.Join(root, "run", "metadata.json"),
+			StatePath:          filepath.Join(root, "var", "runtime-config.json"),
 			// The test host stands in for the sandbox: its targets are real
 			// directories here, judged by this platform's rules.
 			Paths: sandboxpath.For(platform.Current()),
@@ -259,9 +260,12 @@ func TestRuntimeConfigWithoutAnIntake(t *testing.T) {
 // unchanged; a field added to one and not the other fails here.
 func TestRuntimeConfigWireRoundTrip(t *testing.T) {
 	full := sandboxconfig.RuntimeConfig{
-		Revision:   7,
-		Agent:      sandboxconfig.RuntimeAgent{IdleTimeout: "1h0m0s", ControlPlanePower: true, TLS: &sandboxconfig.AgentTLS{Cert: "agent-cert", Key: "agent-key"}},
-		SecretEnv:  map[string]string{"A": "sentinel-a"},
+		Revision:  7,
+		Agent:     sandboxconfig.RuntimeAgent{IdleTimeout: "1h0m0s", ControlPlanePower: true, TLS: &sandboxconfig.AgentTLS{Cert: "agent-cert", Key: "agent-key"}},
+		SecretEnv: map[string]string{"A": "sentinel-a"},
+		SecretMetadata: map[string]sandboxconfig.SecretMetadata{
+			"A": {Scopes: []string{"user:inference"}, SubscriptionType: "max"},
+		},
 		RawSecrets: map[string]string{"API_KEY": sandboxconfig.RawDeliveryEnv, "PEM": sandboxconfig.RawDeliveryFile},
 		Proxy: &sandboxconfig.RuntimeProxy{
 			MTLSCA:     "mtls",

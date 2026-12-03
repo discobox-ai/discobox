@@ -50,11 +50,12 @@ func testLayout(t *testing.T) Layout {
 	t.Helper()
 	root := t.TempDir()
 	return Layout{
-		ConfigDir:   filepath.Join(root, "etc"),
-		ProxyDir:    filepath.Join(root, "etc", "proxy"),
-		AgentTLSDir: filepath.Join(root, "etc", sandboxconfig.AgentTLSDirName),
-		SecretsPath: filepath.Join(root, "run", "secrets", "secrets.json"),
-		StatePath:   filepath.Join(root, "var", "runtime-config.json"),
+		ConfigDir:          filepath.Join(root, "etc"),
+		ProxyDir:           filepath.Join(root, "etc", "proxy"),
+		AgentTLSDir:        filepath.Join(root, "etc", sandboxconfig.AgentTLSDirName),
+		SecretsPath:        filepath.Join(root, "run", "secrets", "secrets.json"),
+		SecretMetadataPath: filepath.Join(root, "run", "secrets", "metadata.json"),
+		StatePath:          filepath.Join(root, "var", "runtime-config.json"),
 	}
 }
 
@@ -114,6 +115,9 @@ func testDocument(t *testing.T, revision int64) sandboxconfig.RuntimeConfig {
 		Revision:  revision,
 		Agent:     sandboxconfig.RuntimeAgent{IdleTimeout: "45m0s"},
 		SecretEnv: map[string]string{"GH_TOKEN": "discobox-sentinel-1"},
+		SecretMetadata: map[string]sandboxconfig.SecretMetadata{
+			"GH_TOKEN": {Scopes: []string{"repo"}, SubscriptionType: "pro"},
+		},
 		Proxy: &sandboxconfig.RuntimeProxy{
 			MTLSCA:     pki.ca,
 			MITMCA:     pki.ca,
@@ -223,6 +227,15 @@ func TestApplyWritesTheFilesTheReadersRead(t *testing.T) {
 	}
 	assertMode(t, layout.SecretsPath, 0o600)
 	assertMode(t, filepath.Dir(layout.SecretsPath), 0o700)
+
+	var metadata map[string]sandboxconfig.SecretMetadata
+	if err := json.Unmarshal([]byte(readFile(t, layout.SecretMetadataPath)), &metadata); err != nil {
+		t.Fatal(err)
+	}
+	if got := metadata["GH_TOKEN"]; len(metadata) != 1 || got.SubscriptionType != "pro" || len(got.Scopes) != 1 || got.Scopes[0] != "repo" {
+		t.Fatalf("secret metadata = %v", metadata)
+	}
+	assertMode(t, layout.SecretMetadataPath, 0o600)
 
 	if got := readFile(t, filepath.Join(layout.ConfigDir, "sandbox.json")); got != manifest {
 		t.Fatalf("sandbox.json was rewritten: %s", got)

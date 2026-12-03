@@ -49,6 +49,9 @@ type Layout struct {
 	AgentTLSDir string
 	// SecretsPath is the resolved-secrets file secretswatch watches.
 	SecretsPath string
+	// SecretMetadataPath is the per-variable secret metadata file beside it
+	// (sandboxconfig.SecretMetadataFile), which secretswatch reads with it.
+	SecretMetadataPath string
 	// StatePath is where the last applied document is kept. It holds the
 	// sandbox's client key, so it is the agent's alone (0600).
 	StatePath string
@@ -63,11 +66,12 @@ type Layout struct {
 func DefaultLayout() Layout {
 	//nolint:gosec // G101: file paths, not credentials.
 	return Layout{
-		ConfigDir:   sandboxconfig.SandboxConfigDir,
-		ProxyDir:    filepath.Join(sandboxconfig.SandboxConfigDir, "proxy"),
-		AgentTLSDir: filepath.Join(sandboxconfig.SandboxConfigDir, sandboxconfig.AgentTLSDirName),
-		SecretsPath: "/run/discobox/secrets/secrets.json",
-		StatePath:   "/var/lib/discobox/runtime-config.json",
+		ConfigDir:          sandboxconfig.SandboxConfigDir,
+		ProxyDir:           filepath.Join(sandboxconfig.SandboxConfigDir, "proxy"),
+		AgentTLSDir:        filepath.Join(sandboxconfig.SandboxConfigDir, sandboxconfig.AgentTLSDirName),
+		SecretsPath:        "/run/discobox/secrets/secrets.json",
+		SecretMetadataPath: sandboxconfig.SecretMetadataFile,
+		StatePath:          "/var/lib/discobox/runtime-config.json",
 		// The agent runs inside the sandbox, so its own platform is the
 		// sandbox's.
 		Paths: sandboxpath.For(platform.Current()),
@@ -332,7 +336,13 @@ func (in *Intake) plan(doc sandboxconfig.RuntimeConfig, keep bool) ([]op, []op, 
 	if err != nil {
 		return nil, nil, err
 	}
-	ops = append(ops, secrets)
+	metadata, err := secretMetadataFile(in.layout.SecretMetadataPath, doc.SecretMetadata)
+	if err != nil {
+		return nil, nil, err
+	}
+	// The metadata before secrets.json, whose change is what secretswatch
+	// wakes on, so a reader woken by a new sentinel finds its metadata in place.
+	ops = append(ops, metadata, secrets)
 	var tail []op
 	if keep {
 		// /var/lib/discobox is a data volume, which an export carries, so the
@@ -397,6 +407,20 @@ func secretsFile(path string, env map[string]string) (op, error) {
 		env = map[string]string{}
 	}
 	data, err := json.Marshal(env)
+	if err != nil {
+		return op{}, err
+	}
+	return op{path: path, data: data, mode: 0o600, dirMode: 0o700}, nil
+}
+
+// secretMetadataFile is the per-variable secret metadata (ADR 26-12-03-730),
+// root's alone like the secrets file beside it. A document without any writes
+// an empty map, so metadata of a binding that went does not outlive it.
+func secretMetadataFile(path string, metadata map[string]sandboxconfig.SecretMetadata) (op, error) {
+	if metadata == nil {
+		metadata = map[string]sandboxconfig.SecretMetadata{}
+	}
+	data, err := json.Marshal(metadata)
 	if err != nil {
 		return op{}, err
 	}

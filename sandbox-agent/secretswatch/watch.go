@@ -1,6 +1,7 @@
 // Package secretswatch watches the sandbox's resolved-secrets file
 // (/run/discobox/secrets/secrets.json) and exposes its current
-// envName->sentinel contents. The file is refreshed independently of
+// envName->sentinel contents, with the per-variable secret metadata written
+// beside it (sandboxconfig.SecretMetadataFile, ADR 26-12-03-730). The file is refreshed independently of
 // sandbox.json — on grant approval, rotation, or OAuth refresh — so it is
 // watched live rather than read once at boot (ADR 0012 §3).
 package secretswatch
@@ -14,12 +15,18 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 )
 
 const (
 	// DefaultPath is where pool-agent writes the sandbox's resolved secret
 	// sentinels: root-owned, mode 0600, readable only by sandbox-agent.
 	DefaultPath = "/run/discobox/secrets/secrets.json"
+	// DefaultMetadataPath is where the sandbox agent's intake writes the
+	// per-variable secret metadata beside it (ADR 26-12-03-730), the same
+	// constant its default layout names.
+	DefaultMetadataPath = sandboxconfig.SecretMetadataFile
 
 	pollInterval     = 2 * time.Second
 	backstopInterval = 30 * time.Second
@@ -27,20 +34,27 @@ const (
 
 // Watcher exposes the live contents of the secrets file.
 type Watcher struct {
-	path string
+	path         string
+	metadataPath string
 
-	mu  sync.RWMutex
-	env map[string]string
+	mu       sync.RWMutex
+	env      map[string]string
+	metadata map[string]sandboxconfig.SecretMetadata
 }
 
 // Watch starts watching path (or DefaultPath if empty) in the background,
-// stopping when ctx is done. onError, if set, is called with non-fatal read
+// with the metadata at metadataPath (or DefaultMetadataPath), stopping when
+// ctx is done. Both are re-read whenever either changes: the intake writes
+// the metadata just before the secrets. onError, if set, is called with non-fatal read
 // or watch errors; a missing file is not an error (no secrets assigned yet).
-func Watch(ctx context.Context, path string, onError func(error)) *Watcher {
+func Watch(ctx context.Context, path, metadataPath string, onError func(error)) *Watcher {
 	if path == "" {
 		path = DefaultPath
 	}
-	w := &Watcher{path: path}
+	if metadataPath == "" {
+		metadataPath = DefaultMetadataPath
+	}
+	w := &Watcher{path: path, metadataPath: metadataPath}
 	w.reload(onError)
 	go w.run(ctx, onError)
 	return w
@@ -54,7 +68,16 @@ func (w *Watcher) Env() map[string]string {
 	return w.env
 }
 
+// Metadata returns the current envName->secret metadata map. The caller must
+// not mutate the result.
+func (w *Watcher) Metadata() map[string]sandboxconfig.SecretMetadata {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	return w.metadata
+}
+
 func (w *Watcher) reload(onError func(error)) {
+	w.reloadMetadata(onError)
 	data, err := os.ReadFile(w.path)
 	if err != nil {
 		if !os.IsNotExist(err) && onError != nil {
@@ -111,7 +134,7 @@ func (w *Watcher) run(ctx context.Context, onError func(error)) {
 			if !ok {
 				return
 			}
-			if filepath.Clean(event.Name) == filepath.Clean(w.path) {
+			if name := filepath.Clean(event.Name); name == filepath.Clean(w.path) || name == filepath.Clean(w.metadataPath) {
 				w.reload(onError)
 			}
 		case watchErr, ok := <-watcher.Errors:
@@ -125,6 +148,31 @@ func (w *Watcher) run(ctx context.Context, onError func(error)) {
 			w.reload(onError)
 		}
 	}
+}
+
+// reloadMetadata reads the metadata file. Missing is none: a pool that sends
+// no metadata, or a sandbox whose bindings record none.
+func (w *Watcher) reloadMetadata(onError func(error)) {
+	data, err := os.ReadFile(w.metadataPath)
+	if os.IsNotExist(err) {
+		w.mu.Lock()
+		w.metadata = nil
+		w.mu.Unlock()
+		return
+	}
+	var metadata map[string]sandboxconfig.SecretMetadata
+	if err == nil {
+		err = json.Unmarshal(data, &metadata)
+	}
+	if err != nil {
+		if onError != nil {
+			onError(err)
+		}
+		return
+	}
+	w.mu.Lock()
+	w.metadata = metadata
+	w.mu.Unlock()
 }
 
 // poll reloads on a fixed interval. It is the fallback when an fsnotify

@@ -3192,6 +3192,52 @@ func (o OptSandboxRuntimeConfigSecretEnv) Or(d SandboxRuntimeConfigSecretEnv) Sa
 	return d
 }
 
+// NewOptSandboxRuntimeConfigSecretMetadata returns new OptSandboxRuntimeConfigSecretMetadata with value set to v.
+func NewOptSandboxRuntimeConfigSecretMetadata(v SandboxRuntimeConfigSecretMetadata) OptSandboxRuntimeConfigSecretMetadata {
+	return OptSandboxRuntimeConfigSecretMetadata{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxRuntimeConfigSecretMetadata is optional SandboxRuntimeConfigSecretMetadata.
+type OptSandboxRuntimeConfigSecretMetadata struct {
+	Value SandboxRuntimeConfigSecretMetadata
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxRuntimeConfigSecretMetadata was set.
+func (o OptSandboxRuntimeConfigSecretMetadata) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxRuntimeConfigSecretMetadata) Reset() {
+	var v SandboxRuntimeConfigSecretMetadata
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxRuntimeConfigSecretMetadata) SetTo(v SandboxRuntimeConfigSecretMetadata) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxRuntimeConfigSecretMetadata) Get() (v SandboxRuntimeConfigSecretMetadata, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxRuntimeConfigSecretMetadata) Or(d SandboxRuntimeConfigSecretMetadata) SandboxRuntimeConfigSecretMetadata {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSandboxServicePortProtocol returns new OptSandboxServicePortProtocol with value set to v.
 func NewOptSandboxServicePortProtocol(v SandboxServicePortProtocol) OptSandboxServicePortProtocol {
 	return OptSandboxServicePortProtocol{
@@ -5791,6 +5837,9 @@ type SandboxAgentStatusResponse struct {
 	// The revision of the runtime-config document the sandbox has applied (ADR 0126 §3). Absent while
 	// it has applied none.
 	RuntimeConfigRevision OptInt64 `json:"runtimeConfigRevision"`
+	// Always true from a sandbox agent that takes secret metadata (ADR 26-12-03-730). The pool sends a
+	// runtime-config document's secretMetadata only to a sandbox that says so.
+	SecretMetadata OptBool `json:"secretMetadata"`
 	// Terminal sessions only, live and ended alike - every terminal a record still exists for, typically
 	// just the primary. One-shot execs are not sessions and never appear.
 	Sessions []SandboxAgentSessionStatus `json:"sessions"`
@@ -5853,6 +5902,11 @@ func (s *SandboxAgentStatusResponse) GetResources() OptSandboxAgentResourceUsage
 // GetRuntimeConfigRevision returns the value of RuntimeConfigRevision.
 func (s *SandboxAgentStatusResponse) GetRuntimeConfigRevision() OptInt64 {
 	return s.RuntimeConfigRevision
+}
+
+// GetSecretMetadata returns the value of SecretMetadata.
+func (s *SandboxAgentStatusResponse) GetSecretMetadata() OptBool {
+	return s.SecretMetadata
 }
 
 // GetSessions returns the value of Sessions.
@@ -5923,6 +5977,11 @@ func (s *SandboxAgentStatusResponse) SetResources(val OptSandboxAgentResourceUsa
 // SetRuntimeConfigRevision sets the value of RuntimeConfigRevision.
 func (s *SandboxAgentStatusResponse) SetRuntimeConfigRevision(val OptInt64) {
 	s.RuntimeConfigRevision = val
+}
+
+// SetSecretMetadata sets the value of SecretMetadata.
+func (s *SandboxAgentStatusResponse) SetSecretMetadata(val OptBool) {
+	s.SecretMetadata = val
 }
 
 // SetSessions sets the value of Sessions.
@@ -7727,7 +7786,12 @@ type SandboxRuntimeConfig struct {
 	// The sandbox's secret-bound environment, env name to sentinel. Sentinels only; a resolved value
 	// never reaches a sandbox.
 	SecretEnv OptSandboxRuntimeConfigSecretEnv `json:"secretEnv"`
-	Sources   []SandboxRuntimeConfigSource     `json:"sources"`
+	// Per secret-bound variable, what its credential was recorded to be - its scopes and plan, never the
+	// credential (ADR 26-12-03-730). A variable whose secret records neither is absent. Sent only to a
+	// sandbox whose status advertised secretMetadata, because an older agent refuses the whole document
+	// over a field it does not know.
+	SecretMetadata OptSandboxRuntimeConfigSecretMetadata `json:"secretMetadata"`
+	Sources        []SandboxRuntimeConfigSource          `json:"sources"`
 }
 
 // GetAgent returns the value of Agent.
@@ -7753,6 +7817,11 @@ func (s *SandboxRuntimeConfig) GetRevision() int64 {
 // GetSecretEnv returns the value of SecretEnv.
 func (s *SandboxRuntimeConfig) GetSecretEnv() OptSandboxRuntimeConfigSecretEnv {
 	return s.SecretEnv
+}
+
+// GetSecretMetadata returns the value of SecretMetadata.
+func (s *SandboxRuntimeConfig) GetSecretMetadata() OptSandboxRuntimeConfigSecretMetadata {
+	return s.SecretMetadata
 }
 
 // GetSources returns the value of Sources.
@@ -7783,6 +7852,11 @@ func (s *SandboxRuntimeConfig) SetRevision(val int64) {
 // SetSecretEnv sets the value of SecretEnv.
 func (s *SandboxRuntimeConfig) SetSecretEnv(val OptSandboxRuntimeConfigSecretEnv) {
 	s.SecretEnv = val
+}
+
+// SetSecretMetadata sets the value of SecretMetadata.
+func (s *SandboxRuntimeConfig) SetSecretMetadata(val OptSandboxRuntimeConfigSecretMetadata) {
+	s.SecretMetadata = val
 }
 
 // SetSources sets the value of Sources.
@@ -8063,6 +8137,21 @@ func (s *SandboxRuntimeConfigSecretEnv) init() SandboxRuntimeConfigSecretEnv {
 	return m
 }
 
+// Per secret-bound variable, what its credential was recorded to be - its scopes and plan, never the
+// credential (ADR 26-12-03-730). A variable whose secret records neither is absent. Sent only to a
+// sandbox whose status advertised secretMetadata, because an older agent refuses the whole document
+// over a field it does not know.
+type SandboxRuntimeConfigSecretMetadata map[string]SandboxSecretMetadata
+
+func (s *SandboxRuntimeConfigSecretMetadata) init() SandboxRuntimeConfigSecretMetadata {
+	m := *s
+	if m == nil {
+		m = map[string]SandboxSecretMetadata{}
+		*s = m
+	}
+	return m
+}
+
 // One of the sandbox's sources as the pool sees it. The sandbox clones each source that has an
 // origin onto its target and reports how far it got on its status (sourceStates); how it is checked
 // out is the create-time placement in sandbox.json (ADR 0126 §4).
@@ -8145,6 +8234,36 @@ func (s *SandboxRuntimeConfigSource) SetSlug(val string) {
 // SetTarget sets the value of Target.
 func (s *SandboxRuntimeConfigSource) SetTarget(val OptString) {
 	s.Target = val
+}
+
+// What a bound credential was recorded to be, without being it. The Go type is sandboxconfig.
+// SecretMetadata.
+// Ref: #/components/schemas/SandboxSecretMetadata
+type SandboxSecretMetadata struct {
+	// What the grant may do, as recorded with the credential.
+	Scopes []string `json:"scopes"`
+	// The plan or account kind the grant belongs to.
+	SubscriptionType OptString `json:"subscriptionType"`
+}
+
+// GetScopes returns the value of Scopes.
+func (s *SandboxSecretMetadata) GetScopes() []string {
+	return s.Scopes
+}
+
+// GetSubscriptionType returns the value of SubscriptionType.
+func (s *SandboxSecretMetadata) GetSubscriptionType() OptString {
+	return s.SubscriptionType
+}
+
+// SetScopes sets the value of Scopes.
+func (s *SandboxSecretMetadata) SetScopes(val []string) {
+	s.Scopes = val
+}
+
+// SetSubscriptionType sets the value of SubscriptionType.
+func (s *SandboxSecretMetadata) SetSubscriptionType(val OptString) {
+	s.SubscriptionType = val
 }
 
 // A service the sandbox's primary source declares under .discobox/services, together with the state

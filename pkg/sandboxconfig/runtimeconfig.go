@@ -44,6 +44,12 @@ type RuntimeConfig struct {
 	// sentinel. Sentinels only: a resolved value never reaches a sandbox
 	// (ADR 0012 §3).
 	SecretEnv map[string]string `json:"secretEnv,omitempty"`
+	// SecretMetadata is, per secret-bound variable, what its credential was
+	// recorded to be: its scopes and plan, never the credential (ADR
+	// 26-12-03-730). A variable whose secret records neither is absent. A
+	// pool sends it only to a sandbox whose status advertised it, since an
+	// older agent refuses a document with a field it does not know.
+	SecretMetadata map[string]SecretMetadata `json:"secretMetadata,omitempty"`
 	// RawSecrets are the sandbox's raw secrets, variable to RawDeliveryEnv or
 	// RawDeliveryFile (ADR 26-10-27-840). Never a value: the sandbox asks its
 	// pool for those (RawSecretsRoute) when this changes, and while it holds
@@ -261,6 +267,11 @@ func (c RuntimeConfig) Validate(paths sandboxpath.Paths) error {
 	for name := range c.SecretEnv {
 		if name == "" || strings.ContainsAny(name, "=\x00") {
 			errs = append(errs, fmt.Errorf("secretEnv name %q is not an environment variable name", name))
+		}
+	}
+	for name := range c.SecretMetadata {
+		if name == "" || strings.ContainsAny(name, "=\x00") {
+			errs = append(errs, fmt.Errorf("secretMetadata name %q is not an environment variable name", name))
 		}
 	}
 	for name, delivery := range c.RawSecrets {

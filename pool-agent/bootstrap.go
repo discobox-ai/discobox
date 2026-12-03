@@ -370,6 +370,11 @@ type StatusRequest struct {
 	// before sends none, and is sent its body routes without them, which it
 	// would read as routes it cannot hold.
 	SentinelFormPlaces bool `json:"sentinelFormPlaces"`
+	// SecretMetadata declares that this agent takes each secret-bound
+	// variable's recorded scopes and plan as secretMetadata (ADR
+	// 26-12-03-730). Always true from an agent that has it; one from before
+	// sends none, and is sent none, which its decoder would refuse.
+	SecretMetadata bool `json:"secretMetadata"`
 	// FirstReport marks the one report this agent process sends at start,
 	// before it serves; its heartbeats leave it out. A server upgrading the
 	// pool counts a marked report received after it recorded the agent's

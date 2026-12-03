@@ -63,6 +63,11 @@ type poolAgentClient struct {
 	// knownPoolsAgeMs (model.Pool.PoolSyncListAge, #1643): any other is sent
 	// the bare set, which is all its decoder accepts.
 	takesListAge bool
+	// takesSecretMetadata is whether it declared it takes each secret-bound
+	// variable's recorded scopes and plan (model.Pool.SecretMetadata, ADR
+	// 26-12-03-730): any other is sent none, since its decoder refuses a
+	// field it does not know.
+	takesSecretMetadata bool
 }
 
 // routeBlocks is which of a route's place blocks a pool's agent declared it
@@ -86,7 +91,7 @@ func routeBlocksOf(pool *model.Pool) routeBlocks {
 // newPoolAgentClient is a client of one pool's agent over lease, speaking
 // what that agent last declared it takes.
 func newPoolAgentClient(pool *model.Pool, issuer poolAgentTokenIssuer, lease *transport.HTTPClientLease) *poolAgentClient {
-	return &poolAgentClient{poolID: pool.ID, tokenIssuer: issuer, lease: lease, holdsGrants: pool.SentinelGrants, holdsGenerations: pool.SentinelGenerations, takes: routeBlocksOf(pool), takesDefaultBranch: pool.SourceDefaultBranch, takesListAge: pool.PoolSyncListAge}
+	return &poolAgentClient{poolID: pool.ID, tokenIssuer: issuer, lease: lease, holdsGrants: pool.SentinelGrants, holdsGenerations: pool.SentinelGenerations, takes: routeBlocksOf(pool), takesDefaultBranch: pool.SourceDefaultBranch, takesListAge: pool.PoolSyncListAge, takesSecretMetadata: pool.SecretMetadata}
 }
 
 type poolAgentTokenIssuer interface {
@@ -100,7 +105,7 @@ func (p *poolAgentClient) Create(ctx context.Context, ref sandbox.SandboxRef, st
 		return nil, state, err
 	}
 	defer release()
-	request := poolCreateRequestFromOptions(ref.SandboxID, opts, p.holdsGrants, p.holdsGenerations, p.takes, p.takesDefaultBranch)
+	request := poolCreateRequestFromOptions(ref.SandboxID, opts, p.holdsGrants, p.holdsGenerations, p.takes, p.takesDefaultBranch, p.takesSecretMetadata)
 	if opts.ResolvedHarnessConfig != nil {
 		resolved := request.ResolvedHarnessConfig.Value
 		// A box captures with save-back and never signs in from it, so the
@@ -488,6 +493,23 @@ func (p *poolAgentClient) Update(ctx context.Context, ref sandbox.SandboxRef, st
 		return nil, state, err
 	}
 	defer release()
+	req := p.updateRequest(opts)
+	poolSandbox, err := client.PoolUpdateSandbox(ctx, req, poolclient.PoolUpdateSandboxParams{ProjectId: ref.ProjectID, PoolId: p.poolID, SandboxId: ref.SandboxID})
+	if err != nil {
+		return nil, state, mapPoolClientError(err)
+	}
+	runtimeSandbox := sandboxFromPool(poolSandbox, p.poolID)
+	state, err = json.Marshal(runtimeSandbox)
+	if err != nil {
+		return nil, state, err
+	}
+	return runtimeSandbox, state, nil
+}
+
+// updateRequest is opts as this pool's agent takes them: a field it has not
+// declared is left out, since its decoder refuses the whole request over one
+// it does not know.
+func (p *poolAgentClient) updateRequest(opts sandbox.UpdateOptions) *poolapimodel.PoolSandboxUpdateRequest {
 	req := &poolapimodel.PoolSandboxUpdateRequest{}
 	if opts.ReserveHarnessChange != "" {
 		req.ReserveHarnessChange = poolclient.NewOptString(opts.ReserveHarnessChange)
@@ -527,17 +549,13 @@ func (p *poolAgentClient) Update(ctx context.Context, ref sandbox.SandboxRef, st
 	}
 	if opts.SecretEnv != nil {
 		req.SecretEnv = poolclient.NewOptNilPoolSandboxUpdateRequestSecretEnv(poolclient.PoolSandboxUpdateRequestSecretEnv(opts.SecretEnv))
+		// Sent with it, empty rather than left out, to a pool that takes it:
+		// a pool keeps what it was last sent of a field left out.
+		if p.takesSecretMetadata {
+			req.SecretMetadata = poolclient.NewOptNilPoolSandboxUpdateRequestSecretMetadata(poolclient.PoolSandboxUpdateRequestSecretMetadata(poolSecretMetadata(opts.SecretMetadata)))
+		}
 	}
-	poolSandbox, err := client.PoolUpdateSandbox(ctx, req, poolclient.PoolUpdateSandboxParams{ProjectId: ref.ProjectID, PoolId: p.poolID, SandboxId: ref.SandboxID})
-	if err != nil {
-		return nil, state, mapPoolClientError(err)
-	}
-	runtimeSandbox := sandboxFromPool(poolSandbox, p.poolID)
-	state, err = json.Marshal(runtimeSandbox)
-	if err != nil {
-		return nil, state, err
-	}
-	return runtimeSandbox, state, nil
+	return req
 }
 
 // Start, Stop, and Restart deliver an instruction and return only the sealed
@@ -976,7 +994,7 @@ func poolHarnessVolumes(volumes []harness.Volume) []poolapimodel.HarnessVolume {
 	return out
 }
 
-func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, holdsGrants, holdsGenerations bool, takes routeBlocks, takesDefaultBranch bool) *poolapimodel.PoolSandboxCreateRequest {
+func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, holdsGrants, holdsGenerations bool, takes routeBlocks, takesDefaultBranch, takesSecretMetadata bool) *poolapimodel.PoolSandboxCreateRequest {
 	out := &poolapimodel.PoolSandboxCreateRequest{SandboxId: sandboxID, PullSources: poolclient.NewOptBool(opts.PullSources)}
 	if opts.HarnessChangeID != "" {
 		out.HarnessChangeId = poolclient.NewOptString(opts.HarnessChangeID)
@@ -1030,6 +1048,9 @@ func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, 
 	}
 	if len(opts.SecretEnv) > 0 {
 		out.SecretEnv = poolclient.NewOptNilPoolSandboxCreateRequestSecretEnv(poolclient.PoolSandboxCreateRequestSecretEnv(opts.SecretEnv))
+	}
+	if takesSecretMetadata && len(opts.SecretMetadata) > 0 {
+		out.SecretMetadata = poolclient.NewOptNilPoolSandboxCreateRequestSecretMetadata(poolclient.PoolSandboxCreateRequestSecretMetadata(poolSecretMetadata(opts.SecretMetadata)))
 	}
 	if opts.Name != "" {
 		config.Name = poolclient.NewOptString(opts.Name)
@@ -1422,6 +1443,20 @@ func (s workerSecuritySource) PoolBearerAuth(ctx context.Context, _ poolclient.O
 		return poolclient.PoolBearerAuth{}, err
 	}
 	return poolclient.PoolBearerAuth{Token: strings.TrimSpace(token)}, nil
+}
+
+// poolSecretMetadata states each secret-bound variable's recorded scopes and
+// plan (ADR 26-12-03-730).
+func poolSecretMetadata(in map[string]sandboxconfig.SecretMetadata) map[string]poolclient.SecretMetadata {
+	out := make(map[string]poolclient.SecretMetadata, len(in))
+	for name, metadata := range in {
+		entry := poolclient.SecretMetadata{Scopes: metadata.Scopes}
+		if metadata.SubscriptionType != "" {
+			entry.SubscriptionType = poolclient.NewOptString(metadata.SubscriptionType)
+		}
+		out[name] = entry
+	}
+	return out
 }
 
 // poolRawSecrets states each raw binding's delivery, by its sentinel.

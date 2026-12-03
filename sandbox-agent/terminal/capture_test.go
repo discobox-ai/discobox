@@ -17,6 +17,7 @@ import (
 	"time"
 
 	hc "github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/sandbox-agent/config"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
 )
@@ -872,6 +873,37 @@ func TestAcknowledgedSentinelYieldsToNewRuntimeDelivery(t *testing.T) {
 	}
 	if strings.Contains(string(contextData), "real-local-login") || !strings.Contains(string(contextData), "later-remint") {
 		t.Fatal("launcher alias context contains secrets or is stale")
+	}
+}
+
+// The launcher's context carries each bound variable's recorded scopes and
+// plan beside its sentinel, so it can render a bound login's file with them
+// (ADR 26-12-03-730).
+func TestSentinelContextCarriesSecretMetadata(t *testing.T) {
+	s, _, _ := captureFixture(t)
+	s.capture.secrets = func() map[string]string { return map[string]string{"TOKEN": "sentinel"} }
+	s.capture.metadata = func() map[string]sandboxconfig.SecretMetadata {
+		return map[string]sandboxconfig.SecretMetadata{"TOKEN": {Scopes: []string{"user:inference"}, SubscriptionType: "max"}}
+	}
+	if err := os.MkdirAll(filepath.Join(s.capture.home, ".config/discobox"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.capture.publishSentinelContext(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(s.capture.home, ".config/discobox/harness-sentinels.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var published struct {
+		Sentinels map[string]string                       `json:"sentinels"`
+		Metadata  map[string]sandboxconfig.SecretMetadata `json:"metadata"`
+	}
+	if err := json.Unmarshal(data, &published); err != nil {
+		t.Fatal(err)
+	}
+	if published.Sentinels["TOKEN"] != "sentinel" || published.Metadata["TOKEN"].SubscriptionType != "max" || !slices.Equal(published.Metadata["TOKEN"].Scopes, []string{"user:inference"}) {
+		t.Fatalf("context = %s", data)
 	}
 }
 func TestSentinelHistoryExhaustionFailsProtected(t *testing.T) {

@@ -233,9 +233,10 @@ func (p *sandboxAgentStatusPoller) pollOne(ctx context.Context, sandboxID, token
 	// the resource reporter differences, and runtimeConfigRevision is what the
 	// sandbox has applied of the pool's runtime-config document.
 	//
-	// autostop.controlPlanePower and rawSecrets are read too: a sandbox that
-	// advertises one is handed it through the document converged below
-	// (ADR 26-10-16-337 §8, ADR 26-10-27-840).
+	// autostop.controlPlanePower, rawSecrets and secretMetadata are read too:
+	// a sandbox that advertises one is handed it through the document
+	// converged below (ADR 26-10-16-337 §8, ADR 26-10-27-840, ADR
+	// 26-12-03-730).
 	var decoded struct {
 		ObservedAt            time.Time                             `json:"observedAt"`
 		Resources             *sandboxapi.SandboxAgentResourceUsage `json:"resources"`
@@ -243,7 +244,8 @@ func (p *sandboxAgentStatusPoller) pollOne(ctx context.Context, sandboxID, token
 		Autostop              struct {
 			ControlPlanePower bool `json:"controlPlanePower"`
 		} `json:"autostop"`
-		RawSecrets bool `json:"rawSecrets"`
+		RawSecrets     bool `json:"rawSecrets"`
+		SecretMetadata bool `json:"secretMetadata"`
 	}
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return SandboxAgentStatusEntry{}, err
@@ -256,6 +258,7 @@ func (p *sandboxAgentStatusPoller) pollOne(ctx context.Context, sandboxID, token
 	go p.convergeRuntimeConfig(context.WithoutCancel(ctx), sandboxID, decoded.RuntimeConfigRevision, sandboxruntime.Advertised{
 		ControlPlanePower: decoded.Autostop.ControlPlanePower,
 		RawSecrets:        decoded.RawSecrets,
+		SecretMetadata:    decoded.SecretMetadata,
 	})
 	observedAt := decoded.ObservedAt
 	if observedAt.IsZero() {
