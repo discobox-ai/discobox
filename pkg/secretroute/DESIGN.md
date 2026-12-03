@@ -48,7 +48,8 @@ allows the pointer in that message, or a blocked route without a protocol
 block. Open and blocked candidates decide as for every use: some open one,
 and no blocked one.
 
-`ParseMessage` reads one strict JSON object (`ParseDocument` any value): no duplicate members, no
+`ParseMessage` reads one strict JSON object (`ParseDocument` any value, which
+the proxy reads body places in too): no duplicate members, no
 unpaired surrogates, depth 64, with numbers kept as exact decimals
 (`canonicalNumber`), so `2` and `2.0` are one value and no float rounding
 joins two. Conditions are stored in that canonical spelling, which makes

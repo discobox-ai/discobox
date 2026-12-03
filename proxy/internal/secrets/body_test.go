@@ -110,3 +110,15 @@ func TestApplyLeavesADeniedBodyPlace(t *testing.T) {
 		t.Fatalf("body = %q, want it as sent", got)
 	}
 }
+
+func TestMatchBodyRefusesAnUnpairedSurrogate(t *testing.T) {
+	for _, body := range []string{
+		`{"n":"\ud800","api_key":"bxd_SENTINEL"}`,
+		`{"api_key":"bxd_SENTINEL","n":{"m":["\udc00x"]}}`,
+	} {
+		_, err := bodySwapper("v", nil).MatchBody("sandbox-1", []byte(body), []string{"/api_key"})
+		if !errors.Is(err, ErrBodyNotJSON) {
+			t.Errorf("MatchBody(%s) error = %v, want ErrBodyNotJSON", body, err)
+		}
+	}
+}

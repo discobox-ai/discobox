@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/url"
 	"slices"
 	"strconv"
@@ -75,10 +74,12 @@ func (b BodyUses) Raw() []byte { return b.body }
 func (b BodyUses) Empty() bool { return len(b.uses) == 0 }
 
 // ErrBodyNotJSON is a body that carries a sentinel of the client's but is not
-// JSON a place can be read in: not JSON, not UTF-8, nested past
-// maxBodyDepth, or naming a member twice in one object, which leaves a
-// pointer two places. The proxy refuses such a request rather than guess
-// which one the upstream reads.
+// JSON a place can be read in (secretroute.ParseDocument): not JSON, not
+// UTF-8, nested past maxBodyDepth, holding an unpaired surrogate escape,
+// which a reader may drop, replace or keep, holding a number whose exponent
+// is past what the reader keeps exactly, or naming a member twice in one
+// object, which leaves a pointer two places. The proxy refuses such a request
+// rather than guess how the upstream reads it.
 var ErrBodyNotJSON = errors.New("the body carries a credential's sentinel but is not JSON a body place can be read in")
 
 // ErrBodyNotForm is a URL-encoded form body that carries a sentinel of the
@@ -90,8 +91,8 @@ var ErrBodyNotJSON = errors.New("the body carries a credential's sentinel but is
 // reads.
 var ErrBodyNotForm = errors.New("the body carries a credential's sentinel but is not a URL-encoded form a body place can be read in")
 
-// maxBodyDepth bounds how deeply a body is walked for its places.
-const maxBodyDepth = 64
+// maxBodyDepth bounds how deeply a body is read for its places.
+const maxBodyDepth = secretroute.MaxMessageDepth
 
 // BodyPlaces are the body places the resolver says clientID's routes name for
 // a request. None, for nearly every request, is no reason to read the body.
@@ -106,7 +107,7 @@ func (s *Swapper) BodyPlaces(ctx context.Context, req PlacesRequest) []string {
 // body as the client sent it, decoded. A sentinel counts only where it is
 // written literally as a whole JSON string at one of places. A body that holds
 // none of the client's sentinels anywhere is not parsed at all; one that holds
-// one and cannot be walked is ErrBodyNotJSON.
+// one and cannot be read strictly is ErrBodyNotJSON.
 func (s *Swapper) MatchBody(clientID string, body []byte, places []string) (BodyUses, error) {
 	if len(places) == 0 || !s.Active(clientID) {
 		return BodyUses{}, nil
@@ -118,15 +119,21 @@ func (s *Swapper) MatchBody(clientID string, body []byte, places []string) (Body
 	if !utf8.Valid(body) {
 		return BodyUses{}, ErrBodyNotJSON
 	}
-	uses, err := walkBody(body, func(at string, raw []byte) (string, bool) {
-		if !slices.Contains(places, at) || len(raw) < 2 {
-			return "", false
-		}
-		sentinel := string(raw[1 : len(raw)-1])
-		return sentinel, slices.Contains(sentinels, sentinel)
-	})
+	doc, err := secretroute.ParseDocument(body)
 	if err != nil {
-		return BodyUses{}, err
+		return BodyUses{}, ErrBodyNotJSON
+	}
+	var uses []bodyUse
+	for _, str := range doc.Strings() {
+		// Only a string written literally as the sentinel counts: one spelled
+		// with escapes is sent as written, like one anywhere else.
+		literal := str.End-str.Start == len(str.Value)+2 && string(body[str.Start+1:str.End-1]) == str.Value
+		if str.Name || !literal || !slices.Contains(sentinels, str.Value) {
+			continue
+		}
+		if at := str.At(); slices.Contains(places, at) {
+			uses = append(uses, bodyUse{Place: Place{Sentinel: str.Value, At: at}, start: str.Start, end: str.End})
+		}
 	}
 	return BodyUses{body: body, uses: uses}, nil
 }
@@ -261,108 +268,6 @@ func isHex(c byte) bool {
 
 // foldName is a form field's name as MatchForm counts it, in any case.
 func foldName(name string) string { return strings.ToLower(strings.ToUpper(name)) }
-
-// walkBody walks a JSON document, calling found with the pointer and raw
-// bytes (quotes included) of every string value, and keeping those it names
-// a sentinel for.
-func walkBody(body []byte, found func(at string, raw []byte) (string, bool)) ([]bodyUse, error) {
-	type frame struct {
-		object    bool
-		expectKey bool
-		segment   string
-		index     int
-		keys      map[string]struct{}
-	}
-	var (
-		stack []*frame
-		uses  []bodyUse
-	)
-	pointer := func() string {
-		var b strings.Builder
-		for _, f := range stack {
-			b.WriteByte('/')
-			if f.object {
-				b.WriteString(f.segment)
-			} else {
-				b.WriteString(strconv.Itoa(f.index))
-			}
-		}
-		return b.String()
-	}
-	afterValue := func() {
-		if len(stack) == 0 {
-			return
-		}
-		if top := stack[len(stack)-1]; top.object {
-			top.expectKey = true
-		} else {
-			top.index++
-		}
-	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	values := 0
-	for {
-		before := dec.InputOffset()
-		token, err := dec.Token()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, ErrBodyNotJSON
-		}
-		if len(stack) == 0 {
-			if values > 0 {
-				return nil, ErrBodyNotJSON
-			}
-			values++
-		}
-		var top *frame
-		if len(stack) > 0 {
-			top = stack[len(stack)-1]
-		}
-		if top != nil && top.object && top.expectKey {
-			if token == json.Delim('}') {
-				stack = stack[:len(stack)-1]
-				afterValue()
-				continue
-			}
-			key, _ := token.(string)
-			if _, twice := top.keys[key]; twice {
-				return nil, ErrBodyNotJSON
-			}
-			top.keys[key] = struct{}{}
-			top.segment = strings.NewReplacer("~", "~0", "/", "~1").Replace(key)
-			top.expectKey = false
-			continue
-		}
-		switch token {
-		case json.Delim('{'), json.Delim('['):
-			if len(stack) >= maxBodyDepth {
-				return nil, ErrBodyNotJSON
-			}
-			object := token == json.Delim('{')
-			stack = append(stack, &frame{object: object, expectKey: object, keys: map[string]struct{}{}})
-			continue
-		case json.Delim(']'):
-			stack = stack[:len(stack)-1]
-			afterValue()
-			continue
-		}
-		if _, ok := token.(string); ok {
-			end := int(dec.InputOffset())
-			start := int(before) + bytes.IndexByte(body[before:end], '"')
-			if sentinel, ok := found(pointer(), body[start:end]); ok {
-				uses = append(uses, bodyUse{Place: Place{Sentinel: sentinel, At: pointer()}, start: start, end: end})
-			}
-		}
-		afterValue()
-	}
-	if values == 0 || len(stack) > 0 {
-		return nil, ErrBodyNotJSON
-	}
-	return uses, nil
-}
 
 // applyBody resolves each use and writes its value into the body as a JSON
 // string, leaving a sentinel that does not resolve in place. It returns the

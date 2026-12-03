@@ -739,14 +739,17 @@ Key properties:
     field one names (`MatchForm`); one inside a longer string, in a member or
     field name, or anywhere else is sent as written. A body holding none of
     the client's sentinels (in a form, written as is or percent-encoded) is
-    not judged.
+    not judged. A JSON body holding one is read through the strict reader
+    WebSocket message places use (`secretroute.ParseDocument`), so a body and
+    a message resolve pointers, escapes and duplicate members alike.
   - Each `(sentinel, place)` found is authorized beside the header sentinels
     (`AuthorizeRequest.Places`, `secretroute.Request.At`) before anything is
     resolved, and one grant must allow every use of a sentinel.
   - Refused with a 403 and audited once as blocked, never sent: a JSON body
     the places cannot be read in (past `routeBodyLimit`, of undeclared length, in
-    an encoding not decoded), one holding a sentinel that is not JSON with
-    each member named once (`ErrBodyNotJSON`), a form holding a sentinel
+    an encoding not decoded), one holding a sentinel that the strict reader
+    refuses (`ErrBodyNotJSON`: not JSON, a member named twice, an unpaired
+    surrogate escape, or a number past its exponent bound), a form holding a sentinel
     with a pair that does not unescape or holds a `;`, or naming a field a
     place names twice, in any case (`ErrBodyNotForm`), and one with a sentinel at a
     place under a `Content-Encoding`, which is decoded to read and not
