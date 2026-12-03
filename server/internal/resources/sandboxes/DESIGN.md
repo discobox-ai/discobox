@@ -126,9 +126,10 @@ flowchart LR
   like a pool's or a harness config's. It is an addressable handle, not a
   label: the CLI takes it wherever it takes a discobox, so a second sandbox
   answering to the same name would make that name mean either. (It is not an
-  `ssh_config` `Host` alias: stanzas are keyed by the ID.) `CreateSandbox`
-  checks the name and returns 409 so the common case is a readable error; the
-  index is the authority that closes the race between two concurrent creates.
+  `ssh_config` `Host` alias: stanzas are keyed by the ID.) `CreateSandbox`,
+  and `UpdateSandbox` when the name changes, check it (`checkSandboxName`):
+  empty is a 400, taken a 409, so the common case is a readable error; the
+  index is the authority that closes the race between two concurrent writes.
   Names free up on delete, since deletes are hard deletes (ADR 0010).
 - Existence and spec intent goes through `recordSandboxIntent`: generation bump,
   desired state, and dirty mark in one transaction.

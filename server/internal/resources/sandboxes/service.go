@@ -208,21 +208,8 @@ func (s *Service) CreateSandbox(ctx context.Context, projectID string, input ser
 		return nil, err
 	}
 
-	if strings.TrimSpace(config.Name) == "" {
-		return nil, fmt.Errorf("sandbox name is required")
-	}
-	// Names are unique within a project (idx_sandbox_project_name) because they
-	// are an addressable handle, not just a label: `discobox admin ssh-config` emits
-	// one as an ssh_config Host alias, and ssh applies the first matching block,
-	// so a second sandbox answering to the same name would silently take the
-	// first one's connections.
-	taken, err := s.store.SandboxNameTaken(ctx, projectID, config.Name)
-	if err != nil {
+	if err := s.checkSandboxName(ctx, projectID, config.Name); err != nil {
 		return nil, err
-	}
-	if taken {
-		return nil, apperrors.NewStatusError(http.StatusConflict,
-			fmt.Sprintf("a sandbox named %q already exists in this project", config.Name))
 	}
 	// A discobox a sandbox creates is created as the user who created that
 	// sandbox (ADR 0140 §4).
@@ -722,6 +709,29 @@ func authorizeRequestedScopes(ctx context.Context, scopes []string) error {
 	return nil
 }
 
+// checkSandboxName refuses a handle (config.name) a create, or an update that
+// edits it, would give a box: an empty one, and one another box of the project
+// already answers to. A box's meta name is not this handle and is not checked.
+// Names are unique within a project (idx_sandbox_project_name) because they
+// are an addressable handle, not just a label: the CLI takes one wherever it
+// takes a discobox, so a second box answering to the same name would make it
+// mean either. This check gives the common case a readable 409; the index is
+// the authority that closes the race between two concurrent writes.
+func (s *Service) checkSandboxName(ctx context.Context, projectID, name string) error {
+	if strings.TrimSpace(name) == "" {
+		return apperrors.NewStatusError(http.StatusBadRequest, "sandbox name is required")
+	}
+	taken, err := s.store.SandboxNameTaken(ctx, projectID, name)
+	if err != nil {
+		return err
+	}
+	if taken {
+		return apperrors.NewStatusError(http.StatusConflict,
+			fmt.Sprintf("a sandbox named %q already exists in this project", name))
+	}
+	return nil
+}
+
 func (s *Service) UpdateSandbox(ctx context.Context, projectID, sandboxID string, input services.UpdateSandboxBody) (*model.Sandbox, error) {
 	sandbox, err := s.store.GetSandbox(ctx, projectID, sandboxID)
 	if err != nil {
@@ -742,7 +752,10 @@ func (s *Service) UpdateSandbox(ctx context.Context, projectID, sandboxID string
 	}
 	egressChanged := false
 	if config, ok := input.Config.Get(); ok {
-		if name, ok := config.Name.Get(); ok {
+		if name, ok := config.Name.Get(); ok && name != sandbox.Name {
+			if err := s.checkSandboxName(ctx, projectID, name); err != nil {
+				return nil, err
+			}
 			sandbox.Name = name
 		}
 		if level, ok := config.Egress.Get(); ok {
