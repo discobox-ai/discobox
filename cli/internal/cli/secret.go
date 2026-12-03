@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -336,16 +337,17 @@ and what granting it each way would do: as an addition, for its own lifetime
 beside what the discobox holds, or as a replacement of it, naming any routes a
 replacement would cut short or shadow.
 
---secret, on a pending request, shows what approving every part with that
-secret, the use part as the request asks, would do to the bindings the
+A pending request also shows what approving every part with the secret that
+answers it, the use part as the request asks, would do to the bindings the
 discobox already holds of it: a part approved to replace replaces them, so
-access it loses is read before it is approved. approve --secret says it again
-for the parts it approves.
+access it loses is read before it is approved. That secret is the project
+secret the request names, as approve answers with; --secret shows another,
+by name or ID. approve says it again for the parts it approves.
 
 A variable the discobox's own binding of another secret holds is rebound only
-when the approval names that binding (--replaces). get --secret --replaces
-shows what that does first: both secrets and their routes, what the binding
-loses and keeps, and whether the variable keeps its sentinel.`, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+when the approval names that binding (--replaces). get --replaces shows what
+that does first: both secrets and their routes, what the binding loses and
+keeps, and whether the variable keeps its sentinel.`, Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		client, err := a.apiClient()
 		if err != nil {
 			return err
@@ -366,19 +368,34 @@ loses and keeps, and whether the variable keeps its sentinel.`, Args: cobra.Exac
 		if err != nil {
 			return err
 		}
+		// The preview is of the secret approve would answer with: --secret's,
+		// else, for a person, the project secret the request names.
 		var replacements []partReplacement
 		var secretID string
 		replaces = strings.TrimSpace(replaces)
-		if replaces != "" && strings.TrimSpace(secretRef) == "" {
-			return fmt.Errorf("--replaces shows a rebind to the secret --secret names")
+		if replaces != "" && request.Status != apiclientgen.SecretRequestStatusPending {
+			return fmt.Errorf("--replaces shows what approving would rebind; request %s is already %s", request.ID, request.Status)
 		}
-		if strings.TrimSpace(secretRef) != "" {
+		switch {
+		case strings.TrimSpace(secretRef) != "":
 			if request.Status != apiclientgen.SecretRequestStatusPending {
 				return fmt.Errorf("--secret shows what approving would replace; request %s is already %s", request.ID, request.Status)
 			}
 			if secretID, err = a.resolveSecretID(cmd.Context(), client, projectID, secretRef); err != nil {
 				return err
 			}
+		case request.Status == apiclientgen.SecretRequestStatusPending && !a.usesSandboxRole():
+			// No one secret named: there is nothing to preview, unless
+			// --replaces asks for a rebind to it.
+			var none *noRequestedSecretError
+			if secretID, err = a.requestedSecretID(cmd.Context(), client, projectID, request); err != nil && (!errors.As(err, &none) || replaces != "") {
+				return err
+			}
+		}
+		if replaces != "" && secretID == "" {
+			return fmt.Errorf("--replaces shows what a person's approval would rebind")
+		}
+		if secretID != "" {
 			if !a.usesSandboxRole() {
 				if replacements, err = a.requestReplacements(cmd.Context(), client, projectID, request, secretID, askedAs(request), true); err != nil {
 					return err
@@ -399,8 +416,8 @@ loses and keeps, and whether the variable keeps its sentinel.`, Args: cobra.Exac
 		}
 		return a.writeSecretRequest(cmd, request, replacements, grants)
 	}}
-	cmd.Flags().StringVar(&secretRef, "secret", "", "On a pending request: show what approving it with this secret, by name or ID, would replace")
-	cmd.Flags().StringVar(&replaces, "replaces", "", "With --secret: show what rebinding the variable from this binding of another secret would do")
+	cmd.Flags().StringVar(&secretRef, "secret", "", "On a pending request: show what approving it with this secret, by name or ID, would replace (default the project secret the request names)")
+	cmd.Flags().StringVar(&replaces, "replaces", "", "Show what rebinding the variable from this binding of another secret would do")
 	return cmd
 }
 
@@ -429,8 +446,9 @@ leaves that as it is and alone goes when it lapses.
 use part is granted as the request asked, which is replace unless the discobox
 asked to add. secret request get shows what each would do first.
 
---secret names the secret that answers it when the request named one that is
-not a project secret's name, or to choose another. --route narrows where the
+The secret that answers it is the project secret the request names; --secret
+names another, by name or ID, and is needed when the request names none, a
+name no project secret has, or one several have. --route narrows where the
 use part may send it, --delegate-route what the delegate part may hand on;
 left out, a part is held to the routes it asked for. --for is how long each
 part approved lasts; left out, what the request asked for, else an hour,
@@ -449,8 +467,8 @@ variable, file the path of a file in memory holding it. It is yours to choose
 value anywhere; its pool only refuses a request carrying it off its routes.
 
 --replaces rebinds the variable from the discobox's own binding of another
-secret that holds it now, by its ID, as secret request get --secret
---replaces showed: that binding loses its use, keeping a delegation it also
+secret that holds it now, by its ID, as secret request get --replaces
+showed: that binding loses its use, keeping a delegation it also
 holds and what was handed on under it, and the variable keeps its sentinel
 unless the two secrets' sentinels have different shapes. Without it, a
 variable held by another secret is refused, naming the binding. A binding
@@ -504,19 +522,28 @@ rebound with admin binding create --replaces instead.
 			return err
 		}
 		// A discobox approving answers with the secret it was delegated, so
-		// the secret is named only when there is a choice to make.
+		// the secret is named only when there is a choice to make. A person
+		// approving a part answers with a secret: --secret's, else the
+		// project secret the request names.
 		// What the approval replaces is read before it is sent, while the
 		// discobox still holds it, and said after.
 		var replacements []partReplacement
 		var rebind *rebindView
-		if strings.TrimSpace(replaces) != "" && strings.TrimSpace(secretRef) == "" {
-			return fmt.Errorf("--replaces rebinds the variable to the secret --secret names")
-		}
-		if strings.TrimSpace(secretRef) != "" {
-			selectedSecretID, err := a.resolveSecretID(cmd.Context(), client, projectID, secretRef)
-			if err != nil {
+		var selectedSecretID string
+		switch {
+		case strings.TrimSpace(secretRef) != "":
+			if selectedSecretID, err = a.resolveSecretID(cmd.Context(), client, projectID, secretRef); err != nil {
 				return err
 			}
+		case !a.usesSandboxRole() && (approves(body.Use) || approves(body.Delegate)):
+			if selectedSecretID, err = a.requestedSecretID(cmd.Context(), client, projectID, asked); err != nil {
+				return err
+			}
+		}
+		if strings.TrimSpace(replaces) != "" && selectedSecretID == "" {
+			return fmt.Errorf("--replaces rebinds the variable to the secret a person approves the use part with")
+		}
+		if selectedSecretID != "" {
 			body.SetSecretId(apiclientgen.NewOptString(selectedSecretID))
 			if !a.usesSandboxRole() {
 				if replacements, err = a.requestReplacements(cmd.Context(), client, projectID, asked, selectedSecretID, grantedAs(asked, body.Use), approves(body.Delegate)); err != nil {

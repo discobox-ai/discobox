@@ -117,10 +117,24 @@ func TestTheConsoleAnswersEachPartInOneCall(t *testing.T) {
 }
 
 // What approving a part does to what the discobox already holds is read
-// before it is approved — `get --secret` — and said after: the binding kept,
-// the ones that go, and one that only loses its use, by the rule the server
-// applies (ADR 26-11-02-022 §5).
+// before it is approved — `get` — and said after: the binding kept, the ones
+// that go, and one that only loses its use, by the rule the server applies
+// (ADR 26-11-02-022 §5). The secret it is read for is --secret's, else the
+// project secret the request names, the one approve answers with.
 func TestARequestSaysWhatApprovingItReplaces(t *testing.T) {
+	const requestID = "request-1"
+	for _, tc := range []struct {
+		name, request string
+		args          []string
+	}{
+		{"--secret", pendingRequestJSON(requestID, "use"), []string{"--secret", "github"}},
+		{"the secret the request names", namedRequestJSON(requestID, "github", "use"), nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testARequestSaysWhatApprovingItReplaces(t, tc.request, tc.args) })
+	}
+}
+
+func testARequestSaysWhatApprovingItReplaces(t *testing.T, request string, args []string) {
 	const requestID = "request-1"
 	binding := func(id, env string, use, delegate bool, created string) string {
 		return `{"id":"` + id + `","projectId":"project-1","secretId":"sec_1","targetKind":"sandbox","targetId":"sbx-1","use":` + fmt.Sprint(use) +
@@ -133,7 +147,7 @@ func TestARequestSaysWhatApprovingItReplaces(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/secret-requests/"+requestID:
-			_, _ = w.Write([]byte(pendingRequestJSON(requestID, "use")))
+			_, _ = w.Write([]byte(request))
 		case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/secrets":
 			_, _ = w.Write([]byte(`{"secrets":[{"id":"sec_1","projectId":"project-1","name":"github","type":"token","maxBindingTTLSeconds":3600,"createdAt":"2026-06-17T00:00:00Z","updatedAt":"2026-06-17T00:00:01Z"}]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/secret-bindings":
@@ -155,7 +169,7 @@ func TestARequestSaysWhatApprovingItReplaces(t *testing.T) {
 	cmd := NewRootCommand()
 	var out bytes.Buffer
 	cmd.SetOut(&out)
-	cmd.SetArgs([]string{"--server", server.URL, "--project", "project-1", "secret", "request", "get", requestID, "--secret", "github"})
+	cmd.SetArgs(append([]string{"--server", server.URL, "--project", "project-1", "secret", "request", "get", requestID}, args...))
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("get: %v", err)
 	}
@@ -176,7 +190,7 @@ func TestARequestSaysWhatApprovingItReplaces(t *testing.T) {
 		"bnd_added goes",
 	} {
 		if !strings.Contains(text, want) {
-			t.Errorf("get --secret lacks %q:\n%s", want, text)
+			t.Errorf("get %v lacks %q:\n%s", args, want, text)
 		}
 	}
 }
