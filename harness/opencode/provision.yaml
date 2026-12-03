@@ -22,6 +22,15 @@ steps:
     file: {path: /usr/local/libexec/discobox/opencode-hook-plugin/server.js, source: hook-plugin/server.js}
   - name: hook-plugin-package
     file: {path: /usr/local/libexec/discobox/opencode-hook-plugin/package.json, source: hook-plugin/package.json}
+  # The launch prompt's handoff: started only by a launch that has a prompt,
+  # which it submits once opencode's model registry has loaded, rather than
+  # through --prompt, which the TUI submits before then (see launch.sh).
+  - name: launch-plugin-server
+    file: {path: /usr/local/libexec/discobox/opencode-launch-plugin/server.js, source: launch-plugin/server.js}
+  - name: launch-plugin-tui
+    file: {path: /usr/local/libexec/discobox/opencode-launch-plugin/tui.js, source: launch-plugin/tui.js}
+  - name: launch-plugin-package
+    file: {path: /usr/local/libexec/discobox/opencode-launch-plugin/package.json, source: launch-plugin/package.json}
   # The one owner of the harness's credential entries (`own`) and of what was
   # delivered (`delivered`): the launcher's sync and save-back's handoff
   # both go through it (ADR 26-10-15-848 §3, §4).
