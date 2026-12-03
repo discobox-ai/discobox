@@ -1,0 +1,46 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M8YCBN604M118Y4PFXW50SBV",
+  "session_id": "a3a17821-efaa-407a-a46d-48fb698e7efa",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-03T16:38:48.189757094Z",
+  "branch": "main",
+  "checkpoints_count": 3,
+  "save_step_count": 1,
+  "files_touched": [
+    "db.tgz",
+    "key",
+    "scripts/archil-pool.sh",
+    "scripts/swap-claude-credentials.sh",
+    "x",
+    "x-oauth-login"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "bb1c2dc7d29d",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 152,
+    "cache_creation_tokens": 140759,
+    "cache_read_tokens": 8484021,
+    "output_tokens": 29521,
+    "api_call_count": 74
+  },
+  "redaction": {
+    "replacements": 56,
+    "layers": {
+      "betterleaks": 16,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 4,
+      "credentialed_uri": 0,
+      "entropy": 36,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 3
+  }
+}

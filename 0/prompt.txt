@@ -1,0 +1,9 @@
+can we look at why sbx_zhpr2ma71kcz11rf is taking so long to provision
+
+---
+
+you can run ssh to station76 if you can find the IP
+
+---
+
+file an issue for this with the details so we can fix it
