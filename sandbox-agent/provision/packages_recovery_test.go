@@ -21,7 +21,7 @@ func TestPackagesRecoverInterruptedDpkg(t *testing.T) {
 	interrupted := true
 	installed := false
 	var calls []string
-	b.runner.Command = func(_ context.Context, _ io.Writer, _ string, _ []string, tool string, args ...string) error {
+	b.runner.Command = func(_ context.Context, _ Output, _ string, _ []string, tool string, args ...string) error {
 		calls = append(calls, strings.Join(append([]string{tool}, args...), " "))
 		if tool == "dpkg" && slices.Contains(args, "--configure") && slices.Contains(args, "-a") {
 			interrupted = false
@@ -59,7 +59,7 @@ func TestAptRecoveryFailureAndRetry(t *testing.T) {
 			broken := true
 			work := 0
 			recovery := errors.New("configuration failed")
-			b.runner.Command = func(_ context.Context, _ io.Writer, dir string, env []string, tool string, args ...string) error {
+			b.runner.Command = func(_ context.Context, _ Output, dir string, env []string, tool string, args ...string) error {
 				if tool == "dpkg-query" {
 					return errors.New("package missing")
 				}
@@ -131,10 +131,10 @@ func TestAptRecoversUnreadablePackageLists(t *testing.T) {
 				b.executable(path, content, 0o644)
 			}
 			apt := b.runner.Command
-			b.runner.Command = func(ctx context.Context, out io.Writer, dir string, env []string, tool string, args ...string) error {
+			b.runner.Command = func(ctx context.Context, out Output, dir string, env []string, tool string, args ...string) error {
 				if (tool == "apt-cache" || tool == "apt-get") && b.exists(truncated) {
 					// apt's own diagnostic, which names the list from the box's root.
-					fmt.Fprintf(out, "E: LZ4F: /%s Unexpected end of file\n", truncated)
+					fmt.Fprintf(out.Stderr, "E: LZ4F: /%s Unexpected end of file\n", truncated)
 					return errors.New("exit status 100")
 				}
 				return apt(ctx, out, dir, env, tool, args...)
@@ -179,11 +179,11 @@ func TestAptListsKeptUnlessAptNamesOne(t *testing.T) {
 			b.executable("var/lib/apt/lists/x_Packages", "index", 0o644)
 			apt := b.runner.Command
 			var probe []string
-			b.runner.Command = func(ctx context.Context, out io.Writer, dir string, env []string, tool string, args ...string) error {
+			b.runner.Command = func(ctx context.Context, out Output, dir string, env []string, tool string, args ...string) error {
 				if tool == "apt-cache" {
 					probe = args
 					if read != "" {
-						_, _ = io.WriteString(out, read)
+						_, _ = io.WriteString(out.Stderr, read)
 						return errors.New("exit status 100")
 					}
 					return nil

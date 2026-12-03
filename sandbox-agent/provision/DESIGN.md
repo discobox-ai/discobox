@@ -229,12 +229,57 @@ and is what the agent's gates and status report read. Terminals use
 `AwaitReady`; declared services use `AwaitFeatures`, waiting for either their
 named features or, by default, the full run, including async features. Status
 updates wake feature waiters without polling. A required feature's failure or
-explicit opt-out prevents launch; the default ignores opt-outs. Each feature's
-steps write to
-`/var/log/discobox/provision/<feature>.log`. `Tracker.Changes` moves when the
+explicit opt-out prevents launch; the default ignores opt-outs.
+`Tracker.Changes` moves when the
 document's state, its readiness or a feature's state does, never a step, and
 with a step's progress at most once per `ProgressSpacing` ([Progress](#progress)),
 and is what the agent's status wait holds the pool on.
+
+Each run is numbered (`Records.NextRun`, a counter beside the records), and
+the document carries the run and when it started. A boot is one run: its
+first wiring (`Runner.Wire`, which a boot runs more than once: its wire unit,
+the agent's start, the pass once its bundles are here) takes the number and
+marks it with the boot (`Records.markWired`); its later wirings and its
+provisioning go on in that run (`Records.takeWired`), while the mark's run is
+still the latest. A run taken since — a reprovision — leaves the mark stale,
+and the next pass takes a number of its own; where the boot cannot be named,
+each pass does. A feature carries its run, when it started and ended, and
+when its current step started
+([ADR 26-11-25-752](../../docs/adr/26-11-25-752-a-box-serves-its-provisioning-log-per-item-or-combined-and-a-client-waiting-on-it-tails-it.md) §§2, 6).
+A configuration does not start a run: it writes under the current one.
+
+## The log
+
+Each feature writes `/var/log/discobox/provision/<feature>.log`
+([ADR 26-11-25-752](../../docs/adr/26-11-25-752-a-box-serves-its-provisioning-log-per-item-or-combined-and-a-client-waiting-on-it-tails-it.md)).
+
+- **Stamped.** Every line is `TIME RUN STEP MARK text`: UTC to the
+  millisecond, the run, the step (`-` for none), and `|` stdout, `!` stderr
+  or `#` the agent's own line (`featurelog.go`). The prefix is written by the
+  agent, before the line's text, so a script cannot forge another step's,
+  run's or the agent's line. A feature's first line of a run is a `#` marker
+  saying why it ran (boot, reprovision, retry k/n, snapshot) and the boot.
+- **Where a step writes** is an `Output`: stdout, stderr and notes, kept
+  apart. A command's streams come through pipes of the agent's own
+  (`commandOutput`), so a daemon a script leaves holding its stdout does not
+  hold the step up: its output is waited for `drainWait` after the command
+  exits. Each command's streams are pinned to its step, so what such a
+  daemon writes later is still that step's line, while the log is open. The
+  agent is the pipe's reader: a daemon still writing to it when the agent
+  exits gets SIGPIPE ([REVIEW.md](REVIEW.md)). A partial line (a progress meter's
+  `\r`) is written after `partialWait` without more; a line past
+  `maxLogLine` is split. Without a log directory a step writes nowhere.
+- **Rotated between runs, never in one.** A log past `maxLogSize` (4 MiB), or
+  one written before lines were stamped, becomes `<feature>.log.1` as the run
+  opens it, replacing the older; a log the run has already written in (its
+  last line is the run's) is neither rotated nor marked again.
+- **Read back** by `LogReader` (`logread.go`): the older log then the
+  current, each item's last lines, merged in time order (ties by item), its
+  rotation followed by file identity, and only whole lines. It redacts what
+  it serves (`RedactLine`: a URL's credential-like query values and its
+  password), so a reader's copy can differ from the file in the box. The
+  sandbox agent serves it on `GET …/provision/logs`
+  ([sandbox-agent/server](../server)).
 
 ## Progress
 

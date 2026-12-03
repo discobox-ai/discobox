@@ -44,7 +44,10 @@ type Tracker struct {
 	// reprovisioned is closed, and replaced, when it ends.
 	rerunning     bool
 	reprovisioned chan struct{}
-	automatic     automaticRetry
+	// cause is why the reprovision in progress runs: a person's
+	// reprovision, or an automatic attempt (ADR 26-11-25-752 §2).
+	cause     string
+	automatic automaticRetry
 	// progressSpacing is the least time between two publishes of a running
 	// step's progress (ADR 26-11-24-336 §5); zero is ProgressSpacing.
 	progressSpacing time.Duration
@@ -177,6 +180,10 @@ func (t *Tracker) rerunLocked(automatic bool) (provisionspec.Status, bool) {
 	}
 	t.updateLocked(func(status *provisionspec.Status) {
 		t.running, t.rerunning = true, true
+		t.cause = "reprovision"
+		if automatic {
+			t.cause = fmt.Sprintf("retry %d/%d", t.automatic.attempt, len(retryIntervals))
+		}
 		if !automatic {
 			t.automatic.attempt = 0
 			if t.automatic.timer != nil {
@@ -196,6 +203,17 @@ func (t *Tracker) rerunLocked(automatic bool) (provisionspec.Status, bool) {
 		}
 	})
 	return t.statusLocked(), true
+}
+
+// rerunCause is why the reprovision in progress runs, as its run's marker
+// says.
+func (t *Tracker) rerunCause() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.cause == "" {
+		return "reprovision"
+	}
+	return t.cause
 }
 
 // AwaitFeatures waits for the named features to finish provisioning. An empty
@@ -257,10 +275,13 @@ func (t *Tracker) Write() {
 }
 
 // start reports every feature a run plans: off with its reason, or pending.
-// A feature a reprovision found ready keeps its line as it is.
-func (t *Tracker) start(plans []*featurePlan) {
+// A feature a reprovision found ready keeps its line as it is, its times and
+// run among it. The document says which run this is, and when it started
+// (ADR 26-11-25-752 §2).
+func (t *Tracker) start(plans []*featurePlan, run int, started time.Time) {
 	t.update(func(status *provisionspec.Status) {
 		t.running = true
+		status.Run, status.RunStartedAt = run, started.UTC()
 		previous := status.Features
 		status.Features = map[string]provisionspec.FeatureStatus{}
 		for _, plan := range plans {
@@ -277,16 +298,21 @@ func (t *Tracker) start(plans []*featurePlan) {
 	})
 }
 
-// step reports the step a feature is on; empty is between steps.
+// step reports the step a feature is on; empty is between steps. The
+// feature's first step in the run starts its time (ADR 26-11-25-752 §6).
 func (t *Tracker) step(feature, step string) {
 	t.update(func(status *provisionspec.Status) {
 		current := status.Features[feature]
 		if current.State.Done() {
 			return
 		}
-		current.Step, current.Progress = step, nil
+		current.Step, current.Progress, current.StepStartedAt = step, nil, time.Time{}
 		if step != "" {
-			current.State = provisionspec.StateProvisioning
+			now := time.Now().UTC()
+			current.State, current.StepStartedAt = provisionspec.StateProvisioning, now
+			if current.StartedAt.IsZero() || current.Run != status.Run {
+				current.StartedAt, current.EndedAt, current.Run = now, time.Time{}, status.Run
+			}
 		}
 		status.Features[feature] = current
 	})
@@ -351,7 +377,8 @@ func (t *Tracker) logPath(feature, path string) {
 func (t *Tracker) finish(plan *featurePlan) {
 	t.update(func(status *provisionspec.Status) {
 		current := status.Features[plan.feature.Name]
-		current.Step, current.Progress = "", nil
+		current.Step, current.Progress, current.StepStartedAt = "", nil, time.Time{}
+		current.EndedAt, current.Run = time.Now().UTC(), status.Run
 		if plan.failed != nil {
 			current.State, current.Error = provisionspec.StateFailed, plan.failed.Error()
 		} else {
