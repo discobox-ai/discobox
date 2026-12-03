@@ -973,7 +973,7 @@ func TestExecDetachStartsTheCommandAndPrintsItsID(t *testing.T) {
 // A detached exec has nobody to type into a shell, so -d needs a command.
 func TestExecDetachRefusesAShell(t *testing.T) {
 	const sandboxID = "sbx_23x11jnw03w11nf2"
-	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(ignoringPortProbe(func(_ http.ResponseWriter, r *http.Request) {
 		t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
 	}))
 	t.Cleanup(server.Close)
