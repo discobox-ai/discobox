@@ -1,7 +1,8 @@
 # 26-11-19-641 — Harness bundles declare display metadata and public sign-in
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-11-19
+- Accepted by the owner by merging #1468, 2026-12-03
 - **Issue**: [#1458](https://github.com/discobox-ai/discobox/issues/1458)
 
 ## Context
