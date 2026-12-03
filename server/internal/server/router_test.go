@@ -69,7 +69,7 @@ func newTestApp(ctx context.Context, t *testing.T, db *database.DB) *chi.Mux {
 	opts := DefaultAppOptions()
 	opts.AssetDir = t.TempDir()
 	opts.DataDir = t.TempDir()
-	router, _, _, stop, err := NewApp(ctx, db.Write, db.Read, opts)
+	router, _, _, stop, err := NewApp(ctx, db.Write, db.Read, db.CurrentRead(), opts)
 	if err != nil {
 		t.Fatalf("new app: %v", err)
 	}
@@ -88,7 +88,7 @@ func newTestApp(ctx context.Context, t *testing.T, db *database.DB) *chi.Mux {
 func TestNewAppRequiresAnAssetDir(t *testing.T) {
 	ctx := context.Background()
 	db := newAppTestDB(ctx, t)
-	if _, _, _, _, err := NewApp(ctx, db.Write, db.Read, DefaultAppOptions()); err == nil || !strings.Contains(err.Error(), "asset directory is required") {
+	if _, _, _, _, err := NewApp(ctx, db.Write, db.Read, db.CurrentRead(), DefaultAppOptions()); err == nil || !strings.Contains(err.Error(), "asset directory is required") {
 		t.Fatalf("NewApp with no AssetDir: err = %v, want the asset directory refused", err)
 	}
 }
@@ -1078,7 +1078,7 @@ func TestNewAppRequiresADataDir(t *testing.T) {
 	db := newAppTestDB(ctx, t)
 	opts := DefaultAppOptions()
 	opts.AssetDir = t.TempDir()
-	if _, _, _, _, err := NewApp(ctx, db.Write, db.Read, opts); err == nil || !strings.Contains(err.Error(), "data directory is required") {
+	if _, _, _, _, err := NewApp(ctx, db.Write, db.Read, db.CurrentRead(), opts); err == nil || !strings.Contains(err.Error(), "data directory is required") {
 		t.Fatalf("NewApp with no DataDir: err = %v, want the data directory refused", err)
 	}
 }

@@ -71,6 +71,10 @@ const (
 	ClockSkew = 5 * time.Minute
 )
 
+// Store keeps the issuer key in server_state. Its reads must see every
+// committed write (database.DB.CurrentRead), never a replica that may lag:
+// whether the key exists decides whether this server makes one, and a lost
+// create is resolved by reading back the key another server committed.
 type Store interface {
 	GetServerState(ctx context.Context, key string) (*model.ServerState, error)
 	CreateServerState(ctx context.Context, state *model.ServerState) error

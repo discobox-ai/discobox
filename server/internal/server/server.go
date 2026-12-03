@@ -214,7 +214,7 @@ func Run(ctx context.Context) error {
 	if dir := strings.TrimSpace(cfg.ImageCacheDir); dir != "" {
 		imageCache = imagecache.Open(dir)
 	}
-	router, appServices, appStore, shutdownApp, err := NewApp(ctx, db.Write, db.Read, AppOptions{
+	router, appServices, appStore, shutdownApp, err := NewApp(ctx, db.Write, db.Read, db.CurrentRead(), AppOptions{
 		StartupWarning:                      startup.addWarning,
 		DataDir:                             cfg.DataDir,
 		ServerPeer:                          serverPeer(irohPeerID),
