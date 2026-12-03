@@ -131,9 +131,12 @@ func parsePullArgs(args []string, rootFlag func(name string) bool) (pullLine, er
 		}
 		if arg == "--source" || strings.HasPrefix(arg, "--source=") {
 			value, ok := strings.CutPrefix(arg, "--source=")
-			if !ok && i+1 < len(args) {
-				i++
-				value = args[i]
+			if !ok {
+				value = ""
+				if i+1 < len(args) {
+					i++
+					value = args[i]
+				}
 			}
 			if value == "" {
 				return pullLine{}, errors.New("--source needs a source's slug")
@@ -150,7 +153,7 @@ func parsePullArgs(args []string, rootFlag func(name string) bool) (pullLine, er
 		if name, ok := strings.CutPrefix(arg, "--"); ok {
 			name, _, _ = strings.Cut(name, "=")
 			if rootFlag != nil && rootFlag(name) {
-				return pullLine{}, fmt.Errorf("--%s is discobox's own flag and goes before pull: %s --%s ... pull ...", name, commandName(), name)
+				return pullLine{}, fmt.Errorf("--%s is discobox's own flag and goes before pull: %s --%s VALUE pull DISCOBOX", name, commandName(), name)
 			}
 		}
 		line.options = append(line.options, arg)
@@ -409,8 +412,8 @@ func gitReadsAsConfig(base string) bool {
 		return r
 	}, base)
 	name = strings.ToLower(strings.TrimRight(name, ". "))
-	switch {
-	case name == ".gitattributes", name == ".gitmodules":
+	switch name {
+	case ".gitattributes", ".gitmodules":
 		return true
 	}
 	for _, short := range []string{"gitatt~", "gi7d29~", "gitmod~", "gi7eba~"} {
