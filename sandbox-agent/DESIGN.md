@@ -253,11 +253,22 @@ flowchart LR
   collection of a dead shim, which may come any time later, ends nothing
   without a live, matching leader. The shim lingers after its command exits and the agent
   may have been down when a shim went, so by the time anything signals, the
-  number may be another exec's. What escapes is a
-  process that left the session on purpose (`setsid`) — and, unlike under
-  systemd, what a command leaves running after it exits on its own: a stop
-  ends a session, but a unit whose command simply finished is never stopped,
-  and its shim's exit takes no control group with it.
+  number may be another exec's.
+- **An exec owns everything it started** (#1579, the owner's decision there):
+  nothing a command leaves running outlives its exec, because a process that
+  did would run with no record — nothing lists it, stops it, or says which
+  exec it came from, and stopping the box's work would no longer be complete.
+  A shim whose command exited on its own ends what is left of the command's
+  session when it finishes, after its linger (`endWhatTheCommandLeft`): the
+  stop's SIGTERM, the grace spent waiting for the session to empty, then
+  SIGKILL. It acts only while a process listed in the session as the command
+  exited is still alive in it, since by then the leader is long gone and only
+  a live member proves the number has not been reused. Under systemd the unit's
+  `KillMode=control-group` does the same as the shim exits, and also reaches a
+  process that left the session (`setsid`); the Supervisor has no control
+  group, so that one process escapes there. The way to leave a server up is an
+  exec whose command is the server (`discobox exec -d`), never a background
+  job of another.
 - The shim's own output goes to `<unit>.log` beside its lock, never to the
   agent's stderr: a shim outlives the agent, and a Go process writing to a
   pipe whose reader is gone dies of SIGPIPE. The log is collected with the
