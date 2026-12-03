@@ -1430,7 +1430,7 @@ began listening on iroh — or before this variable existed — has none until
 something else rebuilds its container; stop and start reuse it. The reverse holds too:
 a value, once set, is never updated or removed, so a sandbox built while the
 server listened on iroh keeps its address after the server stops listening
-there or its peer ID changes (a lost `iroh_endpoint_key`), and that address
+there or its peer ID changes (a lost database, which holds its key), and that address
 then reaches nothing.
 
 ## Creation While Pool Health Is Unknown

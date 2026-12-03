@@ -72,6 +72,12 @@ func SSHHostKey(stateKey string) Field {
 	return Field{Scope: ServerScope, Purpose: "ssh_host_key.private_key", ResourceID: stateKey}
 }
 
+// IrohEndpointKey is the field of the server's iroh identity, kept under
+// stateKey in server_state (ADR 26-11-24-664 §1).
+func IrohEndpointKey(stateKey string) Field {
+	return Field{Scope: ServerScope, Purpose: "iroh_endpoint_key.private_key", ResourceID: stateKey}
+}
+
 func (f Field) aad() []byte { return []byte(f.Purpose + "/" + f.ResourceID) }
 
 func (f Field) legacyAAD() []byte { return []byte(f.Purpose + "\x00" + f.ResourceID) }

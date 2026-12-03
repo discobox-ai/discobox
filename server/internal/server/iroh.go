@@ -8,6 +8,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/endpoint"
 	"github.com/discobox-ai/discobox/server/internal/config"
+	"github.com/discobox-ai/discobox/server/internal/encryption"
 	"github.com/discobox-ai/discobox/server/internal/irohd"
 	"github.com/discobox-ai/discobox/server/internal/services"
 )
@@ -16,15 +17,16 @@ import (
 // asks for one, installs its iroh endpoint and admission policy.
 //
 // The identity is loaded on every start, whatever the server listens on
-// (ADR 0117): an ed25519 key in the data directory, written by Go like the SSH
-// host key, whose public half is the peer ID `GET /server/peer` serves (ADR 0098).
+// (ADR 0117): an ed25519 key kept sealed in the database (ADR 26-11-24-664),
+// whose public half is the peer ID `GET /server/peer` serves (ADR 0098).
 // Loading it binds nothing. What is skipped without an iroh endpoint is the
 // endpoint — the native library, the UDP socket, the relay — none of which a
 // server that was not asked to serve iroh should open.
 //
-// It runs before listenAll because binding the endpoint needs the identity.
-func configureIroh(ctx context.Context, dataDir string, listenEndpoints []string, settings config.IrohSettings) (*irohd.Admission, endpoint.IrohID, *irohd.ListenerWatch, error) {
-	key, err := irohd.LoadOrCreateEndpointKey(dataDir)
+// It runs once the database and keyring are open and before the iroh
+// endpoints bind, because binding them needs the identity.
+func configureIroh(ctx context.Context, keys irohd.KeyStore, keyring *encryption.Keyring, dataDir string, irohEndpoints []string, settings config.IrohSettings) (*irohd.Admission, endpoint.IrohID, *irohd.ListenerWatch, error) {
+	key, err := irohd.LoadOrCreateEndpointKey(ctx, keys, keyring, dataDir)
 	if err != nil {
 		return nil, endpoint.IrohID{}, nil, fmt.Errorf("server identity key: %w", err)
 	}
@@ -32,12 +34,13 @@ func configureIroh(ctx context.Context, dataDir string, listenEndpoints []string
 	if err != nil {
 		return nil, endpoint.IrohID{}, nil, fmt.Errorf("server peer ID: %w", err)
 	}
-	// Printed on every start, and before any listener: for the one caller GET
-	// /peer cannot serve — a client whose only transport is the endpoint it is
-	// trying to find (ADR 0052 §6) — and for an operator comparing it against
-	// what a client recorded. Every other caller asks for it (ADR 0098).
+	// Printed on every start, and before the iroh endpoint binds: for the one
+	// caller GET /peer cannot serve — a client whose only transport is the
+	// endpoint it is trying to find (ADR 0052 §6) — and for an operator
+	// comparing it against what a client recorded. Every other caller asks for
+	// it (ADR 0098).
 	log.Printf("this server's peer ID is %s", id)
-	if !config.HasIrohEndpoint(listenEndpoints) {
+	if len(irohEndpoints) == 0 {
 		return nil, id, nil, nil
 	}
 	level, err := endpoint.ParseIrohLogLevel(settings.LogLevel)
@@ -56,7 +59,7 @@ func configureIroh(ctx context.Context, dataDir string, listenEndpoints []string
 		return nil, endpoint.IrohID{}, nil, err
 	}
 	// Built here and handed its store once NewApp returns: this runs before
-	// the database exists, so the managed layer cannot be captured (ADR 0095
+	// the app's store exists, so the managed layer cannot be captured (ADR 0095
 	// §4, enrolled iroh IDs). Both layers are consulted per connection, and
 	// again per request by auth.IrohPeerAuthenticator, rather than cached, so
 	// enrolling or revoking takes effect without a
@@ -108,6 +111,19 @@ func irohBindAddrs(dataDir string, settings config.IrohSettings) (bind, preferre
 		return bind, nil, nil
 	}
 	return nil, irohd.LoadSockets(dataDir), nil
+}
+
+// splitIrohEndpoints separates the listen endpoints iroh serves from the
+// rest, which bind before the database opens.
+func splitIrohEndpoints(listen []string) (others, iroh []string) {
+	for _, raw := range listen {
+		if config.IsIrohEndpoint(raw) {
+			iroh = append(iroh, raw)
+		} else {
+			others = append(others, raw)
+		}
+	}
+	return others, iroh
 }
 
 // irohFallbackURL renders a listener's address with this host's direct socket

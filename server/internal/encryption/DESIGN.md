@@ -15,6 +15,7 @@ flowchart LR
     store[internal/store] --> keyring
     auth["auth/poolagent"] --> keyring
     sshd["sshd (SSH host key)"] --> keyring
+    irohd["irohd (the server's iroh identity)"] --> keyring
 ```
 
 - A `Field` names where a value lives: its scope (a project ID, or
@@ -22,7 +23,9 @@ flowchart LR
   purpose and resource ID are the associated data, so a value's bytes do not
   open anywhere else. The constructors (`SecretValue`, ...) are the complete
   list of sealed fields; add one here when a column is sealed, and to
-  `store.sealedColumns` so startup re-seals it.
+  `store.sealedColumns` so startup re-seals it. The packages that own the keys in `server_state` re-seal
+  them at startup: `poolagentauth.Manager.Reseal`, `irohd.LoadOrCreateEndpointKey`,
+  and `sshd.LoadOrCreateHostKey`.
 - A nil `Keyring` is a server with no provider: values are stored unsealed,
   and a sealed one is an error rather than bytes passed through.
 - `Open` reads every form a stored value has: `envelope:v1:`, `discobox:v1:`

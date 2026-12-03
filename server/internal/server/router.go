@@ -218,8 +218,9 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		opts.UserID = service.DefaultUserID
 	}
 	appStore := store.New(writeDB, readDB, store.WithKeyring(opts.Keyring))
-	// Before anything reads a sealed value: every stored one is brought up to
-	// the configured provider (ADR 26-11-02-902 §§4, 5).
+	// Before anything the app owns reads a sealed value: every stored one is
+	// brought up to the configured provider (ADR 26-11-02-902 §§4, 5). The
+	// iroh endpoint key, read before the app is built, re-seals itself.
 	report, err := appStore.PrepareEncryption(ctx)
 	if err != nil {
 		return nil, services.Services{}, nil, nil, fmt.Errorf("prepare encryption: %w", err)
