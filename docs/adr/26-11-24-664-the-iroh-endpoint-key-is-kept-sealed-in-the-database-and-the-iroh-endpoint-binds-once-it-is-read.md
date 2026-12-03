@@ -1,16 +1,17 @@
 # 26-11-24-664 — The iroh endpoint key is kept sealed in the database, and the iroh endpoint binds once it is read
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-11-24
+- Accepted by the owner by merging #1744, 2026-11-24
 - **Issue**: [#1551](https://github.com/discobox-ai/discobox/issues/1551)
-- **Would supersede**:
+- **Supersedes**:
   [0117](0117-every-server-has-a-peer-id.md) §1's `<data dir>/iroh_endpoint_key`
   and its Consequence that the key "is backed up and moved with the data
   directory"; and the server-key cell of
   [0052](0052-iroh-is-an-optional-endpoint-scheme.md) §5's table, with its "the
   identity comes from the key file". What 0117 says the identity is for, and
   that every server loads it on every start, stands.
-- **Would narrow**:
+- **Narrows**:
   [0095](0095-an-enrolled-iroh-id-is-a-managed-resource.md) §4's "`configureIroh`
   runs before `database.New`": the iroh endpoint now binds after the database
   and the keyring are open, and still before the store exists, so Admission
