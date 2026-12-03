@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -199,6 +200,16 @@ type apiDataSource struct {
 	// aimed at one server, which routes nothing.
 	servers []*tuiServer
 
+	// follow is this server's copy of its sandboxes, which its event stream
+	// keeps current (ADR 26-12-03-793). One per server for the window's
+	// life: the source ForServer pins to a server shares that server's, so
+	// what its calls change and read is the window's copy. Nil only on a
+	// source a test builds by hand, which lists on every read.
+	follow *sandboxFollow
+	// changed wakes the window when any server's stream moved a box
+	// (ListingChanged): one channel for them all, holding at most one wake.
+	changed chan struct{}
+
 	// mu guards what each tuiServer learns as the window runs.
 	mu sync.Mutex
 }
@@ -289,7 +300,9 @@ const listPatience = 2 * time.Second
 // newAPIDataSource is the window's data source: the primary's, and, when other
 // servers are registered, each of theirs beside it.
 func newAPIDataSource(ctx context.Context, a *App, client *apiclientgen.Client, projectID string) (*apiDataSource, error) {
-	ds := &apiDataSource{app: a, client: client, projectID: projectID}
+	ds := &apiDataSource{app: a, client: client, projectID: projectID, changed: make(chan struct{}, 1)}
+	// The stream lives as long as the window's command does.
+	ds.follow = newSandboxFollow(ctx, a, projectID, ds.wake)
 	set, err := a.servers()
 	if err != nil {
 		return nil, err
@@ -357,9 +370,40 @@ func (d *apiDataSource) sourceFor(ctx context.Context, s *tuiServer) (*apiDataSo
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if s.source == nil {
-		s.source = &apiDataSource{app: s.app, client: client, projectID: projectID, primaryName: s.name}
+		s.source = &apiDataSource{app: s.app, client: client, projectID: projectID, primaryName: s.name, changed: d.changed}
+		if d.follow != nil {
+			s.source.follow = newSandboxFollow(d.follow.ctx, s.app, projectID, d.wake)
+		}
 	}
 	return s.source, nil
+}
+
+// changedBox tells this server's copy that the window just changed a box, so
+// the next listing reads it rather than waiting for its event: an action is
+// followed by a read (Model.refresh), and that read is owed the action's
+// result (ADR 26-12-03-793 §2). A call that failed may still have changed
+// it, so it is marked either way.
+func (d *apiDataSource) changedBox(sandboxID string) {
+	if d.follow != nil {
+		d.follow.touch(sandboxID)
+	}
+}
+
+// wake tells the window the listing moved, once however often it is told
+// before the window reads it.
+func (d *apiDataSource) wake() {
+	select {
+	case d.changed <- struct{}{}:
+	default:
+	}
+}
+
+// ListingChanged is the wake every server's stream shares.
+func (d *apiDataSource) ListingChanged() <-chan struct{} {
+	if d.changed == nil {
+		return nil
+	}
+	return d.changed
 }
 
 func (d *apiDataSource) PrimaryServer() string { return d.primaryName }
@@ -388,7 +432,7 @@ func (d *apiDataSource) ForServer(name string) tui.DataSource {
 	if source == nil {
 		return nil
 	}
-	return &apiDataSource{app: source.app, client: source.client, projectID: source.projectID, primaryName: name, serverChosen: source.serverChosen}
+	return &apiDataSource{app: source.app, client: source.client, projectID: source.projectID, primaryName: name, serverChosen: source.serverChosen, follow: source.follow, changed: source.changed}
 }
 
 // waitForPushes waits out every server's automatic pushes (App.waitForPushes):
@@ -516,7 +560,10 @@ func (d *apiDataSource) SaveLastSource(_ context.Context, source string) error {
 // timestamp a user's action put there. The window
 // filters to the ones started here itself, on a key, so the listing is not
 // narrowed before it gets there.
-func (d *apiDataSource) List(ctx context.Context) (tui.Listing, error) {
+//
+// focus is read afresh from its server however that server's listing is
+// kept (ADR 26-12-03-793 §2).
+func (d *apiDataSource) List(ctx context.Context, focus tui.ListFocus) (tui.Listing, error) {
 	if d.servers == nil {
 		// One server, so its failure is the listing's failure and there is
 		// nothing to draw without it: this is the one poll that does wait for
@@ -524,13 +571,13 @@ func (d *apiDataSource) List(ctx context.Context) (tui.Listing, error) {
 		// the request that would otherwise never end.
 		ctx, cancel := context.WithTimeout(ctx, pollTimeout)
 		defer cancel()
-		sandboxes, err := d.listHere(ctx)
+		sandboxes, err := d.listHere(ctx, focus.ID)
 		if err != nil {
 			return tui.Listing{}, d.app.explainUndecodable(ctx, "the server", err)
 		}
 		return tui.Listing{Sandboxes: sandboxes, Listed: map[string]time.Time{"": time.Now()}}, nil
 	}
-	return d.listEveryServer(ctx)
+	return d.listEveryServer(ctx, focus)
 }
 
 // listEveryServer is List across servers, asked concurrently (ADR 0116 §4).
@@ -544,9 +591,17 @@ func (d *apiDataSource) List(ctx context.Context) (tui.Listing, error) {
 //
 // A discobox two servers both list is one server registered under two
 // addresses, and is listed once.
-func (d *apiDataSource) listEveryServer(ctx context.Context) (tui.Listing, error) {
+func (d *apiDataSource) listEveryServer(ctx context.Context, focus tui.ListFocus) (tui.Listing, error) {
 	pollEveryServer(ctx, d, func(s *tuiServer) *serverPoll[tui.Sandbox] { return &s.listing },
-		func(ctx context.Context, source *apiDataSource) ([]tui.Sandbox, error) { return source.listHere(ctx) })
+		func(ctx context.Context, source *apiDataSource) ([]tui.Sandbox, error) {
+			// The focus is its server's to read: a row names its server as
+			// the source aimed at it is named, and no server is the primary.
+			id := ""
+			if focus.Server == source.primaryName || focus.Server == "" && source == d {
+				id = focus.ID
+			}
+			return source.listHere(ctx, id)
+		})
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -712,8 +767,63 @@ func waitForAnswers(ctx context.Context, asked *sync.WaitGroup) {
 	}
 }
 
-// listHere is this data source's own server's discoboxes.
-func (d *apiDataSource) listHere(ctx context.Context) ([]tui.Sandbox, error) {
+// listHere is this data source's own server's discoboxes, with focus, a box
+// ID or "", read afresh.
+func (d *apiDataSource) listHere(ctx context.Context, focus string) ([]tui.Sandbox, error) {
+	sandboxes, read, err := d.readListing(ctx, focus)
+	if err != nil {
+		return nil, err
+	}
+	sandboxes = sortedByRecency(sandboxes, func(sb apimodel.Sandbox) time.Time { return sb.CreatedAt })
+	// This machine's identity, resolved once for the listing rather than per
+	// row: it is what decides whether a discobox's origin is this window's to
+	// push into. A machine that cannot resolve one pushes nothing (pushable).
+	hostID, _ := hostid.Get()
+	out := make([]tui.Sandbox, 0, len(sandboxes))
+	for _, sb := range sandboxes {
+		out = append(out, toTUISandbox(sb, hostID))
+	}
+	d.refreshHarnessChanges(ctx, out, read)
+	return out, nil
+}
+
+// readListing is the server's sandboxes as they stand, and which of them were
+// read from the server just now: nil when all of them were. With no stream
+// to follow that is every time; with one, it is the boxes the stream marked
+// and the focus, or a whole listing when one is due (ADR 26-12-03-793 §2).
+func (d *apiDataSource) readListing(ctx context.Context, focus string) ([]apimodel.Sandbox, map[string]bool, error) {
+	f := d.follow
+	if f == nil {
+		sandboxes, err := d.listSandboxes(ctx)
+		return sandboxes, nil, err
+	}
+	whole, ids := f.read(time.Now(), focus)
+	if whole {
+		at := time.Now()
+		sandboxes, err := d.listSandboxes(ctx)
+		if err != nil {
+			f.failed(true, nil)
+			return nil, nil, err
+		}
+		f.listed(sandboxes, at)
+		return sandboxes, nil, nil
+	}
+	read := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		sb, err := d.readSandbox(ctx, id)
+		if err != nil {
+			f.failed(false, ids)
+			return nil, nil, err
+		}
+		f.got(id, sb)
+		read[id] = true
+	}
+	return f.sandboxes(), read, nil
+}
+
+// listSandboxes is one whole listing of the project, each record taken as the
+// server's confirmation of what it says (CleanupConfirmedSources).
+func (d *apiDataSource) listSandboxes(ctx context.Context) ([]apimodel.Sandbox, error) {
 	res, err := d.client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: d.projectID})
 	if err != nil {
 		return nil, err
@@ -722,20 +832,33 @@ func (d *apiDataSource) listHere(ctx context.Context) ([]tui.Sandbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	sandboxes := sortedByRecency(body.GetSandboxes(), func(sb apimodel.Sandbox) time.Time { return sb.CreatedAt })
-	// This machine's identity, resolved once for the listing rather than per
-	// row: it is what decides whether a discobox's origin is this window's to
-	// push into. A machine that cannot resolve one pushes nothing (pushable).
-	hostID, _ := hostid.Get()
-	out := make([]tui.Sandbox, 0, len(sandboxes))
-	for _, sb := range sandboxes {
-		if err := sandboxcreate.CleanupConfirmedSources(ctx, d.app.serverURL, &sb); err != nil {
+	sandboxes := body.GetSandboxes()
+	for i := range sandboxes {
+		if err := sandboxcreate.CleanupConfirmedSources(ctx, d.app.serverURL, &sandboxes[i]); err != nil {
 			return nil, err
 		}
-		out = append(out, toTUISandbox(sb, hostID))
 	}
-	d.refreshHarnessChanges(ctx, out)
-	return out, nil
+	return sandboxes, nil
+}
+
+// readSandbox is one box as the server has it now, nil when it has it no
+// longer.
+func (d *apiDataSource) readSandbox(ctx context.Context, id string) (*apimodel.Sandbox, error) {
+	res, err := d.client.GetSandbox(ctx, apiclientgen.GetSandboxParams{ProjectId: d.projectID, SandboxId: id})
+	if err != nil {
+		return nil, err
+	}
+	if problem, ok := res.(*apiclientgen.ErrorModelStatusCode); ok && problem.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	sb, err := expectResponse[apimodel.Sandbox](res)
+	if err != nil {
+		return nil, err
+	}
+	if err := sandboxcreate.CleanupConfirmedSources(ctx, d.app.serverURL, sb); err != nil {
+		return nil, err
+	}
+	return sb, nil
 }
 
 // Resources is what Discobox has on this machine and what it is using of it.
@@ -1398,6 +1521,7 @@ func (d *apiDataSource) WatchProvisioning(ctx context.Context, sandboxID string,
 // DeliverSource delivers the source a parked discobox is waiting for before
 // the workspace attaches to it (ADR 26-09-24-005); see deliverBeforeAttach.
 func (d *apiDataSource) DeliverSource(ctx context.Context, sandboxID string, report func(string), credentials tui.CredentialUI) error {
+	defer d.changedBox(sandboxID)
 	ctx, err := resolveGitCredentials(ctx)
 	if err != nil {
 		return err
@@ -1409,6 +1533,7 @@ func (d *apiDataSource) DeliverSource(ctx context.Context, sandboxID string, rep
 // rather than through their Cobra commands: the commands print a sandbox table
 // on success, and the window reports on its own status line instead.
 func (d *apiDataSource) Do(ctx context.Context, verb tui.Verb, sandboxID string, credentials tui.CredentialUI) (string, error) {
+	defer d.changedBox(sandboxID)
 	ctx = requestprogress.Observe(ctx, credentials.Report)
 	switch verb {
 	case tui.VerbStart:
@@ -1514,6 +1639,7 @@ func (d *apiDataSource) Do(ctx context.Context, verb tui.Verb, sandboxID string,
 // name, which `discobox admin box update --name` edits and a row stops showing
 // as soon as the harness titles its terminal.
 func (d *apiDataSource) Rename(ctx context.Context, sandboxID, name string) error {
+	defer d.changedBox(sandboxID)
 	body := &apimodel.UpdateSandboxMetaBody{Name: apiclientgen.NewOptString(name)}
 	res, err := d.client.UpdateSandboxMeta(ctx, body, apiclientgen.UpdateSandboxMetaParams{ProjectId: d.projectID, SandboxId: sandboxID})
 	if err != nil {

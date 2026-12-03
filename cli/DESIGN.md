@@ -668,6 +668,29 @@ is an error rather than a lost convenience.
     it last answered (`serverPoll.answeredAt`; with one server, when `List`
     came back), so the window can say how old those rows have got rather than
     drawing them as current.
+  - **A beat reads only what moved** where a server streams its events
+    ([ADR 26-12-03-793](../docs/adr/26-12-03-793-the-console-follows-the-sandbox-event-stream.md)).
+    Each server's data source keeps a copy of its sandboxes
+    (`sandboxFollow`, `internal/cli/tui_follow.go`) and follows that
+    server's `GET /projects/{projectId}/events` for the window's life. An
+    event marks its box and wakes the window (`ListingChanged`). An action
+    the window takes on a box marks it too (`changedBox`), without a wake:
+    the window reads after an action anyway, and that read is owed the
+    action's result before its event lands. A beat then
+    reads with `GetSandbox` the marked boxes and the box in focus
+    (`tui.ListFocus`, which `List` is given), and lists the project whole only
+    when the stream cannot account for the rest: before it has caught up, on
+    its catching up from a start or a `reset`, every `relistEvery` (60s), and
+    when more than `relistMarks` boxes are marked. A row is always a box the
+    API served, never one built from an event's data. A stream refused (an
+    older server) or dropped lists whole on every beat, which is the polling
+    above, and a dropped one is resumed from its cursor after the server's
+    `retry:`, doubling while it fails to catch up. A deleted box is marked as
+    well as dropped, so a read in flight that puts it back is read again. The
+    per-box harness-change preview follows the same rule: only the boxes this
+    beat read are asked again, and the rest keep their answer while their
+    candidate is the same (`refreshHarnessChanges`). The credential inbox and
+    the refused credentials are still one project-wide read a beat.
   - **The primary is a server like the others here**
     ([ADR 0122](../docs/adr/0122-a-window-that-polls-lists-the-servers-that-answer.md),
     which supersedes ADR 0116 §4's "the primary not answering fails the
@@ -1694,7 +1717,9 @@ first each discobox's state now, then each change (`events.go`).
   ID the stream gave in `Last-Event-ID` — an event's, or one the stream sent
   alone to say where it stands — so nothing prints twice and nothing is
   skipped. The first connection's failure is the command's, as is a 4xx on
-  any later one; a later 5xx or network failure is waited out.
+  any later one; a later 5xx or network failure is waited out. A stream that
+  sends nothing for `sse.QuietAfter` (three of the server's `sse.PingEvery`
+  comments) is taken for a half-open connection and dropped.
 - `DISCOBOX` filters client-side, by the ID `resolveListedSandbox` gives; the
   route has no filter. A `reset` is printed whatever the filter.
 - A line is the time, what happened, the name (the event's: what `ls`
@@ -1706,6 +1731,9 @@ first each discobox's state now, then each change (`events.go`).
   any (ADR 26-11-01-560 §2). In a box with the discobox API it reads the
   box's whole project, as `ls` does. `-o json` is one line of
   JSON per event (`writeTerminalSafeJSONLine`): its `id`, `event` and `data`.
+- The console reads the same stream through the same `readSandboxEvents`, to
+  know which box to read again rather than to draw an event (`sandboxFollow`;
+  "Many Servers" above).
 
 ## Sandbox Display Name
 
@@ -2080,8 +2108,9 @@ instead (below).
   — and it arrives in the same array, with no addresses and a `declared` mark.
   Nothing here treats it specially: a port with no reported address is dialed at
   the default host, which is the answer for a published or activated one.
-- The listing is polled rather than streamed. There is no project event stream
-  to subscribe to (ADR 0061), and the ports themselves reach
+- The listing is polled rather than streamed. The project's event stream
+  ([ADR 26-10-29-316](../docs/adr/26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md))
+  carries no ports, and the ports themselves reach
   the control plane on the sandbox-agent's own cadence (ADR 0046), which is what
   bounds freshness either way.
 
