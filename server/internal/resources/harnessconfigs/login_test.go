@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/discobox-ai/discobox/api/gen"
+	apigen "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 )
 
