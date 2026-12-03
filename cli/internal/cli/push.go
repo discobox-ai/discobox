@@ -595,7 +595,11 @@ func printPushSource(cmd *cobra.Command, report pushSourceReport) {
 			line("  the pool could not reach the remote, so this machine fetched it")
 		}
 		if len(report.Updates) == 0 {
-			line("  already current: the discobox's pool had what the remote has")
+			if report.Branch != "" {
+				line("  nothing moved: the discobox's pool already had origin/%s and every tag the remote has", report.Branch)
+				break
+			}
+			line("  nothing moved: the discobox's pool already had every branch and tag the remote has")
 			break
 		}
 		for _, update := range report.Updates {
