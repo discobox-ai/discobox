@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -176,4 +177,64 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 		return err
 	}
 	return fsdurable.WriteFile(path, data, mode)
+}
+
+// runPath is the box's run counter (ADR 26-11-25-752 §2), beside the step
+// records so it outlives a restart and a reboot as they do.
+func (r Records) runPath() string { return filepath.Join(r.Dir, "run") }
+
+// Run is the number of the box's latest provisioning run, 0 before its
+// first.
+func (r Records) Run() int {
+	data, err := os.ReadFile(r.runPath())
+	if err != nil {
+		return 0
+	}
+	run, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || run < 0 {
+		return 0
+	}
+	return run
+}
+
+func (r Records) wiredPath() string { return filepath.Join(r.Dir, "run-wired") }
+
+// markWired records that run is the wiring of boot, which that boot's
+// provisioning goes on in (ADR 26-11-25-752 §2: one run a boot). A boot that
+// cannot be named records nothing, and its provisioning takes a run of its
+// own.
+func (r Records) markWired(boot string, run int) error {
+	if r.Dir == "" || boot == "" {
+		return nil
+	}
+	return writeFileAtomic(r.wiredPath(), []byte(boot+" "+strconv.Itoa(run)+"\n"), 0o644)
+}
+
+// takeWired reports whether the latest run is boot's wiring, and forgets it:
+// the boot's provisioning goes on in it once. A mark whose run is no longer
+// the latest is stale — a reprovision took a number since, or the pass that
+// would have taken it failed before it began — and says nothing.
+func (r Records) takeWired(boot string) bool {
+	if r.Dir == "" || boot == "" {
+		return false
+	}
+	data, err := os.ReadFile(r.wiredPath())
+	if err != nil {
+		return false
+	}
+	_ = os.Remove(r.wiredPath())
+	marked, run, ok := strings.Cut(strings.TrimSpace(string(data)), " ")
+	return ok && marked == boot && run == strconv.Itoa(r.Run())
+}
+
+// NextRun takes the next run's number and records it.
+func (r Records) NextRun() (int, error) {
+	if r.Dir == "" {
+		return 0, errors.New("no records directory")
+	}
+	run := r.Run() + 1
+	if err := writeFileAtomic(r.runPath(), []byte(strconv.Itoa(run)+"\n"), 0o644); err != nil {
+		return 0, err
+	}
+	return run, nil
 }

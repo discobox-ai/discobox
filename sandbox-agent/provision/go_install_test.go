@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -136,7 +135,7 @@ fi
 				"install-go.sh":        strings.ReplaceAll(string(script), "/usr/local", prefix),
 			})
 			tracker := b.tracked()
-			b.runner.Command = func(ctx context.Context, out io.Writer, dir string, env []string, name string, args ...string) error {
+			b.runner.Command = func(ctx context.Context, out Output, dir string, env []string, name string, args ...string) error {
 				env = append(env, "PATH="+bin+":"+os.Getenv("PATH"), "TEST_GO_ARCHIVE="+payload, "TEST_ATTEMPTS="+attempts, "TEST_RECOVER="+map[bool]string{true: "true", false: "false"}[recover])
 				return runCommand(ctx, out, dir, env, name, args...)
 			}
