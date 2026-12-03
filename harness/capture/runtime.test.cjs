@@ -1336,7 +1336,8 @@ test("Claude initialization's OAuth file takes its binding's recorded scopes and
     const p = path.join(f.home, ".claude/.credentials.json");
     f.write(".config/discobox/harness-sentinels.json", {sentinels});
     initialize("claude-code", f.normalizer);
-    assert.equal(fs.statSync(p).mode & 0o777, 0o600);
+    // Windows keeps no Unix permission bits.
+    if (process.platform !== "win32") assert.equal(fs.statSync(p).mode & 0o777, 0o600);
     let oauth = JSON.parse(fs.readFileSync(p, "utf8")).claudeAiOauth;
     // A setup token's scope, which Claude Code needs beside a file-read token.
     assert.deepEqual(oauth.scopes, ["user:inference"]);
