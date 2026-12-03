@@ -371,7 +371,8 @@ driver's size for a machine.
   machine is made at (`snapshotPlan.Size`, nil when unsized, so every key from
   before sizes stands). The size is recorded in the box's tree (`size.json`)
   before the machine is made, for a machine made again with no request in
-  hand (`remakeMachine`).
+  hand (`remakeMachine`), and for the plan a status poll's rebuild looks up
+  (`machineSnapshotInputs`).
 
 **Pool services are measured, not derived.** The pool container's own cgroup
 covers this agent, buildkitd, the registry, the proxy and the mediator — and
@@ -1442,7 +1443,7 @@ flowchart LR
   create's build policy beside it (`provisionEgress`), so the status poll's
   convergence rebuilds with no create request, and looks up the same plan's
   snapshot a create would (`machineSnapshotInputs`: `delivery.json`, the
-  bootstrap's features, that policy). It takes that snapshot only if it is
+  bootstrap's features, that policy, and the size in `size.json`). It takes that snapshot only if it is
   published, and asks for no build when it is not: the kept policy is the
   last create's, which the server may have narrowed since, so only a create
   starts a build. A record with no build policy (written by a pool before it
