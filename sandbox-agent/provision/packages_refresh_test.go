@@ -56,7 +56,7 @@ steps:
 				t.Fatal(err)
 			}
 			installs := 0
-			b.runner.Command = func(ctx context.Context, out io.Writer, dir string, env []string, tool string, args ...string) error {
+			b.runner.Command = func(ctx context.Context, out Output, dir string, env []string, tool string, args ...string) error {
 				if tool == "dpkg-query" {
 					return errors.New("package missing")
 				}
@@ -68,7 +68,7 @@ steps:
 				}
 				if len(args) > 0 && args[0] == "install" {
 					installs++ // Model packages already installed; never change the host.
-					_, err := io.WriteString(out, "git is already the newest version\n")
+					_, err := io.WriteString(out.Stdout, "git is already the newest version\n")
 					return err
 				}
 				options := []string{

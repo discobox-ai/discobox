@@ -51,9 +51,9 @@ type Outcome struct {
 }
 
 // Command runs name with args in dir, with env added to the runner's own
-// environment and its output written to out. An error from a command that ran
-// and failed wraps its *exec.ExitError.
-type Command func(ctx context.Context, out io.Writer, dir string, env []string, name string, args ...string) error
+// environment and its stdout and stderr written to out's. An error from a
+// command that ran and failed wraps its *exec.ExitError.
+type Command func(ctx context.Context, out Output, dir string, env []string, name string, args ...string) error
 
 // Runner provisions features onto one box.
 type Runner struct {
@@ -69,7 +69,8 @@ type Runner struct {
 	// environment's proxy.
 	Fetch Fetch
 	// LogDir holds each feature's log, <feature>.log, which its steps write
-	// their output to; empty writes it to stderr.
+	// their output to, each line stamped (ADR 26-11-25-752 §1); empty writes
+	// it to stderr as it is.
 	LogDir string
 	// ProgressDir holds each running step's progress file, which its scripts
 	// are told of and report on (ADR 26-11-24-336 §2); empty gives them none.
@@ -105,6 +106,14 @@ type Runner struct {
 	// the same file (a daemon.json), and two unlocked merges lose one's keys.
 	merge      sync.Mutex
 	aptUpdated bool
+	// run is the run's number, which every line of its features' logs
+	// carries, and runMarker the line that names it, written before a
+	// feature's first (ADR 26-11-25-752 §2). rotate is a run that may start
+	// a feature's log anew (§3): Provision's and Wire's, never a
+	// configuration's, which runs beside one.
+	run       int
+	runMarker string
+	rotate    bool
 }
 
 // Options are what a run provisions, beyond the features themselves.
@@ -166,8 +175,10 @@ type featurePlan struct {
 	done      chan struct{}
 	// progress is the step running now's, which its scripts report on.
 	progress *stepProgress
-	out      io.Writer
-	logs     *os.File
+	// out is where its steps write, once opened; logs is its log, when it
+	// has one.
+	out  *Output
+	logs *featureLog
 }
 
 // blocks reports whether the feature's step at index waits for readiness.
@@ -205,7 +216,7 @@ func (p *featurePlan) has(want func(int, provisionspec.Step) bool) bool {
 // A failed feature fails itself and the features requiring it, and every
 // failure is returned. It returns once nothing is left to provision.
 func (r *Runner) Provision(ctx context.Context, features []provisionspec.Feature, opts Options) ([]Outcome, error) {
-	plans, err := r.begin(ctx, features, opts)
+	plans, err := r.begin(ctx, features, opts, false)
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +322,7 @@ func (r *Runner) Provision(ctx context.Context, features []provisionspec.Feature
 // failures are reported to the Tracker and returned, and readiness is left
 // for Provision to decide.
 func (r *Runner) Wire(ctx context.Context, features []provisionspec.Feature, opts Options) error {
-	plans, err := r.begin(ctx, features, opts)
+	plans, err := r.begin(ctx, features, opts, true)
 	if err != nil {
 		return err
 	}
@@ -327,8 +338,9 @@ func (r *Runner) Wire(ctx context.Context, features []provisionspec.Feature, opt
 	return errors.Join(errs...)
 }
 
-// begin plans a run and reports the plan; a plan refused fails readiness.
-func (r *Runner) begin(ctx context.Context, features []provisionspec.Feature, opts Options) ([]*featurePlan, error) {
+// begin plans a run and reports the plan; a plan refused fails readiness. A
+// run planned takes the next number (ADR 26-11-25-752 §2).
+func (r *Runner) begin(ctx context.Context, features []provisionspec.Feature, opts Options, wireOnly bool) ([]*featurePlan, error) {
 	r.status = r.Tracker
 	if r.status == nil {
 		r.status = NewTracker("")
@@ -338,9 +350,58 @@ func (r *Runner) begin(ctx context.Context, features []provisionspec.Feature, op
 		r.status.Fail(err)
 		return nil, err
 	}
-	r.status.start(plans)
+	started := r.now()
+	boot := bootID()
+	if !opts.Retry && !opts.Snapshot && r.Records.takeWired(boot) {
+		// The boot's wiring opened its run, and what else the boot runs
+		// goes on in it: one run a boot. A boot can wire more than once
+		// (its wire unit, the agent's start, the pass once its bundles
+		// are here), so a wiring keeps the mark for the next. A log already
+		// written in the run is neither rotated nor marked again
+		// (openFeatureLog).
+		r.run = r.Records.Run()
+	} else if r.run, err = r.Records.NextRun(); err != nil {
+		r.logger().Warn("provision: number the run", "error", err)
+	}
+	if wireOnly {
+		if err := r.Records.markWired(boot, r.run); err != nil {
+			r.logger().Warn("provision: record the wiring's run", "error", err)
+		}
+	}
+	r.rotate = true
+	r.runMarker = r.describeRun(opts, boot)
+	r.status.start(plans, r.run, started)
 	return plans, nil
 }
+
+// describeRun is the line a run's marker says: its number, why it ran, and
+// the boot it ran in.
+func (r *Runner) describeRun(opts Options, boot string) string {
+	why := "boot"
+	switch {
+	case opts.Retry:
+		why = r.status.rerunCause()
+	case opts.Snapshot:
+		why = "snapshot"
+	}
+	marker := fmt.Sprintf("run %d (%s)", r.run, why)
+	if boot != "" {
+		marker += " on boot " + boot
+	}
+	return marker
+}
+
+// bootID is the boot this runs in, "" where it cannot be read.
+func bootID() string {
+	data, err := os.ReadFile(BootIDPath)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+// BootIDPath names the boot a run's marker says it ran in.
+const BootIDPath = "/proc/sys/kernel/random/boot_id"
 
 // wire applies every feature's wiring, for each that is on, and writes the
 // placeholders. It is what goes before the account exists, so a group joined
@@ -387,7 +448,7 @@ func isDone(plan *featurePlan) bool {
 func closeLogs(plans []*featurePlan) {
 	for _, plan := range plans {
 		if plan.logs != nil {
-			plan.logs.Close()
+			_ = plan.logs.close()
 		}
 	}
 }
@@ -438,7 +499,7 @@ func (r *Runner) runSteps(ctx context.Context, plan *featurePlan, want func(int,
 		if configErr == nil && r.Booted && feature.Name == "docker" {
 			// The prerequisite may be configuring concurrently. Join it only after
 			// releasing the configuration lock; it never waits on feature completion.
-			configErr = r.systemctl(ctx, plan.out, "start", DockerConfigurationUnit)
+			configErr = r.systemctl(ctx, *plan.out, "start", DockerConfigurationUnit)
 		}
 		if configErr == nil {
 			restartTicket, configErr = os.ReadFile(r.restartPath(feature.Name))
@@ -462,6 +523,7 @@ func (r *Runner) runSteps(ctx context.Context, plan *featurePlan, want func(int,
 		}
 		out, outErr := r.output(plan)
 		if outErr == nil {
+			r.setStep(plan, "")
 			outErr = r.restartRunning(ctx, out, restart...)
 		}
 		if outErr == nil && plan.configured {
@@ -490,15 +552,20 @@ func (r *Runner) runSteps(ctx context.Context, plan *featurePlan, want func(int,
 			return outcomes, plan.failed
 		}
 		r.tracker().step(feature.Name, step.Name)
+		r.setStep(plan, step.Name)
+		fmt.Fprintln(out.Notes, "started")
 		plan.progress = r.watchStep(plan, step.Name)
 		result, err := r.applyStep(ctx, out, plan, step)
 		plan.progress.end()
 		plan.progress = nil
 		if err != nil {
 			plan.failed = fmt.Errorf("feature %q: step %q: %w", feature.Name, step.Name, err)
-			fmt.Fprintf(out, "discobox provision: %s: step %s failed: %v\n", feature.Name, step.Name, err)
+			fmt.Fprintf(out.Notes, "failed: %v\n", err)
+			r.setStep(plan, "")
 			return outcomes, plan.failed
 		}
+		fmt.Fprintln(out.Notes, result)
+		r.setStep(plan, "")
 		if result == Applied || result == Reapplied {
 			plan.changed = true
 			for _, unit := range step.Restarts() {
@@ -514,26 +581,44 @@ func (r *Runner) runSteps(ctx context.Context, plan *featurePlan, want func(int,
 	return outcomes, nil
 }
 
-// output is where a feature's steps write: its log, opened on first use.
-func (r *Runner) output(plan *featurePlan) (io.Writer, error) {
+// output is where a feature's steps write: its log, opened on first use in
+// the run, every line stamped (ADR 26-11-25-752 §1).
+func (r *Runner) output(plan *featurePlan) (Output, error) {
 	if plan.out != nil {
-		return plan.out, nil
+		return *plan.out, nil
 	}
 	if r.LogDir == "" {
-		plan.out = os.Stderr
-		return plan.out, nil
+		// No log, so nobody to tell where its steps start and end.
+		out := Output{Stdout: os.Stderr, Stderr: os.Stderr, Notes: io.Discard}
+		plan.out = &out
+		return out, nil
 	}
 	path := r.path(r.logPath(plan.feature.Name))
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, err
+		return Output{}, err
 	}
-	logs, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
+	run := r.run
+	if !r.rotate && run == 0 {
+		// A configuration runs beside the box's run, among whose lines it
+		// writes.
+		run = r.Records.Run()
+	}
+	logs, err := openFeatureLog(path, run, r.runMarker, r.rotate, r.now)
 	if err != nil {
-		return nil, err
+		return Output{}, err
 	}
-	plan.logs, plan.out = logs, logs
+	out := logs.output()
+	plan.logs, plan.out = logs, &out
 	r.tracker().logPath(plan.feature.Name, r.logPath(plan.feature.Name))
-	return plan.out, nil
+	return out, nil
+}
+
+// setStep names the step a feature's log lines belong to from here on;
+// empty is none.
+func (r *Runner) setStep(plan *featurePlan, step string) {
+	if plan.logs != nil {
+		plan.logs.setStep(step)
+	}
 }
 
 // logPath is a feature's log on the box, or "" when steps write to stderr.
@@ -750,7 +835,7 @@ func order(features []provisionspec.Feature) ([]provisionspec.Feature, error) {
 	return ordered, nil
 }
 
-func (r *Runner) applyStep(ctx context.Context, out io.Writer, plan *featurePlan, step provisionspec.Step) (Result, error) {
+func (r *Runner) applyStep(ctx context.Context, out Output, plan *featurePlan, step provisionspec.Step) (Result, error) {
 	feature := plan.feature
 	if !r.Platform.Selects(step.When) {
 		return Unselected, nil
@@ -796,7 +881,7 @@ func (r *Runner) applyStep(ctx context.Context, out io.Writer, plan *featurePlan
 
 // check runs a check script: exit 0 is in place, any other exit is drift, and
 // a script that could not be run at all is an error.
-func (r *Runner) check(ctx context.Context, out io.Writer, plan *featurePlan, script string) (bool, error) {
+func (r *Runner) check(ctx context.Context, out Output, plan *featurePlan, script string) (bool, error) {
 	feature := plan.feature
 	err := r.script(ctx, out, plan, script)
 	var exitErr *exec.ExitError
@@ -811,7 +896,7 @@ func (r *Runner) check(ctx context.Context, out io.Writer, plan *featurePlan, sc
 	}
 }
 
-func (r *Runner) apply(ctx context.Context, out io.Writer, plan *featurePlan, step provisionspec.Step) error {
+func (r *Runner) apply(ctx context.Context, out Output, plan *featurePlan, step provisionspec.Step) error {
 	feature := plan.feature
 	switch {
 	case step.File != nil:
@@ -843,7 +928,7 @@ func (r *Runner) apply(ctx context.Context, out io.Writer, plan *featurePlan, st
 // adopted feature's scripts, its checks among them, are also told what it
 // adopted (AdoptedEnv); and every script of a step that has a progress file
 // is told where it is (provisionspec.ProgressEnv).
-func (r *Runner) script(ctx context.Context, out io.Writer, plan *featurePlan, script string) error {
+func (r *Runner) script(ctx context.Context, out Output, plan *featurePlan, script string) error {
 	feature := plan.feature
 	env := []string{
 		"DISCOBOX_PROVISION_FEATURE=" + feature.Name,
@@ -879,20 +964,23 @@ func AdoptedEnv(commands map[string]string) []string {
 	return env
 }
 
-func (r *Runner) command(ctx context.Context, out io.Writer, dir string, env []string, name string, args ...string) error {
+func (r *Runner) command(ctx context.Context, out Output, dir string, env []string, name string, args ...string) error {
 	if r.Command != nil {
 		return r.Command(ctx, out, dir, env, name, args...)
 	}
 	return runCommand(ctx, out, dir, env, name, args...)
 }
 
-func runCommand(ctx context.Context, out io.Writer, dir string, env []string, name string, args ...string) error {
+func runCommand(ctx context.Context, out Output, dir string, env []string, name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), env...)
-	cmd.Stdout = out
-	cmd.Stderr = out
-	if err := cmd.Run(); err != nil {
+	drain, err := commandOutput(cmd, out)
+	if err == nil {
+		err = cmd.Run()
+	}
+	drain()
+	if err != nil {
 		return fmt.Errorf("%s: %w", strings.Join(append([]string{name}, args...), " "), err)
 	}
 	return nil
