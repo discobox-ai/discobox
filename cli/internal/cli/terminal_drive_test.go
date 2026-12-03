@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/discobox-ai/discobox/pkg/execstream/client"
 	idpkg "github.com/discobox-ai/x/id"
@@ -246,6 +247,40 @@ func TestWaitForGivesUpAndExits124(t *testing.T) {
 
 	if _, _, err := runDriveCommand(t, []string{`{}`}, "wait", sandboxID); err == nil || !strings.Contains(err.Error(), "nothing to wait for") {
 		t.Fatalf("wait with no --until: err = %v, want it refused", err)
+	}
+}
+
+// --for 0s checks once: one call, then timeout and the resume point, exit
+// 124, as any --for that passes. Zero is not "no limit"; leaving --for out is.
+func TestWaitForZeroChecksOnce(t *testing.T) {
+	sandboxID := testSandboxID(t)
+	done := make(chan struct{})
+	var (
+		calls []terminalCall
+		out   string
+		err   error
+	)
+	go func() {
+		defer close(done)
+		calls, out, err = runDriveCommand(t, []string{`{"reason":"timeout","resumeAfter":"2026-11-04T00:00:01Z"}`}, "wait", sandboxID, "--until", "blocked", "--for", "0s")
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("wait --for 0s still waiting after 5s, want it to check once and give up")
+	}
+	var exit client.ExitError
+	if !errors.As(err, &exit) || exit.Code != 124 {
+		t.Fatalf("wait --for 0s: err = %v, want exit 124", err)
+	}
+	if out != "timeout 2026-11-04T00:00:01Z\n" {
+		t.Fatalf("wait --for 0s printed %q, want timeout and the resume point", out)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("wait --for 0s made %d calls, want 1", len(calls))
+	}
+	if calls[0].body["timeoutSeconds"] != float64(1) {
+		t.Fatalf("wait --for 0s asked the route for %v seconds, want its shortest, 1", calls[0].body["timeoutSeconds"])
 	}
 }
 
