@@ -240,9 +240,12 @@ creating the box. When the project already has a default harness and no pool was
 specified, placement also uses that response. After a picker, placement reads
 the default pool again in case it changed while the picker was open. If the project needs a default, the picker runs on stderr
 before the detached command prints the box on stdout. Selecting an agent sets
-the project default. Selecting Shell uses it for that box only. Without terminal
-input and stderr, or with `--from-json`, a missing default stops the run before
-creation and points to the one-box override and project default commands. A
+the project default. Selecting Shell uses it for that box only. A run a
+program drives with `--machine` is asked the same question as a `harness`
+event, with or without `--from-json`, and the answer does the same. Otherwise,
+without terminal input and stderr, or with `--from-json`, a missing default
+stops the run before creation and points to the one-box override and project
+default commands. A
 sandbox creating another can receive a 403 for the project read. Its create
 request leaves default resolution and any missing-default error to the server.
 

@@ -28,7 +28,17 @@ func Execute(ctx context.Context) error {
 	if !app.aimedElsewhere.Load() {
 		err = app.explainUndecodable(ctx, "the server", err)
 	}
+	failMachineRun(app, cmd, err)
 	return withRemovedCloneHint(cmd, withRunFlagHint(cmd, withUnreachableServerHint(cmd, err)))
+}
+
+// failMachineRun ends a run a program drives in an error event however early
+// it failed: a --server that resolves to nothing, or a client.yaml it cannot
+// read, fails before the run has a session to write one (ADR 26-12-03-272 §2).
+func failMachineRun(app *App, cmd *cobra.Command, err error) {
+	if app.machine == nil && machineRequested(cmd) {
+		newMachineSession(cmd.OutOrStdout(), cmd.InOrStdin()).fail(err)
+	}
 }
 
 // renamedCommandNotice is the line a command run under a name it no longer
@@ -133,7 +143,7 @@ func withUnreachableServerHint(cmd *cobra.Command, err error) error {
 // somebody who has no server yet and would be told to diagnose one — and a
 // local listener that could not bind. A response the server produced is not
 // here at all: the generated client hands those back as typed responses, and
-// responseError has already said what is wrong with the request.
+// sandboxcreate.ResponseError has already said what is wrong with the request.
 func unreachableServer(err error) bool {
 	// A command the user interrupted, or a deadline this CLI set for itself, is
 	// not a server that could not be reached.
