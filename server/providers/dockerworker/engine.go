@@ -29,6 +29,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/pkg/wire"
 	poolagent "github.com/discobox-ai/discobox/pool-agent"
+	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
 	"github.com/discobox-ai/discobox/pool-agent/bundle"
 	"github.com/discobox-ai/discobox/pool-agent/imagereap"
 	"github.com/discobox-ai/discobox/pool-agent/provisioner"
@@ -66,11 +67,9 @@ const (
 	dockerSocketUnitPath = "/etc/systemd/system/docker.socket"
 
 	LabelManaged            = "discobox.vm.managed"
-	LabelProjectID          = "discobox.project_id"
 	LabelPoolAgent          = "discobox.pool_agent"
 	LabelPoolConfig         = "discobox.pool_agent.config_revision"
 	LabelProviderInstanceID = "discobox.provider_instance_id"
-	LabelPoolID             = "discobox.pool_id"
 )
 
 // Config configures the pool runtime engine. It describes the pool-agent
@@ -466,31 +465,29 @@ func (e *Engine) RemovePool(ctx context.Context, _ *model.Project, _ *model.Sand
 	} else {
 		removeErr := e.removePoolHost(ctx, lease.Client, pool)
 		lease.Release()
-		// A daemon that cannot be reached is not a reason to refuse a delete.
-		// Nothing about retrying makes it reachable, so returning here strands
-		// the pool row and its disks permanently — which is exactly what happens
-		// to a VM guest that boots but never brings Docker up, the case the pool
-		// host console exists for.
+		// A dedicated daemon that cannot be reached is not a reason to refuse
+		// a delete. Nothing about retrying makes it reachable, so returning
+		// here strands the pool row and its disks permanently — which is
+		// exactly what happens to a VM guest that boots but never brings
+		// Docker up, the case the pool host console exists for. The skip
+		// leaks nothing: DeleteVM below destroys the guest with every
+		// container, volume and state tree in it.
 		//
-		// On a VM backend the skip leaks nothing: DeleteVM below destroys the
-		// guest with every container, volume and state tree in it. On a daemon
-		// shared with other pools, where DeleteVM is a no-op, it leaves the
-		// pool's state trees, and an older pool's legacy volume, behind, which
-		// the warning names for an operator to remove.
+		// A daemon not known to be dedicated is not skipped (ADR
+		// 26-11-19-441): the local driver's DeleteVM is a no-op, so a skip
+		// would leave the agent's containers running with nothing left to
+		// remove them, and on any other such daemon the engine cannot vouch
+		// that DeleteVM disposes of them. The delete fails and the reconciler
+		// retries it until the daemon is back.
 		//
 		// Only connection failures are tolerated: a daemon that answers and
 		// still refuses the removal is reporting something a retry can fix, and
 		// that error keeps driving the reconcile as before.
 		if removeErr != nil {
-			if !client.IsErrConnectionFailed(removeErr) {
+			if !e.cfg.DedicatedDaemon || !client.IsErrConnectionFailed(removeErr) {
 				return removeErr
 			}
-			args := []any{"pool_id", pool.ID, "error", removeErr}
-			if !e.cfg.DedicatedDaemon {
-				args = append(args, "volume", legacyPoolVolumeName(pool.ID),
-					"trees", e.daemonPaths(layout.Container().PoolTrees(pool.ProjectID, pool.ID)))
-			}
-			slog.WarnContext(ctx, "removing pool runtime without reaching its Docker daemon", args...)
+			slog.WarnContext(ctx, "removing pool runtime without reaching its Docker daemon", "pool_id", pool.ID, "error", removeErr)
 		}
 	}
 	if err := e.driver.DeleteVM(ctx, pool.ID); err != nil && !errors.Is(err, sandbox.ErrNotFound) {
@@ -543,10 +540,10 @@ func (e *Engine) recordPoolRuntime(pool *model.Pool, vmInfo *VMInfo, inst *conta
 
 func (e *Engine) vmSpec(provider *model.SandboxProviderInstance, pool *model.Pool) VMSpec {
 	metadata := map[string]string{
-		LabelPoolID:             pool.ID,
-		LabelPoolAgent:          "true",
-		LabelProjectID:          pool.ProjectID,
-		LabelProviderInstanceID: provider.ID,
+		agentcontainers.LabelPool:    pool.ID,
+		LabelPoolAgent:               "true",
+		agentcontainers.LabelProject: pool.ProjectID,
+		LabelProviderInstanceID:      provider.ID,
 	}
 	return VMSpec{
 		Outbound:    pool.Outbound,
@@ -1284,17 +1281,58 @@ func (e *Engine) agentPortBinding() network.PortBinding {
 }
 
 // removePoolHost removes everything the engine made for a deleted pool on its
-// daemon: on a shared daemon its state trees first, then its runtime
-// (RemovePoolRuntime). Each step tolerates what is already gone, so a retry
-// after a partial removal finishes it.
+// daemon, and on a daemon shared with other pools everything its agent made
+// there too (ADR 26-11-19-441): it stops the pool container, so its agent
+// starts nothing more; removes the agent's sandbox and snapshot build
+// containers (agentcontainers.RemovePool), which nothing else would remove for
+// a project's last pool, since the agent's reaper of unknown pools needs a live
+// agent of the same project; removes the pool's state trees; and only then the
+// runtime (RemovePoolRuntime), so the stopped container keeps its image for a
+// retry's state removal and the network outlives the containers on it. Each
+// step tolerates what is already gone, so a retry after a partial removal
+// finishes it.
 func (e *Engine) removePoolHost(ctx context.Context, cli *client.Client, pool *model.Pool) error {
-	// A dedicated daemon's disk holds the trees, and DeleteVM destroys it.
+	// A dedicated daemon's disk holds the agent's containers and the trees,
+	// and DeleteVM destroys it.
 	if !e.cfg.DedicatedDaemon {
-		if err := e.removePoolStateTrees(ctx, cli, pool); err != nil {
+		if !isPathSegment(pool.ProjectID) || !isPathSegment(pool.ID) {
+			// The deleting row's IDs are the authority for what is this
+			// pool's: an ID that is not one path segment would name a parent
+			// of other pools' trees, or nothing of this pool's, and without
+			// both no container can be proven its own.
+			slog.WarnContext(ctx, "not removing the agent containers and state trees of a pool without a project and pool ID",
+				"project_id", pool.ProjectID, "pool_id", pool.ID)
+			return e.RemovePoolRuntime(ctx, cli, pool.ID)
+		}
+		image, err := e.stopPoolContainer(ctx, cli, pool.ID)
+		if err != nil {
+			return err
+		}
+		if err := agentcontainers.RemovePool(ctx, cli, pool.ProjectID, pool.ID); err != nil {
+			return err
+		}
+		if err := e.removePoolStateTrees(ctx, cli, pool, image); err != nil {
 			return err
 		}
 	}
 	return e.RemovePoolRuntime(ctx, cli, pool.ID)
+}
+
+// stopPoolContainer stops a pool's container, if it has one, and returns its
+// image, empty when there is no container.
+func (e *Engine) stopPoolContainer(ctx context.Context, cli *client.Client, poolID string) (string, error) {
+	existing, err := cli.ContainerInspect(ctx, ContainerName(poolID), client.ContainerInspectOptions{})
+	if cerrdefs.IsNotFound(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	timeout := 0
+	if _, err := cli.ContainerStop(ctx, existing.Container.ID, client.ContainerStopOptions{Timeout: &timeout}); err != nil && !cerrdefs.IsNotFound(err) {
+		return "", fmt.Errorf("stop pool container: %w", err)
+	}
+	return existing.Container.Image, nil
 }
 
 // RemovePoolRuntime removes a pool's container, console, sandbox network, and
@@ -1360,34 +1398,19 @@ func (e *Engine) removeLegacyPoolVolume(ctx context.Context, cli *client.Client,
 // The trees are on the daemon's filesystem, which the server may not share
 // (Docker Desktop's VM) and whose BuildKit state is root's, so a short-lived
 // container on the daemon removes them, binding them exactly as the pool
-// container did. It runs the pool container's own image, after that container
-// is stopped so its agent cannot write into the trees again; the stopped
+// container did. It runs image, the pool container's own, which removePoolHost
+// stopped so its agent cannot write into the trees again; the stopped
 // container stays until the trees are gone, so a retry still has its image.
-func (e *Engine) removePoolStateTrees(ctx context.Context, cli *client.Client, pool *model.Pool) error {
-	if !isPathSegment(pool.ProjectID) || !isPathSegment(pool.ID) {
-		// An ID that is not one path segment would name a parent of other
-		// pools' trees, or nothing of this pool's.
-		slog.WarnContext(ctx, "not removing the state trees of a pool without a project and pool ID",
-			"project_id", pool.ProjectID, "pool_id", pool.ID)
-		return nil
-	}
+// An empty image means the container is gone: an image already on the daemon
+// is used instead.
+func (e *Engine) removePoolStateTrees(ctx context.Context, cli *client.Client, pool *model.Pool, image string) error {
 	state := layout.Container()
 	trees := state.PoolTrees(pool.ProjectID, pool.ID)
-	existing, err := cli.ContainerInspect(ctx, ContainerName(pool.ID), client.ContainerInspectOptions{})
-	var image string
-	switch {
-	case err == nil:
-		timeout := 0
-		if _, err := cli.ContainerStop(ctx, existing.Container.ID, client.ContainerStopOptions{Timeout: &timeout}); err != nil && !cerrdefs.IsNotFound(err) {
-			return fmt.Errorf("stop pool container: %w", err)
-		}
-		image = existing.Container.Image
-	case cerrdefs.IsNotFound(err):
+	if image == "" {
+		var err error
 		if image, err = e.localPoolImage(ctx, cli); err != nil {
 			return err
 		}
-	default:
-		return err
 	}
 	if image == "" {
 		// Pulling an image only to delete would hold the pool's deletion
@@ -1403,7 +1426,7 @@ func (e *Engine) removePoolStateTrees(ctx context.Context, cli *client.Client, p
 			Entrypoint:  []string{"rm", "-rf", "--"},
 			Cmd:         trees,
 			Healthcheck: &container.HealthConfig{Test: []string{"NONE"}},
-			Labels:      map[string]string{LabelManaged: "true", LabelPoolID: pool.ID, LabelProjectID: pool.ProjectID},
+			Labels:      map[string]string{LabelManaged: "true", agentcontainers.LabelPool: pool.ID, agentcontainers.LabelProject: pool.ProjectID},
 		},
 		HostConfig: &container.HostConfig{NetworkMode: "none", Mounts: e.stateMounts()},
 	})
@@ -1497,7 +1520,7 @@ func (e *Engine) ensureSandboxNetwork(ctx context.Context, cli *client.Client, p
 	_, err := cli.NetworkCreate(ctx, name, client.NetworkCreateOptions{
 		Driver:   "bridge",
 		Internal: true,
-		Labels:   map[string]string{LabelManaged: "true", LabelPoolID: poolID},
+		Labels:   map[string]string{LabelManaged: "true", agentcontainers.LabelPool: poolID},
 	})
 	if err != nil && !cerrdefs.IsConflict(err) && !cerrdefs.IsAlreadyExists(err) {
 		return err
@@ -1512,8 +1535,8 @@ func (e *Engine) containerLabels(provider *model.SandboxProviderInstance, pool *
 	}
 	labels[LabelManaged] = "true"
 	labels[LabelPoolAgent] = "true"
-	labels[LabelPoolID] = pool.ID
-	labels[LabelProjectID] = pool.ProjectID
+	labels[agentcontainers.LabelPool] = pool.ID
+	labels[agentcontainers.LabelProject] = pool.ProjectID
 	labels[LabelProviderInstanceID] = provider.ID
 	labels[LabelPoolConfig] = e.configRevision
 	return labels

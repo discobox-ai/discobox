@@ -16,6 +16,7 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 
+	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 )
@@ -275,8 +276,8 @@ func (e *Engine) consoleLabels(provider *model.SandboxProviderInstance, pool *mo
 	}
 	labels[LabelManaged] = "true"
 	labels[LabelPoolConsole] = "true"
-	labels[LabelPoolID] = pool.ID
-	labels[LabelProjectID] = pool.ProjectID
+	labels[agentcontainers.LabelPool] = pool.ID
+	labels[agentcontainers.LabelProject] = pool.ProjectID
 	if provider != nil {
 		labels[LabelProviderInstanceID] = provider.ID
 	}

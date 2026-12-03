@@ -172,6 +172,13 @@
   passes `RemoveVolumes`. The image's `VOLUME`s for container-runtime state
   (ADR 26-11-23-993) give each such container anonymous volumes, which a
   removal without it leaks.
+- What `RemovePool` removes of the agent's containers on a shared daemon is
+  found by `agentcontainers` (both identity labels exact, and a sandbox or that
+  pool's snapshot build), never by the pool label alone: that label alone is
+  no authority to delete, and a sibling pool's containers must stay. A
+  failure there fails the delete, a connection failure included, so the
+  reconciler retries it; only a dedicated daemon, which `DeleteVM` destroys,
+  may be skipped unreached.
 - What `RemovePool` deletes of a pool's state comes from `layout.PoolTrees`,
   never a list of its own. Only an explicit pool deletion removes them
   (identity included) and at once; the watcher's orphan path must not, since a

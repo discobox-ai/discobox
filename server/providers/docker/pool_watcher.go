@@ -15,6 +15,7 @@ import (
 	"github.com/moby/moby/api/types/events"
 	"github.com/moby/moby/client"
 
+	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/providers/dockerworker"
@@ -120,7 +121,7 @@ func (w dockerPoolWatcher) scan(ctx context.Context) (bool, error) {
 	}
 	containersByPool := make(map[string]*container.InspectResponse, len(containers))
 	for i := range containers {
-		poolID := strings.TrimSpace(containers[i].Config.Labels[dockerworker.LabelPoolID])
+		poolID := strings.TrimSpace(containers[i].Config.Labels[agentcontainers.LabelPool])
 		if poolID == "" {
 			continue
 		}
@@ -140,7 +141,7 @@ func (w dockerPoolWatcher) scan(ctx context.Context) (bool, error) {
 		pendingPoolReconcile = pendingPoolReconcile || scheduled
 	}
 	for i := range containers {
-		poolID := strings.TrimSpace(containers[i].Config.Labels[dockerworker.LabelPoolID])
+		poolID := strings.TrimSpace(containers[i].Config.Labels[agentcontainers.LabelPool])
 		if poolID == "" {
 			continue
 		}
@@ -296,7 +297,7 @@ func (w dockerPoolWatcher) handleEvent(ctx context.Context, event events.Message
 	if event.Type != events.ContainerEventType || !poolContainerLostAction(event.Action) {
 		return nil
 	}
-	poolID := strings.TrimSpace(event.Actor.Attributes[dockerworker.LabelPoolID])
+	poolID := strings.TrimSpace(event.Actor.Attributes[agentcontainers.LabelPool])
 	if poolID == "" {
 		return nil
 	}
