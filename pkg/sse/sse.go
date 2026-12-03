@@ -2,14 +2,27 @@
 // event stream speaks (ADR 26-10-29-316). Shared because two clients follow
 // that stream: the CLI's `discobox events`, and the `discobox-box` monitor
 // in a box (ADR 26-11-01-560). It reads the format only; what an event's
-// data means, and where a client resumes, are each caller's.
+// data means, and where a client resumes, are each caller's. It also holds the
+// stream's heartbeat, which the server sends and its readers count on.
 package sse
 
 import (
 	"bufio"
 	"io"
 	"strings"
+	"time"
 )
+
+// PingEvery is how long the server's event stream goes idle before it sends a
+// comment, so that a proxy between does not reap the connection.
+const PingEvery = 15 * time.Second
+
+// QuietAfter is how long a reader may read nothing before it takes the stream
+// for dead: three missed pings. A connection gone half-open reads nothing and
+// errs nothing until TCP gives up, minutes later. It is derived from
+// PingEvery, never matched to it by hand, so the server cannot slow its ping
+// past what its readers wait for.
+const QuietAfter = 3 * PingEvery
 
 // Read reads an event stream and hands each event to onEvent as it ends,
 // until the stream ends or onEvent returns an error. The ID passed is the

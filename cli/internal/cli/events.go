@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -26,6 +27,20 @@ const sandboxEventReset = "reset"
 // defaultEventsRetry is how long a dropped stream waits before reconnecting
 // until the server has said (`retry:`).
 const defaultEventsRetry = 2 * time.Second
+
+// sandboxEventsIdle is how long a stream may send nothing before it is taken
+// for dead: the server's own bound (sse.QuietAfter). A connection gone
+// half-open — a laptop asleep, a NAT that forgot it — reads nothing and errs
+// nothing until TCP gives up minutes later, and a follower holding it would go
+// on trusting a stream that is not there. Nanoseconds, in a variable so a test
+// need not wait it out, and atomic because a follower from an earlier test can
+// still be reading it.
+var sandboxEventsIdle atomic.Int64
+
+func init() { sandboxEventsIdle.Store(int64(sse.QuietAfter)) }
+
+// errSandboxEventsIdle is a stream that went quiet for sandboxEventsIdle.
+var errSandboxEventsIdle = errors.New("read discobox events: the stream went quiet")
 
 // newEventsCommand implements `discobox events`: the project's sandbox state
 // changes as they happen, over the server's event stream (ADR 26-10-29-316).
@@ -129,7 +144,7 @@ func (a *App) followSandboxEvents(cmd *cobra.Command, projectID, sandboxID strin
 					retry = time.Duration(ms) * time.Millisecond
 				}
 			}
-		}, func(event sandboxEvent) error {
+		}, nil, func(event sandboxEvent) error {
 			if event.ID != "" {
 				cursor = event.ID
 			}
@@ -182,8 +197,12 @@ type sandboxEventsRefused struct{ message string }
 func (e *sandboxEventsRefused) Error() string { return "read discobox events: " + e.message }
 
 // readSandboxEvents reads one connection's events, from after cursor, until
-// it ends. It reports whether the server opened the stream.
-func (a *App) readSandboxEvents(ctx context.Context, projectID, cursor string, onField func(field, value string), onEvent func(sandboxEvent) error) (bool, error) {
+// it ends. It reports whether the server opened the stream, and tells onOpen,
+// when it is not nil, the moment it does: a quiet stream can stay open for
+// minutes before its first event.
+func (a *App) readSandboxEvents(ctx context.Context, projectID, cursor string, onField func(field, value string), onOpen func(), onEvent func(sandboxEvent) error) (bool, error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	baseURL, httpClient, err := a.httpClient()
 	if err != nil {
 		return false, err
@@ -203,6 +222,13 @@ func (a *App) readSandboxEvents(ctx context.Context, projectID, cursor string, o
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
+		// A plain-text refusal is turned into an error by the client's own
+		// transport before the status is looked at below: most often the
+		// route an older server never had. It is refused all the same.
+		var plain *plainStatusError
+		if errors.As(err, &plain) && plain.code < http.StatusInternalServerError {
+			return false, &sandboxEventsRefused{message: plain.Error()}
+		}
 		return false, fmt.Errorf("read discobox events: %w", err)
 	}
 	defer resp.Body.Close()
@@ -217,7 +243,13 @@ func (a *App) readSandboxEvents(ctx context.Context, projectID, cursor string, o
 		}
 		return false, &sandboxEventsRefused{message: message}
 	}
-	return true, sse.Read(resp.Body, onField, func(id, event, data string) error {
+	if onOpen != nil {
+		onOpen()
+	}
+	body := &idleReader{r: resp.Body, idle: time.Duration(sandboxEventsIdle.Load())}
+	body.timer = time.AfterFunc(body.idle, func() { cancel(errSandboxEventsIdle) })
+	defer body.timer.Stop()
+	err = sse.Read(body, onField, func(id, event, data string) error {
 		decoded := sandboxEvent{ID: id, Event: event}
 		if data != "" {
 			if err := json.Unmarshal([]byte(data), &decoded.Data); err != nil {
@@ -226,6 +258,26 @@ func (a *App) readSandboxEvents(ctx context.Context, projectID, cursor string, o
 		}
 		return onEvent(decoded)
 	})
+	if cause := context.Cause(ctx); errors.Is(cause, errSandboxEventsIdle) {
+		return true, cause
+	}
+	return true, err
+}
+
+// idleReader is a stream's body that puts off its timer each time it reads
+// something, so the timer goes off only after idle with nothing read.
+type idleReader struct {
+	r     io.Reader
+	idle  time.Duration
+	timer *time.Timer
+}
+
+func (r *idleReader) Read(p []byte) (int, error) {
+	n, err := r.r.Read(p)
+	if n > 0 {
+		r.timer.Reset(r.idle)
+	}
+	return n, err
 }
 
 // writeSandboxEvent prints one event: a line of JSON with -o json, otherwise
