@@ -176,6 +176,12 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   through `splitTargetCommand`; one that parses no flags (`tools ssh`) has
   to say what a leading `-` means itself, since nothing stops it reaching
   DISCOBOX.
+- **`pull` is the one exception to `[DISCOBOX] [--] [ARG...]`** (ADR
+  26-12-02-789): it reads git pull's own shape, options anywhere and DISCOBOX
+  where git takes the repository, so its `--` means "what follows are
+  positionals", not "what follows is the command's". A new value-taking git
+  pull option belongs in `gitPullLongWithValue`, or the word after it is taken
+  for the discobox.
 - **`-q` prints what the group's other verbs take back,** not necessarily an
   ID: a remote's name, a harness secret's env name, a skills entry the way
   `skills rm` takes it.
@@ -301,6 +307,27 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   endpoints is a 404 at best.
 
 ## Handing the sandbox's paths to host tools
+
+- **A host program that reaches a box over its ssh session for something
+  other than an interactive shell escapes what the box prints.** `runSSHClient`
+  hands the terminal to the far side, which is the point of `tools ssh` and
+  wrong anywhere else: git, scp or rsync over that session copy the box's
+  stderr through byte for byte, so `pull`'s box-facing steps write through
+  `terminalSafeWriter`. A local command over what was fetched counts too:
+  git pull prints merged paths, and quotes checked-out attribute values and
+  commit subjects, raw, so `pull` checks what the fetch brings
+  (`checkPulledText`) before merging, and checks a branch name the box reports
+  as it checks a typed one. Refuse only what a terminal acts on
+  (`terminalControl`), and only what the box brings: a check over the whole
+  tree, or by `terminalSafe`'s display rule, blocks real repositories for
+  good. Why: a box can set the clipboard (OSC 52)
+  or rewrite the lines saying what came in.
+- **The box's `GIT_SSH_COMMAND` is set on the box-facing git process alone.**
+  On a `git pull` it would reach every ssh connection git makes, submodule
+  and LFS fetches included, through the box's proxy with the box's key; and
+  that environment carries the token the ProxyCommand needs, which the user's
+  hooks must not see. So `pull` fetches with it (no hooks), then merges with
+  `git pull .` in the user's own environment.
 
 - **A folder from the server's record is checked before a host tool gets it**
   (`sandboxSSHFolder`): absolute in the sandbox, not a Windows share, no
