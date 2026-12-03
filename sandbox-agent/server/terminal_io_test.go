@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/execs/execstest"
 	agentstore "github.com/discobox-ai/discobox/sandbox-agent/store"
 	"github.com/discobox-ai/discobox/sandbox-agent/terminal"
+	"github.com/discobox-ai/x/shorttmp"
 )
 
 // A wait on hook events answers with the first hook the caller named, recorded
@@ -121,6 +123,9 @@ func newTerminalWaitFixture(t *testing.T, running bool) (*agentstore.Store, exec
 		runner.Exit = &exitCode
 	}
 	cfg := testConfigWithRunner(t, publicKey, runner)
+	// The stand-in shim binds a Unix socket under the runtime directory, and a
+	// test-named temp path outruns the socket path limit on some hosts.
+	cfg.RuntimeDir = filepath.Join(shorttmp.Dir(t), "rt")
 	cfg.Store = st
 	cfg.ExecAuditRecorder = nil
 	cfg.Resources.SampleInterval = time.Hour
