@@ -376,14 +376,7 @@ func (s *Service) Revive(ctx context.Context, id string) (execs.Exec, error) {
 // A harness terminal that exited, failed or was lost relaunches; a live one,
 // and any terminal that is not a harness's, does not.
 func (s *Service) Relaunches(exec execs.Exec) bool {
-	if HarnessID(exec) == "" {
-		return false
-	}
-	switch exec.Status {
-	case execs.StatusLost, execs.StatusExited, execs.StatusFailed:
-		return true
-	}
-	return false
+	return HarnessID(exec) != "" && exec.Status.Ended()
 }
 
 // launching reports whether a launch under key is in flight, which a caller
