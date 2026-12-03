@@ -329,7 +329,8 @@ func (h *poolMachine) repairPoolHost(ctx context.Context, pool *model.Pool, make
 	if recreate {
 		// Nothing of the machine is kept: its root holds the pool agent's
 		// state, and a root one restart did not mend is not booted again
-		// (§3). A machine stuck starting is removed as one stopped is.
+		// (§3). The forced remove stops a machine that is not stopped, one
+		// stuck starting included, then deletes it.
 		// converge makes it again as it does a machine lost outside
 		// discobox: its keys revoked, its record reset, a new one made from
 		// the base.
