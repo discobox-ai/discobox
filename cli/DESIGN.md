@@ -599,7 +599,12 @@ is an error rather than a lost convenience.
   shows none until it is registered again.
 - **`--server <name>`** is resolved in the root's pre-run
   (`resolveServerName`): an address always has `://` and a name never can, so
-  which was written is never a guess.
+  which was written is never a guess. A registered name is looked up first;
+  otherwise the name `admin api serve` lists the unregistered primary under
+  (its address label, `_primary` on a collision) selects that primary. It is
+  matched against the primary a command run without `--server` reaches
+  (`unchosenPrimary`), so it is the name an `api serve` started without
+  `--server` gives.
 - **A listing** (`listEveryServer`) asks every server concurrently. The primary
   is waited on as before and its failure fails the command; a registered
   server gets `registeredServerTimeout`, and one that does not answer is a
