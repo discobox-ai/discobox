@@ -2099,7 +2099,12 @@ take `DISCOBOX` first and always — none picks a box — and the terminal by
 - Both print nothing; `-o json` prints the route's answer.
 - `capture` prints every row of the screen, blank ones included; `--trim`
   drops the blank rows below the last line written, as `admin terminal
-  screen` does.
+  screen` does. It is a snapshot and never waits: a refused read reads the
+  box (`captureRefused`), and one `starting` or `repairing`, which has no
+  screen yet, ends with its state on stderr ("is still starting", "is still
+  repairing") and exit 124, as `wait`'s `--for` does; `error` ends with
+  `sandboxFailureReason`; any other refusal stands as the server answered it.
+  `wait` reads the box the same way (`refusedTerminalBox`).
 - `wait --until` reads `blocked[:KIND]` and `finished` as OSC 7501 states for
   the route (`finished` is `idle`, `done` or `error`), `idle[=D]` as quiet,
   `exit`, and anything else as a hook (`hook:NAME` past a keyword)
@@ -2121,7 +2126,8 @@ take `DISCOBOX` first and always — none picks a box — and the terminal by
   ends with `sandboxFailureReason`; any other state not running is named,
   never started. A refusal is read from either form it comes in — the
   agent's JSON, or a hop's plain text such as the pool's 404, which the
-  transport returns as `plainStatusError` (`waitTerminalOnce`). On a running
+  transport returns as `plainStatusError` (`refusal`, which `capture`
+  shares). On a running
   box only a 409 on the primary terminal is called again
   (`primaryTerminalNotUp`), each second for at most `terminalStartGrace` and
   within `--for`: it is the primary not started yet, or one that ended, and

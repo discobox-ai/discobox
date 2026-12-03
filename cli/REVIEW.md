@@ -482,7 +482,12 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   first reading `running`. A command that waits on one reads the box when
   refused and waits only through `starting`/`repairing` (`awaitTerminalBox`)
   and that 409 (`primaryTerminalNotUp`), within its own limit; it never
-  starts a stopped box (#1198). The agent's 409 also means a terminal that
+  starts a stopped box (#1198). A command that only reads one (`capture`)
+  reads the box when refused too (`refusedTerminalBox`), and says a
+  `starting`/`repairing` box is still in that state rather than pass on a
+  refusal that tells to start it (`captureRefused`, #1711). Advice in a
+  refusal follows the box's state on the server too (`underwayState`): fix
+  wrong advice where it is written, not in one client. The agent's 409 also means a terminal that
   has ended, and neither the message nor the terminal listing tells them
   apart: a restarted box lists its last run's primary, ended, until the new
   one is up. Retry it bounded instead of guessing it final. The pool's 404 is
