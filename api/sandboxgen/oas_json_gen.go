@@ -7312,6 +7312,12 @@ func (s *SandboxAgentProvisionFeature) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.EndedAt.Set {
+			e.FieldStart("endedAt")
+			s.EndedAt.Encode(e, json.EncodeDateTime)
+		}
+	}
+	{
 		if s.Error.Set {
 			e.FieldStart("error")
 			s.Error.Encode(e)
@@ -7342,6 +7348,18 @@ func (s *SandboxAgentProvisionFeature) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.Run.Set {
+			e.FieldStart("run")
+			s.Run.Encode(e)
+		}
+	}
+	{
+		if s.StartedAt.Set {
+			e.FieldStart("startedAt")
+			s.StartedAt.Encode(e, json.EncodeDateTime)
+		}
+	}
+	{
 		e.FieldStart("state")
 		s.State.Encode(e)
 	}
@@ -7352,6 +7370,12 @@ func (s *SandboxAgentProvisionFeature) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.StepStartedAt.Set {
+			e.FieldStart("stepStartedAt")
+			s.StepStartedAt.Encode(e, json.EncodeDateTime)
+		}
+	}
+	{
 		if s.Version.Set {
 			e.FieldStart("version")
 			s.Version.Encode(e)
@@ -7359,16 +7383,20 @@ func (s *SandboxAgentProvisionFeature) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSandboxAgentProvisionFeature = [9]string{
-	0: "async",
-	1: "error",
-	2: "how",
-	3: "log",
-	4: "progress",
-	5: "reason",
-	6: "state",
-	7: "step",
-	8: "version",
+var jsonFieldsNameOfSandboxAgentProvisionFeature = [13]string{
+	0:  "async",
+	1:  "endedAt",
+	2:  "error",
+	3:  "how",
+	4:  "log",
+	5:  "progress",
+	6:  "reason",
+	7:  "run",
+	8:  "startedAt",
+	9:  "state",
+	10: "step",
+	11: "stepStartedAt",
+	12: "version",
 }
 
 // Decode decodes SandboxAgentProvisionFeature from json.
@@ -7389,6 +7417,16 @@ func (s *SandboxAgentProvisionFeature) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"async\"")
+			}
+		case "endedAt":
+			if err := func() error {
+				s.EndedAt.Reset()
+				if err := s.EndedAt.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"endedAt\"")
 			}
 		case "error":
 			if err := func() error {
@@ -7440,8 +7478,28 @@ func (s *SandboxAgentProvisionFeature) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"reason\"")
 			}
+		case "run":
+			if err := func() error {
+				s.Run.Reset()
+				if err := s.Run.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"run\"")
+			}
+		case "startedAt":
+			if err := func() error {
+				s.StartedAt.Reset()
+				if err := s.StartedAt.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"startedAt\"")
+			}
 		case "state":
-			requiredBitSet[0] |= 1 << 6
+			requiredBitSet[1] |= 1 << 1
 			if err := func() error {
 				if err := s.State.Decode(d); err != nil {
 					return err
@@ -7459,6 +7517,16 @@ func (s *SandboxAgentProvisionFeature) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"step\"")
+			}
+		case "stepStartedAt":
+			if err := func() error {
+				s.StepStartedAt.Reset()
+				if err := s.StepStartedAt.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"stepStartedAt\"")
 			}
 		case "version":
 			if err := func() error {
@@ -7480,8 +7548,8 @@ func (s *SandboxAgentProvisionFeature) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [2]uint8{
-		0b01000000,
 		0b00000000,
+		0b00000010,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -7923,6 +7991,18 @@ func (s *SandboxAgentProvisionStatus) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.Run.Set {
+			e.FieldStart("run")
+			s.Run.Encode(e)
+		}
+	}
+	{
+		if s.RunStartedAt.Set {
+			e.FieldStart("runStartedAt")
+			s.RunStartedAt.Encode(e, json.EncodeDateTime)
+		}
+	}
+	{
 		e.FieldStart("state")
 		s.State.Encode(e)
 	}
@@ -7932,13 +8012,15 @@ func (s *SandboxAgentProvisionStatus) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSandboxAgentProvisionStatus = [6]string{
+var jsonFieldsNameOfSandboxAgentProvisionStatus = [8]string{
 	0: "error",
 	1: "features",
 	2: "ready",
 	3: "retry",
-	4: "state",
-	5: "updatedAt",
+	4: "run",
+	5: "runStartedAt",
+	6: "state",
+	7: "updatedAt",
 }
 
 // Decode decodes SandboxAgentProvisionStatus from json.
@@ -7992,8 +8074,28 @@ func (s *SandboxAgentProvisionStatus) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"retry\"")
 			}
+		case "run":
+			if err := func() error {
+				s.Run.Reset()
+				if err := s.Run.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"run\"")
+			}
+		case "runStartedAt":
+			if err := func() error {
+				s.RunStartedAt.Reset()
+				if err := s.RunStartedAt.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"runStartedAt\"")
+			}
 		case "state":
-			requiredBitSet[0] |= 1 << 4
+			requiredBitSet[0] |= 1 << 6
 			if err := func() error {
 				if err := s.State.Decode(d); err != nil {
 					return err
@@ -8003,7 +8105,7 @@ func (s *SandboxAgentProvisionStatus) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"state\"")
 			}
 		case "updatedAt":
-			requiredBitSet[0] |= 1 << 5
+			requiredBitSet[0] |= 1 << 7
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.UpdatedAt = v
@@ -8024,7 +8126,7 @@ func (s *SandboxAgentProvisionStatus) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [1]uint8{
-		0b00110110,
+		0b11000110,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
