@@ -12,6 +12,7 @@ package hostscope
 
 import (
 	"net"
+	"net/netip"
 	"slices"
 	"strings"
 	"unicode"
@@ -29,19 +30,42 @@ import (
 // Only a dot that ends a name goes: one after a letter, digit, `-` or `_`.
 // Anything else stays as written, so `.` never becomes the empty wildcard and
 // `*.` never becomes `*`.
+//
+// An IP literal is its address, written the one way netip writes it: an
+// IPv4 address in IPv6's mapped form (`::ffff:192.0.2.1`, `::ffff:c000:201`)
+// is the IPv4 address, as the proxy's dialer connects to it, and an IPv6
+// address is written as netip shortens it. A zone stays only on a link-scoped
+// address, the one kind a zone selects among: `fe80::1%eth0` and
+// `fe80::1%eth1` are different machines on different links, so a route to
+// one must not reach the other. On any other address the kernel ignores the
+// zone, so `2001:db8::1%x` is 2001:db8::1 and is read so. A route or scope
+// that read another spelling of one address as another host would be
+// stepped around by a request that wrote it so (#1621).
 func Normalize(host string) string {
 	host = strings.ToLower(strings.TrimSpace(host))
 	if trimmed, _, err := net.SplitHostPort(host); err == nil {
 		host = trimmed
-	} else if literal, ok := strings.CutPrefix(host, "["); ok && strings.HasSuffix(literal, "]") && net.ParseIP(strings.TrimSuffix(literal, "]")) != nil {
+	} else if literal, ok := strings.CutPrefix(host, "["); ok && strings.HasSuffix(literal, "]") && isAddr(strings.TrimSuffix(literal, "]")) {
 		// An IPv6 literal is bracketed only beside a port; without one it
 		// is the address, as SplitHostPort gives it when a port follows.
 		host = strings.TrimSuffix(literal, "]")
 	}
 	if name, ok := strings.CutSuffix(host, "."); ok && name != "" && endsLabel(name) {
-		return name
+		host = name
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		if !addr.IsLinkLocalUnicast() && !addr.IsLinkLocalMulticast() && !addr.IsInterfaceLocalMulticast() {
+			addr = addr.WithZone("")
+		}
+		return addr.String()
 	}
 	return host
+}
+
+func isAddr(s string) bool {
+	_, err := netip.ParseAddr(s)
+	return err == nil
 }
 
 // endsLabel reports whether name's last character can end a DNS label.
