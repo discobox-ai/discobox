@@ -84,6 +84,13 @@ type unitState struct {
 	RuntimePath string    `json:"runtimePath,omitempty"`
 }
 
+// member is a live process in a session, as it was when the session was
+// listed.
+type member struct {
+	pid      int
+	identity string
+}
+
 // NewSupervisor returns a supervisor that keeps its units in dir.
 func NewSupervisor(dir string) *Supervisor {
 	return &Supervisor{

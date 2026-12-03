@@ -45,6 +45,10 @@ func processIdentity(int) (string, error) { return "", errors.ErrUnsupported }
 
 func writeUnitState(int, unitState) error { return errors.ErrUnsupported }
 
+func sessionLeftovers(int, string) []member { return nil }
+
+func anyStillInSession(int, []member) bool { return false }
+
 func askSessionToStop(int, string, bool) error { return errors.ErrUnsupported }
 
 func endSession(int, string) error { return errors.ErrUnsupported }
