@@ -259,8 +259,9 @@ still to record its row, and only then closes the recorder, so a request in
 flight at shutdown is recorded, not dropped. A connection goproxy hijacks is
 served after net/http lets go of it: a MITM'd `CONNECT` on goproxy's own
 goroutine, which closes the connection when its last request is done; a
-passthrough tunnel in the handler, which writes its close row after closing the
-connection. So `httpProxy.serveConn` returns only once the handler has returned
+passthrough tunnel in the handler, which writes its close row once both its
+directions have ended (`Server.Close` closing the client ends them) and closes
+the connection after. So `httpProxy.serveConn` returns only once the handler has returned
 and the connection is closed (a plain request's upgrade, which goproxy leaves
 open, it closes itself). A row written when its body stream finishes (a
 response body, an upgraded stream) is counted from the stream's creation to its
@@ -270,6 +271,20 @@ An h2 stream's row that is written before its body (a refusal) is not counted,
 so one Close lands on mid-refusal can still be dropped. A request still waiting
 on its upstream holds `Close` until it ends or the 30s pass, as one not
 hijacked always has.
+
+Every close of a hijacked connection lingers, as net/http's closes of its own
+do (`servedConn.Close`): half-close (a TLS close_notify, a TCP FIN), read and
+discard what the client still sends until it ends its side or `upgradeLinger`
+passes, then close. Whatever took the connection over (a relayed upgrade, the
+MITM loop, a passthrough tunnel) can be done with it while the client is still
+sending: a WebSocket message refused from its header has the rest on its way.
+A socket closed with input unread is reset, and Windows then drops what the
+client had received and not yet read, the close frame included. What the
+linger reads is discarded, and nothing the client sends meanwhile reaches an
+origin unrecorded: an upgraded stream refuses it once its row is written
+(`upgradedResponseStream.Write`). A passthrough tunnel half-closes the client
+mid-tunnel through `servedConn.CloseWrite`, never `Close`, so it lingers only
+once both its directions have ended.
 
 Normal HTTP request and response bodies are streamed to disk spool files. SQLite
 stores only relative spool paths, byte counts, format names, metadata, redacted
