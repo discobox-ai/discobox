@@ -1,4 +1,4 @@
-package config
+package endpoint
 
 import (
 	"os"
@@ -10,9 +10,9 @@ import (
 const testVar = "DISCOBOX_ENV_FILE_TEST"
 
 // chdirWithEnvFile writes contents to name in a fresh directory and makes it the
-// working directory, since LoadEnvFile resolves its file relative to that. The
-// variable the file sets starts genuinely absent, the way it is in a fresh
-// server process; t.Setenv is only there to register the restore.
+// working directory, since LoadServerEnvFile resolves its file relative to
+// that. The variable the file sets starts genuinely absent, the way it is in a
+// fresh server process; t.Setenv is only there to register the restore.
 func chdirWithEnvFile(t *testing.T, name, contents string) {
 	t.Helper()
 
@@ -27,10 +27,10 @@ func chdirWithEnvFile(t *testing.T, name, contents string) {
 	}
 }
 
-func TestLoadEnvFileReadsDefaultFile(t *testing.T) {
-	chdirWithEnvFile(t, EnvFile, testVar+"=from-file\n")
+func TestLoadServerEnvFileReadsDefaultFile(t *testing.T) {
+	chdirWithEnvFile(t, ServerEnvFile, testVar+"=from-file\n")
 
-	LoadEnvFile()
+	LoadServerEnvFile()
 
 	if got := os.Getenv(testVar); got != "from-file" {
 		t.Fatalf("%s = %q, want %q", testVar, got, "from-file")
@@ -39,10 +39,10 @@ func TestLoadEnvFileReadsDefaultFile(t *testing.T) {
 
 // A stray .env is exactly what the default name exists to ignore: a hand-built
 // binary run from a source tree must not be reconfigured by it.
-func TestLoadEnvFileIgnoresDotEnv(t *testing.T) {
+func TestLoadServerEnvFileIgnoresDotEnv(t *testing.T) {
 	chdirWithEnvFile(t, ".env", testVar+"=from-dot-env\n")
 
-	LoadEnvFile()
+	LoadServerEnvFile()
 
 	if got, ok := os.LookupEnv(testVar); ok {
 		t.Fatalf("%s = %q, want unset", testVar, got)
@@ -50,22 +50,22 @@ func TestLoadEnvFileIgnoresDotEnv(t *testing.T) {
 }
 
 // How the development loop opts back in.
-func TestLoadEnvFileReadsNamedFile(t *testing.T) {
+func TestLoadServerEnvFileReadsNamedFile(t *testing.T) {
 	chdirWithEnvFile(t, ".env", testVar+"=from-dot-env\n")
-	t.Setenv(EnvFileVar, ".env")
+	t.Setenv(ServerEnvFileVar, ".env")
 
-	LoadEnvFile()
+	LoadServerEnvFile()
 
 	if got := os.Getenv(testVar); got != "from-dot-env" {
 		t.Fatalf("%s = %q, want %q", testVar, got, "from-dot-env")
 	}
 }
 
-func TestLoadEnvFileEmptyNameLoadsNothing(t *testing.T) {
-	chdirWithEnvFile(t, EnvFile, testVar+"=from-file\n")
-	t.Setenv(EnvFileVar, "")
+func TestLoadServerEnvFileEmptyNameLoadsNothing(t *testing.T) {
+	chdirWithEnvFile(t, ServerEnvFile, testVar+"=from-file\n")
+	t.Setenv(ServerEnvFileVar, "")
 
-	LoadEnvFile()
+	LoadServerEnvFile()
 
 	if got, ok := os.LookupEnv(testVar); ok {
 		t.Fatalf("%s = %q, want unset", testVar, got)
@@ -73,11 +73,11 @@ func TestLoadEnvFileEmptyNameLoadsNothing(t *testing.T) {
 }
 
 // The environment is the explicit setting; the file is the convenience.
-func TestLoadEnvFileDoesNotOverrideEnvironment(t *testing.T) {
-	chdirWithEnvFile(t, EnvFile, testVar+"=from-file\n")
+func TestLoadServerEnvFileDoesNotOverrideEnvironment(t *testing.T) {
+	chdirWithEnvFile(t, ServerEnvFile, testVar+"=from-file\n")
 	t.Setenv(testVar, "from-environment")
 
-	LoadEnvFile()
+	LoadServerEnvFile()
 
 	if got := os.Getenv(testVar); got != "from-environment" {
 		t.Fatalf("%s = %q, want %q", testVar, got, "from-environment")
@@ -85,8 +85,8 @@ func TestLoadEnvFileDoesNotOverrideEnvironment(t *testing.T) {
 }
 
 // A missing file is the common case and is not an error.
-func TestLoadEnvFileMissingFile(t *testing.T) {
+func TestLoadServerEnvFileMissingFile(t *testing.T) {
 	t.Chdir(t.TempDir())
 
-	LoadEnvFile()
+	LoadServerEnvFile()
 }

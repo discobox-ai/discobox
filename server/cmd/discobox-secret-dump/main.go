@@ -20,6 +20,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/discobox-ai/discobox/pkg/endpoint"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 
 	"github.com/discobox-ai/discobox/server/internal/config"
@@ -42,7 +43,7 @@ func run(ctx context.Context) error {
 		fmt.Fprintf(flag.CommandLine.Output(), "Usage: %s [--json] <secret-id>\n\n", os.Args[0])
 		fmt.Fprintln(flag.CommandLine.Output(),
 			"Prints a stored secret's decrypted value. Reads DATABASE_DSN and\n"+
-				"the encryption settings (and "+config.EnvFile+") the same way\n"+
+				"the encryption settings (and "+endpoint.ServerEnvFile+") the same way\n"+
 				"discobox-server does.\n"+
 				"The secret ID may be a full ID or a unique prefix.")
 		flag.PrintDefaults()
@@ -59,7 +60,7 @@ func run(ctx context.Context) error {
 
 	// Match discobox-server: pick up a local env file, then load config from
 	// the environment so the DSN and encryption key resolve identically.
-	config.LoadEnvFile()
+	endpoint.LoadServerEnvFile()
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
