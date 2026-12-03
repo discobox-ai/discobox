@@ -167,3 +167,28 @@ func TestFlag(t *testing.T) {
 		t.Fatalf("3d = %s, %v", d, given)
 	}
 }
+
+// Time left is said to the minute while there are minutes of it and to the
+// second in the last one, so a binding about to lapse never rounds to the zero
+// that Label says as forever; only one already at its expiry has none.
+func TestLeftKeepsTheLastMinuteInSeconds(t *testing.T) {
+	now := time.Date(2026, 11, 30, 14, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		left time.Duration
+		want time.Duration
+	}{
+		{20 * time.Second, 20 * time.Second},
+		{29*time.Second + 600*time.Millisecond, 30 * time.Second},
+		{30 * time.Second, 30 * time.Second},
+		{100 * time.Millisecond, time.Second},
+		{59*time.Second + 600*time.Millisecond, time.Minute},
+		{90*time.Second + time.Millisecond, 2 * time.Minute},
+		{time.Hour - 10*time.Second, time.Hour},
+		{0, 0},
+		{-time.Minute, 0},
+	} {
+		if got := Left(now.Add(tc.left), now); got != tc.want {
+			t.Errorf("Left with %v to go = %v, want %v", tc.left, got, tc.want)
+		}
+	}
+}

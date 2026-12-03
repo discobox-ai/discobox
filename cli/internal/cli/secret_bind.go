@@ -304,7 +304,7 @@ func bindingLastsText(expiresAt apiclientgen.OptDateTime, now time.Time) string 
 	if !ok || at.IsZero() {
 		return "never lapses"
 	}
-	left := at.Sub(now).Round(time.Minute)
+	left := lifetime.Left(at, now)
 	if left <= 0 {
 		return "has lapsed"
 	}
@@ -492,7 +492,10 @@ func writeBoundSecrets(w io.Writer, bound []apimodel.BoundSecret, names map[stri
 	for _, b := range bound {
 		lasts := "forever"
 		if at, ok := b.ExpiresAt.Get(); ok && !at.IsZero() {
-			lasts = lifetime.Label(at.Sub(now).Round(time.Minute)) + " left"
+			lasts = "lapsed"
+			if left := lifetime.Left(at, now); left > 0 {
+				lasts = lifetime.Label(left) + " left"
+			}
 		}
 		// The variable can be a discobox's own word — a child's binding takes
 		// it from the discobox that asked or delegated — so it is escaped as
