@@ -12,7 +12,7 @@ ARG HARNESS_METADATA
 # so the expansion does.
 LABEL io.discobox.image.v1="${HARNESS_METADATA:?HARNESS_METADATA build argument is required: pass --build-arg HARNESS_METADATA=\"\$(jq -c . harness/claude-code/image.json)\"}"
 COPY harness/claude-code/agent.conf harness/claude-code/check-cli.sh harness/claude-code/check-launcher.sh harness/claude-code/install-cli.sh harness/claude-code/launch.sh harness/claude-code/managed-settings.json harness/claude-code/provision.yaml /features/claude-code/
-COPY harness/claude-code/capture.sh harness/claude-code/image.json /features/claude-code/
+COPY harness/claude-code/capture.sh harness/claude-code/image.json harness/claude-code/restart.sh /features/claude-code/
 COPY harness/claude-code/claude-code-normalize.cjs /features/claude-code/
 # The exporter is owned by this harness; the generic platform has no JS runtime.
 COPY harness/capture/runtime.cjs harness/capture/settings.cjs harness/capture/settings-LICENSE.txt /features/claude-code/harness-capture/
