@@ -193,7 +193,12 @@ func (a *App) newTrustRequestApproveCommand() *cobra.Command {
 }
 
 func (a *App) newTrustRequestDenyCommand() *cobra.Command {
-	return &cobra.Command{Use: "deny REQUEST_ID", Short: "Deny a trust request", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	var message denyMessageFlags
+	cmd := &cobra.Command{Use: "deny REQUEST_ID", Short: "Deny a trust request", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		body, err := message.body(cmd)
+		if err != nil {
+			return err
+		}
 		client, err := a.apiClient()
 		if err != nil {
 			return err
@@ -206,7 +211,7 @@ func (a *App) newTrustRequestDenyCommand() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		res, err := client.DenyTrustRequest(cmd.Context(), apiclientgen.DenyTrustRequestParams{ProjectId: projectID, RequestId: requestID})
+		res, err := client.DenyTrustRequest(cmd.Context(), body, apiclientgen.DenyTrustRequestParams{ProjectId: projectID, RequestId: requestID})
 		if err != nil {
 			return err
 		}
@@ -214,8 +219,11 @@ func (a *App) newTrustRequestDenyCommand() *cobra.Command {
 			return err
 		}
 		fmt.Fprintf(cmd.OutOrStdout(), "%s denied\n", requestID)
+		warnUnlessDenyMessageKept(cmd, client, projectID, deniedTrustRequest, requestID, body)
 		return nil
 	}}
+	message.add(cmd)
+	return cmd
 }
 
 // parseTrustPin reads a pin as `discobox trust request get` prints it.
@@ -290,6 +298,12 @@ func (a *App) writeTrustRequest(cmd *cobra.Command, request *apimodel.HostTrustR
 	fmt.Fprintf(tw, "STATUS\t%s\n", request.Status)
 	if trustID := request.TrustId.Or(""); trustID != "" {
 		fmt.Fprintf(tw, "TRUST\t%s\n", trustID)
+	}
+	if decidedBy := request.DecidedBy.Or(""); decidedBy != "" {
+		fmt.Fprintf(tw, "DECIDED BY\t%s\n", terminalSafe(decidedBy))
+	}
+	if message := request.Message.Or(""); message != "" {
+		fmt.Fprintf(tw, "MESSAGE\t%s\n", terminalSafe(message))
 	}
 	if justification := request.Justification.Or(""); justification != "" {
 		fmt.Fprintf(tw, "WHY\t%s\n", justification)

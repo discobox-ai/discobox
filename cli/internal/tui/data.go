@@ -2616,9 +2616,10 @@ type DataSource interface {
 	// itself.
 	ApproveCredentialRequest(ctx context.Context, server string, approval Approval) error
 
-	// DenyCredentialRequest answers a request no. It is a complete answer, not
-	// a dismissal: the asking agent is waiting on one.
-	DenyCredentialRequest(ctx context.Context, server, requestID string) error
+	// DenyCredentialRequest answers a request no, with the person's message to
+	// the box that asked, empty for none. It is a complete answer, not a
+	// dismissal: the asking agent is waiting on one.
+	DenyCredentialRequest(ctx context.Context, server, requestID, message string) error
 
 	// RefreshSecret writes a new value for a token, answering its refresh
 	// request: running the renewal's command here for it, or sending the value
@@ -2630,12 +2631,23 @@ type DataSource interface {
 
 	// ApproveTrustRequest answers a trust request yes, pinning the chosen
 	// certificate for the asking discobox alone (ADR 0149).
-	DecideAdoptionRequest(ctx context.Context, server, requestID string, approve bool) error
-	DecideAPIAccessRequest(ctx context.Context, server, requestID string, approve bool) error
 	ApproveTrustRequest(ctx context.Context, server string, approval TrustApproval) error
 
-	// DenyTrustRequest answers a trust request no.
-	DenyTrustRequest(ctx context.Context, server, requestID string) error
+	// DenyTrustRequest answers a trust request no, with the person's message
+	// to the box that asked, empty for none.
+	DenyTrustRequest(ctx context.Context, server, requestID, message string) error
+
+	// ApproveAdoptionRequest lets the asking box lead the child it named;
+	// DenyAdoptionRequest refuses it, with the person's message, empty for
+	// none.
+	ApproveAdoptionRequest(ctx context.Context, server, requestID string) error
+	DenyAdoptionRequest(ctx context.Context, server, requestID, message string) error
+
+	// ApproveAPIAccessRequest turns on the asking box's discobox API access;
+	// DenyAPIAccessRequest refuses it, with the person's message, empty for
+	// none.
+	ApproveAPIAccessRequest(ctx context.Context, server, requestID string) error
+	DenyAPIAccessRequest(ctx context.Context, server, requestID, message string) error
 }
 
 // routes is every route a credential request asks for, its use part's then
@@ -2701,3 +2713,14 @@ type BindingDecision struct {
 	// one took, and that secret's name (ADR 26-11-19-927 §8).
 	SecretName, ReplacedID, ReplacedSecret string
 }
+
+// ErrDenyMessageNotKept is what a deny with a message answers when the request
+// was denied but the server did not keep the message: one from before denial
+// messages, whose deny routes take no body. The denial stands; the box was
+// told only that it was denied.
+var ErrDenyMessageNotKept = errors.New("the server did not keep the message (it predates denial messages), so the box was told only that it was denied")
+
+// ErrDenyMessageUnconfirmed is what a deny with a message answers when the
+// request was denied but reading it back to check the message failed. The
+// denial stands; whether the box got the message is not known.
+var ErrDenyMessageUnconfirmed = errors.New("the request could not be read back to check that the message was kept")

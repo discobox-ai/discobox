@@ -925,6 +925,9 @@ func (a *App) writeSecretRequest(cmd *cobra.Command, request *apimodel.SecretReq
 	if decidedBy, ok := request.DecidedBy.Get(); ok && decidedBy != "" {
 		fmt.Fprintf(tw, "DECIDED BY\t%s\n", decidedBy)
 	}
+	if message := request.Message.Or(""); message != "" {
+		fmt.Fprintf(tw, "MESSAGE\t%s\n", terminalSafe(message))
+	}
 	fmt.Fprintf(tw, "CREATED\t%s\n", formatTime(request.CreatedAt))
 	fmt.Fprintf(tw, "UPDATED\t%s\n", formatTime(request.UpdatedAt))
 	return tw.Flush()

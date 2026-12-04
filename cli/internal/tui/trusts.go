@@ -55,7 +55,7 @@ func (m *Model) askAboutTrust(req CredentialRequest) tea.Cmd {
 	var d *dialog
 	d = approvalDialog("Trust "+req.Host+"?", f, func(*form) tea.Cmd {
 		if d.formActions[d.formActionAt].key == "deny" {
-			return m.denyCredential(req)
+			return m.denyCredential(req, "")
 		}
 		index, err := strconv.Atoi(f.chosen("pin"))
 		if err != nil || index < 0 || index >= len(options) {
@@ -65,6 +65,7 @@ func (m *Model) askAboutTrust(req CredentialRequest) tea.Cmd {
 		seconds, _ := strconv.ParseInt(f.chosen("duration"), 10, 64)
 		return m.finishTrustApproval(trustAnswer{req: req, pin: options[index].pin, ttl: time.Duration(seconds) * time.Second})
 	})
+	m.offerDenyWithMessage(d, req)
 	d.refreshSections = func() {
 		index, _ := strconv.Atoi(f.chosen("pin"))
 		if index < 0 || index >= len(options) {

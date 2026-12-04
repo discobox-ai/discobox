@@ -605,7 +605,7 @@ func (m *Model) routesEdited(msg routesEditedMsg) tea.Cmd {
 // credential. Every part denied denies the request instead.
 func (m *Model) partsAnswered(req CredentialRequest, ans requestAnswer) tea.Cmd {
 	if ans.use != PartApprove && ans.delegate != PartApprove {
-		return m.denyCredential(req)
+		return m.denyCredential(req, "")
 	}
 	if ans.fresh {
 		return m.reviewNewCredential(req, ans)

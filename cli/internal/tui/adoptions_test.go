@@ -87,7 +87,11 @@ func TestAdoptionDecisionFromInbox(t *testing.T) {
 			if got := fmt.Sprint(ds.adoptionDecisions); got != fmt.Sprintf("[adopt_1=%t]", tc.approve) {
 				t.Fatalf("decisions = %s", got)
 			}
-			if !slices.Contains(ds.onServer, "DecideAdoptionRequest@alpha") {
+			call := "ApproveAdoptionRequest@alpha"
+			if !tc.approve {
+				call = "DenyAdoptionRequest@alpha"
+			}
+			if !slices.Contains(ds.onServer, call) {
 				t.Fatalf("server calls = %v", ds.onServer)
 			}
 			if m.dialog != nil || len(ds.requests) != 0 {

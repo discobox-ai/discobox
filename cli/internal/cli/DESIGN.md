@@ -206,6 +206,21 @@ historical decisions; `approve/deny` answer them as a person. The console uses
 the same resources through its approval inbox. Approval enables the existing
 setting until a person turns it off in Settings.
 
+## Denying with a message
+
+Every deny command (`secret request deny`, `trust request deny`, `api-access
+deny`) takes `-m/--message` or `--message-file FILE` (`-` for stdin), one or
+the other (`denyMessageFlags`): the person's words to the box that asked, sent
+as the deny route's optional body, and no body without one
+([ADR 26-12-04-993](../../../docs/adr/26-12-04-993-a-denial-carries-the-persons-message-to-the-box-that-asked.md)).
+A server from before denial messages ignores the body and denies all the
+same, so a deny that sent one reads the request back
+(`checkDenyMessageKept`): the command warns, and the console says so in
+place of the usual report, when the message was not kept. `get` shows a
+denial's message beside who decided. A box waiting with
+`api-access request` or `adopt` exits with the message in its error
+(`deniedError`), escaped as a box's text is.
+
 ## Server startup warnings
 
 The local-server launch health handshake carries `health.Status.Warnings`

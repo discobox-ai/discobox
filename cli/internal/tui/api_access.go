@@ -17,7 +17,13 @@ func approvalDialog(title string, f *form, submit func(*form) tea.Cmd) *dialog {
 }
 func (m *Model) askAboutAPIAccess(req CredentialRequest) tea.Cmd {
 	var d *dialog
-	d = approvalDialog("Allow discobox API access?", newForm(), func(*form) tea.Cmd { return m.answerAPIAccess(req, d.formActions[d.formActionAt].key == "accept") })
+	d = approvalDialog("Allow discobox API access?", newForm(), func(*form) tea.Cmd {
+		if d.formActions[d.formActionAt].key == "accept" {
+			return m.approveAPIAccess(req)
+		}
+		return m.denyCredential(req, "")
+	})
+	m.offerDenyWithMessage(d, req)
 	d.sections = []section{
 		{fields: []field{{label: "Box", value: req.SandboxID, tone: toneAccent}, {label: "Reason (box's words)", value: req.Justification}}},
 		{label: "Project access", fields: []field{{label: "Discovery", value: "List boxes and watch project events"}, {label: "Create", value: "Launch boxes within its allowed egress, using project harness configs and their credentials"}}},
@@ -30,9 +36,9 @@ func (m *Model) askAboutAPIAccess(req CredentialRequest) tea.Cmd {
 	m.dialog = d
 	return nil
 }
-func (m *Model) answerAPIAccess(req CredentialRequest, approve bool) tea.Cmd {
-	m.dialog = statusDialog("API access request", "answering…")
+func (m *Model) approveAPIAccess(req CredentialRequest) tea.Cmd {
+	m.dialog = statusDialog("API access request", "approving…")
 	return func() tea.Msg {
-		return credentialAnsweredMsg{request: req, approved: approve, err: m.ds.DecideAPIAccessRequest(m.ctx, req.Server, req.ID, approve)}
+		return credentialAnsweredMsg{request: req, approved: true, err: m.ds.ApproveAPIAccessRequest(m.ctx, req.Server, req.ID)}
 	}
 }
