@@ -295,6 +295,9 @@ func (h *Handler) ListSandboxCredentials(ctx context.Context, params serverapi.L
 		}
 		for _, grant := range credential.Grants {
 			held := apimodel.SandboxCredentialGrant{BindingId: grant.BindingID, Hosts: grant.Hosts}
+			if grant.BindingRevision != "" {
+				held.BindingRevision = serverapi.NewOptString(grant.BindingRevision)
+			}
 			if held.Hosts == nil {
 				held.Hosts = []string{}
 			}
@@ -378,15 +381,15 @@ func agentCredentialRequestStatus(req *model.SecretRequest, bindings services.Re
 		Status:    serverapi.SandboxCredentialRequestStatusStatus(services.AgentCredentialRequestStatus(req, bindings)),
 	}
 	if req.Use.Asked {
-		resp.SetUse(serverapi.NewOptSandboxCredentialRequestPartStatus(agentCredentialPartStatus(req, req.Use, bindings.Use, secret)))
+		resp.SetUse(serverapi.NewOptSandboxCredentialRequestPartStatus(agentCredentialPartStatus(req, req.Use, bindings.Use, bindings.UseRevision, secret)))
 	}
 	if req.Delegate.Asked {
-		resp.SetDelegate(serverapi.NewOptSandboxCredentialRequestPartStatus(agentCredentialPartStatus(req, req.Delegate, bindings.Delegate, secret)))
+		resp.SetDelegate(serverapi.NewOptSandboxCredentialRequestPartStatus(agentCredentialPartStatus(req, req.Delegate, bindings.Delegate, "", secret)))
 	}
 	return resp
 }
 
-func agentCredentialPartStatus(req *model.SecretRequest, part model.SecretRequestPart, binding *model.SecretBinding, secret *model.Secret) apimodel.SandboxCredentialRequestPartStatus {
+func agentCredentialPartStatus(req *model.SecretRequest, part model.SecretRequestPart, binding *model.SecretBinding, revision string, secret *model.Secret) apimodel.SandboxCredentialRequestPartStatus {
 	status := apimodel.SandboxCredentialRequestPartStatus{
 		Status: serverapi.SandboxCredentialRequestPartStatusStatus(services.AgentCredentialPartStatus(part, binding)),
 	}
@@ -409,6 +412,13 @@ func agentCredentialPartStatus(req *model.SecretRequest, part model.SecretReques
 	status.SetHosts(hosts)
 	if binding.Use && binding.EnvName != "" {
 		status.SetEnvVar(serverapi.NewOptString(binding.EnvName))
+	}
+	// What the pool looks for in what its proxy holds before it tells the
+	// sandbox the part is delivered (ADR 26-12-04-514 §2), when the service
+	// names a revision to it.
+	if binding.Use && revision != "" {
+		status.SetBindingId(serverapi.NewOptString(binding.ID))
+		status.SetBindingRevision(serverapi.NewOptString(revision))
 	}
 	if binding.Use && binding.Raw != "" {
 		status.SetRaw(serverapi.NewOptSandboxCredentialRequestPartStatusRaw(serverapi.SandboxCredentialRequestPartStatusRaw(binding.Raw)))

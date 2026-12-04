@@ -4463,6 +4463,9 @@ components:
                 adds:
                     description: An addition, stacking on the binding that delivers the variable
                     type: boolean
+                bindingRevision:
+                    description: The binding's revision. The pool reports the credential as delivered in the sandbox only once its proxy holds every grant at its revision.
+                    type: string
                 expiresAt:
                     description: When the grant lapses; empty never
                     format: date-time
@@ -4600,6 +4603,12 @@ components:
                     enum:
                         - env
                         - file
+                    type: string
+                bindingId:
+                    description: Once the use part is granted, the binding that delivers it. With bindingRevision, what the pool looks for in what its proxy holds before it reports the part as delivered in the sandbox.
+                    type: string
+                bindingRevision:
+                    description: Once the use part is granted, the binding's revision.
                     type: string
                 grantedAs:
                     description: "Once the use part is granted, how: add, an addition beside what the sandbox held in envVar, which stays as it was; replace, its whole use of the credential, in place of what it held. It may differ from what was asked."
@@ -6922,6 +6931,9 @@ components:
                     type: boolean
                 sentinelGenerations:
                     description: "The agent takes each sentinel's value generation as sentinelGenerations, and its proxy drops a value it holds of another (#1022). Declared on every report; an agent from before generations sends none, and is sent none."
+                    type: boolean
+                sentinelGrantMarks:
+                    description: "The agent takes each sentinel grant's binding and revision, and reports a granted credential as delivered only once its proxy holds that binding at that revision. Declared on every report; an agent from before it sends none, and is sent grants without them."
                     type: boolean
                 sentinelGrants:
                     description: The agent holds each sentinel to grants, any one of which may allow a request, each with its own expiry, and takes them as sentinelGrants. Declared on every report; an agent from before grants sends none, and is sent each sentinel's first grant's route lists as sentinelRoutes.

@@ -256,7 +256,7 @@ func TestCredentialsEndpointIdentifiesTheSandboxByItsCertificate(t *testing.T) {
 
 	listener := listenLocal(t)
 	go func() {
-		_ = serveCredentialsOn(ctx, testLogger(), listener, bundle, newControlPlaneCredentials(root, testProjectID, testPoolID), root.ProxySecretsFile(testProjectID, testPoolID), nil, nil)
+		_ = serveCredentialsOn(ctx, testLogger(), listener, bundle, newControlPlaneCredentials(root, testProjectID, testPoolID), root.ProxySecretsFile(testProjectID, testPoolID), nil, nil, nil)
 	}()
 
 	client := agentcreds.NewClient("https://"+listener.Addr().String(), agentcreds.WithHTTPClient(mtlsClient(t, bundle, material)))
@@ -286,7 +286,7 @@ func TestCredentialsEndpointRefusesAnUnknownCertificate(t *testing.T) {
 	}
 	listener := listenLocal(t)
 	go func() {
-		_ = serveCredentialsOn(ctx, testLogger(), listener, bundle, newControlPlaneCredentials(root, testProjectID, testPoolID), root.ProxySecretsFile(testProjectID, testPoolID), nil, nil)
+		_ = serveCredentialsOn(ctx, testLogger(), listener, bundle, newControlPlaneCredentials(root, testProjectID, testPoolID), root.ProxySecretsFile(testProjectID, testPoolID), nil, nil, nil)
 	}()
 
 	// A client that trusts the server but presents nothing of its own.

@@ -365,6 +365,13 @@ type StatusRequest struct {
 	// before sends none, and is sent its body routes without them, which it
 	// would read as routes it cannot hold.
 	SentinelFormPlaces bool `json:"sentinelFormPlaces"`
+	// SentinelGrantMarks declares that this agent takes each sentinel
+	// grant's binding and revision, and its credentials broker reports a
+	// granted credential as delivered only once its proxy holds that binding
+	// at that revision (ADR 26-12-04-514 §2). Always true from an agent that
+	// has them; one from before sends none, and is sent grants without them,
+	// which its decoder would refuse.
+	SentinelGrantMarks bool `json:"sentinelGrantMarks"`
 	// FirstReport marks the one report this agent process sends at start,
 	// before it serves; its heartbeats leave it out. A server upgrading the
 	// pool counts a marked report received after it recorded the agent's

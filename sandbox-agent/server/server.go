@@ -820,7 +820,7 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 			logger.Debug("sandbox agent hook collector stopped", "error", err)
 		}
 	}()
-	go serveCredentials(ctx, logger, cfg.CredentialsBridgePath, cfg.RawSecrets)
+	go serveCredentials(ctx, logger, cfg.CredentialsBridgePath, credentials.Box{SecretEnv: cfg.SecretEnv, Raw: cfg.RawSecrets})
 	// The sources converge on the document the intake holds: the one it
 	// restored at start, here, and each one delivered after, from the
 	// handler (ADR 0126 §4).
@@ -889,20 +889,20 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 //
 // The raw secrets are asked for over the same relay (ADR 26-10-27-840 §3),
 // from when it is up until ctx ends; the relay's endpoint does not serve them.
-func serveCredentials(ctx context.Context, logger *slog.Logger, bridgePath string, raw *rawsecrets.Holder) {
+func serveCredentials(ctx context.Context, logger *slog.Logger, bridgePath string, box credentials.Box) {
 	if bridgePath == "" {
 		bridgePath = credentials.DefaultBridgeConfigPath
 	}
 	if err := sourcesready.Wait(ctx, bridgePath, logger); err != nil {
 		return
 	}
-	relay, err := credentials.New(bridgePath)
+	relay, err := credentials.New(bridgePath, box)
 	if err != nil {
 		logger.Info("sandbox credentials endpoint not started", "reason", err)
 		return
 	}
-	if raw != nil {
-		go raw.Run(ctx, relay.RawSecrets)
+	if box.Raw != nil {
+		go box.Raw.Run(ctx, relay.RawSecrets)
 	}
 	if err := credentials.Serve(ctx, logger, relay, ""); err != nil && !errors.Is(err, context.Canceled) {
 		logger.Warn("sandbox credentials endpoint stopped", "error", err)
