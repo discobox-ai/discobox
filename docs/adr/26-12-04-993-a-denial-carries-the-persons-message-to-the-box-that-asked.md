@@ -139,6 +139,10 @@ listings below.
 - The deny routes' body is new API surface, and the protocol's two status
   objects gain a field: an older `discobox-access` ignores it, so a denial
   reads as it did.
+- An older server ignores the body and still denies, answering 204, so the
+  message is lost with nothing said. A CLI or console that sent one reads the
+  request back after the denial and, when the message is not on it, tells the
+  person the box was told only that it was denied. The denial stands.
 - An agent can be steered by what a person writes. That is the point, and it
   is the person's word: only a person, or a box answering for its own child,
   can deny a request.
