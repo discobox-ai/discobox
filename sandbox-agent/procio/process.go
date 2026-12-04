@@ -85,7 +85,7 @@ func Start(opts Options) (*Process, error) {
 }
 
 func startTTY(cmd *exec.Cmd, winsize *pty.Winsize) (*Process, error) {
-	tty, err := pty.StartWithSize(cmd, winsize)
+	tty, err := startTerminal(cmd, winsize)
 	if err != nil {
 		return nil, err
 	}
