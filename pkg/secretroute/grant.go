@@ -25,6 +25,13 @@ type Grant struct {
 	// (ADR 26-11-03-329 §1), so what it sends a pool that predates grants
 	// leaves it out. It never travels: a pool decides no differently by it.
 	Adds bool `json:"-"`
+	// Binding and Revision mark the grant as one binding's at one revision
+	// (ADR 26-12-04-514 §2): what a pool's credentials broker looks for in
+	// what its proxy has applied before it reports that binding's grant as
+	// delivered. Neither decides anything about a request. Empty from a
+	// control plane that sends none, and on a grant no binding stands for.
+	Binding  string `json:"binding,omitempty"`
+	Revision string `json:"revision,omitempty"`
 }
 
 // Live reports whether the grant stands at now.

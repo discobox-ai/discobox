@@ -121,9 +121,15 @@ func (r *SentinelReconciler) ScanDirty(context.Context) ([]string, error) {
 }
 
 // sameGrant reports whether two grants hold a sentinel alike: the same route
-// lists and the same expiry.
+// lists and the same expiry, marked with the same binding at the same
+// revision. A binding written again with nothing else changed is a change
+// too: its grant is reported delivered only once the pool holds it at its
+// new revision (ADR 26-12-04-514 §2), so it has to be sent.
 func sameGrant(a, b secretroute.Grant) bool {
 	if (a.ExpiresAt == nil) != (b.ExpiresAt == nil) || (a.ExpiresAt != nil && !a.ExpiresAt.Equal(*b.ExpiresAt)) {
+		return false
+	}
+	if a.Binding != b.Binding || a.Revision != b.Revision {
 		return false
 	}
 	return slices.EqualFunc(a.Lists, b.Lists, model.SameRoutes)

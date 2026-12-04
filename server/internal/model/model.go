@@ -834,7 +834,14 @@ type Pool struct {
 	// without them: it would hold a route naming one as one it cannot read,
 	// dropping it or, blocked, refusing the list it is in, and it swaps
 	// nothing in a form, so leaving form places out only narrows.
-	SentinelFormPlaces    bool    `gorm:"column:sentinel_form_places;not null;default:false" json:"-"`
+	SentinelFormPlaces bool `gorm:"column:sentinel_form_places;not null;default:false" json:"-"`
+	// SentinelGrantMarks is whether the pool's agent takes each sentinel
+	// grant's binding and revision, and reports a granted credential as
+	// delivered only once its proxy holds that binding at that revision (ADR
+	// 26-12-04-514 §2), declared on every status report. A pool whose agent
+	// has not declared it is sent grants without them: its decoder refuses a
+	// field it does not know.
+	SentinelGrantMarks    bool    `gorm:"column:sentinel_grant_marks;not null;default:false" json:"-"`
 	PublicKey             string  `gorm:"column:public_key;type:text" json:"publicKey,omitempty" doc:"Pool agent public key"`
 	KeyType               string  `gorm:"column:key_type;type:text;default:'ed25519'" json:"keyType,omitempty" doc:"Pool agent key type"`
 	Ready                 bool    `gorm:"column:ready;not null;default:false" json:"ready" doc:"Whether the pool host is alive and healthy"`
@@ -2267,6 +2274,12 @@ type SecretBinding struct {
 	CreatedBy string     `gorm:"column:created_by;not null;type:text;default:''" json:"createdBy,omitempty" doc:"Principal that made the binding"`
 	CreatedAt time.Time  `json:"createdAt" doc:"Creation timestamp" format:"date-time"`
 	UpdatedAt time.Time  `json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
+	// Revision advances on every write that moves updated_at, in the
+	// statement itself (store.UpdateSecretBinding). It, not updated_at, is
+	// the binding's generation: a coarse clock (Windows) gives two writes in
+	// one tick the same timestamp, and a grant marked with it would read as
+	// delivered at the older routes.
+	Revision int64 `gorm:"column:revision;not null;default:1" json:"-"`
 
 	Project *Project `gorm:"foreignKey:ProjectID" json:"-"`
 }
@@ -2281,6 +2294,13 @@ func (b *SecretBinding) BeforeCreate(_ *gorm.DB) error {
 		}
 	}
 	return nil
+}
+
+// RevisionMark is the binding's revision as a grant is marked with it (ADR
+// 26-12-04-514 §2): what the pool is sent, and what a request's status and the
+// listing name, each read from the stored row.
+func (b *SecretBinding) RevisionMark() string {
+	return strconv.FormatInt(b.Revision, 10)
 }
 
 // Live reports whether the binding stands at now: present and unexpired. A

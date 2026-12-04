@@ -41997,6 +41997,12 @@ func (s *SandboxCredentialGrant) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.BindingRevision.Set {
+			e.FieldStart("bindingRevision")
+			s.BindingRevision.Encode(e)
+		}
+	}
+	{
 		if s.ExpiresAt.Set {
 			e.FieldStart("expiresAt")
 			s.ExpiresAt.Encode(e, json.EncodeDateTime)
@@ -42012,11 +42018,12 @@ func (s *SandboxCredentialGrant) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSandboxCredentialGrant = [4]string{
+var jsonFieldsNameOfSandboxCredentialGrant = [5]string{
 	0: "bindingId",
 	1: "adds",
-	2: "expiresAt",
-	3: "hosts",
+	2: "bindingRevision",
+	3: "expiresAt",
+	4: "hosts",
 }
 
 // Decode decodes SandboxCredentialGrant from json.
@@ -42050,6 +42057,16 @@ func (s *SandboxCredentialGrant) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"adds\"")
 			}
+		case "bindingRevision":
+			if err := func() error {
+				s.BindingRevision.Reset()
+				if err := s.BindingRevision.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"bindingRevision\"")
+			}
 		case "expiresAt":
 			if err := func() error {
 				s.ExpiresAt.Reset()
@@ -42061,7 +42078,7 @@ func (s *SandboxCredentialGrant) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"expiresAt\"")
 			}
 		case "hosts":
-			requiredBitSet[0] |= 1 << 3
+			requiredBitSet[0] |= 1 << 4
 			if err := func() error {
 				s.Hosts = make([]string, 0)
 				if err := d.Arr(func(d *jx.Decoder) error {
@@ -42090,7 +42107,7 @@ func (s *SandboxCredentialGrant) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [1]uint8{
-		0b00001001,
+		0b00010001,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -42739,6 +42756,18 @@ func (s *SandboxCredentialRequestPartStatus) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.BindingId.Set {
+			e.FieldStart("bindingId")
+			s.BindingId.Encode(e)
+		}
+	}
+	{
+		if s.BindingRevision.Set {
+			e.FieldStart("bindingRevision")
+			s.BindingRevision.Encode(e)
+		}
+	}
+	{
 		if s.GrantedAs.Set {
 			e.FieldStart("grantedAs")
 			s.GrantedAs.Encode(e)
@@ -42750,14 +42779,16 @@ func (s *SandboxCredentialRequestPartStatus) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSandboxCredentialRequestPartStatus = [7]string{
+var jsonFieldsNameOfSandboxCredentialRequestPartStatus = [9]string{
 	0: "envVar",
 	1: "expiresAt",
 	2: "hosts",
 	3: "name",
 	4: "raw",
-	5: "grantedAs",
-	6: "status",
+	5: "bindingId",
+	6: "bindingRevision",
+	7: "grantedAs",
+	8: "status",
 }
 
 // Decode decodes SandboxCredentialRequestPartStatus from json.
@@ -42765,7 +42796,7 @@ func (s *SandboxCredentialRequestPartStatus) Decode(d *jx.Decoder) error {
 	if s == nil {
 		return errors.New("invalid: unable to decode SandboxCredentialRequestPartStatus to nil")
 	}
-	var requiredBitSet [1]uint8
+	var requiredBitSet [2]uint8
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
@@ -42828,6 +42859,26 @@ func (s *SandboxCredentialRequestPartStatus) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"raw\"")
 			}
+		case "bindingId":
+			if err := func() error {
+				s.BindingId.Reset()
+				if err := s.BindingId.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"bindingId\"")
+			}
+		case "bindingRevision":
+			if err := func() error {
+				s.BindingRevision.Reset()
+				if err := s.BindingRevision.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"bindingRevision\"")
+			}
 		case "grantedAs":
 			if err := func() error {
 				s.GrantedAs.Reset()
@@ -42839,7 +42890,7 @@ func (s *SandboxCredentialRequestPartStatus) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"grantedAs\"")
 			}
 		case "status":
-			requiredBitSet[0] |= 1 << 6
+			requiredBitSet[1] |= 1 << 0
 			if err := func() error {
 				if err := s.Status.Decode(d); err != nil {
 					return err
@@ -42857,8 +42908,9 @@ func (s *SandboxCredentialRequestPartStatus) Decode(d *jx.Decoder) error {
 	}
 	// Validate required fields.
 	var failures []validate.FieldError
-	for i, mask := range [1]uint8{
-		0b01000000,
+	for i, mask := range [2]uint8{
+		0b00000000,
+		0b00000001,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -60821,6 +60873,12 @@ func (s *UpdatePoolStatusBody) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.SentinelGrantMarks.Set {
+			e.FieldStart("sentinelGrantMarks")
+			s.SentinelGrantMarks.Encode(e)
+		}
+	}
+	{
 		if s.SentinelGrants.Set {
 			e.FieldStart("sentinelGrants")
 			s.SentinelGrants.Encode(e)
@@ -60840,7 +60898,7 @@ func (s *UpdatePoolStatusBody) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfUpdatePoolStatusBody = [19]string{
+var jsonFieldsNameOfUpdatePoolStatusBody = [20]string{
 	0:  "$schema",
 	1:  "availableCpuVcpus",
 	2:  "availableMemoryBytes",
@@ -60857,9 +60915,10 @@ var jsonFieldsNameOfUpdatePoolStatusBody = [19]string{
 	13: "sentinelFormPlaces",
 	14: "secretMetadata",
 	15: "sentinelGenerations",
-	16: "sentinelGrants",
-	17: "sourceDefaultBranch",
-	18: "poolSyncListAge",
+	16: "sentinelGrantMarks",
+	17: "sentinelGrants",
+	18: "sourceDefaultBranch",
+	19: "poolSyncListAge",
 }
 
 // Decode decodes UpdatePoolStatusBody from json.
@@ -61043,6 +61102,16 @@ func (s *UpdatePoolStatusBody) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"sentinelGenerations\"")
+			}
+		case "sentinelGrantMarks":
+			if err := func() error {
+				s.SentinelGrantMarks.Reset()
+				if err := s.SentinelGrantMarks.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"sentinelGrantMarks\"")
 			}
 		case "sentinelGrants":
 			if err := func() error {
