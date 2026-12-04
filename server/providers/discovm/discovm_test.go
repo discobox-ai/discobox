@@ -136,21 +136,21 @@ func TestFakePoolMachineLifecycle(t *testing.T) {
 		t.Fatalf("OpenLogs() read %q from %q (%v), want the last two lines of the machine's log", text, logs.Source, err)
 	}
 
-	console, err := provider.OpenConsole(ctx, instance, pool, sandbox.ConsoleOptions{Rows: 24, Cols: 80})
+	if _, err := provider.OpenConsole(ctx, instance, pool, sandbox.ConsoleOptions{}); err == nil {
+		t.Fatal("OpenConsole() with no command opened one; the console has no interactive shell")
+	}
+	console, err := provider.OpenConsole(ctx, instance, pool, sandbox.ConsoleOptions{Command: []string{"sh", "-c", "echo console-$((40+2)); exit 3"}})
 	if err != nil {
 		t.Fatalf("OpenConsole() error = %v", err)
 	}
 	defer console.Close()
-	if _, err := io.WriteString(console, "echo console-$((40+2)); exit 3\n"); err != nil {
-		t.Fatal(err)
-	}
 	if text := readToEnd(t, console); !strings.Contains(text, "console-42") {
 		t.Fatalf("console printed %q, want console-42", text)
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if code, err := console.Wait(waitCtx); err != nil || code != 3 {
-		t.Fatalf("console Wait() = %d, %v, want the shell's exit 3", code, err)
+		t.Fatalf("console Wait() = %d, %v, want the command's exit 3", code, err)
 	}
 
 	if err := provider.RemovePool(ctx, nil, nil, instance, pool); err != nil {
@@ -200,6 +200,42 @@ func TestPoolConsoleCommand(t *testing.T) {
 	}
 	if code, err := console.Wait(ctx); err != nil || code != 37 {
 		t.Fatalf("Wait=%d %v", code, err)
+	}
+}
+
+// disco-vm's exec delivers no signal, so a console command is ended by the
+// signals that end one, with the status a shell gives a process killed by it,
+// and any other signal is refused.
+func TestPoolConsoleCommandEndsOnInterrupt(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	r, _ := newFakePool(t, "fake")
+	pool := &model.Pool{ID: "pool-signal", ProjectID: "project-1"}
+	t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+	if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); err != nil {
+		t.Fatal(err)
+	}
+	console, err := r.OpenConsole(ctx, nil, pool, sandbox.ConsoleOptions{Command: []string{"sh", "-c", "echo started; exec sleep 60"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer console.Close()
+	go func() { _, _ = io.Copy(io.Discard, console.Stderr()) }()
+	started := make([]byte, len("started\n"))
+	if _, err := io.ReadFull(console, started); err != nil {
+		t.Fatal(err)
+	}
+	if err := console.Signal(ctx, "TSTP"); err == nil {
+		t.Fatal("Signal(TSTP) was taken; the machine cannot deliver it")
+	}
+	if err := console.Signal(ctx, "INT"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadAll(console); err != nil {
+		t.Fatalf("output after the interrupt: %v, want its end", err)
+	}
+	if code, err := console.Wait(ctx); err != nil || code != 130 {
+		t.Fatalf("Wait() = %d, %v, want 130", code, err)
 	}
 }
 
@@ -285,7 +321,7 @@ func TestFakePoolWithoutAMachineHasNoConsoleOrLog(t *testing.T) {
 	r := openRuntime(t, fakeConfig(t))
 	r.host = fakePoolMachine(r.engine, "")
 	pool := &model.Pool{ID: "pool-3"}
-	if _, err := r.OpenConsole(context.Background(), nil, pool, sandbox.ConsoleOptions{}); !errors.Is(err, errNoPoolMachine) {
+	if _, err := r.OpenConsole(context.Background(), nil, pool, sandbox.ConsoleOptions{Command: []string{"true"}}); !errors.Is(err, errNoPoolMachine) {
 		t.Fatalf("OpenConsole() error = %v, want not found", err)
 	}
 	if _, err := r.OpenLogs(context.Background(), nil, pool, sandbox.PoolLogOptions{}); !errors.Is(err, errNoPoolMachine) {

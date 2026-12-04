@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -67,8 +66,10 @@ func TestConsoleHostConfigSharesTheHost(t *testing.T) {
 
 // The console runs the pool image but not the pool agent: the image's
 // entrypoint and healthcheck belong to the agent, and a console that inherited
-// them would run an agent instead of a shell.
-func TestConsoleConfigRunsAShellNotTheAgent(t *testing.T) {
+// them would run an agent instead of the operator's command. It has no
+// terminal: the command's stdin is a pipe, closed once, and its output keeps
+// stdout and stderr apart.
+func TestConsoleConfigRunsTheCommandNotTheAgent(t *testing.T) {
 	engine := newTestEngine(t, Config{SandboxBaseImage: "pool-image"})
 	config := engine.consoleConfig(&model.SandboxProviderInstance{ID: "provider-1"}, testConsolePool(), "pool-image")
 
@@ -78,14 +79,11 @@ func TestConsoleConfigRunsAShellNotTheAgent(t *testing.T) {
 	if len(config.Entrypoint) != 0 {
 		t.Fatalf("entrypoint = %#v, want cleared", config.Entrypoint)
 	}
-	if len(config.Cmd) == 0 || config.Cmd[0] != consoleShell {
-		t.Fatalf("cmd = %#v", config.Cmd)
-	}
 	if config.Healthcheck == nil || len(config.Healthcheck.Test) != 1 || config.Healthcheck.Test[0] != "NONE" {
 		t.Fatalf("healthcheck = %#v", config.Healthcheck)
 	}
-	if !config.Tty || !config.OpenStdin {
-		t.Fatalf("tty = %v, openStdin = %v", config.Tty, config.OpenStdin)
+	if config.Tty || !config.OpenStdin || !config.StdinOnce {
+		t.Fatalf("tty = %v, openStdin = %v, stdinOnce = %v", config.Tty, config.OpenStdin, config.StdinOnce)
 	}
 	if config.WorkingDir != consoleHostRoot {
 		t.Fatalf("workingDir = %q", config.WorkingDir)
@@ -106,47 +104,10 @@ func TestConsoleLabelsAreNotPoolAgentLabels(t *testing.T) {
 		labels[agentcontainers.LabelProject] != "project-1" || labels[LabelProviderInstanceID] != "provider-1" {
 		t.Fatalf("console labels = %v", labels)
 	}
-	if labels[LabelConsoleConfig] != strconv.Itoa(consoleConfigLayoutVersion) {
-		t.Fatalf("console config revision = %q", labels[LabelConsoleConfig])
-	}
 }
 
-// An existing console is reused, except when it was built from another image or
-// an older console layout: reattaching to a console with the previous
-// namespaces or mounts would silently give an operator the wrong host view.
-func TestShouldReplaceConsoleContainer(t *testing.T) {
-	engine := newTestEngine(t, Config{SandboxBaseImage: "pool-image"})
-	current := strconv.Itoa(consoleConfigLayoutVersion)
-
-	for name, testCase := range map[string]struct {
-		config *container.Config
-		want   bool
-	}{
-		"matching":    {config: &container.Config{Image: "pool-image", Labels: map[string]string{LabelConsoleConfig: current}}, want: false},
-		"other image": {config: &container.Config{Image: "old-image", Labels: map[string]string{LabelConsoleConfig: current}}, want: true},
-		"old layout":  {config: &container.Config{Image: "pool-image", Labels: map[string]string{LabelConsoleConfig: "0"}}, want: true},
-		"no labels":   {config: &container.Config{Image: "pool-image"}, want: true},
-		"no config":   {config: nil, want: true},
-	} {
-		if got := engine.shouldReplaceConsoleContainer(container.InspectResponse{Config: testCase.config}, "pool-image"); got != testCase.want {
-			t.Fatalf("%s: shouldReplaceConsoleContainer = %v, want %v", name, got, testCase.want)
-		}
-	}
-}
-
-// The console is a second container on the same daemon as the pool it belongs
-// to, so its name must not collide with the pool runtime's.
-func TestConsoleContainerNameIsDistinct(t *testing.T) {
-	if ConsoleContainerName("pool-1") == ContainerName("pool-1") {
-		t.Fatal("console and pool container names collide")
-	}
-	if got := ConsoleContainerName("pool/1"); got != "discobox-console-pool-1" {
-		t.Fatalf("console container name = %q", got)
-	}
-}
-
-// unansweredAttachDaemon is a Docker daemon whose console container is current
-// and running, and which takes every attach's connection and never answers it.
+// unansweredAttachDaemon is a Docker daemon that creates a console command's
+// container, and takes every attach's connection and never answers it.
 func unansweredAttachDaemon(t *testing.T, cancel context.CancelFunc) (*client.Client, <-chan error) {
 	t.Helper()
 	released := make(chan error, 1)
@@ -170,16 +131,9 @@ func unansweredAttachDaemon(t *testing.T, cancel context.CancelFunc) (*client.Cl
 		case strings.HasSuffix(path, "/containers/create"):
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{"Id": "command-1"})
-		case strings.Contains(path, "/containers/") && strings.HasSuffix(path, "/json"):
+		case strings.Contains(path, "/images/") && strings.HasSuffix(path, "/json"):
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"Id":    "console-1",
-				"State": map[string]any{"Running": true},
-				"Config": map[string]any{
-					"Image":  "worker-image",
-					"Labels": map[string]string{LabelConsoleConfig: strconv.Itoa(consoleConfigLayoutVersion)},
-				},
-			})
+			_ = json.NewEncoder(w).Encode(map[string]any{"Id": "sha256:worker-image"})
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
@@ -192,45 +146,42 @@ func unansweredAttachDaemon(t *testing.T, cancel context.CancelFunc) (*client.Cl
 	return cli, released
 }
 
-// A daemon that takes a console's attach and never answers it does not hold
-// the console past its context, for the persistent console or a command.
+// A daemon that takes a console command's attach and never answers it does
+// not hold the command past its context.
 func TestConsoleAttachEndsWithItsContextWhenNeverAnswered(t *testing.T) {
-	for name, opts := range map[string]sandbox.ConsoleOptions{
-		"console": {TTY: true, Rows: 24, Cols: 80},
-		"command": {Command: []string{"true"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			engine := newTestEngine(t, Config{})
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			cli, released := unansweredAttachDaemon(t, cancel)
-			lease := NewDockerClientLease(cli, DaemonElsewhere, func() {})
-			done := make(chan error, 1)
-			go func() {
-				var err error
-				if len(opts.Command) > 0 {
-					_, err = engine.runConsoleCommand(ctx, lease, &model.SandboxProviderInstance{ID: "provider-1"}, testConsolePool(), opts)
-				} else {
-					_, err = engine.attachConsole(ctx, lease, &model.SandboxProviderInstance{ID: "provider-1"}, testConsolePool(), opts)
-				}
-				done <- err
-			}()
-			select {
-			case err := <-done:
-				if !errors.Is(err, context.Canceled) {
-					t.Fatalf("console attach = %v, want context.Canceled", err)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("console attach did not return within 5s")
-			}
-			select {
-			case err := <-released:
-				if err != nil {
-					t.Errorf("reading attach connection: %v", err)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("client did not close the attach connection")
-			}
-		})
+	engine := newTestEngine(t, Config{})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	cli, released := unansweredAttachDaemon(t, cancel)
+	lease := NewDockerClientLease(cli, DaemonElsewhere, func() {})
+	done := make(chan error, 1)
+	go func() {
+		_, err := engine.runConsoleCommand(ctx, lease, &model.SandboxProviderInstance{ID: "provider-1"}, testConsolePool(), sandbox.ConsoleOptions{Command: []string{"true"}})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("console attach = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("console attach did not return within 5s")
+	}
+	select {
+	case err := <-released:
+		if err != nil {
+			t.Errorf("reading attach connection: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("client did not close the attach connection")
+	}
+}
+
+// A console with no command is refused before the host's daemon is reached:
+// there is no interactive shell to attach to.
+func TestOpenConsoleRefusesNoCommand(t *testing.T) {
+	engine := newTestEngine(t, Config{})
+	if _, err := engine.OpenConsole(t.Context(), nil, testConsolePool(), sandbox.ConsoleOptions{}); err == nil {
+		t.Fatal("OpenConsole with no command succeeded")
 	}
 }
