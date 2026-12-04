@@ -1,0 +1,9 @@
+on station76, the primary server of our discobox client, can we look at the servers database for sqlite and determine the table sizes. I want to see how much data is in there
+
+---
+
+how do the table indexes look? are they good?
+
+---
+
+no, just file them as issues
