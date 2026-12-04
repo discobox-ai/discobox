@@ -15,7 +15,7 @@ func screenRuntime(t *testing.T, rows, cols uint16) *Runtime {
 	t.Helper()
 	done := make(chan struct{})
 	t.Cleanup(func() { close(done) })
-	r := New("test", done, nil)
+	r := New("test", done, nil, nil)
 	_, tty := screenPipe(t)
 	r.EnableScreen(rows, cols, DefaultScrollbackLines, tty)
 	return r
@@ -60,7 +60,7 @@ func TestScreenTextScrollback(t *testing.T) {
 func TestTerminalOperationsNeedAScreen(t *testing.T) {
 	done := make(chan struct{})
 	defer close(done)
-	r := New("test", done, nil)
+	r := New("test", done, nil, nil)
 	if _, err := r.ScreenText(0); !errors.Is(err, ErrNoScreen) {
 		t.Fatalf("screen text err = %v, want ErrNoScreen", err)
 	}

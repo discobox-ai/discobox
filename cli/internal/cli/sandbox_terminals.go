@@ -282,7 +282,9 @@ func (a *App) writeSandboxTerminal(cmd *cobra.Command, terminal *apimodel.Sandbo
 		return nil
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), terminal)
+		// A box writes these records, its program's restart command among
+		// them: escaped, as every view of what a box wrote is.
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), terminal)
 	}
 	return a.writeSandboxTerminals(cmd, []apimodel.SandboxExec{*terminal}, terminal.ObservedAt.Or(time.Time{}))
 }
@@ -290,14 +292,14 @@ func (a *App) writeSandboxTerminal(cmd *cobra.Command, terminal *apimodel.Sandbo
 func (a *App) writeSandboxTerminals(cmd *cobra.Command, terminals []apimodel.SandboxExec, observedAt time.Time) error {
 	terminals = sortedByRecency(terminals, func(t apimodel.SandboxExec) time.Time { return t.CreatedAt })
 	if a.quiet {
-		return writeResourceIDs(cmd.OutOrStdout(), terminals, func(t apimodel.SandboxExec) string { return t.ID })
+		return writeResourceIDs(cmd.OutOrStdout(), terminals, func(t apimodel.SandboxExec) string { return terminalSafe(t.ID) })
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), storedAnswerJSON("terminals", terminals, observedAt))
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), storedAnswerJSON("terminals", terminals, observedAt))
 	}
 	defer noteStoredAnswer(cmd, observedAt)
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tAGENT\tSTATUS\tPID\tEXIT\tWORKDIR\tCOMMAND\tCREATED")
+	fmt.Fprintln(tw, "ID\tAGENT\tSTATUS\tPID\tEXIT\tWORKDIR\tCOMMAND\tRESTART\tCREATED")
 	for _, terminal := range terminals {
 		pid := ""
 		if value, ok := terminal.Pid.Get(); ok {
@@ -315,14 +317,22 @@ func (a *App) writeSandboxTerminals(cmd *cobra.Command, terminals []apimodel.San
 		if len(terminal.StartupCommand) > 0 {
 			command = terminal.StartupCommand
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			terminal.ID,
-			terminal.CurrentHarnessId.Or(terminal.HarnessId.Or("")),
-			terminal.Status,
+		// What the program registered as its restart (OSC 7577), which a
+		// start of this terminal runs in place of the harness's resume. Every
+		// cell is the box's answer, its IDs included, so escaped.
+		restart := "-"
+		if len(terminal.RestartCommand) > 0 {
+			restart = truncateTableValue(terminalSafe(strings.Join(terminal.RestartCommand, " ")), 80)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			terminalSafe(terminal.ID),
+			terminalSafe(terminal.CurrentHarnessId.Or(terminal.HarnessId.Or(""))),
+			terminalSafe(string(terminal.Status)),
 			pid,
 			exitCode,
-			truncateTableValue(terminal.Workdir, 36),
-			truncateTableValue(strings.Join(command, " "), 48),
+			truncateTableValue(terminalSafe(terminal.Workdir), 36),
+			truncateTableValue(terminalSafe(strings.Join(command, " ")), 48),
+			restart,
 			formatTime(terminal.CreatedAt),
 		)
 	}
