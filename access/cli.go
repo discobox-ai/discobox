@@ -249,7 +249,10 @@ func usage(w io.Writer) {
   %[1]s wait [--json] [--timeout 1h] request|trust REQUEST_ID
       Wait for an existing credential or trust request by ID without creating
       another. Flags precede the kind and ID. A request with any part denied
-      exits 1, though a part granted is delivered; a wait that runs out with
+      exits 1, though a part granted is delivered; a denial may carry a
+      message from whoever denied it (why, and what to do instead), printed
+      under the status and as "message" in --json: act on it rather than
+      asking again the same way; a wait that runs out with
       the request still pending prints it pending and exits 3 (wait again
       on the same ID). A failed poll does not end the wait.
 

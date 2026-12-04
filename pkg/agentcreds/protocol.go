@@ -294,10 +294,12 @@ const (
 // RequestStatus is what request and its poll both answer with. Status is
 // pending until a person answers; then granted when any part was, denied
 // when none was. Use and Delegate report each part the request has (ADR
-// 26-11-02-022 §4).
+// 26-11-02-022 §4). Message is, on a denial, what whoever denied it said:
+// why, and what to do instead (ADR 26-12-04-993).
 type RequestStatus struct {
 	RequestID string      `json:"requestId"`
 	Status    string      `json:"status"`
+	Message   string      `json:"message,omitempty"`
 	Use       *PartStatus `json:"use,omitempty"`
 	Delegate  *PartStatus `json:"delegate,omitempty"`
 }

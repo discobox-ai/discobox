@@ -134,6 +134,7 @@ func (out *emitter) trustStatus(status agentcreds.TrustRequestStatus) int {
 		if status.Reason != "" {
 			fmt.Fprintf(w, "  %s\n", status.Reason)
 		}
+		writeDenialMessage(w, status.Message)
 		for i, cert := range status.ObservedChain {
 			fmt.Fprintf(w, "  [%d] %s\n      issuer %s, valid %s to %s\n      sha256 %s\n",
 				i, cert.Subject, cert.Issuer, cert.NotBefore.Format(time.DateOnly), cert.NotAfter.Format(time.DateOnly), cert.SHA256)

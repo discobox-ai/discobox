@@ -362,6 +362,16 @@ binding of that credential; the protocol is the same either way. Discobox
 reports an approval whose binding has since been removed as `denied`, and a
 request id that is not the calling sandbox's own as `not_found`.
 
+A denied request may carry `message`: what whoever denied it said with the
+denial, in plain text — why, and what to do instead. It is absent when they
+said nothing, and on a status that is not `denied`:
+
+```json
+{ "requestId": "req_1a2b…", "status": "denied",
+  "message": "too wide: ask for read-only on discobox-ai/vm only",
+  "use": { "status": "denied" } }
+```
+
 Blocking is the client's job (`--wait` on the CLI), built on this poll. There is
 no long-poll and no synchronous request primitive.
 
@@ -416,7 +426,8 @@ GET /v1/trusts/requests/{requestId}
   "pin": { "kind": "ca", "sha256": "…" } }
 ```
 
-`status` is `pending`, `granted`, `denied`, or `unneeded`. Each certificate in
+`status` is `pending`, `granted`, `denied`, or `unneeded`. A denied trust
+request may carry `message`, as a denied credential request does. Each certificate in
 `observedChain` carries `subject`, `issuer`, `dnsNames`, `ips`, `notBefore`,
 `notAfter`, `sha256` (of the DER, what a `ca` pin names), `spkiSha256` (of the
 public key, what a `leaf-spki` pin names), `isCA`, `selfSigned`, and `pem`.
