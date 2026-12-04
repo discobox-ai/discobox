@@ -119,6 +119,7 @@ type createCredentialRequestDoc struct {
 type credentialRequestStatusDoc struct {
 	RequestID string                          `json:"requestId"`
 	Status    string                          `json:"status"`
+	Message   string                          `json:"message,omitempty"`
 	Use       *credentialRequestPartStatusDoc `json:"use,omitempty"`
 	Delegate  *credentialRequestPartStatusDoc `json:"delegate,omitempty"`
 }
@@ -381,6 +382,7 @@ func (d credentialRequestStatusDoc) protocol() agentcreds.RequestStatus {
 	return agentcreds.RequestStatus{
 		RequestID: d.RequestID,
 		Status:    d.Status,
+		Message:   d.Message,
 		Use:       d.Use.protocol(agentcreds.PurposeUse),
 		Delegate:  d.Delegate.protocol(agentcreds.PurposeDelegate),
 	}

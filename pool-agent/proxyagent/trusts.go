@@ -190,6 +190,7 @@ type trustRequestStatusDoc struct {
 	RequestID string       `json:"requestId"`
 	Status    string       `json:"status"`
 	Host      string       `json:"host"`
+	Message   string       `json:"message,omitempty"`
 	Pin       *trustPinDoc `json:"pin,omitempty"`
 }
 
@@ -203,7 +204,7 @@ func (d hostTrustDoc) proxyTrust() proxy.HostTrust {
 }
 
 func (d trustRequestStatusDoc) protocol() agentcreds.TrustRequestStatus {
-	status := agentcreds.TrustRequestStatus{RequestID: d.RequestID, Status: d.Status, Host: d.Host}
+	status := agentcreds.TrustRequestStatus{RequestID: d.RequestID, Status: d.Status, Host: d.Host, Message: d.Message}
 	if d.Pin != nil {
 		status.Pin = &agentcreds.Pin{Kind: d.Pin.Kind, SHA256: d.Pin.SHA256}
 	}

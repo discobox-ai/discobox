@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"unicode"
 
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
 )
@@ -101,4 +102,25 @@ type progressBody struct {
 	RequestID string `json:"requestId"`
 	Waiting   bool   `json:"waiting"`
 	Message   string `json:"message"`
+}
+
+// writeDenialMessage prints what whoever denied a request said with the
+// denial (ADR 26-12-04-993), indented under the status, one line of it to a
+// line. The service accepts only plain text, newline and tab its only control
+// characters; any other is dropped here all the same, since the terminal is
+// the agent's, not the service's.
+func writeDenialMessage(w io.Writer, message string) {
+	if message == "" {
+		return
+	}
+	fmt.Fprintln(w, "  denied with this message, from whoever denied it (read it, and do what it says instead of asking again the same way):")
+	for _, line := range strings.Split(message, "\n") {
+		line = strings.Map(func(r rune) rune {
+			if r != '\t' && unicode.IsControl(r) {
+				return -1
+			}
+			return r
+		}, line)
+		fmt.Fprintf(w, "    %s\n", line)
+	}
 }
