@@ -13,7 +13,8 @@ import (
 // Docker does for a container sandbox (sandboxHostname). So the placement
 // names the machine for its sandbox, as a container sandbox is named, and
 // gives that name an /etc/hosts entry, so `sudo` and anything else that
-// resolves its own hostname finds it.
+// resolves its own hostname finds it. The machine is not restarted onto its
+// first placement, so the placement names the running machine as well.
 func TestMachineSandboxIsNamedForItsSandbox(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
@@ -58,5 +59,13 @@ func TestMachineSandboxIsNamedForItsSandbox(t *testing.T) {
 	}
 	if !resolves {
 		t.Errorf("machine's /etc/hosts = %q, want an entry for %q", hosts, want)
+	}
+	// The machine is not restarted onto its first placement, so the boot it
+	// is in takes the name too.
+	f.driver.mu.Lock()
+	running := f.driver.hostnames["sbx-1"]
+	f.driver.mu.Unlock()
+	if running != want {
+		t.Errorf("machine's running hostname = %q, want the sandbox's name %q", running, want)
 	}
 }

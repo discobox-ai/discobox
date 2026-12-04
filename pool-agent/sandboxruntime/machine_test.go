@@ -1400,6 +1400,10 @@ type agentDriver struct {
 	// pathStopped is the machines whose agent's path unit is stopped: by the
 	// pool's stop, until an apply or a boot starts it again.
 	pathStopped map[string]bool
+	// hostnames is the name each machine's running kernel was given
+	// (setHostnameScript): the fake's commands run on the host, whose name
+	// is never the machine's to set.
+	hostnames map[string]string
 	// inPlaceFailures is how many applies in place to fail, as one cut short
 	// part way through its mounts fails.
 	inPlaceFailures atomic.Int32
@@ -1677,6 +1681,15 @@ func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machi
 		m.driver.record(m.inst.Name, "stop agent")
 		m.driver.setPathStopped(m.inst.Name, true)
 		m.driver.agents.stop(m.inst.Name)
+		return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"true"}})
+	}
+	if len(req.Argv) == 5 && req.Argv[2] == setHostnameScript {
+		m.driver.mu.Lock()
+		if m.driver.hostnames == nil {
+			m.driver.hostnames = map[string]string{}
+		}
+		m.driver.hostnames[m.inst.Name] = req.Argv[4]
+		m.driver.mu.Unlock()
 		return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"true"}})
 	}
 	if slices.Equal(req.Argv, mountsInPlaceCommand) {
