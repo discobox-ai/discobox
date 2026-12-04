@@ -48,6 +48,11 @@ const (
 	// runtimeConfigTokenTTL bounds a pool-signed token. Each call signs its
 	// own, so it only has to outlive one request.
 	runtimeConfigTokenTTL = 5 * time.Minute
+	// poolTokenClockSkew is how far a pool-signed token's issued-at and
+	// not-before are backdated: the sandbox agent that checks it may run on
+	// another machine's clock (an archil or VM sandbox), and a clock that
+	// trails the pool's by up to this much still takes it.
+	poolTokenClockSkew = time.Minute
 	// runtimeConfigCallTimeout bounds one delivery, which includes the sandbox
 	// starting the units the material it carries feeds.
 	runtimeConfigCallTimeout = 2 * time.Minute
@@ -492,8 +497,13 @@ func (r *sandboxCore) poolToken(sandboxID, scope string) (string, error) {
 	now := time.Now().UTC()
 	token := paseto.NewToken()
 	token.SetAudience(sandboxAgentAudience)
-	token.SetIssuedAt(now)
-	token.SetNotBefore(now.Add(-time.Minute))
+	// Both backdated: the sandbox agent checks both as "not in the future"
+	// (paseto's ValidAt), so backdating only the not-before tolerates no skew
+	// at all. A sandbox whose clock trailed the pool's by a fraction of a
+	// second refused a token issued in the second after its own, which is
+	// how an archil box's create failed reading its project layer (#2067).
+	token.SetIssuedAt(now.Add(-poolTokenClockSkew))
+	token.SetNotBefore(now.Add(-poolTokenClockSkew))
 	token.SetExpiration(now.Add(runtimeConfigTokenTTL))
 	token.SetString("project_id", r.projectID)
 	token.SetString("pool_id", r.poolID)

@@ -18,6 +18,13 @@ Global review expectations:
   runs that commit's `release.yml`, so the docs say the check rests on who can
   push tags.
 
+- A PASETO token checked on a clock other than its signer's (a VM, archil or
+  sandbox guest checking the pool's, the control plane checking a guest's)
+  backdates IssuedAt and NotBefore both, by a named skew. Backdating
+  NotBefore alone tolerates no skew: paseto's ValidAt rejects a token issued
+  after the verifier's now. It has been fixed four times: `pkg/poolauth`,
+  `server/internal/auth/poolagent`, `proxy/control_auth.go`, and the pool's
+  sandbox-agent tokens (`poolToken`, #2067).
 - Keep changes scoped to the package responsibility.
 - A new shared root-module package goes under `pkg/`, not at the repository
   root; the root holds only components and `internal` (`DESIGN.md`, root module
