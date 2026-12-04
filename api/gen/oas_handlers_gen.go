@@ -6574,6 +6574,21 @@ func (s *Server) handleDenyAPIAccessRequestRequest(args [2]string, argsEscaped b
 	}
 
 	var rawBody []byte
+	request, rawBody, close, err := s.decodeDenyAPIAccessRequestRequest(r)
+	if err != nil {
+		err = &ogenerrors.DecodeRequestError{
+			OperationContext: opErrContext,
+			Err:              err,
+		}
+		defer recordError("DecodeRequest", err)
+		s.cfg.ErrorHandler(ctx, w, r, err)
+		return
+	}
+	defer func() {
+		if err := close(); err != nil {
+			recordError("CloseRequest", err)
+		}
+	}()
 
 	var response DenyAPIAccessRequestRes
 	if m := s.cfg.Middleware; m != nil {
@@ -6582,7 +6597,7 @@ func (s *Server) handleDenyAPIAccessRequestRequest(args [2]string, argsEscaped b
 			OperationName:    DenyAPIAccessRequestOperation,
 			OperationSummary: "",
 			OperationID:      "deny-api-access-request",
-			Body:             nil,
+			Body:             request,
 			RawBody:          rawBody,
 			Params: middleware.Parameters{
 				{
@@ -6598,7 +6613,7 @@ func (s *Server) handleDenyAPIAccessRequestRequest(args [2]string, argsEscaped b
 		}
 
 		type (
-			Request  = struct{}
+			Request  = OptDenyRequestBody
 			Params   = DenyAPIAccessRequestParams
 			Response = DenyAPIAccessRequestRes
 		)
@@ -6611,12 +6626,12 @@ func (s *Server) handleDenyAPIAccessRequestRequest(args [2]string, argsEscaped b
 			mreq,
 			unpackDenyAPIAccessRequestParams,
 			func(ctx context.Context, request Request, params Params) (response Response, err error) {
-				response, err = s.h.DenyAPIAccessRequest(ctx, params)
+				response, err = s.h.DenyAPIAccessRequest(ctx, request, params)
 				return response, err
 			},
 		)
 	} else {
-		response, err = s.h.DenyAPIAccessRequest(ctx, params)
+		response, err = s.h.DenyAPIAccessRequest(ctx, request, params)
 	}
 	if err != nil {
 		defer recordError("Internal", err)
@@ -6719,6 +6734,21 @@ func (s *Server) handleDenyAdoptionRequestRequest(args [2]string, argsEscaped bo
 	}
 
 	var rawBody []byte
+	request, rawBody, close, err := s.decodeDenyAdoptionRequestRequest(r)
+	if err != nil {
+		err = &ogenerrors.DecodeRequestError{
+			OperationContext: opErrContext,
+			Err:              err,
+		}
+		defer recordError("DecodeRequest", err)
+		s.cfg.ErrorHandler(ctx, w, r, err)
+		return
+	}
+	defer func() {
+		if err := close(); err != nil {
+			recordError("CloseRequest", err)
+		}
+	}()
 
 	var response DenyAdoptionRequestRes
 	if m := s.cfg.Middleware; m != nil {
@@ -6727,7 +6757,7 @@ func (s *Server) handleDenyAdoptionRequestRequest(args [2]string, argsEscaped bo
 			OperationName:    DenyAdoptionRequestOperation,
 			OperationSummary: "",
 			OperationID:      "deny-adoption-request",
-			Body:             nil,
+			Body:             request,
 			RawBody:          rawBody,
 			Params: middleware.Parameters{
 				{
@@ -6743,7 +6773,7 @@ func (s *Server) handleDenyAdoptionRequestRequest(args [2]string, argsEscaped bo
 		}
 
 		type (
-			Request  = struct{}
+			Request  = OptDenyRequestBody
 			Params   = DenyAdoptionRequestParams
 			Response = DenyAdoptionRequestRes
 		)
@@ -6756,12 +6786,12 @@ func (s *Server) handleDenyAdoptionRequestRequest(args [2]string, argsEscaped bo
 			mreq,
 			unpackDenyAdoptionRequestParams,
 			func(ctx context.Context, request Request, params Params) (response Response, err error) {
-				response, err = s.h.DenyAdoptionRequest(ctx, params)
+				response, err = s.h.DenyAdoptionRequest(ctx, request, params)
 				return response, err
 			},
 		)
 	} else {
-		response, err = s.h.DenyAdoptionRequest(ctx, params)
+		response, err = s.h.DenyAdoptionRequest(ctx, request, params)
 	}
 	if err != nil {
 		defer recordError("Internal", err)
@@ -6866,6 +6896,21 @@ func (s *Server) handleDenySecretRequestRequest(args [2]string, argsEscaped bool
 	}
 
 	var rawBody []byte
+	request, rawBody, close, err := s.decodeDenySecretRequestRequest(r)
+	if err != nil {
+		err = &ogenerrors.DecodeRequestError{
+			OperationContext: opErrContext,
+			Err:              err,
+		}
+		defer recordError("DecodeRequest", err)
+		s.cfg.ErrorHandler(ctx, w, r, err)
+		return
+	}
+	defer func() {
+		if err := close(); err != nil {
+			recordError("CloseRequest", err)
+		}
+	}()
 
 	var response DenySecretRequestRes
 	if m := s.cfg.Middleware; m != nil {
@@ -6874,7 +6919,7 @@ func (s *Server) handleDenySecretRequestRequest(args [2]string, argsEscaped bool
 			OperationName:    DenySecretRequestOperation,
 			OperationSummary: "Deny a secret request",
 			OperationID:      "deny-secret-request",
-			Body:             nil,
+			Body:             request,
 			RawBody:          rawBody,
 			Params: middleware.Parameters{
 				{
@@ -6890,7 +6935,7 @@ func (s *Server) handleDenySecretRequestRequest(args [2]string, argsEscaped bool
 		}
 
 		type (
-			Request  = struct{}
+			Request  = OptDenyRequestBody
 			Params   = DenySecretRequestParams
 			Response = DenySecretRequestRes
 		)
@@ -6903,12 +6948,12 @@ func (s *Server) handleDenySecretRequestRequest(args [2]string, argsEscaped bool
 			mreq,
 			unpackDenySecretRequestParams,
 			func(ctx context.Context, request Request, params Params) (response Response, err error) {
-				response, err = s.h.DenySecretRequest(ctx, params)
+				response, err = s.h.DenySecretRequest(ctx, request, params)
 				return response, err
 			},
 		)
 	} else {
-		response, err = s.h.DenySecretRequest(ctx, params)
+		response, err = s.h.DenySecretRequest(ctx, request, params)
 	}
 	if err != nil {
 		defer recordError("Internal", err)
@@ -7013,6 +7058,21 @@ func (s *Server) handleDenyTrustRequestRequest(args [2]string, argsEscaped bool,
 	}
 
 	var rawBody []byte
+	request, rawBody, close, err := s.decodeDenyTrustRequestRequest(r)
+	if err != nil {
+		err = &ogenerrors.DecodeRequestError{
+			OperationContext: opErrContext,
+			Err:              err,
+		}
+		defer recordError("DecodeRequest", err)
+		s.cfg.ErrorHandler(ctx, w, r, err)
+		return
+	}
+	defer func() {
+		if err := close(); err != nil {
+			recordError("CloseRequest", err)
+		}
+	}()
 
 	var response DenyTrustRequestRes
 	if m := s.cfg.Middleware; m != nil {
@@ -7021,7 +7081,7 @@ func (s *Server) handleDenyTrustRequestRequest(args [2]string, argsEscaped bool,
 			OperationName:    DenyTrustRequestOperation,
 			OperationSummary: "Deny a host trust request",
 			OperationID:      "deny-trust-request",
-			Body:             nil,
+			Body:             request,
 			RawBody:          rawBody,
 			Params: middleware.Parameters{
 				{
@@ -7037,7 +7097,7 @@ func (s *Server) handleDenyTrustRequestRequest(args [2]string, argsEscaped bool,
 		}
 
 		type (
-			Request  = struct{}
+			Request  = OptDenyRequestBody
 			Params   = DenyTrustRequestParams
 			Response = DenyTrustRequestRes
 		)
@@ -7050,12 +7110,12 @@ func (s *Server) handleDenyTrustRequestRequest(args [2]string, argsEscaped bool,
 			mreq,
 			unpackDenyTrustRequestParams,
 			func(ctx context.Context, request Request, params Params) (response Response, err error) {
-				response, err = s.h.DenyTrustRequest(ctx, params)
+				response, err = s.h.DenyTrustRequest(ctx, request, params)
 				return response, err
 			},
 		)
 	} else {
-		response, err = s.h.DenyTrustRequest(ctx, params)
+		response, err = s.h.DenyTrustRequest(ctx, request, params)
 	}
 	if err != nil {
 		defer recordError("Internal", err)

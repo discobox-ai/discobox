@@ -90,8 +90,13 @@ type HostTrustRequest struct {
 	SuppliedCA *ObservedCertificate `gorm:"column:supplied_ca;type:text;serializer:json" json:"suppliedCA,omitempty" doc:"A CA the agent offered, which the observed chain verifies against"`
 	Status     string               `gorm:"column:status;not null;type:text;default:'pending'" json:"status" doc:"Request status" enum:"pending,approved,denied"`
 	TrustID    string               `gorm:"column:trust_id;not null;type:text;default:''" json:"trustId,omitempty" doc:"Host trust that satisfied this request; set when approved"`
-	CreatedAt  time.Time            `json:"createdAt" doc:"Creation timestamp" format:"date-time"`
-	UpdatedAt  time.Time            `json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
+	DecidedBy  string               `gorm:"column:decided_by;not null;type:text;default:''" json:"decidedBy,omitempty" doc:"Who answered the request"`
+	DecidedAt  *time.Time           `gorm:"column:decided_at" json:"decidedAt,omitempty" doc:"When it was answered" format:"date-time"`
+	// Message is what the answerer said to the asking sandbox with a denial
+	// (ADR 26-12-04-993).
+	Message   string    `gorm:"column:message;not null;type:text;default:''" json:"message,omitempty" doc:"What the person who denied the request said to the sandbox that asked: why, and what to do instead"`
+	CreatedAt time.Time `json:"createdAt" doc:"Creation timestamp" format:"date-time"`
+	UpdatedAt time.Time `json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
 
 	Project *Project `gorm:"foreignKey:ProjectID" json:"-"`
 }

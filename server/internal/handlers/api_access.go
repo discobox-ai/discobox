@@ -35,15 +35,15 @@ func (h *Handler) ListAPIAccessRequests(ctx context.Context, params serverapi.Li
 	return &body, err
 }
 func (h *Handler) ApproveAPIAccessRequest(ctx context.Context, params serverapi.ApproveAPIAccessRequestParams) (serverapi.ApproveAPIAccessRequestRes, error) {
-	result, err := h.services.Sandboxes.DecideAPIAccessRequest(ctx, params.ProjectId, params.RequestId, true)
+	result, err := h.services.Sandboxes.ApproveAPIAccessRequest(ctx, params.ProjectId, params.RequestId)
 	if err != nil {
 		return apiError(err), nil
 	}
 	body, err := services.Convert[apimodel.APIAccessRequest](result)
 	return &body, err
 }
-func (h *Handler) DenyAPIAccessRequest(ctx context.Context, params serverapi.DenyAPIAccessRequestParams) (serverapi.DenyAPIAccessRequestRes, error) {
-	if _, err := h.services.Sandboxes.DecideAPIAccessRequest(ctx, params.ProjectId, params.RequestId, false); err != nil {
+func (h *Handler) DenyAPIAccessRequest(ctx context.Context, req serverapi.OptDenyRequestBody, params serverapi.DenyAPIAccessRequestParams) (serverapi.DenyAPIAccessRequestRes, error) {
+	if _, err := h.services.Sandboxes.DenyAPIAccessRequest(ctx, params.ProjectId, params.RequestId, denyMessage(req)); err != nil {
 		return apiError(err), nil
 	}
 	return &serverapi.DenyAPIAccessRequestNoContent{}, nil
