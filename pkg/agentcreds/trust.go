@@ -86,12 +86,14 @@ type TrustRequestBody struct {
 //
 // ObservedChain is the chain the implementation's egress was shown, leaf
 // first. Reason says why a request settled without a human (StatusUnneeded).
-// Pin is present once granted.
+// Message is, on a denial, what whoever denied it said: why, and what to do
+// instead (ADR 26-12-04-993). Pin is present once granted.
 type TrustRequestStatus struct {
 	RequestID     string        `json:"requestId"`
 	Status        string        `json:"status"`
 	Host          string        `json:"host"`
 	Reason        string        `json:"reason,omitempty"`
+	Message       string        `json:"message,omitempty"`
 	ObservedChain []Certificate `json:"observedChain,omitempty"`
 	Pin           *Pin          `json:"pin,omitempty"`
 }

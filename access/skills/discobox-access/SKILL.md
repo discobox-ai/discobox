@@ -46,7 +46,10 @@ Flags go before the request kind and ID. `--timeout 1h` controls the wait
 deny it. A wait that runs out prints the request as `pending`, says how to
 resume, and exits 3 — wait again on the same ID. A brief network or relay
 failure while waiting does not end the wait; it keeps polling. A denial is final: report it rather than requesting the same access
-again. Pending notices appear on stderr, including in JSON mode; stdout holds
+again. A denial may come with a message from whoever denied it, printed under
+the status and in `message` with `--json`: why, and what to do instead ("too
+wide: ask for read-only on one repository"). Read it and act on it: a new,
+different request that follows it is fine; the same request again is not. Pending notices appear on stderr, including in JSON mode; stdout holds
 the result.
 
 ## 1. Check what you already have
@@ -399,13 +402,14 @@ discobox run -d . \
 discobox secret request ls -o json
 discobox secret request get <request-id>
 discobox secret request approve <request-id>
-discobox secret request deny <request-id>
+discobox secret request deny <request-id> [-m 'why, and what to ask for instead']
 ```
 
 - **You see and answer only your own discoboxes' requests.** The listing holds
   nothing else, and the server refuses any other.
 - Read each request's `justification` and routes. Approve what the worker's
-  task needs and what you were delegated; deny the rest, or approve it
+  task needs and what you were delegated; deny the rest, saying why and
+  what to ask for instead with `-m` (the worker reads it), or approve it
   narrower (`discobox secret request approve --help` says how).
 - The server approves only under a delegate binding you hold of that secret:
   the worker's binding is made under it, held to its routes as well as its
