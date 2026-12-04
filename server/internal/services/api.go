@@ -466,9 +466,9 @@ type PoolService interface {
 	// agent, proxy or mediator — through the pool's agent, on a pool with
 	// profiling on. The caller closes the profile's body.
 	OpenPoolPprof(ctx context.Context, projectID, poolID, process, profile string, seconds int) (*sandbox.PoolProfile, error)
-	// OpenPoolConsole attaches to the pool host's administrative console: a
-	// privileged root shell on the machine running the pool's runtime, for
-	// debugging the backend itself.
+	// OpenPoolConsole runs one command in the pool host's administrative
+	// console: as root on the machine running the pool's runtime, with no
+	// terminal, for debugging the backend itself.
 	OpenPoolConsole(ctx context.Context, projectID, poolID string, opts sandbox.ConsoleOptions) (sandbox.Stream, error)
 	// OpenPoolLogs reads whatever the pool's backend recorded about the machine
 	// running its runtime: a VM's serial console, a Docker daemon's journal.

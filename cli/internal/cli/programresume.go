@@ -21,7 +21,7 @@ import (
 )
 
 // A command that holds a session open — `discobox attach`, `discobox console`,
-// `discobox admin terminal attach`, an admin pool console's shell — tells the
+// `discobox admin terminal attach` — tells the
 // terminal it runs in how to bring that session back over OSC 7577, the
 // Program Resume Protocol (pkg/programresume). A terminal that honors it runs
 // the command again when it is itself restarted, so the person comes back

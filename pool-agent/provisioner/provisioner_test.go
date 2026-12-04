@@ -238,7 +238,6 @@ func TestProvisionRefusesAnIncompletePlan(t *testing.T) {
 		"no dir":     {Tree: strings.NewReader(""), Command: cmd},
 		"no tree":    {Dir: "/", Command: cmd},
 		"no command": {Dir: "/", Tree: strings.NewReader("")},
-		"tty":        {Dir: "/", Tree: strings.NewReader(""), Command: machine.ExecRequest{Argv: []string{"true"}, TTY: true}},
 	} {
 		if _, err := Provision(context.Background(), nil, plan); err == nil {
 			t.Errorf("%s: provisioned", name)
@@ -281,7 +280,6 @@ type exitProcess struct {
 
 func (p *exitProcess) Write(b []byte) (int, error) { return len(b), nil }
 func (p *exitProcess) CloseStdin() error           { return nil }
-func (p *exitProcess) Resize(uint16, uint16) error { return nil }
 func (p *exitProcess) Close() error                { return nil }
 func (p *exitProcess) Wait(_, stderr io.Writer) (int, error) {
 	_, _ = io.WriteString(stderr, p.stderr)

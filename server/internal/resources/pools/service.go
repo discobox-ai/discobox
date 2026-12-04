@@ -863,7 +863,7 @@ func (s *Service) OpenPoolPprof(ctx context.Context, projectID, poolID, process,
 	return profiled, nil
 }
 
-// OpenPoolConsole attaches to the pool host's administrative console.
+// OpenPoolConsole runs one command in the pool host's administrative console.
 //
 // It resolves the pool's provider and asks it for the console directly. It
 // deliberately does not require the pool to be ready, registered, or

@@ -27,7 +27,6 @@ func TestPoolConsoleCommandParsing(t *testing.T) {
 		{args: []string{"pool_1", "--", "sh", "-c", "echo a b", "--"}, pool: "pool_1", command: []string{"sh", "-c", "echo a b", "--"}},
 		{args: []string{"pool_1", "docker", "ps", "-a"}, pool: "pool_1", command: []string{"docker", "ps", "-a"}},
 		{args: []string{"pool_1", "sh", "-c", "echo a b", "--"}, pool: "pool_1", command: []string{"sh", "-c", "echo a b", "--"}},
-		{args: []string{"-t", "pool_1", "--", "docker", "ps", "-a"}, pool: "pool_1", command: []string{"docker", "ps", "-a"}},
 	} {
 		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
 			cmd := (&App{}).newPoolConsoleCommand()
@@ -45,6 +44,27 @@ func TestPoolConsoleCommandParsing(t *testing.T) {
 	}
 }
 
+// The console has no interactive shell: without a command it is refused before
+// anything is dialed, with the pool alone or with nothing at all, and -t is
+// gone with the terminal.
+func TestPoolConsoleRequiresACommand(t *testing.T) {
+	for _, args := range [][]string{nil, {"pool_1"}, {"--"}, {"pool_1", "--"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			cmd := (&App{}).newPoolConsoleCommand()
+			cmd.SetArgs(args)
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&bytes.Buffer{})
+			err := cmd.Execute()
+			if err == nil || !strings.Contains(err.Error(), "runs a command") {
+				t.Fatalf("error = %v, want the console to ask for a command", err)
+			}
+		})
+	}
+	if (&App{}).newPoolConsoleCommand().Flags().Lookup("tty") != nil {
+		t.Fatal("the console still has a -t flag")
+	}
+}
+
 // Exercise the real attach client, including EOF and nonzero exit, without
 // leaking console narration or terminal cleanup into redirected output.
 func TestPoolConsoleCommandStream(t *testing.T) {
@@ -52,7 +72,7 @@ func TestPoolConsoleCommandStream(t *testing.T) {
 	defer cancel()
 	received := make(chan string, 1)
 	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
-		if got := r.URL.Query()["command"]; !reflect.DeepEqual(got, []string{"sh", "-c", "echo a b"}) || r.URL.Query().Get("tty") != "false" {
+		if got := r.URL.Query()["command"]; !reflect.DeepEqual(got, []string{"sh", "-c", "echo a b"}) || r.URL.Query().Has("tty") || r.URL.Query().Has("rows") {
 			t.Errorf("query = %v", r.URL.Query())
 		}
 		socket, err := websocket.Accept(w, r, nil)
@@ -86,7 +106,7 @@ func TestPoolConsoleCommandStream(t *testing.T) {
 	defer server.Close()
 	app := &App{serverURL: server.URL, autoStart: autoStartServerFalse}
 	var out, errout bytes.Buffer
-	err := app.attachPoolConsole(ctx, "proj_1", "pool_1", []string{"sh", "-c", "echo a b"}, false, nil, strings.NewReader("piped input\n"), &out, &errout)
+	err := app.attachPoolConsole(ctx, "proj_1", "pool_1", []string{"sh", "-c", "echo a b"}, strings.NewReader("piped input\n"), &out, &errout)
 	if code, ok := ExitCode(err); !ok || code != 37 {
 		t.Fatalf("exit=%v", err)
 	}
@@ -132,7 +152,7 @@ func TestPoolConsoleCommandRequiresCompletion(t *testing.T) {
 			}))
 			defer server.Close()
 			app := &App{serverURL: server.URL, autoStart: autoStartServerFalse}
-			err := app.attachPoolConsole(ctx, "proj_1", "pool_1", []string{"true"}, false, nil, strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{})
+			err := app.attachPoolConsole(ctx, "proj_1", "pool_1", []string{"true"}, strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{})
 			if err == nil {
 				t.Fatal("incomplete/failed command returned success")
 			}

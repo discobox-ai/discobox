@@ -193,7 +193,7 @@ as ADR 26-10-09-106 §1 places it:
 
 | driver | pool host | console | log |
 | --- | --- | --- | --- |
-| remote (boxd) | `poolMachine`: a Linux machine named for the pool's scope (`pool_x` → `pool-x`), booted from a driver base | `bash -l` in it, through the driver's guest exec | its journal for this boot, through the same exec |
+| remote (boxd) | `poolMachine`: a Linux machine named for the pool's scope (`pool_x` → `pool-x`), booted from a driver base | the command, through `bash -l` in it, over the driver's guest exec, with no terminal | its journal for this boot, through the same exec |
 | local (vz, hcs) | `hostAgent`: a pool agent process under `<driver Dir>/pools/<pool>` (the state root) | refused, `sandbox.ErrPoolConsoleUnsupported`: the host is the user's own machine | the agent's `pool-agent.log` |
 
 - `poolMachine` reaches the host through the driver's guest operations
@@ -354,11 +354,15 @@ as ADR 26-10-09-106 §1 places it:
   `http(s)` URL when one is given, for a remote driver, and refuses the URL
   for a local one.
 
-One-off console argv runs through the same login shell (`-c 'exec "$@"'` with
+Console argv runs through the same login shell (`-c 'exec "$@"'` with
 positional arguments), preserving the machine's login environment without
 interpreting command arguments as shell source. Its stream separates stderr,
-forwards stdin EOF and reports the process status. No-command consoles remain
-interactive, and local host consoles remain refused.
+forwards stdin EOF and reports the process status. disco-vm's exec has no
+terminal, so neither does the console (ADR 26-12-04-307): a console with no
+command is refused. Nor does it deliver signals: `Stream.Signal` ends the
+command on INT, TERM, HUP or QUIT by closing it, reporting the status a shell
+gives a process killed by that signal (128+n), and refuses the rest. Local host
+consoles remain refused.
 
 ## The Pool's Box
 

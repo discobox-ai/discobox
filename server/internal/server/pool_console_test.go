@@ -20,8 +20,8 @@ import (
 	services "github.com/discobox-ai/discobox/server/internal/services"
 )
 
-// stubPoolConsole is a console whose "TTY" is a pipe the test drives: what the
-// handler writes lands in written, and what the test wants the console to emit
+// stubPoolConsole is a console command whose pipes the test drives: what the
+// handler writes lands in written, and what the test wants the command to emit
 // is fed through output.
 type stubPoolConsole struct {
 	projectID string
@@ -32,7 +32,7 @@ type stubPoolConsole struct {
 
 	mu          sync.Mutex
 	written     []byte
-	resizes     [][2]int
+	signals     []string
 	closed      bool
 	stderr      io.Reader
 	inputClosed chan struct{}
@@ -67,10 +67,14 @@ func (c *stubPoolConsole) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (c *stubPoolConsole) Resize(_ context.Context, rows, cols int) error {
+func (c *stubPoolConsole) Signal(_ context.Context, name string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.resizes = append(c.resizes, [2]int{rows, cols})
+	c.signals = append(c.signals, name)
+	if name == "INT" && !c.closed {
+		c.closed = true
+		close(c.output)
+	}
 	return nil
 }
 
@@ -86,10 +90,10 @@ func (c *stubPoolConsole) Close() error {
 	return nil
 }
 
-func (c *stubPoolConsole) snapshot() (string, [][2]int) {
+func (c *stubPoolConsole) snapshot() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return string(c.written), append([][2]int(nil), c.resizes...)
+	return string(c.written)
 }
 
 func newPoolConsoleTestServer(t *testing.T, stubs *routerTestServices) *httptest.Server {
@@ -124,9 +128,8 @@ func dialPoolConsole(ctx context.Context, t *testing.T, server *httptest.Server,
 	return conn
 }
 
-// The console is a byte pipe with resize: input frames reach the console's TTY,
-// its output comes back as stdout frames, and the requested size travels on the
-// open so the first prompt is already drawn at the caller's size.
+// The console is a byte pipe: input frames reach the command's stdin, and its
+// output comes back as stdout frames.
 func TestPoolConsoleStreamsFramesBothWays(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -136,18 +139,11 @@ func TestPoolConsoleStreamsFramesBothWays(t *testing.T) {
 	stubs.console = console
 	server := newPoolConsoleTestServer(t, stubs)
 
-	conn := dialPoolConsole(ctx, t, server, "pool-1", "?rows=40&cols=100")
+	conn := dialPoolConsole(ctx, t, server, "pool-1", "?command=sh")
 	netConn := websocket.NetConn(ctx, conn, websocket.MessageBinary)
 
 	if err := frame.Write(netConn, frame.Input, []byte("uname -a\n")); err != nil {
 		t.Fatalf("write input: %v", err)
-	}
-	resize, err := frame.EncodeResize(120, 50)
-	if err != nil {
-		t.Fatalf("encode resize: %v", err)
-	}
-	if err := frame.Write(netConn, frame.Resize, resize); err != nil {
-		t.Fatalf("write resize: %v", err)
 	}
 	console.output <- []byte("Linux pool-host\n")
 
@@ -160,13 +156,9 @@ func TestPoolConsoleStreamsFramesBothWays(t *testing.T) {
 	}
 
 	deadline := time.Now().Add(5 * time.Second)
-	for {
-		written, resizes := console.snapshot()
-		if written == "uname -a\n" && len(resizes) == 1 && resizes[0] == [2]int{50, 120} {
-			break
-		}
+	for console.snapshot() != "uname -a\n" {
 		if time.Now().After(deadline) {
-			t.Fatalf("console input = %q, resizes = %v", written, resizes)
+			t.Fatalf("console input = %q", console.snapshot())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -174,14 +166,43 @@ func TestPoolConsoleStreamsFramesBothWays(t *testing.T) {
 	if console.poolID != "pool-1" || console.projectID != testDefaultProjectID {
 		t.Fatalf("console opened for %q/%q", console.projectID, console.poolID)
 	}
-	if console.openOpts.Rows != 40 || console.openOpts.Cols != 100 {
-		t.Fatalf("console open options = %#v", console.openOpts)
+}
+
+// The console runs a command and has no terminal: an open with no command, or
+// one that asks for a terminal, is refused as an HTTP error before the upgrade,
+// and opens nothing.
+func TestPoolConsoleRefusesNoCommandAndATerminal(t *testing.T) {
+	for name, query := range map[string]string{
+		"no command": "",
+		"terminal":   "?command=top&tty=true",
+	} {
+		t.Run(name, func(t *testing.T) {
+			stubs := newRouterTestServices()
+			stubs.console = newStubPoolConsole()
+			server := newPoolConsoleTestServer(t, stubs)
+			url := "ws" + strings.TrimPrefix(server.URL, "http") + "/api/projects/" + testDefaultProjectID + "/pools/pool-1/console" + query
+			socket, resp, err := websocket.Dial(context.Background(), url, &websocket.DialOptions{HTTPClient: server.Client()})
+			if socket != nil {
+				_ = socket.CloseNow()
+			}
+			if resp != nil && resp.Body != nil {
+				_ = resp.Body.Close()
+			}
+			if err == nil || resp == nil || resp.StatusCode != http.StatusBadRequest {
+				t.Fatalf("response=%v error=%v, want 400", resp, err)
+			}
+			stubs.mu.Lock()
+			defer stubs.mu.Unlock()
+			if stubs.console.poolID != "" {
+				t.Fatal("refused request opened a console")
+			}
+		})
 	}
 }
 
-// A shell that exits ends the session with its status, rather than dropping the
-// websocket and leaving the client to guess.
-func TestPoolConsoleReportsShellExit(t *testing.T) {
+// A command that exits ends the session with its status, rather than dropping
+// the websocket and leaving the client to guess.
+func TestPoolConsoleReportsCommandExit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
@@ -191,7 +212,7 @@ func TestPoolConsoleReportsShellExit(t *testing.T) {
 	stubs.console = console
 	server := newPoolConsoleTestServer(t, stubs)
 
-	conn := dialPoolConsole(ctx, t, server, "pool-1", "")
+	conn := dialPoolConsole(ctx, t, server, "pool-1", "?command=false")
 	netConn := websocket.NetConn(ctx, conn, websocket.MessageBinary)
 
 	_ = console.Close()
@@ -271,7 +292,7 @@ func TestPoolConsoleCommandStreamsStderrAndEOF(t *testing.T) {
 	console.exitCode = 37
 	stubs.console = console
 	server := newPoolConsoleTestServer(t, stubs)
-	conn := dialPoolConsole(ctx, t, server, "pool-1", "?command=cat&command=--help&tty=false")
+	conn := dialPoolConsole(ctx, t, server, "pool-1", "?command=cat&command=--help")
 	netConn := websocket.NetConn(ctx, conn, websocket.MessageBinary)
 	_ = frame.Write(netConn, frame.Input, []byte("stdin\n"))
 	_ = frame.Write(netConn, frame.CloseInput, nil)
@@ -300,7 +321,7 @@ func TestPoolConsoleCommandStreamsStderrAndEOF(t *testing.T) {
 	if got[frame.Stdout] != "stdout\n" || got[frame.Stderr] != "stderr\n" {
 		t.Fatalf("output=%v", got)
 	}
-	if !reflect.DeepEqual(console.openOpts.Command, []string{"cat", "--help"}) || console.openOpts.TTY {
+	if !reflect.DeepEqual(console.openOpts.Command, []string{"cat", "--help"}) {
 		t.Fatalf("opts=%+v", console.openOpts)
 	}
 }
@@ -321,5 +342,39 @@ func TestPoolConsoleReportsOutputFailure(t *testing.T) {
 	next, err := frame.Read(websocket.NetConn(ctx, socket, websocket.MessageBinary))
 	if err != nil || next.Type != frame.Error || !strings.Contains(string(next.Payload), "driver connection lost") {
 		t.Fatalf("frame=%+v err=%v", next, err)
+	}
+}
+
+// With no terminal, a client's Ctrl-C arrives only as a Signal frame: it
+// reaches the command, which ends, and the session reports how it ended.
+func TestPoolConsoleDeliversSignals(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	stubs := newRouterTestServices()
+	console := newStubPoolConsole()
+	console.exitCode = 130
+	stubs.console = console
+	server := newPoolConsoleTestServer(t, stubs)
+	conn := dialPoolConsole(ctx, t, server, "pool-1", "?command=journalctl&command=-f")
+	netConn := websocket.NetConn(ctx, conn, websocket.MessageBinary)
+	console.output <- []byte("a line\n")
+	if next, err := frame.Read(netConn); err != nil || next.Type != frame.Stdout {
+		t.Fatalf("frame=%+v err=%v, want the command's output", next, err)
+	}
+	if err := frame.Write(netConn, frame.Signal, []byte("INT")); err != nil {
+		t.Fatal(err)
+	}
+	next, err := frame.Read(netConn)
+	if err != nil || next.Type != frame.Exit {
+		t.Fatalf("frame=%+v err=%v, want the exit", next, err)
+	}
+	exit, err := frame.DecodeExit(next.Payload)
+	if err != nil || exit.ExitCode == nil || *exit.ExitCode != 130 {
+		t.Fatalf("exit=%+v %v", exit, err)
+	}
+	console.mu.Lock()
+	defer console.mu.Unlock()
+	if !reflect.DeepEqual(console.signals, []string{"INT"}) {
+		t.Fatalf("signals=%v, want INT", console.signals)
 	}
 }
