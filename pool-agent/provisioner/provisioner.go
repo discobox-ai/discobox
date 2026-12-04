@@ -79,8 +79,6 @@ func Provision(ctx context.Context, guest machine.Guest, plan Plan) (Result, err
 		return Result{}, errors.New("provision a machine: no tree to place")
 	case len(plan.Command.Argv) == 0:
 		return Result{}, errors.New("provision a machine: no command to run")
-	case plan.Command.TTY:
-		return Result{}, errors.New("provision a machine: the command cannot run on a TTY")
 	}
 	if err := Place(ctx, guest, plan.Dir, plan.Tree); err != nil {
 		return Result{}, err
@@ -215,13 +213,10 @@ func readSearchBits(mode int64) string {
 // Run runs command in the machine, with stdin as its standard input (nil is
 // none), and reports as Provision does: a non-zero exit is its Result with an
 // *ExitError, and one that never reported an exit code is what it wrote
-// until then, with ExitCode -1. The command must not ask for a TTY.
+// until then, with ExitCode -1.
 func Run(ctx context.Context, guest machine.Guest, command machine.ExecRequest, stdin io.Reader) (Result, error) {
 	if len(command.Argv) == 0 {
 		return Result{}, errors.New("run in a machine: no command to run")
-	}
-	if command.TTY {
-		return Result{}, errors.New("run in a machine: the command cannot run on a TTY")
 	}
 	var stdout, stderr tailBuffer
 	code, err := machine.Run(ctx, guest, command, stdin, &stdout, &stderr)

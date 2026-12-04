@@ -6,9 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"strconv"
 	"sync"
-	"time"
 
 	"github.com/coder/websocket"
 	"github.com/go-chi/chi/v5"
@@ -18,12 +16,6 @@ import (
 	services "github.com/discobox-ai/discobox/server/internal/services"
 )
 
-// consoleExitWait bounds how long the handler waits for the console container's
-// exit status once the stream ends. A detach is the ordinary ending and the
-// container is still running then, so this must be short: it is only how long
-// the handler spends distinguishing "the shell exited" from "the operator left".
-const consoleExitWait = 2 * time.Second
-
 // registerPoolConsoleRoutes exposes the pool host's administrative console.
 //
 // Unlike the sandbox attach routes, this one is not a reverse proxy to the pool
@@ -31,7 +23,8 @@ const consoleExitWait = 2 * time.Second
 // provider driver, so it still answers on a host whose agent never registered —
 // which is the situation an operator opens a console for. The control plane
 // therefore terminates the websocket itself and pumps execstream frames between
-// the client and the console's TTY.
+// the client and the console's one command, which runs over pipes: there is no
+// terminal (ADR 26-12-04-307).
 func registerPoolConsoleRoutes(router chi.Router, service services.PoolService) {
 	router.Method(http.MethodGet, "/projects/{projectId}/pools/{poolId}/console", poolConsoleHandler(service))
 }
@@ -42,11 +35,19 @@ func poolConsoleHandler(service services.PoolService) http.Handler {
 			writeSandboxAgentProxyError(w, http.StatusServiceUnavailable, "pool service is not configured")
 			return
 		}
-		opts := sandbox.ConsoleOptions{
-			Command: r.URL.Query()["command"],
-			TTY:     r.URL.Query().Get("tty") == "true",
-			Rows:    consoleDimension(r.URL.Query().Get("rows")),
-			Cols:    consoleDimension(r.URL.Query().Get("cols")),
+		query := r.URL.Query()
+		opts := sandbox.ConsoleOptions{Command: query["command"]}
+		// Refused before the upgrade, so the client reads why as an HTTP error.
+		if len(opts.Command) == 0 {
+			writeSandboxAgentProxyError(w, http.StatusBadRequest, "the pool console runs a command and has no interactive shell: give it a command to run")
+			return
+		}
+		// A client that asks for a terminal would draw the command's piped
+		// output as if it came from one; a CLI from before the console lost
+		// its terminal asks for one whenever its stdin is a terminal.
+		if query.Get("tty") == "true" {
+			writeSandboxAgentProxyError(w, http.StatusBadRequest, "the pool console has no terminal: run the command without one (an older discobox CLI asks for one when stdin is a terminal; update it)")
+			return
 		}
 		// Accept validates both the handshake and Origin before anything can
 		// execute on the pool host. Provider failures travel in the framed stream.
@@ -64,21 +65,21 @@ func poolConsoleHandler(service services.PoolService) http.Handler {
 		}
 		defer console.Close()
 
-		pumpPoolConsole(r.Context(), console, conn, len(opts.Command) > 0)
+		pumpPoolConsole(r.Context(), console, conn)
 	})
 }
 
-// pumpPoolConsole moves bytes between the console TTY and the framed websocket
-// until one of them ends, then reports how the session ended.
-func pumpPoolConsole(ctx context.Context, console sandbox.Stream, conn net.Conn, command bool) {
+// pumpPoolConsole moves bytes between the console's command and the framed
+// websocket until one of them ends, then reports how the command ended. A
+// client that leaves kills the command.
+func pumpPoolConsole(ctx context.Context, console sandbox.Stream, conn net.Conn) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		for {
 			next, err := frame.Read(conn)
 			if err != nil {
-				// The client is gone. Closing the console detaches; the
-				// container and whatever runs in it stay up.
+				// The client is gone, and with it the command's reader.
 				_ = console.Close()
 				return
 			}
@@ -87,16 +88,13 @@ func pumpPoolConsole(ctx context.Context, console sandbox.Stream, conn net.Conn,
 				if _, err := console.Write(next.Payload); err != nil {
 					return
 				}
-			case frame.Resize:
-				size, err := frame.DecodeResize(next.Payload)
-				if err != nil {
-					continue
-				}
-				_ = console.Resize(ctx, int(size.Rows), int(size.Cols))
+			case frame.Signal:
+				// With no terminal, a client's Ctrl-C reaches the command
+				// only as this frame. A signal the backend cannot deliver
+				// is dropped, as a terminal would drop it.
+				_ = console.Signal(ctx, string(next.Payload))
 			case frame.CloseInput:
-				if command {
-					_ = console.CloseWrite()
-				}
+				_ = console.CloseWrite()
 			}
 		}
 	}()
@@ -122,7 +120,7 @@ func pumpPoolConsole(ctx context.Context, console sandbox.Stream, conn net.Conn,
 				}
 			}
 			if err != nil {
-				if command && !errors.Is(err, io.EOF) {
+				if !errors.Is(err, io.EOF) {
 					outputErrors <- err
 					_ = console.Close()
 				}
@@ -141,29 +139,17 @@ func pumpPoolConsole(ctx context.Context, console sandbox.Stream, conn net.Conn,
 	case err := <-outputErrors:
 		_ = frame.Write(conn, frame.Error, []byte("read pool console output: "+err.Error()))
 	default:
-		writePoolConsoleExit(ctx, console, conn, command)
+		writePoolConsoleExit(ctx, console, conn)
 	}
 	_ = conn.Close()
 	<-done
 }
 
-// writePoolConsoleExit reports the console shell's exit code when the container
-// stopped, and reports a plain detach otherwise. The container outliving the
-// stream is the normal case, so the wait for a status is deliberately brief.
-func writePoolConsoleExit(ctx context.Context, console sandbox.Stream, conn net.Conn, command bool) {
-	waitCtx := ctx
-	if !command {
-		var cancel context.CancelFunc
-		waitCtx, cancel = context.WithTimeout(ctx, consoleExitWait)
-		defer cancel()
-	}
-	code, err := console.Wait(waitCtx)
+// writePoolConsoleExit reports the command's exit status, or why none came.
+func writePoolConsoleExit(ctx context.Context, console sandbox.Stream, conn net.Conn) {
+	code, err := console.Wait(ctx)
 	if err != nil {
-		status, message := "detached", ""
-		if command {
-			status, message = "failed", err.Error()
-		}
-		payload, encodeErr := frame.EncodeExit(status, nil, message)
+		payload, encodeErr := frame.EncodeExit("failed", nil, err.Error())
 		if encodeErr == nil {
 			_ = frame.Write(conn, frame.Exit, payload)
 		}
@@ -175,12 +161,4 @@ func writePoolConsoleExit(ctx context.Context, console sandbox.Stream, conn net.
 		return
 	}
 	_ = frame.Write(conn, frame.Exit, payload)
-}
-
-func consoleDimension(value string) int {
-	size, err := strconv.Atoi(value)
-	if err != nil || size <= 0 || size > 0xffff {
-		return 0
-	}
-	return size
 }

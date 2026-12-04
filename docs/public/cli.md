@@ -2455,53 +2455,46 @@ discobox admin pool clear-cache POOL [flags]
 ## discobox admin pool console
 
 ~~~~text
-Open an administrative console on the machine hosting a pool's runtime.
+Run a command as root on the machine hosting a pool's runtime.
 
-The console is a privileged container in the pool host's PID, IPC, network,
-UTS, and cgroup namespaces, running as root with the host filesystem at /host
-and the host's Docker socket in place. It runs the pool image, so docker, git,
-and curl are already there.
+On a Docker pool the command runs in a privileged container in the pool host's
+PID, IPC, network, UTS, and cgroup namespaces, with the host filesystem at
+/host and the host's Docker socket in place. It runs the pool image, so docker,
+git, and curl are already there. Each command gets a container of its own,
+removed when the command ends.
+
+On a vm pool with a remote driver the command runs through the login shell of
+the pool's machine. A vm pool on a local driver has no console, because the
+pool agent runs on this machine itself: read its log with "discobox admin pool
+logs" instead.
 
 It is meant for debugging a backend — a WSL or macOS VM that will not boot
 Docker, an agent that never registers — and reaches the host through the
 provider driver rather than through the pool agent, so it still answers when
 the agent does not.
 
-A vm pool has no such container: on a remote driver the console is a login shell
-in the pool's machine, and on a local one there is none to open, because the
-pool agent runs on this machine itself — read its log with "discobox admin pool
-logs" instead.
-
-One console container is kept per pool host and reattached, so a capture or a
-trace started in it survives a detach. In a terminal that resumes programs (OSC
-7577), the shell's console tells it the command that reattaches it, so
-restarting that terminal brings the console back; detaching, or the shell
-exiting, takes it back. A one-off command tells it nothing, since running it
-again would be another run. The shell exits when you type exit, and the next
-console starts a fresh one.
+The console runs one command, with no terminal: there is no interactive shell,
+and full-screen programs (top, vim, less) do not draw. Stdin is attached,
+stdout and stderr stay separate, and the command's exit status is returned.
 
 The command follows POOL; an optional -- separates them explicitly.
 Use a leading -- to omit POOL and use the default pool.
 CLI flags go before POOL; everything after it is passed to the command.
-Stdin is attached, stdout and stderr stay separate without a TTY, and the
-command's exit status is returned.
-A TTY is allocated when stdin is a terminal, or with -t; TTY output is merged.
-One-off commands have the same host access and do not change the persistent shell.
 
 Without POOL the project's default pool is used.
 ~~~~
 
 ```text
-discobox admin pool console [POOL] [--] [CMD...] [flags]
+discobox admin pool console [POOL] [--] CMD... [flags]
 ```
 
 Examples:
 
 ```text
-  discobox admin pool console
-  discobox admin pool console pool_01hq
   discobox admin pool console -- docker ps -a
-  discobox admin pool console pool_01hq docker ps -a
+  discobox admin pool console pool_01hq -- ps aux
+  discobox admin pool console pool_01hq df -h
+  discobox admin pool console -- sh -c 'ip addr; ss -ltnp'
 ```
 
 | Flag | Type | Default | Description |
@@ -2513,7 +2506,6 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
-| --tty, -t | bool | false | Allocate a TTY for a one-off command Value when passed without an argument: true. |
 
 ## discobox admin pool create
 

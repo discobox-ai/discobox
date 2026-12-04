@@ -245,6 +245,8 @@ func TestDockerWorkerWatcherRemovesAnOrphanPoolsRuntimeButNotItsTrees(t *testing
 		mu.Unlock()
 		orphan := `{"Id":"orphan","Config":{"Labels":{"` + agentcontainers.LabelPool + `":"pool-gone"}}}`
 		switch {
+		case r.Method == http.MethodGet && path == "/containers/json" && strings.Contains(r.URL.Query().Get("filters"), dockerworker.LabelPoolConsole):
+			_, _ = w.Write([]byte(`[{"Id":"console-left"}]`))
 		case r.Method == http.MethodGet && path == "/containers/json":
 			_, _ = w.Write([]byte(`[` + orphan + `]`))
 		case r.Method == http.MethodGet && path == "/containers/orphan/json":
@@ -275,7 +277,7 @@ func TestDockerWorkerWatcherRemovesAnOrphanPoolsRuntimeButNotItsTrees(t *testing
 	defer mu.Unlock()
 	for _, want := range []string{
 		"DELETE /containers/" + dockerworker.ContainerName("pool-gone"),
-		"DELETE /containers/" + dockerworker.ConsoleContainerName("pool-gone"),
+		"DELETE /containers/console-left",
 		"DELETE /volumes/discobox-pool-pool-gone-docker",
 	} {
 		found := false

@@ -185,27 +185,27 @@ Current proxy routes:
 `/projects/{projectId}/pools/{poolId}/console` is hand-wired next to the
 proxies above but is not one of them: nothing is forwarded to a pool agent. The
 control plane terminates the websocket itself and pumps `pkg/execstream/frame`
-between the client and a TTY the provider opened on the pool host
+between the client and one command the provider runs on the pool host
 (`server/providers/DESIGN.md#pool-host-console`), so the console answers on a
 host whose pool agent never came up — the case an operator opens one for.
 
 That is also why it takes no pool-agent token scope: there is no pool-agent
 request to scope. Authorization is `ProjectAuthorizer` alone, which today makes
-any project member able to open a root shell on that project's pool hosts. It
-is an administrative capability waiting on an administrative role
+any project member able to run a command as root on that project's pool hosts.
+It is an administrative capability waiting on an administrative role
 (docs/adr/0051).
 
 The route accepts and validates the WebSocket handshake and Origin before
 opening any provider process. Provider failures are reported as error frames.
-Terminal size travels on the open (`?rows=&cols=`) so the first prompt is drawn
-at the caller's size.
 
-The console accepts repeated `command` query parameters as argv, and `tty=true`
-for command-mode terminal allocation. With no command it attaches the persistent
-shell. The provider returns `sandbox.Stream`; the handler drains stdout and
-stderr concurrently into serialized frames, forwards stdin EOF for commands,
-and waits for the command's actual exit status. Only interactive detach uses
-a bounded exit wait.
+The console runs the argv its repeated `command` query parameters give, over
+pipes: it has no terminal and no interactive shell (ADR 26-12-04-307). An open
+with no command, or with `tty=true` (what a CLI from before asks for when its
+stdin is a terminal), is a 400 before the upgrade. The provider returns
+`sandbox.Stream`; the handler drains stdout and stderr concurrently into
+serialized frames, forwards stdin EOF and signals (with no terminal, a
+client's Ctrl-C arrives as a Signal frame), and waits for the command's actual
+exit status. A client that leaves closes the stream, which ends the command.
 
 `get-http-audit` reads one exchange in full from the pool that recorded it; the
 pool is in the path because a record ID is only unique within it.

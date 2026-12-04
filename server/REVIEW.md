@@ -48,6 +48,11 @@
 - Validate a WebSocket handshake and Origin before executing query-supplied
   commands. Rejecting an upgrade after opening the provider is too late: an
   ordinary or cross-origin request can already have run a command on the host.
+- A route that serves `pkg/execstream/client.Session` with a `Console` and no
+  terminal must deliver `frame.Signal`: in cooked mode a client's Ctrl-C
+  reaches the remote only as that frame, and dropping it leaves `journalctl -f`
+  unstoppable and the client's interrupt escape unable to fire, since any
+  output counts as an answer.
 - Pool console output errors must fail commands and close both output readers;
   treating a broken driver attach as EOF can hang waiting for a process whose
   output was truncated, or report its later successful status.

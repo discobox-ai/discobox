@@ -4,10 +4,7 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"io"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/signal"
 	"slices"
@@ -16,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
 	"github.com/creack/pty"
 
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
@@ -277,78 +273,5 @@ func TestWatchTerminate(t *testing.T) {
 	stopNothing()
 	if nothing() {
 		t.Fatal("a nil reporter saw a signal")
-	}
-}
-
-// startPoolShell opens a pool console's shell against a pool host that
-// answers with end once the shell is open, and returns where it writes and
-// its stdin; done gets what the console returned.
-func startPoolShell(t *testing.T, end func(conn io.Writer)) (out *ptyOutput, stdin *os.File, done chan error) {
-	t.Helper()
-	ctx, cancel := context.WithCancel(t.Context())
-	t.Cleanup(cancel)
-	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
-		socket, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
-		}
-		conn := websocket.NetConn(ctx, socket, websocket.MessageBinary)
-		defer conn.Close()
-		_ = frame.Write(conn, frame.Stdout, []byte("$ "))
-		end(conn)
-		// Hold the socket until the console lets go of it.
-		for {
-			if _, err := frame.Read(conn); err != nil {
-				return
-			}
-		}
-	}))
-	t.Cleanup(server.Close)
-	out, tty := startPTYOutput(t)
-	stdinR, stdinW, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = stdinR.Close(); _ = stdinW.Close() })
-	app := &App{serverURL: server.URL, autoStart: autoStartServerFalse, resumeToken: testResumeToken}
-	done = make(chan error, 1)
-	go func() {
-		done <- app.attachPoolConsole(ctx, "proj_1", "pool_1", nil, true, testPoolResumeArgv, stdinR, tty, io.Discard)
-	}()
-	return out, stdinW, done
-}
-
-var testPoolResumeArgv = []string{"discobox", "--server", "https://discobox.example.com", "--project", "project-1", "admin", "pool", "console", "pool_1"}
-
-// A pool console's shell tells the terminal how to open it again; the shell
-// exiting, or the person detaching, takes that back.
-func TestPoolConsoleShellReportsItsResumeAndClearsIt(t *testing.T) {
-	for _, tt := range []struct {
-		name string
-		end  func(conn io.Writer)
-		send string
-	}{
-		{name: "the shell exited", end: func(conn io.Writer) { _ = frame.Write(conn, frame.Exit, exitFrame(t, 0)) }},
-		{name: "the detach chord", end: func(io.Writer) {}, send: "\x01d"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			out, stdin, done := startPoolShell(t, tt.end)
-			if got := out.reports(t, 1); len(got) == 0 || got[0].clear || !slices.Equal(got[0].argv, testPoolResumeArgv) {
-				t.Fatalf("reports %+v, want the console's resume", got)
-			}
-			if tt.send != "" {
-				if _, err := stdin.Write([]byte(tt.send)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			select {
-			case <-done:
-			case <-time.After(3 * time.Second):
-				t.Fatal("the console did not end")
-			}
-			if got := out.reports(t, 2); len(got) != 2 || !got[1].clear {
-				t.Fatalf("reports %+v, want the resume then a clear", got)
-			}
-		})
 	}
 }

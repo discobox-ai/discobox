@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/discobox-ai/vm/pkg/engine"
@@ -1114,7 +1115,13 @@ func (h *poolMachine) running(ctx context.Context, pool *model.Pool) (engine.Ins
 	return inst, nil
 }
 
+// openConsole runs the console's one command in the pool's machine, through
+// the machine's login shell, over pipes: disco-vm's exec has no terminal (ADR
+// 26-12-04-307).
 func (h *poolMachine) openConsole(ctx context.Context, pool *model.Pool, opts sandbox.ConsoleOptions) (sandbox.Stream, error) {
+	if len(opts.Command) == 0 {
+		return nil, errors.New("a pool console runs a command: none was given")
+	}
 	inst, err := h.running(ctx, pool)
 	if err != nil {
 		return nil, err
@@ -1123,22 +1130,11 @@ func (h *poolMachine) openConsole(ctx context.Context, pool *model.Pool, opts sa
 	if err != nil {
 		return nil, err
 	}
-	argv := h.shell
-	if len(opts.Command) > 0 {
-		argv = append(slices.Clone(h.shell), "-c", `exec "$@"`, "discobox-console")
-		argv = append(argv, opts.Command...)
-	}
-	process, err := client.Exec(ctx, machine.ExecRequest{
-		Argv: argv,
-		// A login environment has no TERM: without one, clear, less, top and
-		// vim refuse or degrade.
-		Env:  []string{"TERM=xterm-256color"},
-		TTY:  len(opts.Command) == 0 || opts.TTY,
-		Rows: terminalSize(opts.Rows),
-		Cols: terminalSize(opts.Cols),
-	})
+	argv := append(slices.Clone(h.shell), "-c", `exec "$@"`, "discobox-console")
+	argv = append(argv, opts.Command...)
+	process, err := client.Exec(ctx, machine.ExecRequest{Argv: argv})
 	if err != nil {
-		return nil, fmt.Errorf("open a shell in pool %s's machine: %w", pool.ID, err)
+		return nil, fmt.Errorf("run the console's command in pool %s's machine: %w", pool.ID, err)
 	}
 	return newGuestProcess(process, true), nil
 }
@@ -1171,16 +1167,9 @@ func (h *poolMachine) openLogs(ctx context.Context, pool *model.Pool, opts sandb
 	return &sandbox.PoolLogStream{Source: h.logSource, ReadCloser: newGuestProcess(process, false)}, nil
 }
 
-func terminalSize(n int) uint16 {
-	if n <= 0 || n > 0xffff {
-		return 0
-	}
-	return uint16(n)
-}
-
-// guestProcess is a process in a machine, read as one stream: a TTY carries
-// stderr in its output anyway, and a log command explains itself on stderr,
-// which is part of what the operator asked to read. Closing it kills the
+// guestProcess is a process in a machine, read as a stream: a console's
+// command with its stderr apart, or a log command as one stream, since it
+// explains itself on stderr, which is part of what the operator asked to read. Closing it kills the
 // process, which is the only way a followed log ends. The output passes through
 // an unbuffered pipe, so Wait returns only once the stream has been read to its
 // end (or closed): read it out, as the console handler does, before waiting.
@@ -1193,7 +1182,14 @@ type guestProcess struct {
 	code     int
 	err      error
 	closeOne sync.Once
+	// ended is the signal number Signal ended the process with, or zero.
+	ended atomic.Int32
 }
+
+// endingSignals are the signals Signal ends a process on, by number: disco-vm's
+// exec delivers no signal, so the process is killed instead, and its status is
+// the shell's for one killed by that signal (128+n).
+var endingSignals = map[string]int32{"HUP": 1, "INT": 2, "QUIT": 3, "TERM": 15}
 
 func newGuestProcess(process machine.Process, separate bool) *guestProcess {
 	reader, writer := io.Pipe()
@@ -1207,6 +1203,11 @@ func newGuestProcess(process machine.Process, separate bool) *guestProcess {
 	go func() {
 		defer close(p.done)
 		p.code, p.err = process.Wait(writer, errOutput)
+		if n := p.ended.Load(); n != 0 {
+			// What Wait reports for a process Close killed is how the
+			// session ended, not how the command did.
+			p.code, p.err = 128+int(n), nil
+		}
 		if stderrWriter != nil {
 			_ = stderrWriter.CloseWithError(p.err)
 		}
@@ -1230,8 +1231,17 @@ func (p *guestProcess) CloseWrite() error { return p.process.CloseStdin() }
 func (p *guestProcess) Read(b []byte) (int, error)  { return p.reader.Read(b) }
 func (p *guestProcess) Write(b []byte) (int, error) { return p.process.Write(b) }
 
-func (p *guestProcess) Resize(_ context.Context, rows, cols int) error {
-	return p.process.Resize(terminalSize(rows), terminalSize(cols))
+// Signal ends the process on a signal that ends one (endingSignals), and
+// refuses any other: disco-vm's exec carries no signal to deliver.
+func (p *guestProcess) Signal(_ context.Context, name string) error {
+	n, ok := endingSignals[name]
+	if !ok {
+		return fmt.Errorf("a pool machine's command takes no %s signal", name)
+	}
+	if p.ended.CompareAndSwap(0, n) {
+		return p.process.Close()
+	}
+	return nil
 }
 
 func (p *guestProcess) Wait(ctx context.Context) (int, error) {
