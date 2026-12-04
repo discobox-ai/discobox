@@ -610,9 +610,15 @@ components:
                             $ref: '#/components/schemas/SentinelRoute'
                         type: array
                     type: array
+                binding:
+                    description: The binding the grant is, sent to an agent that declared sentinelGrantMarks. With revision, what the agent's credentials broker looks for in what its proxy applied before it reports the binding's grant as delivered in the sandbox. It decides nothing about a request.
+                    type: string
                 expiresAt:
                     description: When the grant lapses; the agent refuses it from then by its own clock. Absent lasts until a delivery removes it.
                     format: date-time
+                    type: string
+                revision:
+                    description: The binding's revision, sent with binding. A grant of the binding at another revision is not the one a request was granted.
                     type: string
             required:
                 - lists

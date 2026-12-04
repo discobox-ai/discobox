@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/proxy"
 )
 
@@ -85,11 +85,15 @@ type credentialRejectionDoc struct {
 }
 
 // credentialGrantDoc is one grant of a credential as the control plane lists
-// it.
+// it. BindingID and BindingRevision mark it as the pool's grants are marked
+// (secretroute.Grant.Binding); a control plane from before marks sends no
+// revision.
 type credentialGrantDoc struct {
-	Hosts     []string   `json:"hosts"`
-	Adds      bool       `json:"adds,omitempty"`
-	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
+	BindingID       string     `json:"bindingId,omitempty"`
+	BindingRevision string     `json:"bindingRevision,omitempty"`
+	Hosts           []string   `json:"hosts"`
+	Adds            bool       `json:"adds,omitempty"`
+	ExpiresAt       *time.Time `json:"expiresAt,omitempty"`
 }
 
 type listCredentialsDoc struct {
@@ -140,6 +144,11 @@ type credentialRequestPartStatusDoc struct {
 	// GrantedAs is, once the use part is granted, whether as an addition or
 	// a replacement (ADR 26-11-03-329 §4).
 	GrantedAs string `json:"grantedAs,omitempty"`
+	// BindingID and BindingRevision are, once the use part is granted, the
+	// grant the proxy must hold before the sandbox is told it is delivered
+	// (ADR 26-12-04-514 §2); a control plane from before marks sends none.
+	BindingID       string `json:"bindingId,omitempty"`
+	BindingRevision string `json:"bindingRevision,omitempty"`
 }
 
 func (c *controlPlaneCredentials) list(ctx context.Context, sandboxID string) ([]credentialDoc, error) {
@@ -263,10 +272,12 @@ func controlPlaneError(resp *http.Response) error {
 type credentialBroker struct {
 	sandboxID   string
 	controlPlan *controlPlaneCredentials
-	// secretsPath is SecretsFile, which holds each sandbox's credential
-	// environment as the pool agent last delivered it.
-	secretsPath string
-	trusts      *hostTrusts
+	// policy is what the running proxy enforces: SecretsFile as it last
+	// took it, which holds each sandbox's sentinels, their grants and its
+	// credential environment. A grant is delivered once it is there (ADR
+	// 26-12-04-514 §2).
+	policy *policyPublisher
+	trusts *hostTrusts
 	// proxy is the server this process runs, whose audit trail the broker
 	// reads this sandbox's rows from.
 	proxy *proxy.Server
@@ -298,6 +309,7 @@ func (b *credentialBroker) List(ctx context.Context) ([]agentcreds.Credential, e
 	if err != nil {
 		return nil, b.forSandbox(ctx, err)
 	}
+	applied := b.policy.appliedDoc()
 	out := make([]agentcreds.Credential, 0, len(docs))
 	for _, doc := range docs {
 		credential := agentcreds.Credential{
@@ -308,40 +320,29 @@ func (b *credentialBroker) List(ctx context.Context) ([]agentcreds.Credential, e
 			Raw:       doc.Raw,
 			ExpiresAt: doc.ExpiresAt,
 		}
+		var marks []grantMark
 		for _, grant := range doc.Grants {
 			credential.Grants = append(credential.Grants, agentcreds.CredentialGrant{Hosts: grant.Hosts, Adds: grant.Adds, ExpiresAt: grant.ExpiresAt})
+			if grant.BindingID != "" && grant.BindingRevision != "" {
+				marks = append(marks, grantMark{binding: grant.BindingID, revision: grant.BindingRevision})
+			}
+		}
+		if doc.Purpose != agentcreds.PurposeDelegate {
+			if awaiting := undelivered(applied, b.sandboxID, doc.EnvVar, doc.Raw, marks); awaiting != "" {
+				credential.Undelivered(awaiting)
+			}
 		}
 		for _, rejection := range doc.Rejections {
 			credential.Rejections = append(credential.Rejections, agentcreds.CredentialRejection{
 				Host: rejection.Host, Reason: rejection.Reason, FirstRejectedAt: rejection.FirstSeenAt, LastRejectedAt: rejection.LastSeenAt,
 			})
 		}
+		if credential.Raw == agentcreds.RawEnv {
+			credential.FileVar = rawFileVar(applied, b.sandboxID, credential.EnvVar)
+		}
 		out = append(out, credential)
 	}
-	if err := b.nameRawFiles(out); err != nil {
-		return nil, err
-	}
 	return out, nil
-}
-
-// nameRawFiles sets each value delivered in its variable's FileVar to the
-// variable Environment names its file in, from the same record, so what list
-// and a granted request say is what env sets (ADR 26-12-01-794). It reads the
-// record only when there is such a credential.
-func (b *credentialBroker) nameRawFiles(credentials []agentcreds.Credential) error {
-	if !slices.ContainsFunc(credentials, func(c agentcreds.Credential) bool { return c.Raw == agentcreds.RawEnv }) {
-		return nil
-	}
-	doc, err := readSecretsDoc(b.secretsPath)
-	if err != nil {
-		return err
-	}
-	for i := range credentials {
-		if credentials[i].Raw == agentcreds.RawEnv {
-			credentials[i].FileVar = rawFileVar(doc, b.sandboxID, credentials[i].EnvVar)
-		}
-	}
-	return nil
 }
 
 // rawFileVar is the variable the environment read names the file of the value
@@ -361,11 +362,13 @@ func rawFileVar(doc secretsDoc, sandboxID, envVar string) string {
 }
 
 // Environment answers with every variable a credential is delivered in for
-// this sandbox, and the sentinel delivered there, as the pool agent last
-// delivered them (secretsDoc.Environment). A sentinel is a placeholder only
+// this sandbox, and the sentinel delivered there, as the running proxy last
+// took SecretsFile (secretsDoc.Environment). A sentinel is a placeholder only
 // this sandbox's egress exchanges, never the credential; the sandbox already
 // holds each one in its secret environment, which this re-reads for a process
-// started before it changed.
+// started before it changed. A variable whose sentinel the proxy does not
+// swap yet is left out: handed to a process, it would be sent unswapped (ADR
+// 26-12-04-514 §3).
 //
 // A raw secret delivered in a file (ADR 26-10-27-840) is its variable and the
 // file's path, which is all its variable ever holds. One delivered as its
@@ -375,13 +378,12 @@ func rawFileVar(doc secretsDoc, sandboxID, envVar string) string {
 // harness's tool calls — can still read it (ADR 26-12-01-794). That name
 // gives way to a variable a credential is delivered in.
 func (b *credentialBroker) Environment(context.Context) (map[string]string, error) {
-	doc, err := readSecretsDoc(b.secretsPath)
-	if err != nil {
-		return nil, err
-	}
-	env := maps.Clone(doc.Environment[b.sandboxID])
-	if env == nil {
-		env = map[string]string{}
+	doc := b.policy.appliedDoc()
+	env := map[string]string{}
+	for name, sentinel := range doc.Environment[b.sandboxID] {
+		if slices.Contains(doc.Clients[b.sandboxID], sentinel) {
+			env[name] = sentinel
+		}
 	}
 	for _, raw := range doc.Raw[b.sandboxID] {
 		switch raw.Delivery {
@@ -412,7 +414,7 @@ func (b *credentialBroker) Request(ctx context.Context, body agentcreds.RequestB
 	if err != nil {
 		return agentcreds.RequestStatus{}, b.forSandbox(ctx, err)
 	}
-	return b.withRawFiles(doc.protocol())
+	return b.statusWithDelivery(doc), nil
 }
 
 func (b *credentialBroker) RequestStatus(ctx context.Context, requestID string) (agentcreds.RequestStatus, error) {
@@ -420,21 +422,72 @@ func (b *credentialBroker) RequestStatus(ctx context.Context, requestID string) 
 	if err != nil {
 		return agentcreds.RequestStatus{}, b.forSandbox(ctx, err)
 	}
-	return b.withRawFiles(doc.protocol())
+	return b.statusWithDelivery(doc), nil
 }
 
-// withRawFiles names the file of a value a granted use part hands over in its
-// variable (nameRawFiles), as list does.
-func (b *credentialBroker) withRawFiles(status agentcreds.RequestStatus) (agentcreds.RequestStatus, error) {
-	if status.Use == nil || status.Use.Credential == nil {
-		return status, nil
+func (b *credentialBroker) statusWithDelivery(doc credentialRequestStatusDoc) agentcreds.RequestStatus {
+	status := doc.protocol()
+	applied := b.policy.appliedDoc()
+	if status.Use != nil && status.Use.Credential != nil && status.Use.Credential.Raw == agentcreds.RawEnv {
+		credential := status.Use.Credential
+		credential.FileVar = rawFileVar(applied, b.sandboxID, credential.EnvVar)
 	}
-	granted := []agentcreds.Credential{*status.Use.Credential}
-	if err := b.nameRawFiles(granted); err != nil {
-		return agentcreds.RequestStatus{}, err
+	// A use part granted is delivered once the proxy holds its grant (ADR
+	// 26-12-04-514 §2); a delegate part delivers nothing to the sandbox.
+	if use := doc.Use; use != nil && use.Status == agentcreds.StatusGranted && use.BindingID != "" && use.BindingRevision != "" {
+		mark := []grantMark{{binding: use.BindingID, revision: use.BindingRevision}}
+		if awaiting := undelivered(applied, b.sandboxID, use.EnvVar, use.Raw, mark); awaiting != "" {
+			status.Undelivered(status.Use, awaiting)
+		}
 	}
-	status.Use.Credential = &granted[0]
-	return status, nil
+	return status
+}
+
+// awaitingProxy is what a grant the proxy does not hold yet waits on, as the
+// sandbox is told it.
+const awaitingProxy = "the pool's egress proxy has not taken up this grant yet; it is applied within seconds of the control plane sending it, and the control plane retries a pool it could not reach"
+
+// grantMark is one grant as the control plane names it: a binding at a
+// revision (secretroute.Grant.Binding).
+type grantMark struct {
+	binding, revision string
+}
+
+// undelivered says what a credential granted to sandboxID in envVar, raw
+// as raw (empty for a sentinel), still waits on before the proxy delivers
+// it, or nothing once doc — SecretsFile as the proxy last took it — holds
+// each grant marks names (ADR 26-12-04-514 §2): on a sentinel delivered in
+// that variable, or for a raw grant on the raw sentinel for that variable
+// and delivery. With no marks, from a control plane that names none, there
+// is nothing to look for, and nothing is held back.
+func undelivered(doc secretsDoc, sandboxID, envVar, raw string, marks []grantMark) string {
+	delivers := func(sentinel string) bool {
+		if raw != "" {
+			held, ok := doc.Raw[sandboxID][sentinel]
+			return ok && held.EnvName == envVar && held.Delivery == raw
+		}
+		if !slices.Contains(doc.Clients[sandboxID], sentinel) {
+			return false
+		}
+		// The variable's sentinel, when SecretsFile names one: a harness
+		// secret read from a file is kept out of the environment it holds.
+		published, ok := doc.Environment[sandboxID][envVar]
+		return !ok || published == sentinel
+	}
+	for _, mark := range marks {
+		held := false
+		for sentinel, grants := range doc.Routes[sandboxID] {
+			if held = delivers(sentinel) && slices.ContainsFunc(grants, func(grant secretroute.Grant) bool {
+				return grant.Binding == mark.binding && grant.Revision == mark.revision
+			}); held {
+				break
+			}
+		}
+		if !held {
+			return awaitingProxy
+		}
+	}
+	return ""
 }
 
 // protocol is the status as the sandbox is answered with it: each part the

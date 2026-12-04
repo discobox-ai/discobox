@@ -162,7 +162,8 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   `UpdateSecretRequestIfPending` (guarded on status) return
   `ErrGenerationConflict` the same way.
 - A secret's `revision` advances in SQL on every write that moves `updated_at`
-  (`UpdateSecret`, `UpdateSecretValueIfUnchanged`). Checks
+  (`UpdateSecret`, `UpdateSecretValueIfUnchanged`), and so does a binding's
+  (`UpdateSecretBinding`), which marks the grants a pool holds. Checks
   compare it, never a timestamp: a coarse clock (Windows) stamps two writes in
   one tick alike.
 - A binding's events carry a per-history `seq` beside their clock time `at`,

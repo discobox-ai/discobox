@@ -94,6 +94,34 @@ func (e *emitter) pending(kind, requestID string, waiting bool) {
 	fmt.Fprintf(e.err, "%s %s: %s\n", kind, requestID, message)
 }
 
+// undelivered says, on stderr, that a wait ended with the request granted and
+// what was granted not yet usable in this sandbox, what it waits on, and how
+// to wait again (ADR 26-12-04-514 §4). It is progress, not a failure: a
+// person said yes, and the request stands.
+func (e *emitter) undelivered(status agentcreds.RequestStatus) {
+	var awaiting []string
+	for _, part := range []*agentcreds.PartStatus{status.Use, status.Delegate} {
+		if part != nil && part.Status == agentcreds.StatusDelivering && part.Credential != nil && part.Credential.Awaiting != "" {
+			awaiting = append(awaiting, part.Credential.Awaiting)
+		}
+	}
+	why := "delivery has not finished"
+	if len(awaiting) > 0 {
+		why = strings.Join(awaiting, "; ")
+	}
+	resume := fmt.Sprintf("%s wait --json request '%s'", Name, strings.ReplaceAll(status.RequestID, "'", "'\\''"))
+	message := "Granted, but not usable in this discobox yet: " + why + ". Do not ask for it again: the grant stands. Wait for it to be delivered with: " + resume
+	if e.structured {
+		//nolint:errchkjson // Fixed struct of strings and a bool; marshaling cannot fail.
+		encoded, _ := json.Marshal(struct {
+			Progress progressBody `json:"progress"`
+		}{Progress: progressBody{Status: agentcreds.StatusDelivering, Kind: "request", RequestID: status.RequestID, Message: message}})
+		fmt.Fprintln(e.err, string(encoded))
+		return
+	}
+	fmt.Fprintf(e.err, "request %s: %s\n", status.RequestID, message)
+}
+
 // progressBody is separate from errorBody so pending approval cannot be
 // mistaken for a failure by a structured consumer.
 type progressBody struct {

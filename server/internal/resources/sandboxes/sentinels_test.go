@@ -132,12 +132,16 @@ func TestASendThatCarriedStaleRoutesMarksTheDeliveryAgain(t *testing.T) {
 	if err := st.UpdateSecret(ctx, sec); err != nil {
 		t.Fatal(err)
 	}
-	deliver(t, st, "sb-1", sec.ID, "GH_TOKEN", "SENT-1")
+	binding := deliver(t, st, "sb-1", sec.ID, "GH_TOKEN", "SENT-1")
 	sb, err := st.GetSandbox(ctx, "project-1", "sb-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	current := map[string][]secretroute.Grant{"SENT-1": {{Lists: [][]secretroute.Route{{{Hosts: []string{"github.com"}}}}}}}
+	storedBinding, err := st.SecretBindingByExactID(ctx, "project-1", binding.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := map[string][]secretroute.Grant{"SENT-1": {{Lists: [][]secretroute.Route{{{Hosts: []string{"github.com"}}}}, Binding: binding.ID, Revision: storedBinding.RevisionMark()}}}
 	stored, err := st.GetSecret(ctx, "project-1", sec.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -158,6 +162,50 @@ func TestASendThatCarriedStaleRoutesMarksTheDeliveryAgain(t *testing.T) {
 	}
 	if len(dirty) != 1 || dirty[0].ResourceID != SandboxDirtyID("project-1", "sb-1") {
 		t.Fatalf("dirty = %v, want the sandbox's delivery marked again", dirty)
+	}
+}
+
+// A send that carried a binding at a revision since written marks the
+// delivery again, though its routes and expiry are the same: the grant is
+// reported delivered only once the pool holds it at its revision now (ADR
+// 26-12-04-514 §2).
+func TestASendThatCarriedAnOlderRevisionMarksTheDeliveryAgain(t *testing.T) {
+	ctx, svc, st, _ := createIntentFixture(t)
+	if err := st.CreateSandbox(ctx, &model.Sandbox{ID: "sb-1", ProjectID: "project-1", CreatedByUserID: "user-1", Name: "sb-1", PoolID: "pool-1"}); err != nil {
+		t.Fatal(err)
+	}
+	sec := bearerSecret(t, st, "github", "")
+	binding := deliver(t, st, "sb-1", sec.ID, "GH_TOKEN", "SENT-1")
+	sb, err := st.GetSandbox(ctx, "project-1", "sb-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := st.ListSandboxSecrets(ctx, "project-1", "sb-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, err := st.SentinelGrants(ctx, sb, rows, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := st.GetSecret(ctx, "project-1", sec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	generations := map[string]string{"SENT-1": stored.ValueGeneration()}
+	time.Sleep(2 * time.Millisecond)
+	if err := st.UpdateSecretBinding(ctx, binding, store.BindingChange{Actor: "user-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := markSentinelsIfStale(ctx, st, svc.engine, sb, sent, generations); err != nil {
+		t.Fatal(err)
+	}
+	dirty, err := svc.engine.ListDirty(ctx, SentinelsResourceType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dirty) != 1 || dirty[0].ResourceID != SandboxDirtyID("project-1", "sb-1") {
+		t.Fatalf("dirty = %v, want the sandbox's delivery marked again for the binding's new revision", dirty)
 	}
 }
 

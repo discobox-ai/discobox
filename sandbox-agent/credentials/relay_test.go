@@ -172,7 +172,7 @@ func TestRelayDialsUnixURLWithMTLS(t *testing.T) {
 	}
 
 	waits := &approvalwait.Tracker{}
-	relay, err := New(configPath, waits)
+	relay, err := New(configPath, Box{}, waits)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
