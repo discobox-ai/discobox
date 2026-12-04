@@ -186,6 +186,22 @@ workspace. Starting it resumes or boots it. A box that was frozen keeps its
 terminals, and one that was shut down relaunches them. Leaving an attached
 window does not stop the box. The box and its sessions keep running.
 
+A terminal keeps its id when it, or its box, is stopped and started. When it
+starts again it runs its harness's resume command, unless the program in it
+registered its own: a program writes
+`ESC ] 7577 ; token=<token> : cmd=<base64> ESC \` to its terminal, where
+`<token>` is `$DISCOBOX_RESTART_TOKEN` from its environment and `<base64>`
+encodes the command's arguments joined by NUL bytes
+(`printf 'claude\0--resume\0%s' "$id" | base64 -w0`). Without the token
+nothing is registered, so text a terminal only prints cannot choose what it
+runs. The terminal then runs exactly that command, as typed into its shell,
+until the program registers another, clears it with an empty one
+(`printf '\033]7577;token=%s\033\\' "$DISCOBOX_RESTART_TOKEN"`), or the box
+changes harness.
+Claude Code registers its session this way once a prompt is sent, so a
+restarted Claude Code terminal resumes the conversation it was in. `discobox admin terminal ls`
+shows the registered command.
+
 An idle box stops on its own. Terminal output, connections and keepalive
 leases count as activity. A server running in the background is not enough,
 on its own, to keep a box awake. The pool sets the idle timeout.

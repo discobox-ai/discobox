@@ -1318,6 +1318,15 @@ components:
                 primary:
                     description: Whether this is the sandbox's primary harness terminal.
                     type: boolean
+                restartCommand:
+                    description: |
+                        The command the program in this terminal registered as the one that
+                        restarts it (OSC 7577). When the terminal is started again it runs this,
+                        exactly as registered, in place of the harness's resume command. Absent
+                        while none is registered under the harness the discobox runs now.
+                    items:
+                        type: string
+                    type: array
                 startedAt:
                     format: date-time
                     type: string

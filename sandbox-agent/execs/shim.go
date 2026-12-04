@@ -17,6 +17,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
+	"github.com/discobox-ai/discobox/pkg/restartcommand"
 	"github.com/discobox-ai/discobox/sandbox-agent/procio"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimruntime"
 )
@@ -44,10 +45,16 @@ type ShimConfig struct {
 	// delivered instead. Like Logs it is the shim's own connection to the
 	// sandbox's database.
 	Events ExecEventRecorder
-	Rows   uint16
-	Cols   uint16
-	TTY    bool
-	Env    map[string]string
+	// Restarts stores the restart command the exec's program registers over
+	// OSC 7577 (ADR 26-12-04-219), through the shim's own connection like
+	// Logs, as the registration arrives, under RestartScope, the run's
+	// (CreateRequest.RestartScope), which the runtime record carries.
+	Restarts     RestartCommandRecorder
+	RestartScope string
+	Rows         uint16
+	Cols         uint16
+	TTY          bool
+	Env          map[string]string
 	// RawEnv is StartRequest.RawEnv: each env-delivered raw secret and the
 	// file its value is read from as the command starts. The value goes into
 	// the command's environment and into nothing the shim records.
@@ -76,6 +83,12 @@ type shimRuntime struct {
 	outputWG  sync.WaitGroup
 	startMu   sync.Mutex
 	stream    *shimruntime.Runtime
+	// restarts stores what the program registers over OSC 7577; nil when the
+	// config has nowhere to store it. restartToken is the token a report must
+	// carry, given to the command in its environment and to nothing else, so
+	// output the program only prints cannot register (ADR 26-12-04-219).
+	restarts     *restartWriter
+	restartToken string
 	// started is when proc was started, and identity the kernel's identity for
 	// it; guarded like proc.
 	started  time.Time
@@ -100,8 +113,21 @@ func (r *shimRuntime) touchAccess() {
 
 func RunShim(ctx context.Context, cfg ShimConfig) error {
 	r := &shimRuntime{cfg: cfg, done: make(chan struct{}), exited: make(chan struct{})}
-	r.stream = shimruntime.New("discobox-sandbox-exec", r.done, r.handleAttachFrame)
+	var onRestart func(restartcommand.Report)
+	if cfg.Restarts != nil {
+		token, err := newRestartToken()
+		if err != nil {
+			return err
+		}
+		r.restartToken = token
+		r.restarts = newRestartWriter(cfg.ExecID, cfg.RestartScope, cfg.Restarts)
+		onRestart = r.registerRestart
+	}
+	r.stream = shimruntime.New("discobox-sandbox-exec", r.done, r.handleAttachFrame, onRestart)
 	if err := r.start(ctx); err != nil {
+		if r.restarts != nil {
+			r.restarts.Close()
+		}
 		return err
 	}
 	defer r.close()
@@ -254,6 +280,7 @@ func (r *shimRuntime) start(ctx context.Context) error {
 		Metadata:       cloneMap(r.cfg.Metadata),
 		SocketPath:     r.cfg.SocketPath,
 		RuntimePath:    r.cfg.RuntimePath,
+		RestartScope:   r.cfg.RestartScope,
 	}
 	if err := r.writeStatus(); err != nil {
 		logger.Close()
@@ -573,6 +600,9 @@ func (r *shimRuntime) startCommand() error {
 		}
 	}
 	env = append(env, rawEnvList(r.cfg.RawEnv)...)
+	if r.restartToken != "" {
+		env = append(env, restartcommand.TokenEnv+"="+r.restartToken)
+	}
 	sysProcAttr, err := agentSysProcAttr(r.cfg.User)
 	if err != nil {
 		r.markStartFailed(err)
@@ -939,6 +969,10 @@ func (r *shimRuntime) close() {
 	}
 	if r.logger != nil {
 		r.logger.Close()
+	}
+	// After the process, so nothing it wrote is still to be heard.
+	if r.restarts != nil {
+		r.restarts.Close()
 	}
 }
 

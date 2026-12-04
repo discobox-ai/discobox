@@ -138,6 +138,7 @@ func ParseShimArgs(args []string) (ShimArgs, error) {
 	cfg.Command = record.Command
 	cfg.StartupCommand = record.StartupCommand
 	cfg.Env = record.Env
+	cfg.RestartScope = record.RestartScope
 	if lifetime != "" {
 		fd, err := strconv.ParseUint(lifetime, 10, 64)
 		if err != nil {

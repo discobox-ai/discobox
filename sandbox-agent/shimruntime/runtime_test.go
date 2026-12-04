@@ -5,6 +5,7 @@ import (
 	"context"
 	"net"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
 	"github.com/discobox-ai/discobox/pkg/execstream/host"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
+	"github.com/discobox-ai/discobox/pkg/restartcommand"
 )
 
 // screenPipe returns a pipe standing in for the PTY master: EnableScreen
@@ -104,7 +106,7 @@ func attachPipe(t *testing.T, r *Runtime) func() []byte {
 func TestBroadcastTerminalQueryDoesNotDeadlock(t *testing.T) {
 	done := make(chan struct{})
 	defer close(done)
-	r := New("test", done, nil)
+	r := New("test", done, nil, nil)
 	input, tty := screenPipe(t)
 	r.EnableScreen(24, 80, DefaultScrollbackLines, tty)
 
@@ -134,7 +136,7 @@ func TestBroadcastTerminalQueryDoesNotDeadlock(t *testing.T) {
 func TestScreenQueryResponsesDroppedWhileAttached(t *testing.T) {
 	done := make(chan struct{})
 	defer close(done)
-	r := New("test", done, nil)
+	r := New("test", done, nil, nil)
 	input, tty := screenPipe(t)
 	r.EnableScreen(24, 80, DefaultScrollbackLines, tty)
 
@@ -153,7 +155,7 @@ func TestScreenQueryResponsesDroppedWhileAttached(t *testing.T) {
 func TestScreenPanicDropsScreenAndKeepsStreaming(t *testing.T) {
 	done := make(chan struct{})
 	defer close(done)
-	r := New("test", done, nil)
+	r := New("test", done, nil, nil)
 	_, tty := screenPipe(t)
 	r.EnableScreen(24, 80, DefaultScrollbackLines, tty)
 
@@ -190,7 +192,7 @@ func TestRedrawAfterReplayRestoresSize(t *testing.T) {
 
 	done := make(chan struct{})
 	defer close(done)
-	r := New("test", done, nil)
+	r := New("test", done, nil, nil)
 	r.EnableScreen(40, 120, DefaultScrollbackLines, master)
 	if err := pty.Setsize(master, &pty.Winsize{Rows: 40, Cols: 120}); err != nil {
 		t.Fatal(err)
@@ -212,7 +214,7 @@ func TestRedrawAfterReplayRestoresSize(t *testing.T) {
 func TestTitleReadsTheEmulatorTitle(t *testing.T) {
 	done := make(chan struct{})
 	defer close(done)
-	r := New("test", done, nil)
+	r := New("test", done, nil, nil)
 	if got := r.Title(); got != "" {
 		t.Fatalf("title = %q before EnableScreen, want empty", got)
 	}
@@ -232,7 +234,7 @@ func TestTitleReadsTheEmulatorTitle(t *testing.T) {
 func TestScreenChangedAtMovesOnlyOnANewTitle(t *testing.T) {
 	done := make(chan struct{})
 	defer close(done)
-	r := New("test", done, nil)
+	r := New("test", done, nil, nil)
 	if got := r.ScreenChangedAt(); !got.IsZero() {
 		t.Fatalf("screen changed at = %v before EnableScreen, want zero", got)
 	}
@@ -264,7 +266,7 @@ func TestScreenChangedAtMovesOnlyOnANewTitle(t *testing.T) {
 func TestProgramStatusQueryAnsweredWhileAttached(t *testing.T) {
 	done := make(chan struct{})
 	defer close(done)
-	r := New("test", done, nil)
+	r := New("test", done, nil, nil)
 	input, tty := screenPipe(t)
 	r.EnableScreen(24, 80, DefaultScrollbackLines, tty)
 	_ = attachPipe(t, r)
@@ -280,7 +282,7 @@ func TestProgramStatusQueryAnsweredWhileAttached(t *testing.T) {
 func TestProgramStatusIsReportedUntilTheExecEnds(t *testing.T) {
 	done := make(chan struct{})
 	defer close(done)
-	r := New("test", done, nil)
+	r := New("test", done, nil, nil)
 	_, tty := screenPipe(t)
 	if _, ok := r.ProgramStatus(); ok {
 		t.Fatal("a runtime with no screen reported a status")
@@ -313,7 +315,7 @@ func TestProgramStatusIsReportedUntilTheExecEnds(t *testing.T) {
 func TestProgramStatusReplyKeepsItsPlaceBeforeDA1(t *testing.T) {
 	done := make(chan struct{})
 	defer close(done)
-	r := New("test", done, nil)
+	r := New("test", done, nil, nil)
 	input, tty := screenPipe(t)
 	r.EnableScreen(24, 80, DefaultScrollbackLines, tty)
 
@@ -334,5 +336,36 @@ func TestProgramStatusReplyKeepsItsPlaceBeforeDA1(t *testing.T) {
 		for !bytes.Contains(got, []byte("c")) {
 			got = append(got, readWithTimeout(input, 5*time.Second)...)
 		}
+	}
+}
+
+// A program's OSC 7577 reaches the runtime's onRestart as it goes past, with
+// either terminator and split across writes; a clear arrives as nil, and a
+// report the protocol ignores arrives as nothing.
+func TestRestartCommandReachesOnRestart(t *testing.T) {
+	done := make(chan struct{})
+	defer close(done)
+	var got [][]string
+	r := New("test", done, nil, func(report restartcommand.Report) {
+		if report.Token != "t0k" {
+			t.Errorf("report token = %q, want the one it carried", report.Token)
+		}
+		got = append(got, report.Command)
+	})
+	_, tty := screenPipe(t)
+	r.EnableScreen(24, 80, DefaultScrollbackLines, tty)
+
+	seq := restartcommand.Sequence("t0k", []string{"claude", "--resume", "6a1f"})
+	r.Broadcast(frame.Stdout, []byte("before"+seq[:9]))
+	r.Broadcast(frame.Stdout, []byte(seq[9:]+"after"))
+	r.Broadcast(frame.Stdout, []byte("\x1b]7577;token=t0k:cmd=***\x07"))
+	r.Broadcast(frame.Stdout, []byte("\x1b]7577;token=t0k\x07"))
+
+	want := [][]string{{"claude", "--resume", "6a1f"}, nil}
+	if len(got) != len(want) || !slices.Equal(got[0], want[0]) || got[1] != nil {
+		t.Fatalf("registrations = %q, want %q", got, want)
+	}
+	if text := r.Snapshot(); !bytes.Contains(text, []byte("beforeafter")) {
+		t.Fatalf("screen = %q, want the text around the sequence and none of it", text)
 	}
 }

@@ -1123,6 +1123,11 @@ func (h *handler) sandboxExec(in execs.Exec) sandboxapi.SandboxExec {
 	if len(in.StartupCommand) > 0 {
 		out.StartupCommand = append([]string{}, in.StartupCommand...)
 	}
+	if h.terminals != nil {
+		// What a start of the terminal runs, not every registration: one made
+		// under a harness the sandbox no longer runs is not.
+		out.RestartCommand = h.terminals.RestartCommand(in)
+	}
 	if len(in.Env) > 0 {
 		out.Env = sandboxapi.NewOptSandboxExecEnv(sandboxapi.SandboxExecEnv(stringMap(in.Env)))
 	}
