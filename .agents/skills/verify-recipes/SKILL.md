@@ -157,6 +157,21 @@ lags it by the 15s poll). `d cp` scripts into `/tmp`.
   timed keys (`\x1b[A` focuses the list, `\r` opens a box, `\x01q` quits)
   and `os.system` calls (`d send`) to change the box mid-run.
 
+- A hook's terminal writes (OSC 7577, `claude-code/restart.sh`): Claude
+  Code starts hooks with `/bin/sh -c` in a session of their own, no
+  controlling terminal, and dash stays their parent. Trace one by swapping
+  the installed hook for `#!/bin/sh\nexec sh -x <orig> 2>>/tmp/log` (`exec`,
+  so the process tree is unchanged); a wrapper that pipes adds a level.
+  `d admin terminal ls <id>` shows the registration (`RESTART`), and the
+  exec's `.../agent/execs/<ex>/events` the `exec.restart.*` and
+  `exec.relaunched` (`registered`) events.
+- A box made before the dev server picked up a rebuilt bundle keeps the old
+  one across `stop`/`start`: `d admin box upgrade <id>` re-pins it. Before a
+  run, check the box has your build (`d exec <id> -- grep -c <new string>
+  <installed file>`). A new `pkg/*` a bundle's Go imports needs its `COPY`
+  in that Dockerfile, or the watcher's build fails and the manifest stays as
+  it was (`go tool task check:dockerfile-deps` names it).
+
 # Verifying the sandbox event stream (`discobox events`, ADR 26-10-29-316)
 
 Follow it two ways at once: `curl -sN http://127.0.0.1:8080/projects/default/events > $S/raw.sse &`
