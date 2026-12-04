@@ -16,7 +16,13 @@ func (m *Model) askAboutAdoption(req CredentialRequest) tea.Cmd {
 		requester = fmt.Sprintf("%s (%s)", ask.RequesterName, ask.RequesterID)
 	}
 	var d *dialog
-	d = approvalDialog("Let "+requester+" lead "+child+"?", newForm(), func(*form) tea.Cmd { return m.answerAdoption(req, d.formActions[d.formActionAt].key == "accept") })
+	d = approvalDialog("Let "+requester+" lead "+child+"?", newForm(), func(*form) tea.Cmd {
+		if d.formActions[d.formActionAt].key == "accept" {
+			return m.approveAdoption(req)
+		}
+		return m.denyCredential(req, "")
+	})
+	m.offerDenyWithMessage(d, req)
 	d.sections = []section{{fields: []field{{label: "Requesting box", value: requester, tone: toneAccent}, {label: "Target box", value: child, tone: toneAccent}, {label: "Current parent", value: ask.CurrentParentID}, {label: "Reason (box's words)", value: req.Justification}}}}
 	if ask.ReadOnly {
 		d.sections = append(d.sections, section{label: "Read-only authority", lines: []line{{text: "The target has wider egress. The requesting box may only read it.", tone: toneAlert}, {text: "All writes and sends into it will be refused."}}})
@@ -28,10 +34,10 @@ func (m *Model) askAboutAdoption(req CredentialRequest) tea.Cmd {
 	return nil
 }
 
-func (m *Model) answerAdoption(req CredentialRequest, approve bool) tea.Cmd {
-	m.dialog = statusDialog("Adoption request", "answering…")
+func (m *Model) approveAdoption(req CredentialRequest) tea.Cmd {
+	m.dialog = statusDialog("Adoption request", "approving…")
 	return func() tea.Msg {
-		err := m.ds.DecideAdoptionRequest(m.ctx, req.Server, req.ID, approve)
-		return credentialAnsweredMsg{request: req, approved: approve, err: err}
+		err := m.ds.ApproveAdoptionRequest(m.ctx, req.Server, req.ID)
+		return credentialAnsweredMsg{request: req, approved: true, err: err}
 	}
 }

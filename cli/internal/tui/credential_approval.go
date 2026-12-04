@@ -246,7 +246,7 @@ func (m *Model) credentialApproval(req CredentialRequest, secrets []Secret, held
 	}
 	d = approvalDialog("Credential request", f, func(f *form) tea.Cmd {
 		if d.formActions[d.formActionAt].key == "deny" {
-			return m.denyCredential(req)
+			return m.denyCredential(req, "")
 		}
 		ans, why := answer(f)
 		if why != "" {
@@ -255,6 +255,7 @@ func (m *Model) credentialApproval(req CredentialRequest, secrets []Secret, held
 		}
 		return m.partsAnswered(req, ans)
 	})
+	m.offerDenyWithMessage(d, req)
 	d.titleRight = "approval"
 	d.body = m.credentialSentence(req)
 	d.refreshSections = func() {

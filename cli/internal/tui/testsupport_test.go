@@ -170,6 +170,15 @@ type fakeSource struct {
 	trustDenials      []string
 	adoptionDecisions []string
 	denials           []string
+	// denyMessages is each denial's message, by request ID, for those that
+	// carried one.
+	denyMessages map[string]string
+	// dropsDenyMessages plays a server from before denial messages: a denial
+	// with one is denied, and answered ErrDenyMessageNotKept.
+	dropsDenyMessages bool
+	// denyReadBackFails plays a read-back that failed after a denial with a
+	// message: denied, answered ErrDenyMessageUnconfirmed.
+	denyReadBackFails bool
 	createdSecrets    []NewSecret
 	approveErr        error
 	createSecretErr   error
@@ -2014,13 +2023,14 @@ func (f *fakeSource) ApproveCredentialRequest(_ context.Context, server string, 
 	return nil
 }
 
-func (f *fakeSource) DenyCredentialRequest(_ context.Context, server, requestID string) error {
+func (f *fakeSource) DenyCredentialRequest(_ context.Context, server, requestID, message string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.onServer = append(f.onServer, "DenyCredentialRequest@"+server)
 	f.denials = append(f.denials, requestID)
+	f.recordDenyMessageLocked(requestID, message)
 	f.dropRequestLocked(requestID)
-	return nil
+	return f.denyAnswerLocked(message)
 }
 
 func (f *fakeSource) DismissRefresh(_ context.Context, server, requestID string) error {
@@ -2056,12 +2066,34 @@ func (f *fakeSource) ApproveTrustRequest(_ context.Context, server string, appro
 	return nil
 }
 
-func (f *fakeSource) DenyTrustRequest(_ context.Context, server, requestID string) error {
+func (f *fakeSource) DenyTrustRequest(_ context.Context, server, requestID, message string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.onServer = append(f.onServer, "DenyTrustRequest@"+server)
 	f.trustDenials = append(f.trustDenials, requestID)
+	f.recordDenyMessageLocked(requestID, message)
 	f.dropRequestLocked(requestID)
+	return f.denyAnswerLocked(message)
+}
+
+func (f *fakeSource) recordDenyMessageLocked(requestID, message string) {
+	if message == "" || f.dropsDenyMessages {
+		return
+	}
+	if f.denyMessages == nil {
+		f.denyMessages = map[string]string{}
+	}
+	f.denyMessages[requestID] = message
+}
+
+// denyAnswerLocked is what a denial answers once it is done.
+func (f *fakeSource) denyAnswerLocked(message string) error {
+	if message != "" && f.dropsDenyMessages {
+		return ErrDenyMessageNotKept
+	}
+	if message != "" && f.denyReadBackFails {
+		return fmt.Errorf("%w: connection reset", ErrDenyMessageUnconfirmed)
+	}
 	return nil
 }
 
@@ -2277,16 +2309,25 @@ func readySandboxes() []Sandbox {
 	return all
 }
 
-func (f *fakeSource) DecideAdoptionRequest(_ context.Context, server, requestID string, approve bool) error {
+func (f *fakeSource) ApproveAdoptionRequest(_ context.Context, server, requestID string) error {
+	return f.decideAdoption(server, "ApproveAdoptionRequest", requestID, true, "")
+}
+
+func (f *fakeSource) DenyAdoptionRequest(_ context.Context, server, requestID, message string) error {
+	return f.decideAdoption(server, "DenyAdoptionRequest", requestID, false, message)
+}
+
+func (f *fakeSource) decideAdoption(server, call, requestID string, approve bool, message string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.onServer = append(f.onServer, "DecideAdoptionRequest@"+server)
+	f.onServer = append(f.onServer, call+"@"+server)
 	f.adoptionDecisions = append(f.adoptionDecisions, fmt.Sprintf("%s=%t", requestID, approve))
+	f.recordDenyMessageLocked(requestID, message)
 	if f.approveErr != nil {
 		return f.approveErr
 	}
 	f.dropRequestLocked(requestID)
-	return nil
+	return f.denyAnswerLocked(message)
 }
 
 func (f *fakeSource) GitCredentialPolicy(context.Context) (string, error) {
@@ -2297,16 +2338,25 @@ func (f *fakeSource) BindingHistory(context.Context, string, string) ([]BindingD
 	return nil, nil
 }
 
-func (f *fakeSource) DecideAPIAccessRequest(_ context.Context, server, requestID string, approve bool) error {
+func (f *fakeSource) ApproveAPIAccessRequest(_ context.Context, server, requestID string) error {
+	return f.decideAPIAccess(server, "ApproveAPIAccessRequest", requestID, true, "")
+}
+
+func (f *fakeSource) DenyAPIAccessRequest(_ context.Context, server, requestID, message string) error {
+	return f.decideAPIAccess(server, "DenyAPIAccessRequest", requestID, false, message)
+}
+
+func (f *fakeSource) decideAPIAccess(server, call, requestID string, approve bool, message string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.onServer = append(f.onServer, "DecideAPIAccessRequest@"+server)
+	f.onServer = append(f.onServer, call+"@"+server)
 	f.adoptionDecisions = append(f.adoptionDecisions, fmt.Sprintf("%s=%t", requestID, approve))
+	f.recordDenyMessageLocked(requestID, message)
 	if f.approveErr != nil {
 		return f.approveErr
 	}
 	f.dropRequestLocked(requestID)
-	return nil
+	return f.denyAnswerLocked(message)
 }
 
 type fileTransfer struct {
