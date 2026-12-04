@@ -1,0 +1,29 @@
+why is sbx_2qk06b5wyx0z0z5x) stuck in archiving?
+
+---
+
+the server is on station76
+
+---
+
+why is archive request synchronous to begin with, why don't we just update the desired state on the pool agent and wait for it to report the removed state, isn't this how start/stop works?
+
+---
+
+can you run the SIGQUIT to figure out what is going on? so you also capture the goroutine
+
+---
+
+yes, file issues
+
+---
+
+can you look at sbx_06e03fr2z5sn0rwa, why does it say /login is needed, did we recently break something? I did the claude oauth login in sbx_p56w3a5evfqgsdd8 and it should propagate
+
+---
+
+i saved it. but can we figure out why the token got rejected or failed to refresh?
+
+---
+
+file issues for 1, 2, 3
