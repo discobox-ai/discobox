@@ -40,7 +40,7 @@ func TestAPIAccessBootstrapOnlyAllowsOwnConsentRequests(t *testing.T) {
 		}
 	}
 	// Turning API access off continues to revoke ordinary routes immediately.
-	if _, err := st.DecideAPIAccessRequest(ctx, "proj-1", req.ID, "person", true); err != nil {
+	if _, err := st.ApproveAPIAccessRequest(ctx, "proj-1", req.ID, "person"); err != nil {
 		t.Fatal(err)
 	}
 	p := Principal{Type: PrincipalTypeSandbox, SandboxID: "sbx-noapi", ProjectID: "proj-1", UserID: "user-1"}

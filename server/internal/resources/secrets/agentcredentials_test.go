@@ -372,7 +372,7 @@ func TestADiscoboxHandsOnOnlyWhatItWasDelegated(t *testing.T) {
 			t.Fatalf("%s as a discobox = %v, want 403", name, err)
 		}
 	}
-	if err := svc.DenySecretRequest(asLead(), "project-1", ask.ID); !isStatus(err, http.StatusForbidden) {
+	if err := svc.DenySecretRequest(asLead(), "project-1", ask.ID, ""); !isStatus(err, http.StatusForbidden) {
 		t.Fatalf("deny a request with a delegate part as a discobox = %v, want 403", err)
 	}
 	// A delegation on the project covers the lead too.

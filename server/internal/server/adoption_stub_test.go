@@ -16,7 +16,11 @@ func (*routerTestServices) ListAdoptionRequests(context.Context, string, string)
 func (*routerTestServices) GetAdoptionRequest(context.Context, string, string) (*model.AdoptionRequest, error) {
 	return nil, nil
 }
-func (*routerTestServices) DecideAdoptionRequest(context.Context, string, string, bool) (*model.AdoptionRequest, error) {
+func (*routerTestServices) ApproveAdoptionRequest(context.Context, string, string) (*model.AdoptionRequest, error) {
+	return nil, nil
+}
+
+func (*routerTestServices) DenyAdoptionRequest(context.Context, string, string, string) (*model.AdoptionRequest, error) {
 	return nil, nil
 }
 func (*routerTestServices) ReleaseSandbox(context.Context, string, string) error { return nil }
@@ -30,6 +34,10 @@ func (*routerTestServices) ListAPIAccessRequests(context.Context, string, string
 func (*routerTestServices) GetAPIAccessRequest(context.Context, string, string) (*model.APIAccessRequest, error) {
 	return nil, nil
 }
-func (*routerTestServices) DecideAPIAccessRequest(context.Context, string, string, bool) (*model.APIAccessRequest, error) {
+func (*routerTestServices) ApproveAPIAccessRequest(context.Context, string, string) (*model.APIAccessRequest, error) {
+	return nil, nil
+}
+
+func (*routerTestServices) DenyAPIAccessRequest(context.Context, string, string, string) (*model.APIAccessRequest, error) {
 	return nil, nil
 }

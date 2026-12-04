@@ -401,7 +401,11 @@ func (*fakeSandboxService) ListAdoptionRequests(context.Context, string, string)
 func (*fakeSandboxService) GetAdoptionRequest(context.Context, string, string) (*model.AdoptionRequest, error) {
 	return nil, nil
 }
-func (*fakeSandboxService) DecideAdoptionRequest(context.Context, string, string, bool) (*model.AdoptionRequest, error) {
+func (*fakeSandboxService) ApproveAdoptionRequest(context.Context, string, string) (*model.AdoptionRequest, error) {
+	return nil, nil
+}
+
+func (*fakeSandboxService) DenyAdoptionRequest(context.Context, string, string, string) (*model.AdoptionRequest, error) {
 	return nil, nil
 }
 func (*fakeSandboxService) ReleaseSandbox(context.Context, string, string) error { return nil }
@@ -415,6 +419,10 @@ func (*fakeSandboxService) ListAPIAccessRequests(context.Context, string, string
 func (*fakeSandboxService) GetAPIAccessRequest(context.Context, string, string) (*model.APIAccessRequest, error) {
 	return nil, nil
 }
-func (*fakeSandboxService) DecideAPIAccessRequest(context.Context, string, string, bool) (*model.APIAccessRequest, error) {
+func (*fakeSandboxService) ApproveAPIAccessRequest(context.Context, string, string) (*model.APIAccessRequest, error) {
+	return nil, nil
+}
+
+func (*fakeSandboxService) DenyAPIAccessRequest(context.Context, string, string, string) (*model.APIAccessRequest, error) {
 	return nil, nil
 }

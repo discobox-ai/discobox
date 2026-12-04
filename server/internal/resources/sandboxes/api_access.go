@@ -42,11 +42,28 @@ func (s *Service) GetAPIAccessRequest(ctx context.Context, projectID, requestID 
 	}
 	return req, nil
 }
-func (s *Service) DecideAPIAccessRequest(ctx context.Context, projectID, requestID string, approve bool) (*model.APIAccessRequest, error) {
-	p, ok := auth.PrincipalFromContext(ctx)
-	if !ok || p.Type != auth.PrincipalTypeUser {
+
+// ApproveAPIAccessRequest answers a request yes. Only a person may.
+func (s *Service) ApproveAPIAccessRequest(ctx context.Context, projectID, requestID string) (*model.APIAccessRequest, error) {
+	principal, ok := auth.PrincipalFromContext(ctx)
+	if !ok || principal.Type != auth.PrincipalTypeUser {
 		return nil, apperrors.NewStatusError(http.StatusForbidden, "only a person may answer API access requests")
 	}
-	req, err := s.store.DecideAPIAccessRequest(ctx, projectID, requestID, p.UserID, approve)
-	return req, apperrors.NotFound(err, "API access request not found")
+	result, err := s.store.ApproveAPIAccessRequest(ctx, projectID, requestID, principal.UserID)
+	return result, apperrors.NotFound(err, "API access request not found")
+}
+
+// DenyAPIAccessRequest answers a request no, with the person's message to the
+// box that asked, if any (ADR 26-12-04-993). Only a person may.
+func (s *Service) DenyAPIAccessRequest(ctx context.Context, projectID, requestID, message string) (*model.APIAccessRequest, error) {
+	principal, ok := auth.PrincipalFromContext(ctx)
+	if !ok || principal.Type != auth.PrincipalTypeUser {
+		return nil, apperrors.NewStatusError(http.StatusForbidden, "only a person may answer API access requests")
+	}
+	message, err := services.DenialMessage(message)
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.store.DenyAPIAccessRequest(ctx, projectID, requestID, principal.UserID, message)
+	return result, apperrors.NotFound(err, "API access request not found")
 }

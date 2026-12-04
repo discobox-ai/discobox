@@ -184,14 +184,14 @@ func TestDenyingATrustRequest(t *testing.T) {
 	ctx := testPrincipalContext()
 	svc, _ := newAgentCredentialService(t)
 	req := createTrustRequest(ctx, t, svc, testLeaf)
-	if err := svc.DenyTrustRequest(ctx, "project-1", req.ID); err != nil {
+	if err := svc.DenyTrustRequest(ctx, "project-1", req.ID, ""); err != nil {
 		t.Fatalf("deny: %v", err)
 	}
 	pending, err := svc.ListTrustRequests(ctx, "project-1", model.HostTrustRequestStatusPending)
 	if err != nil || len(pending) != 0 {
 		t.Fatalf("pending = %+v, %v", pending, err)
 	}
-	if err := svc.DenyTrustRequest(ctx, "project-1", req.ID); !isStatus(err, 409) {
+	if err := svc.DenyTrustRequest(ctx, "project-1", req.ID, ""); !isStatus(err, 409) {
 		t.Fatalf("second deny error = %v, want 409", err)
 	}
 }

@@ -26,7 +26,7 @@ func childFixture(t *testing.T, handler http.HandlerFunc) (*Service, context.Con
 	if err := s.store.CreateAdoptionRequest(ctx, req); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.store.DecideAdoptionRequest(ctx, "project-1", req.ID, "user-1", true); err != nil {
+	if _, err := s.store.ApproveAdoptionRequest(ctx, "project-1", req.ID, "user-1"); err != nil {
 		t.Fatal(err)
 	}
 	return s, auth.WithPrincipal(ctx, auth.Principal{Type: auth.PrincipalTypeSandbox, ProjectID: "project-1", SandboxID: lead, UserID: "user-1"})

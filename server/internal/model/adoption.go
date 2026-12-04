@@ -23,8 +23,11 @@ type AdoptionRequest struct {
 	Status                  string     `gorm:"not null;type:text;default:'pending'" json:"status" enum:"pending,approved,denied"`
 	DecidedBy               string     `gorm:"not null;type:text;default:''" json:"decidedBy,omitempty"`
 	DecidedAt               *time.Time `json:"decidedAt,omitempty"`
-	CreatedAt               time.Time  `json:"createdAt"`
-	UpdatedAt               time.Time  `json:"updatedAt"`
+	// Message is what the person said to the asking sandbox with a denial
+	// (ADR 26-12-04-993).
+	Message   string    `gorm:"not null;type:text;default:''" json:"message,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 func (r *AdoptionRequest) BeforeCreate(_ *gorm.DB) error {

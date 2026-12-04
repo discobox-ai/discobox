@@ -34,6 +34,7 @@ type CreateSecretBindingBody = apigen.CreateSecretBindingBody
 type CreateSecretBody = apigen.CreateSecretBody
 type DNSAuditQuery = apigen.DNSAuditQuery
 type DeleteSecretBindingResponse = apigen.DeleteSecretBindingResponse
+type DenyRequestBody = apigen.DenyRequestBody
 type EgressPolicy = apigen.EgressPolicy
 type ErrorDetail = apigen.ErrorDetail
 type ErrorModel = apigen.ErrorModel
