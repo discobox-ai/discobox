@@ -863,29 +863,39 @@ func routeFlagValues(flag string, values []string) ([]apimodel.SecretRouteInput,
 }
 
 func (a *App) newSecretRequestDenyCommand() *cobra.Command {
-	return &cobra.Command{Use: "deny REQUEST_ID", Short: "Deny a secret request", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := a.apiClient()
-		if err != nil {
-			return err
-		}
-		projectID, err := a.projectIDValue()
-		if err != nil {
-			return err
-		}
-		requestID, err := a.resolveSecretRequestID(cmd.Context(), client, projectID, args[0])
-		if err != nil {
-			return err
-		}
-		res, err := client.DenySecretRequest(cmd.Context(), apiclientgen.DenySecretRequestParams{ProjectId: projectID, RequestId: requestID})
-		if err != nil {
-			return err
-		}
-		if err := expectNoContent[apiclientgen.DenySecretRequestNoContent](res); err != nil {
-			return err
-		}
-		fmt.Fprintf(cmd.OutOrStdout(), "%s denied\n", requestID)
-		return nil
-	}}
+	var message denyMessageFlags
+	cmd := &cobra.Command{Use: "deny REQUEST_ID", Short: "Deny a secret request", Args: cobra.ExactArgs(1),
+		Example: "  discobox secret request deny sreq_7f3a2b -m 'too wide: ask for read-only on discobox-ai/vm only'",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			body, err := message.body(cmd)
+			if err != nil {
+				return err
+			}
+			client, err := a.apiClient()
+			if err != nil {
+				return err
+			}
+			projectID, err := a.projectIDValue()
+			if err != nil {
+				return err
+			}
+			requestID, err := a.resolveSecretRequestID(cmd.Context(), client, projectID, args[0])
+			if err != nil {
+				return err
+			}
+			res, err := client.DenySecretRequest(cmd.Context(), body, apiclientgen.DenySecretRequestParams{ProjectId: projectID, RequestId: requestID})
+			if err != nil {
+				return err
+			}
+			if err := expectNoContent[apiclientgen.DenySecretRequestNoContent](res); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s denied\n", requestID)
+			warnUnlessDenyMessageKept(cmd, client, projectID, deniedSecretRequest, requestID, body)
+			return nil
+		}}
+	message.add(cmd)
+	return cmd
 }
 
 func addSecretValueFlags(flags *pflag.FlagSet, opts *secretValueOptions) {

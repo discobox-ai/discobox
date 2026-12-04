@@ -4293,6 +4293,8 @@ discobox api-access deny REQUEST_ID [flags]
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for deny Value when passed without an argument: true. |
+| --message, -m | string |  | Tell the box that asked why it is denied, and what to do instead (plain text, at most 4096 bytes) |
+| --message-file | string |  | Read the message to the box from FILE (- for stdin) |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -5958,11 +5960,19 @@ Deny a secret request
 discobox secret request deny REQUEST_ID [flags]
 ```
 
+Examples:
+
+```text
+  discobox secret request deny sreq_7f3a2b -m 'too wide: ask for read-only on discobox-ai/vm only'
+```
+
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for deny Value when passed without an argument: true. |
+| --message, -m | string |  | Tell the box that asked why it is denied, and what to do instead (plain text, at most 4096 bytes) |
+| --message-file | string |  | Read the message to the box from FILE (- for stdin) |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
@@ -6752,6 +6762,8 @@ discobox trust request deny REQUEST_ID [flags]
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for deny Value when passed without an argument: true. |
+| --message, -m | string |  | Tell the box that asked why it is denied, and what to do instead (plain text, at most 4096 bytes) |
+| --message-file | string |  | Read the message to the box from FILE (- for stdin) |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
