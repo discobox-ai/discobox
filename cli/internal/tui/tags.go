@@ -3,6 +3,8 @@ package tui
 import (
 	"slices"
 	"strings"
+
+	"github.com/discobox-ai/discobox/pkg/programstatus"
 )
 
 // The tags are the narrowest of the header filter's three (filter.go), after
@@ -125,14 +127,15 @@ func tagsLabel(tags []string) string {
 // way (sandboxList.row). `merged` is not among them: the work is done and asks
 // nothing of anyone.
 const (
-	statusBlocked    = "blocked"
-	statusNeedsInput = "needs-input"
+	statusBlocked    = string(programstatus.TaggedBlocked)
+	statusNeedsInput = string(programstatus.NeedsInput)
 	statusReady      = "ready"
 )
 
 // statusTags are the status tag keys in the order a row draws them: the two
 // waiting on a person first, blocked ahead of a question since it is not on
-// the screen to be seen, then ready.
+// the screen to be seen, then ready. The two waiting ones are the waiting
+// tags, in the order the agent state reads them by (programstatus.WaitingKinds).
 var statusTags = []string{statusBlocked, statusNeedsInput, statusReady}
 
 // specialTags are the tag keys a row draws after its status and before the

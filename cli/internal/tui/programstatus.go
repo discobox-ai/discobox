@@ -109,6 +109,13 @@ func (m *Model) focusedProgramStatus() (programstatus.Record, bool) {
 			if !ok {
 				return programstatus.Record{}, false
 			}
+			// The poll carries the box's waiting tags joined on by its
+			// sandbox agent; the stream is the program's own words, so it
+			// takes the same join here from the tags the listing carries, or
+			// a waiting box would flip back to idle whenever its stream is
+			// newer (ADR 26-12-04-064 §3).
+			tags, _ := sandboxmeta.ParseTags(box.Tags)
+			status = sandboxmeta.AgentStatus(status, tags, time.Time{})
 			rec := status.Record()
 			rec.Title = recordTitle(box)
 			return rec, true

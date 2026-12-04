@@ -997,7 +997,8 @@ every report implies a running box, and a failed agent is `failed` rather
 than the box's own `error`. The status is the client's reading of the
 listing's agent status (`cli.sandboxProgramStatus`): the primary session's,
 made displayable, and none for a box that is not running, whose row keeps the
-last status it posted.
+last status it posted. A box tagged `needs-input` or `blocked` whose program
+ended its turn is posted blocked (ADR 26-12-04-064), so its glyph is `◆`.
 
 The window also speaks it to the terminal it runs in (`programstatus.go`, §6):
 once that terminal answers the probe `Init` sends, the status of the box the
@@ -1020,8 +1021,11 @@ than the poll, which lags nothing; a poll observed since then wins, since it
 carries the shim's lifetime rules — a record dropped because its process left
 the foreground — that the pane cannot keep. A repaint on attach carries no
 report, so until the pane hears one the poll stands in, and an OSC 133 `A`
-prompt or the session ending drops what the stream said. The
-record is re-encoded from the parsed fields, never relayed as bytes. The
+prompt or the session ending drops what the stream said. The stream takes
+the box's waiting tags as the poll does (`sandboxmeta.AgentStatus`), so a
+waiting box does not flip back to idle when its stream is newer. The
+record is re-encoded from the parsed fields, never relayed as bytes, and a
+waiting tag's kind is not the protocol's, so it is sent as plain `blocked`. The
 window clears it once the program has ended (`clearProgramStatus`, from
 `Run`), since Bubble Tea resets only what it set itself, and `termguard`
 clears it after a crash.

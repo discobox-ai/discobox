@@ -16,6 +16,7 @@ import (
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/pkg/execstream/client"
+	"github.com/discobox-ai/discobox/pkg/programstatus"
 )
 
 // send, send-key, capture and wait drive a discobox's terminal from the top
@@ -238,8 +239,13 @@ type waitUntil struct {
 	exit    bool
 }
 
-// The kinds a blocked program may be waiting on (OSC 7501).
-var blockedKinds = []string{"permission", "question", "auth"}
+// The kinds a blocked program may be waiting on: the three it reports over
+// OSC 7501, and the two its box's waiting tags give a primary terminal whose
+// program has ended its turn (ADR 26-12-04-064).
+var blockedKinds = []string{
+	string(programstatus.Permission), string(programstatus.Question), string(programstatus.Auth),
+	string(programstatus.NeedsInput), string(programstatus.TaggedBlocked),
+}
 
 // parseWaitUntil reads each --until: blocked[:KIND], finished, idle[=DURATION],
 // exit, or a hook by name, hook:NAME for one named like a keyword
@@ -375,7 +381,9 @@ func (a *App) newWaitCommand() *cobra.Command {
 		Long: `Wait until something happens in a discobox's terminal, and say what.
 
 UNTIL is one of:
-  blocked[:KIND]   the agent is waiting on a person (KIND: permission, question, auth)
+  blocked[:KIND]   the agent is waiting on a person (KIND: permission, question,
+                   auth, or needs-input or blocked for a discobox tagged so
+                   whose agent ended its turn)
   finished         the agent ended its turn
   idle[=DURATION]  no output or input for DURATION (default 5s)
   exit             the terminal's program exited
@@ -383,8 +391,10 @@ UNTIL is one of:
                    for a hook named like one of the words above; a word a
                    letter or two from one of them is refused as a typo)
 
-blocked and finished are what the agent reports of itself; a harness that
-reports nothing is waited on by a HOOK, idle or exit. Repeat --until to wait
+blocked and finished are what the agent reports of itself, and a discobox
+tagged needs-input or blocked whose agent ended its turn is also blocked, with
+that tag as its kind; a harness that reports nothing is waited on by a HOOK,
+idle or exit. Repeat --until to wait
 for whichever comes first. By default only what happens after the last input
 sent to the terminal counts, so "send" then "wait" never misses the answer.
 Without --for, wait has no time limit; with it, wait exits 124 when DURATION

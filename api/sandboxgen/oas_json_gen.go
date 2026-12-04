@@ -7196,6 +7196,10 @@ func (s *SandboxAgentProgramStatusKind) Decode(d *jx.Decoder) error {
 		*s = SandboxAgentProgramStatusKindQuestion
 	case SandboxAgentProgramStatusKindAuth:
 		*s = SandboxAgentProgramStatusKindAuth
+	case SandboxAgentProgramStatusKindNeedsInput:
+		*s = SandboxAgentProgramStatusKindNeedsInput
+	case SandboxAgentProgramStatusKindBlocked:
+		*s = SandboxAgentProgramStatusKindBlocked
 	default:
 		*s = SandboxAgentProgramStatusKind(v)
 	}
@@ -11752,6 +11756,10 @@ func (s *SandboxExecWaitProgramStateKind) Decode(d *jx.Decoder) error {
 		*s = SandboxExecWaitProgramStateKindQuestion
 	case SandboxExecWaitProgramStateKindAuth:
 		*s = SandboxExecWaitProgramStateKindAuth
+	case SandboxExecWaitProgramStateKindNeedsInput:
+		*s = SandboxExecWaitProgramStateKindNeedsInput
+	case SandboxExecWaitProgramStateKindBlocked:
+		*s = SandboxExecWaitProgramStateKindBlocked
 	default:
 		*s = SandboxExecWaitProgramStateKind(v)
 	}

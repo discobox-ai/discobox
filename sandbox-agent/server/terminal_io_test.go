@@ -5,11 +5,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/programstatus"
+	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
+	"github.com/discobox-ai/discobox/sandbox-agent/meta"
+	"github.com/discobox-ai/discobox/sandbox-agent/shimruntime"
 	agentstore "github.com/discobox-ai/discobox/sandbox-agent/store"
 	"github.com/discobox-ai/discobox/sandbox-agent/terminal"
 )
@@ -125,5 +131,74 @@ func TestWaitAnswersWithTheNamedHook(t *testing.T) {
 	// both (ADR 26-11-04-204 §4).
 	if code, _ := wait(`{"until":{"hookEvents":["Stop"],"after":"` + got.ResumeAfter + `","fromLastInput":true},"timeoutSeconds":1}`); code != http.StatusBadRequest {
 		t.Fatalf("wait after a point and from the last input = %d, want 400", code)
+	}
+}
+
+// A wait on the primary terminal of a box tagged as waiting ends on blocked
+// once the program has ended its turn, counted from the later of its report
+// and the tag; a working program, an untagged box, or a status that began
+// before the wait counts from, does not end it, and nor does a request the
+// derived status does not match. The tag's kind is answered only to a wait
+// that named it (ADR 26-12-04-064 §3).
+func TestWaitingMatch(t *testing.T) {
+	reported := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	before, after := reported.Add(-time.Minute), reported.Add(time.Minute)
+	blocked := []shimruntime.ProgramMatch{{State: programstatus.Blocked}}
+	needsInput := []shimruntime.ProgramMatch{{State: programstatus.Blocked, Kind: programstatus.NeedsInput}}
+	question := []shimruntime.ProgramMatch{{State: programstatus.Blocked, Kind: programstatus.Question}}
+	tagged := map[string]string{"needs-input": ""}
+	for name, tc := range map[string]struct {
+		program  []shimruntime.ProgramMatch
+		state    programstatus.State
+		tags     map[string]string
+		taggedAt time.Time
+		since    time.Time
+		ends     bool
+		kind     programstatus.Kind
+	}{
+		"blocked, idle and tagged":            {blocked, programstatus.Idle, tagged, before, before, true, ""},
+		"blocked:needs-input, done":           {needsInput, programstatus.Done, tagged, before, before, true, programstatus.NeedsInput},
+		"blocked and blocked:needs-input":     {append(blocked, needsInput...), programstatus.Idle, tagged, before, before, true, programstatus.NeedsInput},
+		"blocked:blocked tag":                 {[]shimruntime.ProgramMatch{{State: programstatus.Blocked, Kind: programstatus.TaggedBlocked}}, programstatus.Idle, map[string]string{"blocked": ""}, before, before, true, programstatus.TaggedBlocked},
+		"tagged after the wait began":         {blocked, programstatus.Idle, tagged, after, reported, true, ""},
+		"reported and tagged before since":    {blocked, programstatus.Idle, tagged, before, reported, false, ""},
+		"working":                             {blocked, programstatus.Working, tagged, after, before, false, ""},
+		"untagged":                            {blocked, programstatus.Idle, nil, after, before, false, ""},
+		"another kind asked for":              {question, programstatus.Idle, tagged, after, before, false, ""},
+		"the program's own blocked is shim's": {blocked, programstatus.Blocked, tagged, after, before, false, ""},
+	} {
+		got := waitingMatch(tc.program, programstatus.Status{State: tc.state, ReportedAt: reported}, tc.tags, tc.taggedAt, tc.since)
+		switch {
+		case !tc.ends && got != nil:
+			t.Errorf("%s: waitingMatch = %+v, want none", name, got)
+		case tc.ends && (got == nil || got.State != programstatus.Blocked || got.Kind != tc.kind):
+			t.Errorf("%s: waitingMatch = %+v, want blocked with kind %q", name, got, tc.kind)
+		}
+	}
+}
+
+// The shim answers a waiting box's idle report the moment its program ends
+// its turn, which is the moment the box becomes blocked: a wait naming both
+// finished and blocked is answered blocked for it, and one naming only
+// finished keeps the program's idle (ADR 26-12-04-064 §3).
+func TestWaitingStatusJudgesTheShimsAnswer(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, sandboxmeta.RelativePath)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"tags": {"needs-input": ""}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	h := &handler{meta: meta.New(home, meta.Owner{})}
+	since := time.Now().UTC().Add(-time.Hour)
+	idle := &programstatus.Status{State: programstatus.Idle, ReportedAt: time.Now().UTC()}
+	finishedOrBlocked := []shimruntime.ProgramMatch{{State: programstatus.Idle}, {State: programstatus.Done}, {State: programstatus.Blocked, Kind: programstatus.NeedsInput}}
+	got := h.waitingStatus(context.Background(), "exec-1", finishedOrBlocked, since, idle)
+	if got == nil || got.State != programstatus.Blocked || got.Kind != programstatus.NeedsInput {
+		t.Fatalf("waitingStatus = %+v, want blocked:needs-input in place of the shim's idle", got)
+	}
+	if got := h.waitingStatus(context.Background(), "exec-1", []shimruntime.ProgramMatch{{State: programstatus.Idle}}, since, idle); got != nil {
+		t.Fatalf("waitingStatus = %+v for a wait naming only idle, want none", got)
 	}
 }
