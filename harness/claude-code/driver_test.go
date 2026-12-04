@@ -210,14 +210,30 @@ func TestManagedSettingsPublishesEverySupportedEvent(t *testing.T) {
 	}
 	for _, event := range wantEvents {
 		groups := settings.Hooks[event]
-		if len(groups) != 1 || len(groups[0].Hooks) != 1 {
-			t.Fatalf("event %s = %#v, want one command hook", event, groups)
+		wantCommands := []string{"discobox-hook-publish --provider claude-code --event " + event}
+		if event == "UserPromptSubmit" {
+			// The session a prompt was sent in is registered as the
+			// terminal's restart command.
+			wantCommands = append(wantCommands, restartHook)
 		}
-		hook := groups[0].Hooks[0]
-		wantCommand := "discobox-hook-publish --provider claude-code --event " + event
-		if hook.Type != "command" || hook.Command != wantCommand || hook.Timeout <= 0 {
-			t.Fatalf("event %s hook = %#v, want command %q with timeout", event, hook, wantCommand)
+		if len(groups) != 1 || len(groups[0].Hooks) != len(wantCommands) {
+			t.Fatalf("event %s = %#v, want hooks %q", event, groups, wantCommands)
 		}
+		for i, hook := range groups[0].Hooks {
+			if hook.Type != "command" || hook.Command != wantCommands[i] || hook.Timeout <= 0 {
+				t.Fatalf("event %s hook = %#v, want command %q with timeout", event, hook, wantCommands[i])
+			}
+		}
+	}
+}
+
+// restartHook is where the feature installs restart.sh, which the managed
+// settings run on UserPromptSubmit.
+const restartHook = "/usr/local/libexec/discobox/claude-code-restart"
+
+func TestFeatureInstallsTheRestartHook(t *testing.T) {
+	if got := featuretest.Load(t, ".").Installs("restart.sh"); got != restartHook {
+		t.Fatalf("restart.sh installs at %q, want %q, the path the managed settings name", got, restartHook)
 	}
 }
 
