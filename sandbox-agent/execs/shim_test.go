@@ -979,7 +979,7 @@ func TestShimProcIsSynchronizedWithStart(t *testing.T) {
 		done:   make(chan struct{}),
 		exited: make(chan struct{}),
 	}
-	r.stream = shimruntime.New("discobox-sandbox-exec", r.done, r.handleAttachFrame)
+	r.stream = shimruntime.New("discobox-sandbox-exec", r.done, r.handleAttachFrame, nil)
 	defer r.close()
 
 	var wg sync.WaitGroup

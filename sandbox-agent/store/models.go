@@ -78,6 +78,21 @@ type ExecRecord struct {
 
 func (ExecRecord) TableName() string { return "exec_records" }
 
+// ExecRestartCommand is the command an exec's program last registered over
+// OSC 7577 as what restarts it (ADR 26-12-04-219). It is the exec's, apart
+// from its immutable ExecRecord because it changes: the newest registration
+// replaces the row and a clear deletes it. Deleting the exec deletes it.
+type ExecRestartCommand struct {
+	ExecID string `gorm:"primaryKey" json:"execId"`
+	// Scope is the run's that registered it (execs.Exec.RestartScope): the
+	// harness it ran, which the terminal layer compares before using it.
+	Scope        string    `json:"scope,omitempty"`
+	Command      []byte    `gorm:"type:json" json:"-"`
+	RegisteredAt time.Time `json:"registeredAt"`
+}
+
+func (ExecRestartCommand) TableName() string { return "exec_restart_commands" }
+
 type ExecEvent struct {
 	ID        string    `gorm:"primaryKey" json:"id"`
 	ExecID    string    `gorm:"index" json:"execId,omitempty"`
