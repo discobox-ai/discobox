@@ -8,7 +8,7 @@ func (Driver) ID() string { return "omp" }
 
 func (Driver) Definition() harness.Definition {
 	return harness.Definition{
-		ID: "omp", Name: "omp", Description: "omp (oh-my-pi) coding harness, with any provider it signs in to.",
+		ID: "omp", Name: "omp",
 		Bundle: harness.BundleRef("discobox-harness-omp"),
 	}
 }

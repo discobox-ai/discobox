@@ -10,6 +10,29 @@ a box on one with no login saved starts it signed out, the person signs in
 there, and that box's save-back offers the login and settings as a harness
 change to save for every box on the harness config.
 
+## Presentation and sign-in
+
+The `harness` object declares how a client shows it (`Presentation`:
+`description`, `vendor`, `icon`, `accentColor`, `homepage`) beside its
+`name`, and each save-back provider may declare `signIn`, how a client
+outside a box starts its login (ADR 26-11-19-641). A layer overrides each
+presentation field it declares, and one naming a different harness `id`
+from a layer beneath that named one starts the presentation afresh, so a bundle built from another harness's
+never shows that harness's vendor or mark. All of it is bundle data, validated for
+format with the manifest: plain bounded text, an icon that is SVG path data
+alone in a 24×24 view box (`ValidateIconPath`, a grammar walk with size and
+complexity bounds; a client sets it as a path's `d` filled with
+`currentColor`), a `#RRGGBB` color, and HTTPS links.
+
+A bundle's author supplies and licenses its mark. The built-ins' are
+vendors' marks, unmodified but for a uniform scale into the view box:
+Claude Code's and Copilot's from Simple Icons (CC0 path data), Codex's the
+OpenAI Blossom from OpenAI's brand kit (`cdn.openai.com/brand`), drawn in
+the client's text color with no accent, as OpenAI's guidelines want it in
+black or white. The other harnesses declare no icon. Claude Code, Codex and
+Copilot declare sign-in, on the provider their CLI's own login fills; every
+other provider's login is made in a box.
+
 ## Saving local configuration
 
 The six coding harnesses declare `harness.saveBack` (ADR 26-10-26-573): watched

@@ -46,9 +46,9 @@ true of it, and true *by rule* rather than by slug:
   every `io.discobox.image.v1.<NN>-<name>` layer the bundle carries, then its
   own `io.discobox.image.v1` — before validating the merged result and
   snapshotting the run/relaunch argv, save-back definition, files, secret
-  declarations, env, volumes, additional groups, and declared egress hosts
-  onto the config (`snapshotImageMetadata`). Nothing re-reads the labels
-  afterward. A bundle that still declares the retired configure command or
+  declarations, env, volumes, additional groups, declared egress hosts and
+  presentation onto the config (`snapshotImageMetadata`). Nothing re-reads
+  the labels afterward, so listing configs reads only the stored snapshot. A bundle that still declares the retired configure command or
   ports is refused when its manifest is decoded (`harness`), naming
   ADR 26-11-02-152.
 - The **platform bundle** is the one the server's release pins
@@ -141,7 +141,10 @@ true of it, and true *by rule* rather than by slug:
 - Built-in configs **track** their bundle: `SeedBuiltIns` clobbers `Bundle`,
   clears any image left from before bundles, and re-snapshots the labels
   whenever the resolved reference, its digest or the composed manifest's
-  changes, which is how a dev rebuild (`DISCOBOX_HARNESS_<SLUG>_BUNDLE` →
+  changes, or what is stored differs from what the bundle declares in a
+  field an older server dropped (secret declarations, presentation,
+  providers' sign-in: `sameSecretDeclarations`,
+  `samePresentationAndSaveBack`), which is how a dev rebuild (`DISCOBOX_HARNESS_<SLUG>_BUNDLE` →
   `.env` → server restart, or a build-mode save) reaches a running server.
   `NewService` receives the resolved `harnessdefs.References` from server
   configuration; an explicitly selected release manifest replaces the
@@ -269,6 +272,22 @@ one place that decrypts and hands out a value:
 This is why the OAuth path uses `/login` rather than `claude setup-token`: only
 `/login` yields a rotating refresh token; `setup-token` mints a single
 long-lived token with nothing to refresh.
+
+## Presentation and sign-in
+
+A config carries what a client needs to show its harness and start its
+login, so a picker draws from the config list alone, keyed by nothing but
+what the list says (ADR 26-11-19-641). `Presentation` (description, vendor,
+icon, accent color, homepage) is `harness.Presentation`, embedded in the
+model as columns of its own and inline in the API's config; sign-in is
+`signIn` on each save-back provider, inside `SaveBack`. Both are the
+bundle's: every snapshot writer replaces them, clearing what the new
+bundle omits, and a child follows its parent's through `InheritBundle`
+while keeping its own name. Format is checked when the manifest is
+validated (`harness.ImageMetadata.ValidateFor`), so invalid metadata
+refuses the registration or refresh and leaves the old snapshot. Whether a
+client may contact a declared endpoint is the client's policy, never the
+server's; nothing here calls one.
 
 ## Three file sets, each with one owner
 

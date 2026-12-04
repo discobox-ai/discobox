@@ -295,14 +295,19 @@ func mergeHarness(base, over *Image) *Image {
 	}
 	merged := *base
 	if id := strings.TrimSpace(over.ID); id != "" {
+		// A layer naming a different harness is that harness's author's: it
+		// shows nothing of the harness it was built from, whose vendor and
+		// mark are someone else's, unless it declares them again. A layer
+		// beneath that named no harness is this one's own.
+		if base := strings.TrimSpace(merged.ID); base != "" && id != base {
+			merged.Presentation = Presentation{}
+		}
 		merged.ID = id
 	}
 	if name := strings.TrimSpace(over.Name); name != "" {
 		merged.Name = name
 	}
-	if description := strings.TrimSpace(over.Description); description != "" {
-		merged.Description = description
-	}
+	merged.Presentation = mergePresentation(merged.Presentation, over.Presentation)
 	if len(over.RunCommand) > 0 {
 		merged.RunCommand = append([]string{}, over.RunCommand...)
 	}
@@ -318,6 +323,26 @@ func mergeHarness(base, over *Image) *Image {
 	// hosts it needs and removes none the image beneath it needed.
 	merged.EgressHosts = mergeStringSet(append([]string(nil), merged.EgressHosts...), over.EgressHosts)
 	return &merged
+}
+
+// mergePresentation takes each presentation field a layer declares over the
+// one beneath it, the way name always has.
+func mergePresentation(base, over Presentation) Presentation {
+	for _, field := range []struct {
+		base *string
+		over string
+	}{
+		{&base.Description, over.Description},
+		{&base.Vendor, over.Vendor},
+		{&base.Icon, over.Icon},
+		{&base.AccentColor, over.AccentColor},
+		{&base.Homepage, over.Homepage},
+	} {
+		if value := strings.TrimSpace(field.over); value != "" {
+			*field.base = value
+		}
+	}
+	return base
 }
 
 func mergeFiles(base, over []File) []File {
