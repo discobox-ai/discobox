@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -128,16 +129,27 @@ func (r *DockerSandboxRuntime) readRuntimeConfigRecord(t *testing.T) (sandboxcon
 // fakeSourcesAgent is the sandbox agent's two source routes: it checks the
 // pool-signed token the way the agent does, and answers with the states it is
 // told to, in order, and with a project layer. Reads from holdFrom on, when
-// it is set, are held unanswered until the caller gives up on them.
+// it is set, are held unanswered until the caller gives up on them. The
+// project layer reads are answered with layerFailures' statuses first, in
+// order, and the last of them for good when failLayer is set.
 type fakeSourcesAgent struct {
 	t        *testing.T
 	key      ed25519.PublicKey
 	layer    string
 	holdFrom int
 
-	mu     sync.Mutex
-	states [][]sourceState
-	reads  int
+	mu            sync.Mutex
+	states        [][]sourceState
+	reads         int
+	layerFailures []int
+	failLayer     bool
+	layerReads    int
+}
+
+func (f *fakeSourcesAgent) layerReadCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.layerReads
 }
 
 func (f *fakeSourcesAgent) readCount() int {
@@ -188,6 +200,20 @@ func (f *fakeSourcesAgent) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			f.t.Error(err)
 		}
 	case "/api/projects/proj_a/sandboxes/sbx_1/sources/primary/project-layer":
+		f.mu.Lock()
+		read := f.layerReads
+		f.layerReads++
+		status := 0
+		if read < len(f.layerFailures) {
+			status = f.layerFailures[read]
+		} else if f.failLayer && len(f.layerFailures) > 0 {
+			status = f.layerFailures[len(f.layerFailures)-1]
+		}
+		f.mu.Unlock()
+		if status != 0 {
+			http.Error(w, http.StatusText(status), status)
+			return
+		}
 		body := struct {
 			Slug         string          `json:"slug"`
 			Commit       string          `json:"commit"`
@@ -362,7 +388,7 @@ func TestAwaitSourcesMaterializedNamesWhyTheSandboxCouldNotCloneYet(t *testing.T
 func TestSettleProjectLayerRebuildsOnlyForALayerTheContainerLacks(t *testing.T) {
 	r := runtimeConfigTestRuntime(t)
 	_, dial := newFakeSourcesAgent(t, r, `{"runCommand":["./run.sh"]}`, nil)
-	rebuild, err := r.settleProjectLayer(context.Background(), dial, "sbx_1", "primary", "")
+	rebuild, err := r.settleProjectLayer(context.Background(), dial, "sbx_1", "primary", "", 0)
 	if err != nil || !rebuild {
 		t.Fatalf("settle against a container built with no layer = %v, %v; want a rebuild", rebuild, err)
 	}
@@ -370,15 +396,81 @@ func TestSettleProjectLayerRebuildsOnlyForALayerTheContainerLacks(t *testing.T) 
 	if err != nil || record.Project == nil || len(record.Project.RunCommand) != 1 || record.Project.RunCommand[0] != "./run.sh" || record.Source == nil || *record.Source != "primary" {
 		t.Fatalf("record = %+v, %v; want the layer the sandbox read", record, err)
 	}
-	rebuild, err = r.settleProjectLayer(context.Background(), dial, "sbx_1", "primary", projectLayerDigest(record.Project))
+	rebuild, err = r.settleProjectLayer(context.Background(), dial, "sbx_1", "primary", projectLayerDigest(record.Project), 0)
 	if err != nil || rebuild {
 		t.Fatalf("settle against the rebuilt container = %v, %v; want it final", rebuild, err)
 	}
 
 	// A sandbox with no primary source has no layer to read.
-	if rebuild, err := r.settleProjectLayer(context.Background(), dial, "sbx_1", "", ""); err != nil || rebuild {
+	if rebuild, err := r.settleProjectLayer(context.Background(), dial, "sbx_1", "", "", 0); err != nil || rebuild {
 		t.Fatalf("settle with no primary source = %v, %v", rebuild, err)
 	}
+}
+
+// A create goes on asking for the project layer while the sandbox's answer is
+// one that can change — its agent refusing the pool's token, or failing — and
+// settles once it answers, rather than failing the create on the first such
+// answer, which left a box owed its source for good (#2067).
+func TestSettleProjectLayerRetriesAnAnswerThatCanChange(t *testing.T) {
+	r := runtimeConfigTestRuntime(t)
+	agent, dial := newFakeSourcesAgent(t, r, `{"runCommand":["./run.sh"]}`, nil)
+	agent.layerFailures = []int{http.StatusUnauthorized, http.StatusServiceUnavailable}
+	rebuild, err := r.settleProjectLayer(context.Background(), dial, "sbx_1", "primary", "", time.Minute)
+	if err != nil || !rebuild {
+		t.Fatalf("settle = %v, %v; want the layer read once the sandbox answered", rebuild, err)
+	}
+	if reads := agent.layerReadCount(); reads != 3 {
+		t.Fatalf("the sandbox was asked %d times, want 3", reads)
+	}
+}
+
+// An answer that is the same every time (a 403, a 422) is not asked again; one that can
+// change but does not is given up on after the retry window, with what the
+// sandbox last said and why a sandbox refuses the pool's token. A settle with
+// no window — the status poll's, which the next poll retries — asks once.
+func TestSettleProjectLayerGivesUpWithWhatTheSandboxSaid(t *testing.T) {
+	t.Run("not retried", func(t *testing.T) {
+		r := runtimeConfigTestRuntime(t)
+		agent, dial := newFakeSourcesAgent(t, r, "", nil)
+		for _, status := range []int{http.StatusForbidden, http.StatusUnprocessableEntity} {
+			agent.mu.Lock()
+			agent.layerFailures, agent.failLayer, agent.layerReads = []int{status}, true, 0
+			agent.mu.Unlock()
+			_, err := r.settleProjectLayer(context.Background(), dial, "sbx_1", "primary", "", time.Minute)
+			if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("status %d", status)) {
+				t.Fatalf("settle = %v, want the %d", err, status)
+			}
+			if reads := agent.layerReadCount(); reads != 1 {
+				t.Fatalf("a %d: the sandbox was asked %d times, want 1", status, reads)
+			}
+		}
+	})
+	t.Run("retried until the window ends", func(t *testing.T) {
+		r := runtimeConfigTestRuntime(t)
+		agent, dial := newFakeSourcesAgent(t, r, "", nil)
+		agent.layerFailures, agent.failLayer = []int{http.StatusUnauthorized}, true
+		_, err := r.settleProjectLayer(context.Background(), dial, "sbx_1", "primary", "", 3*sourceStatePollInterval/2)
+		// At least one retry falls in the window; how many depends on how
+		// promptly a loaded machine runs them, so the count is the error's.
+		reads := agent.layerReadCount()
+		if reads < 2 {
+			t.Fatalf("the sandbox was asked %d times, want it asked again", reads)
+		}
+		if err == nil || !strings.Contains(err.Error(), "status 401") || !strings.Contains(err.Error(), "refused the pool's token") || !strings.Contains(err.Error(), fmt.Sprintf("asked %d times", reads)) {
+			t.Fatalf("settle = %v, want the 401 explained, after %d reads", err, reads)
+		}
+	})
+	t.Run("no window", func(t *testing.T) {
+		r := runtimeConfigTestRuntime(t)
+		agent, dial := newFakeSourcesAgent(t, r, "", nil)
+		agent.layerFailures, agent.failLayer = []int{http.StatusServiceUnavailable}, true
+		if _, err := r.settleProjectLayer(context.Background(), dial, "sbx_1", "primary", "", 0); err == nil {
+			t.Fatal("settle succeeded against a failing sandbox")
+		}
+		if reads := agent.layerReadCount(); reads != 1 {
+			t.Fatalf("the sandbox was asked %d times, want 1", reads)
+		}
+	})
 }
 
 // A container built before the label existed carries none, which reads as no
