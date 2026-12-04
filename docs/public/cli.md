@@ -6930,7 +6930,9 @@ discobox version [flags]
 Wait until something happens in a discobox's terminal, and say what.
 
 UNTIL is one of:
-  blocked[:KIND]   the agent is waiting on a person (KIND: permission, question, auth)
+  blocked[:KIND]   the agent is waiting on a person (KIND: permission, question,
+                   auth, or needs-input or blocked for a discobox tagged so
+                   whose agent ended its turn)
   finished         the agent ended its turn
   idle[=DURATION]  no output or input for DURATION (default 5s)
   exit             the terminal's program exited
@@ -6938,8 +6940,10 @@ UNTIL is one of:
                    for a hook named like one of the words above; a word a
                    letter or two from one of them is refused as a typo)
 
-blocked and finished are what the agent reports of itself; a harness that
-reports nothing is waited on by a HOOK, idle or exit. Repeat --until to wait
+blocked and finished are what the agent reports of itself, and a discobox
+tagged needs-input or blocked whose agent ended its turn is also blocked, with
+that tag as its kind; a harness that reports nothing is waited on by a HOOK,
+idle or exit. Repeat --until to wait
 for whichever comes first. By default only what happens after the last input
 sent to the terminal counts, so "send" then "wait" never misses the answer.
 Without --for, wait has no time limit; with it, wait exits 124 when DURATION

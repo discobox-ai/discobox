@@ -307,11 +307,12 @@ func TestParseWaitUntil(t *testing.T) {
 	}{
 		{untils: []string{"finished"}, program: `[{"state":"idle"},{"state":"done"},{"state":"error"}]`},
 		{untils: []string{"blocked", "blocked:question"}, program: `[{"state":"blocked"},{"state":"blocked","kind":"question"}]`},
+		{untils: []string{"blocked:needs-input", "blocked:blocked"}, program: `[{"state":"blocked","kind":"needs-input"},{"state":"blocked","kind":"blocked"}]`},
 		{untils: []string{"idle"}, quiet: "5s"},
 		{untils: []string{"idle=10s", "idle=3s"}, quiet: "3s"},
 		{untils: []string{"exit", "Stop", "hook:idle", "session.idle"}, hooks: `["Stop","idle","session.idle"]`, exit: true},
 		{untils: nil, err: "nothing to wait for"},
-		{untils: []string{"blocked:questoin"}, err: "a blocked kind is permission, question, auth"},
+		{untils: []string{"blocked:questoin"}, err: "a blocked kind is permission, question, auth, needs-input, blocked"},
 		{untils: []string{"idle=1.5s"}, err: "whole number of seconds"},
 		{untils: []string{"idle=0s"}, err: "whole number of seconds"},
 		{untils: []string{"hook:"}, err: "names no hook"},

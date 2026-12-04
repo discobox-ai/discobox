@@ -24474,8 +24474,9 @@ type SandboxAgentProgramStatus struct {
 	// Idle is waiting for the next instruction, working is busy, done is finished with a result not yet
 	// seen, blocked is waiting on a person, error is failed and stopped.
 	State SandboxAgentProgramStatusState `json:"state"`
-	// What a blocked program needs from the person. Absent when the program did not say, and for every
-	// other state.
+	// What a blocked program needs from the person - permission, question or auth, as the program said -
+	// or, for the primary terminal of a discobox tagged needs-input or blocked whose program has ended
+	// its turn, that tag. Absent when the program did not say, and for every other state.
 	Kind OptSandboxAgentProgramStatusKind `json:"kind"`
 	// Percent complete, 0 to 100, of a working or blocked program that said. Absent when indeterminate.
 	Progress OptInt64 `json:"progress"`
@@ -24560,14 +24561,17 @@ func (s *SandboxAgentProgramStatus) SetReportedAt(val time.Time) {
 	s.ReportedAt = val
 }
 
-// What a blocked program needs from the person. Absent when the program did not say, and for every
-// other state.
+// What a blocked program needs from the person - permission, question or auth, as the program said -
+// or, for the primary terminal of a discobox tagged needs-input or blocked whose program has ended
+// its turn, that tag. Absent when the program did not say, and for every other state.
 type SandboxAgentProgramStatusKind string
 
 const (
 	SandboxAgentProgramStatusKindPermission SandboxAgentProgramStatusKind = "permission"
 	SandboxAgentProgramStatusKindQuestion   SandboxAgentProgramStatusKind = "question"
 	SandboxAgentProgramStatusKindAuth       SandboxAgentProgramStatusKind = "auth"
+	SandboxAgentProgramStatusKindNeedsInput SandboxAgentProgramStatusKind = "needs-input"
+	SandboxAgentProgramStatusKindBlocked    SandboxAgentProgramStatusKind = "blocked"
 )
 
 // AllValues returns all SandboxAgentProgramStatusKind values.
@@ -24576,6 +24580,8 @@ func (SandboxAgentProgramStatusKind) AllValues() []SandboxAgentProgramStatusKind
 		SandboxAgentProgramStatusKindPermission,
 		SandboxAgentProgramStatusKindQuestion,
 		SandboxAgentProgramStatusKindAuth,
+		SandboxAgentProgramStatusKindNeedsInput,
+		SandboxAgentProgramStatusKindBlocked,
 	}
 }
 
@@ -24587,6 +24593,10 @@ func (s SandboxAgentProgramStatusKind) MarshalText() ([]byte, error) {
 	case SandboxAgentProgramStatusKindQuestion:
 		return []byte(s), nil
 	case SandboxAgentProgramStatusKindAuth:
+		return []byte(s), nil
+	case SandboxAgentProgramStatusKindNeedsInput:
+		return []byte(s), nil
+	case SandboxAgentProgramStatusKindBlocked:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -24604,6 +24614,12 @@ func (s *SandboxAgentProgramStatusKind) UnmarshalText(data []byte) error {
 		return nil
 	case SandboxAgentProgramStatusKindAuth:
 		*s = SandboxAgentProgramStatusKindAuth
+		return nil
+	case SandboxAgentProgramStatusKindNeedsInput:
+		*s = SandboxAgentProgramStatusKindNeedsInput
+		return nil
+	case SandboxAgentProgramStatusKindBlocked:
+		*s = SandboxAgentProgramStatusKindBlocked
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -27986,7 +28002,8 @@ func (s *SandboxExecWaitBody) SetTimeoutSeconds(val int64) {
 // Ref: #/components/schemas/SandboxExecWaitProgramState
 type SandboxExecWaitProgramState struct {
 	State SandboxExecWaitProgramStateState `json:"state"`
-	// For blocked, the kind it must be. Absent, any kind.
+	// For blocked, the kind it must be - one the program reports, or needs-input or blocked for the
+	// primary terminal of a discobox tagged so whose program has ended its turn. Absent, any kind.
 	Kind OptSandboxExecWaitProgramStateKind `json:"kind"`
 }
 
@@ -28010,13 +28027,16 @@ func (s *SandboxExecWaitProgramState) SetKind(val OptSandboxExecWaitProgramState
 	s.Kind = val
 }
 
-// For blocked, the kind it must be. Absent, any kind.
+// For blocked, the kind it must be - one the program reports, or needs-input or blocked for the
+// primary terminal of a discobox tagged so whose program has ended its turn. Absent, any kind.
 type SandboxExecWaitProgramStateKind string
 
 const (
 	SandboxExecWaitProgramStateKindPermission SandboxExecWaitProgramStateKind = "permission"
 	SandboxExecWaitProgramStateKindQuestion   SandboxExecWaitProgramStateKind = "question"
 	SandboxExecWaitProgramStateKindAuth       SandboxExecWaitProgramStateKind = "auth"
+	SandboxExecWaitProgramStateKindNeedsInput SandboxExecWaitProgramStateKind = "needs-input"
+	SandboxExecWaitProgramStateKindBlocked    SandboxExecWaitProgramStateKind = "blocked"
 )
 
 // AllValues returns all SandboxExecWaitProgramStateKind values.
@@ -28025,6 +28045,8 @@ func (SandboxExecWaitProgramStateKind) AllValues() []SandboxExecWaitProgramState
 		SandboxExecWaitProgramStateKindPermission,
 		SandboxExecWaitProgramStateKindQuestion,
 		SandboxExecWaitProgramStateKindAuth,
+		SandboxExecWaitProgramStateKindNeedsInput,
+		SandboxExecWaitProgramStateKindBlocked,
 	}
 }
 
@@ -28036,6 +28058,10 @@ func (s SandboxExecWaitProgramStateKind) MarshalText() ([]byte, error) {
 	case SandboxExecWaitProgramStateKindQuestion:
 		return []byte(s), nil
 	case SandboxExecWaitProgramStateKindAuth:
+		return []byte(s), nil
+	case SandboxExecWaitProgramStateKindNeedsInput:
+		return []byte(s), nil
+	case SandboxExecWaitProgramStateKindBlocked:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -28053,6 +28079,12 @@ func (s *SandboxExecWaitProgramStateKind) UnmarshalText(data []byte) error {
 		return nil
 	case SandboxExecWaitProgramStateKindAuth:
 		*s = SandboxExecWaitProgramStateKindAuth
+		return nil
+	case SandboxExecWaitProgramStateKindNeedsInput:
+		*s = SandboxExecWaitProgramStateKindNeedsInput
+		return nil
+	case SandboxExecWaitProgramStateKindBlocked:
+		*s = SandboxExecWaitProgramStateKindBlocked
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -28274,7 +28306,10 @@ type SandboxExecWaitUntil struct {
 	Exit OptBool `json:"exit"`
 	// Program statuses (OSC 7501) to end on. One holds when the program reports, after the point the
 	// wait counts from, a status whose effective state - and for blocked, kind, when given - is one of
-	// these. A state that held before that point does not count.
+	// these. On the primary terminal, a discobox tagged needs-input or blocked whose program has ended
+	// its turn also holds as blocked, from the later of the report and when the discobox was given the
+	// tag; the answer carries the tag as its kind only when the wait named that kind. A state that held
+	// before that point does not count.
 	ProgramStates []SandboxExecWaitProgramState `json:"programStates"`
 }
 

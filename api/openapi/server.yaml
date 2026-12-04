@@ -1369,7 +1369,7 @@ components:
                     description: The exec has ended.
                     type: boolean
                 programStates:
-                    description: Program statuses (OSC 7501) to end on. One holds when the program reports, after the point the wait counts from, a status whose effective state - and for blocked, kind, when given - is one of these. A state that held before that point does not count.
+                    description: Program statuses (OSC 7501) to end on. One holds when the program reports, after the point the wait counts from, a status whose effective state - and for blocked, kind, when given - is one of these. On the primary terminal, a discobox tagged needs-input or blocked whose program has ended its turn also holds as blocked, from the later of the report and when the discobox was given the tag; the answer carries the tag as its kind only when the wait named that kind. A state that held before that point does not count.
                     items:
                         $ref: '#/components/schemas/SandboxExecWaitProgramState'
                     type: array
@@ -1387,11 +1387,13 @@ components:
                         - error
                     type: string
                 kind:
-                    description: For blocked, the kind it must be. Absent, any kind.
+                    description: For blocked, the kind it must be - one the program reports, or needs-input or blocked for the primary terminal of a discobox tagged so whose program has ended its turn. Absent, any kind.
                     enum:
                         - permission
                         - question
                         - auth
+                        - needs-input
+                        - blocked
                     type: string
             required:
                 - state
@@ -2101,11 +2103,13 @@ components:
                         - error
                     type: string
                 kind:
-                    description: What a blocked program needs from the person. Absent when the program did not say, and for every other state.
+                    description: What a blocked program needs from the person - permission, question or auth, as the program said - or, for the primary terminal of a discobox tagged needs-input or blocked whose program has ended its turn, that tag. Absent when the program did not say, and for every other state.
                     enum:
                         - permission
                         - question
                         - auth
+                        - needs-input
+                        - blocked
                     type: string
                 progress:
                     description: Percent complete, 0 to 100, of a working or blocked program that said. Absent when indeterminate.
@@ -2370,11 +2374,13 @@ components:
                         - error
                     type: string
                 kind:
-                    description: What a blocked program needs from the person. Absent when the program did not say, and for every other state.
+                    description: What a blocked program needs from the person - permission, question or auth, as the program said - or, for the primary terminal of a discobox tagged needs-input or blocked whose program has ended its turn, that tag. Absent when the program did not say, and for every other state.
                     enum:
                         - permission
                         - question
                         - auth
+                        - needs-input
+                        - blocked
                     type: string
                 app:
                     description: The stable identifier of the program that reported, such as claude-code.

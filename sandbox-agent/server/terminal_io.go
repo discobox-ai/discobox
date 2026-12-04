@@ -8,10 +8,12 @@ import (
 
 	sandboxapi "github.com/discobox-ai/discobox/api/sandboxgen"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
+	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimproxy"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimruntime"
 	"github.com/discobox-ai/discobox/sandbox-agent/store"
+	"github.com/discobox-ai/discobox/sandbox-agent/terminal"
 )
 
 // A terminal read, typed into, and waited on without attaching (ADR 0137).
@@ -138,7 +140,33 @@ func (h *handler) WaitSandboxExec(ctx context.Context, req *sandboxapi.SandboxEx
 		return nil, statusError{status: http.StatusNotFound, message: "sandbox exec not found"}
 	}
 
+	// A box tagged as waiting is blocked once its primary's program has ended
+	// its turn (ADR 26-12-04-064 §3). The shim matches only its program's own
+	// reports and never reads the box's tags, so a wait that could end on that
+	// also reads them here: on each pass, and each second, since a tag set
+	// says nothing to anyone. Whichever holds first answers, the shim's report
+	// or this.
+	var waitingTick <-chan time.Time
+	joinWaiting := h.meta != nil && waitsOnWaitingTag(program)
+	if joinWaiting {
+		if exec, ok := h.execs.Get(execID); ok && terminal.IsPrimary(exec) {
+			ticker := time.NewTicker(waitingTagPoll)
+			defer ticker.Stop()
+			waitingTick = ticker.C
+		} else {
+			joinWaiting = false
+		}
+	}
+
 	for {
+		if joinWaiting {
+			if status := h.waitingStatus(ctx, execID, program, since, nil); status != nil {
+				out := h.waitResult(ctx, execID, shimruntime.WaitProgram, nil, since)
+				out.ProgramStatus = sandboxapi.NewOptSandboxAgentProgramStatus(sandboxAgentProgramStatus(*status))
+				out.ResumeAfter = formatResumePoint(status.ReportedAt)
+				return out, nil
+			}
+		}
 		// Taken before the read, so a hook recorded between the read and the
 		// select still wakes this. Waiting on no hooks, it stays nil and never
 		// fires.
@@ -165,7 +193,17 @@ func (h *handler) WaitSandboxExec(ctx context.Context, req *sandboxapi.SandboxEx
 				return nil, terminalError(answer.err)
 			}
 			out := &sandboxapi.SandboxExecWaitResult{Reason: sandboxapi.SandboxExecWaitResultReason(answer.result.Reason), ResumeAfter: formatResumePoint(since)}
-			if status := answer.result.Program; status != nil {
+			status := answer.result.Program
+			if joinWaiting && status != nil {
+				// A waiting box's program ending its turn is the moment it
+				// becomes blocked, and the shim answers that report at once:
+				// judged on its own it would answer a wait that also names
+				// blocked with the program's idle, whatever the tags say.
+				if derived := h.waitingStatus(ctx, execID, program, since, status); derived != nil {
+					status = derived
+				}
+			}
+			if status != nil {
 				// Resumed just past the report, so the next wait does not
 				// end on the same one again.
 				out.ProgramStatus = sandboxapi.NewOptSandboxAgentProgramStatus(sandboxAgentProgramStatus(*status))
@@ -176,6 +214,7 @@ func (h *handler) WaitSandboxExec(ctx context.Context, req *sandboxapi.SandboxEx
 			}
 			return out, nil
 		case <-signal:
+		case <-waitingTick:
 		case <-ctx.Done():
 			return h.waitResult(context.Background(), execID, shimruntime.WaitTimeout, nil, since), nil
 		}
@@ -192,6 +231,71 @@ func programMatches(states []sandboxapi.SandboxExecWaitProgramState) []shimrunti
 		})
 	}
 	return matches
+}
+
+// waitingTagPoll is how often a wait that could end on a waiting tag reads
+// the box's tags while it holds.
+const waitingTagPoll = time.Second
+
+// waitsOnWaitingTag reports whether a wait for program could end on a box's
+// waiting tag: it names blocked with no kind, or a tag's kind.
+func waitsOnWaitingTag(program []shimruntime.ProgramMatch) bool {
+	for _, match := range program {
+		if match.State == programstatus.Blocked && (match.Kind == "" || programstatus.WaitingTagKind(match.Kind)) {
+			return true
+		}
+	}
+	return false
+}
+
+// waitingStatus is what the box's waiting tag adds to a wait on its primary
+// terminal execID: the status it ends on, or nil. It reads the meta file, and
+// the shim's record unless reported is the one the shim just answered with;
+// one that does not read is taken as not waiting yet.
+func (h *handler) waitingStatus(ctx context.Context, execID string, program []shimruntime.ProgramMatch, since time.Time, reported *programstatus.Status) *programstatus.Status {
+	current, taggedAt, err := h.meta.Read()
+	if err != nil {
+		return nil
+	}
+	if _, waiting := sandboxmeta.WaitingKind(current.Tags); !waiting {
+		return nil
+	}
+	if reported == nil {
+		if reported, err = h.execs.ProgramStatus(ctx, execID); err != nil || reported == nil {
+			return nil
+		}
+	}
+	return waitingMatch(program, *reported, current.Tags, taggedAt, since)
+}
+
+// waitingMatch is the status a wait for program ends on because the box is
+// tagged as waiting (sandboxmeta.AgentStatus): blocked, once the program has
+// ended its turn, when one of program matches it and it began after since —
+// the later of the program's report and the tag. It is nil when the tag
+// changes nothing: the program's own reports are the shim's to match.
+//
+// The tag's kind is answered only to a wait that named it. One for plain
+// blocked is answered plain blocked: every client released before the
+// waiting kinds existed asks that way, and its generated client refuses a
+// response whose kind its enum does not hold, so the wait would fail instead
+// of ending.
+func waitingMatch(program []shimruntime.ProgramMatch, reported programstatus.Status, tags map[string]string, taggedAt, since time.Time) *programstatus.Status {
+	status := sandboxmeta.AgentStatus(reported, tags, taggedAt)
+	if status.State == reported.State || !status.ReportedAt.After(since) {
+		return nil
+	}
+	for _, match := range program {
+		if match.Kind != "" && match.Holds(status) {
+			return &status
+		}
+	}
+	for _, match := range program {
+		if match.Kind == "" && match.Holds(status) {
+			status.Kind = ""
+			return &status
+		}
+	}
+	return nil
 }
 
 // waitResult reports what a wait ended on, with the terminal's last output

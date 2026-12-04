@@ -15,7 +15,8 @@ import (
 //
 // The sessions are whatever the box's agent sent, so they are read through a
 // local struct, which a field a newer agent adds does not break. A state this
-// package does not know is none, and a kind it does not know is left out. The
+// package does not know is none, and a kind it does not know is left out: one
+// the protocol defines, or a waiting tag's (NeedsInput, TaggedBlocked). The
 // text is as posted: a caller that shows it makes it displayable.
 func PrimaryPosted(sessions []byte) (Status, bool) {
 	var posted []struct {
@@ -55,8 +56,8 @@ func PrimaryPosted(sessions []byte) (Status, bool) {
 			Msg:        reported.Msg,
 			ReportedAt: reported.ReportedAt,
 		}
-		if KnownKind(Kind(reported.Kind)) {
-			found.Kind = Kind(reported.Kind)
+		if kind := Kind(reported.Kind); KnownKind(kind) || WaitingTagKind(kind) {
+			found.Kind = kind
 		}
 		startedAt, ok = session.StartedAt, true
 	}
