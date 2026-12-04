@@ -125,7 +125,10 @@ no hosts line, otherwise. Both are written whole, as Docker writes a
 container's at each start, so an edit to `/etc/hosts` in the box does not
 survive a start. Not appended to as `ensurePoolName` does the pool host's: a
 machine made from another's snapshot carries the other's name line, and an
-append would leave it resolving both. Nothing else is written into a machine
+append would leave it resolving both. The running kernel is named at every
+placement too (`setRunningHostname`), never only at a first one: a machine is
+not restarted onto its first, and one placed on before the name was written
+booted on its base's, whose `/etc/hosts` line the rewrite just dropped. Nothing else is written into a machine
 either: no record of the pool's, and nothing into the sandbox's own files.
 
 The one other write is the agent's placement in a delivered sandbox's
