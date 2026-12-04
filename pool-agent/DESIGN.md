@@ -639,7 +639,11 @@ sequenceDiagram
   the create is; a create that runs out names the reason the sandbox gave. An
   agent that cannot report its sources at
   all (404 or 503: an image from before the route) fails the create at once
-  with `ErrSourceStatesUnsupported`.
+  with `ErrSourceStatesUnsupported`. The project-layer read is retried for
+  `sourceProjectLayerRetryTimeout` while its answer can change (unreached, a
+  token it could not verify (401), 409, 5xx), as the `/sources` reads are; a
+  400, 403, 404 or 422 is final at once. A failure names what the sandbox
+  last answered, and a 401 says the sandbox refused the pool's token.
 - **A pushed source parks.** Until the client's push lands in its bare origin
   there is nothing to clone and nothing settles. A source that names its
   branch has its origin's HEAD there from `initGitOrigin` on; one that names

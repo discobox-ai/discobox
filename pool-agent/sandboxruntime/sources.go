@@ -63,6 +63,12 @@ const (
 	// retrying either way; a create that waits on a source that will not come
 	// fails rather than hanging.
 	sourceFailureLimit = 3
+	// sourceProjectLayerRetryTimeout bounds how long a create goes on asking
+	// the sandbox for its primary source's project layer while the answer is
+	// one that can change: the sandbox unreachable, refusing the pool's token,
+	// or failing. The /sources wait before it already retries the same way, so
+	// one failed read no longer fails a create that has its sources in place.
+	sourceProjectLayerRetryTimeout = time.Minute
 	// sourceFinalPhaseTimeout bounds the report the settle wait ends on.
 	sourceFinalPhaseTimeout = 5 * time.Second
 
@@ -253,7 +259,7 @@ func (r *sandboxCore) settleSources(ctx context.Context, sb *Sandbox, req *worke
 	if _, hasPrimary := req.Config.Source.Get(); hasPrimary {
 		primary = sources[0].slug
 	}
-	rebuild, err := r.settleProjectLayer(ctx, dial, sandboxID, primary, built)
+	rebuild, err := r.settleProjectLayer(ctx, dial, sandboxID, primary, built, sourceProjectLayerRetryTimeout)
 	if err != nil || rebuild {
 		return rebuild, err
 	}
@@ -308,7 +314,8 @@ func (r *sandboxCore) settleConverged(ctx context.Context, sb *Sandbox) error {
 	if err != nil || record.Source == nil {
 		return err
 	}
-	rebuild, err := r.settleProjectLayer(ctx, dial, sb.SandboxID, *record.Source, built)
+	// One read: the next poll is the retry, and a poll is not held up.
+	rebuild, err := r.settleProjectLayer(ctx, dial, sb.SandboxID, *record.Source, built, 0)
 	if err != nil {
 		return err
 	}
@@ -322,12 +329,13 @@ func (r *sandboxCore) settleConverged(ctx context.Context, sb *Sandbox) error {
 // whose sources are all materialized — none when primary, its slug, is empty
 // — and reports whether the container, built with the layer whose digest is
 // built, has to be rebuilt for it. A layer that calls for a rebuild is
-// recorded, so the rebuild's bootstrap carries it.
-func (r *sandboxCore) settleProjectLayer(ctx context.Context, dial *Dialer, sandboxID, primary, built string) (bool, error) {
+// recorded, so the rebuild's bootstrap carries it. A read that fails in a way
+// that can change is retried for up to retryFor (readSourceProjectLayer).
+func (r *sandboxCore) settleProjectLayer(ctx context.Context, dial *Dialer, sandboxID, primary, built string, retryFor time.Duration) (bool, error) {
 	var layer *sandboxconfig.ProjectLayer
 	if primary != "" {
 		var err error
-		if layer, err = r.readSourceProjectLayer(ctx, dial, sandboxID, primary); err != nil {
+		if layer, err = r.readSourceProjectLayer(ctx, dial, sandboxID, primary, retryFor); err != nil {
 			return false, err
 		}
 	}
@@ -603,22 +611,79 @@ func (r *sandboxCore) readSourceStates(ctx context.Context, dial *Dialer, sandbo
 }
 
 // readSourceProjectLayer asks the sandbox for a materialized source's project
-// layer, nil when the source has none (ADR 0012 §7).
-func (r *sandboxCore) readSourceProjectLayer(ctx context.Context, dial *Dialer, sandboxID, slug string) (*sandboxconfig.ProjectLayer, error) {
-	var body struct {
-		ProjectLayer json.RawMessage `json:"projectLayer"`
+// layer, nil when the source has none (ADR 0012 §7). A read the sandbox may
+// answer differently next time (retryableSandboxAgentRead) is asked again
+// until retryFor has passed; the error then says how many times it was asked.
+func (r *sandboxCore) readSourceProjectLayer(ctx context.Context, dial *Dialer, sandboxID, slug string, retryFor time.Duration) (*sandboxconfig.ProjectLayer, error) {
+	deadline := time.Now().Add(retryFor)
+	for attempt := 1; ; attempt++ {
+		var body struct {
+			ProjectLayer json.RawMessage `json:"projectLayer"`
+		}
+		err := r.getFromSandboxAgent(ctx, dial, sandboxID, "/sources/"+slug+"/project-layer", &body)
+		if err == nil {
+			if len(body.ProjectLayer) == 0 || string(body.ProjectLayer) == "null" {
+				return nil, nil
+			}
+			var layer sandboxconfig.ProjectLayer
+			if err := json.Unmarshal(body.ProjectLayer, &layer); err != nil {
+				return nil, fmt.Errorf("parse source %q project layer: %w", slug, err)
+			}
+			return &layer, nil
+		}
+		if !retryableSandboxAgentRead(err) || ctx.Err() != nil || !time.Now().Before(deadline) {
+			if attempt > 1 {
+				return nil, fmt.Errorf("read source %q project layer (asked %d times over %s): %w", slug, attempt, retryFor, err)
+			}
+			return nil, fmt.Errorf("read source %q project layer: %w", slug, err)
+		}
+		slog.WarnContext(ctx, "read sandbox source project layer; retrying", "sandboxId", sandboxID, "source", slug, "attempt", attempt, "error", err)
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("read source %q project layer: %w (last answer: %w)", slug, ctx.Err(), err)
+		case <-time.After(sourceStatePollInterval):
+		}
 	}
-	if err := r.getFromSandboxAgent(ctx, dial, sandboxID, "/sources/"+slug+"/project-layer", &body); err != nil {
-		return nil, fmt.Errorf("read source %q project layer: %w", slug, err)
+}
+
+// sandboxAgentStatusError is a sandbox agent's answer, other than 200, to one
+// of the routes the pool reads with its own token (getFromSandboxAgent).
+type sandboxAgentStatusError struct {
+	sandboxID string
+	route     string
+	status    int
+	body      string
+}
+
+func (e *sandboxAgentStatusError) Error() string {
+	msg := fmt.Sprintf("sandbox %s answered %s with status %d: %s", e.sandboxID, e.route, e.status, e.body)
+	if e.status == http.StatusUnauthorized {
+		// The agent answers a refused token with a bare 401, which says
+		// nothing about why.
+		msg += fmt.Sprintf(" (the sandbox refused the pool's token: it trusts another pool's key, or its clock is off the pool's, more than %s behind or %s ahead)", poolTokenClockSkew, runtimeConfigTokenTTL)
 	}
-	if len(body.ProjectLayer) == 0 || string(body.ProjectLayer) == "null" {
-		return nil, nil
+	return msg
+}
+
+// retryableSandboxAgentRead reports whether a read from the sandbox agent
+// failed in a way a later read can change: the sandbox not reached, a token it
+// could not verify (401: the next is signed afresh, and the clocks may agree
+// by then), a source not yet materialized, or the agent failing. A route it
+// does not have, a request it calls bad, a token it verified and found for
+// another pool, scope or sandbox (403), or a body that does not decode are the
+// same next time.
+func retryableSandboxAgentRead(err error) bool {
+	var status *sandboxAgentStatusError
+	if errors.As(err, &status) {
+		switch status.status {
+		case http.StatusBadRequest, http.StatusForbidden, http.StatusNotFound, http.StatusUnprocessableEntity:
+			return false
+		}
+		return true
 	}
-	var layer sandboxconfig.ProjectLayer
-	if err := json.Unmarshal(body.ProjectLayer, &layer); err != nil {
-		return nil, fmt.Errorf("parse source %q project layer: %w", slug, err)
-	}
-	return &layer, nil
+	var syntax *json.SyntaxError
+	var mistyped *json.UnmarshalTypeError
+	return !errors.As(err, &syntax) && !errors.As(err, &mistyped)
 }
 
 // getFromSandboxAgent reads one of the sandbox agent's runtime-config routes,
@@ -646,7 +711,7 @@ func (r *sandboxCore) getFromSandboxAgent(ctx context.Context, dial *Dialer, san
 		return err
 	}
 	if resp.StatusCode != http.StatusOK {
-		err := fmt.Errorf("sandbox %s answered %s with status %d: %s", sandboxID, route, resp.StatusCode, strings.TrimSpace(string(data)))
+		err := &sandboxAgentStatusError{sandboxID: sandboxID, route: route, status: resp.StatusCode, body: strings.TrimSpace(string(data))}
 		// The router's bare 404 for a route it does not have, and the 503 of
 		// an agent with no converger, are answers no retry changes.
 		if route == "/sources" && (resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusServiceUnavailable) {
