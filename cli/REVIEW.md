@@ -460,12 +460,12 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   curl succeeding with only 22 MiB of a 32 MiB file. Archive transfers already
   require their final checksum manifest; raw files need their extent checked.
 
-- One-off pool console commands require an explicit exit status. Interactive
-  attach EOF means detach, so its default success cannot prove command completion.
+- Pool console commands require an explicit exit status: a stream that ends
+  without one cannot prove the command completed.
 
 - **A change to how a terminal attach ends reaches every caller of it.**
   `attachSandboxTerminal` and `copyTerminalInput` serve `attach`, `run`,
-  `admin terminal attach`/`create --attach` and the pool console alike, and
+  and `admin terminal attach`/`create --attach` alike, and
   their stdin means different things: an attach command's is the caller, while
   `run . -` has already read the prompt from it. Make a new ending a per-caller
   option (`execAttachOptions.detachAtInputEnd`), and check `run`'s piped prompt

@@ -585,7 +585,8 @@ deletion is intent-based and allowed only after
 the control plane proves no sandbox is assigned to the pool.
 
 `RemovePool` removes everything the engine made for the pool on its daemon.
-`Engine.RemovePoolRuntime` is the runtime: the pool container, console,
+`Engine.RemovePoolRuntime` is the runtime: the pool container, any console
+container left behind, the
 sandbox network, and an older pool's legacy volume (`RemoveVolumes` drops
 anonymous volumes only). On a daemon shared with other
 pools (`DedicatedDaemon` false: the local Docker driver) `RemovePool` first
@@ -649,9 +650,9 @@ placed in the pool's box by the engine.
 
 ## Pool Host Console
 
-`Engine.OpenConsole` gives an operator a root shell on the machine hosting a
-pool: a privileged container in the host's PID, IPC, network, UTS, and cgroup
-namespaces, running the sandbox base image, with the host filesystem
+`Engine.OpenConsole` runs an operator's command as root on the machine hosting
+a pool: in a privileged container in the host's PID, IPC, network, UTS, and
+cgroup namespaces, running the sandbox base image, with the host filesystem
 bind-mounted at `/host` and the host's Docker socket in place. (The base
 carries the Docker *client* for this: a console with the daemon's socket and
 no client can inspect it only by hand.) It exists to debug the backends
@@ -662,32 +663,30 @@ one of the things a broken host is not running. It is exposed as
 `sandbox.PoolRuntime.OpenConsole` and served at the control-plane edge (see
 [server](../DESIGN.md#pool-host-console)).
 
+The console runs one command, with no terminal (ADR 26-12-04-307): a
+`ConsoleOptions` with no `Command` is refused. Each command gets a temporary
+container of its own, attached before start so short commands lose no output,
+its output demultiplexed into `sandbox.Stream`'s stdout and stderr, with stdin
+half-close and the container's exit status. Closing the stream removes the
+container and releases the driver lease. `Stream.Signal` sends the client's
+signal (Ctrl-C arrives as one, with no terminal) to the command with
+`ContainerKill`.
+
 The console is deliberately outside the pool's convergence machinery:
 
-- It is created once per pool host and reattached, so a capture or a trace
-  started in it survives the operator detaching. Its shell is PID 1 in the
-  container, so typing `exit` stops the container and the next console starts a
-  fresh shell in it.
-- It is replaced only when it was built from another image or an older console
-  layout (`LabelConsoleConfig`); there is no drift reconcile, no health wait,
-  and no pool-readiness gate, because a console is asked for precisely when the
-  pool is not healthy.
+- There is no drift reconcile, no health wait, and no pool-readiness gate,
+  because a console is asked for precisely when the pool is not healthy.
 - It carries `LabelPoolConsole`, never `LabelPoolAgent`. Pool runtime drift
   detection reconciles and deletes containers carrying the pool-agent label,
   and a console is not a pool runtime. The pool agent's own reaping is keyed
   off `discobox.sandbox.managed`, which the console also does not carry.
-- Nothing reconciles it away, so `RemovePool` removes it as part of pool
-  teardown.
+- Nothing reconciles a console container away, so `RemovePool` removes every
+  one the host still has, by label: a command's whose removal never ran, and
+  the persistent console an earlier release kept, which carries the same
+  labels.
 - It gets no CPU or memory limit: the console is not workload, and an operator
   debugging a host that is out of memory should not be capped by the pool's
   share of it.
-
-A `ConsoleOptions.Command` runs in a separate temporary container with the same
-image and host access, attached before start so short commands lose no output.
-Its TTY setting is per request; non-TTY Docker output is demultiplexed through
-`sandbox.Stream`, including stdin half-close and container exit status. Closing
-that stream removes the command container and releases its driver lease. It
-never shares the persistent interactive shell's input or terminal dimensions.
 
 The host filesystem is bound at the daemon's default (private) propagation.
 `rslave` would reflect mounts made on the host after the console started, but

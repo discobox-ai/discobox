@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,47 +25,35 @@ const (
 	// — the sandbox base image, which already carries the tools an operator
 	// wants and is already on every daemon that hosts a pool.
 	consoleHostRoot = "/host"
-	// consoleConfigLayoutVersion changes whenever the console container's shape
-	// changes, so an existing console is replaced instead of being reused with
-	// the previous namespaces or mounts.
-	consoleConfigLayoutVersion = 1
-	consoleShell               = "/bin/bash"
 
-	// LabelPoolConsole marks the pool host's console container. It is
+	// LabelPoolConsole marks a pool host's console container. It is
 	// deliberately not LabelPoolAgent: pool runtime drift detection reconciles
 	// and removes containers carrying that label, and the console is not a pool
 	// runtime.
 	LabelPoolConsole = "discobox.pool_console"
-	// LabelConsoleConfig records the console layout the container was created
-	// from, compared on open to detect drift.
-	LabelConsoleConfig = "discobox.pool_console.config_revision"
 )
 
-// OpenConsole attaches to the pool host's administrative console: a privileged
-// root shell in the host's PID, IPC, network, UTS, and cgroup namespaces, with
-// the host filesystem at /host and the host's Docker socket in place.
+// OpenConsole runs one command in the pool host's administrative console: as
+// root in the host's PID, IPC, network, UTS, and cgroup namespaces, with the
+// host filesystem at /host and the host's Docker socket in place, over pipes
+// with stdout and stderr apart (ADR 26-12-04-307).
 //
-// The console container is created once per pool host and reattached
-// afterwards, so a long-running capture or trace survives a detach, and every
-// attach lands on the same shell. It runs on the daemon the pool's containers
-// run on, reached through the driver's Docker client — which is what makes it
-// useful for debugging a backend whose pool agent never came up.
+// Each command gets a temporary container of its own, removed when the
+// command's stream closes. It runs on the daemon the pool's containers run on,
+// reached through the driver's Docker client — which is what makes it useful
+// for debugging a backend whose pool agent never came up.
 func (e *Engine) OpenConsole(ctx context.Context, provider *model.SandboxProviderInstance, pool *model.Pool, opts sandbox.ConsoleOptions) (sandbox.Stream, error) {
 	if pool == nil || strings.TrimSpace(pool.ID) == "" {
 		return nil, errors.New("pool is required")
+	}
+	if len(opts.Command) == 0 {
+		return nil, errors.New("a pool console runs a command: none was given")
 	}
 	lease, err := e.driver.AcquireDockerClient(ctx, pool.ID)
 	if err != nil {
 		return nil, fmt.Errorf("reach the pool host's Docker daemon: %w", err)
 	}
-	if len(opts.Command) > 0 {
-		session, err := e.runConsoleCommand(ctx, lease, provider, pool, opts)
-		if err != nil {
-			lease.Release()
-		}
-		return session, err
-	}
-	session, err := e.attachConsole(ctx, lease, provider, pool, opts)
+	session, err := e.runConsoleCommand(ctx, lease, provider, pool, opts)
 	if err != nil {
 		lease.Release()
 		return nil, err
@@ -74,19 +61,14 @@ func (e *Engine) OpenConsole(ctx context.Context, provider *model.SandboxProvide
 	return session, nil
 }
 
-// runConsoleCommand uses an independent container so concurrent commands cannot
-// interfere with the persistent console's shell, terminal size or input.
 func (e *Engine) runConsoleCommand(ctx context.Context, lease *DockerClientLease, provider *model.SandboxProviderInstance, pool *model.Pool, opts sandbox.ConsoleOptions) (*consoleSession, error) {
 	cli := lease.Client
-	existing, _ := cli.ContainerInspect(ctx, ConsoleContainerName(pool.ID), client.ContainerInspectOptions{})
-	image, err := e.resolvePoolImage(ctx, lease, pool.ID, existing.Container)
+	image, err := e.ensureImage(ctx, lease, pool.ID)
 	if err != nil {
 		return nil, err
 	}
 	config := e.consoleConfig(provider, pool, image)
 	config.Cmd = opts.Command
-	config.Tty = opts.TTY
-	config.StdinOnce = true
 	created, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: config, HostConfig: e.consoleHostConfig()})
 	if err != nil {
 		return nil, fmt.Errorf("create pool console command: %w", err)
@@ -106,112 +88,14 @@ func (e *Engine) runConsoleCommand(ctx context.Context, lease *DockerClientLease
 		cleanup()
 		return nil, err
 	}
-	session := &consoleSession{client: cli, lease: lease, containerID: created.ID, attached: attached, cleanup: cleanup}
-	if opts.TTY {
-		resizeConsole(ctx, cli, created.ID, opts.Rows, opts.Cols)
-	} else {
-		output, outputWriter := io.Pipe()
-		stderr, stderrWriter := io.Pipe()
-		session.output, session.stderr = output, stderr
-		go func() {
-			_, err := stdcopy.StdCopy(outputWriter, stderrWriter, attached.Reader)
-			_ = outputWriter.CloseWithError(err)
-			_ = stderrWriter.CloseWithError(err)
-		}()
-	}
-	return session, nil
-}
-
-func (e *Engine) attachConsole(ctx context.Context, lease *DockerClientLease, provider *model.SandboxProviderInstance, pool *model.Pool, opts sandbox.ConsoleOptions) (*consoleSession, error) {
-	cli := lease.Client
-	id, err := e.ensureConsoleContainer(ctx, lease, provider, pool)
-	if err != nil {
-		return nil, err
-	}
-	// Size the TTY before attaching so the shell's first repaint is already at
-	// the caller's size rather than at the 80x24 the container was created with.
-	resizeConsole(ctx, cli, id, opts.Rows, opts.Cols)
-	attached, err := cli.ContainerAttach(ctx, id, client.ContainerAttachOptions{
-		Stream: true,
-		Stdin:  true,
-		Stdout: true,
-		Stderr: true,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("attach to pool console: %w", err)
-	}
-	return &consoleSession{client: cli, lease: lease, containerID: id, attached: attached}, nil
-}
-
-// ensureConsoleContainer returns the pool host's console container, creating it
-// when absent, starting it when its shell exited, and replacing it when it was
-// built from a different image or console layout.
-func (e *Engine) ensureConsoleContainer(ctx context.Context, lease *DockerClientLease, provider *model.SandboxProviderInstance, pool *model.Pool) (string, error) {
-	cli := lease.Client
-	name := ConsoleContainerName(pool.ID)
-	existing, existingErr := cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
-	if existingErr != nil && !cerrdefs.IsNotFound(existingErr) {
-		return "", existingErr
-	}
-	image, err := e.resolvePoolImage(ctx, lease, pool.ID, existing.Container)
-	if err != nil {
-		return "", err
-	}
-	if existingErr == nil {
-		// Against the resolved image: a console built from a fallback is kept
-		// while that is still the best available, so the one-console-per-host
-		// promise — and any capture running in it — survives a registry outage.
-		if e.shouldReplaceConsoleContainer(existing.Container, image) {
-			if _, err := cli.ContainerRemove(ctx, existing.Container.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !cerrdefs.IsNotFound(err) {
-				return "", err
-			}
-			return e.createConsoleContainer(ctx, cli, provider, pool, name, image)
-		}
-		if existing.Container.State != nil && existing.Container.State.Running {
-			return existing.Container.ID, nil
-		}
-		// The console's shell exits when an operator types exit; the next
-		// console starts it again and gets a fresh shell.
-		if _, err := cli.ContainerStart(ctx, existing.Container.ID, client.ContainerStartOptions{}); err != nil {
-			return "", err
-		}
-		return existing.Container.ID, nil
-	}
-	return e.createConsoleContainer(ctx, cli, provider, pool, name, image)
-}
-
-// createConsoleContainer creates the console from image, which the caller has
-// already resolved and made present. A superseded image is especially welcome
-// here: the console exists to debug a host whose pool will not come up, which
-// is exactly when the configured image is the one thing that could not be
-// fetched.
-func (e *Engine) createConsoleContainer(ctx context.Context, cli *client.Client, provider *model.SandboxProviderInstance, pool *model.Pool, name, image string) (string, error) {
-	created, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{
-		Config:     e.consoleConfig(provider, pool, image),
-		HostConfig: e.consoleHostConfig(),
-		Name:       name,
-	})
-	if err != nil {
-		// Another console raced this one to the same name; whichever container
-		// exists now is the console.
-		if cerrdefs.IsConflict(err) {
-			inspect, inspectErr := cli.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
-			if inspectErr != nil {
-				return "", err
-			}
-			if inspect.Container.State == nil || !inspect.Container.State.Running {
-				if _, startErr := cli.ContainerStart(ctx, inspect.Container.ID, client.ContainerStartOptions{}); startErr != nil {
-					return "", startErr
-				}
-			}
-			return inspect.Container.ID, nil
-		}
-		return "", fmt.Errorf("create pool console: %w", err)
-	}
-	if _, err := cli.ContainerStart(ctx, created.ID, client.ContainerStartOptions{}); err != nil {
-		return "", fmt.Errorf("start pool console: %w", err)
-	}
-	return created.ID, nil
+	output, outputWriter := io.Pipe()
+	stderr, stderrWriter := io.Pipe()
+	go func() {
+		_, err := stdcopy.StdCopy(outputWriter, stderrWriter, attached.Reader)
+		_ = outputWriter.CloseWithError(err)
+		_ = stderrWriter.CloseWithError(err)
+	}()
+	return &consoleSession{client: cli, lease: lease, containerID: created.ID, attached: attached, output: output, stderr: stderr, cleanup: cleanup}, nil
 }
 
 func (e *Engine) consoleConfig(provider *model.SandboxProviderInstance, pool *model.Pool, image string) *container.Config {
@@ -221,13 +105,11 @@ func (e *Engine) consoleConfig(provider *model.SandboxProviderInstance, pool *mo
 		// The image's entrypoint is systemd, and a pool's container
 		// healthchecks its agent's port; a console runs neither.
 		Entrypoint:  []string{},
-		Cmd:         []string{consoleShell, "-l"},
 		Healthcheck: &container.HealthConfig{Test: []string{"NONE"}},
-		Tty:         true,
 		OpenStdin:   true,
+		StdinOnce:   true,
 		AttachStdin: true,
 		Env: []string{
-			"TERM=xterm-256color",
 			"DISCOBOX_POOL_ID=" + pool.ID,
 			"DISCOBOX_PROJECT_ID=" + pool.ProjectID,
 			"DISCOBOX_HOST_ROOT=" + consoleHostRoot,
@@ -280,56 +162,34 @@ func (e *Engine) consoleLabels(provider *model.SandboxProviderInstance, pool *mo
 	if provider != nil {
 		labels[LabelProviderInstanceID] = provider.ID
 	}
-	labels[LabelConsoleConfig] = strconv.Itoa(consoleConfigLayoutVersion)
 	return labels
 }
 
-// shouldReplaceConsoleContainer reports whether an existing console container
-// was built from something this engine no longer wants: another image, or an
-// older console layout.
-func (e *Engine) shouldReplaceConsoleContainer(existing container.InspectResponse, image string) bool {
-	if existing.Config == nil {
-		return true
-	}
-	if strings.TrimSpace(existing.Config.Image) != strings.TrimSpace(image) {
-		return true
-	}
-	return existing.Config.Labels[LabelConsoleConfig] != strconv.Itoa(consoleConfigLayoutVersion)
-}
-
-// removeConsoleContainer removes the pool host's console, if it has one. It is
-// part of pool teardown: the console is the one container the engine creates
-// that no reconcile would otherwise account for.
-func (e *Engine) removeConsoleContainer(ctx context.Context, cli *client.Client, poolID string) error {
-	if _, err := cli.ContainerRemove(ctx, ConsoleContainerName(poolID), client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !cerrdefs.IsNotFound(err) {
+// removeConsoleContainers removes every console container the pool's host
+// still has, by label: a command's whose cleanup never ran (the server died
+// mid-command, or the removal failed against the daemon being debugged), and
+// the persistent console an earlier release kept running an idle shell, which
+// carries the same labels. It is part of pool teardown: no reconcile accounts
+// for these containers, and nothing else removes them.
+func (e *Engine) removeConsoleContainers(ctx context.Context, cli *client.Client, poolID string) error {
+	consoles, err := cli.ContainerList(ctx, client.ContainerListOptions{
+		All:     true,
+		Filters: make(client.Filters).Add("label", LabelPoolConsole+"=true").Add("label", LabelPoolID+"="+poolID),
+	})
+	if err != nil {
 		return err
+	}
+	for _, console := range consoles.Items {
+		if _, err := cli.ContainerRemove(ctx, console.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !cerrdefs.IsNotFound(err) {
+			return err
+		}
 	}
 	return nil
 }
 
-// ConsoleContainerName is the deterministic console container name for a pool.
-func ConsoleContainerName(poolID string) string {
-	name := invalidContainerName.ReplaceAllString(poolID, "-")
-	name = strings.Trim(name, "-_.")
-	if name == "" {
-		name = "pool"
-	}
-	return "discobox-console-" + name
-}
-
-func resizeConsole(ctx context.Context, cli *client.Client, containerID string, rows, cols int) {
-	if rows <= 0 || cols <= 0 {
-		return
-	}
-	// A resize that the daemon refuses (the shell exited between attach and
-	// resize) is not worth failing the console over: the attach itself reports
-	// the same condition as an immediate EOF.
-	_, _ = cli.ContainerResize(ctx, containerID, client.ContainerResizeOptions{Height: uint(rows), Width: uint(cols)})
-}
-
-// consoleSession is one attach to a pool host console. It owns the Docker
-// client lease for the life of the attach, because the hijacked stream is that
-// client's connection.
+// consoleSession is one console command. It owns the Docker client lease for
+// the life of the command, because the hijacked stream is that client's
+// connection.
 type consoleSession struct {
 	client      *client.Client
 	lease       *DockerClientLease
@@ -341,34 +201,21 @@ type consoleSession struct {
 	cleanup     func()
 }
 
-func (c *consoleSession) Read(p []byte) (int, error) {
-	if c.output != nil {
-		return c.output.Read(p)
-	}
-	return c.attached.Reader.Read(p)
-}
+func (c *consoleSession) Read(p []byte) (int, error) { return c.output.Read(p) }
 
-func (c *consoleSession) Stderr() io.Reader {
-	if c.stderr == nil {
-		return nil
-	}
-	return c.stderr
-}
+func (c *consoleSession) Stderr() io.Reader { return c.stderr }
 func (c *consoleSession) CloseWrite() error { return c.attached.CloseWrite() }
 
 func (c *consoleSession) Write(p []byte) (int, error) { return c.attached.Conn.Write(p) }
 
-func (c *consoleSession) Resize(ctx context.Context, rows, cols int) error {
-	if rows <= 0 || cols <= 0 {
-		return nil
-	}
-	_, err := c.client.ContainerResize(ctx, c.containerID, client.ContainerResizeOptions{Height: uint(rows), Width: uint(cols)})
+// Signal sends the signal to the command, the container's main process (in
+// the host's PID namespace, so not an init that ignores it).
+func (c *consoleSession) Signal(ctx context.Context, name string) error {
+	_, err := c.client.ContainerKill(ctx, c.containerID, client.ContainerKillOptions{Signal: "SIG" + name})
 	return err
 }
 
-// Wait reports the console shell's exit code. It returns only when the console
-// container stops, so a caller that has merely detached must bound it: the
-// container outliving the attach is the normal case, not the exceptional one.
+// Wait reports the command's exit code, once its container stops.
 func (c *consoleSession) Wait(ctx context.Context) (int, error) {
 	result := c.client.ContainerWait(ctx, c.containerID, client.ContainerWaitOptions{Condition: container.WaitConditionNotRunning})
 	select {
@@ -384,20 +231,13 @@ func (c *consoleSession) Wait(ctx context.Context) (int, error) {
 	}
 }
 
-// Close detaches. The console container keeps running, which is the point: a
-// capture or a trace started in it survives the operator's terminal.
+// Close ends the command: its container, still running or not, is removed.
 func (c *consoleSession) Close() error {
 	c.closeOnce.Do(func() {
 		c.attached.Close()
-		if c.output != nil {
-			_ = c.output.Close()
-		}
-		if c.stderr != nil {
-			_ = c.stderr.Close()
-		}
-		if c.cleanup != nil {
-			c.cleanup()
-		}
+		_ = c.output.Close()
+		_ = c.stderr.Close()
+		c.cleanup()
 		c.lease.Release()
 	})
 	return nil

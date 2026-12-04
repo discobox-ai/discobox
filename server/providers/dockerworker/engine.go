@@ -1047,8 +1047,8 @@ func recordedBox(pool *model.Pool) poolruntime.BoxRecord {
 }
 
 // resolvePoolImage resolves the image to run a pool's container from, given
-// whatever container is already there: the sandbox base image. Both the pool's
-// container and the console run it, and both resolve it the same way.
+// whatever container is already there: the sandbox base image. (The console
+// runs it too, in a container of its own each time, so it asks ensureImage.)
 //
 // A container already on the configured image settles it without touching the
 // daemon's images at all, which keeps the steady-state reconcile as free as it
@@ -1309,9 +1309,9 @@ func (e *Engine) RemovePoolRuntime(ctx context.Context, cli *client.Client, pool
 	if _, err := cli.ContainerRemove(ctx, ContainerName(poolID), client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !cerrdefs.IsNotFound(err) {
 		return err
 	}
-	// The console is engine-created but reconcile-free, so pool teardown is the
-	// only thing that would ever remove it.
-	if err := e.removeConsoleContainer(ctx, cli, poolID); err != nil {
+	// Console containers are engine-created but reconcile-free, so pool
+	// teardown is the only thing that would ever remove one left behind.
+	if err := e.removeConsoleContainers(ctx, cli, poolID); err != nil {
 		return err
 	}
 	if err := e.removeSandboxNetwork(ctx, cli, poolID); err != nil {

@@ -903,6 +903,11 @@ func TestRemovePoolRemovesItsInnerDockerVolume(t *testing.T) {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/containers/json") {
+			// The pool's console containers: none left behind.
+			_, _ = w.Write([]byte(`[]`))
+			return
+		}
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"message":"not found"}`))
 	}))
@@ -967,6 +972,9 @@ func (d *poolRemovalDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"StatusCode":0}`))
 	case r.Method == http.MethodPost || r.Method == http.MethodDelete:
 		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodGet && path == "/containers/json":
+		// The pool's console containers: none left behind.
+		_, _ = w.Write([]byte(`[]`))
 	default:
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = w.Write([]byte(`{"message":"not found"}`))

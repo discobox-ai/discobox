@@ -2033,38 +2033,34 @@ would reflect over the optionals instead and fail on every unset one.
 
 ## Pool Host Console
 
-`discobox admin pool console [POOL]` attaches this terminal to a root shell on
-the machine hosting a pool's runtime — a WSL guest, a libkrun microVM, a
-droplet, the local Docker host — for debugging that backend
+`discobox admin pool console [POOL] [--] CMD...` runs one command as root on the
+machine hosting a pool's runtime — a WSL guest, a libkrun microVM, a droplet,
+the local Docker host — for debugging that backend
 ([ADR 0051](../docs/adr/0051-the-pool-console-attaches-through-the-driver.md)).
+It has no terminal and no interactive shell
+([ADR 26-12-04-307](../docs/adr/26-12-04-307-the-pool-console-runs-one-command-with-no-terminal.md)):
+a line with no command is refused before anything is dialed, and there is no
+`-t`.
 
-It reuses the attach machinery rather than inventing a second one: the same
-`pkg/execstream/client.Session` with raw mode, resize tracking, and the leader-key
-detach chord that `discobox attach` uses, over a websocket to the control plane's
-console route. What differs is that there is no exec to create or start first
-and no reconnecting transport — the console container is persistent, so a
-dropped connection is reopened by running the command again, and there is no
-session state on the client worth resuming.
-
-The initial terminal size travels as query parameters on the open, because the
-console's shell is started by the server before the session's own resize
-tracking has said anything, and a first prompt drawn at 80x24 would then be
-repainted.
-
-`console [POOL] [--] [CMD...]` runs one command and returns its exit status.
 It shares `splitTargetCommand` with exec: the first positional is the pool,
 with an optional separator before its command; a leading `--` uses the default
 pool. CLI flags go before the pool, and command flags pass through unchanged.
-Stdin is always attached; a terminal stdin or `-t` requests a TTY, otherwise
-stdout and stderr remain separate. Command mode sends EOF and omits interactive
-narration and detach filtering. No-command attachment retains the persistent shell.
+
+It reuses `pkg/execstream/client.Session` over a websocket to the control
+plane's console route, without raw mode, resize tracking or the detach chord:
+stdin is attached and sends EOF, stdout and stderr stay separate, and
+`RequireExit` makes a stream that ends without an exit status an error. The
+terminal stays in cooked mode, so Ctrl-C reaches the command as a Signal frame,
+which the route delivers. There is no exec to create first and no reconnecting
+transport: a dropped connection ends the command, and is retried by running it
+again.
 
 ## Pool Host Logs
 
 `discobox admin pool logs [POOL]` prints what that pool's backend recorded
 about its host — a guest's serial console, a Docker daemon's journal, whatever a
 scripted backend prints — with `--tail` and `--follow`. It is the console's
-companion for a host with no shell to attach to: the console needs the host's
+companion for a host it cannot run a command on: the console needs the host's
 Docker daemon, and this is what says why there isn't one.
 
 It shares none of the attach machinery, because there is nothing to attach to:
