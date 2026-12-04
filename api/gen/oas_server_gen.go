@@ -275,23 +275,23 @@ type Handler interface {
 	// DenyAPIAccessRequest implements deny-api-access-request operation.
 	//
 	// POST /projects/{projectId}/api-access-requests/{requestId}/deny
-	DenyAPIAccessRequest(ctx context.Context, params DenyAPIAccessRequestParams) (DenyAPIAccessRequestRes, error)
+	DenyAPIAccessRequest(ctx context.Context, req OptDenyRequestBody, params DenyAPIAccessRequestParams) (DenyAPIAccessRequestRes, error)
 	// DenyAdoptionRequest implements deny-adoption-request operation.
 	//
 	// POST /projects/{projectId}/adoption-requests/{requestId}/deny
-	DenyAdoptionRequest(ctx context.Context, params DenyAdoptionRequestParams) (DenyAdoptionRequestRes, error)
+	DenyAdoptionRequest(ctx context.Context, req OptDenyRequestBody, params DenyAdoptionRequestParams) (DenyAdoptionRequestRes, error)
 	// DenySecretRequest implements deny-secret-request operation.
 	//
 	// Deny a secret request.
 	//
 	// POST /projects/{projectId}/secret-requests/{requestId}/deny
-	DenySecretRequest(ctx context.Context, params DenySecretRequestParams) (DenySecretRequestRes, error)
+	DenySecretRequest(ctx context.Context, req OptDenyRequestBody, params DenySecretRequestParams) (DenySecretRequestRes, error)
 	// DenyTrustRequest implements deny-trust-request operation.
 	//
 	// Deny a host trust request.
 	//
 	// POST /projects/{projectId}/trust-requests/{requestId}/deny
-	DenyTrustRequest(ctx context.Context, params DenyTrustRequestParams) (DenyTrustRequestRes, error)
+	DenyTrustRequest(ctx context.Context, req OptDenyRequestBody, params DenyTrustRequestParams) (DenyTrustRequestRes, error)
 	// DiscardSandboxHarnessConfigChanges implements discard-sandbox-harness-config-changes operation.
 	//
 	// Discard sandbox harness config changes.

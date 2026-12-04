@@ -407,14 +407,14 @@ func (UnimplementedHandler) DeleteSecretBinding(ctx context.Context, params Dele
 // DenyAPIAccessRequest implements deny-api-access-request operation.
 //
 // POST /projects/{projectId}/api-access-requests/{requestId}/deny
-func (UnimplementedHandler) DenyAPIAccessRequest(ctx context.Context, params DenyAPIAccessRequestParams) (r DenyAPIAccessRequestRes, _ error) {
+func (UnimplementedHandler) DenyAPIAccessRequest(ctx context.Context, req OptDenyRequestBody, params DenyAPIAccessRequestParams) (r DenyAPIAccessRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
 // DenyAdoptionRequest implements deny-adoption-request operation.
 //
 // POST /projects/{projectId}/adoption-requests/{requestId}/deny
-func (UnimplementedHandler) DenyAdoptionRequest(ctx context.Context, params DenyAdoptionRequestParams) (r DenyAdoptionRequestRes, _ error) {
+func (UnimplementedHandler) DenyAdoptionRequest(ctx context.Context, req OptDenyRequestBody, params DenyAdoptionRequestParams) (r DenyAdoptionRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -423,7 +423,7 @@ func (UnimplementedHandler) DenyAdoptionRequest(ctx context.Context, params Deny
 // Deny a secret request.
 //
 // POST /projects/{projectId}/secret-requests/{requestId}/deny
-func (UnimplementedHandler) DenySecretRequest(ctx context.Context, params DenySecretRequestParams) (r DenySecretRequestRes, _ error) {
+func (UnimplementedHandler) DenySecretRequest(ctx context.Context, req OptDenyRequestBody, params DenySecretRequestParams) (r DenySecretRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -432,7 +432,7 @@ func (UnimplementedHandler) DenySecretRequest(ctx context.Context, params DenySe
 // Deny a host trust request.
 //
 // POST /projects/{projectId}/trust-requests/{requestId}/deny
-func (UnimplementedHandler) DenyTrustRequest(ctx context.Context, params DenyTrustRequestParams) (r DenyTrustRequestRes, _ error) {
+func (UnimplementedHandler) DenyTrustRequest(ctx context.Context, req OptDenyRequestBody, params DenyTrustRequestParams) (r DenyTrustRequestRes, _ error) {
 	return r, ht.ErrNotImplemented
 }
 

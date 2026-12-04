@@ -104,13 +104,14 @@ func (s *Store) ListHostTrustRequests(ctx context.Context, projectID, status str
 // transaction, and only while req is still pending: two people answering the
 // same ask produce one trust, and the second is told it lost.
 func (s *Store) ApproveHostTrustRequest(ctx context.Context, req *model.HostTrustRequest, trust *model.HostTrust) error {
+	now := time.Now().UTC()
 	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
 		if err := tx.Create(trust).Error; err != nil {
 			return err
 		}
 		result := tx.Model(&model.HostTrustRequest{}).
 			Where("project_id = ? AND id = ? AND status = ?", req.ProjectID, req.ID, model.HostTrustRequestStatusPending).
-			Updates(map[string]any{"status": model.HostTrustRequestStatusApproved, "trust_id": trust.ID, "updated_at": time.Now().UTC()})
+			Updates(map[string]any{"status": model.HostTrustRequestStatusApproved, "trust_id": trust.ID, "updated_at": now, "decided_by": req.DecidedBy, "decided_at": now})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -119,6 +120,7 @@ func (s *Store) ApproveHostTrustRequest(ctx context.Context, req *model.HostTrus
 		}
 		req.Status = model.HostTrustRequestStatusApproved
 		req.TrustID = trust.ID
+		req.DecidedAt = &now
 		return nil
 	})
 }
@@ -186,5 +188,8 @@ func deleteSandboxHostTrustsTx(tx *gorm.DB, sandboxID string) error {
 func denySandboxHostTrustRequestsTx(tx *gorm.DB, projectID, sandboxID string) error {
 	return tx.Model(&model.HostTrustRequest{}).
 		Where("project_id = ? AND sandbox_id = ? AND status = ?", projectID, sandboxID, model.HostTrustRequestStatusPending).
-		Updates(map[string]any{"status": model.HostTrustRequestStatusDenied, "updated_at": time.Now().UTC()}).Error
+		Updates(map[string]any{
+			"status": model.HostTrustRequestStatusDenied, "updated_at": time.Now().UTC(),
+			"decided_at": closedAt(time.Now()), "decided_by": model.SecretBindingActorSystem,
+		}).Error
 }

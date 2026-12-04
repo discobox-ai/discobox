@@ -135,7 +135,20 @@ func (s *Store) ListAdoptionRequests(ctx context.Context, projectID, status, req
 	return out, err
 }
 
-func (s *Store) DecideAdoptionRequest(ctx context.Context, projectID, requestID, userID string, approve bool) (*model.AdoptionRequest, error) {
+// ApproveAdoptionRequest records a person's approval.
+func (s *Store) ApproveAdoptionRequest(ctx context.Context, projectID, requestID, userID string) (*model.AdoptionRequest, error) {
+	return s.decideAdoptionRequest(ctx, projectID, requestID, userID, true, "")
+}
+
+// DenyAdoptionRequest records a person's denial, with what it says to the box
+// that asked, if anything (ADR 26-12-04-993).
+func (s *Store) DenyAdoptionRequest(ctx context.Context, projectID, requestID, userID, message string) (*model.AdoptionRequest, error) {
+	return s.decideAdoptionRequest(ctx, projectID, requestID, userID, false, message)
+}
+
+// decideAdoptionRequest writes either answer under the project lock: they
+// differ only in what an approval changes besides the request.
+func (s *Store) decideAdoptionRequest(ctx context.Context, projectID, requestID, userID string, approve bool, message string) (*model.AdoptionRequest, error) {
 	var result *model.AdoptionRequest
 	err := s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
 		if err := lockProject(tx, projectID); err != nil {
@@ -165,6 +178,7 @@ func (s *Store) DecideAdoptionRequest(ctx context.Context, projectID, requestID,
 		now := time.Now().UTC()
 		req.DecidedAt = &now
 		req.DecidedBy = userID
+		req.Message = message
 		if err := tx.Save(req).Error; err != nil {
 			return err
 		}

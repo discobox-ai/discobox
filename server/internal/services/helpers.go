@@ -884,3 +884,14 @@ func EgressPolicyToModel(in apimodel.EgressPolicy) (egress.Policy, error) {
 	}
 	return level, nil
 }
+
+// DenialMessage is a denial's message as it is stored (model.DenialMessage),
+// refused with 400 when it is not plain text within the limit
+// (ADR 26-12-04-993 §2).
+func DenialMessage(raw string) (string, error) {
+	message, err := model.DenialMessage(raw)
+	if err != nil {
+		return "", apperrors.NewStatusError(http.StatusBadRequest, err.Error())
+	}
+	return message, nil
+}

@@ -4727,6 +4727,9 @@ components:
                     type: string
                 delegate:
                     $ref: '#/components/schemas/SandboxCredentialRequestPartStatus'
+                message:
+                    description: 'What whoever denied the request said with the denial: why, and what to do instead. Set only when the request was denied with a message.'
+                    type: string
                 requestId:
                     description: Request ID to poll
                     type: string
@@ -6592,6 +6595,9 @@ components:
                 justification:
                     description: Why the agent says it needs the credential
                     type: string
+                message:
+                    description: 'What whoever denied the request said to the box that asked: why, and what to do instead. Absent when they said nothing.'
+                    type: string
                 name:
                     description: Credential name the agent asked for, for protocol-originated requests
                     type: string
@@ -8228,6 +8234,9 @@ components:
                 decidedAt:
                     type: string
                     format: date-time
+                message:
+                    type: string
+                    description: 'What whoever denied the request said to the box that asked: why, and what to do instead. Absent when they said nothing.'
                 createdAt:
                     type: string
                     format: date-time
@@ -8275,6 +8284,9 @@ components:
                 decidedAt:
                     type: string
                     format: date-time
+                message:
+                    type: string
+                    description: 'What whoever denied the request said to the box that asked: why, and what to do instead. Absent when they said nothing.'
                 createdAt:
                     type: string
                     format: date-time
@@ -8425,6 +8437,13 @@ components:
                     description: Creation timestamp
                     format: date-time
                     type: string
+                decidedAt:
+                    description: When it was answered
+                    format: date-time
+                    type: string
+                decidedBy:
+                    description: Who answered the request
+                    type: string
                 grantTTLSeconds:
                     description: How long the agent asked the trust to last, in seconds; absent when it named nothing in particular
                     format: int64
@@ -8437,6 +8456,9 @@ components:
                     type: string
                 justification:
                     description: Why the agent says it needs to reach the host
+                    type: string
+                message:
+                    description: 'What whoever denied the request said to the box that asked: why, and what to do instead. Absent when they said nothing.'
                     type: string
                 observedChain:
                     description: The chain the pool's egress was shown, leaf first
@@ -8494,6 +8516,14 @@ components:
                     type: array
             required:
                 - trustRequests
+            type: object
+        DenyRequestBody:
+            additionalProperties: false
+            description: An optional message to the box whose request is denied.
+            properties:
+                message:
+                    description: Why the request is denied, and what to do instead, shown to the box that asked. Plain text, at most 4096 bytes; newline and tab are the only control characters allowed. Blank is no message.
+                    type: string
             type: object
         ApproveTrustRequestBody:
             additionalProperties: false
@@ -8623,6 +8653,9 @@ components:
                     type: string
                 host:
                     description: The endpoint asked for, host:port
+                    type: string
+                message:
+                    description: 'What whoever denied the request said with the denial: why, and what to do instead. Set only when the request was denied with a message.'
                     type: string
                 pin:
                     $ref: '#/components/schemas/TrustPin'
@@ -13871,6 +13904,12 @@ paths:
                   schema:
                     description: Secret request ID
                     type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/DenyRequestBody'
+                required: false
             responses:
                 204:
                     description: No Content
@@ -14857,6 +14896,12 @@ paths:
                   schema:
                     description: Trust request ID
                     type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/DenyRequestBody'
+                required: false
             responses:
                 204:
                     description: No Content
@@ -15187,6 +15232,12 @@ paths:
                   required: true
                   schema:
                     type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/DenyRequestBody'
+                required: false
             responses:
                 204:
                     description: No Content
@@ -15322,6 +15373,12 @@ paths:
                   required: true
                   schema:
                     type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/DenyRequestBody'
+                required: false
             responses:
                 204:
                     description: No Content

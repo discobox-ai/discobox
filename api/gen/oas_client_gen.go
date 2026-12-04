@@ -294,23 +294,23 @@ type Invoker interface {
 	// DenyAPIAccessRequest invokes deny-api-access-request operation.
 	//
 	// POST /projects/{projectId}/api-access-requests/{requestId}/deny
-	DenyAPIAccessRequest(ctx context.Context, params DenyAPIAccessRequestParams) (DenyAPIAccessRequestRes, error)
+	DenyAPIAccessRequest(ctx context.Context, request OptDenyRequestBody, params DenyAPIAccessRequestParams) (DenyAPIAccessRequestRes, error)
 	// DenyAdoptionRequest invokes deny-adoption-request operation.
 	//
 	// POST /projects/{projectId}/adoption-requests/{requestId}/deny
-	DenyAdoptionRequest(ctx context.Context, params DenyAdoptionRequestParams) (DenyAdoptionRequestRes, error)
+	DenyAdoptionRequest(ctx context.Context, request OptDenyRequestBody, params DenyAdoptionRequestParams) (DenyAdoptionRequestRes, error)
 	// DenySecretRequest invokes deny-secret-request operation.
 	//
 	// Deny a secret request.
 	//
 	// POST /projects/{projectId}/secret-requests/{requestId}/deny
-	DenySecretRequest(ctx context.Context, params DenySecretRequestParams) (DenySecretRequestRes, error)
+	DenySecretRequest(ctx context.Context, request OptDenyRequestBody, params DenySecretRequestParams) (DenySecretRequestRes, error)
 	// DenyTrustRequest invokes deny-trust-request operation.
 	//
 	// Deny a host trust request.
 	//
 	// POST /projects/{projectId}/trust-requests/{requestId}/deny
-	DenyTrustRequest(ctx context.Context, params DenyTrustRequestParams) (DenyTrustRequestRes, error)
+	DenyTrustRequest(ctx context.Context, request OptDenyRequestBody, params DenyTrustRequestParams) (DenyTrustRequestRes, error)
 	// DiscardSandboxHarnessConfigChanges invokes discard-sandbox-harness-config-changes operation.
 	//
 	// Discard sandbox harness config changes.
@@ -5807,12 +5807,12 @@ func (c *Client) sendDeleteSecretBinding(ctx context.Context, params DeleteSecre
 // DenyAPIAccessRequest invokes deny-api-access-request operation.
 //
 // POST /projects/{projectId}/api-access-requests/{requestId}/deny
-func (c *Client) DenyAPIAccessRequest(ctx context.Context, params DenyAPIAccessRequestParams) (DenyAPIAccessRequestRes, error) {
-	res, err := c.sendDenyAPIAccessRequest(ctx, params)
+func (c *Client) DenyAPIAccessRequest(ctx context.Context, request OptDenyRequestBody, params DenyAPIAccessRequestParams) (DenyAPIAccessRequestRes, error) {
+	res, err := c.sendDenyAPIAccessRequest(ctx, request, params)
 	return res, err
 }
 
-func (c *Client) sendDenyAPIAccessRequest(ctx context.Context, params DenyAPIAccessRequestParams) (res DenyAPIAccessRequestRes, err error) {
+func (c *Client) sendDenyAPIAccessRequest(ctx context.Context, request OptDenyRequestBody, params DenyAPIAccessRequestParams) (res DenyAPIAccessRequestRes, err error) {
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("deny-api-access-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
@@ -5896,6 +5896,9 @@ func (c *Client) sendDenyAPIAccessRequest(ctx context.Context, params DenyAPIAcc
 	if err != nil {
 		return res, errors.Wrap(err, "create request")
 	}
+	if err := encodeDenyAPIAccessRequestRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
 
 	stage = "SendRequest"
 	resp, err := c.cfg.Client.Do(r)
@@ -5917,12 +5920,12 @@ func (c *Client) sendDenyAPIAccessRequest(ctx context.Context, params DenyAPIAcc
 // DenyAdoptionRequest invokes deny-adoption-request operation.
 //
 // POST /projects/{projectId}/adoption-requests/{requestId}/deny
-func (c *Client) DenyAdoptionRequest(ctx context.Context, params DenyAdoptionRequestParams) (DenyAdoptionRequestRes, error) {
-	res, err := c.sendDenyAdoptionRequest(ctx, params)
+func (c *Client) DenyAdoptionRequest(ctx context.Context, request OptDenyRequestBody, params DenyAdoptionRequestParams) (DenyAdoptionRequestRes, error) {
+	res, err := c.sendDenyAdoptionRequest(ctx, request, params)
 	return res, err
 }
 
-func (c *Client) sendDenyAdoptionRequest(ctx context.Context, params DenyAdoptionRequestParams) (res DenyAdoptionRequestRes, err error) {
+func (c *Client) sendDenyAdoptionRequest(ctx context.Context, request OptDenyRequestBody, params DenyAdoptionRequestParams) (res DenyAdoptionRequestRes, err error) {
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("deny-adoption-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
@@ -6006,6 +6009,9 @@ func (c *Client) sendDenyAdoptionRequest(ctx context.Context, params DenyAdoptio
 	if err != nil {
 		return res, errors.Wrap(err, "create request")
 	}
+	if err := encodeDenyAdoptionRequestRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
 
 	stage = "SendRequest"
 	resp, err := c.cfg.Client.Do(r)
@@ -6029,12 +6035,12 @@ func (c *Client) sendDenyAdoptionRequest(ctx context.Context, params DenyAdoptio
 // Deny a secret request.
 //
 // POST /projects/{projectId}/secret-requests/{requestId}/deny
-func (c *Client) DenySecretRequest(ctx context.Context, params DenySecretRequestParams) (DenySecretRequestRes, error) {
-	res, err := c.sendDenySecretRequest(ctx, params)
+func (c *Client) DenySecretRequest(ctx context.Context, request OptDenyRequestBody, params DenySecretRequestParams) (DenySecretRequestRes, error) {
+	res, err := c.sendDenySecretRequest(ctx, request, params)
 	return res, err
 }
 
-func (c *Client) sendDenySecretRequest(ctx context.Context, params DenySecretRequestParams) (res DenySecretRequestRes, err error) {
+func (c *Client) sendDenySecretRequest(ctx context.Context, request OptDenyRequestBody, params DenySecretRequestParams) (res DenySecretRequestRes, err error) {
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("deny-secret-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
@@ -6118,6 +6124,9 @@ func (c *Client) sendDenySecretRequest(ctx context.Context, params DenySecretReq
 	if err != nil {
 		return res, errors.Wrap(err, "create request")
 	}
+	if err := encodeDenySecretRequestRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
+	}
 
 	stage = "SendRequest"
 	resp, err := c.cfg.Client.Do(r)
@@ -6141,12 +6150,12 @@ func (c *Client) sendDenySecretRequest(ctx context.Context, params DenySecretReq
 // Deny a host trust request.
 //
 // POST /projects/{projectId}/trust-requests/{requestId}/deny
-func (c *Client) DenyTrustRequest(ctx context.Context, params DenyTrustRequestParams) (DenyTrustRequestRes, error) {
-	res, err := c.sendDenyTrustRequest(ctx, params)
+func (c *Client) DenyTrustRequest(ctx context.Context, request OptDenyRequestBody, params DenyTrustRequestParams) (DenyTrustRequestRes, error) {
+	res, err := c.sendDenyTrustRequest(ctx, request, params)
 	return res, err
 }
 
-func (c *Client) sendDenyTrustRequest(ctx context.Context, params DenyTrustRequestParams) (res DenyTrustRequestRes, err error) {
+func (c *Client) sendDenyTrustRequest(ctx context.Context, request OptDenyRequestBody, params DenyTrustRequestParams) (res DenyTrustRequestRes, err error) {
 	otelAttrs := []attribute.KeyValue{
 		otelogen.OperationID("deny-trust-request"),
 		semconv.HTTPRequestMethodKey.String("POST"),
@@ -6229,6 +6238,9 @@ func (c *Client) sendDenyTrustRequest(ctx context.Context, params DenyTrustReque
 	r, err := ht.NewRequest(ctx, "POST", u)
 	if err != nil {
 		return res, errors.Wrap(err, "create request")
+	}
+	if err := encodeDenyTrustRequestRequest(request, r); err != nil {
+		return res, errors.Wrap(err, "encode request")
 	}
 
 	stage = "SendRequest"

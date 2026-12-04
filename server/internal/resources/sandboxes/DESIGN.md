@@ -1419,6 +1419,12 @@ and grants no credential or new role. Settings still changes access directly.
 The fixed role, direct-parent authority, egress limits and credential delegation
 checks apply on every subsequent call. Consent records outlive sandbox purge.
 
+A person's denial of an API access or adoption request may carry a message to
+the box that asked, from the deny route's optional body; it is stored on the
+request with who decided, and the box reads it on its own request
+([ADR 26-12-04-993](../../../../docs/adr/26-12-04-993-a-denial-carries-the-persons-message-to-the-box-that-asked.md)).
+Approving and denying are separate operations, and only a denial takes one.
+
 ## Actions during initial pool bootstrap
 
 Before probing, action readiness waits read the pool's authoritative bootstrap

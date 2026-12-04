@@ -57,8 +57,8 @@ func (h *Handler) ApproveTrustRequest(ctx context.Context, req *apimodel.Approve
 	return &body, nil
 }
 
-func (h *Handler) DenyTrustRequest(ctx context.Context, params serverapi.DenyTrustRequestParams) (serverapi.DenyTrustRequestRes, error) {
-	if err := h.services.HostTrusts.DenyTrustRequest(ctx, params.ProjectId, params.RequestId); err != nil {
+func (h *Handler) DenyTrustRequest(ctx context.Context, req serverapi.OptDenyRequestBody, params serverapi.DenyTrustRequestParams) (serverapi.DenyTrustRequestRes, error) {
+	if err := h.services.HostTrusts.DenyTrustRequest(ctx, params.ProjectId, params.RequestId, denyMessage(req)); err != nil {
 		return apiError(err), nil
 	}
 	return &serverapi.DenyTrustRequestNoContent{}, nil
@@ -246,6 +246,10 @@ func sandboxTrustRequestStatus(req *model.HostTrustRequest, trust *model.HostTru
 		resp.SetPin(serverapi.NewOptTrustPin(apimodel.TrustPin{Kind: serverapi.TrustPinKind(trust.Pin.Kind), SHA256: trust.Pin.SHA256}))
 	case req.Status != model.HostTrustRequestStatusPending:
 		resp.Status = serverapi.SandboxTrustRequestStatusStatusDenied
+		// The answerer's message goes with the denial (ADR 26-12-04-993 §4).
+		if req.Status == model.HostTrustRequestStatusDenied && req.Message != "" {
+			resp.SetMessage(serverapi.NewOptString(req.Message))
+		}
 	}
 	return resp
 }

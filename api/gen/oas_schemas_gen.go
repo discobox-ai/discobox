@@ -20,8 +20,11 @@ type APIAccessRequest struct {
 	Status             APIAccessRequestStatus `json:"status"`
 	DecidedBy          OptString              `json:"decidedBy"`
 	DecidedAt          OptDateTime            `json:"decidedAt"`
-	CreatedAt          time.Time              `json:"createdAt"`
-	UpdatedAt          time.Time              `json:"updatedAt"`
+	// What whoever denied the request said to the box that asked: why, and what to do instead. Absent
+	// when they said nothing.
+	Message   OptString `json:"message"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 // GetID returns the value of ID.
@@ -57,6 +60,11 @@ func (s *APIAccessRequest) GetDecidedBy() OptString {
 // GetDecidedAt returns the value of DecidedAt.
 func (s *APIAccessRequest) GetDecidedAt() OptDateTime {
 	return s.DecidedAt
+}
+
+// GetMessage returns the value of Message.
+func (s *APIAccessRequest) GetMessage() OptString {
+	return s.Message
 }
 
 // GetCreatedAt returns the value of CreatedAt.
@@ -102,6 +110,11 @@ func (s *APIAccessRequest) SetDecidedBy(val OptString) {
 // SetDecidedAt sets the value of DecidedAt.
 func (s *APIAccessRequest) SetDecidedAt(val OptDateTime) {
 	s.DecidedAt = val
+}
+
+// SetMessage sets the value of Message.
+func (s *APIAccessRequest) SetMessage(val OptString) {
+	s.Message = val
 }
 
 // SetCreatedAt sets the value of CreatedAt.
@@ -182,8 +195,11 @@ type AdoptionRequest struct {
 	Status                  AdoptionRequestStatus `json:"status"`
 	DecidedBy               OptString             `json:"decidedBy"`
 	DecidedAt               OptDateTime           `json:"decidedAt"`
-	CreatedAt               time.Time             `json:"createdAt"`
-	UpdatedAt               time.Time             `json:"updatedAt"`
+	// What whoever denied the request said to the box that asked: why, and what to do instead. Absent
+	// when they said nothing.
+	Message   OptString `json:"message"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 // GetCurrentParentSandboxId returns the value of CurrentParentSandboxId.
@@ -249,6 +265,11 @@ func (s *AdoptionRequest) GetDecidedBy() OptString {
 // GetDecidedAt returns the value of DecidedAt.
 func (s *AdoptionRequest) GetDecidedAt() OptDateTime {
 	return s.DecidedAt
+}
+
+// GetMessage returns the value of Message.
+func (s *AdoptionRequest) GetMessage() OptString {
+	return s.Message
 }
 
 // GetCreatedAt returns the value of CreatedAt.
@@ -324,6 +345,11 @@ func (s *AdoptionRequest) SetDecidedBy(val OptString) {
 // SetDecidedAt sets the value of DecidedAt.
 func (s *AdoptionRequest) SetDecidedAt(val OptDateTime) {
 	s.DecidedAt = val
+}
+
+// SetMessage sets the value of Message.
+func (s *AdoptionRequest) SetMessage(val OptString) {
+	s.Message = val
 }
 
 // SetCreatedAt sets the value of CreatedAt.
@@ -3056,6 +3082,24 @@ func (*DenyAPIAccessRequestNoContent) denyAPIAccessRequestRes() {}
 type DenyAdoptionRequestNoContent struct{}
 
 func (*DenyAdoptionRequestNoContent) denyAdoptionRequestRes() {}
+
+// An optional message to the box whose request is denied.
+// Ref: #/components/schemas/DenyRequestBody
+type DenyRequestBody struct {
+	// Why the request is denied, and what to do instead, shown to the box that asked. Plain text, at
+	// most 4096 bytes; newline and tab are the only control characters allowed. Blank is no message.
+	Message OptString `json:"message"`
+}
+
+// GetMessage returns the value of Message.
+func (s *DenyRequestBody) GetMessage() OptString {
+	return s.Message
+}
+
+// SetMessage sets the value of Message.
+func (s *DenyRequestBody) SetMessage(val OptString) {
+	s.Message = val
+}
 
 // DenySecretRequestNoContent is response for DenySecretRequest operation.
 type DenySecretRequestNoContent struct{}
@@ -7409,6 +7453,10 @@ type HostTrustRequest struct {
 	Schema OptURI `json:"$schema"`
 	// Creation timestamp.
 	CreatedAt time.Time `json:"createdAt"`
+	// When it was answered.
+	DecidedAt OptDateTime `json:"decidedAt"`
+	// Who answered the request.
+	DecidedBy OptString `json:"decidedBy"`
 	// How long the agent asked the trust to last, in seconds; absent when it named nothing in particular.
 	GrantTTLSeconds OptInt64 `json:"grantTTLSeconds"`
 	// The endpoint to trust, host:port.
@@ -7417,6 +7465,9 @@ type HostTrustRequest struct {
 	ID string `json:"id"`
 	// Why the agent says it needs to reach the host.
 	Justification OptString `json:"justification"`
+	// What whoever denied the request said to the box that asked: why, and what to do instead. Absent
+	// when they said nothing.
+	Message OptString `json:"message"`
 	// The chain the pool's egress was shown, leaf first.
 	ObservedChain OptNilObservedCertificateArray `json:"observedChain"`
 	// Project ID.
@@ -7444,6 +7495,16 @@ func (s *HostTrustRequest) GetCreatedAt() time.Time {
 	return s.CreatedAt
 }
 
+// GetDecidedAt returns the value of DecidedAt.
+func (s *HostTrustRequest) GetDecidedAt() OptDateTime {
+	return s.DecidedAt
+}
+
+// GetDecidedBy returns the value of DecidedBy.
+func (s *HostTrustRequest) GetDecidedBy() OptString {
+	return s.DecidedBy
+}
+
 // GetGrantTTLSeconds returns the value of GrantTTLSeconds.
 func (s *HostTrustRequest) GetGrantTTLSeconds() OptInt64 {
 	return s.GrantTTLSeconds
@@ -7462,6 +7523,11 @@ func (s *HostTrustRequest) GetID() string {
 // GetJustification returns the value of Justification.
 func (s *HostTrustRequest) GetJustification() OptString {
 	return s.Justification
+}
+
+// GetMessage returns the value of Message.
+func (s *HostTrustRequest) GetMessage() OptString {
+	return s.Message
 }
 
 // GetObservedChain returns the value of ObservedChain.
@@ -7514,6 +7580,16 @@ func (s *HostTrustRequest) SetCreatedAt(val time.Time) {
 	s.CreatedAt = val
 }
 
+// SetDecidedAt sets the value of DecidedAt.
+func (s *HostTrustRequest) SetDecidedAt(val OptDateTime) {
+	s.DecidedAt = val
+}
+
+// SetDecidedBy sets the value of DecidedBy.
+func (s *HostTrustRequest) SetDecidedBy(val OptString) {
+	s.DecidedBy = val
+}
+
 // SetGrantTTLSeconds sets the value of GrantTTLSeconds.
 func (s *HostTrustRequest) SetGrantTTLSeconds(val OptInt64) {
 	s.GrantTTLSeconds = val
@@ -7532,6 +7608,11 @@ func (s *HostTrustRequest) SetID(val string) {
 // SetJustification sets the value of Justification.
 func (s *HostTrustRequest) SetJustification(val OptString) {
 	s.Justification = val
+}
+
+// SetMessage sets the value of Message.
+func (s *HostTrustRequest) SetMessage(val OptString) {
+	s.Message = val
 }
 
 // SetObservedChain sets the value of ObservedChain.
@@ -9965,6 +10046,52 @@ func (o OptDateTime) Get() (v time.Time, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptDateTime) Or(d time.Time) time.Time {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptDenyRequestBody returns new OptDenyRequestBody with value set to v.
+func NewOptDenyRequestBody(v DenyRequestBody) OptDenyRequestBody {
+	return OptDenyRequestBody{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptDenyRequestBody is optional DenyRequestBody.
+type OptDenyRequestBody struct {
+	Value DenyRequestBody
+	Set   bool
+}
+
+// IsSet returns true if OptDenyRequestBody was set.
+func (o OptDenyRequestBody) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptDenyRequestBody) Reset() {
+	var v DenyRequestBody
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptDenyRequestBody) SetTo(v DenyRequestBody) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptDenyRequestBody) Get() (v DenyRequestBody, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptDenyRequestBody) Or(d DenyRequestBody) DenyRequestBody {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -26928,6 +27055,9 @@ type SandboxCredentialRequestStatus struct {
 	// A URL to the JSON Schema for this object.
 	Schema   OptURI                                `json:"$schema"`
 	Delegate OptSandboxCredentialRequestPartStatus `json:"delegate"`
+	// What whoever denied the request said with the denial: why, and what to do instead. Set only when
+	// the request was denied with a message.
+	Message OptString `json:"message"`
 	// Request ID to poll.
 	RequestId string `json:"requestId"`
 	// Request status. pending until a person answers; then granted when any part was, denied when none
@@ -26944,6 +27074,11 @@ func (s *SandboxCredentialRequestStatus) GetSchema() OptURI {
 // GetDelegate returns the value of Delegate.
 func (s *SandboxCredentialRequestStatus) GetDelegate() OptSandboxCredentialRequestPartStatus {
 	return s.Delegate
+}
+
+// GetMessage returns the value of Message.
+func (s *SandboxCredentialRequestStatus) GetMessage() OptString {
+	return s.Message
 }
 
 // GetRequestId returns the value of RequestId.
@@ -26969,6 +27104,11 @@ func (s *SandboxCredentialRequestStatus) SetSchema(val OptURI) {
 // SetDelegate sets the value of Delegate.
 func (s *SandboxCredentialRequestStatus) SetDelegate(val OptSandboxCredentialRequestPartStatus) {
 	s.Delegate = val
+}
+
+// SetMessage sets the value of Message.
+func (s *SandboxCredentialRequestStatus) SetMessage(val OptString) {
+	s.Message = val
 }
 
 // SetRequestId sets the value of RequestId.
@@ -31516,8 +31656,11 @@ type SandboxTrustRequestStatus struct {
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// The endpoint asked for, host:port.
-	Host string      `json:"host"`
-	Pin  OptTrustPin `json:"pin"`
+	Host string `json:"host"`
+	// What whoever denied the request said with the denial: why, and what to do instead. Set only when
+	// the request was denied with a message.
+	Message OptString   `json:"message"`
+	Pin     OptTrustPin `json:"pin"`
 	// Request ID to poll.
 	RequestId string `json:"requestId"`
 	// Request status.
@@ -31532,6 +31675,11 @@ func (s *SandboxTrustRequestStatus) GetSchema() OptURI {
 // GetHost returns the value of Host.
 func (s *SandboxTrustRequestStatus) GetHost() string {
 	return s.Host
+}
+
+// GetMessage returns the value of Message.
+func (s *SandboxTrustRequestStatus) GetMessage() OptString {
+	return s.Message
 }
 
 // GetPin returns the value of Pin.
@@ -31557,6 +31705,11 @@ func (s *SandboxTrustRequestStatus) SetSchema(val OptURI) {
 // SetHost sets the value of Host.
 func (s *SandboxTrustRequestStatus) SetHost(val string) {
 	s.Host = val
+}
+
+// SetMessage sets the value of Message.
+func (s *SandboxTrustRequestStatus) SetMessage(val OptString) {
+	s.Message = val
 }
 
 // SetPin sets the value of Pin.
@@ -33861,6 +34014,9 @@ type SecretRequest struct {
 	ID string `json:"id"`
 	// Why the agent says it needs the credential.
 	Justification OptString `json:"justification"`
+	// What whoever denied the request said to the box that asked: why, and what to do instead. Absent
+	// when they said nothing.
+	Message OptString `json:"message"`
 	// Credential name the agent asked for, for protocol-originated requests.
 	Name OptString `json:"name"`
 	// Project ID.
@@ -33918,6 +34074,11 @@ func (s *SecretRequest) GetID() string {
 // GetJustification returns the value of Justification.
 func (s *SecretRequest) GetJustification() OptString {
 	return s.Justification
+}
+
+// GetMessage returns the value of Message.
+func (s *SecretRequest) GetMessage() OptString {
+	return s.Message
 }
 
 // GetName returns the value of Name.
@@ -34003,6 +34164,11 @@ func (s *SecretRequest) SetID(val string) {
 // SetJustification sets the value of Justification.
 func (s *SecretRequest) SetJustification(val OptString) {
 	s.Justification = val
+}
+
+// SetMessage sets the value of Message.
+func (s *SecretRequest) SetMessage(val OptString) {
+	s.Message = val
 }
 
 // SetName sets the value of Name.

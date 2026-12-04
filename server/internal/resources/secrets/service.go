@@ -1056,10 +1056,15 @@ func (s *Service) markBindingHolders(ctx context.Context, txStore *store.Store, 
 	return s.holders.MarkBindingHoldersDirtyTx(ctx, txStore, txDB, bindings[0].ProjectID, bindings)
 }
 
-// DenySecretRequest denies every part of a pending request. A discobox
-// denies only a request with no delegate part, as it approves only one: a
-// request that has one is a person's to answer (ADR 26-11-02-022 §4).
-func (s *Service) DenySecretRequest(ctx context.Context, projectID, requestID string) error {
+// DenySecretRequest denies every part of a pending request, with the
+// answerer's message to the discobox that asked, if any (ADR 26-12-04-993). A
+// discobox denies only a request with no delegate part, as it approves only
+// one: a request that has one is a person's to answer (ADR 26-11-02-022 §4).
+func (s *Service) DenySecretRequest(ctx context.Context, projectID, requestID, message string) error {
+	message, err := services.DenialMessage(message)
+	if err != nil {
+		return err
+	}
 	req, err := s.store.GetSecretRequest(ctx, projectID, requestID)
 	if err != nil {
 		return apperrors.NotFound(err, "secret request not found")
@@ -1071,6 +1076,7 @@ func (s *Service) DenySecretRequest(ctx context.Context, projectID, requestID st
 	if principal.Type == auth.PrincipalTypeSandbox && req.Delegate.Asked {
 		return errDiscoboxAnswersDelegation
 	}
+	req.Message = message
 	return s.commitApproval(ctx, &approvalWrite{req: req, actor: principal.Actor()})
 }
 

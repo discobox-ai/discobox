@@ -179,11 +179,13 @@ type SandboxService interface {
 	CreateAdoptionRequest(context.Context, string, CreateAdoptionRequestBody) (*model.AdoptionRequest, error)
 	ListAdoptionRequests(context.Context, string, string) ([]model.AdoptionRequest, error)
 	GetAdoptionRequest(context.Context, string, string) (*model.AdoptionRequest, error)
-	DecideAdoptionRequest(context.Context, string, string, bool) (*model.AdoptionRequest, error)
+	ApproveAdoptionRequest(ctx context.Context, projectID, requestID string) (*model.AdoptionRequest, error)
+	DenyAdoptionRequest(ctx context.Context, projectID, requestID, message string) (*model.AdoptionRequest, error)
 	CreateAPIAccessRequest(context.Context, string, CreateAPIAccessRequestBody) (*model.APIAccessRequest, error)
 	ListAPIAccessRequests(context.Context, string, string) ([]model.APIAccessRequest, error)
 	GetAPIAccessRequest(context.Context, string, string) (*model.APIAccessRequest, error)
-	DecideAPIAccessRequest(context.Context, string, string, bool) (*model.APIAccessRequest, error)
+	ApproveAPIAccessRequest(ctx context.Context, projectID, requestID string) (*model.APIAccessRequest, error)
+	DenyAPIAccessRequest(ctx context.Context, projectID, requestID, message string) (*model.APIAccessRequest, error)
 	ReleaseSandbox(context.Context, string, string) error
 
 	// UpgradeBasis is what the API mappers report a sandbox's available
@@ -511,7 +513,7 @@ type SecretService interface {
 	ListSecretRequests(ctx context.Context, projectID, status string) ([]model.SecretRequest, error)
 	GetSecretRequest(ctx context.Context, projectID, requestID string) (*model.SecretRequest, error)
 	ApproveSecretRequest(ctx context.Context, projectID, requestID string, input ApproveSecretRequestBody) (*model.SecretRequest, error)
-	DenySecretRequest(ctx context.Context, projectID, requestID string) error
+	DenySecretRequest(ctx context.Context, projectID, requestID, message string) error
 
 	// Refresh requests ask a person for a new value of a token (ADR
 	// 26-09-25-122 §4); RefreshSecret answers one, and a person may dismiss
@@ -567,7 +569,7 @@ type HostTrustService interface {
 	ListTrustRequests(ctx context.Context, projectID, status string) ([]model.HostTrustRequest, error)
 	GetTrustRequest(ctx context.Context, projectID, requestID string) (*model.HostTrustRequest, error)
 	ApproveTrustRequest(ctx context.Context, projectID, requestID string, input ApproveTrustRequestBody) (*model.HostTrustRequest, error)
-	DenyTrustRequest(ctx context.Context, projectID, requestID string) error
+	DenyTrustRequest(ctx context.Context, projectID, requestID, message string) error
 
 	ListSandboxHostTrusts(ctx context.Context, projectID, sandboxID string) ([]model.HostTrust, error)
 	DeleteSandboxHostTrust(ctx context.Context, projectID, sandboxID, trustID string) error
