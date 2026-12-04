@@ -2,6 +2,7 @@ package agentstatus
 
 import (
 	"testing"
+	"time"
 
 	"github.com/discobox-ai/discobox/pkg/programstatus"
 	"github.com/discobox-ai/discobox/sandbox-agent/execs"
@@ -16,7 +17,7 @@ func TestComputeSessionStatusTitleIsTheOSCTitleOrNothing(t *testing.T) {
 		{ID: "exec-1", Status: execs.StatusRunning, Title: "✳ fixing the reaper", Metadata: map[string]string{"harnessId": "claude-code", "primary": "true"}},
 		{ID: "exec-2", Status: execs.StatusRunning, Metadata: map[string]string{"harnessId": "claude-code"}},
 	}
-	statuses := ComputeSessionStatus(terminals)
+	statuses := ComputeSessionStatus(terminals, nil, time.Time{})
 	if statuses[0].Title != "✳ fixing the reaper" {
 		t.Fatalf("title = %q, want the OSC title", statuses[0].Title)
 	}
@@ -38,7 +39,7 @@ func TestComputeSessionStatusReportsOnlyTerminals(t *testing.T) {
 		{ID: "old-shell", Status: execs.StatusExited, Metadata: map[string]string{"harnessId": "shell"}},
 		{ID: "crashed", Status: execs.StatusFailed, Metadata: map[string]string{"harnessId": "claude-code"}},
 	}
-	statuses := ComputeSessionStatus(all)
+	statuses := ComputeSessionStatus(all, nil, time.Time{})
 	if len(statuses) != 3 {
 		t.Fatalf("statuses = %+v, want the three terminals", statuses)
 	}
@@ -61,11 +62,38 @@ func TestComputeSessionStatusCarriesTheReportedStatus(t *testing.T) {
 	statuses := ComputeSessionStatus([]execs.Exec{
 		{ID: "exec-1", Status: execs.StatusRunning, ProgramStatus: reported, Metadata: map[string]string{"harnessId": "claude-code", "primary": "true"}},
 		{ID: "exec-2", Status: execs.StatusRunning, Metadata: map[string]string{"harnessId": "codex"}},
-	})
-	if statuses[0].ProgramStatus != reported {
+	}, nil, time.Time{})
+	if statuses[0].ProgramStatus == nil || *statuses[0].ProgramStatus != *reported {
 		t.Fatalf("status = %+v, want the reported one", statuses[0].ProgramStatus)
 	}
 	if statuses[1].ProgramStatus != nil {
 		t.Fatalf("status = %+v for a program that reported nothing", statuses[1].ProgramStatus)
+	}
+}
+
+// The primary session of a box tagged as waiting, whose program has ended its
+// turn, is blocked on what the tag names; the box's other terminals, and a
+// primary that reported nothing, are as their programs reported
+// (ADR 26-12-04-064 §§2-3).
+func TestComputeSessionStatusJoinsTheWaitingTagOntoThePrimary(t *testing.T) {
+	reportedAt := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	taggedAt := reportedAt.Add(time.Minute)
+	idle := func() *programstatus.Status {
+		return &programstatus.Status{State: programstatus.Idle, App: "claude-code", ReportedAt: reportedAt}
+	}
+	statuses := ComputeSessionStatus([]execs.Exec{
+		{ID: "primary", Status: execs.StatusRunning, ProgramStatus: idle(), Metadata: map[string]string{"harnessId": "claude-code", "primary": "true"}},
+		{ID: "other", Status: execs.StatusRunning, ProgramStatus: idle(), Metadata: map[string]string{"harnessId": "claude-code"}},
+		{ID: "silent", Status: execs.StatusExited, Metadata: map[string]string{"harnessId": "claude-code", "primary": "true"}},
+	}, map[string]string{"needs-input": ""}, taggedAt)
+	primary := statuses[0].ProgramStatus
+	if primary == nil || primary.State != programstatus.Blocked || primary.Kind != programstatus.NeedsInput || !primary.ReportedAt.Equal(taggedAt) {
+		t.Fatalf("primary = %+v, want blocked:needs-input from when it was tagged", primary)
+	}
+	if other := statuses[1].ProgramStatus; other == nil || other.State != programstatus.Idle {
+		t.Fatalf("other terminal = %+v, want idle as reported", other)
+	}
+	if silent := statuses[2].ProgramStatus; silent != nil {
+		t.Fatalf("silent primary = %+v, want no status from a tag alone", silent)
 	}
 }

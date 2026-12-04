@@ -25,6 +25,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -175,6 +176,40 @@ func Title(name, title, fallback, msg string) string {
 	default:
 		return resolved + ": " + words
 	}
+}
+
+// WaitingKind is what a box's tags say it is waiting on, as the kind its agent
+// is blocked with (ADR 26-12-04-064 §1): needs-input while a question to a
+// person is open, blocked while it waits on anything else, and blocked when it
+// carries both, in the order of programstatus.WaitingKinds, which the
+// console's status tags share. It reports false for a box carrying neither.
+// The value of either tag is not read.
+func WaitingKind(tags map[string]string) (programstatus.Kind, bool) {
+	for _, kind := range programstatus.WaitingKinds {
+		if _, ok := tags[string(kind)]; ok {
+			return kind, true
+		}
+	}
+	return "", false
+}
+
+// AgentStatus is the agent state of a box's primary terminal: what its
+// program reported, joined with the box's tags (ADR 26-12-04-064 §2). A box
+// tagged as waiting (WaitingKind) whose program has ended its turn, idle or
+// done, is blocked with the tag as its kind, reported at the later of the
+// program's report and taggedAt, when the box was given that tag. Anything
+// else is as reported: a working program is working whatever the box was
+// tagged earlier, and a blocked one's own kind is the more exact account.
+func AgentStatus(status programstatus.Status, tags map[string]string, taggedAt time.Time) programstatus.Status {
+	kind, waiting := WaitingKind(tags)
+	if !waiting || (status.State != programstatus.Idle && status.State != programstatus.Done) {
+		return status
+	}
+	status.State, status.Kind = programstatus.Blocked, kind
+	if taggedAt.After(status.ReportedAt) {
+		status.ReportedAt = taggedAt
+	}
+	return status
 }
 
 // ValidateName checks a name. It is one line a listing draws in a column, so

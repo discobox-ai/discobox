@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
+	"github.com/discobox-ai/discobox/pkg/programstatus"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 )
 
@@ -47,6 +48,11 @@ type File struct {
 	// inside the sandbox between one's read and its rename is overwritten by
 	// the rename; the file is replaced whole, so it is never left half written.
 	mu sync.Mutex
+	// waitMu guards waiting and waitingSince: the waiting tag the file held
+	// when last read (sandboxmeta.WaitingKind), and when it was given it.
+	waitMu       sync.Mutex
+	waiting      programstatus.Kind
+	waitingSince time.Time
 }
 
 // New is the meta file under home.
@@ -57,13 +63,39 @@ func New(home string, owner Owner) *File {
 // Path is where the file is.
 func (f *File) Path() string { return f.path }
 
-// Read returns what the file holds and when it was read. A missing file is
-// empty meta, not an error: a sandbox nobody has described or tagged has no
-// file.
+// Read returns what the file holds and when the box was given the waiting tag
+// it carries (sandboxmeta.WaitingKind), which is when a waiting box's agent can
+// have become blocked (sandboxmeta.AgentStatus, ADR 26-12-04-064 §2): zero when
+// it carries none. A missing file is empty meta, not an error: a sandbox
+// nobody has described or tagged has no file.
 func (f *File) Read() (sandboxmeta.Meta, time.Time, error) {
-	observedAt := f.now().UTC()
-	meta, _, err := f.read()
-	return meta, observedAt, err
+	meta, changedAt, _, err := f.read()
+	if err != nil {
+		return meta, time.Time{}, err
+	}
+	return meta, f.taggedAt(meta.Tags, changedAt), nil
+}
+
+// taggedAt is when the box was given the waiting tag tags carry: the file's
+// modification time, changedAt, when this File first read that tag. A later
+// edit of anything else in the file — a name, a description, the tag's own
+// value — rewrites the file but does not move it, so a box waiting for an
+// hour does not look newly blocked (a wait counts only a status that began
+// after its point). Read once a poll at least, it is the write that set the
+// tag, unless the file was written again before this read it; after a restart
+// of this agent it is the file's last change, never earlier than the tag.
+func (f *File) taggedAt(tags map[string]string, changedAt time.Time) time.Time {
+	kind, waiting := sandboxmeta.WaitingKind(tags)
+	f.waitMu.Lock()
+	defer f.waitMu.Unlock()
+	if !waiting {
+		f.waiting, f.waitingSince = "", time.Time{}
+		return time.Time{}
+	}
+	if kind != f.waiting {
+		f.waiting, f.waitingSince = kind, changedAt
+	}
+	return f.waitingSince
 }
 
 // Update applies change to the file and returns what it holds after, and when
@@ -73,7 +105,7 @@ func (f *File) Read() (sandboxmeta.Meta, time.Time, error) {
 func (f *File) Update(change sandboxmeta.Change) (sandboxmeta.Meta, time.Time, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	current, _, err := f.read()
+	current, _, _, err := f.read()
 	if err != nil {
 		return sandboxmeta.Meta{}, time.Time{}, err
 	}
@@ -99,7 +131,7 @@ func (f *File) Seed(seed sandboxmeta.Meta) error {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	_, exists, err := f.read()
+	_, _, exists, err := f.read()
 	if exists || err != nil {
 		// A file that is there but invalid is somebody's, and not this
 		// seed's to replace.
@@ -112,36 +144,37 @@ func (f *File) Seed(seed sandboxmeta.Meta) error {
 	return f.write(seeded)
 }
 
-// read reports what the file holds, and whether there is a file at all.
-func (f *File) read() (sandboxmeta.Meta, bool, error) {
+// read reports what the file holds, when it last changed, and whether there is
+// a file at all.
+func (f *File) read() (sandboxmeta.Meta, time.Time, bool, error) {
 	// Stat first, so a FIFO or a device left at the path cannot stall a
 	// status report on a read that never returns.
 	info, err := os.Stat(f.path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return sandboxmeta.Meta{Tags: map[string]string{}}, false, nil
+		return sandboxmeta.Meta{Tags: map[string]string{}}, time.Time{}, false, nil
 	}
 	if err != nil {
-		return sandboxmeta.Meta{}, true, fmt.Errorf("read %s: %w", f.path, err)
+		return sandboxmeta.Meta{}, time.Time{}, true, fmt.Errorf("read %s: %w", f.path, err)
 	}
 	if !info.Mode().IsRegular() {
-		return sandboxmeta.Meta{}, true, fmt.Errorf("%w: %s is not a regular file", ErrInvalidFile, f.path)
+		return sandboxmeta.Meta{}, time.Time{}, true, fmt.Errorf("%w: %s is not a regular file", ErrInvalidFile, f.path)
 	}
 	file, err := os.Open(f.path)
 	if err != nil {
-		return sandboxmeta.Meta{}, true, fmt.Errorf("read %s: %w", f.path, err)
+		return sandboxmeta.Meta{}, time.Time{}, true, fmt.Errorf("read %s: %w", f.path, err)
 	}
 	defer file.Close()
 	// One byte past the limit, so an oversized file is reported as one rather
 	// than silently truncated into something that might parse.
 	data, err := io.ReadAll(io.LimitReader(file, sandboxmeta.MaxFileSize+1))
 	if err != nil {
-		return sandboxmeta.Meta{}, true, fmt.Errorf("read %s: %w", f.path, err)
+		return sandboxmeta.Meta{}, time.Time{}, true, fmt.Errorf("read %s: %w", f.path, err)
 	}
 	meta, err := sandboxmeta.Parse(data)
 	if err != nil {
-		return sandboxmeta.Meta{}, true, fmt.Errorf("%w: %s: %w", ErrInvalidFile, f.path, err)
+		return sandboxmeta.Meta{}, time.Time{}, true, fmt.Errorf("%w: %s: %w", ErrInvalidFile, f.path, err)
 	}
-	return meta, true, nil
+	return meta, info.ModTime().UTC(), true, nil
 }
 
 // write replaces the file: written beside it and renamed over it, so a reader

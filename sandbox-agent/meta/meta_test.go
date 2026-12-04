@@ -8,33 +8,77 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 )
 
 func TestReadMissingFileIsEmptyMeta(t *testing.T) {
-	got, observedAt, err := New(t.TempDir(), Owner{}).Read()
+	got, taggedAt, err := New(t.TempDir(), Owner{}).Read()
 	if err != nil {
 		t.Fatalf("Read() error = %v", err)
 	}
 	if got.Description != "" || got.Tags == nil || len(got.Tags) != 0 {
 		t.Fatalf("Read() = %#v, want empty meta", got)
 	}
-	if observedAt.IsZero() {
-		t.Fatal("Read() observedAt is zero")
+	if !taggedAt.IsZero() {
+		t.Fatalf("Read() taggedAt = %v, want zero for no file", taggedAt)
 	}
 }
 
 func TestReadWhatTheSandboxWrote(t *testing.T) {
 	home := t.TempDir()
 	writeMetaFile(t, home, `{"description": "fix the reaper", "tags": {"wip": "", "ticket": "ENG-12"}}`)
-	got, _, err := New(home, Owner{}).Read()
+	got, taggedAt, err := New(home, Owner{}).Read()
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := sandboxmeta.Meta{Description: "fix the reaper", Tags: map[string]string{"wip": "", "ticket": "ENG-12"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("Read() = %v, want %v", got, want)
+	}
+	if !taggedAt.IsZero() {
+		t.Fatalf("Read() taggedAt = %v, want zero for a box carrying no waiting tag", taggedAt)
+	}
+}
+
+// A box was given its waiting tag when the file was written with it, and an
+// edit of anything else in the file afterwards, the tag's value included,
+// does not move that; a different waiting tag, or the tag removed and set
+// again, does (ADR 26-12-04-064 §2).
+func TestReadSaysWhenTheBoxWasGivenItsWaitingTag(t *testing.T) {
+	home := t.TempDir()
+	file := New(home, Owner{})
+	path := filepath.Join(home, sandboxmeta.RelativePath)
+	write := func(content string, at time.Time) time.Time {
+		t.Helper()
+		writeMetaFile(t, home, content)
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+		_, taggedAt, err := file.Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return taggedAt
+	}
+	start := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	at := func(minutes int) time.Time { return start.Add(time.Duration(minutes) * time.Minute) }
+
+	if got := write(`{"tags": {"blocked": "waiting on CI"}}`, at(0)); !got.Equal(at(0)) {
+		t.Fatalf("tagged blocked: taggedAt = %v, want %v", got, at(0))
+	}
+	if got := write(`{"name": "reaper", "tags": {"blocked": "CI still red", "pr": "12"}}`, at(5)); !got.Equal(at(0)) {
+		t.Fatalf("renamed and reworded: taggedAt = %v, want it kept at %v", got, at(0))
+	}
+	if got := write(`{"tags": {"needs-input": ""}}`, at(10)); !got.Equal(at(10)) {
+		t.Fatalf("tagged needs-input instead: taggedAt = %v, want %v", got, at(10))
+	}
+	if got := write(`{"tags": {}}`, at(15)); !got.IsZero() {
+		t.Fatalf("untagged: taggedAt = %v, want zero", got)
+	}
+	if got := write(`{"tags": {"needs-input": ""}}`, at(20)); !got.Equal(at(20)) {
+		t.Fatalf("tagged again: taggedAt = %v, want %v", got, at(20))
 	}
 }
 

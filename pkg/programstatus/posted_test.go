@@ -28,3 +28,14 @@ func TestPrimaryPosted(t *testing.T) {
 		}
 	}
 }
+
+// A waiting tag's kind, which a sandbox agent posts for a box tagged as
+// waiting, is read like the protocol's own.
+func TestPrimaryPostedWaitingKind(t *testing.T) {
+	for _, kind := range []Kind{NeedsInput, TaggedBlocked} {
+		got, ok := PrimaryPosted([]byte(`[{"primary": true, "programStatus": {"state": "blocked", "kind": "` + string(kind) + `"}}]`))
+		if !ok || got.State != Blocked || got.Kind != kind {
+			t.Fatalf("status = %+v, %v; want blocked:%s", got, ok, kind)
+		}
+	}
+}

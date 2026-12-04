@@ -29,7 +29,11 @@ func TestProgramStatusColumn(t *testing.T) {
 		want     string
 	}{
 		"blocked": {running, `[{"primary":true,"programStatus":{"state":"blocked","kind":"permission","reportedAt":"2026-10-16T00:00:00Z"}}]`, "blocked:permission"},
-		"working": {running, `[{"primary":true,"programStatus":{"state":"working","progress":40,"futureField":1,"reportedAt":"2026-10-16T00:00:00Z"}}]`, "working"},
+		// A box tagged as waiting whose agent ended its turn is posted blocked
+		// with the tag as its kind (ADR 26-12-04-064).
+		"blocked on a needs-input tag": {running, `[{"primary":true,"programStatus":{"state":"blocked","kind":"needs-input","reportedAt":"2026-12-04T00:00:00Z"}}]`, "blocked:needs-input"},
+		"blocked on a blocked tag":     {running, `[{"primary":true,"programStatus":{"state":"blocked","kind":"blocked","reportedAt":"2026-12-04T00:00:00Z"}}]`, "blocked:blocked"},
+		"working":                      {running, `[{"primary":true,"programStatus":{"state":"working","progress":40,"futureField":1,"reportedAt":"2026-10-16T00:00:00Z"}}]`, "working"},
 		"newest primary wins": {running, `[
 			{"primary":true,"startedAt":"2026-10-16T01:00:00Z","programStatus":{"state":"idle","reportedAt":"2026-10-16T00:00:00Z"}},
 			{"primary":true,"startedAt":"2026-10-16T00:00:00Z","programStatus":{"state":"error","reportedAt":"2026-10-16T00:00:00Z"}}]`, "idle"},
