@@ -109,6 +109,16 @@ func (s *Store) UpdateSecretBinding(ctx context.Context, binding *model.SecretBi
 		if result.RowsAffected == 0 {
 			return ErrNotFound
 		}
+		// The revision advances in SQL rather than from the copy the caller
+		// read, so a concurrent writer's advance is never written back over.
+		if err := tx.Model(&model.SecretBinding{}).Where("project_id = ? AND id = ?", binding.ProjectID, binding.ID).
+			UpdateColumn("revision", gorm.Expr("revision + 1")).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&model.SecretBinding{}).Select("revision").Where("project_id = ? AND id = ?", binding.ProjectID, binding.ID).
+			Scan(&binding.Revision).Error; err != nil {
+			return err
+		}
 		return recordBindingEventTx(tx, binding, model.SecretBindingEventUpdated, change)
 	})
 }

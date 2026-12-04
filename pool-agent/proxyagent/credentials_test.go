@@ -312,7 +312,7 @@ func TestListNamesARawValuesFileVariableAsEnvironmentDoes(t *testing.T) {
 		{Name: "pg", EnvVar: "PG", Hosts: []string{"db.example.com"}, SecretID: "sec_2", Raw: agentcreds.RawEnv},
 		{Name: "aws", EnvVar: "AWS_KEY", Hosts: []string{"amazonaws.com"}, SecretID: "sec_3", Raw: agentcreds.RawFile},
 	})
-	b := &credentialBroker{sandboxID: "sb-1", controlPlan: plane, secretsPath: root.ProxySecretsFile(testProjectID, testPoolID)}
+	b := &credentialBroker{sandboxID: "sb-1", controlPlan: plane, policy: appliedPolicy(t, root.ProxySecretsFile(testProjectID, testPoolID))}
 	listed, err := b.List(context.Background())
 	if err != nil {
 		t.Fatalf("list: %v", err)
@@ -397,32 +397,48 @@ func TestABrokerWithNoCredentialYetIsUnavailable(t *testing.T) {
 	}
 }
 
+// appliedPolicy is a publisher whose proxy has taken SecretsFile as it
+// stands at path.
+func appliedPolicy(t *testing.T, path string) *policyPublisher {
+	t.Helper()
+	doc, err := readSecretsDoc(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &policyPublisher{file: doc, applied: doc}
+}
+
 // The environment read is the calling sandbox's credential variables and the
-// sentinel delivered in each, as the pool agent last delivered them, and
-// nobody else's.
+// sentinel delivered in each, as the proxy last took them, and nobody else's.
 func TestEnvironmentIsTheCertificatesSandboxsCredentialVariables(t *testing.T) {
 	root := withTestRoot(t)
-	if err := SetSandboxEnvironment(root, testProjectID, testPoolID, "sb-1", map[string]string{"GH_TOKEN": "ghp_SENTINEL"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := SetSandboxEnvironment(root, testProjectID, testPoolID, "sb-2", map[string]string{"NPM_TOKEN": "npm_SENTINEL"}); err != nil {
-		t.Fatal(err)
+	for sandboxID, env := range map[string]map[string]string{"sb-1": {"GH_TOKEN": "ghp_SENTINEL"}, "sb-2": {"NPM_TOKEN": "npm_SENTINEL"}} {
+		var sentinels []string
+		for _, sentinel := range env {
+			sentinels = append(sentinels, sentinel)
+		}
+		if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, sandboxID, sentinels, nil, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := SetSandboxEnvironment(root, testProjectID, testPoolID, sandboxID, env); err != nil {
+			t.Fatal(err)
+		}
 	}
 	path := root.ProxySecretsFile(testProjectID, testPoolID)
-	got, err := (&credentialBroker{sandboxID: "sb-1", secretsPath: path}).Environment(context.Background())
+	got, err := (&credentialBroker{sandboxID: "sb-1", policy: appliedPolicy(t, path)}).Environment(context.Background())
 	if err != nil {
 		t.Fatalf("environment: %v", err)
 	}
 	if !reflect.DeepEqual(got, map[string]string{"GH_TOKEN": "ghp_SENTINEL"}) {
 		t.Fatalf("environment = %v, want sb-1's alone", got)
 	}
-	if got, err := (&credentialBroker{sandboxID: "sb-3", secretsPath: path}).Environment(context.Background()); err != nil || len(got) != 0 {
+	if got, err := (&credentialBroker{sandboxID: "sb-3", policy: appliedPolicy(t, path)}).Environment(context.Background()); err != nil || len(got) != 0 {
 		t.Fatalf("a sandbox with no credentials read %v (%v), want none", got, err)
 	}
 	if err := RemoveSandboxPolicy(root, testProjectID, testPoolID, "sb-1"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := (&credentialBroker{sandboxID: "sb-1", secretsPath: path}).Environment(context.Background()); len(got) != 0 {
+	if got, _ := (&credentialBroker{sandboxID: "sb-1", policy: appliedPolicy(t, path)}).Environment(context.Background()); len(got) != 0 {
 		t.Fatalf("environment = %v after the sandbox's policy was removed, want none", got)
 	}
 }
@@ -447,13 +463,13 @@ func TestEnvironmentNamesARawValuesFileWithoutShadowingADeliveredVariable(t *tes
 	for sentinel := range raw {
 		grants[sentinel] = anyHost
 	}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", nil, raw, grants, nil); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"npm_SENTINEL"}, raw, grants, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := SetSandboxEnvironment(root, testProjectID, testPoolID, "sb-1", map[string]string{"NPM_TOKEN_FILE": "npm_SENTINEL"}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := (&credentialBroker{sandboxID: "sb-1", secretsPath: root.ProxySecretsFile(testProjectID, testPoolID)}).Environment(context.Background())
+	got, err := (&credentialBroker{sandboxID: "sb-1", policy: appliedPolicy(t, root.ProxySecretsFile(testProjectID, testPoolID))}).Environment(context.Background())
 	if err != nil {
 		t.Fatalf("environment: %v", err)
 	}

@@ -961,6 +961,11 @@ func RawMessage(raw []byte) json.RawMessage {
 // lapsed.
 type RequestBindings struct {
 	Use, Delegate *model.SecretBinding
+	// UseRevision is the use binding's revision as the asking pool is named
+	// it, with the binding, to look for in what its proxy holds (ADR
+	// 26-12-04-514 §2): empty when there is no use binding or the pool takes
+	// no grant marks, as SandboxCredentialGrant.BindingRevision is.
+	UseRevision string
 }
 
 // AgentCredentialRequestStatus maps a request's answer onto the protocol's

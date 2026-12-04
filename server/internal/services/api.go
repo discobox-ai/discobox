@@ -619,9 +619,13 @@ type SandboxCredentialRejection struct {
 // SandboxCredentialGrant is one grant a credential in a variable is held to.
 type SandboxCredentialGrant struct {
 	BindingID string
-	Adds      bool
-	Hosts     []string
-	ExpiresAt *time.Time
+	// BindingRevision is the binding's model.SecretBinding.Revision: with
+	// BindingID, what the pool looks for in what its proxy holds before it
+	// lists the credential as delivered (ADR 26-12-04-514 §2).
+	BindingRevision string
+	Adds            bool
+	Hosts           []string
+	ExpiresAt       *time.Time
 }
 
 // SecretBindingQuery narrows a binding listing. Secret and Target name their

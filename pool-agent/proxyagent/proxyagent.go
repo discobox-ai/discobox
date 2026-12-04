@@ -459,7 +459,7 @@ func RunProxy(ctx context.Context, root layout.Root, logger *slog.Logger) error 
 		})
 	}
 	critical(func() error {
-		return serveCredentialsOn(ctx, logger, listeners.credentials, bundle, controlPlane, root.ProxySecretsFile(projectID, poolID), trusts, server)
+		return serveCredentialsOn(ctx, logger, listeners.credentials, bundle, controlPlane, root.ProxySecretsFile(projectID, poolID), policy, trusts, server)
 	})
 	// A sandbox that cannot resolve names can still reach everything through
 	// the proxy, which must not stop with it.

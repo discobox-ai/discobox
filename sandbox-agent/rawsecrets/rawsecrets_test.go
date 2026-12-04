@@ -325,3 +325,24 @@ func TestUntilRenewalAsksBeforeAValueExpires(t *testing.T) {
 		t.Fatalf("untilRenewal = %v, want 2s", got)
 	}
 }
+
+// Holds is true only for a value held in its delivery as the pool answered
+// for the set applied now: a set changed since, and not yet answered for,
+// holds nothing new (ADR 26-12-04-514 §2).
+func TestHoldsIsWhatTheLatestAnsweredSetHolds(t *testing.T) {
+	h := testHolder(t, nil)
+	if h.Holds("API_KEY", sandboxconfig.RawDeliveryEnv) || (*Holder)(nil).Holds("API_KEY", sandboxconfig.RawDeliveryEnv) {
+		t.Fatal("a holder told nothing holds a value")
+	}
+	if err := answer(h, sandboxconfig.RawSecret{Name: "API_KEY", Delivery: sandboxconfig.RawDeliveryEnv, Value: "key-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if !h.Holds("API_KEY", sandboxconfig.RawDeliveryEnv) || h.Holds("API_KEY", sandboxconfig.RawDeliveryFile) || h.Holds("OTHER", sandboxconfig.RawDeliveryEnv) {
+		t.Fatalf("holds = %v", h.Deliveries())
+	}
+	// Told of a new set: nothing it adds is held until the pool answers.
+	h.SetApplied(map[string]string{"API_KEY": sandboxconfig.RawDeliveryEnv, "DB": sandboxconfig.RawDeliveryFile})
+	if h.Holds("DB", sandboxconfig.RawDeliveryFile) || h.Holds("API_KEY", sandboxconfig.RawDeliveryEnv) {
+		t.Fatal("a set not yet answered for holds a value")
+	}
+}

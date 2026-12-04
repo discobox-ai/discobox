@@ -8576,9 +8576,16 @@ func (s *SecretMetadata) SetSubscriptionType(val OptString) {
 type SentinelGrant struct {
 	// The route lists, the secret's first; an empty list allows nothing.
 	Lists [][]SentinelRoute `json:"lists"`
+	// The binding the grant is, sent to an agent that declared sentinelGrantMarks. With revision, what
+	// the agent's credentials broker looks for in what its proxy applied before it reports the binding's
+	// grant as delivered in the sandbox. It decides nothing about a request.
+	Binding OptString `json:"binding"`
 	// When the grant lapses; the agent refuses it from then by its own clock. Absent lasts until a
 	// delivery removes it.
 	ExpiresAt OptDateTime `json:"expiresAt"`
+	// The binding's revision, sent with binding. A grant of the binding at another revision is not the
+	// one a request was granted.
+	Revision OptString `json:"revision"`
 }
 
 // GetLists returns the value of Lists.
@@ -8586,9 +8593,19 @@ func (s *SentinelGrant) GetLists() [][]SentinelRoute {
 	return s.Lists
 }
 
+// GetBinding returns the value of Binding.
+func (s *SentinelGrant) GetBinding() OptString {
+	return s.Binding
+}
+
 // GetExpiresAt returns the value of ExpiresAt.
 func (s *SentinelGrant) GetExpiresAt() OptDateTime {
 	return s.ExpiresAt
+}
+
+// GetRevision returns the value of Revision.
+func (s *SentinelGrant) GetRevision() OptString {
+	return s.Revision
 }
 
 // SetLists sets the value of Lists.
@@ -8596,9 +8613,19 @@ func (s *SentinelGrant) SetLists(val [][]SentinelRoute) {
 	s.Lists = val
 }
 
+// SetBinding sets the value of Binding.
+func (s *SentinelGrant) SetBinding(val OptString) {
+	s.Binding = val
+}
+
 // SetExpiresAt sets the value of ExpiresAt.
 func (s *SentinelGrant) SetExpiresAt(val OptDateTime) {
 	s.ExpiresAt = val
+}
+
+// SetRevision sets the value of Revision.
+func (s *SentinelGrant) SetRevision(val OptString) {
+	s.Revision = val
 }
 
 // Where a secret may be sent (ADR 26-10-02-924, ADR 26-10-27-880 §4). A request falls on the route

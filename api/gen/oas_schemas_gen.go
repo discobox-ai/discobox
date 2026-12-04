@@ -27091,6 +27091,9 @@ type SandboxCredentialGrant struct {
 	BindingId string `json:"bindingId"`
 	// An addition, stacking on the binding that delivers the variable.
 	Adds OptBool `json:"adds"`
+	// The binding's revision. The pool reports the credential as delivered in the sandbox only once its
+	// proxy holds every grant at its revision.
+	BindingRevision OptString `json:"bindingRevision"`
 	// When the grant lapses; empty never.
 	ExpiresAt OptDateTime `json:"expiresAt"`
 	// Host patterns of the routes it may be sent on.
@@ -27105,6 +27108,11 @@ func (s *SandboxCredentialGrant) GetBindingId() string {
 // GetAdds returns the value of Adds.
 func (s *SandboxCredentialGrant) GetAdds() OptBool {
 	return s.Adds
+}
+
+// GetBindingRevision returns the value of BindingRevision.
+func (s *SandboxCredentialGrant) GetBindingRevision() OptString {
+	return s.BindingRevision
 }
 
 // GetExpiresAt returns the value of ExpiresAt.
@@ -27125,6 +27133,11 @@ func (s *SandboxCredentialGrant) SetBindingId(val string) {
 // SetAdds sets the value of Adds.
 func (s *SandboxCredentialGrant) SetAdds(val OptBool) {
 	s.Adds = val
+}
+
+// SetBindingRevision sets the value of BindingRevision.
+func (s *SandboxCredentialGrant) SetBindingRevision(val OptString) {
+	s.BindingRevision = val
 }
 
 // SetExpiresAt sets the value of ExpiresAt.
@@ -27428,6 +27441,11 @@ type SandboxCredentialRequestPartStatus struct {
 	// Once the use part is granted, the person approving handed over the value itself rather than a
 	// sentinel (ADR 26-10-27-840): in envVar (env), or the path of a file holding it there (file).
 	Raw OptSandboxCredentialRequestPartStatusRaw `json:"raw"`
+	// Once the use part is granted, the binding that delivers it. With bindingRevision, what the pool
+	// looks for in what its proxy holds before it reports the part as delivered in the sandbox.
+	BindingId OptString `json:"bindingId"`
+	// Once the use part is granted, the binding's revision.
+	BindingRevision OptString `json:"bindingRevision"`
 	// Once the use part is granted, how: add, an addition beside what the sandbox held in envVar, which
 	// stays as it was; replace, its whole use of the credential, in place of what it held. It may differ
 	// from what was asked.
@@ -27459,6 +27477,16 @@ func (s *SandboxCredentialRequestPartStatus) GetName() OptString {
 // GetRaw returns the value of Raw.
 func (s *SandboxCredentialRequestPartStatus) GetRaw() OptSandboxCredentialRequestPartStatusRaw {
 	return s.Raw
+}
+
+// GetBindingId returns the value of BindingId.
+func (s *SandboxCredentialRequestPartStatus) GetBindingId() OptString {
+	return s.BindingId
+}
+
+// GetBindingRevision returns the value of BindingRevision.
+func (s *SandboxCredentialRequestPartStatus) GetBindingRevision() OptString {
+	return s.BindingRevision
 }
 
 // GetGrantedAs returns the value of GrantedAs.
@@ -27494,6 +27522,16 @@ func (s *SandboxCredentialRequestPartStatus) SetName(val OptString) {
 // SetRaw sets the value of Raw.
 func (s *SandboxCredentialRequestPartStatus) SetRaw(val OptSandboxCredentialRequestPartStatusRaw) {
 	s.Raw = val
+}
+
+// SetBindingId sets the value of BindingId.
+func (s *SandboxCredentialRequestPartStatus) SetBindingId(val OptString) {
+	s.BindingId = val
+}
+
+// SetBindingRevision sets the value of BindingRevision.
+func (s *SandboxCredentialRequestPartStatus) SetBindingRevision(val OptString) {
+	s.BindingRevision = val
 }
 
 // SetGrantedAs sets the value of GrantedAs.
@@ -37373,6 +37411,10 @@ type UpdatePoolStatusBody struct {
 	// value it holds of another (#1022). Declared on every report; an agent from before generations
 	// sends none, and is sent none.
 	SentinelGenerations OptBool `json:"sentinelGenerations"`
+	// The agent takes each sentinel grant's binding and revision, and reports a granted credential as
+	// delivered only once its proxy holds that binding at that revision. Declared on every report; an
+	// agent from before it sends none, and is sent grants without them.
+	SentinelGrantMarks OptBool `json:"sentinelGrantMarks"`
 	// The agent holds each sentinel to grants, any one of which may allow a request, each with its own
 	// expiry, and takes them as sentinelGrants. Declared on every report; an agent from before grants
 	// sends none, and is sent each sentinel's first grant's route lists as sentinelRoutes.
@@ -37474,6 +37516,11 @@ func (s *UpdatePoolStatusBody) GetWakeStarts() OptBool {
 // GetSentinelGenerations returns the value of SentinelGenerations.
 func (s *UpdatePoolStatusBody) GetSentinelGenerations() OptBool {
 	return s.SentinelGenerations
+}
+
+// GetSentinelGrantMarks returns the value of SentinelGrantMarks.
+func (s *UpdatePoolStatusBody) GetSentinelGrantMarks() OptBool {
+	return s.SentinelGrantMarks
 }
 
 // GetSentinelGrants returns the value of SentinelGrants.
@@ -37579,6 +37626,11 @@ func (s *UpdatePoolStatusBody) SetWakeStarts(val OptBool) {
 // SetSentinelGenerations sets the value of SentinelGenerations.
 func (s *UpdatePoolStatusBody) SetSentinelGenerations(val OptBool) {
 	s.SentinelGenerations = val
+}
+
+// SetSentinelGrantMarks sets the value of SentinelGrantMarks.
+func (s *UpdatePoolStatusBody) SetSentinelGrantMarks(val OptBool) {
+	s.SentinelGrantMarks = val
 }
 
 // SetSentinelGrants sets the value of SentinelGrants.
