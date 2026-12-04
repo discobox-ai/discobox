@@ -465,3 +465,25 @@ func TestLogRuntimeConfigFailureIsQuietOnSuccess(t *testing.T) {
 		t.Fatalf("a nil delivery error = %v, logged %q", err, logged.String())
 	}
 }
+
+// The pool and the sandbox agent that checks its tokens run on different
+// clocks: a sandbox in its own machine can trail the pool by seconds. A token
+// the pool signs is still accepted there, as its not-before already allows.
+func TestPoolTokenIsAcceptedByASandboxWhoseClockTrails(t *testing.T) {
+	r := runtimeConfigTestRuntime(t)
+	tokenText, err := r.poolToken("sbx_1", sandboxconfig.RuntimeConfigScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	public, err := paseto.NewV4AsymmetricPublicKeyFromEd25519(r.identityKey.Public().(ed25519.PublicKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The sandbox agent's own check (sandbox-agent/server/auth.go), read on a
+	// clock five seconds behind the pool's.
+	parser := paseto.MakeParser([]paseto.Rule{paseto.ValidAt(time.Now().Add(-5 * time.Second))})
+	parser.AddRule(paseto.ForAudience("sandbox-agent"))
+	if _, err := parser.ParseV4Public(public, tokenText, nil); err != nil {
+		t.Fatalf("a sandbox whose clock trails the pool's by 5s refuses the pool's token: %v", err)
+	}
+}

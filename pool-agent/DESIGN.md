@@ -529,6 +529,13 @@ flowchart LR
   `runtime-config` scope, this sandbox and pool — which the sandbox verifies
   against the key in its bootstrap. It happens at the end of every boot, when a
   running sandbox's secrets change, and when a sandbox's sources settle.
+  The sandbox agent checks the token's issued-at and not-before on its own
+  clock, which on a machine pool (archil, VM) is not the pool's, so
+  `poolToken` backdates both by `poolTokenClockSkew`, as the other signers
+  whose tokens are checked on another clock do (`pkg/poolauth`,
+  `server/internal/auth/poolagent`, `proxy`). Every token `poolToken` signs
+  (runtime-config delivery, the source reads, autostop-confirm, cache-clear)
+  carries it.
 - **Convergence**: the status poll reads `runtimeConfigRevision` and calls
   `Runtime.ConvergeRuntimeConfig`, which decides again and delivers whenever
   the sandbox's revision is not the record's — behind, or ahead of a record that
