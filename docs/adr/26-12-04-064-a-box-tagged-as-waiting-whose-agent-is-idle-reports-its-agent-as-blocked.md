@@ -2,14 +2,17 @@
 
 - **Status**: Proposed (would supersede [26-10-16-424](26-10-16-424-a-terminals-status-is-what-its-program-reports-over-osc-7501.md)
   §3's "nothing … supplements it", for a box's primary terminal while the box
-  carries a waiting tag, and amend its §5, the `AGENT` column and the console
-  glyph showing the tag's kind)
+  carries a waiting tag; and amend its §5, the `AGENT` column and the console
+  glyph showing the tag's kind, its §6, the console's re-emitted record joining
+  the tags and leaving their kind out,
+  [0137](0137-a-terminal-can-be-read-typed-into-and-waited-on-without-attaching.md)
+  §3 and [26-11-04-204](26-11-04-204-help-is-grouped-and-colored-and-a-terminal-is-driven-from-the-top-level.md)
+  §§3-4, a terminal wait for `blocked` also ending on the tags, matched in the
+  sandbox agent beside the shim)
 - **Date**: 2026-12-04
 - **Issue**: [#2066](https://github.com/discobox-ai/discobox/issues/2066)
 - **Relates to**: [0136](0136-a-sandboxs-meta-lives-in-the-sandbox-and-the-server-caches-it.md)
-  (the meta file and its tags); [0137](0137-a-terminal-can-be-read-typed-into-and-waited-on-without-attaching.md)
-  §3 and [26-11-04-204](26-11-04-204-help-is-grouped-and-colored-and-a-terminal-is-driven-from-the-top-level.md)
-  §§3-4 (a terminal wait); [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
+  (the meta file and its tags); [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
   (the event stream's `program`).
 
 ## Context
@@ -55,7 +58,9 @@ What is true at `d67c8972`:
 
 A box whose meta file carries the tag `needs-input` or `blocked` (any value)
 is waiting. No other tag is, and the set is not configurable. With both,
-`needs-input` wins: a person's answer is the more specific thing to wait on.
+`blocked` wins, the order the console's status tags already read them in
+(`statusTags`, `cli/internal/tui/tags.go`: what it waits on is not on the
+screen to be seen), so the row, the header and the agent state agree.
 
 ### 2. A waiting box's finished agent is `blocked`, with the tag as its kind
 
@@ -74,8 +79,12 @@ gets no state from a tag, as today. Only the primary terminal is joined; the
 tag is the box's, and the agent state is the primary's.
 
 The derived status keeps the program's `app`, `title`, `msg` and `progress`.
-Its `reportedAt` is the later of the program's report and the meta file's
-last change, which is when the derived state can have begun.
+Its `reportedAt` is the later of the program's report and when the box was
+given the tag, which is when the derived state began. The sandbox agent takes
+that as the meta file's modification time when it first reads the tag, and
+keeps it while the tag stays: an edit of anything else in the file (a name, a
+description, the tag's own value) does not move it, or a box waiting an hour
+would look newly blocked to a wait counting from after it began.
 
 `needs-input` and `blocked` become values of every `kind` enum, beside the
 protocol's three. They are Discobox's, not the protocol's: the shim never
@@ -98,7 +107,15 @@ reads the tags for it:
   counts from, that a requested state matches, ends the wait with reason
   `program` and that status. The shim's own match is unchanged, so a wait
   ends on whichever holds first: the program's report or the derived status.
-  A waiting box's idle program still ends `--until finished`.
+  A program status the shim answers with is judged against the tags too,
+  since a waiting box's program ending its turn is the moment it becomes
+  blocked: a wait naming both `finished` and `blocked` is answered `blocked`.
+  One naming only `finished` still ends on a waiting box's idle program.
+- **A wait is told a tag's kind only when it named it.** A wait for plain
+  `blocked` that ends on the derived status is answered `blocked` with no
+  kind. Every client released before the waiting kinds existed asks that way,
+  and its generated client refuses a response whose kind is not in its enum,
+  so a kind it never asked for would fail its wait instead of ending it.
 - **The console's own stream.** Where the console prefers the primary pane's
   stream to the poll (`focusedProgramStatus`), it applies the same rule with
   the box's listed tags, so the record it re-emits does not flip back to
@@ -145,6 +162,10 @@ changes power is #1970's to decide.
 - **Watch the meta file (inotify) during a wait** instead of reading it each
   second. More machinery for a small file read, to save at most a second on a
   wait that is otherwise matched against a program's own pace.
+- **Date the derived status by the meta file's modification time on every
+  read.** Any write to the file moves it: a rename, the manager tagging `pr=`,
+  a worker rewording its `blocked` value. A box blocked for an hour would then
+  look newly blocked, and a wait resuming after it would end again on it.
 - **Let a tag override `working`.** A working agent is working whatever it
   wrote in its tags earlier; a stale tag would otherwise hide the work.
 
@@ -156,10 +177,12 @@ changes power is #1970's to decide.
   tag, or the agent working again, returns the state to the program's report
   at the next poll.
 - An older CLI or server reading a newer sandbox agent's report drops the
-  unknown kind (`PrimaryPosted`) and shows plain `blocked`. An older sandbox
-  agent reports as today.
-- The derived `reportedAt` moves with any edit of the meta file (a rename, a
-  description). A wait resuming just past a derived `blocked` ends again on it
-  after such an edit while the box is still waiting.
+  unknown kind (`PrimaryPosted`) and shows plain `blocked`; an older CLI's
+  `wait --until blocked` ends, plain `blocked`, on a waiting box. An older
+  sandbox agent reports as today.
+- When the box was given its tag is held in the sandbox agent's memory. After
+  the agent restarts it is the meta file's last change, so a wait resuming
+  just past a derived `blocked` can end once more on it if the file was edited
+  while the box waited.
 - A wait for `blocked` on the primary terminal reads the meta file and the shim's
   record once a second while it holds.
