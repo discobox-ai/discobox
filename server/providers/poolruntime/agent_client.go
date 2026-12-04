@@ -103,7 +103,10 @@ func (p *poolAgentClient) Create(ctx context.Context, ref sandbox.SandboxRef, st
 	request := poolCreateRequestFromOptions(ref.SandboxID, opts, p.holdsGrants, p.holdsGenerations, p.takes, p.takesDefaultBranch)
 	if opts.ResolvedHarnessConfig != nil {
 		resolved := request.ResolvedHarnessConfig.Value
-		if value := opts.ResolvedHarnessConfig.SaveBack; value != nil {
+		// A box captures with save-back and never signs in from it, so the
+		// pool is sent no provider's sign-in: its protocol has no field for
+		// one, and refuses a definition that carries it (ADR 26-11-19-641 §2).
+		if value := opts.ResolvedHarnessConfig.SaveBack.WithoutSignIn(); value != nil {
 			data, err := json.Marshal(value)
 			if err != nil {
 				return nil, state, err

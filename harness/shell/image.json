@@ -1,4 +1,7 @@
 {
   "apiVersion": "discobox.ai/image/v1",
-  "platformAPIVersion": "discobox.ai/platform/v1"
+  "platformAPIVersion": "discobox.ai/platform/v1",
+  "harness": {
+    "description": "A login shell, with no coding agent on top."
+  }
 }

@@ -259,6 +259,8 @@ components:
                     type: boolean
                 oauth:
                     $ref: '#/components/schemas/HarnessCaptureOAuth'
+                signIn:
+                    $ref: '#/components/schemas/HarnessCaptureSignIn'
                 routes:
                     items:
                         $ref: '#/components/schemas/HarnessCaptureRoute'
@@ -283,6 +285,66 @@ components:
                 - id
                 - envName
                 - types
+            type: object
+        HarnessCaptureSignIn:
+            additionalProperties: false
+            description: |-
+                How a client outside any discobox starts this provider's login, as the harness bundle declares it. Data only: a client implements the protocol flow.kind names, and skips a kind it does not implement, leaving the login to a discobox. Every URL is an absolute https URL without user information or a fragment, checked for format alone. Before opening any of them or sending anything to one, a client checks the flow, client ID, scopes, redirect URI and endpoints against its own trust policy; a bundle cannot approve itself. Listing a harness config never calls any of them. It carries nothing secret, and confers no ability to renew, save or route a credential; when the provider also declares oauth, both name the same clientId and tokenUrl.
+            properties:
+                account:
+                    description: What the person signs in with, as a button names it ("Sign in with ChatGPT").
+                    maxLength: 64
+                    type: string
+                clientId:
+                    description: The public OAuth client the login is made with.
+                    type: string
+                tokenUrl:
+                    description: The endpoint that exchanges the authorization code, or for the device-code flow the one it polls.
+                    type: string
+                scopes:
+                    description: Scopes to request, in order, each one scope.
+                    items:
+                        type: string
+                    type: array
+                flow:
+                    $ref: '#/components/schemas/HarnessCaptureSignInFlow'
+            required:
+                - account
+                - clientId
+                - tokenUrl
+                - flow
+            type: object
+        HarnessCaptureSignInFlow:
+            additionalProperties: false
+            description: |-
+                The sign-in protocol and the endpoints only it uses; a field another kind uses is absent.
+                - pkce-paste: browser authorization at authorizeUrl with S256 PKCE and a state per attempt; the person pastes the callback result back into the client that started it, which checks the state before exchanging the code at tokenUrl with redirectUri.
+                - device-code: OAuth device authorization (RFC 8628) at deviceAuthorizationUrl; the client shows the verification URL and user code it returns and polls tokenUrl, honouring pending, slow-down, expiry and cancellation.
+                - codex-device-code: the Codex CLI's device protocol. A user code from deviceAuthorizationUrl, entered at verificationUrl; pollUrl answers with an authorization code and its verifier, exchanged at tokenUrl with redirectUri.
+            properties:
+                kind:
+                    enum:
+                        - pkce-paste
+                        - device-code
+                        - codex-device-code
+                    type: string
+                authorizeUrl:
+                    description: pkce-paste's authorization page.
+                    type: string
+                redirectUri:
+                    description: The redirect URI the code is issued to and exchanged with (pkce-paste, codex-device-code).
+                    type: string
+                deviceAuthorizationUrl:
+                    description: Where a device code is requested (device-code, codex-device-code).
+                    type: string
+                verificationUrl:
+                    description: Where the person enters the user code (codex-device-code). The device-code flow's comes from its device authorization response.
+                    type: string
+                pollUrl:
+                    description: Where codex-device-code polls for its authorization code.
+                    type: string
+            required:
+                - kind
             type: object
         HarnessCaptureRoute:
             additionalProperties: false
@@ -481,6 +543,29 @@ components:
                 egress:
                     $ref: '#/components/schemas/EgressPolicy'
                     description: The harness config's egress policy level, as a person set it (ADR 26-10-01-032). Its denyByDefault restricts every discobox on the harness; its allow list, with imageEgressHosts, is added to each restricted one's.
+                description:
+                    description: What the harness is, worded for a person choosing one, as its bundle declares it. Plain text; absent when the bundle declares none.
+                    maxLength: 300
+                    readOnly: true
+                    type: string
+                vendor:
+                    description: Who makes the harness's CLI, as its bundle declares it. Plain text.
+                    maxLength: 100
+                    readOnly: true
+                    type: string
+                icon:
+                    description: The harness's mark, as SVG path data in a 24×24 view box and nothing else (no markup, styles or URLs). Draw it in an SVG of your own, set as a path's d attribute filled with currentColor. Absent means a generic mark.
+                    readOnly: true
+                    type: string
+                accentColor:
+                    description: The mark's brand color, "#RRGGBB". Absent means the client's text color.
+                    pattern: ^#[0-9A-Fa-f]{6}$
+                    readOnly: true
+                    type: string
+                homepage:
+                    description: Where to read about the harness, an absolute https URL, opened only when a person asks.
+                    readOnly: true
+                    type: string
                 imageEgressHosts:
                     description: Hosts the registered bundle declares it needs, snapshotted from its label. Part of the harness level's allow list; they never restrict anything by themselves.
                     items:

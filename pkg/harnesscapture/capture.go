@@ -42,7 +42,11 @@ type Provider struct {
 	Types            []string `json:"types"`
 	Host             string   `json:"host,omitempty"`
 	OAuth            *OAuth   `json:"oauth,omitempty"`
-	Routes           []Route  `json:"routes,omitempty"`
+	// SignIn is how a client outside a box starts this provider's login
+	// (ADR 26-11-19-641 §2). Independent of OAuth, which is renewal: a
+	// provider may declare either, or both naming the same grant.
+	SignIn *SignIn `json:"signIn,omitempty"`
+	Routes []Route `json:"routes,omitempty"`
 	// TypeRoutes overrides the common routes for one delivered credential type.
 	TypeRoutes map[string][]Route `json:"typeRoutes,omitempty"`
 	// ManualRoutes explains why this provider requires a person-owned secret.
@@ -314,6 +318,17 @@ func (d Definition) Validate() error {
 			}
 			if p.OAuth.Encoding != "" && p.OAuth.Encoding != "form" {
 				return errors.New("unsupported OAuth encoding")
+			}
+		}
+		if p.SignIn != nil {
+			if err := p.SignIn.Validate(); err != nil {
+				return fmt.Errorf("capture provider %s: %w", p.ID, err)
+			}
+			// One grant, declared twice: a login a client starts must be
+			// one the server can renew, never a second client or token
+			// endpoint drifted from the first.
+			if p.OAuth != nil && (p.SignIn.ClientID != p.OAuth.ClientID || p.SignIn.TokenURL != p.OAuth.TokenURL) {
+				return fmt.Errorf("capture provider %s: sign-in and oauth must name the same clientId and tokenUrl", p.ID)
 			}
 		}
 	}

@@ -5620,6 +5620,7 @@ type HarnessCaptureProvider struct {
 	ID               string                         `json:"id"`
 	MultipleAccounts OptBool                        `json:"multipleAccounts"`
 	OAuth            OptHarnessCaptureOAuth         `json:"oauth"`
+	SignIn           OptHarnessCaptureSignIn        `json:"signIn"`
 	Routes           OptNilHarnessCaptureRouteArray `json:"routes"`
 	// Registered destination policy by delivered credential type; overrides common routes.
 	TypeRoutes OptHarnessCaptureProviderTypeRoutes `json:"typeRoutes"`
@@ -5651,6 +5652,11 @@ func (s *HarnessCaptureProvider) GetMultipleAccounts() OptBool {
 // GetOAuth returns the value of OAuth.
 func (s *HarnessCaptureProvider) GetOAuth() OptHarnessCaptureOAuth {
 	return s.OAuth
+}
+
+// GetSignIn returns the value of SignIn.
+func (s *HarnessCaptureProvider) GetSignIn() OptHarnessCaptureSignIn {
+	return s.SignIn
 }
 
 // GetRoutes returns the value of Routes.
@@ -5696,6 +5702,11 @@ func (s *HarnessCaptureProvider) SetMultipleAccounts(val OptBool) {
 // SetOAuth sets the value of OAuth.
 func (s *HarnessCaptureProvider) SetOAuth(val OptHarnessCaptureOAuth) {
 	s.OAuth = val
+}
+
+// SetSignIn sets the value of SignIn.
+func (s *HarnessCaptureProvider) SetSignIn(val OptHarnessCaptureSignIn) {
+	s.SignIn = val
 }
 
 // SetRoutes sets the value of Routes.
@@ -5890,6 +5901,211 @@ func (s *HarnessCaptureSettingFields) init() HarnessCaptureSettingFields {
 	return m
 }
 
+// How a client outside any discobox starts this provider's login, as the harness bundle declares it.
+// Data only: a client implements the protocol flow.kind names, and skips a kind it does not
+// implement, leaving the login to a discobox. Every URL is an absolute https URL without user
+// information or a fragment, checked for format alone. Before opening any of them or sending
+// anything to one, a client checks the flow, client ID, scopes, redirect URI and endpoints against
+// its own trust policy; a bundle cannot approve itself. Listing a harness config never calls any of
+// them. It carries nothing secret, and confers no ability to renew, save or route a credential; when
+// the provider also declares oauth, both name the same clientId and tokenUrl.
+// Ref: #/components/schemas/HarnessCaptureSignIn
+type HarnessCaptureSignIn struct {
+	// What the person signs in with, as a button names it ("Sign in with ChatGPT").
+	Account string `json:"account"`
+	// The public OAuth client the login is made with.
+	ClientId string `json:"clientId"`
+	// The endpoint that exchanges the authorization code, or for the device-code flow the one it polls.
+	TokenUrl string `json:"tokenUrl"`
+	// Scopes to request, in order, each one scope.
+	Scopes []string                 `json:"scopes"`
+	Flow   HarnessCaptureSignInFlow `json:"flow"`
+}
+
+// GetAccount returns the value of Account.
+func (s *HarnessCaptureSignIn) GetAccount() string {
+	return s.Account
+}
+
+// GetClientId returns the value of ClientId.
+func (s *HarnessCaptureSignIn) GetClientId() string {
+	return s.ClientId
+}
+
+// GetTokenUrl returns the value of TokenUrl.
+func (s *HarnessCaptureSignIn) GetTokenUrl() string {
+	return s.TokenUrl
+}
+
+// GetScopes returns the value of Scopes.
+func (s *HarnessCaptureSignIn) GetScopes() []string {
+	return s.Scopes
+}
+
+// GetFlow returns the value of Flow.
+func (s *HarnessCaptureSignIn) GetFlow() HarnessCaptureSignInFlow {
+	return s.Flow
+}
+
+// SetAccount sets the value of Account.
+func (s *HarnessCaptureSignIn) SetAccount(val string) {
+	s.Account = val
+}
+
+// SetClientId sets the value of ClientId.
+func (s *HarnessCaptureSignIn) SetClientId(val string) {
+	s.ClientId = val
+}
+
+// SetTokenUrl sets the value of TokenUrl.
+func (s *HarnessCaptureSignIn) SetTokenUrl(val string) {
+	s.TokenUrl = val
+}
+
+// SetScopes sets the value of Scopes.
+func (s *HarnessCaptureSignIn) SetScopes(val []string) {
+	s.Scopes = val
+}
+
+// SetFlow sets the value of Flow.
+func (s *HarnessCaptureSignIn) SetFlow(val HarnessCaptureSignInFlow) {
+	s.Flow = val
+}
+
+// The sign-in protocol and the endpoints only it uses; a field another kind uses is absent.
+// - pkce-paste: browser authorization at authorizeUrl with S256 PKCE and a state per attempt; the
+// person pastes the callback result back into the client that started it, which checks the state
+// before exchanging the code at tokenUrl with redirectUri.
+// - device-code: OAuth device authorization (RFC 8628) at deviceAuthorizationUrl; the client shows
+// the verification URL and user code it returns and polls tokenUrl, honouring pending, slow-down,
+// expiry and cancellation.
+// - codex-device-code: the Codex CLI's device protocol. A user code from deviceAuthorizationUrl,
+// entered at verificationUrl; pollUrl answers with an authorization code and its verifier, exchanged
+// at tokenUrl with redirectUri.
+// Ref: #/components/schemas/HarnessCaptureSignInFlow
+type HarnessCaptureSignInFlow struct {
+	Kind HarnessCaptureSignInFlowKind `json:"kind"`
+	// Pkce-paste's authorization page.
+	AuthorizeUrl OptString `json:"authorizeUrl"`
+	// The redirect URI the code is issued to and exchanged with (pkce-paste, codex-device-code).
+	RedirectUri OptString `json:"redirectUri"`
+	// Where a device code is requested (device-code, codex-device-code).
+	DeviceAuthorizationUrl OptString `json:"deviceAuthorizationUrl"`
+	// Where the person enters the user code (codex-device-code). The device-code flow's comes from its
+	// device authorization response.
+	VerificationUrl OptString `json:"verificationUrl"`
+	// Where codex-device-code polls for its authorization code.
+	PollUrl OptString `json:"pollUrl"`
+}
+
+// GetKind returns the value of Kind.
+func (s *HarnessCaptureSignInFlow) GetKind() HarnessCaptureSignInFlowKind {
+	return s.Kind
+}
+
+// GetAuthorizeUrl returns the value of AuthorizeUrl.
+func (s *HarnessCaptureSignInFlow) GetAuthorizeUrl() OptString {
+	return s.AuthorizeUrl
+}
+
+// GetRedirectUri returns the value of RedirectUri.
+func (s *HarnessCaptureSignInFlow) GetRedirectUri() OptString {
+	return s.RedirectUri
+}
+
+// GetDeviceAuthorizationUrl returns the value of DeviceAuthorizationUrl.
+func (s *HarnessCaptureSignInFlow) GetDeviceAuthorizationUrl() OptString {
+	return s.DeviceAuthorizationUrl
+}
+
+// GetVerificationUrl returns the value of VerificationUrl.
+func (s *HarnessCaptureSignInFlow) GetVerificationUrl() OptString {
+	return s.VerificationUrl
+}
+
+// GetPollUrl returns the value of PollUrl.
+func (s *HarnessCaptureSignInFlow) GetPollUrl() OptString {
+	return s.PollUrl
+}
+
+// SetKind sets the value of Kind.
+func (s *HarnessCaptureSignInFlow) SetKind(val HarnessCaptureSignInFlowKind) {
+	s.Kind = val
+}
+
+// SetAuthorizeUrl sets the value of AuthorizeUrl.
+func (s *HarnessCaptureSignInFlow) SetAuthorizeUrl(val OptString) {
+	s.AuthorizeUrl = val
+}
+
+// SetRedirectUri sets the value of RedirectUri.
+func (s *HarnessCaptureSignInFlow) SetRedirectUri(val OptString) {
+	s.RedirectUri = val
+}
+
+// SetDeviceAuthorizationUrl sets the value of DeviceAuthorizationUrl.
+func (s *HarnessCaptureSignInFlow) SetDeviceAuthorizationUrl(val OptString) {
+	s.DeviceAuthorizationUrl = val
+}
+
+// SetVerificationUrl sets the value of VerificationUrl.
+func (s *HarnessCaptureSignInFlow) SetVerificationUrl(val OptString) {
+	s.VerificationUrl = val
+}
+
+// SetPollUrl sets the value of PollUrl.
+func (s *HarnessCaptureSignInFlow) SetPollUrl(val OptString) {
+	s.PollUrl = val
+}
+
+type HarnessCaptureSignInFlowKind string
+
+const (
+	HarnessCaptureSignInFlowKindPkcePaste       HarnessCaptureSignInFlowKind = "pkce-paste"
+	HarnessCaptureSignInFlowKindDeviceCode      HarnessCaptureSignInFlowKind = "device-code"
+	HarnessCaptureSignInFlowKindCodexDeviceCode HarnessCaptureSignInFlowKind = "codex-device-code"
+)
+
+// AllValues returns all HarnessCaptureSignInFlowKind values.
+func (HarnessCaptureSignInFlowKind) AllValues() []HarnessCaptureSignInFlowKind {
+	return []HarnessCaptureSignInFlowKind{
+		HarnessCaptureSignInFlowKindPkcePaste,
+		HarnessCaptureSignInFlowKindDeviceCode,
+		HarnessCaptureSignInFlowKindCodexDeviceCode,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s HarnessCaptureSignInFlowKind) MarshalText() ([]byte, error) {
+	switch s {
+	case HarnessCaptureSignInFlowKindPkcePaste:
+		return []byte(s), nil
+	case HarnessCaptureSignInFlowKindDeviceCode:
+		return []byte(s), nil
+	case HarnessCaptureSignInFlowKindCodexDeviceCode:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *HarnessCaptureSignInFlowKind) UnmarshalText(data []byte) error {
+	switch HarnessCaptureSignInFlowKind(data) {
+	case HarnessCaptureSignInFlowKindPkcePaste:
+		*s = HarnessCaptureSignInFlowKindPkcePaste
+		return nil
+	case HarnessCaptureSignInFlowKindDeviceCode:
+		*s = HarnessCaptureSignInFlowKindDeviceCode
+		return nil
+	case HarnessCaptureSignInFlowKindCodexDeviceCode:
+		*s = HarnessCaptureSignInFlowKindCodexDeviceCode
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 // Ref: #/components/schemas/HarnessConfig
 type HarnessConfig struct {
 	// ID of the standalone harness config in this project supplying the bundle and its metadata. Account
@@ -5902,6 +6118,19 @@ type HarnessConfig struct {
 	// restricts every discobox on the harness; its allow list, with imageEgressHosts, is added to each
 	// restricted one's.
 	Egress OptEgressPolicy `json:"egress"`
+	// What the harness is, worded for a person choosing one, as its bundle declares it. Plain text;
+	// absent when the bundle declares none.
+	Description OptString `json:"description"`
+	// Who makes the harness's CLI, as its bundle declares it. Plain text.
+	Vendor OptString `json:"vendor"`
+	// The harness's mark, as SVG path data in a 24×24 view box and nothing else (no markup, styles or
+	// URLs). Draw it in an SVG of your own, set as a path's d attribute filled with currentColor. Absent
+	// means a generic mark.
+	Icon OptString `json:"icon"`
+	// The mark's brand color, "#RRGGBB". Absent means the client's text color.
+	AccentColor OptString `json:"accentColor"`
+	// Where to read about the harness, an absolute https URL, opened only when a person asks.
+	Homepage OptString `json:"homepage"`
 	// Hosts the registered bundle declares it needs, snapshotted from its label. Part of the harness
 	// level's allow list; they never restrict anything by themselves.
 	ImageEgressHosts OptNilStringArray `json:"imageEgressHosts"`
@@ -5983,6 +6212,31 @@ func (s *HarnessConfig) GetRevision() OptInt64 {
 // GetEgress returns the value of Egress.
 func (s *HarnessConfig) GetEgress() OptEgressPolicy {
 	return s.Egress
+}
+
+// GetDescription returns the value of Description.
+func (s *HarnessConfig) GetDescription() OptString {
+	return s.Description
+}
+
+// GetVendor returns the value of Vendor.
+func (s *HarnessConfig) GetVendor() OptString {
+	return s.Vendor
+}
+
+// GetIcon returns the value of Icon.
+func (s *HarnessConfig) GetIcon() OptString {
+	return s.Icon
+}
+
+// GetAccentColor returns the value of AccentColor.
+func (s *HarnessConfig) GetAccentColor() OptString {
+	return s.AccentColor
+}
+
+// GetHomepage returns the value of Homepage.
+func (s *HarnessConfig) GetHomepage() OptString {
+	return s.Homepage
 }
 
 // GetImageEgressHosts returns the value of ImageEgressHosts.
@@ -6113,6 +6367,31 @@ func (s *HarnessConfig) SetRevision(val OptInt64) {
 // SetEgress sets the value of Egress.
 func (s *HarnessConfig) SetEgress(val OptEgressPolicy) {
 	s.Egress = val
+}
+
+// SetDescription sets the value of Description.
+func (s *HarnessConfig) SetDescription(val OptString) {
+	s.Description = val
+}
+
+// SetVendor sets the value of Vendor.
+func (s *HarnessConfig) SetVendor(val OptString) {
+	s.Vendor = val
+}
+
+// SetIcon sets the value of Icon.
+func (s *HarnessConfig) SetIcon(val OptString) {
+	s.Icon = val
+}
+
+// SetAccentColor sets the value of AccentColor.
+func (s *HarnessConfig) SetAccentColor(val OptString) {
+	s.AccentColor = val
+}
+
+// SetHomepage sets the value of Homepage.
+func (s *HarnessConfig) SetHomepage(val OptString) {
+	s.Homepage = val
 }
 
 // SetImageEgressHosts sets the value of ImageEgressHosts.
@@ -10362,6 +10641,52 @@ func (o OptHarnessCaptureSettingFields) Get() (v HarnessCaptureSettingFields, ok
 
 // Or returns value if set, or given parameter if does not.
 func (o OptHarnessCaptureSettingFields) Or(d HarnessCaptureSettingFields) HarnessCaptureSettingFields {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptHarnessCaptureSignIn returns new OptHarnessCaptureSignIn with value set to v.
+func NewOptHarnessCaptureSignIn(v HarnessCaptureSignIn) OptHarnessCaptureSignIn {
+	return OptHarnessCaptureSignIn{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptHarnessCaptureSignIn is optional HarnessCaptureSignIn.
+type OptHarnessCaptureSignIn struct {
+	Value HarnessCaptureSignIn
+	Set   bool
+}
+
+// IsSet returns true if OptHarnessCaptureSignIn was set.
+func (o OptHarnessCaptureSignIn) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptHarnessCaptureSignIn) Reset() {
+	var v HarnessCaptureSignIn
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptHarnessCaptureSignIn) SetTo(v HarnessCaptureSignIn) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptHarnessCaptureSignIn) Get() (v HarnessCaptureSignIn, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptHarnessCaptureSignIn) Or(d HarnessCaptureSignIn) HarnessCaptureSignIn {
 	if v, ok := o.Get(); ok {
 		return v
 	}

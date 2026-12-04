@@ -77,6 +77,7 @@ var yamlEnumAliases = map[string]string{
 //
 //nolint:gosec // G101: these are contract enum names, not credentials.
 var yamlOwnedEnums = map[string]string{
+	"HarnessCaptureSignInFlow.kind":          "Owned by pkg/harnesscapture (SignInPKCEPaste, SignInDeviceCode, SignInCodexDeviceCode), which validates a bundle's declaration; the model stores the save-back definition whole.",
 	"ProviderCheck.outcome":                  "A check's answer is never stored (ADR 26-11-15-089 §2), so no model holds it; the providers service reads it from the provider's error.",
 	"PoolProxy.mode":                         "Owned by pkg/pooloutbound and validated at the API/configuration boundary; the model stores sealed intent.",
 	"SecretRequestPartDecision.scope":        "approval input excludes legacy-unknown, which only describes older stored decisions",

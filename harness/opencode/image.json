@@ -7,7 +7,8 @@
   "harness": {
     "id": "opencode",
     "name": "OpenCode",
-    "description": "OpenCode coding harness, with any provider it includes.",
+    "description": "An open-source coding agent that works with any model provider.",
+    "homepage": "https://opencode.ai",
     "files": [
       {
         "path": ".config/discobox/opencode-harness.json",
