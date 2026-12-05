@@ -71,6 +71,10 @@ type SandboxEventData struct {
 	// (Sandbox.CurrentPowerDown): idle, sleep or exit. Absent while it is up,
 	// and when it was stopped from outside or went down on its own.
 	PowerDownReason string `json:"powerDownReason,omitempty" enum:"idle,sleep,exit"`
+	// PoolRestart is the pool restart the sandbox is down from
+	// (Sandbox.CurrentPoolRestart, ADR 26-12-02-200 §3): absent while it is
+	// up, and once it is archived.
+	PoolRestart *SandboxPoolRestart `json:"poolRestart,omitempty"`
 }
 
 // SandboxEventProgram is the part of the primary session's OSC 7501 status an

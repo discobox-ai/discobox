@@ -61,7 +61,17 @@ func writePoolSnapshotsCard(w io.Writer, pool apimodel.Pool, isDefault bool, now
 		name += " (default)"
 	}
 	summary, snapshots := poolSnapshotsSummary(pool)
-	if _, err := fmt.Fprintf(w, "Pool %s\nSnapshots: %s\n", name, summary); err != nil {
+	if _, err := fmt.Fprintf(w, "Pool %s\n", name); err != nil {
+		return err
+	}
+	// The last restart of its host that stopped its discoboxes, which is the
+	// one place the console names it whole (ADR 26-12-02-200 §5).
+	if restart, ok := pool.LastRestart.Get(); ok {
+		if _, err := fmt.Fprintf(w, "Last restart: %s\n", formatPoolRestart(restart, now)); err != nil {
+			return err
+		}
+	}
+	if _, err := fmt.Fprintf(w, "Snapshots: %s\n", summary); err != nil {
 		return err
 	}
 	if snapshots == nil {

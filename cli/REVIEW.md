@@ -504,3 +504,15 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   plain text, which the transport returns as an error (`plainStatusError`),
   not a response: tests serve it that way, and serve the 409 after
   `running` rather than accepting the call the moment the box reads running.
+- **`wait` rides out a pool it cannot reach, and only that.** It retries,
+  1 s backing off to 5 s within `--for`, on a hop that never reached the
+  pool (`poolNotReached`: a plain-text 502/503/504, the server's JSON 502
+  "the discobox's pool could not be reached", or its 409 "sandbox pool is
+  not reachable", which comes while the pool still reads ready), and on a 409/502/503/504 while
+  the box reads running on a pool that is not ready (`awaitTerminalBox`'s
+  `poolDown`). Never retry the agent's own JSON 502/503 from a ready pool:
+  it answered, and its answer is the result (ADR 26-12-02-200 §6). A box
+  that reads stopped is refused at once, whatever its pool reads: a pool
+  reads `registering` for every agent replacement, not only a restart that
+  stopped boxes, and a restart is recorded before its new agent can report
+  a box stopped.

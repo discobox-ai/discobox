@@ -44,8 +44,9 @@ primary terminal's window title, so a new title is a line too.
 A discobox that powered itself down says why after its power, in the server's
 words as power= is: why=idle when it was idle for its pool's idle timeout,
 why=sleep when an agent in it went to sleep, why=exit when its primary
-terminal's shell exited. A discobox stopped by a person, or one that went
-down any other way, a crash among them, has none.
+terminal's shell exited. One a restart of its pool's VM stopped says
+why=pool-restart until it runs again. A discobox stopped by a person, or one
+that went down any other way, a crash among them, has none.
 
 It begins with each discobox's state now, then follows. A dropped connection is
 resumed where it left off: no event is printed twice and none is skipped. When
@@ -113,6 +114,14 @@ type sandboxEventData struct {
 	ParentSandboxID    string            `json:"parentSandboxId,omitempty"`
 	CreatedBySandboxID string            `json:"createdBySandboxId,omitempty"`
 	PowerDownReason    string            `json:"powerDownReason,omitempty"`
+	// PoolRestart is the restart of its pool's host that stopped the
+	// discobox, until it runs again (ADR 26-12-02-200 §3).
+	PoolRestart *sandboxEventPoolRestart `json:"poolRestart,omitempty"`
+}
+
+type sandboxEventPoolRestart struct {
+	At     time.Time `json:"at"`
+	Reason string    `json:"reason"`
 }
 
 type sandboxEventProgram struct {
@@ -263,8 +272,13 @@ func (a *App) writeSandboxEvent(cmd *cobra.Command, event sandboxEvent) error {
 		power = "-"
 	}
 	fields = append(fields, "power="+terminalSafe(power))
-	if data.PowerDownReason != "" {
+	switch {
+	case data.PowerDownReason != "":
 		fields = append(fields, "why="+terminalSafe(data.PowerDownReason))
+	case data.PoolRestart != nil:
+		// Why in a word, as power-down reasons are; -o json carries the
+		// restart's time and reason.
+		fields = append(fields, "why=pool-restart")
 	}
 	if program := data.Program; program != nil {
 		agent := program.State

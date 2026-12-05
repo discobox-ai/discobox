@@ -222,7 +222,7 @@ func (p *testRuntimeProvider) EnsurePool(ctx context.Context, _ *model.Project, 
 	return maker.Enroll(ctx, "box-key")
 }
 
-func (p *testRuntimeProvider) RepairPool(context.Context, *model.Project, *model.SandboxProviderInstance, *model.Pool, PoolMaker, string, func(context.Context) error) error {
+func (p *testRuntimeProvider) RepairPool(context.Context, *model.Project, *model.SandboxProviderInstance, *model.Pool, PoolMaker, string, func(context.Context) error, sandbox.HostStopped) error {
 	return nil
 }
 

@@ -1359,8 +1359,13 @@ func TestFakePoolMachineRepairKeepsTheMachine(t *testing.T) {
 	}
 	key := recordOf(t, pool).Key.ID
 	pool.SetState(model.PoolStateActive)
-	if err := r.RepairPool(ctx, nil, nil, pool, maker, "test", nil); err != nil {
+	// The pool's boxes are machines of their own: repairing the pool's
+	// machine stops none of them (ADR 26-12-02-200 §1).
+	var stopped []string
+	if err := r.RepairPool(ctx, nil, nil, pool, maker, "test", nil, func(_ context.Context, cause string) { stopped = append(stopped, cause) }); err != nil {
 		t.Fatalf("RepairPool() error = %v", err)
+	} else if len(stopped) != 0 {
+		t.Errorf("RepairPool() stopped the host for %q, want a pool machine's repair to stop no box", stopped)
 	}
 	after, err := r.host.(*poolMachine).instance(ctx, pool)
 	if err != nil {
@@ -1903,7 +1908,7 @@ func TestFakePoolMachineLookupWhileTheServiceDoesNotAnswer(t *testing.T) {
 	if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); !errors.Is(err, sandbox.ErrPoolNotReachable) || errors.Is(err, sandbox.ErrPoolHostUnresponsive) {
 		t.Errorf("EnsurePool() while the service does not answer = %v, want ErrPoolNotReachable alone", err)
 	}
-	if err := r.RepairPool(ctx, nil, nil, pool, newTestMaker(), "test", nil); !errors.Is(err, sandbox.ErrPoolNotReachable) {
+	if err := r.RepairPool(ctx, nil, nil, pool, newTestMaker(), "test", nil, nil); !errors.Is(err, sandbox.ErrPoolNotReachable) {
 		t.Errorf("RepairPool() while the service does not answer = %v, want ErrPoolNotReachable", err)
 	}
 	if _, err := r.AcquirePoolAgentClient(ctx, pool); !errors.Is(err, sandbox.ErrPoolNotReachable) {
@@ -2097,7 +2102,8 @@ func TestFakePoolMachineReportsProvisionProgress(t *testing.T) {
 		{"bring-up", reconcile, bringUp},
 		{"repair", func() error {
 			pool.SetState(model.PoolStateActive)
-			return provider.RepairPool(ctx, manager, project, instance, pool, "test", nil)
+			err := provider.RepairPool(ctx, manager, project, instance, pool, "test", nil, nil)
+			return err
 		}, bringUp},
 		{"current", reconcile, nil},
 		{"moved bundles", func() error {
