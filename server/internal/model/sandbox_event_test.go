@@ -25,8 +25,17 @@ func TestSameStateComparesEveryFieldButAt(t *testing.T) {
 	}
 	empty, none := base, base
 	empty.Tags, none.Tags = map[string]string{}, nil
+	empty.Approvals, none.Approvals = []model.SandboxEventApproval{}, nil
+	empty.Rejections, none.Rejections = []model.SandboxEventRejection{}, nil
 	if !empty.SameState(none) {
-		t.Fatal("no tags and an empty set of them differ")
+		t.Fatal("none of a set and an empty set of it differ")
+	}
+	local, utc := base, base
+	firstSeen := time.Date(2026, 12, 2, 10, 0, 0, 0, time.FixedZone("x", 3600))
+	local.Rejections = []model.SandboxEventRejection{{SecretID: "s", Host: "h", FirstSeen: firstSeen}}
+	utc.Rejections = []model.SandboxEventRejection{{SecretID: "s", Host: "h", FirstSeen: firstSeen.UTC()}}
+	if !local.SameState(utc) {
+		t.Fatal("one instant in two locations differs")
 	}
 	typ := reflect.TypeOf(base)
 	for i := range typ.NumField() {
@@ -42,11 +51,25 @@ func TestSameStateComparesEveryFieldButAt(t *testing.T) {
 		case reflect.Map:
 			value.Set(reflect.ValueOf(map[string]string{"k": "other"}))
 		case reflect.Pointer:
-			if value.Type().Elem().Kind() == reflect.String {
+			switch value.Interface().(type) {
+			case *string:
 				message := "ensure failed"
 				value.Set(reflect.ValueOf(&message))
-			} else {
+			case *model.SandboxEventProgram:
 				value.Set(reflect.ValueOf(&model.SandboxEventProgram{State: "working", App: "a"}))
+			case *model.SandboxEventHarnessChanges:
+				value.Set(reflect.ValueOf(&model.SandboxEventHarnessChanges{CandidateID: "c", State: "pending"}))
+			default:
+				t.Fatalf("field %s is a %s this test cannot change: teach it", field.Name, value.Type())
+			}
+		case reflect.Slice:
+			switch value.Interface().(type) {
+			case []model.SandboxEventApproval:
+				value.Set(reflect.ValueOf([]model.SandboxEventApproval{{ID: "r", Kind: model.ApprovalKindCredential}}))
+			case []model.SandboxEventRejection:
+				value.Set(reflect.ValueOf([]model.SandboxEventRejection{{SecretID: "s", Host: "h", FirstSeen: time.Unix(3, 0)}}))
+			default:
+				t.Fatalf("field %s is a %s this test cannot change: teach it", field.Name, value.Type())
 			}
 		default:
 			t.Fatalf("field %s is a %s this test cannot change: teach it, so SameState is shown to compare it", field.Name, value.Kind())

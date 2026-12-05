@@ -149,7 +149,9 @@ Current authorizers:
   - discobox create and list, and the project's sandbox event stream, whole
     as the list is
     ([ADR 26-11-01-560](../../../docs/adr/26-11-01-560-discobox-box-watches-other-boxes-through-the-sandbox-event-stream.md)
-    §1); on a discobox the caller leads: get;
+    §1) but for the refused credentials, which its stream leaves out
+    ([ADR 26-12-02-358](../../../docs/adr/26-12-02-358-the-sandbox-event-stream-carries-what-raises-a-console-band.md)
+    §3); on a discobox the caller leads: get;
     source delivery — the pin and the push into its `git-origins`, and
     `complete-source-push`
     ([ADR 26-09-24-630](../../../docs/adr/26-09-24-630-a-discobox-delivers-the-source-of-the-discoboxes-it-creates.md)
