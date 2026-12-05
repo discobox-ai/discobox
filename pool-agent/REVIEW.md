@@ -747,7 +747,8 @@ not the root ever answered.
   tunnel path that reaches anything not behind that mTLS is a finding; every operation of
   the generated API has a scope in `requiredPoolOperationScope`, and an
   operation added without one is reachable with any token minted for the
-  pool. A request proxied into a sandbox never carries the token that
+  pool (`TestEveryPoolOperationRequiresAScope` walks the generated names; a
+  route shipped without one twice). A request proxied into a sandbox never carries the token that
   authorized the hop (`sandboxProxy` drops `Authorization` but the sandbox
   agent's own). Why: code in a sandbox could otherwise replay the control
   plane's token at the pool's URL.
