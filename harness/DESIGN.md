@@ -159,6 +159,29 @@ directory to `builtinDirectories` (`builtin.go`), name its hook events in
 `runtime/runtime.test.ts`. No Dockerfile, Go driver, watcher entry, Taskfile
 entry or shell script is written by hand.
 
+## Presentation and sign-in
+
+The `harness` object declares how a client shows it (`Presentation`:
+`description`, `vendor`, `icon`, `accentColor`, `homepage`) beside its
+`name`, and each save-back provider may declare `signIn`, how a client
+outside a box starts its login (ADR 26-11-19-641). A layer overrides each
+presentation field it declares, and one naming a different harness `id`
+from a layer beneath that named one starts the presentation afresh, so a bundle built from another harness's
+never shows that harness's vendor or mark. All of it is bundle data, validated for
+format with the manifest: plain bounded text, an icon that is SVG path data
+alone in a 24×24 view box (`ValidateIconPath`, a grammar walk with size and
+complexity bounds; a client sets it as a path's `d` filled with
+`currentColor`), a `#RRGGBB` color, and HTTPS links.
+
+A bundle's author supplies and licenses its mark. The built-ins' are
+vendors' marks, unmodified but for a uniform scale into the view box:
+Claude Code's and Copilot's from Simple Icons (CC0 path data), Codex's the
+OpenAI Blossom from OpenAI's brand kit (`cdn.openai.com/brand`), drawn in
+the client's text color with no accent, as OpenAI's guidelines want it in
+black or white. The other harnesses declare no icon. Claude Code, Codex and
+Copilot declare sign-in, on the provider their CLI's own login fills; every
+other provider's login is made in a box.
+
 ## Saving local configuration
 
 The six coding harnesses declare `harness.saveBack` (ADR 26-10-26-573): watched
@@ -405,9 +428,10 @@ when its declaration, its assets, the runtime or the generator changes.
   single spaces and hands its agent that single string — an agent CLI takes its
   prompt as one positional, so a wrapper that forwards `"$@"` unchanged asks it
   to "fix". The prompt is text, never an option: each wrapper hands it where
-  its agent cannot parse it as a flag — after `--`, or joined to its flag
-  (`--prompt=<prompt>`) — so a prompt that starts with a dash ("--verbose does
-  nothing") is still the prompt. This is the wrapper's half of the convention
+  its agent cannot parse it as a flag. A wrapper can pass it after `--`, join
+  it to a flag, or write a private file for a launch plugin as
+  [OpenCode does](opencode/DESIGN.md#launch-prompt). A dash at the start stays
+  part of the prompt. This is the wrapper's half of the convention
   and part of what a third-party harness bundle signs up for; the runtime types the words as the
   user's shell split them and does not rejoin them, because what is on screen
   is an editable command line the user may extend. Each built-in's generated

@@ -2,13 +2,14 @@
   "apiVersion": "discobox.ai/image/v1",
   "platformAPIVersion": "discobox.ai/platform/v1",
   "env": {
-    "PI_CONFIG_FILES": "/etc/omp/discobox.yml",
-    "ONNXRUNTIME_NODE_INSTALL_CUDA": "skip"
+    "ONNXRUNTIME_NODE_INSTALL_CUDA": "skip",
+    "PI_CONFIG_FILES": "/etc/omp/discobox.yml"
   },
   "harness": {
     "id": "omp",
     "name": "omp",
-    "description": "omp (oh-my-pi) coding harness, with any provider it signs in to.",
+    "description": "oh-my-pi, a coding agent that signs in to many model providers.",
+    "homepage": "https://github.com/can1357/oh-my-pi",
     "runCommand": [
       "discobox-harness-run",
       "omp"
@@ -45,6 +46,7 @@
         {
           "id": "anthropic",
           "envName": "OMP_ANTHROPIC_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token",
             "oauth"
@@ -53,7 +55,6 @@
             "tokenUrl": "https://console.anthropic.com/v1/oauth/token",
             "clientId": "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
           },
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -65,10 +66,10 @@
         {
           "id": "openai",
           "envName": "OMP_OPENAI_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -80,10 +81,10 @@
         {
           "id": "google",
           "envName": "OMP_GOOGLE_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -95,19 +96,19 @@
         {
           "id": "google-vertex",
           "envName": "OMP_GOOGLE_VERTEX_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "manualRoutes": "This provider uses account, region or deployment-specific endpoints. Create a secret with explicit endpoint routes and bind it to the harness config."
         },
         {
           "id": "groq",
           "envName": "OMP_GROQ_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -119,10 +120,10 @@
         {
           "id": "mistral",
           "envName": "OMP_MISTRAL_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -134,10 +135,10 @@
         {
           "id": "openrouter",
           "envName": "OMP_OPENROUTER_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -149,10 +150,10 @@
         {
           "id": "xai",
           "envName": "OMP_XAI_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -164,10 +165,10 @@
         {
           "id": "github-copilot",
           "envName": "OMP_GITHUB_COPILOT_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -200,10 +201,10 @@
         {
           "id": "deepseek",
           "envName": "OMP_DEEPSEEK_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -215,10 +216,10 @@
         {
           "id": "cerebras",
           "envName": "OMP_CEREBRAS_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -230,10 +231,10 @@
         {
           "id": "zai",
           "envName": "OMP_ZAI_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -245,10 +246,10 @@
         {
           "id": "kimi-coding",
           "envName": "OMP_KIMI_CODING_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -260,10 +261,10 @@
         {
           "id": "minimax",
           "envName": "OMP_MINIMAX_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -275,10 +276,10 @@
         {
           "id": "huggingface",
           "envName": "OMP_HUGGINGFACE_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -290,28 +291,28 @@
         {
           "id": "azure",
           "envName": "OMP_AZURE_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "manualRoutes": "This provider uses account, region or deployment-specific endpoints. Create a secret with explicit endpoint routes and bind it to the harness config."
         },
         {
           "id": "amazon-bedrock",
           "envName": "OMP_AMAZON_BEDROCK_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "manualRoutes": "This provider uses account, region or deployment-specific endpoints. Create a secret with explicit endpoint routes and bind it to the harness config."
         },
         {
           "id": "google-gemini-cli",
           "envName": "OMP_GOOGLE_GEMINI_CLI_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -323,10 +324,10 @@
         {
           "id": "google-antigravity",
           "envName": "OMP_GOOGLE_ANTIGRAVITY_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -340,6 +341,7 @@
         {
           "id": "openai-codex",
           "envName": "OMP_OPENAI_CODEX_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token",
             "oauth"
@@ -348,7 +350,6 @@
             "tokenUrl": "https://auth.openai.com/oauth/token",
             "clientId": "app_EMoamEEZ73f0CkXaXp7hrann"
           },
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -360,6 +361,7 @@
         {
           "id": "xai-oauth",
           "envName": "OMP_XAI_OAUTH_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token",
             "oauth"
@@ -369,7 +371,6 @@
             "clientId": "b1a00492-073a-47ea-816f-4c329264a828",
             "encoding": "form"
           },
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -382,19 +383,19 @@
         {
           "id": "alibaba",
           "envName": "OMP_ALIBABA_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "manualRoutes": "This provider uses account, region or deployment-specific endpoints. Create a secret with explicit endpoint routes and bind it to the harness config."
         },
         {
           "id": "togetherai",
           "envName": "OMP_TOGETHERAI_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -406,10 +407,10 @@
         {
           "id": "fireworks-ai",
           "envName": "OMP_FIREWORKS_AI_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -421,10 +422,10 @@
         {
           "id": "perplexity",
           "envName": "OMP_PERPLEXITY_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -436,10 +437,10 @@
         {
           "id": "cohere",
           "envName": "OMP_COHERE_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -451,10 +452,10 @@
         {
           "id": "opencode",
           "envName": "OMP_OPENCODE_CREDENTIAL",
+          "multipleAccounts": true,
           "types": [
             "token"
           ],
-          "multipleAccounts": true,
           "routes": [
             {
               "hosts": [
@@ -485,27 +486,27 @@
           ]
         }
       ],
-      "credentialFiles": [
-        ".config/discobox/omp-credentials.json"
-      ],
       "credentialSettings": [
         {
           "path": ".config/discobox/omp-credentials.json",
           "format": "json",
           "fields": {
-            "version": "number",
-            "credentials.*.provider": "string",
-            "credentials.*.credential.type": "string",
-            "credentials.*.credential.key": "secret",
             "credentials.*.credential.access": "secret-or-placeholder",
-            "credentials.*.credential.refresh": "secret-or-placeholder",
-            "credentials.*.credential.expires": "number",
             "credentials.*.credential.accountId": "string",
             "credentials.*.credential.email": "string",
+            "credentials.*.credential.expires": "number",
+            "credentials.*.credential.key": "secret",
+            "credentials.*.credential.methodID": "string",
             "credentials.*.credential.projectId": "string",
-            "credentials.*.credential.methodID": "string"
+            "credentials.*.credential.refresh": "secret-or-placeholder",
+            "credentials.*.credential.type": "string",
+            "credentials.*.provider": "string",
+            "version": "number"
           }
         }
+      ],
+      "credentialFiles": [
+        ".config/discobox/omp-credentials.json"
       ]
     }
   }

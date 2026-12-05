@@ -228,6 +228,7 @@ export function required(declaration: Declaration): string[] {
   if (d.localState.trust.strategy === 'local-state') need.push('localState.prepare')
   if (d.localState.trust.strategy === 'system-layer') need.push('systemTrust.layer')
   if (d.environment.fromSettings) need.push('environment.fromSettings')
+  if (d.launch.prompt?.form === 'plugin') need.push('prompt.prepare')
   if (d.launch.resumeNeedsSession) need.push('sessions.has')
   return need
 }
@@ -947,6 +948,15 @@ export function prepare(h: Harness): string {
     if (!adapter.environment) throw Error('adapter lacks environment')
     Object.assign(env, adapter.environment.fromSettings(settings))
   }
+  return environmentAssignments(env)
+}
+
+export function prompt(h: Harness, text: string): string {
+  if (!h.adapter.prompt) throw Error('adapter lacks prompt')
+  return environmentAssignments(h.adapter.prompt.prepare(text))
+}
+
+function environmentAssignments(env: Record<string, string>): string {
   let out = ''
   for (const [name, value] of Object.entries(env)) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || /[\n\0]/.test(value)) throw Error('environment')

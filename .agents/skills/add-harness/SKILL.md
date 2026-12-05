@@ -78,7 +78,7 @@ the techniques.
 
 | Question | Why it matters | How it went before |
 | --- | --- | --- |
-| How does it run a prompt interactively, and non-interactively? | `launch.prompt` | claude/codex: after `--`, so a dash-led prompt is not an option; opencode: `--prompt`; copilot: `--interactive=` (the `=` keeps a dash-led prompt a prompt) |
+| How does it run a prompt interactively, and non-interactively? | `launch.prompt` | claude/codex: after `--`, so a dash-led prompt is not an option; opencode: a launch plugin that waits for the project model; copilot: `--interactive=` (the `=` keeps a dash-led prompt a prompt) |
 | How does it resume, and what happens with nothing to resume? | `launch.resume`; `resumeNeedsSession` if it fails | `--continue`, `resume --last`; copilot opens fresh; claude-code's `--continue` exits 1, so it declares `resumeNeedsSession` |
 | Does a browser sign-in call back to a localhost port? Fixed, or a new one each run? | whether sign-in in a box works from the user's browser | the console's workspace forward binds a box's listening port at its own number when that is free, which is where the redirect goes; when it is taken, the CLI's device-code or paste-back sign-in is the way. codex: fixed 1455; opencode: 1455 and 1456; copilot: a new one each run (`listen(0)`) |
 | Does a first launch with no login reach a sign-in, unattended? | every box starts signed out until a login is saved | omp's setup wizard blocked it until `startup.setupWizard: false`; claude's onboarding is merged into local state by the launcher |
@@ -170,6 +170,8 @@ A strategy the shape does not have — a new trust mechanism, a store neither
 in `harness/declaration.go`, its generation in `internal/harnessbundle`, its
 runtime in `harness/runtime`, and tests of each. It needs the user, and an ADR
 when it changes trust policy, account semantics or a public bundle protocol.
+
+**Presentation and sign-in** — declare the description, vendor, icon, accent color and homepage in `harness.json` as applicable. Use licensed SVG path data for icons. A capture provider can declare `signIn` when clients can start the CLI’s login outside the box. If the provider also declares `oauth`, its client ID and token URL must agree. See [the harness design](../../../harness/DESIGN.md#presentation-and-sign-in).
 
 **Save-back** — copy the shape of `codex-cli` (a file credential the control
 plane refreshes) or `opencode` (a store reached through the CLI's own

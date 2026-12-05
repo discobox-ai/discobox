@@ -7,4 +7,4 @@ set -eu
 # shellcheck source=/dev/null # The runtime's library, installed by the same feature.
 . '/usr/local/libexec/discobox/opencode-runtime/launch.sh'
 discobox_harness_prepare '/usr/local/libexec/discobox/opencode-capture' 'OpenCode' required
-discobox_harness_run --name 'OpenCode' --executable 'opencode' --args '--standalone --auto' --resume '--continue' --prompt 'option-joined' --prompt-option '--prompt' -- "$@"
+discobox_harness_run --name 'OpenCode' --executable 'opencode' --args '--standalone --auto' --resume '--continue' --prompt 'plugin' --prompt-capture '/usr/local/libexec/discobox/opencode-capture' -- "$@"

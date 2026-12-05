@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/harness"
+	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/pkg/provisionspec"
 )
 
@@ -39,7 +40,14 @@ func TestLabelsAreThoseTheBuiltInsPublishedBefore(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want, err := os.ReadFile(filepath.Join("testdata", "labels", dir+".json"))
+			golden := filepath.Join("testdata", "labels", dir+".json")
+			if *update {
+				if err := os.WriteFile(golden, bundle.Files[LabelFile].Content, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			want, err := os.ReadFile(golden)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -80,7 +88,7 @@ func normalized(t *testing.T, raw []byte) any {
 	return drop(v)
 }
 
-var update = flag.Bool("update", false, "rewrite testdata/features from the generator")
+var update = flag.Bool("update", false, "rewrite feature and label fixtures from the generator")
 
 // generatedNames are the feature files the generator writes itself, rather
 // than copying from the runtime, the assets or the compiled TypeScript.
@@ -393,5 +401,45 @@ func TestProvisionQuotesEveryDeclaredValue(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("no step installs the declared hook path as written")
+	}
+}
+
+// Every built-in bundle's manifest declares a presentation and sign-in that
+// pass the validation a server applies when it registers the bundle, and the
+// three harnesses with a sign-in a client can start declare it.
+func TestBuiltInManifestsDeclarePresentationAndSignIn(t *testing.T) {
+	signIns := map[string]struct{ provider, kind string }{
+		"claude-code": {"anthropic", harnesscapture.SignInPKCEPaste},
+		"codex-cli":   {"openai", harnesscapture.SignInCodexDeviceCode},
+		"copilot":     {"github", harnesscapture.SignInDeviceCode},
+	}
+	for _, folder := range []string{"claude-code", "codex-cli", "copilot", "opencode", "omp", "pi"} {
+		bundle, err := Generate(os.DirFS(tree(t)), folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m harness.ImageMetadata
+		if err := json.Unmarshal(bundle.Files[LabelFile].Content, &m); err != nil {
+			t.Fatalf("%s: %v", folder, err)
+		}
+		if err := m.ValidateFor("linux"); err != nil {
+			t.Fatalf("%s: %v", folder, err)
+		}
+		if m.Harness.Description == "" || m.Harness.Homepage == "" {
+			t.Errorf("%s declares no description or homepage", folder)
+		}
+		want, ok := signIns[folder]
+		for _, p := range m.Harness.SaveBack.Providers {
+			if p.SignIn == nil {
+				continue
+			}
+			if !ok || p.ID != want.provider || p.SignIn.Flow.Kind != want.kind {
+				t.Errorf("%s provider %s declares sign-in %s", folder, p.ID, p.SignIn.Flow.Kind)
+			}
+			ok = false
+		}
+		if ok {
+			t.Errorf("%s declares no sign-in on %s", folder, want.provider)
+		}
 	}
 }

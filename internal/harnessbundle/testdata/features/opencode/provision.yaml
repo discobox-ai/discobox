@@ -28,6 +28,12 @@ steps:
     file: {path: "/usr/local/libexec/discobox/opencode-hook-plugin/package.json", source: "assets/hook-plugin/package.json"}
   - name: "hooks-server"
     file: {path: "/usr/local/libexec/discobox/opencode-hook-plugin/server.js", source: "assets/hook-plugin/server.js"}
+  - name: "launch-plugin-package"
+    file: {path: "/usr/local/libexec/discobox/opencode-launch-plugin/package.json", source: "assets/launch-plugin/package.json"}
+  - name: "launch-plugin-server"
+    file: {path: "/usr/local/libexec/discobox/opencode-launch-plugin/server.js", source: "assets/launch-plugin/server.js"}
+  - name: "launch-plugin-tui"
+    file: {path: "/usr/local/libexec/discobox/opencode-launch-plugin/tui.js", source: "assets/launch-plugin/tui.js"}
   # Policy, the vendor's managed layer.
   - name: "policy-managed-config"
     file: {path: "/etc/opencode/opencode.json", source: "assets/managed-config.json"}

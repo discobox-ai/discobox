@@ -346,7 +346,7 @@ func TestHarnessManifestsDeclareNoBaseFacts(t *testing.T) {
 		// that (ADR 26-12-01-878 §2); the shell, whose terminal is the shell,
 		// names nothing.
 		run, relaunch := []string(nil), []string(nil)
-		if manifest.Harness.ID != harness.ShellSlug {
+		if match != harness.ShellSlug {
 			run = []string{harness.RunCommand, manifest.Harness.ID}
 			relaunch = []string{harness.RunCommand, manifest.Harness.ID, harness.ResumeFlag}
 		}

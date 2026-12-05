@@ -3,7 +3,8 @@
   "id": "pi",
   "bundle": "discobox-harness-pi",
   "name": "pi",
-  "description": "pi coding harness, with any provider it signs in to.",
+  "description": "A minimal coding agent that signs in to many model providers.",
+  "homepage": "https://github.com/badlogic/pi-mono",
   "platformAPIVersion": "discobox.ai/platform/v1",
   "install": {
     "requires": [

@@ -152,13 +152,17 @@ discobox_harness_prepare() {
 		printf '%s\n' "discobox: could not prepare $2's delivered credentials and settings; starting it without them" >&2
 		prepared=''
 	fi
+	discobox_harness_export "$prepared"
+}
+
+discobox_harness_export() {
 	while IFS= read -r assignment; do
 		if [ -n "$assignment" ]; then
 			# shellcheck disable=SC2163 # A NAME=VALUE line, exported as written.
 			export "$assignment"
 		fi
 	done <<EOF
-$prepared
+$1
 EOF
 }
 
@@ -172,8 +176,9 @@ EOF
 #   --resume 'A B'           what a relaunch passes in place of the prompt
 #   --resume-check CAPTURE   resume only when `CAPTURE session` finds a
 #                            session to resume; otherwise start fresh
-#   --prompt FORM            positional, separator, option or option-joined
+#   --prompt FORM            positional, separator, option, option-joined or plugin
 #   --prompt-option OPTION   the option an option form passes the prompt with
+#   --prompt-capture CAPTURE prepares a prompt for a CLI plugin
 #   --leading-at space       a prompt starting with @ leads with a space
 #   --retry STATUS 'DELAYS' HOME_ENV HOME_DEFAULT SESSIONS
 #                            start again after an exit with STATUS that began
@@ -182,7 +187,7 @@ EOF
 # The lists are words the generator validated: no quoting, globbing or
 # whitespace inside one, so splitting them on spaces is exact.
 discobox_harness_run() {
-	name='' executable='' fixed='' resume='' resume_check='' form=positional option='' leading_at=''
+	name='' executable='' fixed='' resume='' resume_check='' form=positional option='' prompt_capture='' leading_at=''
 	retry_status='' retry_delays='' retry_home_env='' retry_home='' retry_sessions=''
 	while [ "$#" -gt 0 ]; do
 		case $1 in
@@ -192,6 +197,7 @@ discobox_harness_run() {
 		--resume) resume=$2 && shift 2 ;;
 		--resume-check) resume_check=$2 && shift 2 ;;
 		--prompt) form=$2 && shift 2 ;;
+		--prompt-capture) prompt_capture=$2 && shift 2 ;;
 		--prompt-option) option=$2 && shift 2 ;;
 		--leading-at) leading_at=$2 && shift 2 ;;
 		--retry)
@@ -255,6 +261,11 @@ discobox_harness_run() {
 		separator) set -- -- "$prompt" ;;
 		option) set -- "$option" "$prompt" ;;
 		option-joined) set -- "$option=$prompt" ;;
+		plugin)
+			prepared=$(printf '%s' "$prompt" | "$prompt_capture" prompt) || return 1
+			discobox_harness_export "$prepared"
+			set --
+			;;
 		esac
 	fi
 	set -f

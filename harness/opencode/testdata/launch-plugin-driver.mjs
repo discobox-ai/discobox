@@ -16,8 +16,8 @@ import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import serverPlugin from "../launch-plugin/server.js";
-import tuiPlugin from "../launch-plugin/tui.js";
+import serverPlugin from "../assets/launch-plugin/server.js";
+import tuiPlugin from "../assets/launch-plugin/tui.js";
 
 const scratch = mkdtempSync(join(tmpdir(), "opencode-launch-driver-"));
 

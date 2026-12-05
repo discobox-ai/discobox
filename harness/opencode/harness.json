@@ -3,7 +3,8 @@
   "id": "opencode",
   "bundle": "discobox-harness-opencode",
   "name": "OpenCode",
-  "description": "OpenCode coding harness, with any provider it includes.",
+  "description": "An open-source coding agent that works with any model provider.",
+  "homepage": "https://opencode.ai",
   "platformAPIVersion": "discobox.ai/platform/v1",
   "install": {
     "requires": [
@@ -22,8 +23,8 @@
       "--continue"
     ],
     "prompt": {
-      "form": "option-joined",
-      "option": "--prompt"
+      "form": "plugin",
+      "asset": "assets/launch-plugin"
     }
   },
   "environment": {

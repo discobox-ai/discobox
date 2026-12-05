@@ -38,10 +38,10 @@ type Declaration struct {
 	// Identity. ID is the harness ID and its built-in config's slug; Bundle
 	// the bundle name it is published as. The directory and the hook
 	// provider are distinct identities of their own (Directory, Hooks).
-	ID                 string `json:"id"`
-	Bundle             string `json:"bundle"`
-	Name               string `json:"name"`
-	Description        string `json:"description,omitempty"`
+	ID     string `json:"id"`
+	Bundle string `json:"bundle"`
+	Name   string `json:"name"`
+	Presentation
 	PlatformAPIVersion string `json:"platformAPIVersion"`
 
 	Install     Install     `json:"install"`
@@ -105,9 +105,11 @@ type Launch struct {
 // Prompt is how the joined prompt reaches the CLI.
 type Prompt struct {
 	// Form is positional ("<prompt>"), separator ("-- <prompt>"), option
-	// ("<option> <prompt>") or option-joined ("<option>=<prompt>").
+	// ("<option> <prompt>"), option-joined ("<option>=<prompt>") or plugin.
+	// Asset names the plugin directory for the plugin form.
 	Form   string `json:"form"`
 	Option string `json:"option,omitempty"`
+	Asset  string `json:"asset,omitempty"`
 	// LeadingAt "space" sends a prompt starting with @ with a space before
 	// it, for a CLI that reads such an argument as a file even after --.
 	LeadingAt string `json:"leadingAt,omitempty"`
@@ -385,6 +387,9 @@ func (d *Declaration) Validate(fsys fs.FS) error {
 	if d.Name == "" || d.PlatformAPIVersion == "" {
 		fail("name and platformAPIVersion are required")
 	}
+	if err := d.ValidatePresentation(); err != nil {
+		fail("presentation: %v", err)
+	}
 	assets := map[string]bool{}
 	asset := func(what, name string) {
 		if name == "" || path.Clean(name) != name || !strings.HasPrefix(name, "assets/") {
@@ -458,7 +463,7 @@ func (d *Declaration) Validate(fsys fs.FS) error {
 			fail("launch.resume is required: a relaunch continues the session")
 		}
 		switch d.Launch.Prompt.Form {
-		case "positional", "separator":
+		case "positional", "separator", "plugin":
 			if d.Launch.Prompt.Option != "" {
 				fail("prompt form %s takes no option", d.Launch.Prompt.Form)
 			}
@@ -467,7 +472,12 @@ func (d *Declaration) Validate(fsys fs.FS) error {
 				fail("prompt form %s needs an option", d.Launch.Prompt.Form)
 			}
 		default:
-			fail("prompt form %q is not positional, separator, option or option-joined", d.Launch.Prompt.Form)
+			fail("prompt form %q is not positional, separator, option, option-joined or plugin", d.Launch.Prompt.Form)
+		}
+		if d.Launch.Prompt.Form == "plugin" {
+			asset("launch prompt plugin", d.Launch.Prompt.Asset)
+		} else if d.Launch.Prompt.Asset != "" {
+			fail("only a plugin prompt takes an asset")
 		}
 		if l := d.Launch.Prompt.LeadingAt; l != "" && l != "space" {
 			fail("prompt leadingAt %q is not space", l)
@@ -730,5 +740,5 @@ func routesEqual(a, b []harnesscapture.Route) bool {
 
 // Definition is the built-in harness-config template the server seeds.
 func (d *Declaration) Definition() Definition {
-	return Definition{ID: d.ID, Name: d.Name, Description: d.Description, Bundle: BundleRef(d.Bundle)}
+	return Definition{ID: d.ID, Name: d.Name, Bundle: BundleRef(d.Bundle)}
 }

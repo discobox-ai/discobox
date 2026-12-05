@@ -3,13 +3,24 @@
 //
 //   node main.mjs <id> <dir>/<id>-image.json export|handoff   (stdin: JSON)
 //   node main.mjs <id> <dir>/<id>-image.json guard|prepare
+//   node main.mjs <id> <dir>/<id>-image.json prompt             (stdin: prompt)
 //   node main.mjs <id> <dir>/<id>-image.json session           (prints yes|no)
 //   node main.mjs <id> <dir>/<id>-image.json trust <cwd>       (as root)
 //
 // <dir> holds the harness's installed label, declaration (<id>-harness.json)
 // and adapter (<id>-adapter.mjs).
 import fs from 'node:fs'
-import { capture, errno, guard, handoff, installed, prepare, session, trust } from './runtime.ts'
+import {
+  capture,
+  errno,
+  guard,
+  handoff,
+  installed,
+  prepare,
+  prompt,
+  session,
+  trust,
+} from './runtime.ts'
 import type { Input } from './types.ts'
 
 async function main(): Promise<void> {
@@ -17,6 +28,10 @@ async function main(): Promise<void> {
   const h = await installed(id, metadata)
   if (mode === 'prepare') {
     process.stdout.write(prepare(h))
+    return
+  }
+  if (mode === 'prompt') {
+    process.stdout.write(prompt(h, fs.readFileSync(0, 'utf8')))
     return
   }
   if (mode === 'trust') {
