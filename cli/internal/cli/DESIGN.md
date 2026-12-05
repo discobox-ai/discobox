@@ -253,3 +253,23 @@ read one figure: `runtime.resources.storage.totalBytes`, the pool agent's last
 sweep of what the box alone holds (ADR 26-11-14-896 §1). Shared cache and
 images stay pool figures (ADR 0071 §5). Unmeasured is `-` (`ls`) or `·`
 (console), never `0B`; a stopped box keeps its figure.
+
+## Model tokens per box
+
+`ls`'s TOKENS and TASK columns, the console's `tokens` cell and banner read
+one object: `Sandbox.usage` (`SandboxModelUsage`, decoded as the generated
+type), the server's sum of what each pool's proxy counted (ADR 26-12-01-953
+§§5–7). A figure is every token processed — fresh
+input, cache reads and writes, output — in decimal units, followed in `ls`
+by the share that were cache reads: `41.2M (93% cached)` (`formatTokens`).
+TASK is since the box's latest send. Nothing counted is `-` (`ls`) or `·`
+(console), never `0`. `-o json` carries `usage` whole. They are tokens, not
+money.
+
+`secret ls`'s PLAN column, and `secret get`'s PLAN USAGE, are the plan
+windows the newest response that spent the secret reported, with their age
+(`secretPlanColumn`): the account's, never divided among boxes.
+`admin audit http`'s TOKENS column and `audit get`'s `tokens` and
+`responses` fields show each record's own tokens, or its state while it has
+none (`pending`, `none`, `unavailable`, or `connection` for a WebSocket
+connection's own row, whose responses are listed under it).

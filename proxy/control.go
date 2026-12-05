@@ -32,6 +32,7 @@ func (s *Server) ControlHandler() http.Handler {
 	mux.HandleFunc("GET /audit/dns", s.handleControlListDNS)
 	mux.HandleFunc("GET /audit/dropped", s.handleControlDropped)
 	mux.HandleFunc("GET /audit/http/", s.handleControlHTTPArtifact)
+	mux.HandleFunc("GET /usage", s.handleControlUsage)
 	mux.HandleFunc("DELETE "+controlPurgePath+"{client}", s.handleControlPurgeClient)
 	return s.controlAuth.Middleware(mux)
 }
@@ -170,6 +171,30 @@ func (s *Server) handleControlDropped(w http.ResponseWriter, r *http.Request) {
 	writeControlJSON(w, s.audit.Drops(r.URL.Query().Get("client_id")), nil)
 }
 
+// handleControlUsage answers with one client's model usage (ADR 26-12-01-953
+// §§5–6): its totals, the sums of its records at or after task_since when
+// given, and the plan windows its responses carried. client_id is required:
+// a client's usage is its own, and there is no pool-wide read of it.
+func (s *Server) handleControlUsage(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	clientID := query.Get("client_id")
+	if clientID == "" {
+		http.Error(w, "client_id is required", http.StatusBadRequest)
+		return
+	}
+	var since time.Time
+	if value := query.Get("task_since"); value != "" {
+		parsed, err := time.Parse(time.RFC3339Nano, value)
+		if err != nil {
+			http.Error(w, "invalid task_since", http.StatusBadRequest)
+			return
+		}
+		since = parsed
+	}
+	usage, err := s.audit.Usage(r.Context(), clientID, since)
+	writeControlJSON(w, usage, err)
+}
+
 func (s *Server) handleControlHTTPArtifact(w http.ResponseWriter, r *http.Request) {
 	id, artifact, ok := controlHTTPArtifact(r.URL.Path)
 	if !ok {
@@ -178,13 +203,18 @@ func (s *Server) handleControlHTTPArtifact(w http.ResponseWriter, r *http.Reques
 	}
 	if artifact == "" {
 		// The row itself, which is every field the recorder wrote rather than
-		// the summary a list returns.
+		// the summary a list returns, with the model responses a WebSocket
+		// connection carried.
 		row, err := s.audit.GetHTTP(r.Context(), id, r.URL.Query().Get("client_id"))
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			http.NotFound(w, r)
 			return
 		}
-		writeControlJSON(w, row, err)
+		detail := audit.HTTPExchangeDetail{HTTPExchange: row}
+		if err == nil && row.Upgrade && row.StreamSessionID != "" {
+			detail.Responses, err = s.audit.ListWebSocketResponses(r.Context(), row.ClientID, row.StreamSessionID)
+		}
+		writeControlJSON(w, detail, err)
 		return
 	}
 	row, err := s.audit.GetHTTP(r.Context(), id, r.URL.Query().Get("client_id"))

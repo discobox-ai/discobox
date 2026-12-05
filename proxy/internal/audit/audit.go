@@ -24,6 +24,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/discobox-ai/discobox/pkg/auditid"
+	"github.com/discobox-ai/discobox/pkg/wsrecord"
 )
 
 const tracerName = "github.com/discobox-ai/discobox/proxy"
@@ -83,6 +84,10 @@ type HTTPEvent struct {
 	// Tunnel is a passthrough CONNECT's record (ADR 26-10-31-819 §4); zero
 	// on every other row.
 	Tunnel Tunnel
+	// UsageFormat is the usage format the client's routes give the request
+	// (ADR 26-12-01-953 §3), "" when none covers it. A response row written
+	// with one is pending until the extractor has read it.
+	UsageFormat string
 }
 
 // A tunnel row's phase (Tunnel.Phase).
@@ -235,6 +240,12 @@ type HTTPExchange struct {
 	// Tunnel is a passthrough tunnel's record. AutoMigrate adds its columns
 	// to a database written before it, whose rows read them as empty.
 	Tunnel Tunnel `gorm:"embedded;embeddedPrefix:tunnel_"`
+	// Usage is the model response's tokens (ADR 26-12-01-953 §2), which the
+	// extractor fills after the row is written. A WebSocket connection's row
+	// carries none of its own: each response it carried is a
+	// WebSocketResponse. AutoMigrate adds the columns to a database written
+	// before them, whose rows read as never read.
+	Usage Usage `gorm:"embedded;embeddedPrefix:usage_"`
 }
 
 // SOCKSConnect is the GORM model for audited SOCKS connections.
@@ -328,6 +339,11 @@ type Recorder struct {
 	purged map[string]time.Time
 	// redactor is what each client's trail is kept clean of (SetRedactor).
 	redactor atomic.Pointer[func(clientID string) Redactor]
+	// usage is the usage extractor's state (extract.go).
+	usage *extractor
+	// retention is how long the age sweep keeps a record (ConfigureRetention),
+	// zero for no age sweep. Set before the proxy serves and only read after.
+	retention time.Duration
 	// pools owns the database handle db borrows. Close releases it: without
 	// that the connection outlives the recorder, which on Linux merely leaks
 	// and on Windows makes the database file undeletable for the life of the
@@ -425,6 +441,24 @@ func (r *Recorder) ConfigureBodySpool(dir string) {
 	r.bodyDir = dir
 }
 
+// ConfigureRetention sets how long the age sweep keeps a record, zero for no
+// age sweep. The usage extractor reads nothing older again (readRecording).
+func (r *Recorder) ConfigureRetention(retention time.Duration) {
+	if r == nil {
+		return
+	}
+	r.retention = retention
+}
+
+// retainedFrom is the oldest a record the age sweep has not taken can be;
+// zero when nothing is swept by age.
+func (r *Recorder) retainedFrom() time.Time {
+	if r.retention <= 0 {
+		return time.Time{}
+	}
+	return time.Now().Add(-r.retention)
+}
+
 // ConfigureUnaudited sets the clients whose traffic is kept out of the trail
 // altogether. A client ID is the proxy's reading of the certificate the client
 // presented, never anything the request says, so no other client can claim
@@ -445,7 +479,11 @@ func (r *Recorder) records(clientID string) bool {
 }
 
 // BeginUpgradeStream starts asynchronous raw upgraded-stream spooling.
-func (r *Recorder) BeginUpgradeStream(clientID, upgradeType, extensions string) (*StreamRecord, *StreamSession, error) {
+//
+// usageFormat is the usage format the connection's route gives it, "" for
+// none: each message its server sends that could end a response is handed to
+// the usage extractor as it is written (ADR 26-12-01-953 §2).
+func (r *Recorder) BeginUpgradeStream(clientID, upgradeType, extensions, usageFormat string) (*StreamRecord, *StreamSession, error) {
 	if !r.records(clientID) || r.streamDir == "" {
 		return nil, nil, nil
 	}
@@ -458,6 +496,14 @@ func (r *Recorder) BeginUpgradeStream(clientID, upgradeType, extensions string) 
 	}
 	session.onClose = r.trackSpool(record.File, session)
 	session.onWrite = r.addSpoolBytes
+	if usageFormat != "" && session.websocket {
+		sessionID := record.SessionID
+		session.onMessage = func(position int64, message wsrecord.Record) {
+			if message.Direction == wsrecord.ServerToClient {
+				r.offerMessage(usageMessage{clientID: clientID, sessionID: sessionID, format: usageFormat, position: position, record: message})
+			}
+		}
+	}
 	go session.run()
 	return record, session, nil
 }
@@ -492,7 +538,8 @@ func Open(ctx context.Context, dsn string, queueSize int, enabled bool) (*Record
 	// Only adding what this schema has: a proxy draining beside this one
 	// (ADR 26-11-26-536 §3) still writes with its own, so what this one
 	// retires is dropped later (DropRetiredColumns).
-	if err := pools.Write.WithContext(ctx).AutoMigrate(&HTTPExchange{}, &SOCKSConnect{}, &DNSQuery{}); err != nil {
+	if err := pools.Write.WithContext(ctx).AutoMigrate(&HTTPExchange{}, &SOCKSConnect{}, &DNSQuery{},
+		&WebSocketResponse{}, &UsageRollup{}, &UsageSeries{}, &PlanObservation{}); err != nil {
 		_ = pools.Close()
 		return nil, err
 	}
@@ -504,6 +551,7 @@ func Open(ctx context.Context, dsn string, queueSize int, enabled bool) (*Record
 		ch:         make(chan any, queueSize),
 		dnsCh:      make(chan any, queueSize),
 		done:       make(chan struct{}),
+		usage:      newExtractor(),
 	}
 	r.wg.Add(1)
 	go r.run()
@@ -721,6 +769,10 @@ func (r *Recorder) Close() error {
 	if r == nil || !r.enabled {
 		return nil
 	}
+	// The extractor first: its changes go through the writer, which must
+	// still be there to apply them. A record it has not read stays pending
+	// for the next proxy's pass.
+	r.StopUsage()
 	if r.closed.Swap(true) {
 		return nil
 	}
@@ -815,10 +867,12 @@ func (r *Recorder) write(event any) {
 	switch e := event.(type) {
 	case purgeRequest:
 		r.purge(e)
+	case usageWrite:
+		r.applyUsage(e)
 	case HTTPEvent:
 		_, span := tracer().Start(eventContext(e), "proxy.audit.write", trace.WithAttributes(attribute.String("proxy.audit.type", "http")))
 		writtenAt := time.Now().UTC()
-		err := r.db.Create(&HTTPExchange{
+		row := &HTTPExchange{
 			CreatedAt:           nonZeroTime(e.Time),
 			EnqueuedAt:          nonZeroTime(e.EnqueuedAt),
 			WrittenAt:           writtenAt,
@@ -866,9 +920,15 @@ func (r *Recorder) write(event any) {
 			StreamDroppedChunks: e.StreamDroppedChunks,
 			StreamDroppedBytes:  e.StreamDroppedBytes,
 			Tunnel:              e.Tunnel,
-		}).Error
+			Usage:               pendingUsage(e),
+		}
+		err := r.db.Create(row).Error
 		recordError(span, err)
 		span.End()
+		if err == nil && row.Usage.State == UsageStatePending {
+			// One that does not fit stays pending for the next pass.
+			r.usage.offer(usageJob{exchange: row.ID})
+		}
 	case SOCKSEvent:
 		_, span := tracer().Start(eventContext(e), "proxy.audit.write", trace.WithAttributes(attribute.String("proxy.audit.type", "socks")))
 		writtenAt := time.Now().UTC()
@@ -906,6 +966,16 @@ func (r *Recorder) write(event any) {
 		recordError(span, err)
 		span.End()
 	}
+}
+
+// pendingUsage is a new row's usage: pending, in the format its route gives
+// it, for a response a provider sent; nothing for any other row.
+func pendingUsage(e HTTPEvent) Usage {
+	// An upgrade an inspection ended still carried what it carried before.
+	if e.UsageFormat == "" || e.Status == 0 || (e.Blocked && !e.Upgrade) {
+		return Usage{}
+	}
+	return Usage{State: UsageStatePending, Format: e.UsageFormat}
 }
 
 func tracer() trace.Tracer {

@@ -358,6 +358,11 @@ type StatusRequest struct {
 	// was read (#1643). Always true from an agent that has it; one from before
 	// sends none, and is sent the bare set, as its decoder refuses the age.
 	PoolSyncListAge bool `json:"poolSyncListAge"`
+	// UsageRoutes declares that this agent takes a sandbox's usage routes,
+	// and its proxy reads the tokens of each model response on them (ADR
+	// 26-12-01-953 §3). Always true from an agent that has them; one from
+	// before sends none, and is sent none, which its decoder would refuse.
+	UsageRoutes bool `json:"usageRoutes"`
 	// SentinelWebSocket declares that this agent takes a sentinel route's
 	// WebSocket block, and its proxy swaps a sentinel at the message places
 	// it names (ADR 26-11-06-442). Always true from an agent that has them;

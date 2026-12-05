@@ -2070,8 +2070,8 @@ func (m *Model) withResources(middle, right string, widest [2]string, w int) str
 }
 
 // paneResourceFields is what this discobox is using and what the machine has,
-// grouped by resource — `cpu 12% (4.2/24)  mem 1.2G (9.0/32G)` — fitted into
-// the room withResources found for them.
+// grouped by resource — `cpu 12% (4.2/24)  mem 1.2G (9.0/32G)` — then the
+// model tokens it has used, fitted into the room withResources found for them.
 //
 // The machine's halves are one thing and the first to go, all of them together:
 // they are the frame around the figures beside them, and a row that kept the
@@ -2083,7 +2083,28 @@ func (m *Model) withResources(middle, right string, widest [2]string, w int) str
 // All of it follows the tick the listing and the machine readout are refreshed
 // on, whichever screen is up.
 func (m *Model) paneResourceFields(room int) paneHeaderFields {
-	groups := resourceGroups(m.st, m.currentBox(), m.resources)
+	box := m.currentBox()
+	groups := resourceGroups(m.st, box, m.resources)
+	// The discobox's tokens follow its resources, and are given up before
+	// any of them: first their split, then from the right the plan windows,
+	// the task and the total.
+	short := tokenFields(m.st, box, m.now(), false)
+	candidates := [][]string{tokenFields(m.st, box, m.now(), true)}
+	for n := len(short); n > 0; n-- {
+		candidates = append(candidates, short[:n])
+	}
+	for _, tokens := range candidates {
+		if len(tokens) == 0 {
+			continue
+		}
+		fields := m.groupFields(groups, true)
+		for _, text := range tokens {
+			fields = append(fields, textField(text))
+		}
+		if lipgloss.Width(fields.text()) <= room {
+			return fields
+		}
+	}
 	if fields := m.groupFields(groups, true); len(fields) > 0 && lipgloss.Width(fields.text()) <= room {
 		return fields
 	}

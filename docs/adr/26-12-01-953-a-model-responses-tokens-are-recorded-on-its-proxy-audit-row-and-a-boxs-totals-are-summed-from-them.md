@@ -1,7 +1,8 @@
 # 26-12-01-953 — A model response's tokens are recorded on its proxy audit row, and a box's totals are summed from them
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-01
+  Accepted by the owner by merging #1927, 2026-12-02.
 - **Relates to**: [ADR 0071](0071-resource-accounting-is-a-pool-agent-differenced-report.md),
   whose per-sandbox report carries the totals to the server;
   [ADR 0130](0130-an-audit-record-is-read-where-it-was-written-and-names-its-attestor.md),

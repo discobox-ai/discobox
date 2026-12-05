@@ -115,7 +115,14 @@ func (s *Service) ListSecrets(ctx context.Context, projectID string) ([]model.Se
 	if err != nil {
 		return nil, err
 	}
+	plans, err := s.store.SecretPlans(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
 	for i := range secrets {
+		if plan, ok := plans[secrets[i].ID]; ok {
+			secrets[i].Plan = &plan
+		}
 		s.describeOAuth(ctx, &secrets[i])
 		describeStaleness(&secrets[i])
 		withholdRenewalFromSandbox(ctx, &secrets[i])
@@ -226,6 +233,9 @@ func (s *Service) GetSecret(ctx context.Context, projectID, secretID string) (*m
 	sec, err := s.store.GetSecret(ctx, projectID, secretID)
 	if err != nil {
 		return nil, apperrors.NotFound(err, "secret not found")
+	}
+	if sec.Plan, err = s.store.SecretPlan(ctx, projectID, secretID); err != nil {
+		return nil, err
 	}
 	s.describeOAuth(ctx, sec)
 	describeStaleness(sec)

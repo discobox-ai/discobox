@@ -29,7 +29,7 @@ func secretRequestPlan(t *testing.T, handle *gorm.DB) string {
 	t.Helper()
 	var plan []struct{ Detail string }
 	if err := handle.Raw(`EXPLAIN QUERY PLAN SELECT * FROM secret_requests
-		WHERE project_id = ? AND sandbox_id = ? AND status = ?`, "prj-1", "sbx-7", "pending").Scan(&plan).Error; err != nil {
+		WHERE sandbox_id = ?`, "sbx-7").Scan(&plan).Error; err != nil {
 		t.Fatalf("explain: %v", err)
 	}
 	var details []string
@@ -56,16 +56,17 @@ func TestPlannerStatsRefreshReachesReads(t *testing.T) {
 	}
 	db.KeepPlannerStats(ctx)
 	seedSecretRequests(t, db.Write, 1200)
-	// A read connection open before the analysis, as a running server has.
-	if got := secretRequestPlan(t, db.Read); strings.Contains(got, "idx_secret_requests_sandbox_id") {
+	// Keep a read connection open before the analysis. Without statistics,
+	// SQLite scans because the query leaves the leading index column unbound.
+	if got := secretRequestPlan(t, db.Read); strings.Contains(got, "USING INDEX idx_secret_request_sandbox_status (ANY(project_id) AND sandbox_id=?)") {
 		t.Fatalf("query plan before the analysis = %q; the test no longer shows the statistics are stale", got)
 	}
 
 	if err := newPlannerStats(db.pools).analyze(ctx); err != nil {
 		t.Fatalf("analyze: %v", err)
 	}
-	if got := secretRequestPlan(t, db.Read); !strings.Contains(got, "idx_secret_requests_sandbox_id") {
-		t.Fatalf("read query plan after the analysis = %q, want it to use idx_secret_requests_sandbox_id", got)
+	if got := secretRequestPlan(t, db.Read); !strings.Contains(got, "USING INDEX idx_secret_request_sandbox_status (ANY(project_id) AND sandbox_id=?)") {
+		t.Fatalf("read query plan after the analysis = %q, want a skip-scan on idx_secret_request_sandbox_status", got)
 	}
 }
 
@@ -88,8 +89,8 @@ func TestPlannerStatsKeepsInMemoryDatabase(t *testing.T) {
 	if err := db.Read.Raw("SELECT COUNT(*) FROM secret_requests").Scan(&count).Error; err != nil || count != 1200 {
 		t.Fatalf("secret requests after the analysis = %d (%v), want the 1200 written", count, err)
 	}
-	if got := secretRequestPlan(t, db.Read); !strings.Contains(got, "idx_secret_requests_sandbox_id") {
-		t.Fatalf("query plan after the analysis = %q, want it to use idx_secret_requests_sandbox_id", got)
+	if got := secretRequestPlan(t, db.Read); !strings.Contains(got, "USING INDEX idx_secret_request_sandbox_status (ANY(project_id) AND sandbox_id=?)") {
+		t.Fatalf("query plan after the analysis = %q, want a skip-scan on idx_secret_request_sandbox_status", got)
 	}
 }
 

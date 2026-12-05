@@ -254,6 +254,14 @@ func (r Root) Sandbox(projectID, poolID, sandboxID string) string {
 	return r.join(r.PoolSandboxes(projectID, poolID), sandboxID)
 }
 
+// SandboxLastSend records when the pool last relayed a send to the sandbox's
+// terminal: where its current task's records begin (ADR 26-12-01-953 §6). It
+// sits beside the mounted subtrees, never in one: the sandbox does not see or
+// write it, and it goes with the tree.
+func (r Root) SandboxLastSend(projectID, poolID, sandboxID string) string {
+	return r.join(r.Sandbox(projectID, poolID, sandboxID), "last-send")
+}
+
 // SandboxData, SandboxConfig, SandboxSecrets, and SandboxSources are the
 // per-sandbox subtrees mounted into a sandbox container.
 func (r Root) SandboxData(projectID, poolID, sandboxID string) string {

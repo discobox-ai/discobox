@@ -16,7 +16,9 @@ import (
 	sandboxapi "github.com/discobox-ai/discobox/api/sandboxgen"
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/layout"
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
+	"github.com/discobox-ai/discobox/proxy"
 )
 
 func TestVCPURateIsCPUSecondsPerWallSecond(t *testing.T) {
@@ -710,5 +712,43 @@ func TestSandboxStateStartedFromMatchesTheGeneratedContract(t *testing.T) {
 	}
 	if got.States[2].StartedFrom.Set {
 		t.Errorf("sbx_c, which said nothing, started from %+v", got.States[2].StartedFrom)
+	}
+}
+
+type stubUsage struct {
+	asked map[string]time.Time
+	usage map[string]proxy.AuditUsage
+}
+
+func (s *stubUsage) Usage(_ context.Context, sandboxID string, since time.Time) (proxy.AuditUsage, error) {
+	s.asked[sandboxID] = since
+	return s.usage[sandboxID], nil
+}
+
+// Each sandbox's entry carries its tokens as the proxy counted them, with the
+// task asked from its last send, and a sandbox nothing was counted for
+// carries none.
+func TestTheReportCarriesEachSandboxsModelUsage(t *testing.T) {
+	runtime := sandboxruntime.NewMemorySandboxRuntime()
+	sent := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	if err := runtime.RecordSend(context.Background(), "sbx_a", sent); err != nil {
+		t.Fatal(err)
+	}
+	usage := &stubUsage{asked: map[string]time.Time{}, usage: map[string]proxy.AuditUsage{
+		"sbx_a": {SeriesID: "series-1", Models: []modelusage.ModelCounts{{Model: "m", Requests: 1, Counts: modelusage.Counts{Input: 5}}}},
+	}}
+	reporter := testReporter(runtime)
+	reporter.usage = usage
+	sandboxes := []SandboxResourceUsage{{SandboxID: "sbx_a"}, {SandboxID: "sbx_b"}}
+	reporter.attachModelUsage(context.Background(), sandboxes)
+
+	if !usage.asked["sbx_a"].Equal(sent) || !usage.asked["sbx_b"].IsZero() {
+		t.Fatalf("task asked from %v, want each sandbox's last send", usage.asked)
+	}
+	if sandboxes[0].Models == nil || sandboxes[0].Models.SeriesID != "series-1" {
+		t.Fatalf("sbx_a's models = %+v, want its usage", sandboxes[0].Models)
+	}
+	if sandboxes[1].Models != nil {
+		t.Fatalf("sbx_b's models = %+v, want none", sandboxes[1].Models)
 	}
 }

@@ -12,9 +12,8 @@ import (
 
 // TestSQLitePlannerPicksSelectiveIndexAfterRestart opens a populated SQLite
 // database the way a restarted server does (New, Migrate, KeepPlannerStats)
-// and checks the planner has the statistics to prefer the selective index:
-// one project, many sandboxes, so project_id narrows nothing and sandbox_id
-// narrows almost everything.
+// and checks that the planner has the statistics needed to skip the repeated
+// project_id prefix and look up sandbox_id in the composite index.
 func TestSQLitePlannerPicksSelectiveIndexAfterRestart(t *testing.T) {
 	ctx := context.Background()
 	cfg := database.Config{
@@ -58,7 +57,7 @@ func TestSQLitePlannerPicksSelectiveIndexAfterRestart(t *testing.T) {
 		Detail string
 	}
 	if err := db.Read.Raw(`EXPLAIN QUERY PLAN SELECT * FROM secret_requests
-		WHERE project_id = ? AND sandbox_id = ? AND status = ?`, "prj-1", "sbx-7", "pending").Scan(&plan).Error; err != nil {
+		WHERE sandbox_id = ?`, "sbx-7").Scan(&plan).Error; err != nil {
 		t.Fatalf("explain: %v", err)
 	}
 	var details []string
@@ -66,7 +65,7 @@ func TestSQLitePlannerPicksSelectiveIndexAfterRestart(t *testing.T) {
 		details = append(details, row.Detail)
 	}
 	got := strings.Join(details, "; ")
-	if !strings.Contains(got, "idx_secret_requests_sandbox_id") {
-		t.Fatalf("query plan = %q, want it to use idx_secret_requests_sandbox_id", got)
+	if !strings.Contains(got, "USING INDEX idx_secret_request_sandbox_status (ANY(project_id) AND sandbox_id=?)") {
+		t.Fatalf("query plan = %q, want a skip-scan on idx_secret_request_sandbox_status", got)
 	}
 }
