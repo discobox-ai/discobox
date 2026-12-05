@@ -38,6 +38,8 @@ type powerProvider struct {
 	duringStart func()
 	wake        sandbox.Wake
 	refuse      bool
+	// powerDownErr is what a power-down answers with, when set.
+	powerDownErr error
 	// during runs inside the power-down, as an outside instruction landing
 	// while it is in flight would.
 	during func()
@@ -50,6 +52,9 @@ func (p *powerProvider) PowerDown(_ context.Context, _ sandbox.SandboxRef, state
 	}
 	if p.refuse {
 		return sandbox.Wake{}, state, sandbox.ErrPowerDownRefused
+	}
+	if p.powerDownErr != nil {
+		return sandbox.Wake{}, state, p.powerDownErr
 	}
 	return p.wake, state, nil
 }
@@ -221,6 +226,22 @@ func TestARefusedPowerDownChangesNothing(t *testing.T) {
 	}
 	if f.load(t).WakeAt != nil {
 		t.Fatal("recorded a wake from a refused power-down")
+	}
+}
+
+// A pool that holds nothing for the sandbox has nothing to power down: the
+// request ends there, as a refusal does, rather than failing every reconcile
+// for as long as the stored status still reads idle.
+func TestAPowerDownOfASandboxItsPoolDoesNotHoldSettles(t *testing.T) {
+	f := newPowerFixture(t)
+	f.setRuntime(t, model.SandboxRuntimeStateRunning)
+	f.report(t, map[string]any{"idle": true})
+	f.provider.powerDownErr = sandbox.ErrNotFound
+	if _, err := f.reconciler.Reconcile(context.Background(), f.id); err != nil {
+		t.Fatalf("power-down its pool answered not found = %v, want settled", err)
+	}
+	if sb := f.load(t); sb.WakeAt != nil || sb.PowerDown != nil {
+		t.Fatalf("recorded a power-down its pool never carried out: wake %v, power-down %v", sb.WakeAt, sb.PowerDown)
 	}
 }
 
@@ -579,6 +600,25 @@ func TestAKeptWakeDoesNotHoldUpAPowerDown(t *testing.T) {
 	}
 	if len(f.provider.powerDowns) != 2 {
 		t.Fatalf("power-downs = %v, want the idle sandbox powered down again", f.provider.powerDowns)
+	}
+	if f.load(t).WakeAt == nil {
+		t.Fatal("the wake was dropped")
+	}
+}
+
+// A kept wake's reconcile fails on the wake alone when the power-down beside
+// it finds nothing at the pool: the not-found ends that power-down, and the
+// wake is still kept for the pool to take.
+func TestAKeptWakeFailsAloneWhenItsPoolDoesNotHoldTheSandbox(t *testing.T) {
+	f := newPowerFixture(t)
+	f.sleptWithDueWake(t)
+	f.setRuntime(t, model.SandboxRuntimeStateRunning)
+	f.report(t, map[string]any{"idle": true})
+	f.provider.startErr = fmt.Errorf("%w: pool pool-t is not connected", sandbox.ErrPoolNotReachable)
+	f.provider.powerDownErr = sandbox.ErrNotFound
+	_, err := f.reconciler.Reconcile(context.Background(), f.id)
+	if !errors.Is(err, sandbox.ErrPoolNotReachable) || errors.Is(err, sandbox.ErrNotFound) {
+		t.Fatalf("reconcile = %v, want the kept wake's failure alone", err)
 	}
 	if f.load(t).WakeAt == nil {
 		t.Fatal("the wake was dropped")

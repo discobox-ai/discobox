@@ -226,7 +226,11 @@ a dirty row no other reconcile returns over.
   running. The stored status
   is never acted on as it stands: the runtime asks the sandbox to confirm under
   its power lock, and `ErrPowerDownRefused` is the instruction having nothing
-  to do. Exit and idle are always a stop; sleep is the runtime's to freeze if it can,
+  to do. So is `ErrNotFound`: no pool holds anything by the sandbox's id to
+  power down (its pool answered so, or the row is bound to none yet), and the
+  reconcile ends rather than retrying for as long as the stored status reads
+  idle. The runtime state is corrected only by the pool's next complete sync,
+  which omits a sandbox it does not hold. Exit and idle are always a stop; sleep is the runtime's to freeze if it can,
   which a Docker pool does, and a machine pool on a driver that can freeze
   ([ADR 26-11-21-395](../../../../docs/adr/26-11-21-395-a-machine-pool-freezes-a-sleeping-sandbox-where-its-driver-can-and-stops-it-where-it-cannot.md)):
   the sandbox then reports `suspended`, is not
