@@ -25,11 +25,16 @@ func seedSecretRequests(t *testing.T, write *gorm.DB, n int) {
 	}
 }
 
+const secretRequestSkipScan = "SEARCH secret_requests USING INDEX idx_secret_request_sandbox_status (ANY(project_id) AND sandbox_id=? AND status=?)"
+
+// Omitting project_id makes this query depend on statistics. SQLite scans the
+// table until it learns there are many rows per project, then skips the leading
+// index column to look up the selective sandbox and status.
 func secretRequestPlan(t *testing.T, handle *gorm.DB) string {
 	t.Helper()
 	var plan []struct{ Detail string }
 	if err := handle.Raw(`EXPLAIN QUERY PLAN SELECT * FROM secret_requests
-		WHERE project_id = ? AND sandbox_id = ? AND status = ?`, "prj-1", "sbx-7", "pending").Scan(&plan).Error; err != nil {
+		WHERE sandbox_id = ? AND status = ?`, "sbx-7", "pending").Scan(&plan).Error; err != nil {
 		t.Fatalf("explain: %v", err)
 	}
 	var details []string
@@ -57,15 +62,15 @@ func TestPlannerStatsRefreshReachesReads(t *testing.T) {
 	db.KeepPlannerStats(ctx)
 	seedSecretRequests(t, db.Write, 1200)
 	// A read connection open before the analysis, as a running server has.
-	if got := secretRequestPlan(t, db.Read); strings.Contains(got, "idx_secret_requests_sandbox_id") {
-		t.Fatalf("query plan before the analysis = %q; the test no longer shows the statistics are stale", got)
+	if got := secretRequestPlan(t, db.Read); !strings.Contains(got, "SCAN secret_requests") {
+		t.Fatalf("query plan before the analysis = %q, want a table scan without statistics", got)
 	}
 
 	if err := newPlannerStats(db.pools).analyze(ctx); err != nil {
 		t.Fatalf("analyze: %v", err)
 	}
-	if got := secretRequestPlan(t, db.Read); !strings.Contains(got, "idx_secret_requests_sandbox_id") {
-		t.Fatalf("read query plan after the analysis = %q, want it to use idx_secret_requests_sandbox_id", got)
+	if got := secretRequestPlan(t, db.Read); !strings.Contains(got, secretRequestSkipScan) {
+		t.Fatalf("read query plan after the analysis = %q, want %q", got, secretRequestSkipScan)
 	}
 }
 
@@ -88,8 +93,49 @@ func TestPlannerStatsKeepsInMemoryDatabase(t *testing.T) {
 	if err := db.Read.Raw("SELECT COUNT(*) FROM secret_requests").Scan(&count).Error; err != nil || count != 1200 {
 		t.Fatalf("secret requests after the analysis = %d (%v), want the 1200 written", count, err)
 	}
-	if got := secretRequestPlan(t, db.Read); !strings.Contains(got, "idx_secret_requests_sandbox_id") {
-		t.Fatalf("query plan after the analysis = %q, want it to use idx_secret_requests_sandbox_id", got)
+	if got := secretRequestPlan(t, db.Read); !strings.Contains(got, secretRequestSkipScan) {
+		t.Fatalf("query plan after the analysis = %q, want %q", got, secretRequestSkipScan)
+	}
+}
+
+// TestSQLitePlannerPicksSelectiveIndexAfterRestart opens a populated SQLite
+// database the way a restarted server does (New, Migrate, KeepPlannerStats)
+// and checks the planner has the statistics to prefer the selective index:
+// one project, many sandboxes, so project_id narrows nothing and sandbox_id
+// narrows almost everything.
+func TestSQLitePlannerPicksSelectiveIndexAfterRestart(t *testing.T) {
+	ctx := context.Background()
+	cfg := Config{
+		Driver: gormdb.DriverSQLite,
+		DSN:    "sqlite3://" + filepath.Join(t.TempDir(), "discobox.db"),
+	}
+
+	db, err := New(cfg)
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("migrate database: %v", err)
+	}
+	seedSecretRequests(t, db.Write, 1200)
+	if err := db.Close(); err != nil {
+		t.Fatalf("close database: %v", err)
+	}
+
+	db, err = New(cfg)
+	if err != nil {
+		t.Fatalf("reopen database: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("migrate reopened database: %v", err)
+	}
+	if got := secretRequestPlan(t, db.Read); !strings.Contains(got, "SCAN secret_requests") {
+		t.Fatalf("query plan before startup analysis = %q, want a table scan without statistics", got)
+	}
+	db.KeepPlannerStats(ctx)
+	if got := secretRequestPlan(t, db.Read); !strings.Contains(got, secretRequestSkipScan) {
+		t.Fatalf("query plan after restart analysis = %q, want %q", got, secretRequestSkipScan)
 	}
 }
 
