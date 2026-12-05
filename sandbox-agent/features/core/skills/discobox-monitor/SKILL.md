@@ -93,6 +93,18 @@ Monitor(
   (`watch`, ids, `match`) rather than streaming everything. If the tool
   stopped the stream, `read` still shows each event by its id. Ids count up
   (`e17`, `e18`, …), so read on from the last one you were shown.
+- **Run `pop --follow` unpiped.** Narrow at the source (above), not with a
+  filter after it. A stage after `pop --follow` that holds a line back
+  loses that event when the Monitor tool stops the stream: `pop` already
+  took it off the queue. In Claude Code's Bash and Monitor tools, `grep` is
+  a shell function that runs an embedded ugrep, and with some patterns
+  (`-v`, `-E 'a|b'`) it holds the last line it read from a pipe until more
+  input comes, `--line-buffered` or not. A quick test with another pattern
+  can pass, so don't filter through that function at all. If you must
+  filter, call GNU grep past it: `discobox-monitor pop --follow | command
+  grep --line-buffered -v …`. `type grep` shows whether a name is a shell
+  function. Any other stage must write each line at once too: `sed -u`,
+  `jq --unbuffered`.
 - To stop being woken, stop the Monitor tool. Disable the instance only
   when nothing should watch it any longer.
 
