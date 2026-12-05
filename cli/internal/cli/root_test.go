@@ -1964,6 +1964,10 @@ func TestServerShutdownFallsBackToDefaultHTTPWhenSocketMissing(t *testing.T) {
 		if r.Method != http.MethodPost || r.URL.Path != "/shutdown" {
 			t.Fatalf("request = %s %s, want POST /shutdown", r.Method, r.URL.Path)
 		}
+		// The server logs this as why it stopped.
+		if reason := r.Header.Get(endpoint.ShutdownReasonHeader); !strings.HasPrefix(reason, "discobox admin server shutdown, from CLI ") {
+			t.Errorf("%s = %q, want it to name the admin command", endpoint.ShutdownReasonHeader, reason)
+		}
 		w.WriteHeader(http.StatusAccepted)
 	}))
 	t.Cleanup(server.Close)

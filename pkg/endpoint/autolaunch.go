@@ -248,6 +248,7 @@ func replaceOlderServer(ctx context.Context, opts LaunchOptions) error {
 			cancel()
 			return err
 		}
+		req.Header.Set(ShutdownReasonHeader, fmt.Sprintf("a CLI (process %d) is replacing this older server with version %s", os.Getpid(), opts.ExpectedVersion))
 		resp, err := client.Do(req)
 		if err != nil {
 			cancel()

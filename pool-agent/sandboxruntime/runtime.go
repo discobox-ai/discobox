@@ -37,6 +37,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sandboxuser"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/pkg/tarsums"
+	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
 	"github.com/discobox-ai/discobox/proxy/egress"
 	"github.com/discobox-ai/discobox/proxy/gateway"
 	"github.com/discobox-ai/x/id"
@@ -100,9 +101,6 @@ const (
 	// sandbox's static config (ADR 0012 §3).
 	sandboxSecretsMount = "/.discobox/secrets" //nolint:gosec // Filesystem path, not a credential.
 
-	sandboxLabelManaged = "discobox.sandbox.managed"
-	sandboxLabelProject = "discobox.project_id"
-	sandboxLabelPool    = "discobox.pool_id"
 	sandboxLabelSandbox = "discobox.sandbox_id"
 	// sandboxLabelSpec records the spec fingerprint the container was built
 	// from (ADR 0017 §5). Comparing it is how the runtime decides drift: one
@@ -2402,11 +2400,8 @@ func (r *DockerSandboxRuntime) SyncKnownPools(ctx context.Context, knownPoolIDs 
 		return err
 	}
 	for _, ctr := range containers.Items {
-		poolID := strings.TrimSpace(ctr.Labels[sandboxLabelPool])
-		if poolID == "" {
-			continue
-		}
-		if _, ok := known[poolID]; ok {
+		poolID := ctr.Labels[agentcontainers.LabelPool]
+		if _, ok := known[poolID]; ok || !agentcontainers.OwnedBy(r.projectID, poolID, ctr.Labels, ctr.Names) {
 			continue
 		}
 		if _, err := r.client.ContainerRemove(ctx, ctr.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !cerrdefs.IsNotFound(err) {
@@ -2419,8 +2414,8 @@ func (r *DockerSandboxRuntime) SyncKnownPools(ctx context.Context, knownPoolIDs 
 		return err
 	}
 	for _, ctr := range builds.Items {
-		poolID := strings.TrimSpace(ctr.Labels[sandboxLabelPool])
-		if _, ok := known[poolID]; ok || poolID == "" {
+		poolID := ctr.Labels[agentcontainers.LabelPool]
+		if _, ok := known[poolID]; ok || !agentcontainers.OwnedBy(r.projectID, poolID, ctr.Labels, ctr.Names) {
 			continue
 		}
 		if _, err := r.client.ContainerRemove(ctx, ctr.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !cerrdefs.IsNotFound(err) {
@@ -2723,9 +2718,9 @@ func (r *DockerSandboxRuntime) watchProxyMaterialEvents(ctx context.Context, log
 	filters := client.Filters{}
 	filters = filters.Add("type", string(events.ContainerEventType))
 	filters = filters.Add("event", string(events.ActionDestroy))
-	filters = filters.Add("label", sandboxLabelManaged+"=true")
-	filters = filters.Add("label", sandboxLabelProject+"="+r.projectID)
-	filters = filters.Add("label", sandboxLabelPool+"="+r.poolID)
+	filters = filters.Add("label", agentcontainers.LabelManaged+"=true")
+	filters = filters.Add("label", agentcontainers.LabelProject+"="+r.projectID)
+	filters = filters.Add("label", agentcontainers.LabelPool+"="+r.poolID)
 	result := r.client.Events(ctx, client.EventsListOptions{
 		Since:   fmt.Sprintf("%d.%09d", since.Unix(), since.Nanosecond()),
 		Filters: filters,
@@ -3001,9 +2996,9 @@ func sandboxAgentTerminalStateError(sb *Sandbox) error {
 
 func (r *DockerSandboxRuntime) filters(sandboxID string) client.Filters {
 	args := client.Filters{}
-	args = args.Add("label", sandboxLabelManaged+"=true")
-	args = args.Add("label", sandboxLabelProject+"="+r.projectID)
-	args = args.Add("label", sandboxLabelPool+"="+r.poolID)
+	args = args.Add("label", agentcontainers.LabelManaged+"=true")
+	args = args.Add("label", agentcontainers.LabelProject+"="+r.projectID)
+	args = args.Add("label", agentcontainers.LabelPool+"="+r.poolID)
 	if strings.TrimSpace(sandboxID) != "" {
 		args = args.Add("label", sandboxLabelSandbox+"="+sandboxID)
 	}
@@ -3014,11 +3009,11 @@ func (r *DockerSandboxRuntime) filters(sandboxID string) client.Filters {
 // made from, empty for the sandbox base image.
 func (r *DockerSandboxRuntime) labels(sandboxID, specFingerprint, projectLayer, snapshot string) map[string]string {
 	labels := map[string]string{
-		sandboxLabelManaged:     "true",
-		sandboxLabelProject:     r.projectID,
-		sandboxLabelPool:        r.poolID,
-		sandboxLabelSandbox:     sandboxID,
-		sandboxLabelStartedFrom: startedFromLabel(snapshot),
+		agentcontainers.LabelManaged: "true",
+		agentcontainers.LabelProject: r.projectID,
+		agentcontainers.LabelPool:    r.poolID,
+		sandboxLabelSandbox:          sandboxID,
+		sandboxLabelStartedFrom:      startedFromLabel(snapshot),
 	}
 	if specFingerprint != "" {
 		labels[sandboxLabelSpec] = specFingerprint
@@ -3685,8 +3680,8 @@ func (r *DockerSandboxRuntime) cachePoolsRoot() string {
 // across all pools (unlike filters, which is scoped to this agent's own pool).
 func (r *DockerSandboxRuntime) projectFilters() client.Filters {
 	args := client.Filters{}
-	args = args.Add("label", sandboxLabelManaged+"=true")
-	args = args.Add("label", sandboxLabelProject+"="+r.projectID)
+	args = args.Add("label", agentcontainers.LabelManaged+"=true")
+	args = args.Add("label", agentcontainers.LabelProject+"="+r.projectID)
 	return args
 }
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/discobox/pool-agent/cpchannel"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 )
@@ -47,6 +48,11 @@ func TestTheFrontServesTheChannelBeforeTheAgentIsReady(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = resp.Body.Close()
+		// Every answer of the agent's says so, whatever its status: a 401
+		// without it, through an edge, is the edge's.
+		if resp.Header.Get(workerapimodel.PoolAgentHeader) == "" {
+			t.Fatalf("GET %s answered %d without %s", path, resp.StatusCode, workerapimodel.PoolAgentHeader)
+		}
 		return resp.StatusCode
 	}
 	channelPath := cpchannel.Path(projectID, poolID)
@@ -82,5 +88,8 @@ func TestTheFrontServesTheChannelBeforeTheAgentIsReady(t *testing.T) {
 	}
 	if got := get(channelPath, sign(projectID, poolID, "", ScopePoolControlPlaneChannel)); got != http.StatusTeapot {
 		t.Fatalf("channel once ready = %d, want the channel's answer", got)
+	}
+	if got := get("/projects/"+projectID+"/pools/"+poolID+"/sandboxes", ""); got != http.StatusUnauthorized {
+		t.Fatalf("a router route with no token = %d, want the agent's own 401", got)
 	}
 }

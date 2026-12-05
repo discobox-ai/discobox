@@ -73,8 +73,15 @@
 - An error a pool-agent dial returns, including one the keep-alive client
   makes up (`dockerworker.PoolAgentClient` failing a dial a `Close` overlapped),
   must be one `poolruntime`'s `poolAgentUnanswered` reads as unanswered (a dial
-  `*net.OpError`, or a reset or refusal). Anything else settles a create as
-  failed instead of waiting out a rebooting guest (#1355).
+  `*net.OpError`, a reset or refusal, or `sandbox.ErrPoolEdgeRefused`).
+  Anything else settles a create as failed instead of waiting out a rebooting
+  guest (#1355).
+- A credentialed edge refusing the server's own credential must come out of
+  the lease's transport as `sandbox.ErrPoolEdgeRefused`, never as the edge's
+  401 response (`discovm`'s `edgeCredential`, once the agent is seen to mark
+  its answers): a 401 reads as the agent's answer, and settled the first
+  create after a revoke as failed (#1879). This is the third miss of this kind
+  on this path, after #1355 and #1043.
 - A pool container whose healthcheck is still `starting` is not a failed
   reconcile. Report it as `sandbox.ErrPoolNotReachable` and let the pool
   reconciler come back: a failure on a pool with sandboxes assigned repairs it,
@@ -133,7 +140,7 @@
   above. This was missed twice, for `Remove` (#1095) and then `Archive`
   (#1322); check any other method on that path that still reads state alone.
 - A `poolruntime` call the agent was not there to answer (`poolAgentUnanswered`:
-  refused, reset or closed under it) is `sandbox.ErrPoolNotReachable`
+  refused, reset or closed under it, or refused by its edge) is `sandbox.ErrPoolNotReachable`
   (`poolAgentLostError`) wherever its caller waits or retries, never the bare
   transport error: that reads as the agent's answer, and the caller settles
   it. Create, then the power instructions after an upgrade replaced every
@@ -144,9 +151,11 @@
   agent took the remove and is still there, queued behind work (most likely
   the create that never finished) that may still complete, and not-found
   would drop the row while it leaves a box running, secrets in its egress,
-  that nothing deletes. #1095 is about a pool that is gone, not one that is
-  slow. `Archive`'s fallback pool is waited on, so its unanswered archive is
-  `ErrPoolNotReachable` like any other.
+  that nothing deletes. Nor an edge's refusal of the server's credential:
+  the agent is up, and the remove is waited out like any other. #1095 is
+  about a pool that is gone, not one that is slow. `Archive`'s fallback pool
+  is waited on, so its unanswered archive is `ErrPoolNotReachable` like any
+  other.
 - The pool host console must never carry `LabelPoolAgent` (drift detection
   reconciles and deletes what does) or the pool agent's
   `discobox.sandbox.managed` label. It is not a pool runtime and not a sandbox.
@@ -172,6 +181,13 @@
   passes `RemoveVolumes`. The image's `VOLUME`s for container-runtime state
   (ADR 26-11-23-993) give each such container anonymous volumes, which a
   removal without it leaks.
+- What `RemovePool` removes of the agent's containers on a shared daemon is
+  found by `agentcontainers` (both identity labels exact, and a sandbox or that
+  pool's snapshot build), never by the pool label alone: that label alone is
+  no authority to delete, and a sibling pool's containers must stay. A
+  failure there fails the delete, a connection failure included, so the
+  reconciler retries it; only a dedicated daemon, which `DeleteVM` destroys,
+  may be skipped unreached.
 - What `RemovePool` deletes of a pool's state comes from `layout.PoolTrees`,
   never a list of its own. Only an explicit pool deletion removes them
   (identity included) and at once; the watcher's orphan path must not, since a
