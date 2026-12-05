@@ -807,6 +807,20 @@ user waits on every single start.
   from.** The effective status is sticky — an `idle` from before the input is
   still the status after it — so matching the status without `ReportedAt`
   ends a `finished` wait at once on the previous turn.
+- **A derived status's `reportedAt` is when that state began, not when an
+  input to it last changed.** A clock that moves for unrelated reasons ends a
+  wait again on a state that held before its point: `inputAt` did, with focus
+  reports, and the meta file's modification time would, with any edit of a
+  box's name or a tag's value, so a waiting tag's time is the file's
+  modification time when `meta.File` first read the tag, kept until the tag
+  goes or changes kind — never the time of the read, which is a poll later
+  (ADR 26-12-04-064 §2).
+- **A value added to a response's enum fails every older generated client.**
+  An ogen client validates what it decodes, so a kind it does not know fails
+  the call instead of reading as none. `PrimaryPosted`'s lenience covers only
+  what is read through a local struct (the posted sessions), not a route
+  decoded through the generated types such as a terminal wait: answer an
+  added value only to a request that named it (ADR 26-12-04-064 §3).
 
 ## Platform observation
 

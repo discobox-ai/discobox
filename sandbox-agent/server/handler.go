@@ -602,7 +602,27 @@ func (h *handler) GetSandboxAgentStatus(ctx context.Context, _ sandboxapi.GetSan
 	if h.terminals != nil {
 		terminals = h.terminals.List()
 	}
-	sessions := agentstatus.ComputeSessionStatus(terminals)
+	// The meta file is read on every poll, like git status: it is the system
+	// of record and the agent in the sandbox edits it directly, so this report
+	// is how an edit made in here reaches the control plane's copy (ADR 0136).
+	// A file that does not read reports why instead of empty meta, which the
+	// control plane would take as the description cleared and every tag
+	// removed. It is read before the sessions, whose primary is blocked while
+	// its tags say the box is waiting (ADR 26-12-04-064 §3); a file that does
+	// not read says nothing of waiting.
+	var (
+		meta     sandboxmeta.Meta
+		metaErr  string
+		taggedAt time.Time
+	)
+	if h.meta == nil {
+		metaErr = "meta is unavailable: the sandbox user's home did not resolve"
+	} else if current, tagged, err := h.meta.Read(); err != nil {
+		metaErr = err.Error()
+	} else {
+		meta, taggedAt = current, tagged
+	}
+	sessions := agentstatus.ComputeSessionStatus(terminals, meta.Tags, taggedAt)
 	if h.terminals != nil {
 		for i := range sessions {
 			sessions[i].CurrentHarnessID = h.terminals.CurrentHarnessID()
@@ -616,6 +636,11 @@ func (h *handler) GetSandboxAgentStatus(ctx context.Context, _ sandboxapi.GetSan
 		Sessions:   make([]sandboxapi.SandboxAgentSessionStatus, 0, len(sessions)),
 		Ports:      make([]sandboxapi.SandboxAgentListeningPort, 0, len(listening)),
 		Resources:  sandboxAgentResourceUsage(h.resourceSampler.Sample(ctx)),
+	}
+	if metaErr != "" {
+		response.MetaError = sandboxapi.NewOptString(metaErr)
+	} else {
+		response.Meta = sandboxapi.NewOptSandboxMeta(sandboxAgentMeta(meta))
 	}
 	if h.terminals != nil {
 		preview := h.terminals.HarnessConfigStatus()
@@ -633,19 +658,6 @@ func (h *handler) GetSandboxAgentStatus(ctx context.Context, _ sandboxapi.GetSan
 	}
 	if state, ok := h.autostop.Status(); ok {
 		response.Autostop = sandboxapi.NewOptSandboxAgentAutostopStatus(sandboxAgentAutostopStatus(state))
-	}
-	// The meta file is read on every poll, like git status: it is the system
-	// of record and the agent in the sandbox edits it directly, so this report
-	// is how an edit made in here reaches the control plane's copy (ADR 0136).
-	// A file that does not read reports why instead of empty meta, which the
-	// control plane would take as the description cleared and every tag
-	// removed.
-	if h.meta == nil {
-		response.MetaError = sandboxapi.NewOptString("meta is unavailable: the sandbox user's home did not resolve")
-	} else if current, _, err := h.meta.Read(); err != nil {
-		response.MetaError = sandboxapi.NewOptString(err.Error())
-	} else {
-		response.Meta = sandboxapi.NewOptSandboxMeta(sandboxAgentMeta(current))
 	}
 	// The revision rides the poll the pool already runs, which is how it
 	// converges on what was applied rather than on what it sent (ADR 0126 §3).

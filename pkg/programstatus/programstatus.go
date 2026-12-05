@@ -63,6 +63,27 @@ const (
 	Auth       Kind = "auth"
 )
 
+// Discobox's own kinds, never the protocol's: a box tagged as waiting whose
+// program has ended its turn is blocked on what the tag names
+// (sandboxmeta.AgentStatus, ADR 26-12-04-064). No report carries them; they
+// reach a reader only in the status a sandbox agent posts.
+const (
+	// NeedsInput is a box tagged needs-input: waiting on a person's answer.
+	NeedsInput Kind = "needs-input"
+	// TaggedBlocked is a box tagged blocked: waiting on anything else.
+	TaggedBlocked Kind = "blocked"
+)
+
+// WaitingKinds are the waiting tags' kinds, in the order a box carrying both
+// is read by (sandboxmeta.WaitingKind): blocked first, since what it waits on
+// is not on the screen to be seen, as the console's status tags order them.
+var WaitingKinds = []Kind{TaggedBlocked, NeedsInput}
+
+// WaitingTagKind reports whether kind is a waiting tag's (WaitingKinds).
+func WaitingTagKind(kind Kind) bool {
+	return kind == TaggedBlocked || kind == NeedsInput
+}
+
 // Limits from the spec. A report that breaks one is discarded whole.
 const (
 	// maxBody is the largest body a sequence of at most 4096 bytes, from
@@ -184,11 +205,13 @@ var wholeReportKeys = map[string]bool{"id": true, "msg": true, "title": true}
 
 // Sequence encodes r as the root record of the terminal it is written to,
 // whatever its ID: the console speaks for one box, not for that box's
-// records. Text past the spec's limits is cut at a character boundary rather
+// records. A kind the protocol does not define, such as a waiting tag's, is
+// left out, so the record is plain blocked rather than one a terminal
+// discards. Text past the spec's limits is cut at a character boundary rather
 // than sent to be discarded.
 func (r Record) Sequence() string {
 	pairs := []string{"state=" + string(r.State)}
-	if r.State == Blocked && r.Kind != "" {
+	if r.State == Blocked && KnownKind(r.Kind) {
 		pairs = append(pairs, "kind="+string(r.Kind))
 	}
 	if (r.State == Working || r.State == Blocked) && r.Progress >= 0 && r.Progress <= maxProgress {

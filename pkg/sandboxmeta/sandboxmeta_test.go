@@ -5,6 +5,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/discobox-ai/discobox/pkg/programstatus"
 )
 
 func TestParse(t *testing.T) {
@@ -325,5 +328,41 @@ func TestParseTags(t *testing.T) {
 	}
 	if _, err := ParseTags([]string{"bad key"}); err == nil {
 		t.Fatal("ParseTags() accepted a key with whitespace")
+	}
+}
+
+// A box tagged as waiting whose program has ended its turn is blocked on what
+// the tag names, from when it was tagged or reported, whichever is later; a
+// working or blocked program, or an untagged box, is as its program reported.
+func TestAgentStatus(t *testing.T) {
+	reported := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	earlier, later := reported.Add(-time.Minute), reported.Add(time.Minute)
+	for name, tc := range map[string]struct {
+		tags     map[string]string
+		state    programstatus.State
+		kind     programstatus.Kind
+		taggedAt time.Time
+		want     programstatus.State
+		wantKind programstatus.Kind
+		wantAt   time.Time
+	}{
+		"needs-input idle":       {map[string]string{"needs-input": ""}, programstatus.Idle, "", earlier, programstatus.Blocked, programstatus.NeedsInput, reported},
+		"blocked idle":           {map[string]string{"blocked": "waiting on CI"}, programstatus.Idle, "", later, programstatus.Blocked, programstatus.TaggedBlocked, later},
+		"needs-input done":       {map[string]string{"needs-input": ""}, programstatus.Done, "", earlier, programstatus.Blocked, programstatus.NeedsInput, reported},
+		"both tags":              {map[string]string{"blocked": "", "needs-input": ""}, programstatus.Idle, "", earlier, programstatus.Blocked, programstatus.TaggedBlocked, reported},
+		"needs-input working":    {map[string]string{"needs-input": ""}, programstatus.Working, "", later, programstatus.Working, "", reported},
+		"needs-input blocked":    {map[string]string{"needs-input": ""}, programstatus.Blocked, programstatus.Permission, later, programstatus.Blocked, programstatus.Permission, reported},
+		"blocked error":          {map[string]string{"blocked": ""}, programstatus.Error, "", later, programstatus.Error, "", reported},
+		"untagged idle":          {nil, programstatus.Idle, "", later, programstatus.Idle, "", reported},
+		"another tag idle":       {map[string]string{"ready": ""}, programstatus.Idle, "", later, programstatus.Idle, "", reported},
+		"tag spelled as a value": {map[string]string{"state": "needs-input"}, programstatus.Idle, "", later, programstatus.Idle, "", reported},
+	} {
+		got := AgentStatus(programstatus.Status{State: tc.state, Kind: tc.kind, App: "claude-code", Msg: "done here", ReportedAt: reported}, tc.tags, tc.taggedAt)
+		if got.State != tc.want || got.Kind != tc.wantKind || !got.ReportedAt.Equal(tc.wantAt) {
+			t.Errorf("%s: AgentStatus = %s:%s at %v, want %s:%s at %v", name, got.State, got.Kind, got.ReportedAt, tc.want, tc.wantKind, tc.wantAt)
+		}
+		if got.App != "claude-code" || got.Msg != "done here" {
+			t.Errorf("%s: AgentStatus = %+v, want the program's app and msg kept", name, got)
+		}
 	}
 }
