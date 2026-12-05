@@ -38,3 +38,16 @@ detached, then runs `afterThaw`, which it shares with the Docker runtime's
 unpause. The state poll settles a frozen machine that something else resumed or
 stopped (`settleFrozen`). See `pool-agent/DESIGN.md`, machine runtime, and ADR
 26-11-21-395.
+
+## Managed skills
+
+The runtime reads desired skills as the hosting pool and includes a
+snapshot in runtime config for agents that advertise support. It checks
+the latest revision at boot, resume and during convergence. A conditional
+revision read keeps unchanged snapshots out of recurring response bodies.
+The sandbox's applied skills revision drives retries independently of the
+runtime-config revision.
+
+If a capability probe or intent read fails during boot or resume, the pool
+delivers base runtime config and retries intent through status convergence.
+During that outage a session can start with the previously installed skills.
