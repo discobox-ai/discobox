@@ -49305,6 +49305,18 @@ func (s *SandboxRuntime) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.DeleteError.Set {
+			e.FieldStart("deleteError")
+			s.DeleteError.Encode(e)
+		}
+	}
+	{
+		if s.DeleteErrorAt.Set {
+			e.FieldStart("deleteErrorAt")
+			s.DeleteErrorAt.Encode(e, json.EncodeDateTime)
+		}
+	}
+	{
 		e.FieldStart("generation")
 		e.Int64(s.Generation)
 	}
@@ -49372,7 +49384,7 @@ func (s *SandboxRuntime) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSandboxRuntime = [24]string{
+var jsonFieldsNameOfSandboxRuntime = [26]string{
 	0:  "sourceDeliveries",
 	1:  "agentStatus",
 	2:  "agentStatusObservedAt",
@@ -49385,18 +49397,20 @@ var jsonFieldsNameOfSandboxRuntime = [24]string{
 	9:  "displayState",
 	10: "errorMessage",
 	11: "errorReason",
-	12: "generation",
-	13: "lastActiveAt",
-	14: "observedGeneration",
-	15: "runtimeState",
-	16: "runtimeStateChangedAt",
-	17: "state",
-	18: "stateChangedAt",
-	19: "sourceDeliveredAt",
-	20: "stateReportedAt",
-	21: "upgrade",
-	22: "automaticRepair",
-	23: "powerDown",
+	12: "deleteError",
+	13: "deleteErrorAt",
+	14: "generation",
+	15: "lastActiveAt",
+	16: "observedGeneration",
+	17: "runtimeState",
+	18: "runtimeStateChangedAt",
+	19: "state",
+	20: "stateChangedAt",
+	21: "sourceDeliveredAt",
+	22: "stateReportedAt",
+	23: "upgrade",
+	24: "automaticRepair",
+	25: "powerDown",
 }
 
 // Decode decodes SandboxRuntime from json.
@@ -49404,7 +49418,7 @@ func (s *SandboxRuntime) Decode(d *jx.Decoder) error {
 	if s == nil {
 		return errors.New("invalid: unable to decode SandboxRuntime to nil")
 	}
-	var requiredBitSet [3]uint8
+	var requiredBitSet [4]uint8
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
@@ -49528,8 +49542,28 @@ func (s *SandboxRuntime) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"errorReason\"")
 			}
+		case "deleteError":
+			if err := func() error {
+				s.DeleteError.Reset()
+				if err := s.DeleteError.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"deleteError\"")
+			}
+		case "deleteErrorAt":
+			if err := func() error {
+				s.DeleteErrorAt.Reset()
+				if err := s.DeleteErrorAt.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"deleteErrorAt\"")
+			}
 		case "generation":
-			requiredBitSet[1] |= 1 << 4
+			requiredBitSet[1] |= 1 << 6
 			if err := func() error {
 				v, err := d.Int64()
 				s.Generation = int64(v)
@@ -49551,7 +49585,7 @@ func (s *SandboxRuntime) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"lastActiveAt\"")
 			}
 		case "observedGeneration":
-			requiredBitSet[1] |= 1 << 6
+			requiredBitSet[2] |= 1 << 0
 			if err := func() error {
 				v, err := d.Int64()
 				s.ObservedGeneration = int64(v)
@@ -49583,7 +49617,7 @@ func (s *SandboxRuntime) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"runtimeStateChangedAt\"")
 			}
 		case "state":
-			requiredBitSet[2] |= 1 << 1
+			requiredBitSet[2] |= 1 << 3
 			if err := func() error {
 				if err := s.State.Decode(d); err != nil {
 					return err
@@ -49661,10 +49695,11 @@ func (s *SandboxRuntime) Decode(d *jx.Decoder) error {
 	}
 	// Validate required fields.
 	var failures []validate.FieldError
-	for i, mask := range [3]uint8{
+	for i, mask := range [4]uint8{
 		0b00000000,
-		0b01010001,
-		0b00000010,
+		0b01000001,
+		0b00001001,
+		0b00000000,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.

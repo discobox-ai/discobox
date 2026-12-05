@@ -5445,6 +5445,17 @@ components:
                     enum:
                         - image_unavailable
                     type: string
+                deleteError:
+                    description: |-
+                        Why the last attempt to remove a sandbox being deleted failed. A delete is retried until
+                        the pool confirms the sandbox's data is gone, so it is never recorded in errorMessage and
+                        the sandbox reads deleting meanwhile; this says what is holding it up. Absent until an
+                        attempt has failed, and each failed attempt replaces it.
+                    type: string
+                deleteErrorAt:
+                    description: When the attempt deleteError reports was made.
+                    format: date-time
+                    type: string
                 generation:
                     description: Latest spec generation
                     format: int64

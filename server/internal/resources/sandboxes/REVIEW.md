@@ -102,8 +102,10 @@
   `poolAgentWaitCeiling` for its host and then settles, by design
   (`server/providers/DESIGN.md`); it waits on the older agent only.
 - **A delete never settles, the pool's own refusal included** (ADR 0022 §3).
-  It returns every removal failure unsettled and records nothing, so the box
-  reads `deleting` while the engine retries. Settled, a purge on a pool whose
+  It returns every removal failure unsettled and records no failure, so the
+  box reads `deleting` while the engine retries; the cause goes to the
+  sandbox's `DeleteError` alone (`recordDeleteError`, ADR 26-12-05-146), which
+  nothing reads as a failure. Settled, a purge on a pool whose
   host was away kept its data while its 409 promised a retry, and a
   retention's purge has no one to purge again (#928). Do not record the cause
   as `ErrorMessage` on an unsettled teardown either: `DisplayState` reads any

@@ -272,9 +272,20 @@ func sandboxSource(sandbox apimodel.Sandbox) string {
 // settled on, or, while a repair nobody typed is running, what set it off and
 // the failure it answers — recording the repair cleared that error from the
 // row, and `repairing` alone does not say why (ADR 26-10-12-711 §8).
+//
+// A sandbox being deleted whose removal keeps failing says why it is still
+// `deleting`: a delete is retried, never settled, so it has no error of its
+// own (ADR 26-12-05-146 §2). A settled error keeps precedence.
+//
+// Either message can carry the box's own words (a provisioning's stderr, a
+// file its tree would not let the pool remove), so both are escaped for the
+// terminal every caller prints them to.
 func sandboxMessage(sandbox apimodel.Sandbox) string {
 	if message, ok := sandbox.Runtime.ErrorMessage.Get(); ok && strings.TrimSpace(message) != "" {
-		return message
+		return terminalSafeMultiline(message)
+	}
+	if message, ok := sandbox.Runtime.DeleteError.Get(); ok && strings.TrimSpace(message) != "" {
+		return terminalSafeMultiline(message)
 	}
 	return sandboxcreate.AutomaticRepairCause(&sandbox)
 }

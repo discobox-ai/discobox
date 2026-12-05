@@ -183,6 +183,11 @@ save silently replays a stale value.
   moves. `ApplySandboxStateReports` clears `power_down` too, on a transition
   to `starting` or `running` alone: it is recorded while the row still reads
   `running`, and a restamp of that is not the sandbox coming back.
+- A sandbox's last failed removal (`delete_error`, `delete_error_at`, ADR
+  26-12-05-146) is written by `RecordSandboxDeleteError` alone, only while
+  its desired state is `deleted`, and `UpdateSandbox` omits it
+  (`sandboxDeleteErrorColumns`): the reconcile that failed holds a copy read
+  before it wrote.
 - A sandbox's `event_seq` is written by the event recorder alone, and
   `UpdateSandbox` omits it (`sandboxEventSeqColumn`): a row saved back from a
   copy read before an event would point it at an older one.

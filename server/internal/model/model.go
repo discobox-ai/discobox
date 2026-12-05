@@ -1319,6 +1319,14 @@ type Sandbox struct {
 	// it is never the reason for a later stop. Read it through
 	// CurrentPowerDown, which answers only while the sandbox is down.
 	PowerDown *SandboxPowerDown `gorm:"column:power_down;type:text;serializer:json" json:"-"`
+	// DeleteError is why the last attempt to remove a sandbox being deleted
+	// failed, and DeleteErrorAt when it was made (ADR 26-12-05-146 §1). A purge
+	// is never settled, so ErrorMessage stays empty while it retries; this is
+	// what says why it has not finished. Only store.RecordSandboxDeleteError
+	// writes them, and nothing clears them: a delete is terminal intent, and
+	// the row goes once a removal succeeds.
+	DeleteError   *string    `gorm:"column:delete_error;type:text" json:"-"`
+	DeleteErrorAt *time.Time `gorm:"column:delete_error_at" json:"-"`
 	// AutomaticRepair is the last repair nobody typed: the one recorded when an
 	// action found this sandbox failed with no container (ADR 26-10-12-711).
 	// Its generation is what bounds automatic repair to one. A sandbox that
