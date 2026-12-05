@@ -215,7 +215,7 @@ func TestSandboxEventsCloseAnAdoptionWithItsChild(t *testing.T) {
 // is no event (ADR 26-12-02-358 §§1–2).
 func TestSandboxEventsCarryRefusals(t *testing.T) {
 	ctx := context.Background()
-	s := newTestStore(t)
+	s, db := newTestStoreWithDB(t, false)
 	createTestPool(t, s, "project-1", "pool-1")
 	harness := &model.HarnessConfig{ProjectID: "project-1", Slug: "claude", Name: "Claude", RunCommand: []string{"claude"}, ConfiguredSecretIDs: []string{"secret-login"}}
 	if err := s.CreateHarnessConfig(ctx, harness); err != nil {
@@ -287,7 +287,12 @@ func TestSandboxEventsCarryRefusals(t *testing.T) {
 
 	// The expiry clears what nothing has seen since, and only that.
 	refused("secret-own", "sandbox-c")
-	cutoff := time.Now().UTC()
+	cutoff := time.Now().UTC().Add(-time.Hour)
+	if err := db.Write.WithContext(ctx).Model(&model.SecretRejection{}).
+		Where("project_id = ? AND secret_id = ? AND host = ?", "project-1", "secret-own", "api.example.com").
+		Update("last_seen_at", cutoff.Add(-time.Hour)).Error; err != nil {
+		t.Fatalf("age the refusal: %v", err)
+	}
 	refused("secret-login", "sandbox-a")
 	if err := s.ClearSecretRejectionsSeenBefore(ctx, cutoff); err != nil {
 		t.Fatalf("expire: %v", err)
