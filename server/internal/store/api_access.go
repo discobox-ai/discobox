@@ -16,7 +16,7 @@ import (
 // The decision and the setting commit together; requests survive sandbox purge,
 // closed as denied by system if still open (DenySandboxOpenRequestsTx).
 func (s *Store) CreateAPIAccessRequest(ctx context.Context, req *model.APIAccessRequest) error {
-	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
+	return s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
 		if err := lockProject(tx, req.ProjectID); err != nil {
 			return err
 		}
@@ -39,7 +39,11 @@ func (s *Store) CreateAPIAccessRequest(ctx context.Context, req *model.APIAccess
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		return tx.Create(req).Error
+		if err := tx.Create(req).Error; err != nil {
+			return err
+		}
+		txStore.attentionChanged(req.RequesterSandboxID)
+		return nil
 	})
 }
 func (s *Store) GetAPIAccessRequest(ctx context.Context, projectID, requestID string) (*model.APIAccessRequest, error) {
@@ -98,6 +102,7 @@ func (s *Store) DecideAPIAccessRequest(ctx context.Context, projectID, requestID
 		if err := tx.Save(req).Error; err != nil {
 			return err
 		}
+		txStore.attentionChanged(req.RequesterSandboxID)
 		result = req
 		return nil
 	})

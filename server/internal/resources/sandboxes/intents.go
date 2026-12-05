@@ -102,7 +102,7 @@ func (s *Service) recordSandboxIntent(ctx context.Context, projectID, sandboxID,
 		// the project and then this sandbox's row before any request, the
 		// order the deciders of those requests keep (store/REVIEW.md).
 		if desiredState != model.DesiredStatePresent {
-			if err := store.DenySandboxOpenRequestsTx(txDB, projectID, sandboxID); err != nil {
+			if err := txStore.DenySandboxOpenRequestsTx(txDB, projectID, sandboxID); err != nil {
 				return err
 			}
 		}
