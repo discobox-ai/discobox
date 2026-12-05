@@ -344,16 +344,18 @@ pushes it. The pool's container has the host's
 Docker socket bound where the image's `docker.socket` listens, so the engine
 masks that unit there (`/dev/null` bound over its file) and the container boots
 with no failed unit; sandboxes keep it. No harness is an image (ADR 26-10-16-423
-§10). Common apt requirements of core, build, cli, python and
-shells-editors are installed in the base before application inputs
-(ADR 26-11-06-664). Feature declarations remain portable requirements; the
-provisioner checks the local package database and skips satisfied apt work.
-Feature opt-outs skip configuration without removing base software. Node
-and its npm are built in too, the exact NodeSource package the node feature
-would install (ADR 26-11-19-780), so a box's first run adopts them; the
-feature still selects them, owns pnpm and the npm-global prefix, and installs
-Node on an image without it. Browsers and harness installation remain feature
-provisioning.
+§10). Its apt packages are installed in stages before application inputs
+(ADR 26-11-06-664, ADR 26-12-02-547): the image's own first, then a head start
+for the development tools, then one for the desktop and the browser's runtime
+libraries, so a first box provisions those without apt. Feature declarations
+remain portable requirements, and a test holds each head-start stage and the
+features it names to each other; the provisioner checks the local package
+database and skips satisfied apt work. Feature opt-outs skip configuration
+without removing base software. Node and its npm are built in too, the exact
+NodeSource package the node feature would install (ADR 26-11-19-780), so a
+box's first run adopts them; the feature still selects them, owns pnpm and the
+npm-global prefix, and installs Node on an image without it. The browser build
+itself and harness installation remain feature provisioning.
 
 It is released and staged under its own role, and resolves from the release
 manifest's `Images.SandboxBase`, then a provider's

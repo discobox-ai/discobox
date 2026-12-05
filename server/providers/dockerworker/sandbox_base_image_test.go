@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -195,4 +196,133 @@ func nextOpenPGPPacket(data []byte) (tag byte, content, rest []byte, err error) 
 		return 0, nil, nil, fmt.Errorf("packet of %d bytes truncated", length)
 	}
 	return tag, data[header : header+length], data[header+length:], nil
+}
+
+// The sandbox base image's head-start stages copy the package declarations of
+// the features they name, which a Dockerfile cannot read (ADR 26-12-02-547):
+// a package a feature adds and the image does not is a first box that waits
+// on apt again, and one a feature drops is weight every pool and box carries
+// for nothing. Both are caught here. Ubuntu's list is the one held, since the
+// image is Ubuntu; the image's own first stage may already hold a declared
+// package, and counts as installing it.
+func TestTheSandboxBaseImagePreinstallsWhatItsFeaturesDeclare(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("sandbox-image", "Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stages := sandboxBaseAptStages(string(data))
+	if len(stages) < 2 {
+		t.Fatalf("the Dockerfile has %d apt stages, want the image's own and at least one head start", len(stages))
+	}
+	installed := map[string]bool{}
+	for _, stage := range stages {
+		for _, pkg := range stage.packages {
+			installed[pkg] = true
+		}
+	}
+	headStarts := 0
+	for _, stage := range stages {
+		if len(stage.features) == 0 {
+			continue
+		}
+		headStarts++
+		declared := map[string]bool{}
+		for _, feature := range stage.features {
+			packages := ubuntuPackagesOf(t, feature)
+			if len(packages) == 0 {
+				t.Errorf("feature %s declares no package, so no stage need name it", feature)
+			}
+			for _, pkg := range packages {
+				declared[pkg] = true
+				if !installed[pkg] {
+					t.Errorf("feature %s declares %s, which the sandbox base image does not install", feature, pkg)
+				}
+			}
+		}
+		for _, pkg := range stage.packages {
+			if !declared[pkg] {
+				t.Errorf("%s is preinstalled for %v, none of which declares it", pkg, stage.features)
+			}
+		}
+	}
+	if headStarts == 0 {
+		t.Fatal(`no apt stage's comment says "Preinstalled for provisioning:", so nothing is held to the features`)
+	}
+}
+
+type sandboxBaseAptStage struct {
+	// features are the ones the stage's comment names after "Preinstalled for
+	// provisioning:", none for the image's own.
+	features []string
+	packages []string
+}
+
+// sandboxBaseAptStages reads each RUN that runs apt-get install, with the
+// comment above it.
+func sandboxBaseAptStages(dockerfile string) []sandboxBaseAptStage {
+	const marker = "Preinstalled for provisioning:"
+	packageLine := regexp.MustCompile(`^[a-z0-9][a-z0-9.+-]*$`)
+	var stages []sandboxBaseAptStage
+	var comment []string
+	lines := strings.Split(dockerfile, "\n")
+	for i := 0; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
+		if text, ok := strings.CutPrefix(line, "#"); ok {
+			comment = append(comment, strings.TrimSpace(text))
+			continue
+		}
+		if !strings.HasPrefix(line, "RUN ") {
+			comment = nil
+			continue
+		}
+		run := []string{line}
+		for strings.HasSuffix(line, "\\") && i+1 < len(lines) {
+			i++
+			line = strings.TrimSpace(lines[i])
+			run = append(run, line)
+		}
+		if !strings.Contains(strings.Join(run, "\n"), "apt-get install") {
+			comment = nil
+			continue
+		}
+		var stage sandboxBaseAptStage
+		if _, names, ok := strings.Cut(strings.Join(comment, " "), marker); ok {
+			names, _, _ = strings.Cut(names, ".")
+			for name := range strings.SplitSeq(names, ",") {
+				stage.features = append(stage.features, strings.TrimSpace(name))
+			}
+		}
+		for _, l := range run {
+			if name, ok := strings.CutSuffix(l, " \\"); ok && packageLine.MatchString(name) {
+				stage.packages = append(stage.packages, name)
+			}
+		}
+		stages = append(stages, stage)
+		comment = nil
+	}
+	return stages
+}
+
+// ubuntuPackagesOf is every package the feature's packages steps install on
+// Ubuntu.
+func ubuntuPackagesOf(t *testing.T, feature string) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "sandbox-agent", "features", feature, provisionspec.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := provisionspec.Parse(data)
+	if err != nil {
+		t.Fatalf("feature %s: %v", feature, err)
+	}
+	var packages []string
+	for _, step := range spec.Steps {
+		if step.Packages == nil {
+			continue
+		}
+		if list, ok := step.Packages.For("ubuntu", []string{"debian"}); ok {
+			packages = append(packages, list...)
+		}
+	}
+	return packages
 }

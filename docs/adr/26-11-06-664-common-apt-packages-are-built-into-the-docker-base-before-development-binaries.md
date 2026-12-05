@@ -5,6 +5,9 @@ Date: 2026-11-06
 Accepted by the owner by merging #755, 2026-11-06
 Amended by: [26-11-19-780](26-11-19-780-the-docker-sandbox-base-ships-node-and-npm.md), which builds Node and npm into the base
 Issue: [#740](https://github.com/discobox-ai/discobox/issues/740)
+§1 superseded in part by: [26-12-02-547](26-12-02-547-the-docker-base-preinstalls-the-desktop-in-staged-apt-layers.md)
+— its deferral of browser/desktop packages, and its one package layer. The
+rest of §1 stands.
 
 ## Context
 
