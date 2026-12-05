@@ -1,22 +1,172 @@
 # Harness Design
 
 This package owns the shared harness bundle contract (the manifest labels and
-their layering, volume and env resolution) and the built-in harness bundles:
-their manifests, harness-owned hook definitions, launchers, and save-back
-exporters.
+their layering, volume and env resolution) and the built-in harnesses: one
+declaration and one vendor adapter each, the shared runtime their launchers and
+save-back run on, and the generator their bundles are staged by.
 
 A harness has no setup step (ADR 26-11-02-152). Every registered harness runs;
 a box on one with no login saved starts it signed out, the person signs in
 there, and that box's save-back offers the login and settings as a harness
 change to save for every box on the harness config.
 
+## Built-in harness shape
+
+Every built-in harness is one declaration and one vendor adapter
+([ADR 26-11-06-596](../docs/adr/26-11-06-596-built-in-harnesses-have-one-declaration-and-one-vendor-adapter.md)).
+Its bundle is generated from them and stays the only published contract: a
+third-party bundle still registers through its labels and `provision.yaml`
+(ADR 26-10-16-423 §3) and never sees this format.
+
+```text
+harness/<directory>/
+  harness.json   the declaration: every part below, or the part declared
+                 absent with a reason ({"none": "..."} or strategy "none")
+  adapter.ts     the vendor operations the declaration selects, typed by
+                 runtime/types.ts (the shell's is empty)
+  DESIGN.md      vendor semantics, evidence and supported limitations
+  assets/        literal policy files and SDK hook entry points, each named by
+                 the declaration
+  testdata/, *_test.go
+```
+
+```mermaid
+flowchart LR
+  decl["harness/&lt;dir&gt;/harness.json<br/>adapter.ts, assets/"] --> gen
+  rt["harness/runtime/<br/>launch.sh, main.ts, runtime.ts, settings.mjs"] --> gen
+  df["harness/Dockerfile"] --> gen
+  gen["discobox-harness-bundle<br/>(internal/harnessbundle)"] --> stage["build/harness-bundles/&lt;dir&gt;/<br/>image.json, target, features/&lt;dir&gt;/"]
+  stage --> build["docker build: build:harness-bundle,<br/>release:harness-bundle, the dev watcher"]
+  build --> bundle["discobox-harness-&lt;id&gt;"]
+```
+
+`harness.Declaration` is the schema (version 1), decoded strictly: an unknown
+key, an unsupported schema, a missing or unreferenced asset, or two parts that
+disagree fail `Validate`, and so the build, `go test ./harness/...` and
+`discobox-harness-bundle check`. Each fact has one home, and every copy of it
+is generated: the package and command are both the install step and
+`<id>-agent.conf`; the launch is both the launcher and the label's run
+command; a secret
+and the capture provider spending the same credential must name the same
+routes. Egress hosts, spending routes, rejection scopes and refresh endpoints
+stay separate fields with separate meanings.
+
+| Part | Declares | Generated as | Runs |
+| --- | --- | --- | --- |
+| Identity | `id` (harness ID and config slug), `bundle`, `name`, `description`, `platformAPIVersion` | label `harness.id`, `name`, `description`; the registry's `Definition` | at registration |
+| Install | `requires`, `package`, `executable`, `osPackages`, `env` | the `cli` step (`npm-global` install and check), a `packages` step, `<id>-agent.conf`, label `env` | at provisioning, machine-scoped |
+| Launch | `args`, `resume` and `resumeNeedsSession`, `prompt` (form, option, leading `@`), `home`, `retry` | the launcher `<id>-run`; label `runCommand` and `relaunchCommand`, `discobox-harness-run <id>` | every conventional launch, as the sandbox user |
+| Environment | `static`, `defaults`, `aliases` and their `profile`, `fromSettings`, `volumes` | label `env` and `volumes`; launcher calls; a `/etc/profile.d` script | static in the manifest; the rest at launch and in login shells |
+| Settings | `files` (portable seeds), `policy` assets and their vendor `layer` | label `harness.files`; file steps | seeds by delivery; policy at provisioning |
+| Local state | `trust` (`none`, `local-state`, `system-layer`), `memory` (`none`, `managed-setting`, `bind-mount`) | launcher calls; the system layer's baseline | at launch, before the CLI |
+| Credentials | `secrets`, `egressHosts`, `store` (`none`, `file`, `native`; its document's facts: `single`, `retire`, `empty`) | label `secrets`, `egressHosts` | delivery by the agent; a native import at launch; export and handoff at capture |
+| Hooks | `provider`; `command` (format, path, timeout, events), `extension` (asset, path, home file) or `plugin` (asset, path) | a command hook file, or the asset's file steps and the home file | wired at provisioning; published on the vendor's callback |
+| Capture | the save-back definition, less its commands | label `saveBack`, naming `<id>-capture` | the agent's watch, export, reconsideration and handoff |
+
+**What every coding harness shares is the runtime's**, `harness/runtime`,
+which its feature installs at `/usr/local/libexec/discobox/<id>-runtime/`:
+each bundle carries the copy it was built with, under its own id.
+
+- `launch.sh` is the launcher. A harness's generated `<id>-run` is a short
+  list of calls into it, in lifecycle order: environment defaults and
+  aliases; source-scoped memory; system-layer trust, as root under its lock;
+  the capture runtime's `prepare` under the capture lock (local-state trust, a
+  native store's guarded import, environment from settings, whose `NAME=VALUE`
+  lines it exports; a preparation that fails outright stops a launch whose
+  local-state trust or settings environment it prepares, and a CLI whose
+  preparation is only a native import starts without it); then the prompt
+  joined into one argument, encoded as declared or replaced by the resume
+  arguments (only when `<id>-capture session` answers `yes`, for a declaration
+  with `resumeNeedsSession`; a check that cannot answer is said and starts
+  fresh), and the CLI `exec`'d, or run under the declared retry. Argv is never
+  evaluated by a shell: declared arguments are words validation keeps free of
+  quoting and whitespace, and the prompt stays one quoted word. The platform's
+  pre-harness source gate runs before it, unchanged.
+- `runtime.ts` is the capture runtime, run by `main.ts`: the export,
+  reconsideration and acknowledged-handoff transaction, the native-store
+  guard, `prepare`, the resume `session` check and the system-layer `trust`
+  writer, with safe file access, atomic writes, reference resolution and
+  baseline projection, and the planning machinery a provider store's planner
+  uses (secret names, the previous save's entries, the renewable secret, the
+  expiry notice). It never branches on a harness. Every credential document
+  (capture's `credentialFiles`) is read, delivered, reconsidered and handed
+  off alike: the store's own comes first, and another is a file the CLI
+  shares with other state (Claude Code's `.claude.json`), kept as it is when
+  reconsideration has no login for it.
+- `adapter.ts` is a harness's vendor facts, as capabilities
+  (`runtime/types.ts`, ADR 26-11-06-596 §3). A capability is present exactly
+  when the declaration selects it, and its own methods are required; a harness
+  whose adapter lacks one is refused when it is loaded (`required` in
+  `runtime.ts`). `settings` is the one a harness adds without a declaration
+  selecting it, to refine how its settings files are captured. The adapter is
+  handed bounded helpers and the working directory, never the sandbox's
+  configuration. A provider store's `plan` is given each login's value as
+  delivery can carry it, with every alias of a known sentinel made current.
+
+| Capability | Selected by | Required | Refinements, with their default |
+| --- | --- | --- | --- |
+| `credentials` | a capture definition | `logins`, `deliver`; `compose` unless the store retires logins; `replace` for a file store | `token` (key or access token), `renewable`, `signedOut`, `unsupported`; `renew` (a login the control plane renews) or `plan` (a store of many providers' logins) instead of one token per provider |
+| `native` | `credentials.store: native` | `export`, `import`; `handoff`, or `credentials.replace` writing the login into the store through the CLI | `importWanted` (always) |
+| `localState` | `localState.trust: local-state` | `prepare` | |
+| `systemTrust` | `localState.trust: system-layer` | `layer` | |
+| `sessions` | `launch.resumeNeedsSession` | `has` | |
+| `environment` | `environment.fromSettings` | `fromSettings` | |
+| `settings` | nothing: a harness adds it to refine capture | `normalize` (a settings file without the CLI's own bookkeeping) | without it, settings files are captured as written |
+
+A credential document's facts are the declaration's, not code: `single` (it
+holds one login at a time), `retire` (handoff removes the local login, which
+is delivered elsewhere), `empty` (what an absent delivered document reads
+as). A missing document holds no logins. Which capabilities a harness has is
+its own `DESIGN.md`'s ("Adapter operations").
+
+**The runtime and adapters are TypeScript**, typed against one contract,
+`runtime/types.ts`, and run as ES modules on the box's own Node, which every
+coding harness's feature requires (22.19 or newer). Nothing compiles on the
+box and nothing builds in a Dockerfile: `discobox-harness-bundle` compiles each
+file to the ES module of the same name with esbuild's Go API as it stages, one
+file at a time with its types erased and nothing bundled, so what a box runs
+is the source's own code. Types are checked, linted and formatted by
+`go tool task check:ts` (tsc, oxlint type-aware and oxfmt, following
+repostd's node toolchain), and tests run the sources under node's own runner.
+The settings parsers are the one prebuilt module, `runtime/settings.mjs`,
+bundled with their npm dependencies by `go tool task
+generate:harness-settings`.
+
+**A built-in installs only under its own id**, so two can share a box
+([ADR 26-12-01-878](../docs/adr/26-12-01-878-a-built-in-harness-installs-under-its-own-id-and-names-its-run-command.md)):
+its launcher `<id>-run`, its runtime `<id>-runtime/` and its
+`<id>-agent.conf`, beside the paths a saved definition or a pinned bundle
+names, which stay where they were: `<id>-capture`, `<id>-image.json`, every
+policy and hook path, and every home path and credential document shape.
+New beside them are `<id>-harness.json` and `<id>-adapter.mjs`. Its label
+names its run command, `discobox-harness-run <id>` (relaunch: `... --resume`),
+the platform's dispatcher, which runs the installed `<id>-run`; core lays the
+dispatcher again whenever it is applied, so no harness installs that path.
+`TestNoTwoBuiltInsInstallOnePath` holds every built-in to it. A box
+provisioned before stays holding the files its earlier bundle installed that
+this one does not (`harness-capture/`, `harness-runtime/`, `agent.conf`,
+`<id>-normalize.cjs`, `codex-trust.cjs`, `opencode-credentials`):
+provisioning removes nothing a feature stops installing, and nothing of this
+bundle reads them; the version store reads a leftover `agent.conf` as an
+earlier bundle's declaration of the same agent. A bundle is staged
+deterministically, so an unchanged harness's layer is the one a box holds.
+
+**Adding a built-in** is the [`add-harness`](../.agents/skills/add-harness/SKILL.md)
+checklist: fill `harness.json`, implement the operations it selects in
+`adapter.ts`, add the assets it names, write its `DESIGN.md`, add its
+directory to `builtinDirectories` (`builtin.go`), name its hook events in
+`hookevent.go`, and test it with `internal/harnesstest` and
+`runtime/runtime.test.ts`. No Dockerfile, Go driver, watcher entry, Taskfile
+entry or shell script is written by hand.
+
 ## Saving local configuration
 
 The six coding harnesses declare `harness.saveBack` (ADR 26-10-26-573): watched
 home-relative paths, installed export/handoff commands, settings exclusions,
 credential-file schemas, and authoritative provider metadata. Each built-in coding
-harness bundle carries `capture/runtime.cjs`, `capture/settings.cjs`, and the parser
-licenses beside its metadata and normalization module. The generic platform
+harness bundle carries the shared runtime (`runtime/main.ts` and
+`runtime/runtime.ts` compiled, `runtime/settings.mjs` and the parser licenses) beside its label, declaration
+and adapter. The generic platform
 ships none of these: export/handoff are arbitrary installed commands, not a Node
 API. These six built-ins use Node through their own feature dependency. Save-back
 is the only way a login or setting reaches a harness config from a box;
@@ -61,8 +211,8 @@ both current settings and delivered baselines.
 Credential files still use strict schemas and sentinel references; they are never
 ordinary settings. Recognized exclusions do not themselves create diagnostics.
 JSON/JSONC accepts comments and trailing commas where the CLI does. TOML and YAML
-use the pinned `smol-toml` and `yaml` parsers, bundled into `settings.cjs` by
-`go tool task generate:harness-settings`; its source is `settings-source.cjs`.
+use the pinned `smol-toml` and `yaml` parsers, bundled into `settings.mjs` by
+`go tool task generate:harness-settings`; its source is `settings.mts`.
 The checked-in parser bundle and `settings-LICENSE.txt` ship with each coding
 harness, so export
 requires no package installation. Parse failures retain prior state. Older
@@ -97,17 +247,17 @@ only from the private agent input. Malformed guard context fails closed.
 The lock coordinates Discobox operations; it cannot serialize a vendor CLI's
 OAuth refresh against the control plane, the accepted race in the ADR.
 
-`capture/runtime.test.cjs` tests normalization, sentinel handling, generation
+`runtime/runtime.test.ts` tests normalization, sentinel handling, generation
 conflicts and native-command DB handoff. `TestBuiltInCaptureProtocol` also runs
 all six actual exporter commands and validates their output using the server's
 shared protocol validator.
 
 ## Image Contract
 
-Built-in harness Dockerfiles use the repository root as their build context,
-including release and remote dev builds, so each can copy the shared capture
-implementation into its own feature. The watcher tracks those assets for all six
-coding harnesses; shell carries no capture implementation.
+A built-in's bundle is built by `harness/Dockerfile` from the context staged
+from its declaration ([Built-in harness shape](#built-in-harness-shape)), in
+release, local and remote development builds alike; the watcher rebuilds it
+when its declaration, its assets, the runtime or the generator changes.
 
 - **A harness is a bundle** ([ADR 26-10-16-423](../docs/adr/26-10-16-423-a-harness-is-a-provisioning-bundle-and-the-agent-provisions-any-box.md)
   §2): a `FROM scratch` image of its features, `/features/<name>/`, applied
@@ -124,10 +274,10 @@ coding harnesses; shell carries no capture implementation.
   destinations it needs to reach (`harness.egressHosts`, joining the harness's
   egress level and never restricting anything themselves, ADR 26-10-01-032 §3),
   and any command overrides are published in the bundle's OCI labels (`harness.ImageMetadata`) for
-  server-side registration. `image.json` is the authoring source a label is
-  compacted from (see `Taskfile.yml`). Save-back bundles also install that same
-  document beside their capture command, which reads its provider
-  definitions, so refresh clients and route policy have one source.
+  server-side registration. A built-in's label is generated from its
+  declaration. Save-back bundles also install that same document beside
+  their capture command, which reads its provider definitions, so refresh
+  clients and route policy have one source.
 - **A configure declaration is refused** (ADR 26-11-02-152 §2): a `config`
   key under `harness` — the configure command, its reminder, its callback
   ports — fails to parse (`Image.UnmarshalJSON`), naming the retired key, so a
@@ -224,18 +374,21 @@ coding harnesses; shell carries no capture implementation.
   `platformAPIVersion` it needs (`PlatformAPIVersion`), which must be the one
   the platform's layer provides. A bundle carrying a whiteout is refused: its
   layers add feature directories side by side and delete nothing.
-- **The harness command is a convention.** The image installs its agent as
-  `/usr/local/bin/discobox-harness-run` (`harness.RunCommand`) and the runtime
-  types `discobox-harness-run [--resume] '<prompt>'`. `runCommand` and
-  `relaunchCommand` in a manifest are *overrides*, and nothing Discobox ships
-  sets one. The convention is resolved at registration
+- **The harness command is a convention.** The runtime types the harness's
+  run command, then `[--resume] '<prompt>'`. A built-in's label names it,
+  `discobox-harness-run <id>` (and `... <id> --resume` to relaunch), and the
+  platform's core feature owns `/usr/local/bin/discobox-harness-run`
+  (`harness.RunCommand`) as the dispatcher: given an installed harness's id
+  it runs that harness's `<id>-run`, so every harness in a box is reached by
+  one command; given anything else it execs nothing, so a box with no
+  harness lands the user at a prompt rather than at a `command not found`
+  (ADR 26-12-01-878 §2). A bundle that names no run command gets
+  `discobox-harness-run` itself, resolved at registration
   (`harnessconfigs.conventionCommands`), which is where the reserved `shell`
   slug is known — the sandbox knows its harness by the config's generated id
-  and cannot tell a login shell from an image that declared nothing.
-  The platform's core feature ships `discobox-harness-run` as a shim that
-  execs nothing, so a harness installing no agent lands the user at a prompt
-  rather than at a `command not found`; a harness bundle's feature overwrites
-  it. See ADR 0086 §3 and ADR 26-10-16-423 §4.
+  and cannot tell a login shell from an image that declared nothing. Such a
+  bundle may install its own launcher over the dispatcher, as the convention
+  always allowed. See ADR 0086 §3 and ADR 26-10-16-423 §4.
 - **A primary source can gate launch on Linux.** The terminal layer's
   platform-owned `discobox-primary-run` runs the source's
   `.discobox/scripts/pre-harness` before the resolved command, including
@@ -257,14 +410,14 @@ coding harnesses; shell carries no capture implementation.
   nothing") is still the prompt. This is the wrapper's half of the convention
   and part of what a third-party harness bundle signs up for; the runtime types the words as the
   user's shell split them and does not rejoin them, because what is on screen
-  is an editable command line the user may extend. Each included `launch.sh` is
-  tested by running it under a POSIX shell with a stubbed agent
-  (`internal/launchertest`).
+  is an editable command line the user may extend. Each built-in's generated
+  launcher is tested by installing its staged feature and running it under a
+  POSIX shell with a stubbed agent (`internal/harnesstest`).
 - **The prompt trails every launch**, relaunch included (ADR 0086 §4). A
-  wrapper resuming a session ignores it — each included launcher replaces it
-  with its own resume flag, except where one finding nothing to resume starts
-  a fresh session with it (each harness's `DESIGN.md` says which) — but
-  because the command is *typed* (ADR 0027),
+  wrapper resuming a session ignores it — every included launcher replaces it
+  with its declared resume arguments, except where one finding nothing to
+  resume starts a fresh session with it (`launch.resumeNeedsSession`; each
+  harness's `DESIGN.md` says which) — but because the command is *typed* (ADR 0027),
   a sandbox whose first launch failed still shows what it was asked to do, as
   an editable command line.
 - The resolved manifest is snapshotted onto the harness config at registration
@@ -276,26 +429,26 @@ coding harnesses; shell carries no capture implementation.
 - Runtime commands are never supplied by the server or pool-agent: the
   harness's feature installs its CLI when a box provisions it, as the next
   point says.
-- Each harness folder owns its `Dockerfile`, `image.json`, launcher, exporter,
-  and other image-specific assets. The folder is the harness's feature
+- A built-in's feature
   ([ADR 26-10-16-423](../docs/adr/26-10-16-423-a-harness-is-a-provisioning-bundle-and-the-agent-provisions-any-box.md)
-  §4): its `provision.yaml` installs the CLI (`install-cli.sh`) and places
-  each file where the harness reads it, requiring the platform features it
-  runs on (`node`, and `bun` for omp). An npm CLI is installed by the node
+  §4) is generated: its `provision.yaml` installs the CLI (`install-cli.sh`)
+  and places each file where the harness reads it, requiring the platform
+  features it runs on (`node`, and `bun` for omp). An npm CLI is installed by the node
   feature's `npm-global`: with the npm the node feature chose (adopted or
   its own), into Discobox's prefix `/usr/local/lib/discobox/npm`, its
   commands linked into `/usr/local/bin` — never `npm install -g`, whose npm
   and prefix are whatever the box's PATH finds, on boxd one user's nvm. The
   `cli` step's `check-cli.sh` (`npm-global check`) puts it back when it
-  left the prefix or was shadowed. Launchers, configure and capture scripts
+  left the prefix or was shadowed. Launchers and capture commands
   run `node` by name: the node feature links the chosen one into
   `/usr/local/bin`. See
   [`provision`](../sandbox-agent/provision/DESIGN.md#where-a-feature-installs).
-- **A harness Dockerfile builds one artifact, its bundle** (§2): one `FROM
-  scratch` stage, `bundle`, holding the feature's files under
-  `/features/<feature>/` and the manifest in labels, published as
-  `discobox-harness-<name>`, the name a box applies and a third party builds
-  `FROM`. `harness/shell`'s bundle carries no feature, only its label. A
+- **`harness/Dockerfile` builds one artifact per harness, its bundle** (§2):
+  `FROM scratch`, its `label` stage carrying the manifest and its `bundle`
+  stage adding the staged feature's files under `/features/<directory>/`,
+  published as `discobox-harness-<id>`, the name a box applies and a third
+  party builds `FROM`. The staged context's `target` names the stage: the
+  shell's bundle is its `label` stage, with no feature and so no layer. A
   published harness bundle is one `linux/amd64` manifest with no attestations
   — its content is the same on every architecture, and its steps select
   theirs when they run — where the platform bundle is a multi-platform
@@ -369,17 +522,20 @@ coding harnesses; shell carries no capture implementation.
     `NPM_CONFIG_PREFIX` env, and the pnpm `storeDir` seed file.
 - **The agent version a sandbox runs comes from that store, not from the
   image** ([ADR 0114](../docs/adr/0114-a-sandbox-pins-its-agent-version-from-a-pool-cached-store.md)).
-  A harness bundle's feature declares what it installed in
-  `/usr/local/libexec/discobox/agent.conf` (`AGENT_PACKAGE`, `AGENT_BIN`, and
+  A harness bundle's feature records what it installed in
+  `/usr/local/libexec/discobox/<id>-agent.conf` (a bundle from before
+  ADR 26-12-01-878, in `agent.conf`), generated from its declared
+  `install.package` and `install.executable` (`AGENT_PACKAGE`, `AGENT_BIN`, and
   optionally `AGENT_IMAGE_DIRS`, where its own copy is read from when not
   Discobox's npm prefix), and the platform does the rest from
-  `/etc/profile.d/sandbox-agent-store.sh`: `discobox-agent-store pin` points
+  `/etc/profile.d/sandbox-agent-store.sh`, for every agent the box declares
+  and each once however many files name it: `discobox-agent-store pin` points
   `~/.local/bin/<bin>` at the newest version in the store, once per sandbox and
   never again (a pin for another package of the same command, left by an
   earlier image, is replaced), and a detached `refresh` advances the store at most twice a day
   per pool user. Launchers are untouched by this — the pin is ahead of
-  `/usr/bin` on PATH, so `launch.sh` still just runs its agent — and an image
-  with no `agent.conf` (the `shell` harness) is unaffected. Because the store is
+  `/usr/bin` on PATH, so the launcher still just runs its agent — and a box
+  whose harnesses declare no agent (the `shell` harness) is unaffected. Because the store is
   the version source, each image also turns its agent's own updater off, in
   its env layer or its system config (each harness's `DESIGN.md` says how).
   `discobox-harness-upgrade` is the by-hand "newest, now".
@@ -396,23 +552,33 @@ coding harnesses; shell carries no capture implementation.
   configure flow's declared, exactly-bound ports are retired with it
   (ADR 26-11-02-152 §2, superseding ADR 26-10-09-867).
 
-## Driver Model
+## Identity and registry
 
-- `harness.Driver` identifies one built-in harness's included bundle through
-  `ID()` and `Definition()`, and nothing else. The definition catalog is a
-  registration shortcut — seeding reads only a definition's `ID` (the slug),
-  `Name` and `Bundle` (`harnessdefs.Seeds`); runtime metadata comes from the
-  bundle's labels, composed on the platform layer. A driver holds no behavior
-  a harness bundle cannot declare for itself — that is what keeps a
-  third-party harness a pure registration story.
-- A `Definition` names its bundle, `discobox-harness-<id>`, through
-  `harness.BundleRef`, never as a literal, as `PlatformBundleRef` names the
-  platform bundle. One `BundleRegistry`/`BundleTag` pair backs every one,
-  unset and `local` by default and overwritten at link time by a release
-  (`Taskfile.yml`'s `release:binary`), so the built-in harnesses a binary seeds
-  are the bundles that shipped with it. One pair rather than a reference per
-  bundle: a release publishes them together, and independent references could
-  disagree about which release a sandbox is running.
+- A built-in's identity is four names, each declared once and none derived
+  from another: its **directory** (`codex-cli`), its **ID**, which is its
+  harness ID and its built-in config's slug (`codex`), its **hook provider**
+  (`hooks.provider`, `codex-cli`, ADR 0146), and its **bundle**
+  (`discobox-harness-codex`, held to `discobox-harness-<id>` by validation).
+  Renaming any is a migration, never a refactor.
+- `harness.Builtins` reads every built-in's declaration, embedded in this
+  package (`builtin.go`), in the inventory's order, `builtinDirectories`: the
+  one list of built-ins, which the registry, the bundle build and the
+  development watcher all read. The shell is last because nobody picks it for
+  an agent. `registry.Definitions` derives each built-in's `Definition` from
+  its declaration, for the control plane to seed built-in harness configs; it
+  is a manifest, not a dispatch table, and there is no Go package per harness.
+  Seeding reads only a definition's `ID` (the slug), `Name` and `Bundle`
+  (`harnessdefs.Seeds`); runtime metadata comes from the bundle's labels,
+  composed on the platform layer, which is what keeps a third-party harness a
+  pure registration story.
+- A `Definition` names its bundle through `harness.BundleRef`, never as a
+  literal, as `PlatformBundleRef` names the platform bundle. One
+  `BundleRegistry`/`BundleTag` pair backs every one, unset and `local` by
+  default and overwritten at link time by a release (`Taskfile.yml`'s
+  `release:binary`), so the built-in harnesses a binary seeds are the bundles
+  that shipped with it. One pair rather than a reference per bundle: a release
+  publishes them together, and independent references could disagree about
+  which release a sandbox is running.
 - A harness's **platform** is not a definition's to declare (ADR 0145 §1). A
   bundle names none: one artifact for every architecture, whose steps select
   the platform they run on, so a pool of any platform runs it, and the
@@ -420,7 +586,7 @@ coding harnesses; shell carries no capture implementation.
   26-11-01-122). See
   [`resources/harnessconfigs/DESIGN.md`](../server/internal/resources/harnessconfigs/DESIGN.md).
 - A harness has no setup command. Every included coding harness starts
-  signed out in a box with nothing saved, and declares `saveBack` so a sign-in
+  signed out in a box with nothing saved, and declares `capture` so a sign-in
   there can be saved for the harness config — see
   [Credentials](#credentials).
 - Provider-specific implementations live in one folder per harness, each with
@@ -437,18 +603,14 @@ coding harnesses; shell carries no capture implementation.
     omp descends from, on the base image's Node.
   - [`shell`](shell/DESIGN.md) — the login shell, and the end of the
     resolution chain.
-- `registry` is the list of harnesses a release ships, exposed as
-  `Definitions()` for the control plane to seed built-in harness configs. It is
-  a manifest, not a dispatch table: nothing looks a driver up by harness type at
-  runtime.
 
 ## Managed Layers
 
 Prefer managed or system-owned configuration layers so hook capture is not
 subject to repo trust prompts or user/project override. The hook definition
-is an image-owned compatibility unit, versioned with the CLI it is written
-for; no Go code in this package constructs or merges a harness's hook format,
-or writes or merges its settings.
+is bundle-owned, versioned with the CLI it is written for: the generator
+writes a command transport's hook file from the declared `hooks.events`, and
+nothing writes or merges a harness's settings at runtime.
 Where a CLI has no system layer for hooks, its lifecycle reaches an
 image-owned plugin or extension that the CLI discovers beside the user's own,
 never instead of them, and which publishes an allowlist of events rather than
@@ -524,7 +686,8 @@ unused (each harness's `DESIGN.md` says which):
   allows: the harness terminal launches at sandbox start, and the CLI typed
   into any shell afterwards must find the same memory. It lives in a layer
   a saved harness change does not replace (claude-code: a managed drop-in;
-  codex-cli: its system layer and a bind mount).
+  codex-cli: its system layer and a bind mount), set by the shared launcher's
+  `localState.memory` strategy, `managed-setting` or `bind-mount`.
 
 Pool-agent and sandbox-agent know only the generic source-data mount and never
 a harness memory format.

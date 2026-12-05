@@ -2,7 +2,7 @@
 #---
 # name: Regenerate generated files
 # type: file
-# pattern: "{generate.go,pool-agent/generate.go,server/generate.go,cli/generate.go,api/openapi/server.yaml,api/gen/ogen.yml,api/internal/**,pool-agent/api/openapi/pool.yaml,pool-agent/api/gen/ogen.yml,pool-agent/api/internal/**,server/internal/config/**/*.go,cli/internal/clientconfig/**/*.go,pkg/sandboxconfig/**/*.go,pkg/configfile/**/*.go,pkg/installer/installer.go,cli/internal/tui/logo.json,internal/cmd/discobox-installer-logo/**,cli/internal/cmd/discobox-docs/**,harness/capture/settings-source.cjs,scripts/build-harness-settings.mjs,package.json,pnpm-lock.yaml}"
+# pattern: "{generate.go,pool-agent/generate.go,server/generate.go,cli/generate.go,api/openapi/server.yaml,api/gen/ogen.yml,api/internal/**,pool-agent/api/openapi/pool.yaml,pool-agent/api/gen/ogen.yml,pool-agent/api/internal/**,server/internal/config/**/*.go,cli/internal/clientconfig/**/*.go,pkg/sandboxconfig/**/*.go,pkg/configfile/**/*.go,pkg/installer/installer.go,cli/internal/tui/logo.json,internal/cmd/discobox-installer-logo/**,cli/internal/cmd/discobox-docs/**,harness/runtime/settings.mts,scripts/build-harness-settings.mjs,package.json,pnpm-lock.yaml}"
 # ignore:
 #   - "**/*_test.go"
 #   - "**/testdata/**"
@@ -14,7 +14,7 @@
 # which turns each into its schema and example; the installer logo; the
 # harness settings parser, and the packages pnpm installs for it). It names no
 # output (api/gen/*.go, api/sandboxgen, api/openapi/sandbox.yaml, derived from
-# server.yaml, the *_gen.go aliases, the schemas and examples, settings.cjs,
+# server.yaml, the *_gen.go aliases, the schemas and examples, settings.mjs,
 # docs/public/cli.md), so a run does not set itself off; every generator also
 # writes only a file whose bytes changed (pkg/genfile).
 #
