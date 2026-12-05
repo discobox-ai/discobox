@@ -269,7 +269,7 @@ func TestResumedSetsAsideTheWakesDueWithinABoot(t *testing.T) {
 	writeRequest(t, p.wakeDir, "later", epoch.Add(time.Hour))
 	// The thaw is the next start a note was kept for.
 	writeRequest(t, filepath.Join(p.wakeDir, WakeNextDir), "sleep", epoch.Add(-30*time.Second))
-	paths, err := p.Resumed()
+	paths, err := p.Resumed(time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,7 +296,7 @@ func TestResumedRestartsTheIdleClock(t *testing.T) {
 	if !p.Evaluate(c.Now()).Idle {
 		t.Fatal("not idle three hours after the agent's start")
 	}
-	if _, err := p.Resumed(); err != nil {
+	if _, err := p.Resumed(time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	if state := p.Evaluate(c.Now()); state.Idle {
@@ -332,11 +332,168 @@ func TestResumedAtTheConfirmedWakeSetsItAside(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.Set(onTheWire)
-	paths, err := p.Resumed()
+	paths, err := p.Resumed(time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(paths) != 1 {
 		t.Fatalf("a thaw at the confirmed wake %s set aside %v, want the wake dated %s", onTheWire.Format(time.RFC3339Nano), paths, wake.At.Format(time.RFC3339Nano))
+	}
+}
+
+// The control plane starts a sandbox for a wake once its own clock reaches it.
+// A pool whose clock runs behind the control plane's is a thaw or a boot made
+// for a wake not yet due by the sandbox's clock: that wake is still set aside,
+// or the next sleep's confirmation hands it back as due and undoes the sleep
+// (ADR 26-12-05-903 §§2–3).
+func TestAStartForAWakeSetsItAsideWhenTheSandboxClockIsBehind(t *testing.T) {
+	for _, start := range []struct {
+		name string
+		run  func(*Policy) ([]string, error)
+	}{
+		{"thaw", func(p *Policy) ([]string, error) { return p.Resumed(epoch) }},
+		{"boot", func(p *Policy) ([]string, error) {
+			if paths, err := p.TakeDueWakes(); err != nil || len(paths) != 0 {
+				return paths, err
+			}
+			// The primary has not launched yet: its launch takes the wake.
+			return p.Woken(epoch, func([]string) bool { return true })
+		}},
+	} {
+		t.Run(start.name, func(t *testing.T) {
+			// The sandbox's clock reads five seconds behind the control
+			// plane's, which started it at the wake's own time.
+			c := &clock{now: epoch.Add(-5 * time.Second)}
+			p := newPolicy(t, c, nil)
+			writeRequest(t, p.wakeDir, "check-ci", epoch)
+			paths, err := start.run(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := filepath.Join(p.wakeDir, WakeDoneDir, "check-ci"); len(paths) != 1 || paths[0] != want {
+				t.Fatalf("paths = %v, want %v: the start was made for that wake", paths, want)
+			}
+			writeRequest(t, p.sleepDir, "agent", c.Now().Add(-SleepGrace))
+			wake, err := p.Confirm(ReasonSleep)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !wake.IsZero() {
+				t.Fatalf("the next sleep's confirmation carries %+v, want no wake", wake)
+			}
+		})
+	}
+}
+
+// A boot whose primary already launched without the wake its start was made
+// for keeps that wake as a note for the next start: it no longer asks for a
+// start, so the next sleep is kept, and the next start hands it over
+// (ADR 26-12-05-903 §3). A note already waiting under its name is not
+// replaced.
+func TestAWakeTheBootsPrimaryMissedIsKeptForTheNextStart(t *testing.T) {
+	c := &clock{now: epoch.Add(-5 * time.Second)}
+	p := newPolicy(t, c, nil)
+	if _, err := p.TakeDueWakes(); err != nil {
+		t.Fatal(err)
+	}
+	writeRequest(t, p.wakeDir, "sleep", epoch)
+	writeRequest(t, p.wakeDir, "later", epoch.Add(time.Hour))
+	next := filepath.Join(p.wakeDir, WakeNextDir)
+	writeRequest(t, next, "sleep", epoch.Add(-time.Minute))
+	var offered []string
+	paths, err := p.Woken(epoch, func(paths []string) bool {
+		offered = paths
+		return false
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(p.wakeDir, WakeDoneDir, "sleep"); len(offered) != 1 || offered[0] != want {
+		t.Fatalf("offered %v to the handover, want %v", offered, want)
+	}
+	if want := filepath.Join(next, "sleep.1"); len(paths) != 1 || paths[0] != want {
+		t.Fatalf("paths = %v, want %v", paths, want)
+	}
+	if _, err := os.Stat(filepath.Join(p.wakeDir, WakeDoneDir, "sleep")); !os.IsNotExist(err) {
+		t.Fatalf("the missed wake is still in %s: %v", WakeDoneDir, err)
+	}
+	notes := ReadRequests(next)
+	if len(notes) != 2 {
+		t.Fatalf("notes for the next start = %+v, want the old note and the missed wake", notes)
+	}
+	writeRequest(t, p.sleepDir, "agent", c.Now().Add(-SleepGrace))
+	wake, err := p.Confirm(ReasonSleep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wake.Name != "later" {
+		t.Fatalf("the next sleep's confirmation carries %+v, want the future wake alone", wake)
+	}
+	// The next start hands both over, oldest first.
+	c.Set(epoch.Add(time.Minute))
+	handed, err := p.Resumed(time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := filepath.Join(p.wakeDir, WakeDoneDir)
+	if want := []string{filepath.Join(done, "sleep"), filepath.Join(done, "sleep.1")}; len(handed) != 2 || handed[0] != want[0] || handed[1] != want[1] {
+		t.Fatalf("the next start handed over %v, want %v", handed, want)
+	}
+}
+
+// A start's wake sets aside only what was due by it: a later wake is the
+// sandbox's next, and a start no wake made judges by the sandbox's own clock
+// (ADR 26-12-05-903 §§2–3).
+func TestAStartForAWakeLeavesTheWakesNotDueByIt(t *testing.T) {
+	c := &clock{now: epoch.Add(-5 * time.Second)}
+	p := newPolicy(t, c, nil)
+	writeRequest(t, p.wakeDir, "check-ci", epoch)
+	writeRequest(t, p.wakeDir, "later", epoch.Add(time.Second))
+	if paths, err := p.Resumed(time.Time{}); err != nil || len(paths) != 0 {
+		t.Fatalf("a thaw no wake made set aside %v, %v; want nothing", paths, err)
+	}
+	if paths, err := p.Woken(time.Time{}, func([]string) bool { return true }); err != nil || len(paths) != 0 {
+		t.Fatalf("a boot with no wake named set aside %v, %v; want nothing", paths, err)
+	}
+	paths, err := p.Woken(epoch, func([]string) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(p.wakeDir, WakeDoneDir, "check-ci"); len(paths) != 1 || paths[0] != want {
+		t.Fatalf("paths = %v, want %v", paths, want)
+	}
+	if wakes := ReadRequests(p.wakeDir); len(wakes) != 1 || wakes[0].Name != "later" {
+		t.Fatalf("pending wakes = %+v, want later alone", wakes)
+	}
+}
+
+// The control plane's wake time crosses the API in whole seconds, while
+// discobox-power --in dates a wake file to the nanosecond: a wake in the same
+// second as the start's wakeAt is the one it was made for, and one in the next
+// second is not (ADR 26-12-05-903, sandbox-agent REVIEW.md).
+func TestAStartForAWakeMatchesItAtWholeSeconds(t *testing.T) {
+	for _, start := range []struct {
+		name string
+		run  func(*Policy) ([]string, error)
+	}{
+		{"thaw", func(p *Policy) ([]string, error) { return p.Resumed(epoch) }},
+		{"boot", func(p *Policy) ([]string, error) { return p.Woken(epoch, func([]string) bool { return true }) }},
+	} {
+		t.Run(start.name, func(t *testing.T) {
+			c := &clock{now: epoch.Add(-5 * time.Second)}
+			p := newPolicy(t, c, nil)
+			writeRequest(t, p.wakeDir, "check-ci", epoch.Add(400*time.Millisecond))
+			writeRequest(t, p.wakeDir, "next", epoch.Add(time.Second))
+			paths, err := start.run(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := filepath.Join(p.wakeDir, WakeDoneDir, "check-ci"); len(paths) != 1 || paths[0] != want {
+				t.Fatalf("paths = %v, want %v", paths, want)
+			}
+			if wakes := ReadRequests(p.wakeDir); len(wakes) != 1 || wakes[0].Name != "next" {
+				t.Fatalf("pending wakes = %+v, want next alone", wakes)
+			}
+		})
 	}
 }

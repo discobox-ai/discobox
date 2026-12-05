@@ -14,6 +14,12 @@ var (
 	rn13AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
+	rn57AllowedHeaders = map[string]string{
+		"POST": "Content-Type",
+	}
+	rn71AllowedHeaders = map[string]string{
+		"POST": "Content-Type",
+	}
 	rn15AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
@@ -219,8 +225,36 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 								default:
 									s.notAllowed(w, r, notAllowedParams{
 										allowedMethods: "POST",
-										allowedHeaders: nil,
-										acceptPost:     "",
+										allowedHeaders: rn57AllowedHeaders,
+										acceptPost:     "application/json",
+										acceptPatch:    "",
+									})
+								}
+
+								return
+							}
+
+						case 'w': // Prefix: "woken"
+
+							if l := len("woken"); len(elem) >= l && elem[0:l] == "woken" {
+								elem = elem[l:]
+							} else {
+								break
+							}
+
+							if len(elem) == 0 {
+								// Leaf node.
+								switch r.Method {
+								case "POST":
+									s.handleWokenSandboxAutostopRequest([2]string{
+										args[0],
+										args[1],
+									}, elemIsEscaped, w, r)
+								default:
+									s.notAllowed(w, r, notAllowedParams{
+										allowedMethods: "POST",
+										allowedHeaders: rn71AllowedHeaders,
+										acceptPost:     "application/json",
 										acceptPatch:    "",
 									})
 								}
@@ -1956,6 +1990,31 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 									r.operationID = "resume-sandbox-autostop"
 									r.operationGroup = ""
 									r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/autostop/resumed"
+									r.args = args
+									r.count = 2
+									return r, true
+								default:
+									return
+								}
+							}
+
+						case 'w': // Prefix: "woken"
+
+							if l := len("woken"); len(elem) >= l && elem[0:l] == "woken" {
+								elem = elem[l:]
+							} else {
+								break
+							}
+
+							if len(elem) == 0 {
+								// Leaf node.
+								switch method {
+								case "POST":
+									r.name = WokenSandboxAutostopOperation
+									r.summary = "Tell the sandbox which wake its boot was for."
+									r.operationID = "woken-sandbox-autostop"
+									r.operationGroup = ""
+									r.pathPattern = "/api/projects/{projectId}/sandboxes/{sandboxId}/autostop/woken"
 									r.args = args
 									r.count = 2
 									return r, true

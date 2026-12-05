@@ -985,6 +985,26 @@ func TestAReportThatAnAgentTakesFormPlacesResendsItsSentinels(t *testing.T) {
 	}
 }
 
+// Whether an agent takes a wake's time on a wake's start is recorded from
+// every report, so one rolled back to an agent from before it is sent the
+// start without it again (ADR 26-12-05-903 §1).
+func TestAReportRecordsWhetherTheAgentTakesWakeStarts(t *testing.T) {
+	svc, _ := newAgentServiceTestFixture(t)
+	ctx := auth.WithPrincipal(context.Background(), auth.Principal{Type: auth.PrincipalTypePool, PoolID: "pool-a"})
+	for _, takes := range []bool{true, false} {
+		body := services.UpdatePoolStatusBody{Ready: true, Schedulable: true}
+		if takes {
+			body.WakeStarts = serverapi.NewOptBool(true)
+		}
+		if _, err := svc.UpdatePoolStatus(ctx, "pool-a", body); err != nil {
+			t.Fatalf("report: %v", err)
+		}
+		if pool, err := svc.store.GetPoolByID(context.Background(), "pool-a"); err != nil || pool.WakeStarts != takes {
+			t.Fatalf("pool = %+v, %v; want WakeStarts %v", pool, err, takes)
+		}
+	}
+}
+
 // A ready report the agent marks as its process's first is told to the
 // upgrade watch, at the time the report was stored with; a heartbeat, and a
 // first report that is not ready, are not (ADR 26-11-15-602 §2).

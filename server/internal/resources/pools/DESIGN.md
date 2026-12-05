@@ -396,7 +396,10 @@ body route without them, and none that names nothing else.
 It also declares whether it takes a
 git source's `defaultBranch` (`sourceDefaultBranch`, `Pool.SourceDefaultBranch`,
 #245), without which its sandboxes' sources are sent none and their
-`origin/HEAD` stays unset. All six are `store.AgentDeclarations`. An agent
+`origin/HEAD` stays unset. It declares whether it takes a scheduled wake's
+start with the wake's time (`wakeStarts`, `Pool.WakeStarts`, ADR
+26-12-05-903), without which its wake starts are sent without it. All seven
+are `store.AgentDeclarations`. An agent
 from before any of them sends none, recorded as false. A
 report that changes a sentinel declaration marks every present sandbox on the pool for sentinel
 delivery, as drift, in the transaction that records it

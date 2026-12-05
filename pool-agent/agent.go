@@ -511,6 +511,7 @@ func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.R
 			SourceDefaultBranch:  true,
 			SentinelWebSocket:    true,
 			SentinelFormPlaces:   true,
+			WakeStarts:           true,
 			FirstReport:          first,
 			Ready:                true,
 			Schedulable:          status.schedulable && !hostFailed,

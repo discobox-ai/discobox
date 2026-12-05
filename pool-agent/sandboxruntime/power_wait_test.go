@@ -132,7 +132,7 @@ func TestABootOutlivesTheRequestThatBeganIt(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	boot := runtime.beginBoot("sbx_1")
 	finished := make(chan error, 1)
-	go func() { finished <- runtime.finishBoot(ctx, "sbx_1", boot) }()
+	go func() { finished <- runtime.finishBoot(ctx, "sbx_1", boot, time.Time{}) }()
 	cancel()
 	select {
 	case err := <-finished:

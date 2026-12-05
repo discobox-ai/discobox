@@ -144,6 +144,11 @@ type SandboxRef struct {
 	// start's admission epoch, or the wake epoch a scheduled wake was read on
 	// (ADR 26-11-15-829 §3). Nil for actions, which have their own policy.
 	StartEpoch *int64
+	// WakeAt is the wake a scheduled wake's start was made for, as the
+	// control plane judged it due: the pool tells the sandbox it boots or
+	// thaws, which sets aside every wake due by it whatever its own clock
+	// says (ADR 26-12-05-903 §1). Nil for every other start and instruction.
+	WakeAt *time.Time
 	// SuspendID identifies one successful-freeze completion across lost responses.
 	SuspendID    string
 	SuspendEpoch int64
