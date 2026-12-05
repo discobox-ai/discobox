@@ -22,7 +22,7 @@ const lockChildEnv = "DISCOBOX_TEST_POWER_LOCK_CHILD"
 func lockChild() {
 	root := layout.ContainerAt(os.Getenv(lockChildEnv))
 	core := &sandboxCore{root: root, projectID: "prj", poolID: "pool"}
-	unlock, err := core.lockPower(context.Background(), "sbx_1")
+	unlock, err := core.lockPower(context.Background(), "sbx_1", "test")
 	if err != nil {
 		os.Exit(2)
 	}
@@ -61,7 +61,7 @@ func TestThePowerLockAndBootMarkHoldAcrossProcesses(t *testing.T) {
 	}
 
 	core := &sandboxCore{root: layout.ContainerAt(dir), projectID: "prj", poolID: "pool"}
-	if _, locked, err := core.tryLockPower("sbx_1"); err != nil || locked {
+	if _, locked, err := core.tryLockPower("sbx_1", "test"); err != nil || locked {
 		t.Fatalf("tryLockPower with the other agent holding it = %v, %v; want not locked", locked, err)
 	}
 	if !core.SandboxBooting("sbx_1") {
@@ -69,7 +69,7 @@ func TestThePowerLockAndBootMarkHoldAcrossProcesses(t *testing.T) {
 	}
 	waited := make(chan error, 1)
 	go func() {
-		unlock, err := core.lockPower(context.Background(), "sbx_1")
+		unlock, err := core.lockPower(context.Background(), "sbx_1", "test")
 		if err == nil {
 			unlock()
 		}

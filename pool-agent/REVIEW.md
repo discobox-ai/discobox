@@ -724,6 +724,31 @@ from the snapshot that never answers is replaced by a fresh root
 (`remakeOnFreshRoot`), since its volume holds the sandbox's work whether or
 not the root ever answered.
 
+## A driver call that outlives its caller
+
+- **A machine's stop or removal goes through `driveDown`**, never a bare
+  `engine.Stop` or `engine.Remove` under the power lock. Why: a driver that
+  ignores its context (archil's kill, disco-vm's background-context shutdown)
+  held a box's power lock for 47 minutes, and every retry of its archive
+  queued behind it (ADR 26-12-02-430).
+- **A new driver call on a sandbox's machine waits for an abandoned one**
+  (`awaitSandboxMachine`) when it starts, resumes, freezes or makes the
+  machine. Why: an abandoned stop may still land on a machine started after
+  it.
+- **An abandoned call is marked in the lock tree, not only in this
+  process's memory** (`<machine>.abandoned`, `handover.Mark`). Why: a
+  handover's old agent lets go of the power lock with its abandoned stop
+  still running, and the new agent must see it before it starts the machine.
+- **Every stop site through `driveDown` checks `ctx.Err()` before it trusts a
+  state read under that context** (`stopMachine`, the in-place restart in
+  `startLocked`). Why: a driver may answer a cancelled read with what it last
+  knew (disco-vm's fake driver reads stopped), which made an abandoned stop
+  read as done and let a start follow it. The second site was missed once.
+- **Waiting on an abandoned call ends with the caller's context, as an
+  error that wraps it**, never as a refusal. Why: the server settles a
+  teardown the agent refuses as `failed`, and retries one it gets no answer
+  to (ADR 26-11-24-783 §2).
+
 ## The API on an ingress URL
 
 - The agent's API is on its machine's ingress URL, which may be on the

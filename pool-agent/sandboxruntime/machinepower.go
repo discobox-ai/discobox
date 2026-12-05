@@ -42,7 +42,7 @@ const (
 var machineStateReadTimeout = 30 * time.Second
 
 func (r *MachineSandboxRuntime) StartSandbox(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxOperationRequest) error {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "start")
 	if err != nil {
 		return err
 	}
@@ -54,7 +54,7 @@ func (r *MachineSandboxRuntime) StartSandbox(ctx context.Context, sandboxID stri
 }
 
 func (r *MachineSandboxRuntime) StopSandbox(ctx context.Context, sandboxID string, _ *workerapimodel.PoolSandboxOperationRequest) error {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "stop")
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func (r *MachineSandboxRuntime) StopSandbox(ctx context.Context, sandboxID strin
 }
 
 func (r *MachineSandboxRuntime) RestartSandbox(ctx context.Context, sandboxID string, _ *workerapimodel.PoolSandboxOperationRequest) error {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "restart")
 	if err != nil {
 		return err
 	}
@@ -83,7 +83,7 @@ func (r *MachineSandboxRuntime) RestartSandbox(ctx context.Context, sandboxID st
 // A sandbox still booting is refused like a stopped one: its boot waits for an
 // agent the freeze would keep from ever answering.
 func (r *MachineSandboxRuntime) SuspendSandbox(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxOperationRequest) error {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "suspend")
 	if err != nil {
 		return err
 	}
@@ -119,7 +119,7 @@ func (r *MachineSandboxRuntime) SuspendSandbox(ctx context.Context, sandboxID st
 // the agent asked to go down, and a stop is the power-down every runtime has.
 // An idle or an exit stops it.
 func (r *MachineSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID string, reason PowerDownReason) (Wake, error) {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "power-down")
 	if err != nil {
 		return Wake{}, err
 	}
@@ -174,6 +174,9 @@ func (r *MachineSandboxRuntime) freezeLocked(ctx context.Context, sandboxID stri
 	}
 	if !ok {
 		return ErrNoContainer
+	}
+	if err := r.awaitSandboxMachine(ctx, sandboxID); err != nil {
+		return err
 	}
 	inst, err := r.instance(ctx, sandboxID)
 	if err != nil {
@@ -253,7 +256,7 @@ func (r *MachineSandboxRuntime) settleFrozenInBackground(ctx context.Context, lo
 // while the driver did not answer would make it its provider's pause, which
 // the state poll resumes.
 func (r *MachineSandboxRuntime) settleFrozen(ctx context.Context, sandboxID string) error {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "freeze settle")
 	if err != nil {
 		return err
 	}
@@ -327,7 +330,7 @@ func (r *MachineSandboxRuntime) answersRunning(ctx context.Context, sandboxID st
 // startUnlessRunning starts the sandbox unless it runs, under its power lock,
 // and reports a run on a boot still under way.
 func (r *MachineSandboxRuntime) startUnlessRunning(ctx context.Context, sandboxID string) (bool, error) {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "start")
 	if err != nil {
 		return false, err
 	}
@@ -382,6 +385,9 @@ func (r *MachineSandboxRuntime) powerTarget(ctx context.Context, sandboxID strin
 // already once what it boots on is placed. The caller holds the sandbox's
 // power lock.
 func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID string) error {
+	if err := r.awaitSandboxMachine(ctx, sandboxID); err != nil {
+		return err
+	}
 	if err := r.finishSuspend(ctx, sandboxID); err != nil {
 		return err
 	}
@@ -586,8 +592,13 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 		// before its start does (ADR 26-11-02-023 §3).
 		slog.InfoContext(ctx, "restarting a sandbox machine onto what was placed in it", "sandboxId", sandboxID)
 		after := restartedInOrder
-		if err := r.engine.Stop(ctx, inst, machineStopTimeout); err != nil {
-			if r.engine.State(ctx, inst) != engine.Stopped {
+		err := r.driveDown(ctx, inst.Name, "stop", func(ctx context.Context) error {
+			return r.engine.Stop(ctx, inst, machineStopTimeout)
+		})
+		if err != nil {
+			// As stopMachine's: a stop whose caller has gone confirms
+			// nothing by a read under the same context.
+			if ctx.Err() != nil || r.engine.State(ctx, inst) != engine.Stopped {
 				return fail(fmt.Errorf("restart sandbox %s's machine: %w", sandboxID, err))
 			}
 			after = restartedForced
@@ -649,6 +660,9 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 // request with its port token), and it is resumed. The caller holds the
 // sandbox's power lock.
 func (r *MachineSandboxRuntime) resumeLocked(ctx context.Context, sandboxID string, record machineRecord) error {
+	if err := r.awaitSandboxMachine(ctx, sandboxID); err != nil {
+		return err
+	}
 	inst, err := r.instance(ctx, sandboxID)
 	if err != nil {
 		return err
@@ -810,15 +824,24 @@ func (r *MachineSandboxRuntime) stopLocked(ctx context.Context, sandboxID string
 
 // stopMachine shuts the machine down in order, forcing it off after
 // machineStopTimeout, and reports it stopped. Forced off is still off. A
-// machine the pool froze is frozen no longer.
+// machine the pool froze is frozen no longer. The driver's stop is abandoned
+// if ctx ends first (driveDown); one still running from an earlier stop is
+// waited for, unless the machine already reads stopped (ADR 26-12-02-430 §2).
 func (r *MachineSandboxRuntime) stopMachine(ctx context.Context, sandboxID string) error {
 	inst, err := r.instance(ctx, sandboxID)
 	if err != nil {
 		return err
 	}
 	r.endpoints.Delete(sandboxID)
-	if err := r.engine.Stop(ctx, inst, machineStopTimeout); err != nil && r.engine.State(ctx, inst) != engine.Stopped {
-		return fmt.Errorf("stop sandbox %s's machine: %w", sandboxID, err)
+	if !r.offUnderAbandoned(ctx, inst) {
+		err := r.driveDown(ctx, inst.Name, "stop", func(ctx context.Context) error {
+			return r.engine.Stop(ctx, inst, machineStopTimeout)
+		})
+		// A stop whose caller has gone, abandoned or not, confirms nothing
+		// by a read under the same context.
+		if err != nil && (ctx.Err() != nil || r.engine.State(ctx, inst) != engine.Stopped) {
+			return fmt.Errorf("stop sandbox %s's machine: %w", sandboxID, err)
+		}
 	}
 	record, ok, err := r.readMachineRecord(sandboxID)
 	if err != nil {

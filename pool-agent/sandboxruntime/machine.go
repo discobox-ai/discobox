@@ -140,6 +140,9 @@ type MachineSandboxRuntime struct {
 	// resumeFailed is when the state poll's last resume of each sandbox
 	// failed, which holds its next off for resumeRetryInterval.
 	resumeFailed sync.Map // sandbox ID → time.Time
+	// abandoned holds each machine's driver call whose caller stopped
+	// waiting for it, until the call returns (machinedriver.go).
+	abandoned sync.Map // machine name → *abandonedCall
 }
 
 var _ Runtime = (*MachineSandboxRuntime)(nil)
@@ -509,7 +512,7 @@ func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerap
 	if !delivery(req).PlacesAgent() {
 		return nil, fmt.Errorf("sandbox %s: %w", sandboxID, ErrUndelivered)
 	}
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "create")
 	if err != nil {
 		return nil, err
 	}
@@ -1129,6 +1132,9 @@ func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID st
 			return machine.Instance{}, "", err
 		}
 		size = recorded
+	}
+	if err := r.awaitSandboxMachine(ctx, sandboxID); err != nil {
+		return machine.Instance{}, "", err
 	}
 	inst, err := r.instance(ctx, sandboxID)
 	if err == nil {
@@ -1813,7 +1819,7 @@ func (r *MachineSandboxRuntime) observedSandbox(ctx context.Context, sandboxID s
 // durable tree archiving keeps (ADR 0022 §6). What goes is the proxy
 // material, which the unarchiving create stages again.
 func (r *MachineSandboxRuntime) ArchiveSandbox(ctx context.Context, sandboxID string) error {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "archive")
 	if err != nil {
 		return err
 	}
@@ -1867,7 +1873,7 @@ func (r *MachineSandboxRuntime) reapSandbox(ctx context.Context, sandboxID strin
 }
 
 func (r *MachineSandboxRuntime) removeSandbox(ctx context.Context, sandboxID string, purge bool) (resultErr error) {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "removal")
 	if err != nil {
 		return err
 	}
@@ -1923,7 +1929,8 @@ func (r *MachineSandboxRuntime) removeMachine(ctx context.Context, sandboxID str
 
 // destroyMachine destroys the pool's machine named name, a sandbox's or a
 // snapshot's, and confirms its driver no longer has it. One already gone is
-// not an error.
+// not an error. The driver's removal is abandoned if ctx ends first, and waits
+// for one abandoned before it (driveDown, ADR 26-12-02-430 §2).
 func (r *MachineSandboxRuntime) destroyMachine(ctx context.Context, name string) error {
 	inst, err := r.engine.Driver.Instance(ctx, name)
 	if errors.Is(err, machine.ErrNotFound) {
@@ -1932,7 +1939,10 @@ func (r *MachineSandboxRuntime) destroyMachine(ctx context.Context, name string)
 	if err != nil {
 		return fmt.Errorf("look up machine %s: %w", name, err)
 	}
-	if err := r.engine.Remove(ctx, inst, true); err != nil {
+	err = r.driveDown(ctx, name, "removal", func(ctx context.Context) error {
+		return r.engine.Remove(ctx, inst, true)
+	})
+	if err != nil {
 		return fmt.Errorf("remove machine %s: %w", name, err)
 	}
 	if _, err := r.engine.Driver.Instance(ctx, name); !errors.Is(err, machine.ErrNotFound) {
@@ -2156,7 +2166,7 @@ const resumeRetryInterval = 5 * time.Minute
 // boots on as any start does. Under the power lock it starts only one still
 // paused: one stopped since the poll saw it stays stopped.
 func (r *MachineSandboxRuntime) resumePaused(ctx context.Context, sandboxID string) error {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "resume")
 	if err != nil {
 		return err
 	}
