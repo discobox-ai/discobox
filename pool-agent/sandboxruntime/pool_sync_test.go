@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/moby/moby/client"
+
+	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
 )
 
 // poolSyncContainer is one container a shared host daemon holds for some pool.
@@ -97,18 +99,23 @@ func newPoolSyncDaemon(t *testing.T, containers map[string]poolSyncContainer) (*
 // build each.
 func poolSyncContainers(listReadAt time.Time) map[string]poolSyncContainer {
 	sandboxLabels := func(poolID string) map[string]string {
-		return map[string]string{sandboxLabelManaged: "true", sandboxLabelProject: "proj_a", sandboxLabelPool: poolID, sandboxLabelSandbox: "sbx_" + poolID}
+		return map[string]string{
+			agentcontainers.LabelManaged: "true",
+			agentcontainers.LabelProject: "proj_a",
+			agentcontainers.LabelPool:    poolID,
+			sandboxLabelSandbox:          "sbx_" + poolID,
+		}
 	}
 	buildLabels := func(poolID string) map[string]string {
-		return map[string]string{sandboxLabelProject: "proj_a", sandboxLabelPool: poolID}
+		return map[string]string{agentcontainers.LabelProject: "proj_a", agentcontainers.LabelPool: poolID}
 	}
 	old := listReadAt.Add(-time.Hour)
 	fresh := listReadAt.Add(time.Second)
 	return map[string]poolSyncContainer{
 		"ctr-orphan":   {name: "sbx-orphan", labels: sandboxLabels("pool_orphan"), created: old},
-		"build-orphan": {name: snapshotContainerPrefix + "orphan", labels: buildLabels("pool_orphan"), created: old},
+		"build-orphan": {name: agentcontainers.SnapshotBuildName("pool_orphan", "orphan"), labels: buildLabels("pool_orphan"), created: old},
 		"ctr-new":      {name: "sbx-new", labels: sandboxLabels("pool_new"), created: fresh},
-		"build-new":    {name: snapshotContainerPrefix + "new", labels: buildLabels("pool_new"), created: fresh},
+		"build-new":    {name: agentcontainers.SnapshotBuildName("pool_new", "new"), labels: buildLabels("pool_new"), created: fresh},
 	}
 }
 
