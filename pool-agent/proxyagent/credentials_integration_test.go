@@ -155,6 +155,26 @@ func TestASentinelIsHeldToItsRoutesOnRealTraffic(t *testing.T) {
 // block on it holds, rather than the request falling through to an open `*`
 // and carrying the real credential (#1538).
 func TestATrailingDotHostIsHeldToTheHostsBlock(t *testing.T) {
+	// The allowed request names the host undotted: whether `localhost.`
+	// resolves at all is the machine's resolver's, not the proxy's.
+	holdSpellingsToABlock(t, "localhost", []string{"localhost", "localhost.", "LOCALHOST."}, "localhost")
+}
+
+// An IPv4 address written in IPv6's mapped form is the IPv4 address: the
+// proxy's dialer connects to it over IPv4, so a route block on the address
+// holds for it rather than the request falling through to an open `*` and
+// carrying the real credential (#1621). The allowed request is sent mapped,
+// to show that spelling reaches the IPv4 origin.
+func TestAMappedIPv4HostIsHeldToTheAddressesBlock(t *testing.T) {
+	holdSpellingsToABlock(t, "127.0.0.1", []string{"127.0.0.1", "::ffff:127.0.0.1", "::ffff:7f00:1", "0:0:0:0:0:ffff:127.0.0.1"}, "::ffff:127.0.0.1")
+}
+
+// holdSpellingsToABlock runs the proxy over an open `*` and a block on
+// blocked's /admin/**, and checks that a request to /admin/x under every one
+// of spellings is refused by the proxy, while /repos at allowed reaches the
+// origin with the real credential.
+func holdSpellingsToABlock(t *testing.T, blocked string, spellings []string, allowed string) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -187,7 +207,7 @@ func TestATrailingDotHostIsHeldToTheHostsBlock(t *testing.T) {
 
 	server, material := startRoutedProxy(ctx, t, controlPlane.URL, sentinel, [][]secretroute.Route{{
 		{Hosts: []string{secretroute.AnyHost}},
-		{Hosts: []string{"localhost"}, Paths: []string{"/admin/**"}, Blocked: true},
+		{Hosts: []string{blocked}, Paths: []string{"/admin/**"}, Blocked: true},
 	}}, nil)
 	client := proxyClient(t, server, material)
 	get := func(host, path string) int {
@@ -206,15 +226,13 @@ func TestATrailingDotHostIsHeldToTheHostsBlock(t *testing.T) {
 		return resp.StatusCode
 	}
 
-	for _, host := range []string{"localhost", "localhost.", "LOCALHOST."} {
+	for _, host := range spellings {
 		if status := get(host, "/admin/x"); status != http.StatusForbidden {
 			t.Errorf("GET %s/admin/x = %d, want the proxy's 403", host, status)
 		}
 	}
-	// The allowed request names the host undotted: whether `localhost.`
-	// resolves at all is the machine's resolver's, not the proxy's.
-	if status := get("localhost", "/repos"); status != http.StatusOK {
-		t.Fatalf("GET localhost/repos = %d, want the upstream's 200 under *", status)
+	if status := get(allowed, "/repos"); status != http.StatusOK {
+		t.Fatalf("GET %s/repos = %d, want the upstream's 200 under *", allowed, status)
 	}
 	if len(sawAuthorization) != 1 || sawAuthorization[0] != "/repos Bearer "+realValue {
 		t.Fatalf("upstream saw %q, want only the allowed request, with the real credential", sawAuthorization)
