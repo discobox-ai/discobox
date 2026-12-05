@@ -451,8 +451,17 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   curl succeeding with only 22 MiB of a 32 MiB file. Archive transfers already
   require their final checksum manifest; raw files need their extent checked.
 
-- One-off pool console commands require an explicit exit status. Interactive
-  attach EOF means detach, so its default success cannot prove command completion.
+- Every one-off stream requires an explicit exit status (`RequireExit`): a pool
+  console command and a non-TTY exec alike. Interactive attach EOF means
+  detach, so its default success cannot prove command completion, and a
+  one-off stream without it exits 0 with truncated output when its stream is
+  cut (#1831). Reading the exec's record afterwards is no substitute: a
+  record that is not `exited` is not a success (`sandboxExecOutcome`).
+- **An error built from an exec's record is escaped whole.** Its status,
+  error and ID are the box's words, and a box can end a stream to make the CLI
+  print them; run the composed line through `terminalSafe`, and put a box-chosen
+  ID in a suggested command line only when a shell reads it as written (#1831,
+  `execAttachError` before it).
 
 - **A change to how a terminal attach ends reaches every caller of it.**
   `attachSandboxTerminal` and `copyTerminalInput` serve `attach`, `run`,
