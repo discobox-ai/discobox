@@ -69,6 +69,13 @@
   included.** The confirmation reads the sandbox's wake files at that moment;
   a row kept from before it can name a wake a boot already handed over, and
   would start the sandbox again for it (ADR 26-10-16-337 §§5, 7).
+- **A power-down's `ErrNotFound` ends it, as a refusal does; nothing else
+  that fails does.** It says nothing is held by the sandbox's id to power
+  down: the pool answered 404, or the row is bound to no pool yet
+  (`poolIDFromRuntimeState`). Returned, it kept a box its pool no longer held
+  failing on the full backoff for a day while its stored status still read
+  idle (#2086). Settle on it without writing a wake or a power-down, and keep
+  every other failure returned: a pool not reachable is not an answer.
 - **The wake's start is always fenced** (`ref.StartEpoch` set to the
   `WakeEpoch` read with the wake). It is sent again until the pool takes it,
   and only the fence stops a lost attempt from running after a person's stop

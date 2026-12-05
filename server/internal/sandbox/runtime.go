@@ -73,8 +73,10 @@ type Provider interface {
 	// conditional — the runtime asks the sandbox to confirm the reason under
 	// its power lock and answers ErrPowerDownRefused when it does not — and it
 	// is the runtime's to say what powering down is: a stop for idle always, a
-	// freeze for sleep where the runtime can freeze. It returns the sandbox's
-	// earliest pending wake, zero when it has none.
+	// freeze for sleep where the runtime can freeze. ErrNotFound means nothing
+	// is held by the sandbox's id to power down, never a failure worth sending
+	// again: the power reconcile ends on it as on a refusal. It returns the
+	// sandbox's earliest pending wake, zero when it has none.
 	PowerDown(ctx context.Context, ref SandboxRef, state []byte, reason PowerDownReason) (Wake, []byte, error)
 
 	// Archive tears the sandbox's runtime down and keeps its data: no container
