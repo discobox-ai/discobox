@@ -1521,6 +1521,8 @@ One spelling per meaning across the tree ([ADR 26-10-23-600](../docs/adr/26-10-2
   that runs a command takes it after `--` ([Choosing a Sandbox
   Interactively](#choosing-a-sandbox-interactively), `discobox exec` above;
   [ADR 26-10-24-254](../docs/adr/26-10-24-254-a-discobox-is-one-positional-and-flags-take-one-type-each.md)).
+  `pull` is the one exception: it reads git pull's own shape, options anywhere
+  and DISCOBOX where git takes the repository ([ADR 26-12-02-789](../docs/adr/26-12-02-789-pull-fetches-a-boxs-branch-and-git-pull-merges-it-on-the-host.md)).
 - **One kind of value, one type** (ADR 26-10-24-254 §2). A length of time is
   `lifetime.Flag` (`forever` only where it is allowed, `NewLapsingFlag`
   otherwise) and `--since` its words back from now; a size is
@@ -1619,9 +1621,9 @@ their own flags up to the `--` that starts the command, so a shorthand written
 before it is this CLI's, and `discobox exec -c 'go test ./...'` is a plausible
 thing to type. A `-c` that meant `--clone` would take that command as a source
 path and run a login shell with the command dropped. Unclaimed, it says
-`unknown shorthand flag: 'c'` instead. The commands that turn flag parsing off outright (`cp`, `tools ssh`,
+`unknown shorthand flag: 'c'` instead. The commands that turn flag parsing off outright (`cp`, `tools ssh`, `pull`,
 `admin provider create|update`) are unaffected either way: a `-c` after those
-is rejected by cp, or belongs to ssh or to the provider catalog, and never reaches this flag
+is rejected by cp, or belongs to ssh, git pull or the provider catalog, and never reaches this flag
 table.
 
 ## Listing Order
@@ -2815,6 +2817,49 @@ See [ADR 0001](../docs/adr/0001-sandbox-origin-and-remote-source-push.md),
 [ADR 26-10-10-545](../docs/adr/26-10-10-545-git-reaches-a-pool-only-from-a-client-and-is-cached-there-per-remote.md) and
 [`internal/sandboxcreate`](internal/sandboxcreate/DESIGN.md).
 
+## Pulling a Discobox's Commits (`discobox pull`)
+
+`discobox pull` (`internal/cli/pull.go`) is git pull with a discobox where git
+takes the repository ([ADR 26-12-02-789](../docs/adr/26-12-02-789-pull-fetches-a-boxs-branch-and-git-pull-merges-it-on-the-host.md)).
+git pull's options pass through untouched; DISCOBOX is the first word that is
+not an option (`parsePullArgs`, with a table of git pull's value-taking options
+as `splitSSHArgs` has for ssh), and the words after it are branches in the box.
+`--source` is the command's own; a root flag written after `pull` is refused,
+since the root reads its flags only before the command.
+
+- **Two git steps.** `pullFromBox` finds the box's checked-out branch
+  (`ls-remote --symref`) and fetches each branch into
+  `refs/remotes/discobox-<ID>/<branch>` (no tags, no submodules); then
+  `git pull <options> . <those refs>` merges or rebases them. Merge, rebase,
+  conflicts and exit status are git's; those refs are the only record.
+- **The box's ssh reaches the box's URL alone.** The URL is
+  `tools.Remote.GitURL`, the user is `-l <ID>`, and `GIT_SSH_COMMAND` is built
+  from the `startSSHClientSession` options (the CLI as ProxyCommand, the
+  enrolled key, a pinned host key, `-F none`) and set on the box-facing
+  processes only. The merge runs in the user's own environment, so submodules,
+  LFS and every other remote reach their hosts as always. Nothing is written
+  to ssh_config and no remote is added; the first pull enrolls a key, as
+  `tools ssh` does.
+- **What the box wrote is box text.** The box-facing steps' output goes
+  through `terminalSafeWriter` (keeping `\r`; the fetch asks for `--progress`
+  when stderr is a terminal, since its stderr is a pipe), and they run with no
+  hooks, since their environment carries the token the ProxyCommand needs.
+  The merge prints what it merges as it is, so before it starts
+  `checkPulledText` refuses a fetched ref if what it brings holds a terminal
+  control (`terminalControl`: C0, DEL, C1, bidi overrides; narrower than
+  `terminalSafe`, so a no-break space or an emoji in a file name passes). What
+  it brings is the paths changed since the merge base (every path with no
+  HEAD or no history in common), listed with plumbing at the top of the work
+  tree so no directory or `diff.relative` narrows them; the files among them
+  git may open as `.gitattributes` or `.gitmodules` on some disk
+  (`gitReadsAsConfig`: any case, HFS+-ignored characters, NTFS trailing dots
+  and short names), since git quotes their values in its errors; and the
+  messages of commits HEAD lacks. `checkPullBranch` holds every branch name,
+  the box's own included, to `git check-ref-format --branch` and to
+  `terminalControl`.
+- The working tree is `sandboxSSHFolder`'s, the directory every host tool is
+  handed, refused when the record's path is not absolute in the box.
+
 ## Re-delivering Source (`discobox push`)
 
 `discobox push` (`internal/cli/push.go`, `internal/sandboxpush`) sends local commits
@@ -3641,8 +3686,9 @@ listener that reverse-proxies onto the same server the API client uses, and
 returns that address for the duration of the command. An `http(s)` endpoint is
 already addressable and is returned unchanged.
 
-Everything that shells out to git shares it — `sandboxcreate.DeliverSource`
-(push at create), `sandboxpush.Push` (re-push) — so neither the local socket, which is the default endpoint, nor a peer address
+Everything that shells out to git through the server shares it — `sandboxcreate.DeliverSource`
+(push at create), `sandboxpush.Push` (re-push); `pull` reaches the box over its
+ssh session instead (see [Pulling a Discobox's Commits](#pulling-a-discoboxs-commits-discobox-pull)) — so neither the local socket, which is the default endpoint, nor a peer address
 is a server only half the CLI can reach.
 
 ## Harnesses

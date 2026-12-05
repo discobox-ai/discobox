@@ -116,37 +116,52 @@ func (r *countingReader) Read(p []byte) (int, error) {
 }
 
 // copyTerminalSafe copies src to dst as terminalSafeMultiline would print it,
-// without holding all of it: a rune split across two reads is carried to the
-// next one rather than escaped as two invalid bytes.
+// without holding all of it.
 func copyTerminalSafe(dst io.Writer, src io.Reader) error {
-	buf := make([]byte, 32*1024)
-	carry := 0
-	for {
-		n, err := src.Read(buf[carry:])
-		n += carry
-		end := n
-		if err == nil {
-			// Hold back an incomplete rune at the end for the next read.
-			for back := 1; back < utf8.UTFMax && back <= end; back++ {
-				if utf8.RuneStart(buf[end-back]) {
-					if !utf8.FullRune(buf[end-back : end]) {
-						end -= back
-					}
-					break
-				}
+	w := &terminalSafeWriter{dst: dst, keep: isLayoutRune}
+	if _, err := io.Copy(w, src); err != nil {
+		return err
+	}
+	return w.Flush()
+}
+
+// terminalSafeWriter writes what it is given to dst with every rune a
+// terminal would act on escaped, except the ones keep allows, as it arrives: a
+// rune split across two writes is carried to the next one rather than escaped
+// as two invalid bytes. Flush writes what is still carried.
+type terminalSafeWriter struct {
+	dst   io.Writer
+	keep  func(rune) bool
+	carry []byte
+}
+
+func (w *terminalSafeWriter) Write(p []byte) (int, error) {
+	buf := append(w.carry, p...)
+	end := len(buf)
+	// Hold back an incomplete rune at the end for the next write.
+	for back := 1; back < utf8.UTFMax && back <= end; back++ {
+		if utf8.RuneStart(buf[end-back]) {
+			if !utf8.FullRune(buf[end-back : end]) {
+				end -= back
 			}
-		}
-		if _, werr := io.WriteString(dst, terminalSafeMultiline(string(buf[:end]))); werr != nil {
-			return werr
-		}
-		carry = copy(buf, buf[end:n])
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return err
+			break
 		}
 	}
+	if _, err := io.WriteString(w.dst, escapeNonPrinting(string(buf[:end]), w.keep)); err != nil {
+		return 0, err
+	}
+	w.carry = append([]byte(nil), buf[end:]...)
+	return len(p), nil
+}
+
+// Flush writes the bytes held back for a rune that never completed, escaped.
+func (w *terminalSafeWriter) Flush() error {
+	if len(w.carry) == 0 {
+		return nil
+	}
+	_, err := io.WriteString(w.dst, escapeNonPrinting(string(w.carry), w.keep))
+	w.carry = nil
+	return err
 }
 
 // auditRecordPool is the pool an audit record belongs to: the one named, or the

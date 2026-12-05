@@ -1,6 +1,6 @@
 # 0014 — `disco apply` pulls sandbox commits to the host via cherry-pick
 
-- **Status**: Accepted
+- **Status**: Superseded by [26-12-02-789](26-12-02-789-pull-fetches-a-boxs-branch-and-git-pull-merges-it-on-the-host.md)
 - **Date**: 2026-07-23
 
 ## Context
