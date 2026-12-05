@@ -8,6 +8,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
 	"github.com/discobox-ai/discobox/server/internal/sandbox"
+	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
 // DefaultArchiveRetention is how long an archived sandbox is kept when neither
@@ -21,20 +22,26 @@ const DefaultArchiveRetention = 24 * time.Hour
 // follows. A zero configured value means the server said nothing, which is the
 // distinction that lets a development server shorten the window without
 // touching any project's setting.
-func (r *SandboxReconciler) serverArchiveRetention() time.Duration {
-	if r.archiveRetention > 0 {
-		return r.archiveRetention
+func serverArchiveRetention(configured time.Duration) time.Duration {
+	if configured > 0 {
+		return configured
 	}
 	return DefaultArchiveRetention
 }
 
-// projectArchiveRetention resolves the retention that applies to one sandbox. A
-// project that has not set one follows the server default as it changes, rather
-// than having been frozen to whatever the default was when it was created.
-func (r *SandboxReconciler) projectArchiveRetention(ctx context.Context, projectID string) time.Duration {
-	project, err := r.store.GetProject(ctx, projectID)
+// projectArchiveRetention resolves the retention that applies to one project's
+// archived sandboxes, against the server default configured (zero when the
+// server set none). A project that has not set one follows the server default
+// as it changes, rather than having been frozen to whatever the default was
+// when it was created.
+//
+// It is the one resolution of the rule: the reconciler purges by it, and an
+// archive reports when it will (Service.DeleteSandbox), so what a person is
+// told and what happens cannot disagree.
+func projectArchiveRetention(ctx context.Context, st *store.Store, configured time.Duration, projectID string) time.Duration {
+	project, err := st.GetProject(ctx, projectID)
 	if err != nil || project == nil || project.ArchiveRetentionSeconds <= 0 {
-		return r.serverArchiveRetention()
+		return serverArchiveRetention(configured)
 	}
 	return time.Duration(project.ArchiveRetentionSeconds) * time.Second
 }
@@ -47,6 +54,18 @@ func (r *SandboxReconciler) projectArchiveRetention(ctx context.Context, project
 // extend it, and a deadline that was never persisted cannot be lost.
 func archiveDeadline(sb *model.Sandbox, retention time.Duration) time.Time {
 	return sb.StateChangedAt.Add(retention)
+}
+
+// archivePurgeAt is when a sandbox whose archive was just recorded is purged by
+// retention. One archived already keeps its deadline, since archiving it again
+// does not extend it (archiveDeadline). Any other is purged a retention after
+// its archive completes, when the reconcile stamps StateChangedAt, which can
+// only be later than now: retention from now is the earliest it can come.
+func archivePurgeAt(sb *model.Sandbox, retention time.Duration, now time.Time) time.Time {
+	if sb.State == model.SandboxStateArchived {
+		return archiveDeadline(sb, retention)
+	}
+	return now.Add(retention)
 }
 
 // archive converges a sandbox toward existing as data: the provider drops the
@@ -64,7 +83,7 @@ func (r *SandboxReconciler) archive(ctx context.Context, sandbox *model.Sandbox,
 		return reconcile.Result{}, nil
 	}
 
-	retention := r.projectArchiveRetention(ctx, sandbox.ProjectID)
+	retention := projectArchiveRetention(ctx, r.store, r.archiveRetention, sandbox.ProjectID)
 
 	if sandbox.State == model.SandboxStateArchived {
 		if !time.Now().Before(archiveDeadline(sandbox, retention)) {

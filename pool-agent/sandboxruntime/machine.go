@@ -1364,7 +1364,7 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 			return false, nil, fmt.Errorf("stop the agent on sandbox %s's machine before placing: %w", sandboxID, err)
 		}
 	}
-	if err := guest.CopyTo(ctx, "/", bootstrapTree(bootstrap, keypair)); err != nil {
+	if err := provisioner.Place(ctx, guest, "/", bootstrapTree(bootstrap, keypair)); err != nil {
 		return false, nil, fmt.Errorf("place sandbox %s's bootstrap: %w", sandboxID, err)
 	}
 	reader, writer := io.Pipe()
@@ -1377,7 +1377,7 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 	var result provisioner.Result
 	switch {
 	case moved || restarted:
-		if err := guest.CopyTo(ctx, "/", reader); err != nil {
+		if err := provisioner.Place(ctx, guest, "/", reader); err != nil {
 			return false, nil, fmt.Errorf("place sandbox %s's agent: %w", sandboxID, err)
 		}
 		if restarted {
@@ -1957,7 +1957,9 @@ func (r *MachineSandboxRuntime) ImportTree(context.Context, string, io.Reader) e
 
 // SyncKnownPools reaps nothing: a machine pool shares no host with another
 // pool.
-func (r *MachineSandboxRuntime) SyncKnownPools(context.Context, []string) error { return nil }
+func (r *MachineSandboxRuntime) SyncKnownPools(context.Context, []string, time.Time) error {
+	return nil
+}
 
 // ClearCache empties the caches of this pool: its proxy's response cache,
 // each running sandbox's own, which is on that sandbox's disk and which its

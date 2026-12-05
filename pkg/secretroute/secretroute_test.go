@@ -258,3 +258,109 @@ func TestFromLegacy(t *testing.T) {
 		}
 	}
 }
+
+// A URL typed where a route belongs is told that a route takes a host, not
+// read as hosts "https:" and a path with an empty segment.
+func TestParseRefusesAURL(t *testing.T) {
+	_, err := Parse("https://example.com/x")
+	if err == nil || strings.Contains(err.Error(), "empty segment") || !strings.Contains(err.Error(), "not a URL") {
+		t.Fatalf("Parse(URL) error = %v, want one saying a route takes a host, not a URL", err)
+	}
+}
+
+// The refusal shows the route the URL meant: no scheme, no query or
+// fragment, the methods kept. A host written as a URL through the API is
+// told the same, and shown its host.
+func TestURLRefusalShowsTheRoute(t *testing.T) {
+	for text, want := range map[string]string{
+		"https://example.com/x":                                           "example.com/x",
+		"http://Example.com/a/b?q=1#frag":                                 "example.com/a/b",
+		"GET,POST https://api.example.com":                                "GET,POST api.example.com",
+		"https://example.com/x=blocked":                                   "example.com/x=blocked",
+		"https://alice@example.com/x":                                     "example.com/x",
+		"https://example.com/x?a=b=blocked":                               "example.com/x=blocked",
+		"DELETE https://example.com/x = blocked":                          "DELETE example.com/x = blocked",
+		"POST https://api.github.com/graphql graphql=mutation:addComment": "POST api.github.com/graphql graphql=mutation:addComment",
+	} {
+		_, err := Parse(text)
+		if err == nil || !strings.Contains(err.Error(), "not a URL") || !strings.HasSuffix(err.Error(), fmt.Sprintf("%q", want)) {
+			t.Fatalf("Parse(%q) error = %v, want a not-a-URL refusal ending %q", text, err, want)
+		}
+		// What it suggests is a route, and no wider than what was typed.
+		if _, err := Parse(want); err != nil {
+			t.Fatalf("suggested %q does not parse: %v", want, err)
+		}
+	}
+	// A "://" inside a path is no scheme: the route is read, and refused, as
+	// the path it is.
+	if _, err := Parse("example.com/go/http://x"); err == nil || strings.Contains(err.Error(), "URL") {
+		t.Fatalf("Parse(path holding ://) error = %v, want the path's own refusal", err)
+	}
+	_, err := Normalize(Route{Hosts: []string{"https://example.com/x?y"}})
+	if err == nil || !strings.Contains(err.Error(), "is a URL") || !strings.HasSuffix(err.Error(), `"example.com"`) {
+		t.Fatalf("Normalize(host URL) error = %v, want a URL refusal naming \"example.com\"", err)
+	}
+}
+
+// Any method token stays a route method (ADR 26-12-02-140 §1): a method
+// outside the registry is stored and matched as written, and only reported,
+// in the route's order.
+func TestUnregisteredMethods(t *testing.T) {
+	for text, want := range map[string][]string{
+		"GETX example.com":                              {"GETX"},
+		"GET,POSTT example.com/a":                       {"POSTT"},
+		"PURGE,BAN,GET cdn.example.com":                 {"BAN", "PURGE"},
+		"PROPFIND,REPORT,MKCOL,QUERY dav.test":          nil,
+		"example.com":                                   nil,
+		"GET,POST,PUT,PATCH,DELETE,HEAD,OPTIONS x.test": nil,
+	} {
+		route, err := Parse(text)
+		if err != nil {
+			t.Fatalf("Parse(%q) error = %v, want any method token accepted", text, err)
+		}
+		if got := UnregisteredMethods(route); !reflect.DeepEqual(got, want) {
+			t.Fatalf("UnregisteredMethods(%q) = %v, want %v", text, got, want)
+		}
+	}
+	if got, err := Normalize(Route{Hosts: []string{"example.com"}, Methods: []string{"GETX"}}); err != nil || !reflect.DeepEqual(got.Methods, []string{"GETX"}) {
+		t.Fatalf("Normalize(methods GETX) = %+v, %v, want it kept", got, err)
+	}
+	if got := UnregisteredMethods(Route{Hosts: []string{"x.test"}, Methods: []string{"POSTT", "GETX", "POSTT"}}); !reflect.DeepEqual(got, []string{"POSTT", "GETX"}) {
+		t.Fatalf("UnregisteredMethods(unsorted) = %v, want the route's order, each once", got)
+	}
+}
+
+// The warning names each unregistered method and says the route still
+// stands; a route without one has none.
+func TestMethodWarning(t *testing.T) {
+	route, _ := Parse("GETX example.com")
+	if got, want := MethodWarning(route), "GETX is not a registered HTTP method; the route matches only requests that use it"; got != want {
+		t.Fatalf("MethodWarning(GETX) = %q, want %q", got, want)
+	}
+	route, _ = Parse("BAN,PURGE example.com")
+	if got, want := MethodWarning(route), "BAN and PURGE are not registered HTTP methods; the route matches only requests that use them"; got != want {
+		t.Fatalf("MethodWarning(BAN,PURGE) = %q, want %q", got, want)
+	}
+	route, _ = Parse("GET example.com")
+	if got := MethodWarning(route); got != "" {
+		t.Fatalf("MethodWarning(GET) = %q, want none", got)
+	}
+}
+
+// The registry list is upper case, sorted, unique, and holds the seven
+// common methods, so knownMethods is a subset of it.
+func TestRegisteredMethods(t *testing.T) {
+	for i, method := range registeredMethods {
+		if method != strings.ToUpper(method) || (i > 0 && registeredMethods[i-1] >= method) {
+			t.Fatalf("registeredMethods[%d] = %q: want upper case, sorted and unique", i, method)
+		}
+		if _, err := normalizeMethod(method); err != nil {
+			t.Fatalf("registered method %q does not normalize: %v", method, err)
+		}
+	}
+	for _, method := range knownMethods {
+		if !registeredMethod(method) {
+			t.Fatalf("known method %q is not in registeredMethods", method)
+		}
+	}
+}

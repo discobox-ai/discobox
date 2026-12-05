@@ -93,7 +93,7 @@ func (f *fakeSandboxService) GetSandbox(context.Context, string, string) (*model
 func (f *fakeSandboxService) UpdateSandbox(context.Context, string, string, services.UpdateSandboxBody) (*model.Sandbox, error) {
 	panic("not implemented")
 }
-func (f *fakeSandboxService) DeleteSandbox(context.Context, string, string) error {
+func (f *fakeSandboxService) DeleteSandbox(context.Context, string, string) (services.SandboxArchive, error) {
 	panic("not implemented")
 }
 func (f *fakeSandboxService) StartSandbox(context.Context, string, string, services.StartSandboxBody) (*model.Sandbox, error) {

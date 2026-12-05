@@ -391,7 +391,13 @@ route, and emptying them all on an edit clears them (ADR 26-10-02-924). The
 detail card lists each route as `allowed` or `blocked`, and says `nowhere` for
 a secret with none (ADR 26-10-27-880). A card's field lists routes one to a
 row (`routeRows`); routes said on one line — a list column, the banner — are
-joined by `; `, since a comma is part of a route.
+joined by `; `, since a comma is part of a route. A route naming a method the
+HTTP Method Registry does not (`secretroute.MethodWarning`) is kept and warned
+of, never refused (ADR 26-12-02-140): a route row's `note` puts the warning on
+the line under the card, in the warning color (`toneWarn`), the detail card
+under the route, and the approval card's route sections
+(`approvalRouteSection`) under the routes, so the person approving an agent's
+route or an edited one sees it.
 
 The **kind** is the one row an existing credential locks: a token and an oauth
 credential are stored and renewed differently, and the server has no answer for

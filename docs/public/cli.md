@@ -1157,7 +1157,9 @@ config, and secrets are kept, so "discobox admin box unarchive" brings it back
 with its work intact. Archived discoboxes are purged automatically once the
 retention runs out: the project's own if it set one, otherwise the server's
 default -- 24h, though a development server commonly sets a far shorter one.
-See "discobox admin project update --archive-retention".
+See "discobox admin project update --archive-retention". For each discobox it
+archives, this says on stderr when it will be purged and the command that
+restores it until then; stdout lists only the IDs archived.
 
 This takes discobox IDs. "discobox rm" is the same archive named the way you
 read it off "discobox ls", by name as well as by ID.
@@ -5158,6 +5160,8 @@ config, and secrets are kept, so "discobox admin box unarchive" brings it back
 with its work intact. Archived discoboxes are purged automatically once the
 retention runs out: the project's own if it set one, otherwise the server's
 default -- 24h, though a development server commonly sets a far shorter one.
+For each discobox it archives, rm says on stderr when it will be purged and the
+command that restores it until then; stdout lists only the IDs archived.
 
 To destroy a discobox and its data now, use "discobox admin box purge".
 

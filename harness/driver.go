@@ -56,14 +56,16 @@ const (
 // downloading its filesystem layers. There is no separate baked-in file —
 // image.json is only the build-time authoring source for the label.
 type Image struct {
-	SaveBack        *harnesscapture.Definition `json:"saveBack,omitempty"`
-	ID              string                     `json:"id"`
-	Name            string                     `json:"name"`
-	Description     string                     `json:"description,omitempty"`
-	RunCommand      []string                   `json:"runCommand"`
-	RelaunchCommand []string                   `json:"relaunchCommand,omitempty"`
-	Files           []File                     `json:"files,omitempty"`
-	Secrets         []Secret                   `json:"secrets,omitempty"`
+	SaveBack *harnesscapture.Definition `json:"saveBack,omitempty"`
+	ID       string                     `json:"id"`
+	Name     string                     `json:"name"`
+	// Presentation is how a client shows the harness: its description,
+	// vendor, icon, accent color and homepage, inline beside name.
+	Presentation
+	RunCommand      []string `json:"runCommand"`
+	RelaunchCommand []string `json:"relaunchCommand,omitempty"`
+	Files           []File   `json:"files,omitempty"`
+	Secrets         []Secret `json:"secrets,omitempty"`
 	// EgressHosts are the destinations the harness needs to work at all — its
 	// model API, chiefly — in the egress allow-entry form ("api.anthropic.com",
 	// "*.example.com"). They join the harness level's allow list of every
@@ -101,10 +103,9 @@ func (i *Image) UnmarshalJSON(data []byte) error {
 // Bundle is the harness bundle its manifest is read from and every box on it
 // applies (ADR 26-10-16-423 §2).
 type Definition struct {
-	ID          string
-	Name        string
-	Description string
-	Bundle      string
+	ID     string
+	Name   string
+	Bundle string
 }
 
 // File is a file to write into the harness's home directory when the harness is

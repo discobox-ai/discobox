@@ -4,8 +4,9 @@ The `shell` bundle: the login shell, and the end of the resolution chain. What
 every harness shares is in [`harness/DESIGN.md`](../DESIGN.md).
 
 - Its Dockerfile installs nothing (the platform already ships the shell) and
-  its `image.json` names only the platform API version it runs on: no identity
-  to declare beyond its reserved slug, no secrets, no save-back, and its env
+  its `image.json` names the platform API version it runs on and the
+  description a client shows for it: no identity to declare beyond its
+  reserved slug, no mark, no secrets, no save-back, and its env
   and volumes are the platform's layer. Its bundle carries no feature, only
   its label, and no `agent.conf`, so the agent version store leaves it alone.
 - The reserved slug is also what withholds the harness-run convention from it

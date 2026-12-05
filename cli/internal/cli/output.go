@@ -1357,11 +1357,20 @@ func formatBindingLimit(seconds int64) string {
 	return formatSeconds(seconds)
 }
 
+// formatSeconds spells a duration the way a flag takes one, without the zero
+// units time.Duration.String adds: 24h, not 24h0m0s.
 func formatSeconds(value int64) string {
 	if value <= 0 {
 		return ""
 	}
-	return (time.Duration(value) * time.Second).String()
+	s := (time.Duration(value) * time.Second).String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = strings.TrimSuffix(s, "0m")
+	}
+	return s
 }
 
 func formatRelativeTime(now, value time.Time) string {

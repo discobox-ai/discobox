@@ -452,6 +452,18 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   messages at the CLI boundary; a JSON escape becomes an active terminal control
   after decoding unless the decoded string is escaped again.
 
+## A response that gains a body
+
+- **Giving a body to a response that had none breaks this CLI against every
+  older server, and on a write it breaks after the write took effect.** The
+  regenerated decoder requires the new content type, and a server from before
+  the change answers with none, so the call fails although the server did what
+  it was asked. `explainUndecodable` explains only a *newer* server. Say so
+  where the change is decided (a `!` commit, the PR), the mirror of
+  `server/REVIEW.md`'s rule on removing a required field. Why: the archive's
+  DELETE gained its purge-time answer this way (#1549), and against an older
+  server `rm` reports a failed archive of a box it archived.
+
 ## Public CLI reference
 
 - Keep terminal help in a fenced text block when exporting Markdown: shell
