@@ -218,6 +218,9 @@ func (r *sandboxCore) settleSources(ctx context.Context, sb *Sandbox, req *worke
 	if err != nil || !ok || doc.SourcesDelivered() || sb.Status != StatusRunning {
 		return false, err
 	}
+	// Only a sandbox with a source left to settle reports checking one out: a
+	// box with none, or whose sources were settled before, is past the step.
+	r.publishSandboxPhase(ctx, sandboxID, PhaseMaterializingSource)
 	sources := sandboxSources(r.paths, req)
 	landed, err := r.pushedSourcesLanded(ctx, sandboxID, sources, resolveSandboxUser(r.paths, req))
 	if err != nil || !landed {
@@ -456,16 +459,27 @@ var ErrSourceStatesUnsupported = errors.New("the sandbox's image predates clonin
 // got. A clone of a large remote is minutes, and the phase published once
 // as the wait began would age out of what a client counts as current long
 // before it ends (#138).
-func (r *sandboxCore) awaitSourcesMaterialized(ctx context.Context, dial *Dialer, sandboxID string, sources []sandboxconfig.RuntimeSource, labels map[string]string) error {
+func (r *sandboxCore) awaitSourcesMaterialized(ctx context.Context, dial *Dialer, sandboxID string, sources []sandboxconfig.RuntimeSource, labels map[string]string) (err error) {
 	// The record is the last report and is never cleared, so the wait ends
-	// on the bare phase: a CLI that predates clone progress fails to decode a
+	// on a bare phase: a CLI that predates clone progress fails to decode a
 	// record carrying it (ADR 0118), and only a create still waiting should.
+	// A wait that settled every source ends on waiting_for_agent, not
+	// materializing_source: the source step is over, and a box still
+	// provisioning itself after it — fetching its bundles, say — is waiting
+	// on its own agent, which every CLI decodes and names as the box coming
+	// up (#1881). A new phase value would not do: an older CLI validates the
+	// record and refuses one outside its enum. A wait that failed, or ran out
+	// of time, stopped on a source, and its last phase says so.
 	// It is sent however the create's context ended, and bounded on its own so
 	// a control plane that stalls cannot hold the create's result.
 	defer func() {
 		final, cancel := context.WithTimeout(context.WithoutCancel(ctx), sourceFinalPhaseTimeout)
 		defer cancel()
-		r.publishSandboxPhase(final, sandboxID, PhaseMaterializingSource)
+		phase := PhaseWaitingForAgent
+		if err != nil {
+			phase = PhaseMaterializingSource
+		}
+		r.publishSandboxPhase(final, sandboxID, phase)
 	}()
 	ctx, cancel := context.WithTimeout(ctx, sourceSettleTimeout)
 	defer cancel()

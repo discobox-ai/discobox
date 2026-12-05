@@ -251,20 +251,115 @@ func TestAwaitSourcesMaterializedWaitsForEverySource(t *testing.T) {
 			t.Fatalf("report %d was never published", i)
 		}
 	}
-	// The wait ends on the bare phase, so the record it leaves carries no
-	// clone for a client that cannot decode one.
+	// The wait ends on a bare phase past the source step, so the record it
+	// leaves carries no clone for a client that cannot decode one, and does
+	// not say the sandbox is still checking a source out (#1881).
 	select {
 	case got := <-observed:
-		if got.Phase != PhaseMaterializingSource || got.Clone != nil {
-			t.Fatalf("last report = %+v (clone %+v), want the bare phase", got, got.Clone)
+		if got.Phase != PhaseWaitingForAgent || got.Clone != nil {
+			t.Fatalf("last report = %+v (clone %+v), want the bare waiting_for_agent", got, got.Clone)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("the wait did not end on the bare phase")
+		t.Fatal("the wait did not end on a bare phase")
 	}
 	select {
 	case got := <-observed:
 		t.Fatalf("published %+v after the wait ended", got)
 	default:
+	}
+}
+
+// A sandbox whose sources have settled — here it has none — and that is still
+// provisioning itself does not go on reporting that it is checking out a
+// source: the last phase it leaves says the source step is done.
+func TestAwaitSourcesMaterializedDoesNotEndOnMaterializingSource(t *testing.T) {
+	r := runtimeConfigTestRuntime(t)
+	observed, stop := watchProgress(t, r)
+	defer stop()
+	_, dial := newFakeSourcesAgent(t, r, "", []sourceState{})
+	if err := r.awaitSourcesMaterialized(context.Background(), dial, "sbx_1", nil, nil); err != nil {
+		t.Fatalf("await = %v", err)
+	}
+	var last *SandboxProgressObservation
+	for {
+		select {
+		case got := <-observed:
+			last = &got
+			continue
+		case <-time.After(time.Second):
+		}
+		break
+	}
+	if last == nil {
+		t.Fatal("the wait published no phase")
+	}
+	if last.Phase == PhaseMaterializingSource {
+		t.Fatalf("last phase = %q with no sources left to check out, want a phase past the source step", last.Phase)
+	}
+}
+
+// A create settling a sandbox with no source to check out — none at all, or
+// every one delivered before — reports no source step: the phase it leaves is
+// the boot's, so a box stuck provisioning itself afterwards is not shown
+// checking out a source (#1881).
+func TestSettleSourcesWithNothingToSettleReportsNoSourcePhase(t *testing.T) {
+	r := runtimeConfigTestRuntime(t)
+	observed, stop := watchProgress(t, r)
+	defer stop()
+	sb := &Sandbox{SandboxID: "sbx_1", Status: StatusRunning}
+	req := &workerapimodel.PoolSandboxCreateRequest{}
+	for _, sources := range [][]sandboxconfig.RuntimeSource{
+		nil,
+		{{Slug: "primary", Delivered: true}},
+	} {
+		if err := r.recordRuntimeConfig("sbx_1", func(doc *sandboxconfig.RuntimeConfig) {
+			doc.Sources = sources
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if rebuild, err := r.settleSources(context.Background(), sb, req); err != nil || rebuild {
+			t.Fatalf("settle with sources %+v = %v, %v, want nothing to do", sources, rebuild, err)
+		}
+		select {
+		case got := <-observed:
+			t.Fatalf("settling sources %+v published %+v", sources, got)
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+// A create settling a running sandbox with a source left to settle reports
+// checking it out before anything else, even when the source is a client's
+// that has not been pushed yet: that report is the only phase a parked box
+// shows, since it never reaches the wait that reports clone progress.
+func TestSettleSourcesWithASourceLeftReportsMaterializingSource(t *testing.T) {
+	r := runtimeConfigTestRuntime(t)
+	observed, stop := watchProgress(t, r)
+	defer stop()
+	if err := r.recordRuntimeConfig("sbx_1", func(doc *sandboxconfig.RuntimeConfig) {
+		doc.Sources = []sandboxconfig.RuntimeSource{{Slug: sandboxconfig.PrimarySourceSlug}}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	req := &workerapimodel.PoolSandboxCreateRequest{}
+	req.Config.Source = workerclient.NewOptGitSource(pushDeliveredSource(""))
+	sb := &Sandbox{SandboxID: "sbx_1", Status: StatusRunning}
+	// Nothing was pushed to its origin, so the sandbox parks.
+	if rebuild, err := r.settleSources(context.Background(), sb, req); err != nil || rebuild {
+		t.Fatalf("settle = %v, %v, want parked", rebuild, err)
+	}
+	select {
+	case got := <-observed:
+		if got.SandboxID != "sbx_1" || got.Phase != PhaseMaterializingSource || got.Clone != nil {
+			t.Fatalf("report = %+v (clone %+v), want the bare materializing_source", got, got.Clone)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("settling a source left to settle reported no phase")
+	}
+	select {
+	case got := <-observed:
+		t.Fatalf("published %+v after parking", got)
+	case <-time.After(200 * time.Millisecond):
 	}
 }
 
@@ -304,6 +399,8 @@ func TestSourceLabelNamesWhatIsCloned(t *testing.T) {
 // failure from before the wait woke the agent.
 func TestAwaitSourcesMaterializedGivesUpOnASourceThatKeepsFailing(t *testing.T) {
 	r := runtimeConfigTestRuntime(t)
+	observed, stop := watchProgress(t, r)
+	defer stop()
 	at := time.Now()
 	failed := func(n int) []sourceState {
 		return []sourceState{{Slug: "primary", State: "failed", Error: "fatal: repository not found", UpdatedAt: at.Add(time.Duration(n) * time.Second)}}
@@ -315,6 +412,21 @@ func TestAwaitSourcesMaterializedGivesUpOnASourceThatKeepsFailing(t *testing.T) 
 	}
 	if agent.reads != 4 {
 		t.Fatalf("gave up after %d reads, want the earlier failure and %d more", agent.reads, sourceFailureLimit)
+	}
+	// A wait that stopped on a source ends on the bare source phase: the
+	// source step is what failed, not the box coming up (#1881).
+	var last *SandboxProgressObservation
+	for {
+		select {
+		case got := <-observed:
+			last = &got
+			continue
+		case <-time.After(200 * time.Millisecond):
+		}
+		break
+	}
+	if last == nil || last.Phase != PhaseMaterializingSource || last.Clone != nil {
+		t.Fatalf("last report = %+v, want the bare materializing_source", last)
 	}
 }
 
