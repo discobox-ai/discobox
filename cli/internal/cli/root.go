@@ -143,12 +143,16 @@ func NewRootCommand() *cobra.Command {
 	return cmd
 }
 
+func init() {
+	// Preserve command registration order in help. Set Cobra's process-wide
+	// option before any goroutine can build or use a command tree.
+	cobra.EnableCommandSorting = false
+}
+
 // newRootCommand is NewRootCommand with the App it wired, so a test can ask the
 // app about the tree it is part of. The offline reference excludes user tools
 // so constructing it neither reads local declarations nor exports their text.
 func newRootCommand(includeUserTools bool) (*cobra.Command, *App) {
-	cobra.EnableCommandSorting = false
-
 	app := &App{autoStart: autoStartServerAuto}
 	var showVersion bool
 	name := commandName()
