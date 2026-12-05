@@ -6905,7 +6905,12 @@ type PoolSandboxOperationRequest struct {
 	// Admission epoch of an explicit start, or the wake epoch of a scheduled wake. The pool validates it
 	// with the control plane under its power lock before executing; omitted for actions.
 	StartEpoch OptInt64 `json:"startEpoch"`
-	Force      OptBool  `json:"force"`
+	// The time of the wake a scheduled wake's start was made for, as the control plane judged it due.
+	// When the start boots or thaws the sandbox, the pool tells the sandbox, which sets aside every wake
+	// due by it whatever its own clock says. Sent only to an agent that declared wakeStarts; omitted for
+	// every other start.
+	WakeAt OptDateTime `json:"wakeAt"`
+	Force  OptBool     `json:"force"`
 }
 
 // GetSchema returns the value of Schema.
@@ -6926,6 +6931,11 @@ func (s *PoolSandboxOperationRequest) GetSuspendId() OptString {
 // GetStartEpoch returns the value of StartEpoch.
 func (s *PoolSandboxOperationRequest) GetStartEpoch() OptInt64 {
 	return s.StartEpoch
+}
+
+// GetWakeAt returns the value of WakeAt.
+func (s *PoolSandboxOperationRequest) GetWakeAt() OptDateTime {
+	return s.WakeAt
 }
 
 // GetForce returns the value of Force.
@@ -6951,6 +6961,11 @@ func (s *PoolSandboxOperationRequest) SetSuspendId(val OptString) {
 // SetStartEpoch sets the value of StartEpoch.
 func (s *PoolSandboxOperationRequest) SetStartEpoch(val OptInt64) {
 	s.StartEpoch = val
+}
+
+// SetWakeAt sets the value of WakeAt.
+func (s *PoolSandboxOperationRequest) SetWakeAt(val OptDateTime) {
+	s.WakeAt = val
 }
 
 // SetForce sets the value of Force.

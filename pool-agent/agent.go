@@ -568,6 +568,7 @@ func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.R
 			SentinelWebSocket:    true,
 			SentinelFormPlaces:   true,
 			SecretMetadata:       true,
+			WakeStarts:           true,
 			FirstReport:          first,
 			Ready:                true,
 			Schedulable:          status.schedulable && len(poolhealth.Unhealthy(healthConditions)) == 0,

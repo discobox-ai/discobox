@@ -28,8 +28,10 @@ type powerProvider struct {
 	suspendErr error
 	// startErr is what Start answers with; a start that errs is not counted.
 	startErr error
-	// startEpochs records the epoch each start was fenced on, nil unfenced.
+	// startEpochs records the epoch each start was fenced on, nil unfenced,
+	// and startWakes the wake each named, nil for none.
 	startEpochs []*int64
+	startWakes  []*time.Time
 	// blockStart holds a start until its context ends, as one in flight
 	// when the server stops is.
 	blockStart bool
@@ -66,6 +68,7 @@ func (p *powerProvider) Suspend(_ context.Context, _ sandbox.SandboxRef, state [
 
 func (p *powerProvider) Start(ctx context.Context, ref sandbox.SandboxRef, _ []byte) ([]byte, error) {
 	p.startEpochs = append(p.startEpochs, ref.StartEpoch)
+	p.startWakes = append(p.startWakes, ref.WakeAt)
 	if p.duringStart != nil {
 		p.duringStart()
 	}
@@ -852,5 +855,20 @@ func TestAPersonsStopClearsThePowerDown(t *testing.T) {
 	}
 	if len(events) != 1 || strings.Contains(string(events[0].Data), "powerDownReason") {
 		t.Fatalf("latest events = %+v, want no power-down reason after the person's stop", events)
+	}
+}
+
+// The wake's start names the wake it was made for, as the row recorded it, so
+// a sandbox whose clock runs behind the control plane's sets it aside all the
+// same (ADR 26-12-05-903 §1).
+func TestTheWakeStartNamesItsWake(t *testing.T) {
+	f := newPowerFixture(t)
+	f.sleptWithDueWake(t)
+	want := *f.load(t).WakeAt
+	if _, err := f.reconciler.Reconcile(context.Background(), f.id); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.provider.startWakes) != 1 || f.provider.startWakes[0] == nil || !f.provider.startWakes[0].Equal(want) {
+		t.Fatalf("the wake's start named %v, want %s", f.provider.startWakes, want)
 	}
 }

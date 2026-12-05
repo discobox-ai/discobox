@@ -106,7 +106,7 @@ func TestABootRestatesItsPhaseUntilItEnds(t *testing.T) {
 	defer stopWatching()
 
 	boot := runtime.beginBoot("sbx_1")
-	go func() { _ = runtime.finishBoot(context.Background(), "sbx_1", boot) }()
+	go func() { _ = runtime.finishBoot(context.Background(), "sbx_1", boot, time.Time{}) }()
 	for i := range 3 {
 		select {
 		case got := <-observed:
@@ -161,7 +161,7 @@ func TestABootRestatesThroughAPassThatBlocks(t *testing.T) {
 	defer stopWatching()
 
 	boot := runtime.beginBoot("sbx_1")
-	go func() { _ = runtime.finishBoot(context.Background(), "sbx_1", boot) }()
+	go func() { _ = runtime.finishBoot(context.Background(), "sbx_1", boot, time.Time{}) }()
 	for i := range 3 {
 		select {
 		case got := <-observed:

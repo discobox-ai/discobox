@@ -3,10 +3,12 @@ package server
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,27 +61,41 @@ func TestAutostopConfirmIsThePoolsAlone(t *testing.T) {
 	}
 }
 
-// The resumed route moves the sandbox's wakes, so it is the pool's alone on the
-// same scope as the confirmation (ADR 26-10-16-420 §4).
-func TestAutostopResumedIsThePoolsAlone(t *testing.T) {
+// The resumed and woken routes move the sandbox's wakes, so they are the
+// pool's alone on the same scope as the confirmation (ADR 26-10-16-420 §4,
+// ADR 26-12-05-903 §3). A resumed call may name the wake or carry no body.
+func TestAutostopResumedAndWokenAreThePoolsAlone(t *testing.T) {
 	router, token, poolToken := runtimeConfigRouterWithPool(t)
-	serve := func(tok string) *httptest.ResponseRecorder {
-		req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/projects/project-1/sandboxes/sandbox-1/autostop/resumed", nil)
-		req.Header.Set("Authorization", "Bearer "+tok)
-		resp := httptest.NewRecorder()
-		router.ServeHTTP(resp, req)
-		return resp
-	}
-	if resp := serve(poolToken("worker-1", ScopeAutostopConfirm)); resp.Code != http.StatusOK {
-		t.Fatalf("resumed with the pool's token = %d %s, want 200", resp.Code, resp.Body.String())
-	}
-	for name, tok := range map[string]string{
-		"a control-plane wildcard":        token("*"),
-		"the pool's runtime-config scope": poolToken("worker-1", ScopeRuntimeConfig),
-		"another pool":                    poolToken("worker-2", ScopeAutostopConfirm),
+	for _, call := range []struct{ route, body string }{
+		{"resumed", ""},
+		{"resumed", `{"wakeAt":"2026-12-05T12:00:00Z"}`},
+		{"woken", `{"wakeAt":"2026-12-05T12:00:00Z"}`},
 	} {
-		if resp := serve(tok); resp.Code != http.StatusForbidden && resp.Code != http.StatusUnauthorized {
-			t.Errorf("resumed with %s = %d, want refused", name, resp.Code)
+		serve := func(tok string) *httptest.ResponseRecorder {
+			var body io.Reader
+			if call.body != "" {
+				body = strings.NewReader(call.body)
+			}
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/projects/project-1/sandboxes/sandbox-1/autostop/"+call.route, body)
+			if call.body != "" {
+				req.Header.Set("Content-Type", "application/json")
+			}
+			req.Header.Set("Authorization", "Bearer "+tok)
+			resp := httptest.NewRecorder()
+			router.ServeHTTP(resp, req)
+			return resp
+		}
+		if resp := serve(poolToken("worker-1", ScopeAutostopConfirm)); resp.Code != http.StatusOK {
+			t.Fatalf("%s %s with the pool's token = %d %s, want 200", call.route, call.body, resp.Code, resp.Body.String())
+		}
+		for name, tok := range map[string]string{
+			"a control-plane wildcard":        token("*"),
+			"the pool's runtime-config scope": poolToken("worker-1", ScopeRuntimeConfig),
+			"another pool":                    poolToken("worker-2", ScopeAutostopConfirm),
+		} {
+			if resp := serve(tok); resp.Code != http.StatusForbidden && resp.Code != http.StatusUnauthorized {
+				t.Errorf("%s with %s = %d, want refused", call.route, name, resp.Code)
+			}
 		}
 	}
 }

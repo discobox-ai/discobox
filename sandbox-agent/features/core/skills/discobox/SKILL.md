@@ -416,7 +416,9 @@ discobox-power status                                           # leases, sleep,
   paths of the wakes that fell due and the notes kept for this start — moved
   to `~/.discobox/wake/.done/`, one per line, notes still in them. Whether the
   harness turns that into a turn is the harness's business. If you wake with
-  no prompt, read them.
+  no prompt, read them. Rarely, when the box's clock runs behind discobox's,
+  the wake that started the box reaches your harness only at the next start,
+  as a note in `~/.discobox/wake/.next/`.
 - **A person explicitly stopping, starting (`discobox start`) or archiving
   the box cancels the scheduled start.** They decide. Your wake file stays where it is — `wake ls` still
   lists it — and is scheduled again the next time the box powers down; it is

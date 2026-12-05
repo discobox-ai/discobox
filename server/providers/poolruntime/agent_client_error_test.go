@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	poolclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
 	poolapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
@@ -267,5 +268,57 @@ func TestPlainAgentStartupRefusalIsPoolUnavailability(t *testing.T) {
 	err := mapPoolClientError(&unexpectedPoolAgentResponse{StatusCode: http.StatusServiceUnavailable, Body: "the pool agent is starting"})
 	if !errors.Is(err, sandbox.ErrPoolNotReachable) {
 		t.Fatal(err)
+	}
+}
+
+// A scheduled wake's start names the wake's time to a pool whose agent
+// declared it takes it, and to no other: an older agent's decoder refuses the
+// field (ADR 26-12-05-903 §1).
+func TestAWakeStartNamesTheWakeOnlyToAnAgentThatTakesIt(t *testing.T) {
+	for _, takes := range []bool{true, false} {
+		ctx := context.Background()
+		runtimeProvider := newTestRuntimeProvider(t, "project-1", "pool-1")
+		pool := activePool("pool-1")
+		pool.WakeStarts = takes
+		provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: pool, schedulable: true}, nil)
+		var body atomic.Value
+		agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasSuffix(r.URL.Path, "/start-admitted") {
+				http.NotFound(w, r)
+				return
+			}
+			data, _ := io.ReadAll(r.Body)
+			body.Store(string(data))
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"sandboxId":"sandbox-1"}`)
+		}))
+		runtimeProvider.baseURL, runtimeProvider.client = agent.URL, agent.Client()
+		epoch := int64(3)
+		wakeAt := time.Date(2026, 12, 5, 12, 0, 0, 0, time.FixedZone("x", 3600))
+		ref := sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1", StartEpoch: &epoch, WakeAt: &wakeAt}
+		state := poolRuntimeState(t, &sandbox.Sandbox{SandboxID: "sandbox-1", Metadata: map[string]string{"pool_id": "pool-1"}})
+		if _, err := provider.Start(ctx, ref, state); err != nil {
+			agent.Close()
+			t.Fatalf("takes=%v: %v", takes, err)
+		}
+		agent.Close()
+		sent, _ := body.Load().(string)
+		var decoded struct {
+			StartEpoch *int64     `json:"startEpoch"`
+			WakeAt     *time.Time `json:"wakeAt"`
+		}
+		if err := json.Unmarshal([]byte(sent), &decoded); err != nil {
+			t.Fatalf("takes=%v: decode %q: %v", takes, sent, err)
+		}
+		if decoded.StartEpoch == nil || *decoded.StartEpoch != epoch {
+			t.Fatalf("takes=%v: sent %s, want startEpoch %d", takes, sent, epoch)
+		}
+		switch {
+		case takes && (decoded.WakeAt == nil || !decoded.WakeAt.Equal(wakeAt)):
+			t.Fatalf("sent %s to an agent that takes the wake's time, want wakeAt %s", sent, wakeAt.UTC())
+		case !takes && decoded.WakeAt != nil:
+			t.Fatalf("sent %s to an agent that does not take the wake's time, want no wakeAt", sent)
+		}
 	}
 }

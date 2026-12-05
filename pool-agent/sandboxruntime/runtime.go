@@ -678,7 +678,7 @@ func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapi
 				if err := r.stopLocked(ctx, sandboxID); err != nil {
 					return nil, err
 				}
-				if err := r.startLocked(ctx, sandboxID); err != nil {
+				if err := r.startLocked(ctx, sandboxID, time.Time{}); err != nil {
 					return nil, err
 				}
 				return r.observedSandbox(ctx, sandboxID)
@@ -896,7 +896,7 @@ func (r *DockerSandboxRuntime) buildSandboxContainer(ctx context.Context, sandbo
 	// sandbox agent's own boot, which reports on no channel this one owns
 	// (ADR 0060).
 	r.publishSandboxPhase(ctx, sandboxID, PhaseWaitingForAgent)
-	if err := r.finishBoot(ctx, sandboxID, boot); err != nil {
+	if err := r.finishBoot(ctx, sandboxID, boot, time.Time{}); err != nil {
 		return nil, false, err
 	}
 	// The sandbox clones its sources now that its agent has the document
