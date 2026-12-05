@@ -52,7 +52,8 @@ type Service struct {
 
 // SecretHolders marks the sentinel delivery of discoboxes for reconcile,
 // inside the caller's transaction, so what a change gives or takes away
-// reaches each of them (ADR 26-10-27-880 §2). The sandbox service is one; it
+// reaches each of them (ADR 26-10-27-880 §2), and so an answer reaches the
+// discobox that asked. The sandbox service is one; it
 // is set after construction because it is built from this service.
 type SecretHolders interface {
 	// MarkSecretHoldersDirtyTx marks every discobox holding a secret, in the
@@ -61,6 +62,10 @@ type SecretHolders interface {
 	// MarkBindingHoldersDirtyTx marks every discobox the bindings' targets
 	// cover, in the transaction that made, changed or removed them.
 	MarkBindingHoldersDirtyTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB, projectID string, bindings []model.SecretBinding) error
+	// MarkRequestAnsweredTx marks the discobox that made a request, in the
+	// transaction that answers it, so one that went down waiting on the
+	// answer is started again (ADR 26-12-02-054 §4).
+	MarkRequestAnsweredTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB, projectID, sandboxID string) error
 }
 
 func NewService(store *store.Store) *Service {
@@ -755,12 +760,24 @@ func (s *Service) commitApproval(ctx context.Context, a *approvalWrite) error {
 		req.DecidedBy = a.actor
 		decidedAt := time.Now().UTC()
 		req.DecidedAt = &decidedAt
-		return txStore.UpdateSecretRequestIfPending(ctx, req)
+		if err := txStore.UpdateSecretRequestIfPending(ctx, req); err != nil {
+			return err
+		}
+		return s.markAnsweredTx(ctx, txStore, txDB, projectID, req.SandboxID)
 	})
 	if errors.Is(err, store.ErrGenerationConflict) {
 		return apperrors.NewStatusError(http.StatusConflict, "secret request status changed concurrently; refresh and try again")
 	}
 	return err
+}
+
+// markAnsweredTx marks the discobox that made a request, in the transaction
+// that answers it (SecretHolders.MarkRequestAnsweredTx).
+func (s *Service) markAnsweredTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB, projectID, sandboxID string) error {
+	if s.holders == nil {
+		return nil
+	}
+	return s.holders.MarkRequestAnsweredTx(ctx, txStore, txDB, projectID, sandboxID)
 }
 
 // approvalGrant snapshots the independent authorization lists, never the value.

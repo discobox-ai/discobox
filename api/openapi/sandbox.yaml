@@ -417,6 +417,9 @@ components:
             additionalProperties: false
             description: The sandbox's own idle-stop policy, as it sees the sandbox at observedAt. Until its pool hands its power to the control plane the sandbox powers itself off once nothing has happened in it for the idle timeout; after, it reports idle, sleep and its next wake and the control plane powers it (ADR 26-10-16-337). The next sandbox-directed request starts it again. Every string in it is text the sandbox chose.
             properties:
+                blocked:
+                    description: Present once the pool has handed the sandbox's power to the control plane, and true when the sandbox is idle (idle is true) and waiting on a person - its primary terminal's program reports blocked, or a wait for a credential or trust request's answer is in flight in it. The control plane powers it down as blocked after fresh confirmation, frozen where its pool can, and answering the request starts it again.
+                    type: boolean
                 controlPlanePower:
                     description: Always true from a sandbox agent that can hand its power to the control plane - report idle, sleep and wake rather than power itself off. The pool hands it over only to a sandbox that says so (ADR 26-10-16-337 §8).
                     type: boolean
@@ -1113,11 +1116,12 @@ components:
             description: Which power-down the pool is about to carry out, for the sandbox to confirm against what it sees now.
             properties:
                 reason:
-                    description: idle when the sandbox reported itself idle; sleep when it reported an eligible sleep request; exit when it reported its primary terminal's shell has exited.
+                    description: idle when the sandbox reported itself idle; sleep when it reported an eligible sleep request; exit when it reported its primary terminal's shell has exited; blocked when it reported itself idle while waiting on a person.
                     enum:
                         - idle
                         - sleep
                         - exit
+                        - blocked
                     type: string
             required:
                 - reason

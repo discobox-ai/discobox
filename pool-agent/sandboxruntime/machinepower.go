@@ -113,11 +113,11 @@ func (r *MachineSandboxRuntime) SuspendSandbox(ctx context.Context, sandboxID st
 }
 
 // PowerDownSandbox carries out a power-down the sandbox confirms under the
-// power lock (ADR 26-10-16-337 §5). A confirmed sleep freezes the machine
-// where its driver can (ADR 26-11-21-395 §3), and stops it where the driver
-// cannot or the freeze fails, as a container is stopped when its pause fails:
-// the agent asked to go down, and a stop is the power-down every runtime has.
-// An idle or an exit stops it.
+// power lock (ADR 26-10-16-337 §5). A confirmed sleep or blocked freezes the
+// machine where its driver can (ADR 26-11-21-395 §3, ADR 26-12-02-054 §3), and
+// stops it where the driver cannot or the freeze fails, as a container is
+// stopped when its pause fails: the sandbox asked to go down, and a stop is
+// the power-down every runtime has. An idle or an exit stops it.
 func (r *MachineSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID string, reason PowerDownReason) (Wake, error) {
 	unlock, err := r.lockPower(ctx, sandboxID)
 	if err != nil {
@@ -139,12 +139,12 @@ func (r *MachineSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID 
 		return Wake{}, err
 	}
 	slog.Default().Info("powering sandbox down on its own request", "sandboxId", sandboxID, "reason", reason, "wakeAt", wake.At)
-	if reason == PowerDownSleep && r.engine.Driver.Capabilities().Pause {
+	if reason.Freezes() && r.engine.Driver.Capabilities().Pause {
 		err := r.freezeLocked(ctx, sandboxID)
 		if err == nil {
 			return wake, nil
 		}
-		slog.Default().Warn("could not freeze a sleeping sandbox's machine; stopping it", "sandboxId", sandboxID, "error", err)
+		slog.Default().Warn("could not freeze a sandbox's machine; stopping it", "sandboxId", sandboxID, "reason", reason, "error", err)
 	}
 	if err := r.stopLocked(ctx, sandboxID); err != nil {
 		return Wake{}, err

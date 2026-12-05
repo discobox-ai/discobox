@@ -317,6 +317,8 @@ func powerDownSentence(sandbox apimodel.Sandbox) string {
 		return "put to sleep"
 	case "exit":
 		return "stopped: shell exited"
+	case "blocked":
+		return "down: waiting on you"
 	}
 	return ""
 }
@@ -331,6 +333,8 @@ func powerDownWord[S ~string](reason S) string {
 		return "asleep"
 	case "exit":
 		return "shell exited"
+	case "blocked":
+		return "waiting on you"
 	}
 	return ""
 }

@@ -10413,6 +10413,8 @@ func (s *PoolSandboxPowerDownRequestReason) Decode(d *jx.Decoder) error {
 		*s = PoolSandboxPowerDownRequestReasonSleep
 	case PoolSandboxPowerDownRequestReasonExit:
 		*s = PoolSandboxPowerDownRequestReasonExit
+	case PoolSandboxPowerDownRequestReasonBlocked:
+		*s = PoolSandboxPowerDownRequestReasonBlocked
 	default:
 		*s = PoolSandboxPowerDownRequestReason(v)
 	}

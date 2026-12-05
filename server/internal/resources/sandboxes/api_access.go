@@ -5,10 +5,13 @@ import (
 	"net/http"
 	"strings"
 
+	"gorm.io/gorm"
+
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/services"
+	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
 func (s *Service) CreateAPIAccessRequest(ctx context.Context, projectID string, input services.CreateAPIAccessRequestBody) (*model.APIAccessRequest, error) {
@@ -47,6 +50,13 @@ func (s *Service) DecideAPIAccessRequest(ctx context.Context, projectID, request
 	if !ok || p.Type != auth.PrincipalTypeUser {
 		return nil, apperrors.NewStatusError(http.StatusForbidden, "only a person may answer API access requests")
 	}
-	req, err := s.store.DecideAPIAccessRequest(ctx, projectID, requestID, p.UserID, approve)
+	var req *model.APIAccessRequest
+	err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		var err error
+		if req, err = txStore.DecideAPIAccessRequest(ctx, projectID, requestID, p.UserID, approve); err != nil {
+			return err
+		}
+		return s.MarkRequestAnsweredTx(ctx, txStore, txDB, projectID, req.RequesterSandboxID)
+	})
 	return req, apperrors.NotFound(err, "API access request not found")
 }
