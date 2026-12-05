@@ -274,8 +274,8 @@ func sandboxAwaitingSource(sandbox apimodel.Sandbox) bool {
 // is what the server refuses an action into it on. That is its desired state,
 // not the state it is displayed in: one whose unarchive is recorded but not yet
 // carried out still displays archived and takes a push, and one whose archive
-// failed displays error and is refused. `discobox push` and the automatic push
-// both decide by it.
+// failed displays error and is refused. `discobox push`, the automatic push
+// and `discobox attach` all decide by it.
 func sandboxArchived(sandbox apimodel.Sandbox) bool {
 	return sandbox.Runtime.DesiredState == apiclientgen.SandboxRuntimeDesiredStateArchived
 }
