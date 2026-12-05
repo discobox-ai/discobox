@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/ansi"
+	"github.com/discobox-ai/discobox/pkg/secretroute"
 )
 
 // Dismissing a band shows what was queued behind it, not an empty header: the
@@ -201,15 +202,15 @@ func TestTheLeaderKeyDismissesTheBand(t *testing.T) {
 	})
 }
 
-// The refusal's key, pressed in the pane, opens its remedy: for a harness's
-// shared login, the dialog saying to sign in again in the box.
+// The refusal's key, pressed in the pane, opens its remedy: the refused
+// secret's card.
 func TestTheRefusalKeyOpensItsRemedyFromAPane(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		boxes := testSandboxes()
-		boxes[0].HarnessID = harnessRejection().HarnessConfigID
 		ds := newFakeSource(boxes...)
-		ds.rejections = []SecretRejection{harnessRejection()}
+		ds.rejections = []SecretRejection{secretRejection()}
+		ds.projectSecrets = []Secret{{ID: "sec_gh", Name: "GitHub token", Type: "token", Routes: []secretroute.Route{{Hosts: []string{"api.github.com"}}}}}
 		d, m, _ := openWorkspace(t, ds, "enter")
 		d.wait("the refusal band", func() bool { return m.bannerShowing() == bannerRejected })
 		d.key("ctrl+a")

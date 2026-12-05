@@ -45,6 +45,9 @@
             "host": "api.anthropic.com",
             "paths": [
               "/v1/messages"
+            ],
+            "statuses": [
+              403
             ]
           }
         ],
@@ -66,6 +69,9 @@
             "host": "api.anthropic.com",
             "paths": [
               "/v1/messages"
+            ],
+            "statuses": [
+              403
             ]
           }
         ],

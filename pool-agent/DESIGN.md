@@ -2719,7 +2719,8 @@ flowchart LR
   credential broker answers the sandbox "unavailable" for the same two cases
   ([ADR 26-11-17-078](../docs/adr/26-11-17-078-a-control-plane-401-is-about-the-pool-and-is-transient.md)).
 - The same resolver reports back what an upstream made of a credential it
-  handed over: a `401` the proxy's retry could not save, and the clearance when
+  handed over: a `401`, or a status the harness declared refuses its login
+  there, that the proxy's retry could not save, and the clearance when
   one starts working again
   ([ADR 0132](../docs/adr/0132-a-credential-rejected-after-its-retry-is-recorded-against-its-secret.md)).
   A rejection names the sentinel and goes to

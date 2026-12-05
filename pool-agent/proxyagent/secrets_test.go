@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -63,7 +64,7 @@ func TestResolverApproved(t *testing.T) {
 		// Spelled as the server's resolve-sandbox-secret answer spells it, not
 		// with this package's own struct, so a wrong field name shows here.
 		exp := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
-		_, _ = w.Write([]byte(`{"status":"approved","value":"real-secret","expiresAt":"` + exp + `","secretId":"sec_1","reportScope":[{"host":"api.example.com","paths":["/v1/messages"]}]}`))
+		_, _ = w.Write([]byte(`{"status":"approved","value":"real-secret","expiresAt":"` + exp + `","secretId":"sec_1","reportScope":[{"host":"api.example.com","paths":["/v1/messages"],"statuses":[403]}]}`))
 	}))
 	defer srv.Close()
 
@@ -82,6 +83,10 @@ func TestResolverApproved(t *testing.T) {
 	// reports to (ADR 26-10-13-595).
 	if !res.ReportScope.Covers("api.example.com", "/v1/messages/count_tokens") || res.ReportScope.Covers("api.example.com", "/v1/code/runners") {
 		t.Fatalf("report scope = %#v, want /v1/messages on api.example.com and nothing else", res.ReportScope)
+	}
+	// And the statuses besides 401 that refuse it there (ADR 26-12-01-379).
+	if got := res.ReportScope.Statuses("api.example.com", "/v1/messages"); !slices.Equal(got, []int{403}) {
+		t.Fatalf("refusing statuses = %v, want [403]", got)
 	}
 	// The secret the value is, which the proxy records on the request
 	// (ADR 26-10-01-240).

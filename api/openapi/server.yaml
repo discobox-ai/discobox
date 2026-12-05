@@ -5137,6 +5137,11 @@ components:
                     items:
                         type: string
                     type: array
+                statuses:
+                    description: HTTP statuses besides 401 that mean the upstream refused the credential on a request this rule covers. A 401 always does and is never listed. Empty is a 401 alone.
+                    items:
+                        type: integer
+                    type: array
             required:
                 - host
             type: object

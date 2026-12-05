@@ -79,6 +79,10 @@ type ReportRule struct {
 	// "/v1/messages" and "/v1/messages/batches", never "/v1/messagesX". Empty
 	// is every path on the host.
 	Paths []string
+	// Statuses are the statuses besides 401 that mean the upstream refused
+	// the credential on a request this rule covers (ADR 26-12-01-379 §1). A
+	// 401 always does; empty is only a 401.
+	Statuses []int
 }
 
 // ReportScope is the set of requests whose refusal or acceptance says something
@@ -93,20 +97,31 @@ func (s ReportScope) Covers(host, path string) bool {
 	if len(s) == 0 {
 		return true
 	}
+	return slices.ContainsFunc(s, func(rule ReportRule) bool { return rule.covers(host, path) })
+}
+
+// Statuses is the statuses besides 401 that refuse a credential on a request
+// to host and path: those every rule covering it declares, sorted, nil when
+// none does (ADR 26-12-01-379 §2).
+func (s ReportScope) Statuses(host, path string) []int {
+	var out []int
 	for _, rule := range s {
-		if !hostscope.Covers(rule.Host, host) {
-			continue
-		}
-		if len(rule.Paths) == 0 {
-			return true
-		}
-		for _, prefix := range rule.Paths {
-			if pathUnder(prefix, path) {
-				return true
-			}
+		if rule.covers(host, path) {
+			out = append(out, rule.Statuses...)
 		}
 	}
-	return false
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// covers reports whether a request to host and path is one this rule names:
+// the one match both Covers and Statuses read, so the two cannot disagree on
+// which requests a rule is about.
+func (r ReportRule) covers(host, path string) bool {
+	if !hostscope.Covers(r.Host, host) {
+		return false
+	}
+	return len(r.Paths) == 0 || slices.ContainsFunc(r.Paths, func(prefix string) bool { return pathUnder(prefix, path) })
 }
 
 // pathUnder reports whether path is prefix or lies beneath it, where beneath
@@ -557,11 +572,11 @@ type Result struct {
 	// reported for these and for no others. Apply fills it; ApplyPrevious does
 	// not, since a retry goes to the URL the first attempt was reported for.
 	Reportable []string
-	// Declared is the subset of Reportable whose resolver named a report
-	// scope, and one that covers this request: a request the harness itself
-	// says answers for its login. Only a refusal of one of these is retried
-	// whatever status the upstream used to say so.
-	Declared []string
+	// Refusing is, for each sentinel of Reportable whose report scope
+	// declares them on this request, the statuses besides 401 that mean the
+	// upstream refused it (ReportScope.Statuses, ADR 26-12-01-379 §2). A
+	// sentinel it does not name is refused by a 401 alone.
+	Refusing map[string][]int
 	// Generations is the value generation each substituted sentinel's value
 	// was (ResolveResult.Generation), keyed by sentinel; a sentinel whose
 	// resolver did not say has none.
@@ -667,7 +682,6 @@ func (s *Swapper) Apply(ctx context.Context, req *http.Request, clientID string,
 	dedupe(&res.SecretIDs)
 	dedupe(&res.Sentinels)
 	dedupe(&res.Reportable)
-	dedupe(&res.Declared)
 	return res
 }
 
@@ -1003,8 +1017,11 @@ func noteSentinel(res *Result, sentinel string, scope ReportScope, generation st
 	res.Sentinels = append(res.Sentinels, sentinel)
 	if scope.Covers(at.host, at.path) {
 		res.Reportable = append(res.Reportable, sentinel)
-		if len(scope) > 0 {
-			res.Declared = append(res.Declared, sentinel)
+		if statuses := scope.Statuses(at.host, at.path); len(statuses) > 0 {
+			if res.Refusing == nil {
+				res.Refusing = map[string][]int{}
+			}
+			res.Refusing[sentinel] = statuses
 		}
 	}
 	if generation != "" {
