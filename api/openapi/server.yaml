@@ -3302,11 +3302,11 @@ components:
                     format: date-time
                     type: string
                 createdAt:
-                    description: Creation timestamp
+                    description: When the job's current wait began. Later marks of the same resource keep it, so for a pending or backoff job it is how long the resource has gone unreconciled; for a scheduled job it is when its timer was armed.
                     format: date-time
                     type: string
                 updatedAt:
-                    description: Last update timestamp
+                    description: When the resource was last marked for reconciling.
                     format: date-time
                     type: string
             required:

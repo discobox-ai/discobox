@@ -170,7 +170,7 @@ func jobFromMark(mark reconcile.DirtyResource) model.Job {
 		ResourceType: mark.ResourceType,
 		ResourceID:   resourceID,
 		ScheduledAt:  mark.NotBefore,
-		CreatedAt:    mark.MarkedAt,
+		CreatedAt:    mark.CreatedAt,
 		UpdatedAt:    mark.MarkedAt,
 	}
 }

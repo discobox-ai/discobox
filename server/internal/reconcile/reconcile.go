@@ -232,7 +232,12 @@ type DirtyResource struct {
 	// success. Set exactly when Attempts > 0.
 	LastError *string
 	ClaimedBy *string
-	MarkedAt  time.Time
+	// MarkedAt is the latest mark; every re-mark moves it.
+	MarkedAt time.Time
+	// CreatedAt is when the row's current wait began: its first mark since it
+	// last settled, which re-marks keep, or the moment a run re-armed it as a
+	// requeue timer.
+	CreatedAt time.Time
 }
 
 // ListDirty returns the current dirty set (optionally filtered by resource
@@ -256,6 +261,7 @@ func (e *Engine) ListDirty(ctx context.Context, resourceType ...string) ([]Dirty
 			LastError:    r.LastError,
 			ClaimedBy:    r.ClaimedBy,
 			MarkedAt:     r.MarkedAt,
+			CreatedAt:    r.CreatedAt,
 		})
 	}
 	return out, nil

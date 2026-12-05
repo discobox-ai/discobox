@@ -217,6 +217,34 @@ func TestMarksCoalesce(t *testing.T) {
 	}
 }
 
+// A re-mark moves marked_at and keeps created_at: the row's age is how long
+// the resource has waited since its first mark, which the jobs API serves as
+// a job's createdAt.
+func TestRemarkKeepsCreatedAt(t *testing.T) {
+	e, _ := testEngine(t)
+	ctx := context.Background()
+	before := time.Now()
+	if err := e.MarkDirty(ctx, "sandbox", "sb-1"); err != nil {
+		t.Fatal(err)
+	}
+	firstMarked := time.Now()
+	time.Sleep(50 * time.Millisecond)
+	if err := e.MarkDirty(ctx, "sandbox", "sb-1"); err != nil {
+		t.Fatal(err)
+	}
+	marks, err := e.ListDirty(ctx)
+	if err != nil || len(marks) != 1 {
+		t.Fatalf("ListDirty = %v, %v; want one mark", marks, err)
+	}
+	m := marks[0]
+	if m.CreatedAt.Before(before) || m.CreatedAt.After(firstMarked) {
+		t.Fatalf("createdAt = %v, want the first mark, in [%v, %v]", m.CreatedAt, before, firstMarked)
+	}
+	if !m.MarkedAt.After(firstMarked) {
+		t.Fatalf("markedAt = %v, want the re-mark after %v", m.MarkedAt, firstMarked)
+	}
+}
+
 func TestRemarkDuringRunTriggersRerun(t *testing.T) {
 	e, db := testEngine(t)
 	r := &fakeReconciler{block: make(chan struct{})}
@@ -461,11 +489,13 @@ func TestRequeueAtKeepsRowAndArmsIt(t *testing.T) {
 	if err := e.Register("sandbox", r); err != nil {
 		t.Fatal(err)
 	}
-	start(t, e)
-
+	// Marked before the engine starts, so the run that arms the timer comes
+	// strictly after the mark.
 	if err := e.MarkDirty(context.Background(), "sandbox", "sb-1"); err != nil {
 		t.Fatal(err)
 	}
+	marked := time.Now()
+	start(t, e)
 	waitFor(t, "reconcile to run", func() bool { return r.runs.Load() == 1 })
 
 	// Long enough for several poll ticks: a row armed for an hour must not be
@@ -486,6 +516,10 @@ func TestRequeueAtKeepsRowAndArmsIt(t *testing.T) {
 	}
 	if !row.NotBefore.Truncate(time.Second).Equal(requeueAt.Truncate(time.Second)) {
 		t.Fatalf("not_before = %v, want %v", row.NotBefore, requeueAt)
+	}
+	// The run settled the row, so the timer's wait starts when it was armed.
+	if !row.CreatedAt.After(marked) {
+		t.Fatalf("created_at = %v, want restarted when the run armed the timer, after the mark at %v", row.CreatedAt, marked)
 	}
 }
 
