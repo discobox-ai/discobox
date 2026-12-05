@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -191,8 +193,14 @@ type wsOrigin struct {
 }
 
 func newWSOrigin() *wsOrigin {
+	return newWSOriginOn(newOrigin)
+}
+
+// newWSOriginOn is a WebSocket origin served by start: newTLSOrigin for one a
+// sandbox reaches with wss://, through the proxy's MITM.
+func newWSOriginOn(start func(http.HandlerFunc) *httptest.Server) *wsOrigin {
 	o := &wsOrigin{frames: make(chan wsFrame, 64)}
-	o.Server = newOrigin(func(w http.ResponseWriter, r *http.Request) {
+	o.Server = start(func(w http.ResponseWriter, r *http.Request) {
 		conn, rw, err := w.(http.Hijacker).Hijack()
 		if err != nil {
 			return
@@ -295,6 +303,8 @@ func startWSProxy(ctx context.Context, t *testing.T, origin *wsOrigin, resolver 
 		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			return dialer.DialContext(ctx, network, originAddr)
 		},
+		// A TLS origin's certificate is self-signed.
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // test origin is self-signed
 	}
 	errCh := make(chan error, 1)
 	go func() { errCh <- p.server.ListenAndServe() }()
@@ -328,7 +338,47 @@ func (p *wsProxy) dialTarget(ctx context.Context, t *testing.T, host, target, he
 	t.Cleanup(func() { _ = conn.Close() })
 	port := p.origin.Listener.Addr().(*net.TCPAddr).Port
 	authority := net.JoinHostPort(host, strconv.Itoa(port))
-	request := fmt.Sprintf("GET http://%s%s HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n", authority, target, authority)
+	return upgradeWS(t, conn, "http://"+authority+target, authority, header)
+}
+
+// dialTLS is dial for wss://: a CONNECT, then TLS to the proxy's MITM
+// certificate, then the upgrade inside it.
+func (p *wsProxy) dialTLS(ctx context.Context, t *testing.T, host string) *wsClient {
+	t.Helper()
+	conn := dialProxyMTLS(ctx, t, p.addr, p.client)
+	t.Cleanup(func() { _ = conn.Close() })
+	port := p.origin.Listener.Addr().(*net.TCPAddr).Port
+	authority := net.JoinHostPort(host, strconv.Itoa(port))
+	if _, err := fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", authority, authority); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("CONNECT status = %d", resp.StatusCode)
+	}
+	mitmCA, err := os.ReadFile(p.client.MITMCAPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(mitmCA) {
+		t.Fatal("parse MITM CA")
+	}
+	inner := tls.Client(conn, &tls.Config{RootCAs: pool, ServerName: host, MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}})
+	if err := inner.HandshakeContext(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return upgradeWS(t, inner, "/?v=10&encoding=json", authority, "")
+}
+
+// upgradeWS sends a WebSocket upgrade for an absolute or origin-form target.
+func upgradeWS(t *testing.T, conn net.Conn, target, authority, header string) *wsClient {
+	t.Helper()
+	request := fmt.Sprintf("GET %s HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n", target, authority)
 	request += header
 	if _, err := io.WriteString(conn, request+"\r\n"); err != nil {
 		t.Fatal(err)
@@ -349,20 +399,6 @@ func (c *wsClient) send(t *testing.T, frames ...[]byte) {
 	for _, frame := range frames {
 		if _, err := c.conn.Write(frame); err != nil {
 			t.Fatalf("client write: %v", err)
-		}
-	}
-}
-
-// sendRefused sends frames the proxy refuses partway through. The proxy
-// closes the connection once it has seen enough to refuse them, so a write
-// still in progress then may fail, the connection broken or reset (EPIPE or
-// ECONNRESET here, WSAECONNRESET on Windows). That is the refusal arriving,
-// not a fault: the rest is left unsent, and the close frame read after it is
-// what the test judges. A connection that went without one fails there.
-func (c *wsClient) sendRefused(frames ...[]byte) {
-	for _, frame := range frames {
-		if _, err := c.conn.Write(frame); err != nil {
-			return
 		}
 	}
 }
@@ -675,9 +711,77 @@ func TestHTTPProxyBoundsAnInspectedConnection(t *testing.T) {
 			t.Cleanup(origin.Close)
 			proxy := startWSProxy(ctx, t, origin, &wsResolver{grants: []secretroute.Grant{wsGrant(t, wsGateway)}}, 0)
 			client := proxy.dial(ctx, t, "gateway.discord.gg", "")
-			client.sendRefused(tc.frames...)
+			// The proxy reads what follows a refusal before it closes, so
+			// even the rest of a frame refused from its header is sent.
+			client.send(t, tc.frames...)
 			closedWith(t, client, origin, tc.code)
 		})
+	}
+}
+
+// A refused connection is closed, not reset, while the client is still
+// sending: the proxy refuses a message from its header and drops what follows,
+// and a socket closed with input unread, or sent more after it closed, is
+// reset. Windows drops what a reset connection had received and not yet
+// read, the close frame included, so there the client never learns why it was
+// closed.
+func TestHTTPProxyClosesARefusedConnectionWithoutAReset(t *testing.T) {
+	// ws:// is a plain request's upgrade, which the proxy closes itself;
+	// wss:// arrives through a MITM'd CONNECT, which goproxy closes.
+	t.Run("ws", func(t *testing.T) {
+		closesRefusedWithoutAReset(t, newOrigin, func(ctx context.Context, p *wsProxy) *wsClient {
+			return p.dial(ctx, t, "gateway.discord.gg", "")
+		})
+	})
+	t.Run("wss", func(t *testing.T) {
+		closesRefusedWithoutAReset(t, newTLSOrigin, func(ctx context.Context, p *wsProxy) *wsClient {
+			return p.dialTLS(ctx, t, "gateway.discord.gg")
+		})
+	})
+}
+
+func closesRefusedWithoutAReset(t *testing.T, start func(http.HandlerFunc) *httptest.Server, dial func(context.Context, *wsProxy) *wsClient) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	origin := newWSOriginOn(start)
+	t.Cleanup(origin.Close)
+	proxy := startWSProxy(ctx, t, origin, &wsResolver{grants: []secretroute.Grant{wsGrant(t, wsGateway)}}, 0)
+	client := dial(ctx, proxy)
+	if client.resp.StatusCode != http.StatusSwitchingProtocols {
+		t.Fatalf("status = %d", client.resp.StatusCode)
+	}
+	// The refused message, then more, still sent a moment after the close
+	// frame arrives, as a client busy sending would.
+	stop, sent := make(chan struct{}), make(chan error, 1)
+	go func() {
+		frames := [][]byte{clientFrame(true, wsframe.Text, `{"op":1,"d":"`+strings.Repeat("x", 64<<10)+`"}`)}
+		more := clientFrame(true, wsframe.Text, `{"op":1,"d":"`+strings.Repeat("y", 16<<10)+`"}`)
+		for {
+			for _, frame := range frames {
+				if _, err := client.conn.Write(frame); err != nil {
+					sent <- err
+					return
+				}
+			}
+			select {
+			case <-stop:
+				sent <- nil
+				return
+			case <-time.After(10 * time.Millisecond):
+			}
+			frames = [][]byte{more}
+		}
+	}()
+	closedWith(t, client, origin, wsframe.CloseTooBig)
+	time.Sleep(200 * time.Millisecond)
+	close(stop)
+	err := <-sent
+	if err == nil {
+		// The client answers the close, as RFC 6455 has it.
+		_, err = client.conn.Write(clientFrame(true, wsframe.Close, "\x03\xf1"))
+	}
+	if err != nil {
+		t.Fatalf("client write: %v (the proxy reset the connection)", err)
 	}
 }
 
