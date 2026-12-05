@@ -280,7 +280,7 @@ func TestSyncKnownPoolsRemovesOnlyUnknownPoolsAgentContainers(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := testDockerRuntime(&DockerSandboxRuntime{client: cli, root: withTestRoot(t), projectID: "proj_a", poolID: "pool_a"})
-	if err := r.SyncKnownPools(t.Context(), []string{"pool_b"}); err != nil {
+	if err := r.SyncKnownPools(t.Context(), []string{"pool_b"}, time.Time{}); err != nil {
 		t.Fatalf("SyncKnownPools: %v", err)
 	}
 	mu.Lock()
