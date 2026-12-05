@@ -249,8 +249,9 @@ box does not change your original checkout. A commit that exists only in a
 box has no remote backup.
 
 `discobox stop BOX` stops a box, and `discobox start BOX` starts it again.
-`discobox rm BOX` archives it and removes it from the normal list. Purging
-destroys its stored data. Collect your work before you archive a box, and do
+`discobox rm BOX` archives it and removes it from the normal list.
+`discobox ls --archived` lists archived boxes until they are purged. Purging
+destroys their stored data. Collect your work before you archive a box, and do
 not keep your only copy in an archived box. [Disk use](concepts.md#disk-use)
 says how much space boxes take and how to get it back.
 
