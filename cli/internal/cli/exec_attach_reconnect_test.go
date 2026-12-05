@@ -32,7 +32,7 @@ func TestOpenExecAttachConnReconnectsForTTY(t *testing.T) {
 		_, err := conn.ReadFrame()
 		readErr <- err
 	}()
-	if err := first.Close(); err != nil {
+	if err := first.CloseNow(); err != nil {
 		t.Fatal(err)
 	}
 	server.allowReplacements()
@@ -73,7 +73,7 @@ func TestOpenExecAttachConnDoesNotReconnectForNonTTY(t *testing.T) {
 	}()
 
 	first := <-server.accepted
-	if err := first.Close(); err != nil {
+	if err := first.CloseNow(); err != nil {
 		t.Fatal(err)
 	}
 
