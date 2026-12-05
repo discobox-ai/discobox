@@ -21,10 +21,10 @@ import (
 
 // bindHarnessSecret makes envName on the harness config deliver secretID for
 // use: the one binding save-back writes (ADR 26-10-27-880 §5),
-// with no routes of its own — it inherits the secret's — and no expiry. One
+// with no expiry. The same secret keeps its binding routes. One
 // already standing for another secret is replaced. The sandboxes running the
 // config are marked.
-func (s *Service) bindHarnessSecret(ctx context.Context, txStore *store.Store, txDB *gorm.DB, config *model.HarnessConfig, envName, secretID string) error {
+func (s *Service) bindHarnessSecret(ctx context.Context, txStore *store.Store, txDB *gorm.DB, config *model.HarnessConfig, envName, secretID string, routes []model.SecretRoute) error {
 	actor := auth.ActorFromContext(ctx)
 	binding := &model.SecretBinding{
 		ProjectID:  config.ProjectID,
@@ -33,6 +33,7 @@ func (s *Service) bindHarnessSecret(ctx context.Context, txStore *store.Store, t
 		TargetID:   config.ID,
 		Use:        true,
 		EnvName:    envName,
+		Routes:     routes,
 		CreatedBy:  actor,
 	}
 	removed, err := txStore.PutTargetUseBinding(ctx, binding, store.BindingChange{Actor: actor})

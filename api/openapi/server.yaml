@@ -5881,6 +5881,17 @@ components:
         CreateSecretBody:
             additionalProperties: false
             properties:
+                allowReveal:
+                    description: Allow a directly authenticated user to retrieve the current access token. Set only at creation.
+                    type: boolean
+                account:
+                    description: Display identifier for the account
+                    type: string
+                    maxLength: 256
+                plan:
+                    description: Display name for the account tier
+                    type: string
+                    maxLength: 256
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/CreateSecretBody.json
@@ -6051,9 +6062,106 @@ components:
             required:
                 - secrets
             type: object
+        SecretReveal:
+            additionalProperties: false
+            required: [token, revision]
+            properties:
+                token:
+                    type: string
+                expiresAt:
+                    type: string
+                    format: date-time
+                revision:
+                    type: integer
+                    format: int64
+            type: object
+        HarnessLoginCredential:
+            additionalProperties: false
+            required: [provider, envName, type, value]
+            properties:
+                provider:
+                    type: string
+                envName:
+                    type: string
+                type:
+                    type: string
+                    enum: [token, oauth]
+                value:
+                    $ref: '#/components/schemas/HarnessLoginValue'
+                account:
+                    description: Display identifier for the account
+                    type: string
+                    maxLength: 256
+                plan:
+                    description: Display name for the account tier
+                    type: string
+                    maxLength: 256
+            type: object
+        HarnessLoginValue:
+            additionalProperties: false
+            required: [token]
+            properties:
+                token:
+                    type: string
+                refreshToken:
+                    type: string
+                accessTokenExpiresAt:
+                    type: integer
+                    format: int64
+                scopes:
+                    type: array
+                    items:
+                        type: string
+                subscriptionType:
+                    type: string
+            type: object
+        HarnessLoginFile:
+            additionalProperties: false
+            required: [path, content]
+            properties:
+                path:
+                    type: string
+                content:
+                    type: string
+            type: object
+        SaveHarnessLoginBody:
+            additionalProperties: false
+            required: [revision, credentials, files]
+            properties:
+                revision:
+                    type: integer
+                    format: int64
+                credentials:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/HarnessLoginCredential'
+                files:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/HarnessLoginFile'
+            type: object
+        HarnessLoginSaved:
+            additionalProperties: false
+            required: [revision]
+            properties:
+                revision:
+                    type: integer
+                    format: int64
+            type: object
         Secret:
             additionalProperties: false
             properties:
+                allowReveal:
+                    description: Allow a directly authenticated user to retrieve the current access token. Set only at creation.
+                    type: boolean
+                account:
+                    description: Display identifier for the account
+                    type: string
+                    maxLength: 256
+                plan:
+                    description: Display name for the account tier
+                    type: string
+                    maxLength: 256
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/Secret.json
@@ -6321,6 +6429,14 @@ components:
         RefreshSecretBody:
             additionalProperties: false
             properties:
+                account:
+                    description: Display identifier for the account
+                    type: string
+                    maxLength: 256
+                plan:
+                    description: Display name for the account tier
+                    type: string
+                    maxLength: 256
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/RefreshSecretBody.json
@@ -6683,6 +6799,16 @@ components:
         UpdateSecretBody:
             additionalProperties: false
             properties:
+                account:
+                    description: Display identifier for the account
+                    type: string
+                    nullable: true
+                    maxLength: 256
+                plan:
+                    description: Display name for the account tier
+                    type: string
+                    nullable: true
+                    maxLength: 256
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/UpdateSecretBody.json
@@ -13516,6 +13642,87 @@ paths:
             summary: Update a secret
             tags:
                 - Secrets
+    /projects/{projectId}/secrets/{secretId}/reveal:
+        post:
+            operationId: reveal-secret
+            parameters:
+                - description: Project ID
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    default: default
+                    description: Project ID
+                    type: string
+                - description: Secret ID
+                  in: path
+                  name: secretId
+                  required: true
+                  schema:
+                    description: Secret ID
+                    type: string
+            responses:
+                200:
+                    headers:
+                        Cache-Control:
+                            required: true
+                            schema:
+                                type: string
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SecretReveal'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: Reveal the current token of an opted-in secret
+            tags:
+                - Secrets
+    /projects/{projectId}/harness-configs/{harnessConfigId}/logins:
+        post:
+            operationId: save-harness-login
+            parameters:
+                - description: Project ID
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    default: default
+                    description: Project ID
+                    type: string
+                - description: Harness config ID
+                  in: path
+                  name: harnessConfigId
+                  required: true
+                  schema:
+                    description: Harness config ID
+                    type: string
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/SaveHarnessLoginBody'
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/HarnessLoginSaved'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: Save a login to a harness config at the supplied revision
+            tags:
+                - Harness Configs
     /projects/{projectId}/secrets/{secretId}/refresh:
         post:
             description: Write a new value for a token secret, answering its open refresh request (ADR 26-09-25-122 §4). Closes every open refresh request on the secret. The command a client reports is recorded, never checked.
