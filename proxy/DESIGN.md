@@ -1280,6 +1280,22 @@ have caught end with the old process, whose queue is written before it exits
 (`Recorder.Close`). A row that arrives after a day is written, and the age
 sweep takes it within the retention window.
 
+A purge holds across a handover too. While a pool hands over, the control API
+is served only by the new proxy, so a purge reaches only it, and the draining
+one still writes the purged client's rows and spools as the exchanges it
+carries end. The draining proxy is not told: it is usually the release being
+replaced, which knows of no purge record. Instead a proxy started with a
+`SweepGate` begins a handover (`Recorder.BeginHandover`), and each purge it
+runs meanwhile is recorded in `audit_handover_purges`, a table, so a restart
+before the draining proxy exits keeps it. Once the gate opens the draining
+proxy has exited, and `Recorder.FinishHandover` runs every recorded purge
+again; a purge outside a handover removes its record. A proxy started with no
+gate finishes at once, so it runs again what an earlier run recorded and never
+finished. The handover ends on the recorder's writer, behind every purge
+queued before it, so each of those is recorded before the records are listed
+and each after it is final. A re-run that fails stays recorded, and is tried
+again on each sweep pass.
+
 `ControlClient` is the other half of the control API, in this package so the
 paths, parameters, token and response shape have one owner. It signs a fresh
 token per call: `audit:read` for every read, and `audit:purge` naming the
