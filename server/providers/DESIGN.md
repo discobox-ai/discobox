@@ -813,6 +813,20 @@ directories after its retention. No reaper removes an identity directory (ADR
 container cleaned up as an orphan) keeps its `agent.key` on a shared host until
 an operator removes it. This is a no-op on isolated per-pool daemons.
 
+The set is read before the agent scans, so a sibling pool committed in between
+is missing from it; the agent spares what was made after the read
+([pool-agent pool-sync](../../pool-agent/DESIGN.md#sandbox-state-channel)).
+`syncKnownPools` reads the set from the primary (`ControlPlane.ListPools`),
+takes the time just before, and sends its age to an agent that declared
+`poolSyncListAge`, any other the bare set. What the agent declared is read again
+from the primary on each attempt, and an attempt whose pool has no status
+report yet is retried. `poolSyncRetryBackoff` caps the waits between attempts
+(about 15s in all) and `poolSyncAttemptTimeout` (a minute) caps each attempt,
+so a pass whose agent answers slowly can hold the set for minutes, and the age
+it sends says so. Waiting for a first report is bounded by the backoff alone:
+past it that pass syncs nothing and logs `pool-sync failed`, and the next
+reconcile tries again.
+
 The watcher's initial drift scan and its event loop both run in the
 background: provider initialization starts the watcher and returns
 immediately. The initial scan is best-effort — its failures are logged, never

@@ -8,7 +8,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/internal/hostid"
 )
 
@@ -41,7 +43,7 @@ func rmTestServerListing(t *testing.T, archived *[]string, sandboxes string) *ht
 			_, _ = w.Write([]byte(`{"sandboxes":[` + sandboxes + `]}`))
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, collection+"/"):
 			*archived = append(*archived, strings.TrimPrefix(r.URL.Path, collection+"/"))
-			w.WriteHeader(http.StatusAccepted)
+			writeSandboxArchive(w)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -49,6 +51,17 @@ func rmTestServerListing(t *testing.T, archived *[]string, sandboxes string) *ht
 	}))
 	t.Cleanup(server.Close)
 	return server
+}
+
+// rmPurgeAt is when writeSandboxArchive says an archived discobox is purged.
+var rmPurgeAt = time.Date(2026, 11, 26, 9, 30, 0, 0, time.UTC)
+
+// writeSandboxArchive answers an archive the way the server does: with the
+// project's archive retention and when the archived discobox is purged.
+func writeSandboxArchive(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusAccepted)
+	_, _ = w.Write([]byte(`{"archiveRetentionSeconds":86400,"purgeAt":"` + rmPurgeAt.Format(time.RFC3339) + `"}`))
 }
 
 // namedSandboxJSON is one listing entry, wanted present or already archived.
@@ -224,5 +237,69 @@ func TestRemoveCommandWritesJSONUnderOutputJSON(t *testing.T) {
 	}
 	if got, want := strings.Join(archived, ","), rmDocsID+","+rmAPIID; got != want {
 		t.Fatalf("archived = %q, want %q", got, want)
+	}
+}
+
+// Archiving is reversible only until the retention runs out, and only by a
+// command under admin: rm says which command restores what it archived, and
+// until when, on stderr, leaving stdout the IDs scripts read (#1549).
+func TestRemoveCommandSaysHowToUnarchive(t *testing.T) {
+	var archived []string
+	server := rmTestServer(t, &archived)
+
+	out, errOut, err := runRM(t, server.URL, "rm", "docs")
+	if err != nil {
+		t.Fatalf("execute rm: %v", err)
+	}
+	if want := rmDocsID + " archived\n"; out != want {
+		t.Fatalf("stdout = %q, want %q", out, want)
+	}
+	for _, want := range []string{
+		"discobox admin box unarchive " + rmDocsID,
+		rmPurgeAt.Local().Format("2006-01-02 15:04 MST"),
+		"archive retention 24h",
+	} {
+		if !strings.Contains(errOut, want) {
+			t.Fatalf("stderr = %q, want it to name %q", errOut, want)
+		}
+	}
+}
+
+// The raw admin spelling archives the same way, so it says the same.
+func TestAdminBoxRemoveSaysHowToUnarchive(t *testing.T) {
+	var archived []string
+	server := rmTestServer(t, &archived)
+
+	_, errOut, err := runRM(t, server.URL, "admin", "box", "rm", rmDocsID)
+	if err != nil {
+		t.Fatalf("execute admin box rm: %v", err)
+	}
+	if want := "discobox admin box unarchive " + rmDocsID; !strings.Contains(errOut, want) {
+		t.Fatalf("stderr = %q, want it to name %q", errOut, want)
+	}
+}
+
+// A discobox already being purged answers with no purge time: nothing
+// restores it, and rm says so rather than offering a command that cannot.
+func TestArchiveNoteForADiscoboxBeingPurged(t *testing.T) {
+	note, restorable := archiveKept(apimodel.SandboxArchive{ArchiveRetentionSeconds: 86400})
+	if restorable || !strings.Contains(note, "already being purged") {
+		t.Fatalf("note = %q, want it to say the discobox is already being purged", note)
+	}
+}
+
+// formatSeconds drops the zero units time.Duration.String adds, so a
+// retention reads as it was set.
+func TestFormatSecondsDropsZeroUnits(t *testing.T) {
+	for in, want := range map[time.Duration]string{
+		24 * time.Hour:             "24h",
+		90 * time.Minute:           "1h30m",
+		10 * time.Minute:           "10m",
+		30 * time.Second:           "30s",
+		time.Hour + 30*time.Second: "1h0m30s",
+	} {
+		if got := formatSeconds(int64(in / time.Second)); got != want {
+			t.Errorf("formatSeconds(%s) = %q, want %q", in, got, want)
+		}
 	}
 }

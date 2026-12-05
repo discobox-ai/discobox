@@ -488,7 +488,7 @@ container (ADR 0022 §1). See [ADR 0022](../../../../docs/adr/0022-sandbox-delet
 
 | API call | Desired state | Shape |
 | --- | --- | --- |
-| `DELETE /sandboxes/{id}` | `archived` | orchestrated, 202 |
+| `DELETE /sandboxes/{id}` | `archived` | orchestrated, 202 + the retention and purge time |
 | `POST .../unarchive` | `present` | orchestrated, 202 |
 | `POST .../purge` | `deleted` | **converges in the request**, 204 |
 | `POST .../repair` | `present` | **converges in the request**, 200 + start instruction — none for a sandbox the rebuild leaves owed its delivery, which stays parked (ADR 26-11-03-618 §2) |
@@ -630,6 +630,15 @@ source-push timeout derives its own — and is armed by returning it as
 `reconcile.Result.RequeueAt`. `ScanDirty` also returns expired archives, because an archived
 sandbox has converged and the generation comparison is blind to it by design, so
 a lost mark would otherwise mean data kept forever.
+
+The archive answers with that retention and the purge time it gives the
+sandbox (`Service.DeleteSandbox`), so whoever archived it learns how long it can
+be unarchived. Both come from `projectArchiveRetention`, the reconciler's own
+resolution, so the answer and the purge cannot disagree. A sandbox already
+archived answers its existing deadline, which archiving again does not extend;
+any other answers a retention from now, the earliest its deadline can be once
+the archive completes and stamps `StateChangedAt` (`archivePurgeAt`). A sandbox
+already being purged answers no purge time.
 
 Two rules keep archived sandboxes inert:
 

@@ -1475,11 +1475,19 @@ func (d *apiDataSource) Do(ctx context.Context, verb tui.Verb, sandboxID string,
 		return "", nil
 
 	case tui.VerbArchive:
-		res, err := d.client.DeleteSandbox(ctx, apiclientgen.DeleteSandboxParams{ProjectId: d.projectID, SandboxId: sandboxID})
+		// The way back is said as the console's own keys, as rm says it as the
+		// command (archiveSandbox). The archived row leaves the list at once,
+		// hidden until archived boxes are shown, so U alone would act on the
+		// row the cursor fell to: A comes first.
+		archive, err := deleteSandbox(ctx, d.client, d.projectID, sandboxID)
 		if err != nil {
 			return "", err
 		}
-		return "", expectNoContent[apiclientgen.DeleteSandboxAccepted](res)
+		kept, ok := archiveKept(archive)
+		if !ok {
+			return kept, nil
+		}
+		return kept + "; until then A lists archived boxes and U unarchives it", nil
 
 	case tui.VerbUnarchive:
 		res, err := d.client.UnarchiveSandbox(ctx, apiclientgen.UnarchiveSandboxParams{ProjectId: d.projectID, SandboxId: sandboxID})

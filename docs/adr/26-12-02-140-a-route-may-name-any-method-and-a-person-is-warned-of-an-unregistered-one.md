@@ -1,7 +1,8 @@
 # 26-12-02-140 — A route may name any method, and a person is warned of an unregistered one
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-02
+- Accepted by the owner by merging #1950, 2026-12-02
 - **Issue**: [#1869](https://github.com/discobox-ai/discobox/issues/1869)
 - **Relates to**: [26-10-02-924](26-10-02-924-a-secret-may-carry-routes-and-every-request-it-is-sent-in-must-fall-on-one.md)
   (routes), [26-11-23-665](26-11-23-665-a-request-needs-an-open-route-and-no-blocked-route.md)

@@ -259,7 +259,7 @@ binding. What the rebind does is said first; --dry-run says it and stops.
 			if err != nil {
 				return err
 			}
-			parsed, err := routeFlagValues("--route", routes)
+			parsed, err := routeFlagValues(cmd.ErrOrStderr(), "--route", routes)
 			if err != nil {
 				return err
 			}
@@ -365,7 +365,7 @@ removes them, so it goes where its secret's go.
 			if err != nil {
 				return err
 			}
-			parsed, err := routeFlagValues("--route", routes)
+			parsed, err := routeFlagValues(cmd.ErrOrStderr(), "--route", routes)
 			if err != nil {
 				return err
 			}

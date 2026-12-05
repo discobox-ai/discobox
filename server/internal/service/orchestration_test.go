@@ -43,7 +43,7 @@ func TestSandboxReconcileCancelsWhenGenerationChanges(t *testing.T) {
 
 	// Existence and spec intent is what bumps the generation now; power
 	// operations do not (ADR 0017 §9).
-	if err := svc.DeleteSandbox(ctx, projectID, sandbox.ID); err != nil {
+	if _, err := svc.DeleteSandbox(ctx, projectID, sandbox.ID); err != nil {
 		t.Fatalf("delete sandbox: %v", err)
 	}
 	deleted, err := svc.GetSandbox(ctx, projectID, sandbox.ID)
@@ -465,7 +465,7 @@ func TestSandboxIntentIsReconciledByJobQueue(t *testing.T) {
 
 	// Delete is intent like any other: it archives, and the engine converges it.
 	// The row survives, which is what makes the sandbox restorable (ADR 0022 §2).
-	if err := svc.DeleteSandbox(ctx, projectID, sandbox.ID); err != nil {
+	if _, err := svc.DeleteSandbox(ctx, projectID, sandbox.ID); err != nil {
 		t.Fatalf("delete sandbox: %v", err)
 	}
 	waitForSandboxState(ctx, t, svc, projectID, sandbox.ID, model.SandboxStateArchived)

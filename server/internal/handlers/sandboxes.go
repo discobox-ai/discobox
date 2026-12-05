@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"strings"
+	"time"
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
@@ -83,10 +84,15 @@ func (h *Handler) UpdateSandbox(ctx context.Context, req *apimodel.UpdateSandbox
 }
 
 func (h *Handler) DeleteSandbox(ctx context.Context, params serverapi.DeleteSandboxParams) (serverapi.DeleteSandboxRes, error) {
-	if err := h.services.Sandboxes.DeleteSandbox(ctx, params.ProjectId, params.SandboxId); err != nil {
+	archive, err := h.services.Sandboxes.DeleteSandbox(ctx, params.ProjectId, params.SandboxId)
+	if err != nil {
 		return apiError(err), nil
 	}
-	return &serverapi.DeleteSandboxAccepted{}, nil
+	body := &apimodel.SandboxArchive{ArchiveRetentionSeconds: int64(archive.Retention / time.Second)}
+	if !archive.PurgeAt.IsZero() {
+		body.SetPurgeAt(serverapi.NewOptDateTime(archive.PurgeAt))
+	}
+	return body, nil
 }
 
 func (h *Handler) UnarchiveSandbox(ctx context.Context, params serverapi.UnarchiveSandboxParams) (serverapi.UnarchiveSandboxRes, error) {

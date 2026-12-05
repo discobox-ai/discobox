@@ -8,7 +8,7 @@ func (Driver) ID() string { return "claude-code" }
 
 func (Driver) Definition() harness.Definition {
 	return harness.Definition{
-		ID: "claude-code", Name: "Claude Code", Description: "Anthropic Claude Code coding harness.",
+		ID: "claude-code", Name: "Claude Code",
 		Bundle: harness.BundleRef("discobox-harness-claude-code"),
 	}
 }

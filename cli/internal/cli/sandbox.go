@@ -319,7 +319,9 @@ config, and secrets are kept, so "discobox admin box unarchive" brings it back
 with its work intact. Archived discoboxes are purged automatically once the
 retention runs out: the project's own if it set one, otherwise the server's
 default -- 24h, though a development server commonly sets a far shorter one.
-See "discobox admin project update --archive-retention".
+See "discobox admin project update --archive-retention". For each discobox it
+archives, this says on stderr when it will be purged and the command that
+restores it until then; stdout lists only the IDs archived.
 
 This takes discobox IDs. "discobox rm" is the same archive named the way you
 read it off "discobox ls", by name as well as by ID.
@@ -338,20 +340,21 @@ To destroy a discobox and its data now, use "discobox admin box purge".
 			if err != nil {
 				return err
 			}
-			return a.runActionMany(cmd, args, "discobox", "archive", "archived", func(arg string) (string, error) {
+			var notes []string
+			err = a.runActionMany(cmd, args, "discobox", "archive", "archived", func(arg string) (string, error) {
 				sandboxID, err := a.resolveSandboxID(cmd.Context(), client, projectID, arg)
 				if err != nil {
 					return "", err
 				}
-				res, err := client.DeleteSandbox(cmd.Context(), apiclientgen.DeleteSandboxParams{ProjectId: projectID, SandboxId: sandboxID})
+				note, err := archiveSandbox(cmd.Context(), client, projectID, sandboxID)
 				if err != nil {
 					return "", err
 				}
-				if err := expectNoContent[apiclientgen.DeleteSandboxAccepted](res); err != nil {
-					return "", err
-				}
+				notes = append(notes, note)
 				return sandboxID, nil
 			})
+			printArchiveNotes(cmd, notes)
+			return err
 		},
 	}
 }

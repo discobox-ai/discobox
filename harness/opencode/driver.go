@@ -8,7 +8,7 @@ func (Driver) ID() string { return "opencode" }
 
 func (Driver) Definition() harness.Definition {
 	return harness.Definition{
-		ID: "opencode", Name: "OpenCode", Description: "OpenCode coding harness, with any provider it includes.",
+		ID: "opencode", Name: "OpenCode",
 		Bundle: harness.BundleRef("discobox-harness-opencode"),
 	}
 }

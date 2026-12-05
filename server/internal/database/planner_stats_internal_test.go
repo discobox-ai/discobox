@@ -11,25 +11,31 @@ import (
 	"github.com/discobox-ai/x/gormdb"
 )
 
-// seedSecretRequests writes n requests of one project over n/2 sandboxes,
-// so project_id narrows nothing and sandbox_id narrows almost everything.
-func seedSecretRequests(t *testing.T, write *gorm.DB, n int) {
+// createPlannerFixture uses a composite index whose leading column has just
+// one value. With statistics, SQLite can use a skip-scan on the second
+// column. Without statistics, SQLite assumes too few duplicates to do so.
+func createPlannerFixture(t *testing.T, write *gorm.DB) {
 	t.Helper()
-	if err := write.Exec("PRAGMA foreign_keys = OFF").Error; err != nil {
-		t.Fatalf("disable foreign keys: %v", err)
+	if err := write.Exec("CREATE TABLE planner_fixture (group_id INTEGER, item_id INTEGER)").Error; err != nil {
+		t.Fatalf("create planner fixture: %v", err)
 	}
-	if err := write.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
-		INSERT INTO secret_requests (id, project_id, requested_by, sandbox_id, status)
-		SELECT 'req-' || i, 'prj-1', 'p', 'sbx-' || (i % (? / 2)), 'pending' FROM n`, n, n).Error; err != nil {
-		t.Fatalf("seed secret requests: %v", err)
+	if err := write.Exec("CREATE INDEX planner_fixture_lookup ON planner_fixture (group_id, item_id)").Error; err != nil {
+		t.Fatalf("create planner fixture index: %v", err)
 	}
 }
 
-func secretRequestPlan(t *testing.T, handle *gorm.DB) string {
+func seedPlannerFixture(t *testing.T, write *gorm.DB) {
+	t.Helper()
+	if err := write.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1200)
+		INSERT INTO planner_fixture (group_id, item_id) SELECT 1, i FROM n`).Error; err != nil {
+		t.Fatalf("seed planner fixture: %v", err)
+	}
+}
+
+func plannerFixturePlan(t *testing.T, handle *gorm.DB) string {
 	t.Helper()
 	var plan []struct{ Detail string }
-	if err := handle.Raw(`EXPLAIN QUERY PLAN SELECT * FROM secret_requests
-		WHERE project_id = ? AND sandbox_id = ? AND status = ?`, "prj-1", "sbx-7", "pending").Scan(&plan).Error; err != nil {
+	if err := handle.Raw("EXPLAIN QUERY PLAN SELECT * FROM planner_fixture WHERE item_id = ?", 7).Scan(&plan).Error; err != nil {
 		t.Fatalf("explain: %v", err)
 	}
 	var details []string
@@ -54,18 +60,19 @@ func TestPlannerStatsRefreshReachesReads(t *testing.T) {
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatalf("migrate database: %v", err)
 	}
+	createPlannerFixture(t, db.Write)
 	db.KeepPlannerStats(ctx)
-	seedSecretRequests(t, db.Write, 1200)
+	seedPlannerFixture(t, db.Write)
 	// A read connection open before the analysis, as a running server has.
-	if got := secretRequestPlan(t, db.Read); strings.Contains(got, "idx_secret_requests_sandbox_id") {
+	if got := plannerFixturePlan(t, db.Read); strings.Contains(got, "ANY(group_id)") {
 		t.Fatalf("query plan before the analysis = %q; the test no longer shows the statistics are stale", got)
 	}
 
 	if err := newPlannerStats(db.pools).analyze(ctx); err != nil {
 		t.Fatalf("analyze: %v", err)
 	}
-	if got := secretRequestPlan(t, db.Read); !strings.Contains(got, "idx_secret_requests_sandbox_id") {
-		t.Fatalf("read query plan after the analysis = %q, want it to use idx_secret_requests_sandbox_id", got)
+	if got := plannerFixturePlan(t, db.Read); !strings.Contains(got, "ANY(group_id)") {
+		t.Fatalf("read query plan after the analysis = %q, want a skip-scan", got)
 	}
 }
 
@@ -82,14 +89,54 @@ func TestPlannerStatsKeepsInMemoryDatabase(t *testing.T) {
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatalf("migrate database: %v", err)
 	}
-	seedSecretRequests(t, db.Write, 1200)
+	createPlannerFixture(t, db.Write)
+	seedPlannerFixture(t, db.Write)
 	db.KeepPlannerStats(ctx)
 	var count int64
-	if err := db.Read.Raw("SELECT COUNT(*) FROM secret_requests").Scan(&count).Error; err != nil || count != 1200 {
-		t.Fatalf("secret requests after the analysis = %d (%v), want the 1200 written", count, err)
+	if err := db.Read.Raw("SELECT COUNT(*) FROM planner_fixture").Scan(&count).Error; err != nil || count != 1200 {
+		t.Fatalf("fixture rows after the analysis = %d (%v), want the 1200 written", count, err)
 	}
-	if got := secretRequestPlan(t, db.Read); !strings.Contains(got, "idx_secret_requests_sandbox_id") {
-		t.Fatalf("query plan after the analysis = %q, want it to use idx_secret_requests_sandbox_id", got)
+	if got := plannerFixturePlan(t, db.Read); !strings.Contains(got, "ANY(group_id)") {
+		t.Fatalf("query plan after the analysis = %q, want a skip-scan", got)
+	}
+}
+
+// TestSQLitePlannerPicksSelectiveIndexAfterRestart opens a populated SQLite
+// database the way a restarted server does (New, Migrate, KeepPlannerStats)
+// and checks the planner has the statistics to prefer the selective index:
+// the fixture query can skip-scan its composite index.
+func TestSQLitePlannerPicksSelectiveIndexAfterRestart(t *testing.T) {
+	ctx := context.Background()
+	cfg := Config{
+		Driver: gormdb.DriverSQLite,
+		DSN:    "sqlite3://" + filepath.Join(t.TempDir(), "discobox.db"),
+	}
+
+	db, err := New(cfg)
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("migrate database: %v", err)
+	}
+	createPlannerFixture(t, db.Write)
+	seedPlannerFixture(t, db.Write)
+	if err := db.Close(); err != nil {
+		t.Fatalf("close database: %v", err)
+	}
+
+	db, err = New(cfg)
+	if err != nil {
+		t.Fatalf("reopen database: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("migrate reopened database: %v", err)
+	}
+	db.KeepPlannerStats(ctx)
+
+	if got := plannerFixturePlan(t, db.Read); !strings.Contains(got, "ANY(group_id)") {
+		t.Fatalf("query plan after restart = %q, want a skip-scan", got)
 	}
 }
 

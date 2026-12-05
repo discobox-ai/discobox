@@ -1,6 +1,7 @@
 package harnessconfigs
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -482,11 +483,15 @@ func (s *Service) seedBuiltIns(ctx context.Context, projectID string) ([]skipped
 		// otherwise be skipped for good. So is the split of a person's files
 		// out of Files (ADR 26-11-04-028 §6): a built-in from before it is
 		// re-snapshotted on the first pass, against the bundle it is on, so
-		// none is left waiting on a bundle that may not move for a while.
+		// none is left waiting on a bundle that may not move for a while. The
+		// presentation and the providers' sign-in (ADR 26-11-19-641 §4) are
+		// the same case: a built-in's bundle declared its description before
+		// any server kept it.
 		if existing != nil && existing.FileOverrides != nil &&
 			existing.Bundle == bundle && existing.BundleDigest == metadata.BundleDigest &&
 			existing.ManifestDigest == manifestDigest(metadata) &&
-			sameSecretDeclarations(existing.Secrets, declaredSecrets(metadata.Harness)) {
+			sameSecretDeclarations(existing.Secrets, declaredSecrets(metadata.Harness)) &&
+			samePresentationAndSaveBack(existing, metadata.Harness) {
 			continue
 		}
 		if existing == nil {
@@ -843,6 +848,7 @@ func snapshotImageMetadata(config *model.HarnessConfig, inspected imageMetadata)
 		image = &harness.Image{}
 	}
 	config.SaveBack = image.SaveBack
+	config.Presentation = image.Presentation
 	config.RunCommand, config.RelaunchCommand = conventionCommands(config.Slug, *image)
 	config.Files = bundleFiles(inspected)
 	config.Secrets = declaredSecrets(image)
@@ -980,6 +986,22 @@ func sameSecretDeclarations(a, b []model.HarnessConfigSecret) bool {
 			}) &&
 			model.SameRoutes(x.Routes, y.Routes)
 	})
+}
+
+// samePresentationAndSaveBack reports whether config already holds what
+// image declares for a client to show and sign in with. Save-back compares
+// as its JSON, the form it is stored in, so a sign-in a server before it
+// decoded away reads as a difference.
+func samePresentationAndSaveBack(config *model.HarnessConfig, image *harness.Image) bool {
+	if image == nil {
+		image = &harness.Image{}
+	}
+	if config.Presentation != image.Presentation {
+		return false
+	}
+	stored, storedErr := json.Marshal(config.SaveBack)
+	declared, declaredErr := json.Marshal(image.SaveBack)
+	return storedErr == nil && declaredErr == nil && bytes.Equal(stored, declared)
 }
 
 // rejectionScope carries a harness secret's rejection scope onto the config,

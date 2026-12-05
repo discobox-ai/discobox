@@ -11,9 +11,17 @@
   itself lists them before it reads the rows, as the Docker drift watcher
   does. Why: a pool's row commits before its runtime exists, so rows read
   first, or from a replica that lags them, miss a pool created a moment ago,
-  and its fresh container is removed as an orphan (#1473). Pool-sync does
-  not yet keep that order: the agent scans after the server read the list
-  (#1643).
+  and its fresh container is removed as an orphan (#1473). Pool-sync cannot
+  keep that order, since the control plane pushes the set and the agent
+  scans after it is read. It sends the set's age instead, to an agent that
+  declared `poolSyncListAge`, and the agent spares what was made since, less
+  `poolSyncListMargin`; an older agent is sent the bare set and spares
+  nothing (#1643).
+- When a retry loop gains a per-attempt bound, recheck every doc and comment
+  that quotes the loop's total. Why: pool-sync's attempts were described as
+  bounded by `poolSyncRetryBackoff` (about 15s) after #1876 gave each attempt
+  a one-minute `poolSyncAttemptTimeout`, which made the pass, and the age of
+  the set it sends, minutes long (#1643).
 - Provider code can run inside a pool's own reconcile: `ReconcilePool` and
   `RepairPool`, and `Initialize`, which the pool reconciler's resolve runs
   whenever it rebuilds the provider (after an update, or a startup resolve
@@ -195,6 +203,15 @@
   ADR 26-10-01-876). The agent's `reapUnknownPools` keeps its own data, cache
   and proxy roots because it must never reach identity: a tree added to
   `layout.MountRoots` goes into both.
+- What a pool's agent declares it takes is read again where it is used after
+  `EnsurePool` (`PoolManager.GetPool`, the primary), never off the row the
+  reconcile loaded: that row predates the agent `EnsurePool` just started, and
+  for a new pool declares nothing. Pool-sync gated its list age on the loaded
+  row, so a new pool's first sync, the one likeliest to miss a sibling, went out
+  without it (#1643). The re-read is the latest report, which after an
+  in-place restart may still be the old agent's; only `agentReported`
+  (`resources/pools`) tells the new agent's apart, so a gate that must not
+  misjudge a replaced agent uses that, not the re-read alone.
 - Cite an ADR only for what it decided. A retention or reaping rule justified
   by an ADR that does not say it is a finding (#32 cited ADR 0063 for the
   removal of a pool's identity directory, which that ADR never decided).

@@ -3,8 +3,9 @@
 # already ships, and its env, volumes and groups are the platform's own layer,
 # which the server composes under every harness bundle's (ADR 26-10-16-423 §2).
 #
-# So the bundle holds no feature, only the label: its image.json names nothing
-# but the platform API version it runs on, which every harness bundle must. It
+# So the bundle holds no feature, only the label: its image.json names the
+# platform API version it runs on, which every harness bundle must, and the
+# description a client shows for it, nothing else. It
 # is registered under the reserved `shell` slug, which is also what withholds
 # the harness-run convention from it — a command typed into this terminal would
 # be a second shell inside the first (ADR 0086 §3).

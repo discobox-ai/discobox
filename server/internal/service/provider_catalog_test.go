@@ -138,7 +138,7 @@ func TestSandboxReconcileExecutorDelegatesToProvider(t *testing.T) {
 
 	// Delete archives: the provider is asked to drop the runtime and keep the
 	// data, and the row survives so the sandbox can be restored (ADR 0022 §2).
-	if err := svc.DeleteSandbox(ctx, projectID, sb.ID); err != nil {
+	if _, err := svc.DeleteSandbox(ctx, projectID, sb.ID); err != nil {
 		t.Fatalf("delete sandbox: %v", err)
 	}
 	sb, err = svc.GetSandbox(ctx, projectID, sb.ID)

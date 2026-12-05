@@ -102,7 +102,7 @@ func (r *SandboxReconciler) ScanDirty(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	expired, err := r.store.ListArchivedSandboxRefsExpiredBefore(ctx, r.serverArchiveRetention(), time.Now().UTC())
+	expired, err := r.store.ListArchivedSandboxRefsExpiredBefore(ctx, serverArchiveRetention(r.archiveRetention), time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
