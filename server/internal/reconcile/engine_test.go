@@ -490,11 +490,13 @@ func TestRequeueAtKeepsRowAndArmsIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Marked before the engine starts, so the run that arms the timer comes
-	// strictly after the mark.
+	// strictly after the mark: the sleep outlasts a coarse clock's tick
+	// (Windows'), which would otherwise give the mark and the arm one time.
 	if err := e.MarkDirty(context.Background(), "sandbox", "sb-1"); err != nil {
 		t.Fatal(err)
 	}
 	marked := time.Now()
+	time.Sleep(50 * time.Millisecond)
 	start(t, e)
 	waitFor(t, "reconcile to run", func() bool { return r.runs.Load() == 1 })
 
