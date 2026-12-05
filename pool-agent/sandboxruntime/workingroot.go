@@ -12,6 +12,7 @@ import (
 	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
@@ -55,7 +56,8 @@ func (r *sandboxCore) workingRootStashPath(sandboxID string) string {
 //
 // A container with a Docker mount at or above the working root has nothing of
 // its own there to keep: the mount would be in the archive, and carried into
-// every container after it.
+// every container after it. One Docker has begun removing whose layer cannot
+// be read has nothing left to keep either (removalBegun).
 //
 // The copy is the box's work, and the removal waits on it: one that fails
 // leaves the container in place and fails the removal, which a retry runs
@@ -86,7 +88,7 @@ func (r *DockerSandboxRuntime) stashWorkingRoot(ctx context.Context, sandboxID, 
 		}
 	}
 	copied, err := r.client.CopyFromContainer(ctx, containerID, client.CopyFromContainerOptions{SourcePath: r.paths.WorkingRoot()})
-	if cerrdefs.IsNotFound(err) {
+	if cerrdefs.IsNotFound(err) || err != nil && ctx.Err() == nil && removalBegun(inspect.Container.State) {
 		return nil
 	}
 	if err != nil {
@@ -112,6 +114,22 @@ func (r *DockerSandboxRuntime) stashWorkingRoot(ctx context.Context, sandboxID, 
 		return err
 	}
 	return nil
+}
+
+// removalBegun says Docker has begun removing the container. A removal marks
+// it dead, on disk, and only then releases its writable layer. One cut short
+// after the release (a daemon restart, which registers it again with no layer,
+// or a failed delete of its directory) leaves it dead with no layer (#1886):
+// reading its filesystem fails every time, and only the removal clears it.
+// Dead alone does not say the layer is gone: a failed release gives it back
+// and leaves it dead. So it excuses only a read Docker refused, never one cut
+// short by the stash's own deadline: one that can still read the layer stashes
+// it as any other.
+func removalBegun(state *container.State) bool {
+	if state == nil {
+		return false
+	}
+	return state.Dead || state.Status == container.StateRemoving
 }
 
 // workingRootStashTimeout bounds a stash: a copy of a box's whole working

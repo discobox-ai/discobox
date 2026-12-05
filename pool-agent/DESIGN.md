@@ -3174,8 +3174,11 @@ any container work, so a malformed request costs nothing.
   Docker's archive API into `working-root-carried.tar` at the sandbox
   tree's root, beside its volumes as `runtime-config.json` is, never in them
   (`stashWorkingRoot`: nothing but the directory, or a Docker mount over it,
-  is nothing to keep; a stash already there is kept; a failed copy fails the
-  removal and leaves the container). It survives an archive and leaves with
+  is nothing to keep; so is a container Docker has begun removing, dead or
+  `removing`, whose layer can no longer be read, so a removal a daemon
+  restart cut short after its layer went is finished rather than failing on
+  that read every time; a stash already there is kept; any other failed copy
+  fails the removal and leaves the container). It survives an archive and leaves with
   a delete; an export carries the volumes only, so not it. The next container built for the sandbox is
   given it, into its layer, with its owners, before it starts
   (`restoreWorkingRoot`), and the stash is removed; boot moves it onto the
