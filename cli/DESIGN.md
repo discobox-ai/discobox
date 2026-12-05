@@ -2929,6 +2929,9 @@ waited through: `awaitSourceRequested`, `waitForSandboxCtx` (and `wait`'s
 (`sandboxStoppedAttachDone`), which reconnects across the rebuild. `discobox ls`
 shows the state as `repairing` and that cause in its ERROR column
 (`sandboxMessage`), since recording the repair cleared the error the row had.
+A box being deleted whose removal keeps failing has no error either (a purge is
+retried, never settled), so `sandboxMessage` shows its `runtime.deleteError`
+there when there is no `errorMessage` (ADR 26-12-05-146 §2).
 A sandbox that settles failed on its automatic repair's generation, with that
 repair never having landed (`landedAt` absent), has had its one: `sandboxFailureReason` adds the failure that repair was answering and
 `discobox admin box repair <id>`, unless the message already names it.

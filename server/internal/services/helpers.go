@@ -336,6 +336,14 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, basis SandboxUpgr
 			runtime["errorReason"] = sandbox.ErrorReason
 		}
 	}
+	// Only while it is being deleted, which nothing takes back (ADR
+	// 26-12-05-146 §1): the row goes once a removal succeeds.
+	if sandbox.DesiredState == model.DesiredStateDeleted && sandbox.DeleteError != nil {
+		runtime["deleteError"] = *sandbox.DeleteError
+		if sandbox.DeleteErrorAt != nil {
+			runtime["deleteErrorAt"] = *sandbox.DeleteErrorAt
+		}
+	}
 	if sandbox.LastActiveAt != nil {
 		runtime["lastActiveAt"] = *sandbox.LastActiveAt
 	}

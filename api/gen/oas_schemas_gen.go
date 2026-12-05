@@ -29318,6 +29318,13 @@ type SandboxRuntime struct {
 	// it is pinned to: retrying does not help, and an upgrade to the harness's current image does
 	// when upgrade.available says there is one.
 	ErrorReason OptSandboxRuntimeErrorReason `json:"errorReason"`
+	// Why the last attempt to remove a sandbox being deleted failed. A delete is retried until
+	// the pool confirms the sandbox's data is gone, so it is never recorded in errorMessage and
+	// the sandbox reads deleting meanwhile; this says what is holding it up. Absent until an
+	// attempt has failed, and each failed attempt replaces it.
+	DeleteError OptString `json:"deleteError"`
+	// When the attempt deleteError reports was made.
+	DeleteErrorAt OptDateTime `json:"deleteErrorAt"`
 	// Latest spec generation.
 	Generation int64 `json:"generation"`
 	// Last observed activity timestamp.
@@ -29409,6 +29416,16 @@ func (s *SandboxRuntime) GetErrorMessage() OptString {
 // GetErrorReason returns the value of ErrorReason.
 func (s *SandboxRuntime) GetErrorReason() OptSandboxRuntimeErrorReason {
 	return s.ErrorReason
+}
+
+// GetDeleteError returns the value of DeleteError.
+func (s *SandboxRuntime) GetDeleteError() OptString {
+	return s.DeleteError
+}
+
+// GetDeleteErrorAt returns the value of DeleteErrorAt.
+func (s *SandboxRuntime) GetDeleteErrorAt() OptDateTime {
+	return s.DeleteErrorAt
 }
 
 // GetGeneration returns the value of Generation.
@@ -29529,6 +29546,16 @@ func (s *SandboxRuntime) SetErrorMessage(val OptString) {
 // SetErrorReason sets the value of ErrorReason.
 func (s *SandboxRuntime) SetErrorReason(val OptSandboxRuntimeErrorReason) {
 	s.ErrorReason = val
+}
+
+// SetDeleteError sets the value of DeleteError.
+func (s *SandboxRuntime) SetDeleteError(val OptString) {
+	s.DeleteError = val
+}
+
+// SetDeleteErrorAt sets the value of DeleteErrorAt.
+func (s *SandboxRuntime) SetDeleteErrorAt(val OptDateTime) {
+	s.DeleteErrorAt = val
 }
 
 // SetGeneration sets the value of Generation.

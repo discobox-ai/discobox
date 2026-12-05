@@ -42,7 +42,9 @@
   recorded failure is that text as well: `runtime.errorMessage` carries the
   provisioning's stderr, and `agentStatus.provision.error` is the agent's own
   words, so `sandboxFailureReason` escapes them for every caller that prints
-  it (#1198).
+  it (#1198). `sandboxMessage`, every table's ERROR column and the console's
+  row message, escapes what it returns for the same reason: a purge's
+  `runtime.deleteError` names a file in the box's own tree.
 - **A line built from several box values is escaped as it is written.**
   Escaping each field of a struct misses the error later built from another
   one: `discobox proxy` escaped a port's service name and ID, while a failed

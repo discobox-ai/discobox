@@ -50,8 +50,10 @@ What is true at `d67c8972a`:
   sandbox meant to be deleted stays that way until its row is gone.
 - **The display paths.** The API serves `runtime.errorMessage`
   (`server/internal/services/helpers.go:333`). The CLI's `ERROR` column, in
-  `ls`, `get` and the console's rows, reads it through `sandboxMessage`
-  (`cli/internal/cli/output.go:275`).
+  `ls` and `get`, reads it through `sandboxMessage`
+  (`cli/internal/cli/output.go:275`). The console's rows read it the same
+  way, but show a row's message only for a box in error, repairing or running
+  (`cli/internal/tui/list.go:1312`), and draws a deleting box as stopped.
 
 The pool's side of this case is #1876's. That fix is on `main` and reports
 an unwritable state root as `conditions.host: failed` and repairs the pool,
@@ -83,7 +85,8 @@ only by `desired_state = 'deleted'`, and never written by a whole-row save
 can then neither lose it nor write an older one back. A write that fails is
 logged, and the purge goes on.
 
-Nothing clears it. A delete is terminal intent, so the row is gone once a
+Every failed attempt writes it, at the engine's backoff, so `delete_error_at`
+says the purge is still being tried. Nothing clears it. A delete is terminal intent, so the row is gone once a
 purge succeeds, and the columns with it. An attempt cut short by its own
 context (the server shutting down, the purge request's caller leaving) is
 not written: its error says nothing about the pool.
@@ -96,9 +99,10 @@ The box still reads `deleting`.
 - **The API**: `runtime.deleteError` and `runtime.deleteErrorAt` on a
   sandbox's read and listing, present while the sandbox is being deleted
   and an attempt has failed.
-- **The CLI**: the `ERROR` column of `ls`, `get` and the console's row shows
-  `deleteError` when there is no `errorMessage`. A settled failure keeps
-  precedence, as ADR 26-11-07-519 gives it.
+- **The CLI**: the `ERROR` column of `ls` and `get` shows `deleteError`
+  when there is no `errorMessage`. A settled failure keeps precedence, as
+  ADR 26-11-07-519 gives it. It is escaped for the terminal like any text a
+  box can shape: the pool's error names a file in the box's own tree.
 
 ### 3. The pool agent skips a secrets rewrite that changes nothing
 
@@ -140,24 +144,20 @@ purge shows is the one about the data it still has to remove.
 ## Deferred
 
 - **The event stream.** `deleteError` is not added to `SandboxEventData`
-  (ADR 26-10-29-316 §1). The CLI's tables and the console read it from the
-  sandbox's read. Add it to the events if a client is found that follows a
+  (ADR 26-10-29-316 §1). The CLI's tables read it from the sandbox's read. Add it to the events if a client is found that follows a
   delete by events alone.
+- **The console.** Its list draws a deleting box as stopped and shows no
+  message for it, so it does not show `deleteError`. Draw it there if a
+  purge that keeps failing is found to go unnoticed in the console.
 - **Other unrecorded failures.** A teardown the pool did not answer, and a
   create retried while its pool is away, still record nothing. Revisit
   under the general field rejected above if one is found that hides its
   cause for long.
 
-## Open for implementation
-
-- **Write rate.** Each failed attempt writes the row once, at the engine's
-  backoff. Whether to skip a write whose message is unchanged and whose
-  `delete_error_at` is recent is left to implementation.
-
 ## Consequences
 
-- A purge that keeps failing says why in `ls`, `get`, the console and the
-  API, with when it last tried. Nobody has to read `admin jobs`.
+- A purge that keeps failing says why in `ls`, `get` and the API, with when
+  it last tried. Nobody has to read `admin jobs`.
 - The box still reads `deleting`, so nothing that keys on `displayState` or
   `errorMessage` changes.
 - Two nullable columns, added by `AutoMigrate`, with no backfill. A purge
