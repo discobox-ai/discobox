@@ -2115,6 +2115,8 @@ take `DISCOBOX` first and always — none picks a box — and the terminal by
   repairing") and exit 124, as `wait`'s `--for` does; `error` ends with
   `sandboxFailureReason`; any other refusal stands as the server answered it.
   `wait` reads the box the same way (`refusedTerminalBox`).
+  While an exited terminal lingers, capture prints its final screen with
+  `terminalExitedNote` on stderr. The terminal takes no further input.
 - `wait --until` reads `blocked[:KIND]` and `finished` as OSC 7501 states for
   the route (`finished` is `idle`, `done` or `error`), `idle[=D]` as quiet,
   `exit`, and anything else as a hook (`hook:NAME` past a keyword)
@@ -2126,8 +2128,11 @@ take `DISCOBOX` first and always — none picks a box — and the terminal by
   (`fromLastInput`) unless `--after` names a point; one that runs out its 60s
   is made again from the resume point it answered, until something holds or
   `--for` passes (exit 124). A `--for` given is a limit even at `0s`, which
-  makes one call at the route's shortest bound (1s) and gives up; only
-  leaving `--for` out waits without one. It prints what held as `--until` would write it,
+  makes one call at the route's shortest bound (1s) and gives up. Leaving
+  `--for` out waits without a limit. A terminal whose program has exited ends
+  any wait with exit, whatever `--until` named
+  ([sandbox-agent Runtime Rules](../sandbox-agent/DESIGN.md#runtime-rules)).
+  It prints what held as `--until` would write it,
   then the resume point (`waitAnswer`). The route is an observe, refused
   while the box is not running ([ADR 26-10-12-711](../docs/adr/26-10-12-711-using-a-failed-discobox-with-no-container-repairs-it-once.md)
   §1), so a refused call reads the box (`awaitTerminalBox`): `starting` or
@@ -2137,16 +2142,13 @@ take `DISCOBOX` first and always — none picks a box — and the terminal by
   never started. A refusal is read from either form it comes in — the
   agent's JSON, or a hop's plain text such as the pool's 404, which the
   transport returns as `plainStatusError` (`refusal`, which `capture`
-  shares). On a running
-  box only a 409 on the primary terminal is called again
+  shares). On a running box only a 409 on the primary terminal is called again
   (`primaryTerminalNotUp`), each second for at most `terminalStartGrace` and
-  within `--for`: it is the primary not started yet, or one that ended, and
-  nothing tells those apart (a restarted box still lists its last run's
-  primary, ended), so an ended one costs the grace rather than a start
-  failing the wait. A `--for` that passes inside that grace, as `--for 0s`
-  always does, ends with the refusal rather than exit 124: an ended terminal
-  answers the same 409, and a timeout would hide that final failure. Any other
-  refusal stands. A failure is the server's
+  within `--for`. The primary may be starting or may have been lost with an
+  earlier boot, so both cases get the same grace. A restarted box still lists
+  its last run's primary until it revives it in place. If `--for` passes within
+  that grace, including with `--for 0s`, wait returns the refusal so a lost
+  primary's 409 stays visible. Any other refusal stands. A failure is the server's
   `errorMessage`, or else the agent's report by the server's own rule
   (`sandboxcreate.ProvisionFailure`).
 

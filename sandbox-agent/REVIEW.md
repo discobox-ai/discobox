@@ -807,6 +807,15 @@ user waits on every single start.
   from.** The effective status is sticky — an `idle` from before the input is
   still the status after it — so matching the status without `ReportedAt`
   ends a `finished` wait at once on the previous turn.
+- **Exit ends every wait, on every path, and only an exit does.** A
+  terminal whose program has exited never goes quiet, reports or runs a hook
+  again, so the shim answers exit ahead of quiet, every wait asks the shim
+  (hook-only ones too), and the agent answers exit once the shim is gone,
+  the `fromLastInput` screen read included (`programExited`). A path that
+  skips any of those leaves a wait spinning on a dead terminal (#1547). A
+  missing socket is not an exit by itself: a terminal not up yet has none
+  either, and a primary lost with an earlier boot is revived in place, so
+  only an exited or failed status answers exit (`liveSocket`).
 
 ## Platform observation
 
