@@ -65,11 +65,16 @@ type SandboxStateObservation struct {
 
 // SandboxStateBatch is one delivery on the channel.
 type SandboxStateBatch struct {
-	// Complete marks the periodic full sync: States is every sandbox this agent
-	// hosts. A delta says nothing about sandboxes it does not mention.
+	// Complete marks the periodic full sync: States and Unread together are
+	// every sandbox this agent hosts. A delta says nothing about sandboxes it
+	// does not mention.
 	Complete   bool
 	ReportedAt time.Time
 	States     []SandboxStateObservation
+	// Unread names, on a complete sync, the sandboxes this agent hosts whose
+	// state it could not read for it: held, so not gone, and with no state to
+	// report (ADR 26-12-05-569 §1).
+	Unread []string
 }
 
 // publishSandboxState reports a single transition immediately.

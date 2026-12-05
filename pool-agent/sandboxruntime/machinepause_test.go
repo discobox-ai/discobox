@@ -2,6 +2,7 @@ package sandboxruntime
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"os"
@@ -349,5 +350,113 @@ func TestThePollReportsAPauseBeforeItResumesIt(t *testing.T) {
 	}
 	if last := reports[len(reports)-1].state; last != StateRunning {
 		t.Fatalf("reports %v: want the poll's resume to end running", reports)
+	}
+}
+
+// A complete sync still says a sandbox the pool no longer holds is gone while
+// another of its machines cannot be read: one unreadable machine is no reason
+// to withhold every other sandbox's state, and a sync that never comes leaves
+// the control plane reading the gone one as running for ever, while the
+// pool answers its power-down "sandbox not found".
+func TestAnUnreadableMachineDoesNotWithholdTheCompleteSync(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	for _, id := range []string{"sbx_v", "sbx_w"} {
+		if _, err := r.CreateSandbox(ctx, machineCreate(id)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// sbx_w's machine goes behind the pool's back: the pool holds its tree
+	// and no machine, so it answers not-found for it.
+	inst, err := f.owner.Instance(ctx, "sbx-w")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (&engine.Engine{Driver: f.owner, Pool: machineTestPool}).Remove(ctx, inst, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.PowerDownSandbox(ctx, "sbx_w", PowerDownIdle); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("power-down of the gone sandbox = %v, want not found", err)
+	}
+	// sbx_v's machine cannot be read, and the agent has seen no state of it
+	// since it started (as after an agent restart).
+	f.driver.stateUnknown.Store(true)
+	r.observed.Delete("sbx_v")
+
+	// Two polls: the first, and one more at the interval.
+	watchCtx, cancel := context.WithTimeout(ctx, machineStatePollInterval+5*time.Second)
+	defer cancel()
+	var complete []SandboxStateBatch
+	r.WatchSandboxStates(watchCtx, slog.Default(), func(_ context.Context, batch SandboxStateBatch) error {
+		if batch.Complete {
+			complete = append(complete, batch)
+			cancel()
+		}
+		return nil
+	})
+	if len(complete) == 0 {
+		t.Fatal("no complete sync was published while one machine could not be read, so the gone sandbox is never reported gone")
+	}
+	if state := reportedState(complete[0], "sbx_w"); state != "" {
+		t.Fatalf("the complete sync reports the gone sandbox as %q, want it omitted", state)
+	}
+	// The unreadable one is held, so the sync names it unread rather than
+	// leaving it out, which the control plane would read as gone.
+	if state := reportedState(complete[0], "sbx_v"); state != "" {
+		t.Fatalf("the complete sync reports the unreadable sandbox as %q, want no state", state)
+	}
+	if !slices.Equal(complete[0].Unread, []string{"sbx_v"}) {
+		t.Fatalf("the complete sync's unread = %v, want [sbx_v]", complete[0].Unread)
+	}
+}
+
+// A machine that stops reading is not reported stopped by the deltas that
+// follow, and is not restated when it reads again as it was: a delta says
+// nothing of a sandbox whose state it could not read (ADR 26-12-05-569 §3).
+func TestAnUnreadableMachineIsNotReportedStoppedByADelta(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_v")); err != nil {
+		t.Fatal(err)
+	}
+	requireStatus(t, r, "sbx_v", StatusRunning, "created")
+
+	watchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	batches := make(chan SandboxStateBatch, 16)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.WatchSandboxStates(watchCtx, slog.Default(), func(_ context.Context, batch SandboxStateBatch) error {
+			batches <- batch
+			return nil
+		})
+	}()
+	select {
+	case first := <-batches:
+		if !first.Complete || reportedState(first, "sbx_v") != StateRunning {
+			t.Fatalf("first batch = %+v, want a complete sync with sbx_v running", first)
+		}
+	case <-time.After(time.Minute):
+		t.Fatal("no first batch")
+	}
+
+	// A poll with the machine unread and no state seen since the agent
+	// started, then a poll with it read again, running as it was. No
+	// complete sync falls in either: the sync interval is longer.
+	f.driver.stateUnknown.Store(true)
+	r.observed.Delete("sbx_v")
+	time.Sleep(machineStatePollInterval + 2*time.Second)
+	f.driver.stateUnknown.Store(false)
+	time.Sleep(machineStatePollInterval)
+	cancel()
+	<-done
+	close(batches)
+	for batch := range batches {
+		if state := reportedState(batch, "sbx_v"); state != "" {
+			t.Fatalf("a batch after the machine went unread reports it %q (complete %v), want nothing said of it", state, batch.Complete)
+		}
 	}
 }

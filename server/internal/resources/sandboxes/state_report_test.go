@@ -173,6 +173,62 @@ func TestStateReportCompleteSyncStopsOmittedSandboxes(t *testing.T) {
 	}
 }
 
+// A sandbox a complete sync names unread is held by the pool, which could not
+// read its state: it is not omitted, so its row is left as it is, watermark
+// and all, while a sandbox the same sync leaves out is still gone
+// (ADR 26-12-05-569 §2). One unreadable machine used to withhold the whole
+// sync, so a gone box read running for ever.
+func TestStateReportCompleteSyncLeavesUnreadSandboxesAsTheyAre(t *testing.T) {
+	ctx, service, st := stateReportFixture(t)
+
+	archived := loadSandbox(ctx, t, st, "sandbox-2")
+	archived.DesiredState = model.DesiredStateArchived
+	archived.SetState(model.SandboxStateArchived)
+	if err := st.UpdateSandbox(ctx, archived); err != nil {
+		t.Fatalf("archive sandbox-2: %v", err)
+	}
+	gone := &model.Sandbox{
+		ID: "sandbox-3", ProjectID: "project-1", CreatedByUserID: "user-1", Name: "sandbox-3", PoolID: "pool-1",
+		ResourceLifecycle: model.ResourceLifecycle{DesiredState: model.DesiredStatePresent, State: model.SandboxStateReady},
+		RuntimeState:      model.SandboxRuntimeStateRunning,
+	}
+	if err := st.CreateSandbox(ctx, gone); err != nil {
+		t.Fatalf("create sandbox-3: %v", err)
+	}
+
+	if err := service.ReportSandboxStates(ctx, store.SandboxStateReportBatch{
+		PoolID: "pool-1", BootID: "boot-1", Sequence: 1, ReportedAt: time.Now().UTC(), Complete: true,
+		Unread: []string{"sandbox-1", "sandbox-2"},
+	}); err != nil {
+		t.Fatalf("report states: %v", err)
+	}
+
+	unread := loadSandbox(ctx, t, st, "sandbox-1")
+	if unread.RuntimeState != model.SandboxRuntimeStateRunning {
+		t.Fatalf("unread sandbox-1 runtime state = %q, want running as it was", unread.RuntimeState)
+	}
+	if unread.StateReportBoot != "" || unread.StateReportedAt != nil {
+		t.Fatalf("unread sandbox-1 watermark = %q at %v, want none written", unread.StateReportBoot, unread.StateReportedAt)
+	}
+	if got := runtimeStateOf(ctx, t, st, "sandbox-2"); got != model.SandboxRuntimeStateRunning {
+		t.Fatalf("unread archived sandbox-2 runtime state = %q, want running as it was", got)
+	}
+	if got := runtimeStateOf(ctx, t, st, "sandbox-3"); got != model.SandboxRuntimeStateStopped {
+		t.Fatalf("omitted sandbox-3 runtime state = %q, want stopped: the same sync still reports absence by omission", got)
+	}
+
+	// On a delta an unread id changes nothing either.
+	if err := service.ReportSandboxStates(ctx, store.SandboxStateReportBatch{
+		PoolID: "pool-1", BootID: "boot-1", Sequence: 2, ReportedAt: time.Now().UTC(),
+		Unread: []string{"sandbox-1"},
+	}); err != nil {
+		t.Fatalf("report delta: %v", err)
+	}
+	if got := runtimeStateOf(ctx, t, st, "sandbox-1"); got != model.SandboxRuntimeStateRunning {
+		t.Fatalf("sandbox-1 runtime state after a delta = %q, want running", got)
+	}
+}
+
 // An archived sandbox has no container by intent, so every complete sync omits
 // it — the same signal a lost container sends. Recording that as `stopped` would
 // hand the reconciler drift to repair, and it would rebuild the container the
