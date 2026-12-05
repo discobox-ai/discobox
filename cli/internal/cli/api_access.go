@@ -38,7 +38,7 @@ func (a *App) newAPIAccessCommand() *cobra.Command {
 				fmt.Fprintln(cmd.OutOrStdout(), "API access enabled. A person can turn it off in Settings.")
 				return nil
 			case api.APIAccessRequestStatusDenied:
-				return fmt.Errorf("API access request %s was denied", terminalSafe(req.ID))
+				return deniedError("API access request "+req.ID, req.Message.Or(""))
 			}
 			select {
 			case <-cmd.Context().Done():
@@ -59,12 +59,16 @@ func (a *App) newAPIAccessCommand() *cobra.Command {
 	_ = request.MarkFlagRequired("reason")
 	root.AddCommand(request)
 	for _, verb := range []string{"ls", "get", "approve", "deny"} {
+		var message denyMessageFlags
 		cmd := &cobra.Command{Use: verb + " REQUEST_ID", Short: map[string]string{"ls": "List API access requests and consent history", "get": "Show an API access request", "approve": "Enable the requesting box's API access", "deny": "Deny an API access request"}[verb], Args: cobra.ExactArgs(1)}
 		if verb == "ls" {
 			cmd.Use = "ls"
 			cmd.Args = cobra.NoArgs
 			cmd.Aliases = []string{"list"}
 			a.addQuietFlag(cmd)
+		}
+		if verb == "deny" {
+			message.add(cmd)
 		}
 		cmd.RunE = func(cmd *cobra.Command, args []string) error {
 			client, err := a.apiClient()
@@ -109,7 +113,11 @@ func (a *App) newAPIAccessCommand() *cobra.Command {
 				if a.output == "json" {
 					return writeTerminalSafeJSON(cmd.OutOrStdout(), r)
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "Request: %s\nBox: %s\nReason (box's words): %s\nStatus: %s\nDecided by: %s\n\nApproval enables API access until a person turns it off in Settings.\nIt permits project discovery and creation using project harness configs and their credentials,\nand bounded management of direct children. Wider-egress children are read-only.\nExisting credential and egress restrictions still apply.\n", terminalSafe(r.ID), terminalSafe(r.RequesterSandboxId), terminalSafe(r.Justification), r.Status, terminalSafe(r.DecidedBy.Or("")))
+				fmt.Fprintf(cmd.OutOrStdout(), "Request: %s\nBox: %s\nReason (box's words): %s\nStatus: %s\nDecided by: %s\n", terminalSafe(r.ID), terminalSafe(r.RequesterSandboxId), terminalSafe(r.Justification), r.Status, terminalSafe(r.DecidedBy.Or("")))
+				if m, ok := r.Message.Get(); ok {
+					fmt.Fprintf(cmd.OutOrStdout(), "Message to the box: %s\n", terminalSafe(m))
+				}
+				fmt.Fprint(cmd.OutOrStdout(), "\nApproval enables API access until a person turns it off in Settings.\nIt permits project discovery and creation using project harness configs and their credentials,\nand bounded management of direct children. Wider-egress children are read-only.\nExisting credential and egress restrictions still apply.\n")
 				return nil
 			case "approve":
 				res, err := client.ApproveAPIAccessRequest(cmd.Context(), api.ApproveAPIAccessRequestParams{ProjectId: project, RequestId: args[0]})
@@ -119,11 +127,19 @@ func (a *App) newAPIAccessCommand() *cobra.Command {
 				_, err = expectResponse[model.APIAccessRequest](res)
 				return err
 			default:
-				res, err := client.DenyAPIAccessRequest(cmd.Context(), api.DenyAPIAccessRequestParams{ProjectId: project, RequestId: args[0]})
+				body, err := message.body(cmd)
 				if err != nil {
 					return err
 				}
-				return expectNoContent[api.DenyAPIAccessRequestNoContent](res)
+				res, err := client.DenyAPIAccessRequest(cmd.Context(), body, api.DenyAPIAccessRequestParams{ProjectId: project, RequestId: args[0]})
+				if err != nil {
+					return err
+				}
+				if err := expectNoContent[api.DenyAPIAccessRequestNoContent](res); err != nil {
+					return err
+				}
+				warnUnlessDenyMessageKept(cmd, client, project, deniedAPIAccessRequest, args[0], body)
+				return nil
 			}
 		}
 		root.AddCommand(cmd)

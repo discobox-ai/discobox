@@ -506,6 +506,7 @@ func waited(code int, stillPending bool) int {
 func (out *emitter) requestStatus(status agentcreds.RequestStatus) int {
 	out.emit(status, func(w io.Writer) {
 		fmt.Fprintf(w, "%s %s\n", status.RequestID, status.Status)
+		writeDenialMessage(w, status.Message)
 		for _, part := range []struct {
 			name   string
 			status *agentcreds.PartStatus

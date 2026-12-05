@@ -925,6 +925,9 @@ func (a *App) writeSecretRequest(cmd *cobra.Command, request *apimodel.SecretReq
 	if decidedBy, ok := request.DecidedBy.Get(); ok && decidedBy != "" {
 		fmt.Fprintf(tw, "DECIDED BY\t%s\n", decidedBy)
 	}
+	if message := request.Message.Or(""); message != "" {
+		fmt.Fprintf(tw, "MESSAGE\t%s\n", terminalSafe(message))
+	}
 	fmt.Fprintf(tw, "CREATED\t%s\n", formatTime(request.CreatedAt))
 	fmt.Fprintf(tw, "UPDATED\t%s\n", formatTime(request.UpdatedAt))
 	return tw.Flush()
@@ -1035,9 +1038,9 @@ func (a *App) writeSecretRequests(cmd *cobra.Command, requests []apimodel.Secret
 		return writeTerminalSafeJSON(cmd.OutOrStdout(), map[string]any{"secretRequests": requests})
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tCREDENTIAL\tVARIABLE\tPARTS\tSTATUS\tDISCOBOX\tREQUESTED BY\tUPDATED")
+	fmt.Fprintln(tw, "ID\tCREDENTIAL\tVARIABLE\tPARTS\tSTATUS\tDISCOBOX\tREQUESTED BY\tUPDATED\tDECIDED BY\tMESSAGE")
 	for _, request := range requests {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			request.ID,
 			terminalSafe(request.Name.Or("")),
 			// The variable is the asking discobox's own word, escaped as the
@@ -1048,6 +1051,8 @@ func (a *App) writeSecretRequests(cmd *cobra.Command, requests []apimodel.Secret
 			request.SandboxId.Or(""),
 			request.RequestedBy,
 			formatTime(request.UpdatedAt),
+			terminalSafe(request.DecidedBy.Or("")),
+			terminalSafe(request.Message.Or("")),
 		)
 	}
 	return tw.Flush()

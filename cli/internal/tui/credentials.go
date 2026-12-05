@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -570,20 +571,10 @@ func secretsForRequest(secrets []Secret, req CredentialRequest) []Secret {
 	return out
 }
 
-func (m *Model) denyCredential(req CredentialRequest) tea.Cmd {
-	if req.APIAccess {
-		return m.answerAPIAccess(req, false)
-	}
-	if req.Adoption != nil {
-		return m.answerAdoption(req, false)
-	}
-	if req.Trust != nil {
-		m.dialog = statusDialog("Trust request", "denying…")
-		return func() tea.Msg {
-			err := m.ds.DenyTrustRequest(m.ctx, req.Server, req.ID)
-			return credentialAnsweredMsg{request: req, approved: false, err: err}
-		}
-	}
+// denyCredential answers a request no, of whichever kind it is, with the
+// person's message to the box that asked, empty for none (ADR 26-12-04-993).
+// A refresh request has no one waiting to read one: it is dismissed.
+func (m *Model) denyCredential(req CredentialRequest, message string) tea.Cmd {
 	if req.Refresh != nil {
 		m.dialog = statusDialog("Refresh request", "dismissing…")
 		return func() tea.Msg {
@@ -591,12 +582,66 @@ func (m *Model) denyCredential(req CredentialRequest) tea.Cmd {
 			return credentialAnsweredMsg{request: req, approved: false, err: err}
 		}
 	}
-	m.dialog = statusDialog("Credential request", "denying…")
+	title, deny := "Credential request", m.ds.DenyCredentialRequest
+	switch {
+	case req.APIAccess:
+		title, deny = "API access request", m.ds.DenyAPIAccessRequest
+	case req.Adoption != nil:
+		title, deny = "Adoption request", m.ds.DenyAdoptionRequest
+	case req.Trust != nil:
+		title, deny = "Trust request", m.ds.DenyTrustRequest
+	}
+	m.dialog = statusDialog(title, "denying…")
 	return func() tea.Msg {
-		err := m.ds.DenyCredentialRequest(m.ctx, req.Server, req.ID)
+		err := deny(m.ctx, req.Server, req.ID, message)
 		return credentialAnsweredMsg{request: req, approved: false, err: err}
 	}
 }
+
+// offerDenyWithMessage puts "Deny with message…" beside an approval card's
+// Deny, which stays the one choice that denies with none. Choosing it asks
+// for the message first (askDenyMessage).
+func (m *Model) offerDenyWithMessage(d *dialog, req CredentialRequest) {
+	d.formActions = append(d.formActions, action{key: "deny-message", label: "Deny with message…", enabled: true})
+	submit := d.submit
+	d.submit = func(f *form) tea.Cmd {
+		if d.formActionAt >= 0 && d.formActions[d.formActionAt].key == "deny-message" {
+			return m.askDenyMessage(req)
+		}
+		return submit(f)
+	}
+}
+
+// askDenyMessage asks for the message a denial carries to the box that asked:
+// why, and what to do instead. Esc leaves the request waiting, as it does on
+// the approval card.
+func (m *Model) askDenyMessage(req CredentialRequest) tea.Cmd {
+	row := textRow("message", "Message", "Why, and what to ask for instead", "")
+	// CharLimit counts characters and the server bytes: the byte count is
+	// checked on submit, so a long message in a script with wide characters
+	// is refused here, with what was typed still in the field.
+	row.input.CharLimit = maxDenyMessageBytes
+	d := formDialog("Deny "+credentialName(req)+" with a message", newForm(row), func(f *form) tea.Cmd {
+		message := strings.TrimSpace(f.value("message"))
+		switch {
+		case message == "":
+			f.err = "Type a message, or press Esc and choose Deny to deny without one."
+			return nil
+		case len(message) > maxDenyMessageBytes:
+			f.err = fmt.Sprintf("A message is at most %d bytes; this one is %d.", maxDenyMessageBytes, len(message))
+			return nil
+		}
+		return m.denyCredential(req, message)
+	})
+	d.body = "The box that asked reads this with the denial."
+	// Esc goes back to the approval card, where Deny is.
+	d.back = m.dialog
+	m.dialog = d
+	return nil
+}
+
+// maxDenyMessageBytes is what the server takes in a denial's message.
+const maxDenyMessageBytes = 4096
 
 // credentialAnswered closes the dialog and re-reads the inbox, so the mark and
 // the banner go with the request that is no longer waiting.
@@ -607,6 +652,19 @@ func (m *Model) denyCredential(req CredentialRequest) tea.Cmd {
 // for another variable" — and a line that clears itself after four seconds, on
 // a screen the request has just left, is one that reads as nothing happening.
 func (m *Model) credentialAnswered(msg credentialAnsweredMsg) tea.Cmd {
+	// Denied, but without the person's words: the server predates denial
+	// messages. The request is answered, so this is not a failure to deny,
+	// and the person is told the box did not hear what they wrote.
+	if errors.Is(msg.err, ErrDenyMessageNotKept) {
+		m.dialog = textDialog("Denied without your message", fmt.Sprintf("%s was denied, but %v.", credentialName(msg.request), msg.err))
+		return m.loadCredentialRequests()
+	}
+	// Denied, and only the check that the message was kept failed: the
+	// request is answered, and retrying it would be refused as answered.
+	if errors.Is(msg.err, ErrDenyMessageUnconfirmed) {
+		m.dialog = textDialog("Denied", fmt.Sprintf("%s was denied, but %v.", credentialName(msg.request), msg.err))
+		return m.loadCredentialRequests()
+	}
 	if msg.err != nil {
 		verb := "Could not approve"
 		if !msg.approved {

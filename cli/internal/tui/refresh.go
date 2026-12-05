@@ -79,7 +79,7 @@ func (m *Model) askAboutRefresh(req CredentialRequest, secrets []Secret) tea.Cmd
 	d = approvalDialog("Refresh "+secret.Name+"?", f, func(*form) tea.Cmd {
 		if d.formActions[d.formActionAt].key == "dismiss" {
 			f.set("value", "")
-			return m.denyCredential(req)
+			return m.denyCredential(req, "")
 		}
 		if f.chosen("source") == "manual" {
 			token := strings.TrimSpace(f.value("value"))

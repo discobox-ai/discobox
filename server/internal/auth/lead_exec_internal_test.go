@@ -16,7 +16,7 @@ func TestSandboxLeadCanRunAndAttachExecsInCreatedAndAdoptedChildren(t *testing.T
 	if err := st.CreateAdoptionRequest(ctx, req); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.DecideAdoptionRequest(ctx, "proj-1", req.ID, "user-1", true); err != nil {
+	if _, err := st.ApproveAdoptionRequest(ctx, "proj-1", req.ID, "user-1"); err != nil {
 		t.Fatal(err)
 	}
 	authorizer := SandboxRoleAuthorizer{Store: st}

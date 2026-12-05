@@ -115,7 +115,12 @@ request returns the status available from the service; only the original
 A settled request reports each part: granted or denied, and for a granted
 part the credential as the approver chose it — the routes and lifetime may
 differ from the ask — and, for the use, that it is in its variable for every
-command started from then on.
+command started from then on. A denied request or trust prints the message it
+was denied with, if any, indented under its status and as `message` in
+`--json`: the answerer's words, why and what to do instead
+([ADR 26-12-04-993](../docs/adr/26-12-04-993-a-denial-carries-the-persons-message-to-the-box-that-asked.md)).
+The service accepts only plain text; a control character other than tab is
+dropped here all the same.
 
 The bundled skill requires the agent to keep its turn active while waiting
 and resume the authorized work after approval without another user prompt.

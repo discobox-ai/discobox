@@ -281,6 +281,65 @@ func TestApprovalHistoryDistinguishesEmptyGrantRestrictions(t *testing.T) {
 	}
 }
 
+func TestSecretRequestListShowsDenialMessage(t *testing.T) {
+	const message = "Ask for read-only\n\tUse the proxy"
+	denied := strings.Replace(namedRequestJSON("sreq_denied", "github", "use"),
+		`"status":"pending"`, `"status":"denied","decidedBy":"operator","message":"Ask for read-only\n\tUse the proxy"`, 1)
+	pending := namedRequestJSON("sreq_pending", "github", "use")
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/projects/project-1/secret-requests" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"secretRequests":[%s,%s]}`, denied, pending)
+	}))
+	t.Cleanup(server.Close)
+
+	table := runCLI(t, server.URL, "secret", "request", "list")
+	if !strings.Contains(table, "MESSAGE") || !strings.Contains(table, "DECIDED BY") {
+		t.Errorf("missing table headers: %s", table)
+	}
+	deniedRow := ""
+	for _, line := range strings.Split(table, "\n") {
+		if strings.HasPrefix(line, "sreq_denied ") {
+			deniedRow = line
+		}
+	}
+	if !strings.Contains(deniedRow, "operator") || !strings.Contains(deniedRow, terminalSafe(message)) {
+		t.Errorf("denied row does not show the decision on one line: %s", table)
+	}
+
+	out := runCLI(t, server.URL, "secret", "request", "list", "-o", "json")
+	var listing struct {
+		SecretRequests []struct {
+			ID        string  `json:"id"`
+			Message   *string `json:"message"`
+			DecidedBy string  `json:"decidedBy"`
+		} `json:"secretRequests"`
+	}
+	if err := json.Unmarshal([]byte(out), &listing); err != nil {
+		t.Fatal(err)
+	}
+	if len(listing.SecretRequests) != 2 {
+		t.Fatalf("expected two JSON requests: %s", out)
+	}
+	for _, row := range listing.SecretRequests {
+		switch row.ID {
+		case "sreq_denied":
+			if row.Message == nil || *row.Message != message || row.DecidedBy != "operator" {
+				t.Errorf("denied request lost its message or decision maker: %s", out)
+			}
+		case "sreq_pending":
+			if row.Message != nil {
+				t.Errorf("pending request gained a message: %s", out)
+			}
+		default:
+			t.Errorf("unexpected request ID %q", row.ID)
+		}
+	}
+}
+
 // A request whose routes name a body place decodes and shows it, from the
 // list, one request, and its approval: the CLI that could not read a route
 // with a body could not answer such a request (#1097).

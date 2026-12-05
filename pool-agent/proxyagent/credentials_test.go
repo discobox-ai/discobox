@@ -214,9 +214,40 @@ func TestRequestStatusSaysWhatWasGranted(t *testing.T) {
 	if err != nil || got.Use != nil || got.Delegate == nil || got.Delegate.Credential == nil || got.Delegate.Credential.Purpose != agentcreds.PurposeDelegate || !got.Complete() {
 		t.Fatalf("delegate-only status = %+v (%v), want a granted delegation and no use part", got, err)
 	}
-	fake.status = credentialRequestStatusDoc{RequestID: "sreq_1", Status: agentcreds.StatusDenied, Use: &credentialRequestPartStatusDoc{Status: agentcreds.StatusDenied}}
-	if got, err := b.RequestStatus(context.Background(), "sreq_1"); err != nil || got.Use == nil || got.Use.Credential != nil {
-		t.Fatalf("denied status = %+v (%v), want no credential", got, err)
+	fake.status = credentialRequestStatusDoc{RequestID: "sreq_1", Status: agentcreds.StatusDenied, Message: "ask for read-only", Use: &credentialRequestPartStatusDoc{Status: agentcreds.StatusDenied}}
+	if got, err := b.RequestStatus(context.Background(), "sreq_1"); err != nil || got.Use == nil || got.Use.Credential != nil || got.Message != "ask for read-only" {
+		t.Fatalf("denied status = %+v (%v), want no credential and the denial's message", got, err)
+	}
+}
+
+// A denial's message reaches the sandbox as the control plane says it
+// (ADR 26-12-04-993 §4), read from the control plane's own response types so
+// the two ends agree on its name.
+func TestADenialsMessageReachesTheSandbox(t *testing.T) {
+	credential := apimodel.SandboxCredentialRequestStatus{RequestId: "sreq_1", Status: apigen.SandboxCredentialRequestStatusStatusDenied}
+	credential.SetMessage(apigen.NewOptString("ask for read-only"))
+	var doc credentialRequestStatusDoc
+	roundTrip(t, &credential, &doc)
+	if got := doc.protocol(); got.Status != agentcreds.StatusDenied || got.Message != "ask for read-only" {
+		t.Fatalf("credential status = %+v", got)
+	}
+	trust := apimodel.SandboxTrustRequestStatus{RequestId: "trq_1", Host: "git.internal:443", Status: apigen.SandboxTrustRequestStatusStatusDenied}
+	trust.SetMessage(apigen.NewOptString("use the proxy"))
+	var trustDoc trustRequestStatusDoc
+	roundTrip(t, &trust, &trustDoc)
+	if got := trustDoc.protocol(); got.Status != agentcreds.StatusDenied || got.Message != "use the proxy" {
+		t.Fatalf("trust status = %+v", got)
+	}
+}
+
+func roundTrip(t *testing.T, from json.Marshaler, to any) {
+	t.Helper()
+	data, err := from.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, to); err != nil {
+		t.Fatal(err)
 	}
 }
 

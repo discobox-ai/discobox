@@ -35,15 +35,15 @@ func (h *Handler) ListAdoptionRequests(ctx context.Context, params serverapi.Lis
 	return &body, err
 }
 func (h *Handler) ApproveAdoptionRequest(ctx context.Context, params serverapi.ApproveAdoptionRequestParams) (serverapi.ApproveAdoptionRequestRes, error) {
-	result, err := h.services.Sandboxes.DecideAdoptionRequest(ctx, params.ProjectId, params.RequestId, true)
+	result, err := h.services.Sandboxes.ApproveAdoptionRequest(ctx, params.ProjectId, params.RequestId)
 	if err != nil {
 		return apiError(err), nil
 	}
 	body, err := services.Convert[apimodel.AdoptionRequest](result)
 	return &body, err
 }
-func (h *Handler) DenyAdoptionRequest(ctx context.Context, params serverapi.DenyAdoptionRequestParams) (serverapi.DenyAdoptionRequestRes, error) {
-	if _, err := h.services.Sandboxes.DecideAdoptionRequest(ctx, params.ProjectId, params.RequestId, false); err != nil {
+func (h *Handler) DenyAdoptionRequest(ctx context.Context, req serverapi.OptDenyRequestBody, params serverapi.DenyAdoptionRequestParams) (serverapi.DenyAdoptionRequestRes, error) {
+	if _, err := h.services.Sandboxes.DenyAdoptionRequest(ctx, params.ProjectId, params.RequestId, denyMessage(req)); err != nil {
 		return apiError(err), nil
 	}
 	return &serverapi.DenyAdoptionRequestNoContent{}, nil
@@ -53,4 +53,14 @@ func (h *Handler) ReleaseSandbox(ctx context.Context, params serverapi.ReleaseSa
 		return apiError(err), nil
 	}
 	return &serverapi.ReleaseSandboxNoContent{}, nil
+}
+
+// denyMessage is the message a deny route's optional body carries, empty when
+// it has none (ADR 26-12-04-993 §1).
+func denyMessage(req serverapi.OptDenyRequestBody) string {
+	body, ok := req.Get()
+	if !ok {
+		return ""
+	}
+	return body.Message.Or("")
 }

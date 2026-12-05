@@ -98,7 +98,7 @@ func (fakeSecretService) ApproveSecretRequest(context.Context, string, string, s
 	return &request, nil
 }
 
-func (fakeSecretService) DenySecretRequest(context.Context, string, string) error {
+func (fakeSecretService) DenySecretRequest(context.Context, string, string, string) error {
 	return nil
 }
 
