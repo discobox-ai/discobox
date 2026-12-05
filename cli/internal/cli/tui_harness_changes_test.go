@@ -249,7 +249,7 @@ func TestListingChecksHarnessChangesAgainstCurrentSavedState(t *testing.T) {
 				candidate = "newer"
 			}
 			response.Store(fmt.Sprintf(`{"candidateId":%q,"harnessConfigId":"harness","configRevision":2,%s}`, candidate, tc.body))
-			listing, err := ds.List(context.Background())
+			listing, err := ds.List(context.Background(), tui.ListFocus{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -285,7 +285,7 @@ func TestHarnessOfferDoesNotWakeStoppedBoxesOrSurvivePreviewFailure(t *testing.T
 	}
 	ds := &apiDataSource{client: client, projectID: "project-1"}
 	boxes := []tui.Sandbox{{ID: "stopped", State: tui.StateStopped, HarnessConfigCandidate: "candidate"}, {ID: "running", State: tui.StateRunning, HarnessConfigCandidate: "candidate"}}
-	ds.refreshHarnessChanges(context.Background(), boxes)
+	ds.refreshHarnessChanges(context.Background(), boxes, nil)
 	for _, box := range boxes {
 		if box.HarnessConfigPending {
 			t.Fatalf("unverified offer: %+v", box)

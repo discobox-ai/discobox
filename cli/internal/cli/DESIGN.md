@@ -18,7 +18,11 @@ repeating it retries acknowledgment. `admin harness reconsider` requires explici
 `--keep-file` and `--replace-credential` selections before creating a new
 candidate against current revisions. `admin harness discard` leaves local files alone.
 The console reads a candidate ID from agent status and checks its current
-server preview on every listing before offering a save. Empty settings diffs
+server preview each time a listing reads the box before offering a save: on
+every listing with no event stream, and with one, for the boxes the beat read
+(the focus, the boxes an event marked, every box on the minute's whole
+listing), the rest keeping their last answer while their candidate is the same
+(ADR 26-12-03-793 §5). Empty settings diffs
 with no credential changes suppress the band and first-time explainer;
 pending credential handoffs remain visible. The checks run concurrently with
 a bounded deadline and concurrency; failed or mismatched previews offer
