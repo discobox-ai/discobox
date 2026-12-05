@@ -11,25 +11,29 @@ import (
 	"github.com/discobox-ai/x/gormdb"
 )
 
-// seedSecretRequests writes n requests of one project over n/2 sandboxes,
-// so project_id narrows nothing and sandbox_id narrows almost everything.
-func seedSecretRequests(t *testing.T, write *gorm.DB, n int) {
+// seedPlannerRows gives the planner two eligible indexes. The group
+// column narrows nothing, while the lookup column narrows almost everything.
+func seedPlannerRows(t *testing.T, write *gorm.DB) {
 	t.Helper()
-	if err := write.Exec("PRAGMA foreign_keys = OFF").Error; err != nil {
-		t.Fatalf("disable foreign keys: %v", err)
-	}
-	if err := write.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
-		INSERT INTO secret_requests (id, project_id, requested_by, sandbox_id, status)
-		SELECT 'req-' || i, 'prj-1', 'p', 'sbx-' || (i % (? / 2)), 'pending' FROM n`, n, n).Error; err != nil {
-		t.Fatalf("seed secret requests: %v", err)
+	for _, sql := range []string{
+		"CREATE TABLE planner_rows (group_id TEXT, lookup_id TEXT, payload TEXT)",
+		"CREATE INDEX planner_rows_lookup ON planner_rows (lookup_id)",
+		"CREATE INDEX planner_rows_group ON planner_rows (group_id)",
+		`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1200)
+			INSERT INTO planner_rows (group_id, lookup_id, payload)
+			SELECT 'group', 'lookup-' || (i % 600), 'payload' FROM n`,
+	} {
+		if err := write.Exec(sql).Error; err != nil {
+			t.Fatalf("seed planner rows: %v", err)
+		}
 	}
 }
 
-func secretRequestPlan(t *testing.T, handle *gorm.DB) string {
+func plannerRowsPlan(t *testing.T, handle *gorm.DB) string {
 	t.Helper()
 	var plan []struct{ Detail string }
-	if err := handle.Raw(`EXPLAIN QUERY PLAN SELECT * FROM secret_requests
-		WHERE project_id = ? AND sandbox_id = ? AND status = ?`, "prj-1", "sbx-7", "pending").Scan(&plan).Error; err != nil {
+	if err := handle.Raw(`EXPLAIN QUERY PLAN SELECT * FROM planner_rows
+		WHERE group_id = ? AND lookup_id = ?`, "group", "lookup-7").Scan(&plan).Error; err != nil {
 		t.Fatalf("explain: %v", err)
 	}
 	var details []string
@@ -55,17 +59,17 @@ func TestPlannerStatsRefreshReachesReads(t *testing.T) {
 		t.Fatalf("migrate database: %v", err)
 	}
 	db.KeepPlannerStats(ctx)
-	seedSecretRequests(t, db.Write, 1200)
+	seedPlannerRows(t, db.Write)
 	// A read connection open before the analysis, as a running server has.
-	if got := secretRequestPlan(t, db.Read); strings.Contains(got, "idx_secret_requests_sandbox_id") {
+	if got := plannerRowsPlan(t, db.Read); !strings.Contains(got, "planner_rows_group") {
 		t.Fatalf("query plan before the analysis = %q; the test no longer shows the statistics are stale", got)
 	}
 
 	if err := newPlannerStats(db.pools).analyze(ctx); err != nil {
 		t.Fatalf("analyze: %v", err)
 	}
-	if got := secretRequestPlan(t, db.Read); !strings.Contains(got, "idx_secret_requests_sandbox_id") {
-		t.Fatalf("read query plan after the analysis = %q, want it to use idx_secret_requests_sandbox_id", got)
+	if got := plannerRowsPlan(t, db.Read); !strings.Contains(got, "planner_rows_lookup") {
+		t.Fatalf("read query plan after the analysis = %q, want it to use planner_rows_lookup", got)
 	}
 }
 
@@ -82,14 +86,14 @@ func TestPlannerStatsKeepsInMemoryDatabase(t *testing.T) {
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatalf("migrate database: %v", err)
 	}
-	seedSecretRequests(t, db.Write, 1200)
+	seedPlannerRows(t, db.Write)
 	db.KeepPlannerStats(ctx)
 	var count int64
-	if err := db.Read.Raw("SELECT COUNT(*) FROM secret_requests").Scan(&count).Error; err != nil || count != 1200 {
-		t.Fatalf("secret requests after the analysis = %d (%v), want the 1200 written", count, err)
+	if err := db.Read.Raw("SELECT COUNT(*) FROM planner_rows").Scan(&count).Error; err != nil || count != 1200 {
+		t.Fatalf("planner rows after the analysis = %d (%v), want the 1200 written", count, err)
 	}
-	if got := secretRequestPlan(t, db.Read); !strings.Contains(got, "idx_secret_requests_sandbox_id") {
-		t.Fatalf("query plan after the analysis = %q, want it to use idx_secret_requests_sandbox_id", got)
+	if got := plannerRowsPlan(t, db.Read); !strings.Contains(got, "planner_rows_lookup") {
+		t.Fatalf("query plan after the analysis = %q, want it to use planner_rows_lookup", got)
 	}
 }
 
