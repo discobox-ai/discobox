@@ -109,23 +109,28 @@
   on the request's path can see. Matching the raw URL lets a sandbox
   step around a gateway or out of its target's prefix with the gateway's key.
 - A rule keyed by a destination host (a secret route, a report scope, a pool
-  host) compares both sides in `hostscope.Normalize` form, and its test sends
-  the `h.` spelling too. `h.` is h to DNS and to the proxy's misdirected check
-  (`authorityHostname`), so a rule that read it as another name was stepped
-  around: a gateway first, then a secret route's block under an open `*`
-  (#1538). The proxy's own authority readings (`authorityHostname`,
-  `internalHost`, egress `Match`) drop any final dot, where `Normalize` drops
-  only one that follows a label character, so they differ on `h..`, `.`, `*.`
-  and `a*.`: names Go's resolver refuses (an upstream proxy is handed them as
-  written). A difference on a dialable name is the same bypass again: an IPv6
-  literal is `::1` to `Normalize` with or without brackets or a port, as it is
-  to `authorityHostname` and egress `Match`.
-- Egress `Match` reads a host as an IP literal whenever the dialer does: with
-  `netip.ParseAddr`, never `net.ParseIP`, which refuses a zoned literal
-  (`fe80::1%eth0`, `::ffff:10.1.2.3%eth0`) the dialer still dials. Read as a
-  name, an open `*` admitted any address in that form (#2022). The readers
-  above do not agree on a zoned literal yet: `Normalize` and
-  `authorityHostname` keep its zone (#2032).
+  host, a gateway's origin) compares both sides in `hostscope.Normalize`
+  form, and its test sends every spelling of the host the dialer connects
+  alike: `h.`, and for a rule on an IPv4 address its mapped forms
+  (`::ffff:a.b.c.d`, `::ffff:xxxx:xxxx`), which Go dials over IPv4. A rule
+  that read one as another host was stepped around: a gateway and a secret
+  route's block under an open `*`, by `h.` (#1538), then by a mapped address
+  (#1621). A zone is part of the host only on a link-scoped address
+  (`fe80::/10`, link- or interface-local multicast), where it picks the link
+  and so the machine; anywhere else the kernel ignores it, so `Normalize`
+  drops it and a test of a rule on such an address sends it zoned too. The
+  misdirected check, the MITM leaf's name and the passthrough's server-name
+  check read an authority through `Normalize` too, so they agree with policy
+  on every spelling, and so does egress `Match`. A hand-written reader is the
+  bug again: `internalHost` alone keeps its own, and differs from `Normalize`
+  only where nothing can be dialed by it. It drops any final dot, where
+  `Normalize` drops only one that follows a label character, so they differ
+  on `h..`, `.`, `*.` and `a*.`, names Go's resolver refuses (an upstream
+  proxy is handed them as written). It compares the gate's host, a name, as
+  written, and a pool host through `Normalize`.
+- Egress `Match` uses `netip.ParseAddr` after normalization so a zoned
+  literal still matches only IP and CIDR entries. Egress entries cover an
+  address on every link, so the matcher compares its address bytes (#2022).
 - A 401 is evidence about a swapped credential only if the credential reached
   the upstream. A gateway that removes or sets the header it was swapped into
   makes the answer the gateway's: never retry or report it.

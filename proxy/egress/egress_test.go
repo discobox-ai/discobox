@@ -99,6 +99,22 @@ func TestMatcherMatchesAZonedIPv6LiteralAsAnIP(t *testing.T) {
 	}
 }
 
+// A host is read as policy reads it (hostscope.Normalize): every spelling of
+// an allowed address is that address.
+func TestMatcherReadsEverySpellingOfAnAddress(t *testing.T) {
+	m := NewMatcher([]string{"1.2.3.4", "2001:db8::/32"})
+	for _, host := range []string{"[::ffff:1.2.3.4]:443", "[::ffff:102:304]", "[::ffff:1.2.3.4%eth0]", "[2001:db8::1%eth0]:443", "[2001:0DB8:0:0::1]"} {
+		if !m.Allows(host) {
+			t.Errorf("Allows(%q) = false, want true", host)
+		}
+	}
+	for _, host := range []string{"[::1.2.3.4]"} {
+		if m.Allows(host) {
+			t.Errorf("Allows(%q) = true, want false", host)
+		}
+	}
+}
+
 func TestCovers(t *testing.T) {
 	restricted := func(allow ...string) Policy { return Policy{Allow: allow, DenyByDefault: true} }
 	tests := []struct {

@@ -19,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/discobox-ai/discobox/pkg/hostscope"
+
 	"golang.org/x/net/http/httpguts"
 )
 
@@ -250,21 +252,21 @@ func parseOrigin(raw string) (origin, error) {
 	return origin{scheme: scheme, host: originHost(scheme, parsed.Host), path: path}, nil
 }
 
-// originHost lowercases a host, drops a trailing dot, and drops the scheme's
-// default port, so https://h, https://H.:443 and https://h:443 are one origin:
-// the host as policy reads it, or a sandbox could name the matched host in a
-// spelling no gateway matches and reach it directly.
+// originHost reads a host as policy does (hostscope.Normalize) and drops the
+// scheme's default port, so https://h, https://H.:443 and https://h:443 are
+// one origin, as are http://192.0.2.1 and http://[::ffff:192.0.2.1]: any
+// other reading lets a sandbox name the matched host in a spelling no
+// gateway matches and reach it directly (#1538, #1621).
 func originHost(scheme, hostport string) string {
-	hostport = strings.ToLower(hostport)
 	host, port, err := net.SplitHostPort(hostport)
 	if err != nil {
-		return strings.TrimSuffix(hostport, ".")
+		host, port = hostport, ""
 	}
-	host = strings.TrimSuffix(host, ".")
+	host = hostscope.Normalize(host)
 	if strings.Contains(host, ":") {
 		host = "[" + host + "]"
 	}
-	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+	if port == "" || (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
 		return host
 	}
 	return host + ":" + port

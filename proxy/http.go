@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/hostscope"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/proxy/gateway"
 	"github.com/discobox-ai/discobox/proxy/internal/audit"
@@ -228,8 +229,8 @@ type connectTunnel struct {
 // names another host would have a credential bound to that host sent to the
 // tunnel's.
 func (t *connectTunnel) misdirected(req *http.Request) bool {
-	want := authorityHostname(t.authority)
-	return authorityHostname(req.Host) != want || authorityHostname(req.URL.Host) != want
+	want := hostscope.Normalize(t.authority)
+	return hostscope.Normalize(req.Host) != want || hostscope.Normalize(req.URL.Host) != want
 }
 
 // upgrade sends a plaintext request for port 443 inside a tunnel upstream
@@ -252,17 +253,6 @@ func (t *connectTunnel) upgrade(req *http.Request) bool {
 	}
 	req.URL.Scheme = "https"
 	return true
-}
-
-// authorityHostname is the host of a host[:port] authority, compared the way
-// policy compares it: case-insensitive, without a trailing dot, and an IPv6
-// literal without its brackets whether or not a port follows.
-func authorityHostname(authority string) string {
-	host, _, err := net.SplitHostPort(authority)
-	if err != nil {
-		host = strings.Trim(authority, "[]")
-	}
-	return strings.TrimSuffix(strings.ToLower(host), ".")
 }
 
 type requestBodyStream struct {
@@ -314,7 +304,7 @@ func (h *httpProxy) setupMITM() {
 		// fully qualified name (CONNECT host.:443) gets a leaf for host, since
 		// a dNSName SAN never carries the trailing dot (RFC 5280) and a strict
 		// verifier refuses one that does.
-		cert, err := h.certs.SignHost(authorityHostname(host))
+		cert, err := h.certs.SignHost(hostscope.Normalize(host))
 		if err != nil {
 			return nil, err
 		}
