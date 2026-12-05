@@ -393,8 +393,10 @@ flowchart LR
   pushed under the main tag and never move `:latest`; a stale VM pin is
   recorded in the notes rather than refused. A build is published only when it
   is newer than that repository's latest (a re-run of an old CI run is not), as
-  a draft until its assets are up. `release:prune-main` deletes builds older
-  than fourteen days, always keeping the newest: releases and tags with
+  a draft until its assets are up. `release:prune-main` deletes builds published
+  more than fourteen days ago (by `published_at`: a release's `created_at` is
+  its tag commit's date, discobox-main's one placeholder commit for every
+  build), always keeping the newest: releases and tags with
   `MAIN_RELEASE_TOKEN` (contents on that repository alone), then ghcr versions
   whose every tag is a deleted build's with this repository's `GITHUB_TOKEN`.
   That token cannot list the organization's packages, so the images are
