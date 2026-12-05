@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -710,5 +711,44 @@ func TestSandboxStateStartedFromMatchesTheGeneratedContract(t *testing.T) {
 	}
 	if got.States[2].StartedFrom.Set {
 		t.Errorf("sbx_c, which said nothing, started from %+v", got.States[2].StartedFrom)
+	}
+}
+
+// The sandboxes a complete sync holds and could not read cross to the
+// control plane as the generated contract names them, and a batch with none
+// sends no field at all, so a server older than it still takes that batch
+// (ADR 26-12-05-569 §§1, 4).
+func TestSandboxStateUnreadMatchesTheGeneratedContract(t *testing.T) {
+	sent := SandboxStateRequest{
+		BootID:     "boot_1",
+		Sequence:   1,
+		ReportedAt: time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC),
+		Complete:   true,
+		States:     []SandboxState{{SandboxID: "sbx_a", State: "running"}},
+		Unread:     []string{"sbx_b"},
+	}
+	body, err := json.Marshal(sent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got apimodel.ReportPoolSandboxStatesBody
+	if err := got.UnmarshalJSON(body); err != nil {
+		t.Fatalf("the control plane could not decode this agent's states: %v\n%s", err, body)
+	}
+	if !slices.Equal(got.Unread, []string{"sbx_b"}) {
+		t.Errorf("unread decoded as %v, want [sbx_b]", got.Unread)
+	}
+
+	sent.Unread = nil
+	body, err = json.Marshal(sent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["unread"]; ok {
+		t.Errorf("a batch with nothing unread sends the field: %s", body)
 	}
 }

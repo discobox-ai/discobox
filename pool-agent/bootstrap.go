@@ -471,11 +471,15 @@ type SandboxStateRequest struct {
 	BootID     string    `json:"bootId"`
 	Sequence   int64     `json:"sequence"`
 	ReportedAt time.Time `json:"reportedAt"`
-	// Complete marks the periodic full sync: States is every sandbox this agent
-	// hosts, so a sandbox the control plane thinks is here and that States omits
-	// no longer has a container.
+	// Complete marks the periodic full sync: States and Unread together are
+	// every sandbox this agent hosts, so a sandbox the control plane thinks is
+	// here and that both omit no longer has a container.
 	Complete bool           `json:"complete"`
 	States   []SandboxState `json:"states"`
+	// Unread names the sandboxes a complete sync holds and could not read the
+	// state of (ADR 26-12-05-569 §1). Omitted when empty, so a server older
+	// than the field still takes every batch that has none.
+	Unread []string `json:"unread,omitempty"`
 	// Progress is always a delta and is unaffected by Complete, which describes
 	// States only.
 	Progress []SandboxProgress `json:"progress,omitempty"`

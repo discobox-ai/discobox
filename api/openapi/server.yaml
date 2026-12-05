@@ -7106,9 +7106,9 @@ components:
                     type: string
                 complete:
                     description: |-
-                        True when the batch is the periodic full sync: the reports are every sandbox the
-                        agent hosts, so a sandbox the control plane believes is on this pool and that the
-                        batch omits no longer has a container. A batch that is not complete is a transition
+                        True when the batch is the periodic full sync: the reports and `unread` are every
+                        sandbox the agent hosts, so a sandbox the control plane believes is on this pool and
+                        that the batch omits no longer has a container. A batch that is not complete is a transition
                         delta and says nothing about sandboxes it does not mention.
                     type: boolean
                 reportedAt:
@@ -7131,6 +7131,15 @@ components:
                     description: The observed sandbox states
                     items:
                         $ref: '#/components/schemas/PoolSandboxState'
+                    type: array
+                unread:
+                    description: |-
+                        On a complete sync, the sandboxes the agent hosts whose state it could not read for
+                        this batch. They are held, so they are not gone, and the control plane leaves their
+                        recorded state as it is. `states` and `unread` together are every sandbox the agent
+                        hosts. A sandbox in both is read from `states`. On a delta it changes nothing.
+                    items:
+                        type: string
                     type: array
             required:
                 - bootId

@@ -34861,9 +34861,19 @@ func (s *ReportPoolSandboxStatesBody) encodeFields(e *jx.Encoder) {
 		}
 		e.ArrEnd()
 	}
+	{
+		if s.Unread != nil {
+			e.FieldStart("unread")
+			e.ArrStart()
+			for _, elem := range s.Unread {
+				e.Str(elem)
+			}
+			e.ArrEnd()
+		}
+	}
 }
 
-var jsonFieldsNameOfReportPoolSandboxStatesBody = [7]string{
+var jsonFieldsNameOfReportPoolSandboxStatesBody = [8]string{
 	0: "$schema",
 	1: "bootId",
 	2: "complete",
@@ -34871,6 +34881,7 @@ var jsonFieldsNameOfReportPoolSandboxStatesBody = [7]string{
 	4: "sequence",
 	5: "progress",
 	6: "states",
+	7: "unread",
 }
 
 // Decode decodes ReportPoolSandboxStatesBody from json.
@@ -34974,6 +34985,25 @@ func (s *ReportPoolSandboxStatesBody) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"states\"")
+			}
+		case "unread":
+			if err := func() error {
+				s.Unread = make([]string, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem string
+					v, err := d.Str()
+					elem = string(v)
+					if err != nil {
+						return err
+					}
+					s.Unread = append(s.Unread, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"unread\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)

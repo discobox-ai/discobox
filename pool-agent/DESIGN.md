@@ -766,7 +766,9 @@ The Docker runtime makes three deliveries, all load-bearing:
 - **A complete sync**, on agent start and every 60s, listing every sandbox
   this agent hosts. A dropped delta heals at the next sync, where a delta-only
   channel drifts permanently the first time a post fails. A sandbox the control
-  plane believes is here and that the sync omits has no container.
+  plane believes is here and that the sync omits has no container. A sync may
+  also name sandboxes it holds and could not read (`unread`); the control
+  plane leaves their rows as they are. Only the machine runtime sends any.
 - **The end of every create**, which is the case the event stream cannot cover:
   a create that was not asked to start anything produces no container
   transition, so an unarchive or a rebuild after the container was lost would
@@ -1376,8 +1378,13 @@ flowchart LR
   which wakes nothing); one it cannot be asked for keeps the state last seen,
   since a lost connection is not a stop. The state channel polls (no event
   stream), so a machine its provider stopped or paused with no call from
-  discobox is reported within a poll; a poll that cannot read every machine
-  publishes nothing rather than a sync that would report one gone.
+  discobox is reported within a poll. A machine whose state cannot be read
+  (no answer and none seen since the agent started, or an unreadable record)
+  is named `unread` in a complete sync rather than left out of it, which
+  would report it gone, and a delta says nothing of it, so the rest of the
+  pool is still reported (ADR 26-12-05-569). Only a poll that cannot list the
+  pool at all publishes nothing. `ListSandboxes` itself still fails on an
+  unreadable machine: its other readers take an absence as no machine.
 - **A machine its provider paused** (Archil at a sandbox's session limit;
   disco-vm ADR 26-11-21-438) is `StatusPaused`: held with its memory,
   running nothing. The pool froze nothing, so it is not `StatusSuspended`
