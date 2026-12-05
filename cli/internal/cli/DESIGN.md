@@ -72,7 +72,9 @@ there is no live file reference. `run --bind` uses the same resolver through
 A request has a use part, a delegate part, or both (ADR 26-11-02-022).
 `secret request get` shows each part, its routes, and its roles
 (`requestrole`): name, description marked as the discobox's words, arguments,
-and beside each what its routes grant. `ls` keeps one compact PARTS column.
+and beside each what its routes grant. The list table keeps one compact PARTS
+column and shows the decision maker and optional denial message. It escapes
+line breaks and tabs in the message so each request stays on one row.
 
 `secret request approve` reads the request first, since which parts it has
 decides what the answer must say. An answer names a decision for every part
