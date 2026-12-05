@@ -186,6 +186,30 @@ func TestListSaysWhereEachCredentialIs(t *testing.T) {
 	}
 }
 
+// A value handed over in its variable is listed with the variable env names
+// its file in, as the service says (FileVar); with none, env names no file
+// for it, and the list must not send the agent to another credential's
+// variable (ADR 26-12-01-794).
+func TestListNamesARawValuesFileVariableAsTheServiceSays(t *testing.T) {
+	serve(t, &fakeService{credentials: []agentcreds.Credential{
+		{Name: "archil", EnvVar: "ARCHIL_API_KEY", Hosts: []string{"api.archil.com"}, Raw: agentcreds.RawEnv, FileVar: "ARCHIL_API_KEY_FILE"},
+		{Name: "pg", EnvVar: "PG", Hosts: []string{"db.example.com"}, Raw: agentcreds.RawEnv},
+		{Name: "pg-file", EnvVar: "PG_FILE", Hosts: []string{"db.example.com"}},
+	}})
+	stdout, _, code := capture(t, "", func() int { return Run([]string{"list"}) })
+	if code != exitOK {
+		t.Fatalf("exit = %d", code)
+	}
+	for _, want := range []string{
+		"archil (ARCHIL_API_KEY, the value itself, its file in ARCHIL_API_KEY_FILE → api.archil.com)",
+		"pg (PG, the value itself → db.example.com)",
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("stdout lacks %q:\n%s", want, stdout)
+		}
+	}
+}
+
 // A credential an upstream refuses says so in the list, with when it was last
 // refused (#1745), in the text and in the JSON.
 func TestListSaysWhichCredentialsAreRefused(t *testing.T) {
@@ -598,7 +622,8 @@ func lastLine(s string) string {
 }
 
 // A granted request says what the agent now holds, as the approver chose it,
-// and that it is in its variable from now on.
+// and where it is in its variable: a new exec or terminal, and a running
+// harness only through env.
 func TestWaitReportsWhatWasGranted(t *testing.T) {
 	expires := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	granted := &agentcreds.Credential{Name: "github", EnvVar: "GITHUB_TOKEN", Hosts: []string{"api.github.com"}, ExpiresAt: &expires}
@@ -614,7 +639,7 @@ func TestWaitReportsWhatWasGranted(t *testing.T) {
 		"sreq_1 granted",
 		"use: granted",
 		"github (GITHUB_TOKEN → api.github.com) [expires 2026-11-01T00:00:00Z]",
-		"in GITHUB_TOKEN for every command you start from now on",
+		`in GITHUB_TOKEN in a new discobox exec or terminal; a running harness and the commands it runs take it up with eval "$(discobox-access env)"`,
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("stdout lacks %q:\n%s", want, stdout)
@@ -637,6 +662,55 @@ func TestWaitSaysAGrantIsTheValueItself(t *testing.T) {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("stdout lacks %q:\n%s", want, stdout)
 		}
+	}
+}
+
+// A value a person handed over in its variable is set only when the sandbox
+// agent starts an exec or terminal; a running harness's tool calls inherit the
+// harness's own environment and never see it. The grant message must not
+// promise it reaches "every command you start", and must say what to do
+// instead in the current session: read its file, named in VAR_FILE by env
+// (ADR 26-12-01-794).
+func TestAGrantOfTheValueInItsVariableSaysARunningHarnessDoesNotGetIt(t *testing.T) {
+	granted := &agentcreds.Credential{Name: "archil", EnvVar: "ARCHIL_API_KEY", Hosts: []string{"api.archil.com"}, Raw: agentcreds.RawEnv, FileVar: "ARCHIL_API_KEY_FILE"}
+	serve(t, &fakeService{requestPolls: []agentcreds.RequestStatus{
+		{RequestID: "sreq_1", Status: agentcreds.StatusGranted, Use: &agentcreds.PartStatus{Status: agentcreds.StatusGranted, Credential: granted}},
+	}})
+	stdout, stderr, code := capture(t, "", func() int { return Run(append(askFlags, "--wait", "--timeout", "10s")) })
+	if code != exitOK {
+		t.Fatalf("exit = %d, stderr %s", code, stderr)
+	}
+	if strings.Contains(stdout, "for every command you start") {
+		t.Fatalf("a raw env grant promises it reaches every command the agent starts, which a running harness's commands never do:\n%s", stdout)
+	}
+	for _, want := range []string{
+		"archil (ARCHIL_API_KEY, the value itself, its file in ARCHIL_API_KEY_FILE → api.archil.com)",
+		"never in a running harness",
+		`eval "$(discobox-access env)" sets ARCHIL_API_KEY_FILE to the path of a file holding it`,
+	} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("stdout lacks %q:\n%s", want, stdout)
+		}
+	}
+}
+
+// A value handed over in its variable whose file env names nowhere — another
+// credential holds VAR_FILE, or the service predates it — says what to do
+// instead, and does not name a variable env will not set.
+func TestAGrantOfTheValueWithNoFileVariableSaysWhatToDoInstead(t *testing.T) {
+	granted := &agentcreds.Credential{Name: "pg", EnvVar: "PG", Hosts: []string{"db.example.com"}, Raw: agentcreds.RawEnv}
+	serve(t, &fakeService{requestPolls: []agentcreds.RequestStatus{
+		{RequestID: "sreq_1", Status: agentcreds.StatusGranted, Use: &agentcreds.PartStatus{Status: agentcreds.StatusGranted, Credential: granted}},
+	}})
+	stdout, stderr, code := capture(t, "", func() int { return Run(append(askFlags, "--wait", "--timeout", "10s")) })
+	if code != exitOK {
+		t.Fatalf("exit = %d, stderr %s", code, stderr)
+	}
+	if strings.Contains(stdout, "PG_FILE") {
+		t.Fatalf("a grant names PG_FILE, which env does not set for it:\n%s", stdout)
+	}
+	if !strings.Contains(stdout, "have the person restart the harness, or bind it to you in a file instead") {
+		t.Fatalf("a grant with no file variable does not say what to do instead:\n%s", stdout)
 	}
 }
 
@@ -665,7 +739,7 @@ func TestAPartlyDeniedRequestExitsNonZero(t *testing.T) {
 	if code != exitError {
 		t.Fatalf("exit = %d, want 1: %s", code, stderr)
 	}
-	for _, want := range []string{"use: granted", "delegate: denied", "in GH_TOKEN for every command you start"} {
+	for _, want := range []string{"use: granted", "delegate: denied", "in GH_TOKEN in a new discobox exec or terminal"} {
 		if !strings.Contains(stdout, want) {
 			t.Fatalf("stdout lacks %q:\n%s", want, stdout)
 		}

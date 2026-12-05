@@ -133,9 +133,11 @@ func usage(w io.Writer) {
       export lines for a shell: eval "$(%[1]s env)". A credential granted
       after your shell started reaches it this way. The values are
       placeholders your egress exchanges, never the credential itself, or,
-      for one a person handed over raw in a file, the path of that file; one
-      handed over raw in its variable is left out, and reaches only commands
-      started after it was.
+      for one a person handed over raw in a file, the path of that file. One
+      handed over raw in its variable is never printed: its variable holds
+      the value only in a new discobox exec or terminal, never in a running
+      harness or the commands it runs, so env prints VAR_FILE instead, the
+      path of the file holding it.
 
   %[1]s request [--json] --name NAME --env-var VAR --route ROUTE... [flags]
   %[1]s request [--json] --name NAME --delegate-route ROUTE... [flags]

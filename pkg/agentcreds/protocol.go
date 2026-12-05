@@ -91,7 +91,10 @@ const (
 // it is not delivered itself.
 //
 // Raw is set for one the caller holds the value of rather than a placeholder
-// for (RawEnv, RawFile).
+// for (RawEnv, RawFile). FileVar is, for one delivered RawEnv, the variable
+// the environment read names its file in (RawFileVar's), and empty when that
+// read names none because a credential is delivered there; the server that
+// answers the environment read decides it, so the two cannot disagree.
 //
 // Grants are, for one delivered in a variable, each grant it is held to (ADR
 // 26-11-03-329 §6): the binding that delivers it, then each addition
@@ -109,6 +112,7 @@ type Credential struct {
 	Hosts      []string              `json:"hosts,omitempty"`
 	Purpose    string                `json:"purpose,omitempty"`
 	Raw        string                `json:"raw,omitempty"`
+	FileVar    string                `json:"fileVar,omitempty"`
 	ExpiresAt  *time.Time            `json:"expiresAt,omitempty"`
 	Grants     []CredentialGrant     `json:"grants,omitempty"`
 	Rejections []CredentialRejection `json:"rejections,omitempty"`
@@ -209,6 +213,16 @@ const (
 	// RawFile puts the path of a file holding the value in the variable.
 	RawFile = "file"
 )
+
+// RawFileVar is the variable the environment read names the file of a value
+// delivered RawEnv in, for a process started before it arrived: a harness's
+// tool calls inherit the harness's launch environment, so the value in envVar
+// never reaches them, but its file does (ADR 26-12-01-794). It is only the
+// name: the environment read leaves it out when a credential is delivered in
+// a variable of that name, which keeps it.
+func RawFileVar(envVar string) string {
+	return envVar + "_FILE"
+}
 
 // RequestBody asks a human for a credential: to use it, to delegate it, or
 // both, in one request a person answers at once (ADR 26-11-02-022 §1).
@@ -345,11 +359,14 @@ func (s RequestStatus) Complete() bool {
 }
 
 // EnvironmentResponse is what the environment read answers with: every
-// variable a credential is delivered in, and what is delivered there now, for
+// variable a credential is delivered in, and what is delivered there now, and
+// RawFileVar's variable for each value handed over in its variable, for
 // a process that started before a grant to take it up — a harness's tool
 // shell inherits the harness's launch environment, never a later one. In
 // Discobox each value is the credential's sentinel, a placeholder only this
-// sandbox's egress exchanges, never the credential itself.
+// sandbox's egress exchanges, never the credential itself, or, for one a
+// person handed over raw, the path of the file holding it: in its variable
+// for RawFile, in RawFileVar's for RawEnv.
 type EnvironmentResponse struct {
 	Variables map[string]string `json:"variables"`
 }

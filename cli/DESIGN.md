@@ -3323,7 +3323,9 @@ variable, to give on, or both; existing is the whole of the permission
   [--harness HARNESS | --project-wide] [--as VAR] [--route ROUTE]… [--for LIFETIME]
   [--delegate]` binds and says what it did in a sentence — what the target now
   holds, where it may be sent, how long it lasts, and for a discobox the
-  `eval "$(discobox-access env)"` a running shell takes it up with. `--as`
+  `eval "$(discobox-access env)"` a running shell takes it up with (for a
+  value handed over in its variable, the file it names in `VAR_FILE`,
+  ADR 26-12-01-794). `--as`
   defaults to `secretenv.Name`; `--delegate` alone binds only to give on.
   `--raw env|file` hands over the value itself (ADR 26-10-27-840), of a
   secret that `secret create/update --allow-raw` allows, and the sentence

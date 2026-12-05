@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/cli/internal/apiroute"
+	"github.com/discobox-ai/discobox/pkg/agentcreds"
 	"github.com/discobox-ai/discobox/pkg/credentialpolicy"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 
@@ -279,7 +280,7 @@ func writeBound(w io.Writer, binding *apimodel.SecretBinding, secret *apimodel.S
 	}
 	switch {
 	case binding.Use && isRaw && raw == apiclientgen.SecretBindingRawEnv && t.kind == apiclientgen.CreateSecretBindingBodyTargetKindSandbox:
-		fmt.Fprintf(w, "Every process started in %s from now on has it; one already running does not.\n", holder)
+		fmt.Fprintf(w, "Every process started in %[1]s from now on has it in %[2]s. One already running, a harness included, does not; it reads the value from the file eval \"$(discobox-access env)\" names in %[3]s.\n", holder, env, terminalSafe(agentcreds.RawFileVar(binding.EnvVar.Or(""))))
 	case binding.Use && t.kind == apiclientgen.CreateSecretBindingBodyTargetKindSandbox:
 		fmt.Fprintf(w, "A shell already running in %s takes it up with: eval \"$(discobox-access env)\"\n", holder)
 	}

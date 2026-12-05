@@ -469,6 +469,21 @@ func TestWriteBoundEscapesTheDiscoboxName(t *testing.T) {
 	}
 }
 
+// A value handed over in its variable reaches only a process started after
+// it, so binding it to a discobox says that a running one, its harness
+// included, reads it from the file env names in VAR_FILE (ADR 26-12-01-794).
+func TestWriteBoundSaysARunningHarnessReadsARawValueFromItsFile(t *testing.T) {
+	binding := &apimodel.SecretBinding{SecretName: apiclientgen.NewOptString("archil"), Use: true, EnvVar: apiclientgen.NewOptString("ARCHIL_API_KEY"), Raw: apiclientgen.NewOptSecretBindingRaw(apiclientgen.SecretBindingRawEnv)}
+	var out bytes.Buffer
+	if err := writeBound(&out, binding, &apimodel.Secret{Name: "archil"}, bindingTarget{kind: apiclientgen.CreateSecretBindingBodyTargetKindSandbox, said: "box"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	want := `Every process started in box from now on has it in ARCHIL_API_KEY. One already running, a harness included, does not; it reads the value from the file eval "$(discobox-access env)" names in ARCHIL_API_KEY_FILE.`
+	if !strings.Contains(out.String(), want) {
+		t.Fatalf("output = %q, want %q", out.String(), want)
+	}
+}
+
 // --use-as says how an approved use part is granted (ADR 26-11-03-329 §4):
 // sent only when given, so left out the server grants it as the request
 // asked; refused on a use part denied or a request with none.
