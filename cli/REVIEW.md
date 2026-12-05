@@ -31,7 +31,9 @@
   `writeTerminalSafeJSON`. It is display data, and printed raw a control
   sequence in it is an instruction to the reader's terminal. That includes a
   sandbox command's stderr folded into an error: the console puts the error on
-  its status line, outside any pane's emulator. A repository's `.discobox`
+  its status line, outside any pane's emulator. An exec record's ID, command
+  and workdir count too: the exec routes pass the sandbox's answer through
+  unchanged (`exec -d` prints its ID). A repository's `.discobox`
   files count too, local or remote: a box can push the commit a create reads,
   and a JSON key or value decodes `\u001b` to a raw escape. Quote what they
   name (`sandboxcreate.quoteKeys`, `%q`) and escape the line it lands in.

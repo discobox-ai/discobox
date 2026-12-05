@@ -80,7 +80,11 @@ type shimRuntime struct {
 	// it; guarded like proc.
 	started  time.Time
 	identity string
-	mu       sync.Mutex
+	// left is what was alive in the command's session when the command
+	// exited; written by wait before exited closes, and read only once it
+	// has (endWhatTheCommandLeft).
+	left []member
+	mu   sync.Mutex
 	// inputClosed records that stdin has been closed, so a later write reports
 	// it rather than failing on a closed descriptor.
 	inputClosed bool
@@ -111,7 +115,63 @@ func RunShim(ctx context.Context, cfg ShimConfig) error {
 		r.stop()
 		return ctx.Err()
 	case <-r.done:
+		r.endWhatTheCommandLeft()
 		return nil
+	}
+}
+
+// endWhatTheCommandLeft ends what is still running in the command's session
+// when the shim finishes after its command exited on its own: a `server &`, a
+// `nohup` job. An exec owns everything it started (#1579), so nothing it
+// started outlives it. Under systemd the unit's control group does this when
+// the shim exits, and reaches a process that left the session (`setsid`) too;
+// the Supervisor has no control group, so without this a command's
+// background jobs would outlive its exec there and nowhere else. It is the
+// stop's sequence, with the grace spent waiting for the session to empty
+// rather than for a command that has already gone: SIGTERM (and, for a
+// terminal, SIGHUP) and SIGCONT, then SIGKILL to whatever is left once the
+// session is empty or the grace runs out.
+//
+// It acts only while one of the processes the session held when the command
+// exited (r.left, listed then, while the session was surely the command's) is
+// still alive and still in it. A session id stays reserved while any member
+// is alive, so that member proves the session is still this exec's after the
+// linger, when its leader is long gone and the number could otherwise have
+// been reused by another session — another exec's, or a service's — whose
+// processes this must never touch. A session that emptied during the linger,
+// the usual case, is sent nothing.
+func (r *shimRuntime) endWhatTheCommandLeft() {
+	r.mu.Lock()
+	proc, identity := r.proc, r.identity
+	r.mu.Unlock()
+	if proc == nil || identity == "" {
+		return
+	}
+	// Only after the command's exit: wait writes r.left before it closes
+	// exited. The shim can also finish while its command still runs — its
+	// server failed (serve) — and then nothing was left behind yet, and the
+	// command is close's to end.
+	select {
+	case <-r.exited:
+	default:
+		return
+	}
+	sid := int(proc.PID())
+	if !anyStillInSession(sid, r.left) {
+		return
+	}
+	if err := askSessionToStop(sid, identity, proc.TTY() != nil); err != nil {
+		slog.Warn("ask what the exec left running to end", "execID", r.cfg.ExecID, "session", sid, "error", err)
+	}
+	deadline := time.Now().Add(shimStopGrace)
+	for anyStillInSession(sid, r.left) && time.Now().Before(deadline) {
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !anyStillInSession(sid, r.left) {
+		return
+	}
+	if err := endSession(sid, identity); err != nil {
+		slog.Warn("end what the exec left running", "execID", r.cfg.ExecID, "session", sid, "error", err)
 	}
 }
 
@@ -786,6 +846,16 @@ func (r *shimRuntime) wait() {
 		return
 	}
 	exit := proc.Wait()
+	// What the command left running in its session, listed now, while its
+	// exit is a moment old and the session is surely still its own:
+	// endWhatTheCommandLeft acts on the session only while one of these
+	// is still in it.
+	r.mu.Lock()
+	identity := r.identity
+	r.mu.Unlock()
+	if identity != "" {
+		r.left = sessionLeftovers(int(proc.PID()), identity)
+	}
 	r.closeInput()
 	now := time.Now().UTC()
 	r.mu.Lock()
