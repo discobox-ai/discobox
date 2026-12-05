@@ -884,6 +884,17 @@ user waits on every single start.
   upgrade, a changed project configuration) kills the harness that took them,
   and the next boot finds nothing due (ADR 26-10-16-337, Consequences). A
   change that makes replacement after boot more common makes this worse.
+- **A time another component starts the sandbox at must not be earlier than
+  the one the sandbox compares it to.** `Confirm` rounds its wake up to the whole
+  second, the precision every hop to the control plane keeps; a body
+  `date-time` is truncated to whole seconds by ogen, and a start a fraction
+  before a wake file's mtime leaves that wake pending, so the next
+  confirmation hands it over as due and the next sleep is undone at once.
+  Neither end's tests see it: check any new time the pool or control plane
+  acts on against the nanosecond comparison it meets back here. Due-ness is
+  also judged on two clocks (the control plane's when it starts, the
+  sandbox's when it sets wakes aside), so a change to one hop's timing says
+  what skew it tolerates.
 - **A confirmed sleep consumes its requests before anything powers down.** A
   frozen sandbox keeps `/run`, and an unconsumed request would put it straight
   back to sleep when it resumes.

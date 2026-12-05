@@ -524,6 +524,24 @@ func latestRequest(requests []Request) Request {
 // A confirmation carries the sandbox's earliest pending wake: one already due
 // that no boot has handed over yet, which asks for a start as soon as the
 // sandbox is down, or else the earliest in the future. Zero is none.
+//
+// The wake's time is rounded up to the whole second: the confirmation reaches
+// the control plane as an RFC 3339 date-time without fractions (what every
+// generated client on the way encodes, truncating), and a start at a time
+// truncated below the file's would find the wake not yet due, leave it
+// pending, and have the next power-down's confirmation hand it over again as
+// already due, undoing that sleep at once. Rounded up, the start the pool makes
+// at the confirmed time is never before the wake on a clock the sandbox
+// shares, and the boot or thaw sets it aside. It covers truncation, not skew:
+// a sandbox whose clock (on a VM pool, the guest's) runs behind the control
+// plane's by more than the start takes is still started before its wake
+// (discobox-ai/discobox#2094).
+//
+// It is rounded here, at the one end that knows the file's time, rather than
+// carried at full precision by the contract: the path also crosses a pool
+// agent of whatever release the pool runs, which truncates on its own hop,
+// and the control plane's store, which keeps microseconds at best on
+// PostgreSQL. Whole seconds is what every hop keeps.
 func (p *Policy) Confirm(reason Reason) (Request, error) {
 	if p == nil {
 		return Request{}, ErrNotConfirmed
@@ -559,6 +577,9 @@ func (p *Policy) Confirm(reason Reason) (Request, error) {
 		if pending.IsZero() || wake.At.Before(pending.At) {
 			pending = wake
 		}
+	}
+	if truncated := pending.At.Truncate(time.Second); !truncated.Equal(pending.At) {
+		pending.At = truncated.Add(time.Second)
 	}
 	return pending, nil
 }

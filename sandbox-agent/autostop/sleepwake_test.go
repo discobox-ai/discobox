@@ -306,3 +306,37 @@ func TestResumedRestartsTheIdleClock(t *testing.T) {
 		t.Fatalf("confirm idle just after a thaw = %v, want ErrNotConfirmed", err)
 	}
 }
+
+// The pool starts a frozen sandbox at the wake its confirmation carried, and
+// that time reaches the control plane as an RFC 3339 date-time with whole
+// seconds (what every generated client on the way encodes). A thaw at that
+// instant still has to set aside the wake that brought it back, or the next
+// sleep's confirmation carries it again and the sandbox is started the moment
+// it goes down.
+func TestResumedAtTheConfirmedWakeSetsItAside(t *testing.T) {
+	c := &clock{now: epoch}
+	p := newPolicy(t, c, nil)
+	if _, err := p.TakeDueWakes(); err != nil {
+		t.Fatal(err)
+	}
+	// discobox-power dates a wake at now plus the duration asked for, to the
+	// nanosecond.
+	writeRequest(t, p.wakeDir, "sleep", epoch.Add(2*time.Minute+561*time.Millisecond))
+	writeRequest(t, p.sleepDir, "agent", epoch.Add(-SleepGrace))
+	wake, err := p.Confirm(ReasonSleep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	onTheWire, err := time.Parse(time.RFC3339, wake.At.Format(time.RFC3339))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Set(onTheWire)
+	paths, err := p.Resumed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(paths) != 1 {
+		t.Fatalf("a thaw at the confirmed wake %s set aside %v, want the wake dated %s", onTheWire.Format(time.RFC3339Nano), paths, wake.At.Format(time.RFC3339Nano))
+	}
+}
