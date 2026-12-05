@@ -4,12 +4,11 @@ import (
 	"context"
 	"io"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
-	cerrdefs "github.com/containerd/errdefs"
 	"github.com/google/uuid"
+	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 
 	"github.com/discobox-ai/discobox/server/internal/model"
@@ -20,8 +19,10 @@ import (
 const dockerIntegrationEnv = "DISCOBOX_DOCKER_INTEGRATION"
 
 // TestDockerIntegrationPoolConsole covers the console end to end on a real
-// daemon: it is created in the host's namespaces, it runs a shell an operator
-// can type into, it survives a detach, and pool teardown removes it.
+// daemon: a command runs in the host's namespaces over pipes, with stdout and
+// stderr apart and its exit status reported, its container is gone once it is
+// closed, a console with no command is refused, and pool teardown removes the
+// persistent console an earlier release kept.
 //
 // It deliberately does not create a pool runtime first. A console must open on
 // a host whose pool never came up, which is the case an operator opens one for.
@@ -56,130 +57,92 @@ func TestDockerIntegrationPoolConsole(t *testing.T) {
 		t.Fatalf("new docker client: %v", err)
 	}
 	t.Cleanup(func() { _ = dockerClient.Close() })
+	consoleLabels := map[string]string{dockerworker.LabelPoolConsole: "true", dockerworker.LabelPoolID: pool.ID}
+	listConsoles := func(ctx context.Context) []string {
+		t.Helper()
+		list, err := dockerClient.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: make(client.Filters).Add("label", dockerworker.LabelPoolConsole+"=true").Add("label", dockerworker.LabelPoolID+"="+pool.ID)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, c := range list.Items {
+			ids = append(ids, c.ID)
+		}
+		return ids
+	}
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cleanupCancel()
-		_, _ = dockerClient.ContainerRemove(cleanupCtx, dockerworker.ConsoleContainerName(pool.ID), client.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
+		for _, id := range listConsoles(cleanupCtx) {
+			_, _ = dockerClient.ContainerRemove(cleanupCtx, id, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
+		}
 	})
 
-	// Commands work before any pool agent or persistent shell exists.
-	for _, tty := range []bool{false, true} {
-		command, err := engine.OpenConsole(ctx, provider, pool, sandbox.ConsoleOptions{Command: []string{"/bin/bash", "-c", `if test -t 1; then printf tty; else cat; fi; printf error >&2; test -d /host/etc && test -S /var/run/docker.sock || exit 99; exit 37`}, TTY: tty})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := io.WriteString(command, "input\n"); err != nil {
-			t.Fatal(err)
-		}
-		if err := command.CloseWrite(); err != nil {
-			t.Fatal(err)
-		}
-		errors := make(chan string, 1)
-		go func() {
-			var b []byte
-			if reader := command.Stderr(); reader != nil {
-				b, _ = io.ReadAll(reader)
-			}
-			errors <- string(b)
-		}()
-		output, err := io.ReadAll(command)
-		if err != nil {
-			t.Fatal(err)
-		}
-		errorOutput := <-errors
-		if !tty && (string(output) != "input\n" || errorOutput != "error") {
-			t.Fatalf("stdout=%q stderr=%q", output, errorOutput)
-		}
-		if tty && (!strings.Contains(string(output), "ttyerror") || errorOutput != "") {
-			t.Fatalf("TTY stdout=%q stderr=%q", output, errorOutput)
-		}
-		if code, err := command.Wait(ctx); err != nil || code != 37 {
-			t.Fatalf("Wait=%d %v", code, err)
-		}
-		_ = command.Close()
+	if _, err := engine.OpenConsole(ctx, provider, pool, sandbox.ConsoleOptions{}); err == nil {
+		t.Fatal("a console with no command opened; there is no interactive shell")
 	}
 
-	console, err := engine.OpenConsole(ctx, provider, pool, sandbox.ConsoleOptions{Rows: 24, Cols: 80})
+	// The host's PID 1 is in the console's namespace, and its root and Docker
+	// socket are in place.
+	command, err := engine.OpenConsole(ctx, provider, pool, sandbox.ConsoleOptions{Command: []string{"/bin/bash", "-c", `if test -t 0 || test -t 1; then echo terminal; fi; cat; printf error >&2; test -d /host/etc && test -S /var/run/docker.sock && test "$(readlink /proc/1/ns/pid)" = "$(readlink /proc/self/ns/pid)" || exit 99; exit 37`}})
 	if err != nil {
-		t.Fatalf("open console: %v", err)
+		t.Fatal(err)
 	}
-
-	inspect, err := dockerClient.ContainerInspect(ctx, dockerworker.ConsoleContainerName(pool.ID), client.ContainerInspectOptions{})
+	if _, err := io.WriteString(command, "input\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := command.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	errorOutput := make(chan string, 1)
+	go func() {
+		b, _ := io.ReadAll(command.Stderr())
+		errorOutput <- string(b)
+	}()
+	output, err := io.ReadAll(command)
 	if err != nil {
-		t.Fatalf("inspect console: %v", err)
+		t.Fatal(err)
 	}
-	if inspect.Container.HostConfig == nil || inspect.Container.HostConfig.PidMode != "host" || !inspect.Container.HostConfig.Privileged {
-		t.Fatalf("console host config = %#v", inspect.Container.HostConfig)
+	if stderr := <-errorOutput; string(output) != "input\n" || stderr != "error" {
+		t.Fatalf("stdout=%q stderr=%q, want the input back on stdout, error on stderr, and no terminal", output, stderr)
 	}
-	firstID := inspect.Container.ID
-
-	if _, err := console.Write([]byte("echo discobox-console-$((6*7))\n")); err != nil {
-		t.Fatalf("write to console: %v", err)
+	if code, err := command.Wait(ctx); err != nil || code != 37 {
+		t.Fatalf("Wait=%d %v", code, err)
 	}
-	// The shell echoes the typed line back before running it, so the arithmetic
-	// result is what proves a shell actually ran rather than a line bouncing off
-	// the TTY.
-	if !readConsoleUntil(t, console, "discobox-console-42") {
-		t.Fatal("console never produced the shell's output")
-	}
-	if err := console.Close(); err != nil {
-		t.Fatalf("close console: %v", err)
+	_ = command.Close()
+	if left := listConsoles(ctx); len(left) != 0 {
+		t.Fatalf("%d console containers left after the command closed", len(left))
 	}
 
-	// Detaching must leave the console running: a capture or trace started in it
-	// outlives the operator's terminal, and the next console is the same shell.
-	reattached, err := engine.OpenConsole(ctx, provider, pool, sandbox.ConsoleOptions{Rows: 24, Cols: 80})
+	// With no terminal, Ctrl-C reaches the command as a signal.
+	following, err := engine.OpenConsole(ctx, provider, pool, sandbox.ConsoleOptions{Command: []string{"sleep", "60"}})
 	if err != nil {
-		t.Fatalf("reopen console: %v", err)
+		t.Fatal(err)
 	}
-	defer reattached.Close()
-	inspect, err = dockerClient.ContainerInspect(ctx, dockerworker.ConsoleContainerName(pool.ID), client.ContainerInspectOptions{})
-	if err != nil {
-		t.Fatalf("inspect reattached console: %v", err)
+	go func() { _, _ = io.Copy(io.Discard, following.Stderr()) }()
+	if err := following.Signal(ctx, "INT"); err != nil {
+		t.Fatal(err)
 	}
-	if inspect.Container.ID != firstID {
-		t.Fatalf("reattach created a new console container %q, want %q", inspect.Container.ID, firstID)
+	if _, err := io.ReadAll(following); err != nil {
+		t.Fatal(err)
 	}
-	if inspect.Container.State == nil || !inspect.Container.State.Running {
-		t.Fatal("console container stopped when the first session detached")
+	if code, err := following.Wait(ctx); err != nil || code != 130 {
+		t.Fatalf("Wait after INT = %d %v, want 130", code, err)
 	}
-	_ = reattached.Close()
+	_ = following.Close()
 
+	// A host upgraded from a release that kept a persistent console still has
+	// it, and a command whose cleanup never ran leaves its container; pool
+	// teardown removes both, by their labels.
+	for _, name := range []string{"discobox-console-" + pool.ID, ""} {
+		if _, err := dockerClient.ContainerCreate(ctx, client.ContainerCreateOptions{Name: name, Config: &container.Config{Image: image, Cmd: []string{"sleep", "infinity"}, Labels: consoleLabels}}); err != nil {
+			t.Fatalf("create a console container left behind: %v", err)
+		}
+	}
 	if err := engine.RemovePool(ctx, project, provider, pool); err != nil {
 		t.Fatalf("remove pool: %v", err)
 	}
-	if _, err := dockerClient.ContainerInspect(ctx, dockerworker.ConsoleContainerName(pool.ID), client.ContainerInspectOptions{}); !cerrdefs.IsNotFound(err) {
-		t.Fatalf("console container survived pool teardown: %v", err)
-	}
-}
-
-// readConsoleUntil reads the console's TTY until want appears or the read
-// blocks past the deadline.
-func readConsoleUntil(t *testing.T, console sandbox.PTY, want string) bool {
-	t.Helper()
-	seen := make(chan string, 1)
-	go func() {
-		var buffer strings.Builder
-		chunk := make([]byte, 4096)
-		for {
-			n, err := console.Read(chunk)
-			if n > 0 {
-				buffer.Write(chunk[:n])
-				if strings.Contains(buffer.String(), want) {
-					seen <- buffer.String()
-					return
-				}
-			}
-			if err != nil {
-				seen <- buffer.String()
-				return
-			}
-		}
-	}()
-	select {
-	case output := <-seen:
-		return strings.Contains(output, want)
-	case <-time.After(30 * time.Second):
-		return false
+	if left := listConsoles(ctx); len(left) != 0 {
+		t.Fatalf("%d console containers survived pool teardown", len(left))
 	}
 }

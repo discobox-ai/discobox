@@ -608,8 +608,8 @@ type PoolRuntime interface {
 	// newest first, through the pool agent, narrowed as ListHTTPAudit is. An
 	// agent too old to have the operation is ErrPoolAgentUnsupported.
 	ListDNSAudit(ctx context.Context, pool *model.Pool, filter DNSAuditFilter) ([]DNSAuditQuery, error)
-	// OpenConsole attaches to the pool host's administrative console: a root
-	// shell in the host's own namespaces, for operators debugging the backend
+	// OpenConsole runs one command in the pool host's administrative console:
+	// as root in the host's own namespaces, for operators debugging the backend
 	// itself. It deliberately does not go through the pool agent, because the
 	// agent is one of the things a broken host stops running.
 	OpenConsole(ctx context.Context, provider *model.SandboxProviderInstance, pool *model.Pool, opts ConsoleOptions) (Stream, error)
@@ -701,13 +701,12 @@ type PoolLogStream struct {
 	io.ReadCloser
 }
 
-// ConsoleOptions configures a pool host console. With no Command it attaches
-// to the persistent interactive shell; otherwise it runs one command.
+// ConsoleOptions configures a pool host console: the one command it runs,
+// over pipes, with stdout and stderr apart. There is no terminal and no
+// interactive shell (ADR 26-12-04-307): a console without a command is refused
+// before anything is opened.
 type ConsoleOptions struct {
 	Command []string
-	TTY     bool
-	Rows    int
-	Cols    int
 }
 
 // AttachOptions configures an interactive PTY.
@@ -735,11 +734,16 @@ type ExecStreamOptions struct {
 	TTY     bool
 }
 
-// Stream is a bidirectional command stream.
+// Stream is a bidirectional command stream: stdin in, stdout read from the
+// stream itself and stderr from Stderr.
 type Stream interface {
 	io.ReadWriteCloser
 	Stderr() io.Reader
-	Resize(ctx context.Context, rows, cols int) error
+	// Signal delivers a signal named as execstream's Signal frame names it
+	// (INT, TERM, HUP, QUIT, TSTP, CONT). With no terminal, a client's Ctrl-C
+	// arrives only this way. A backend that cannot deliver a signal ends the
+	// command on INT, TERM, HUP and QUIT, and refuses the rest.
+	Signal(ctx context.Context, name string) error
 	CloseWrite() error
 	Wait(ctx context.Context) (int, error)
 }
