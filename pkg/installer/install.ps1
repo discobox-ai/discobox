@@ -619,7 +619,12 @@ function Install-Discobox {
                 if ($Stage) { $shellArgs += '--stage' }
                 $previousNoModify = $env:DISCOBOX_NO_MODIFY_PATH
                 $previousDelegated = $env:DISCOBOX_INSTALL_DELEGATED
+                $previousLibraryPath = $env:LD_LIBRARY_PATH
                 try {
+                    # Packaged PowerShell can supply its own Linux shared
+                    # libraries. The shell installer runs host tools and a
+                    # host binary, which need the host's dynamic loader.
+                    if ($IsLinux) { Remove-Item Env:\LD_LIBRARY_PATH -ErrorAction SilentlyContinue }
                     if ($NoModifyPath) { $env:DISCOBOX_NO_MODIFY_PATH = '1' }
                     $env:DISCOBOX_INSTALL_DELEGATED = $release
                     & sh @shellArgs
@@ -627,6 +632,7 @@ function Install-Discobox {
                 } finally {
                     $env:DISCOBOX_NO_MODIFY_PATH = $previousNoModify
                     $env:DISCOBOX_INSTALL_DELEGATED = $previousDelegated
+                    if ($IsLinux) { $env:LD_LIBRARY_PATH = $previousLibraryPath }
                 }
                 return
             }

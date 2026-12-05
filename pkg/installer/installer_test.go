@@ -116,7 +116,7 @@ type server struct {
 	files map[string]map[string][]byte
 
 	// mirror is how the mirror answers: "" serves the file, "missing" 404s,
-	// "corrupt" serves other bytes. github is the same for the release URL.
+	// "corrupt" serves other binary bytes. github is the same for the release URL.
 	mirror, github string
 	// rateLimited makes the API answer as GitHub does when it is.
 	rateLimited bool
@@ -218,7 +218,7 @@ func newServer(t *testing.T, releases []release) *server {
 			switch {
 			case !ok || *mode == "missing":
 				http.NotFound(w, r)
-			case *mode == "corrupt":
+			case *mode == "corrupt" && r.PathValue("asset") == hostAsset():
 				_, _ = w.Write(append([]byte("not "), body...))
 			case r.PathValue("asset") == hostAsset() && r.Header.Get("Range") != "" && s.resetFor > 0 && time.Since(s.lastCut()) < s.resetFor:
 				if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
@@ -1362,5 +1362,33 @@ func TestShellOccupiedVersionDoesNotBlockLaterInstall(t *testing.T) {
 	}
 	if got, err := os.ReadFile(occupied); err != nil || string(got) != "other file" {
 		t.Fatalf("occupied release changed to %q: %v", got, err)
+	}
+}
+
+func TestPowerShellUnixHandoffUsesHostLibraries(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("checks the Linux library environment")
+	}
+	for _, shell := range powerShells(t) {
+		t.Run(filepath.Base(shell), func(t *testing.T) {
+			bin := t.TempDir()
+			sh := filepath.Join(bin, "sh")
+			const guard = `#!/bin/sh
+if [ "${LD_LIBRARY_PATH+x}" ]; then
+    echo "PowerShell's library path reached the host shell" >&2
+    exit 1
+fi
+exec /bin/sh "$@"
+`
+			if err := os.WriteFile(sh, []byte(guard), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			s := newServer(t, ladder)
+			got := runPowerShell(t, shell, s, s.script(t, "v1.1.0", PowerShellName),
+				false, []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "LD_LIBRARY_PATH=" + bin}, "")
+			if got.err != nil || got.version != "v1.1.0" {
+				t.Fatalf("PowerShell handoff: installed %q, err %v:\n%s", got.version, got.err, got.output)
+			}
+		})
 	}
 }
