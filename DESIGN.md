@@ -12,6 +12,15 @@ runs that resource's reconciler against the latest persisted state; newer intent
 re-marks the same resource rather than queuing or canceling work. See
 [`server/internal/reconcile/DESIGN.md`](server/internal/reconcile/DESIGN.md).
 
+The server never decides placement from resource figures it is sent (free
+disk, CPU, memory): those are reported for display, stale and overcommitted
+by design. A pool or box that finds it cannot take more work judges that
+itself and pushes back with a typed signal, such as a pool's
+`schedulable: false` and the typed health condition that caused it, and the
+server obeys it.
+A box is untrusted, so a signal from a box may only ever hold back that box
+([ADR 26-11-26-003](docs/adr/26-11-26-003-a-pool-whose-disk-is-nearly-full-takes-no-new-sandboxes-and-says-why.md)).
+
 ## High-Level System Design
 
 At the system boundary, Discobox comprises these cooperating concepts:
@@ -258,6 +267,7 @@ modules — or Go gives the location meaning (`internal`).
 | [`pkg/declared`](pkg/declared) | The file shapes of a declaration directory — a `.yaml` that is only metadata, or a script with front matter — and the id, name, duplicate and script problems every declaration shares. Read by `services`, `tools` and `monitors` (ADR 0125 §1, ADR 26-10-31-073 §2). |
 | [`pkg/tools`](pkg/tools) | What a declared tool means: where it runs (the discobox, or this machine handed the discobox as `ssh`/`git` placeholders and the CLI, server and project to reach it again), which of the builtin, image, source and user layers may declare what, and how the layers merge. Shared because the sandbox agent lists the image's and source's declarations and the CLI merges them with its own and the user's ([ADR 0125](docs/adr/0125-tools-are-declared-in-files-the-way-services-are.md)). |
 | [`pkg/platform`](pkg/platform) | What a sandbox runs on: an OS and an architecture, spelled `os/arch` the way a server manifest spells one; the image kind a pool runs — OCI images, or VM images for one driver (ADR 26-10-09-106 §4); and the placement rule — a sandbox lands only on a pool of its own platform (ADR 0145 §1). A harness names neither: both are its pool's (ADR 26-11-01-122). Shared because the control plane that records and places by them and the pool agent that declares what its pool hosts and runs must spell and compare it the same way. |
+| [`pkg/poolhealth`](pkg/poolhealth) | The typed health conditions a pool's agent reports of its own host, one per check (`disk`, `host`), each with its own status and message ([ADR 26-11-26-003](docs/adr/26-11-26-003-a-pool-whose-disk-is-nearly-full-takes-no-new-sandboxes-and-says-why.md)). The agent derives its schedulable flag from them; the server reads them only as signals, to repair a failed host and to tell a refused create why. Shared because the agent that reports them and the server and CLI that read them must spell them alike. |
 | [`pkg/sandboxpath`](pkg/sandboxpath) | How a path inside a sandbox is spelled and judged, by that sandbox's platform rather than the host's: absolute, clean, join, the working root, and whether the platform has declared volumes at all — only Linux does ([ADR 0145](docs/adr/0145-a-sandbox-declares-its-platform-and-a-non-linux-one-is-a-vm-template.md) §6). Shared because the CLI that places sources, the pool agent that writes the manifest, and the sandbox agent that seeds the working root and wires volumes each run on a host of their own and must judge one path the same way. |
 | [`pkg/layout`](pkg/layout) | Where Discobox stores state, scoped so no two pools share a writable path. Every path resolves against a `Root` the pool's shape picks: the container's view (`ContainerRoot`) for a pool whose agent runs in a container, or the user's per-OS data directory for one whose agent runs on the host ([ADR 0144](docs/adr/0144-a-pool-of-host-vm-sandboxes-runs-its-agent-on-the-host.md) §1). It also keeps the modes of the trees a pool's state hangs from, which a pool machine's agent sets at every start (`PreparePoolTrees`). |
 | [`pkg/controlplane`](pkg/controlplane) | Shared control-plane endpoint defaults. |

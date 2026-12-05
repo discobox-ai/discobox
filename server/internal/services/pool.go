@@ -5,6 +5,7 @@ import (
 	"time"
 
 	apimodel "github.com/discobox-ai/discobox/api/model"
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
@@ -18,12 +19,21 @@ import (
 func PoolToAPI(ctx context.Context, pool *model.Pool) (apimodel.Pool, error) {
 	health := pool.Health(time.Now())
 	ready := health == model.PoolHealthReady
+	// The agent's health conditions are shown only while the pool is ready
+	// and in service, as placement reads them (heldUnschedulable): a stale
+	// report's, or the last agent's of a pool being made or replaced, are
+	// not the host's now.
+	var healthConditions []poolhealth.Condition
+	if ready && pool.InService() {
+		healthConditions = pool.HealthConditions
+	}
 	view, err := Convert[apimodel.Pool](struct {
 		*model.Pool
-		Health      string `json:"health"`
-		Ready       bool   `json:"ready"`
-		Schedulable bool   `json:"schedulable"`
-	}{pool, health, ready, ready && pool.Schedulable})
+		Health           string                 `json:"health"`
+		Ready            bool                   `json:"ready"`
+		Schedulable      bool                   `json:"schedulable"`
+		HealthConditions []poolhealth.Condition `json:"healthConditions,omitempty"`
+	}{pool, health, ready, ready && pool.Schedulable, healthConditions})
 	if err != nil {
 		return view, err
 	}

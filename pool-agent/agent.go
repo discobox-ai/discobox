@@ -27,6 +27,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/poolassets"
 	"github.com/discobox-ai/discobox/pkg/poolauth"
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pkg/wire"
 	"github.com/discobox-ai/discobox/pool-agent/assetcache"
 	"github.com/discobox-ai/discobox/pool-agent/buildkitagent"
@@ -305,7 +306,7 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 				return err
 			}
 		}
-		if err := startStatusReporter(loops, logger, root, bootstrap, identity, client, status, statusReportInterval); err != nil {
+		if err := startStatusReporter(loops, logger, root, bootstrap, identity, client, status, filesystemUsage, statusReportInterval); err != nil {
 			return err
 		}
 		startResolveTokenRefresher(loops, logger, root, bootstrap, identity)
@@ -461,10 +462,21 @@ func dockerPoolStatus() poolStatus {
 // pool's last-seen timestamp fresh enough to distinguish a live pool from an
 // agent that died.
 //
-// Capacity is measured per report rather than captured at boot, so the
-// control plane schedules against current free space rather than whatever was
-// free when the pool started.
-func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap Bootstrap, identity *Identity, client StatusClient, status poolStatus, interval time.Duration) error {
+// Capacity is measured per report rather than captured at boot, so what the
+// control plane shows is current free space rather than whatever was free when
+// the pool started. Nothing places against it (ADR 0029 §2).
+//
+// What the agent checks of its own host is reported as typed health
+// conditions (ADR 26-11-26-003), each with its own status and message, and
+// the pool's schedulable flag is derived from them here, never on the
+// server. Two are checked on every report: the host can write its disk
+// (`host`; ADR 26-12-01-798 §4), and its disk is not nearly full (`disk`,
+// measureDisk: statfs in production). A host that cannot write has failed:
+// the pool is unschedulable and degraded, and the server repairs it. A
+// nearly full disk holds the pool: unschedulable until space is freed, and
+// not degraded, since nothing is broken. Either way the pool stays ready, so
+// the boxes already on it can still be reached.
+func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap Bootstrap, identity *Identity, client StatusClient, status poolStatus, measureDisk func(path string) (FilesystemUsage, bool), interval time.Duration) error {
 	conditions := map[string]any{
 		"agent": map[string]any{
 			"version": "dev",
@@ -478,21 +490,36 @@ func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.R
 	// agent keeps its state and where its project's data is (ADR
 	// 26-12-01-798 §4).
 	host := newHostCheck(bootstrap.PoolID, root.Dir(), root.ProjectData(bootstrap.ProjectID))
+	// health keeps each condition's status across reports, so its since is
+	// when the status last changed and the log says when it changes rather
+	// than on every beat. Reports run one at a time.
+	health := healthTracker{logger: logger, poolID: bootstrap.PoolID}
 	// first marks the report sent at start, and only it (ADR 26-11-15-602
 	// §2): a first report that fails fails the start, so this process
 	// sends at most one that is accepted.
 	report := func(ctx context.Context, first bool) error {
-		// A host that cannot write its disk takes no new sandbox, and says
-		// why; the agent itself still answers, so it is ready. Checked
-		// before the report's own bound starts, which it does not share.
-		hostCondition, hostFailed := host.condition(time.Now())
-		if hostFailed {
-			logger.Warn("the pool's host cannot write its disk", "poolID", bootstrap.PoolID, "reason", hostCondition["reason"])
-		}
-		reported := maps.Clone(conditions)
-		reported["host"] = hostCondition
+		// Checked before the report's own bound starts, which the host
+		// check does not share.
+		now := time.Now()
+		hostCondition := host.condition(now)
 		ctx, cancel := context.WithTimeout(ctx, statusReportTimeout)
 		defer cancel()
+		// Stat this project's own data tree. Its parent belongs to the pool
+		// container's root filesystem and would report the wrong backing
+		// filesystem.
+		usage, measured := measureDisk(root.ProjectData(bootstrap.ProjectID))
+		// A pool whose capacity is its host's runs its boxes as containers
+		// here, so their trees are on this disk.
+		diskCondition, diskFigures := diskCondition(usage, measured, status.hostCapacity)
+		healthConditions := health.observe(now, hostCondition, diskCondition)
+		reported := maps.Clone(conditions)
+		if diskFigures != nil {
+			reported["disk"] = diskFigures
+		}
+		var freeBytes int64
+		if measured {
+			freeBytes = usage.FreeBytes
+		}
 		var cpus float64
 		var memory int64
 		if status.hostCapacity {
@@ -513,14 +540,16 @@ func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.R
 			SentinelFormPlaces:   true,
 			FirstReport:          first,
 			Ready:                true,
-			Schedulable:          status.schedulable && !hostFailed,
-			Degraded:             hostFailed,
+			Schedulable:          status.schedulable && len(poolhealth.Unhealthy(healthConditions)) == 0,
+			Degraded:             !hostCondition.Healthy(),
+			HealthConditions:     healthConditions,
 			AvailableCPUVCPUs:    cpus,
 			AvailableMemoryBytes: memory,
-			// Stat this project's own data tree. Its parent belongs to the pool
-			// container's root filesystem and would report the wrong backing
-			// filesystem.
-			AvailableStorageBytes: poolFreeStorageBytes(root.ProjectData(bootstrap.ProjectID)),
+			// The space an unprivileged writer can still use, for display:
+			// nothing places against it (ADR 0029 §2), and the disk check
+			// above reads its own measurement. What the pool holds, broken
+			// down by sandbox, rides the resource report instead (ADR 0071).
+			AvailableStorageBytes: freeBytes,
 			Conditions:            reported,
 		})
 	}
@@ -829,18 +858,6 @@ func serverRegistration(identity *Identity) *poolserver.Registration {
 
 func availableCPUVCPUs() float64 {
 	return float64(runtime.NumCPU())
-}
-
-// poolFreeStorageBytes is what the scheduler places against: the space an
-// unprivileged writer can still use on the filesystem behind a path. What the
-// pool actually holds, broken down by sandbox, rides the resource report
-// instead (ADR 0071 resource accounting) — this one number is a scheduling input, not accounting.
-func poolFreeStorageBytes(path string) int64 {
-	usage, ok := filesystemUsage(path)
-	if !ok {
-		return 0
-	}
-	return usage.FreeBytes
 }
 
 // totalMemoryBytes is how much memory the host has, which is what a usage
