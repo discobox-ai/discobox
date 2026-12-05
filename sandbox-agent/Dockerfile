@@ -32,10 +32,80 @@ RUN set -eu \
         'Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg' 'Valid-Until-Max: 604800' \
         > /etc/apt/sources.list.d/ubuntu.sources \
     && printf '%s\n' 'Acquire::Retries "5";' 'Acquire::http::Timeout "5";' > /etc/apt/apt.conf.d/80-discobox-apt \
+    && printf '%s\n' \
+        '#!/bin/sh' \
+        '# apt-get-retry update | install ARGS: apt-get, riding out an Ubuntu mirror' \
+        '# that is down or mid-sync; see "Ubuntu" in the repository root DESIGN.md.' \
+        'set -u' \
+        'list=${APT_RETRY_LIST:-/etc/apt/mirrors/ubuntu.list}' \
+        'helper=${APT_RETRY_HELPER:-/usr/lib/apt/apt-helper}' \
+        'attempts=${APT_RETRY_ATTEMPTS:-3}' \
+        'limit=${APT_RETRY_LIMIT:-150}' \
+        'pause=${APT_RETRY_WAIT:-10}' \
+        'case "${1-}" in update | install) ;; *) echo "usage: apt-get-retry update | install ARGS..." >&2; exit 2 ;; esac' \
+        'suite=$(sed -n "s/^VERSION_CODENAME=//p" /etc/os-release)' \
+        'tmp=$(mktemp -d)' \
+        'cp "$list" "$tmp/list"' \
+        'restore() { cp "$tmp/list" "$list"; rm -rf "$tmp"; }' \
+        'trap restore EXIT' \
+        'trap "exit 130" INT TERM' \
+        '# order N writes the list attempt N reads: the mirrors that serve InRelease' \
+        '# within 5s (all of them, if none does), turned N-1 places so a retry starts' \
+        '# on another mirror and reads InRelease and its indexes from that one host.' \
+        'order() {' \
+        '  : >"$tmp/up"' \
+        '  : >"$tmp/down"' \
+        '  cut -f1 "$tmp/list" | grep . | while read -r mirror; do' \
+        '    if timeout 5 "$helper" -o Acquire::Retries=0 -o APT::Sandbox::User=root download-file "$mirror/dists/$suite/InRelease" "$tmp/InRelease" >/dev/null 2>&1; then' \
+        '      echo "$mirror" >>"$tmp/up"' \
+        '    else' \
+        '      echo "$mirror" >>"$tmp/down"' \
+        '    fi' \
+        '    rm -f "$tmp/InRelease"' \
+        '  done' \
+        '  if [ -s "$tmp/up" ]; then' \
+        '    while read -r mirror; do echo "apt-get-retry: $mirror did not serve $suite InRelease within 5s; attempt $1 leaves it out" >&2; done <"$tmp/down"' \
+        '  else' \
+        '    echo "apt-get-retry: no mirror served $suite InRelease within 5s; attempt $1 reads them all" >&2' \
+        '    cut -f1 "$tmp/list" | grep . >"$tmp/up"' \
+        '  fi' \
+        '  skip=$((($1 - 1) % $(wc -l <"$tmp/up")))' \
+        '  { tail -n +$((skip + 1)) "$tmp/up"; head -n "$skip" "$tmp/up"; } | { i=0; while read -r mirror; do i=$((i + 1)); printf "%s\tpriority:%d\n" "$mirror" "$i"; done; } >"$list"' \
+        '  echo "apt-get-retry: attempt $1 of $attempts reads $(cut -f1 "$list" | paste -sd" " -)" >&2' \
+        '}' \
+        '# retry ARGS runs apt-get ARGS until it succeeds, at most $attempts times,' \
+        '# each bounded by $limit seconds.' \
+        'retry() {' \
+        '  n=1' \
+        '  while :; do' \
+        '    order "$n"' \
+        '    timeout --kill-after=10 "$limit" apt-get "$@" && return 0' \
+        '    status=$?' \
+        '    why="failed with status $status"' \
+        '    [ "$status" -ne 124 ] || why="took over ${limit}s"' \
+        '    echo "apt-get-retry: apt-get $1 $why, attempt $n of $attempts" >&2' \
+        '    [ "$n" -lt "$attempts" ] || return "$status"' \
+        '    sleep $((pause * n))' \
+        '    n=$((n + 1))' \
+        '  done' \
+        '}' \
+        '# An index apt fails to fetch is only a warning to a plain update, which' \
+        '# exits 0 and leaves the install to fail; --error-on=any makes it a failure.' \
+        'if [ "$1" = update ]; then' \
+        '  retry update --error-on=any' \
+        '  exit' \
+        'fi' \
+        'shift' \
+        'retry install --download-only "$@" || exit' \
+        'restore' \
+        'trap - EXIT' \
+        'exec apt-get install "$@"' \
+        > /usr/local/sbin/apt-get-retry \
+    && chmod 0755 /usr/local/sbin/apt-get-retry \
     && echo "apt reads $first, then $second, then $third"
 RUN cat /etc/apt/mirrors/ubuntu.list \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && apt-get-retry update \
+    && apt-get-retry install -y --no-install-recommends ca-certificates curl \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 RUN set -eu \

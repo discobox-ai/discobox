@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -35,9 +34,9 @@ const fakeExecPath = "/api/projects/project-1/sandboxes/sandbox-1/execs/exec-1"
 // after this server is made, runs first.
 type fakeExecAttachServer struct {
 	url string
-	// accepted receives each attach's server side once it is upgraded, so a
-	// test can drop it.
-	accepted chan net.Conn
+	// accepted receives each upgraded socket so a test can drop the transport
+	// with CloseNow, without starting a WebSocket close handshake.
+	accepted chan *websocket.Conn
 
 	allowReplacement chan struct{}
 	allowOnce        sync.Once
@@ -52,7 +51,7 @@ type fakeExecAttachServer struct {
 func newFakeExecAttachServer(t *testing.T, onFrame func(stream *host.Stream, next frame.Frame) error) *fakeExecAttachServer {
 	t.Helper()
 	s := &fakeExecAttachServer{
-		accepted:         make(chan net.Conn, 4),
+		accepted:         make(chan *websocket.Conn, 4),
 		allowReplacement: make(chan struct{}),
 		errs:             make(chan error, 8),
 	}
@@ -101,7 +100,7 @@ func newFakeExecAttachServer(t *testing.T, onFrame func(stream *host.Stream, nex
 			conn := websocket.NetConn(context.Background(), socket, websocket.MessageBinary)
 			defer conn.Close()
 			select {
-			case s.accepted <- conn:
+			case s.accepted <- socket:
 			default:
 			}
 			_ = stream.Attach(context.Background(), &directAttachFrames{conn: conn}, host.AttachOptions{})

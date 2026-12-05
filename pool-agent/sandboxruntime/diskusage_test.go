@@ -11,6 +11,8 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/discobox-ai/discobox/harness"
+
+	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
 )
 
 // dfDaemon answers `docker system df` with the containers and images given.
@@ -38,9 +40,9 @@ func dfDaemon(t *testing.T, containers, images []map[string]any, totalImages int
 }
 
 func dfContainer(project, pool, sandboxID, image string, sizeRw int64) map[string]any {
-	labels := map[string]string{sandboxLabelProject: project, sandboxLabelPool: pool}
+	labels := map[string]string{agentcontainers.LabelProject: project, agentcontainers.LabelPool: pool}
 	if sandboxID != "" {
-		labels[sandboxLabelManaged] = "true"
+		labels[agentcontainers.LabelManaged] = "true"
 		labels[sandboxLabelSandbox] = sandboxID
 	}
 	return map[string]any{"Id": "c-" + sandboxID + image, "Labels": labels, "ImageID": image, "SizeRw": sizeRw}

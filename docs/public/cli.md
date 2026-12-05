@@ -4426,7 +4426,8 @@ attach, resize the terminal, or count as activity.
 Every row of the screen is printed, blank ones included, so a row can be found
 by its place on the screen; --trim drops the blank rows below the last line
 written. A discobox that is not running is read from the screen it last
-posted, and says so on stderr.
+posted, and says so on stderr. One still starting, or being repaired, has no
+screen yet: capture says so on stderr and exits 124, without waiting for it.
 ~~~~
 
 ```text
@@ -4647,8 +4648,12 @@ Examples:
 
 ~~~~text
 Print a line each time a discobox in the project is created, archived or
-deleted, powers up or down, or the program in it starts or stops working,
-finishes, or is blocked on a person.
+deleted, powers up or down, is renamed, or the program in it starts or stops
+working, finishes, or is blocked on a person.
+
+Each line names the discobox as "discobox ls" does, without what its program
+says it is doing, then gives its ID. A discobox nobody named is called by its
+primary terminal's window title, so a new title is a line too.
 
 A discobox that powered itself down says why after its power, in the server's
 words as power= is: why=idle when it was idle for its pool's idle timeout,
@@ -5332,6 +5337,30 @@ binds only what it may delegate, and delegates nothing.
 acting only on the discoboxes it leads. A discobox creating one may set it
 only when it has it itself.
 
+--egress-allow, --egress-deny-by-default and --egress-passthrough set the new
+discobox's own egress level as part of its create, so it holds from the
+box's first request; "discobox admin box update" changes it afterwards. A
+request a restricted discobox makes to a host its levels do not allow is
+answered 403, naming the host. The levels:
+
+Egress is decided per discobox from four levels: its project, its pool, its
+harness, and its own. A discobox is restricted when any level sets
+--egress-deny-by-default, and then reaches only the union of every level's
+--egress-allow entries and the hosts its harness image declares; an allow list
+alone restricts nothing. An entry is a host ("github.com" is that host alone),
+a wildcard ("*.github.com", "registry.*", "*"), an IP, or a CIDR, never a port.
+--egress-allow replaces this level's list; on an update, --clear-egress-allow
+empties it.
+
+--egress-passthrough names hosts whose HTTPS proxy CONNECT is spliced to the
+origin unread instead of intercepted, so TLS stays end to end: for a client that pins its certificate, or a protocol the proxy
+does not read. It never admits a host, and nothing inside such a tunnel is read:
+no credential is swapped into it, and only the connection, its TLS hello, and
+its byte counts are audited. A discobox a person creates passes through every
+level's hosts; one a discobox created, only its own level's, which a discobox
+may set only to hosts its own passthrough covers. On an update,
+--clear-egress-passthrough empties this level's list.
+
 --name NAME names the new discobox, as "discobox rename" would afterwards:
 it is the name "discobox ls" and the console show it by. It is not the
 discobox's handle, which is still generated, stays unique, and is what ssh
@@ -5364,6 +5393,7 @@ its handle. No argument or other run flag may be given beside it:
     "discoboxApi": false,
     "cpuVcpus": 4,
     "memory": "8g",
+    "egress": {"denyByDefault": true, "allow": ["github.com", "*.pypi.org"]},
     "name": "Fix the pkg/foo tests",
     "tags": {"ticket": "ENG-12", "wip": ""},
     "description": "Fix the failing tests in pkg/foo",
@@ -5404,6 +5434,7 @@ Examples:
   discobox run -d --bind npm-token --delegate github . 'fan out the issues'
   discobox run -d --tag ticket=ENG-12 --tag wip --description 'Fix the flaky test' . 'fix the flaky test'
   discobox run -d --name 'Fix login flake' . 'fix the flaky login test'
+  discobox run --egress-deny-by-default --egress-allow github.com,pypi.org,files.pythonhosted.org . 'fix the failing tests'
   echo '{"source": ".", "prompt": "fix the failing tests"}' | discobox run --from-json
   discobox run --raw . 'fix the failing tests'
   discobox run . fix the failing tests
@@ -5422,6 +5453,9 @@ Examples:
 | --description | string |  | Describe the new discobox from its creation, as "discobox tag --description" would afterwards |
 | --detach, -d | bool | false | Create the discobox and print it without attaching to its terminal Value when passed without an argument: true. |
 | --discobox-api | bool | false | Let the new discobox call the discobox API through its pool, acting only on the discoboxes it leads. A discobox creating one may set it only when it has it itself Value when passed without an argument: true. |
+| --egress-allow | stringSlice | [] | Destinations the discobox adds to a restricted discobox's allow list (repeatable or comma-separated) |
+| --egress-deny-by-default | bool | false | Restrict the discobox's discoboxes to the allow lists of their levels; --egress-deny-by-default=false lifts this level's restriction Value when passed without an argument: true. |
+| --egress-passthrough | stringSlice | [] | Hosts whose HTTPS CONNECT the discobox passes through unread instead of intercepting (repeatable or comma-separated) |
 | --env, -e | stringArray | [] | Environment variable as KEY=VALUE or KEY from the local environment; repeat for multiple variables. A KEY whose name contains KEY, TOKEN, PASS, or SECRET is treated as a secret; use KEY!=VALUE to force it to be a plain environment variable |
 | --from-json | bool | false | Read the request from stdin as one JSON object instead of from flags, create the discobox without attaching, and print it as JSON Value when passed without an argument: true. |
 | --git-credentials | strategy |  | Git credential &#96;strategy&#96;: ask, lend, or local; overrides git.credentials in client.yaml (default ask) |
@@ -5813,8 +5847,9 @@ leaves that as it is and alone goes when it lapses.
 use part is granted as the request asked, which is replace unless the discobox
 asked to add. secret request get shows what each would do first.
 
---secret names the secret that answers it when the request named one that is
-not a project secret's name, or to choose another. --route narrows where the
+The secret that answers it is the project secret the request names; --secret
+names another, by name or ID, and is needed when the request names none, a
+name no project secret has, or one several have. --route narrows where the
 use part may send it, --delegate-route what the delegate part may hand on;
 left out, a part is held to the routes it asked for. --for is how long each
 part approved lasts; left out, what the request asked for, else an hour,
@@ -5833,8 +5868,8 @@ variable, file the path of a file in memory holding it. It is yours to choose
 value anywhere; its pool only refuses a request carrying it off its routes.
 
 --replaces rebinds the variable from the discobox's own binding of another
-secret that holds it now, by its ID, as secret request get --secret
---replaces showed: that binding loses its use, keeping a delegation it also
+secret that holds it now, by its ID, as secret request get --replaces
+showed: that binding loses its use, keeping a delegation it also
 holds and what was handed on under it, and the variable keeps its sentinel
 unless the two secrets' sentinels have different shapes. Without it, a
 variable held by another secret is refused, naming the binding. A binding
@@ -5944,16 +5979,17 @@ and what granting it each way would do: as an addition, for its own lifetime
 beside what the discobox holds, or as a replacement of it, naming any routes a
 replacement would cut short or shadow.
 
---secret, on a pending request, shows what approving every part with that
-secret, the use part as the request asks, would do to the bindings the
+A pending request also shows what approving every part with the secret that
+answers it, the use part as the request asks, would do to the bindings the
 discobox already holds of it: a part approved to replace replaces them, so
-access it loses is read before it is approved. approve --secret says it again
-for the parts it approves.
+access it loses is read before it is approved. That secret is the project
+secret the request names, as approve answers with; --secret shows another,
+by name or ID. approve says it again for the parts it approves.
 
 A variable the discobox's own binding of another secret holds is rebound only
-when the approval names that binding (--replaces). get --secret --replaces
-shows what that does first: both secrets and their routes, what the binding
-loses and keeps, and whether the variable keeps its sentinel.
+when the approval names that binding (--replaces). get --replaces shows what
+that does first: both secrets and their routes, what the binding loses and
+keeps, and whether the variable keeps its sentinel.
 ~~~~
 
 ```text
@@ -5966,8 +6002,8 @@ discobox secret request get REQUEST_ID [flags]
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for get Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
-| --replaces | string |  | With --secret: show what rebinding the variable from this binding of another secret would do |
-| --secret | string |  | On a pending request: show what approving it with this secret, by name or ID, would replace |
+| --replaces | string |  | Show what rebinding the variable from this binding of another secret would do |
+| --secret | string |  | On a pending request: show what approving it with this secret, by name or ID, would replace (default the project secret the request names) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 

@@ -937,6 +937,20 @@ Key properties:
 Audit redaction covers every header whose value was swapped, in addition to
 the headers a gateway touches and credential-like header names.
 
+A swap also says the forms its values may come back in
+(`secrets.Result.Echoes`: each value, its JSON-string inside and raw-watch
+encodings, and any base64 token re-encoded around one). A query swap adds
+what it wrote, the spliced value and the stretch it rewrote: the splice keeps
+the client's spelling of the bytes the sentinel and the value share, so no
+re-encoding of the value matches what the upstream was sent. An upgrade's
+connection carries no audit row per message, only its capture, so the
+handshake's echoes, a 401 retry's included, are added to the connection's
+capture redactions as its stream opens, before it carries anything
+(`StreamSession.Redact`); a message swap's are added before that message is
+sent. An origin that repeats the handshake's credential in a message (an
+echo, a "connected as …" frame) reaches the sandbox unchanged and the capture
+without it.
+
 ## Raw Secrets
 
 A raw binding hands the sandbox the value itself rather than a sentinel
@@ -1005,8 +1019,10 @@ flowchart LR
   key and headers are redacted when recorded (copies; the live request is
   untouched), and every body spool is redacted as it is written, holding back
   the bytes a value could straddle until the next write or close. A generic
-  raw stream spool is redacted per chunk; WebSocket spools are redacted after
-  assembling and decompressing each message. Span attributes that carry request text —
+  raw stream spool holds back the same way, per direction: up to the longest
+  pattern less a byte of each direction waits for that direction's next chunk
+  or the close. WebSocket spools are redacted after assembling and
+  decompressing each message. Span attributes that carry request text —
   `url.full`, `proxy.gateway.forwarded_url`, `proxy.cache.key` — are redacted
   too.
 - **What it does not catch**: another encoding, a value split, hashed or
@@ -1085,9 +1101,11 @@ it holds the allow list of each *restricted* client, keyed by client ID. A
 client absent from it is unrestricted; one present reaches only its entries,
 so a present client with no entries reaches nothing. What a sandbox's entry
 is — the merge of its project, pool, harness, and own levels — is decided by
-the control plane; the proxy only enforces it. HTTP requests it denies are
-answered `403`; denied `CONNECT`s and SOCKS connects are refused. All are
-audited as `host denied`.
+the control plane; the proxy only enforces it. HTTP requests and `CONNECT`s it
+denies are answered `403` with a body naming the host (`deniedHostResponse`),
+so a client sees why rather than a closed connection; the `CONNECT`'s
+connection then closes. Denied SOCKS connects are refused. All are audited as
+`host denied`.
 
 [`egress`](egress) is the policy's shared vocabulary: an entry is a domain
 pattern (matched by `egress`'s own domain rule, so `github.com` is that host

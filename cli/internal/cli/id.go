@@ -305,12 +305,7 @@ func (a *App) resolveSecretID(ctx context.Context, client *apiclientgen.Client, 
 		return "", err
 	}
 	secrets := body.GetSecrets()
-	var named []string
-	for _, secret := range secrets {
-		if secret.Name == value {
-			named = append(named, secret.ID)
-		}
-	}
+	named := secretIDsNamed(secrets, value)
 	switch len(named) {
 	case 1:
 		return named[0], nil
@@ -326,6 +321,53 @@ func (a *App) resolveSecretID(ctx context.Context, client *apiclientgen.Client, 
 		ids = append(ids, secret.ID)
 	}
 	return resolveShortID(id, "secret ID", ids)
+}
+
+// requestedSecretID is the project secret a credential request names, the one
+// that answers it when the person approving names none, and the one get
+// previews it with. Only an exact name matches: the name is the asking
+// discobox's words, never read as an ID. A request naming no secret, a name
+// no project secret has, or one several have, is a *noRequestedSecretError.
+func (a *App) requestedSecretID(ctx context.Context, client *apiclientgen.Client, projectID string, request *apimodel.SecretRequest) (string, error) {
+	name := strings.TrimSpace(request.Name.Or(""))
+	if name == "" {
+		return "", &noRequestedSecretError{fmt.Sprintf("request %s names no secret", terminalSafe(request.ID))}
+	}
+	res, err := client.ListSecrets(ctx, apiclientgen.ListSecretsParams{ProjectId: projectID})
+	if err != nil {
+		return "", err
+	}
+	body, err := expectResponse[apimodel.ListSecretsBody](res)
+	if err != nil {
+		return "", err
+	}
+	switch named := secretIDsNamed(body.GetSecrets(), name); len(named) {
+	case 1:
+		return named[0], nil
+	case 0:
+		return "", &noRequestedSecretError{fmt.Sprintf("request %s names %q, which no project secret is named", terminalSafe(request.ID), name)}
+	default:
+		return "", &noRequestedSecretError{fmt.Sprintf("request %s names %q, which more than one secret is named (%s)", terminalSafe(request.ID), name, strings.Join(named, ", "))}
+	}
+}
+
+// noRequestedSecretError is a request that names no one project secret to
+// answer it: approve needs --secret, and get previews no secret.
+type noRequestedSecretError struct{ reason string }
+
+func (e *noRequestedSecretError) Error() string {
+	return e.reason + "; pass --secret with the secret that answers it, by name or ID"
+}
+
+// secretIDsNamed is the IDs of the secrets whose name is exactly name.
+func secretIDsNamed(secrets []apimodel.Secret, name string) []string {
+	var named []string
+	for _, secret := range secrets {
+		if secret.Name == name {
+			named = append(named, secret.ID)
+		}
+	}
+	return named
 }
 
 func (a *App) resolveSecretRequestID(ctx context.Context, client *apiclientgen.Client, projectID, value string) (string, error) {

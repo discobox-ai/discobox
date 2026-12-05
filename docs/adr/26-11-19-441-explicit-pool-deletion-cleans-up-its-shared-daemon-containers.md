@@ -1,7 +1,8 @@
 # 26-11-19-441 — Explicit pool deletion cleans up its shared-daemon containers
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-11-19
+- Accepted by the owner by merging #1447, 2026-11-25
 
 ## Context
 
@@ -23,10 +24,14 @@ pool runtimes and can recover a pool container missed during deletion.
 
 The provider owns removal of agent-created Docker containers during
 explicit deletion on a shared daemon. The reconciler still checks for
-assigned sandboxes before asking the provider to remove the pool. Stop and
-remove the pool runtime first so the agent cannot start new containers
-during cleanup. Then remove its sandbox and snapshot-build containers
-before removing their network or any pool state trees that teardown owns.
+assigned sandboxes before asking the provider to remove the pool. Stop the
+pool runtime first so the agent cannot start new containers during cleanup.
+Then remove its sandbox and snapshot-build containers before removing their
+network or any pool state trees that teardown owns. The stopped pool
+container itself is removed last, with the rest of the runtime, so a retry
+of the state-tree removal still has its image. (Amended during
+implementation, before anything shipped: this read "stop and remove the pool
+runtime first", which would have lost that image.)
 On a dedicated per-pool daemon, destroying the VM disposes of its containers
 and remains the cleanup boundary.
 

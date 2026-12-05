@@ -74,10 +74,11 @@ func (s *Store) sandboxDeleted(sandbox *model.Sandbox) {
 }
 
 // sandboxEventColumns are what an event is projected from.
-// The generations and the error are what Sandbox.DisplayState reads besides
-// the two axes.
+// The handle, the meta name and the agent status are what Sandbox.ListedName
+// reads; the generations and the error are what Sandbox.DisplayState reads
+// besides the two axes.
 var sandboxEventColumns = []string{
-	"id", "project_id", "name", "desired_state", "state", "runtime_state", "agent_status", "tags", "created_by_sandbox_id", "parent_sandbox_id",
+	"id", "project_id", "name", "meta_name", "desired_state", "state", "runtime_state", "agent_status", "tags", "created_by_sandbox_id", "parent_sandbox_id",
 	"generation", "observed_generation", "repair_generation", "error_message", "event_seq", "power_down",
 }
 
@@ -295,7 +296,8 @@ func sandboxEventData(sandbox *model.Sandbox, at time.Time) model.SandboxEventDa
 	data := model.SandboxEventData{
 		ProjectID:    sandbox.ProjectID,
 		SandboxID:    sandbox.ID,
-		Name:         sandbox.Name,
+		Name:         sandbox.ListedName(),
+		Handle:       sandbox.Name,
 		At:           at,
 		DesiredState: sandbox.DesiredState,
 		State:        sandbox.State,

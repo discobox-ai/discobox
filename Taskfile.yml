@@ -176,8 +176,10 @@ vars:
   # reaches what resolves the tagged channels (ADR 26-11-16-249 §4).
   MAIN_REPO: '{{.RELEASE_REPO}}-main'
   PUBLISH_REPO: '{{if .MAIN_BUILD}}{{.MAIN_REPO}}{{else}}{{.RELEASE_REPO}}{{end}}'
-  # Multi-architecture and multi-output builds both need the docker-container
-  # driver; the default docker driver supports neither.
+  # The docker-container buildx builder: multi-architecture and multi-output
+  # builds need it on a daemon with the classic image store, whose own docker
+  # driver supports neither. A local build takes buildx:local-builder's
+  # choice instead, which prefers the daemon's own builder.
   BUILDX_BUILDER: discobox
   LINT_BIN: golangci-lint{{.EXE}}
   DEADCODE_BIN: deadcode{{.EXE}}
@@ -674,9 +676,9 @@ tasks:
   dev:docker-image-watch:
     desc: Build and continuously rebuild pool, sandbox, and harness development images
     cmds:
-      # The watcher runs buildx:builder only in local-build mode (Linux by
-      # default). macOS/Windows send build recipes to the pool without Docker.
-      - go run ./internal/cmd/discobox-dev-lock docker-image-watch go run ./internal/cmd/discobox-docker-image-watch -bundle-builder {{.BUILDX_BUILDER}}
+      # The watcher runs buildx:local-builder only in local-build mode (Linux
+      # by default). macOS/Windows send build recipes to the pool without Docker.
+      - go run ./internal/cmd/discobox-dev-lock docker-image-watch go run ./internal/cmd/discobox-docker-image-watch
 
   dev:pool-agent-image-watch:
     desc: Alias for dev:docker-image-watch
@@ -729,18 +731,21 @@ tasks:
     # assets package's tests read them as a development server reads its own
     # (TestTheBuiltDarwinBundlesAreServed). It shows what each entry holds,
     # not that depot builds darwin/arm64.
-    deps:
-      - buildx:builder
     vars:
       OUT: '{{.ROOT_DIR}}/build/darwin-bundles'
+      BUILDER:
+        sh: go tool task --silent buildx:local-builder
+    deps:
+      - task: buildx:builder
+        vars: {BUILDX_BUILDER: '{{.BUILDER}}'}
     cmds:
       - rm -rf {{.OUT}} && mkdir -p {{.OUT}}
       - >-
-        docker buildx build --builder {{.BUILDX_BUILDER}} --platform {{.SANDBOX_BUNDLE_PLATFORMS}}
+        docker buildx build --builder {{.BUILDER}} --platform {{.SANDBOX_BUNDLE_PLATFORMS}}
         -f sandbox-agent/Dockerfile --target agent --build-arg SOURCE_DATE_EPOCH=315532800
         --output type=oci,dest={{.OUT}}/agent.tar,rewrite-timestamp=true .
       - >-
-        docker buildx build --builder {{.BUILDX_BUILDER}} --platform {{.SANDBOX_BUNDLE_PLATFORMS}}
+        docker buildx build --builder {{.BUILDER}} --platform {{.SANDBOX_BUNDLE_PLATFORMS}}
         -f sandbox-agent/Dockerfile --target platform {{.PLATFORM_BUNDLE_ARGS}} --build-arg SOURCE_DATE_EPOCH=315532800
         --output type=oci,dest={{.OUT}}/platform.tar,rewrite-timestamp=true .
       - >-
@@ -1262,6 +1267,27 @@ tasks:
       - docker buildx inspect {{.BUILDX_BUILDER}} >/dev/null 2>&1
     cmds:
       - docker buildx create --name {{.BUILDX_BUILDER}} --driver docker-container >/dev/null
+
+  buildx:local-builder:
+    desc: Print the buildx builder a local build uses, the daemon's own on containerd's image store, else the docker-container one
+    # A daemon on containerd's image store builds for many platforms and
+    # exports OCI layouts with its own builder, which is named after the Docker
+    # context. That builder runs each step through the daemon's runtime, which
+    # in a discobox carries the pool proxy and its CA into the step (ADR 0020).
+    # A docker-container builder runs steps on its own runc, with no way out of
+    # a box, so it is used only on the classic store, where the daemon's own
+    # cannot do these builds. It only reads Docker's state, so a caller can
+    # bound it as a probe; buildx:builder, given the name it prints, prepares
+    # the builder, and does nothing for the daemon's own, which always exists.
+    silent: true
+    cmds:
+      - |
+        store=$(docker info --format '{{`{{range .DriverStatus}}{{if eq (index . 0) "driver-type"}}{{index . 1}}{{end}}{{end}}`}}')
+        if [ "$store" = io.containerd.snapshotter.v1 ]; then
+          docker context show
+        else
+          echo {{.BUILDX_BUILDER}}
+        fi
 
   ci:check:
     desc: "The static half of CI on Linux: every lint pass, dead code, shellcheck, and the windows/amd64 and darwin/arm64 cross type-checks"
@@ -2407,14 +2433,17 @@ tasks:
     # It defaults to this machine's architecture, not to a fixed one: the guest
     # is built for two, and the artifacts a developer wants locally are the
     # ones their own hypervisor can boot. CI names the platform explicitly.
-    deps:
-      - buildx:builder
     vars:
+      BUILDER:
+        sh: go tool task --silent buildx:local-builder
       VM_PLATFORM: '{{.VM_PLATFORM | default (printf "linux/%s" ARCH)}}'
+    deps:
+      - task: buildx:builder
+        vars: {BUILDX_BUILDER: '{{.BUILDER}}'}
     cmds:
       - rm -rf build/vm
       - >-
-        docker buildx build --builder {{.BUILDX_BUILDER}}
+        docker buildx build --builder {{.BUILDER}}
         --platform {{.VM_PLATFORM}}
         --file vm-image/Dockerfile
         --output type=local,dest=build/vm
@@ -2422,12 +2451,16 @@ tasks:
 
   vm:build-kernel:
     desc: Build the libkrun guest kernel into build/vm-kernel
+    vars:
+      BUILDER:
+        sh: go tool task --silent buildx:local-builder
     deps:
-      - buildx:builder
+      - task: buildx:builder
+        vars: {BUILDX_BUILDER: '{{.BUILDER}}'}
     cmds:
       - rm -rf build/vm-kernel
       - >-
-        docker buildx build --builder {{.BUILDX_BUILDER}}
+        docker buildx build --builder {{.BUILDER}}
         --platform linux/amd64
         --file vm-image/kernel/Dockerfile
         --output type=local,dest=build/vm-kernel

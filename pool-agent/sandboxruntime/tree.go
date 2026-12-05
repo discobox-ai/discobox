@@ -27,6 +27,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sandboxtree"
 	"github.com/discobox-ai/discobox/pkg/sandboxuser"
 	"github.com/discobox-ai/discobox/pkg/tarsums"
+	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
 	"github.com/discobox-ai/discobox/pool-agent/assetcache"
 )
 
@@ -350,14 +351,14 @@ func (r *DockerSandboxRuntime) removeFinishedExport(ctx context.Context, name st
 }
 
 // exportLabels mark an export container as this pool's, and deliberately not
-// as a sandbox: it carries no sandboxLabelManaged, so nothing that lists this
+// as a sandbox: it carries no agentcontainers.LabelManaged, so nothing that lists this
 // pool's sandboxes ever mistakes one for the sandbox it is reading.
 func (r *DockerSandboxRuntime) exportLabels(sandboxID string) map[string]string {
 	return map[string]string{
-		sandboxLabelProject: r.projectID,
-		sandboxLabelPool:    r.poolID,
-		sandboxLabelSandbox: sandboxID,
-		exportLabel:         "true",
+		agentcontainers.LabelProject: r.projectID,
+		agentcontainers.LabelPool:    r.poolID,
+		sandboxLabelSandbox:          sandboxID,
+		exportLabel:                  "true",
 	}
 }
 

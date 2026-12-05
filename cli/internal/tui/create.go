@@ -87,7 +87,7 @@ func (o *optionSet) newCreateCard(prompt string, base *RunRequest) *createCard {
 // rows are the settings under the list, as indexes into the options: the
 // harness first, since it is the one most often changed, then the pool and the
 // server where there is one to choose, then what is brought in beside the
-// source.
+// source, then the discobox's own egress level.
 func (c *createCard) rows() []int {
 	rows := []int{optHarness}
 	// The pool where there is more than one to choose, by the panel's own
@@ -99,7 +99,7 @@ func (c *createCard) rows() []int {
 	if c.opts.server() != nil {
 		rows = append(rows, optServer)
 	}
-	return append(rows, optProjectSkills, optUserSkills, optSkills, optInclude)
+	return append(rows, optProjectSkills, optUserSkills, optSkills, optInclude, optEgressDeny, optEgressAllow, optEgressPassthrough)
 }
 
 // current is the setting the keyboard is on, or nil while it is in the list.

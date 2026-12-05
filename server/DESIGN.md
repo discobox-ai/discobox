@@ -336,7 +336,9 @@ posted, plus `observedAt`. After a harness switch, the new `currentHarnessId` al
 selected config, including in cached status sessions; historical `harnessId`,
 unknown fields and timestamps stay as posted (ADR 26-10-24-650 §4).
 A live answer has no `observedAt`. A sandbox that
-has posted nothing is a 409.
+has posted nothing, or lacks the part read, is a 409: one starting or being
+repaired says so (`underwayState`), any other tells the caller that reading
+does not start it and how to.
 
 Reprovision is an inspect too, so it never starts a sandbox either, but it
 acts and has nothing to answer from an inventory: the same refusal, or a
@@ -736,7 +738,7 @@ replace a variable already set. Its one TCP listener is the token-guarded
 loopback pprof listener ([Runtime Observability](#runtime-observability)),
 which serves no API.
 
-`config.LoadEnvFile` reads `.discobox-server.env`, or the file
+`endpoint.LoadServerEnvFile` reads `.discobox-server.env`, or the file
 `DISCOBOX_ENV_FILE` names, before `config.Load` reads the environment. The name
 is deliberately not `.env`: a server that loads whatever `.env` sits in the
 directory it was started from silently reconfigures a hand-built binary from an
@@ -785,11 +787,12 @@ has not bound its listeners, so the CLI reports it from the launch log
 A server that seeded **no harness** does not hand over at all. Seeding tolerates
 an image it cannot inspect, because the harnesses that did seed still run;
 seeding none of them leaves a project where every sandbox create refuses
-(ADR 0048), so startup fails naming what was wrong with each image
-(`harnessconfigs.EnsureHarnessAvailable`) rather than becoming ready and
-answering every request with the same error. Any harness config satisfies it,
-so a server whose images are briefly unreachable still starts on a project that
-seeded on an earlier boot.
+(ADR 0048), so startup seeds once more and then fails naming what was wrong
+with each bundle (`harnessconfigs.EnsureHarnessAvailable`) rather than
+becoming ready and answering every request with the same error. Any harness
+config satisfies it, so a server whose bundles are briefly unreachable still
+starts on a project that seeded on an earlier boot, and one whose bundles
+were unreachable only for the first pass starts on the second.
 
 Handing over is not yet being ready. There are three states
 (`health.StatusStarting`, `health.StatusUpgradingPools`, `health.StatusReady`):
@@ -862,6 +865,32 @@ cannot block a free lock or authorize shutdown. `Run` takes the lock first and
 releases it last, after listener and database cleanup. The kernel releases it
 on process death, including `SIGKILL`.
 
+## Why the Server Stopped
+
+A server that stops on purpose exits 0, and its teardown logs only `context
+canceled`, so each way it can be stopped logs one `shutting down: …` line
+before anything stops:
+
+- **A signal**, logged by `ShutdownOnSignal`, which builds the context
+  `cmd/discobox-server` hands to `Run`; `Run` itself only drains on that
+  context, so a caller of `Run` that cancels it some other way logs its own
+  cause. It logs SIGINT or SIGTERM before canceling (and makes it the
+  context's cause). On Windows, where Go folds Ctrl+C and Ctrl+Break into one
+  and a console close, logoff and system shutdown into the other, a console
+  control handler of its own, registered after Go's and so called before it,
+  records which event it was and passes it on.
+- **`POST /shutdown`**, logged by its route in `Run`. The caller says why in
+  `X-Discobox-Shutdown-Reason` (`endpoint.ShutdownReasonHeader`):
+  `admin server shutdown`, a CLI replacing an older server, or a server
+  taking over (its version, PID, what it needs, and any
+  `DISCOBOX_SERVER_HANDOFF`). The route logs that reason, quoted, with the
+  listener it came in on (`BaseContext`) and the peer as its transport knows
+  it: an iroh ID, a pool's stream, a unix socket's or named pipe's client PID
+  (`endpoint.PeerPID`), or the TCP address. A caller with no reason is an
+  older client, and logged as one.
+- **A listener failing**, logged by `serveAll` as it happens, ahead of the
+  services' teardown, as well as returned.
+
 ## Runtime Observability
 
 `internal/server` owns optional process-level OpenTelemetry metrics startup as
@@ -890,6 +919,19 @@ local user can read, and opens it in `go tool pprof`. Outside the dev loop,
 set `pprofListen` in `server.yaml`: the environment variable does not reach a
 server the CLI launches as a systemd user unit, which takes only the variables
 the CLI forwards.
+
+A server's output is kept in `<stateDir>/server.log` (`endpoint.ServerLogPath`),
+which `discobox admin server logs` reads back. Its size is checked when a launch
+opens it: past 8 MiB it is rotated once to `server.log.1`, so one long-running
+process can take it past the limit until its next start. The CLI writes it for a
+server it autolaunches; the dev loop writes it too: `.wnb.yaml` starts the
+server through `discobox-dev-server` (`internal/cmd`), which copies the output
+to the terminal and the log and exits with the server's status. It loads the env
+file the server loads before resolving the path, so a `DISCOBOX_STATE_DIR` set
+in `.env` moves the log too. Each start appends a `=== discobox server launch`
+banner, with the pid and commit under `task dev`, and the dev loop closes each
+run with a `=== discobox server exit` line, so a dev server's history survives
+scrollback and hot-reload restarts. The path is printed on every start.
 
 ## Intent and Reconcile Flow
 

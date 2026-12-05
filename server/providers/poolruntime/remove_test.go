@@ -93,3 +93,19 @@ func TestPoolProviderRemoveWithoutProviderStateDoesNotWaitOnAnUnansweringAgent(t
 		t.Fatalf("remove sent = %d, want 1", got)
 	}
 }
+
+// An edge refusing the server's credential is no sign the pool's agent is
+// gone: it is up, and answers once the server's renewed credential reaches it.
+// A remove of a sandbox with no state refused at the edge is retried, never
+// settled as not-found with the sandbox left to the reaper.
+func TestPoolProviderRemoveWithoutProviderStateWaitsOutAnEdgeRefusal(t *testing.T) {
+	runtimeProvider := newTestRuntimeProvider(t, "project-1", "pool-1")
+	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
+	provider := New(&edgeRefusesFirstLease{testRuntimeProvider: runtimeProvider}, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	ref := sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1"}
+
+	_, err := provider.Remove(context.Background(), ref, nil)
+	if errors.Is(err, sandbox.ErrNotFound) || !errors.Is(err, sandbox.ErrPoolNotReachable) {
+		t.Fatalf("remove without state refused at the edge = %v, want the pool not reachable, to be retried", err)
+	}
+}

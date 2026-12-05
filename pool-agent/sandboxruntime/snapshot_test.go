@@ -22,6 +22,7 @@ import (
 
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
+	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
 	"github.com/discobox-ai/discobox/pool-agent/proxyagent"
 
 	workerclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
@@ -310,7 +311,7 @@ func TestASnapshotBuildCommitsTheBoxItProvisioned(t *testing.T) {
 	if created.Image != "sha256:base" || created.Entrypoint[0] != "/sbin/init" || !created.HostConfig.Privileged {
 		t.Errorf("build container = image %q, entrypoint %v, privileged %v", created.Image, created.Entrypoint, created.HostConfig.Privileged)
 	}
-	if len(created.Labels) != 2 || created.Labels[sandboxLabelProject] != "proj_1" || created.Labels[sandboxLabelPool] != "pool_1" {
+	if len(created.Labels) != 2 || created.Labels[agentcontainers.LabelProject] != "proj_1" || created.Labels[agentcontainers.LabelPool] != "pool_1" {
 		t.Errorf("build container labels = %v, want its project's and pool's alone", created.Labels)
 	}
 	if mounts := created.HostConfig.Mounts; len(mounts) != 1 || mounts[0].Target != agentlayer.SnapshotDir {
@@ -428,7 +429,7 @@ func TestTheSweepRemovesWhatABuildLeft(t *testing.T) {
 	if want := []string{"ctr_treeless", "discobox-snapshot-pool_1-left"}; !slices.Equal(removed, want) {
 		t.Errorf("removed %v, want %v", removed, want)
 	}
-	if filters := listed.Get("filters"); !strings.Contains(filters, snapshotContainerPrefix) || !strings.Contains(filters, "pool_1") {
+	if filters := listed.Get("filters"); !strings.Contains(filters, agentcontainers.SnapshotBuildPrefix) || !strings.Contains(filters, "pool_1") {
 		t.Errorf("listed with filters %s, want this pool's builds", filters)
 	}
 	material := proxyagent.PoolSandboxMaterialRoot(r.root, "proj_1", "pool_1")
@@ -462,9 +463,9 @@ func TestAClearRemovesThePoolsSnapshots(t *testing.T) {
 			// The repository holds every pool's snapshots on a shared daemon;
 			// another pool's is not this clear's to remove.
 			_ = json.NewEncoder(w).Encode([]map[string]any{
-				{"Id": "img_unused", "Labels": map[string]string{sandboxLabelPool: "pool_1"}},
-				{"Id": "img_running", "Labels": map[string]string{sandboxLabelPool: "pool_1"}},
-				{"Id": "img_other_pool", "Labels": map[string]string{sandboxLabelPool: "pool_2"}},
+				{"Id": "img_unused", "Labels": map[string]string{agentcontainers.LabelPool: "pool_1"}},
+				{"Id": "img_running", "Labels": map[string]string{agentcontainers.LabelPool: "pool_1"}},
+				{"Id": "img_other_pool", "Labels": map[string]string{agentcontainers.LabelPool: "pool_2"}},
 			})
 		case r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/images/img_running"):
 			http.Error(w, `{"message":"image is being used by running container"}`, http.StatusConflict)

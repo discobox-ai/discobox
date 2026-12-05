@@ -70,13 +70,14 @@ func tokenEncoding(token string) *base64.Encoding {
 }
 
 // swapEncoded rewrites every base64 token in value whose decoded text holds a
-// resolvable sentinel, leaving the rest of value untouched.
-func swapEncoded(value string, sentinels []string, lookup lookupFunc) (string, bool) {
+// resolvable sentinel, leaving the rest of value untouched. tokens are the
+// tokens it wrote, each with a value inside.
+func swapEncoded(value string, sentinels []string, lookup lookupFunc) (out string, tokens []string) {
 	matches := base64Token.FindAllStringIndex(value, -1)
 	if len(matches) == 0 {
-		return value, false
+		return value, nil
 	}
-	var out strings.Builder
+	var b strings.Builder
 	end := 0
 	for _, match := range matches {
 		token := value[match[0]:match[1]]
@@ -87,15 +88,16 @@ func swapEncoded(value string, sentinels []string, lookup lookupFunc) (string, b
 		if !ok {
 			continue
 		}
-		out.WriteString(value[end:match[0]])
-		out.WriteString(swapped)
+		b.WriteString(value[end:match[0]])
+		b.WriteString(swapped)
+		tokens = append(tokens, swapped)
 		end = match[1]
 	}
 	if end == 0 {
-		return value, false
+		return value, nil
 	}
-	out.WriteString(value[end:])
-	return out.String(), true
+	b.WriteString(value[end:])
+	return b.String(), tokens
 }
 
 // swapEncodedToken decodes one base64 token and re-encodes it with its

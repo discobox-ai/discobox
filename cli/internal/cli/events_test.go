@@ -193,3 +193,37 @@ func TestSandboxEventJSONPreservesWarningSnapshots(t *testing.T) {
 		}
 	}
 }
+
+// An event names a discobox as "discobox ls" does, and -o json passes the
+// handle on beside that name.
+func TestSandboxEventCarriesTheNameAndTheHandle(t *testing.T) {
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "id: 1\nevent: sandbox.updated\ndata: {\"sandboxId\":\"sbx_a\",\"name\":\"Greeting and wait\",\"handle\":\"kind_hawking\",\"state\":\"ready\",\"runtimeState\":\"stopping\"}\n\n")
+	}))
+	defer server.Close()
+	for _, output := range []string{"", "json"} {
+		app := &App{serverURL: server.URL, autoStart: autoStartServerFalse, output: output}
+		cmd := &cobra.Command{}
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		if _, err := app.readSandboxEvents(context.Background(), "proj_1", "", nil, func(event sandboxEvent) error { return app.writeSandboxEvent(cmd, event) }); err != nil {
+			t.Fatal(err)
+		}
+		if output == "" {
+			if !strings.Contains(out.String(), "updated  Greeting and wait  sbx_a  state=ready") {
+				t.Fatalf("line = %q, want the box named as ls names it", out.String())
+			}
+			continue
+		}
+		var event struct {
+			Data map[string]any `json:"data"`
+		}
+		if err := json.Unmarshal(out.Bytes(), &event); err != nil {
+			t.Fatal(err)
+		}
+		if event.Data["name"] != "Greeting and wait" || event.Data["handle"] != "kind_hawking" {
+			t.Fatalf("json data = %v, want the name and the handle", event.Data)
+		}
+	}
+}

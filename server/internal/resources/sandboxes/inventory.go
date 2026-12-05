@@ -69,6 +69,10 @@ func (s *Service) ReadSandboxInventory(ctx context.Context, projectID, sandboxID
 	}
 	inventory, err := s.store.GetSandboxInventory(ctx, projectID, sandboxID)
 	if errors.Is(err, store.ErrNotFound) {
+		if state, ok := underwayState(sb); ok {
+			return nil, apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf(
+				"discobox %s is still %s and has posted nothing to read yet; what it posts once it runs is readable", sandboxID, state))
+		}
 		return nil, apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf(
 			"discobox %s is not running and has posted nothing to read. Reading it does not start it: start it with `discobox start %s`, and what it then posts is readable whether it is running or not", sandboxID, sandboxID))
 	}
@@ -82,6 +86,10 @@ func (s *Service) ReadSandboxInventory(ctx context.Context, projectID, sandboxID
 	part := func(name string) (json.RawMessage, error) {
 		raw, ok := parts[name]
 		if !ok {
+			if state, underway := underwayState(sb); underway {
+				return nil, apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf(
+					"discobox %s is still %s, and what it last posted has no %s; read them once it runs", sandboxID, state, name))
+			}
 			return nil, apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf(
 				"discobox %s is not running, and what it last posted has no %s. Reading it does not start it: start it with `discobox start %s` to read them", sandboxID, name, sandboxID))
 		}
@@ -259,4 +267,18 @@ func withObservedAt(object json.RawMessage, observedAt time.Time) ([]byte, error
 	}
 	fields["observedAt"] = stamp
 	return json.Marshal(fields)
+}
+
+// underwayState is the state of a sandbox whose start is already under way —
+// starting, or being repaired — which a read refused for want of an inventory
+// names instead of telling the caller to start it (#1711). Any other state
+// keeps that advice: a start is what runs a stopped sandbox, and what repairs
+// a failed one (ADR 26-10-12-711).
+func underwayState(sb *model.Sandbox) (string, bool) {
+	switch state := sb.DisplayState(); state {
+	case "starting", "repairing":
+		return state, true
+	default:
+		return "", false
+	}
 }

@@ -119,9 +119,10 @@ type HarnessConfigService interface {
 	// its label metadata and digest.
 	RefreshHarnessConfigImage(ctx context.Context, projectID, configID string) (*model.HarnessConfig, error)
 	// EnsureHarnessAvailable fails when a project has no harness config at all,
-	// naming what was wrong with each built-in image. Not a route: it is the
-	// invariant server startup checks before it hands over, since a project
-	// with no harness has no sandbox it can create (ADR 0048).
+	// after one more seeding pass, naming what was wrong with each built-in
+	// bundle on that pass. Not a route: it is the invariant server startup
+	// checks before it hands over, since a project with no harness has no
+	// sandbox it can create (ADR 0048).
 	EnsureHarnessAvailable(ctx context.Context, projectID string) error
 }
 

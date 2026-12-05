@@ -25,6 +25,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/pkg/sandboxtree"
 	"github.com/discobox-ai/discobox/pkg/tarsums"
+	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
 	"github.com/discobox-ai/discobox/pool-agent/assetcache"
 )
 
@@ -557,7 +558,7 @@ func TestExportTreeRunsTheExportModeConfinedToTheTree(t *testing.T) {
 			t.Errorf("env %v lacks %s", req.Env, want)
 		}
 	}
-	if _, ok := req.Labels[sandboxLabelManaged]; ok {
+	if _, ok := req.Labels[agentcontainers.LabelManaged]; ok {
 		t.Error("the export container is labeled a managed sandbox")
 	}
 	daemon.mu.Lock()

@@ -146,8 +146,6 @@ def bundle(name, dockerfile, context=".", target=None, metadata=None):
 
 
 def build_stack():
-    # Isolate runtime configuration without throwing away the caller's Go cache.
-    ENV["GOCACHE"] = subprocess.check_output(["go", "env", "GOCACHE"], text=True).strip()
     ENV["BUILDKIT_PROGRESS"] = "plain"
     started = time.monotonic()
     # A single Go invocation shares compilation across both binaries. Overlap it
@@ -426,14 +424,19 @@ def main():
     for tool in ("docker", "go", "jq"):
         if not shutil.which(tool):
             raise RuntimeError(tool + " is required; missing prerequisites are missing coverage")
-    store = json.loads(command(["docker", "info", "--format", "{{json .DriverStatus}}"], limit=20))
-    if ["driver-type", "io.containerd.snapshotter.v1"] in store:
-        # Match the image watcher's localBundleBuilder: the host runtime carries
-        # a discobox's proxy and CA into build steps, and can export OCI here.
-        BUILDER = command(["docker", "context", "show"]).strip()
-    else:
+    # Isolate runtime configuration without throwing away the caller's Go cache,
+    # before the first go command: the builder choice below runs go tool task.
+    ENV["GOCACHE"] = subprocess.check_output(["go", "env", "GOCACHE"], text=True).strip()
+    # The Taskfile's buildx:local-builder chooses, as for every local build:
+    # the host runtime, which carries a discobox's proxy and CA into build
+    # steps and can export OCI, on containerd's image store; else the
+    # docker-container builder it is given, this run's own, made here and
+    # removed at teardown.
+    chosen = command(["go", "tool", "task", "--silent", "buildx:local-builder", "BUILDX_BUILDER=" + BUILDER], limit=60).strip()
+    if chosen == BUILDER:
         command(["docker", "buildx", "create", "--name", BUILDER, "--driver", "docker-container"])
         BUILDER_CREATED = True
+    BUILDER = chosen
     # Bootstrap once before concurrent clients connect. A running container is
     # not necessarily ready to serve its BuildKit socket yet.
     command(["docker", "buildx", "inspect", "--bootstrap", BUILDER], limit=180)

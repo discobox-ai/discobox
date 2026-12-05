@@ -557,6 +557,17 @@ lays a binary needs it there too.
   machine before; unbracketed, it leaves one running unplaced, answering
   nothing and billed until the box is deleted. Stopping past it stopped a
   box still booting whenever its caller went.
+- **A tree goes into a machine through `provisioner.Place`, never a bare
+  `guest.CopyTo`.** The archil and boxd guests copy with root's GNU tar and
+  `--no-overwrite-dir`, which sets each directory the tree names that is
+  already there to `0700` while it extracts; a copy cut short leaves it so,
+  and every later copy keeps it. `Place` restores the read and search bits
+  the tree's own entries state after each copy. The repair is the pool's,
+  not the box's: the agent in a box is the one its pins name, which can be
+  older than this code, so a fix there never reaches the boxes already
+  affected. Why: `/opt` left `0700` on a relaunched archil box put every
+  platform tool out of the sandbox user's reach until someone chmodded it
+  by hand (#1990).
 - **disco-vm and discobox each have an ADR 26-11-23-458**, about different
   things: disco-vm's lets a create leave its VM running, discobox's
   provisions a machine in place. Cite disco-vm's as "disco-vm ADR

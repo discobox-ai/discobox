@@ -754,8 +754,38 @@ of it, on resolve or forced by a rejection, calls the endpoint until its
 `Retry-After` or an exponential step (5 s doubling, capped at 5 min) passes,
 and a success ends it. Without it, every request from every box holding an
 expired token resolves again and refreshes again, keeping a rate-limited
-endpoint rate-limited. That failure and every refusal are logged at `WARN`;
-refreshes skipped during a backoff are not. See ADR 26-12-01-840 §§2–3.
+endpoint rate-limited. See ADR 26-12-01-840 §2.
+
+Every refresh sent upstream logs one line, `OAuth token renewal`
+(`logRenewal`), never carrying a token: the secret, what asked (`expiring`, a
+resolve finding the token due by `needsRenewal`, whose stated expiry before
+the refresh the line carries; `rejected`, a box's report), the box, the row's
+revision and value generation before and after, its duration, and its
+`outcome`:
+
+- `rotated` (`INFO`), with whether the refresh token changed and whether the
+  pair was stored. A pair not stored is `WARN`, `stored: false`. After a
+  failed write (with `callerGone` when the caller went away first) the row
+  keeps the refresh token this refresh spent, so the login's next refresh is
+  refused. Lost to a renewal another process stored first
+  (`lostToConcurrentRenewal`), the row holds that process's new pair, which
+  stands unless the endpoint revoked it for seeing one refresh token twice.
+- `refused` (`WARN`), with the status and the endpoint's OAuth `error` and
+  `error_description`.
+- `no-verdict` (`WARN`): a `429`, a `5xx`, or a request that never reached the
+  endpoint whole, with the backoff it started.
+- `unknown` (`WARN`): the request reached the endpoint and no usable answer
+  came back (a timeout, the caller gone, a `2xx` that is not a token). The
+  refresh token may be spent and its successor lost, so this is the line that
+  explains a login refused right after. `refreshOAuthToken` tells it from
+  `no-verdict` by whether the request was written (`httptrace`).
+
+`no-verdict` and `unknown` together are what ADR 26-12-01-840 calls no
+verdict: both back off, with the line carrying the `backoff`, unless the
+caller went away, and both answer an expired token's resolve with `503` as
+above. The split is only in what the line says about the refresh token.
+
+Refreshes skipped during a backoff log nothing. See ADR 26-12-01-840 §3.
 
 The refresh request is JSON unless the secret records
 `tokenRequestEncoding: form`, which sends it form-encoded as RFC 6749 defines

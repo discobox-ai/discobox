@@ -108,7 +108,8 @@ func (s *Service) InitializeDefaults(ctx context.Context, userID string, options
 }
 
 // EnsureHarnessAvailable fails when a project has no harness config at all,
-// naming what was wrong with each built-in image. The rule and its reasoning
+// after one more seeding pass, naming what was wrong with each built-in bundle
+// on that pass. The rule and its reasoning
 // belong to resources/harnessconfigs; the server process calls it after
 // InitializeDefaults and refuses to serve when it fails.
 func (s *Service) EnsureHarnessAvailable(ctx context.Context, projectID string) error {

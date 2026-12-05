@@ -26,7 +26,7 @@ flowchart LR
 `New(Config)` passes the configured driver, DSN, and read DSN through to
 `gormdb.Open` unchanged, with the one SQL logger both pools use, and returns a `DB` whose exported `Write`/`Read` GORM
 handles are backed by pools it owns; `Close` releases them and is nil-safe.
-Driver-specific setup belongs to `gormdb`, not here: for SQLite that means
+Driver-specific connection setup belongs to `gormdb`, not here: for SQLite that means
 WAL/foreign-key pragmas, a single-connection write pool, and a read-only read
 pool (in-memory databases share the write pool); Postgres gets a separate read
 pool only when a read DSN is set. The server passes the opened handles to
@@ -41,6 +41,22 @@ key. GORM renders a `Scan` through its process-wide `RecorderParamsFilter`
 instead of the logger's setting, so this package's `init` makes that drop the
 values too. The server owns this rather than relying on `gormdb`'s default,
 which inlines values.
+
+On SQLite, `DB` keeps the planner's statistics (`sqlite_stat1`), as SQLite
+recommends: without them the planner treats every equality index as equally
+selective, and on a single-project server picks the project index, which
+matches every row. This is upkeep over the server's lifetime, not connection
+setup, so it is here rather than in `gormdb`. The server calls
+`KeepPlannerStats` once, after `Migrate`: it runs `ANALYZE` then and hourly
+until `Close`, on the write connection under `analysis_limit`, so it stays
+cheap. A failure is logged, never fatal. `New` itself writes nothing: a tool
+that only reads the database opens it the same way. A connection reads
+statistics only when it loads the schema, so each analysis closes the read
+pool's idle connections (not an in-memory database's, whose one connection
+is the database); `gormdb` opens SQLite read connections read-only from
+their DSN, so a replacement is read-only too. Postgres analyzes itself.
+Turso is left out: its read pool is made query-only on its one connection
+after opening, so a replacement connection would not be.
 
 `CurrentRead` is the read handle for a read that decides a write but must not
 queue on SQLite's one write connection (the store's encryption keys): the read
@@ -212,6 +228,13 @@ Every row is kept: one with no bundle was registered before bundles, which
 create and repair refuse with 409 until a bundle is registered for it. A
 sandbox's own `image`/`image_digest` stay: a container from before bundles is
 fingerprinted by them until the sandbox is pinned to its bundles.
+
+`dropRetiredIndexes`, after `AutoMigrate`, drops every index a model no
+longer declares (`retiredIndexes`) with `DROP INDEX IF EXISTS`, the same
+statement on both drivers and a no-op once each is gone: single-column
+indexes that lead a composite on the same table, and those on a boolean or
+lifecycle enum. A retired name is never declared again, or every start would
+make and drop it; `TestNoModelDeclaresARetiredIndex` holds that.
 
 `AutoMigrate` creates tables, adds and widens columns, and creates missing
 indexes, but never drops any of them, never alters an index that already exists

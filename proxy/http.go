@@ -159,6 +159,12 @@ type requestMeta struct {
 	// (SecretClient.Exchanges) — so its response body is never spooled, and
 	// its response headers are redacted (ADR 26-11-11-080 §9).
 	exchange bool
+	// echoes are the forms of the values swapped into the request
+	// (secrets.Result.Echoes), the first attempt's and a retry's. An
+	// upgrade's capture keeps them out of everything the connection carries
+	// afterwards: an origin may repeat its handshake's credential in a
+	// message. They are never written anywhere.
+	echoes [][]byte
 	// retryBody holds the request body when the request is eligible for an
 	// unauthorized retry, which is the only reason it is in memory at all.
 	retryBody []byte
@@ -318,6 +324,13 @@ func (h *httpProxy) setupMITM() {
 	h.rejectConnect = &goproxy.ConnectAction{Action: goproxy.ConnectReject}
 }
 
+// deniedHostResponse is the 403 for a host the client's egress policy
+// denies, over CONNECT or plain HTTP alike, saying why as the audit does.
+func deniedHostResponse(req *http.Request, authority string) *http.Response {
+	return goproxy.NewResponse(req, goproxy.ContentTypeText, http.StatusForbidden,
+		"blocked by proxy: host denied: "+hostscope.Normalize(authority)+" is not allowed by this sandbox's egress policy\n")
+}
+
 func (h *httpProxy) setupHandlers() {
 	h.proxy.OnRequest().HandleConnectFunc(func(host string, proxyCtx *goproxy.ProxyCtx) (*goproxy.ConnectAction, string) {
 		ctx := context.Background()
@@ -358,6 +371,14 @@ func (h *httpProxy) setupHandlers() {
 				Blocked:       true,
 				BlockedReason: "host denied",
 			})
+			// goproxy writes Resp before it closes a rejected CONNECT; without
+			// one it hangs up, and the program sees only a closed connection.
+			// The connection still closes after it, so the answer says so.
+			if proxyCtx != nil && proxyCtx.Req != nil {
+				//nolint:bodyclose // Handed to goproxy, which writes it to the client and closes it.
+				proxyCtx.Resp = deniedHostResponse(proxyCtx.Req, host)
+				proxyCtx.Resp.Close = true
+			}
 			return h.rejectConnect, host
 		}
 		// A host the client's passthrough names is spliced unread (ADR
@@ -466,7 +487,7 @@ func (h *httpProxy) setupHandlers() {
 				RequestHeaders: req.Header,
 			})
 			span.End()
-			return req, goproxy.NewResponse(req, goproxy.ContentTypeText, http.StatusForbidden, "blocked by proxy")
+			return req, deniedHostResponse(req, req.Host)
 		}
 		// A raw secret is judged on the request as the sandbox sent it, before
 		// a cache may answer it or a gateway forward it (ADR 26-10-27-840).
@@ -606,6 +627,10 @@ func (h *httpProxy) setupHandlers() {
 					meta.cacheError = err.Error()
 					recordSpanError(meta.span, err)
 				}
+				// The handshake's swapped values are kept out of the capture
+				// before the connection carries anything: the origin may
+				// repeat them in what it sends.
+				stream.Redact(meta.echoes)
 				upgraded := &upgradedResponseStream{
 					source:       body,
 					req:          ctx.Req,
@@ -800,6 +825,7 @@ func (h *httpProxy) swapSecrets(req *http.Request, meta *requestMeta, client cli
 	meta.reportSentinels = result.Reportable
 	meta.declaredSentinels = result.Declared
 	meta.generations = result.Generations
+	meta.echoes = result.Echoes
 	// A query swap rewrote the URL, and a body swap the body, so the retry
 	// path — which rebuilds a request from the pre-swap headers — cannot
 	// reproduce this request.
@@ -1361,6 +1387,7 @@ func (h *httpProxy) retryRejectedSwap(resp *http.Response, ctx *goproxy.ProxyCtx
 	)
 	// What is reported from here is about the value the retry sent.
 	meta.generations = sent.Generations
+	meta.echoes = append(meta.echoes, sent.Echoes...)
 	// A second credential refused is the fact that needs a person. A retry that
 	// worked says the opposite, and clears anything reported before it.
 	switch {

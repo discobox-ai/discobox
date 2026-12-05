@@ -236,13 +236,13 @@ func (u *User) BeforeCreate(_ *gorm.DB) error {
 // Project groups sandboxes and provider configuration.
 type Project struct {
 	ID          string `gorm:"primaryKey;type:text" json:"id" doc:"Stable project ID"`
-	OwnerUserID string `gorm:"column:owner_user_id;not null;type:text;index;uniqueIndex:idx_project_owner_name,priority:1" json:"ownerUserId" doc:"Owning user ID"`
+	OwnerUserID string `gorm:"column:owner_user_id;not null;type:text;uniqueIndex:idx_project_owner_name,priority:1" json:"ownerUserId" doc:"Owning user ID"`
 	Name        string `gorm:"not null;type:text;uniqueIndex:idx_project_owner_name,priority:2" json:"name" doc:"Project display name" maxLength:"200"`
 	// Default is the flag that resolves the "default" project alias. It is the
 	// only thing that does: a project is addressed by ID, and by name only as a
 	// client-side convenience, so nothing about the default project's name or
 	// identity is special.
-	Default                bool   `gorm:"column:default_project;not null;default:false;index" json:"default" doc:"Whether this is the user's default project"`
+	Default                bool   `gorm:"column:default_project;not null;default:false" json:"default" doc:"Whether this is the user's default project"`
 	DefaultPoolID          string `gorm:"column:default_pool_id;type:text;default:''" json:"defaultPoolId,omitempty" doc:"Default pool ID for new sandboxes"`
 	DefaultHarnessConfigID string `gorm:"column:default_harness_config_id;type:text;default:''" json:"defaultHarnessConfigId,omitempty" doc:"Default harness config ID"`
 	// ArchiveRetentionSeconds is how long this project's archived sandboxes are
@@ -344,7 +344,7 @@ type HarnessConfig struct {
 	Revision  int64                      `gorm:"not null;default:1" json:"revision"`
 	SaveBack  *harnesscapture.Definition `gorm:"type:text;serializer:json" json:"saveBack,omitempty"`
 	ID        string                     `gorm:"primaryKey;type:text" json:"id" doc:"Stable harness config ID"`
-	ProjectID string                     `gorm:"column:project_id;not null;type:text;index;uniqueIndex:idx_harness_config_project_name,priority:1" json:"projectId" doc:"Project ID"`
+	ProjectID string                     `gorm:"column:project_id;not null;type:text;uniqueIndex:idx_harness_config_project_name,priority:1" json:"projectId" doc:"Project ID"`
 	Slug      string                     `gorm:"column:slug;not null;type:text;default:'';index" json:"slug" doc:"Stable, URL-safe identifier used to select the harness config (e.g. codex). Unique within the project." pattern:"^[a-z0-9][a-z0-9-]*$"`
 	BuiltIn   bool                       `gorm:"column:built_in;not null;default:false" json:"builtIn" doc:"True for the included harnesses seeded by the server. Built-in configs track their bundle and cannot be deleted."`
 	Name      string                     `gorm:"column:name;not null;type:text;uniqueIndex:idx_harness_config_project_name,priority:2" json:"name" doc:"Harness config name" maxLength:"200"`
@@ -758,7 +758,7 @@ type Pool struct {
 	OutboundAppliedRevision string                `gorm:"column:outbound_applied_revision;type:text;not null;default:''" json:"-"`
 
 	ID           string `gorm:"primaryKey;type:text" json:"id" doc:"Stable pool ID"`
-	ProjectID    string `gorm:"column:project_id;not null;type:text;index;uniqueIndex:idx_pool_project_name,priority:1" json:"projectId" doc:"Project ID"`
+	ProjectID    string `gorm:"column:project_id;not null;type:text;uniqueIndex:idx_pool_project_name,priority:1" json:"projectId" doc:"Project ID"`
 	PoolManifest `gorm:"embedded"`
 	// Egress is the pool's level of its discoboxes' egress policy
 	// (ADR 26-10-01-032). It is not in the manifest: a policy change converges
@@ -818,9 +818,9 @@ type Pool struct {
 	SentinelFormPlaces    bool    `gorm:"column:sentinel_form_places;not null;default:false" json:"-"`
 	PublicKey             string  `gorm:"column:public_key;type:text" json:"publicKey,omitempty" doc:"Pool agent public key"`
 	KeyType               string  `gorm:"column:key_type;type:text;default:'ed25519'" json:"keyType,omitempty" doc:"Pool agent key type"`
-	Ready                 bool    `gorm:"column:ready;not null;default:false;index" json:"ready" doc:"Whether the pool host is alive and healthy"`
-	Schedulable           bool    `gorm:"column:schedulable;not null;default:false;index" json:"schedulable" doc:"Whether the pool accepts new sandboxes"`
-	Degraded              bool    `gorm:"column:degraded;not null;default:false;index" json:"degraded" doc:"Whether the pool should be used only as fallback capacity"`
+	Ready                 bool    `gorm:"column:ready;not null;default:false" json:"ready" doc:"Whether the pool host is alive and healthy"`
+	Schedulable           bool    `gorm:"column:schedulable;not null;default:false" json:"schedulable" doc:"Whether the pool accepts new sandboxes"`
+	Degraded              bool    `gorm:"column:degraded;not null;default:false" json:"degraded" doc:"Whether the pool should be used only as fallback capacity"`
 	AvailableCPUVCPUs     float64 `gorm:"column:available_cpu_vcpus;not null;default:0" json:"availableCpuVcpus" doc:"Agent-reported available CPU capacity in vCPUs"`
 	AvailableMemoryBytes  int64   `gorm:"column:available_memory_bytes;not null;default:0" json:"availableMemoryBytes" doc:"Agent-reported available memory capacity in bytes"`
 	AvailableStorageBytes int64   `gorm:"column:available_storage_bytes;not null;default:0" json:"availableStorageBytes" doc:"Agent-reported available storage capacity in bytes"`
@@ -1209,7 +1209,7 @@ type Sandbox struct {
 	HarnessChangeError     string                `gorm:"type:text;not null;default:''" json:"-"`
 
 	ID              string `gorm:"primaryKey;type:text" json:"id" doc:"Stable sandbox ID"`
-	ProjectID       string `gorm:"column:project_id;not null;type:text;index;uniqueIndex:idx_sandbox_project_name,priority:1" json:"projectId" doc:"Project ID"`
+	ProjectID       string `gorm:"column:project_id;not null;type:text;uniqueIndex:idx_sandbox_project_name,priority:1;index:idx_sandbox_project_created,priority:1;index:idx_sandbox_pool_wake,priority:1" json:"projectId" doc:"Project ID"`
 	CreatedByUserID string `gorm:"column:created_by_user_id;not null;type:text;index" json:"createdByUserId" doc:"Creating user ID"`
 	// CreatedBySandboxID is the sandbox that created this one, when one did
 	// (ADR 26-09-24-630 §1). The sandbox role delivers source only into a sandbox the
@@ -1217,7 +1217,7 @@ type Sandbox struct {
 	CreatedBySandboxID *string `gorm:"column:created_by_sandbox_id;type:text;index" json:"createdBySandboxId,omitempty" doc:"Sandbox that created this one, when a sandbox did (ADR 26-09-24-630). Immutable after create."`
 	// ParentSandboxID alone confers authority; the creator remains immutable.
 	ParentSandboxID *string `gorm:"column:parent_sandbox_id;type:text;index" json:"parentSandboxId,omitempty" doc:"Sandbox leading this one (ADR 26-11-03-970)."`
-	PoolID          string  `gorm:"column:pool_id;not null;type:text;index" json:"poolId" doc:"Pool the sandbox is scheduled into. Resolved at create, immutable after."`
+	PoolID          string  `gorm:"column:pool_id;not null;type:text;index;index:idx_sandbox_pool_wake,priority:2" json:"poolId" doc:"Pool the sandbox is scheduled into. Resolved at create, immutable after."`
 	// Platform is what the sandbox runs on (ADR 0145 §1): its pool's, which
 	// its harness rules nothing out of (ADR 26-11-01-122). A sandbox created before its
 	// pool's agent declared a platform, or before platforms were recorded, has
@@ -1280,7 +1280,7 @@ type Sandbox struct {
 	// 26-11-15-829 §1). It is not desired state — a start the pool answered is
 	// never sent again — and any power instruction from outside clears it. Null
 	// is no wake.
-	WakeAt *time.Time `gorm:"column:wake_at" json:"-" doc:"When the sandbox asked to be started again after the power-down it asked for"`
+	WakeAt *time.Time `gorm:"column:wake_at;index:idx_sandbox_pool_wake,priority:3" json:"-" doc:"When the sandbox asked to be started again after the power-down it asked for"`
 	// WakeEpoch guards WakeAt against a power instruction from outside that
 	// lands while the power reconcile is between reading the sandbox and
 	// writing it. Every such instruction moves it, wake or no wake; the
@@ -1371,7 +1371,7 @@ type Sandbox struct {
 	// §§2, 4). Zero is a sandbox with no event yet. Only the store's event
 	// recorder writes it, and UpdateSandbox omits it.
 	EventSeq  int64     `gorm:"column:event_seq;not null;default:0;index" json:"-"`
-	CreatedAt time.Time `gorm:"autoCreateTime" json:"createdAt" doc:"Creation timestamp" format:"date-time"`
+	CreatedAt time.Time `gorm:"autoCreateTime;index:idx_sandbox_project_created,priority:2" json:"createdAt" doc:"Creation timestamp" format:"date-time"`
 	UpdatedAt time.Time `gorm:"autoUpdateTime" json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
 
 	Project       *Project       `gorm:"foreignKey:ProjectID" json:"-"`
@@ -1741,12 +1741,12 @@ const (
 // Secret is a project-scoped encrypted credential that can be requested by sandboxes.
 type Secret struct {
 	ID        string `gorm:"primaryKey;type:text" json:"id" doc:"Stable secret ID"`
-	ProjectID string `gorm:"column:project_id;not null;type:text;index;uniqueIndex:idx_secret_project_name,priority:1" json:"projectId" doc:"Project ID"`
+	ProjectID string `gorm:"column:project_id;not null;type:text;uniqueIndex:idx_secret_project_name,priority:1" json:"projectId" doc:"Project ID"`
 	// Name is what a person, a request and a binding name the secret by, so
 	// it is unique in its project.
 	Name      string `gorm:"column:name;not null;type:text;uniqueIndex:idx_secret_project_name,priority:2" json:"name" doc:"Secret name"`
 	Type      string `gorm:"column:type;not null;type:text" json:"type" doc:"Secret type" enum:"token,oauth"`
-	Anonymous bool   `gorm:"column:anonymous;not null;default:false;index" json:"anonymous,omitempty" doc:"Sandbox-managed secret created from an inline value; referenced only by ID"`
+	Anonymous bool   `gorm:"column:anonymous;not null;default:false" json:"anonymous,omitempty" doc:"Sandbox-managed secret created from an inline value; referenced only by ID"`
 	Format    string `gorm:"column:format;not null;type:text;default:''" json:"format,omitempty" doc:"Generative format template describing the credential shape; used to mint sentinel placeholders"`
 	// FormatSet says Format was written by a person rather than read from the
 	// value. A value write re-reads the shape only when it is false, so an
@@ -2019,9 +2019,9 @@ type SecretValue struct {
 // approved, since the approver may edit the ask.
 type SecretRequest struct {
 	ID          string `gorm:"primaryKey;type:text" json:"id" doc:"Stable request ID"`
-	ProjectID   string `gorm:"column:project_id;not null;type:text;index" json:"projectId" doc:"Project ID"`
+	ProjectID   string `gorm:"column:project_id;not null;type:text;index:idx_secret_request_sandbox_status,priority:1" json:"projectId" doc:"Project ID"`
 	RequestedBy string `gorm:"column:requested_by;not null;type:text" json:"requestedBy" doc:"Principal ID of the requestor"`
-	SandboxID   string `gorm:"column:sandbox_id;not null;type:text;default:'';index" json:"sandboxId,omitempty" doc:"The discobox that asked, and the binding's target if approved"`
+	SandboxID   string `gorm:"column:sandbox_id;not null;type:text;default:'';index:idx_secret_request_sandbox_status,priority:2" json:"sandboxId,omitempty" doc:"The discobox that asked, and the binding's target if approved"`
 	// SecretID is the secret approved, set when the request is; Name is the
 	// credential the agent asked for, which the approver answers with one.
 	SecretID      string `gorm:"column:secret_id;not null;type:text;default:''" json:"secretId,omitempty" doc:"The secret approved; set when approved"`
@@ -2038,7 +2038,7 @@ type SecretRequest struct {
 	// have is the zero value, and absent from the API.
 	Use       SecretRequestPart `gorm:"embedded;embeddedPrefix:use_" json:"use,omitzero"`
 	Delegate  SecretRequestPart `gorm:"embedded;embeddedPrefix:delegate_" json:"delegate,omitzero"`
-	Status    string            `gorm:"column:status;not null;type:text;default:'pending'" json:"status" doc:"Request status" enum:"pending,approved,denied"`
+	Status    string            `gorm:"column:status;not null;type:text;default:'pending';index:idx_secret_request_sandbox_status,priority:3" json:"status" doc:"Request status" enum:"pending,approved,denied"`
 	DecidedBy string            `gorm:"column:decided_by;not null;type:text;default:''" json:"decidedBy,omitempty" doc:"Who answered the request"`
 	DecidedAt *time.Time        `gorm:"column:decided_at" json:"decidedAt,omitempty" doc:"When it was answered" format:"date-time"`
 	CreatedAt time.Time         `json:"createdAt" doc:"Creation timestamp" format:"date-time"`
@@ -2368,7 +2368,7 @@ type SandboxInventory struct {
 type SandboxSecret struct {
 	ID        string `gorm:"primaryKey;type:text" json:"id" doc:"Stable assignment ID"`
 	ProjectID string `gorm:"column:project_id;not null;type:text;index" json:"projectId" doc:"Project ID"`
-	SandboxID string `gorm:"column:sandbox_id;not null;type:text;index;uniqueIndex:idx_sandbox_secret_env,priority:1" json:"sandboxId" doc:"Sandbox ID"`
+	SandboxID string `gorm:"column:sandbox_id;not null;type:text;uniqueIndex:idx_sandbox_secret_env,priority:1" json:"sandboxId" doc:"Sandbox ID"`
 	// BindingID is the binding the row delivers: the narrowest use binding
 	// for EnvName that covers the sandbox (ADR 26-10-27-880 §2).
 	BindingID string `gorm:"column:binding_id;not null;type:text;default:'';index" json:"bindingId" doc:"The binding delivered"`

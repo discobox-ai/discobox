@@ -46,6 +46,9 @@ func TestWatcherPublication(t *testing.T) {
 					}
 					write(module+"/cmd/"+command+"/main.go", "package main\nfunc main() { println(\"ok\") }\n", 0600)
 				}
+				// The server loop also builds its run step, from the root module.
+				write("go.mod", "module fixture\n\ngo 1.25\n", 0600)
+				write("internal/cmd/discobox-dev-server/main.go", "package main\nfunc main() { println(\"ok\") }\n", 0600)
 				script, err := os.ReadFile(filepath.Join(root, "scripts/dev-build.sh"))
 				if err != nil {
 					t.Fatal(err)
@@ -117,7 +120,7 @@ fi
 				}
 				targets := []string{"discobox"}
 				if config == ".wnb.yaml" {
-					targets = append(targets, "discobox-server")
+					targets = append(targets, "discobox-dev-server", "discobox-server")
 				}
 				for i := range targets {
 					targets[i] += suffix

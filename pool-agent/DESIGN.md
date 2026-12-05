@@ -39,9 +39,10 @@ from the in-sandbox `sandbox-agent` API.
 | `poolunits` | `discobox-pool-agent units apply`: renders the pool's socket units and the slots' drop-ins, and restarts the running slot or hands over to the other when what it starts with moved ([Handing Over](#handing-over)). |
 | `bundle` | The pool bundle (ADR 26-10-24-953 §2): its features (`bundle/features`: `pool-builder-units`, `pool-agent` and `pool-builder`), and where a pool's maker places what the agent reads beside them (`BootstrapFile`, `EnvironmentFile`, and an issued key's `ProvisioningKeyFile` on a machine pool that does not authenticate in-machine). See [The Pool Bundle](#the-pool-bundle). |
 | `childproc` | This process's children: every subprocess start in the agent, and the reaper for the ones nothing is waiting for. See [Child Processes](#child-processes). |
-| `provisioner` | The box provisioner ([ADR 26-10-23-551](../docs/adr/26-10-23-551-a-vm-pool-bootstraps-its-own-agent-from-a-bundle-and-provisions-its-machines.md) §3, [ADR 26-10-24-953](../docs/adr/26-10-24-953-every-box-is-provisioned-from-an-ordered-list-of-bundles-and-a-pool-is-a-box.md) §3): given a box's guest operations (`machine.Guest`: a disco-vm machine's, or a container's as `ContainerGuest`, with the daemon's platform from `ContainerPlatform`), a tar tree, a command and its stdin, it places the tree with the guest's copy and runs the command with its exec, returning its exit code and the tail of its output; and `RequireSystemd`, which refuses a box or machine whose base carries no systemd, naming the requirement (ADR 26-11-16-619 §4), since every unit placed in one runs under it. No per-driver code beyond that container's guest, and no state: it is as idempotent as its command. A tree may hold secrets (a key, a credential), so no error carries its contents; a command's argv is named in errors, so secrets go in the tree — or on `Plan.Stdin` where they must never touch the box's disk, as a snapshot build's plan (ADR 26-11-03-986 §1). It is in this module rather than the root's so that the server can import it and the root module takes no dependency on disco-vm, which this module imports by commit, as the server does. |
+| `provisioner` | The box provisioner ([ADR 26-10-23-551](../docs/adr/26-10-23-551-a-vm-pool-bootstraps-its-own-agent-from-a-bundle-and-provisions-its-machines.md) §3, [ADR 26-10-24-953](../docs/adr/26-10-24-953-every-box-is-provisioned-from-an-ordered-list-of-bundles-and-a-pool-is-a-box.md) §3): given a box's guest operations (`machine.Guest`: a disco-vm machine's, or a container's as `ContainerGuest`, with the daemon's platform from `ContainerPlatform`), a tar tree, a command and its stdin, it places the tree with the guest's copy and runs the command with its exec, returning its exit code and the tail of its output. Every tree placed in a machine goes through `Place`, which after the copy adds back, as root, the read and search bits each directory entry of the tree states to that directory: root's tar with `--no-overwrite-dir`, the archil and boxd guests' copy, leaves a directory it found `0700` when it is cut short, and every later copy keeps it (#1990), so the next placement heals what an earlier one left. Plus `RequireSystemd`, which refuses a box or machine whose base carries no systemd, naming the requirement (ADR 26-11-16-619 §4), since every unit placed in one runs under it. No per-driver code beyond that container's guest, and no state: it is as idempotent as its command. A tree may hold secrets (a key, a credential), so no error carries its contents; a command's argv is named in errors, so secrets go in the tree — or on `Plan.Stdin` where they must never touch the box's disk, as a snapshot build's plan (ADR 26-11-03-986 §1). It is in this module rather than the root's so that the server can import it and the root module takes no dependency on disco-vm, which this module imports by commit, as the server does. |
 | `vmtest` | Test support for code that drives disco-vm machines: `RunFakeGuestIfInvoked` lets a test binary be the guest agent of disco-vm's fake driver and the shim that holds a fake machine, and `FakeDriver` is that driver, with one base, any key source and the driver configuration the test gives it and its shims (the driver reads none from the environment), so a test boots fake machines through the engine. Only tests import it, here and in the server's `vm` provider. |
 | `imagereap` | Rules for reclaiming unused Discobox images from a Docker daemon (ADR 0040, ADR 26-11-13-655), and `Stamp`, which starts a just-arrived image's age on a daemon that records none. Shared with the server, which applies them to the daemon pool containers run on; see [Image Reclamation](#image-reclamation). |
+| `agentcontainers` | The identity of the containers the agent makes on its daemon (the sandbox and pool labels, the snapshot build name prefix) and `RemovePool`, which removes one pool's sandboxes and snapshot builds by that identity. The agent labels and names its containers with it, and the server's engine imports it to remove a deleted pool's from a daemon it shares with other pools ([ADR 26-11-19-441](../docs/adr/26-11-19-441-explicit-pool-deletion-cleans-up-its-shared-daemon-containers.md)). |
 
 ## Startup Flow
 
@@ -1100,8 +1101,10 @@ the agent-created footprint — sandbox containers and the
 `projects/{project_id}/pools/{X}` / `proxy/projects/{project_id}/pools/{X}`
 subtrees — of any other pool it observes. It is a no-op where each pool has its
 own isolated daemon. A pool deleted through the control plane does not wait for
-it: the engine's `RemovePool` removes that pool's directories itself
-(`layout.PoolTrees`), which is the only removal a project's last pool gets.
+it: the engine's `RemovePool` removes that pool's sandbox and snapshot build
+containers (`agentcontainers.RemovePool`) and its directories
+(`layout.PoolTrees`) itself, which is the only removal a project's last pool
+gets.
 
 The known set is every pool in the project, across provider instances, because
 it is the authority for a reaper that scans project-scoped trees: a set narrower
@@ -1517,7 +1520,14 @@ before:
   expired, the credential is left out and warned of while the rest of the
   document (a renewed certificate, sources) is still delivered, and it
   follows in a newer revision once the server places one. A sandbox
-  holds the pool listener's credential, never its own machine's.
+  holds the pool listener's credential, never its own machine's. A file the
+  server replaced is likewise a new revision, so a sandbox already up takes
+  a replacement of a credential the edge refused without a restart.
+
+The agent's own listener sets `X-Discobox-Pool-Agent`
+(`model.PoolAgentHeader`) on every response, in its `Front`, before
+anything answers: the server reads a 401 without it, through the edge, as
+the edge refusing its credential (server `discovm/DESIGN.md`).
 
 The names are discobox's own, as a private DNS would answer them: the
 provider's name for the pool's machine, and its address, are never in an
@@ -2308,11 +2318,12 @@ flowchart LR
   under the maker's own systemctl calls. A container inherits its image's labels, so the build carries only
   its project's and pool's, which every container of the pool carries, and
   none saying it is a build, which would mark every sandbox started from the
-  snapshot. It is found by its name (`snapshotContainerPrefix`) with those
+  snapshot. It is found by its name (`agentcontainers.SnapshotBuildPrefix`) with those
   labels: one no build under way holds — left by an agent that stopped
   mid-build, maybe still running — is swept with its tree and proxy material
   by the image reclaim, so none provisions on under a policy the pool no
-  longer keeps, and it is removed with its pool by `SyncKnownPools`.
+  longer keeps, and it is removed with its pool: by the engine's `RemovePool`
+  when the pool is deleted, or by `SyncKnownPools` when it is gone without that.
 - **A build is a start.** On a Docker pool it enters the pool's start gate
   for its whole length, and a cache clear ends it once the gate is shut
   ([Clearing the Pool's Caches](#clearing-the-pools-caches)). On either, a

@@ -320,3 +320,28 @@ func TestTheCreateCardScrollsItsOptionsOnAShortTerminal(t *testing.T) {
 		t.Fatalf("on the last setting, want the card to say settings are above the window:\n%s", text)
 	}
 }
+
+// The create card offers the egress rows, and what they say is what the card
+// creates: the run's own level is where they start, not a value carried past
+// them.
+func TestTheCreateCardSendsTheEgressItsRowsSay(t *testing.T) {
+	t.Parallel()
+	opts := newOptions(Session{Directory: "/src/disco2"})
+	base := RunRequest{Egress: &Egress{DenyByDefault: true, Allow: []string{"github.com"}}}
+	opts.prefill(base)
+	card := opts.newCreateCard("fix", &base)
+	rows := card.rows()
+	for _, row := range []int{optEgressDeny, optEgressAllow, optEgressPassthrough} {
+		if !slices.Contains(rows, row) {
+			t.Fatalf("rows = %v, want the egress row %d", rows, row)
+		}
+	}
+	if req := card.requestFrom("/src/disco2"); req.Egress == nil || !req.Egress.DenyByDefault || !slices.Equal(req.Egress.Allow, []string{"github.com"}) {
+		t.Fatalf("Egress = %+v, want the run's level as the rows hold it", req.Egress)
+	}
+	opts.opts[optEgressDeny].cycle(1)
+	opts.opts[optEgressAllow].items = nil
+	if req := card.requestFrom("/src/disco2"); req.Egress != nil {
+		t.Fatalf("Egress = %+v, want none once the rows are cleared", req.Egress)
+	}
+}

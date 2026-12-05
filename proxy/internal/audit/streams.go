@@ -61,8 +61,8 @@ type StreamSession struct {
 	onClose func()
 	// onWrite counts written frames toward the recorder's spool budget.
 	onWrite func(int64)
-	// patterns are the client's raw secrets, kept out of every chunk
-	// (Recorder.SetRedactor), and any value Redact adds; read through
+	// patterns are the client's raw secrets (Recorder.SetRedactor), and any
+	// value Redact adds, kept out of everything run writes; read through
 	// redactions.
 	patternsMu  sync.RWMutex
 	patterns    [][]byte
@@ -179,10 +179,9 @@ func (s *StreamSession) RecordChunk(direction StreamDirection, payload []byte) {
 		s.droppedBytes.Add(uint64(len(payload)))
 		return
 	}
+	// Redacted as it is written (run), where a value split across two reads
+	// is whole again.
 	copied := bytes.Clone(payload)
-	if !s.websocket {
-		copied = redactPatterns(copied, s.redactions())
-	}
 	event := streamEvent{direction: byte(direction), at: time.Now().UTC(), payload: copied}
 	s.queuedBytes.Add(int64(len(copied)))
 	select {
@@ -249,21 +248,24 @@ func (s *StreamSession) run() {
 		s.runWebSocket()
 		return
 	}
+	// A value may be split across two reads. Each direction holds back what
+	// the longest pattern, less a byte, could still continue, and writes it
+	// with that direction's next chunk or at the close (spoolRedaction).
+	held := map[byte]*spoolRedaction{}
 	for event := range s.events {
 		s.queuedBytes.Add(-int64(len(event.payload)))
-		if err := writeUpgradeStreamDataFrame(s.writer, event.direction, time.Now().UTC(), event.payload); err != nil {
-			s.droppedChunks.Add(1)
-			s.droppedBytes.Add(uint64(len(event.payload)))
-			continue
+		redaction := held[event.direction]
+		if redaction == nil {
+			redaction = &spoolRedaction{}
+			held[event.direction] = redaction
 		}
-		if s.onWrite != nil {
-			s.onWrite(streamDataFrameOverhead + int64(len(event.payload)))
-		}
-		switch event.direction {
-		case byte(StreamClientToServer):
-			s.clientBytes.Add(uint64(len(event.payload)))
-		case byte(StreamServerToClient):
-			s.serverBytes.Add(uint64(len(event.payload)))
+		patterns := s.redactions()
+		redaction.patterns, redaction.keep = patterns, max(longest(patterns)-1, 0)
+		s.writeRawFrame(event.direction, redaction.next(event.payload))
+	}
+	for _, direction := range []byte{byte(StreamClientToServer), byte(StreamServerToClient)} {
+		if redaction := held[direction]; redaction != nil {
+			s.writeRawFrame(direction, redaction.flush())
 		}
 	}
 	_ = writeUpgradeStreamSummaryFrame(s.writer, time.Now().UTC(), s)
@@ -271,6 +273,36 @@ func (s *StreamSession) run() {
 	if s.wg != nil {
 		s.wg.Done()
 	}
+}
+
+// writeRawFrame writes one data frame of a raw stream, and counts it.
+func (s *StreamSession) writeRawFrame(direction byte, payload []byte) {
+	if len(payload) == 0 {
+		return
+	}
+	if err := writeUpgradeStreamDataFrame(s.writer, direction, time.Now().UTC(), payload); err != nil {
+		s.droppedChunks.Add(1)
+		s.droppedBytes.Add(uint64(len(payload)))
+		return
+	}
+	if s.onWrite != nil {
+		s.onWrite(streamDataFrameOverhead + int64(len(payload)))
+	}
+	switch direction {
+	case byte(StreamClientToServer):
+		s.clientBytes.Add(uint64(len(payload)))
+	case byte(StreamServerToClient):
+		s.serverBytes.Add(uint64(len(payload)))
+	}
+}
+
+// longest is the length of the longest of patterns.
+func longest(patterns [][]byte) int {
+	n := 0
+	for _, pattern := range patterns {
+		n = max(n, len(pattern))
+	}
+	return n
 }
 
 func writeUpgradeStreamHeader(w io.Writer, sessionID, upgradeType string, startedAt time.Time) error {

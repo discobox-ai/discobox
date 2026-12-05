@@ -102,14 +102,17 @@ Global review expectations:
   exempt: a directory on memory (`rawsecrets`, which refuses any other), and
   a user's own output under an in-progress name the program reports (the
   CLI's export to `<file>.partial`).
-- Changing how a sandbox is named on screen (`sandboxmeta.Title`,
-  `services.SandboxDisplayName`) also updates every place that tells a person
-  or an agent the rule, most of them off the change's path: the `SandboxMeta.name`
-  and `displayName` descriptions in `api/openapi/server.yaml`, the `Meta.Name`
+- Changing how a sandbox is named on screen (`sandboxmeta.Name` and `Title`,
+  `model.Sandbox.ListedName` and `DisplayName`) also updates every place that
+  tells a person or an agent the rule, most of them off the change's path: the
+  `SandboxMeta.name`, `displayName` and `SandboxEventData.name` descriptions in
+  `api/openapi/server.yaml`, the `Meta.Name`
   comment, `writeSandboxName` in `cli/internal/cli/rename.go`, the comments on
   the console's `windowTitle` and `paneName`, the rename dialog in
-  `cli/internal/tui/DESIGN.md`, the in-box `discobox` skill
-  (`sandbox-agent/features/core/skills/discobox/SKILL.md`), and the status
+  `cli/internal/tui/DESIGN.md`, the in-box `discobox` and `discobox-monitor`
+  skills (`sandbox-agent/features/core/skills/`; the monitor's names a
+  watched box by the event's `name`), the `discobox events` line in
+  `cli/DESIGN.md`, and the status
   line of every ADR the rule supersedes. The rule changed three times in two
   days, and each change left some of these describing the rule before it.
 - The console's rename dialog prefills what the box is called (`askRename`),
@@ -336,6 +339,11 @@ Global review expectations:
   overwrite the failure evidence it is meant to preserve. Adoption tests use a
   sandbox-created child and assert a nonempty creator: comparing absent
   creator IDs cannot detect a regression that clears one.
+- The UX smoke run's builder choice is pinned twice: in `test/ux-smoke/run.py`
+  and in its unit test, `test/ux-smoke/test_runner.py`, which fakes every
+  command the choice runs. `ci:ux-smoke` runs the unit test first, so a change
+  to how the smoke picks or prepares its builder changes the fake in the same
+  change, or CI fails before the smoke starts.
 - A restart regression proving a running terminal program survived checks its
   process state, such as a nonce kept only in its shell's memory. Terminal IDs
   survive an in-place relaunch, so an unchanged ID and running status cannot
@@ -365,8 +373,9 @@ Global review expectations:
 - A test's stand-in for a real component (a stub CLI, a canned probe answer)
   answers what that component sends, read from its code, never what the code
   under test expects. The live run's first stand-ins had the proxy answer a
-  denied CONNECT with 403, which it never does (it closes the connection),
-  and so passed a check the real proxy would fail.
+  denied CONNECT with 403, which it then never did (it closed the
+  connection), and so passed a check the real proxy would fail. It does
+  answer 403 now; a stand-in follows that change with the proxy's code.
 - A live-run branch keyed on a response header (`x-boxd-proxy`, `server`)
   has a case whose curl stand-in writes that header, CRLF-ended as curl's
   `-D` file is. The stand-in once wrote no headers, so the header branch for
@@ -459,6 +468,13 @@ Global review expectations:
   taught to refuse it in the same change. Its first version accepted a stage
   that wrote an https list with `Trusted: yes` outside the block, because any
   mention of the list's path counted as the setup.
+- `apt-get-retry` is written by that shared block and rewrites the mirror
+  list for each attempt, putting it back before it exits; it reorders or
+  leaves out entries and never adds one. Keep it that way, and keep its
+  lines free of single quotes (each is one `printf` argument). A stage's apt
+  step runs `apt-get-retry update` or `install`, never a bare `apt-get`: the
+  check refuses one, because a mirror mid-sync or down fails a bare one
+  (#1753).
 - `internal/filelock` locks byte 0 and nothing else on Windows, and keeps
   the holder's record past it (`recordOffset`). Every earlier holder locks
   byte 0, so another range stops excluding them, and a Windows range lock

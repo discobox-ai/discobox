@@ -9,6 +9,8 @@ import (
 
 	"github.com/moby/moby/api/types/events"
 	"github.com/moby/moby/client"
+
+	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
 )
 
 // The state channel (ADR 0017 §10). The control plane holds no opinion about
@@ -249,9 +251,9 @@ func (r *DockerSandboxRuntime) watchSandboxStateEvents(ctx context.Context, logg
 	filters = filters.Add("event", string(events.ActionDestroy))
 	filters = filters.Add("event", string(events.ActionPause))
 	filters = filters.Add("event", string(events.ActionUnPause))
-	filters = filters.Add("label", sandboxLabelManaged+"=true")
-	filters = filters.Add("label", sandboxLabelProject+"="+r.projectID)
-	filters = filters.Add("label", sandboxLabelPool+"="+r.poolID)
+	filters = filters.Add("label", agentcontainers.LabelManaged+"=true")
+	filters = filters.Add("label", agentcontainers.LabelProject+"="+r.projectID)
+	filters = filters.Add("label", agentcontainers.LabelPool+"="+r.poolID)
 	result := r.client.Events(ctx, client.EventsListOptions{
 		Since:   fmt.Sprintf("%d.%09d", since.Unix(), since.Nanosecond()),
 		Filters: filters,

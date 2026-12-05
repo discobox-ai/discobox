@@ -274,8 +274,15 @@
 - Every new place a credential is swapped into keeps its value out of what
   comes back: a body swap's response is not spooled (`bodySwapped`), a
   message swap's values are added to the connection's capture redactions
-  before the message is sent (`StreamSession.Redact`). An origin echoing the
-  token otherwise writes it to the pool's disk.
+  before the message is sent (`StreamSession.Redact`), and an upgrade
+  handshake's (`Result.Echoes`, kept on `requestMeta.echoes`) as its stream
+  opens. An origin echoing the token otherwise writes it to the pool's disk.
+  A new swap fills `Result.Echoes` for what it swapped. An echo form is what
+  the swap wrote, not a re-encoding of the value: a query swap keeps the
+  client's spelling of the bytes the sentinel and the value share
+  (`spliceQueryValue`), so its echoes are the spliced value and the stretch
+  it rewrote (`eachQueryValue`). Re-encodings missed a percent-encoded
+  shared prefix and a Basic token's raw `/` and `=`.
 - A swap place that is turned on, or made unconditional, is a new place
   under the rule above, even when its code already existed: the query swap
   sat behind an option nothing set, and turning it on found its response
@@ -297,6 +304,11 @@
 - Only a query parameter's value is swapped, so a sentinel in a name, or a
   bare `?SENTINEL`, is refused (`ErrQueryNameSentinel`). #1897 first let
   both through: a skipped place must be refused, not passed.
+- A capture is redacted where a value is whole, never one read at a time: a
+  WebSocket capture redacts the decoded message, a raw upgraded stream holds
+  back, per direction, the longest pattern less a byte (`spoolRedaction`) and
+  redacts as it writes. Why: redacting each chunk as it was read let a value
+  split across two reads reach the spool in halves.
 - A response that cannot carry a body (HEAD, 1xx, 204, 304; see
   `bodyAllowed`) leaves the handler with `http.NoBody` and nothing wrapped
   around it — on the upstream path and on a cache hit alike (`discardBody`).

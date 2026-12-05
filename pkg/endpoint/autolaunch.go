@@ -248,6 +248,7 @@ func replaceOlderServer(ctx context.Context, opts LaunchOptions) error {
 			cancel()
 			return err
 		}
+		req.Header.Set(ShutdownReasonHeader, fmt.Sprintf("a CLI (process %d) is replacing this older server with version %s", os.Getpid(), opts.ExpectedVersion))
 		resp, err := client.Do(req)
 		if err != nil {
 			cancel()
@@ -532,7 +533,7 @@ func startDetached(ctx context.Context, opts LaunchOptions, command Command) (*l
 	// socket nothing had bound. It goes to a file instead — opened here, before
 	// either way of starting the process, because the systemd unit is told to
 	// append to the same file and needs the directory to exist.
-	logFile, err := openServerLog(opts.logPath(), command.Path, command.Args)
+	logFile, err := OpenServerLog(opts.logPath(), strings.Join(append([]string{command.Path}, command.Args...), " "))
 	if err != nil {
 		return nil, err
 	}

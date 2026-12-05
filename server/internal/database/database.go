@@ -29,6 +29,11 @@ type DB struct {
 
 	pools   *gormdb.Pools
 	replica bool
+
+	// stopStats ends the hourly planner statistics refresh, and statsDone
+	// closes once it has; both are nil until KeepPlannerStats starts it.
+	stopStats context.CancelFunc
+	statsDone chan struct{}
 }
 
 // Config controls New.
@@ -59,6 +64,28 @@ func New(cfg Config) (*DB, error) {
 		// the same local file, which sees every commit.
 		replica: pools.Driver == gormdb.DriverPostgres && cfg.ReadDSN != "",
 	}, nil
+}
+
+// KeepPlannerStats gives a SQLite database's query planner its statistics
+// and keeps them current until Close: it analyzes the database now, then
+// hourly (plannerStats). The server calls it once, after Migrate, so the
+// first analysis sees the tables and indexes the migrations made. Opening
+// the database does not, since a tool that only reads it (discobox-secret-dump)
+// must not write to it. On any other database it does nothing.
+//
+// A failed analysis is logged and does not fail the start: statistics make
+// queries faster, never correct.
+func (db *DB) KeepPlannerStats(ctx context.Context) {
+	stats := newPlannerStats(db.pools)
+	if stats == nil || db.stopStats != nil {
+		return
+	}
+	if err := stats.analyze(ctx); err != nil {
+		log.Printf("database: collect planner statistics: %v", err)
+	}
+	keepCtx, stop := context.WithCancel(context.Background())
+	db.stopStats, db.statsDone = stop, make(chan struct{})
+	go stats.keep(keepCtx, plannerStatsInterval, db.statsDone)
 }
 
 // CurrentRead is a read handle that sees every committed write: the read
@@ -138,6 +165,9 @@ func (db *DB) Migrate(ctx context.Context) error {
 	}
 
 	if err := migrateChildAuthority(write); err != nil {
+		return err
+	}
+	if err := dropRetiredIndexes(write); err != nil {
 		return err
 	}
 
@@ -1021,6 +1051,10 @@ func dropIndexesCoveringColumn(tx *gorm.DB, table, column string) error {
 func (db *DB) Close() error {
 	if db == nil || db.pools == nil {
 		return nil
+	}
+	if db.stopStats != nil {
+		db.stopStats()
+		<-db.statsDone
 	}
 	return db.pools.Close()
 }

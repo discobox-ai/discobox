@@ -7,6 +7,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/discobox-ai/discobox/harness"
+	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
 	"github.com/discobox-ai/discobox/proxy"
 )
 
@@ -75,12 +76,12 @@ func (r *DockerSandboxRuntime) DiskUsage(ctx context.Context) (DiskUsage, error)
 	run := map[string]struct{}{}
 	for _, ctr := range df.Containers.Items {
 		ours := r.dedicatedDaemon ||
-			(ctr.Labels[sandboxLabelProject] == r.projectID && ctr.Labels[sandboxLabelPool] == r.poolID)
+			(ctr.Labels[agentcontainers.LabelProject] == r.projectID && ctr.Labels[agentcontainers.LabelPool] == r.poolID)
 		if !ours {
 			continue
 		}
 		run[ctr.ImageID] = struct{}{}
-		if sandboxID := ctr.Labels[sandboxLabelSandbox]; sandboxID != "" && ctr.Labels[sandboxLabelManaged] == "true" {
+		if sandboxID := ctr.Labels[sandboxLabelSandbox]; sandboxID != "" && ctr.Labels[agentcontainers.LabelManaged] == "true" {
 			usage.Layers[sandboxID] += ctr.SizeRw
 			continue
 		}

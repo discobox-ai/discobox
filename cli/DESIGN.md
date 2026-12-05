@@ -28,7 +28,7 @@ transport helpers where OpenAPI does not model the stream.
 | `internal/clipwatch` | Keeping up with the Windows clipboard while the console is open — in process on Windows, through the embedded `discobox-clipwatch` helper (installed under `%LOCALAPPDATA%\discobox\bin\<digest>`, the other builds' copies pruned) on WSL — so a dictation tool's Ctrl-V is answered with the text it pasted before it puts the clipboard back. Event-driven (`AddClipboardFormatListener`), idle at zero CPU. |
 | `internal/wsl` | The questions only Windows can answer when the CLI runs in a WSL distribution: whether it does, `wslpath` either way, where a Windows program is (PATH, or its fixed Windows path when the distribution does not inherit PATH), and a Windows environment variable through `cmd.exe`. Every package that crosses into Windows from WSL asks through it. |
 | `internal/termguard` | Putting the terminal back when the console dies holding it, and saying why: a second process (`discobox admin console-guard`) on a lifeline pipe, plus the runtime's crash output sent to a temporary file it names. See below. |
-| `internal/github` | Reading a GitHub issue or pull request as its page shows it — the issue, its sub-issues, its whole timeline, and for a pull request (an issue to this API, so the same read) its branches, reviewers, review threads and checks (`pull.go`) — commenting on one, closing or reopening it, and merging a pull request (by one of the ways its repository allows, naming the head commit that was read), over the REST API as the person at this machine (`GH_TOKEN`, `GITHUB_TOKEN`, then `gh auth token`; anonymous with none). A re-read of an issue nothing has happened to is one request — its `updated_at`, trusted for ten minutes with a token, since a reaction does not move it — and with no token an issue is read at most every five minutes (`AnonymousRefresh`): GitHub allows 60 anonymous requests an hour. An open pull request's checks are the exception: a check finishing moves no `updated_at`, so with a token they are read again on every re-read that is otherwise answered from the last one, and so is whether it can merge (`mergeable_state`), which moves with the base branch. With no token neither is: the re-read stays one request, and GitHub answers "unknown" to a reader it does not know, so a full read does not wait for that answer either. The checks are also not the pull request — a token that may not read them leaves the page without them, a failed read of them leaves the ones known, and a list that is not whole says so (`ChecksPartial`). A read the person asked for (`full`) is always a full one. The console's issue tab is its one user; the data source (`tui_issue.go`) turns its answers into the console's own types, making every string safe to draw on the way, since anyone who can comment on an issue writes them: names, paths, branches and diffs with `terminalSafe`, and what is written to be read (titles, bodies, commit messages) with `pageSafe`, which drops a page's invisible break hints and keeps the joiners an emoji sequence is made with. A pull request's files changed are not read from GitHub at all: they are discobox-review run in the discobox (`PullReview`, in `tui_terminal.go`), between the two commits the tab read. |
+| `internal/github` | Reading a GitHub issue or pull request as its page shows it — the issue, its sub-issues, its whole timeline, and for a pull request (an issue to this API, so the same read) its branches, reviewers, review threads and checks (`pull.go`) — commenting on one, closing or reopening it, and merging a pull request (by one of the ways its repository allows, naming the head commit that was read), over the REST API as the person at this machine (`GH_TOKEN`, `GITHUB_TOKEN`, then `gh auth token`; anonymous with none). A re-read of an issue nothing has happened to is one request — its `updated_at`, trusted for ten minutes with a token, since a reaction does not move it — and with no token an issue is read at most every five minutes (`AnonymousRefresh`): GitHub allows 60 anonymous requests an hour. An open pull request's checks are the exception: a check finishing moves no `updated_at`, so with a token they are read again on every re-read that is otherwise answered from the last one, and so is whether it can merge (`mergeable_state`), which moves with the base branch. With no token neither is: the re-read stays one request, and GitHub answers "unknown" to a reader it does not know, so a full read does not wait for that answer either. The checks are also not the pull request — a token that may not read them leaves the page without them, a failed read of them leaves the ones known, and a list that is not whole says so (`ChecksPartial`). A read the person asked for (`full`) is always a full one. It also owns which command is this machine's gh login (`LoginCommand`, `LoggedIn`): the credential dialog offers it for a GitHub request, and a credential stored from it keeps that command as what renews it (`tui_credentials.go`). The console's issue tab is its one reader of GitHub; the data source (`tui_issue.go`) turns its answers into the console's own types, making every string safe to draw on the way, since anyone who can comment on an issue writes them: names, paths, branches and diffs with `terminalSafe`, and what is written to be read (titles, bodies, commit messages) with `pageSafe`, which drops a page's invisible break hints and keeps the joiners an emoji sequence is made with. A pull request's files changed are not read from GitHub at all: they are discobox-review run in the discobox (`PullReview`, in `tui_terminal.go`), between the two commits the tab read. |
 | `internal/hostskill` | The embedded skill for the agent on the user's machine, and the audience marker shared by its installer and sandbox creation. See [Host agent skill](#host-agent-skill). |
 | `internal/clientconfig` | `client.yaml`, this client's own configuration file: its settings, loading, the in-place edit of `run.skills` that `discobox admin skills` makes (ADR 26-10-14-894 §3), and the generated reference and schema (ADR 26-10-09-389). See [Client Configuration](#client-configuration-adr-26-10-09-389). |
 | `internal/keys` | The leader: its default, its `DISCOBOX_LEADER` override, normalization, and the bytes a raw stream matches it as. Owned here because the console's panes and a plain attach must reserve the same key. |
@@ -172,6 +172,15 @@ transport helpers where OpenAPI does not model the stream.
   fetches rather than on its id, so the attach starts without waiting for a
   listing to come back. The window follows the server from there
   (`Model.currentBox`).
+- `discobox attach` run inside a discobox, naming that discobox, says it is
+  already there before asking the server (`refuseOwnSandbox`): the server's
+  refusal of a discobox without API access advises turning that access on,
+  the wrong advice for someone who forgot where they are typing. Only what
+  names it for certain without the server counts: its full ID (`sbx_` or the
+  hostname's `sbx-`), bare, in a `discobox:///` address, or in an address whose
+  server is the one `DISCOBOX_ADDRESS` names, matched against the sandbox
+  config (`App.ownSandboxID`). A short ID, a name, a pick, or an address on
+  another server goes to the server as before.
 - `DISCOBOX_LEADER` sets the prefix key, normalized by `keys.NormalizeLeader`:
   a bare letter is taken as Ctrl-that, since a leader that is not a chord would
   be a character you could never type; `alt+` (or `meta+`, `option+`) a letter
@@ -1129,7 +1138,7 @@ unsaid. `discobox events` keeps the API's word, `why=idle|sleep|exit` after
 
 Which *name* that is, is `nameMatch` (`internal/cli/shell.go`), and `rm` is the
 command that made the distinction necessary. The NAME column is
-`SandboxDisplayName`: `title: msg`, where the title is the name the discobox
+`displayName` (`model.Sandbox.DisplayName`): `title: msg`, where the title is the name the discobox
 was given when it has one (`run --name` or `discobox rename`, ADR
 26-11-16-207), else the primary terminal's
 window title, and the configured name only until there is one of those, and
@@ -1619,9 +1628,10 @@ first each discobox's state now, then each change (`events.go`).
   any later one; a later 5xx or network failure is waited out.
 - `DISCOBOX` filters client-side, by the ID `resolveListedSandbox` gives; the
   route has no filter. A `reset` is printed whatever the filter.
-- A line is the time, what happened, the configured name (the event's; a
-  display name follows the program's title, and would make every title an
-  event) and ID, then `state=`,
+- A line is the time, what happened, the name (the event's: what `ls`
+  calls the box without its program's msg, so the two match by name; ADR
+  26-12-01-572; `-o json` carries the `handle` beside it) and ID, then
+  `state=`,
   `desired=` when it is not `present`, `power=`, `agent=` with the
   program's state, what it is blocked on and its app, and `tags=` when it has
   any (ADR 26-11-01-560 §2). In a box with the discobox API it reads the
@@ -1631,7 +1641,7 @@ first each discobox's state now, then each change (`events.go`).
 ## Sandbox Display Name
 
 The NAME a sandbox listing shows is `Sandbox.displayName`, computed by the
-server (`services.SandboxDisplayName`) and read verbatim here — `discobox ls`, the
+server (`model.Sandbox.DisplayName`) and read verbatim here — `discobox ls`, the
 console list, and any other client name a sandbox the same way because none of them
 derives it. The console's window title and primary tab are the exception: they
 apply the same rule (`sandboxmeta.Title`) to the msg and title the attached
@@ -2099,7 +2109,12 @@ take `DISCOBOX` first and always — none picks a box — and the terminal by
 - Both print nothing; `-o json` prints the route's answer.
 - `capture` prints every row of the screen, blank ones included; `--trim`
   drops the blank rows below the last line written, as `admin terminal
-  screen` does.
+  screen` does. It is a snapshot and never waits: a refused read reads the
+  box (`captureRefused`), and one `starting` or `repairing`, which has no
+  screen yet, ends with its state on stderr ("is still starting", "is still
+  repairing") and exit 124, as `wait`'s `--for` does; `error` ends with
+  `sandboxFailureReason`; any other refusal stands as the server answered it.
+  `wait` reads the box the same way (`refusedTerminalBox`).
 - `wait --until` reads `blocked[:KIND]` and `finished` as OSC 7501 states for
   the route (`finished` is `idle`, `done` or `error`), `idle[=D]` as quiet,
   `exit`, and anything else as a hook (`hook:NAME` past a keyword)
@@ -2121,7 +2136,8 @@ take `DISCOBOX` first and always — none picks a box — and the terminal by
   ends with `sandboxFailureReason`; any other state not running is named,
   never started. A refusal is read from either form it comes in — the
   agent's JSON, or a hop's plain text such as the pool's 404, which the
-  transport returns as `plainStatusError` (`waitTerminalOnce`). On a running
+  transport returns as `plainStatusError` (`refusal`, which `capture`
+  shares). On a running
   box only a 409 on the primary terminal is called again
   (`primaryTerminalNotUp`), each second for at most `terminalStartGrace` and
   within `--for`: it is the primary not started yet, or one that ended, and
@@ -3396,9 +3412,17 @@ call the discobox API through its pool, acting only on the discoboxes it
 leads (ADR 26-11-03-970; created or adopted). A person sets or clears it on an existing one
 with `admin box update DISCOBOX --discobox-api[=false]`.
 
+`--egress-allow`, `--egress-deny-by-default` and `--egress-passthrough` on both
+creates (`addEgressFlags`) set the new discobox's own egress level in its
+create request, so a restricted box is restricted from its first request
+rather than once an update lands. `run` hands the level to the window as
+`RunRequest.Egress`, like `--bind`, and `sandboxcreate` sends it as
+`PromptOptions.Egress`.
+
 `--from-json` (`runJSONRequest`, `run_json.go`) reads the whole request from stdin
 as one object whose fields are the run flags', with bindings as `secret`,
-`envVar`, `routes` and `delegate` and the API flag as `discoboxApi`. It fills the same
+`envVar`, `routes` and `delegate`, the API flag as `discoboxApi`, and the egress
+level as `egress` (`allow`, `denyByDefault`, `passthrough`, as the API writes it). It fills the same
 `runCommandOptions` the flags do, so one validation and one create path serve
 both; it refuses any run flag or word beside it rather than merging two
 answers, forces `-d`, asks nothing (stdin is the request), and prints the

@@ -190,7 +190,8 @@ attach, resize the terminal, or count as activity.
 Every row of the screen is printed, blank ones included, so a row can be found
 by its place on the screen; --trim drops the blank rows below the last line
 written. A discobox that is not running is read from the screen it last
-posted, and says so on stderr.`,
+posted, and says so on stderr. One still starting, or being repaired, has no
+screen yet: capture says so on stderr and exits 124, without waiting for it.`,
 		Example: `  discobox capture mybox
   discobox capture mybox --scrollback 200 --trim`,
 		Args:              cobra.ExactArgs(1),
@@ -204,13 +205,12 @@ posted, and says so on stderr.`,
 			if scrollback > 0 {
 				params.Scrollback = apiclientgen.NewOptInt64(scrollback)
 			}
-			res, err := api.GetSandboxExecScreen(cmd.Context(), params)
-			if err != nil {
-				return err
-			}
-			screen, err := expectResponse[apimodel.SandboxExecScreen](res)
-			if err != nil {
-				return err
+			screen, status, refused := refusal[apimodel.SandboxExecScreen](api.GetSandboxExecScreen(cmd.Context(), params))
+			if refused != nil {
+				if status == 0 {
+					return refused
+				}
+				return captureRefused(cmd.Context(), cmd.ErrOrStderr(), api, projectID, sandboxID, refused)
 			}
 			if a.output == "json" {
 				return writeTerminalSafeJSON(cmd.OutOrStdout(), screen)
@@ -472,7 +472,7 @@ func (a *App) waitTerminal(ctx context.Context, stderr io.Writer, api *apiclient
 			timeout = min(timeout, max(time.Second, left))
 		}
 		body.TimeoutSeconds = int64(timeout / time.Second)
-		result, status, refused := waitTerminalOnce(ctx, api, body, params)
+		result, status, refused := refusal[apimodel.SandboxExecWaitResult](api.WaitSandboxExec(ctx, body, params))
 		if refused != nil {
 			if status == 0 {
 				return nil, refused
@@ -516,14 +516,13 @@ func (a *App) waitTerminal(ctx context.Context, stderr io.Writer, api *apiclient
 	}
 }
 
-// waitTerminalOnce makes one call of the terminal's wait. A refusal comes back
-// with its HTTP status, whichever way it was answered: the agent's JSON error,
+// refusal reads a terminal route's answer, or its refusal with its HTTP
+// status, whichever way it was answered: the agent's or server's JSON error,
 // or plain text from a hop on the way — the pool's 404 for a box it has not
 // made is plain, and the transport hands that back as an error, escaped here
 // since anything on the way may have written it. Status 0 is no answer at all,
 // the transport's own failure.
-func waitTerminalOnce(ctx context.Context, api *apiclientgen.Client, body *apimodel.SandboxExecWaitBody, params apiclientgen.WaitSandboxExecParams) (*apimodel.SandboxExecWaitResult, int, error) {
-	res, err := api.WaitSandboxExec(ctx, body, params)
+func refusal[T any](res any, err error) (*T, int, error) {
 	if err != nil {
 		var plain *plainStatusError
 		if errors.As(err, &plain) {
@@ -531,11 +530,11 @@ func waitTerminalOnce(ctx context.Context, api *apiclientgen.Client, body *apimo
 		}
 		return nil, 0, err
 	}
-	result, err := expectResponse[apimodel.SandboxExecWaitResult](res)
+	answer, err := expectResponse[T](res)
 	if problem, ok := res.(*apiclientgen.ErrorResponseStatusCode); ok {
 		return nil, problem.StatusCode, err
 	}
-	return result, 0, err
+	return answer, 0, err
 }
 
 // terminalStartGrace is how long wait keeps calling a primary terminal its
@@ -568,19 +567,13 @@ func (a *App) awaitTerminalBox(ctx context.Context, stderr io.Writer, api *apicl
 	if ctx.Err() != nil {
 		return false, refused
 	}
-	res, err := api.GetSandbox(ctx, apiclientgen.GetSandboxParams{ProjectId: params.ProjectId, SandboxId: params.SandboxId})
+	sandbox, state, err := refusedTerminalBox(ctx, api, params.ProjectId, params.SandboxId, refused)
 	if err != nil {
-		return false, refused
+		return false, err
 	}
-	sandbox, err := expectResponse[apimodel.Sandbox](res)
-	if err != nil {
-		return false, refused
-	}
-	switch state := sandbox.Runtime.DisplayState.Or(""); state {
+	switch state {
 	case "running", "":
 		return false, nil
-	case "error":
-		return false, fmt.Errorf("discobox failed: %s", sandboxFailureReason(sandbox))
 	case "starting", "repairing":
 	default:
 		return false, fmt.Errorf("discobox %s is %s; wait does not start it", params.SandboxId, stateWord(state))
@@ -598,9 +591,46 @@ func (a *App) awaitTerminalBox(ctx context.Context, stderr io.Writer, api *apicl
 	return err == nil, err
 }
 
+// refusedTerminalBox reads the discobox behind a refused terminal route, for
+// the command to answer the refusal from its state: the box, and its display
+// state. One that cannot be read ends with the refusal as it was answered —
+// the box is not why — and one that failed ends with why, whichever command
+// asked.
+func refusedTerminalBox(ctx context.Context, api *apiclientgen.Client, projectID, sandboxID string, refused error) (*apimodel.Sandbox, string, error) {
+	res, err := api.GetSandbox(ctx, apiclientgen.GetSandboxParams{ProjectId: projectID, SandboxId: sandboxID})
+	if err != nil {
+		return nil, "", refused
+	}
+	sandbox, err := expectResponse[apimodel.Sandbox](res)
+	if err != nil {
+		return nil, "", refused
+	}
+	state := string(sandbox.Runtime.DisplayState.Or(""))
+	if state == "error" {
+		return sandbox, state, fmt.Errorf("discobox failed: %s", sandboxFailureReason(sandbox))
+	}
+	return sandbox, state, nil
+}
+
+// captureRefused answers a screen read that was refused, from the discobox's
+// own state (refusedTerminalBox). A box still starting, or being repaired, has
+// posted no screen yet: capture says it is still starting (or repairing) and
+// exits 124, as a wait that ran out does, and does not wait, since it is a
+// snapshot. One that failed says why. Any other refusal stands as answered.
+func captureRefused(ctx context.Context, stderr io.Writer, api *apiclientgen.Client, projectID, sandboxID string, refused error) error {
+	sandbox, state, err := refusedTerminalBox(ctx, api, projectID, sandboxID, refused)
+	if err != nil {
+		return err
+	}
+	if state == "starting" || state == "repairing" {
+		return stillStarting(stderr, sandbox)
+	}
+	return refused
+}
+
 // stillStarting is the end of a wait whose --for passed before its discobox
-// started: said on stderr, since there is no resume point to print, and exit
-// 124 as for any wait that ran out.
+// started, or of a capture of one with no screen yet: said on stderr, since
+// there is nothing to print, and exit 124 as for any wait that ran out.
 func stillStarting(stderr io.Writer, sandbox *apimodel.Sandbox) error {
 	fmt.Fprintf(stderr, "discobox %s is still %s\n", sandbox.ID, stateWord(sandbox.Runtime.DisplayState.Or("starting")))
 	return client.ExitError{Code: 124}

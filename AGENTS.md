@@ -46,6 +46,7 @@
   this repository's own and nothing outside it should build them:
   `discobox-docker-image-watch` (local sandbox base image, and agent, pool,
   platform and harness bundle, rebuild watcher), `discobox-dev-lock` (one `task dev` loop per checkout),
+  `discobox-dev-server` (the `task dev` run step that keeps the server's output in its log),
   `discobox-gzip` (portable file compression for the build),
   `discobox-server-manifest` (the server manifest a release CLI is linked with),
   `discobox-installers` (stamps the install scripts a release uploads with that

@@ -12,7 +12,7 @@
   §1's ground that a box's stream carries only what `list-sandboxes` shows
   it (§3 here), and §3's "secret requests are not on the stream".
 - **Relates to**:
-  [26-11-19-459](https://github.com/discobox-ai/discobox/pull/1467)
+  [26-11-19-459](26-11-19-459-pending-credential-requests-block-the-discobox.md)
   (Proposed), whose box-level blocker is a pending approval and which leaves
   its field names open;
   [26-12-01-572](26-12-01-572-an-event-names-a-box-as-its-listing-does.md)

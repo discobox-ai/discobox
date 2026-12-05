@@ -216,7 +216,7 @@ modules — or Go gives the location meaning (`internal`).
 | [`pkg/genfile`](pkg/genfile) | How a code generator writes its output: only a file whose bytes differ, staged and renamed over it keeping its mode (`WriteFile`), and a generator's temporary output directory synced into its package, removing a generated file no longer produced (`SyncDir`). Every Go generator `go tool task generate` runs writes through it (the one Node generator, `scripts/build-harness-settings.mjs`, keeps the same rules in its own `writeIfChanged`), so a run that changes nothing touches nothing the hooks watch (an in-place or delete-and-recreate rewrite sets off every Go hook). Shared because the generators live in the root, CLI, server and pool-agent modules. |
 | [`pkg/agentlayer`](pkg/agentlayer) | How the sandbox agent reaches a box (ADR 26-10-16-423 §7, ADR 26-10-24-953 §§1–2): the box's content store layout (`/opt/discobox/bundles`, each applied bundle linked by name at `by-name/<name>`), the agent bundle's one layer (the agent alone) and the `/opt/discobox/current` link the agent runs from and the layer a running agent names on its `/healthz` (`RunningLayer`, `Health`), the ordered list of bundles a box applies (`Pins`), and the agent's own boot units. A pool's Docker runtime places it in a container before every start (`Archive`), and the agent fills the rest of the store itself; a pool's maker also places the pool's bundles' blobs where its store applies them from (`PlacedDir`, ADR 26-10-30-875 §5). It also holds the snapshot contract (`SnapshotPlan`, ADR 26-10-16-423 §8, ADR 26-11-03-986 §§1, 3): the plan a box provisioned for no sandbox is given on the stdin of the agent's snapshot command (`SnapshotCommand`), which its taker runs as one exec whose exit status and stderr are the result, and the seal (`SealedFile`) a box made from a snapshot takes an identity of its own by. |
 | [`pkg/agentcreds`](pkg/agentcreds) | The agent credentials protocol: the portable list/request contract an agent asks a person for a credential by, the environment verb a process started before a binding takes it up by, and the host-trust and egress-audit verbs, its client, an `http.Handler` over a `Service` interface, and the stable error codes and client configuration both halves share. It knows nothing about Discobox and carries no value: a granted credential is delivered by the implementation (in Discobox, a sentinel in the variable asked for, or for a binding a person made raw the value itself or a file's path, which `list` says, [ADR 26-10-27-840](docs/adr/26-10-27-840-a-binding-may-hand-over-the-raw-value-held-in-memory-and-watched-for-at-the-proxy.md)). Standard library only, which is what lets one in-sandbox CLI work against sandbox-agent and against any other implementation. See [`docs/agent-credentials-protocol.md`](docs/agent-credentials-protocol.md) and [ADR 26-10-27-880](docs/adr/26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md). |
-| [`pkg/endpoint`](pkg/endpoint) | How a client reaches the control plane and how the control plane listens, resolved from a URL scheme — and, for a `discobox://` address that names its server by DNS name, from the `_discobox` TXT record `Resolve` looks up before a dial (ADR 0116). It also owns the grammar of a discobox's own address, `discobox://<server>/<discobox>`, and `discobox:///<discobox>` for one on the reader's server (ADR 26-11-03-113). Shared because the CLI and the server must agree on what an endpoint means, and because `git`, websockets, and the generated client all reach the server through the one client it builds. The pool hops are resolved separately by [`wire`](pkg/wire). It also owns `Diagnose`, which reports reaching a server layer by layer rather than as the one error the top of the stack produces, and the transport logging behind `discobox --iroh-log` and the server's `iroh.logLevel` — both live here because the layers they describe are this package's, and nothing above it can see them. |
+| [`pkg/endpoint`](pkg/endpoint) | How a client reaches the control plane and how the control plane listens, resolved from a URL scheme — and, for a `discobox://` address that names its server by DNS name, from the `_discobox` TXT record `Resolve` looks up before a dial (ADR 0116). It also owns the grammar of a discobox's own address, `discobox://<server>/<discobox>`, and `discobox:///<discobox>` for one on the reader's server (ADR 26-11-03-113). Shared because the CLI and the server must agree on what an endpoint means, and because `git`, websockets, and the generated client all reach the server through the one client it builds. The pool hops are resolved separately by [`wire`](pkg/wire). It also owns `Diagnose`, which reports reaching a server layer by layer rather than as the one error the top of the stack produces, and the transport logging behind `discobox --iroh-log` and the server's `iroh.logLevel` — both live here because the layers they describe are this package's, and nothing above it can see them. And it owns where a local server keeps its own files outside the database: its env file (`LoadServerEnvFile`) and its log (`ServerLogPath`, the launch and exit records, rotation), because the server, the CLI that launches it and reads the log back (`discobox admin server logs`), and the dev loop's run step all have to agree on them, and this root package is the one all three import. |
 | [`pkg/poolauth`](pkg/poolauth) | A pool's identity and its assertions to the control plane: the identity key file on the pool's own storage (`LoadKey`, and `LoadOrCreateKey`, which makes it on demand), and PASETO v4.public assertions signed with it, audience `discobox-control-plane`, with the scopes and forwarding headers they carry. Shared because the pool agent signs them, the provisioner makes the key before its agent runs (ADR 26-10-24-953 §4), and the server verifies them. |
 | [`pkg/poolassets`](pkg/poolassets) | Reading the server's asset routes as a pool (ADR 26-10-16-423 §13): a manifest or blob under `/pool-agent/{poolId}/assets`, signed with the pool's key, never trusted for its content. The pool agent fills its cache through it; a pool's own bundles are placed in its box by its maker instead, so the provisioner reads nothing through it (ADR 26-10-30-875 §5). The bundle client that reads through it stays the pool agent's own (ADR 26-10-24-953 §3 as amended). |
 | [`pkg/wire`](pkg/wire) | How the pool agent and the control plane reach each other, and how a sandbox reaches its pool's services, resolved from a URL scheme: `http`/`https` over TCP, `vsock` over AF_VSOCK, `vsock+yamux` the same with each connection one flow-controlled stream (vz's, ADR 26-11-17-182), `unix` over a socket, for dialing and listening alike, and `wss`, a pool behind an HTTPS edge, which only `proxy/bridge` opens (through `wstunnel`). Shared because the in-sandbox `proxy/bridge` dials through it as well as the pool agent and the server's VM providers (ADR 0144 §4). Kept apart from `endpoint`, whose iroh and DNS resolution describe the client hop only. |
@@ -254,7 +254,7 @@ modules — or Go gives the location meaning (`internal`).
 | [`pkg/sandboxuser`](pkg/sandboxuser) | The identity a sandbox process runs as and the precedence between the layers that describe it. See [`pkg/sandboxuser/DESIGN.md`](pkg/sandboxuser/DESIGN.md). |
 | [`pkg/sandboxshell`](pkg/sandboxshell) | The exec env variable through which a client names its person's preferred shell (ADR 0138), shared by the CLI that sets it and the sandbox agent that honors it. |
 | [`pkg/sandboxservices`](pkg/sandboxservices) | Names of the services Discobox itself declares inside a sandbox, shared by the sandbox agent that reports them and the CLI that recognizes them. |
-| [`pkg/sandboxmeta`](pkg/sandboxmeta) | A sandbox's meta — its name, description and tags: the file inside the sandbox that holds them (`~/.discobox/meta.json`, their system of record), the rules each must satisfy, how a change applies, the tag selector grammar listings filter by, and the rule that names a sandbox on screen — its set name, else its primary terminal's window title, followed by its OSC 7501 msg ([ADR 26-10-31-618](docs/adr/26-10-31-618-a-sandboxs-name-is-followed-by-what-its-program-reports.md)). Shared because the sandbox agent reads and writes the file, the server validates what it caches and filters on, and the CLI parses selectors ([ADR 0136](docs/adr/0136-a-sandboxs-meta-lives-in-the-sandbox-and-the-server-caches-it.md)). |
+| [`pkg/sandboxmeta`](pkg/sandboxmeta) | A sandbox's meta — its name, description and tags: the file inside the sandbox that holds them (`~/.discobox/meta.json`, their system of record), the rules each must satisfy, how a change applies, the tag selector grammar listings filter by, and the rule that names a sandbox on screen — its set name, else its primary terminal's window title (`Name`, which a sandbox event carries, [ADR 26-12-01-572](docs/adr/26-12-01-572-an-event-names-a-box-as-its-listing-does.md)), followed by its OSC 7501 msg (`Title`, [ADR 26-10-31-618](docs/adr/26-10-31-618-a-sandboxs-name-is-followed-by-what-its-program-reports.md)). Shared because the sandbox agent reads and writes the file, the server validates what it caches and filters on, and the CLI parses selectors ([ADR 0136](docs/adr/0136-a-sandboxs-meta-lives-in-the-sandbox-and-the-server-caches-it.md)). |
 | [`pkg/declared`](pkg/declared) | The file shapes of a declaration directory — a `.yaml` that is only metadata, or a script with front matter — and the id, name, duplicate and script problems every declaration shares. Read by `services`, `tools` and `monitors` (ADR 0125 §1, ADR 26-10-31-073 §2). |
 | [`pkg/tools`](pkg/tools) | What a declared tool means: where it runs (the discobox, or this machine handed the discobox as `ssh`/`git` placeholders and the CLI, server and project to reach it again), which of the builtin, image, source and user layers may declare what, and how the layers merge. Shared because the sandbox agent lists the image's and source's declarations and the CLI merges them with its own and the user's ([ADR 0125](docs/adr/0125-tools-are-declared-in-files-the-way-services-are.md)). |
 | [`pkg/platform`](pkg/platform) | What a sandbox runs on: an OS and an architecture, spelled `os/arch` the way a server manifest spells one; the image kind a pool runs — OCI images, or VM images for one driver (ADR 26-10-09-106 §4); and the placement rule — a sandbox lands only on a pool of its own platform (ADR 0145 §1). A harness names neither: both are its pool's (ADR 26-11-01-122). Shared because the control plane that records and places by them and the pool agent that declares what its pool hosts and runs must spell and compare it the same way. |
@@ -556,18 +556,25 @@ Dockerfile verification reuses the Taskfile build recipes with test-only tags,
 so checking a Dockerfile cannot move the watcher-owned `:local` tags underneath
 a running development server.
 
-In local-build mode (the Linux default), the watcher exports OCI bundles with
-the host daemon's own builder when the daemon keeps images in containerd's
-store, which is what lets that builder export a layout; only on the classic
-store does it prepare `buildx:builder`, a docker-container builder, and select
-it for them. The host's own is preferred because it runs each step through the
-daemon's runtime, which in a discobox carries the proxy and its CA into the
-step (ADR 0020); a docker-container builder runs steps with its own and has no
-way out of the box. The two images retain the host Docker builder and their
-local parent image. macOS and Windows default to describing builds for the
-pool and do not initialize or require host Docker; there the server builds
-the images on a pool's daemon, and the bundles too, saving each bundle as the
-layout it serves pools from (`server/internal/devbundles`).
+Every local buildx build takes its builder from `buildx:local-builder`: the
+watcher's OCI bundle exports in local-build mode (the Linux default),
+`test:darwin-bundles`, `vm:build`/`vm:build-kernel`, and the UX smoke run. It
+picks the host daemon's own builder when the daemon keeps images in
+containerd's store, which is what lets that builder export a layout and build
+for several platforms; only on the classic store does it pick the
+docker-container builder it is given (`BUILDX_BUILDER`), which its caller then
+prepares: `buildx:builder` for the Taskfile's builds and the watcher, the smoke
+run its own run-scoped one. Choosing only reads Docker's state, so the watcher
+bounds it as a probe; preparing is builder setup. The host's own is preferred
+because it runs each step through the daemon's runtime, which in a discobox
+carries the proxy and its CA into the step (ADR 0020); a docker-container
+builder runs steps with its own and has no way out of the box. Only the
+release's emulated fallbacks, for a machine without depot, build on the
+docker-container builder directly. The two images retain the host Docker
+builder and their local parent image. macOS and Windows default to describing
+builds for the pool and do not initialize or require host Docker; there the
+server builds the images on a pool's daemon, and the bundles too, saving each
+bundle as the layout it serves pools from (`server/internal/devbundles`).
 `DISCOBOX_DEV_DOCKER_IMAGE_BUILD` overrides the platform's mode.
 
 The pool VM guest — the kernel, initrd, and root filesystem a VM-backed pool
@@ -609,7 +616,8 @@ change of its own, made after that release's first point release.
   pin or a PPA, a source other than the list and the three third-party
   repositories (Docker's, GitHub CLI's, and NodeSource's, which the layer that
   writes it also removes), or a copy of the list's setup that differs from the
-  others.
+  others, or an `apt-get update` or `install` that does not go through
+  `apt-get-retry`.
 - **No snapshot.** A rebuild installs the newest packages in the release's
   pockets, so a security fix, the guest kernel's included, reaches the next
   build without a bump, and a scheduled build proves what a release would
@@ -628,6 +636,28 @@ change of its own, made after that release's first point release.
   apt falls back per file. HTTP requests have a five-second inactivity
   timeout, and apt can retry a failed fetch up to five times. Build steps log
   the configured mirrors before updating indexes.
+- **apt steps retry** (#1753). The setup block also writes
+  `/usr/local/sbin/apt-get-retry`, and every stage's apt step past it runs
+  `apt-get-retry update` and `apt-get-retry install`, never a bare `apt-get`.
+  Per-file fallback misses two failures: a mirror that is down costs every
+  file its timeouts and retries before apt moves on, and a mirror mid-sync
+  serves an index that does not match the `InRelease` another host served.
+  So each attempt reads only the mirrors that serve the release's `InRelease`
+  within five seconds (all of them, should none), and turns them one place
+  per earlier attempt, so a retry reads `InRelease` and its indexes from
+  another host. That attempt's `apt-get` is bounded at 150 seconds (and
+  killed 10 seconds after), up to three attempts, 10 then 20 seconds apart.
+  An update runs with `--error-on=any`, since a plain one exits 0 having
+  fetched no index at all. An install retries only its `--download-only`
+  half, keeping what an earlier attempt fetched, then installs once from the
+  cache against the list as written, so a timeout never interrupts dpkg. The
+  sandbox base's largest download, 170 MB, has taken 85 s from a healthy
+  mirror; a slower mirror that hits the bound loses nothing, since the next
+  attempt keeps what it fetched and starts on another mirror. One call whose
+  attempts all fail gives up within 3 × (15 s of probes + 160 s) + 30 s,
+  about nine and a quarter minutes, with every attempt's mirror order and
+  status in the log; a step makes two calls (update, then install), so it
+  can take twice that before it fails.
 - **Bumping the image** is `go tool task ubuntu:bump` (`TAG=` names one;
   by default the newest dated resolute image). It moves only what apt would
   otherwise upgrade on top of. Then rebuild and verify what it moves: the
@@ -636,7 +666,9 @@ change of its own, made after that release's first point release.
   too.
 - **Boxes keep the same sources.** The sandbox base and the guest are built
   with the mirror list and keep it, so a box's own `apt`, and every feature
-  provisioned onto it, use the same ordered mirrors.
+  provisioned onto it, use the same ordered mirrors. They carry
+  `apt-get-retry` too, but nothing in a box calls it: provisioning runs
+  `apt-get` itself.
   A box on another provider's image keeps that image's sources.
 - **Docker** is Docker CE from Docker's resolute suite, not Ubuntu's
   `docker.io`, in the sandbox base and in the pool VM guest, so a pool's
@@ -686,7 +718,9 @@ builds into a fresh directory under `build/`, signs the server there on macOS,
 and renames completed executables into their live paths on the same filesystem.
 A failed build or signature leaves the previous executables available; retries
 use fresh outputs so a damaged live file's build ID cannot suppress rebuilding.
-The CLI and server are published individually, not as an atomic pair. POSIX
+The CLI, the server and the server loop's run step (`discobox-dev-server`,
+which keeps the server's output in its log) are published individually, not
+as an atomic set. POSIX
 publication is one rename. Windows retains a running executable at a unique
 sibling backup path before installing its replacement; this leaves a brief gap
 at the live path. Installation failure restores the backup. Backups that remain

@@ -138,19 +138,16 @@ func NormalizeName(name string) string {
 	return strings.TrimSpace(name)
 }
 
-// Title is what a sandbox is called on screen (ADR 26-10-31-618): its
-// resolved title, then the msg its program last reported over OSC 7501 while
-// it has one, as "title: msg". The resolved title is the first of the name it
-// was given (its meta's), the window title its primary terminal last set
-// (Claude Code titles the window with the session's title), and fallback, the
-// caller's name for a box with neither (its configured name, else its ID). A
-// given name replaces the terminal title rather than heading it, and the msg
-// only ever follows the resolved title, never stands in for it: a harness
-// reports a msg while it works or waits on a person and none while idle, so
-// the box keeps one name throughout and says what it is doing beside it. The
-// title and the msg are made displayable (programstatus.Displayable), since
-// both are a program's free text, posted from inside the sandbox.
-func Title(name, title, fallback, msg string) string {
+// Name is what a sandbox is called: the first of the name it was given (its
+// meta's), the window title its primary terminal last set (Claude Code titles
+// the window with the session's title), and fallback, the caller's name for a
+// box with neither (its handle, else its ID). A given name replaces the
+// terminal title rather than heading it. It never holds what the program is
+// doing (the msg), so it changes only on a rename or a retitle: it is what a
+// sandbox event names the box by (ADR 26-12-01-572 §1), and what Title follows
+// with the msg. The title is made displayable (programstatus.Displayable),
+// since it is a program's free text, posted from inside the sandbox.
+func Name(name, title, fallback string) string {
 	resolved := strings.TrimSpace(name)
 	if resolved == "" {
 		resolved = strings.TrimSpace(programstatus.Displayable(title, programstatus.MaxMsg))
@@ -158,6 +155,17 @@ func Title(name, title, fallback, msg string) string {
 	if resolved == "" {
 		resolved = strings.TrimSpace(fallback)
 	}
+	return resolved
+}
+
+// Title is what a sandbox is called on screen (ADR 26-10-31-618): its Name,
+// then the msg its program last reported over OSC 7501 while it has one, as
+// "name: msg". The msg only ever follows the name, never stands in for it: a
+// harness reports a msg while it works or waits on a person and none while
+// idle, so the box keeps one name throughout and says what it is doing beside
+// it. The msg is made displayable, as the title is.
+func Title(name, title, fallback, msg string) string {
+	resolved := Name(name, title, fallback)
 	words := strings.TrimSpace(programstatus.Displayable(msg, programstatus.MaxMsg))
 	switch {
 	case words == "":

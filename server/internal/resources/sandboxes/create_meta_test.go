@@ -102,7 +102,7 @@ func TestCreateRecordsItsMetaName(t *testing.T) {
 	if sb.MetaName == nil || *sb.MetaName != "Fix login flake" || sb.Name != "brave-otter" || sb.MetaObservedAt != nil {
 		t.Fatalf("row = meta name %v, name %q, observed %v; want the normalized meta name, the handle, unobserved", sb.MetaName, sb.Name, sb.MetaObservedAt)
 	}
-	if got := services.SandboxDisplayName(sb); got != "Fix login flake" {
+	if got := sb.DisplayName(); got != "Fix login flake" {
 		t.Fatalf("display name = %q, want the meta name", got)
 	}
 	opts, err := (&SandboxReconciler{store: st}).createOptionsFromSandbox(ctx, sb)

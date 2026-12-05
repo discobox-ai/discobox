@@ -16,6 +16,7 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 
+	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 )
@@ -101,8 +102,8 @@ func TestConsoleLabelsAreNotPoolAgentLabels(t *testing.T) {
 	if _, ok := labels[LabelPoolAgent]; ok {
 		t.Fatalf("console carries the pool-agent label: %v", labels)
 	}
-	if labels[LabelPoolConsole] != "true" || labels[LabelPoolID] != "pool-1" ||
-		labels[LabelProjectID] != "project-1" || labels[LabelProviderInstanceID] != "provider-1" {
+	if labels[LabelPoolConsole] != "true" || labels[agentcontainers.LabelPool] != "pool-1" ||
+		labels[agentcontainers.LabelProject] != "project-1" || labels[LabelProviderInstanceID] != "provider-1" {
 		t.Fatalf("console labels = %v", labels)
 	}
 	if labels[LabelConsoleConfig] != strconv.Itoa(consoleConfigLayoutVersion) {

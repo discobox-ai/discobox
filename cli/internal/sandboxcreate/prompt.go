@@ -94,7 +94,11 @@ type PromptOptions struct {
 	// 26-11-23-445 §1).
 	CPUVCPUs    float64
 	MemoryBytes int64
-	Harness     string
+	// Egress is the new discobox's own egress level, set by the create
+	// itself so it holds from the box's first request (--egress-allow,
+	// --egress-deny-by-default and --egress-passthrough). Nil sets none.
+	Egress  *apimodel.EgressPolicy
+	Harness string
 	// IncludeDirty decides what happens to uncommitted work on top of a
 	// local source's checked-out commit. Asking is the frontend's, before it
 	// gets here: `discobox run` settles it from --include-dirty, and the
@@ -208,6 +212,9 @@ func BuildPromptSandboxBody(ctx context.Context, opts PromptOptions) (*apimodel.
 		body.SetDiscoboxApi(apiclientgen.NewOptBool(true))
 	}
 	SetCreateSandboxSize(&body.Config, opts.CPUVCPUs, opts.MemoryBytes)
+	if opts.Egress != nil {
+		body.Config.SetEgress(apiclientgen.NewOptEgressPolicy(*opts.Egress))
+	}
 	skillsArgs, err := SplitSkills(opts.SkillDirs)
 	if err != nil {
 		return nil, nil, err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -1129,7 +1130,10 @@ func TestSpliceQueryValueReadsAsTheSwap(t *testing.T) {
 				t.Fatal(err)
 			}
 			swapped := strings.ReplaceAll(value, sentinel, real)
-			got := spliceQueryValue(raw, value, swapped)
+			got, stretch := spliceQueryValue(raw, value, swapped)
+			if value != swapped && !strings.Contains(got, stretch) {
+				t.Fatalf("spliceQueryValue(%q) with %q = %q, which lacks the stretch %q it wrote", raw, real, got, stretch)
+			}
 			if read, err := url.QueryUnescape(got); err != nil || read != swapped {
 				t.Fatalf("spliceQueryValue(%q) with %q = %q, which reads as %q, %v; want %q", raw, real, got, read, err, swapped)
 			}
@@ -1148,5 +1152,113 @@ func TestSpliceQueryValueReadsAsTheSwap(t *testing.T) {
 				t.Fatalf("spliceQueryValue(%q) with %q = %q, which RFC 3986 reads as %q, %v; want %q", raw, real, got, rfcGot, err, want)
 			}
 		}
+	}
+}
+
+// A swap says the forms its values may come back in, for whatever records
+// the answer to keep them out: each value, its encodings, and a base64 token
+// re-encoded around one. Nothing it did not swap is among them.
+func TestApplyReportsTheFormsOfWhatItSwapped(t *testing.T) {
+	now := time.Unix(1000, 0)
+	value := "real/val+ue & more"
+	resolver := &fakeResolver{fn: func(ResolveRequest) (ResolveResult, error) {
+		return ResolveResult{Value: value, ExpiresAt: now.Add(30 * time.Second)}, nil
+	}}
+	sw := New(resolver, Config{Sentinels: map[string][]string{"sandbox-1": {"SENTINEL", "IDLE"}}})
+	sw.now = func() time.Time { return now }
+
+	req := newRequest(t, http.MethodGet, "https://api.example.com/ws?token=SENTINEL")
+	req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte("bot:SENTINEL")))
+	req.Header.Set("X-Other", "plain")
+	res := sw.Apply(context.Background(), req, "sandbox-1", BodyUses{})
+	if !res.Swapped() {
+		t.Fatal("expected swap")
+	}
+	echoes := map[string]bool{}
+	for _, echo := range res.Echoes {
+		echoes[string(echo)] = true
+	}
+	token := base64.StdEncoding.EncodeToString([]byte("bot:" + value))
+	for _, want := range []string{value, url.QueryEscape(value), escapeQueryValue(value), base64.StdEncoding.EncodeToString([]byte(value)), token} {
+		if !echoes[want] {
+			t.Fatalf("echoes %v lack %q", slices.Collect(maps.Keys(echoes)), want)
+		}
+	}
+	for echo := range echoes {
+		if strings.Contains(echo, "SENTINEL") || echo == "plain" || echo == "Basic" {
+			t.Fatalf("echoes hold %q, which was not swapped", echo)
+		}
+	}
+
+	// The retry with a displaced value says its forms too.
+	now = now.Add(time.Minute)
+	value = "second"
+	swapAuth(t, sw, "sandbox-1", "SENTINEL")
+	retry := newRequest(t, http.MethodGet, "https://api.example.com/ws")
+	retry.Header.Set("Authorization", "Bearer SENTINEL")
+	prev := sw.ApplyPrevious(retry, "sandbox-1")
+	if !prev.Swapped() || !slices.ContainsFunc(prev.Echoes, func(echo []byte) bool { return string(echo) == "real/val+ue & more" }) {
+		t.Fatalf("ApplyPrevious echoes %q lack the displaced value", prev.Echoes)
+	}
+}
+
+// A query swap keeps the client's own spelling of the bytes the sentinel and
+// the value share, so what an upstream repeating its URL sends back is no
+// re-encoding of the value. Whatever the client wrote, the outgoing query
+// with Result.Echoes taken out holds nothing of the value: not with the
+// shared prefix percent-encoded, nor with a Basic token's "/" and "=" raw.
+func TestApplyEchoesWhatAQuerySwapWrote(t *testing.T) {
+	const (
+		sentinel = "sk-ant-api03-SENTINEL0000000000"
+		value    = "sk-ant-api03-REALSECRET>>??0"
+	)
+	resolver := &fakeResolver{fn: func(ResolveRequest) (ResolveResult, error) {
+		return ResolveResult{Value: value, ExpiresAt: time.Now().Add(time.Hour)}, nil
+	}}
+	sw := New(resolver, Config{Sentinels: map[string][]string{"sandbox-1": {sentinel}}})
+	percent := func(s string) string {
+		var b strings.Builder
+		for i := 0; i < len(s); i++ {
+			fmt.Fprintf(&b, "%%%02X", s[i])
+		}
+		return b.String()
+	}
+	token := func(secret string) string { return base64.StdEncoding.EncodeToString([]byte("b>?xy:" + secret)) }
+	if !strings.ContainsAny(token(sentinel), "/=") {
+		t.Fatalf("token %q holds no raw / or =", token(sentinel))
+	}
+	for name, query := range map[string]string{
+		"shared prefix percent-encoded": "v=1&key=" + percent("sk-ant-api03-") + "SENTINEL0000000000",
+		"basic token written raw":       "v=1&auth=" + token(sentinel),
+		"inside a longer value":         "v=1&key=Bearer%20" + sentinel + "+tail",
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := newRequest(t, http.MethodGet, "https://api.example.com/ws?"+query)
+			res := sw.Apply(context.Background(), req, "sandbox-1", BodyUses{})
+			if !res.Swapped() {
+				t.Fatalf("no swap in %q", query)
+			}
+			sent := req.URL.RawQuery
+			echoes := slices.Clone(res.Echoes)
+			slices.SortStableFunc(echoes, func(a, b []byte) int { return len(b) - len(a) })
+			kept := sent
+			for _, echo := range echoes {
+				kept = strings.ReplaceAll(kept, string(echo), "[R]")
+			}
+			decoded, err := url.QueryUnescape(kept)
+			if err != nil {
+				decoded = kept
+			}
+			for _, text := range []string{kept, decoded} {
+				if strings.Contains(text, "REALSECRET") {
+					t.Fatalf("sent %q, kept %q: the value survives", sent, kept)
+				}
+				for _, word := range base64Token.FindAllString(text, -1) {
+					if raw, err := tokenEncoding(word).DecodeString(word); err == nil && strings.Contains(string(raw), "REALSECRET") {
+						t.Fatalf("sent %q, kept %q: a token of the value survives", sent, kept)
+					}
+				}
+			}
+		})
 	}
 }

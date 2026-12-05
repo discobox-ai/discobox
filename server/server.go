@@ -25,6 +25,12 @@ func Run(ctx context.Context) error {
 	return internalserver.Run(ctx)
 }
 
+// ShutdownOnSignal returns a context canceled by SIGINT or SIGTERM, for Run,
+// having logged which signal stopped the server. stop unregisters the signals.
+func ShutdownOnSignal(parent context.Context) (context.Context, context.CancelFunc) {
+	return internalserver.ShutdownOnSignal(parent)
+}
+
 // PrintImages writes, one per line, the images a first run on this machine will
 // want, for the CLI that staged this binary to stage them before starting it
 // (ADR 0113 §1). It reads the configuration and starts nothing.

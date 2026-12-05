@@ -733,11 +733,141 @@ func TestSecretRequestApproveTakesALifetimeInWords(t *testing.T) {
 	}
 }
 
+// A request that names a project secret is answered by that secret: approve
+// needs --secret only when the name is no project secret's, or to choose
+// another, as its help says.
+func TestSecretRequestApproveAnswersWithTheSecretTheRequestNames(t *testing.T) {
+	const (
+		requestID = "request-1"
+		secretID  = "secret-1"
+	)
+	var approved map[string]any
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/projects/project-1/secret-requests/"+requestID+"/approve":
+			if err := json.NewDecoder(r.Body).Decode(&approved); err != nil {
+				t.Fatalf("decode approve body: %v", err)
+			}
+			_, _ = w.Write([]byte(`{"id":"` + requestID + `","projectId":"project-1","requestedBy":"user-1","status":"approved","secretId":"` + secretID + `","use":{"outcome":"approved"},"createdAt":"2026-06-17T00:00:00Z","updatedAt":"2026-06-17T00:00:01Z"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/secret-requests/"+requestID:
+			_, _ = w.Write([]byte(strings.Replace(pendingRequestJSON(requestID, "use"), `"envName"`, `"name":"plainsecret","envName"`, 1)))
+		case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/secret-bindings":
+			_, _ = w.Write([]byte(`{"secretBindings":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/secrets":
+			_, _ = w.Write([]byte(`{"secrets":[{"id":"` + secretID + `","projectId":"project-1","name":"plainsecret","type":"token","maxBindingTTLSeconds":3600,"createdAt":"2026-06-17T00:00:00Z","updatedAt":"2026-06-17T00:00:01Z"}]}`))
+		default:
+			t.Fatalf("unexpected request = %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	cmd := NewRootCommand()
+	cmd.SetOut(&bytes.Buffer{})
+	cmd.SetErr(&bytes.Buffer{})
+	cmd.SetArgs([]string{"--server", server.URL, "--project", "project-1", "secret", "request", "approve", requestID})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("execute secret request approve: %v", err)
+	}
+	if approved["secretId"] != secretID {
+		t.Fatalf("approve body secretId = %#v, want %q, the project secret the request names", approved["secretId"], secretID)
+	}
+}
+
+// A request whose name is no project secret's, one several share, or that
+// names none, is refused before anything is sent, saying to pass --secret:
+// the server's "secret ID is required" names a field the person never sees.
+func TestSecretRequestApproveAsksForSecretWhenTheRequestNamesNoProjectSecret(t *testing.T) {
+	const requestID = "request-1"
+	for _, tc := range []struct{ name, request, want string }{
+		{"unknown name", namedRequestJSON(requestID, "other", "use"), `names "other", which no project secret is named; pass --secret`},
+		{"shared name", namedRequestJSON(requestID, "shared", "use"), `names "shared", which more than one secret is named (secret-2, secret-3); pass --secret`},
+		{"no name", pendingRequestJSON(requestID, "use"), "names no secret; pass --secret"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/secret-requests/"+requestID:
+					_, _ = w.Write([]byte(tc.request))
+				case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/secrets":
+					_, _ = w.Write([]byte(requestSecretsJSON))
+				default:
+					t.Fatalf("unexpected request = %s %s", r.Method, r.URL.Path)
+				}
+			}))
+			t.Cleanup(server.Close)
+
+			cmd := NewRootCommand()
+			cmd.SetOut(&bytes.Buffer{})
+			cmd.SetErr(&bytes.Buffer{})
+			cmd.SetArgs([]string{"--server", server.URL, "--project", "project-1", "secret", "request", "approve", requestID})
+			err := cmd.Execute()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// requestSecretsJSON is a project's secrets: plainsecret alone, and two named
+// shared.
+const requestSecretsJSON = `{"secrets":[` +
+	`{"id":"secret-1","projectId":"project-1","name":"plainsecret","type":"token","maxBindingTTLSeconds":3600,"createdAt":"2026-06-17T00:00:00Z","updatedAt":"2026-06-17T00:00:01Z"},` +
+	`{"id":"secret-2","projectId":"project-1","name":"shared","type":"token","maxBindingTTLSeconds":3600,"createdAt":"2026-06-17T00:00:00Z","updatedAt":"2026-06-17T00:00:01Z"},` +
+	`{"id":"secret-3","projectId":"project-1","name":"shared","type":"token","maxBindingTTLSeconds":3600,"createdAt":"2026-06-17T00:00:00Z","updatedAt":"2026-06-17T00:00:01Z"}]}`
+
+// get previews a request with the secret approve would answer it with, and
+// with none where approve would refuse: the request still shows. --replaces
+// needs a secret to rebind to, and a pending request.
+func TestSecretRequestGetPreviewsNoSecretWhereApproveWouldRefuse(t *testing.T) {
+	const requestID = "request-1"
+	request := namedRequestJSON(requestID, "other", "use")
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/secret-requests/"+requestID:
+			_, _ = w.Write([]byte(request))
+		case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/secrets":
+			_, _ = w.Write([]byte(requestSecretsJSON))
+		case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/bound-secrets":
+			_, _ = w.Write([]byte(`{"boundSecrets":[]}`))
+		default:
+			t.Fatalf("unexpected request = %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	t.Cleanup(server.Close)
+	get := func(args ...string) (string, error) {
+		cmd := NewRootCommand()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&bytes.Buffer{})
+		cmd.SetArgs(append([]string{"--server", server.URL, "--project", "project-1", "secret", "request", "get", requestID}, args...))
+		err := cmd.Execute()
+		return out.String(), err
+	}
+
+	out, err := get()
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if !strings.Contains(out, "CREDENTIAL") || strings.Contains(out, "REPLACES") {
+		t.Fatalf("output = %q, want the request with no replacement preview", out)
+	}
+	if _, err := get("--replaces", "bind_1"); err == nil || !strings.Contains(err.Error(), `names "other", which no project secret is named; pass --secret`) {
+		t.Fatalf("get --replaces err = %v, want the request's own reason and --secret", err)
+	}
+	request = strings.Replace(request, `"status":"pending"`, `"status":"approved"`, 1)
+	if _, err := get("--replaces", "bind_1"); err == nil || !strings.Contains(err.Error(), "is already approved") {
+		t.Fatalf("get --replaces on an approved request err = %v, want it said to be answered", err)
+	}
+}
+
 // Said nothing about the lifetime, approve sends none: the server grants what
 // the agent asked for, else an hour, within the secret's limit — what the
-// window opens on. It reads the request first, and only that: which parts it
-// has decides what the answer must say (ADR 26-11-02-022 §4). --for still
-// says one.
+// window opens on. It reads the request first: which parts it has decides
+// what the answer must say (ADR 26-11-02-022 §4), and the secret it names
+// answers it. --for still says one.
 func TestSecretRequestApproveLeavesTheLifetimeToTheServer(t *testing.T) {
 	const (
 		requestID = "request-1"
@@ -754,7 +884,8 @@ func TestSecretRequestApproveLeavesTheLifetimeToTheServer(t *testing.T) {
 			}
 			_, _ = w.Write([]byte(`{"id":"` + requestID + `","projectId":"project-1","requestedBy":"agent:sbx-1","status":"approved","secretId":"` + secretID + `","createdAt":"2026-06-17T00:00:00Z","updatedAt":"2026-06-17T00:00:01Z"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/secret-requests/"+requestID:
-			_, _ = w.Write([]byte(pendingRequestJSON(requestID, "use")))
+			_, _ = w.Write([]byte(namedRequestJSON(requestID, "github", "use")))
+		case serveApproveSecretReads(w, r):
 		default:
 			t.Fatalf("approving made another request first: %s %s", r.Method, r.URL.Path)
 		}
@@ -1833,6 +1964,10 @@ func TestServerShutdownFallsBackToDefaultHTTPWhenSocketMissing(t *testing.T) {
 		if r.Method != http.MethodPost || r.URL.Path != "/shutdown" {
 			t.Fatalf("request = %s %s, want POST /shutdown", r.Method, r.URL.Path)
 		}
+		// The server logs this as why it stopped.
+		if reason := r.Header.Get(endpoint.ShutdownReasonHeader); !strings.HasPrefix(reason, "discobox admin server shutdown, from CLI ") {
+			t.Errorf("%s = %q, want it to name the admin command", endpoint.ShutdownReasonHeader, reason)
+		}
 		w.WriteHeader(http.StatusAccepted)
 	}))
 	t.Cleanup(server.Close)
@@ -2547,6 +2682,30 @@ func pendingRequestJSON(id string, parts ...string) string {
 		extra = strings.Join(fields, ",") + ","
 	}
 	return `{"id":"` + id + `","projectId":"project-1","requestedBy":"agent:sbx-1","sandboxId":"sbx-1","status":"pending","envName":"GH_TOKEN",` + extra + `"createdAt":"2026-06-17T00:00:00Z","updatedAt":"2026-06-17T00:00:01Z"}`
+}
+
+// namedRequestJSON is pendingRequestJSON for a request that names the
+// credential it asks for, the project secret approve answers it with.
+func namedRequestJSON(id, name string, parts ...string) string {
+	return strings.Replace(pendingRequestJSON(id, parts...), `"envName"`, `"name":"`+name+`","envName"`, 1)
+}
+
+// serveApproveSecretReads answers the reads approve makes before it sends,
+// when the request names its secret: the project's secrets, github alone as
+// sec_1github, and the asking discobox's bindings of it, none. It reports
+// whether r was one of them.
+func serveApproveSecretReads(w http.ResponseWriter, r *http.Request) bool {
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/secrets":
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"secrets":[` + bindTestSecretJSON + `]}`))
+	case r.Method == http.MethodGet && r.URL.Path == "/projects/project-1/secret-bindings":
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"secretBindings":[]}`))
+	default:
+		return false
+	}
+	return true
 }
 
 // usePart is the use part's decision in an approve body.

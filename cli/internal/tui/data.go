@@ -1295,6 +1295,12 @@ type RunRequest struct {
 	CPUVCPUs    float64
 	MemoryBytes int64
 
+	// Egress is `--egress-allow`, `--egress-deny-by-default` and
+	// `--egress-passthrough`: the new discobox's own egress level, set by the
+	// create; nil sets none. It is the run options' Egress rows, or
+	// `discobox run`'s own flags on the request the window was opened on.
+	Egress *Egress
+
 	// Name, Description and Tags are `--name`, `--description` and `--tag`:
 	// the discobox's first meta name, description and tags, recorded with it
 	// at create. Like Bind, the window offers no way to give them and
@@ -2578,6 +2584,13 @@ type DataSource interface {
 
 	// BindingHistory includes answered requests and direct grants, as immutable events.
 	BindingHistory(ctx context.Context, server, secretID string) ([]BindingDecision, error)
+
+	// GitHubLogin is the command that prints the token this machine's gh is
+	// logged in to github.com with, or nil when it is not: whether a request
+	// for GitHub can be answered with the gh login already here. A credential
+	// stored from it keeps the command as what renews it. Nothing it printed
+	// is kept.
+	GitHubLogin(ctx context.Context) []string
 
 	// HeldGrants are the grants that apply in one variable of a discobox
 	// now (ADR 26-11-03-329 §5): the binding that delivers it, whichever

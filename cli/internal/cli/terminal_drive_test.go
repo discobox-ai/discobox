@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -150,6 +151,149 @@ func TestParseWaitUntilRefusesAMisspelledKeyword(t *testing.T) {
 			t.Errorf("--until %s: err = %v, want it to suggest %q", tc.value, err, tc.want)
 		}
 	}
+}
+
+// capture on a discobox that is still starting says so: it has no screen yet,
+// and the server's answer for a box that has posted nothing — start it with
+// `discobox start` — is wrong for a box already starting.
+func TestCaptureOnAStartingDiscoboxSaysItIsStarting(t *testing.T) {
+	sandboxID := testSandboxID(t)
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/sandboxes/"+sandboxID):
+			_, _ = w.Write([]byte(`{"id":"` + sandboxID + `","displayName":"box","projectId":"project-1","createdByUserId":"user-1","config":{"name":"box","image":""},` +
+				`"runtime":{"state":"pending","runtimeState":"starting","displayState":"starting","desiredState":"present","generation":1,"observedGeneration":1},` +
+				`"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`))
+		case strings.HasSuffix(r.URL.Path, "/execs/primary/screen"):
+			// What the server answers from the inventory of a box that has
+			// posted none yet.
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":"discobox ` + sandboxID + ` is not running and has posted nothing to read. Reading it does not start it: start it with ` + "`discobox start " + sandboxID + "`" + `, and what it then posts is readable whether it is running or not"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"unexpected ` + r.Method + ` ` + r.URL.Path + `"}`))
+		}
+	}))
+	defer server.Close()
+	out, errOut := new(strings.Builder), new(strings.Builder)
+	cmd := NewRootCommand()
+	cmd.SetOut(out)
+	cmd.SetErr(errOut)
+	cmd.SetArgs([]string{"--server", server.URL, "--project", "project-1", "capture", sandboxID})
+	err := cmd.Execute()
+	said := errOut.String()
+	if err != nil {
+		said += err.Error()
+	}
+	if !strings.Contains(said, "still starting") || strings.Contains(said, "discobox start") || strings.Contains(said, "409") {
+		t.Fatalf("capture on a starting discobox: err = %v, stderr %q; want it to say the box is still starting, not a 409 telling to start it", err, errOut)
+	}
+}
+
+// A refused capture reads the box: whichever way the refusal came, a box
+// starting or being repaired is still starting (exit 124, not waited on), one
+// that failed says why, and any other refusal stands as the server gave it.
+func TestCaptureRefusedReadsTheDiscobox(t *testing.T) {
+	sandboxID := testSandboxID(t)
+	sandboxJSON := func(display, errorMessage string) string {
+		extra := ""
+		if errorMessage != "" {
+			extra = `,"errorMessage":` + jsonString(errorMessage)
+		}
+		return `{"id":"` + sandboxID + `","displayName":"box","projectId":"project-1","createdByUserId":"user-1","config":{"name":"box","image":""},` +
+			`"runtime":{"state":"pending","runtimeState":"stopped","displayState":"` + display + `","desiredState":"present","generation":1,"observedGeneration":1` + extra + `},` +
+			`"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`
+	}
+	// plainNotFound refuses the screen as the pool does a box it has not
+	// made: plain text, which the transport hands back as an error.
+	serve := func(display, errorMessage string, plainNotFound bool) (*httptest.Server, *atomic.Int32) {
+		screens := new(atomic.Int32)
+		return httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/sandboxes/"+sandboxID):
+				_, _ = w.Write([]byte(sandboxJSON(display, errorMessage)))
+			case strings.HasSuffix(r.URL.Path, "/execs/primary/screen"):
+				screens.Add(1)
+				if plainNotFound {
+					w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte("sandbox not found\n"))
+					return
+				}
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"error":"discobox is not running and has posted nothing to read. Reading it does not start it: start it with ` + "`discobox start " + sandboxID + "`" + `"}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":"unexpected ` + r.Method + ` ` + r.URL.Path + `"}`))
+			}
+		})), screens
+	}
+	capture := func(serverURL string) (string, string, error) {
+		out, errOut := new(strings.Builder), new(strings.Builder)
+		cmd := NewRootCommand()
+		cmd.SetOut(out)
+		cmd.SetErr(errOut)
+		cmd.SetArgs([]string{"--server", serverURL, "--project", "project-1", "capture", sandboxID})
+		err := cmd.Execute()
+		return out.String(), errOut.String(), err
+	}
+
+	for _, tc := range []struct {
+		name          string
+		display       string
+		plainNotFound bool
+		said          string
+	}{
+		{name: "starting, refused by the pool's plain 404", display: "starting", plainNotFound: true, said: "is still starting"},
+		{name: "repairing", display: "repairing", said: "is still repairing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, screens := serve(tc.display, "", tc.plainNotFound)
+			defer server.Close()
+			out, errOut, err := capture(server.URL)
+			var exit client.ExitError
+			if !errors.As(err, &exit) || exit.Code != 124 {
+				t.Fatalf("capture on a %s discobox: err = %v, want exit 124", tc.display, err)
+			}
+			if out != "" || !strings.Contains(errOut, tc.said) || strings.Contains(errOut, "not found") {
+				t.Fatalf("capture printed %q and %q, want nothing and %q", out, errOut, tc.said)
+			}
+			if n := screens.Load(); n != 1 {
+				t.Fatalf("capture read the screen %d times, want once: it does not wait", n)
+			}
+		})
+	}
+
+	t.Run("failed", func(t *testing.T) {
+		server, _ := serve("error", "feature node: install failed\n\u001b]52;c;cHduZWQ=\u0007", true)
+		defer server.Close()
+		_, _, err := capture(server.URL)
+		if err == nil || !strings.Contains(err.Error(), "discobox failed: feature node: install failed") || strings.ContainsAny(err.Error(), "\x1b\x07") {
+			t.Fatalf("capture on a failed discobox: err = %q, want its failure, escaped", err)
+		}
+	})
+
+	t.Run("stopped keeps the server's answer", func(t *testing.T) {
+		server, _ := serve("stopped", "", false)
+		defer server.Close()
+		_, _, err := capture(server.URL)
+		if err == nil || !strings.Contains(err.Error(), "409") || !strings.Contains(err.Error(), "discobox start") {
+			t.Fatalf("capture on a stopped discobox with nothing posted: err = %v, want the server's refusal telling to start it", err)
+		}
+	})
+
+	t.Run("no answer at all is not read as the box", func(t *testing.T) {
+		server, _ := serve("starting", "", false)
+		url := server.URL
+		server.Close()
+		_, _, err := capture(url)
+		var exit client.ExitError
+		if err == nil || errors.As(err, &exit) {
+			t.Fatalf("capture with the server gone: err = %v, want the transport's failure", err)
+		}
+	})
 }
 
 func TestParseWaitUntil(t *testing.T) {

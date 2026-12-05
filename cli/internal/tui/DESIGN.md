@@ -584,6 +584,7 @@ leaves it waiting when pressed on the approval itself.
 ```mermaid
 flowchart LR
   C[Credential approval] -->|New credential| N[Enter new credential] --> C
+  C -->|gh login| N
   C -->|Accept| D{Placement consent needed?}
   C -->|Deny| X((denied))
   D -->|No| A((approved))
@@ -599,6 +600,14 @@ flowchart LR
   name it from the held grant; another one rebinds it (below). Lifetime
   defaults to the requested duration or one hour. Presets and Custom edit it in place. A lifetime above the
   selected credential's limit disables Accept and explains the limit.
+- **The gh login.** A request whose every host is GitHub's
+  (`asksOnlyGitHub`: `github.com`, `api.github.com`, no pattern) also offers
+  a "gh login" row beside "New credential", when `DataSource.GitHubLogin`
+  finds gh logged in here (`github.LoginCommand` prints a token; it is not
+  asked for a refresh request): without it, that a gh login can answer was
+  nowhere on the card. It is the new-credential card filled in (the command,
+  a "GitHub (gh)" name), not a path of its own, and the cursor starts on it
+  when no saved credential fits.
 - **Existing bindings.** The card shows whether approving appends routes
   or replaces the box's rules for the credential across all variables.
   Binding losses, route diffs, and shortened lifetimes are shown before
@@ -629,6 +638,7 @@ flowchart LR
   `name-2`…; the card opens on the value, so its body then says the name asked
   for is taken and what this one will be named, before anything is stored), then
   "Paste a value" or "Output of a command" (`gh auth token` its example).
+  Pasting for a GitHub request says, under the value, which token to make.
   The sentinel row shows, dimmed, the format the value would be read as
   (`secretformat.Describe`), and Enter on it opens a card listing the syntax
   and every charset (`secretformat.Charsets`) with a live sample. A typed
@@ -3391,7 +3401,14 @@ there is more than one to choose, the server when
 `Session.Servers` has more than one, and what is brought in beside the source —
 `--no-project-skills` (Project skills, on unless turned off: the project's
 skills repositories, which the create copies in ahead of the rest, ADR
-26-10-14-894 §2), `--user-skills`, `--skills` and `-i`. The cursor opens in the list and Enter
+26-10-14-894 §2), `--user-skills`, `--skills` and `-i` — then the discobox's
+own egress level (`--egress-deny-by-default`, `--egress-allow`,
+`--egress-passthrough`), which the run options panel has too. A `discobox run`
+that leaves its source unsaid opens the card with those rows holding its own
+egress flags (`prefill`), and the rows are what the card's create sends
+(`optionSet.egress`); one that names its source is created as given, without
+the card. A value typed into an egress row is comma-separated, as the flag is
+(`option.commas`). The cursor opens in the list and Enter
 there creates, so a create that changes nothing is Enter twice. The settings
 open folded, as their rule and the chip strip's summary of what they are set to
 (the harness always, anything else only once chosen), with the command preview
@@ -3400,7 +3417,7 @@ press on the folded line, unfolds them for the rest of the card. Tab is the only
 way down into the settings and goes round (list → each setting → list); ↑↓ in
 the list stop at its ends, so they stay on the one thing most creates choose
 between. Enter on a setting creates too, except on a repeated row (skills,
-additional sources), where it asks for another value and the field returns to
+additional sources, the egress lists), where it asks for another value and the field returns to
 the card.
 
 - **The source answered is this one discobox's, not a filter.** `request` takes

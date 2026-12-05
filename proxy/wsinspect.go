@@ -359,7 +359,7 @@ func (i *messageInspector) forward(item *heldItem) error {
 		if !verdict.Allow {
 			return &wsframe.Error{Code: wsframe.ClosePolicyViolation, Reason: "route: " + refusalReason(verdict, nil)}
 		}
-		swapped, result, echoes := swapper.ApplyMessage(i.ctx, i.client.ID, i.upgrade.host, path, uses, retryUntil)
+		swapped, result := swapper.ApplyMessage(i.ctx, i.client.ID, i.upgrade.host, path, uses, retryUntil)
 		if len(result.Errors) > 0 {
 			return &wsframe.Error{Code: wsframe.CloseInternalError, Reason: "credential unavailable: " + strings.Join(result.Errors, "; ")}
 		}
@@ -393,7 +393,7 @@ func (i *messageInspector) forward(item *heldItem) error {
 			if swapped != nil {
 				// What the origin sends back may repeat the value: keep it
 				// out of the capture before the origin has it.
-				i.stream.stream.Redact(echoes)
+				i.stream.stream.Redact(result.Echoes)
 			}
 			err = i.sendLocked(wire)
 			i.writing.Unlock()

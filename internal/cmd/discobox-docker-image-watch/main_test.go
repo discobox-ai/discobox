@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/pkg/devimage"
 )
@@ -500,20 +502,47 @@ func TestReleaseImageClampsBundlesToTheWatchersEpoch(t *testing.T) {
 	}
 }
 
-// A host daemon on containerd's image store exports bundles itself, through
-// its own runtime, and one on the classic store needs the docker-container
-// builder: only the first is read as containerd's.
-func TestContainerdImageStoreReadsTheDriverStatus(t *testing.T) {
-	for status, want := range map[string]bool{
-		`[["driver-type","io.containerd.snapshotter.v1"]]`:                                true,
-		`[["Backing Filesystem","extfs"],["driver-type","io.containerd.snapshotter.v1"]]`: true,
-		`[["Backing Filesystem","extfs"],["Supports d_type","true"]]`:                     false,
-		`null`:     false,
-		`not json`: false,
-	} {
-		if got := containerdImageStore([]byte(status)); got != want {
-			t.Errorf("containerdImageStore(%s) = %v, want %v", status, got, want)
+// Every local buildx build in the Taskfile takes buildx:local-builder's
+// choice, and has buildx:builder prepare it, as the watcher's bundle exports
+// do: a build on the docker-container
+// builder where the daemon's own would do has no way out of a box. Only the
+// release's emulated fallbacks, where depot is missing, build on it directly.
+func TestTaskfileLocalBuildsTakeTheLocalBuilder(t *testing.T) {
+	root, err := findRepoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(root, "Taskfile.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var taskfile struct {
+		Tasks map[string]yaml.Node `yaml:"tasks"`
+	}
+	if err := yaml.Unmarshal(data, &taskfile); err != nil {
+		t.Fatal(err)
+	}
+	fallbacks := map[string]bool{"release:image": true, "vm:push": true}
+	local := 0
+	for name, node := range taskfile.Tasks {
+		body, err := yaml.Marshal(&node)
+		if err != nil {
+			t.Fatal(err)
 		}
+		task := string(body)
+		if !strings.Contains(task, "docker buildx build") || fallbacks[name] {
+			continue
+		}
+		local++
+		chosen := strings.Contains(task, "sh: go tool task --silent buildx:local-builder") &&
+			strings.Count(task, "--builder ") == strings.Count(task, "--builder {{.BUILDER}}")
+		prepared := strings.Contains(task, "task: buildx:builder") && strings.Contains(task, "BUILDX_BUILDER: '{{.BUILDER}}'")
+		if !chosen || !prepared {
+			t.Errorf("Taskfile.yml's %s builds with buildx but not on buildx:local-builder's choice, prepared by buildx:builder", name)
+		}
+	}
+	if local == 0 {
+		t.Fatal("found no local buildx build in Taskfile.yml")
 	}
 }
 
