@@ -20,6 +20,12 @@
     shared only with its pool's machine; and the pool's machine is on that
     network and no other", as something discobox asks for. It becomes boxd's
     way of meeting §2. §4's provisioning key and its stated costs stand.
+- **Supersedes**
+  [26-12-01-178](26-12-01-178-a-sandbox-reaches-no-peer-each-docker-sandbox-gets-a-network-shared-only-with-its-pool-and-the-pools-proxy-refuses-its-sandboxes.md)
+  (accepted, never implemented): its rule that a sandbox reaches no peer
+  and nothing but its pool is §2's guarantees 2 and 4. Docker pools move
+  onto disco-vm's `docker` driver (#487), which holds them in its own way,
+  as every driver does; discobox makes no network for it.
 - **Relates to**:
   - [26-10-29-481](26-10-29-481-a-machine-sandbox-and-its-pool-reach-each-other-at-their-private-urls-over-tls-the-pools-ca-issues.md)
     §§2–4 (the hop's forms, and refusing a pool before its first report);
