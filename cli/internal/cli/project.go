@@ -22,7 +22,9 @@ type projectCreateOptions struct {
 }
 
 func (a *App) newProjectCommand() *cobra.Command {
-	cmd := &cobra.Command{Use: "project", Aliases: []string{"projects"}, Short: "Manage projects"}
+	// Its arguments name the project it acts on: the global --project scopes
+	// nothing here, so its help does not offer it.
+	cmd := &cobra.Command{Use: "project", Aliases: []string{"projects"}, Short: "Manage projects", Annotations: map[string]string{ignoresGlobalFlagsAnnotation: "project"}}
 	cmd.AddCommand(a.newProjectListCommand())
 	cmd.AddCommand(a.newProjectGetCommand())
 	cmd.AddCommand(a.newProjectCreateCommand())
