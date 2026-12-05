@@ -450,10 +450,12 @@ func (UnimplementedHandler) RestartSandboxService(ctx context.Context, params Re
 // Tells the sandbox its pool has just thawed it from a suspend. Nothing booted, so the sandbox moves
 // the wakes now due, and the notes kept for the next start, into ~/.discobox/wake/.done/ as a boot
 // does, and the wake that brought it back is not returned again by its next power-down's
-// confirmation. Only a token carrying the pool-only autostop scope may call it.
+// confirmation. A wake is due by the sandbox's own clock, or by wakeAt when the body names the wake
+// the thaw's start was made for, whichever is later, so a pool whose clock runs behind the control
+// plane's still sets that wake aside. Only a token carrying the pool-only autostop scope may call it.
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/autostop/resumed
-func (UnimplementedHandler) ResumeSandboxAutostop(ctx context.Context, params ResumeSandboxAutostopParams) (r *SandboxAutostopResumption, _ error) {
+func (UnimplementedHandler) ResumeSandboxAutostop(ctx context.Context, req OptSandboxAutostopResumeRequest, params ResumeSandboxAutostopParams) (r *SandboxAutostopResumption, _ error) {
 	return r, ht.ErrNotImplemented
 }
 
@@ -564,6 +566,21 @@ func (UnimplementedHandler) WaitSandboxAgentStatus(ctx context.Context, params W
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/execs/{execId}/wait
 func (UnimplementedHandler) WaitSandboxExec(ctx context.Context, req *SandboxExecWaitBody, params WaitSandboxExecParams) (r *SandboxExecWaitResult, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
+// WokenSandboxAutostop implements woken-sandbox-autostop operation.
+//
+// Tells the sandbox that the start which just booted it was made for the wake at wakeAt, as the
+// control plane judged it due. The boot set aside only the wakes due by the sandbox's own clock;
+// every wake still pending that is due by wakeAt is taken now, so a clock running behind the control
+// plane's does not leave it to undo the next sleep. Taken before the primary terminal launched, the
+// wakes go into ~/.discobox/wake/.done/ and the launch carries them in DISCOBOX_WAKE; taken after,
+// they go into ~/.discobox/wake/.next/ as notes for the next start. Only a token carrying the
+// pool-only autostop scope may call it.
+//
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/autostop/woken
+func (UnimplementedHandler) WokenSandboxAutostop(ctx context.Context, req *SandboxAutostopWakeRequest, params WokenSandboxAutostopParams) (r *SandboxAutostopWaking, _ error) {
 	return r, ht.ErrNotImplemented
 }
 

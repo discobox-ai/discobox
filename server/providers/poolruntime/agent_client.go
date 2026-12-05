@@ -70,6 +70,11 @@ type poolAgentClient struct {
 	// 26-12-03-730): any other is sent none, since its decoder refuses a
 	// field it does not know.
 	takesSecretMetadata bool
+	// takesWakeAt is whether it declared it takes a scheduled wake's start
+	// with the wake's time (model.Pool.WakeStarts, ADR 26-12-05-903 §1): any
+	// other is sent the start without it, since its decoder refuses a field
+	// it does not know.
+	takesWakeAt bool
 }
 
 // routeBlocks is which of a route's place blocks a pool's agent declared it
@@ -93,7 +98,7 @@ func routeBlocksOf(pool *model.Pool) routeBlocks {
 // newPoolAgentClient is a client of one pool's agent over lease, speaking
 // what that agent last declared it takes.
 func newPoolAgentClient(pool *model.Pool, issuer poolAgentTokenIssuer, lease *transport.HTTPClientLease) *poolAgentClient {
-	return &poolAgentClient{poolID: pool.ID, tokenIssuer: issuer, lease: lease, holdsGrants: pool.SentinelGrants, holdsGenerations: pool.SentinelGenerations, takes: routeBlocksOf(pool), takesDefaultBranch: pool.SourceDefaultBranch, takesListAge: pool.PoolSyncListAge, takesSecretMetadata: pool.SecretMetadata}
+	return &poolAgentClient{poolID: pool.ID, tokenIssuer: issuer, lease: lease, holdsGrants: pool.SentinelGrants, holdsGenerations: pool.SentinelGenerations, takes: routeBlocksOf(pool), takesDefaultBranch: pool.SourceDefaultBranch, takesListAge: pool.PoolSyncListAge, takesSecretMetadata: pool.SecretMetadata, takesWakeAt: pool.WakeStarts}
 }
 
 type poolAgentTokenIssuer interface {
@@ -626,6 +631,9 @@ func (p *poolAgentClient) Start(ctx context.Context, ref sandbox.SandboxRef, sta
 		}
 		request := &poolapimodel.PoolSandboxOperationRequest{}
 		request.StartEpoch.SetTo(*ref.StartEpoch)
+		if ref.WakeAt != nil && p.takesWakeAt {
+			request.WakeAt.SetTo(ref.WakeAt.UTC())
+		}
 		_, err := client.PoolStartAdmittedSandbox(ctx, request, poolclient.PoolStartAdmittedSandboxParams{ProjectId: ref.ProjectID, PoolId: p.poolID, SandboxId: ref.SandboxID})
 		var unexpected *unexpectedPoolAgentResponse
 		if errors.As(err, &unexpected) && unexpected.StatusCode == http.StatusNotFound {

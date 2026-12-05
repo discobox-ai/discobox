@@ -418,7 +418,9 @@ git source's `defaultBranch` (`sourceDefaultBranch`, `Pool.SourceDefaultBranch`,
 age (`poolSyncListAge`, `Pool.PoolSyncListAge`, #1643), without which it is sent
 the bare pool set, and whether it takes each secret-bound variable's recorded
 scopes and plan (`secretMetadata`, `Pool.SecretMetadata`, ADR 26-12-03-730),
-without which its sandboxes are sent none. These are `store.AgentDeclarations`.
+without which its sandboxes are sent none. It also declares whether a scheduled wake
+start can carry its wake time (`wakeStarts`, `Pool.WakeStarts`, ADR 26-12-05-903).
+These are `store.AgentDeclarations`.
 A change of `secretMetadata` sends the sentinels again. An agent
 from before any of them sends none, recorded as false. A
 report that changes a sentinel declaration marks every present sandbox on the pool for sentinel

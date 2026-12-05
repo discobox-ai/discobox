@@ -62341,6 +62341,12 @@ func (s *UpdatePoolStatusBody) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.WakeStarts.Set {
+			e.FieldStart("wakeStarts")
+			s.WakeStarts.Encode(e)
+		}
+	}
+	{
 		if s.SentinelGenerations.Set {
 			e.FieldStart("sentinelGenerations")
 			s.SentinelGenerations.Encode(e)
@@ -62366,7 +62372,7 @@ func (s *UpdatePoolStatusBody) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfUpdatePoolStatusBody = [20]string{
+var jsonFieldsNameOfUpdatePoolStatusBody = [21]string{
 	0:  "$schema",
 	1:  "availableCpuVcpus",
 	2:  "availableMemoryBytes",
@@ -62383,10 +62389,11 @@ var jsonFieldsNameOfUpdatePoolStatusBody = [20]string{
 	13: "sentinelWebSocket",
 	14: "sentinelFormPlaces",
 	15: "secretMetadata",
-	16: "sentinelGenerations",
-	17: "sentinelGrants",
-	18: "sourceDefaultBranch",
-	19: "poolSyncListAge",
+	16: "wakeStarts",
+	17: "sentinelGenerations",
+	18: "sentinelGrants",
+	19: "sourceDefaultBranch",
+	20: "poolSyncListAge",
 }
 
 // Decode decodes UpdatePoolStatusBody from json.
@@ -62577,6 +62584,16 @@ func (s *UpdatePoolStatusBody) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"secretMetadata\"")
+			}
+		case "wakeStarts":
+			if err := func() error {
+				s.WakeStarts.Reset()
+				if err := s.WakeStarts.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"wakeStarts\"")
 			}
 		case "sentinelGenerations":
 			if err := func() error {

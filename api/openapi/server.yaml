@@ -7270,6 +7270,9 @@ components:
                 secretMetadata:
                     description: "The agent takes each secret-bound variable's recorded scopes and plan as secretMetadata, and hands them to a sandbox whose agent takes them. Declared on every report; an agent from before it sends none, and is sent none."
                     type: boolean
+                wakeStarts:
+                    description: "The agent takes a scheduled wake's start with the wake's time (wakeAt), and tells the sandbox it boots or thaws which wake the start was for. Declared on every report; an agent from before sends none, and is sent no wakeAt, which its decoder would refuse."
+                    type: boolean
                 sentinelGenerations:
                     description: "The agent takes each sentinel's value generation as sentinelGenerations, and its proxy drops a value it holds of another (#1022). Declared on every report; an agent from before generations sends none, and is sent none."
                     type: boolean

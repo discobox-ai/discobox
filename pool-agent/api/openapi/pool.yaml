@@ -1831,6 +1831,10 @@ components:
                     description: Admission epoch of an explicit start, or the wake epoch of a scheduled wake. The pool validates it with the control plane under its power lock before executing; omitted for actions.
                     type: integer
                     format: int64
+                wakeAt:
+                    description: The time of the wake a scheduled wake's start was made for, as the control plane judged it due. When the start boots or thaws the sandbox, the pool tells the sandbox, which sets aside every wake due by it whatever its own clock says. Sent only to an agent that declared wakeStarts; omitted for every other start.
+                    type: string
+                    format: date-time
                 force:
                     type: boolean
             type: object
