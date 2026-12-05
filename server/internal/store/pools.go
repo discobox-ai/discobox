@@ -304,6 +304,7 @@ func (s *Store) UpdatePoolStatus(ctx context.Context, poolID string, hosts platf
 		stored.SentinelWebSocket = takes.WebSocket
 		stored.SentinelFormPlaces = takes.FormPlaces
 		stored.SourceDefaultBranch = takes.SourceDefaultBranch
+		stored.WakeStarts = takes.WakeStarts
 		stored.Ready = ready
 		// A pool whose agent does not declare the OS the pool names takes no
 		// sandbox until it does (ADR 26-11-11-963 §1).
@@ -352,6 +353,10 @@ type AgentDeclarations struct {
 	// SourceDefaultBranch: it takes a git source's defaultBranch (#245). It
 	// is read when a sandbox is created, so a change of it resends nothing.
 	SourceDefaultBranch bool
+	// WakeStarts: it takes a scheduled wake's start with the wake's time
+	// (ADR 26-12-05-903 §1). It is read when a wake is sent, so a change of
+	// it resends nothing.
+	WakeStarts bool
 }
 
 // sentinelShapeChanged reports whether the agent now takes its sandboxes'

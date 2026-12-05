@@ -6916,6 +6916,9 @@ components:
                 sentinelFormPlaces:
                     description: "The agent takes a sentinel route's body places that name a form field (form:NAME), and its proxy swaps a sentinel at the URL-encoded form fields they name. Declared on every report; an agent from before form places sends none, and is sent its body routes without them."
                     type: boolean
+                wakeStarts:
+                    description: "The agent takes a scheduled wake's start with the wake's time (wakeAt), and tells the sandbox it boots or thaws which wake the start was for. Declared on every report; an agent from before sends none, and is sent no wakeAt, which its decoder would refuse."
+                    type: boolean
                 sentinelGenerations:
                     description: "The agent takes each sentinel's value generation as sentinelGenerations, and its proxy drops a value it holds of another (#1022). Declared on every report; an agent from before generations sends none, and is sent none."
                     type: boolean

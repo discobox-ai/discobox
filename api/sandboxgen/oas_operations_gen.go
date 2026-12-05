@@ -57,5 +57,6 @@ const (
 	UpdateSandboxAgentMetaOperation             OperationName = "UpdateSandboxAgentMeta"
 	WaitSandboxAgentStatusOperation             OperationName = "WaitSandboxAgentStatus"
 	WaitSandboxExecOperation                    OperationName = "WaitSandboxExec"
+	WokenSandboxAutostopOperation               OperationName = "WokenSandboxAutostop"
 	WriteSandboxFileOperation                   OperationName = "WriteSandboxFile"
 )

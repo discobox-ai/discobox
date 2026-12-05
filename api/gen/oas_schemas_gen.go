@@ -35733,6 +35733,10 @@ type UpdatePoolStatusBody struct {
 	// swaps a sentinel at the URL-encoded form fields they name. Declared on every report; an agent from
 	// before form places sends none, and is sent its body routes without them.
 	SentinelFormPlaces OptBool `json:"sentinelFormPlaces"`
+	// The agent takes a scheduled wake's start with the wake's time (wakeAt), and tells the sandbox it
+	// boots or thaws which wake the start was for. Declared on every report; an agent from before sends
+	// none, and is sent no wakeAt, which its decoder would refuse.
+	WakeStarts OptBool `json:"wakeStarts"`
 	// The agent takes each sentinel's value generation as sentinelGenerations, and its proxy drops a
 	// value it holds of another (#1022). Declared on every report; an agent from before generations
 	// sends none, and is sent none.
@@ -35814,6 +35818,11 @@ func (s *UpdatePoolStatusBody) GetSentinelWebSocket() OptBool {
 // GetSentinelFormPlaces returns the value of SentinelFormPlaces.
 func (s *UpdatePoolStatusBody) GetSentinelFormPlaces() OptBool {
 	return s.SentinelFormPlaces
+}
+
+// GetWakeStarts returns the value of WakeStarts.
+func (s *UpdatePoolStatusBody) GetWakeStarts() OptBool {
+	return s.WakeStarts
 }
 
 // GetSentinelGenerations returns the value of SentinelGenerations.
@@ -35899,6 +35908,11 @@ func (s *UpdatePoolStatusBody) SetSentinelWebSocket(val OptBool) {
 // SetSentinelFormPlaces sets the value of SentinelFormPlaces.
 func (s *UpdatePoolStatusBody) SetSentinelFormPlaces(val OptBool) {
 	s.SentinelFormPlaces = val
+}
+
+// SetWakeStarts sets the value of WakeStarts.
+func (s *UpdatePoolStatusBody) SetWakeStarts(val OptBool) {
+	s.WakeStarts = val
 }
 
 // SetSentinelGenerations sets the value of SentinelGenerations.
