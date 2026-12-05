@@ -1079,6 +1079,9 @@ components:
                     description: The revision of the runtime-config document the sandbox has applied (ADR 0126 §3). Absent while it has applied none.
                     format: int64
                     type: integer
+                secretMetadata:
+                    description: Always true from a sandbox agent that takes secret metadata (ADR 26-12-03-730). The pool sends a runtime-config document's secretMetadata only to a sandbox that says so.
+                    type: boolean
                 sessions:
                     description: Terminal sessions only, live and ended alike - every terminal a record still exists for, typically just the primary. One-shot execs are not sessions and never appear.
                     items:
@@ -1699,6 +1702,11 @@ components:
                         type: string
                     description: The sandbox's secret-bound environment, env name to sentinel. Sentinels only; a resolved value never reaches a sandbox.
                     type: object
+                secretMetadata:
+                    additionalProperties:
+                        $ref: '#/components/schemas/SandboxSecretMetadata'
+                    description: Per secret-bound variable, what its credential was recorded to be - its scopes and plan, never the credential (ADR 26-12-03-730). A variable whose secret records neither is absent. Sent only to a sandbox whose status advertised secretMetadata, because an older agent refuses the whole document over a field it does not know.
+                    type: object
                 sources:
                     items:
                         $ref: '#/components/schemas/SandboxRuntimeConfigSource'
@@ -1799,6 +1807,19 @@ components:
                     type: string
             required:
                 - slug
+            type: object
+        SandboxSecretMetadata:
+            additionalProperties: false
+            description: What a bound credential was recorded to be, without being it. The Go type is sandboxconfig.SecretMetadata.
+            properties:
+                scopes:
+                    description: What the grant may do, as recorded with the credential.
+                    items:
+                        type: string
+                    type: array
+                subscriptionType:
+                    description: The plan or account kind the grant belongs to.
+                    type: string
             type: object
         SandboxService:
             additionalProperties: false

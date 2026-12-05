@@ -36091,6 +36091,10 @@ type UpdatePoolStatusBody struct {
 	// swaps a sentinel at the URL-encoded form fields they name. Declared on every report; an agent from
 	// before form places sends none, and is sent its body routes without them.
 	SentinelFormPlaces OptBool `json:"sentinelFormPlaces"`
+	// The agent takes each secret-bound variable's recorded scopes and plan as secretMetadata, and hands
+	// them to a sandbox whose agent takes them. Declared on every report; an agent from before it sends
+	// none, and is sent none.
+	SecretMetadata OptBool `json:"secretMetadata"`
 	// The agent takes each sentinel's value generation as sentinelGenerations, and its proxy drops a
 	// value it holds of another (#1022). Declared on every report; an agent from before generations
 	// sends none, and is sent none.
@@ -36176,6 +36180,11 @@ func (s *UpdatePoolStatusBody) GetSentinelWebSocket() OptBool {
 // GetSentinelFormPlaces returns the value of SentinelFormPlaces.
 func (s *UpdatePoolStatusBody) GetSentinelFormPlaces() OptBool {
 	return s.SentinelFormPlaces
+}
+
+// GetSecretMetadata returns the value of SecretMetadata.
+func (s *UpdatePoolStatusBody) GetSecretMetadata() OptBool {
+	return s.SecretMetadata
 }
 
 // GetSentinelGenerations returns the value of SentinelGenerations.
@@ -36266,6 +36275,11 @@ func (s *UpdatePoolStatusBody) SetSentinelWebSocket(val OptBool) {
 // SetSentinelFormPlaces sets the value of SentinelFormPlaces.
 func (s *UpdatePoolStatusBody) SetSentinelFormPlaces(val OptBool) {
 	s.SentinelFormPlaces = val
+}
+
+// SetSecretMetadata sets the value of SecretMetadata.
+func (s *UpdatePoolStatusBody) SetSecretMetadata(val OptBool) {
+	s.SecretMetadata = val
 }
 
 // SetSentinelGenerations sets the value of SentinelGenerations.

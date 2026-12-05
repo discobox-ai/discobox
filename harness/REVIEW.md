@@ -41,3 +41,13 @@ These apply to every harness; a harness's own pitfalls are in its
   never sent. Check the vendor CLI's no-session behaviour when adding or
   changing a harness's resume, and record it in that harness's own
   `harness/<id>/DESIGN.md`, as each built-in's is.
+- A credential file a launcher writes itself (Claude Code's `init` for a
+  bound `CLAUDE_CODE_OAUTH_TOKEN`, ADR 26-12-03-730) is not a delivered
+  document. The agent's restore loop never repairs it, and the installer
+  skips a path where a file already exists. So a launcher-written file with
+  the current sentinel hides a document the installer skipped (capture
+  watcher failed) or one bound later under the same sentinel. Such a writer
+  rewrites only a file it can prove is its own (absent, a known old alias, or
+  the digest it recorded), and a change to it must keep that rule.
+  Claude Code also needs `scopes` beside a file-read token, or it answers
+  "Not logged in".

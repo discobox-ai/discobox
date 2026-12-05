@@ -949,6 +949,10 @@ func (r *sandboxCore) stageSandbox(ctx context.Context, sandboxID string, req *w
 	// with where its origin is, which the sandbox clones it from; it stays
 	// undelivered until settling has read its project layer.
 	secretEnv, _ := req.SecretEnv.Get()
+	secretMetadata, _ := req.SecretMetadata.Get()
+	if err := r.recordSecretMetadata(sandboxID, secretMetadata); err != nil {
+		return nil, err
+	}
 	if err := r.recordRuntimeConfig(sandboxID, func(doc *sandboxconfig.RuntimeConfig) {
 		doc.SecretEnv = cloneStringMap(secretEnv)
 		doc.Sources = r.runtimeSources(sandboxID, sandboxSources(r.paths, req), doc.Sources)
@@ -1843,7 +1847,12 @@ func (r *sandboxCore) UpdateSandbox(ctx context.Context, sandboxID string, req *
 			// Newly bound secrets, or a rotated sentinel, reach the sandbox in
 			// its runtime-config document: delivered now to a sandbox that is
 			// up, and at its next start to one that is not.
-			if err := r.updateSandboxSecretEnv(ctx, sandboxID, cloneStringMap(secretEnv)); err != nil {
+			// Left out, it is kept: a control plane from before it sends none.
+			secretMetadata, sent := req.SecretMetadata.Get()
+			if !sent {
+				secretMetadata = nil
+			}
+			if err := r.updateSandboxSecretEnv(ctx, sandboxID, cloneStringMap(secretEnv), secretMetadata, sent); err != nil {
 				return nil, err
 			}
 		}
@@ -1852,14 +1861,15 @@ func (r *sandboxCore) UpdateSandbox(ctx context.Context, sandboxID string, req *
 }
 
 // updateSandboxSecretEnv replaces the sandbox's secret environment in its
-// runtime-config document and delivers it when the sandbox is running.
+// runtime-config document, and the secret metadata the document carries for
+// an agent that takes it, and delivers it when the sandbox is running.
 //
 // It holds the sandbox's power lock, so it is ordered against a delete or an
 // archive rather than racing it, and a boot that a start under way began has
 // already delivered by the time it runs. A sandbox with no container — archived,
 // or between containers — is left alone: the create that gives it one sends its
 // whole secret set.
-func (r *sandboxCore) updateSandboxSecretEnv(ctx context.Context, sandboxID string, secretEnv map[string]string) error {
+func (r *sandboxCore) updateSandboxSecretEnv(ctx context.Context, sandboxID string, secretEnv map[string]string, secretMetadata map[string]workerapimodel.SecretMetadata, metadataSent bool) error {
 	unlock, err := r.lockPower(ctx, sandboxID)
 	if err != nil {
 		return err
@@ -1875,6 +1885,11 @@ func (r *sandboxCore) updateSandboxSecretEnv(ctx context.Context, sandboxID stri
 	}
 	if err := r.publishCredentialEnvironment(sandboxID, secretEnv); err != nil {
 		return err
+	}
+	if metadataSent {
+		if err := r.recordSecretMetadata(sandboxID, secretMetadata); err != nil {
+			return err
+		}
 	}
 	if sb.Status != StatusRunning {
 		// The next start delivers what is recorded.

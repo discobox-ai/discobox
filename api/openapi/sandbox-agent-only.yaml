@@ -1089,6 +1089,9 @@ components:
                 rawSecrets:
                     description: "Always true from a sandbox agent that takes raw secrets (ADR 26-10-27-840). The pool sends a runtime-config document's rawSecrets only to a sandbox that says so."
                     type: boolean
+                secretMetadata:
+                    description: "Always true from a sandbox agent that takes secret metadata (ADR 26-12-03-730). The pool sends a runtime-config document's secretMetadata only to a sandbox that says so."
+                    type: boolean
                 sources:
                     items:
                         $ref: '#/components/schemas/SandboxAgentGitSourceStatus'
@@ -1214,6 +1217,19 @@ components:
             required:
                 - sources
             type: object
+        SandboxSecretMetadata:
+            additionalProperties: false
+            description: What a bound credential was recorded to be, without being it. The Go type is sandboxconfig.SecretMetadata.
+            properties:
+                scopes:
+                    description: What the grant may do, as recorded with the credential.
+                    items:
+                        type: string
+                    type: array
+                subscriptionType:
+                    description: The plan or account kind the grant belongs to.
+                    type: string
+            type: object
         SandboxSourceProjectLayer:
             additionalProperties: false
             description: A materialized source's project layer, its settings file in its working tree (.discobox/settings.json, or .discobox/project.json in a repository without one), as the sandbox read it.
@@ -1242,6 +1258,11 @@ components:
                             - env
                             - file
                         type: string
+                    type: object
+                secretMetadata:
+                    additionalProperties:
+                        $ref: '#/components/schemas/SandboxSecretMetadata'
+                    description: "Per secret-bound variable, what its credential was recorded to be - its scopes and plan, never the credential (ADR 26-12-03-730). A variable whose secret records neither is absent. Sent only to a sandbox whose status advertised secretMetadata, because an older agent refuses the whole document over a field it does not know."
                     type: object
                 revision:
                     description: Orders documents, from 1. A sandbox applies a newer revision than it holds and ignores an older one. A newer document under a revision below 1 is refused as invalid (422) - the sandbox validates it, not the schema, so every invalid document is answered alike.

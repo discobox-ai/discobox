@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretformat"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/server/internal/model"
@@ -240,6 +241,44 @@ func (s *Store) SentinelGenerations(ctx context.Context, projectID string, assig
 		}
 		if secret != nil {
 			out[assignment.Sentinel] = secret.ValueGeneration()
+		}
+	}
+	return out, nil
+}
+
+// SecretMetadata is, per secret-bound variable, what its secret's value
+// records it to be: its scopes and plan (ADR 26-12-03-730). Raw bindings are
+// never delivered into the sandbox, so they have none; nor has a variable
+// whose secret records neither, or is gone. A value that cannot be opened is
+// left out rather than failing the delivery, as describing a secret does: the
+// metadata is advice to the harness, and the sentinel works without it.
+func (s *Store) SecretMetadata(ctx context.Context, projectID string, assignments []model.SandboxSecret) (map[string]sandboxconfig.SecretMetadata, error) {
+	out := map[string]sandboxconfig.SecretMetadata{}
+	secrets := map[string]*model.Secret{}
+	for _, assignment := range assignments {
+		if assignment.Raw != "" {
+			continue
+		}
+		secret, ok := secrets[assignment.SecretID]
+		if !ok {
+			var err error
+			secret, err = s.GetSecret(ctx, projectID, assignment.SecretID)
+			if errors.Is(err, ErrNotFound) {
+				secret = nil
+			} else if err != nil {
+				return nil, err
+			}
+			secrets[assignment.SecretID] = secret
+		}
+		if secret == nil {
+			continue
+		}
+		value, err := s.OpenSecretValue(ctx, secret)
+		if err != nil || value == nil {
+			continue
+		}
+		if len(value.Scopes) > 0 || value.SubscriptionType != "" {
+			out[assignment.EnvName] = sandboxconfig.SecretMetadata{Scopes: value.Scopes, SubscriptionType: value.SubscriptionType}
 		}
 	}
 	return out, nil

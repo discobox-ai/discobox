@@ -586,6 +586,19 @@ components:
                 - envName
                 - delivery
             type: object
+        SecretMetadata:
+            additionalProperties: false
+            description: What a bound credential was recorded to be, without being it (ADR 26-12-03-730).
+            properties:
+                scopes:
+                    description: What the grant may do, as recorded with the credential.
+                    items:
+                        type: string
+                    type: array
+                subscriptionType:
+                    description: The plan or account kind the grant belongs to.
+                    type: string
+            type: object
         SentinelGrant:
             additionalProperties: false
             description: One binding's say over a sentinel - its route lists, every one of which a request must pass, and when it lapses. Grants are never merged into one list, so a blocked route refuses only within its own grant.
@@ -1162,6 +1175,12 @@ components:
                 size:
                     $ref: '#/components/schemas/SandboxSize'
                     description: The sandbox's size, resolved by the control plane from the sandbox's own and its pool's (ADR 26-11-23-445 §2), which the pool applies as it is and records in the sandbox's tree, so a machine or container made again for it later gets the same. Absent when it has none, which leaves its box to the runtime's default.
+                secretMetadata:
+                    description: Per secret-bound variable, what its credential was recorded to be - its scopes and plan, never the credential (ADR 26-12-03-730). A variable whose secret records neither is absent.
+                    additionalProperties:
+                        $ref: '#/components/schemas/SecretMetadata'
+                    nullable: true
+                    type: object
             required:
             - sandboxId
             - config
@@ -1854,6 +1873,12 @@ components:
                     description: Replacement secret-bound environment variable name to sentinel placeholder map for a running sandbox.
                     additionalProperties:
                         type: string
+                    nullable: true
+                    type: object
+                secretMetadata:
+                    description: Replacement per-variable secret metadata (ADR 26-12-03-730), sent with secretEnv to an agent that declared secretMetadata. An empty map clears it; left out, the sandbox keeps what it was last sent.
+                    additionalProperties:
+                        $ref: '#/components/schemas/SecretMetadata'
                     nullable: true
                     type: object
             type: object

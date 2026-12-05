@@ -512,6 +512,7 @@ func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.R
 			PoolSyncListAge:      true,
 			SentinelWebSocket:    true,
 			SentinelFormPlaces:   true,
+			SecretMetadata:       true,
 			FirstReport:          first,
 			Ready:                true,
 			Schedulable:          status.schedulable && !hostFailed,

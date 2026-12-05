@@ -166,6 +166,9 @@ func (r *sandboxCore) decideRuntimeConfig(sandboxID string, change func(*sandbox
 	if next.RawSecrets, err = r.rawSecretsOf(sandboxID, recorded); err != nil {
 		return sandboxconfig.RuntimeConfig{}, err
 	}
+	if next.SecretMetadata, err = r.secretMetadataOf(sandboxID, recorded); err != nil {
+		return sandboxconfig.RuntimeConfig{}, err
+	}
 	if r.sandboxIdleTimeout > 0 {
 		next.Agent.IdleTimeout = r.sandboxIdleTimeout.String()
 	}
@@ -233,6 +236,9 @@ type Advertised struct {
 	// RawSecrets: it takes the names of its raw secrets, and asks the pool
 	// for their values (ADR 26-10-27-840).
 	RawSecrets bool
+	// SecretMetadata: it takes each secret-bound variable's recorded scopes
+	// and plan (ADR 26-12-03-730).
+	SecretMetadata bool
 }
 
 // rawSecretsOf is the document's raw secrets, variable to delivery: the raw
@@ -303,6 +309,7 @@ func (r *sandboxCore) deliverRuntimeConfig(ctx context.Context, sandboxID string
 func (r *sandboxCore) ConvergeRuntimeConfig(ctx context.Context, sandboxID string, applied int64, advertised Advertised) error {
 	r.powerHandover.Store(sandboxID, advertised.ControlPlanePower)
 	r.rawSecretsTaken.Store(sandboxID, advertised.RawSecrets)
+	r.secretMetadataTaken.Store(sandboxID, advertised.SecretMetadata)
 	unlock, locked, err := r.tryLockPower(sandboxID)
 	if err != nil || !locked {
 		return err

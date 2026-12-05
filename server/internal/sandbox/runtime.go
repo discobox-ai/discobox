@@ -257,6 +257,10 @@ type CreateOptions struct {
 	// change (rotation, grant approval, OAuth refresh) without touching the
 	// sandbox's static config.
 	SecretEnv map[string]string
+	// SecretMetadata is, per SecretEnv variable, what its credential was
+	// recorded to be: scopes and plan, never the credential (ADR
+	// 26-12-03-730). It travels with SecretEnv.
+	SecretMetadata map[string]sandboxconfig.SecretMetadata
 	// Egress is the sandbox's effective egress policy (ADR 26-10-01-032),
 	// merged from its levels. The provider records it with the pool proxy
 	// before the container is built; a later change arrives by Update.
@@ -385,6 +389,10 @@ type UpdateOptions struct {
 	// non-nil map removes every variable, as the last sentinel binding going,
 	// or turning raw, must.
 	SecretEnv map[string]string
+	// SecretMetadata replaces the per-variable metadata along with SecretEnv,
+	// and is sent, empty rather than left out, whenever SecretEnv is, to a
+	// pool that declared it takes it. It mirrors CreateOptions.SecretMetadata.
+	SecretMetadata map[string]sandboxconfig.SecretMetadata
 }
 
 // ResolvedHarnessConfig is the sandbox-local harness configuration captured

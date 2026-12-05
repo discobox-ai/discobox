@@ -1051,7 +1051,7 @@ function guard(id, definition, normalizer) {
 }
 // Trust and onboarding are sandbox-local state. Merge only owned fields;
 // user preferences and a newer local login remain untouched.
-function initialize(id) {
+function initialize(id, normalizer) {
   if (id !== "claude-code") throw Error("unsupported initialization");
   let state = {};
   try { state = JSON.parse(read(".claude.json")); }
@@ -1064,11 +1064,49 @@ function initialize(id) {
   catch(e) { if(e.code !== "ENOENT") throw e; }
   const key = context.sentinels?.ANTHROPIC_API_KEY;
   if (key && (!state.primaryApiKey || (context.knownSentinels?.ANTHROPIC_API_KEY || []).includes(state.primaryApiKey))) state.primaryApiKey = key;
+  // A bound OAuth token with no credential document has nowhere to be read
+  // from: the variable is file-delivered, so never exported. Give it the file
+  // a document would, carrying the scopes and plan its credential was
+  // recorded with (ADR 26-12-03-730). Claude Code takes a file-read token for
+  // inference only with scopes beside it; a setup token's are exactly
+  // user:inference, the default when none were recorded. The file is written
+  // when absent, when it holds a known old alias of the binding, or when it is
+  // still the file init last wrote. A delivered document or a newer local
+  // login is kept.
+  const oauth = context.sentinels?.CLAUDE_CODE_OAUTH_TOKEN;
+  const credentials = ".claude/.credentials.json",
+    written = ".config/discobox/claude-code-credentials.sha256";
+  let rendered;
+  if (oauth) {
+    let current, mine;
+    try { current = read(credentials); }
+    catch (e) { if (e.code !== "ENOENT") throw e; }
+    try { mine = read(written).trim(); }
+    catch (e) { if (e.code !== "ENOENT") throw e; }
+    let replace = current === undefined || hash(current) === mine;
+    if (!replace) {
+      const login = JSON.parse(current);
+      if (!login || typeof login !== "object" || Array.isArray(login)) throw Error("invalid local credentials");
+      replace = (context.knownSentinels?.CLAUDE_CODE_OAUTH_TOKEN || []).includes(login.claudeAiOauth?.accessToken);
+    }
+    if (replace) {
+      const recorded = context.metadata?.CLAUDE_CODE_OAUTH_TOKEN || {};
+      const content = json(resolveReferences(JSON.parse(normalizer.credentialsFile({
+        scopes: Array.isArray(recorded.scopes) && recorded.scopes.length ? recorded.scopes : ["user:inference"],
+        subscriptionType: typeof recorded.subscriptionType === "string" && recorded.subscriptionType ? recorded.subscriptionType : undefined,
+      }).content), { CLAUDE_CODE_OAUTH_TOKEN: oauth }));
+      if (content !== current) rendered = content;
+    }
+  }
   state.hasCompletedOnboarding = true;
   state.hasSeenAutoDefaultNudge = true;
   state.projects ||= {};
   state.projects[process.cwd()] = { ...state.projects[process.cwd()], hasTrustDialogAccepted: true };
   atomic(".claude.json", json(state));
+  if (rendered !== undefined) {
+    atomic(credentials, rendered);
+    atomic(written, hash(rendered) + "\n");
+  }
 }
 function main() {
   const [id, metadata, mode] = process.argv.slice(2);
@@ -1082,7 +1120,7 @@ function main() {
   } catch (e) {
     if (e.code !== "MODULE_NOT_FOUND") throw e;
   }
-  if (mode === "init") { initialize(id); return; }
+  if (mode === "init") { initialize(id, normalizer); return; }
   if (mode === "guard") {
     process.exitCode = guard(id, definition, normalizer) ? 0 : 1;
     return;
