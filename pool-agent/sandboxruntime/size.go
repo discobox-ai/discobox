@@ -89,7 +89,8 @@ func (s MachineSize) planSize() *MachineSize {
 
 // boxSizeRecordName is the pool's record of a sandbox's size, in its tree:
 // what a machine made again for it with no create request in hand
-// (remakeMachine) is made at.
+// (remakeMachine) is made at, and what the plan of a new root given with
+// none in hand is keyed by (machineSnapshotInputs).
 const boxSizeRecordName = "size.json"
 
 func (r *sandboxCore) boxSizeRecordPath(sandboxID string) string {
