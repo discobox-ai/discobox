@@ -4216,7 +4216,7 @@ Examples:
 ## discobox admin uninstall
 
 ~~~~text
-Delete everything Discobox keeps on this machine except the discobox command.
+Delete Discobox data and managed shell installs from this machine.
 
 That is the CLI's state (this machine's identity and SSH keys), the servers and
 images it downloaded, the local server's database, pool disks, configuration,
@@ -4226,8 +4226,9 @@ it added to ~/.ssh/config, and what the install scripts leave beside the command
 that is running is asked to stop first.
 
 Everything that would be deleted is listed first, and nothing is deleted until
-you answer yes. To remove the discobox command as well, delete it the way it was
-installed (for example, brew uninstall discobox).
+you answer yes. For a versioned shell install, this includes the installed
+binaries, command links, and shell profile PATH blocks. Remove other copies
+of the command the way they were installed (for example, brew uninstall discobox).
 
 What this cannot see is left: directories a server.yaml or a
 .discobox-server.env relocates, disk directories set in a provider's own
@@ -4235,7 +4236,7 @@ configuration, the files DISCOBOX_CONFIG_FILE and DISCOBOX_CLIENT_CONFIG_FILE
 name, and the containers, volumes and images a Docker provider created. A
 directory an environment variable names is deleted only when its name says it
 is Discobox's. The lock file beside ~/.ssh/config (.discobox-ssh-config.lock)
-and ~/.discobox-host.lock are left for other Discobox processes to use.
+and the host and CLI install lock files are left for other Discobox processes to use.
 
 Close editors and discobox windows first: anything that starts a server again
 while this runs recreates what it deletes.

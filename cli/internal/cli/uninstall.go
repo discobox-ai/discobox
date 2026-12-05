@@ -19,12 +19,13 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/discobox-ai/discobox/cli/internal/hostskill"
+	"github.com/discobox-ai/discobox/internal/cliinstall"
 	"github.com/discobox-ai/discobox/internal/filelock"
 	"github.com/discobox-ai/discobox/pkg/endpoint"
 )
 
 // `discobox admin uninstall` takes back everything Discobox keeps on this machine
-// apart from the discobox command itself: the CLI's state, the servers and
+// including the managed shell installation: the CLI's state, the servers and
 // images it downloaded, the local server's data, configuration, cache, state
 // and runtime files, the Includes it put in ~/.ssh/config, and what the
 // install scripts leave beside the command.
@@ -94,21 +95,22 @@ type uninstallSSHConfig struct {
 }
 
 type uninstallPlan struct {
-	servers []uninstallServer
-	entries []uninstallEntry
-	kept    []uninstallKept
-	ssh     []uninstallSSHConfig
+	servers  []uninstallServer
+	entries  []uninstallEntry
+	kept     []uninstallKept
+	ssh      []uninstallSSHConfig
+	installs []cliinstall.Removal
 }
 
 func (p uninstallPlan) empty() bool {
-	return len(p.servers) == 0 && len(p.entries) == 0 && len(p.ssh) == 0
+	return len(p.servers) == 0 && len(p.entries) == 0 && len(p.ssh) == 0 && len(p.installs) == 0
 }
 
 func (a *App) newUninstallCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "uninstall",
 		Short: "Delete Discobox's data, downloads and configuration from this machine",
-		Long: `Delete everything Discobox keeps on this machine except the discobox command.
+		Long: `Delete Discobox data and managed shell installs from this machine.
 
 That is the CLI's state (this machine's identity and SSH keys), the servers and
 images it downloaded, the local server's database, pool disks, configuration,
@@ -118,8 +120,9 @@ it added to ~/.ssh/config, and what the install scripts leave beside the command
 that is running is asked to stop first.
 
 Everything that would be deleted is listed first, and nothing is deleted until
-you answer yes. To remove the discobox command as well, delete it the way it was
-installed (for example, brew uninstall discobox).
+you answer yes. For a versioned shell install, this includes the installed
+binaries, command links, and shell profile PATH blocks. Remove other copies
+of the command the way they were installed (for example, brew uninstall discobox).
 
 What this cannot see is left: directories a server.yaml or a
 .discobox-server.env relocates, disk directories set in a provider's own
@@ -127,7 +130,7 @@ configuration, the files DISCOBOX_CONFIG_FILE and DISCOBOX_CLIENT_CONFIG_FILE
 name, and the containers, volumes and images a Docker provider created. A
 directory an environment variable names is deleted only when its name says it
 is Discobox's. The lock file beside ~/.ssh/config (.discobox-ssh-config.lock)
-and ~/.discobox-host.lock are left for other Discobox processes to use.
+and the host and CLI install lock files are left for other Discobox processes to use.
 
 Close editors and discobox windows first: anything that starts a server again
 while this runs recreates what it deletes.`,
@@ -189,6 +192,13 @@ func (a *App) uninstall(cmd *cobra.Command) error {
 	}
 
 	var errs []error
+	for _, install := range plan.installs {
+		if err := install.Remove(); err != nil {
+			errs = append(errs, err)
+		} else {
+			fmt.Fprintf(out, "Removed the shell install in %s\n", terminalSafe(install.Root))
+		}
+	}
 	for _, edit := range plan.ssh {
 		if removed, err := removeSSHIncludes(ctx, edit); err != nil {
 			errs = append(errs, err)
@@ -261,7 +271,26 @@ func (a *App) planUninstall(ctx context.Context) uninstallPlan {
 			}
 		}
 	}
-	plan.entries, plan.kept = uninstallEntries(locations, runningExecutables(), protectedDirs())
+	executables := runningExecutables()
+	var installErr error
+	plan.installs, installErr = cliinstall.Removals(executables)
+	protected := protectedDirs()
+	for _, install := range plan.installs {
+		protected = append(protected, install.Root)
+		// The default Unix install root also holds server/provider data.
+		// Plan those owned entries explicitly when the enclosing directory
+		// cannot be removed as a unit.
+		for _, location := range locations {
+			if samePathOnDisk(location.path, install.Root) {
+				locations = append(locations, sharedInstallData(install.Root, location)...)
+				break
+			}
+		}
+	}
+	plan.entries, plan.kept = uninstallEntries(locations, executables, protected)
+	if installErr != nil {
+		plan.kept = append(plan.kept, uninstallKept{path: "managed shell installation", reason: installErr.Error()})
+	}
 	plan.kept = append(plan.kept, skillKept...)
 	plan.kept = append(plan.kept, platformUninstallKept()...)
 	targets, err := machineSSHTargets(ctx)
@@ -287,6 +316,25 @@ func (a *App) planUninstall(ctx context.Context) uninstallPlan {
 	}
 
 	return plan
+}
+
+// sharedInstallData lists the owned data entries in an install root that
+// doubles as the configured server data or platform VM storage directory.
+func sharedInstallData(root string, location uninstallLocation) []uninstallLocation {
+	var names []string
+	if samePathOnDisk(location.path, serverDataDir()) {
+		names = append(names, "discobox.db", "discobox.db-wal", "discobox.db-shm", "discobox.db-journal",
+			"server.lock", "server-holder.json", "ssh_host_ed25519_key", "authorized_keys",
+			"iroh_endpoint_key", "authorized_ids", "iroh_sockets")
+	}
+	if samePathOnDisk(location.path, baseDir(xdg.DataHome)) {
+		names = append(names, "vm", "vz", "libkrun", "local-vm")
+	}
+	var entries []uninstallLocation
+	for _, name := range names {
+		entries = append(entries, uninstallLocation{path: filepath.Join(root, name), what: location.what})
+	}
+	return entries
 }
 
 // uninstallLocations is every place Discobox keeps something on this machine,
@@ -796,8 +844,13 @@ func writeUninstallPlan(out io.Writer, plan uninstallPlan) {
 			fmt.Fprintf(out, "      %s\n", line)
 		}
 	}
+	for _, install := range plan.installs {
+		for _, path := range install.Paths() {
+			fmt.Fprintf(out, "\n  %s\n", terminalSafe(path))
+		}
+	}
 	writeUninstallKept(out, plan.kept)
-	if executables := runningExecutables(); len(executables) > 0 {
+	if executables := runningExecutables(); len(plan.installs) == 0 && len(executables) > 0 {
 		fmt.Fprintf(out, "\nThe discobox command (%s) is not deleted.\n", executables[len(executables)-1])
 	}
 }

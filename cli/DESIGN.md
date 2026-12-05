@@ -515,8 +515,7 @@ skill also checks the sandbox marker before applying its host instructions.
 
 ## Uninstall (`discobox admin uninstall`)
 
-`internal/cli/uninstall.go` removes what Discobox keeps on this machine except
-the discobox command: `<discobox state>` (CLI state, staged servers, images),
+`internal/cli/uninstall.go` removes the files Discobox owns on this machine: `<discobox state>` (CLI state, staged servers, images),
 the server's data, config, cache and state directories (from their defaults and
 the `DISCOBOX_*_DIR` variables), the VM providers' `<XDG data>/discobox`,
 `<XDG config>/discobox` (where `server.yaml`, `client.yaml`, `servers.json` and
@@ -527,6 +526,10 @@ command (`installerLeftovers`: a replaced `discobox.exe.old`, an interrupted
 run's staged copy), and this user's Discobox files in the temporary directory
 (`tempDirLeftovers`).
 
+- **Managed shell installs** add their recorded binaries, command links and
+  PATH blocks to the plan. The [CLI install manager](../internal/cliinstall/DESIGN.md)
+  revalidates the confirmed manifest and edits under the same lock as install.
+  Package-manager and unmanaged commands use the general executable protection.
 - **Plan, then ask, then act.** `planUninstall` changes nothing; what it lists
   is exactly what is removed. The answer is a `y`/`yes` line on stdin, with no
   flag to skip it; no answer is an error.

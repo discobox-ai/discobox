@@ -400,3 +400,61 @@ func TestUninstallStopsTheLocalServerFirst(t *testing.T) {
 		t.Fatalf("the server's data is still there:\n%s", out)
 	}
 }
+
+func TestUninstallManagedShellInstall(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		t.Skip("managed shell installations are Unix-only")
+	}
+	home, err := filepath.EvalSymlinks(uninstallHome(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(home, ".local", "share", "discobox")
+	tag := "v1.2.3"
+	binary := filepath.Join(root, "versions", tag, "discobox")
+	mustWriteFile(t, binary, "test CLI")
+	if err := os.Chmod(binary, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	active := filepath.Join(root, "bin", "discobox")
+	external := filepath.Join(home, "custom-bin", "discobox")
+	for name, target := range map[string]string{active: "../versions/" + tag + "/discobox", external: active} {
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	profile := filepath.Join(home, ".bashrc")
+	const original = "# keep the missing final newline"
+	const block = "# >>> discobox >>>\nexport PATH=/usr/bin\n# <<< discobox <<<\n"
+	mustWriteFile(t, profile, original+"\n"+block)
+	database := filepath.Join(root, "discobox.db")
+	extra := filepath.Join(root, "user-file")
+	mustWriteFile(t, database, "old server data")
+	mustWriteFile(t, extra, "user-owned data")
+	mustWriteFile(t, filepath.Join(root, "cli-install.json"), fmt.Sprintf(
+		`{"Versions":[{"Tag":%q,"Digest":"%x"}],"Links":[%q],"Profiles":[{"Path":%q,"Block":%q,"Separator":true}]}`,
+		tag, sha256.Sum256([]byte("test CLI")), external, profile, block))
+
+	out, err := runUninstall(t, "no\n")
+	if err != nil || !strings.Contains(out, external) || !exists(binary) {
+		t.Fatalf("declining the plan: %v\n%s", err, out)
+	}
+	out, err = runUninstall(t, "yes\n")
+	if err != nil {
+		t.Fatalf("uninstall: %v\n%s", err, out)
+	}
+	for _, path := range []string{active, external, binary, database} {
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Errorf("owned path survived uninstall: %s (%v)", path, err)
+		}
+	}
+	if got, err := os.ReadFile(profile); err != nil || string(got) != original {
+		t.Errorf("uninstall profile = %q, %v", got, err)
+	}
+	if !exists(extra) {
+		t.Error("uninstall removed data it did not own")
+	}
+}
