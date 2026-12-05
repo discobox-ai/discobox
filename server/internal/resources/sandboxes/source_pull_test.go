@@ -31,7 +31,7 @@ func (p *refreshingProvider) RefreshSource(_ context.Context, _ sandbox.SandboxR
 
 func refreshFixture(t *testing.T, mutate func(*model.Sandbox)) (*Service, *refreshingProvider) {
 	t.Helper()
-	service, _ := attachWaitFixture(t)
+	service, _, _ := attachWaitFixture(t)
 	provider := &refreshingProvider{answer: sourcecache.Refresh{Delivery: sourcecache.Delivery{Status: sourcecache.Refreshed}}}
 	manager := sandbox.NewProviderManager(service.store)
 	manager.RegisterProvider("test", provider)
