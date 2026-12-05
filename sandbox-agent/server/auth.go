@@ -54,9 +54,10 @@ const (
 	// ScopeAutostopConfirm gates the confirmation a pool asks for under its
 	// power lock before it powers the sandbox down (ADR 26-10-16-337 §5), and
 	// the pool's word that it has thawed the sandbox (autostop/resumed, ADR
-	// 26-10-16-420 §4). It is the pool's alone, like the intake: a confirmed
-	// sleep consumes the sandbox's requests and a resume moves its wakes, and
-	// only the party that holds its power may ask.
+	// 26-10-16-420 §4) or booted it for a wake (autostop/woken, ADR
+	// 26-12-05-903 §3). It is the pool's alone, like the intake: a confirmed
+	// sleep consumes the sandbox's requests and a resume or a wake moves its
+	// wakes, and only the party that holds its power may ask.
 	ScopeAutostopConfirm = sandboxconfig.AutostopConfirmScope
 	// ScopeCacheClear gates emptying the sandbox's caches in place, which a
 	// machine pool asks of every running sandbox when its caches are cleared
@@ -293,7 +294,7 @@ func inventoryRoute(path string) bool {
 func autostopPoolRoute(path string) bool {
 	segments := strings.Split(strings.Trim(path, "/"), "/")
 	return len(segments) == 7 && segments[0] == "api" && segments[1] == "projects" && segments[3] == "sandboxes" && segments[5] == "autostop" &&
-		(segments[6] == "confirm" || segments[6] == "resumed")
+		(segments[6] == "confirm" || segments[6] == "resumed" || segments[6] == "woken")
 }
 
 // cacheClearRoute is the cache-clear route, told by its whole route like the

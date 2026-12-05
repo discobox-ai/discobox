@@ -270,6 +270,13 @@ a dirty row no other reconcile returns over.
   - *Fenced*: the start carries the `WakeEpoch` read with the wake
     (`SandboxRef.StartEpoch`), so the pool refuses it once an outside
     instruction has moved the epoch, a lost attempt replayed included.
+  - *Named*: the start carries the `WakeAt` it was read with
+    (`SandboxRef.WakeAt`), which the pool passes to the sandbox it thaws or
+    boots, so a sandbox whose clock runs behind the server's sets that wake
+    aside rather than handing it back to undo its next sleep
+    ([ADR 26-12-05-903](../../../../docs/adr/26-12-05-903-a-start-made-for-a-wake-names-it-and-the-sandbox-sets-it-aside-whatever-its-clock-says.md)).
+    Only a pool whose agent declared `wakeStarts` is sent it
+    (`Pool.WakeStarts`).
   - *Spent once the pool answered*: accepted, or refused with an answer of its
     own, which is never retried (ADR 26-10-12-711).
     `SpendSandboxWake` clears it on the epoch and the `WakeAt` read, so neither

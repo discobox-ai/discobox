@@ -10053,6 +10053,12 @@ func (s *PoolSandboxOperationRequest) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.WakeAt.Set {
+			e.FieldStart("wakeAt")
+			s.WakeAt.Encode(e, json.EncodeDateTime)
+		}
+	}
+	{
 		if s.Force.Set {
 			e.FieldStart("force")
 			s.Force.Encode(e)
@@ -10060,12 +10066,13 @@ func (s *PoolSandboxOperationRequest) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfPoolSandboxOperationRequest = [5]string{
+var jsonFieldsNameOfPoolSandboxOperationRequest = [6]string{
 	0: "$schema",
 	1: "suspendEpoch",
 	2: "suspendId",
 	3: "startEpoch",
-	4: "force",
+	4: "wakeAt",
+	5: "force",
 }
 
 // Decode decodes PoolSandboxOperationRequest from json.
@@ -10115,6 +10122,16 @@ func (s *PoolSandboxOperationRequest) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"startEpoch\"")
+			}
+		case "wakeAt":
+			if err := func() error {
+				s.WakeAt.Reset()
+				if err := s.WakeAt.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"wakeAt\"")
 			}
 		case "force":
 			if err := func() error {

@@ -837,6 +837,20 @@ on a suspended sandbox as on a running one; Docker delivers the stop signal as
 it thaws. On a machine pool, `suspended` is a machine its provider paused
 (`StatusPaused`), which nothing here froze ([Machine Sandboxes](#machine-sandboxes)).
 
+**A start made for a wake names it to the sandbox**
+([ADR 26-12-05-903](../docs/adr/26-12-05-903-a-start-made-for-a-wake-names-it-and-the-sandbox-sets-it-aside-whatever-its-clock-says.md)).
+The control plane's scheduled wake sends `wakeAt` with its `startEpoch`, to an
+agent that declared `wakeStarts` on its status report (an older decoder
+refuses the field). `StartSandbox` hands it to `startLocked` on either
+runtime (`startWake`), and every other start passes zero. A thaw sends it in
+the `autostop/resumed` body (`afterThaw`, `tellResumed`). A boot sends it to
+the agent's pool-only `POST .../autostop/woken` once the agent answers,
+before the runtime-config document (`finishBoot`, `tellWoken`). The sandbox
+then sets aside the wake its own clock, if behind the control plane's, has
+not reached. A start that finds the sandbox running sends neither, and an
+agent that answers 404 has nothing to do. Neither call is the start's to
+fail.
+
 **The control plane decides what starts a sandbox, and this agent carries it
 out** (ADR 26-10-12-711 §2). Every sandbox-directed route — the HTTP proxy, the
 sandbox-agent proxy, the Git proxy, and the SSH ingress's TCP tunnel route

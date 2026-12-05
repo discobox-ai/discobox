@@ -1138,7 +1138,7 @@ func (s *Service) instructSandbox(ctx context.Context, projectID, sandboxID stri
 		if instruction == sandboxStart {
 			startEpoch = epoch
 		}
-		if err := instructSandbox(ctx, s.store, provider, sb, instruction, startEpoch, suspendID); err != nil {
+		if err := instructSandbox(ctx, s.store, provider, sb, instruction, startEpoch, nil, suspendID); err != nil {
 			return sb, runtimeRefusal(err, instruction.String(), sb)
 		}
 		if instruction == sandboxSuspend {

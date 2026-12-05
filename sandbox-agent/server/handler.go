@@ -808,13 +808,41 @@ func (h *handler) ReprovisionSandbox(context.Context, sandboxapi.ReprovisionSand
 
 // ResumeSandboxAutostop is the pool telling the sandbox it thawed it from a
 // suspend (ADR 26-10-16-420 §4): the wakes now due are set aside as a boot sets
-// them aside.
-func (h *handler) ResumeSandboxAutostop(_ context.Context, _ sandboxapi.ResumeSandboxAutostopParams) (*sandboxapi.SandboxAutostopResumption, error) {
-	wakes, err := h.autostop.Resumed()
+// them aside — due by the wake the thaw's start was made for, when the body
+// names one, as well as by the sandbox's own clock (ADR 26-12-05-903 §2).
+func (h *handler) ResumeSandboxAutostop(_ context.Context, req sandboxapi.OptSandboxAutostopResumeRequest, _ sandboxapi.ResumeSandboxAutostopParams) (*sandboxapi.SandboxAutostopResumption, error) {
+	var wakeAt time.Time
+	if body, ok := req.Get(); ok {
+		wakeAt = body.WakeAt.Or(time.Time{})
+	}
+	wakes, err := h.autostop.Resumed(wakeAt)
 	if err != nil {
 		return nil, err
 	}
 	return &sandboxapi.SandboxAutostopResumption{Wakes: wakes}, nil
+}
+
+// WokenSandboxAutostop is the pool telling the sandbox that the start which
+// booted it was made for the wake at wakeAt (ADR 26-12-05-903 §3): every wake
+// still pending that is due by it is taken, and handed to the primary's
+// launch while that launch has not happened, or kept for the next start.
+func (h *handler) WokenSandboxAutostop(_ context.Context, req *sandboxapi.SandboxAutostopWakeRequest, _ sandboxapi.WokenSandboxAutostopParams) (*sandboxapi.SandboxAutostopWaking, error) {
+	handedOver := false
+	wakes, err := h.autostop.Woken(req.WakeAt, func(paths []string) bool {
+		if h.terminals == nil {
+			return false
+		}
+		handedOver = h.terminals.HandWake(paths)
+		return handedOver
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := &sandboxapi.SandboxAutostopWaking{Wakes: wakes}
+	if len(wakes) > 0 {
+		out.HandedOver = sandboxapi.NewOptBool(handedOver)
+	}
+	return out, nil
 }
 
 // sandboxAgentListeningPort carries one port onto the wire.

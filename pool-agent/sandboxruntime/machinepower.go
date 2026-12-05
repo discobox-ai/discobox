@@ -50,7 +50,7 @@ func (r *MachineSandboxRuntime) StartSandbox(ctx context.Context, sandboxID stri
 	if err := r.authorizeExplicitStart(ctx, sandboxID, req); err != nil {
 		return err
 	}
-	return r.startLocked(ctx, sandboxID)
+	return r.startLocked(ctx, sandboxID, startWake(req))
 }
 
 func (r *MachineSandboxRuntime) StopSandbox(ctx context.Context, sandboxID string, _ *workerapimodel.PoolSandboxOperationRequest) error {
@@ -71,7 +71,7 @@ func (r *MachineSandboxRuntime) RestartSandbox(ctx context.Context, sandboxID st
 	if err := r.stopLocked(ctx, sandboxID); err != nil {
 		return err
 	}
-	return r.startLocked(ctx, sandboxID)
+	return r.startLocked(ctx, sandboxID, time.Time{})
 }
 
 // SuspendSandbox freezes a running sandbox's machine whole, under its power
@@ -216,10 +216,10 @@ func (r *MachineSandboxRuntime) freezeLocked(ctx context.Context, sandboxID stri
 // afterThaw), then clears the record of the freeze: a pool agent gone part way
 // runs them again at its next look, and each is safe to run twice. The caller
 // holds the sandbox's power lock.
-func (r *MachineSandboxRuntime) thawedLocked(ctx context.Context, sandboxID string, record *machineRecord) error {
+func (r *MachineSandboxRuntime) thawedLocked(ctx context.Context, sandboxID string, record *machineRecord, wake time.Time) error {
 	r.observe(sandboxID, StatusRunning)
 	r.publishSandboxState(ctx, sandboxID, StateRunning)
-	r.afterThaw(ctx, sandboxID)
+	r.afterThaw(ctx, sandboxID, wake)
 	record.Frozen = false
 	return r.writeMachineRecord(sandboxID, *record)
 }
@@ -272,7 +272,7 @@ func (r *MachineSandboxRuntime) settleFrozen(ctx context.Context, sandboxID stri
 	switch state {
 	case engine.Running:
 		slog.InfoContext(ctx, "a sandbox machine the pool froze runs again; running its after-thaw steps", "sandboxId", sandboxID)
-		return r.thawedLocked(ctx, sandboxID, &record)
+		return r.thawedLocked(ctx, sandboxID, &record, time.Time{})
 	case engine.Stopped:
 		record.Frozen = false
 		return r.writeMachineRecord(sandboxID, record)
@@ -352,7 +352,7 @@ func (r *MachineSandboxRuntime) startUnlessRunning(ctx context.Context, sandboxI
 			}
 		}
 	}
-	return false, r.startLocked(ctx, sandboxID)
+	return false, r.startLocked(ctx, sandboxID, time.Time{})
 }
 
 // powerTarget is the machine a power operation acts on, and says why there is
@@ -381,7 +381,11 @@ func (r *MachineSandboxRuntime) powerTarget(ctx context.Context, sandboxID strin
 // 26-11-21-395 §5), and is then a running machine like any other: started
 // already once what it boots on is placed. The caller holds the sandbox's
 // power lock.
-func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID string) error {
+// startLocked starts the sandbox's machine: it resumes a paused or frozen one
+// and boots a stopped one. wake is the wake the start was made for, zero for
+// any other, which a thaw or a boot tells the sandbox (ADR 26-12-05-903
+// §§2–3).
+func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID string, wake time.Time) error {
 	if err := r.finishSuspend(ctx, sandboxID); err != nil {
 		return err
 	}
@@ -407,7 +411,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	// frozen is resumed below, as one its provider paused is.
 	switch {
 	case record.Frozen && sb.Status == StatusRunning:
-		if err := r.thawedLocked(ctx, sandboxID, &record); err != nil {
+		if err := r.thawedLocked(ctx, sandboxID, &record, wake); err != nil {
 			return err
 		}
 	case record.Frozen && sb.Status != StatusSuspended:
@@ -470,7 +474,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 				// The pool's own freeze is thawed with the after-thaw steps
 				// (afterThaw); a provider's pause gets its document alone.
 				if record.Frozen {
-					return r.thawedLocked(ctx, sandboxID, &record)
+					return r.thawedLocked(ctx, sandboxID, &record, wake)
 				}
 				r.deliverAfterResume(ctx, sandboxID)
 			}
@@ -602,13 +606,21 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 		}
 	}
 	r.publishSandboxPhase(ctx, sandboxID, PhaseWaitingForAgent)
-	if err := r.finishBoot(ctx, sandboxID, boot); err != nil {
+	// A machine that was running and placed in place, not restarted, was not
+	// booted: its agent restarted under a harness that kept running, which
+	// takes no handover, so it is not told it was woken. A frozen one is told
+	// it resumed instead (below).
+	bootWake := wake
+	if running && !moved {
+		bootWake = time.Time{}
+	}
+	if err := r.finishBoot(ctx, sandboxID, boot, bootWake); err != nil {
 		if ctx.Err() == nil && errors.Is(err, errAgentNeverUp) {
 			switch {
 			case firstFromSnapshot:
-				return r.remakeFresh(ctx, sandboxID, record.Snapshot, err)
+				return r.remakeFresh(ctx, sandboxID, record.Snapshot, err, wake)
 			case rootFromSnapshot:
-				return r.remakeOnFreshRoot(ctx, sandboxID, record.Snapshot, err)
+				return r.remakeOnFreshRoot(ctx, sandboxID, record.Snapshot, err, wake)
 			}
 		}
 		return err
@@ -622,7 +634,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 		// A restarted agent hands over nothing within a boot (its handover
 		// marker is this boot's); the thaw's news does. Detached, and not the
 		// start's to fail, as afterThaw's is not.
-		if err := r.tellResumed(context.WithoutCancel(ctx), sandboxID); err != nil {
+		if err := r.tellResumed(context.WithoutCancel(ctx), sandboxID, wake); err != nil {
 			slog.WarnContext(ctx, "tell a thawed sandbox placed in place that it resumed", "sandboxId", sandboxID, "error", err)
 		}
 	}
@@ -743,7 +755,7 @@ func (r *MachineSandboxRuntime) recordForcedPlacement(ctx context.Context, sandb
 // so no create after this one is made from it. The machine held nothing of
 // the sandbox's yet: it had never run its agent. The caller holds the
 // sandbox's power lock.
-func (r *MachineSandboxRuntime) remakeFresh(ctx context.Context, sandboxID, key string, cause error) error {
+func (r *MachineSandboxRuntime) remakeFresh(ctx context.Context, sandboxID, key string, cause error, wake time.Time) error {
 	slog.WarnContext(ctx, "a sandbox machine made from a snapshot did not come up; dropping the snapshot and making the machine fresh",
 		"sandboxId", sandboxID, "snapshot", snapshotMachineName(key), "error", cause)
 	// Its plan is read before the record goes, so the failure reports it.
@@ -764,7 +776,7 @@ func (r *MachineSandboxRuntime) remakeFresh(ctx context.Context, sandboxID, key 
 	if err := r.remakeMachine(ctx, sandboxID); err != nil {
 		return errors.Join(cause, err)
 	}
-	return r.startLocked(ctx, sandboxID)
+	return r.startLocked(ctx, sandboxID, wake)
 }
 
 // remakeOnFreshRoot gives a sandbox's machine that keeps its data on its
@@ -775,7 +787,7 @@ func (r *MachineSandboxRuntime) remakeFresh(ctx context.Context, sandboxID, key 
 // says nothing of a snapshot every box of its plan shares. A fresh root that
 // does not come up either fails the start. The caller holds the sandbox's
 // power lock.
-func (r *MachineSandboxRuntime) remakeOnFreshRoot(ctx context.Context, sandboxID, key string, cause error) error {
+func (r *MachineSandboxRuntime) remakeOnFreshRoot(ctx context.Context, sandboxID, key string, cause error, wake time.Time) error {
 	slog.WarnContext(ctx, "a sandbox machine's new root from a snapshot did not come up; giving it a fresh root, keeping its volumes",
 		"sandboxId", sandboxID, "snapshot", snapshotMachineName(key), "error", cause)
 	record, ok, err := r.readMachineRecord(sandboxID)
@@ -791,7 +803,7 @@ func (r *MachineSandboxRuntime) remakeOnFreshRoot(ctx context.Context, sandboxID
 	if err := r.writeMachineRecord(sandboxID, record); err != nil {
 		return errors.Join(cause, err)
 	}
-	return r.startLocked(ctx, sandboxID)
+	return r.startLocked(ctx, sandboxID, wake)
 }
 
 // stopLocked shuts the sandbox's machine down, a frozen one too, which the

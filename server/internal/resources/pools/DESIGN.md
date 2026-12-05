@@ -396,9 +396,11 @@ body route without them, and none that names nothing else.
 It also declares whether it takes a
 git source's `defaultBranch` (`sourceDefaultBranch`, `Pool.SourceDefaultBranch`,
 #245), without which its sandboxes' sources are sent none and their
-`origin/HEAD` stays unset, and whether it takes a pool-sync's list age
+`origin/HEAD` stays unset. It declares whether it takes a pool-sync's list age
 (`poolSyncListAge`, `Pool.PoolSyncListAge`, #1643), without which it is sent
-the bare pool set. All seven are `store.AgentDeclarations`. An agent
+the bare pool set, and whether it takes a scheduled wake's start with the wake's
+time (`wakeStarts`, `Pool.WakeStarts`, ADR 26-12-05-903), without which its wake
+starts are sent without that time. All eight are `store.AgentDeclarations`. An agent
 from before any of them sends none, recorded as false. A
 report that changes a sentinel declaration marks every present sandbox on the pool for sentinel
 delivery, as drift, in the transaction that records it
