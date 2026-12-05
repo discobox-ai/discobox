@@ -301,6 +301,7 @@ func TestParseWaitUntil(t *testing.T) {
 		untils  []string
 		program string
 		hooks   string
+		bare    string
 		quiet   string
 		exit    bool
 		err     string
@@ -309,7 +310,7 @@ func TestParseWaitUntil(t *testing.T) {
 		{untils: []string{"blocked", "blocked:question"}, program: `[{"state":"blocked"},{"state":"blocked","kind":"question"}]`},
 		{untils: []string{"idle"}, quiet: "5s"},
 		{untils: []string{"idle=10s", "idle=3s"}, quiet: "3s"},
-		{untils: []string{"exit", "Stop", "hook:idle", "session.idle"}, hooks: `["Stop","idle","session.idle"]`, exit: true},
+		{untils: []string{"exit", "Stop", "hook:idle", "session.idle"}, hooks: `["Stop","idle","session.idle"]`, bare: `["Stop","session.idle"]`, exit: true},
 		{untils: nil, err: "nothing to wait for"},
 		{untils: []string{"blocked:questoin"}, err: "a blocked kind is permission, question, auth"},
 		{untils: []string{"idle=1.5s"}, err: "whole number of seconds"},
@@ -334,6 +335,9 @@ func TestParseWaitUntil(t *testing.T) {
 		}
 		if tc.hooks != "" && jsonOf(t, until.hooks) != tc.hooks {
 			t.Errorf("%q: hooks = %s, want %s", tc.untils, jsonOf(t, until.hooks), tc.hooks)
+		}
+		if tc.bare != "" && jsonOf(t, until.bare) != tc.bare {
+			t.Errorf("%q: bare hooks = %s, want %s", tc.untils, jsonOf(t, until.bare), tc.bare)
 		}
 		if tc.quiet != "" && until.quiet.String() != tc.quiet {
 			t.Errorf("%q: quiet = %s, want %s", tc.untils, until.quiet, tc.quiet)
@@ -389,7 +393,7 @@ func TestWaitAnswersInTheWordsItWasAsked(t *testing.T) {
 		{`{"reason":"hook","hook":{"id":"evt_2","terminalId":"exec_1","provider":"opencode","event":"session.idle","canonicalEvent":"Stop","payload":{},"createdAt":"2026-11-04T00:00:02Z"},"resumeAfter":"P"}`, "hook:Stop evt_2 P\n"},
 		{`{"reason":"hook","hook":{"id":"evt_3","terminalId":"exec_1","provider":"x","event":"odd\u001b[2J","payload":{},"createdAt":"2026-11-04T00:00:02Z"},"resumeAfter":"P"}`, "hook:odd\\x1b[2J evt_3 P\n"},
 	} {
-		calls, out, err := runDriveCommand(t, []string{tc.reply}, "wait", sandboxID, "--until", "blocked", "--until", "idle", "--until", "exit", "--until", "Stop", "--after", "2026-11-04T00:00:01Z")
+		calls, out, err := runDriveCommand(t, []string{tc.reply}, "wait", sandboxID, "--until", "blocked", "--until", "idle", "--until", "exit", "--until", "hook:Stop", "--after", "2026-11-04T00:00:01Z")
 		if err != nil {
 			t.Fatalf("wait: %v", err)
 		}
@@ -690,4 +694,66 @@ func jsonString(value string) string {
 		panic(err)
 	}
 	return string(data)
+}
+
+// A hook named by a bare word is checked against the hooks the box's harness
+// publishes, by its own name or its canonical one, before anything is waited
+// on; hook:NAME and a harness that declares no list are not (ADR 26-12-01-879
+// §3).
+func TestWaitRefusesAHookTheHarnessDoesNotPublish(t *testing.T) {
+	sandboxID := testSandboxID(t)
+	sandboxOn := func(harness string) string {
+		box := testSandboxJSON(sandboxID, "box", "2026-12-01T00:00:00Z", "2026-12-01T00:00:00Z")
+		return strings.TrimSuffix(box, "}") + `,"harnessConfig":` + harness + `}`
+	}
+	shell := sandboxOn(`{"id":"hc-1","projectId":"project-1","slug":"shell","name":"Shell","builtIn":true,"boundSecrets":0,"revision":1,"egress":{},"createdAt":"2026-12-01T00:00:00Z","updatedAt":"2026-12-01T00:00:00Z","hookEvents":[]}`)
+	copilot := sandboxOn(`{"id":"hc-2","projectId":"project-1","slug":"copilot","name":"GitHub Copilot","builtIn":true,"boundSecrets":0,"revision":1,"egress":{},"createdAt":"2026-12-01T00:00:00Z","updatedAt":"2026-12-01T00:00:00Z","hookEvents":[{"name":"agentStop","canonicalName":"Stop"},{"name":"errorOccurred"}]}`)
+	undeclared := sandboxOn(`{"id":"hc-3","projectId":"project-1","slug":"custom","name":"Custom","builtIn":false,"boundSecrets":0,"revision":1,"egress":{},"createdAt":"2026-12-01T00:00:00Z","updatedAt":"2026-12-01T00:00:00Z","hookEvents":null}`)
+	const held = `{"reason":"hook","hook":{"id":"evt_1","terminalId":"exec_1","provider":"copilot","event":"agentStop","canonicalEvent":"Stop","payload":{},"createdAt":"2026-12-01T00:00:01Z"},"resumeAfter":"2026-12-01T00:00:01Z"}`
+	sandboxPath := "/projects/project-1/sandboxes/" + sandboxID
+
+	for _, tc := range []struct {
+		name    string
+		sandbox string
+		until   string
+		refused string
+	}{
+		{"shell publishes none", shell, "Stop", "publishes no hooks"},
+		{"a word near nothing", copilot, "notarealstate", "it publishes agentStop, errorOccurred. Write hook:notarealstate"},
+		{"by its own name", copilot, "agentStop", ""},
+		{"by its canonical name", copilot, "Stop", ""},
+		{"undeclared is not checked", undeclared, "notarealstate", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls, _, err := runDriveCommand(t, []string{tc.sandbox, held}, "wait", sandboxID, "--until", tc.until)
+			if len(calls) == 0 || calls[0].method != http.MethodGet || calls[0].path != sandboxPath {
+				t.Fatalf("requests = %+v, want the discobox read first", calls)
+			}
+			if tc.refused != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.refused) {
+					t.Fatalf("err = %v, want %q", err, tc.refused)
+				}
+				if len(calls) != 1 {
+					t.Fatalf("requests = %+v, want no wait after the refusal", calls)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("wait: %v", err)
+			}
+			if len(calls) != 2 || !strings.HasSuffix(calls[1].path, "/execs/primary/wait") {
+				t.Fatalf("requests = %+v, want the wait after the check", calls)
+			}
+		})
+	}
+
+	// hook:NAME is the way to wait on a hook something else publishes: no
+	// check, so no read of the discobox.
+	calls, _, err := runDriveCommand(t, []string{held}, "wait", sandboxID, "--until", "hook:my-script-done")
+	if err != nil {
+		t.Fatalf("wait hook:NAME: %v", err)
+	}
+	if len(calls) != 1 || !strings.HasSuffix(calls[0].path, "/execs/primary/wait") {
+		t.Fatalf("requests = %+v, want the wait alone", calls)
+	}
 }

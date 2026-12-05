@@ -146,7 +146,8 @@ coding harnesses; shell carries no capture implementation.
   volumes, supplementary groups (`additionalGroups`), features, the
   destinations it needs to reach (`harness.egressHosts`, joining the harness's
   egress level and never restricting anything themselves, ADR 26-10-01-032 §3),
-  and any command overrides are published in the bundle's OCI labels (`harness.ImageMetadata`) for
+  the hooks its wiring publishes (`harness.hooks`, below), and any command
+  overrides are published in the bundle's OCI labels (`harness.ImageMetadata`) for
   server-side registration. `image.json` is the authoring source a label is
   compacted from (see `Taskfile.yml`). Save-back bundles also install that same
   document beside their capture command, which reads its provider
@@ -191,7 +192,8 @@ coding harnesses; shell carries no capture implementation.
   bundle's part). Docker inherits a parent's labels and a `LABEL` replaces
   only the key it names, so a third party's bundle built `FROM` a harness's
   carries the layers that one contributed. Layers merge by identity — `env` per key, `volumes`/`files` by path,
-  `secrets` by name, groups and egress hosts by union; a harness's scalar fields, commands, and
+  `secrets` by name, groups, egress hosts and hook events by union; a harness's scalar fields
+  (a hook provider among them), commands, and
   `config` go to the last layer that sets them — and none of them may unset.
   A layer is a fragment: only the merged result is validated, at registration.
   A layer that names an `apiVersion` names `discobox.ai/image/v1`
@@ -490,6 +492,21 @@ a denylist, so an event the CLI ships next is not published by default.
 
 Every hook runs `discobox-hook-publish --provider <harness> --event <name>`,
 the sandbox agent's generic publisher.
+
+Each harness's `image.json` declares what its wiring publishes, as
+`harness.hooks`: the `provider` it publishes as, which a canonical name is
+looked up by and need not be the harness's ID (codex's is `codex`, its
+provider `codex-cli`), and the `events` (`{"events": []}` for shell, which
+wires none). The server snapshots the list onto the harness config with each
+event's canonical name, and `discobox wait --until WORD` refuses a bare hook
+word the box's harness does not publish; `hook:NAME` is not checked
+([ADR 26-12-01-879](../docs/adr/26-12-01-879-wait-until-refuses-a-hook-the-boxs-harness-does-not-publish.md)).
+The declaration and the wiring are one fact in two places, so each harness's
+own test (`TestImageDeclaresTheHooksItsWiringPublishes`) hands what its wiring
+publishes, read by that package's own parser, to `internal/hooktest`, which
+fails unless `image.json` declares the same provider and events; a wiring
+change updates `image.json` in the same change. `TestEveryHarnessDeclaresItsHooks`
+fails for a harness that declares none.
 
 ## Canonical hook event names
 
