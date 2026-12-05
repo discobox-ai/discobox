@@ -4663,6 +4663,15 @@ why=sleep when an agent in it went to sleep, why=exit when its primary
 terminal's shell exited. A discobox stopped by a person, or one that went
 down any other way, a crash among them, has none.
 
+A line is also printed when what the console would show a band for changes:
+approvals=N is how many requests the discobox filed wait on a person
+(credentials, host trust and the rest, with their kinds after the count when
+they are not all credential requests), rejected=N how many credentials an
+upstream refused are shown on it, and harness-changes that it offers a
+harness change to save. Each is left out when there is none. A script that
+remembers the request IDs, refusals and candidate it has seen (-o json) can
+tell a new one from one it was told about before.
+
 It begins with each discobox's state now, then follows. A dropped connection is
 resumed where it left off: no event is printed twice and none is skipped. When
 the server no longer has the events since then, it says so ("reset") and
@@ -4848,6 +4857,50 @@ Examples:
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --source | string |  | Only list the discoboxes whose SOURCE column is exactly this; - for the ones with no source |
 | --tag | stringArray | [] | Only list discoboxes with this tag: KEY, or KEY=VALUE for that value; repeat to require several |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+
+## discobox notify
+
+~~~~text
+Raise a desktop notification each time a discobox starts waiting on you: it
+files a request for a credential, a host's certificate or anything else you
+approve, or an upstream refuses a credential it uses. The notification names
+the discobox and what it waits on, with the reason its agent gave. Each is also
+printed as a line here.
+
+It follows every server "discobox ls" lists, until it is interrupted. It never
+starts a server: one that is not answering is waited for. What is already
+waiting when it starts is announced once, and nothing is announced twice.
+
+Notifications go to the desktop's notification service on Linux
+(freedesktop, on the session D-Bus) and to Notification Center on macOS. Where
+none can be raised, Windows included, the terminal bell rings instead; with
+--bell it rings as well.
+
+One runs per user. To have it always running, start it with your desktop
+session: an autostart entry, a systemd user unit or a launchd agent running
+"discobox notify".
+~~~~
+
+```text
+discobox notify [flags]
+```
+
+Examples:
+
+```text
+  discobox notify
+  discobox notify --bell
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --bell | bool | false | Ring the terminal bell for every notification, as well as raising it on the desktop Value when passed without an argument: true. |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for notify Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
 ## discobox pause

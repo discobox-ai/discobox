@@ -19,6 +19,7 @@ require (
 	github.com/discobox-ai/discobox/termpane v0.0.0
 	github.com/discobox-ai/x v0.0.0-20260928053835-39c36487e906
 	github.com/go-faster/jx v1.2.0
+	github.com/godbus/dbus/v5 v5.2.2
 	github.com/hexops/gotextdiff v1.0.3
 	github.com/ogen-go/ogen v1.20.3
 	github.com/spf13/cobra v1.10.2

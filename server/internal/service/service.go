@@ -341,6 +341,11 @@ func (s *Service) registerReconcilers() error {
 	if err := s.engine.Register(store.BindingExpiryResourceType, s.secrets.NewBindingExpiryReconciler()); err != nil {
 		return err
 	}
+	// Clears the refusals nothing has seen lately, which sandbox events carry
+	// (ADR 26-12-02-358 §1).
+	if err := s.engine.Register(secrets.RejectionExpiryResourceType, s.secrets.NewRejectionExpiryReconciler()); err != nil {
+		return err
+	}
 	return s.poolControlPlane.RegisterJobs(s.SandboxProviderManager(), s.Service)
 }
 
