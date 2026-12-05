@@ -4,9 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/signal"
 	"slices"
-	"syscall"
 
 	"github.com/discobox-ai/discobox/pkg/version"
 	"github.com/discobox-ai/discobox/server"
@@ -47,7 +45,7 @@ func main() {
 	// no listener, no configuration read.
 	server.RunVMLauncherIfInvoked()
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := server.ShutdownOnSignal(context.Background())
 	defer stop()
 	if err := server.Run(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, err)

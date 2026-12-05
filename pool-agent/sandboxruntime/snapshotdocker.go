@@ -18,6 +18,7 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 
+	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 
 	"github.com/discobox-ai/discobox/harness"
@@ -53,18 +54,13 @@ const (
 	// startedFromBase and startedFromSnapshot spell that label's values.
 	startedFromBase     = "base"
 	startedFromSnapshot = "snapshot:"
-	// snapshotContainerPrefix names every build container, which is how a
-	// build is found: a build's labels reach every container started from
-	// its snapshot, so it carries only its project's and pool's, which every
-	// container of the pool carries, and none saying it is a build.
-	snapshotContainerPrefix = "discobox-snapshot-"
 )
 
 func (p snapshotPlan) reference() string { return snapshotRepository + ":" + p.Key() }
 
 // snapshotContainerName is the container of the build whose identity is id.
 func (r *DockerSandboxRuntime) snapshotContainerName(id string) string {
-	return snapshotContainerPrefix + r.poolID + "-" + strings.TrimPrefix(id, layout.SnapshotIDPrefix)
+	return agentcontainers.SnapshotBuildName(r.poolID, strings.TrimPrefix(id, layout.SnapshotIDPrefix))
 }
 
 // startedFromLabel is the sandboxLabelStartedFrom value of a container made
@@ -159,7 +155,7 @@ func (r *DockerSandboxRuntime) buildSnapshot(ctx context.Context, plan snapshotP
 			Image:    plan.Base,
 			Hostname: "discobox-snapshot",
 			// So the reaping of a pool that is gone finds it (SyncKnownPools).
-			Labels:     map[string]string{sandboxLabelProject: r.projectID, sandboxLabelPool: r.poolID},
+			Labels:     map[string]string{agentcontainers.LabelProject: r.projectID, agentcontainers.LabelPool: r.poolID},
 			Entrypoint: []string{"/sbin/init"},
 			Cmd:        []string{},
 			Tty:        true,
@@ -253,7 +249,7 @@ func (r *DockerSandboxRuntime) sweepSnapshotBuilds(ctx context.Context) error {
 		named["/"+r.snapshotContainerName(id)] = true
 	}
 	// And a build container with no tree, which holds nothing else.
-	containers, err := r.client.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: r.snapshotBuildFilters().Add("label", sandboxLabelPool+"="+r.poolID)})
+	containers, err := r.client.ContainerList(ctx, client.ContainerListOptions{All: true, Filters: r.snapshotBuildFilters().Add("label", agentcontainers.LabelPool+"="+r.poolID)})
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
@@ -362,12 +358,12 @@ func (r *DockerSandboxRuntime) poolSnapshotImages(ctx context.Context) ([]image.
 		return nil, fmt.Errorf("list the pool's snapshots: %w", err)
 	}
 	return slices.DeleteFunc(list.Items, func(img image.Summary) bool {
-		return img.Labels[sandboxLabelPool] != r.poolID
+		return img.Labels[agentcontainers.LabelPool] != r.poolID
 	}), nil
 }
 
 // snapshotBuildFilters finds this project's build containers, on a daemon
 // its pools may share.
 func (r *DockerSandboxRuntime) snapshotBuildFilters() client.Filters {
-	return client.Filters{}.Add("name", snapshotContainerPrefix).Add("label", sandboxLabelProject+"="+r.projectID)
+	return client.Filters{}.Add("name", agentcontainers.SnapshotBuildPrefix).Add("label", agentcontainers.LabelProject+"="+r.projectID)
 }

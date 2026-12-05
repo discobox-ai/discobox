@@ -398,8 +398,15 @@ too, and the server holds two (`pooledge.go`, ADR 26-11-16-619 §2):
 - **The sandboxes'**, one token they all share: minted for them from the
   pool URL (`ensureSandboxEdge`), placed beside the bootstrap
   (`bundle.SandboxEdgeCredentialFile`) and recorded on the pool's row without
-  its token (`sandboxEdge`); replaced by half its life, or by a repair,
-  which places everything again; kept over a renewal
+  its token (`sandboxEdge`); replaced by half its life, by a repair,
+  which places everything again, or as soon as the server mints one of its
+  own for the machine afresh after it was placed (`freshAt`): the first
+  since the process started, or one after the edge refused the server's
+  (below), not a half-life renewal. That catches a revoke of the machine's
+  tokens at the provider, which took the server's and theirs together in
+  #1879, through the server's own calls, since the sandboxes' 401s reach
+  nobody here. A revoke of theirs alone is not seen before its half-life
+  (#1880). Kept over a renewal
   that fails while it still works. It is no part of the placement or its
   fingerprint: the agent reads it as it decides each sandbox's runtime-config
   document, so a renewal restarts nothing
@@ -412,8 +419,18 @@ too, and the server holds two (`pooledge.go`, ADR 26-11-16-619 §2):
 On such a driver each URL lookup mints a token, so the server reads a pool
 machine's URLs, the placement's included, through `serviceEndpoints`: held in
 memory per machine and scope, with its own lock, until half the credential's
-life has passed. A reconcile mints nothing while those it holds are current;
-a server restart mints them again.
+life has passed, or the edge refuses it: a 401 without the mark every
+response of the pool agent's listener carries (`PoolAgentHeader`) is the
+edge's, and the next lookup at least a minute after the credential was asked
+for mints another (the minute bounds an agent too old to mark its own 401s).
+Once the machine's agent has been seen to mark an answer, the refused request
+fails with `sandbox.ErrPoolEdgeRefused` in place of the edge's 401, which
+`poolruntime` waits out as an agent not there to answer, so a create refused
+at the edge is made again on the renewed credential rather than failing its
+box. Before that (an agent too old to mark, which may have written the 401
+or proxied a sandbox's) the 401 is passed on, and only flags the credential.
+A reconcile mints nothing while those it holds are current; a server restart
+mints them again.
 
 "Ingress" says nothing of how public the network under it is: on boxd it is
 an internet HTTPS URL, in an enterprise install it may be a VLAN address.

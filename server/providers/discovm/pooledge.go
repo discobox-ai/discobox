@@ -12,14 +12,17 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/discobox-ai/vm/pkg/engine"
 	"github.com/discobox-ai/vm/pkg/machine"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/discobox/pool-agent/bundle"
 	"github.com/discobox-ai/discobox/server/internal/model"
+	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/providers/poolruntime"
 )
 
@@ -32,9 +35,20 @@ import (
 // hand each sandbox with its tunnel endpoint. On such a driver every URL
 // lookup mints a token the driver neither keeps nor revokes until it expires,
 // so the server asks for each only as one it holds passes half its life
-// (serviceEndpoints, ensureSandboxEdge), never on every reconcile; a token is
-// never kept past its machine, since the driver's tokens reach one machine and
-// expire.
+// (serviceEndpoints, ensureSandboxEdge), or as one is found refused (below),
+// never on every reconcile; a token is never kept past its machine, since the
+// driver's tokens reach one machine and expire.
+//
+// A token can also stop being taken before it expires: revoked at the
+// provider, as the machine's were by hand in #1879. The edge's refusal of the
+// server's own, a 401 the agent did not write (workerapimodel.PoolAgentHeader),
+// drops it, and the next call asks for another. The sandboxes' is never seen
+// refused, since their 401s reach no one here; it is replaced whenever the
+// server mints one of its own afresh (serviceEndpoints.freshAt) after it was
+// placed: after a refusal, which a revoke of the machine's tokens shows on
+// both, or the first since the process started, which knows nothing of what
+// came before. A revoke of the sandboxes' token alone is not seen, and waits
+// for its half-life renewal (#1880).
 
 // sandboxEdgeRecord is the credential placed for the pool's sandboxes, as the
 // provider's record keeps it: never the token.
@@ -43,9 +57,11 @@ type sandboxEdgeRecord struct {
 	Expires  time.Time `json:"expires"`
 }
 
-// renewAt is when the credential is replaced: half its life.
-func (r sandboxEdgeRecord) renewAt() time.Time {
-	return halfLife(r.PlacedAt, r.Expires)
+// due is whether the credential is replaced now: past half its life, or
+// placed before serverFresh, when the server last minted a credential of its
+// own for the machine afresh (serviceEndpoints.freshAt).
+func (r sandboxEdgeRecord) due(now, serverFresh time.Time) bool {
+	return !now.Before(halfLife(r.PlacedAt, r.Expires)) || r.PlacedAt.Before(serverFresh)
 }
 
 func halfLife(from, expires time.Time) time.Time {
@@ -54,7 +70,8 @@ func halfLife(from, expires time.Time) time.Time {
 
 // ensureSandboxEdge mints the credential the pool's sandboxes reach its
 // listener with, a pool URL of its own, and places it, unless the one
-// recorded is still in its first half-life, or force (a repair, which places
+// recorded is still in its first half-life and no older than the last the
+// server minted of its own for the machine afresh, or force (a repair, which places
 // everything again, so a file lost from the machine's disk is put back); and
 // records it. A driver whose
 // URLs need none places nothing and keeps no record. A renewal that fails
@@ -68,7 +85,7 @@ func (h *poolMachine) ensureSandboxEdge(ctx context.Context, pool *model.Pool, i
 	}
 	now := time.Now()
 	current := record.SandboxEdge
-	if current != nil && now.Before(current.renewAt()) && !force {
+	if current != nil && !current.due(now, h.endpoints.freshAt(inst.ID)) && !force {
 		return nil
 	}
 	endpoint, err := h.engine.URL(ctx, inst, machine.URLPool)
@@ -109,8 +126,9 @@ func heldCredential(endpoint machine.Endpoint, now time.Time) error {
 // serviceEndpoints is the server's own view of each pool machine's URLs, by
 // the machine's ID at the driver and the URL's scope, on a driver whose URLs
 // answer only a credential: each held with the credential it came with, and
-// the client that sends it, until half that credential's life has passed. A
-// machine made again under the pool's name is asked anew. Each entry has its
+// the client that sends it, until half that credential's life has passed, or
+// the edge refused it (edgeCredential) at least edgeRefusalRefreshAfter after
+// it was asked for. A machine made again under the pool's name is asked anew. Each entry has its
 // own lock, so one pool's lookup that the driver is slow to answer holds up
 // no other pool's.
 type serviceEndpoints struct {
@@ -130,7 +148,28 @@ type heldEndpoint struct {
 	// client reaches the endpoint with its credential: one per credential,
 	// so every lease of the pool's agent shares its connections.
 	client *http.Client
+	// refused is the edge refusing client's credential: set by its
+	// transport, without mu, which a lookup holds while the driver answers.
+	// Each client has its own, so a refusal of one replaced since, answered
+	// late, says nothing of the one held now.
+	refused *atomic.Bool
+	// fresh is when one was last asked for with none held that could be
+	// renewed: the first since the process started, or one after a refusal.
+	// A half-life renewal leaves it.
+	fresh time.Time
+	// agentMarks is the machine's agent having been seen to mark its
+	// answers (workerapimodel.PoolAgentHeader), on any of the entry's
+	// clients: only then is a 401 without the mark surely the edge's, and
+	// failed as its refusal. Kept across clients, since the agent is the
+	// machine's, not the credential's.
+	agentMarks atomic.Bool
 }
+
+// edgeRefusalRefreshAfter is how long a credential is kept, refused or not:
+// a 401 without the agent's mark can still come from an agent too old to set
+// it, never seen to mark one, so a refusal mints at most once a while per
+// machine and scope.
+var edgeRefusalRefreshAfter = time.Minute
 
 // endpoint is the machine's URL in scope, with the client that reaches it:
 // the one held while its credential is in its first half-life, and otherwise
@@ -157,8 +196,12 @@ func (c *serviceEndpoints) endpoint(ctx context.Context, e *engine.Engine, inst 
 	held.mu.Lock()
 	defer held.mu.Unlock()
 	now := time.Now()
-	if held.client != nil && now.Before(halfLife(held.asked, held.endpoint.Credential.Expires)) {
+	refused := held.refused != nil && held.refused.Load() && now.Sub(held.asked) >= edgeRefusalRefreshAfter
+	if held.client != nil && !refused && now.Before(halfLife(held.asked, held.endpoint.Credential.Expires)) {
 		return held.endpoint, held.client, nil
+	}
+	if refused {
+		slog.WarnContext(ctx, "asking for a new credential for the pool machine's URL: its edge refused the one held", "machine", inst.Name, "scope", scope)
 	}
 	endpoint, err := e.URL(ctx, inst, scope)
 	if err != nil {
@@ -173,12 +216,42 @@ func (c *serviceEndpoints) endpoint(ctx context.Context, e *engine.Engine, inst 
 		// idle.
 		held.client.CloseIdleConnections()
 	}
-	client, err := edgeHTTPClient(defaultTransport(), endpoint)
+	flag := &atomic.Bool{}
+	client, err := edgeHTTPClient(defaultTransport(), endpoint, flag, &held.agentMarks)
 	if err != nil {
 		return machine.Endpoint{}, nil, fmt.Errorf("machine %s's %s URL: %w", inst.Name, scope, err)
 	}
-	held.endpoint, held.asked, held.client = endpoint, now, client
+	if held.client == nil || refused {
+		held.fresh = now
+	}
+	held.endpoint, held.asked, held.client, held.refused = endpoint, now, client, flag
 	return held.endpoint, held.client, nil
+}
+
+// freshAt is when the server last minted a credential of its own for the
+// machine instanceID afresh, in any scope: its first since the process
+// started, or one after the edge refused the one held; zero until its first
+// call to the machine asks for one. A half-life renewal is not counted, so
+// the sandboxes' credential, which follows it, is not replaced at every
+// renewal of the server's.
+func (c *serviceEndpoints) freshAt(instanceID string) time.Time {
+	c.mu.Lock()
+	var held []*heldEndpoint
+	for key, h := range c.held {
+		if key.instance == instanceID {
+			held = append(held, h)
+		}
+	}
+	c.mu.Unlock()
+	var newest time.Time
+	for _, h := range held {
+		h.mu.Lock()
+		if h.fresh.After(newest) {
+			newest = h.fresh
+		}
+		h.mu.Unlock()
+	}
+	return newest
 }
 
 // forget drops what is held for a machine that is gone, closing its
@@ -210,8 +283,8 @@ func (c *serviceEndpoints) forget(instanceID string) {
 //
 // The credential is sent only to the endpoint's own scheme and host: a
 // redirect, which the client follows, or any request the transport carries
-// elsewhere, goes without it.
-func edgeHTTPClient(base *http.Transport, endpoint machine.Endpoint) (*http.Client, error) {
+// elsewhere, goes without it. refused and agentMarks are edgeCredential's.
+func edgeHTTPClient(base *http.Transport, endpoint machine.Endpoint, refused, agentMarks *atomic.Bool) (*http.Client, error) {
 	u, err := url.Parse(endpoint.URL)
 	if err != nil || u.Host == "" {
 		return nil, errors.New("the driver gave a URL with no host to send its credential to")
@@ -224,7 +297,7 @@ func edgeHTTPClient(base *http.Transport, endpoint machine.Endpoint) (*http.Clie
 	if transport.TLSClientConfig != nil {
 		transport.TLSClientConfig.NextProtos = []string{"http/1.1"}
 	}
-	return &http.Client{Transport: edgeCredential{scheme: u.Scheme, host: u.Host, credential: *endpoint.Credential, next: transport}}, nil
+	return &http.Client{Transport: edgeCredential{scheme: u.Scheme, host: u.Host, credential: *endpoint.Credential, next: transport, refused: refused, agentMarks: agentMarks}}, nil
 }
 
 // defaultTransport is the process's default transport, the one every other
@@ -245,12 +318,23 @@ func defaultTransport() *http.Transport {
 
 // edgeCredential sends the edge's credential on every request to scheme and
 // host, and on no other: not to another host, and not in the clear to the
-// same one.
+// same one. A 401 to one it sent the credential on that the pool's agent did
+// not write (workerapimodel.PoolAgentHeader) may be the edge refusing it: it
+// sets refused, so the next lookup asks for another. Once agentMarks says the
+// agent marks its answers, such a 401 surely is the edge's, and the request
+// fails with sandbox.ErrPoolEdgeRefused in place of it, so a caller waits it
+// out and calls again on a renewed credential, as for an agent that was not
+// there; until then it is passed on as it is, since an agent too old to mark
+// its answers may have written it, or proxied a sandbox's.
 type edgeCredential struct {
 	scheme     string
 	host       string
 	credential machine.Credential
 	next       http.RoundTripper
+	// refused is set on a 401 without the agent's mark; agentMarks is set
+	// on any response with it. Either may be nil.
+	refused    *atomic.Bool
+	agentMarks *atomic.Bool
 }
 
 // CloseIdleConnections closes the transport's idle connections, which
@@ -267,5 +351,25 @@ func (c edgeCredential) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	req = req.Clone(req.Context())
 	req.Header.Set(c.credential.Header, c.credential.Token)
-	return c.next.RoundTrip(req)
+	resp, err := c.next.RoundTrip(req)
+	if err != nil {
+		return resp, err
+	}
+	if resp.Header.Get(workerapimodel.PoolAgentHeader) != "" {
+		if c.agentMarks != nil {
+			c.agentMarks.Store(true)
+		}
+		return resp, nil
+	}
+	if resp.StatusCode != http.StatusUnauthorized {
+		return resp, nil
+	}
+	if c.refused != nil {
+		c.refused.Store(true)
+	}
+	if c.agentMarks == nil || !c.agentMarks.Load() {
+		return resp, nil
+	}
+	_ = resp.Body.Close()
+	return nil, fmt.Errorf("%w: %s answered %s", sandbox.ErrPoolEdgeRefused, c.host, resp.Status)
 }

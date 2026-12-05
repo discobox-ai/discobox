@@ -36,6 +36,14 @@ const ErrorTypeSandboxImageUnavailable = "https://discobox.ai/errors/sandbox-ima
 // that inventory when it sees this header (ADR 26-10-11-657 §4).
 const SandboxNotRunningHeader = "X-Discobox-Sandbox-Not-Running"
 
+// PoolAgentHeader is on every response a pool agent's own listener writes,
+// whatever its status. A response through an edge in front of the listener
+// that lacks it was written by the edge: the control plane reads a 401
+// without it as the edge refusing the credential it sent, and asks its
+// driver for another (ADR 26-11-16-619 §2), where a 401 with it is the
+// agent's own refusal, or a sandbox's proxied through it.
+const PoolAgentHeader = "X-Discobox-Pool-Agent"
+
 // ErrorTypeSandboxNoContainer is the RFC 7807 `type` a pool agent sets on the
 // 409 it returns for a sandbox whose tree it holds and that has no container:
 // one being rebuilt, or one whose container was lost and that needs repair.

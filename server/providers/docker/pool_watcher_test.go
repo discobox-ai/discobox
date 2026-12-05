@@ -17,6 +17,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/discobox-ai/discobox/pkg/imagecache"
+	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
@@ -63,7 +64,7 @@ func TestDockerWorkerWatcherSchedulesPoolReconcileForTerminalContainerEvent(t *t
 		Actor: events.Actor{
 			ID: "1234567890abcdef",
 			Attributes: map[string]string{
-				dockerworker.LabelPoolID:             "pool-1",
+				agentcontainers.LabelPool:            "pool-1",
 				dockerworker.LabelPoolAgent:          "true",
 				dockerworker.LabelProviderInstanceID: "provider-1",
 			},
@@ -91,7 +92,7 @@ func TestDockerWorkerWatcherIgnoresNonTerminalContainerEvents(t *testing.T) {
 		Actor: events.Actor{
 			ID: "1234567890abcdef",
 			Attributes: map[string]string{
-				dockerworker.LabelPoolID: "pool-1",
+				agentcontainers.LabelPool: "pool-1",
 			},
 		},
 	})
@@ -242,7 +243,7 @@ func TestDockerWorkerWatcherRemovesAnOrphanPoolsRuntimeButNotItsTrees(t *testing
 		mu.Lock()
 		requests = append(requests, r.Method+" "+path)
 		mu.Unlock()
-		orphan := `{"Id":"orphan","Config":{"Labels":{"` + dockerworker.LabelPoolID + `":"pool-gone"}}}`
+		orphan := `{"Id":"orphan","Config":{"Labels":{"` + agentcontainers.LabelPool + `":"pool-gone"}}}`
 		switch {
 		case r.Method == http.MethodGet && path == "/containers/json":
 			_, _ = w.Write([]byte(`[` + orphan + `]`))
@@ -302,7 +303,7 @@ func TestDockerPoolWatcherKeepsPoolCreatedDuringScan(t *testing.T) {
 	var removed atomic.Bool
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := versionPrefix.ReplaceAllString(r.URL.Path, "")
-		created := `{"Id":"container-1","Config":{"Labels":{"` + dockerworker.LabelPoolID + `":"pool-1"}}}`
+		created := `{"Id":"container-1","Config":{"Labels":{"` + agentcontainers.LabelPool + `":"pool-1"}}}`
 		switch {
 		case r.Method == http.MethodGet && path == "/containers/json":
 			// The pool row commits immediately before its container becomes visible.

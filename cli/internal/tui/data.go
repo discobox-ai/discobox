@@ -1300,6 +1300,12 @@ type RunRequest struct {
 	CPUVCPUs    float64
 	MemoryBytes int64
 
+	// Egress is `--egress-allow`, `--egress-deny-by-default` and
+	// `--egress-passthrough`: the new discobox's own egress level, set by the
+	// create; nil sets none. It is the run options' Egress rows, or
+	// `discobox run`'s own flags on the request the window was opened on.
+	Egress *Egress
+
 	// Name, Description and Tags are `--name`, `--description` and `--tag`:
 	// the discobox's first meta name, description and tags, recorded with it
 	// at create. Like Bind, the window offers no way to give them and

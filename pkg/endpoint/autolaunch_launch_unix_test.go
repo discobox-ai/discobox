@@ -294,6 +294,9 @@ func TestEnsureRunningReplacesAnOlderServer(t *testing.T) {
 				if !shutdownReported.Load() {
 					t.Error("shutdown began before progress was reported")
 				}
+				if reason := r.Header.Get(ShutdownReasonHeader); !strings.Contains(reason, "is replacing this older server with version ") {
+					t.Errorf("%s = %q, want it to say a CLI is replacing the server", ShutdownReasonHeader, reason)
+				}
 				shutdownAsked.Store(true)
 				w.WriteHeader(http.StatusAccepted)
 				// Shutdown, as the real server does: Close can cut this

@@ -163,6 +163,7 @@ func TestPoolAgentUnansweredIsOnlyAnAgentThatWasNotThere(t *testing.T) {
 		{"closed mid-response", post(io.ErrUnexpectedEOF), true},
 		{"refused", post(&net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}), true},
 		{"reset", post(&net.OpError{Op: "read", Err: syscall.ECONNRESET}), true},
+		{"refused at the pool's edge", post(fmt.Errorf("%w: pool.example answered 401 Unauthorized", sandbox.ErrPoolEdgeRefused)), true},
 		{"untrusted certificate", post(x509.UnknownAuthorityError{}), false},
 		{"client timeout", post(context.DeadlineExceeded), false},
 		{"unparseable address", &url.Error{Op: "parse", URL: "::", Err: errors.New("missing protocol scheme")}, false},
@@ -192,6 +193,54 @@ func (p *downAfterFirstAcquire) AcquirePoolAgentClient(ctx context.Context, pool
 		return nil, fmt.Errorf("%w: pool host is gone", sandbox.ErrPoolNotReachable)
 	}
 	return p.testRuntimeProvider.AcquirePoolAgentClient(ctx, pool)
+}
+
+// A create refused at the pool's edge, with the server's credential, never
+// reached the agent: it is waited out like an agent that was not there, and
+// the lease it is made again on carries the credential the server asks for on
+// the refusal, rather than the box failing on the edge's 401 (#1879).
+func TestPoolProviderCreateWaitsOutAnEdgeRefusal(t *testing.T) {
+	oldInterval := poolCapacityPollInterval
+	poolCapacityPollInterval = time.Millisecond
+	t.Cleanup(func() { poolCapacityPollInterval = oldInterval })
+
+	runtimeProvider := newTestRuntimeProvider(t, "project-1", "pool-1")
+	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
+	refusing := &edgeRefusesFirstLease{testRuntimeProvider: runtimeProvider}
+	provider := New(refusing, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+
+	runtimeSandbox, _, err := provider.Create(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{PoolID: "pool-1"})
+	if err != nil {
+		t.Fatalf("create across an edge that refused the first lease's credential: %v", err)
+	}
+	if runtimeSandbox == nil || runtimeSandbox.SandboxID != "sandbox-1" {
+		t.Fatalf("runtime sandbox = %#v", runtimeSandbox)
+	}
+	if got := refusing.acquires.Load(); got < 2 {
+		t.Fatalf("leases acquired = %d, want the refused one and another", got)
+	}
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+// edgeRefusesFirstLease is a pool behind an edge that refuses the credential
+// of the first lease the server takes, and takes every later one's.
+type edgeRefusesFirstLease struct {
+	*testRuntimeProvider
+	acquires atomic.Int32
+}
+
+func (p *edgeRefusesFirstLease) AcquirePoolAgentClient(ctx context.Context, pool *model.Pool) (*transport.HTTPClientLease, error) {
+	lease, err := p.testRuntimeProvider.AcquirePoolAgentClient(ctx, pool)
+	if err != nil || p.acquires.Add(1) > 1 {
+		return lease, err
+	}
+	refused := roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		return nil, fmt.Errorf("%w: %s answered 401 Unauthorized", sandbox.ErrPoolEdgeRefused, req.URL.Host)
+	})
+	return transport.NewHTTPClientLeaseWithBaseURLAndAuthProvider(&http.Client{Transport: refused}, lease.BaseURL, lease.AuthTokenProvider, lease.Release), nil
 }
 
 // A lost request is the account of a host that never came back in time, and

@@ -15,6 +15,8 @@ import (
 
 	"github.com/moby/moby/api/types/events"
 	"github.com/moby/moby/client"
+
+	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
 )
 
 // A Docker pool lists its snapshot images by key, with the plan each names,
@@ -35,8 +37,8 @@ func TestADockerPoolReportsItsSnapshots(t *testing.T) {
 		case strings.HasSuffix(r.URL.Path, "/images/json"):
 			listed = r.URL.Query().Get("filters")
 			_ = json.NewEncoder(w).Encode([]map[string]any{
-				{"Id": "img_new", "RepoTags": []string{snapshotRepository + ":knew"}, "Created": 1_763_400_000, "Size": 3 << 30, "Labels": map[string]string{sandboxLabelPool: "pool_1", snapshotPlanLabel: string(plan)}},
-				{"Id": "img_old", "RepoTags": []string{snapshotRepository + ":kold"}, "Created": 1_763_300_000, "Size": 2 << 30, "Labels": map[string]string{sandboxLabelPool: "pool_1"}},
+				{"Id": "img_new", "RepoTags": []string{snapshotRepository + ":knew"}, "Created": 1_763_400_000, "Size": 3 << 30, "Labels": map[string]string{agentcontainers.LabelPool: "pool_1", snapshotPlanLabel: string(plan)}},
+				{"Id": "img_old", "RepoTags": []string{snapshotRepository + ":kold"}, "Created": 1_763_300_000, "Size": 2 << 30, "Labels": map[string]string{agentcontainers.LabelPool: "pool_1"}},
 			})
 		case strings.HasSuffix(r.URL.Path, "/containers/json"):
 			// Counted by what each container records it was made from,
@@ -231,8 +233,8 @@ func TestADockerPoolListsItsSnapshotsWithoutADaemonLabelFilter(t *testing.T) {
 			listed = append(listed, r.URL.Query().Get("filters"))
 			// The repository holds every pool's snapshots on a shared daemon.
 			_ = json.NewEncoder(w).Encode([]map[string]any{
-				{"Id": "img_mine", "RepoTags": []string{snapshotRepository + ":kmine"}, "Created": 1_763_400_000, "Labels": map[string]string{sandboxLabelPool: "pool_1"}},
-				{"Id": "img_other", "RepoTags": []string{snapshotRepository + ":kother"}, "Created": 1_763_300_000, "Labels": map[string]string{sandboxLabelPool: "pool_2"}},
+				{"Id": "img_mine", "RepoTags": []string{snapshotRepository + ":kmine"}, "Created": 1_763_400_000, "Labels": map[string]string{agentcontainers.LabelPool: "pool_1"}},
+				{"Id": "img_other", "RepoTags": []string{snapshotRepository + ":kother"}, "Created": 1_763_300_000, "Labels": map[string]string{agentcontainers.LabelPool: "pool_2"}},
 			})
 		case strings.HasSuffix(r.URL.Path, "/containers/json"):
 			_, _ = w.Write([]byte(`[]`))

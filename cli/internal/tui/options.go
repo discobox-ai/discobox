@@ -48,6 +48,10 @@ type option struct {
 	// checked the way a source typed by hand is before the row takes them.
 	// See Model.askForItem.
 	checked bool
+	// commas marks a repeated flag that is a comma-separated list
+	// (StringSlice), so one value typed with commas is several entries, as the
+	// flag reads it and as the command preview would run it.
+	commas bool
 }
 
 // changed reports whether the option differs from the CLI's own default, which
@@ -206,8 +210,10 @@ const enterSourceChoice = "enter a directory, URL, or owner/repo, with @REF and 
 // here is only the order they are shown in.
 //
 // These are `discobox run`'s flags and nothing else: --harness, --pool,
-// --include-dirty, --detach, -e and -s, SOURCE, the source the sandbox is cut from, and what is
-// brought in beside it — --user-skills, --skills and -i. A launcher that offers
+// --include-dirty, --detach, -e and -s, the discobox's own egress level
+// (--egress-deny-by-default, --egress-allow and --egress-passthrough), SOURCE,
+// the source the sandbox is cut from, and what is brought in beside it —
+// --user-skills, --skills and -i. A launcher that offers
 // options the command does not have is a launcher you cannot reproduce from a
 // shell.
 //
@@ -220,6 +226,12 @@ const (
 	optDetach
 	optEnv
 	optSecret
+	// optEgressDeny, optEgressAllow and optEgressPassthrough are the new
+	// discobox's own egress level, sent with its create so it holds from the
+	// box's first request.
+	optEgressDeny
+	optEgressAllow
+	optEgressPassthrough
 	optSource
 	optProjectSkills
 	optUserSkills
@@ -273,6 +285,20 @@ func newOptions(session Session) *optionSet {
 			label: "Secrets", kind: optMulti,
 			hint:    "-s · KEY from this shell, KEY=@FILE, or KEY=VALUE; @HOST sends it to HOST alone",
 			example: "KEY",
+		},
+		optEgressDeny: {
+			label: "Egress restricted", kind: optToggle, value: "off",
+			hint: "--egress-deny-by-default · the discobox reaches only its levels' allow lists",
+		},
+		optEgressAllow: {
+			label: "Egress allow", kind: optMulti,
+			hint:    "--egress-allow · a host, *.suffix, an IP or a CIDR a restricted discobox may reach",
+			example: "github.com", commas: true,
+		},
+		optEgressPassthrough: {
+			label: "Egress passthrough", kind: optMulti,
+			hint:    "--egress-passthrough · a host whose HTTPS is passed through unread instead of intercepted",
+			example: "pinned.example.com", commas: true,
 		},
 		optSource: {
 			label: "Source", kind: optChoice,
@@ -396,6 +422,14 @@ func (o *optionSet) prefill(req RunRequest) {
 	}
 	o.opts[optEnv].items = append([]string(nil), req.Env...)
 	o.opts[optSecret].items = append([]string(nil), req.Secret...)
+	if req.Egress != nil {
+		o.opts[optEgressDeny].value = "off"
+		if req.Egress.DenyByDefault {
+			o.opts[optEgressDeny].value = "on"
+		}
+		o.opts[optEgressAllow].items = append([]string(nil), req.Egress.Allow...)
+		o.opts[optEgressPassthrough].items = append([]string(nil), req.Egress.Passthrough...)
+	}
 	o.opts[optSkills].items = append([]string(nil), req.SkillDirs...)
 	o.opts[optInclude].items = append([]string(nil), req.Include...)
 }
@@ -1005,6 +1039,7 @@ func (o *optionSet) request(prompt, source string) RunRequest {
 	case 2:
 		req.IncludeDirty = "false"
 	}
+	req.Egress = o.egress()
 	req.NoProjectSkills = o.opts[optProjectSkills].changed()
 	req.UserSkills = o.userSkills()
 	req.SkillDirs = append([]string(nil), o.opts[optSkills].items...)
@@ -1077,6 +1112,19 @@ func (o *optionSet) renderChips(st *styles, focused bool) string {
 	}
 	if n := len(o.opts[optSecret].items); n > 0 {
 		add(plural(n, "secret", "secrets"))
+	}
+	// The egress level only when one is set: open is what a box is unless a
+	// level above it says otherwise.
+	if e := o.egress(); e != nil {
+		switch {
+		case e.DenyByDefault:
+			add("egress restricted +" + itoa(len(e.Allow)))
+		case len(e.Allow) > 0:
+			add(plural(len(e.Allow), "egress allow", "egress allows"))
+		}
+		if n := len(e.Passthrough); n > 0 {
+			add(plural(n, "passthrough", "passthroughs"))
+		}
 	}
 
 	// The source is only worth a chip when it is not where the window says it
@@ -1197,6 +1245,17 @@ func (o *optionSet) commandFor(req RunRequest) string {
 	}
 	for _, s := range req.Secret {
 		run = append(run, "-s", shellQuote(s))
+	}
+	if e := req.Egress; e != nil {
+		if e.DenyByDefault {
+			run = append(run, "--egress-deny-by-default")
+		}
+		for _, host := range e.Allow {
+			run = append(run, "--egress-allow", shellQuote(host))
+		}
+		for _, host := range e.Passthrough {
+			run = append(run, "--egress-passthrough", shellQuote(host))
+		}
 	}
 	for _, i := range req.Include {
 		run = append(run, "-i", shellQuote(i))
@@ -1431,4 +1490,19 @@ func (o *optionSet) userSkills() *bool {
 		return new(false)
 	}
 	return nil
+}
+
+// egress is the discobox's own egress level the rows set, or nil when none of
+// them is: a create that names no level leaves the levels above it to decide.
+// Passthrough is nil unless it has entries, so it is sent only when given.
+func (o *optionSet) egress() *Egress {
+	deny, allow, passthrough := o.opts[optEgressDeny], o.opts[optEgressAllow], o.opts[optEgressPassthrough]
+	if !deny.changed() && !allow.changed() && !passthrough.changed() {
+		return nil
+	}
+	e := &Egress{DenyByDefault: deny.changed(), Allow: append([]string{}, allow.items...)}
+	if passthrough.changed() {
+		e.Passthrough = append([]string(nil), passthrough.items...)
+	}
+	return e
 }

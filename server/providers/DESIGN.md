@@ -587,28 +587,41 @@ the control plane proves no sandbox is assigned to the pool.
 `RemovePool` removes everything the engine made for the pool on its daemon.
 `Engine.RemovePoolRuntime` is the runtime: the pool container, console,
 sandbox network, and an older pool's legacy volume (`RemoveVolumes` drops
-anonymous volumes only). On a daemon shared with other
-pools (`DedicatedDaemon` false: the local Docker driver) `RemovePool` first
-removes the pool's own state directories, `layout.PoolTrees` (data, cache,
+anonymous volumes only). On a daemon not known to be the pool's own
+(`DedicatedDaemon` false: the local Docker driver's, shared with other pools,
+and `exec`'s, which the engine cannot vouch for) `RemovePool` first
+stops the pool container, so its agent starts nothing more, then removes the
+sandbox and snapshot build containers that agent made
+(`agentcontainers.RemovePool`,
+[ADR 26-11-19-441](../../docs/adr/26-11-19-441-explicit-pool-deletion-cleans-up-its-shared-daemon-containers.md)),
+then the pool's own state directories, `layout.PoolTrees` (data, cache,
 proxy, identity), with a one-shot container on the pool container's image —
 or, with no container left, an image already on the daemon, never pulled —
-after stopping that container and before removing it, so a failed attempt still
-has the image on retry. Nothing else would: the agent's reaper of unknown pools
-needs a live agent of the same project, and no reaper may enumerate identity
-keys (ADR 0063). The data goes at once, without the reaper's 24-hour retention
+and only then the runtime, so a failed attempt still has the image on retry.
+The deleting row's project and pool IDs are the authority: a container is
+removed only when both labels match exactly and it is a sandbox
+(`discobox.sandbox.managed`) or that pool's snapshot build (by name), so a
+sibling pool's containers stay. Nothing else would remove any of it: the
+agent's reaper of unknown pools needs a live agent of the same project, and no
+reaper may enumerate identity keys (ADR 0063). The data goes at once, without the reaper's 24-hour retention
 (ADR 26-10-01-876): that retention guards a reaper's inference, and this is an
 explicit, authorized deletion of a pool that has no sandbox row. A dedicated
 daemon's trees are on the disk `DeleteVM` destroys.
 
-Removing a pool does not require reaching its Docker daemon. A *connection*
-failure is logged and skipped rather than returned: nothing about retrying
-makes a daemon reachable, so failing there strands the pool row and its disks
-permanently — which is exactly what a VM guest that boots without bringing
-Docker up would cause. On a VM backend the skip leaks nothing, because
-`DeleteVM` destroys the guest and everything in it; on a shared daemon it
-leaves the trees, and an older pool's legacy volume, and the warning names them
-for an operator to remove. A daemon that answers and still refuses the removal is reporting
-something a retry can fix, and that error keeps driving the reconcile.
+Removing a pool on a dedicated daemon does not require reaching it. A
+*connection* failure is logged and skipped rather than returned: nothing about
+retrying makes a daemon reachable, so failing there strands the pool row and
+its disks permanently — which is exactly what a VM guest that boots without
+bringing Docker up would cause. The skip leaks nothing, because `DeleteVM`
+destroys the guest and everything in it. A daemon not known to be dedicated
+is never skipped: the local driver's `DeleteVM` is a no-op, so a skip would
+leave the agent's containers running there with nothing to remove them, and
+for `exec` the engine cannot vouch that `DeleteVM` disposes of the daemon. A
+connection failure there, like any other, fails the delete, and the pool
+reconciler keeps the row and retries until the daemon is back (ADR
+26-11-19-441). A daemon that answers and still refuses the removal is
+reporting something a retry can fix, and that error keeps driving the
+reconcile.
 
 A pool container that is stopped but has not drifted (same image and
 labels) is started in place, not rebuilt
@@ -789,10 +802,10 @@ backends get drift detection through `InspectVM` during normal reconciliation.
 
 The server-created runtime (pool container, console, network, legacy volume)
 is the watcher's / `RemovePool`'s job. A pool deleted through the control plane
-has its state directories removed by `RemovePool` too, from the list
-`pkg/layout` owns (`PoolTrees`). Trees whose deletion never reached the host —
-a pool row gone without `RemovePool`, sandbox containers and data left by a
-delete that skipped an unreachable pool — are the agent's: on each successful
+has its agent's containers and its state directories removed by `RemovePool`
+too, from the identity `agentcontainers` owns and the list `pkg/layout` owns
+(`PoolTrees`). What a deletion never reached — a pool row gone without
+`RemovePool`, its containers and trees — is the agent's: on each successful
 `ReconcilePool`, the provider hands the now-ready agent the authoritative pool
 set via the `pool-sync` API, and the agent reaps their data, cache and proxy
 directories after its retention. No reaper removes an identity directory (ADR
@@ -1462,9 +1475,12 @@ A create also outlasts a host that leaves while the create is in it
 the new one, so an agent replaced under that request leaves the sandbox with no
 container and an error that says only that the connection closed. A create the
 agent was not there to answer (`poolAgentUnanswered`: refused, reset, or closed
-under the request — not a certificate or address failure, and not a client
-timeout, under which the agent may still be building) is sent again once the
-host is back. One deadline, `poolAgentWaitCeiling` from the first request lost,
+under the request, or refused by an edge in front of the agent with the
+server's credential, `sandbox.ErrPoolEdgeRefused` — not a certificate or
+address failure, and not a client timeout, under which the agent may still be
+building) is sent again once the host is back; after an edge's refusal, on a
+lease that carries the credential the server asked for on it
+([discovm](discovm/DESIGN.md)). One deadline, `poolAgentWaitCeiling` from the first request lost,
 bounds the host wait and the start of every further attempt; attempts back off
 to `poolAgentResendMaxInterval`, since most drivers' acquires cannot see an
 agent that is not answering yet. Any answer the agent gives is still the

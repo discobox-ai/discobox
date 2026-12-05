@@ -60,6 +60,55 @@ entries in `CanonicalHookEvent`'s table must go with it; a test in
 `harness/opencode` runs the plugin against the filtered set it declares and
 fails if the two drift apart.
 
+## Launch prompt
+
+The launch prompt is not `--prompt`. opencode 2.4's TUI submits that as soon
+as it is drawn, before the model registry holds the project's providers, so
+the prompt went to opencode's built-in free model
+([anomalyco/opencode#66110](https://github.com/anomalyco/opencode/issues/66110)).
+`launch-plugin/` submits it instead; `launch.sh` names the upstream issue
+where it chooses between the two. Pinning an opencode without the race was
+not taken: the harness installs opencode's latest release.
+
+```mermaid
+sequenceDiagram
+    participant L as launch.sh
+    participant T as TUI half (tui.js)
+    participant S as server half (server.js)
+    L->>L: mktemp -d, write prompt
+    L->>T: exec opencode --standalone --auto
+    T->>T: claim prompt (rename to sending), wait for ready
+    S->>S: subscribe model.updated (before the registry loads)
+    S->>T: write ready at model.updated
+    T->>T: sync location data, read the TUI's model choice
+    T->>S: session.create(model), session.prompt
+    T->>T: open the session, toast "Sent the prompt to provider/model"
+```
+
+- **Only a prompted launch loads it**, through that launch's own layers:
+  `OPENCODE_CONFIG_CONTENT` (server half) and `OPENCODE_CLI_CONFIG_CONTENT`
+  (TUI half), which add to the plugins every other layer names. The launcher
+  adds to whatever those variables already hold, a user's own included; only
+  a value its edit cannot go into (not an object, or a `permission` or
+  `plugins` of another type) is replaced, so opencode always starts. The prompt
+  travels in a `mktemp -d` file named by `DISCOBOX_OPENCODE_LAUNCH`, never an
+  argument or the environment; the TUI half takes it once, so a reload or an
+  opencode started inside the box, which inherits both layers, sends nothing.
+- **The server half only says when the registry has loaded.** A plugin is set
+  up before the registry, which plugins may transform, so its subscription
+  cannot miss the `model.updated` that ends the load.
+- **The TUI half chooses the model, not the server.** The TUI ranks the
+  agent's model, the config's `model`, then the newest `/models` choice in
+  `model.json`, which the server's default does not read. It re-syncs its
+  location data first; read before that, its choice is still the fallback.
+- **The box says which model**: a toast names `provider/model`, and each reply
+  in the transcript carries the model's name. Someone who has left the home
+  screen by then is not moved; the toast offers the session instead. With no
+  `ready` after a minute it submits anyway, on whatever the TUI has chosen.
+- **The prompt survives a failed submit**, as it did in `--prompt`'s input: it
+  is claimed by renaming it to `sending`, the directory goes only once the
+  submit succeeds, and a failure is a dialog holding the prompt and its path.
+
 ## Credentials and settings
 
 A user connects as many models.dev providers as they like with `/connect`, so
@@ -127,9 +176,7 @@ ChatGPT also has a headless sign-in, and the rest connect with a key.
   keybinds; opencode 2 migrates an opencode 1 `tui.json` into it) — and
   `.local/state/opencode/model.json`, the `/models` choice.
 - **The policy baseline is `--auto`** on the launch, approving every tool use a
-  rule does not deny. The TUI submits the launch prompt from
-  `--prompt=<prompt>`. The joined form preserves a leading dash in the prompt.
-  opencode's system layer, `/etc/opencode`, is its *managed*
+  rule does not deny. opencode's system layer, `/etc/opencode`, is its *managed*
   configuration, which outranks a project's own rules, and the user's global
   config is replaced by a saved change — so neither is the place for it.
   opencode has no workspace-trust step.
