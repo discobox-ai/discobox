@@ -1075,7 +1075,8 @@ is no unset. `create --from` copies an existing project's configuration
 with `--copy` selecting what comes across and `--copy none` taking nothing.
 
 `discobox rm DISCOBOX...` (`internal/cli/rm.go`) is the everyday archive, with
-`delete` and `remove` as aliases, and `admin box rm` stays the raw form. Both post the
+`delete`, `remove` and `archive` as aliases, and `admin box rm` (aliased the
+same) stays the raw form. Both post the
 same DELETE — which archives rather than destroys
 ([ADR 0022](../docs/adr/0022-sandbox-deletion-is-archive-then-confirmed-purge.md) §2)
 — and both report each argument independently through `runActionMany`, so one
@@ -1417,7 +1418,8 @@ One spelling per meaning across the tree ([ADR 26-10-23-600](../docs/adr/26-10-2
 `command_conventions_test.go` walks it and enforces what it can.
 
 - **Removing is `rm`**, with `delete` and `remove` as aliases, on every group.
-  `revoke` is an extra alias where it is the word for it (`trust rm`). What `rm` does is the group's: `admin box rm` archives,
+  `revoke` is an extra alias where it is the word for it (`trust rm`), and so is
+  `archive` (`rm` and `admin box rm`, the counterpart of `admin box unarchive`). What `rm` does is the group's: `admin box rm` archives,
   and `purge` is the verb that destroys.
 - **Listing is `ls`**, with `list` as an alias, and every `ls` takes `-q`. That
   prints one line per entry, and the line is what the group's other verbs take:

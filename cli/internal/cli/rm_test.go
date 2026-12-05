@@ -120,6 +120,20 @@ func TestRemoveCommandDeleteAlias(t *testing.T) {
 	}
 }
 
+// archive is the same command: it is what rm does to a discobox, and the word
+// its help, its result and `admin box unarchive` all use.
+func TestRemoveCommandArchiveAlias(t *testing.T) {
+	var archived []string
+	server := rmTestServer(t, &archived)
+
+	if _, _, err := runRM(t, server.URL, "archive", "docs"); err != nil {
+		t.Fatalf("execute archive: %v", err)
+	}
+	if got, want := strings.Join(archived, ","), rmDocsID; got != want {
+		t.Fatalf("archived = %q, want %q", got, want)
+	}
+}
+
 // An argument nothing in the directory answers to is reported the way it was
 // written -- as a name, or, where its shape says it was meant as one, as an ID
 // tried project-wide too -- and the arguments beside it still run.
