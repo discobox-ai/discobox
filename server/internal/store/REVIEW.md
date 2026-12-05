@@ -72,3 +72,12 @@
   the whole row from a copy read before that save passes the guard and puts
   the old record back: on Postgres it would drop the sentinel record a pool's
   proxy is about to ask for (#1586 review).
+
+- A new read of one sandbox whose result can reach the reconciler, a
+  fingerprint, or an API answer with the skills calls `loadSandboxSkills`, and
+  reads `skill_names` with the row. Why: skills are `gorm:"-"`, kept in
+  `sandbox_skills` (ADR 26-12-02-624 §1), and a read that skips either gets no
+  skills with no error; a fingerprint computed from it differs from the
+  container's, which rebuilds every box created with skills. A read that only
+  decides a check or a column write, and neither returns the sandbox to a
+  caller nor saves its manifest, may skip it.

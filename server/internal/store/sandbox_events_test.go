@@ -307,6 +307,49 @@ func TestPruneSandboxEvents(t *testing.T) {
 	}
 }
 
+// A prune that removes events gives the database's file back the pages it
+// freed, as every other delete since the last did (ADR 26-12-02-624 §3).
+func TestPruneSandboxEventsReclaimsFreePages(t *testing.T) {
+	ctx := context.Background()
+	s, db := newTestStoreWithDB(t, false)
+	createTestPool(t, s, "project-1", "pool-1")
+	if err := s.CreateSandbox(ctx, &model.Sandbox{ID: "sandbox-a", ProjectID: "project-1", PoolID: "pool-1", CreatedByUserID: "user-1", Name: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteSandbox(ctx, "project-1", "sandbox-a"); err != nil {
+		t.Fatal(err)
+	}
+	freePages := func() int64 {
+		t.Helper()
+		var n int64
+		if err := db.Write.Raw("PRAGMA freelist_count").Scan(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for _, stmt := range []string{
+		"CREATE TABLE filler (body text)",
+		"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100) INSERT INTO filler SELECT printf('%.8000c', 'x') FROM n",
+		"DELETE FROM filler",
+	} {
+		if err := db.Write.Exec(stmt).Error; err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	if freePages() == 0 {
+		t.Fatal("no free pages to give back")
+	}
+	if err := db.Write.Model(&model.SandboxEvent{}).Where("1 = 1").Update("at", time.Now().Add(-48*time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := s.PruneSandboxEvents(ctx, time.Now().Add(-24*time.Hour)); err != nil || removed == 0 {
+		t.Fatalf("prune removed %d, %v; want some", removed, err)
+	}
+	if n := freePages(); n != 0 {
+		t.Fatalf("%d free pages after the prune, want none", n)
+	}
+}
+
 // A sandbox from before events gets one, as an update, and only once.
 func TestBackfillSandboxEvents(t *testing.T) {
 	s, db := newTestStoreWithDB(t, false)
