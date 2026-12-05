@@ -23,6 +23,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/encryption"
 	"github.com/discobox-ai/discobox/server/internal/model"
+	"github.com/discobox-ai/discobox/server/internal/reconcile"
 	services "github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
@@ -1070,5 +1071,80 @@ func TestAPoolReportHandsOnItsReadinessForDueWakes(t *testing.T) {
 	want := []string{"project-1/pool-a pending,ready=false -> pending,ready=true", "project-1/pool-a pending,ready=true -> pending,ready=true"}
 	if strings.Join(recorded.wakes, ",") != strings.Join(want, ",") {
 		t.Fatalf("handed %v, want %v", recorded.wakes, want)
+	}
+}
+
+// A report that newly carries the pool's edge refusing its sandboxes'
+// credential marks the pool for a reconcile, which places a new one; the same
+// refusal reported again marks nothing more, and a refusal of the credential
+// placed in its stead does (ADR 26-12-01-339 §4).
+func TestAReportOfANewSandboxEdgeRefusalReconcilesThePool(t *testing.T) {
+	ctx := context.Background()
+	db, err := database.New(database.Config{DSN: ":memory:"})
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("migrate db: %v", err)
+	}
+	appStore := store.New(db.Write, db.Read)
+	engine, err := reconcile.New(db.Write, reconcile.Options{SingleNode: true})
+	if err != nil {
+		t.Fatalf("create reconcile engine: %v", err)
+	}
+	if err := appStore.UpsertProject(ctx, &model.Project{ID: "project-1", OwnerUserID: "user-1", Name: "project-1"}); err != nil {
+		t.Fatalf("create project: %v", err)
+	}
+	if err := appStore.CreateSandboxProviderInstance(ctx, &model.SandboxProviderInstance{ID: "provider-1", ProjectID: "project-1", Type: "archil", Name: "provider-1"}); err != nil {
+		t.Fatalf("create provider: %v", err)
+	}
+	if err := appStore.CreatePool(ctx, &model.Pool{ID: "pool-1", ProjectID: "project-1", State: model.PoolStateActive, PoolManifest: model.PoolManifest{Name: "pool-1", ProviderInstanceID: "provider-1"}}); err != nil {
+		t.Fatalf("create pool: %v", err)
+	}
+	svc := NewService(appStore, nil, NewControlPlane(appStore, nil, engine), &recordedDelivery{})
+	principal := auth.WithPrincipal(ctx, auth.Principal{Type: auth.PrincipalTypePool, PoolID: "pool-1"})
+
+	marks := 0
+	report := func(edge string) int {
+		t.Helper()
+		if _, err := svc.UpdatePoolStatus(principal, "pool-1", services.UpdatePoolStatusBody{
+			Ready: true, Schedulable: true, Conditions: jx.Raw(`{"agent":{"status":"ready"}` + edge + `}`),
+		}); err != nil {
+			t.Fatalf("report: %v", err)
+		}
+		dirty, err := engine.ListDirty(ctx, PoolResourceType)
+		if err != nil {
+			t.Fatalf("list dirty: %v", err)
+		}
+		marked := len(dirty) > 0
+		for _, row := range dirty {
+			if err := db.Write.Exec("DELETE FROM reconcile_dirty WHERE resource_type = ? AND resource_id = ?", row.ResourceType, row.ResourceID).Error; err != nil {
+				t.Fatalf("clear dirty: %v", err)
+			}
+		}
+		if marked {
+			marks++
+		}
+		return marks
+	}
+	accepted := `,"sandboxEdge":{"status":"accepted","expires":"2026-12-02T12:00:00Z"}`
+	refused := `,"sandboxEdge":{"status":"refused","expires":"2026-12-02T12:00:00Z","since":"2026-12-01T12:00:00Z"}`
+	refusedAgain := `,"sandboxEdge":{"status":"refused","expires":"2026-12-02T13:00:00Z","since":"2026-12-01T12:02:00Z"}`
+	for _, step := range []struct {
+		edge  string
+		marks int
+	}{
+		{"", 0},
+		{accepted, 0},
+		{refused, 1},
+		{refused, 1},
+		{refusedAgain, 2},
+		{accepted, 2},
+		{refused, 3},
+	} {
+		if got := report(step.edge); got != step.marks {
+			t.Fatalf("after reporting %q the pool was marked %d times, want %d", step.edge, got, step.marks)
+		}
 	}
 }

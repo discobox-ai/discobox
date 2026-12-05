@@ -42,6 +42,9 @@ type poolHop struct {
 	// sandboxes' tunnels reach, and the name the pool resolves for them
 	// (ADR 26-11-16-619 §3).
 	edgeHost string
+	// edgeURL is the pool URL's origin at the edge, on hopEdge: what the
+	// agent probes its sandboxes' credential at (ADR 26-12-01-339 §3).
+	edgeURL string
 }
 
 // resolvePoolHop is the hop bootstrap describes. A Docker pool's sandboxes
@@ -89,6 +92,7 @@ func resolvePoolHop(bootstrap Bootstrap) (poolHop, error) {
 		egress:    &machine.Egress{Allow: []string{pool.Hostname()}},
 		form:      hopEdge,
 		edgeHost:  pool.Hostname(),
+		edgeURL:   (&url.URL{Scheme: "https", Host: pool.Host}).String(),
 	}, nil
 }
 

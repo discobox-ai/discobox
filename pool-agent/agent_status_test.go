@@ -258,3 +258,41 @@ func TestBootstrapHostedMaxMachinesIsTheSandboxOSs(t *testing.T) {
 		}
 	}
 }
+
+// A pool whose sandboxes are handed an edge credential reports what its last
+// probe made of it, as the sandboxEdge condition, and no condition before
+// there is a verdict (ADR 26-12-01-339 §4).
+func TestStatusReporterCarriesTheSandboxEdgeVerdict(t *testing.T) {
+	client := newRecordingStatusClient()
+	bootstrap, identity, logger := testReporterArgs()
+	status := machinePoolStatus("archil", machine.Capabilities{}, sandboxruntime.FencedAtEdge, hopEdge, 0)
+	status.sandboxEdge = newPoolEdge("7302-pool.edge.example", "https://7302-pool.edge.example/healthz", t.TempDir()+"/none.json")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, status, time.Millisecond); err != nil {
+		t.Fatalf("start status reporter: %v", err)
+	}
+	client.waitForCalls(t, 1)
+	client.mu.Lock()
+	first := client.calls[0].Conditions.(map[string]any)
+	client.mu.Unlock()
+	if edge, ok := first["sandboxEdge"]; ok {
+		t.Fatalf("sandboxEdge condition before a verdict = %v, want none", edge)
+	}
+
+	expires := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	since := expires.Add(-time.Hour)
+	status.sandboxEdge.mu.Lock()
+	status.sandboxEdge.verdict = &edgeVerdict{refused: true, expires: expires, since: since, status: "401 Unauthorized"}
+	status.sandboxEdge.mu.Unlock()
+	reports := client.count()
+	client.waitForCalls(t, reports+2)
+	client.mu.Lock()
+	last := client.calls[len(client.calls)-1].Conditions.(map[string]any)
+	client.mu.Unlock()
+	edge, _ := last["sandboxEdge"].(map[string]any)
+	if edge["status"] != "refused" || edge["expires"] != expires.Format(time.RFC3339Nano) || edge["since"] != since.Format(time.RFC3339Nano) {
+		t.Fatalf("sandboxEdge condition = %v, want the refusal of the credential expiring %s", last["sandboxEdge"], expires)
+	}
+}

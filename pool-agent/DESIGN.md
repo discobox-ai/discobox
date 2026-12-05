@@ -1507,6 +1507,16 @@ before:
   document (a renewed certificate, sources) is still delivered, and it
   follows in a newer revision once the server places one. A sandbox
   holds the pool listener's credential, never its own machine's.
+- **The probe** (`poolEdge.watch`, ADR 26-12-01-339 §§3–4): once a minute,
+  apart from the status report, the agent asks its own edge to take that
+  credential, `GET <pool URL>/healthz` over HTTP/1.1, bounded at 10 s. A `401`
+  is the edge refusing it, since the agent's health route answers without
+  its own authentication; any other answer is the edge taking it; no answer
+  learns nothing, and the verdict about the same credential stands. Each
+  status report carries the last verdict as its `sandboxEdge` condition
+  (`status` `accepted` or `refused`, the credential's `expires`, and for a
+  refusal `since` and `reason`), never the token. The server places a new
+  credential for one refused ([discovm](../server/providers/discovm/DESIGN.md)).
 
 The names are discobox's own, as a private DNS would answer them: the
 provider's name for the pool's machine, and its address, are never in an

@@ -94,6 +94,108 @@ func TestFakePoolMachinePlacesItsSandboxesEdgeCredential(t *testing.T) {
 	}
 }
 
+// A credential the pool's agent reports its edge refusing, in a fresh report,
+// is replaced on the next reconcile, in its first half-life: matched by its
+// expiry, so a report about one since replaced replaces nothing more; not
+// within a minute of its placing; and not on a report gone stale (ADR
+// 26-12-01-339 §4).
+func TestFakePoolMachineReplacesASandboxesEdgeCredentialItsEdgeRefuses(t *testing.T) {
+	r, driver := newFakePool(t, "")
+	driver.edge = true
+	ctx := context.Background()
+	pool := &model.Pool{ID: "pool_0123456789abcdef", ProjectID: "project-1"}
+	t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+	maker := newTestMaker()
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+		t.Fatalf("EnsurePool() error = %v", err)
+	}
+	first := guestEdgeCredential(t, r, pool)
+	reports := func(expires time.Time, at time.Time) {
+		t.Helper()
+		pool.Ready, pool.StatusReportedAt = true, &at
+		pool.Conditions = model.RawJSON(`{"sandboxEdge":{"status":"refused","expires":"` + expires.Format(time.RFC3339Nano) + `","since":"` + at.Format(time.RFC3339Nano) + `"}}`)
+	}
+	placedAgo := func(ago time.Duration) {
+		t.Helper()
+		record := recordOf(t, pool)
+		record.SandboxEdge.PlacedAt = time.Now().Add(-ago)
+		pool.RuntimeState = mustJSON(t, record)
+	}
+	ensure := func() machine.Credential {
+		t.Helper()
+		if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+			t.Fatalf("EnsurePool() error = %v", err)
+		}
+		return guestEdgeCredential(t, r, pool)
+	}
+
+	// Placed moments ago: kept, refused or not.
+	reports(first.Expires, time.Now())
+	if again := ensure(); again.Token != first.Token {
+		t.Fatal("a credential placed under a minute ago was replaced on a refusal")
+	}
+	// A report gone stale says nothing.
+	placedAgo(2 * time.Minute)
+	reports(first.Expires, time.Now().Add(-model.PoolHeartbeatTimeout-time.Minute))
+	if again := ensure(); again.Token != first.Token {
+		t.Fatal("a credential was replaced on a stale report")
+	}
+	// Fresh: replaced.
+	reports(first.Expires, time.Now())
+	renewed := ensure()
+	if renewed.Token == first.Token || !recordOf(t, pool).SandboxEdge.Expires.Equal(renewed.Expires) {
+		t.Fatalf("renewed %+v, recorded %+v, want a new credential placed and recorded", renewed, recordOf(t, pool).SandboxEdge)
+	}
+	if got := recordOf(t, pool).SandboxEdge.Refusals; got != 1 {
+		t.Fatalf("refusals in a row = %d, want 1", got)
+	}
+	// The same report again names the credential replaced: the new one stays.
+	placedAgo(2 * time.Minute)
+	if again := ensure(); again.Token != renewed.Token {
+		t.Fatal("a report about a credential since replaced replaced the new one too")
+	}
+
+	// Refused too: placed over a refusal, it is kept twice as long before
+	// the next.
+	placedAgo(90 * time.Second)
+	reports(renewed.Expires, time.Now())
+	if again := ensure(); again.Token != renewed.Token {
+		t.Fatal("a credential placed over a refusal was replaced on another within two minutes")
+	}
+	placedAgo(3 * time.Minute)
+	third := ensure()
+	if third.Token == renewed.Token || recordOf(t, pool).SandboxEdge.Refusals != 2 {
+		t.Fatalf("a second refusal in a row placed %+v, recorded %+v, want a new credential and two refusals in a row", third, recordOf(t, pool).SandboxEdge)
+	}
+
+	// A half-life renewal starts the count again.
+	record := recordOf(t, pool)
+	record.SandboxEdge.PlacedAt = time.Now().Add(-13 * time.Hour)
+	record.SandboxEdge.Expires = time.Now().Add(11 * time.Hour)
+	pool.RuntimeState = mustJSON(t, record)
+	pool.Conditions = nil
+	if ensure().Token == third.Token || recordOf(t, pool).SandboxEdge.Refusals != 0 {
+		t.Fatalf("a half-life renewal recorded %+v, want no refusals in a row", recordOf(t, pool).SandboxEdge)
+	}
+}
+
+// A credential placed over refusals in a row is kept a minute, doubled for
+// each, and never longer than half its life: an edge that refuses every new
+// credential falls back to the half-life's rate of minting.
+func TestSandboxEdgeRefusalRenewalBacksOffToTheHalfLife(t *testing.T) {
+	placed := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	for refusals, want := range []time.Duration{time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute} {
+		record := sandboxEdgeRecord{PlacedAt: placed, Expires: placed.Add(24 * time.Hour), Refusals: refusals}
+		if got := record.refusalRenewAfter(); got != want {
+			t.Errorf("after %d refusals in a row kept %s, want %s", refusals, got, want)
+		}
+	}
+	record := sandboxEdgeRecord{PlacedAt: placed, Expires: placed.Add(24 * time.Hour), Refusals: 64}
+	if got := record.refusalRenewAfter(); got != 12*time.Hour {
+		t.Errorf("after 64 refusals in a row kept %s, want half its life", got)
+	}
+}
+
 // A repair places everything again, the sandboxes' credential included, so
 // one lost from the machine's disk is put back without waiting for its
 // renewal.

@@ -100,19 +100,17 @@ func provisioningKeys(path, driver string) machine.KeySource {
 // of its own engine, each made isolated as its driver fences a pool, on the
 // pool's network or at its provider's edge on none, and fenced to what its hop
 // reaches (ADR 26-10-29-481 §4, ADR 26-11-16-619 §1).
-func newMachineSandboxRuntime(root layout.Root, bootstrap Bootstrap, hop poolHop, e *engine.Engine, identityKey ed25519.PrivateKey, assets *assetcache.Cache, client *HTTPClient, audit sandboxruntime.AuditPurger) (*sandboxruntime.MachineSandboxRuntime, error) {
+//
+// poolEdge is the edge its sandboxes are handed (sandboxPoolEdge), nil where
+// they dial theirs by name.
+func newMachineSandboxRuntime(root layout.Root, bootstrap Bootstrap, hop poolHop, e *engine.Engine, poolEdge *poolEdge, identityKey ed25519.PrivateKey, assets *assetcache.Cache, client *HTTPClient, audit sandboxruntime.AuditPurger) (*sandboxruntime.MachineSandboxRuntime, error) {
 	idleTimeout, err := sandboxruntime.ConfiguredSandboxIdleTimeout()
 	if err != nil {
 		return nil, err
 	}
 	var edge func() *sandboxconfig.RuntimeEdge
-	if hop.form == hopEdge && e.Driver.Capabilities().URLs.Credential {
-		// Through an edge that answers only a credential (archil), each
-		// sandbox is given the one the server placed for the pool's
-		// sandboxes, and the pool's host's address to dial, since its fence
-		// closes DNS (ADR 26-11-16-619 §§2–3). An edge without one keeps
-		// its sandboxes dialing it by name.
-		edge = newPoolEdge(hop.edgeHost, bundle.SandboxEdgeCredentialFile).edge
+	if poolEdge != nil {
+		edge = poolEdge.edge
 	}
 	return sandboxruntime.NewMachineSandboxRuntime(sandboxruntime.MachineSandboxRuntimeConfig{
 		CompleteSuspend: func(ctx context.Context, id, requestID string, epoch int64) error {
@@ -139,6 +137,20 @@ func newMachineSandboxRuntime(root layout.Root, bootstrap Bootstrap, hop poolHop
 		AgentLayers:           assets,
 		Audit:                 audit,
 	})
+}
+
+// sandboxPoolEdge is the edge a machine pool's sandboxes are handed, or nil.
+// Through an edge that answers only a credential (archil), each sandbox is
+// given the one the server placed for the pool's sandboxes, and the pool's
+// host's address to dial, since its fence closes DNS (ADR 26-11-16-619
+// §§2–3); and the agent probes the edge with that credential (ADR
+// 26-12-01-339 §3). An edge without one keeps its sandboxes dialing it by
+// name, with nothing to probe.
+func sandboxPoolEdge(hop poolHop, caps machine.Capabilities) *poolEdge {
+	if hop.form != hopEdge || !caps.URLs.Credential {
+		return nil
+	}
+	return newPoolEdge(hop.edgeHost, hop.edgeURL+"/healthz", bundle.SandboxEdgeCredentialFile)
 }
 
 // machinePoolStatus is what a machine pool says of itself: it runs images
