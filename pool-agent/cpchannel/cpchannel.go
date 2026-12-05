@@ -12,9 +12,8 @@
 // session for every connection its own processes make to the control plane
 // (Channel.Serve), and the server hands each one to its carrier hub.
 //
-// The TLS is the channel's own whatever the agent's front is: a droplet's
-// agent port is plain HTTP, and an edge that terminates HTTPS would see
-// cleartext. No CA is involved; each end accepts exactly one key.
+// The TLS is the channel's own whatever the agent's front is: an edge that
+// terminates HTTPS would see cleartext. No CA is involved; each end accepts exactly one key.
 package cpchannel
 
 import (

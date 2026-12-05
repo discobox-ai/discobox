@@ -386,7 +386,10 @@ func (r *SandboxReconciler) delete(ctx context.Context, sandbox *model.Sandbox, 
 		// A purge is never settled: whatever stopped the removal — the pool's
 		// host away, its proxy, an agent not yet upgraded, the pool's own
 		// failure — it is retried until the pool confirms the data is gone
-		// (ADR 0022 §3, ADR 26-11-03-724 §2). Settled, nothing retried it,
+		// (ADR 0022 §3, ADR 26-11-03-724 §2). The one purge that needs no
+		// confirmation is on a pool whose provider type this server cannot
+		// build, which deleteSandbox answers without asking (ADR 26-12-03-800
+		// §4). Settled, nothing retried it,
 		// and a retention's purge has no one to purge again. Like a teardown
 		// the pool did not answer it records nothing, so the sandbox reads
 		// `deleting`, not `error`, while it waits; the purge's 409 and the
@@ -565,6 +568,21 @@ func (r *SandboxReconciler) ensureSandboxCreated(ctx context.Context, sb *model.
 }
 
 func (r *SandboxReconciler) deleteSandbox(ctx context.Context, sb *model.Sandbox) error {
+	// A box on a pool whose provider type this server cannot build is
+	// deleted as its row alone, as its pool is: nothing this server could
+	// build reaches what it ran (ADR 26-12-03-800 §4). It is the one delete
+	// written without a provider's confirmation, so it says so in the log:
+	// whatever the box ran, if anything still runs it, is left running. A
+	// buildable type that fails to build is not this, and is retried below.
+	// Every type is registered before the engine runs (service.New), so a
+	// type this server builds is never taken for one it cannot.
+	if r.manager != nil && sb.Pool != nil && sb.Pool.ProviderInstance != nil && !r.manager.Buildable(sb.Pool.ProviderInstance.Type) {
+		slog.WarnContext(ctx, "deleting a sandbox as its row alone: this server cannot build its pool's provider type, so nothing it ran was removed",
+			"sandboxId", sb.ID, "poolId", sb.PoolID, "providerType", sb.Pool.ProviderInstance.Type)
+		sb.SecretState = nil
+		sb.ProviderState = nil
+		return nil
+	}
 	provider, err := r.resolveProvider(ctx, sb)
 	if err != nil {
 		return err
@@ -579,7 +597,8 @@ func (r *SandboxReconciler) deleteSandbox(ctx context.Context, sb *model.Sandbox
 	// Remove returns only once the provider has confirmed the container and the
 	// sandbox's data are both gone (ADR 0022 §3). Everything after this point —
 	// the deleted state, and then the row itself — is written on the strength of
-	// that confirmation, so an error here must not be swallowed. ErrNotFound is
+	// that confirmation, so an error here must not be swallowed. (The row-only
+	// delete above is the exception: there is no provider to confirm.) ErrNotFound is
 	// the one exception: a provider that never heard of the sandbox is not
 	// holding data for it.
 	state, err := provider.Remove(ctx, sandboxRefFromSandbox(sb), secretState)

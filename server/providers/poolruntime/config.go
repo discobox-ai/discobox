@@ -8,36 +8,6 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/transport/carrierhub"
 )
 
-// StringList accepts either a JSON array of strings or a comma-separated string.
-type StringList []string
-
-func (l *StringList) UnmarshalJSON(data []byte) error {
-	var values []string
-	if err := json.Unmarshal(data, &values); err == nil {
-		*l = CleanStringList(values)
-		return nil
-	}
-	var value string
-	if err := json.Unmarshal(data, &value); err != nil {
-		return err
-	}
-	*l = CleanStringList(strings.Split(value, ","))
-	return nil
-}
-
-func (l StringList) Values() []string { return CleanStringList(l) }
-
-func CleanStringList(values []string) []string {
-	out := make([]string, 0, len(values))
-	for _, value := range values {
-		value = strings.TrimSpace(value)
-		if value != "" {
-			out = append(out, value)
-		}
-	}
-	return out
-}
-
 func DecodeConfig[T any](data []byte, providerType string) (T, error) {
 	var cfg T
 	if len(data) > 0 {
@@ -46,27 +16,6 @@ func DecodeConfig[T any](data []byte, providerType string) (T, error) {
 		}
 	}
 	return cfg, nil
-}
-
-// RefuseEnvironmentReferences refuses a config that sets any of the named
-// fields: references to an environment variable of the server's process that
-// held a credential, which a provider no longer reads (ADR 26-10-31-694 §6).
-// A decoded config ignores a field it does not know, so without this a
-// config naming one would be accepted and do nothing.
-func RefuseEnvironmentReferences(data []byte, keys ...string) error {
-	if len(data) == 0 {
-		return nil
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return fmt.Errorf("decode provider config: %w", err)
-	}
-	for _, key := range keys {
-		if _, ok := fields[key]; ok {
-			return fmt.Errorf("%s is no longer accepted: a provider takes its credential as the value of its secret field, never from the server's environment", key)
-		}
-	}
-	return nil
 }
 
 // ControlPlaneStreams is how a remote provider's pools reach their control

@@ -15,7 +15,6 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	services "github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
-	"github.com/discobox-ai/discobox/server/providers/digitalocean"
 )
 
 // A create naming a provider type the server does not know, or no type at
@@ -294,22 +293,6 @@ func TestCreateSealsTheSecretFieldAndBuildsTheProviderWithIt(t *testing.T) {
 	}
 	if len(*built) != 1 || (*built)[0] != `{"apiKey":"key-9","driver":"boxd"}` {
 		t.Errorf("provider built from %v, want the config with its key joined in", *built)
-	}
-}
-
-// An environment reference is refused by name rather than ignored (ADR
-// 26-10-31-694 §6).
-func TestCreateRefusesAnEnvironmentReference(t *testing.T) {
-	ctx := context.Background()
-	svc, _, manager := newTestService(t)
-	manager.RegisterFactory("digitalocean", func(context.Context, *model.SandboxProviderInstance) (sandbox.Provider, error) {
-		return nil, errors.New("not resolved in this test")
-	})
-	manager.RegisterProviderConfigValidator("digitalocean", digitalocean.Validate)
-	_, err := svc.CreateSandboxProviderInstance(ctx, "project-1", services.CreateSandboxProviderInstanceBody{Type: "digitalocean", Name: "do", Config: []byte(`{"tokenEnv":"DIGITALOCEAN_ACCESS_TOKEN","sshPrivateKey":"k","sshKeys":"1"}`)})
-	var statusErr interface{ StatusCode() int }
-	if !errors.As(err, &statusErr) || statusErr.StatusCode() != http.StatusBadRequest || !strings.Contains(err.Error(), "tokenEnv") {
-		t.Fatalf("create = %v, want a 400 naming tokenEnv", err)
 	}
 }
 

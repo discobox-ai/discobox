@@ -299,7 +299,7 @@ func providerTypeFromArgs(args []string) string {
 			return strings.TrimSpace(strings.TrimPrefix(arg, "--type="))
 		}
 	}
-	return "digitalocean"
+	return "docker"
 }
 
 func parseDynamicProviderCreateArgs(cmd *cobra.Command, args []string, provider apimodel.SandboxProviderCatalogItem) (dynamicProviderCreateOptions, error) {
@@ -674,7 +674,7 @@ func writeProviderCreateStaticHelp(cmd *cobra.Command) {
 	fmt.Fprintln(cmd.OutOrStdout())
 	fmt.Fprintln(cmd.OutOrStdout(), "Common Flags:")
 	fmt.Fprintln(cmd.OutOrStdout(), "      --name string       Provider instance name")
-	fmt.Fprintln(cmd.OutOrStdout(), "      --type string       Provider type (default \"digitalocean\")")
+	fmt.Fprintln(cmd.OutOrStdout(), "      --type string       Provider type (default \"docker\")")
 	fmt.Fprintln(cmd.OutOrStdout(), "      --config string     Provider config JSON or @path")
 	fmt.Fprintln(cmd.OutOrStdout(), "      --secret KEY=@path  Secret field from a file, or KEY=- from stdin (repeatable)")
 	fmt.Fprintln(cmd.OutOrStdout(), "      --help              Show this help without contacting the API server")

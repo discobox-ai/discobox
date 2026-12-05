@@ -2491,9 +2491,7 @@ driver has:
 
   vz, libkrun     the guest VM's serial console, including the boot that failed
   docker          the Docker daemon's systemd journal on the machine running it
-  digitalocean    the droplet's Docker daemon journal, read over SSH
   wslc            the guest's journal, or its kernel ring buffer
-  exec            whatever the configured command prints for its logs operation
   vm              a remote driver's pool machine journal for this boot, or a
                   local driver's host pool agent log
 
@@ -3018,8 +3016,8 @@ subcommand runs. Use --help=<provider> to show provider-specific options.
 
 Examples:
   discobox admin provider create --help
-  discobox admin provider create --help=digitalocean
-  discobox admin provider create --type digitalocean --ssh-keys 12345 --secret token=@do-token --secret sshPrivateKey=@id_ed25519
+  discobox admin provider create --help=docker
+  discobox admin provider create --type docker --name docker
   discobox admin provider create --type boxd --name boxd --driver-region fra --secret driver.apiKey=@boxd-key
 ~~~~
 
@@ -3038,7 +3036,7 @@ discobox admin provider create --type TYPE [flags]
 | --secret | stringArray | [] | Secret field from a file or stdin, as KEY=@path or KEY=- (repeatable); never given on the command line |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a registered server's name; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
-| --type | string | digitalocean | Provider type |
+| --type | string | docker | Provider type |
 
 ## discobox admin provider get
 

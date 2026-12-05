@@ -21,6 +21,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
 	"github.com/discobox-ai/discobox/server/internal/resources/sandboxes"
+	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/service"
 	services "github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -562,6 +563,11 @@ func newSandboxTestService(t *testing.T, notify func()) (*service.Service, *sand
 	if err != nil {
 		t.Fatalf("initialize defaults: %v", err)
 	}
+	// The pool's provider type is one this server builds, or it takes no
+	// sandboxes at all.
+	svc.SandboxProviderManager().RegisterFactory("test", func(context.Context, *model.SandboxProviderInstance) (sandbox.Provider, error) {
+		return noopSandboxProvider{}, nil
+	})
 	installDefaultSandboxProviderInstance(ctx, t, appStore, project.ID, "provider-test", "test")
 	seedTestHarnessConfig(ctx, t, appStore, project.ID)
 	if err := engine.Start(ctx); err != nil {
