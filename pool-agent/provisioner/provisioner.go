@@ -6,11 +6,13 @@
 package provisioner
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"slices"
 	"strings"
 
@@ -80,10 +82,120 @@ func Provision(ctx context.Context, guest machine.Guest, plan Plan) (Result, err
 	case plan.Command.TTY:
 		return Result{}, errors.New("provision a machine: the command cannot run on a TTY")
 	}
-	if err := guest.CopyTo(ctx, plan.Dir, plan.Tree); err != nil {
-		return Result{}, fmt.Errorf("place the tree in %s: %w", plan.Dir, err)
+	if err := Place(ctx, guest, plan.Dir, plan.Tree); err != nil {
+		return Result{}, err
 	}
 	return Run(ctx, guest, plan.Command, plan.Stdin)
+}
+
+// Place copies tree, a tar stream, into the machine at dir with the guest's
+// copy, then gives each directory the tree names that is already in the
+// machine back the read and search bits its entry states.
+//
+// A copy is root's tar with --no-overwrite-dir (disco-vm's archil and boxd
+// guests), and GNU tar run by root sets each directory it names that is
+// already there to 0700 while it extracts, putting the old mode back only
+// when it finishes. A copy cut short leaves it 0700, and every later copy
+// keeps the mode it finds: a box's /opt was left so, and every platform tool
+// with it out of the sandbox user's reach (#1990). The bits a tree states are
+// what its maker meant everyone to have, so the next placement puts them back
+// whatever an earlier one left. Nothing is taken away, and a directory whose
+// entry states none for others stays as the machine has it.
+func Place(ctx context.Context, guest machine.Guest, dir string, tree io.Reader) error {
+	scan := scanDirs(tree)
+	err := guest.CopyTo(ctx, dir, scan.tree)
+	dirs := scan.finish()
+	if err != nil {
+		return fmt.Errorf("place the tree in %s: %w", dir, err)
+	}
+	if len(dirs) == 0 {
+		return nil
+	}
+	argv := append([]string{"/bin/sh", "-c", RestoreDirModes, "sh"}, dirs...)
+	var stderr tailBuffer
+	code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: argv, Dir: dir}, nil, io.Discard, &stderr)
+	switch {
+	case err != nil:
+		return fmt.Errorf("restore the modes of the directories placed in %s: %w", dir, err)
+	case code != 0:
+		return fmt.Errorf("restore the modes of the directories placed in %s: exit %d: %s", dir, code, bytes.TrimSpace(stderr.Bytes()))
+	}
+	return nil
+}
+
+// RestoreDirModes is the script Place runs after a copy, as root. It takes
+// pairs of a chmod mode and a path relative to its directory, and adds the
+// mode to each path that is a directory, never following a link. A path the tree named but the copy did not reach is not
+// there, and is skipped.
+const RestoreDirModes = `while [ $# -ge 2 ]; do
+	if [ -d "./$2" ] && [ ! -h "./$2" ]; then chmod "$1" "./$2" || exit; fi
+	shift 2
+done`
+
+// dirScan reads the directories a tar stream names as it is copied.
+type dirScan struct {
+	tree io.Reader
+	w    *io.PipeWriter
+	done chan struct{}
+	// dirs is RestoreDirModes's arguments: a mode and a path for each.
+	dirs []string
+}
+
+// scanDirs passes tree through, reading its headers beside the copy: a tree
+// can be large (an agent layer), so it is never held whole.
+func scanDirs(tree io.Reader) *dirScan {
+	r, w := io.Pipe()
+	s := &dirScan{tree: io.TeeReader(tree, w), w: w, done: make(chan struct{})}
+	go func() {
+		defer close(s.done)
+		tr := tar.NewReader(r)
+		for {
+			header, err := tr.Next()
+			if err != nil {
+				break
+			}
+			if header.Typeflag != tar.TypeDir {
+				continue
+			}
+			name := path.Clean(header.Name)
+			mode := readSearchBits(header.Mode)
+			if mode == "" || name == "." || path.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../") {
+				continue
+			}
+			s.dirs = append(s.dirs, mode, name)
+		}
+		// What the copy reads past the tar's end, or after a header the
+		// reader refused, is drained, so the copy never waits on the scan.
+		_, _ = io.Copy(io.Discard, r)
+	}()
+	return s
+}
+
+// finish ends the scan once the copy is done, and returns what it read.
+func (s *dirScan) finish() []string {
+	_ = s.w.Close()
+	<-s.done
+	return s.dirs
+}
+
+// readSearchBits is the chmod mode that adds mode's read and search bits,
+// "" where it states none.
+func readSearchBits(mode int64) string {
+	var parts []string
+	for i, who := range []string{"u", "g", "o"} {
+		shift := 6 - 3*i
+		bits := ""
+		if mode>>shift&0o4 != 0 {
+			bits += "r"
+		}
+		if mode>>shift&0o1 != 0 {
+			bits += "x"
+		}
+		if bits != "" {
+			parts = append(parts, who+"+"+bits)
+		}
+	}
+	return strings.Join(parts, ",")
 }
 
 // Run runs command in the machine, with stdin as its standard input (nil is

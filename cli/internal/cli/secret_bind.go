@@ -170,7 +170,7 @@ over its harness config's, and that over the project's.
 					return err
 				}
 			}
-			parsed, err := routeFlagValues("--route", routes)
+			parsed, err := routeFlagValues(cmd.ErrOrStderr(), "--route", routes)
 			if err != nil {
 				return err
 			}

@@ -64,11 +64,26 @@ flowchart TD
 - **A download says it is moving.** The step line before the binary's download
   names its stamped size (`(50.2 MB)`, in MB of 1024² bytes as curl and
   PowerShell count), so a slow one never looks frozen. `install.sh` draws
-  curl's `--progress-bar` when stderr is a terminal and stays silent otherwise. `install.ps1` draws progress only on
-  PowerShell 7, as the caller's `$ProgressPreference` has it: Windows
-  PowerShell 5.1 downloads many times slower while drawing it, so there the
-  size line alone does the job. A source that fails on a terminal shows curl's
-  own error, then says the next source is being tried.
+  curl's `--progress-bar` when stderr is a terminal and stays silent
+  otherwise. `install.ps1` downloads through `HttpWebRequest`, which draws
+  nothing, so it calls `Write-Progress` itself, at most every 250 ms, and only
+  on PowerShell 7 as the caller's `$ProgressPreference` has it: Windows
+  PowerShell 5.1's progress display is slow enough to hold up the download it
+  reports, so there the size line alone does the job. A source that fails on a
+  terminal shows curl's own error, then says the next source is being tried.
+- **A dropped transfer resumes.** Each source gets up to five tries. Once a
+  source has sent part of the file, a failed try (a dropped or stalled
+  transfer, a reconnect that fails) is retried with a `Range` from the bytes
+  on disk. A source that has sent nothing yet, because it cannot be reached or
+  answers with an HTTP error other than a transient 408, 429 or 5xx, ends at
+  once and the next source is tried. A source that ignores or refuses the
+  range, and a resumed file that misses the digest, start over from nothing on
+  the same source before it is judged. install.sh runs its own loop around
+  `curl -C -` rather than `--retry-all-errors` (curl 7.71+); install.ps1 uses
+  `HttpWebRequest`, since `Invoke-WebRequest -Resume` is PowerShell 7's and
+  `curl.exe` is neither on every Windows nor the same program elsewhere. The
+  partial file lives in the run's temporary directory, so a rerun starts over:
+  keeping it would be a new leftover for `discobox admin uninstall`.
 - **Verification** runs `discobox version --client`, checking the installed
   binary without contacting or starting the server.
 - **The server is not part of the install.** Both scripts close by saying what

@@ -848,19 +848,25 @@ func (s *Service) UpdateSandbox(ctx context.Context, projectID, sandboxID string
 // runs out (ADR 0022 §2). Getting a sandbox out of the way is the common
 // request and the recoverable one, so it is what the unqualified verb does.
 //
+// It answers with that retention and when it purges this sandbox, resolved by
+// the rule the reconciler purges by, so whoever archived it is told how long
+// they have to change their mind (#1549).
+//
 // Destroying the data is PurgeSandbox, which has to be asked for. A sandbox
 // already being deleted is left to its delete, which gets it out of the way
 // further than an archive would: the archive is accepted and records nothing,
 // since recorded over the delete it would take it back (recordSandboxIntent).
-func (s *Service) DeleteSandbox(ctx context.Context, projectID, sandboxID string) error {
-	_, err := s.recordSandboxIntent(ctx, projectID, sandboxID, model.DesiredStateArchived, false)
-	if errors.Is(err, errSandboxBeingDeleted) {
-		return nil
+// It answers with no purge time, since the purge is already under way.
+func (s *Service) DeleteSandbox(ctx context.Context, projectID, sandboxID string) (services.SandboxArchive, error) {
+	recorded, err := s.recordSandboxIntent(ctx, projectID, sandboxID, model.DesiredStateArchived, false)
+	if err != nil && !errors.Is(err, errSandboxBeingDeleted) {
+		return services.SandboxArchive{}, apperrors.NotFound(err, "sandbox not found")
 	}
-	if err != nil {
-		return apperrors.NotFound(err, "sandbox not found")
+	archive := services.SandboxArchive{Retention: projectArchiveRetention(ctx, s.store, s.archiveRetention, projectID)}
+	if err == nil {
+		archive.PurgeAt = archivePurgeAt(recorded, archive.Retention, time.Now().UTC())
 	}
-	return nil
+	return archive, nil
 }
 
 // UnarchiveSandbox asks for the sandbox to exist as a runtime again. The

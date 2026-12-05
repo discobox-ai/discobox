@@ -557,6 +557,17 @@ lays a binary needs it there too.
   machine before; unbracketed, it leaves one running unplaced, answering
   nothing and billed until the box is deleted. Stopping past it stopped a
   box still booting whenever its caller went.
+- **A tree goes into a machine through `provisioner.Place`, never a bare
+  `guest.CopyTo`.** The archil and boxd guests copy with root's GNU tar and
+  `--no-overwrite-dir`, which sets each directory the tree names that is
+  already there to `0700` while it extracts; a copy cut short leaves it so,
+  and every later copy keeps it. `Place` restores the read and search bits
+  the tree's own entries state after each copy. The repair is the pool's,
+  not the box's: the agent in a box is the one its pins name, which can be
+  older than this code, so a fix there never reaches the boxes already
+  affected. Why: `/opt` left `0700` on a relaunched archil box put every
+  platform tool out of the sandbox user's reach until someone chmodded it
+  by hand (#1990).
 - **disco-vm and discobox each have an ADR 26-11-23-458**, about different
   things: disco-vm's lets a create leave its VM running, discobox's
   provisions a machine in place. Cite disco-vm's as "disco-vm ADR
@@ -894,18 +905,33 @@ linux, since an agent that is given none declares linux (#1010).
 The same holds one level down, for what a pool agent writes into a sandbox:
 `sandbox.json` is read by the sandbox's own pinned agent (ADR 0114), which can
 be older than the pool agent writing it. A value a sandbox agent checks
-strictly, such as `apiVersion`, changes on the writer only after every agent
-a pool may still write for reads the new value; until then the writer keeps
-the old one (`sandboxconfig.LegacyAPIVersion`, #250).
+strictly, such as `apiVersion`, is written only as the pinned agent's bundle
+declares it reads (`sandboxconfig.AgentReadsLabel`, read through
+`assetcache.Cache.AgentReads`), never by a release floor that a `manual`
+box's pin never reaches (ADR 26-11-24-519). A Docker container keeps the file
+it was built with, so a create whose agent does not read the recorded value
+(`sandbox-config.json`) rebuilds the container; never drop a value from the
+agent's reader while a container can still hold it.
+
+A new read the pool makes of a bundle's content must keep working for a box
+whose bundle its registry no longer holds: main builds are pruned after
+fourteen days, and a box on `manual` keeps its pin. The pool already holds
+what it placed (the agent's manifest and its extracted layer), so anything
+more is read once, while the bundle is new to the sandbox, and remembered
+beside the tree, never asked for at every create or start. `sandbox-config.json`
+is that record for what the agent reads. A box from before it is asked once;
+where its bundle cannot be read, the layer last placed in it booted on the
+legacy file, which is recorded in its place.
 
 The pool API's request bodies are just as strict: their schemas in
 `api/openapi/pool.yaml`, `GitSource` among them, are `additionalProperties:
-false`, so a field the server adds to a create or update request fails every
-such request to an older agent. Send a new request field only to an agent
-that declared it takes it on its status report (`sentinelBodyPlaces`,
-`sourceDefaultBranch`), recorded on the pool and checked in
-`server/providers/poolruntime`'s `poolAgentClient`. `upstreamUrl` went out
-ungated once, and `defaultBranch` nearly did (#245).
+false`, so a field the server adds to any request body (a create, an update,
+a pool-sync) fails every such request to an older agent. Send a new request
+field only to an agent that declared it takes it on its status report
+(`sentinelBodyPlaces`, `sourceDefaultBranch`, `poolSyncListAge`), recorded on
+the pool and checked in `server/providers/poolruntime`'s `poolAgentClient`.
+`upstreamUrl` went out ungated once, and `defaultBranch` and a pool-sync's
+`knownPoolsAgeMs` nearly did (#245, #1643).
 
 ## Image reclamation (`imagereap`)
 

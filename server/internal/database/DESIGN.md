@@ -307,6 +307,13 @@ history stays intact. Column presence is
 the marker; later starts preserve a release or adoption. AutoMigrate adds its
 index and the adoption-request table, then the event backfill projects parents.
 
+A harness config's `presentation_*` columns (ADR 26-11-19-641) are added by
+AutoMigrate with no backfill: the bundle that declares them is not in the
+database. An existing row reads with none. A built-in is re-snapshotted at
+its next seeding, which compares them with its bundle's; a config
+registered by hand gains them at its next refresh or bundle change, and a
+child with its parent.
+
 `SandboxSuspendReceipt` is an additive table migration. Existing sandboxes
 start with no receipts and retain their wake epochs; no backfill is needed.
 

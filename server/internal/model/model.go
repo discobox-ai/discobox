@@ -369,6 +369,14 @@ type HarnessConfig struct {
 	Volumes          []harness.Volume      `gorm:"column:volumes;type:text;serializer:json" json:"volumes,omitempty" doc:"Declarative volumes snapshotted from the image label."`
 	AdditionalGroups []string              `gorm:"column:additional_groups;type:text;serializer:json" json:"additionalGroups,omitempty" doc:"Supplementary OS groups snapshotted from the image label."`
 	ImageEgressHosts []string              `gorm:"column:image_egress_hosts;type:text;serializer:json" json:"imageEgressHosts,omitempty" doc:"Hosts the registered bundle declares it needs, snapshotted from its label."`
+	// Presentation is how a client shows the harness — description, vendor,
+	// icon, accent color, homepage — snapshotted from the bundle's label
+	// like the rest of the manifest (ADR 26-11-19-641 §1). Its fields are
+	// columns of their own, named here under presentation_ so the root
+	// module's type does not name this table's columns, and inline in the
+	// API's config. A row from before them holds none until a snapshot
+	// writes them.
+	harness.Presentation `gorm:"embedded;embeddedPrefix:presentation_"`
 	// Egress is the harness level a person set (ADR 26-10-01-032). It is kept
 	// apart from ImageEgressHosts so registering a new bundle replaces what the
 	// bundle declares and leaves what a person chose alone.
@@ -409,6 +417,7 @@ func (a *HarnessConfig) InheritBundle(parent *HarnessConfig) {
 	a.Files, a.Secrets, a.Env = parent.Files, parent.Secrets, parent.Env
 	a.Volumes, a.AdditionalGroups = parent.Volumes, parent.AdditionalGroups
 	a.SaveBack, a.ImageEgressHosts = parent.SaveBack, parent.ImageEgressHosts
+	a.Presentation = parent.Presentation
 }
 
 func (HarnessConfig) TableName() string { return "harness_configs" }
@@ -801,6 +810,11 @@ type Pool struct {
 	// declared on every status report. A pool whose agent has not declared
 	// it is sent none: its decoder refuses a field it does not know.
 	SourceDefaultBranch bool `gorm:"column:source_default_branch;not null;default:false" json:"-"`
+	// PoolSyncListAge is whether the pool's agent takes a pool-sync's
+	// knownPoolsAgeMs (#1643), declared on every status report. A pool whose
+	// agent has not declared it is sent the bare set: its decoder refuses a
+	// field it does not know.
+	PoolSyncListAge bool `gorm:"column:pool_sync_list_age;not null;default:false" json:"-"`
 	// SentinelWebSocket is whether the pool's agent takes a sentinel route's
 	// WebSocket block and its proxy swaps a sentinel at the message places it
 	// names (ADR 26-11-06-442), declared on every status report. A pool whose

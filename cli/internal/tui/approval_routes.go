@@ -102,7 +102,7 @@ func approvalRouteSection(label string, part *RequestPart) section {
 			}
 			sec.lines = append(sec.lines, line{text: secretroute.Format(r), tone: tone})
 		}
-		return sec
+		return withMethodNotes(sec, part.Routes)
 	}
 	rows := approvalRouteCells(part.Routes)
 	protocols := []string{"HTTP", "GraphQL", "MCP", "HTTP body", "WebSocket messages"}
@@ -187,6 +187,29 @@ func approvalRouteSection(label string, part *RequestPart) section {
 			sec.lines = append(sec.lines, line{text: text.String(), tone: tone})
 		}
 		start = end
+	}
+	return withMethodNotes(sec, part.Routes)
+}
+
+// withMethodNotes adds, under a section's routes, a note for each method
+// they name that the HTTP Method Registry does not: the person approving is
+// told a route naming it matches only requests using it, and may still
+// approve it (ADR 26-12-02-140 §3). An agent's request names such a route
+// without being warned, so this is where a typo in one is seen. A note names
+// the methods, never the route again, and says each set once, so the routes
+// above stay drawn once however many there are.
+func withMethodNotes(sec section, routes []secretroute.Route) section {
+	var said []string
+	for _, r := range routes {
+		warning := secretroute.MethodWarning(r)
+		if warning == "" || slices.Contains(said, warning) {
+			continue
+		}
+		if len(said) == 0 && len(sec.lines) > 0 {
+			sec.lines = append(sec.lines, line{})
+		}
+		said = append(said, warning)
+		sec.lines = append(sec.lines, line{text: warning, tone: toneWarn})
 	}
 	return sec
 }

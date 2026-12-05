@@ -17,6 +17,14 @@ import (
 // intermediate mapper: capture has to survive the real control-plane/pool hop.
 func TestCreateTransmitsHarnessCaptureDefinitionAndBaseline(t *testing.T) {
 	definition := harnesscapture.Definition{Version: 1, Watch: []string{"~/.settings.json"}, ExportCommand: []string{"/bin/export"}, HandoffCommand: []string{"/bin/handoff"}, Settings: []harnesscapture.Setting{{Path: "~/.settings.json", Format: "json", Exclude: []string{"apiKey", "env"}}}, Providers: []harnesscapture.Provider{{ID: "vendor", EnvName: "API_TOKEN", Types: []string{"token"}, Host: "api.example.com"}}}
+	// A provider's sign-in is for clients outside a box: the pool's protocol
+	// has none, so a definition declaring one must still reach the pool,
+	// without it.
+	declared := definition
+	declared.Providers = []harnesscapture.Provider{definition.Providers[0]}
+	declared.Providers[0].SignIn = &harnesscapture.SignIn{ //nolint:gosec // G101: synthetic public client metadata.
+		Account: "Vendor", ClientID: "client", TokenURL: "https://vendor.example/token",
+		Flow: harnesscapture.SignInFlow{Kind: harnesscapture.SignInDeviceCode, DeviceAuthorizationURL: "https://vendor.example/device"}}
 	baseline := harnesscapture.Baseline{HarnessConfigID: "harness-1", ConfigRevision: 7, ManifestDigest: "sha256:pinned", SecretRevisions: map[string]string{"API_TOKEN": "secret-id:revision"}, Files: []harnesscapture.File{{Path: "~/.settings.json", Content: `{"model":"configured"}`, CreateOnly: true}}}
 	var got struct {
 		ResolvedHarnessConfig struct {
@@ -38,9 +46,12 @@ func TestCreateTransmitsHarnessCaptureDefinitionAndBaseline(t *testing.T) {
 	defer server.Close()
 	lease := transport.NewHTTPClientLeaseWithBaseURLAndAuthProvider(server.Client(), server.URL, func(context.Context) (string, error) { return "test-token", nil }, nil)
 	client := &poolAgentClient{poolID: "pool-1", lease: lease}
-	_, _, _ = client.Create(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{ResolvedHarnessConfig: &sandbox.ResolvedHarnessConfig{ID: "harness-1", Name: "Harness", SaveBack: &definition, CaptureBaseline: &baseline}})
+	_, _, _ = client.Create(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{ResolvedHarnessConfig: &sandbox.ResolvedHarnessConfig{ID: "harness-1", Name: "Harness", SaveBack: &declared, CaptureBaseline: &baseline}})
 	if !reached {
 		t.Fatal("create never reached pool")
+	}
+	if declared.Providers[0].SignIn == nil {
+		t.Fatal("sending the definition changed the caller's copy")
 	}
 	if !reflect.DeepEqual(got.ResolvedHarnessConfig.SaveBack, &definition) || !reflect.DeepEqual(got.ResolvedHarnessConfig.CaptureBaseline, &baseline) {
 		t.Fatalf("capture contract lost at HTTP boundary: %#v", got.ResolvedHarnessConfig)

@@ -8,7 +8,7 @@ func (Driver) ID() string { return "copilot" }
 
 func (Driver) Definition() harness.Definition {
 	return harness.Definition{
-		ID: "copilot", Name: "GitHub Copilot", Description: "GitHub Copilot CLI coding harness.",
+		ID: "copilot", Name: "GitHub Copilot",
 		Bundle: harness.BundleRef("discobox-harness-copilot"),
 	}
 }

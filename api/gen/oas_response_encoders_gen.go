@@ -1604,9 +1604,16 @@ func encodeDeleteSSHKeyResponse(response DeleteSSHKeyRes, w http.ResponseWriter,
 
 func encodeDeleteSandboxResponse(response DeleteSandboxRes, w http.ResponseWriter, span trace.Span) error {
 	switch response := response.(type) {
-	case *DeleteSandboxAccepted:
+	case *SandboxArchive:
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(202)
 		span.SetStatus(codes.Ok, http.StatusText(202))
+
+		e := new(jx.Encoder)
+		response.Encode(e)
+		if _, err := e.WriteTo(w); err != nil {
+			return errors.Wrap(err, "write")
+		}
 
 		return nil
 

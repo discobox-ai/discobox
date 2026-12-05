@@ -24,7 +24,8 @@ const ImageAPIVersion = "discobox.ai/image/v1"
 // as it stands, not rewritten to ImageAPIVersion: the composed manifest's
 // digest is a config's pin, and rewriting it would move the pins of every
 // config snapshotted from such a bundle with nothing in the bundle changed.
-// Until when it is read is #1409.
+// It stays read until an image/v2: third-party bundles built FROM a legacy one
+// inherit its label, and nothing rewrites them (ADR 26-11-24-519 §5).
 const LegacyImageAPIVersion = "discobox.dev/image/v1"
 
 // ImageMetadata is the full non-secret payload a harness image declares: env
@@ -97,6 +98,11 @@ type Features struct {
 // to and no group to put an account in. Each is refused rather than ignored,
 // so a manifest never claims something its sandbox will not have.
 func (m ImageMetadata) ValidateFor(goos string) error {
+	if m.Harness != nil {
+		if err := m.Harness.ValidatePresentation(); err != nil {
+			return fmt.Errorf("harness %w", err)
+		}
+	}
 	if m.Harness != nil && m.Harness.SaveBack != nil {
 		if err := m.Harness.SaveBack.Validate(); err != nil {
 			return fmt.Errorf("harness save-back: %w", err)

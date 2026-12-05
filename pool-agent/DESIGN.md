@@ -20,7 +20,7 @@ from the in-sandbox `sandbox-agent` API.
 | `cmd/discobox-cp-relay` | wslc guest half of the control-plane channel: multiplexes the guest's stdio with `cpmux` and serves the Unix socket the agent reaches the control plane through. |
 | `.` | Root `poolagent` Go package: boot contract, identity, control-plane HTTP client (`http.go`), status reporting, the standing sandbox-agent status poller (`statuspoll.go`, ADR 0030), resource accounting (`resourcereport.go`, `storagescan.go`, `cgroup.go`), and high-level command orchestration. |
 | `server` | Pool-local HTTP server and the front that serves its listener from startup, before the router exists (`Front`: the control-plane channel's route alone until then), health/metadata endpoints, generated sandbox API route/auth adapter, the sandbox HTTP/sandbox-agent/Git proxy routes, the Git cache routes the control plane forwards clients' deliveries to (`sandbox_git_cache.go`), on-demand start (`autostart.go`), the loopback origin listener the pool proxy forwards sandboxes' origin fetches to (`NewOriginRouter`; see [Git origins](#git-origins)), and the socket it forwards their bundle fetches to (`Config.AssetListener`; see [Bundle Assets](#bundle-assets)). |
-| `assetcache` | The pool's pull-through cache of bundles (ADR 26-10-16-423 §13): each sandbox's record of what it is delivered (`delivery.json`: its agent and its ordered bundles), and each snapshot build's, kept apart from them by its `layout.SnapshotIDPrefix` ID ([Snapshots](#snapshots)), the blob store under `layout.PoolBuild`, filled through the pool's asset client ([`poolassets`](../pkg/poolassets)), the `assets.discobox.internal` handler scoped to one sandbox's bundles, the sweep, and the one layer of a sandbox's agent bundle (`AgentLayer`, `OpenAgentLayer`), which only the pool reads. See [Bundle Assets](#bundle-assets). |
+| `assetcache` | The pool's pull-through cache of bundles (ADR 26-10-16-423 §13): each sandbox's record of what it is delivered (`delivery.json`: its agent and its ordered bundles), and each snapshot build's, kept apart from them by its `layout.SnapshotIDPrefix` ID ([Snapshots](#snapshots)), the blob store under `layout.PoolBuild`, filled through the pool's asset client ([`poolassets`](../pkg/poolassets)), the `assets.discobox.internal` handler scoped to one sandbox's bundles, the sweep, and the one layer of a sandbox's agent bundle (`AgentLayer`, `OpenAgentLayer`) and the `sandbox.json` versions its config's label declares the agent reads (`AgentReads`), which only the pool reads. See [Bundle Assets](#bundle-assets). |
 | `cpmux` | Symmetric yamux session over one duplex byte stream, for guests that can only be dialed inward (wslc) and the control-plane channel. |
 | `cpchannel` | Both ends of the control-plane channel the server opens to a remote pool with no `controlPlaneUrl` ([ADR 26-10-30-875](../docs/adr/26-10-30-875-a-remote-pool-reaches-its-control-plane-over-a-channel-the-server-opens.md)): a binary WebSocket at `/api/project/{p}/pool/{p}/control-plane-channel` ([ADR 26-10-31-152](../docs/adr/26-10-31-152-the-control-plane-channel-is-a-websocket.md)), TLS 1.3 pinned to the pool's enrolled key and the server's issuer key, and the pool end (`Channel`) that serves the agent's control-plane socket as HTTP, forwarding each request on a stream of its own over the latest channel's `cpmux` session. The server's end dials it (`Dial`) from `poolruntime`. |
 | `sandboxtoken` | Tokens the pool issues its own sandboxes, signed with the same key under their own audience (`discobox-pool-sandbox`); `origin:fetch` is accepted on the `git-origins` route alone. |
@@ -39,7 +39,7 @@ from the in-sandbox `sandbox-agent` API.
 | `poolunits` | `discobox-pool-agent units apply`: renders the pool's socket units and the slots' drop-ins, and restarts the running slot or hands over to the other when what it starts with moved ([Handing Over](#handing-over)). |
 | `bundle` | The pool bundle (ADR 26-10-24-953 §2): its features (`bundle/features`: `pool-builder-units`, `pool-agent` and `pool-builder`), and where a pool's maker places what the agent reads beside them (`BootstrapFile`, `EnvironmentFile`, and an issued key's `ProvisioningKeyFile` on a machine pool that does not authenticate in-machine). See [The Pool Bundle](#the-pool-bundle). |
 | `childproc` | This process's children: every subprocess start in the agent, and the reaper for the ones nothing is waiting for. See [Child Processes](#child-processes). |
-| `provisioner` | The box provisioner ([ADR 26-10-23-551](../docs/adr/26-10-23-551-a-vm-pool-bootstraps-its-own-agent-from-a-bundle-and-provisions-its-machines.md) §3, [ADR 26-10-24-953](../docs/adr/26-10-24-953-every-box-is-provisioned-from-an-ordered-list-of-bundles-and-a-pool-is-a-box.md) §3): given a box's guest operations (`machine.Guest`: a disco-vm machine's, or a container's as `ContainerGuest`, with the daemon's platform from `ContainerPlatform`), a tar tree, a command and its stdin, it places the tree with the guest's copy and runs the command with its exec, returning its exit code and the tail of its output; and `RequireSystemd`, which refuses a box or machine whose base carries no systemd, naming the requirement (ADR 26-11-16-619 §4), since every unit placed in one runs under it. No per-driver code beyond that container's guest, and no state: it is as idempotent as its command. A tree may hold secrets (a key, a credential), so no error carries its contents; a command's argv is named in errors, so secrets go in the tree — or on `Plan.Stdin` where they must never touch the box's disk, as a snapshot build's plan (ADR 26-11-03-986 §1). It is in this module rather than the root's so that the server can import it and the root module takes no dependency on disco-vm, which this module imports by commit, as the server does. |
+| `provisioner` | The box provisioner ([ADR 26-10-23-551](../docs/adr/26-10-23-551-a-vm-pool-bootstraps-its-own-agent-from-a-bundle-and-provisions-its-machines.md) §3, [ADR 26-10-24-953](../docs/adr/26-10-24-953-every-box-is-provisioned-from-an-ordered-list-of-bundles-and-a-pool-is-a-box.md) §3): given a box's guest operations (`machine.Guest`: a disco-vm machine's, or a container's as `ContainerGuest`, with the daemon's platform from `ContainerPlatform`), a tar tree, a command and its stdin, it places the tree with the guest's copy and runs the command with its exec, returning its exit code and the tail of its output. Every tree placed in a machine goes through `Place`, which after the copy adds back, as root, the read and search bits each directory entry of the tree states to that directory: root's tar with `--no-overwrite-dir`, the archil and boxd guests' copy, leaves a directory it found `0700` when it is cut short, and every later copy keeps it (#1990), so the next placement heals what an earlier one left. Plus `RequireSystemd`, which refuses a box or machine whose base carries no systemd, naming the requirement (ADR 26-11-16-619 §4), since every unit placed in one runs under it. No per-driver code beyond that container's guest, and no state: it is as idempotent as its command. A tree may hold secrets (a key, a credential), so no error carries its contents; a command's argv is named in errors, so secrets go in the tree — or on `Plan.Stdin` where they must never touch the box's disk, as a snapshot build's plan (ADR 26-11-03-986 §1). It is in this module rather than the root's so that the server can import it and the root module takes no dependency on disco-vm, which this module imports by commit, as the server does. |
 | `vmtest` | Test support for code that drives disco-vm machines: `RunFakeGuestIfInvoked` lets a test binary be the guest agent of disco-vm's fake driver and the shim that holds a fake machine, and `FakeDriver` is that driver, with one base, any key source and the driver configuration the test gives it and its shims (the driver reads none from the environment), so a test boots fake machines through the engine. Only tests import it, here and in the server's `vm` provider. |
 | `imagereap` | Rules for reclaiming unused Discobox images from a Docker daemon (ADR 0040, ADR 26-11-13-655), and `Stamp`, which starts a just-arrived image's age on a daemon that records none. Shared with the server, which applies them to the daemon pool containers run on; see [Image Reclamation](#image-reclamation). |
 | `agentcontainers` | The identity of the containers the agent makes on its daemon (the sandbox and pool labels, the snapshot build name prefix) and `RemovePool`, which removes one pool's sandboxes and snapshot builds by that identity. The agent labels and names its containers with it, and the server's engine imports it to remove a deleted pool's from a daemon it shares with other pools ([ADR 26-11-19-441](../docs/adr/26-11-19-441-explicit-pool-deletion-cleans-up-its-shared-daemon-containers.md)). |
@@ -190,8 +190,9 @@ Nothing schedules on either limit. It declares too what it takes that an
 older agent's decoder would refuse — the sentinel shapes
 ([Agent Credentials](#agent-credentials)) and a git source's `defaultBranch`
 (`sourceDefaultBranch`, #245), which it forwards into `sandbox.json` for the
-sandbox's `origin/HEAD` — so a control plane sends each only to an agent
-that declared it. The same platform is the runtime's
+sandbox's `origin/HEAD`, and a pool-sync's list age (`poolSyncListAge`,
+`pool-sync` in [Sandbox State Channel](#sandbox-state-channel)) — so a control plane sends each only to an
+agent that declared it. The same platform is the runtime's
 (`DockerSandboxRuntimeConfig.Platform`), and every path the runtime names inside
 a sandbox — a source's target, the user's home, the working directory, the
 working root it writes into the manifest — is judged by its `sandboxpath`
@@ -501,7 +502,16 @@ flowchart LR
   control plane's and the pool's public keys (`provider.publicKeys`), and where
   the pool serves the sandbox (`provider.pool`, `proxyagent.PoolEndpoints`),
   and whether its agent serves TLS (`agentRuntime.tls`, [The Agent's
-  TLS](#the-agents-tls)). No private key, no secret, no idle timeout. It is
+  TLS](#the-agents-tls)). Its `apiVersion` is the newest the pinned agent's
+  bundle declares it reads (`sandboxConfigFor`, from
+  `assetcache.Cache.AgentReads`; an unlabeled agent, or none placed, gets
+  `discobox.dev/sandbox/v1`), recorded beside the tree in
+  `sandbox-config.json` with an agent layer known to read it and the newest
+  that layer reads, so the bundle's config is fetched only for a layer new to
+  the sandbox; where that fetch fails for a box from before the record, the
+  layer last placed in it booted on the legacy value, which is written again
+  (ADR 26-11-24-519). A version no agent reads is
+  refused before the container it replaces is removed. No private key, no secret, no idle timeout. It is
   written through an `os.Root` (`writeRootFile`), since the sandbox can write
   the volume, which a replaced container's successor reuses. It also removes a readiness marker
   left from an earlier container, so a new one's gate waits for its own agent.
@@ -1106,6 +1116,23 @@ containers (`agentcontainers.RemovePool`) and its directories
 (`layout.PoolTrees`) itself, which is the only removal a project's last pool
 gets.
 
+The set is read before the agent scans, and the sync's retries can hold it for
+seconds, or minutes when the agent answers slowly, so a sibling pool whose row
+commits in between is missing from it while already owning containers and
+directories here. The request carries the
+set's age (`knownPoolsAgeMs`), measured by the control plane as each attempt is
+sent, to an agent that declared `poolSyncListAge` (how the control plane reads
+the set and the declaration:
+[Pool Runtime Drift](../server/providers/DESIGN.md#pool-runtime-drift)). The
+agent subtracts the age from its own clock, so clock skew between the two
+never moves the cutoff, and spares any container (`Created`) or pool directory
+(mtime) made since, less a margin for transit and coarse timestamps
+(`poolSyncListMargin`). The next sync, with a newer set, judges it. A data
+subtree is judged by its mtime only until it is tombstoned (writing the
+tombstone modifies it), and a pool the set names loses any tombstone an earlier
+sync left, so a pool missed again starts its retention afresh. A request with no
+age spares nothing.
+
 The known set is every pool in the project, across provider instances, because
 it is the authority for a reaper that scans project-scoped trees: a set narrower
 than the tree reports live pools as orphans, and a tree wider than the set (a
@@ -1257,7 +1284,8 @@ flowchart LR
   systemd** (`provisioner.RequireSystemd`), before anything is placed: every
   unit below runs under it ([ADR 26-11-16-619](../docs/adr/26-11-16-619-a-pool-on-a-driver-with-no-networks-fences-each-sandbox-at-the-providers-edge-and-starts-systemd-in-the-guest.md)
   §4). The create fails naming `/lib/systemd/systemd`.
-- **Every start places**: sandbox.json at `/etc/discobox`, the agent layer
+- **Every start places**: sandbox.json at `/etc/discobox`, rendered under
+  the `apiVersion` the pinned agent reads (ADR 26-11-24-519 §2), the agent layer
   when the pool's record does not say it is there, the units
   (`agentlayer.MachineUnits`: the agent's, the drop-in that runs
   `discobox-wire.service` on a machine, and `discobox-wire-in-place.service`)
@@ -1963,7 +1991,10 @@ flowchart LR
   only a new container takes a new base, and only a move of its pins — an
   upgrade, a repair, a stopped sandbox following its server — moves it. A
   moved agent alone restarts nothing: it is placed at the sandbox's next
-  start.
+  start. Either way, a create whose agent does not read the `apiVersion`
+  the container's `sandbox.json` was written with (`agentReadsWritten`)
+  rebuilds the container, running or stopped, so the new file is one it
+  reads (ADR 26-11-24-519 §3).
 - **Export** runs the base image with the extracted agent bound read-only at
   `exportAgentPath`: the export container is not the box, and nothing in the
   sandbox reaches the pool's copy.

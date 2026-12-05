@@ -18,6 +18,7 @@ import (
 )
 
 var regexMap = map[string]ogenregex.Regexp{
+	"^#[0-9A-Fa-f]{6}$":                      ogenregex.MustCompile("^#[0-9A-Fa-f]{6}$"),
 	"^(oci|vm/[a-z0-9]+)$":                   ogenregex.MustCompile("^(oci|vm/[a-z0-9]+)$"),
 	"^[0-9a-f]{40}$":                         ogenregex.MustCompile("^[0-9a-f]{40}$"),
 	"^[A-Za-z0-9_-]+:dns_[0-9]+$":            ogenregex.MustCompile("^[A-Za-z0-9_-]+:dns_[0-9]+$"),

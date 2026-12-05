@@ -59,6 +59,10 @@ type poolAgentClient struct {
 	// none, since its decoder refuses a field it does not know, and its
 	// sandbox's origin/HEAD is left unset as before.
 	takesDefaultBranch bool
+	// takesListAge is whether it declared it takes a pool-sync's
+	// knownPoolsAgeMs (model.Pool.PoolSyncListAge, #1643): any other is sent
+	// the bare set, which is all its decoder accepts.
+	takesListAge bool
 }
 
 // routeBlocks is which of a route's place blocks a pool's agent declared it
@@ -82,7 +86,7 @@ func routeBlocksOf(pool *model.Pool) routeBlocks {
 // newPoolAgentClient is a client of one pool's agent over lease, speaking
 // what that agent last declared it takes.
 func newPoolAgentClient(pool *model.Pool, issuer poolAgentTokenIssuer, lease *transport.HTTPClientLease) *poolAgentClient {
-	return &poolAgentClient{poolID: pool.ID, tokenIssuer: issuer, lease: lease, holdsGrants: pool.SentinelGrants, holdsGenerations: pool.SentinelGenerations, takes: routeBlocksOf(pool), takesDefaultBranch: pool.SourceDefaultBranch}
+	return &poolAgentClient{poolID: pool.ID, tokenIssuer: issuer, lease: lease, holdsGrants: pool.SentinelGrants, holdsGenerations: pool.SentinelGenerations, takes: routeBlocksOf(pool), takesDefaultBranch: pool.SourceDefaultBranch, takesListAge: pool.PoolSyncListAge}
 }
 
 type poolAgentTokenIssuer interface {
@@ -99,7 +103,10 @@ func (p *poolAgentClient) Create(ctx context.Context, ref sandbox.SandboxRef, st
 	request := poolCreateRequestFromOptions(ref.SandboxID, opts, p.holdsGrants, p.holdsGenerations, p.takes, p.takesDefaultBranch)
 	if opts.ResolvedHarnessConfig != nil {
 		resolved := request.ResolvedHarnessConfig.Value
-		if value := opts.ResolvedHarnessConfig.SaveBack; value != nil {
+		// A box captures with save-back and never signs in from it, so the
+		// pool is sent no provider's sign-in: its protocol has no field for
+		// one, and refuses a definition that carries it (ADR 26-11-19-641 §2).
+		if value := opts.ResolvedHarnessConfig.SaveBack.WithoutSignIn(); value != nil {
 			data, err := json.Marshal(value)
 			if err != nil {
 				return nil, state, err
@@ -147,13 +154,28 @@ func (p *poolAgentClient) Create(ctx context.Context, ref sandbox.SandboxRef, st
 // should have, so it can reap the agent-created footprint of any other pool it
 // observes on a shared daemon. It is a no-op on backends where each pool has its
 // own isolated daemon (the agent simply sees no other pools).
-func (p *poolAgentClient) SyncKnownPools(ctx context.Context, projectID string, knownPoolIDs []string) error {
+//
+// listedAt is when the read of knownPoolIDs began. The set goes with its age,
+// taken here as the request is made, not with listedAt itself: the agent
+// subtracts the age from its own clock, so skew between the two clocks never
+// moves its "made since the list" cutoff. The age is read on the wall clock,
+// not the monotonic one, which stands still while the machine sleeps: across a
+// suspend mid-sync it would leave the sleep out, and the agent would reap a
+// sibling committed after the read but before the suspend. The wall clock
+// overstates the age across a sleep instead, which spares more.
+// An agent that has not declared it takes the age is sent the bare set, and
+// reaps as it always did.
+func (p *poolAgentClient) SyncKnownPools(ctx context.Context, projectID string, knownPoolIDs []string, listedAt time.Time) error {
 	client, release, err := p.poolClient(sandbox.SandboxRef{ProjectID: projectID}, poolagentauth.ScopePoolSync)
 	if err != nil {
 		return err
 	}
 	defer release()
-	if err := client.PoolSync(ctx, &poolapimodel.PoolSyncRequest{KnownPoolIds: knownPoolIDs}, poolclient.PoolSyncParams{ProjectId: projectID, PoolId: p.poolID}); err != nil {
+	req := &poolapimodel.PoolSyncRequest{KnownPoolIds: knownPoolIDs}
+	if p.takesListAge {
+		req.KnownPoolsAgeMs = poolclient.NewOptInt64(max(time.Now().Round(0).Sub(listedAt.Round(0)), 0).Milliseconds())
+	}
+	if err := client.PoolSync(ctx, req, poolclient.PoolSyncParams{ProjectId: projectID, PoolId: p.poolID}); err != nil {
 		return mapPoolClientError(err)
 	}
 	return nil

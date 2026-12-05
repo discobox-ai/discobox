@@ -309,3 +309,125 @@ func TestRequireSystemd(t *testing.T) {
 		t.Fatalf("a guest that cannot answer: %v, want its own error", err)
 	}
 }
+
+// A directory an earlier copy left 0700, as root's tar cut short leaves one
+// it found (#1990), gets back the read and search bits the tree's entry
+// states when the tree is placed again; one whose entry states none for
+// others keeps the mode the machine has, and a file is left alone.
+func TestPlaceRestoresTheModesItsDirectoriesState(t *testing.T) {
+	g := fakeMachine(t)
+	ctx := context.Background()
+	place := func() {
+		t.Helper()
+		var buf bytes.Buffer
+		tw := tar.NewWriter(&buf)
+		for _, h := range []*tar.Header{
+			{Name: "opt/", Typeflag: tar.TypeDir, Mode: 0o755},
+			{Name: "opt/agent/", Typeflag: tar.TypeDir, Mode: 0o755},
+			{Name: "opt/private/", Typeflag: tar.TypeDir, Mode: 0o700},
+			{Name: "opt/agent/tool", Typeflag: tar.TypeReg, Mode: 0o600},
+		} {
+			if err := tw.WriteHeader(h); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := Place(ctx, g, "/", &buf); err != nil {
+			t.Fatal(err)
+		}
+	}
+	place()
+	// What a copy cut short leaves, and a directory its owner opened up.
+	var stderr bytes.Buffer
+	chmod := []string{"sh", "-c", "chmod 700 opt/agent opt && chmod 750 opt/private"}
+	if code, err := machine.Run(ctx, g, machine.ExecRequest{Argv: chmod, Dir: "/"}, nil, io.Discard, &stderr); err != nil || code != 0 {
+		t.Fatalf("chmod: %d, %v: %s", code, err, &stderr)
+	}
+	place()
+	for path, want := range map[string]int64{"/opt": 0o755, "/opt/agent": 0o755, "/opt/private": 0o750} {
+		if _, mode := readGuestDirMode(t, g, path); mode&0o777 != want {
+			t.Errorf("%s: mode %o, want %o", path, mode&0o777, want)
+		}
+	}
+	if _, mode := readGuestFile(t, g, "/opt/agent/tool"); mode&0o777 != 0o600 {
+		t.Errorf("tool: mode %o, want it left 0600", mode&0o777)
+	}
+}
+
+// readGuestDirMode reads the mode of the directory at path through disco-vm's
+// copy, from its own entry, the first of its tar.
+func readGuestDirMode(t *testing.T, g machine.Guest, path string) (string, int64) {
+	t.Helper()
+	rc, err := g.CopyFrom(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	header, err := tar.NewReader(rc).Next()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return header.Name, header.Mode
+}
+
+// What the restore is asked to do is each directory the tree names, with
+// the bits its entry states, and nothing outside the copy's directory; a
+// copy that fails restores nothing.
+func TestPlaceRestoresOnlyTheTreesDirectories(t *testing.T) {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for _, h := range []*tar.Header{
+		{Name: "./", Typeflag: tar.TypeDir, Mode: 0o755},
+		{Name: "etc/", Typeflag: tar.TypeDir, Mode: 0o755},
+		{Name: "etc/discobox/tls/", Typeflag: tar.TypeDir, Mode: 0o750},
+		{Name: "etc/secret/", Typeflag: tar.TypeDir, Mode: 0o700},
+		{Name: "../escape/", Typeflag: tar.TypeDir, Mode: 0o755},
+		{Name: "/abs/", Typeflag: tar.TypeDir, Mode: 0o755},
+		{Name: "etc/file", Typeflag: tar.TypeReg, Mode: 0o644, Size: 4},
+	} {
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _ = tw.Write([]byte("data"))
+	_ = tw.Close()
+	size := buf.Len()
+	g := &copyGuest{exitGuest: exitGuest{}}
+	if err := Place(context.Background(), g, "/", &buf); err != nil {
+		t.Fatal(err)
+	}
+	if len(g.argv) != 1 {
+		t.Fatalf("ran %v, want the restore once", g.argv)
+	}
+	want := []string{"u+rx,g+rx,o+rx", "etc", "u+rx,g+rx", "etc/discobox/tls", "u+rx", "etc/secret"}
+	if got := g.argv[0][4:]; !slices.Equal(got, want) {
+		t.Fatalf("restore arguments = %q, want %q", got, want)
+	}
+	if g.copied != size {
+		t.Fatalf("copied %d bytes of %d", g.copied, size)
+	}
+
+	failing := &copyGuest{fail: errors.New("copy cut short")}
+	if err := Place(context.Background(), failing, "/", tree(t, map[string]string{}, "opt/")); err == nil || len(failing.argv) != 0 {
+		t.Fatalf("a failed copy: %v, ran %v; want its error and no restore", err, failing.argv)
+	}
+}
+
+// copyGuest reads a copy whole, or fails it at once, and runs every command
+// as exitGuest does.
+type copyGuest struct {
+	exitGuest
+	copied int
+	fail   error
+}
+
+func (g *copyGuest) CopyTo(_ context.Context, _ string, r io.Reader) error {
+	if g.fail != nil {
+		return g.fail
+	}
+	n, err := io.Copy(io.Discard, r)
+	g.copied += int(n)
+	return err
+}
