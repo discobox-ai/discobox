@@ -1,6 +1,6 @@
 # 0084 — The first apply into a repository with no commits is its history
 
-- **Status**: Accepted
+- **Status**: Superseded by [26-12-02-789](26-12-02-789-pull-fetches-a-boxs-branch-and-git-pull-merges-it-on-the-host.md)
 - **Date**: 2026-09-02
 - **Supersedes**: [0083](0083-a-repository-with-no-commits-is-uncommitted-work-on-an-empty-base.md)'s
   consequence that `discobox apply` fails back into such a repository; the rest

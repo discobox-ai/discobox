@@ -22,6 +22,7 @@
     aliases" for flags (it stands for command names), and its consequence
     that `client.yaml`'s section stays `new:`.
 - **Date**: 2026-10-24
+- **Narrowed by**: [26-12-02-789](26-12-02-789-pull-fetches-a-boxs-branch-and-git-pull-merges-it-on-the-host.md) — §1 for `discobox pull`, which reads git pull's own arguments, options anywhere and DISCOBOX where git takes the repository, rather than a command after `--`.
 
 ## Context
 
