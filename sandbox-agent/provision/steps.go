@@ -49,7 +49,7 @@ func (r *Runner) applyFile(feature provisionspec.Feature, step *provisionspec.Fi
 // They go in one call, so systemd orders them by their dependencies —
 // containerd before the dockerd that needs it — and each restarts once
 // however many steps configured it.
-func (r *Runner) restartRunning(ctx context.Context, out io.Writer, units ...string) error {
+func (r *Runner) restartRunning(ctx context.Context, out Output, units ...string) error {
 	if len(units) == 0 || !r.Booted {
 		return nil
 	}
@@ -127,7 +127,7 @@ func mergePatch(doc, patch map[string]any) map[string]any {
 // delivered box's first boot (ADR 26-10-16-423 §7) — otherwise runs none of
 // them until it is restarted. On one that is not running, units are read
 // when it boots.
-func (r *Runner) applySystemd(ctx context.Context, out io.Writer, feature provisionspec.Feature, step *provisionspec.SystemdStep) error {
+func (r *Runner) applySystemd(ctx context.Context, out Output, feature provisionspec.Feature, step *provisionspec.SystemdStep) error {
 	if drop := step.DropIn; drop != nil {
 		data, err := os.ReadFile(filepath.Join(feature.Dir, filepath.FromSlash(drop.Source)))
 		if err != nil {
@@ -161,7 +161,7 @@ func (r *Runner) applySystemd(ctx context.Context, out io.Writer, feature provis
 	return nil
 }
 
-func (r *Runner) systemctl(ctx context.Context, out io.Writer, args ...string) error {
+func (r *Runner) systemctl(ctx context.Context, out Output, args ...string) error {
 	if r.root() != "/" {
 		args = append([]string{"--root=" + r.root()}, args...)
 	}
@@ -170,7 +170,7 @@ func (r *Runner) systemctl(ctx context.Context, out io.Writer, args ...string) e
 
 // applyGroup makes the group unless it is there. One already there with
 // another id is refused rather than renumbered: files are owned by its id.
-func (r *Runner) applyGroup(ctx context.Context, out io.Writer, step *provisionspec.GroupStep) error {
+func (r *Runner) applyGroup(ctx context.Context, out Output, step *provisionspec.GroupStep) error {
 	if gid, ok := runuser.LookupGroupID(step.Name); ok {
 		if step.GID != nil && int64(*step.GID) != int64(gid) {
 			return fmt.Errorf("group %q is already there with gid %d, not %d", step.Name, gid, *step.GID)
@@ -420,7 +420,7 @@ func downloadName(raw string) string {
 // provisioning at once share. A configuration file already at a package's
 // path is kept, never asked about: it is the box's, or a feature's that was
 // provisioned before the package arrived, and there is nobody to answer.
-func (r *Runner) applyPackages(ctx context.Context, out io.Writer, progress *stepProgress, step *provisionspec.PackagesStep) error {
+func (r *Runner) applyPackages(ctx context.Context, out Output, progress *stepProgress, step *provisionspec.PackagesStep) error {
 	packages, ok := step.For(r.Platform.ID, r.Platform.IDLike)
 	if !ok {
 		return fmt.Errorf("packages: no list for %s", r.Platform.ID)
@@ -462,7 +462,7 @@ func (r *Runner) packagesSatisfied(ctx context.Context, packages []string) bool 
 	for _, requirement := range packages {
 		name, version, pinned := strings.Cut(requirement, "=")
 		var out bytes.Buffer
-		if err := r.command(ctx, &out, "/", nil, "dpkg-query",
+		if err := r.command(ctx, outputTo(&out), "/", nil, "dpkg-query",
 			"--admindir="+r.path("/var/lib/dpkg"), "--show",
 			"--showformat=${Status}\t${Version}\n", name); err != nil {
 			return false
@@ -472,7 +472,7 @@ func (r *Runner) packagesSatisfied(ctx context.Context, packages []string) bool 
 		if !ok || len(state) != 3 || state[1] != "ok" || state[2] != "installed" || installed == "" || strings.ContainsAny(installed, "\n\t") {
 			return false
 		}
-		if pinned && r.command(ctx, io.Discard, "/", nil, "dpkg", "--compare-versions", installed, "eq", version) != nil {
+		if pinned && r.command(ctx, outputTo(io.Discard), "/", nil, "dpkg", "--compare-versions", installed, "eq", version) != nil {
 			return false
 		}
 	}
@@ -505,12 +505,13 @@ func dirExists(path string) bool {
 // writes no cache and takes no lock, so it cannot fail for want of either.
 // Any other failure is left for the step's own apt to report. The caller
 // holds apt through recovery and the package work that follows.
-func (r *Runner) recoverApt(ctx context.Context, out io.Writer) error {
+func (r *Runner) recoverApt(ctx context.Context, out Output) error {
 	if err := r.command(ctx, out, "/", []string{"DEBIAN_FRONTEND=noninteractive"}, "dpkg", "--force-confdef", "--force-confold", "--configure", "-a"); err != nil {
 		return fmt.Errorf("recover interrupted dpkg: %w", err)
 	}
 	var read bytes.Buffer
-	if r.command(ctx, io.MultiWriter(out, &read), "/", nil, "apt-cache", aptListsRead...) == nil {
+	readOut := Output{Stdout: io.MultiWriter(out.Stdout, &read), Stderr: io.MultiWriter(out.Stderr, &read), Notes: out.Notes}
+	if r.command(ctx, readOut, "/", nil, "apt-cache", aptListsRead...) == nil {
 		return nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -519,7 +520,7 @@ func (r *Runner) recoverApt(ctx context.Context, out io.Writer) error {
 	if !strings.Contains(read.String(), aptLists+"/") {
 		return nil
 	}
-	fmt.Fprintln(out, "discobox provision: apt cannot read its package lists; removing them to fetch them again")
+	fmt.Fprintln(out.Notes, "apt cannot read its package lists; removing them to fetch them again")
 	if err := r.removeAptLists(); err != nil {
 		return fmt.Errorf("remove unreadable apt package lists: %w", err)
 	}

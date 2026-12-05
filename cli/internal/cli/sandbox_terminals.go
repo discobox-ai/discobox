@@ -372,7 +372,7 @@ func (a *App) attachSandboxTerminal(ctx context.Context, projectID, sandboxID, t
 	// status line from ever sharing the screen with it.
 	status := newStatusLine(stderr, a.color)
 	watching, stopWatching := context.WithCancel(ctx)
-	go a.watchProvisioning(watching, projectID, sandboxID, status.set)
+	go a.watchProvisioning(watching, projectID, sandboxID, statusLineWait(status))
 	frames, err := a.openReconnectingSandboxExecAttach(ctx, projectID, sandboxID, terminalID, opts)
 	stopWatching()
 	status.clear()

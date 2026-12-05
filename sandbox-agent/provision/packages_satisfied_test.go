@@ -22,7 +22,7 @@ steps:
 `})
 	installed := map[string]bool{"git": true, "jq": true}
 	var apt []string
-	b.runner.Command = func(_ context.Context, out io.Writer, _ string, _ []string, tool string, args ...string) error {
+	b.runner.Command = func(_ context.Context, out Output, _ string, _ []string, tool string, args ...string) error {
 		switch tool {
 		case "dpkg-query":
 			if args[0] != "--admindir="+b.root+"/var/lib/dpkg" {
@@ -31,7 +31,7 @@ steps:
 			if !installed[args[len(args)-1]] {
 				return errors.New("missing")
 			}
-			_, err := fmt.Fprint(out, "install ok installed\t1.0\n")
+			_, err := fmt.Fprint(out.Stdout, "install ok installed\t1.0\n")
 			return err
 		case "dpkg", "apt-cache":
 			return nil // Model recovery without touching the host's apt.
@@ -88,12 +88,12 @@ func TestPackageSatisfactionRequiresInstalledStatusAndVersion(t *testing.T) {
 				t.Skip("needs dpkg version comparison")
 			}
 			b := newBox(t)
-			b.runner.Command = func(ctx context.Context, out io.Writer, dir string, env []string, tool string, args ...string) error {
+			b.runner.Command = func(ctx context.Context, out Output, dir string, env []string, tool string, args ...string) error {
 				if tool == "dpkg-query" {
 					if args[len(args)-1] != strings.Split(tc.requirement, "=")[0] {
 						t.Fatal(args)
 					}
-					_, err := io.WriteString(out, tc.output)
+					_, err := io.WriteString(out.Stdout, tc.output)
 					return err
 				}
 				return runCommand(ctx, out, dir, env, tool, args...)

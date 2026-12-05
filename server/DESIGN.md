@@ -127,7 +127,7 @@ Current proxy routes:
   is an action: the server has the pool start a stopped sandbox before it
   forwards.
 - `/projects/{projectId}/sandboxes/{sandboxId}/agent/execs...`, `.../services...`,
-  `.../harness-hooks`, `.../exec-events` and `.../reprovision` forward their path suffix to the pool-agent sandbox
+  `.../harness-hooks`, `.../exec-events`, `.../reprovision` and `.../provision/logs` forward their path suffix to the pool-agent sandbox
   route, which reaches the sandbox-agent exec API. The pool agent and sandbox
   agent own serving that API; the server owns project authorization, scope
   selection, lease/token injection, and naming what each request is for
@@ -311,7 +311,8 @@ HTTP is method- and service-specific. The sandbox HTTP port proxy requests only
 `sandbox:http`; pool-agent support for this route must require that scope
 rather than accepting the broader sandbox read/write scopes. The exec proxy
 requests `exec:read` for reads (execs, services, harness hooks, a terminal's
-screen, and a terminal wait, a POST only for its body) and `exec:write` for
+screen, a terminal wait, a POST only for its body, and the provisioning log,
+which is a process's output, ADR 26-11-25-752 §5) and `exec:write` for
 create, delete, start, stop, restart, terminal input, and reprovision (running
 the sandbox's failed provisioning again, ADR 26-11-11-560); attach requests both,
 because attach streams carry input, resize, and signal frames. The files API
@@ -341,7 +342,9 @@ has posted nothing is a 409.
 Reprovision is an inspect too, so it never starts a sandbox either, but it
 acts and has nothing to answer from an inventory: the same refusal, or a
 stopped sandbox on a pool that cannot be asked, is a 409 saying the sandbox is
-not running (ADR 26-11-11-560 §5).
+not running (ADR 26-11-11-560 §5). The provisioning log is an inspect on the
+same terms: a stopped sandbox is a 409, and its client shows the status the
+sandbox last posted instead (ADR 26-11-25-752 §5).
 
 ```mermaid
 sequenceDiagram

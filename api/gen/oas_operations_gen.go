@@ -165,6 +165,7 @@ const (
 	StopSandboxServiceOperation                    OperationName = "StopSandboxService"
 	StreamSandboxEventsOperation                   OperationName = "StreamSandboxEvents"
 	StreamSandboxExecResourcesOperation            OperationName = "StreamSandboxExecResources"
+	StreamSandboxProvisionLogsOperation            OperationName = "StreamSandboxProvisionLogs"
 	SuspendSandboxOperation                        OperationName = "SuspendSandbox"
 	UnarchiveSandboxOperation                      OperationName = "UnarchiveSandbox"
 	UnsetDefaultHarnessConfigOperation             OperationName = "UnsetDefaultHarnessConfig"

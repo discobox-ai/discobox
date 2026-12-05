@@ -8,6 +8,7 @@ import (
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
+	"github.com/discobox-ai/discobox/pkg/provisionspec"
 )
 
 // Narrating the wait for a sandbox that is not ready yet (ADR 0060).
@@ -37,15 +38,28 @@ const provisionPollInterval = 500 * time.Millisecond
 
 // watchProvisioning reports what a sandbox is being made to do, until ctx ends.
 //
-// It only ever calls report with a line that differs from the last one, so a
-// caller can render every call and a phase that persists does not flicker.
+// It only ever calls wait.line with a line that differs from the last one, so
+// a caller can render every call and a phase that persists does not flicker.
 // Nothing is reported for a sandbox that is already usable: there is no
 // provisioning left to describe, and saying so would overwrite whatever the
 // caller has on the line.
-func (a *App) watchProvisioning(ctx context.Context, projectID, sandboxID string, report func(string)) {
+//
+// With wait.detail, once the discobox reports provisioning it is not ready
+// from, the wait also follows its provisioning log and draws it under the
+// line (ADR 26-11-25-752 §7); a discobox that cannot serve it keeps the line
+// alone.
+func (a *App) watchProvisioning(ctx context.Context, projectID, sandboxID string, wait provisionWait) {
+	report := wait.line
 	if report == nil {
 		return
 	}
+	var following chan struct{}
+	logs := wait.detail != nil
+	defer func() {
+		if following != nil {
+			<-following
+		}
+	}()
 	// One client for the whole watch. Both reads below go through it, and
 	// building one per poll would put an autolaunch probe on a loop that runs
 	// twice a second.
@@ -77,6 +91,17 @@ func (a *App) watchProvisioning(ctx context.Context, projectID, sandboxID string
 		sandbox, err := expectResponse[apimodel.Sandbox](res)
 		if err != nil {
 			continue
+		}
+		if logs && following == nil {
+			if status, ok := sandboxcreate.RecordedProvision(sandbox.Runtime); ok && !status.Ready && status.State != provisionspec.StateFailed {
+				following = make(chan struct{})
+				go func() {
+					defer close(following)
+					// One follow per wait: a discobox that cannot serve its
+					// log is not asked again.
+					a.followProvisionWait(ctx, projectID, sandboxID, wait)
+				}()
+			}
 		}
 		line := string(sandboxcreate.Status(ctx, client, projectID, sandbox))
 		if line == "" && last != "" {

@@ -105,6 +105,7 @@ func (m *Model) consoleCommands(box *Sandbox) []consoleCommand {
 	add("servers", "servers", "choose the server, folder or tags", "", []string{"tags", "filters"}, false, func(m *Model, _ Sandbox) tea.Cmd { m.dialog = m.filterDialog(); return nil })
 	add("all", "all discoboxes", "show the console list", "", []string{"boxes"}, false, func(m *Model, _ Sandbox) tea.Cmd { return m.showAllBoxes() })
 	add("services", "services", "view and manage this box's services", "", nil, true, func(m *Model, s Sandbox) tea.Cmd { return tea.Batch(m.switchTo(s), m.openServices()) })
+	add("provisioning", "provisioning", "list what the box provisions, and follow its log", "", []string{"provision", "provisioning log"}, true, func(m *Model, s Sandbox) tea.Cmd { return m.openProvisioning(s) })
 	add("requests", "credential requests", "answer this box's credential requests", credentialsKey, []string{"requests"}, true, func(m *Model, s Sandbox) tea.Cmd { return m.openCredentialDialog(s) })
 	add("rejections", "rejected credentials", "remedy a refused credential", rejectedKey, []string{"rejections"}, true, func(m *Model, s Sandbox) tea.Cmd { return m.openRejectedRemedy(s) })
 	add("files", "files changed", "review the pull request's changes", pullFilesKey, []string{"diff"}, true, func(m *Model, s Sandbox) tea.Cmd {
@@ -183,7 +184,7 @@ func (m *Model) consoleCommands(box *Sandbox) []consoleCommand {
 			c.prefixKeys = []string{auditKey}
 		case "filetree":
 			c.prefixKeys = []string{filesPanelKey}
-		case "options", "repaint", "pools", "startedfrom":
+		case "options", "repaint", "pools", "startedfrom", "provisioning":
 			c.prefixKeys = nil
 		case "archived":
 			c.prefixKeys = nil

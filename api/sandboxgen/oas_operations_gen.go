@@ -54,6 +54,7 @@ const (
 	StatSandboxFileOperation                    OperationName = "StatSandboxFile"
 	StopSandboxServiceOperation                 OperationName = "StopSandboxService"
 	StreamSandboxExecResourcesOperation         OperationName = "StreamSandboxExecResources"
+	StreamSandboxProvisionLogsOperation         OperationName = "StreamSandboxProvisionLogs"
 	UpdateSandboxAgentMetaOperation             OperationName = "UpdateSandboxAgentMeta"
 	WaitSandboxAgentStatusOperation             OperationName = "WaitSandboxAgentStatus"
 	WaitSandboxExecOperation                    OperationName = "WaitSandboxExec"

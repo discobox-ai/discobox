@@ -200,6 +200,8 @@ var sandboxRole = []sandboxRoleRoute{
 	// Running a discobox's failed provisioning again, in place (ADR
 	// 26-11-11-560 §5). It applies only bundles the discobox is pinned to.
 	{method: http.MethodPost, path: "sandboxes/*/agent/reprovision", names: withinCaller},
+	// Reading a discobox's provisioning log, as its terminals' output is read.
+	{method: http.MethodGet, path: "sandboxes/*/agent/provision/logs", names: childDiscobox},
 	// Archiving a discobox, which keeps its data for the project's retention
 	// (ADR 26-11-03-724 §1). Purge, which destroys the data at once, and
 	// unarchive, how a person takes an archive back, stay a person's and are

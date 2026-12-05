@@ -934,10 +934,24 @@ func (m *Model) viewOpening(width, height int) string {
 	}
 	out := []string{titledEdge(m.st, m.st.rule, sandboxLabel(m.paneBox), "", inner)}
 	side := m.st.rule.Render("│")
+	// Under it, what a provisioning wait draws (watchProvisioning): the
+	// items and their log, as a block centered on its widest row, as many of
+	// its rows as fit.
+	var rows []string
+	block := 0
+	for _, row := range m.provisionWait.rows[:min(len(m.provisionWait.rows), max(height-2-(height/2+1), 0))] {
+		row = truncate(row, inner)
+		rows = append(rows, row)
+		block = max(block, lipgloss.Width(row))
+	}
+	indent := strings.Repeat(" ", max(inner-block, 0)/2)
 	for i := 0; i < max(height-2, 0); i++ {
 		row := ""
-		if i == height/2-1 {
+		switch at := i - (height/2 - 1); {
+		case at == 0:
 			row = m.st.dimText.Render(lipgloss.PlaceHorizontal(inner, lipgloss.Center, what))
+		case at >= 2 && at-2 < len(rows):
+			row = m.st.dimText.Render(indent + rows[at-2])
 		}
 		out = append(out, side+padANSI(row, inner)+side)
 	}
@@ -1011,6 +1025,7 @@ func (m *Model) boxMenu(box Sandbox) tea.Cmd {
 	// is, is what the workspace itself can open for it.
 	onScreen := []action{
 		{key: paneServicesKey, press: paneServicesKey, label: "services", detail: "view output, start, stop or restart a service", enabled: true},
+		{key: provisioningKey, press: provisioningKey, label: "provisioning", detail: "list what the box provisions, and follow its log", enabled: true},
 		{key: toolsKey, press: toolsKey, label: "tools", detail: "open a diff viewer, an editor or your IDE on the box", enabled: true},
 		{key: auditKey, press: auditKey, label: "audit", detail: "follow everything the box has done, as it happens", enabled: true},
 		m.filesMenuItem(),
@@ -1037,7 +1052,7 @@ func (m *Model) boxMenu(box Sandbox) tea.Cmd {
 	}
 	choose := chooseAction(targets)
 	m.dialog = actionsDialog(actionTitle(targets), "", items, func(key string) tea.Cmd {
-		if key == toolsKey || key == auditKey || key == allBoxesKey || key == paneServicesKey || key == filesPanelKey {
+		if key == toolsKey || key == auditKey || key == allBoxesKey || key == paneServicesKey || key == provisioningKey || key == filesPanelKey {
 			return func() tea.Msg { return boxMenuChoiceMsg{key: key} }
 		}
 		return choose(key)
