@@ -1,9 +1,10 @@
 # 26-12-01-961 — The SSH host key is kept sealed in the database
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-01
+  Accepted by the owner by merging #1915, 2026-12-02.
 - **Issue**: [#1550](https://github.com/discobox-ai/discobox/issues/1550)
-- **Would supersede**:
+- **Supersedes**:
   [0024](0024-ssh-is-a-control-plane-ingress-onto-execs.md)'s Consequence that
   "the server holds a persistent host key in its data directory", and its claim
   that rotating the key makes every enrolled client's `known_hosts` entry
