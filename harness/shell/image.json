@@ -1,4 +1,9 @@
 {
   "apiVersion": "discobox.ai/image/v1",
-  "platformAPIVersion": "discobox.ai/platform/v1"
+  "platformAPIVersion": "discobox.ai/platform/v1",
+  "harness": {
+    "hooks": {
+      "events": []
+    }
+  }
 }

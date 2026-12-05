@@ -64,6 +64,7 @@ type HarnessConfigSaveBack = apigen.HarnessConfigSaveBack
 type HarnessConfigSaveResult = apigen.HarnessConfigSaveResult
 type HarnessConfigSecret = apigen.HarnessConfigSecret
 type HarnessConfigSelection = apigen.HarnessConfigSelection
+type HarnessHookEvent = apigen.HarnessHookEvent
 type HarnessHookLog = apigen.HarnessHookLog
 type HarnessHookLogsResponse = apigen.HarnessHookLogsResponse
 type HarnessVolume = apigen.HarnessVolume

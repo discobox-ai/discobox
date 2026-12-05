@@ -369,6 +369,12 @@ type HarnessConfig struct {
 	Volumes          []harness.Volume      `gorm:"column:volumes;type:text;serializer:json" json:"volumes,omitempty" doc:"Declarative volumes snapshotted from the image label."`
 	AdditionalGroups []string              `gorm:"column:additional_groups;type:text;serializer:json" json:"additionalGroups,omitempty" doc:"Supplementary OS groups snapshotted from the image label."`
 	ImageEgressHosts []string              `gorm:"column:image_egress_hosts;type:text;serializer:json" json:"imageEgressHosts,omitempty" doc:"Hosts the registered bundle declares it needs, snapshotted from its label."`
+	// HookEvents are the hook events the registered bundle declares its
+	// wiring publishes, each with its canonical name (ADR 26-12-01-879 §2).
+	// nil (a NULL column) is undeclared — a bundle that names none, or a
+	// config snapshotted before the field — and an empty list a harness that
+	// publishes no hook, so the JSON tag keeps both: no omitempty.
+	HookEvents []HarnessHookEvent `gorm:"column:hook_events;type:text;serializer:json" json:"hookEvents" doc:"Hook events the registered bundle declares it publishes, snapshotted from its label."`
 	// Egress is the harness level a person set (ADR 26-10-01-032). It is kept
 	// apart from ImageEgressHosts so registering a new bundle replaces what the
 	// bundle declares and leaves what a person chose alone.
@@ -409,6 +415,7 @@ func (a *HarnessConfig) InheritBundle(parent *HarnessConfig) {
 	a.Files, a.Secrets, a.Env = parent.Files, parent.Secrets, parent.Env
 	a.Volumes, a.AdditionalGroups = parent.Volumes, parent.AdditionalGroups
 	a.SaveBack, a.ImageEgressHosts = parent.SaveBack, parent.ImageEgressHosts
+	a.HookEvents = parent.HookEvents
 }
 
 func (HarnessConfig) TableName() string { return "harness_configs" }
@@ -422,6 +429,14 @@ func (a *HarnessConfig) BeforeCreate(_ *gorm.DB) error {
 		}
 	}
 	return nil
+}
+
+// HarnessHookEvent is one hook event a harness's wiring publishes: the name
+// its harness publishes it under, and Claude Code's name for it where there is
+// one (ADR 0146). A wait matches a hook by either.
+type HarnessHookEvent struct {
+	Name          string `json:"name" doc:"The event's name, as the harness publishes it"`
+	CanonicalName string `json:"canonicalName,omitempty" doc:"Claude Code's name for the event, absent when it has none"`
 }
 
 // HarnessConfigFile is a file to write into a harness's home directory when the

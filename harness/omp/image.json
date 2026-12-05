@@ -498,6 +498,23 @@
           }
         }
       ]
+    },
+    "hooks": {
+      "provider": "omp",
+      "events": [
+        "session_start",
+        "session_shutdown",
+        "before_agent_start",
+        "tool_call",
+        "tool_result",
+        "tool_approval_requested",
+        "session_before_compact",
+        "session_compact",
+        "session_stop",
+        "before_subagent_spawn",
+        "auto_retry_start",
+        "credential_disabled"
+      ]
     }
   }
 }

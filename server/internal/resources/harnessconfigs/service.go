@@ -459,11 +459,15 @@ func (s *Service) SeedBuiltIns(ctx context.Context, projectID string) error {
 		// otherwise be skipped for good. So is the split of a person's files
 		// out of Files (ADR 26-11-04-028 §6): a built-in from before it is
 		// re-snapshotted on the first pass, against the bundle it is on, so
-		// none is left waiting on a bundle that may not move for a while.
+		// none is left waiting on a bundle that may not move for a while. And
+		// so is the hook list, canonical names included (ADR 26-12-01-879 §2):
+		// a config from before it, or a canonical table that has since moved,
+		// is re-snapshotted too.
 		if existing != nil && existing.FileOverrides != nil &&
 			existing.Bundle == bundle && existing.BundleDigest == metadata.BundleDigest &&
 			existing.ManifestDigest == manifestDigest(metadata) &&
-			sameSecretDeclarations(existing.Secrets, declaredSecrets(metadata.Harness)) {
+			sameSecretDeclarations(existing.Secrets, declaredSecrets(metadata.Harness)) &&
+			sameHookEvents(existing.HookEvents, declaredHookEvents(metadata.Harness)) {
 			continue
 		}
 		if existing == nil {
@@ -762,6 +766,28 @@ func snapshotImageMetadata(config *model.HarnessConfig, inspected imageMetadata)
 	config.Volumes = append([]harness.Volume{}, metadata.Volumes...)
 	config.AdditionalGroups = append([]string{}, metadata.AdditionalGroups...)
 	config.ImageEgressHosts = egress.Normalize(image.EgressHosts)
+	config.HookEvents = declaredHookEvents(image)
+}
+
+// declaredHookEvents is the hook list a manifest declares, each event with
+// its canonical name under the provider its wiring publishes as, which need
+// not be the harness's ID (ADR 26-12-01-879 §2). nil stays nil: an
+// undeclared list is not an empty one.
+func declaredHookEvents(image *harness.Image) []model.HarnessHookEvent {
+	if image == nil || image.Hooks == nil {
+		return nil
+	}
+	events := make([]model.HarnessHookEvent, 0, len(image.Hooks.Events))
+	for _, name := range image.Hooks.Events {
+		events = append(events, model.HarnessHookEvent{Name: name, CanonicalName: harness.CanonicalHookEvent(image.Hooks.Provider, name)})
+	}
+	return events
+}
+
+// sameHookEvents reports whether a config already snapshots exactly this
+// hook list, canonical names included, and the same way declared or not.
+func sameHookEvents(a, b []model.HarnessHookEvent) bool {
+	return (a == nil) == (b == nil) && slices.Equal(a, b)
 }
 
 // bundleFiles is the file set a bundle's manifest declares, as Files

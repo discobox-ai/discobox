@@ -114,6 +114,26 @@
         ".copilot/config.json"
       ],
       "credentialSettings": []
+    },
+    "hooks": {
+      "provider": "copilot",
+      "events": [
+        "sessionStart",
+        "sessionEnd",
+        "userPromptSubmitted",
+        "userPromptTransformed",
+        "preToolUse",
+        "preMcpToolCall",
+        "permissionRequest",
+        "postToolUse",
+        "postToolUseFailure",
+        "errorOccurred",
+        "agentStop",
+        "subagentStart",
+        "subagentStop",
+        "preCompact",
+        "notification"
+      ]
     }
   }
 }
