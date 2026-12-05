@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -81,7 +82,7 @@ func Open(ctx context.Context, dsn string) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{pools: pools, write: pools.Write, read: pools.Read}
-	if err := s.write.WithContext(ctx).AutoMigrate(&AgentState{}, &ResourceSnapshot{}, &HarnessHookLog{}, &ExecState{}, &ExecEvent{}, &ExecRecord{}, &ExecLogChunk{}); err != nil {
+	if err := s.write.WithContext(ctx).AutoMigrate(&AgentState{}, &ResourceSnapshot{}, &HarnessHookLog{}, &ExecState{}, &ExecEvent{}, &ExecRecord{}, &ExecRestartCommand{}, &ExecLogChunk{}); err != nil {
 		return nil, fmt.Errorf("migrate sandbox-agent store: %w", err)
 	}
 	if err := s.purgeDeletedExecRecords(ctx); err != nil {
@@ -364,7 +365,56 @@ func (s *Store) DeleteExecRecord(ctx context.Context, execID string) error {
 		if err := tx.Where("exec_id = ?", execID).Delete(&ExecRecord{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("exec_id = ?", execID).Delete(&ExecRestartCommand{}).Error; err != nil {
+			return err
+		}
 		return tx.Where("exec_id = ?", execID).Delete(&ExecState{}).Error
+	})
+}
+
+// SetExecRestartCommand keeps command, under the registering run's scope, as
+// the one an exec's program registered over OSC 7577, replacing the last, or
+// clears it when command is empty (ADR 26-12-04-219). A change is an exec event in the same transaction, so
+// the trail says what was registered and when; registering the command already
+// kept, which a program may do on every start, changes nothing and records
+// nothing.
+func (s *Store) SetExecRestartCommand(ctx context.Context, execID, scope string, command []string) error {
+	if s == nil {
+		return nil
+	}
+	execID = strings.TrimSpace(execID)
+	if execID == "" {
+		return fmt.Errorf("exec id is required")
+	}
+	return s.write.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var found []ExecRestartCommand
+		if err := tx.Where("exec_id = ?", execID).Limit(1).Find(&found).Error; err != nil {
+			return err
+		}
+		had := len(found) > 0
+		if len(command) == 0 {
+			if !had {
+				return nil
+			}
+			if err := tx.Where("exec_id = ?", execID).Delete(&ExecRestartCommand{}).Error; err != nil {
+				return err
+			}
+			return createExecEventTx(tx, execID, "exec.restart.cleared", "restart command cleared", nil)
+		}
+		encoded, err := json.Marshal(command)
+		if err != nil {
+			return err
+		}
+		if had && found[0].Scope == scope && bytes.Equal(found[0].Command, encoded) {
+			return nil
+		}
+		if err := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "exec_id"}},
+			UpdateAll: true,
+		}).Create(&ExecRestartCommand{ExecID: execID, Scope: scope, Command: encoded, RegisteredAt: time.Now().UTC()}).Error; err != nil {
+			return err
+		}
+		return createExecEventTx(tx, execID, "exec.restart.registered", "restart command registered", map[string]any{"command": command, "scope": scope})
 	})
 }
 
@@ -388,6 +438,14 @@ func (s *Store) LoadExecRecords(ctx context.Context) ([]execs.Exec, error) {
 	for _, state := range states {
 		byID[state.ExecID] = state
 	}
+	var restarts []ExecRestartCommand
+	if err := s.read.WithContext(ctx).Find(&restarts).Error; err != nil {
+		return nil, err
+	}
+	restartByID := make(map[string]ExecRestartCommand, len(restarts))
+	for _, restart := range restarts {
+		restartByID[restart.ExecID] = restart
+	}
 	out := make([]execs.Exec, 0, len(records))
 	for _, record := range records {
 		exec := execs.Exec{
@@ -398,6 +456,10 @@ func (s *Store) LoadExecRecords(ctx context.Context) ([]execs.Exec, error) {
 		}
 		_ = json.Unmarshal(record.Command, &exec.Command)
 		_ = json.Unmarshal(record.Metadata, &exec.Metadata)
+		if restart, ok := restartByID[record.ExecID]; ok {
+			_ = json.Unmarshal(restart.Command, &exec.RestartCommand)
+			exec.RestartCommandScope = restart.Scope
+		}
 		if state, ok := byID[record.ExecID]; ok {
 			exec.Unit = state.Unit
 			exec.Status = execs.Status(state.Status)

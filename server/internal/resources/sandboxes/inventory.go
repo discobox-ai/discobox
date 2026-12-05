@@ -54,7 +54,8 @@ func (s *Service) AcquireRunningSandboxHTTPClient(ctx context.Context, projectID
 // The answer is the part as the sandbox agent posted it, not re-encoded from a
 // model of it, so a field this server does not know still reaches the client,
 // with observedAt, when the sandbox last had this inventory. After a harness
-// switch, currentHarnessId alone is derived from its selected config; the
+// switch, currentHarnessId is derived from its selected config and a
+// restartCommand registered under the previous harness is dropped; the
 // historical harnessId and other observations remain as posted.
 // A live answer has none, which is how a client tells them apart. Records are
 // served as posted — an exec last seen running reads as running — because
@@ -87,8 +88,9 @@ func (s *Service) ReadSandboxInventory(ctx context.Context, projectID, sandboxID
 		}
 		return raw, nil
 	}
-	// Only the new selection field is derived. The inventory and every other
-	// posted observation remain as recorded, with their original observedAt.
+	// Only the new selection field is derived, and a restart command the next
+	// start will not type is dropped. Every other posted observation remains
+	// as recorded, with its original observedAt.
 	if sb.HarnessChangeID != "" && sb.HarnessConfigID != nil {
 		if raw, ok := parts["execs"]; ok {
 			var records []json.RawMessage

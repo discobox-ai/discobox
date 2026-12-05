@@ -41,3 +41,15 @@ These apply to every harness; a harness's own pitfalls are in its
   never sent. Check the vendor CLI's no-session behaviour when adding or
   changing a harness's resume, and record it in that harness's own
   `harness/<id>/DESIGN.md`, as each built-in's is.
+- A harness that registers its session as the terminal's restart command
+  (OSC 7577) does it once a prompt was sent, not when the session starts: a
+  registration replaces `--resume '<prompt>'`, and a terminal stopped before
+  its first prompt reached the session would lose the box's prompt. Its
+  launcher's flag falls back to `--resume` with no prompt when the session has
+  nothing saved (ADR 26-12-04-219; `claude-code/restart.sh`).
+- A hook that writes to the terminal does not write to `/dev/tty`: a vendor
+  CLI may start its hooks in a session of their own (Claude Code does), with
+  no controlling terminal, and the write fails without a word. Write to the
+  CLI's own terminal, its process's standard output (`/proc/<pid>/fd/1`),
+  and check it under the real CLI, not only a test that gives the hook a
+  terminal (`claude-code/restart.sh`).

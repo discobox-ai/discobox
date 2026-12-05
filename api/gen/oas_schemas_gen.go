@@ -26667,6 +26667,11 @@ type SandboxExec struct {
 	Status SandboxExecStatus `json:"status"`
 	// Command argv executed in the sandbox.
 	Command []string `json:"command"`
+	// The command the program in this terminal registered as the one that
+	// restarts it (OSC 7577). When the terminal is started again it runs this,
+	// exactly as registered, in place of the harness's resume command. Absent
+	// while none is registered under the harness the discobox runs now.
+	RestartCommand []string `json:"restartCommand"`
 	// Harness terminal mode only: the command typed into the shell (command
 	// above) once it starts, as if the caller had typed it themselves. This is
 	// what is actually running in the foreground, and what gives it real job
@@ -26726,6 +26731,11 @@ func (s *SandboxExec) GetStatus() SandboxExecStatus {
 // GetCommand returns the value of Command.
 func (s *SandboxExec) GetCommand() []string {
 	return s.Command
+}
+
+// GetRestartCommand returns the value of RestartCommand.
+func (s *SandboxExec) GetRestartCommand() []string {
+	return s.RestartCommand
 }
 
 // GetStartupCommand returns the value of StartupCommand.
@@ -26831,6 +26841,11 @@ func (s *SandboxExec) SetStatus(val SandboxExecStatus) {
 // SetCommand sets the value of Command.
 func (s *SandboxExec) SetCommand(val []string) {
 	s.Command = val
+}
+
+// SetRestartCommand sets the value of RestartCommand.
+func (s *SandboxExec) SetRestartCommand(val []string) {
+	s.RestartCommand = val
 }
 
 // SetStartupCommand sets the value of StartupCommand.

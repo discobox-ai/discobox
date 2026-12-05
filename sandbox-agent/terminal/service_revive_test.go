@@ -74,9 +74,15 @@ type reviveFixture struct {
 
 func newReviveService(t *testing.T, harness config.Harness) reviveFixture {
 	t.Helper()
-	dir := shorttmp.Dir(t)
 	units := &shimUnits{}
 	t.Cleanup(units.Close)
+	return newReviveServiceAt(t, shorttmp.Dir(t), harness, units, nil)
+}
+
+// newReviveServiceAt is the sandbox agent as it starts over dir: an agent that
+// restarts makes a new one over the same runtime directory and store.
+func newReviveServiceAt(t *testing.T, dir string, harness config.Harness, units *shimUnits, audit execs.AuditRecorder) reviveFixture {
+	t.Helper()
 	installer := &noopInstaller{}
 	env := map[string]string{"PATH": "/usr/bin"}
 	execManager, err := execs.NewManagerWithConfig(execs.ManagerConfig{
@@ -84,6 +90,7 @@ func newReviveService(t *testing.T, harness config.Harness) reviveFixture {
 		RuntimeDir:  filepath.Join(dir, "rt"),
 		Env:         env,
 		Units:       units,
+		Audit:       audit,
 	})
 	if err != nil {
 		t.Fatalf("new exec manager: %v", err)

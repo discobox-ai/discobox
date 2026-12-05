@@ -18,6 +18,17 @@
   `Add`/`Remove` wait on that same reader, so one called from the loop that
   drains it blocks both for good once an error is sent mid-call (#1303).
 
+- **A terminal sequence that makes the sandbox act later is authenticated by
+  its run's secret.** Everything a terminal prints reaches the shim's
+  emulator, a file shown with `cat` or a fetched page included, so a sequence
+  honoured on its bytes alone lets that text decide. OSC 7577 carries the run's
+  `DISCOBOX_RESTART_TOKEN`, which only processes the terminal started know
+  (ADR 26-12-04-219). OSC 7501, by contrast, is honoured on its bytes, so
+  printed text can set a status the idle stop reads; its effect is limited
+  to stopping the box or keeping it up. A new
+  sequence that stores something a later run acts on, or runs something,
+  takes the same token.
+
 ## The DNS stub's firewall
 
 - **A new way of putting a sandbox on a shared network keeps its interface

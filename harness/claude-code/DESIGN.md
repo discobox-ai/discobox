@@ -43,6 +43,32 @@ Claude Code's hook vocabulary is the canonical one, so `claude-code` is absent
 from `CanonicalHookEvent`'s table and passes through (see
 [Canonical hook event names](../DESIGN.md#canonical-hook-event-names)).
 
+## Restart command
+
+The terminal restarts the session it was running, not the directory's newest
+([ADR 26-12-04-219](../../docs/adr/26-12-04-219-a-program-registers-its-restart-command-over-osc-7577.md)).
+A second `UserPromptSubmit` hook, `restart.sh` installed as
+`/usr/local/libexec/discobox/claude-code-restart`, writes OSC 7577, with the
+terminal's `DISCOBOX_RESTART_TOKEN`, to the launcher's claude's standard
+output (`/proc/<pid>/fd/1`), not `/dev/tty`: Claude Code starts hooks in a
+session of their own, with no controlling terminal, and the sandbox gives a
+terminal to the user it runs as, so the hook can open it. It registers
+`discobox-harness-run --resume-session <id>`, and again only when the session
+changed (it keeps the last under `$TMPDIR`, by the launcher's pid and a hash
+of the run's token). On a prompt rather than at session start, because a
+session nobody has sent a prompt has nothing to resume, and a terminal stopped then must still restart
+with `--resume '<prompt>'`, which sends the box's prompt. It
+registers only for the claude the launcher started: the launcher exports
+`DISCOBOX_CLAUDE_CODE_PID` as the pid `claude` keeps when it is exec'd, and
+the hook registers only when that is its parent or its parent's parent
+(Claude Code runs a hook through `/bin/sh -c`, and Ubuntu's dash stays the
+hook's parent). A `claude -p` that claude's tools run inherits the variable,
+but its hooks are one shell further down. The launcher's `--resume-session <id>` resumes that session when its
+conversation file exists, and otherwise does what `--resume` does with no
+prompt: a session nobody sent a message has no file, and `claude --resume`
+fails on it. The registered command is the launcher, so a restart still
+prepares memory and capture state.
+
 ## Memory and temp tree
 
 `autoMemoryDirectory` is `.../users/<uid>/harnesses/claude-code/memories`

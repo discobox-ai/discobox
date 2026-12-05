@@ -9,6 +9,7 @@ import (
 
 	"github.com/charmbracelet/x/vt"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
+	"github.com/discobox-ai/discobox/pkg/restartcommand"
 )
 
 // DefaultScrollbackLines bounds the history a repaint snapshot carries. A late
@@ -83,6 +84,11 @@ type screenBuffer struct {
 	// Runtime's, set when it enables the screen; nil in a bare buffer.
 	foreground func() int
 	answer     func([]byte)
+	// restart takes each OSC 7577 report the program writes (ADR
+	// 26-12-04-219). The screen keeps none of it: the registration is the
+	// exec's, not the run's, and the shim checks and stores it. The
+	// Runtime's, set when it enables the screen; nil in a bare buffer.
+	restart func(restartcommand.Report)
 }
 
 func newScreenBuffer(rows, cols uint16, scrollbackLines int) *screenBuffer {
@@ -111,6 +117,12 @@ func newScreenBuffer(rows, cols uint16, scrollbackLines int) *screenBuffer {
 	})
 	emu.RegisterOscHandler(programstatus.Code, func(data []byte) bool {
 		s.programStatus(data)
+		return true
+	})
+	emu.RegisterOscHandler(restartcommand.Code, func(data []byte) bool {
+		if report, ok := restartcommand.Parse(data); ok && s.restart != nil {
+			s.restart(report)
+		}
 		return true
 	})
 	// A shell prompt beginning ends what the job before it reported as live.

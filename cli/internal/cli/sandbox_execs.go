@@ -405,7 +405,9 @@ func (a *App) writeSandboxExec(cmd *cobra.Command, exec *apimodel.SandboxExec) e
 		return nil
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), exec)
+		// A box writes these records, its program's restart command among
+		// them: escaped, as every view of what a box wrote is.
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), exec)
 	}
 	return a.writeSandboxExecs(cmd, []apimodel.SandboxExec{*exec}, exec.ObservedAt.Or(time.Time{}))
 }
@@ -416,7 +418,7 @@ func (a *App) writeSandboxExecs(cmd *cobra.Command, execs []apimodel.SandboxExec
 		return writeResourceIDs(cmd.OutOrStdout(), execs, func(exec apimodel.SandboxExec) string { return exec.ID })
 	}
 	if a.output == "json" {
-		return writeJSON(cmd.OutOrStdout(), storedAnswerJSON("execs", execs, observedAt))
+		return writeTerminalSafeJSON(cmd.OutOrStdout(), storedAnswerJSON("execs", execs, observedAt))
 	}
 	defer noteStoredAnswer(cmd, observedAt)
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
@@ -811,6 +813,7 @@ type sandboxExecRecord struct {
 	ID               string                         `json:"id"`
 	Status           apiclientgen.SandboxExecStatus `json:"status"`
 	Command          []string                       `json:"command"`
+	RestartCommand   []string                       `json:"restartCommand"`
 	Workdir          string                         `json:"workdir"`
 	Env              map[string]string              `json:"env"`
 	User             *sandboxExecUser               `json:"user"`
@@ -1083,6 +1086,9 @@ func (r sandboxExecRecord) model() apimodel.SandboxExec {
 		Workdir:   r.Workdir,
 		Tty:       r.Tty,
 		CreatedAt: r.CreatedAt,
+	}
+	if len(r.RestartCommand) > 0 {
+		exec.SetRestartCommand(append([]string{}, r.RestartCommand...))
 	}
 	if r.Env != nil {
 		exec.SetEnv(apiclientgen.NewOptSandboxExecEnv(apiclientgen.SandboxExecEnv(r.Env)))

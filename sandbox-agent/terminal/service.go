@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -300,6 +301,8 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (execs.Exec, er
 		Rows:     req.Rows,
 		Cols:     req.Cols,
 		Metadata: metadata,
+		// What its program registers is the harness's (ADR 26-12-04-219).
+		RestartScope: harnessID,
 	}
 	// Every terminal runs as the resolved login shell so its command is the
 	// shell's own foreground job rather than the exec's session leader: a
@@ -464,7 +467,15 @@ func (s *Service) revive(ctx context.Context, id string) (execs.Exec, error) {
 			env[WakeEnv] = wake
 		}
 	}
+	// What the program registered over OSC 7577 wins over the harness's
+	// relaunch command, exactly as registered (ADR 26-12-04-219).
 	startup := reviveStartupCommand(harness, harnessID, s.bootPrompt)
+	restart := s.RestartCommand(exec)
+	registered := len(restart) > 0
+	if registered {
+		startup = restart
+		slog.Info("relaunching terminal with its registered restart command", "execID", id, "command", startup)
+	}
 	if IsPrimary(exec) {
 		startup, err = s.primaryStartupCommand(startup)
 		if err != nil {
@@ -477,6 +488,8 @@ func (s *Service) revive(ctx context.Context, id string) (execs.Exec, error) {
 		Env: env,
 		// No user, as for a launch: the default is s.defaultUser.
 		StartupCommand: startup,
+		Registered:     registered,
+		RestartScope:   harnessID,
 	})
 	if err != nil {
 		s.returnWake(wake)
@@ -509,8 +522,9 @@ func (s *Service) primaryStartupCommand(command []string) ([]string, error) {
 	return append([]string{"discobox-primary-run", root}, command...), nil
 }
 
-// reviveStartupCommand is the command a revived terminal types into its fresh
-// login shell: the harness's relaunch (resume) command when it has one, the
+// reviveStartupCommand is the command a revived terminal whose program
+// registered no restart command types into its fresh login shell: the
+// harness's relaunch (resume) command when it has one, the
 // bare harness command otherwise — never the initial prompt, which belongs to
 // the terminal's first run only. The shell harness types nothing: the shell IS
 // the terminal, recorded as the exec's own command.
@@ -1196,6 +1210,22 @@ func cloneMap(in map[string]string) map[string]string {
 		out[k] = v
 	}
 	return out
+}
+
+// RestartCommand is the command a revive of exec types in place of the
+// harness's relaunch command: what its program registered over OSC 7577, when
+// it registered it under the harness the sandbox runs now, and nil otherwise
+// (ADR 26-12-04-219). One a harness the sandbox has since left registered is
+// that harness's own launcher's command, which this one may not know
+// (ADR 26-10-24-650 §4). The scope is the harness's config ID, which is the
+// server's (ADR 0123): a transferred sandbox's registrations stop counting
+// until its program registers again, and it falls back to the relaunch
+// command meanwhile. The API shows the same, so what is shown is what runs.
+func (s *Service) RestartCommand(exec execs.Exec) []string {
+	if len(exec.RestartCommand) == 0 || exec.RestartCommandScope != s.CurrentHarnessID() {
+		return nil
+	}
+	return append([]string{}, exec.RestartCommand...)
 }
 
 // CurrentHarnessID is the sandbox's selected harness, independent of a
