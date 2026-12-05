@@ -5687,9 +5687,19 @@ func (s *SandboxAgentGitSourceStatus) encodeFields(e *jx.Encoder) {
 			s.Truncated.Encode(e)
 		}
 	}
+	{
+		if s.UninitializedSubmodules != nil {
+			e.FieldStart("uninitializedSubmodules")
+			e.ArrStart()
+			for _, elem := range s.UninitializedSubmodules {
+				elem.Encode(e)
+			}
+			e.ArrEnd()
+		}
+	}
 }
 
-var jsonFieldsNameOfSandboxAgentGitSourceStatus = [15]string{
+var jsonFieldsNameOfSandboxAgentGitSourceStatus = [16]string{
 	0:  "ahead",
 	1:  "behind",
 	2:  "branch",
@@ -5705,6 +5715,7 @@ var jsonFieldsNameOfSandboxAgentGitSourceStatus = [15]string{
 	12: "slug",
 	13: "target",
 	14: "truncated",
+	15: "uninitializedSubmodules",
 }
 
 // Decode decodes SandboxAgentGitSourceStatus from json.
@@ -5873,6 +5884,23 @@ func (s *SandboxAgentGitSourceStatus) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"truncated\"")
+			}
+		case "uninitializedSubmodules":
+			if err := func() error {
+				s.UninitializedSubmodules = make([]SandboxAgentUninitializedSubmodule, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem SandboxAgentUninitializedSubmodule
+					if err := elem.Decode(d); err != nil {
+						return err
+					}
+					s.UninitializedSubmodules = append(s.UninitializedSubmodules, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"uninitializedSubmodules\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)
@@ -9360,6 +9388,178 @@ func (s *SandboxAgentStatusWaitResponse) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *SandboxAgentStatusWaitResponse) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode implements json.Marshaler.
+func (s *SandboxAgentUninitializedSubmodule) Encode(e *jx.Encoder) {
+	e.ObjStart()
+	s.encodeFields(e)
+	e.ObjEnd()
+}
+
+// encodeFields encodes fields.
+func (s *SandboxAgentUninitializedSubmodule) encodeFields(e *jx.Encoder) {
+	{
+		if s.Error.Set {
+			e.FieldStart("error")
+			s.Error.Encode(e)
+		}
+	}
+	{
+		e.FieldStart("path")
+		e.Str(s.Path)
+	}
+	{
+		e.FieldStart("reason")
+		s.Reason.Encode(e)
+	}
+}
+
+var jsonFieldsNameOfSandboxAgentUninitializedSubmodule = [3]string{
+	0: "error",
+	1: "path",
+	2: "reason",
+}
+
+// Decode decodes SandboxAgentUninitializedSubmodule from json.
+func (s *SandboxAgentUninitializedSubmodule) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode SandboxAgentUninitializedSubmodule to nil")
+	}
+	var requiredBitSet [1]uint8
+
+	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
+		switch string(k) {
+		case "error":
+			if err := func() error {
+				s.Error.Reset()
+				if err := s.Error.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"error\"")
+			}
+		case "path":
+			requiredBitSet[0] |= 1 << 1
+			if err := func() error {
+				v, err := d.Str()
+				s.Path = string(v)
+				if err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"path\"")
+			}
+		case "reason":
+			requiredBitSet[0] |= 1 << 2
+			if err := func() error {
+				if err := s.Reason.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"reason\"")
+			}
+		default:
+			return errors.Errorf("unexpected field %q", k)
+		}
+		return nil
+	}); err != nil {
+		return errors.Wrap(err, "decode SandboxAgentUninitializedSubmodule")
+	}
+	// Validate required fields.
+	var failures []validate.FieldError
+	for i, mask := range [1]uint8{
+		0b00000110,
+	} {
+		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
+			// Mask only required fields and check equality to mask using XOR.
+			//
+			// If XOR result is not zero, result is not equal to expected, so some fields are missed.
+			// Bits of fields which would be set are actually bits of missed fields.
+			missed := bits.OnesCount8(result)
+			for bitN := 0; bitN < missed; bitN++ {
+				bitIdx := bits.TrailingZeros8(result)
+				fieldIdx := i*8 + bitIdx
+				var name string
+				if fieldIdx < len(jsonFieldsNameOfSandboxAgentUninitializedSubmodule) {
+					name = jsonFieldsNameOfSandboxAgentUninitializedSubmodule[fieldIdx]
+				} else {
+					name = strconv.Itoa(fieldIdx)
+				}
+				failures = append(failures, validate.FieldError{
+					Name:  name,
+					Error: validate.ErrFieldRequired,
+				})
+				// Reset bit.
+				result &^= 1 << bitIdx
+			}
+		}
+	}
+	if len(failures) > 0 {
+		return &validate.Error{Fields: failures}
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s *SandboxAgentUninitializedSubmodule) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *SandboxAgentUninitializedSubmodule) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes SandboxAgentUninitializedSubmoduleReason as json.
+func (s SandboxAgentUninitializedSubmoduleReason) Encode(e *jx.Encoder) {
+	e.Str(string(s))
+}
+
+// Decode decodes SandboxAgentUninitializedSubmoduleReason from json.
+func (s *SandboxAgentUninitializedSubmoduleReason) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode SandboxAgentUninitializedSubmoduleReason to nil")
+	}
+	v, err := d.StrBytes()
+	if err != nil {
+		return err
+	}
+	// Try to use constant string.
+	switch SandboxAgentUninitializedSubmoduleReason(v) {
+	case SandboxAgentUninitializedSubmoduleReasonNotCheckedOut:
+		*s = SandboxAgentUninitializedSubmoduleReasonNotCheckedOut
+	case SandboxAgentUninitializedSubmoduleReasonRemoteSource:
+		*s = SandboxAgentUninitializedSubmoduleReasonRemoteSource
+	case SandboxAgentUninitializedSubmoduleReasonNotDelivered:
+		*s = SandboxAgentUninitializedSubmoduleReasonNotDelivered
+	case SandboxAgentUninitializedSubmoduleReasonFailed:
+		*s = SandboxAgentUninitializedSubmoduleReasonFailed
+	default:
+		*s = SandboxAgentUninitializedSubmoduleReason(v)
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s SandboxAgentUninitializedSubmoduleReason) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *SandboxAgentUninitializedSubmoduleReason) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }

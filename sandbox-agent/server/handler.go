@@ -942,6 +942,16 @@ func sandboxAgentGitSourceStatus(in agentstatus.GitSourceStatus) sandboxapi.Sand
 	if in.Error != "" {
 		out.Error = sandboxapi.NewOptString(in.Error)
 	}
+	for _, sub := range in.UninitializedSubmodules {
+		wire := sandboxapi.SandboxAgentUninitializedSubmodule{
+			Path:   sub.Path,
+			Reason: sandboxapi.SandboxAgentUninitializedSubmoduleReason(sub.Reason),
+		}
+		if sub.Error != "" {
+			wire.Error = sandboxapi.NewOptString(sub.Error)
+		}
+		out.UninitializedSubmodules = append(out.UninitializedSubmodules, wire)
+	}
 	return out
 }
 

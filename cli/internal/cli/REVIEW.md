@@ -37,6 +37,14 @@
   mark is set when another server's App builds its client, not when the App
   is made: the server set makes one per registered server, and marking there
   skipped the catch-all for nearly every command once any was registered.
+
+- **A read of the agent's git status that fails to decode is silent.**
+  `agentGitSourceStatus` treats it as no report and draws `-`, without the
+  newer-server explanation. So a field or enum value the agent adds blanks
+  every older CLI's git columns; see sandbox-agent/REVIEW.md ("Add a field or
+  enum value to the git status only with its cost named"). Making this read
+  tolerant is what lifts that cost.
+
 - **An elevated step writes nothing to a path its unelevated parent chose.**
   `lsp-exempt-elevated` runs as administrator from arguments a medium-integrity
   parent passed; a file the parent names (an error file in `%TEMP%`, say) can

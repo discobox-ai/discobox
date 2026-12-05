@@ -53,7 +53,11 @@ control plane's resolved harness config.
   a source delivered before that, whose `origin` is the pool and whose
   `UpstreamURL` is a remote named `upstream`. `UpstreamRef` is the pool's copy
   of the source's branch either way — `refs/remotes/discobox/<branch>` or
-  `refs/remotes/origin/<branch>` — which a client's push moves. `SourceMaterializedMarker`
+  `refs/remotes/origin/<branch>` — which a client's push moves. `RemoteURLSource`
+  marks a source named by its remote URL rather than delivered from a client's
+  directory, whose submodules no client delivered: the agent reports each as
+  `remote_source` instead of looking for it in the cache (absent from an older
+  pool, which reads as a local source). `SourceMaterializedMarker`
   is the file inside a checkout's `.git` that says it has been materialized
   once; the sandbox agent, which materializes every source, reads it first and
   writes it last (a pool wrote an empty one, before the sandbox cloned its own). `Git` is authorship,

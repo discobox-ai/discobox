@@ -3923,6 +3923,10 @@ type SandboxAgentGitSourceStatus struct {
 	Target    string    `json:"target"`
 	// Whether porcelain output was truncated to the capture limit.
 	Truncated OptBool `json:"truncated"`
+	// Each submodule the box's checkout of this source left uninitialised, and still is, with why. git
+	// status counts an uninitialised submodule as clean, so clean alone does not say the box has
+	// everything the source holds. Absent when every submodule was checked out, or the source has none.
+	UninitializedSubmodules []SandboxAgentUninitializedSubmodule `json:"uninitializedSubmodules"`
 }
 
 // GetAhead returns the value of Ahead.
@@ -4000,6 +4004,11 @@ func (s *SandboxAgentGitSourceStatus) GetTruncated() OptBool {
 	return s.Truncated
 }
 
+// GetUninitializedSubmodules returns the value of UninitializedSubmodules.
+func (s *SandboxAgentGitSourceStatus) GetUninitializedSubmodules() []SandboxAgentUninitializedSubmodule {
+	return s.UninitializedSubmodules
+}
+
 // SetAhead sets the value of Ahead.
 func (s *SandboxAgentGitSourceStatus) SetAhead(val OptInt64) {
 	s.Ahead = val
@@ -4073,6 +4082,11 @@ func (s *SandboxAgentGitSourceStatus) SetTarget(val string) {
 // SetTruncated sets the value of Truncated.
 func (s *SandboxAgentGitSourceStatus) SetTruncated(val OptBool) {
 	s.Truncated = val
+}
+
+// SetUninitializedSubmodules sets the value of UninitializedSubmodules.
+func (s *SandboxAgentGitSourceStatus) SetUninitializedSubmodules(val []SandboxAgentUninitializedSubmodule) {
+	s.UninitializedSubmodules = val
 }
 
 // What a sandbox's list reads answer, posted so that they can be answered while it is not running
@@ -5957,6 +5971,110 @@ func (s *SandboxAgentStatusWaitResponse) GetPortsVersion() string {
 // SetPortsVersion sets the value of PortsVersion.
 func (s *SandboxAgentStatusWaitResponse) SetPortsVersion(val string) {
 	s.PortsVersion = val
+}
+
+// Ref: #/components/schemas/SandboxAgentUninitializedSubmodule
+type SandboxAgentUninitializedSubmodule struct {
+	// Why a submodule that was delivered could not be checked out.
+	Error OptString `json:"error"`
+	// The submodule's path from the source's root, slash-separated.
+	Path string `json:"path"`
+	// Why it was left uninitialised: not_checked_out, the client that delivered the source did not have
+	// it checked out, or its repository there lacked the recorded commit; remote_source, the source is a
+	// remote URL, whose submodules are not delivered; not_delivered, the client that delivered the
+	// source delivers no submodules; failed, it was delivered and could not be checked out (error says
+	// why).
+	Reason SandboxAgentUninitializedSubmoduleReason `json:"reason"`
+}
+
+// GetError returns the value of Error.
+func (s *SandboxAgentUninitializedSubmodule) GetError() OptString {
+	return s.Error
+}
+
+// GetPath returns the value of Path.
+func (s *SandboxAgentUninitializedSubmodule) GetPath() string {
+	return s.Path
+}
+
+// GetReason returns the value of Reason.
+func (s *SandboxAgentUninitializedSubmodule) GetReason() SandboxAgentUninitializedSubmoduleReason {
+	return s.Reason
+}
+
+// SetError sets the value of Error.
+func (s *SandboxAgentUninitializedSubmodule) SetError(val OptString) {
+	s.Error = val
+}
+
+// SetPath sets the value of Path.
+func (s *SandboxAgentUninitializedSubmodule) SetPath(val string) {
+	s.Path = val
+}
+
+// SetReason sets the value of Reason.
+func (s *SandboxAgentUninitializedSubmodule) SetReason(val SandboxAgentUninitializedSubmoduleReason) {
+	s.Reason = val
+}
+
+// Why it was left uninitialised: not_checked_out, the client that delivered the source did not have
+// it checked out, or its repository there lacked the recorded commit; remote_source, the source is a
+// remote URL, whose submodules are not delivered; not_delivered, the client that delivered the
+// source delivers no submodules; failed, it was delivered and could not be checked out (error says
+// why).
+type SandboxAgentUninitializedSubmoduleReason string
+
+const (
+	SandboxAgentUninitializedSubmoduleReasonNotCheckedOut SandboxAgentUninitializedSubmoduleReason = "not_checked_out"
+	SandboxAgentUninitializedSubmoduleReasonRemoteSource  SandboxAgentUninitializedSubmoduleReason = "remote_source"
+	SandboxAgentUninitializedSubmoduleReasonNotDelivered  SandboxAgentUninitializedSubmoduleReason = "not_delivered"
+	SandboxAgentUninitializedSubmoduleReasonFailed        SandboxAgentUninitializedSubmoduleReason = "failed"
+)
+
+// AllValues returns all SandboxAgentUninitializedSubmoduleReason values.
+func (SandboxAgentUninitializedSubmoduleReason) AllValues() []SandboxAgentUninitializedSubmoduleReason {
+	return []SandboxAgentUninitializedSubmoduleReason{
+		SandboxAgentUninitializedSubmoduleReasonNotCheckedOut,
+		SandboxAgentUninitializedSubmoduleReasonRemoteSource,
+		SandboxAgentUninitializedSubmoduleReasonNotDelivered,
+		SandboxAgentUninitializedSubmoduleReasonFailed,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s SandboxAgentUninitializedSubmoduleReason) MarshalText() ([]byte, error) {
+	switch s {
+	case SandboxAgentUninitializedSubmoduleReasonNotCheckedOut:
+		return []byte(s), nil
+	case SandboxAgentUninitializedSubmoduleReasonRemoteSource:
+		return []byte(s), nil
+	case SandboxAgentUninitializedSubmoduleReasonNotDelivered:
+		return []byte(s), nil
+	case SandboxAgentUninitializedSubmoduleReasonFailed:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *SandboxAgentUninitializedSubmoduleReason) UnmarshalText(data []byte) error {
+	switch SandboxAgentUninitializedSubmoduleReason(data) {
+	case SandboxAgentUninitializedSubmoduleReasonNotCheckedOut:
+		*s = SandboxAgentUninitializedSubmoduleReasonNotCheckedOut
+		return nil
+	case SandboxAgentUninitializedSubmoduleReasonRemoteSource:
+		*s = SandboxAgentUninitializedSubmoduleReasonRemoteSource
+		return nil
+	case SandboxAgentUninitializedSubmoduleReasonNotDelivered:
+		*s = SandboxAgentUninitializedSubmoduleReasonNotDelivered
+		return nil
+	case SandboxAgentUninitializedSubmoduleReasonFailed:
+		*s = SandboxAgentUninitializedSubmoduleReasonFailed
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
 }
 
 // Which power-down the pool is about to carry out, for the sandbox to confirm against what it sees

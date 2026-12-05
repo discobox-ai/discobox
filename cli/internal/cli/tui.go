@@ -1014,10 +1014,11 @@ func toTUISandbox(sb apimodel.Sandbox, hostID string) tui.Sandbox {
 	}
 	if git := sandboxGitStatus(sb); git.Known {
 		row.Git = tui.GitState{
-			Known:  true,
-			Branch: git.Branch,
-			Commit: shortCommit(git.Commit),
-			Dirty:  !git.Clean,
+			Known:   true,
+			Branch:  git.Branch,
+			Commit:  shortCommit(git.Commit),
+			Dirty:   !git.Clean,
+			Partial: git.UninitializedSubmodules > 0,
 		}
 		if git.DiffKnown {
 			row.Diff = tui.DiffStat{

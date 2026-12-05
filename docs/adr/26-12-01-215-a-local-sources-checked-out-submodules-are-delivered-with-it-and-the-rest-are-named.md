@@ -1,9 +1,15 @@
 # 26-12-01-215 — A local source's checked-out submodules are delivered with it, and the rest are named
 
-- **Status**: Proposed (would add to [26-10-10-545](26-10-10-545-git-reaches-a-pool-only-from-a-client-and-is-cached-there-per-remote.md)
+- **Status**: Accepted (adds to [26-10-10-545](26-10-10-545-git-reaches-a-pool-only-from-a-client-and-is-cached-there-per-remote.md)
   §3's table of what a delivery puts in a source's namespace, and to §6's
-  checkout in the sandbox; supersedes nothing)
+  checkout in the sandbox; supersedes nothing. §§2, 4 and 6 amended before
+  implementation landed: a submodule's ref is one escaped component, `run`
+  names what it does not bring in at create, the delivery marks the tree it
+  read, and the pool marks a remote-URL source)
 - **Date**: 2026-12-01
+
+  Accepted by the owner by merging #1891, 2026-12-02.
+
 - **Issue**: [#1838](https://github.com/discobox-ai/discobox/issues/1838)
 - **Relates to**: [26-10-10-545](26-10-10-545-git-reaches-a-pool-only-from-a-client-and-is-cached-there-per-remote.md)
   (per-remote cache, namespaces, §7's confinement),
@@ -77,10 +83,19 @@ about a superproject that *contains* submodules.
 
 Each delivered submodule is a ref in the superproject's namespace,
 `refs/submodules/<path>` — `<path>` the submodule's path from the source's
-root, slash-separated, so a nested one is under its full path. They are
-named and pinned with the rest of the source's refs (545 §3), and what the pin
-cannot create is pushed from the submodule's Git directory into the same
-origin route.
+root, a nested one's in full, escaped into one ref component: every byte but
+an ASCII letter, digit, `-`, `_` and a `.` git allows where it stands is
+written `%XX`, `/` included. *(Amended: the first draft kept the slashes,
+which puts a nested submodule's ref beneath its parent's, a ref and a
+directory of refs at once, which no repository can hold.)* They are pinned
+(545 §3), and what the pin cannot create is pushed from the submodule's Git
+directory into the same origin route.
+
+The delivery also names the commit whose tree it read for submodules — the
+branch's, or the snapshot's — as `refs/discobox/submodules-considered`, with
+the branch, whenever that tree has a gitlink. It is how the box tells a
+submodule the client had not checked out from one an older client never
+delivered (§4). *(Amended.)*
 
 **The submodules land before the branch.** A sandbox clones as soon as its
 namespace has a branch (`cacheDelivery.push`), so the client pushes every
@@ -124,15 +139,27 @@ uninitialised**, with the reason:
 
 | Reason | When |
 | --- | --- |
-| not checked out | the client's repository has the submodule uninitialised, or its Git directory lacks the recorded commit |
+| not checked out | the client's repository has the submodule uninitialised, its Git directory lacks the recorded commit or is a shallow clone, or the path leaves the source |
 | remote source | the source is a remote URL (§5) |
 | not delivered | no ref arrived for it — a client from before this ADR |
+| failed | a ref arrived and the submodule could not be checked out — `.gitmodules` names none at its path, names it something no Git directory may be called, or its fetch or checkout failed — with git's error |
 
-- **`discobox run` prints them** once the source materializes: how many, their
-  paths, and that `git submodule update --init` in the box brings in a
-  submodule its remote serves.
+The report rides the agent's git status of the source
+(`uninitializedSubmodules`), and holds what materialization left
+uninitialised and still is.
+
+- **`discobox run` names, at create, the submodules it does not bring in**:
+  how many, their paths, and that `git submodule update --init` in the box
+  brings in one its remote serves. *(Amended: the first draft had `run` print
+  the agent's report once the source materializes, but `run -d` returns as
+  soon as the source is delivered, long before, and an attach hands the
+  terminal to the harness. The client reads its own source's tree at create
+  instead, by the rule §1 delivers by, so a local source's are named every
+  time; a remote-URL source's, which the client may never have fetched, are
+  named by the listing alone.)*
 - **`discobox ls` does not call such a source clean.** An uninitialised
-  submodule is something the box lacks, whatever `git status` says.
+  submodule is something the box lacks, whatever `git status` says: a source
+  `ls` would call clean is `partial` instead.
 - **The client names, at create, a submodule whose changes it does not
   carry.** A dirty submodule (changes inside it, not only a moved `HEAD`) is
   delivered at its `HEAD`; its uncommitted changes are not, and the create says
@@ -151,11 +178,19 @@ fetch a public one itself; a private one is #1730's question.
 
 - **Existing boxes are untouched.** Materialization happens once.
 - **A new client, an old agent:** the submodule refs arrive and are ignored;
-  the box is as today.
+  the box is as today. An old agent that sees the submodule refs before the
+  branch tries a clone that fails and is retried once the branch lands. A new
+  agent waits for a ref outside `refs/submodules/`.
 - **An old client, a new agent:** no refs arrive, and §4 names every submodule
   as not delivered.
-- **The pool needs no change.** It pins and receives refs in a namespace
-  whatever they are called.
+- **An old CLI, a new agent:** the agent status's new field fails the old
+  CLI's strict decoding, so its `ls` and console show that box's git state as
+  unknown (`-`) until the CLI is updated.
+- **The pool pins and receives the refs as it does any.** It tells the agent
+  one thing more: a source that is a remote URL is marked so in
+  `sandbox.json` (`remoteUrlSource`), which is how the agent gives §4's
+  "remote source". An older pool does not, and such a source's submodules
+  read as not delivered. *(Amended: the first draft needed no pool change.)*
 
 ### 7. Confinement is unchanged
 
@@ -168,15 +203,14 @@ namespaces.
 
 ## Open for implementation
 
-- **The ref's spelling of a path** a submodule can have that a ref cannot
-  (`git check-ref-format`): an escaping, or a refusal naming the path. Not
-  `<name>`, which `.gitmodules` sets freely and which can repeat across
-  depths.
-- **How the agent makes `.git/modules/<name>`**: a clone from the
-  superproject's own object store after the fetch, or a fetch from the pool
-  into a fresh repository there. Either must end as §3 says.
-- **The shape of §4's report** in the agent's source state and the sandbox
-  API, and the wording `run` and `ls` use.
+Settled by the implementation:
+
+- **The ref's spelling of a path**: escaped, as §2 now says.
+- **How the agent makes `.git/modules/<name>`**: a fresh repository there,
+  fetched from the superproject's own object store after the superproject
+  fetches the namespace's `refs/submodules/*`.
+- **The shape of §4's report**: the reason table above, on the agent's git
+  status of the source; `ls` says `partial`.
 
 ## Alternatives rejected
 
@@ -215,9 +249,13 @@ namespaces.
   the superproject, the first time; after that the pin covers them.
 - A submodule's uncommitted changes still do not reach the box; the create
   now says so.
-- `ls` reports a source with an uninitialised submodule as not clean, which
-  changes what it shows for boxes created before this when their agent
-  updates.
+- `ls` reports a source with an uninitialised submodule as `partial`, not
+  clean. A box created before this keeps what it shows: the report is written
+  at materialization, which such a box has already done.
+- A CLI from before this reads an agent status carrying
+  `uninitializedSubmodules` as one it cannot decode, as it does any new field
+  of that strict schema, and shows that box's git columns as `-` until it is
+  updated.
 - A box's later `git submodule update` to a commit only a local path holds
   still fails, as in any clone of that superproject.
 
