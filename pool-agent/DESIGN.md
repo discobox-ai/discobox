@@ -3036,6 +3036,13 @@ flowchart LR
   became, so removing the judge sent nothing on it unjudged
   ([ADR 26-10-27-880](../docs/adr/26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md)).
   A refusal says which, and the proxy records it as `route: <reason>`.
+- **Removing a sandbox SecretsFile no longer holds writes nothing.** Every
+  update reads, edits and writes it whole under one lock (`updateSecretsDoc`),
+  and the update says whether it changed anything. `RemoveSandboxPolicy` of a
+  sandbox with no entry left (an archive already removed it) writes nothing, so a
+  delete on a host whose state root has gone read-only fails on the data it
+  still has to remove, not on this file
+  ([ADR 26-12-05-146](../docs/adr/26-12-05-146-a-purge-that-keeps-failing-shows-its-last-error.md) §3).
 
 ## Agent Credentials
 
