@@ -76,7 +76,7 @@ func TestShimTerminalIsTypedWaitedOnAndRead(t *testing.T) {
 	if _, err := shimproxy.CallJSON[struct{}](ctx, socketPath, http.MethodPost, "/input", ShimInput{Input: []shimruntime.InputPart{{Key: "C-d"}}}); err != nil {
 		t.Fatalf("input C-d: %v", err)
 	}
-	wait, err = shimproxy.CallJSON[ShimWaitResult](ctx, socketPath, http.MethodPost, "/wait", ShimWait{Exit: true, TimeoutSeconds: 10})
+	wait, err = shimproxy.CallJSON[ShimWaitResult](ctx, socketPath, http.MethodPost, "/wait", ShimWait{TimeoutSeconds: 10})
 	if err != nil {
 		t.Fatalf("wait exit: %v", err)
 	}
@@ -217,6 +217,60 @@ func TestShimWaitOutlivesTheServerWriteTimeout(t *testing.T) {
 	}
 	if elapsed := time.Since(began); elapsed < shimWriteTimeout {
 		t.Fatalf("answered after %v, which did not outlast the %v write timeout", elapsed, shimWriteTimeout)
+	}
+
+	cancel()
+	if err := <-errCh; err != nil && !errors.Is(err, context.Canceled) {
+		t.Fatalf("run shim: %v", err)
+	}
+}
+
+// A terminal whose process has exited takes no more input, and a wait for it
+// to go quiet does not answer quiet: the shim lingers for late attachers, not
+// to be typed into.
+func TestShimTerminalRefusesInputAndQuietAfterItsProcessExits(t *testing.T) {
+	dir := shimDir(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	socketPath := filepath.Join(dir, "shim.sock")
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- RunShim(ctx, ShimConfig{
+			ExecID:      "exec_terminal_exited",
+			Command:     []string{"sh", "-c", "stty -echo; read line; echo bye"},
+			Workdir:     dir,
+			SocketPath:  socketPath,
+			RuntimePath: filepath.Join(dir, "runtime.json"),
+			Logs:        newFakeLogSink(),
+			Rows:        10,
+			Cols:        40,
+			TTY:         true,
+		})
+	}()
+	conn, err := shimproxy.Dial(ctx, socketPath, 5*time.Second)
+	if err != nil {
+		t.Fatalf("dial shim: %v", err)
+	}
+	_ = conn.Close()
+	if _, err := shimproxy.StartJSON[Exec](ctx, socketPath); err != nil {
+		t.Fatalf("start shim: %v", err)
+	}
+	if _, err := shimproxy.CallJSON[struct{}](ctx, socketPath, http.MethodPost, "/input", ShimInput{Input: []shimruntime.InputPart{{Text: "exit"}, {Key: "Enter"}}}); err != nil {
+		t.Fatalf("input: %v", err)
+	}
+	wait, err := shimproxy.CallJSON[ShimWaitResult](ctx, socketPath, http.MethodPost, "/wait", ShimWait{TimeoutSeconds: 10})
+	if err != nil || wait.Reason != shimruntime.WaitExit {
+		t.Fatalf("wait exit = %+v, %v; want exit", wait, err)
+	}
+
+	_, err = shimproxy.CallJSON[struct{}](ctx, socketPath, http.MethodPost, "/input", ShimInput{Input: []shimruntime.InputPart{{Text: "echo AGAIN"}, {Key: "Enter"}}})
+	var shimErr *shimproxy.ShimError
+	if !errors.As(err, &shimErr) || shimErr.Status != http.StatusConflict || shimErr.Message != ExecEndedMessage {
+		t.Errorf("input after exit err = %v, want a 409 saying the terminal has exited", err)
+	}
+	wait, err = shimproxy.CallJSON[ShimWaitResult](ctx, socketPath, http.MethodPost, "/wait", ShimWait{QuietSeconds: 1, TimeoutSeconds: 5})
+	if err != nil || wait.Reason != shimruntime.WaitExit {
+		t.Errorf("quiet wait after exit = %+v, %v; want exit, not quiet", wait, err)
 	}
 
 	cancel()
