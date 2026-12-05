@@ -61,7 +61,7 @@ func TestOpenReconnectingSandboxExecAttachPreservesInputAcrossWebSocketReplaceme
 		}
 		readResult <- next
 	}()
-	if err := firstPhysical.Close(); err != nil {
+	if err := firstPhysical.CloseNow(); err != nil {
 		t.Fatal(err)
 	}
 
