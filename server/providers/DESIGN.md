@@ -1130,7 +1130,11 @@ be ignored. Nothing is checked against what a pool reports as available
 ## Local VM Sizing
 
 Every provider that runs one VM per pool on the server's own machine — vz,
-libkrun, wslc — sizes it by one rule, `server/providers/vmsize`:
+libkrun, wslc, which declare `ProviderDefinition.PoolVMOnServerHost` — sizes
+it by one rule, `server/providers/vmsize`, from the machine's memory as
+`server/internal/hostmemory` reads it. The same package says when that machine
+is critically short of memory, which every such pool carries as
+`hostMemoryPressure` (see `server/internal/resources/pools/DESIGN.md`):
 
 1. The pool's own size (`Pool.CPUVCPUs`, `Pool.MemoryBytes`), when set.
 2. Otherwise the provider instance's `vcpus`/`cpuCount` and `memoryMiB`.

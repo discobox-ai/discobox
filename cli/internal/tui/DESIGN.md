@@ -2448,6 +2448,17 @@ says nothing here and the machine is read on the list screen, where it has a row
 of its own. What is unmeasured is left off rather than dotted — the dot holds a
 cell under its label in the list, and here there is neither.
 
+The list's machine row has one thing that is not the agent's: the server's
+reading of its own machine, which every pool whose VM runs there carries as
+`hostMemoryPressure` while the machine is critically short of memory (ADR
+26-12-02-595 §3). It leads the row as `⚠ short of memory: <figures>`, in the
+warning color, and is drawn even while the agent's figures are still unknown,
+since the two come from different places. It is the last part to give way.
+It shortens by the figures rule: its reason's figures drop whole, from the
+right, down to the bare `⚠ short of memory`, which is words alone and so the
+one thing on the row that may be cut ("1.1 GiB of 3…" would read as a 3 GiB
+machine).
+
 The title the application sets is laid into the top border (`titledEdge`) as
 `──[ title ]──`, not above it: it names the terminal rather than the window, and
 a border is a line the eye already follows, so a word set into it costs no row.
