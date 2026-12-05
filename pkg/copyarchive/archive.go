@@ -38,14 +38,13 @@ func Info(info fs.FileInfo) Metadata {
 	return Metadata{info.Mode().Perm(), accessTime(info), info.ModTime()}
 }
 
-// Name rejects names that are ambiguous on any supported receiving platform.
-// Checking decoded tar names also checks GNU long-name and PAX overrides.
+// Name rejects names this platform cannot write as an ordinary relative path.
+// A drive prefix ("C:") only means something to Windows, which refuses every
+// ":" in a component; elsewhere "x:y.txt" is an ordinary filename. Checking
+// decoded tar names also checks GNU long-name and PAX overrides.
 func Name(name string) error {
 	if name == "" || len(name) > 4096 || !utf8.ValidString(name) || strings.ContainsAny(name, "\\\x00") || strings.HasPrefix(name, "/") {
 		return fmt.Errorf("invalid copy name %q", name)
-	}
-	if len(name) >= 2 && ((name[0] >= 'a' && name[0] <= 'z') || (name[0] >= 'A' && name[0] <= 'Z')) && name[1] == ':' {
-		return fmt.Errorf("drive copy name %q", name)
 	}
 	parts := strings.Split(name, "/")
 	if len(parts) > maxDepth {
