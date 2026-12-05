@@ -157,7 +157,8 @@ func TestParseWaitUntilRefusesAMisspelledKeyword(t *testing.T) {
 // and the server's answer for a box that has posted nothing — start it with
 // `discobox start` — is wrong for a box already starting.
 func TestCaptureOnAStartingDiscoboxSaysItIsStarting(t *testing.T) {
-	sandboxID := testSandboxID(t)
+	// A sandbox ID can contain the digits of the HTTP status.
+	const sandboxID = "sbx_2se4vc7gwz6f409e"
 	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -182,12 +183,12 @@ func TestCaptureOnAStartingDiscoboxSaysItIsStarting(t *testing.T) {
 	cmd.SetErr(errOut)
 	cmd.SetArgs([]string{"--server", server.URL, "--project", "project-1", "capture", sandboxID})
 	err := cmd.Execute()
-	said := errOut.String()
-	if err != nil {
-		said += err.Error()
+	var exit client.ExitError
+	if !errors.As(err, &exit) || exit.Code != 124 {
+		t.Fatalf("capture on a starting discobox: err = %v, want exit 124", err)
 	}
-	if !strings.Contains(said, "still starting") || strings.Contains(said, "discobox start") || strings.Contains(said, "409") {
-		t.Fatalf("capture on a starting discobox: err = %v, stderr %q; want it to say the box is still starting, not a 409 telling to start it", err, errOut)
+	if want := "discobox " + sandboxID + " is still starting\n"; errOut.String() != want {
+		t.Fatalf("capture stderr = %q, want %q", errOut, want)
 	}
 }
 
