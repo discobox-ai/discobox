@@ -287,3 +287,40 @@ func TestSandboxToAPIServesWhatTheBoxStartedFrom(t *testing.T) {
 		t.Fatalf("a sandbox never reported on serves startedFrom %+v (%v)", out.Runtime.StartedFrom, err)
 	}
 }
+
+// A sandbox being deleted whose removal keeps failing serves why beside its
+// `deleting` state, with no errorMessage: the purge is retried, not settled
+// (ADR 26-12-05-146 §2).
+func TestSandboxToAPIServesTheLastDeleteError(t *testing.T) {
+	message := "pool-agent request failed: read-only file system"
+	at := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	sandbox := &model.Sandbox{
+		ID:              "sb_1",
+		ProjectID:       "p1",
+		CreatedByUserID: "u1",
+		ResourceLifecycle: model.ResourceLifecycle{
+			DesiredState:       model.DesiredStateDeleted,
+			State:              model.SandboxStateArchived,
+			Generation:         3,
+			ObservedGeneration: 2,
+		},
+		DeleteError:   &message,
+		DeleteErrorAt: &at,
+	}
+	out, err := SandboxToAPI(context.Background(), sandbox, SandboxUpgradeBasis{})
+	if err != nil {
+		t.Fatalf("SandboxToAPI: %v", err)
+	}
+	if got := string(out.Runtime.DisplayState.Or("")); got != "deleting" {
+		t.Fatalf("displayState = %q, want deleting", got)
+	}
+	if _, ok := out.Runtime.ErrorMessage.Get(); ok {
+		t.Fatal("errorMessage set on a purge that is still retried")
+	}
+	if got := out.Runtime.DeleteError.Or(""); got != message {
+		t.Fatalf("deleteError = %q, want %q", got, message)
+	}
+	if got, ok := out.Runtime.DeleteErrorAt.Get(); !ok || !got.Equal(at) {
+		t.Fatalf("deleteErrorAt = %v, want %v", got, at)
+	}
+}
