@@ -62,3 +62,23 @@ func TestMarkInProjectServesSandboxSentinelMarks(t *testing.T) {
 		}
 	}
 }
+
+// A job's createdAt is the engine's first mark, not its latest re-mark: a
+// resource marked over and over while it stays unconverged keeps the age that
+// says how long it has been waiting. updatedAt is the latest mark.
+func TestJobTimesComeFromTheMark(t *testing.T) {
+	created := time.Now().Add(-time.Hour)
+	marked := time.Now()
+	job := jobFromMark(reconcile.DirtyResource{
+		ResourceType: sandboxes.SandboxResourceType,
+		ResourceID:   "proj_1/sbx_1",
+		CreatedAt:    created,
+		MarkedAt:     marked,
+	})
+	if !job.CreatedAt.Equal(created) {
+		t.Fatalf("createdAt = %v, want the first mark %v", job.CreatedAt, created)
+	}
+	if !job.UpdatedAt.Equal(marked) {
+		t.Fatalf("updatedAt = %v, want the latest mark %v", job.UpdatedAt, marked)
+	}
+}

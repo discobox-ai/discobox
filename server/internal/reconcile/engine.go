@@ -353,7 +353,9 @@ func (e *Engine) execute(row dirtyRow) {
 // stale value already on the row — is the authority on when it next needs
 // attention. Doing this here, under the same seq guard, is also what keeps the
 // timer honest about newer intent: a mid-run mark makes the guarded update miss
-// and its own earlier not_before stands, so intent still beats the timer.
+// and its own earlier not_before stands, so intent still beats the timer. The
+// armed row's created_at restarts too: the run settled it, and what waits now
+// is the timer.
 func (e *Engine) complete(row dirtyRow, result Result) {
 	settled := map[string]any{"claimed_by": nil, "lease_expires": nil, "attempts": 0, "last_error": nil}
 
@@ -363,7 +365,10 @@ func (e *Engine) complete(row dirtyRow, result Result) {
 			Where("resource_type = ? AND resource_id = ? AND seq = ?", row.ResourceType, row.ResourceID, row.Seq).
 			Delete(&dirtyRow{})
 	} else {
-		armed := map[string]any{"not_before": result.RequeueAt}
+		// The run settled the row, so the timer is a new wait: created_at
+		// restarts with it, and a scheduled job's age is the timer's, not the
+		// first mark's from before every run that re-armed it.
+		armed := map[string]any{"not_before": result.RequeueAt, "created_at": time.Now()}
 		for k, v := range settled {
 			armed[k] = v
 		}

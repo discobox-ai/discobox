@@ -7454,9 +7454,11 @@ type Job struct {
 	StartedAt OptDateTime `json:"startedAt"`
 	// Time the job reached a terminal state.
 	CompletedAt OptDateTime `json:"completedAt"`
-	// Creation timestamp.
+	// When the job's current wait began. Later marks of the same resource keep it, so for a pending or
+	// backoff job it is how long the resource has gone unreconciled; for a scheduled job it is when its
+	// timer was armed.
 	CreatedAt time.Time `json:"createdAt"`
-	// Last update timestamp.
+	// When the resource was last marked for reconciling.
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 

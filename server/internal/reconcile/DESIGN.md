@@ -169,6 +169,9 @@ stateDiagram-v2
   reconciler timer (`attempts == 0`). Observers (`ListDirty`, the
   [jobs API](../resources/jobs/DESIGN.md)) must not read every future
   `not_before` as a failure.
+- A row's `created_at` is when its current wait began: re-marks move only
+  `marked_at`, a settle without a requeue deletes the row, and a settle with
+  one re-arms it with a fresh `created_at`.
 - **Panic** → recovered and treated as failure.
 - **`ErrSuperseded`** (`Superseded(msg)`) is a reconciler-side sentinel for a
   generation-guarded write lost to newer intent. The engine does not

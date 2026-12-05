@@ -26,6 +26,11 @@ flowchart LR
     (`Result.RequeueAt`, e.g. archive retention or a park deadline). Healthy.
   - `backoff` — future `not_before` with `attempts > 0`: the last reconcile
     failed; `error` carries the engine's `last_error` for that row.
+- `createdAt` is the engine's `created_at`: when the current wait began,
+  kept across re-marks, restarted when a run arms a timer. So it is how long a
+  `pending` or `backoff` job has gone unconverged, and how long ago a
+  `scheduled` job's timer was armed. `updatedAt` is its latest mark
+  (`marked_at`).
 - Only `sandbox`, `sandboxSentinels` and `pool` marks are served; their dirty
   ids carry the `projectID/` prefix that scopes them to a project. A
   `sandboxSentinels` mark in backoff is a sandbox whose pool has not yet taken
