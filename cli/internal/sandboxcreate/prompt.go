@@ -609,7 +609,7 @@ func CreatePromptSandbox(ctx context.Context, client promptSandboxCreator, proje
 		}
 		if attempt >= nameConflictAttempts || !isNameConflict(res) {
 			local.Close()
-			return nil, nil, fmt.Errorf("create discobox%s: %w", local.RetainedSources(), createResponseError(res))
+			return nil, nil, fmt.Errorf("create discobox%s: %w", local.RetainedSources(), ResponseError(res))
 		}
 		name, err := randomname.Generate()
 		if err != nil {
@@ -635,34 +635,6 @@ func CreatePromptSandbox(ctx context.Context, client promptSandboxCreator, proje
 func isNameConflict(res any) bool {
 	problem, ok := res.(*apiclientgen.ErrorModelStatusCode)
 	return ok && problem.StatusCode == http.StatusConflict
-}
-
-func createResponseError(res any) error {
-	if problem, ok := res.(*apiclientgen.ErrorModelStatusCode); ok {
-		status := problem.StatusCode
-		title := problem.Response.Title.Value
-		detail := problem.Response.Detail.Value
-		switch {
-		case title != "" && detail != "":
-			return fmt.Errorf("request failed: %d %s: %s", status, title, detail)
-		case title != "":
-			return fmt.Errorf("request failed: %d %s", status, title)
-		case detail != "":
-			return fmt.Errorf("request failed: %d %s", status, detail)
-		case status != 0:
-			return fmt.Errorf("request failed: %d %s", status, http.StatusText(status))
-		}
-	}
-	if problem, ok := res.(*apiclientgen.ErrorResponseStatusCode); ok {
-		status := problem.StatusCode
-		if problem.Response.Error != "" {
-			return fmt.Errorf("request failed: %d %s", status, problem.Response.Error)
-		}
-		if status != 0 {
-			return fmt.Errorf("request failed: %d %s", status, http.StatusText(status))
-		}
-	}
-	return fmt.Errorf("unexpected response type %T", res)
 }
 
 func optionalString(value string) apiclientgen.OptString {

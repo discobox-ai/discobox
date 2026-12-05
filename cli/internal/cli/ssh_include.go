@@ -17,9 +17,14 @@ const sshIncludeHint = "Run discobox admin ssh-config enable to add Discobox's S
 
 type sshIncludePrompt func(context.Context) (sshIncludePreference, error)
 
-func inlineSSHIncludePrompt(cmd *cobra.Command, status *statusLine) sshIncludePrompt {
-	if !canAskInline(cmd) {
-		hint := sync.OnceFunc(func() { fmt.Fprintln(cmd.ErrOrStderr(), sshIncludeHint) })
+// inlineSSHIncludePrompt asks on this terminal whether to add the Include
+// lines. Without one, the config is left alone and notes says how to add them.
+// A program driving the command (`run --machine`) is not asked: this is this
+// machine's own SSH configuration, so its hint is a note like any other (ADR
+// 26-12-03-272 §3).
+func inlineSSHIncludePrompt(cmd *cobra.Command, status *statusLine, notes noteFunc) sshIncludePrompt {
+	if !canAskInline(cmd) || machineSessionFrom(cmd.Context()) != nil {
+		hint := sync.OnceFunc(func() { notes("%s", sshIncludeHint) })
 		return func(context.Context) (sshIncludePreference, error) {
 			hint()
 			return "", nil

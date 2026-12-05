@@ -14,11 +14,17 @@ import (
 func credentialDeliveryOptions(cmd *cobra.Command, status *statusLine) sandboxcreate.DeliveryOptions {
 	policy, path := sandboxcreate.GitCredentialPolicy(cmd.Context())
 	options := sandboxcreate.DeliveryOptions{Credentials: policy, ConfigPath: path}
-	if canAskInline(cmd) && !sandboxgit.Noninteractive(cmd.Context()) {
+	inline := canAskInline(cmd) && !sandboxgit.Noninteractive(cmd.Context())
+	if inline {
 		options.RunCredential = inlineGitHandoff(cmd, status)
+	}
+	// A program driving the command is asked too, but git's own prompts are
+	// not relayed to it: lending reads the credential helper alone (ADR
+	// 26-12-03-272 §3).
+	if inline || machineSessionFrom(cmd.Context()) != nil {
 		options.ConfirmCredential = func(_ context.Context, remote string) (bool, error) {
 			defer status.suspend()()
-			choice, err := pickOne(cmd, terminalSafe(remote)+" needs credentials to pull on the pool.", []pickerItem{{id: "lend", title: sandboxcreate.GitLendLabel, explanation: sandboxcreate.GitLendExplanation}, {id: "push", title: sandboxcreate.GitLocalLabel, explanation: sandboxcreate.GitLocalExplanation}}, pickerOptions{empty: "no choice to make", ambiguous: "choose --git-credentials=lend or --git-credentials=local"})
+			choice, err := pickOne(cmd, terminalSafe(remote)+" needs credentials to pull on the pool.", []pickerItem{{id: "lend", title: sandboxcreate.GitLendLabel, explanation: sandboxcreate.GitLendExplanation}, {id: "push", title: sandboxcreate.GitLocalLabel, explanation: sandboxcreate.GitLocalExplanation}}, pickerOptions{empty: "no choice to make", ambiguous: "choose --git-credentials=lend or --git-credentials=local", kind: "git-credentials"})
 			return choice == "lend", err
 		}
 	}

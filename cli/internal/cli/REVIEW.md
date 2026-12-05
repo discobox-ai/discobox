@@ -37,3 +37,10 @@
   mark is set when another server's App builds its client, not when the App
   is made: the server set makes one per registered server, and marking there
   skipped the catch-all for nearly every command once any was registered.
+
+- **A new output mode keeps the escaping of the mode it copies.** `run
+  --machine`'s events carry what `--from-json` prints and what the status line
+  says, so they go through `writeTerminalSafeJSON` like `--from-json`; its
+  first writer used plain `json.Marshal`, which passes C1 controls and
+  bidirectional overrides raw. It was the third time one form of output was
+  escaped while another of the same text was not.

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,11 +72,13 @@ type runJSONBinding struct {
 // readJSONRequest settles opts from the request on stdin. The command line may
 // say nothing else a run takes: a flag beside --from-json would be a second answer to
 // a question the request already answers, or an answer the request left out on
-// purpose.
-func (opts *runCommandOptions) readJSONRequest(cmd *cobra.Command, args []string) error {
+// purpose. --machine is the exception: it says how the run talks, not what
+// it makes, and with it stdin goes on past the request with the answers to its
+// questions, read by the session's decoder (ADR 26-12-03-272 §1).
+func (opts *runCommandOptions) readJSONRequest(cmd *cobra.Command, args []string, session *machineSession) error {
 	var given []string
 	opts.flags.VisitAll(func(flag *pflag.Flag) {
-		if flag.Changed && flag.Name != "from-json" {
+		if flag.Changed && flag.Name != "from-json" && flag.Name != "machine" {
 			given = append(given, "--"+flag.Name)
 		}
 	})
@@ -86,13 +89,25 @@ func (opts *runCommandOptions) readJSONRequest(cmd *cobra.Command, args []string
 		return errors.New("--from-json reads the request from stdin; put SOURCE in its \"source\" and the prompt in its \"prompt\"")
 	}
 	var req runJSONRequest
-	decoder := json.NewDecoder(cmd.InOrStdin())
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&req); err != nil {
-		return fmt.Errorf("--from-json: read the request from stdin: %w", err)
-	}
-	if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return errors.New("--from-json: stdin holds more than one request")
+	if session != nil {
+		var raw json.RawMessage
+		if err := session.in.Decode(&raw); err != nil {
+			return fmt.Errorf("--from-json: read the request from stdin: %w", err)
+		}
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&req); err != nil {
+			return fmt.Errorf("--from-json: read the request from stdin: %w", err)
+		}
+	} else {
+		decoder := json.NewDecoder(cmd.InOrStdin())
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&req); err != nil {
+			return fmt.Errorf("--from-json: read the request from stdin: %w", err)
+		}
+		if err := decoder.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+			return errors.New("--from-json: stdin holds more than one request")
+		}
 	}
 	bindings, err := req.bindings()
 	if err != nil {
