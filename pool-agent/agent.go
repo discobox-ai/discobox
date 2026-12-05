@@ -687,6 +687,7 @@ func Serve(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap
 				ReportedAt:      batch.ReportedAt,
 				Complete:        batch.Complete,
 				States:          states,
+				Unread:          batch.Unread,
 			})
 		})
 		// Provisioning progress rides the same channel, reported by whoever is

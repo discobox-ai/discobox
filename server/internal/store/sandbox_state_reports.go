@@ -42,10 +42,15 @@ type SandboxObservation struct {
 
 // SandboxStateReportBatch is a single delivery on the state channel.
 //
-// Complete marks the periodic full sync: the reports are every sandbox the
-// agent hosts, so a sandbox the control plane believes is on this pool and that
-// the batch omits no longer has a container. A batch that is not complete is a
-// transition delta and says nothing about sandboxes it does not mention.
+// Complete marks the periodic full sync: the reports and Unread are every
+// sandbox the agent hosts, so a sandbox the control plane believes is on this
+// pool and that the batch omits no longer has a container. A batch that is not
+// complete is a transition delta and says nothing about sandboxes it does not
+// mention.
+//
+// Unread names the sandboxes a complete sync holds and could not read the
+// state of. They are not omitted, and have no state to record, so their rows
+// are left as they are (ADR 26-12-05-569 §2).
 type SandboxStateReportBatch struct {
 	PoolID     string
 	BootID     string
@@ -53,6 +58,7 @@ type SandboxStateReportBatch struct {
 	ReportedAt time.Time
 	Complete   bool
 	Reports    []SandboxStateReport
+	Unread     []string
 }
 
 // ApplySandboxStateReports records a batch of runtime observations and returns
@@ -82,6 +88,10 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 		for _, report := range batch.Reports {
 			reported[report.SandboxID] = report
 		}
+		unread := make(map[string]struct{}, len(batch.Unread))
+		for _, sandboxID := range batch.Unread {
+			unread[sandboxID] = struct{}{}
+		}
 
 		hosted, err := txStore.listSandboxesForPool(ctx, tx, pool.ProjectID, batch.PoolID)
 		if err != nil {
@@ -104,8 +114,9 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 			// starts from until the pool reports again, rather than a `running`
 			// from days ago (ADR 26-10-29-316). It is not drift: nothing is
 			// handed to the reconciler.
+			_, held := unread[sandbox.ID]
 			if sandbox.DesiredState == model.DesiredStateArchived {
-				if _, still := reported[sandbox.ID]; batch.Complete && !still && sandbox.RuntimeState != "" && acceptSandboxStateReport(sandbox, batch) {
+				if _, still := reported[sandbox.ID]; batch.Complete && !still && !held && sandbox.RuntimeState != "" && acceptSandboxStateReport(sandbox, batch) {
 					sandbox.SetRuntimeState("")
 					if err := tx.Model(&model.Sandbox{}).
 						Where("id = ?", sandbox.ID).
@@ -120,7 +131,9 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 			report, ok := reported[sandbox.ID]
 			missing := false
 			if !ok {
-				if !batch.Complete {
+				// A sandbox the pool holds and could not read is not
+				// omitted: its last observation stands, watermark and all.
+				if !batch.Complete || held {
 					continue
 				}
 				missing = true

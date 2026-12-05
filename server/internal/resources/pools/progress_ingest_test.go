@@ -3,6 +3,7 @@ package pools
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 type capturingReporter struct {
 	progress []store.SandboxProgressReport
 	states   []store.SandboxStateReport
+	unread   []string
 }
 
 func (c *capturingReporter) SandboxAgentStatusReported(context.Context, string, string, json.RawMessage) error {
@@ -25,6 +27,7 @@ func (c *capturingReporter) SandboxAgentStatusReported(context.Context, string, 
 
 func (c *capturingReporter) ReportSandboxStates(_ context.Context, batch store.SandboxStateReportBatch) error {
 	c.states = append(c.states, batch.Reports...)
+	c.unread = append(c.unread, batch.Unread...)
 	return nil
 }
 
@@ -190,5 +193,23 @@ func TestStateIngestCarriesWhatABoxStartedFrom(t *testing.T) {
 	}
 	if reporter.states[2].StartedFrom != nil {
 		t.Errorf("sbx_3, which said nothing, stored %s", reporter.states[2].StartedFrom)
+	}
+}
+
+// A complete sync's unread sandboxes, as the pool agent spells them on the
+// wire, reach the store, which leaves their rows as they are
+// (ADR 26-12-05-569 §1).
+func TestStateIngestCarriesTheUnreadSandboxes(t *testing.T) {
+	var body services.ReportPoolSandboxStatesBody
+	if err := body.UnmarshalJSON([]byte(`{"bootId":"boot-1","sequence":1,"reportedAt":"2026-12-05T00:00:00Z","complete":true,"states":[],"unread":["sbx_1"," ",""]}`)); err != nil {
+		t.Fatalf("decode the agent's body: %v", err)
+	}
+	reporter := &capturingReporter{}
+	service := &Service{sandboxReporter: reporter}
+	if err := service.ReportPoolSandboxStates(poolPrincipalContext(t, "pool-1"), "pool-1", body); err != nil {
+		t.Fatalf("report states: %v", err)
+	}
+	if !slices.Equal(reporter.unread, []string{"sbx_1"}) {
+		t.Fatalf("handed on unread %v, want [sbx_1]", reporter.unread)
 	}
 }

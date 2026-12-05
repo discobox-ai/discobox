@@ -22370,9 +22370,9 @@ type ReportPoolSandboxStatesBody struct {
 	// Identifies this run of the pool agent. Sequence numbers are only comparable within
 	// one boot, because a restarted agent counts from zero again.
 	BootId string `json:"bootId"`
-	// True when the batch is the periodic full sync: the reports are every sandbox the
-	// agent hosts, so a sandbox the control plane believes is on this pool and that the
-	// batch omits no longer has a container. A batch that is not complete is a transition
+	// True when the batch is the periodic full sync: the reports and `unread` are every
+	// sandbox the agent hosts, so a sandbox the control plane believes is on this pool and
+	// that the batch omits no longer has a container. A batch that is not complete is a transition
 	// delta and says nothing about sandboxes it does not mention.
 	Complete bool `json:"complete"`
 	// When the agent observed these states.
@@ -22385,6 +22385,11 @@ type ReportPoolSandboxStatesBody struct {
 	Progress []PoolSandboxProgress `json:"progress"`
 	// The observed sandbox states.
 	States []PoolSandboxState `json:"states"`
+	// On a complete sync, the sandboxes the agent hosts whose state it could not read for
+	// this batch. They are held, so they are not gone, and the control plane leaves their
+	// recorded state as it is. `states` and `unread` together are every sandbox the agent
+	// hosts. A sandbox in both is read from `states`. On a delta it changes nothing.
+	Unread []string `json:"unread"`
 }
 
 // GetSchema returns the value of Schema.
@@ -22422,6 +22427,11 @@ func (s *ReportPoolSandboxStatesBody) GetStates() []PoolSandboxState {
 	return s.States
 }
 
+// GetUnread returns the value of Unread.
+func (s *ReportPoolSandboxStatesBody) GetUnread() []string {
+	return s.Unread
+}
+
 // SetSchema sets the value of Schema.
 func (s *ReportPoolSandboxStatesBody) SetSchema(val OptURI) {
 	s.Schema = val
@@ -22455,6 +22465,11 @@ func (s *ReportPoolSandboxStatesBody) SetProgress(val []PoolSandboxProgress) {
 // SetStates sets the value of States.
 func (s *ReportPoolSandboxStatesBody) SetStates(val []PoolSandboxState) {
 	s.States = val
+}
+
+// SetUnread sets the value of Unread.
+func (s *ReportPoolSandboxStatesBody) SetUnread(val []string) {
+	s.Unread = val
 }
 
 // ReportPoolSandboxStatesNoContent is response for ReportPoolSandboxStates operation.

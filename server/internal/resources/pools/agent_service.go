@@ -542,6 +542,12 @@ func (s *Service) ReportPoolSandboxStates(ctx context.Context, poolID string, in
 		}
 		reports = append(reports, report)
 	}
+	unread := make([]string, 0, len(input.Unread))
+	for _, sandboxID := range input.Unread {
+		if sandboxID = strings.TrimSpace(sandboxID); sandboxID != "" {
+			unread = append(unread, sandboxID)
+		}
+	}
 	batch := store.SandboxStateReportBatch{
 		PoolID:     poolID,
 		BootID:     strings.TrimSpace(input.BootId),
@@ -549,6 +555,7 @@ func (s *Service) ReportPoolSandboxStates(ctx context.Context, poolID string, in
 		ReportedAt: input.ReportedAt,
 		Complete:   input.Complete,
 		Reports:    reports,
+		Unread:     unread,
 	}
 	if err := s.sandboxReporter.ReportSandboxStates(ctx, batch); err != nil {
 		return apperrors.NotFound(err, "pool not found")
