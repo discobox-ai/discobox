@@ -1643,7 +1643,12 @@ as the table: the order is the CLI's answer, not a table-rendering detail.
 program in the discobox's primary terminal last reported of itself over
 OSC 7501 (`sandboxProgramStatus`, ADR 26-10-16-424 §5): `working`, `idle`,
 `done`, `error`, or `blocked`, with what it is blocked on (`blocked:permission`),
-and `-` with none. It is read from the agent status the listing already carries
+and `-` with none. A box tagged `needs-input` or `blocked` whose program has
+ended its turn is posted by its sandbox agent as blocked with that tag as its
+kind (`blocked:blocked`, `blocked:needs-input`, ADR 26-12-04-064). `ls` and
+the console's list read it as posted; the console's stream path, which can be
+newer than the poll, repeats the join from the listed tags (see
+`internal/tui/DESIGN.md`), the one place this client makes it. It is read from the agent status the listing already carries
 (`runtime.agentStatus.sessions[].programStatus`) through a local struct, for the
 reason the server's display name is: the payload is whatever the box's agent
 sent. It is none for a discobox that is not running, whose row keeps the last
@@ -2181,7 +2186,9 @@ take `DISCOBOX` first and always — none picks a box — and the terminal by
   `sandboxFailureReason`; any other refusal stands as the server answered it.
   `wait` reads the box the same way (`refusedTerminalBox`).
 - `wait --until` reads `blocked[:KIND]` and `finished` as OSC 7501 states for
-  the route (`finished` is `idle`, `done` or `error`), `idle[=D]` as quiet,
+  the route (`finished` is `idle`, `done` or `error`; a KIND is the protocol's
+  three or a waiting tag's, `needs-input` or `blocked`, which the sandbox agent
+  matches), `idle[=D]` as quiet,
   `exit`, and anything else as a hook (`hook:NAME` past a keyword)
   (`parseWaitUntil`). A word that looks like a misspelled keyword (it, or its
   part before a `:` or `=`, one edit from a keyword or the keyword with up to

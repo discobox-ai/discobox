@@ -119,6 +119,36 @@ func TestTheWorkspacesBoxSpeaksFromItsStream(t *testing.T) {
 	}
 }
 
+// A box tagged as waiting whose stream says its program ended its turn speaks
+// as blocked, as its poll does, and the record sent on is plain blocked: the
+// tag's kind is not the protocol's (ADR 26-12-04-064 §§2-3).
+func TestTheWorkspacesWaitingBoxSpeaksBlockedFromItsStream(t *testing.T) {
+	m := statusModel(t)
+	m.statusTerminal = statusSpoken
+	for i := range m.list.all {
+		if i == 1 {
+			m.list.all[i].Tags = []string{"needs-input"}
+		}
+	}
+	box := m.list.all[1]
+	p := &pane{id: 1, primary: true, sandbox: box}
+	m.paneBox = box
+	m.terminals.panes = append(m.terminals.panes, p)
+
+	p.observeProgramStatus([]byte("7501;state=idle:app=claude-code"))
+	rec, ok := m.focusedProgramStatus()
+	if !ok || rec.State != programstatus.Blocked || rec.Kind != programstatus.NeedsInput {
+		t.Fatalf("idle under a needs-input tag: %+v, %v; want blocked:needs-input", rec, ok)
+	}
+	if got := rec.Sequence(); strings.Contains(got, "kind=") || !strings.Contains(got, "state=blocked") {
+		t.Fatalf("sent %q, want plain blocked", got)
+	}
+	p.observeProgramStatus([]byte("7501;state=working"))
+	if rec, ok := m.focusedProgramStatus(); !ok || rec.State != programstatus.Working {
+		t.Fatalf("working under a needs-input tag: %+v, %v; want working", rec, ok)
+	}
+}
+
 // The window takes back what it sent once it has ended, and writes nothing
 // when it sent nothing that stands.
 func TestTheWindowClearsWhatItSentOnItsWayOut(t *testing.T) {

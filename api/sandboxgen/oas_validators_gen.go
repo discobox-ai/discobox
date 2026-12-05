@@ -624,6 +624,10 @@ func (s SandboxAgentProgramStatusKind) Validate() error {
 		return nil
 	case "auth":
 		return nil
+	case "needs-input":
+		return nil
+	case "blocked":
+		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)
 	}
@@ -1424,6 +1428,10 @@ func (s SandboxExecWaitProgramStateKind) Validate() error {
 	case "question":
 		return nil
 	case "auth":
+		return nil
+	case "needs-input":
+		return nil
+	case "blocked":
 		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)

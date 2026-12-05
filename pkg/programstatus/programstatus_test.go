@@ -223,3 +223,12 @@ func TestQueryIsNotAReport(t *testing.T) {
 		t.Fatal("a query changed the set")
 	}
 }
+
+// A waiting tag's kind is Discobox's, not the protocol's: a record sent on
+// with one is plain blocked.
+func TestSequenceLeavesOutAWaitingKind(t *testing.T) {
+	rec := Record{State: Blocked, Kind: NeedsInput, Progress: -1}
+	if got, want := rec.Sequence(), "\x1b]7501;state=blocked\x1b\\"; got != want {
+		t.Fatalf("Sequence() = %q, want %q", got, want)
+	}
+}
