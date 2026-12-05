@@ -11,25 +11,38 @@ import (
 	"github.com/discobox-ai/x/gormdb"
 )
 
-// seedSecretRequests writes n requests of one project over n/2 sandboxes,
-// so project_id narrows nothing and sandbox_id narrows almost everything.
-func seedSecretRequests(t *testing.T, write *gorm.DB, n int) {
+// The fixture has competing equality indexes. The group has one value
+// across all rows, while each item appears twice. Keeping these indexes
+// in the fixture makes the test independent of the product schema.
+const selectivePlannerIndex = "planner_fixture_item"
+
+func createPlannerFixture(t *testing.T, write *gorm.DB) {
 	t.Helper()
-	if err := write.Exec("PRAGMA foreign_keys = OFF").Error; err != nil {
-		t.Fatalf("disable foreign keys: %v", err)
-	}
-	if err := write.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
-		INSERT INTO secret_requests (id, project_id, requested_by, sandbox_id, status)
-		SELECT 'req-' || i, 'prj-1', 'p', 'sbx-' || (i % (? / 2)), 'pending' FROM n`, n, n).Error; err != nil {
-		t.Fatalf("seed secret requests: %v", err)
+	for _, statement := range []string{
+		"CREATE TABLE planner_fixture (group_id INTEGER NOT NULL, item_id INTEGER NOT NULL)",
+		"CREATE INDEX planner_fixture_group ON planner_fixture (group_id)",
+		"CREATE INDEX " + selectivePlannerIndex + " ON planner_fixture (item_id)",
+	} {
+		if err := write.Exec(statement).Error; err != nil {
+			t.Fatalf("create planner fixture: %v", err)
+		}
 	}
 }
 
-func secretRequestPlan(t *testing.T, handle *gorm.DB) string {
+func seedPlannerFixture(t *testing.T, write *gorm.DB, groupCardinality, itemCardinality int) {
+	t.Helper()
+	if err := write.Exec(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1200)
+		INSERT INTO planner_fixture (group_id, item_id)
+		SELECT i % ?, i % ? FROM n`, groupCardinality, itemCardinality).Error; err != nil {
+		t.Fatalf("seed planner fixture: %v", err)
+	}
+}
+
+func plannerFixturePlan(t *testing.T, handle *gorm.DB) string {
 	t.Helper()
 	var plan []struct{ Detail string }
-	if err := handle.Raw(`EXPLAIN QUERY PLAN SELECT * FROM secret_requests
-		WHERE project_id = ? AND sandbox_id = ? AND status = ?`, "prj-1", "sbx-7", "pending").Scan(&plan).Error; err != nil {
+	if err := handle.Raw(`EXPLAIN QUERY PLAN SELECT * FROM planner_fixture
+		WHERE group_id = ? AND item_id = ?`, 0, 0).Scan(&plan).Error; err != nil {
 		t.Fatalf("explain: %v", err)
 	}
 	var details []string
@@ -39,11 +52,8 @@ func secretRequestPlan(t *testing.T, handle *gorm.DB) string {
 	return strings.Join(details, "; ")
 }
 
-// TestPlannerStatsRefreshReachesReads checks the hourly analysis on a fresh
-// install: the first analysis, after Migrate, finds every table empty; once
-// a table has grown, the next one analyzes it, though only the read pool has
-// queried it, and a read connection that was open before plans with the new
-// statistics.
+// TestPlannerStatsRefreshReachesReads proves an open reader replans after
+// the hourly analysis when the relative selectivity of two indexes changes.
 func TestPlannerStatsRefreshReachesReads(t *testing.T) {
 	ctx := context.Background()
 	db, err := New(Config{Driver: gormdb.DriverSQLite, DSN: "sqlite3://" + filepath.Join(t.TempDir(), "discobox.db")})
@@ -54,18 +64,23 @@ func TestPlannerStatsRefreshReachesReads(t *testing.T) {
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatalf("migrate database: %v", err)
 	}
+	createPlannerFixture(t, db.Write)
+	seedPlannerFixture(t, db.Write, 600, 1)
 	db.KeepPlannerStats(ctx)
-	seedSecretRequests(t, db.Write, 1200)
-	// A read connection open before the analysis, as a running server has.
-	if got := secretRequestPlan(t, db.Read); strings.Contains(got, "idx_secret_requests_sandbox_id") {
-		t.Fatalf("query plan before the analysis = %q; the test no longer shows the statistics are stale", got)
+	if err := db.Write.Exec("DELETE FROM planner_fixture").Error; err != nil {
+		t.Fatalf("clear planner fixture: %v", err)
+	}
+	seedPlannerFixture(t, db.Write, 1, 600)
+	// This read opens the connection using the statistics for the old data.
+	if got := plannerFixturePlan(t, db.Read); !strings.Contains(got, "planner_fixture_group") {
+		t.Fatalf("query plan before the refresh = %q, want it to use planner_fixture_group", got)
 	}
 
 	if err := newPlannerStats(db.pools).analyze(ctx); err != nil {
 		t.Fatalf("analyze: %v", err)
 	}
-	if got := secretRequestPlan(t, db.Read); !strings.Contains(got, "idx_secret_requests_sandbox_id") {
-		t.Fatalf("read query plan after the analysis = %q, want it to use idx_secret_requests_sandbox_id", got)
+	if got := plannerFixturePlan(t, db.Read); !strings.Contains(got, selectivePlannerIndex) {
+		t.Fatalf("read query plan after the analysis = %q, want it to use %s", got, selectivePlannerIndex)
 	}
 }
 
@@ -82,14 +97,15 @@ func TestPlannerStatsKeepsInMemoryDatabase(t *testing.T) {
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatalf("migrate database: %v", err)
 	}
-	seedSecretRequests(t, db.Write, 1200)
+	createPlannerFixture(t, db.Write)
+	seedPlannerFixture(t, db.Write, 1, 600)
 	db.KeepPlannerStats(ctx)
 	var count int64
-	if err := db.Read.Raw("SELECT COUNT(*) FROM secret_requests").Scan(&count).Error; err != nil || count != 1200 {
-		t.Fatalf("secret requests after the analysis = %d (%v), want the 1200 written", count, err)
+	if err := db.Read.Raw("SELECT COUNT(*) FROM planner_fixture").Scan(&count).Error; err != nil || count != 1200 {
+		t.Fatalf("fixture rows after the analysis = %d (%v), want the 1200 written", count, err)
 	}
-	if got := secretRequestPlan(t, db.Read); !strings.Contains(got, "idx_secret_requests_sandbox_id") {
-		t.Fatalf("query plan after the analysis = %q, want it to use idx_secret_requests_sandbox_id", got)
+	if got := plannerFixturePlan(t, db.Read); !strings.Contains(got, selectivePlannerIndex) {
+		t.Fatalf("query plan after the analysis = %q, want it to use %s", got, selectivePlannerIndex)
 	}
 }
 
