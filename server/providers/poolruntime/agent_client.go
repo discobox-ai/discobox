@@ -53,7 +53,7 @@ type poolAgentClient struct {
 	// refuses a field it does not know.
 	holdsGenerations bool
 	// takes is which of a route's place blocks it declared it takes.
-	takes routeBlocks
+	takes sentinelShape
 	// takesDefaultBranch is whether it declared it takes a git source's
 	// defaultBranch (model.Pool.SourceDefaultBranch, #245): any other is sent
 	// none, since its decoder refuses a field it does not know, and its
@@ -61,28 +61,32 @@ type poolAgentClient struct {
 	takesDefaultBranch bool
 }
 
-// routeBlocks is which of a route's place blocks a pool's agent declared it
-// takes: its body block (model.Pool.SentinelBodyPlaces, #1012), the form
-// places in one (model.Pool.SentinelFormPlaces, #1577), and its WebSocket
-// block (model.Pool.SentinelWebSocket, ADR 26-11-06-442). An agent is sent no
-// route with a block it has not declared, since its decoder refuses a field
-// it does not know, and no form place it has not, since it holds a route
-// naming one as a route it cannot read.
-type routeBlocks struct {
+// sentinelShape is what of a sentinel's grants a pool's agent declared it
+// takes: of a route's place blocks, its body block
+// (model.Pool.SentinelBodyPlaces, #1012), the form places in one
+// (model.Pool.SentinelFormPlaces, #1577), and its WebSocket block
+// (model.Pool.SentinelWebSocket, ADR 26-11-06-442); and of a grant, the
+// binding and revision that mark it (model.Pool.SentinelGrantMarks, ADR
+// 26-12-04-514 §2). An agent is sent no route with a block it has not
+// declared, and no grant mark, since its decoder refuses a field it does not
+// know, and no form place it has not, since it holds a route naming one as a
+// route it cannot read.
+type sentinelShape struct {
 	bodyPlaces bool
 	formPlaces bool
 	webSocket  bool
+	grantMarks bool
 }
 
-// routeBlocksOf is what a pool's agent last declared it takes.
-func routeBlocksOf(pool *model.Pool) routeBlocks {
-	return routeBlocks{bodyPlaces: pool.SentinelBodyPlaces, formPlaces: pool.SentinelFormPlaces, webSocket: pool.SentinelWebSocket}
+// sentinelShapeOf is what a pool's agent last declared it takes.
+func sentinelShapeOf(pool *model.Pool) sentinelShape {
+	return sentinelShape{bodyPlaces: pool.SentinelBodyPlaces, formPlaces: pool.SentinelFormPlaces, webSocket: pool.SentinelWebSocket, grantMarks: pool.SentinelGrantMarks}
 }
 
 // newPoolAgentClient is a client of one pool's agent over lease, speaking
 // what that agent last declared it takes.
 func newPoolAgentClient(pool *model.Pool, issuer poolAgentTokenIssuer, lease *transport.HTTPClientLease) *poolAgentClient {
-	return &poolAgentClient{poolID: pool.ID, tokenIssuer: issuer, lease: lease, holdsGrants: pool.SentinelGrants, holdsGenerations: pool.SentinelGenerations, takes: routeBlocksOf(pool), takesDefaultBranch: pool.SourceDefaultBranch}
+	return &poolAgentClient{poolID: pool.ID, tokenIssuer: issuer, lease: lease, holdsGrants: pool.SentinelGrants, holdsGenerations: pool.SentinelGenerations, takes: sentinelShapeOf(pool), takesDefaultBranch: pool.SourceDefaultBranch}
 }
 
 type poolAgentTokenIssuer interface {
@@ -954,7 +958,7 @@ func poolHarnessVolumes(volumes []harness.Volume) []poolapimodel.HarnessVolume {
 	return out
 }
 
-func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, holdsGrants, holdsGenerations bool, takes routeBlocks, takesDefaultBranch bool) *poolapimodel.PoolSandboxCreateRequest {
+func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, holdsGrants, holdsGenerations bool, takes sentinelShape, takesDefaultBranch bool) *poolapimodel.PoolSandboxCreateRequest {
 	out := &poolapimodel.PoolSandboxCreateRequest{SandboxId: sandboxID, PullSources: poolclient.NewOptBool(opts.PullSources)}
 	if opts.HarnessChangeID != "" {
 		out.HarnessChangeId = poolclient.NewOptString(opts.HarnessChangeID)
@@ -1414,7 +1418,7 @@ func poolRawSecrets(in map[string]sandbox.RawSecret) map[string]poolclient.RawSe
 // poolSentinelGrants states each sentinel's grants (ADR 26-11-03-329 §3)
 // the way an agent that declared sentinelGrants reads them; never nil, and an
 // empty list stays empty, refusing everything. takes is poolRouteLists'.
-func poolSentinelGrants(in map[string][]secretroute.Grant, takes routeBlocks) map[string][]poolclient.SentinelGrant {
+func poolSentinelGrants(in map[string][]secretroute.Grant, takes sentinelShape) map[string][]poolclient.SentinelGrant {
 	out := make(map[string][]poolclient.SentinelGrant, len(in))
 	for sentinel, grants := range in {
 		poolGrants := make([]poolclient.SentinelGrant, 0, len(grants))
@@ -1422,6 +1426,10 @@ func poolSentinelGrants(in map[string][]secretroute.Grant, takes routeBlocks) ma
 			item := poolclient.SentinelGrant{Lists: poolRouteLists(grant.Lists, takes)}
 			if grant.ExpiresAt != nil {
 				item.ExpiresAt = poolclient.NewOptDateTime(*grant.ExpiresAt)
+			}
+			if takes.grantMarks && grant.Binding != "" {
+				item.Binding = poolclient.NewOptString(grant.Binding)
+				item.Revision = poolclient.NewOptString(grant.Revision)
 			}
 			poolGrants = append(poolGrants, item)
 		}
@@ -1439,7 +1447,7 @@ func poolSentinelGrants(in map[string][]secretroute.Grant, takes routeBlocks) ma
 // list, sent nowhere, since such an agent would hold it with no expiry.
 // Never nil, and an empty list stays empty. Such an agent predates body
 // and message places too, and is sent neither.
-func poolSentinelRoutes(in map[string][]secretroute.Grant, takes routeBlocks) map[string][][]poolclient.SentinelRoute {
+func poolSentinelRoutes(in map[string][]secretroute.Grant, takes sentinelShape) map[string][][]poolclient.SentinelRoute {
 	out := make(map[string][][]poolclient.SentinelRoute, len(in))
 	for sentinel, grants := range in {
 		if len(grants) == 0 || grants[0].Adds {
@@ -1460,7 +1468,7 @@ func poolSentinelRoutes(in map[string][]secretroute.Grant, takes routeBlocks) ma
 // swaps nothing in a body, form or message, so an open one allowed it
 // nothing, and a blocked one refuses a body or message place and no header
 // use. A list left with no route refuses everything, as an empty list does.
-func poolRouteLists(lists [][]secretroute.Route, takes routeBlocks) [][]poolclient.SentinelRoute {
+func poolRouteLists(lists [][]secretroute.Route, takes sentinelShape) [][]poolclient.SentinelRoute {
 	poolLists := make([][]poolclient.SentinelRoute, 0, len(lists))
 	for _, routes := range lists {
 		list := make([]poolclient.SentinelRoute, 0, len(routes))

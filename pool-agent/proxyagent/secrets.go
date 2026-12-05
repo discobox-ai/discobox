@@ -155,7 +155,7 @@ func UpsertSandboxSentinels(root layout.Root, projectID, poolID string, sandboxI
 				for _, list := range grant.Lists {
 					lists = append(lists, heldList(list))
 				}
-				out = append(out, secretroute.Grant{Lists: lists, ExpiresAt: grant.ExpiresAt})
+				out = append(out, secretroute.Grant{Lists: lists, ExpiresAt: grant.ExpiresAt, Binding: grant.Binding, Revision: grant.Revision})
 			}
 			held[sentinel] = out
 		}
@@ -1002,6 +1002,11 @@ type policyPublisher struct {
 	mu     sync.Mutex
 	file   secretsDoc
 	trusts []proxy.HostTrust
+	// applied is SecretsFile as the running proxy last took it: what it
+	// swaps and enforces now, which file may be ahead of while an apply is
+	// failing. The credentials broker reports a grant delivered only once it
+	// is here (ADR 26-12-04-514 §2).
+	applied secretsDoc
 	// applyMu makes each publish one read-and-apply, so two that race cannot
 	// land an older reading of the sources over a newer one.
 	applyMu sync.Mutex
@@ -1099,6 +1104,7 @@ func (p *policyPublisher) apply() error {
 		gateways[clientID] = slices.Clone(routes)
 	}
 	trusts := p.trusts
+	file := p.file
 	p.mu.Unlock()
 
 	cfg := p.base
@@ -1110,7 +1116,26 @@ func (p *policyPublisher) apply() error {
 	cfg.Allowlist = proxy.AllowlistConfig{Clients: allowlist}
 	cfg.Passthrough = proxy.PassthroughConfig{Clients: passthrough}
 	cfg.Gateways = proxy.GatewaysConfig{Clients: gateways}
-	return p.server.ApplyConfig(cfg)
+	if err := p.server.ApplyConfig(cfg); err != nil {
+		return err
+	}
+	// A document read from SecretsFile is never changed once read, so it is
+	// kept as it is.
+	p.mu.Lock()
+	p.applied = file
+	p.mu.Unlock()
+	return nil
+}
+
+// appliedDoc is SecretsFile as the running proxy last took it. A nil
+// publisher, which serves no proxy, has applied nothing.
+func (p *policyPublisher) appliedDoc() secretsDoc {
+	if p == nil {
+		return secretsDoc{}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.applied
 }
 
 // watchSecretsFile watches SecretsFile and feeds its sentinel sets to the

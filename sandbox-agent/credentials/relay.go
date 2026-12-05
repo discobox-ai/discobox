@@ -27,6 +27,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/proxy/bridge"
+	"github.com/discobox-ai/discobox/sandbox-agent/rawsecrets"
 )
 
 const (
@@ -47,7 +48,10 @@ const ListenAddress = agentcreds.DefaultAddress
 
 // Relay implements the protocol by forwarding to the pool. Every method is a
 // pass-through: interpreting a request here would be interpreting it on the
-// untrusted side of the boundary.
+// untrusted side of the boundary. The one thing it adds is what only this
+// side sees: whether a credential the pool reports delivered has reached what
+// this sandbox hands the processes it starts (Box). That can only hold a
+// grant back as delivering, never report one (ADR 26-12-04-514 §2).
 //
 // The material it relays with is delivered to the sandbox while it runs — in
 // the pool's runtime-config document, and again whenever the pool renews or
@@ -59,6 +63,7 @@ const ListenAddress = agentcreds.DefaultAddress
 // with; a new client is what makes the next call handshake again.
 type Relay struct {
 	path string
+	box  Box
 
 	mu     sync.Mutex
 	built  materialStamp
@@ -76,9 +81,56 @@ type poolClient struct {
 
 var _ agentcreds.Service = (*Relay)(nil)
 
+// Box is what this sandbox delivers to the processes it starts: its secret
+// environment, each variable to the sentinel in it, and the raw secrets it
+// holds. The relay reads it to tell a credential the pool has delivered from
+// one this sandbox can use (ADR 26-12-04-514 §2).
+type Box struct {
+	SecretEnv func() map[string]string
+	Raw       *rawsecrets.Holder
+}
+
+// What a credential the pool has delivered still waits on in this sandbox, as
+// the sandbox is told it.
+const (
+	awaitingRawFetch = "this discobox has not fetched the value from its pool yet; it asks within seconds of being told it holds it"
+	awaitingBoxEnv   = "this discobox does not hand the variable to the processes it starts yet; it is delivered within seconds of the pool taking up the grant"
+)
+
+// awaiting says what credential still waits on before a process this sandbox
+// starts can use it, or nothing once it can. poolEnv is the pool's
+// environment read, asked for only when needed. A delegation delivers
+// nothing here, so waits on nothing.
+func (b Box) awaiting(credential agentcreds.Credential, poolEnv func() map[string]string) string {
+	if credential.Purpose == agentcreds.PurposeDelegate || credential.EnvVar == "" {
+		return ""
+	}
+	if credential.Raw != "" {
+		if !b.Raw.Holds(credential.EnvVar, credential.Raw) {
+			return awaitingRawFetch
+		}
+		return ""
+	}
+	var env map[string]string
+	if b.SecretEnv != nil {
+		env = b.SecretEnv()
+	}
+	held, ok := env[credential.EnvVar]
+	if !ok {
+		return awaitingBoxEnv
+	}
+	// The pool publishes the variable's sentinel ahead of delivering it
+	// here: one that differs is a sentinel this sandbox has not been sent.
+	if published, ok := poolEnv()[credential.EnvVar]; ok && published != held {
+		return awaitingBoxEnv
+	}
+	return ""
+}
+
 // New builds a relay from the intake-rendered bridge config at path (or
-// DefaultBridgeConfigPath when empty).
-func New(path string) (*Relay, error) {
+// DefaultBridgeConfigPath when empty), reading what the sandbox delivers from
+// box.
+func New(path string, box Box) (*Relay, error) {
 	if path == "" {
 		path = DefaultBridgeConfigPath
 	}
@@ -86,7 +138,7 @@ func New(path string) (*Relay, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Relay{path: path, built: stamp, client: client}, nil
+	return &Relay{path: path, box: box, built: stamp, client: client}, nil
 }
 
 // materialStamp is the size and modification time of each file a relay was
@@ -166,7 +218,36 @@ func (r *Relay) current() *poolClient {
 }
 
 func (r *Relay) List(ctx context.Context) ([]agentcreds.Credential, error) {
-	return r.current().protocol.List(ctx)
+	client := r.current()
+	credentials, err := client.protocol.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	poolEnv := poolEnvironment(ctx, client)
+	for i := range credentials {
+		if credentials[i].Delivery != "" {
+			continue
+		}
+		if awaiting := r.box.awaiting(credentials[i], poolEnv); awaiting != "" {
+			credentials[i].Undelivered(awaiting)
+		}
+	}
+	return credentials, nil
+}
+
+// poolEnvironment is the pool's environment read, asked for once, the first
+// time it is needed. One that fails reads as naming nothing: it can then hold
+// nothing back, which the pool's own check of its proxy still does.
+func poolEnvironment(ctx context.Context, client *poolClient) func() map[string]string {
+	var env map[string]string
+	var asked bool
+	return func() map[string]string {
+		if !asked {
+			asked = true
+			env, _ = client.protocol.Environment(ctx)
+		}
+		return env
+	}
 }
 
 func (r *Relay) Request(ctx context.Context, body agentcreds.RequestBody) (agentcreds.RequestStatus, error) {
@@ -174,11 +255,30 @@ func (r *Relay) Request(ctx context.Context, body agentcreds.RequestBody) (agent
 }
 
 func (r *Relay) RequestStatus(ctx context.Context, requestID string) (agentcreds.RequestStatus, error) {
-	return r.current().protocol.RequestStatus(ctx, requestID)
+	client := r.current()
+	status, err := client.protocol.RequestStatus(ctx, requestID)
+	if err != nil || status.Use == nil || status.Use.Status != agentcreds.StatusGranted || status.Use.Credential == nil {
+		return status, err
+	}
+	if awaiting := r.box.awaiting(*status.Use.Credential, poolEnvironment(ctx, client)); awaiting != "" {
+		status.Undelivered(status.Use, awaiting)
+	}
+	return status, nil
 }
 
+// Environment is the pool's, less each raw secret's file this sandbox does
+// not hold yet: its path would name a file that is not there.
 func (r *Relay) Environment(ctx context.Context) (map[string]string, error) {
-	return r.current().protocol.Environment(ctx)
+	env, err := r.current().protocol.Environment(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for name, value := range env {
+		if value == sandboxconfig.RawSecretPath(name) && !r.box.Raw.Holds(name, sandboxconfig.RawDeliveryFile) {
+			delete(env, name)
+		}
+	}
+	return env, nil
 }
 
 func (r *Relay) Trusts(ctx context.Context) ([]agentcreds.Trust, error) {

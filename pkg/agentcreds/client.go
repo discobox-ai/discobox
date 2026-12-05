@@ -142,15 +142,30 @@ func (c *Client) WaitForTrustRequest(ctx context.Context, known TrustRequestStat
 // request: the answer that created it, or only its ID to resume one. See
 // waitFor for what it answers when ctx ends first, and which poll failures it
 // waits through.
-func (c *Client) WaitForRequest(ctx context.Context, known RequestStatus, interval time.Duration) (RequestStatus, error) {
+//
+// A request that is granted and still delivering is waited on for at most
+// delivery from the first poll that read it so (ADR 26-12-04-514 §4); past
+// that it is answered as it stands, delivering, for the caller to report as
+// a grant not yet usable. Zero or less is DefaultDeliveryTimeout.
+func (c *Client) WaitForRequest(ctx context.Context, known RequestStatus, interval, delivery time.Duration) (RequestStatus, error) {
 	requestID := known.RequestID
 	read := known.Status != ""
 	if !read {
 		known.Status = StatusPending
 	}
+	if delivery <= 0 {
+		delivery = DefaultDeliveryTimeout
+	}
+	var deliveringSince time.Time
 	return waitFor(ctx, known, read, interval, func() (RequestStatus, bool, error) {
 		status, err := c.RequestStatus(ctx, requestID)
-		return status, status.Settled(), err
+		if err != nil || status.Status != StatusDelivering {
+			return status, status.Settled(), err
+		}
+		if deliveringSince.IsZero() {
+			deliveringSince = time.Now()
+		}
+		return status, time.Since(deliveringSince) >= delivery, nil
 	})
 }
 

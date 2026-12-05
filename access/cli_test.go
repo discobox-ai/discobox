@@ -905,3 +905,102 @@ func TestWaitSaysHowTheUsePartWasGranted(t *testing.T) {
 		}
 	}
 }
+
+// delivering is a request granted by a person and not usable here yet.
+func delivering(credential agentcreds.Credential) agentcreds.RequestStatus {
+	credential.Undelivered("the pool's egress proxy has not taken up this grant yet")
+	return agentcreds.RequestStatus{RequestID: "sreq_1", Status: agentcreds.StatusDelivering, Use: &agentcreds.PartStatus{Status: agentcreds.StatusDelivering, Credential: &credential}}
+}
+
+// `request --wait` waits through delivering, and exits 0 only once what was
+// granted is usable here (ADR 26-12-04-514 §1).
+func TestRequestWaitExitsZeroOnlyOnceDelivered(t *testing.T) {
+	credential := agentcreds.Credential{Name: "github", EnvVar: "GITHUB_TOKEN", Hosts: []string{"api.github.com"}}
+	svc := &fakeService{requestPolls: []agentcreds.RequestStatus{
+		delivering(credential),
+		{RequestID: "sreq_1", Status: agentcreds.StatusGranted, Use: &agentcreds.PartStatus{Status: agentcreds.StatusGranted, Credential: &credential}},
+	}}
+	serve(t, svc)
+	stdout, stderr, code := capture(t, "", func() int { return Run(append(askFlags, "--wait", "--timeout", "30s")) })
+	if code != exitOK || !strings.Contains(stdout, "sreq_1 granted") || strings.Contains(stdout, "PENDING DELIVERY") {
+		t.Fatalf("exit %d, stdout %q, stderr %q; want granted once delivered", code, stdout, stderr)
+	}
+	if len(svc.requestIDs) != 2 {
+		t.Fatalf("polled %d times, want through delivering to granted", len(svc.requestIDs))
+	}
+}
+
+// A delivery stuck past --delivery-timeout ends the wait with the request
+// printed delivering, what it waits on, that the grant stands, and exit 4:
+// neither approval (0) nor an unanswered request to resume (3) (ADR
+// 26-12-04-514 §4).
+func TestRequestWaitWithAStuckDeliveryExitsUndelivered(t *testing.T) {
+	stuck := delivering(agentcreds.Credential{Name: "github", EnvVar: "GITHUB_TOKEN", Hosts: []string{"api.github.com"}})
+	serve(t, &fakeService{status: stuck})
+	stdout, stderr, code := capture(t, "", func() int {
+		return Run(append(askFlags, "--wait", "--timeout", "30s", "--delivery-timeout", "10ms"))
+	})
+	if code != exitUndelivered {
+		t.Fatalf("exit = %d, want %d; stdout %q, stderr %q", code, exitUndelivered, stdout, stderr)
+	}
+	for _, want := range []string{"sreq_1 delivering", "use: delivering", "PENDING DELIVERY", "has not taken up this grant yet"} {
+		if !strings.Contains(stdout, want) {
+			t.Fatalf("stdout lacks %q:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(stdout, "for every command you start from now on") {
+		t.Fatalf("an undelivered grant is promised in its variable:\n%s", stdout)
+	}
+	for _, want := range []string{"Granted, but not usable in this discobox yet", "Do not ask for it again", "wait --json request 'sreq_1'"} {
+		if !strings.Contains(stderr, want) {
+			t.Fatalf("stderr lacks %q:\n%s", want, stderr)
+		}
+	}
+
+	// The same as JSON: the status on stdout, the progress on stderr.
+	stdout, stderr, code = capture(t, "", func() int {
+		return Run([]string{"wait", "--json", "--timeout", "30s", "--delivery-timeout", "10ms", "request", "sreq_1"})
+	})
+	var status agentcreds.RequestStatus
+	if err := json.Unmarshal([]byte(stdout), &status); err != nil || code != exitUndelivered || status.Use.Credential.Delivery != agentcreds.DeliveryPending {
+		t.Fatalf("exit %d, stdout %q (%v)", code, stdout, err)
+	}
+	if !strings.Contains(stderr, `"status":"delivering"`) {
+		t.Fatalf("stderr = %q, want a delivering progress envelope", stderr)
+	}
+}
+
+// A part denied beside one still delivering is answered: the wait exits 1,
+// as for any denied part, not 4, which would tell the agent its grant
+// stands.
+func TestRequestWaitWithADeniedPartBesideADeliveryExitsDenied(t *testing.T) {
+	stuck := delivering(agentcreds.Credential{Name: "github", EnvVar: "GITHUB_TOKEN", Hosts: []string{"api.github.com"}})
+	stuck.Delegate = &agentcreds.PartStatus{Status: agentcreds.StatusDenied}
+	serve(t, &fakeService{status: stuck})
+	stdout, stderr, code := capture(t, "", func() int {
+		return Run([]string{"wait", "--timeout", "30s", "--delivery-timeout", "10ms", "request", "sreq_1"})
+	})
+	if code != exitError || !strings.Contains(stdout, "delegate: denied") || strings.Contains(stderr, "Do not ask for it again") {
+		t.Fatalf("exit = %d, want %d; stdout %q, stderr %q", code, exitError, stdout, stderr)
+	}
+}
+
+// --delivery-timeout is a lifetime to wait, refused when it is none.
+func TestRequestRefusesANonPositiveDeliveryTimeout(t *testing.T) {
+	serve(t, &fakeService{})
+	if _, _, code := capture(t, "", func() int { return Run(append(askFlags, "--wait", "--delivery-timeout", "0s")) }); code != exitUsage {
+		t.Fatalf("exit = %d, want %d", code, exitUsage)
+	}
+}
+
+// list and env show a credential granted and not delivered as its own
+// state: pending delivery, with what it waits on (ADR 26-12-04-514 §3).
+func TestListSaysACredentialIsPendingDelivery(t *testing.T) {
+	credential := agentcreds.Credential{Name: "github", EnvVar: "GITHUB_TOKEN", Hosts: []string{"api.github.com"}}
+	credential.Undelivered("this discobox has not fetched the value from its pool yet")
+	serve(t, &fakeService{credentials: []agentcreds.Credential{credential}})
+	stdout, stderr, code := capture(t, "", func() int { return Run([]string{"list"}) })
+	if code != exitOK || !strings.Contains(stdout, "PENDING DELIVERY: granted, and not usable in this discobox yet: this discobox has not fetched the value") {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+}

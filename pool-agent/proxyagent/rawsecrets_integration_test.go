@@ -63,8 +63,8 @@ func TestCredentialsEndpointHandsTheSandboxItsRawSecrets(t *testing.T) {
 		"RAW-ENV":     {EnvName: "DB_PASSWORD", Delivery: sandboxconfig.RawDeliveryEnv},
 		"RAW-REVOKED": {EnvName: "GONE", Delivery: sandboxconfig.RawDeliveryEnv},
 	}
-	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", nil, raw,
-		map[string][]secretroute.Grant{"RAW-FILE": anyHost, "RAW-ENV": anyHost, "RAW-REVOKED": anyHost}, nil); err != nil {
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-1", []string{"ghp_SENTINEL"}, raw,
+		map[string][]secretroute.Grant{"ghp_SENTINEL": anyHost, "RAW-FILE": anyHost, "RAW-ENV": anyHost, "RAW-REVOKED": anyHost}, nil); err != nil {
 		t.Fatalf("register raw sentinels: %v", err)
 	}
 	if err := SetSandboxEnvironment(root, testProjectID, testPoolID, "sb-1", map[string]string{"GH_TOKEN": "ghp_SENTINEL"}); err != nil {
@@ -98,7 +98,7 @@ func TestCredentialsEndpointHandsTheSandboxItsRawSecrets(t *testing.T) {
 
 	listener := listenLocal(t)
 	go func() {
-		_ = serveCredentialsOn(ctx, testLogger(), listener, bundle, newControlPlaneCredentials(root, testProjectID, testPoolID), secretsPath, nil, server)
+		_ = serveCredentialsOn(ctx, testLogger(), listener, bundle, newControlPlaneCredentials(root, testProjectID, testPoolID), secretsPath, policy, nil, server)
 	}()
 	client := mtlsClient(t, bundle, material)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+listener.Addr().String()+sandboxconfig.RawSecretsRoute, nil)
@@ -132,7 +132,7 @@ func TestCredentialsEndpointHandsTheSandboxItsRawSecrets(t *testing.T) {
 	}
 	mu.Unlock()
 
-	env, err := (&credentialBroker{sandboxID: "sb-1", secretsPath: secretsPath}).Environment(ctx)
+	env, err := (&credentialBroker{sandboxID: "sb-1", policy: policy}).Environment(ctx)
 	if err != nil {
 		t.Fatalf("environment: %v", err)
 	}

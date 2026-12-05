@@ -1274,7 +1274,13 @@ marks the secret's holders, and the pool drops the value its proxy holds of
 the old generation, which would otherwise be what the next request spends
 until its cache lapsed. A renewal in place keeps the generation and marks
 nothing. `markSentinelsIfStale` compares the generations a send carried as it
-does the grants. A route with a body block (a credential swapped at a place
+does the grants. Each grant carries its mark, its binding and that binding's revision
+(`model.SecretBinding.Revision`, a counter every update advances), to a pool whose agent
+declared it takes them (`Pool.SentinelGrantMarks`): what its credentials
+broker looks for in what its proxy applied before it reports a granted
+credential as delivered (ADR 26-12-04-514 §2). `markSentinelsIfStale`
+compares marks too, so a binding written again with nothing else changed is
+still resent. A route with a body block (a credential swapped at a place
 in a JSON request body, #1012) goes only to a pool whose agent declared it
 takes one (`Pool.SentinelBodyPlaces`); any other is sent its lists without
 such routes, which only narrows them, since it swaps nothing in a body and

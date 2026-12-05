@@ -278,7 +278,7 @@ func TestWaitForRequestPollsUntilSettled(t *testing.T) {
 	if status.Status != agentcreds.StatusPending {
 		t.Fatalf("request returned %q, want an unsettled request", status.Status)
 	}
-	settled, err := client.WaitForRequest(context.Background(), agentcreds.RequestStatus{RequestID: status.RequestID}, time.Millisecond)
+	settled, err := client.WaitForRequest(context.Background(), agentcreds.RequestStatus{RequestID: status.RequestID}, time.Millisecond, 0)
 	if err != nil {
 		t.Fatalf("wait: %v", err)
 	}
@@ -378,7 +378,7 @@ func waitServer(t *testing.T, answers ...int) *agentcreds.Client {
 // a person: the wait polls through it rather than ending on it.
 func TestWaitForRequestPollsThroughAFailedPoll(t *testing.T) {
 	client := waitServer(t, http.StatusBadGateway, 0, http.StatusGatewayTimeout, http.StatusOK)
-	status, err := client.WaitForRequest(context.Background(), agentcreds.RequestStatus{RequestID: "req-1"}, time.Millisecond)
+	status, err := client.WaitForRequest(context.Background(), agentcreds.RequestStatus{RequestID: "req-1"}, time.Millisecond, 0)
 	if err != nil || status.Status != agentcreds.StatusGranted {
 		t.Fatalf("wait = %+v, %v; want granted after the failed polls", status, err)
 	}
@@ -390,7 +390,7 @@ func TestWaitForRequestThatEndsFirstIsPending(t *testing.T) {
 	client := waitServer(t, 0, http.StatusBadGateway)
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	status, err := client.WaitForRequest(ctx, agentcreds.RequestStatus{RequestID: "req-1"}, time.Millisecond)
+	status, err := client.WaitForRequest(ctx, agentcreds.RequestStatus{RequestID: "req-1"}, time.Millisecond, 0)
 	if err != nil || status.Status != agentcreds.StatusPending || status.RequestID != "req-1" {
 		t.Fatalf("wait = %+v, %v; want req-1 pending and no error", status, err)
 	}
@@ -401,14 +401,14 @@ func TestWaitForRequestThatEndsFirstIsPending(t *testing.T) {
 // status at all.
 func TestWaitForRequestEndsOnWhatAPollWouldRepeat(t *testing.T) {
 	for _, code := range []int{http.StatusNotFound, http.StatusForbidden, http.StatusBadRequest} {
-		_, err := waitServer(t, code).WaitForRequest(context.Background(), agentcreds.RequestStatus{RequestID: "req-1"}, time.Millisecond)
+		_, err := waitServer(t, code).WaitForRequest(context.Background(), agentcreds.RequestStatus{RequestID: "req-1"}, time.Millisecond, 0)
 		if err == nil {
 			t.Fatalf("wait on %d answered no error", code)
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if _, err := waitServer(t, http.StatusBadGateway).WaitForRequest(ctx, agentcreds.RequestStatus{RequestID: "req-1"}, time.Millisecond); err == nil {
+	if _, err := waitServer(t, http.StatusBadGateway).WaitForRequest(ctx, agentcreds.RequestStatus{RequestID: "req-1"}, time.Millisecond, 0); err == nil {
 		t.Fatal("a wait that never read a status answered no error")
 	}
 }
@@ -419,7 +419,7 @@ func TestWaitForRequestEndsOnWhatItStartedWith(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	known := agentcreds.RequestStatus{RequestID: "req-1", Status: agentcreds.StatusPending}
-	status, err := waitServer(t, http.StatusBadGateway).WaitForRequest(ctx, known, time.Millisecond)
+	status, err := waitServer(t, http.StatusBadGateway).WaitForRequest(ctx, known, time.Millisecond, 0)
 	if err != nil || status != known {
 		t.Fatalf("wait = %+v, %v; want %+v and no error", status, err, known)
 	}
@@ -446,5 +446,70 @@ func TestRequestOverTheBodyLimitNamesIt(t *testing.T) {
 	}
 	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(refusal.Error, "MaxBodyBytes") {
 		t.Fatalf("status %d, %q; want a refusal naming MaxBodyBytes", resp.StatusCode, refusal.Error)
+	}
+}
+
+// A request granted and still delivering is not settled: the wait goes on
+// through it to the granted answer (ADR 26-12-04-514 §3).
+func TestWaitForRequestWaitsThroughDelivering(t *testing.T) {
+	delivering := agentcreds.RequestStatus{RequestID: "req-1", Status: agentcreds.StatusDelivering, Use: &agentcreds.PartStatus{
+		Status:     agentcreds.StatusDelivering,
+		Credential: &agentcreds.Credential{Name: "github", EnvVar: "GITHUB_TOKEN", Delivery: agentcreds.DeliveryPending, Awaiting: "the pool"},
+	}}
+	granted := agentcreds.RequestStatus{RequestID: "req-1", Status: agentcreds.StatusGranted, Use: &agentcreds.PartStatus{
+		Status:     agentcreds.StatusGranted,
+		Credential: &agentcreds.Credential{Name: "github", EnvVar: "GITHUB_TOKEN"},
+	}}
+	svc := &fakeService{statuses: []agentcreds.RequestStatus{delivering, delivering, granted}}
+	client := newTestClient(t, svc)
+	if _, err := client.Request(context.Background(), agentcreds.RequestBody{Name: "github", EnvVar: "GITHUB_TOKEN", Hosts: []string{"api.github.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	status, err := client.WaitForRequest(context.Background(), agentcreds.RequestStatus{RequestID: "req-1"}, time.Millisecond, time.Minute)
+	if err != nil || status.Status != agentcreds.StatusGranted {
+		t.Fatalf("wait = %+v, %v; want granted after delivering", status, err)
+	}
+}
+
+// A delivery that does not finish within its bound ends the wait on the
+// status as it stands, delivering, and no error: a person said yes, and the
+// caller is told delivery is what is stuck (ADR 26-12-04-514 §4).
+func TestWaitForRequestEndsAStuckDeliveryAtItsBound(t *testing.T) {
+	delivering := agentcreds.RequestStatus{RequestID: "req-1", Status: agentcreds.StatusDelivering, Use: &agentcreds.PartStatus{
+		Status:     agentcreds.StatusDelivering,
+		Credential: &agentcreds.Credential{Name: "github", EnvVar: "GITHUB_TOKEN", Delivery: agentcreds.DeliveryPending, Awaiting: "the pool"},
+	}}
+	svc := &fakeService{statuses: []agentcreds.RequestStatus{delivering}}
+	client := newTestClient(t, svc)
+	if _, err := client.Request(context.Background(), agentcreds.RequestBody{Name: "github", EnvVar: "GITHUB_TOKEN", Hosts: []string{"api.github.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	status, err := client.WaitForRequest(ctx, agentcreds.RequestStatus{RequestID: "req-1"}, time.Millisecond, 20*time.Millisecond)
+	if err != nil || status.Status != agentcreds.StatusDelivering || ctx.Err() != nil {
+		t.Fatalf("wait = %+v, %v (ctx %v); want delivering, ended by its delivery bound", status, err, ctx.Err())
+	}
+}
+
+// Undelivered holds a granted part back as delivering, and the request with
+// it, and never touches a part that was not granted.
+func TestUndeliveredOnlyHoldsAGrantBack(t *testing.T) {
+	status := agentcreds.RequestStatus{
+		Status:   agentcreds.StatusGranted,
+		Use:      &agentcreds.PartStatus{Status: agentcreds.StatusGranted, Credential: &agentcreds.Credential{Name: "github"}},
+		Delegate: &agentcreds.PartStatus{Status: agentcreds.StatusDenied},
+	}
+	status.Undelivered(status.Delegate, "x")
+	if status.Status != agentcreds.StatusGranted || status.Delegate.Status != agentcreds.StatusDenied {
+		t.Fatalf("a denied part moved: %+v", status)
+	}
+	status.Undelivered(status.Use, "the pool")
+	if status.Status != agentcreds.StatusDelivering || status.Use.Status != agentcreds.StatusDelivering ||
+		status.Use.Credential.Delivery != agentcreds.DeliveryPending || status.Use.Credential.Awaiting != "the pool" {
+		t.Fatalf("status = %+v, use %+v", status, status.Use.Credential)
+	}
+	if status.Settled() || status.Complete() {
+		t.Fatal("a delivering request read as settled or complete")
 	}
 }

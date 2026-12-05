@@ -33,6 +33,14 @@ request resolves, the command fails (exit 1), or the user cancels. A wait that
 runs out (exit 3, the request still `pending`) is not an answer: wait again on
 the same ID. Elapsed time is never approval.
 
+`--wait` exits 0 only once what was granted is usable here: in its variable,
+or its file, for every command you start, and taken by the egress. Between a
+person's yes and that, the request reads `delivering`; it normally lasts
+seconds. If it lasts past `--delivery-timeout` (default 2m), the command
+prints the request `delivering` with what it waits on and exits 4: the grant
+stands, so do not ask for it again. Wait again on the same ID, and tell the
+user if it stays stuck.
+
 If the running execution is lost, resume waiting on the existing request ID;
 do not create a replacement request:
 
@@ -42,7 +50,8 @@ discobox-access wait --json trust treq_7f3a2b
 ```
 
 Flags go before the request kind and ID. `--timeout 1h` controls the wait
-(default one hour). A timeout stops waiting; it does not cancel the request or
+(default one hour), and `--delivery-timeout 2m` how long it waits, once
+granted, for delivery. A timeout stops waiting; it does not cancel the request or
 deny it. A wait that runs out prints the request as `pending`, says how to
 resume, and exits 3 — wait again on the same ID. A brief network or relay
 failure while waiting does not end the wait; it keeps polling. A denial is final: report it rather than requesting the same access
@@ -233,8 +242,10 @@ A granted request says what you now hold, part by part, as the person chose
 it — the routes and lifetime may differ from your ask, and the person may
 have handed over the real value rather than the stand-in, which the answer
 says (§3). The person answers the use and the delegation separately: `--wait`
-exits 0 only when every part you asked for was granted, and 1 when any was
-denied, with the granted part delivered all the same.
+exits 0 only when every part you asked for was granted and is usable here,
+and 1 when any was denied, with the granted part delivered all the same.
+`list` shows a credential granted and not usable yet as `PENDING DELIVERY`,
+and `env` leaves it out until it is.
 
 ## 3. Use it
 
@@ -481,7 +492,8 @@ Failures go to stderr, with `--json` as `{"error":{"code":"...","message":"..."}
 
 Exit status: `0` fine, `1` the call failed or the answer was no, `2` you
 invoked it wrongly, `3` a wait ran out with the request still pending — wait
-again on the same ID.
+again on the same ID, `4` a wait ran out with the request granted and not yet
+usable here — do not ask again; wait again on the same ID.
 
 To see exactly what was sent and answered, put `--debug` before the command
 (`discobox-access --debug request ...`): every call to the credentials service
