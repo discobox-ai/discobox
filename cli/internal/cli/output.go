@@ -53,11 +53,12 @@ func (a *App) writeSandbox(cmd *cobra.Command, sandbox *apimodel.Sandbox) error 
 		return writeTerminalSafeJSON(cmd.OutOrStdout(), sandbox)
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tNAME\tSTATE\tHARNESS\tGIT\tCHANGES\tSTARTED FROM\tERROR\tUPDATED")
-	fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+	fmt.Fprintln(tw, "ID\tNAME\tSTATE\tAGENT\tHARNESS\tGIT\tCHANGES\tSTARTED FROM\tERROR\tUPDATED")
+	fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 		sandbox.ID,
 		truncateTableValue(sandbox.DisplayName, sandboxNameColumnWidth),
 		sandboxDisplayState(*sandbox),
+		programStatusColumn(*sandbox),
 		sandboxHarness(*sandbox),
 		sandboxGitColumn(*sandbox),
 		sandboxGitStatus(*sandbox).changes(sandboxSpawnCommit(*sandbox)),

@@ -7164,7 +7164,8 @@ type SandboxExecWaitUntil struct {
 	// Count from the last input this route's input operation wrote to the terminal - not what an attach
 	// carries, which includes what a person's own terminal sends unasked - so a wait on what the input
 	// caused misses nothing however late it is made (ADR 26-11-04-204 §4). A terminal never sent input
-	// counts from the start of the wait. Refused beside after.
+	// counts from the start of its current run, whose launch carried its first input. Refused beside
+	// after.
 	FromLastInput OptBool `json:"fromLastInput"`
 	// Harness hook event names from this terminal, such as Stop and Notification. A name matches either
 	// the harness's own event or its canonical (Claude Code) name, so a caller need not know which

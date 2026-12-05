@@ -75,3 +75,40 @@ func TestPrimaryGateCreationAndRevival(t *testing.T) {
 		})
 	}
 }
+
+// Without a pre-harness hook, a primary harness still runs under the runner,
+// which reports how it ended (ADR 26-12-01-895); a primary that types nothing
+// has nothing to report, so it is left as the shell alone.
+func TestPrimaryRunsUnderTheRunnerWithoutAHook(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux primary runner")
+	}
+	svc := newReviveService(t, config.Harness{ID: "custom", Command: []string{"custom-agent"}}).svc
+	root, err := svc.execs.SourceRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ex, err := svc.Create(context.Background(), CreateRequest{primary: true, Args: []string{"go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"discobox-primary-run", root, "custom-agent", "go"}; !slices.Equal(ex.StartupCommand, want) {
+		t.Fatalf("startup %q, want %q", ex.StartupCommand, want)
+	}
+	aux, err := svc.Create(context.Background(), CreateRequest{Args: []string{"go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(aux.StartupCommand) > 0 && aux.StartupCommand[0] == "discobox-primary-run" {
+		t.Fatalf("auxiliary terminal %q ran under the runner", aux.StartupCommand)
+	}
+
+	shell := newReviveService(t, config.Harness{ID: "registered-shell"}).svc
+	ex, err = shell.Create(context.Background(), CreateRequest{primary: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ex.StartupCommand) != 0 {
+		t.Fatalf("shell primary types %q, want nothing", ex.StartupCommand)
+	}
+}
