@@ -62,12 +62,28 @@ func (s *Service) GetAdoptionRequest(ctx context.Context, projectID, requestID s
 	return req, s.describeAdoption(ctx, req)
 }
 
-func (s *Service) DecideAdoptionRequest(ctx context.Context, projectID, requestID string, approve bool) (*model.AdoptionRequest, error) {
+// ApproveAdoptionRequest answers a request yes. Only a person may.
+func (s *Service) ApproveAdoptionRequest(ctx context.Context, projectID, requestID string) (*model.AdoptionRequest, error) {
 	principal, ok := auth.PrincipalFromContext(ctx)
 	if !ok || principal.Type != auth.PrincipalTypeUser {
 		return nil, apperrors.NewStatusError(http.StatusForbidden, "only a person may answer adoption requests")
 	}
-	result, err := s.store.DecideAdoptionRequest(ctx, projectID, requestID, principal.UserID, approve)
+	result, err := s.store.ApproveAdoptionRequest(ctx, projectID, requestID, principal.UserID)
+	return result, apperrors.NotFound(err, "adoption request not found")
+}
+
+// DenyAdoptionRequest answers a request no, with the person's message to the
+// box that asked, if any (ADR 26-12-04-993). Only a person may.
+func (s *Service) DenyAdoptionRequest(ctx context.Context, projectID, requestID, message string) (*model.AdoptionRequest, error) {
+	principal, ok := auth.PrincipalFromContext(ctx)
+	if !ok || principal.Type != auth.PrincipalTypeUser {
+		return nil, apperrors.NewStatusError(http.StatusForbidden, "only a person may answer adoption requests")
+	}
+	message, err := services.DenialMessage(message)
+	if err != nil {
+		return nil, err
+	}
+	result, err := s.store.DenyAdoptionRequest(ctx, projectID, requestID, principal.UserID, message)
 	return result, apperrors.NotFound(err, "adoption request not found")
 }
 

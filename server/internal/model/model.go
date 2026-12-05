@@ -2041,8 +2041,11 @@ type SecretRequest struct {
 	Status    string            `gorm:"column:status;not null;type:text;default:'pending';index:idx_secret_request_sandbox_status,priority:3" json:"status" doc:"Request status" enum:"pending,approved,denied"`
 	DecidedBy string            `gorm:"column:decided_by;not null;type:text;default:''" json:"decidedBy,omitempty" doc:"Who answered the request"`
 	DecidedAt *time.Time        `gorm:"column:decided_at" json:"decidedAt,omitempty" doc:"When it was answered" format:"date-time"`
-	CreatedAt time.Time         `json:"createdAt" doc:"Creation timestamp" format:"date-time"`
-	UpdatedAt time.Time         `json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
+	// Message is what the answerer said to the asking discobox with a denial
+	// (ADR 26-12-04-993): why, and what to do instead.
+	Message   string    `gorm:"column:message;not null;type:text;default:''" json:"message,omitempty" doc:"What the person who denied the request said to the discobox that asked: why, and what to do instead"`
+	CreatedAt time.Time `json:"createdAt" doc:"Creation timestamp" format:"date-time"`
+	UpdatedAt time.Time `json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
 
 	Project *Project `gorm:"foreignKey:ProjectID" json:"-"`
 }

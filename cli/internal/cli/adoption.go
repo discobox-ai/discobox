@@ -54,7 +54,7 @@ list the discoboxes this one leads.`,
 					fmt.Fprintf(cmd.OutOrStdout(), "Now leading %s\n", terminalSafe(childID))
 					return nil
 				case apiclientgen.AdoptionRequestStatusDenied:
-					return fmt.Errorf("adoption request %s was denied", terminalSafe(req.ID))
+					return deniedError("adoption request "+req.ID, req.Message.Or(""))
 				}
 				select {
 				case <-cmd.Context().Done():

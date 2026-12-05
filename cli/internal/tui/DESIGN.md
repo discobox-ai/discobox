@@ -499,8 +499,17 @@ approve/deny card without reading secrets: child, requester, current parent,
 justification and the acquired capabilities. A child with wider egress shows
 only read authority, without promising write capabilities. Inbox rows, bands
 and error cards name adoption and its child, using its name or falling back to
-its ID. `DecideAdoptionRequest` answers on the request's server. Successful
-answers refresh the inbox; conflicts leave it available to deny.
+its ID. `ApproveAdoptionRequest` and `DenyAdoptionRequest` answer on the
+request's server. Successful answers refresh the inbox; conflicts leave it
+available to deny.
+
+Every approval card — credential, trust, adoption, API access — offers
+"Deny with message…" beside Deny (`offerDenyWithMessage`): it asks for the
+person's words to the box that asked (`askDenyMessage`), why and what to do
+instead, and denies with them; an empty one is asked for again, not sent. Deny
+itself sends none, so denying stays one choice. One `denyCredential` denies
+every kind, with or without a message
+([ADR 26-12-04-993](../../../docs/adr/26-12-04-993-a-denial-carries-the-persons-message-to-the-box-that-asked.md)).
 
 An agent inside a discobox can ask a person for a credential it was not
 provisioned with ([ADR 0031](../../../docs/adr/0031-agent-credentials-are-a-portable-protocol-with-ephemeral-sentinels.md)),
@@ -587,6 +596,7 @@ flowchart LR
   C -->|gh login| N
   C -->|Accept| D{Placement consent needed?}
   C -->|Deny| X((denied))
+  C -->|Deny with message…| M[Message to the box] --> X
   D -->|No| A((approved))
   D -->|Yes| P[Review new credential]
   P -->|Save routes and approve| A

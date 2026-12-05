@@ -216,6 +216,17 @@ request is `approved` when any part was, `denied` when none was, and records
 each part's outcome and binding. Every binding, its events, the holders' marks
 and the decision are one transaction (`commitApproval`).
 
+A denial may carry a message, the answerer's words to the box that asked
+([ADR 26-12-04-993](../../../../docs/adr/26-12-04-993-a-denial-carries-the-persons-message-to-the-box-that-asked.md)):
+the deny route's optional body. It is checked as plain text
+(`services.DenialMessage`: at most 4096 bytes, no control character but
+newline and tab, refused rather than stripped), stored on the request beside
+`DecidedBy`, and reported with a `denied` status on the protocol's poll, never
+with another. A trust request's denial carries one the same way, and records
+`DecidedBy`/`DecidedAt` on approve and deny alike; the sandbox service's
+adoption and API access requests store theirs (`sandboxes`). A request the
+system closes carries none.
+
 Approval scope (ADR 26-11-04-616) is per approved part: `routes` (default) keeps
 the ask or explicit route edits, `hosts` extracts only open requested host
 patterns and drops method/path/protocol restrictions, `anywhere` writes an

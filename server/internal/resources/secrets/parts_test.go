@@ -74,7 +74,7 @@ func TestOnePartDeniedLeavesTheOtherApproved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.DenySecretRequest(ctx, "project-1", other.ID); err != nil {
+	if err := svc.DenySecretRequest(ctx, "project-1", other.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	denied, err := svc.GetSecretRequest(ctx, "project-1", other.ID)

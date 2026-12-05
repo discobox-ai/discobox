@@ -40,7 +40,7 @@ func TestAdoptionMovesOnlyParentAndRecordsDecisionAndEvents(t *testing.T) {
 	if again := askAdoption(t, st, "a", "child"); again.ID != req.ID {
 		t.Fatal("duplicate pending request")
 	}
-	approved, err := st.DecideAdoptionRequest(ctx, "project-1", req.ID, "person", true)
+	approved, err := st.ApproveAdoptionRequest(ctx, "project-1", req.ID, "person")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestAdoptionMovesOnlyParentAndRecordsDecisionAndEvents(t *testing.T) {
 		t.Fatal("adoption changed creator or lost parent")
 	}
 	next := askAdoption(t, st, "b", "child")
-	moved, err := st.DecideAdoptionRequest(ctx, "project-1", next.ID, "person", true)
+	moved, err := st.ApproveAdoptionRequest(ctx, "project-1", next.ID, "person")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestCrossingAdoptionApprovalsCannotCreateACycle(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			_, err := st.DecideAdoptionRequest(ctx, "project-1", req.ID, "person", true)
+			_, err := st.ApproveAdoptionRequest(ctx, "project-1", req.ID, "person")
 			results <- err
 		}()
 	}
@@ -139,7 +139,7 @@ func TestAdoptionRechecksLimitsAndPurgeClearsChildren(t *testing.T) {
 				req.ChildSandboxID = "a"
 			case "ancestor":
 				other := askAdoption(t, st, "child", "a")
-				if _, err := st.DecideAdoptionRequest(ctx, "project-1", other.ID, "person", true); err != nil {
+				if _, err := st.ApproveAdoptionRequest(ctx, "project-1", other.ID, "person"); err != nil {
 					t.Fatal(err)
 				}
 			case "no-api":
@@ -174,7 +174,7 @@ func TestAdoptionRechecksLimitsAndPurgeClearsChildren(t *testing.T) {
 				if err := st.CreateAdoptionRequest(ctx, &other); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := st.DecideAdoptionRequest(ctx, "project-1", other.ID, "person", true); err != nil {
+				if _, err := st.ApproveAdoptionRequest(ctx, "project-1", other.ID, "person"); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -183,7 +183,7 @@ func TestAdoptionRechecksLimitsAndPurgeClearsChildren(t *testing.T) {
 				t.Fatal("invalid filing allowed")
 			}
 			if change != "self" && change != "cross-project" && change != "already-parent" {
-				if _, err := st.DecideAdoptionRequest(ctx, "project-1", req.ID, "person", true); err == nil {
+				if _, err := st.ApproveAdoptionRequest(ctx, "project-1", req.ID, "person"); err == nil {
 					t.Fatal("invalid approval allowed")
 				}
 			}
@@ -192,7 +192,7 @@ func TestAdoptionRechecksLimitsAndPurgeClearsChildren(t *testing.T) {
 	st := adoptionBoxes(t)
 	ctx := context.Background()
 	req := askAdoption(t, st, "a", "child")
-	if _, err := st.DecideAdoptionRequest(ctx, "project-1", req.ID, "person", true); err != nil {
+	if _, err := st.ApproveAdoptionRequest(ctx, "project-1", req.ID, "person"); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.DeleteSandbox(ctx, "project-1", "a"); err != nil {
@@ -235,7 +235,7 @@ func TestAdoptionRecordsBelongToTheirProject(t *testing.T) {
 	st := adoptionBoxes(t)
 	ctx := context.Background()
 	req := askAdoption(t, st, "a", "child")
-	if _, err := st.DecideAdoptionRequest(ctx, "project-1", req.ID, "person", true); err != nil {
+	if _, err := st.ApproveAdoptionRequest(ctx, "project-1", req.ID, "person"); err != nil {
 		t.Fatal(err)
 	}
 	children, err := st.ListSandboxes(ctx, "project-1", "", nil, "a")
@@ -283,7 +283,7 @@ func TestAdoptionAndReleasePreserveCreationPassthrough(t *testing.T) {
 			t.Fatal(err)
 		}
 		req := askAdoption(t, st, "b", childID)
-		if _, err := st.DecideAdoptionRequest(ctx, "project-1", req.ID, "person", true); err != nil {
+		if _, err := st.ApproveAdoptionRequest(ctx, "project-1", req.ID, "person"); err != nil {
 			t.Fatal(err)
 		}
 		child, _ = st.GetSandbox(ctx, "project-1", childID)
@@ -302,5 +302,19 @@ func TestAdoptionAndReleasePreserveCreationPassthrough(t *testing.T) {
 		if createdByBox != (child.CreatedBySandboxID != nil) {
 			t.Fatal("creation history changed")
 		}
+	}
+}
+
+// A denial keeps the person's message with the request (ADR 26-12-04-993 §3).
+func TestDenyingAnAdoptionKeepsItsMessage(t *testing.T) {
+	st := adoptionBoxes(t)
+	ctx := context.Background()
+	req := askAdoption(t, st, "a", "child")
+	if _, err := st.DenyAdoptionRequest(ctx, "project-1", req.ID, "person", "box b leads it; ask its lead"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetAdoptionRequest(ctx, "project-1", req.ID)
+	if err != nil || got.Status != model.SecretRequestStatusDenied || got.Message != "box b leads it; ask its lead" || got.DecidedBy != "person" {
+		t.Fatalf("denied adoption = %+v, %v", got, err)
 	}
 }
