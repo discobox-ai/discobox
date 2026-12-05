@@ -70,6 +70,22 @@ the first create.
   and the sandbox agent starts every exec where `sandbox.json` says
   (`sourceStartDirectory`, ADR 26-10-15-664 §3) (#234, ADR 26-10-15-417).
 
+## A source's target is read again on every render
+
+- **A change to how a create's paths are read moves existing sandboxes.**
+  The pool keeps no record of where it placed a source: `sandboxSources` and
+  `normalizeSandboxConfig` read each target from the stored create request
+  every time a sandbox is rendered (a machine rebuilt on a pin move, a
+  container rebuilt on drift). Change what `sandboxpath.Rooted` accepts, or
+  how a reference key or destination becomes a target, and every existing
+  sandbox the change touches has its source re-placed at its next render. A
+  container follows (its checkout is kept by slug), but its start directory
+  moves; a machine keeps a source on its data root by target path
+  (`machineSourceDir`), so the new target comes up as a fresh checkout and the
+  old one's work stays on the disk, unmounted. Say in the PR which sandboxes
+  move. #1630 did this on purpose: a directory with a space had been placed at
+  the working root, and the owner chose to let such sandboxes move.
+
 ## Nothing is written into a sandbox after create
 
 The pool's writes into a sandbox's config volume are the bootstrap, before

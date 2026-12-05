@@ -38,9 +38,9 @@
   unchecked (#234). Before deleting what reads a stored value, find what else
   the deletion stops refusing.
 - **Check a client-produced path with `Clean`, never `Rooted`.** `Rooted` is
-  the pool's placement reading: it refuses whitespace, so as a validity test it
-  refuses every repository whose path has a space in it, which the client
-  mirrors as is.
+  the pool's placement reading, not a validity test: it trims surrounding
+  space, reads a relative path from the root, and answers "" for the root
+  itself, so a value it accepts is not the value the client sent.
 
 ## Power on a sandbox's own request
 

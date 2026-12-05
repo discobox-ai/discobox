@@ -175,6 +175,7 @@ func TestSandboxSourcesUseConfiguredAndDefaultTargets(t *testing.T) {
 	primaryURL := mustURL(t, "https://example.com/primary.git")
 	toolsURL := mustURL(t, "https://example.com/tools.git")
 	docsURL := mustURL(t, "https://example.com/docs.git")
+	notesURL := mustURL(t, "https://example.com/notes.git")
 	req := &workerapimodel.PoolSandboxCreateRequest{
 		SandboxId: "sandbox-1",
 		Config: workerapimodel.SandboxConfig{
@@ -191,21 +192,56 @@ func TestSandboxSourcesUseConfiguredAndDefaultTargets(t *testing.T) {
 					Kind: workerclient.GitSourceKindGit,
 					URL:  workerclient.NewOptURI(toolsURL),
 				},
-				"workspace docs": {
+				// A reference is keyed by the directory it lands in, and the CLI
+				// keeps an included source's host path, spaces and all.
+				"/mnt/e/Work/Demo project/docs": {
 					Kind: workerclient.GitSourceKindGit,
 					Slug: workerclient.NewOptString("Docs"),
 					URL:  workerclient.NewOptURI(docsURL),
+				},
+				// A key that names no place falls back to the working root.
+				"workspace\tnotes": {
+					Kind: workerclient.GitSourceKindGit,
+					Slug: workerclient.NewOptString("Notes"),
+					URL:  workerclient.NewOptURI(notesURL),
 				},
 			}),
 		},
 	}
 	sources := sandboxSources(linuxPaths, req)
-	if len(sources) != 3 {
-		t.Fatalf("sources = %#v, want 3", sources)
+	if len(sources) != 4 {
+		t.Fatalf("sources = %#v, want 4", sources)
 	}
 	assertSource(t, sources[0], "primary-source", "/work/project")
-	assertSource(t, sources[1], "tools", "/tools")
-	assertSource(t, sources[2], "docs", "/workspace/docs")
+	assertSource(t, sources[1], "docs", "/mnt/e/Work/Demo project/docs")
+	assertSource(t, sources[2], "tools", "/tools")
+	assertSource(t, sources[3], "notes", "/workspace/notes")
+}
+
+// A source mirrored from a host path keeps that path, spaces and all: the CLI
+// places E:\Work\Demo project\app at /mnt/e/Work/Demo project/app, and the
+// server accepts it, so the pool must not drop it for the working root.
+func TestSandboxSourceKeepsDirectoryWithSpace(t *testing.T) {
+	const dir = "/mnt/e/Work/Demo project/senior AIML"
+	req := &workerapimodel.PoolSandboxCreateRequest{
+		SandboxId: "sandbox-1",
+		Config: workerapimodel.SandboxConfig{
+			Source: workerclient.NewOptGitSource(workerapimodel.GitSource{
+				Kind: workerclient.GitSourceKindGit,
+				URL:  workerclient.NewOptURI(mustURL(t, "https://example.com/primary.git")),
+				Destination: workerclient.NewOptGitSourceDestination(workerapimodel.GitSourceDestination{
+					Directory: workerclient.NewOptString(dir),
+				}),
+			}),
+		},
+	}
+	sources := sandboxSources(linuxPaths, req)
+	if len(sources) != 1 {
+		t.Fatalf("sources = %#v, want 1", sources)
+	}
+	if got := sources[0].target; got != dir {
+		t.Fatalf("primary source target = %q, want %q", got, dir)
+	}
 }
 
 // A pool's sandboxes are of the platform it hosts, and every path the pool

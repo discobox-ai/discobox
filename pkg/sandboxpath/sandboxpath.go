@@ -18,6 +18,7 @@ package sandboxpath
 import (
 	"path"
 	"strings"
+	"unicode"
 
 	"github.com/discobox-ai/discobox/pkg/platform"
 )
@@ -183,8 +184,11 @@ func (p Paths) Dir(value string) string {
 // Rooted is value as a path below the root, cleaned, or "" when it names no
 // such place. It is the reading a create request's sandbox path gets — a
 // source's directory, the user's home, a working directory: surrounding space
-// is trimmed, and a path with whitespace inside it, or one naming the root
-// itself, names nothing a sandbox may be given.
+// is trimmed, and a path with a control character in it (unicode.IsControl: a
+// tab, a newline, a NUL), or one naming the root itself, names nothing a
+// sandbox may be given. A
+// space inside it is part of the name: a source mirrored from
+// `E:\Work\Demo project` keeps `/mnt/e/Work/Demo project`.
 //
 // A relative path is read from the root on a platform that has one, so on
 // Linux and macOS "src" is "/src", as pool-agent has always read it. Windows
@@ -192,7 +196,7 @@ func (p Paths) Dir(value string) string {
 // not say its drive or share names no place.
 func (p Paths) Rooted(value string) string {
 	value = strings.TrimSpace(value)
-	if value == "" || strings.ContainsAny(value, " \t\r\n") {
+	if value == "" || strings.ContainsFunc(value, unicode.IsControl) {
 		return ""
 	}
 	if !p.windows {
@@ -226,10 +230,8 @@ func HomeRelative(value string) (string, bool) {
 	if rest == ".." || strings.HasPrefix(rest, "../") || strings.ContainsAny(rest, `\`) {
 		return "", false
 	}
-	for _, r := range rest {
-		if r < 0x20 || r == 0x7f {
-			return "", false
-		}
+	if strings.ContainsFunc(rest, unicode.IsControl) {
+		return "", false
 	}
 	return rest, true
 }
