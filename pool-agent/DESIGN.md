@@ -1057,9 +1057,10 @@ server ever originating a request into a sandbox itself. See
 [ADR 0030](../docs/adr/0030-pool-agent-polls-and-pushes-sandbox-agent-status.md).
 
 Between ticks the poller **waits on each running sandbox's ports, harness
-configuration and provisioning** (`statuswait.go`, [ADR 26-11-03-815](../docs/adr/26-11-03-815-a-pool-waits-on-a-sandboxs-ports-and-reports-a-change-at-once.md),
+configuration, provisioning and out-of-memory kills** (`statuswait.go`, [ADR 26-11-03-815](../docs/adr/26-11-03-815-a-pool-waits-on-a-sandboxs-ports-and-reports-a-change-at-once.md),
 [ADR 26-11-09-062](../docs/adr/26-11-09-062-a-harness-change-wakes-the-pool-like-a-port.md),
-[ADR 26-11-11-560](../docs/adr/26-11-11-560-reprovision-reruns-a-running-boxs-failed-features-in-place.md) §6):
+[ADR 26-11-11-560](../docs/adr/26-11-11-560-reprovision-reruns-a-running-boxs-failed-features-in-place.md) §6,
+[ADR 26-12-01-242](../docs/adr/26-12-01-242-an-out-of-memory-kill-in-a-box-is-recorded-by-its-sandbox-agent-and-reported-as-the-boxs-state.md) §3):
 one held `GET .../status/wait` per sandbox, with the same token. A waiter is
 started the moment the state watch reports a sandbox running (and stopped when
 it leaves running), and the tick starts and prunes them as a backstop — except
@@ -1067,7 +1068,8 @@ for a sandbox whose state changed after the tick listed, which its list is
 older than. The
 first call names no version and is answered at once; each after names the
 last one seen and is held by the agent until its ports, its harness
-configuration capture or a feature's provisioning state change, or its 25s
+configuration capture or a feature's provisioning state change, or an
+out-of-memory kill is recorded in it, or its 25s
 hold is up; the version is opaque and
 the pool never learns which moved it. A changed version — the first answer
 included, since a port may have been bound before the waiter connected — wakes the loop, which polls and

@@ -92,7 +92,9 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   appearance, replacement and clearing produce updates with otherwise identical
   state. Absence clears the previous snapshot's message. `powerDownReason` is
   `Sandbox.CurrentPowerDown`: the recorded power-down, only while the sandbox
-  is present and stopping, stopped or suspended. Startup backfill appends
+  is present and stopping, stopped or suspended. `oomKill` is
+  `Sandbox.LastOOMKill`, read from `agent_status` running or not (ADR
+  26-12-01-242 §3), its box limit's size from `size_memory_bytes`. Startup backfill appends
   current snapshots where old JSON lacks the recorded message, retaining history
   and sequence numbers.
 - `Store.Transaction` records the batch just before the outermost transaction

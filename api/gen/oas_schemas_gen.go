@@ -15221,6 +15221,98 @@ func (o OptSandboxMetaTags) Or(d SandboxMetaTags) SandboxMetaTags {
 	return d
 }
 
+// NewOptSandboxOOMKill returns new OptSandboxOOMKill with value set to v.
+func NewOptSandboxOOMKill(v SandboxOOMKill) OptSandboxOOMKill {
+	return OptSandboxOOMKill{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxOOMKill is optional SandboxOOMKill.
+type OptSandboxOOMKill struct {
+	Value SandboxOOMKill
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxOOMKill was set.
+func (o OptSandboxOOMKill) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxOOMKill) Reset() {
+	var v SandboxOOMKill
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxOOMKill) SetTo(v SandboxOOMKill) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxOOMKill) Get() (v SandboxOOMKill, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxOOMKill) Or(d SandboxOOMKill) SandboxOOMKill {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxOOMKillLimit returns new OptSandboxOOMKillLimit with value set to v.
+func NewOptSandboxOOMKillLimit(v SandboxOOMKillLimit) OptSandboxOOMKillLimit {
+	return OptSandboxOOMKillLimit{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxOOMKillLimit is optional SandboxOOMKillLimit.
+type OptSandboxOOMKillLimit struct {
+	Value SandboxOOMKillLimit
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxOOMKillLimit was set.
+func (o OptSandboxOOMKillLimit) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxOOMKillLimit) Reset() {
+	var v SandboxOOMKillLimit
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxOOMKillLimit) SetTo(v SandboxOOMKillLimit) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxOOMKillLimit) Get() (v SandboxOOMKillLimit, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxOOMKillLimit) Or(d SandboxOOMKillLimit) SandboxOOMKillLimit {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSandboxPowerDown returns new OptSandboxPowerDown with value set to v.
 func NewOptSandboxPowerDown(v SandboxPowerDown) OptSandboxPowerDown {
 	return OptSandboxPowerDown{
@@ -28597,6 +28689,147 @@ func (s *SandboxMetaTags) init() SandboxMetaTags {
 	return m
 }
 
+// The last out-of-memory kill in a sandbox, in its current or last boot. A kill changes neither the
+// sandbox's state nor its errorMessage. Every field but at and count is present only where the
+// sandbox could attribute it; a sandbox that is a container names only a process in one of its own
+// terminals or commands, and only one killed while its agent ran.
+// Ref: #/components/schemas/SandboxOOMKill
+type SandboxOOMKill struct {
+	// When the kill was seen.
+	At time.Time `json:"at"`
+	// How many processes have been killed for want of memory in the sandbox this boot.
+	Count int64 `json:"count"`
+	// The killed process's command name.
+	Command OptString `json:"command"`
+	// The killed process's ID as the kernel numbers it - for a sandbox that is a container, its ID where
+	// the container runs, not in the sandbox.
+	Pid OptInt64 `json:"pid"`
+	// The terminal the process was in.
+	TerminalId OptString `json:"terminalId"`
+	// Which memory ran out - box is the sandbox's own (its memory size, or the whole of its machine's),
+	// host the memory where a container sandbox runs (its pool VM's, or its Docker host's), which other
+	// sandboxes share. Absent when it was a limit on a group inside the sandbox, such as a container run
+	// in it.
+	Limit OptSandboxOOMKillLimit `json:"limit"`
+	// The size of the memory that ran out, where it is known.
+	LimitBytes OptInt64 `json:"limitBytes"`
+}
+
+// GetAt returns the value of At.
+func (s *SandboxOOMKill) GetAt() time.Time {
+	return s.At
+}
+
+// GetCount returns the value of Count.
+func (s *SandboxOOMKill) GetCount() int64 {
+	return s.Count
+}
+
+// GetCommand returns the value of Command.
+func (s *SandboxOOMKill) GetCommand() OptString {
+	return s.Command
+}
+
+// GetPid returns the value of Pid.
+func (s *SandboxOOMKill) GetPid() OptInt64 {
+	return s.Pid
+}
+
+// GetTerminalId returns the value of TerminalId.
+func (s *SandboxOOMKill) GetTerminalId() OptString {
+	return s.TerminalId
+}
+
+// GetLimit returns the value of Limit.
+func (s *SandboxOOMKill) GetLimit() OptSandboxOOMKillLimit {
+	return s.Limit
+}
+
+// GetLimitBytes returns the value of LimitBytes.
+func (s *SandboxOOMKill) GetLimitBytes() OptInt64 {
+	return s.LimitBytes
+}
+
+// SetAt sets the value of At.
+func (s *SandboxOOMKill) SetAt(val time.Time) {
+	s.At = val
+}
+
+// SetCount sets the value of Count.
+func (s *SandboxOOMKill) SetCount(val int64) {
+	s.Count = val
+}
+
+// SetCommand sets the value of Command.
+func (s *SandboxOOMKill) SetCommand(val OptString) {
+	s.Command = val
+}
+
+// SetPid sets the value of Pid.
+func (s *SandboxOOMKill) SetPid(val OptInt64) {
+	s.Pid = val
+}
+
+// SetTerminalId sets the value of TerminalId.
+func (s *SandboxOOMKill) SetTerminalId(val OptString) {
+	s.TerminalId = val
+}
+
+// SetLimit sets the value of Limit.
+func (s *SandboxOOMKill) SetLimit(val OptSandboxOOMKillLimit) {
+	s.Limit = val
+}
+
+// SetLimitBytes sets the value of LimitBytes.
+func (s *SandboxOOMKill) SetLimitBytes(val OptInt64) {
+	s.LimitBytes = val
+}
+
+// Which memory ran out - box is the sandbox's own (its memory size, or the whole of its machine's),
+// host the memory where a container sandbox runs (its pool VM's, or its Docker host's), which other
+// sandboxes share. Absent when it was a limit on a group inside the sandbox, such as a container run
+// in it.
+type SandboxOOMKillLimit string
+
+const (
+	SandboxOOMKillLimitBox  SandboxOOMKillLimit = "box"
+	SandboxOOMKillLimitHost SandboxOOMKillLimit = "host"
+)
+
+// AllValues returns all SandboxOOMKillLimit values.
+func (SandboxOOMKillLimit) AllValues() []SandboxOOMKillLimit {
+	return []SandboxOOMKillLimit{
+		SandboxOOMKillLimitBox,
+		SandboxOOMKillLimitHost,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s SandboxOOMKillLimit) MarshalText() ([]byte, error) {
+	switch s {
+	case SandboxOOMKillLimitBox:
+		return []byte(s), nil
+	case SandboxOOMKillLimitHost:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *SandboxOOMKillLimit) UnmarshalText(data []byte) error {
+	switch SandboxOOMKillLimit(data) {
+	case SandboxOOMKillLimitBox:
+		*s = SandboxOOMKillLimitBox
+		return nil
+	case SandboxOOMKillLimitHost:
+		*s = SandboxOOMKillLimitHost
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 // The power-down a sandbox asked for itself, and is down from: present only while its
 // runtimeState is stopping, stopped or suspended. Absent when it was stopped or
 // suspended by an instruction (a person's stop, an archive), or went down any other
@@ -29382,6 +29615,9 @@ type SandboxRuntime struct {
 	Upgrade         OptSandboxUpgrade         `json:"upgrade"`
 	AutomaticRepair OptSandboxAutomaticRepair `json:"automaticRepair"`
 	PowerDown       OptSandboxPowerDown       `json:"powerDown"`
+	// The last process the kernel's out-of-memory killer killed in the sandbox, in its current or last
+	// boot, as its sandbox agent last reported it. Present whether or not the sandbox is running.
+	OomKill OptSandboxOOMKill `json:"oomKill"`
 }
 
 // GetSourceDeliveries returns the value of SourceDeliveries.
@@ -29504,6 +29740,11 @@ func (s *SandboxRuntime) GetPowerDown() OptSandboxPowerDown {
 	return s.PowerDown
 }
 
+// GetOomKill returns the value of OomKill.
+func (s *SandboxRuntime) GetOomKill() OptSandboxOOMKill {
+	return s.OomKill
+}
+
 // SetSourceDeliveries sets the value of SourceDeliveries.
 func (s *SandboxRuntime) SetSourceDeliveries(val OptSandboxRuntimeSourceDeliveries) {
 	s.SourceDeliveries = val
@@ -29622,6 +29863,11 @@ func (s *SandboxRuntime) SetAutomaticRepair(val OptSandboxAutomaticRepair) {
 // SetPowerDown sets the value of PowerDown.
 func (s *SandboxRuntime) SetPowerDown(val OptSandboxPowerDown) {
 	s.PowerDown = val
+}
+
+// SetOomKill sets the value of OomKill.
+func (s *SandboxRuntime) SetOomKill(val OptSandboxOOMKill) {
+	s.OomKill = val
 }
 
 // Latest sandbox-agent-reported git/session/connection status, pushed periodically by the hosting
