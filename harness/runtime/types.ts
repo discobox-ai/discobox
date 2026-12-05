@@ -80,7 +80,7 @@ export interface Declaration {
   id: string
   name: string
   install: { none?: string; executable?: string }
-  launch: { none?: string; resumeNeedsSession?: boolean }
+  launch: { none?: string; resumeNeedsSession?: boolean; prompt?: { form: string } }
   environment: { fromSettings?: string }
   settings: { files?: File[]; policy?: { asset: string; path: string; layer: string }[] }
   localState: { trust: { strategy: 'none' | 'local-state' | 'system-layer'; layer?: string } }
@@ -289,6 +289,7 @@ export interface Adapter {
   // environment.fromSettings: environment derived from Discobox's settings
   // file at every launch.
   environment?: Environment
+  prompt?: Prompt
   // A settings file the CLI writes its own bookkeeping into.
   settings?: Settings
 }
@@ -373,6 +374,10 @@ export interface SystemTrust {
 export interface Sessions {
   // Whether the CLI has a session for ctx.cwd to resume.
   has(ctx: PrepareContext): boolean
+}
+
+export interface Prompt {
+  prepare(prompt: string): Record<string, string>
 }
 
 export interface Environment {

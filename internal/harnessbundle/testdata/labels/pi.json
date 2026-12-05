@@ -2,14 +2,15 @@
   "apiVersion": "discobox.ai/image/v1",
   "platformAPIVersion": "discobox.ai/platform/v1",
   "env": {
+    "PI_CLIPBOARD_OSC52": "1",
     "PI_SKIP_VERSION_CHECK": "1",
-    "PI_TELEMETRY": "0",
-    "PI_CLIPBOARD_OSC52": "1"
+    "PI_TELEMETRY": "0"
   },
   "harness": {
     "id": "pi",
     "name": "pi",
-    "description": "pi coding harness, with any provider it signs in to.",
+    "description": "A minimal coding agent that signs in to many model providers.",
+    "homepage": "https://github.com/badlogic/pi-mono",
     "runCommand": [
       "discobox-harness-run",
       "pi"
@@ -432,8 +433,7 @@
         },
         {
           "path": ".pi/agent/keybindings.json",
-          "format": "json",
-          "exclude": []
+          "format": "json"
         },
         {
           "path": ".config/discobox/pi-harness.json",
@@ -443,25 +443,25 @@
           ]
         }
       ],
-      "credentialFiles": [
-        ".pi/agent/auth.json"
-      ],
       "credentialSettings": [
         {
           "path": ".pi/agent/auth.json",
           "format": "json",
           "fields": {
-            "*.type": "string",
-            "*.key": "secret",
             "*.access": "secret-or-placeholder",
-            "*.refresh": "secret-or-placeholder",
-            "*.expires": "number",
             "*.accountId": "string",
             "*.email": "string",
+            "*.expires": "number",
+            "*.key": "secret",
+            "*.methodID": "string",
             "*.projectId": "string",
-            "*.methodID": "string"
+            "*.refresh": "secret-or-placeholder",
+            "*.type": "string"
           }
         }
+      ],
+      "credentialFiles": [
+        ".pi/agent/auth.json"
       ]
     },
     "hooks": {

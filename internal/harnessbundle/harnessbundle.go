@@ -184,9 +184,9 @@ func (b *Bundle) FeatureDir() string {
 // harness.ImageLabel.
 func Label(d *harness.Declaration) ([]byte, error) {
 	type labelHarness struct {
-		ID              string          `json:"id"`
-		Name            string          `json:"name"`
-		Description     string          `json:"description,omitempty"`
+		ID   string `json:"id,omitempty"`
+		Name string `json:"name,omitempty"`
+		harness.Presentation
 		RunCommand      []string        `json:"runCommand,omitempty"`
 		RelaunchCommand []string        `json:"relaunchCommand,omitempty"`
 		EgressHosts     []string        `json:"egressHosts,omitempty"`
@@ -217,7 +217,7 @@ func Label(d *harness.Declaration) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		h := &labelHarness{ID: d.ID, Name: d.Name, Description: d.Description, EgressHosts: d.Credentials.EgressHosts,
+		h := &labelHarness{ID: d.ID, Name: d.Name, Presentation: d.Presentation, EgressHosts: d.Credentials.EgressHosts,
 			Files: files, Secrets: d.Credentials.Secrets}
 		if def := d.SaveBack(); def != nil {
 			h.SaveBack = def
@@ -228,6 +228,8 @@ func Label(d *harness.Declaration) ([]byte, error) {
 			h.RunCommand, h.RelaunchCommand = d.RunCommand(), d.RelaunchCommand()
 		}
 		l.Harness = h
+	} else if d.Presentation != (harness.Presentation{}) {
+		l.Harness = &labelHarness{Presentation: d.Presentation}
 	}
 	out, err := json.MarshalIndent(l, "", "  ")
 	if err != nil {
@@ -399,6 +401,18 @@ func (g *generator) generate() error {
 				comment = "The hook plugin, a directory the policy layer names by its path."
 			}
 			g.file(comment, "hooks-"+strings.TrimSuffix(path.Base(rel), path.Ext(rel)), path.Join(d.Hooks.Asset, rel), path.Join(d.Hooks.Path, rel), "")
+		}
+	}
+
+	if d.Launch.Prompt.Form == "plugin" {
+		asset := d.Launch.Prompt.Asset
+		copied, err := g.copyTree(path.Join(d.Directory, asset), asset)
+		if err != nil {
+			return err
+		}
+		sort.Strings(copied)
+		for _, rel := range copied {
+			g.file("", "launch-plugin-"+stepName(rel), path.Join(asset, rel), path.Join(harness.LibexecDir, d.ID+"-launch-plugin", rel), "")
 		}
 	}
 
@@ -618,6 +632,9 @@ func launcherScript(d *harness.Declaration) ([]byte, error) {
 	fmt.Fprintf(&b, " --resume %s --prompt %s", shellQuote(strings.Join(d.Launch.Resume, " ")), shellQuote(d.Launch.Prompt.Form))
 	if d.Launch.ResumeNeedsSession {
 		fmt.Fprintf(&b, " --resume-check %s", shellQuote(d.CaptureCommand()))
+	}
+	if d.Launch.Prompt.Form == "plugin" {
+		fmt.Fprintf(&b, " --prompt-capture %s", shellQuote(d.CaptureCommand()))
 	}
 	if d.Launch.Prompt.Option != "" {
 		fmt.Fprintf(&b, " --prompt-option %s", shellQuote(d.Launch.Prompt.Option))

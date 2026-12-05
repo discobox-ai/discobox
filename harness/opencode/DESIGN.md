@@ -16,7 +16,7 @@ This file is what is particular to this vendor.
 ## What it declares
 
 - **Launch**: `--standalone --auto` always; the prompt as
-  `--prompt=<prompt>`, which keeps a dash-led prompt a prompt; a relaunch is
+  a private file read by the launch plugin; a relaunch is
   `--continue`, which stays on a new session's home screen when there is none.
 - **Environment**: `OPENCODE_DISABLE_AUTOUPDATE` turns the updater off, since
   the agent version store is the version source; `fromSettings` derives
@@ -50,13 +50,12 @@ The launch prompt is not `--prompt`. opencode 2.4's TUI submits that as soon
 as it is drawn, before the model registry holds the project's providers, so
 the prompt went to opencode's built-in free model
 ([anomalyco/opencode#66110](https://github.com/anomalyco/opencode/issues/66110)).
-`launch-plugin/` submits it instead; `launch.sh` names the upstream issue
-where it chooses between the two. Pinning an opencode without the race was
-not taken: the harness installs opencode's latest release.
+`assets/launch-plugin/` submits it when the registry is ready. The harness
+installs opencode's latest release.
 
 ```mermaid
 sequenceDiagram
-    participant L as launch.sh
+    participant L as launcher and adapter
     participant T as TUI half (tui.js)
     participant S as server half (server.js)
     L->>L: mktemp -d, write prompt

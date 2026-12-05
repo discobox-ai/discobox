@@ -83,29 +83,138 @@ func TestImageDeclaresNoCredentials(t *testing.T) {
 	}
 }
 
-// TestLaunchJoinsThePromptWords covers the wrapper's half of the harness-run
-// convention (ADR 0086 §3). opencode's positional argument is the project
-// directory, so the joined prompt goes to --prompt=<prompt>, which opencode 2
-// submits; the joined form keeps a dash-led prompt from reading as a flag.
+// launchPlugin is where the image installs the launch prompt's plugin, and
+// what the launcher names for a launch that has a prompt.
+const launchPlugin = "/usr/local/libexec/discobox/opencode-launch-plugin"
+
+// launchStub is an opencode that prints what it was started with: each
+// argument, the prompt the launch directory holds for the launch plugin, and
+// the two config layers the launcher may set.
+const launchStub = `for arg in "$@"; do printf 'arg=%s\n' "$arg"; done
+if [ -n "${DISCOBOX_OPENCODE_LAUNCH-}" ] && [ -f "$DISCOBOX_OPENCODE_LAUNCH/prompt" ]; then
+	printf 'prompt=%s\n' "$(cat "$DISCOBOX_OPENCODE_LAUNCH/prompt")"
+	printf 'launch-in-tmp=%s\n' "$(case "$DISCOBOX_OPENCODE_LAUNCH" in "$TMPDIR"/*) echo yes ;; *) echo no ;; esac)"
+fi
+printf 'config=%s\ncli=%s' "${OPENCODE_CONFIG_CONTENT-}" "${OPENCODE_CLI_CONFIG_CONTENT-}"`
+
+// TestLaunchHandsThePromptToTheLaunchPlugin covers the wrapper's half of the
+// harness-run convention (ADR 0086 §3): the words the shell split are one
+// prompt, which goes to the launch plugin in a file of the launch's own rather
+// than to --prompt, whose TUI submits it before the project's model is known.
 // Every launch is --standalone (ADR 26-10-15-848 §2).
-func TestLaunchJoinsThePromptWords(t *testing.T) {
+func TestLaunchHandsThePromptToTheLaunchPlugin(t *testing.T) {
+	plugins := `{"plugins":["` + launchPlugin + `"]}`
+	prompted := func(prompt string) string {
+		return "arg=--standalone\narg=--auto\nprompt=" + prompt + "\nlaunch-in-tmp=yes\nconfig=" + plugins + "\ncli=" + plugins
+	}
 	for _, tc := range []struct {
 		name string
 		args []string
-		want []string
+		want string
 	}{
-		{"split words are one prompt", []string{"fix", "the", "failing", "tests"}, []string{"--standalone", "--auto", "--prompt=fix the failing tests"}},
-		{"an already quoted prompt is unchanged", []string{"fix the failing tests"}, []string{"--standalone", "--auto", "--prompt=fix the failing tests"}},
-		{"a dash-led prompt is still the prompt", []string{"-x", "fix", "it"}, []string{"--standalone", "--auto", "--prompt=-x fix it"}},
-		{"no prompt passes none", nil, []string{"--standalone", "--auto"}},
+		{"split words are one prompt", []string{"fix", "the", "failing", "tests"}, prompted("fix the failing tests")},
+		{"an already quoted prompt is unchanged", []string{"fix the failing tests"}, prompted("fix the failing tests")},
+		{"a dash-led prompt is still the prompt", []string{"-x", "fix", "it"}, prompted("-x fix it")},
+		{"no prompt passes none and no plugin", nil, "arg=--standalone\narg=--auto\nconfig=\ncli="},
 		// A resumed session already carries the prompt (ADR 0086 §4).
-		{"a resume replaces the prompt", []string{harness.ResumeFlag, "fix", "the", "failing", "tests"}, []string{"--standalone", "--auto", "--continue"}},
+		{"a resume replaces the prompt", []string{harness.ResumeFlag, "fix", "the", "failing", "tests"}, "arg=--standalone\narg=--auto\narg=--continue\nconfig=\ncli="},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			harnesstest.RequireNode(t)
-			got := harnesstest.RunLauncher(t, "opencode", nil, tc.args)
-			if !slices.Equal(got, tc.want) {
-				t.Fatalf("opencode argv = %#v, want %#v", got, tc.want)
+			tmp := t.TempDir()
+			got := runWrapper(t, "", launchStub, map[string]string{"TMPDIR": tmp}, tc.args...)
+			if got != tc.want {
+				t.Fatalf("opencode started with\n%s\nwant\n%s", got, tc.want)
+			}
+		})
+	}
+	// The launcher decides from its own arguments, not from a launch directory
+	// it inherited: a resume started inside a prompted launch's opencode hands
+	// no prompt on, and names no plugin of its own. (The config layers it
+	// inherits still name the outer launch's plugin, which then has no prompt
+	// to take: TestLaunchPluginSubmitsOnceTheModelIsKnown.)
+	inherited := t.TempDir()
+	got := runWrapper(t, "", launchStub,
+		map[string]string{"TMPDIR": t.TempDir(), "DISCOBOX_OPENCODE_LAUNCH": inherited}, harness.ResumeFlag)
+	if strings.Contains(got, launchPlugin) {
+		t.Fatalf("a resume with an inherited launch directory named the launch plugin:\n%s", got)
+	}
+	if entries, err := os.ReadDir(inherited); err != nil || len(entries) != 0 {
+		t.Fatalf("a resume wrote into the launch directory it inherited: %v %v", entries, err)
+	}
+}
+
+// The launcher adds to the inline config layers the box's environment already
+// holds, a user's own or an outer launch's, and never replaces them: what it
+// says goes on top, and the launch plugin is named once however many
+// launches deep.
+func TestLaunchAddsToTheInheritedConfigLayers(t *testing.T) {
+	stub := `printf 'config=%s\ncli=%s' "${OPENCODE_CONFIG_CONTENT-}" "${OPENCODE_CLI_CONFIG_CONTENT-}"`
+	for _, tc := range []struct {
+		name    string
+		setting string
+		config  string
+		cli     string
+		args    []string
+		want    string
+	}{
+		{
+			name:   "a prompted launch keeps the user's layers",
+			config: `{"model":"a/b"}`, cli: `{"theme":"x","plugins":["/u/p"]}`,
+			args: []string{"fix", "it"},
+			want: `config={"model":"a/b","plugins":["` + launchPlugin + `"]}` + "\n" +
+				`cli={"theme":"x","plugins":["/u/p","` + launchPlugin + `"]}`,
+		},
+		{
+			name:   "a launch inside a prompted one names the plugin once",
+			config: `{"plugins":["` + launchPlugin + `"]}`, cli: `{"plugins":["` + launchPlugin + `"]}`,
+			args: []string{"fix", "it"},
+			want: `config={"plugins":["` + launchPlugin + `"]}` + "\n" + `cli={"plugins":["` + launchPlugin + `"]}`,
+		},
+		{
+			name:   "an unprompted launch with nothing to say passes the layers on as they are",
+			config: `{"model":"a/b"}`, cli: `{"theme":"x"}`,
+			want: `config={"model":"a/b"}` + "\n" + `cli={"theme":"x"}`,
+		},
+		{
+			name:    "web search off is added to the user's layer",
+			setting: `{"webSearch": false}`,
+			config:  `{"model":"a/b"}`,
+			want:    `config={"model":"a/b","permission":{"websearch":"deny"}}` + "\n" + `cli=`,
+		},
+		{
+			name:    "a permission the deny cannot go into is replaced",
+			setting: `{"webSearch": false}`,
+			config:  `{"permission":"allow"}`,
+			want:    `config={"permission":{"websearch":"deny"}}` + "\n" + `cli=`,
+		},
+		{
+			name:   "plugins the plugin cannot join are replaced",
+			config: `{"plugins":"x"}`, cli: `{"plugins":7}`,
+			args: []string{"fix", "it"},
+			want: `config={"plugins":["` + launchPlugin + `"]}` + "\n" + `cli={"plugins":["` + launchPlugin + `"]}`,
+		},
+		{
+			name:    "a field replaced for one edit keeps the other edits and fields",
+			setting: `{"webSearch": false}`,
+			config:  `{"model":"a/b","plugins":"x"}`,
+			args:    []string{"fix", "it"},
+			want: `config={"model":"a/b","plugins":["` + launchPlugin + `"],"permission":{"websearch":"deny"}}` + "\n" +
+				`cli={"plugins":["` + launchPlugin + `"]}`,
+		},
+		{
+			name:    "a layer opencode could not read is replaced",
+			setting: `{"webSearch": false}`,
+			config:  `not json`,
+			want:    `config={"permission":{"websearch":"deny"}}` + "\n" + `cli=`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			extra := map[string]string{"TMPDIR": t.TempDir(), "OPENCODE_CONFIG_CONTENT": tc.config}
+			if tc.cli != "" {
+				extra["OPENCODE_CLI_CONFIG_CONTENT"] = tc.cli
+			}
+			if got := runWrapper(t, tc.setting, stub, extra, tc.args...); got != tc.want {
+				t.Fatalf("opencode started with\n%s\nwant\n%s", got, tc.want)
 			}
 		})
 	}
@@ -509,7 +618,7 @@ func runWrapperIn(t *testing.T, files map[string]string, stub string, extra map[
 	}
 	box.Stub(t, "opencode", "#!/bin/sh\n"+storeStub+stub+"\n")
 	for key, value := range extra {
-		box.Env(key + "=" + value)
+		box.Env(key + "=" + strings.ReplaceAll(value, launchPlugin, box.Path(launchPlugin)))
 	}
 	cmd := box.Command(t, box.Launcher, args...)
 	// What a caller's own stdin holds, which opencode must never read as
@@ -519,7 +628,7 @@ func runWrapperIn(t *testing.T, files map[string]string, stub string, extra map[
 	if err != nil {
 		t.Fatalf("launch: %v", err)
 	}
-	return strings.TrimSpace(string(out))
+	return strings.ReplaceAll(strings.TrimSpace(string(out)), box.Path(launchPlugin), launchPlugin)
 }
 
 // pluginSet reads one `const NAME = new Set([...])` out of the plugin source.
@@ -829,11 +938,146 @@ func TestLaunchStopsWhenPreparationFails(t *testing.T) {
 // leaves the setting at opencode's default, and the launch goes on.
 func TestLaunchStartsWithAMalformedSettingsFile(t *testing.T) {
 	harnesstest.RequireNode(t)
-	box := harnesstest.Stage(t, ".").Install(t, nil)
-	box.Stub(t, "opencode", harnesstest.ArgvStub)
-	box.Write(t, ".config/discobox/opencode-harness.json", "{not json")
-	got := box.Argv(t, "fix", "it")
-	if !slices.Contains(got, "--prompt=fix it") {
-		t.Fatalf("opencode argv = %#v, want it started with the prompt", got)
+	got := runWrapper(t, "{not json", launchStub, map[string]string{"TMPDIR": t.TempDir()}, "fix", "it")
+	if !strings.Contains(got, "\nprompt=fix it\n") {
+		t.Fatalf("opencode launch = %q, want it started with the prompt", got)
+	}
+}
+
+func TestTheFeatureInstallsTheLaunchPluginTheLauncherNames(t *testing.T) {
+	staged := harnesstest.Stage(t, ".")
+	for _, file := range []string{"server.js", "tui.js", "package.json"} {
+		if got, want := staged.Installs("assets/launch-plugin/"+file), launchPlugin+"/"+file; got != want {
+			t.Errorf("the feature installs launch-plugin/%s at %q, want %q", file, got, want)
+		}
+	}
+}
+
+// launchPluginRun is what testdata/launch-plugin-driver.mjs reports of each
+// scenario it drives the launch plugin through.
+type launchPluginRun struct {
+	ServerMarksReady struct {
+		SubscribedTypes         []string `json:"subscribedTypes"`
+		ReadyBeforeModelUpdated bool     `json:"readyBeforeModelUpdated"`
+		ReadyAfter              bool     `json:"readyAfter"`
+	} `json:"serverMarksReady"`
+	ServerIdle []bool `json:"serverIdle"`
+	TUISubmits struct {
+		PromptTaken      bool              `json:"promptTaken"`
+		CallsBeforeReady int               `json:"callsBeforeReady"`
+		Calls            []json.RawMessage `json:"calls"`
+		DirRemoved       bool              `json:"dirRemoved"`
+	} `json:"tuiSubmits"`
+	TUITakesThePromptOnce []json.RawMessage `json:"tuiTakesThePromptOnce"`
+	TUIAwayFromHome       []json.RawMessage `json:"tuiAwayFromHome"`
+	TUIFailure            struct {
+		Title   string `json:"title"`
+		Message string `json:"message"`
+		Kept    any    `json:"kept"`
+	} `json:"tuiFailure"`
+	TUIIdle               []json.RawMessage `json:"tuiIdle"`
+	TUISentThenToastFails struct {
+		Alerted    bool `json:"alerted"`
+		DirRemoved bool `json:"dirRemoved"`
+	} `json:"tuiSentThenToastFails"`
+}
+
+func runLaunchPluginDriver(t *testing.T) launchPluginRun {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the harness image's plugin runs on Linux")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not on PATH; the launch plugin's behavior is not exercised")
+	}
+	cmd := exec.CommandContext(t.Context(), node, filepath.Join("testdata", "launch-plugin-driver.mjs"))
+	cmd.Env = append(os.Environ(), "TMPDIR="+t.TempDir())
+	out, err := cmd.Output()
+	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			t.Fatalf("run launch plugin driver: %v: %s", err, exit.Stderr)
+		}
+		t.Fatalf("run launch plugin driver: %v", err)
+	}
+	var run launchPluginRun
+	if err := json.Unmarshal(out, &run); err != nil {
+		t.Fatalf("parse driver output %q: %v", out, err)
+	}
+	return run
+}
+
+func compactJSON(t *testing.T, calls []json.RawMessage) []string {
+	t.Helper()
+	out := make([]string, 0, len(calls))
+	for _, call := range calls {
+		var buf bytes.Buffer
+		if err := json.Compact(&buf, call); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, buf.String())
+	}
+	return out
+}
+
+// The launch prompt is submitted once opencode's model registry has loaded,
+// on the model the TUI chooses from it, and the TUI says which: what opencode
+// 2.4's own --prompt does not do (launch-plugin/tui.js).
+func TestLaunchPluginSubmitsOnceTheModelIsKnown(t *testing.T) {
+	run := runLaunchPluginDriver(t)
+
+	server := run.ServerMarksReady
+	if !slices.Equal(server.SubscribedTypes, []string{"model.updated"}) || server.ReadyBeforeModelUpdated || !server.ReadyAfter {
+		t.Errorf("server half: subscribed to %v, ready before model.updated %v, ready after %v; want ready at model.updated and not before",
+			server.SubscribedTypes, server.ReadyBeforeModelUpdated, server.ReadyAfter)
+	}
+	if !slices.Equal(run.ServerIdle, []bool{false, false}) {
+		t.Errorf("server half subscribed with no launch directory, or a removed one: %v", run.ServerIdle)
+	}
+
+	tui := run.TUISubmits
+	if !tui.PromptTaken || tui.CallsBeforeReady != 0 || !tui.DirRemoved {
+		t.Errorf("TUI half: prompt taken %v, calls before the registry loaded %d, directory removed %v",
+			tui.PromptTaken, tui.CallsBeforeReady, tui.DirRemoved)
+	}
+	// The sync comes before the choice: read before it, the TUI's choice is
+	// still its fallback, the free model the prompt went to without this.
+	want := []string{
+		`["invalidate"]`,
+		`["sync"]`,
+		`["sync.agent"]`,
+		`["sync.provider"]`,
+		`["sync.model"]`,
+		`["create",{"model":{"providerID":"fakeprov","id":"fake-model"}}]`,
+		`["navigate",{"type":"session","sessionID":"ses_launch"}]`,
+		`["prompt",{"sessionID":"ses_launch","text":"-x fix the failing tests","delivery":"steer"}]`,
+		`["toast",{"title":"Discobox","message":"Sent the prompt to fakeprov/fake-model","variant":"info","duration":10000}]`,
+	}
+	if got := compactJSON(t, tui.Calls); !slices.Equal(got, want) {
+		t.Errorf("TUI half called\n got %v\nwant %v", got, want)
+	}
+	if len(run.TUITakesThePromptOnce) != 0 {
+		t.Errorf("a second load sent the prompt again: %v", compactJSON(t, run.TUITakesThePromptOnce))
+	}
+	if got := compactJSON(t, run.TUIAwayFromHome); !slices.Equal(got, []string{
+		`["toast",{"title":"Discobox","message":"Sent the prompt to fakeprov/fake-model","variant":"info","duration":10000,"sessionID":"ses_launch"}]`,
+	}) {
+		t.Errorf("away from the home screen: %v, want no navigation and a toast that offers the session", got)
+	}
+	// A failed submit is said, and the prompt survives it: shown until
+	// dismissed, and still on disk.
+	if f := run.TUIFailure; f.Title != "Discobox: could not send the prompt" ||
+		f.Message != "no route to the model\n\nThe prompt, also kept in <kept>:\n\nhello" || f.Kept != "hello" {
+		t.Errorf("a failed submit: %+v, want it said with the prompt, and the prompt kept", f)
+	}
+	// Once sent, a failure after it is not a failed submit: the dialog would
+	// have the user send the prompt twice.
+	if f := run.TUISentThenToastFails; f.Alerted || !f.DirRemoved {
+		t.Errorf("a toast failing after the prompt was sent: alerted %v, directory removed %v; want no dialog and the directory gone",
+			f.Alerted, f.DirRemoved)
+	}
+	if len(run.TUIIdle) != 0 {
+		t.Errorf("TUI half acted with no launch directory: %v", compactJSON(t, run.TUIIdle))
 	}
 }

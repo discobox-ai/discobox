@@ -7,7 +7,8 @@
   "harness": {
     "id": "opencode",
     "name": "OpenCode",
-    "description": "OpenCode coding harness, with any provider it includes.",
+    "description": "An open-source coding agent that works with any model provider.",
+    "homepage": "https://opencode.ai",
     "runCommand": [
       "discobox-harness-run",
       "opencode"
@@ -500,10 +501,10 @@
         {
           "path": ".local/state/opencode/model.json",
           "format": "json",
-          "createOnly": true,
           "exclude": [
             "recent"
-          ]
+          ],
+          "createOnly": true
         },
         {
           "path": ".config/discobox/opencode-harness.json",
@@ -513,31 +514,31 @@
           ]
         }
       ],
-      "credentialFiles": [
-        ".config/discobox/opencode-credentials.json"
-      ],
       "credentialSettings": [
         {
           "path": ".config/discobox/opencode-credentials.json",
           "format": "json",
           "fields": {
+            "*.active": "boolean",
             "*.id": "string",
             "*.integrationID": "string",
-            "*.active": "boolean",
             "*.label": "string",
-            "*.value.type": "string",
-            "*.value.key": "secret",
             "*.value.access": "secret-or-placeholder",
-            "*.value.refresh": "secret-or-placeholder",
-            "*.value.expires": "number",
             "*.value.accountId": "string",
             "*.value.email": "string",
-            "*.value.projectId": "string",
-            "*.value.methodID": "string",
+            "*.value.expires": "number",
+            "*.value.key": "secret",
             "*.value.metadata.accountID": "string",
-            "*.value.metadata.email": "string"
+            "*.value.metadata.email": "string",
+            "*.value.methodID": "string",
+            "*.value.projectId": "string",
+            "*.value.refresh": "secret-or-placeholder",
+            "*.value.type": "string"
           }
         }
+      ],
+      "credentialFiles": [
+        ".config/discobox/opencode-credentials.json"
       ]
     },
     "hooks": {

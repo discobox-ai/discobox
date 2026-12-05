@@ -3,13 +3,13 @@
   "id": "shell",
   "bundle": "discobox-harness-shell",
   "name": "Shell",
-  "description": "An interactive login shell, with no coding harness on top.",
+  "description": "A login shell, with no coding agent on top.",
   "platformAPIVersion": "discobox.ai/platform/v1",
   "install": {
     "none": "The harness is the login shell the platform already ships."
   },
   "launch": {
-    "none": "The reserved shell slug withholds the harness-run convention: a command typed into this terminal would be a second shell inside the first (ADR 0086 \u00a73)."
+    "none": "The reserved shell slug withholds the harness-run convention: a command typed into this terminal would be a second shell inside the first (ADR 0086 §3)."
   },
   "environment": {},
   "settings": {},

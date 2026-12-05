@@ -17,7 +17,8 @@ harness in every mechanism that touches it, ADR 0043, ADR 0086 §3); and there
 is no agent to trust a folder, remember anything, sign in, publish hooks or
 save anything back: it collects no credentials and declares no destination
 policy. Its env and volumes are the platform's layer, and its label names no
-identity beyond its reserved slug and the platform API version it runs on.
+identity beyond its reserved slug, the platform API version it runs on and
+the description shown to a person choosing a harness.
 
 Its bundle is its label alone, built by `harness/Dockerfile`'s `label` stage:
 no feature, and so no layer and no `agent.conf`, which is what the shell's

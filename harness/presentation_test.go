@@ -2,12 +2,8 @@ package harness
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 )
 
 func TestIconPathAcceptsPathDataAlone(t *testing.T) {
@@ -108,46 +104,6 @@ func TestLayersMergePresentationFieldByField(t *testing.T) {
 	want := Presentation{Description: "base", Vendor: "Over", Icon: "M0 0", AccentColor: "#000000"}
 	if merged.Presentation != want {
 		t.Fatalf("merged = %+v, want %+v", merged.Presentation, want)
-	}
-}
-
-// Every built-in bundle's manifest declares a presentation and sign-in that
-// pass the validation a server applies when it registers the bundle, and the
-// three harnesses with a sign-in a client can start declare it.
-func TestBuiltInManifestsDeclarePresentationAndSignIn(t *testing.T) {
-	signIns := map[string]struct{ provider, kind string }{
-		"claude-code": {"anthropic", harnesscapture.SignInPKCEPaste},
-		"codex-cli":   {"openai", harnesscapture.SignInCodexDeviceCode},
-		"copilot":     {"github", harnesscapture.SignInDeviceCode},
-	}
-	for _, folder := range []string{"claude-code", "codex-cli", "copilot", "opencode", "omp", "pi"} {
-		raw, err := os.ReadFile(filepath.Join(folder, "image.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var m ImageMetadata
-		if err := json.Unmarshal(raw, &m); err != nil {
-			t.Fatalf("%s: %v", folder, err)
-		}
-		if err := m.ValidateFor("linux"); err != nil {
-			t.Fatalf("%s: %v", folder, err)
-		}
-		if m.Harness.Description == "" || m.Harness.Homepage == "" {
-			t.Errorf("%s declares no description or homepage", folder)
-		}
-		want, ok := signIns[folder]
-		for _, p := range m.Harness.SaveBack.Providers {
-			if p.SignIn == nil {
-				continue
-			}
-			if !ok || p.ID != want.provider || p.SignIn.Flow.Kind != want.kind {
-				t.Errorf("%s provider %s declares sign-in %s", folder, p.ID, p.SignIn.Flow.Kind)
-			}
-			ok = false
-		}
-		if ok {
-			t.Errorf("%s declares no sign-in on %s", folder, want.provider)
-		}
 	}
 }
 

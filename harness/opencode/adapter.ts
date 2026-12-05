@@ -8,6 +8,7 @@
 // commands; never SQL.
 
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 
 import type {
@@ -392,6 +393,25 @@ function importDelivered(ctx: PrepareContext): void {
   fs.writeFileSync(synced, wanted)
 }
 
+// OpenCode accepts inline layers as JSON objects. Keep fields the launcher
+// does not own, repairing just the shape a launch edit needs.
+function configObject(raw: unknown): Record<string, unknown> {
+  try {
+    const value = typeof raw === 'string' ? JSON.parse(raw) : raw
+    if (value && typeof value === 'object' && !Array.isArray(value)) return value
+  } catch {}
+  return {}
+}
+
+const launchPlugin = '/usr/local/libexec/discobox/opencode-launch-plugin'
+
+function withLaunchPlugin(raw: string | undefined): string {
+  const config = configObject(raw)
+  const plugins = Array.isArray(config.plugins) ? config.plugins : []
+  config.plugins = [...plugins.filter((plugin) => plugin !== launchPlugin), launchPlugin]
+  return JSON.stringify(config)
+}
+
 export default {
   credentials: {
     logins: (doc) =>
@@ -447,9 +467,32 @@ export default {
     // every provider by default, so only "off" needs saying, and a
     // permission rule denying the tool is what removes it from what the
     // model is offered.
-    fromSettings: (settings): Record<string, string> =>
-      settings && settings.webSearch === false
-        ? { OPENCODE_CONFIG_CONTENT: '{"permission":{"websearch":"deny"}}' }
-        : {},
+    fromSettings(settings): Record<string, string> {
+      if (settings?.webSearch !== false) return {}
+      const config = configObject(process.env.OPENCODE_CONFIG_CONTENT)
+      config.permission = { ...configObject(config.permission), websearch: 'deny' }
+      return { OPENCODE_CONFIG_CONTENT: JSON.stringify(config) }
+    },
+  },
+
+  // The TUI's --prompt submits before the project model is known. Give
+  // the launch plugin a private prompt file and let it wait for the model.
+  prompt: {
+    prepare(text) {
+      const config = withLaunchPlugin(process.env.OPENCODE_CONFIG_CONTENT)
+      const cli = withLaunchPlugin(process.env.OPENCODE_CLI_CONFIG_CONTENT)
+      const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'discobox-opencode-launch.'))
+      try {
+        fs.writeFileSync(path.join(directory, 'prompt'), text, { mode: 0o600 })
+      } catch (error) {
+        fs.rmSync(directory, { recursive: true, force: true })
+        throw error
+      }
+      return {
+        DISCOBOX_OPENCODE_LAUNCH: directory,
+        OPENCODE_CONFIG_CONTENT: config,
+        OPENCODE_CLI_CONFIG_CONTENT: cli,
+      }
+    },
   },
 } satisfies Adapter
