@@ -52,7 +52,13 @@ func (h *handler) attachTCPTunnelHTTP(w http.ResponseWriter, r *http.Request) {
 		h.attachStream(w, r, nil, fmt.Errorf("dial %s: %w", address, err), "tcp", address)
 		return
 	}
-	h.attachStream(w, r, conn.(*net.TCPConn), nil, "tcp", address)
+	target, ok := conn.(*net.TCPConn)
+	if !ok {
+		_ = conn.Close()
+		h.attachStream(w, r, nil, fmt.Errorf("tcp dial returned %T", conn), "tcp", address)
+		return
+	}
+	h.attachStream(w, r, target, nil, "tcp", address)
 }
 
 func (h *handler) attachUnixTunnelHTTP(w http.ResponseWriter, r *http.Request) {

@@ -93,7 +93,7 @@ func TestAttachUnixTunnelAuthorizationAndPath(t *testing.T) {
 		{"missing socket", "sandbox-1", ScopeUnixConnect, "?path=" + url.QueryEscape(filepath.Join(t.TempDir(), "missing.sock")), http.StatusBadGateway},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/projects/project-1/sandboxes/sandbox-1/unix/attach"+tc.query, nil)
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/api/projects/project-1/sandboxes/sandbox-1/unix/attach"+tc.query, nil)
 			req.Header.Set("Authorization", "Bearer "+signToken("project-1", tc.sandbox, "worker-1", tc.scope))
 			resp := httptest.NewRecorder()
 			router.ServeHTTP(resp, req)
@@ -109,7 +109,7 @@ func TestAttachUnixTunnelAuthorizationAndPath(t *testing.T) {
 // frames, and CloseInput half-closes the TCP conn (ADR 0024 §4) rather than
 // fully closing it.
 func TestPumpTCPToFramesRoundTrip(t *testing.T) {
-	ln, err := new(net.ListenConfig).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	ln, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -138,8 +138,7 @@ func TestPumpTCPToFramesRoundTrip(t *testing.T) {
 		_, _ = conn.Write([]byte("after-close"))
 	}()
 
-	var dialer net.Dialer
-	tcpConn, err := dialer.DialContext(context.Background(), "tcp", ln.Addr().String())
+	tcpConn, err := net.DialTCP("tcp", nil, ln.Addr().(*net.TCPAddr))
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -148,7 +147,7 @@ func TestPumpTCPToFramesRoundTrip(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		pumpStreamToFrames(tcpConn.(*net.TCPConn), wsSide)
+		pumpStreamToFrames(tcpConn, wsSide)
 	}()
 
 	// Input -> TCP -> Stdout frame back.
