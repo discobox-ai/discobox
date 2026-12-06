@@ -213,6 +213,62 @@ export default {
           (context.knownSentinels?.ANTHROPIC_API_KEY || []).includes(state.primaryApiKey))
       )
         state.primaryApiKey = key
+      // A bound OAuth token with no credential document has nowhere to be read
+      // from: the variable is file-delivered, so never exported. Give it the file
+      // a document would, carrying the scopes and plan its credential was
+      // recorded with (ADR 26-12-03-730). Claude Code takes a file-read token for
+      // inference only with scopes beside it; a setup token's are exactly
+      // user:inference, the default when none were recorded. The file is written
+      // when absent, when it holds a known old alias of the binding, or when it is
+      // still the file launch preparation last wrote. A delivered document or a newer local
+      // login is kept.
+      const oauth = context.sentinels?.CLAUDE_CODE_OAUTH_TOKEN
+      const credentials = '.claude/.credentials.json',
+        written = '.config/discobox/claude-code-credentials.sha256'
+      let rendered: string | undefined
+      if (oauth) {
+        let current, mine
+        try {
+          current = ctx.read(credentials)
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+        }
+        try {
+          mine = ctx.read(written).trim()
+        } catch (e) {
+          if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+        }
+        let replace = current === undefined || ctx.hash(current) === mine
+        if (current !== undefined && !replace) {
+          const login = JSON.parse(current)
+          if (!login || typeof login !== 'object' || Array.isArray(login))
+            throw Error('invalid local credentials')
+          replace = (context.knownSentinels?.CLAUDE_CODE_OAUTH_TOKEN || []).includes(
+            login.claudeAiOauth?.accessToken,
+          )
+        }
+        if (replace) {
+          const recorded = context.metadata?.CLAUDE_CODE_OAUTH_TOKEN || {}
+          const content = ctx.json(
+            ctx.resolveReferences(
+              JSON.parse(
+                credentialsFile({
+                  scopes:
+                    Array.isArray(recorded.scopes) && recorded.scopes.length
+                      ? recorded.scopes
+                      : ['user:inference'],
+                  subscriptionType:
+                    typeof recorded.subscriptionType === 'string' && recorded.subscriptionType
+                      ? recorded.subscriptionType
+                      : undefined,
+                }).content,
+              ),
+              { CLAUDE_CODE_OAUTH_TOKEN: oauth },
+            ),
+          )
+          if (content !== current) rendered = content
+        }
+      }
       state.hasCompletedOnboarding = true
       state.hasSeenAutoDefaultNudge = true
       state.projects ||= {}
@@ -221,6 +277,10 @@ export default {
         hasTrustDialogAccepted: true,
       }
       ctx.atomic(LOCAL_STATE, ctx.json(state))
+      if (rendered !== undefined) {
+        ctx.atomic(credentials, rendered)
+        ctx.atomic(written, ctx.hash(rendered) + '\n')
+      }
     },
   },
 } satisfies Adapter

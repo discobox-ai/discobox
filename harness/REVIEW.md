@@ -46,7 +46,7 @@ These apply to every harness; a harness's own pitfalls are in its
   was never sent. Check the vendor CLI's no-session behaviour when adding or
   changing a harness's resume, and record it in that harness's own
   `harness/<id>/DESIGN.md`, as each built-in's is.
-- A credential file a launcher writes itself (Claude Code's `init` for a
+- A credential file a launcher writes itself (Claude Code's launch preparation for a
   bound `CLAUDE_CODE_OAUTH_TOKEN`, ADR 26-12-03-730) is not a delivered
   document. The agent's restore loop never repairs it, and the installer
   skips a path where a file already exists. So a launcher-written file with

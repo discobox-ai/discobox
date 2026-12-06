@@ -165,13 +165,13 @@ so Claude Code never tries to rotate a sentinel.
   `claude setup-token` token, or any token bound by hand) logs in from the
   same sentinel context
   ([ADR 26-12-03-730](../../docs/adr/26-12-03-730-a-bound-credential-carries-its-scopes-and-plan-into-the-sandbox-beside-its-sentinel.md)).
-  `init` writes `.claude/.credentials.json` as a document would, with the
+  The adapter writes `.claude/.credentials.json` as a document would, with the
   current sentinel as `accessToken` and the binding's recorded `scopes` and
   `subscriptionType` from the context's `metadata`. With none recorded it
   writes `scopes: ["user:inference"]`, a setup token's fixed scope: Claude
   Code takes a file-read token for inference only with scopes beside it. It
   writes when the file is absent, holds a known old alias, or is still the
-  file `init` last wrote (its digest in
+  file the adapter last wrote (its digest in
   `.config/discobox/claude-code-credentials.sha256`), so metadata that
   arrives after the first launch reaches the next one. A delivered document
   or a newer local login is kept. Capture sees the file as `keep`, never as a
