@@ -77,7 +77,24 @@ func TestAModelResponseOnADeclaredRouteIsCounted(t *testing.T) {
 		_ = resp.Body.Close()
 	}
 	send("sandbox-1")
-	taskSince := time.Now().UTC()
+	// The audit timestamp is captured when the proxy finalizes the response.
+	// Wait for the row and a strictly later clock tick before marking the task.
+	var taskSince time.Time
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		rows, err := server.ClientHTTPAudit(ctx, "sandbox-1", AuditQuery{})
+		if err != nil {
+			t.Fatalf("read the first audit exchange: %v", err)
+		}
+		taskSince = time.Now().UTC()
+		if len(rows) == 1 && taskSince.After(rows[0].CreatedAt) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("first audit exchange did not precede the task cutoff %v: %+v", taskSince, rows)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	send("sandbox-1")
 	send("sandbox-2")
 
@@ -89,7 +106,7 @@ func TestAModelResponseOnADeclaredRouteIsCounted(t *testing.T) {
 	}
 	reader := NewControlClient(control.URL, key, "", "", nil)
 	var usage AuditUsage
-	deadline := time.Now().Add(10 * time.Second)
+	deadline = time.Now().Add(10 * time.Second)
 	for {
 		if usage, err = reader.Usage(ctx, "sandbox-1", taskSince); err != nil {
 			t.Fatalf("Usage() error = %v", err)
