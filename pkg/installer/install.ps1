@@ -505,15 +505,7 @@ function Install-Discobox {
         }
 
         $dir = $InstallDir
-        if (-not $dir) {
-            if ($platform.OS -eq 'windows') {
-                $dir = Join-Path $env:LOCALAPPDATA 'Programs\Discobox'
-            } elseif ("$(& id -u)" -eq '0') {
-                $dir = '/usr/local/bin'
-            } else {
-                $dir = Join-Path $HOME '.local/bin'
-            }
-        }
+        if (-not $dir) { $dir = Join-Path $env:LOCALAPPDATA 'Programs\Discobox' }
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
         $dir = (Resolve-Path -LiteralPath $dir).ProviderPath
         $name = "discobox$($platform.Exe)"
@@ -522,8 +514,7 @@ function Install-Discobox {
         # fails part way never leaves half a binary where discobox should be.
         $staged = Join-Path $dir ".$name.new"
         Copy-Item -LiteralPath $downloaded -Destination $staged -Force
-        if ($platform.OS -ne 'windows') { & chmod 755 $staged }
-        if ($platform.OS -eq 'windows' -and (Test-Path -LiteralPath $dest)) {
+        if (Test-Path -LiteralPath $dest) {
             # Windows will not overwrite an executable that is running, but it
             # will rename one.
             $old = "$dest.old"
@@ -567,9 +558,8 @@ function Install-Discobox {
             Write-Host "  $dest admin server manifest   show exactly what that fetches"
         }
 
-        $separator = [IO.Path]::PathSeparator
-        if (@($env:PATH -split $separator) -notcontains $dir) {
-            if ($platform.OS -eq 'windows' -and -not $NoModifyPath) {
+        if (@($env:PATH -split ';') -notcontains $dir) {
+            if (-not $NoModifyPath) {
                 Add-DiscoboxPath $dir
             } else {
                 Write-DiscoboxWarn "$dir is not on your PATH; add it to use discobox by name"
@@ -619,6 +609,33 @@ function Install-Discobox {
         else { $target = Resolve-DiscoboxChannel 'stable' }
 
         if ($target -eq $release) {
+            if ($platform.OS -ne 'windows') {
+                $script = Join-Path $tmp 'install.sh'
+                if (-not (Get-DiscoboxFile $release 'install.sh' $script '')) {
+                    throw "could not download install.sh for $release"
+                }
+                $shellArgs = @($script, '--version', $release)
+                if ($InstallDir) { $shellArgs += @('--dir', $InstallDir) }
+                if ($Stage) { $shellArgs += '--stage' }
+                $previousNoModify = $env:DISCOBOX_NO_MODIFY_PATH
+                $previousDelegated = $env:DISCOBOX_INSTALL_DELEGATED
+                $previousLibraryPath = $env:LD_LIBRARY_PATH
+                try {
+                    # Packaged PowerShell can supply its own Linux shared
+                    # libraries. The shell installer runs host tools and a
+                    # host binary, which need the host's dynamic loader.
+                    if ($IsLinux) { Remove-Item Env:\LD_LIBRARY_PATH -ErrorAction SilentlyContinue }
+                    if ($NoModifyPath) { $env:DISCOBOX_NO_MODIFY_PATH = '1' }
+                    $env:DISCOBOX_INSTALL_DELEGATED = $release
+                    & sh @shellArgs
+                    if ($LASTEXITCODE -ne 0) { throw "install.sh failed for $release" }
+                } finally {
+                    $env:DISCOBOX_NO_MODIFY_PATH = $previousNoModify
+                    $env:DISCOBOX_INSTALL_DELEGATED = $previousDelegated
+                    if ($IsLinux) { $env:LD_LIBRARY_PATH = $previousLibraryPath }
+                }
+                return
+            }
             Install-DiscoboxRelease
             return
         }

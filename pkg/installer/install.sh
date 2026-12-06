@@ -81,7 +81,7 @@ Usage: install.sh [--channel CHANNEL | --version VERSION] [--dir DIR]
                              fourteen days
   --version VERSION  one release, such as v0.7.1
   --dir DIR          where to put the discobox command
-                     (default: /usr/local/bin as root, ~/.local/bin otherwise)
+                     (default: /usr/local/bin as root, ~/.local/bin if on PATH)
   --stage            download the server too, rather than on first use
 
 With neither --channel nor --version it installs the release this copy of the
@@ -89,7 +89,8 @@ script came with: stable from discobox.ai, edge from edge.discobox.ai, main
 from main.discobox.ai.
 
 Each option can also be set in the environment as DISCOBOX_CHANNEL,
-DISCOBOX_VERSION, DISCOBOX_INSTALL_DIR, or DISCOBOX_INSTALL_STAGE. A flag beats
+DISCOBOX_VERSION, DISCOBOX_INSTALL_DIR, DISCOBOX_INSTALL_STAGE, or
+DISCOBOX_NO_MODIFY_PATH. A flag beats
 the environment, and a version beats a channel.
 USAGE
 }
@@ -302,7 +303,8 @@ main() {
 	platform
 
 	tmp=$(mktemp -d)
-	trap 'rm -rf "$tmp"' EXIT
+	bootstrap=
+	trap 'rm -rf "$tmp"; if [ -n "$bootstrap" ]; then rm -rf "$bootstrap"; fi' EXIT
 	trap 'exit 1' HUP INT TERM
 
 	if [ -n "$version" ]; then
@@ -588,16 +590,6 @@ server_note() {
 	say "  $dir/discobox admin server manifest   show exactly what that fetches"
 }
 
-# stage_server does that download here, for --stage. The install itself has
-# already succeeded, so a failure says so rather than reading as a broken
-# install, but it is still a failure, because it is what was asked for.
-stage_server() {
-	step "staging the server discobox $release runs"
-	if ! "$dir/discobox" admin server stage </dev/null >&2; then
-		die "discobox $release is installed at $dir/discobox, but staging its server failed. Run '$dir/discobox admin server stage' to try again."
-	fi
-}
-
 # platform sets os and arch to the release's names for this machine, refusing
 # one no release can run on.
 platform() {
@@ -630,6 +622,49 @@ platform() {
 	fi
 }
 
+# The bootstrap must execute on the install filesystem, even if TMPDIR is
+# mounted noexec. Check the resolved root and its ancestors before copying an
+# executable there. Sticky shared ancestors such as /tmp cannot replace an
+# entry owned by a different account.
+prepare_bootstrap() {
+	installer_uid=$(id -u)
+	if [ "$installer_uid" = 0 ]; then
+		install_root=/usr/local/lib/discobox
+	else
+		install_root=${HOME:?}/.local/share/discobox
+	fi
+	mkdir -p "$install_root" || die "cannot create $install_root"
+	[ ! -L "$install_root" ] || die "$install_root is a symlink"
+	install_root=$(cd -P "$install_root" && pwd -P) || die "cannot resolve install directory"
+	check_dir=$install_root
+	while :; do
+		# POSIX long listings with numeric IDs print mode, links, uid, gid,
+		# and then size, time and pathname. Only mode and uid are needed.
+		listing=$(LC_ALL=C ls -ldn "$check_dir") || die "cannot inspect $check_dir"
+		set -f
+		# shellcheck disable=SC2086 # split the fixed fields in the listing
+		set -- $listing
+		set +f
+		[ "$3" = "$installer_uid" ] || {
+			[ "$3" = 0 ] && [ "$check_dir" != "$install_root" ]
+		} || die "$check_dir is owned by another account"
+		case $1 in
+			?????w* | ????????w*)
+				case $1 in
+					?????????t* | ?????????T*)
+						[ "$check_dir" != "$install_root" ] || die "$check_dir is shared"
+						;;
+					*) die "$check_dir is writable by another account" ;;
+				esac
+				;;
+		esac
+		[ "$check_dir" != / ] || break
+		check_dir=${check_dir%/*}
+		check_dir=${check_dir:-/}
+	done
+	bootstrap=$(mktemp -d "$install_root/.cli-bootstrap.$$.XXXXXXXX") || die "cannot stage Discobox in $install_root"
+}
+
 install_release() {
 	asset=discobox-$os-$arch
 	expected=$(printf '%s\n' "$assets" | awk -v asset="$asset" '$3 == asset { print $1 }')
@@ -647,43 +682,17 @@ install_release() {
 	step "downloading discobox $release for $os/$arch ($size)"
 	fetch "$release" "$asset" "$tmp/discobox" "$expected" progress ||
 		die "could not download $asset for $release from any source with the SHA-256 it was released with"
-	chmod 755 "$tmp/discobox"
+	prepare_bootstrap
+	cp "$tmp/discobox" "$bootstrap/discobox" || die "cannot stage the downloaded command"
+	[ "$(sha256 "$bootstrap/discobox")" = "$expected" ] || die "the staged command failed its SHA-256 check"
+	chmod 755 "$bootstrap/discobox"
 
-	if [ -z "$dir" ]; then
-		if [ "$(id -u)" = 0 ]; then dir=/usr/local/bin; else dir=${HOME:?}/.local/bin; fi
-	fi
-	mkdir -p "$dir" 2>/dev/null || die "cannot create $dir; choose another directory with --dir"
-	# Copied in beside the destination and renamed over it, so the swap is
-	# atomic and a discobox that is running keeps the file it started from.
-	staged=$dir/.discobox.$$
-	cp "$tmp/discobox" "$staged" 2>/dev/null || die "cannot write to $dir; choose another directory with --dir"
-	mv -f "$staged" "$dir/discobox"
-
-	out=$("$dir/discobox" version --client </dev/null 2>&1) || die "installed $dir/discobox, but it does not run: $out"
-	case $out in
-		*"$release"*) ;;
-		*) die "installed $dir/discobox, but it says it is '$out' rather than $release" ;;
-	esac
+	dir=$("$bootstrap/discobox" __install-release "$release" "$expected" "$dir" "$stage") || return 1
+	dir=${dir%/discobox}
 	ok "installed discobox $release to $dir/discobox"
-
-	if [ -n "$stage" ]; then
-		stage_server
-	else
+	if [ -z "$stage" ]; then
 		server_note
 	fi
-
-	case ":${PATH:-}:" in
-		*":$dir:"*)
-			found=$(command -v discobox 2>/dev/null || true)
-			if [ -n "$found" ] && [ "$found" != "$dir/discobox" ]; then
-				warn "$found comes before it on your PATH, so that is the one 'discobox' runs"
-			fi
-			;;
-		*)
-			warn "$dir is not on your PATH; add it with:"
-			say "  export PATH=\"$dir:\$PATH\""
-			;;
-	esac
 }
 
 main "$@"

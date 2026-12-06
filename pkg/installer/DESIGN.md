@@ -93,11 +93,20 @@ flowchart TD
   is the heaviest download we serve, and a failed stage is a failed run that
   says the CLI installed anyway.
 
+## Unix installation
+
+After verifying a release's digest, `install.sh` runs the downloaded CLI's
+private installer entry point. The shared [CLI install manager](../../internal/cliinstall/DESIGN.md)
+owns publication, retention, PATH consent, and the manifest that uninstall
+reads. On Linux and macOS, `install.ps1` hands the selected release off to its
+stamped shell script, forwarding the command directory, staging preference,
+and PATH opt-out. The Windows script owns native Windows installation.
+
 ## Rules
 
-- `install.sh` and `install.ps1` are one installer in two languages: same
-  options, environment variables, precedence (a flag beats the environment, a
-  version beats a channel), channel rules, and refusals. Change them together.
+- Keep the options, environment variables, precedence, channel rules, and
+  release checks aligned across both scripts. A flag beats the environment
+  and a version beats a channel.
 - The channel rules are written three times — here in both scripts, in the
   Homebrew tap's `update-formula.yml` (`stable`, `beta`), and in the site
   Worker (`edge`, from the mirror's two aliases; `main`, from the main builds'
@@ -114,12 +123,13 @@ flowchart TD
 - `discobox admin uninstall` removes what a script leaves behind that it can
   recognize by name (`installerLeftovers` and `tempDirLeftovers` in
   `cli/internal/cli/uninstall.go`): install.ps1's replaced `discobox.exe.old`
-  and `discobox.exe.<guid>.old`, either script's staged copy, and install.ps1's
+  and `discobox.exe.<guid>.old`, a staged copy from Windows or a legacy shell
+  install, and install.ps1's
   `discobox-install-<guid>` directory. It looks beside the running command, in
   `DISCOBOX_INSTALL_DIR`, and in the default install directories. A
-  `--dir`/`-InstallDir` it is not running from is not found, and install.sh's
-  `mktemp -d` directory has no name to find it by. A script that leaves
-  something new under a recognizable name adds it there.
+  custom legacy destination is only found when the running command or the
+  environment identifies it. The Unix install manager records its custom
+  command links and recovers staging files from the managed paths.
 - A handed-over installer that is not stamped for the tag it was asked for
   stops (`DISCOBOX_INSTALL_DELEGATED`) rather than handing over again.
 - The API is parsed without jq, relying on each release carrying one

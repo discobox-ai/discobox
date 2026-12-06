@@ -1,7 +1,8 @@
 # 26-11-19-774 — The shell installer publishes versioned CLI binaries
 
-- **Status**: Proposed
+- **Status**: Accepted (supersedes [0110](0110-the-install-script-is-a-release-asset-and-a-channel-names-which-one-runs.md) §6’s Unix installation paths and PATH behavior)
 - **Date**: 2026-11-19
+- Accepted by the owner by merging #1465, 2026-12-05.
 - **Issue**: [#1457](https://github.com/discobox-ai/discobox/issues/1457)
 
 ## Context

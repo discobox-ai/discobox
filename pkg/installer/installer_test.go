@@ -1,6 +1,7 @@
 package installer
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -115,7 +116,7 @@ type server struct {
 	files map[string]map[string][]byte
 
 	// mirror is how the mirror answers: "" serves the file, "missing" 404s,
-	// "corrupt" serves other bytes. github is the same for the release URL.
+	// "corrupt" serves other binary bytes. github is the same for the release URL.
 	mirror, github string
 	// rateLimited makes the API answer as GitHub does when it is.
 	rateLimited bool
@@ -217,15 +218,15 @@ func newServer(t *testing.T, releases []release) *server {
 			switch {
 			case !ok || *mode == "missing":
 				http.NotFound(w, r)
-			case *mode == "corrupt":
+			case *mode == "corrupt" && r.PathValue("asset") == hostAsset():
 				_, _ = w.Write(append([]byte("not "), body...))
-			case r.Header.Get("Range") != "" && s.resetFor > 0 && time.Since(s.lastCut()) < s.resetFor:
+			case r.PathValue("asset") == hostAsset() && r.Header.Get("Range") != "" && s.resetFor > 0 && time.Since(s.lastCut()) < s.resetFor:
 				if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
 					_ = conn.Close()
 				}
 			default:
 				out := w
-				if s.cuts.Add(-1) >= 0 {
+				if r.PathValue("asset") == hostAsset() && s.cuts.Add(-1) >= 0 {
 					if s.cutWrong {
 						body = append(bytes.Repeat([]byte{'x'}, len(body)/2), body[len(body)/2:]...)
 					}
@@ -494,7 +495,7 @@ func runShell(t *testing.T, s *server, script string, env []string, args ...stri
 	dir := filepath.Join(t.TempDir(), "bin")
 	//nolint:gosec // The installer under test, with arguments this test wrote.
 	cmd := exec.CommandContext(t.Context(), "sh", append([]string{script, "--dir", dir}, args...)...)
-	cmd.Env = append(append(clean(), s.env()...), env...)
+	cmd.Env = append(append(append(clean(), s.env()...), "HOME="+t.TempDir()), env...)
 	out, err := cmd.CombinedOutput()
 	return installResult{output: string(out), err: err, dir: dir, version: installedVersion(t, dir)}
 }
@@ -722,7 +723,7 @@ func runPowerShell(t *testing.T, shell string, s *server, script string, iex boo
 	}
 	//nolint:gosec // A PowerShell this test found on PATH, running the installer under test.
 	cmd := exec.CommandContext(t.Context(), shell, "-NoProfile", "-NonInteractive", "-Command", command)
-	cmd.Env = append(append(clean(), s.env()...), env...)
+	cmd.Env = append(append(append(clean(), s.env()...), "HOME="+t.TempDir()), env...)
 	out, err := cmd.CombinedOutput()
 	return installResult{output: string(out), err: err, dir: dir, version: installedVersion(t, dir)}
 }
@@ -1171,4 +1172,223 @@ func bothInstallers(t *testing.T) map[string]func(t *testing.T, s *server, env .
 		t.Skip("neither sh with curl nor a PowerShell to run an installer with")
 	}
 	return run
+}
+
+func TestShellManagedInstallation(t *testing.T) {
+	requireShell(t)
+	if os.Geteuid() == 0 {
+		t.Skip("the default user install requires a non-root user")
+	}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := filepath.Join(home, ".local", "bin")
+	root := filepath.Join(home, ".local", "share", "discobox")
+	active := filepath.Join(root, "bin", "discobox")
+	tags := []string{"v1.1.0", "v1.2.0", "v1.3.0", "v1.4.0"}
+	var releases []release
+	for _, tag := range tags {
+		releases = append(releases, release{tag: tag})
+	}
+	s := newServer(t, releases)
+	run := func(tag, path string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "sh", s.script(t, tag, ShellName)) //nolint:gosec // Runs the test-stamped script.
+		cmd.Env = append(append(clean(), s.env()...), "HOME="+home, "SHELL=/bin/bash", "PATH="+path)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("install %s: %v\n%s", tag, err, out)
+		}
+		return string(out)
+	}
+	path := os.Getenv("PATH")
+	out := run(tags[0], path)
+	if _, err := os.Lstat(local); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the default bin directory was created: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".bashrc")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("noninteractive install edited the shell profile: %v", err)
+	}
+	if !strings.Contains(out, "export PATH=") || !strings.Contains(out, active) {
+		t.Fatalf("missing manual PATH and command instructions:\n%s", out)
+	}
+
+	if err := os.MkdirAll(local, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacy := filepath.Join(local, "discobox")
+	if err := os.WriteFile(legacy, fakeBinary(t, tags[0]), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	failed := exec.CommandContext(t.Context(), "sh", s.script(t, tags[1], ShellName)) //nolint:gosec // Runs the test-stamped script.
+	failed.Env = append(append(clean(), s.env()...), "HOME="+home, "PATH="+local+":"+path, "DISCOBOX_FAKE_VERSION_FAILS=1")
+	if out, err := failed.CombinedOutput(); err == nil || !strings.Contains(string(out), "could not run") {
+		t.Fatalf("validation failure: %v\n%s", err, out)
+	}
+	if target, err := os.Readlink(active); err != nil || target != "../versions/"+tags[0]+"/discobox" {
+		t.Fatalf("validation failure changed the active command to %q: %v", target, err)
+	}
+	if info, err := os.Lstat(legacy); err != nil || !info.Mode().IsRegular() {
+		t.Fatalf("validation failure changed the legacy executable: %v", err)
+	}
+	path = local + string(os.PathListSeparator) + path
+	// Start the old binary through the command being migrated. It remains
+	// runnable as that version after activation and eventual pruning.
+	running := exec.CommandContext(t.Context(), legacy, "wait") //nolint:gosec // Executes the test-built CLI.
+	in, err := running.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	stdout, err := running.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := running.Start(); err != nil {
+		t.Fatal(err)
+	}
+	output := bufio.NewScanner(stdout)
+	if !output.Scan() || output.Text() != tags[0] {
+		t.Fatal("the old release did not start")
+	}
+	for _, tag := range tags[1:] {
+		run(tag, path)
+	}
+	if err := in.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !output.Scan() || output.Text() != tags[0] {
+		t.Fatal("the old release stopped during upgrades")
+	}
+	if err := running.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if target, err := os.Readlink(legacy); err != nil || target != active {
+		t.Fatalf("external link = %q, %v, want %s", target, err, active)
+	}
+	if got := installedVersion(t, local); got != tags[3] {
+		t.Fatalf("active version = %q, want %s", got, tags[3])
+	}
+	if _, err := os.Stat(filepath.Join(root, "versions", tags[0])); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("old version was not pruned: %v", err)
+	}
+	run(tags[1], path)
+	run(tags[1], path)
+	for _, tag := range tags[1:] {
+		if got := installedVersion(t, filepath.Join(root, "versions", tag)); got != tag {
+			t.Fatalf("retained %s as %q", tag, got)
+		}
+	}
+	if got := installedVersion(t, local); got != tags[1] {
+		t.Fatalf("downgraded version = %q, want %s", got, tags[1])
+	}
+}
+
+func TestShellPATHConsentInATerminal(t *testing.T) {
+	requireShell(t)
+	if runtime.GOOS != "linux" || os.Geteuid() == 0 {
+		t.Skip("requires Linux script(1) and a non-root user")
+	}
+	tty, err := exec.LookPath("script")
+	if err != nil {
+		t.Skip(err)
+	}
+	s := newServer(t, ladder)
+	stamped := s.script(t, "v1.1.0", ShellName)
+	home := t.TempDir()
+	env := append(append(clean(), s.env()...), "HOME="+home, "SHELL=/bin/bash", "INSTALL_FIXTURE="+stamped)
+	bashrc := filepath.Join(home, ".bashrc")
+	const original = "# existing profile with no final newline"
+	if err := os.WriteFile(bashrc, []byte(original), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	for _, answer := range []string{"n", "y", "yes"} {
+		// script's terminal provides stdin to the prompted helper. The
+		// installer script itself comes from a separate command pipeline.
+		cmd := exec.CommandContext(t.Context(), tty, "-qefc", `cat "$INSTALL_FIXTURE" | sh`, "/dev/null") //nolint:gosec // Runs the test-stamped script.
+		cmd.Env = env
+		cmd.Stdin = strings.NewReader(answer + "\n")
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "Add ") || !strings.Contains(string(out), "[y/N]") {
+			t.Fatalf("terminal install (%s): %v\n%s", answer, err, out)
+		}
+		got, err := os.ReadFile(bashrc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if answer == "n" && string(got) != original {
+			t.Fatalf("decline changed .bashrc to %q", got)
+		}
+		if answer != "n" && strings.Count(string(got), "# >>> discobox >>>") != 1 {
+			t.Fatalf("expected a single profile block, got %q", got)
+		}
+	}
+	for _, init := range []string{".bashrc", ".profile"} {
+		cmd := exec.CommandContext(t.Context(), "/bin/bash", "-c", `. "$HOME/$1"; discobox version --client`, "bash", init)
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "v1.1.0") {
+			t.Fatalf("%s startup: %v\n%s", init, err, out)
+		}
+	}
+}
+
+func TestShellOccupiedVersionDoesNotBlockLaterInstall(t *testing.T) {
+	requireShell(t)
+	if os.Geteuid() == 0 {
+		t.Skip("requires a non-root user")
+	}
+	s := newServer(t, ladder)
+	home := t.TempDir()
+	root := filepath.Join(home, ".local", "share", "discobox")
+	occupied := filepath.Join(root, "versions", "v1.1.0", "discobox")
+	if err := os.MkdirAll(filepath.Dir(occupied), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(occupied, []byte("other file"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tag := range []string{"v1.1.0", "v1.2.0"} {
+		cmd := exec.CommandContext(t.Context(), "sh", s.script(t, tag, ShellName)) //nolint:gosec // Runs the test-stamped script.
+		cmd.Env = append(append(clean(), s.env()...), "HOME="+home)
+		out, err := cmd.CombinedOutput()
+		if tag == "v1.1.0" && (err == nil || !strings.Contains(string(out), "different SHA-256 digest")) {
+			t.Fatalf("occupied release: %v\n%s", err, out)
+		}
+		if tag == "v1.2.0" && err != nil {
+			t.Fatalf("install after an occupied release: %v\n%s", err, out)
+		}
+	}
+	if got, err := os.ReadFile(occupied); err != nil || string(got) != "other file" {
+		t.Fatalf("occupied release changed to %q: %v", got, err)
+	}
+}
+
+func TestPowerShellUnixHandoffUsesHostLibraries(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("checks the Linux library environment")
+	}
+	for _, shell := range powerShells(t) {
+		t.Run(filepath.Base(shell), func(t *testing.T) {
+			bin := t.TempDir()
+			sh := filepath.Join(bin, "sh")
+			const guard = `#!/bin/sh
+if [ "${LD_LIBRARY_PATH+x}" ]; then
+    echo "PowerShell's library path reached the host shell" >&2
+    exit 1
+fi
+exec /bin/sh "$@"
+`
+			if err := os.WriteFile(sh, []byte(guard), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			s := newServer(t, ladder)
+			got := runPowerShell(t, shell, s, s.script(t, "v1.1.0", PowerShellName),
+				false, []string{"PATH=" + bin + ":" + os.Getenv("PATH"), "LD_LIBRARY_PATH=" + bin}, "")
+			if got.err != nil || got.version != "v1.1.0" {
+				t.Fatalf("PowerShell handoff: installed %q, err %v:\n%s", got.version, got.err, got.output)
+			}
+		})
+	}
 }
