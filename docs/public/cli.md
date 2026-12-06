@@ -6864,7 +6864,9 @@ UNTIL is one of:
                    letter or two from one of them is refused as a typo)
 
 blocked and finished are what the agent reports of itself; a harness that
-reports nothing is waited on by a HOOK, idle or exit. Repeat --until to wait
+reports nothing is waited on by a HOOK, idle or exit. An error the agent
+reports, or its harness ending with a failure, ends either: wait prints
+"error" and exits 1 with what the agent said. Repeat --until to wait
 for whichever comes first. By default only what happens after the last input
 sent to the terminal counts, so "send" then "wait" never misses the answer.
 Without --for, wait has no time limit; with it, wait exits 124 when DURATION

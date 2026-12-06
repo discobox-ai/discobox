@@ -306,7 +306,7 @@ func TestParseWaitUntil(t *testing.T) {
 		err     string
 	}{
 		{untils: []string{"finished"}, program: `[{"state":"idle"},{"state":"done"},{"state":"error"}]`},
-		{untils: []string{"blocked", "blocked:question"}, program: `[{"state":"blocked"},{"state":"blocked","kind":"question"}]`},
+		{untils: []string{"blocked", "blocked:question"}, program: `[{"state":"blocked"},{"state":"blocked","kind":"question"},{"state":"error"}]`},
 		{untils: []string{"idle"}, quiet: "5s"},
 		{untils: []string{"idle=10s", "idle=3s"}, quiet: "3s"},
 		{untils: []string{"exit", "Stop", "hook:idle", "session.idle"}, hooks: `["Stop","idle","session.idle"]`, exit: true},
@@ -398,6 +398,27 @@ func TestWaitAnswersInTheWordsItWasAsked(t *testing.T) {
 		}
 		if until := calls[0].body["until"].(map[string]any); until["after"] != "2026-11-04T00:00:01Z" || until["fromLastInput"] != nil {
 			t.Fatalf("wait = %s, want it counting from --after", jsonOf(t, calls[0].body))
+		}
+	}
+}
+
+// An error the agent reports ends a wait on finished or on blocked alike, says
+// error, and exits 1 with what the agent said: here the primary runner's word
+// that the harness exited at start (#1889).
+func TestWaitEndsOnTheAgentsErrorAndExits1(t *testing.T) {
+	sandboxID := testSandboxID(t)
+	for _, until := range []string{"finished", "blocked"} {
+		calls, out, err := runDriveCommand(t, []string{
+			`{"reason":"program","programStatus":{"state":"error","app":"discobox","msg":"the harness exited with status 1\u001b[2J","reportedAt":"2026-11-04T00:00:02Z"},"resumeAfter":"P"}`,
+		}, "wait", sandboxID, "--until", until)
+		if err == nil || err.Error() != "the agent reported an error: the harness exited with status 1[2J" {
+			t.Fatalf("wait --until %s: err = %v, want the agent's error, made displayable", until, err)
+		}
+		if out != "error P\n" {
+			t.Fatalf("wait --until %s printed %q, want error and the resume point", until, out)
+		}
+		if states := jsonOf(t, calls[0].body["until"].(map[string]any)["programStates"]); !strings.Contains(states, `{"state":"error"}`) {
+			t.Fatalf("wait --until %s asked for %s, want the agent's error among them", until, states)
 		}
 	}
 }

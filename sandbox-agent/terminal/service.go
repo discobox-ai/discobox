@@ -489,9 +489,13 @@ func (s *Service) revive(ctx context.Context, id string) (execs.Exec, error) {
 	return started, err
 }
 
-// primaryStartupCommand composes the source's gate with the resolved command.
-// Validation and interactive execution belong to the foreground runner, never
-// to readiness or the lifecycle lock (ADR 26-11-05-719).
+// primaryStartupCommand composes the platform's primary runner with the
+// resolved command. The runner runs the source's gate, then the harness as
+// its child, and reports how the harness ended (ADR 26-12-01-895), so every
+// harness runs under it. Validation and interactive execution belong to the
+// runner, never to readiness or the lifecycle lock (ADR 26-11-05-719). A
+// primary that types nothing (the shell harness) is composed only when the
+// source has a gate to run: with no harness there is nothing to report.
 func (s *Service) primaryStartupCommand(command []string) ([]string, error) {
 	if runtime.GOOS != "linux" {
 		return command, nil
@@ -500,9 +504,11 @@ func (s *Service) primaryStartupCommand(command []string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, err = os.Lstat(filepath.Join(root, ".discobox", "scripts", "pre-harness"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return command, nil
+	if len(command) == 0 {
+		_, err = os.Lstat(filepath.Join(root, ".discobox", "scripts", "pre-harness"))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
 	}
 	// Include invalid and unreadable entries: the runner reports the failure
 	// in the terminal and leaves the login shell available for recovery.
