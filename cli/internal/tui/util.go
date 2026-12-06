@@ -240,7 +240,7 @@ func resourceGroups(st *styles, s Sandbox, r Resources) []resourceGroup {
 	// has the disk and neither of the others. A row that framed the disk
 	// against the machine while the cpu beside it stood unframed would be
 	// making half the comparison these groups exist to make — and the list's
-	// machine row, which draws nothing at all until the whole report is known,
+	// machine row, which draws no figure until the whole report is known,
 	// cannot produce that shape either.
 	for _, group := range groups {
 		if group.machine != "" {
@@ -689,13 +689,21 @@ func itoa(n int) string { return fmt.Sprintf("%d", n) }
 // "cpu 4.2/2" is a wrong number, where an absent readout is merely an absent
 // one. Parts drop from the right until what is left fits, so a narrow window
 // keeps the cpu and loses the disk.
+//
+// A machine short of memory (Resources.HostMemory) leads, and is the last to
+// give way. It shortens by the same rule: the figures of its reason drop
+// whole, from the right, down to the bare "⚠ short of memory", which is
+// words alone and so the one thing on the row that may be cut.
 func machineText(st *styles, r Resources, avail int) string {
-	if !r.Known || avail <= 0 {
+	if (!r.Known && r.HostMemory == "") || avail <= 0 {
 		return ""
+	}
+	var parts []string
+	if !r.Known {
+		return fitMachineParts(st, parts, r.HostMemory, avail)
 	}
 	// Colored on the same thresholds as the row's usage column (shareStyle), so
 	// a full machine reads the same wherever it is drawn.
-	var parts []string
 	if r.CPUCapacity > 0 {
 		parts = append(parts, shareStyle(st, r.CPUVCPUs/r.CPUCapacity).
 			Render(fmt.Sprintf("cpu %s/%s", trimFloat(r.CPUVCPUs), trimFloat(r.CPUCapacity))))
@@ -721,15 +729,54 @@ func machineText(st *styles, r Resources, avail int) string {
 	// The breakdown is the first thing to give way, before any whole figure
 	// goes: a window too narrow for it still has room to say how much is left,
 	// which is the part somebody is reading this for.
-	if text := strings.Join(parts, st.dimText.Render(" · ")); lipgloss.Width(text) > avail && r.DiskKnown {
+	width := lipgloss.Width(strings.Join(parts, st.dimText.Render(" · ")))
+	if r.HostMemory != "" {
+		width += lipgloss.Width("⚠ short of memory: "+r.HostMemory) + lipgloss.Width(" · ")
+	}
+	if width > avail && r.DiskKnown {
 		parts[len(parts)-1] = st.dimText.Render("disk " + humanBytes(r.DiskFreeBytes) + " free")
 	}
-	for len(parts) > 0 {
-		text := strings.Join(parts, st.dimText.Render(" · "))
-		if lipgloss.Width(text) <= avail {
+	return fitMachineParts(st, parts, r.HostMemory, avail)
+}
+
+// fitMachineParts drops figures from the right until what is left fits
+// behind the warning about hostMemory, when there is one. The warning is the
+// last to give way, and then sheds the figures of its reason whole, from the
+// right; its bare label is words, and is cut rather than dropped, since a cut
+// warning still says what is wrong.
+func fitMachineParts(st *styles, figures []string, hostMemory string, avail int) string {
+	sep := st.dimText.Render(" · ")
+	fits := func(parts []string) (string, bool) {
+		text := strings.Join(parts, sep)
+		return text, lipgloss.Width(text) <= avail
+	}
+	if hostMemory == "" {
+		for len(figures) > 0 {
+			if text, ok := fits(figures); ok {
+				return text
+			}
+			figures = figures[:len(figures)-1]
+		}
+		return ""
+	}
+	// The API promises the reason's figures whole, joined by "; ".
+	reasons := strings.Split(hostMemory, "; ")
+	warning := func(reasons []string) string {
+		if len(reasons) == 0 {
+			return st.statusWA.Render("⚠ short of memory")
+		}
+		return st.statusWA.Render("⚠ short of memory: " + strings.Join(reasons, "; "))
+	}
+	for len(figures) > 0 {
+		if text, ok := fits(append([]string{warning(reasons)}, figures...)); ok {
 			return text
 		}
-		parts = parts[:len(parts)-1]
+		figures = figures[:len(figures)-1]
 	}
-	return ""
+	for ; len(reasons) > 0; reasons = reasons[:len(reasons)-1] {
+		if text, ok := fits([]string{warning(reasons)}); ok {
+			return text
+		}
+	}
+	return ansi.Truncate(warning(nil), avail, "…")
 }

@@ -21,6 +21,8 @@ package vmsize
 import (
 	"math"
 	"runtime"
+
+	"github.com/discobox-ai/discobox/server/internal/hostmemory"
 )
 
 // Size is a local pool VM's vCPUs and memory. A zero field is unset at
@@ -40,7 +42,7 @@ const fallbackMemoryMiB = 4096
 // half of the physical memory. Backends clamp it to what they will accept.
 func Host() Size {
 	size := Size{VCPUs: runtime.NumCPU(), MemoryMiB: fallbackMemoryMiB}
-	if total, ok := physicalMemoryBytes(); ok && total > 0 {
+	if total, ok := hostmemory.TotalBytes(); ok && total > 0 {
 		size.MemoryMiB = int(total / 2 / mib)
 	}
 	return size

@@ -1159,6 +1159,7 @@ and treats a decode failure as "not reported", which the next report heals.
 | `internal/database` | Database config, connection setup, and migrations. |
 | `internal/store` | Persistence methods and resource transactions. |
 | `internal/encryption` | The keyring that seals stored secrets with each project's own data key, wrapped by the configured provider (ADR 26-11-02-902), and the fields it seals. |
+| `internal/hostmemory` | The server's own machine's memory: its total, which sizes a local pool VM, and whether it is critically short, each OS by its own measure, held as a warning until a minute after the last critical reading (ADR 26-12-02-595). |
 | `internal/registryauth` | The keychain for the server's direct registry reads: Docker's credentials, degraded to anonymous when the credential store cannot be read, so a broken helper cannot stop a public image from being pulled. |
 | `internal/config` | Server configuration loading: defaults, `server.yaml`, environment. |
 | `internal/config/genschema` | Generates `config.schema.json` and `server.example.yaml` from `config.Config`'s struct tags. |

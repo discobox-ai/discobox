@@ -60,6 +60,7 @@ type Service struct {
 	jobs             *resourcejobs.Service
 	providerService  *providers.Service
 	poolControlPlane *pools.ControlPlane
+	pools            *pools.Service
 	harnessConfigs   *harnessconfigs.Service
 	secrets          *secrets.Service
 	assets           *assets.Service
@@ -231,6 +232,7 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 		engine:           engine,
 		options:          options,
 		poolControlPlane: poolControlPlane,
+		pools:            poolService,
 		harnessConfigs:   harnessConfigService,
 		secrets:          secretService,
 		assets:           assetService,
@@ -294,6 +296,9 @@ func (s *Service) Start(ctx context.Context) error {
 	reconcileEveryPool(ctx, s.store, s.poolControlPlane, "the server started")
 	s.assets.Start(ctx)
 	s.StartPinningUndelivered(ctx)
+	// The machine under every local pool VM, which only the server can read
+	// (ADR 26-12-02-595). It ends with ctx, as the server does.
+	go s.pools.WatchHostMemory(ctx)
 	if err := s.EnsureExistingSandboxProviderInstances(ctx); err != nil {
 		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
