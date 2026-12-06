@@ -1166,7 +1166,7 @@ the console's archive says the same on its report line, with `A` (the archived
 row leaves the list at once) then `U` as the way back (`archiveKept`). None asks first: archiving is the reversible step, and whether a box's
 state is safe to lose is not something the CLI can judge. What the root command adds is the
 reference rule (`resolveSandboxReference`): an argument is a name from the
-listing `discobox ls` shows, or an ID. Its candidates are that whole listing, archived
+listing `discobox ls --archived` shows, or an ID. Its candidates are that whole listing, archived
 discoboxes included, rather than the runtime candidates a picker offers —
 archiving needs no runtime, and a name the listing still shows must not come
 back as no such discobox. Purging has no root spelling: destroying data now is
@@ -2712,7 +2712,12 @@ a discobox with no source. The server derives it at create.
 text matched exactly, and `--tag` a tag selector, repeated. `--source` is
 matched here against what the column prints (`sandboxSource`), so it reads the
 same on every machine and takes no origin key. The directory `ls` runs in is
-not a filter there either.
+not a filter there either. The archived discoboxes are left out by the
+console's own test (displayed `archived` or `archiving`, `toTUIState`), as the
+console leaves them out until `A`, so a failed archive, displayed `error`,
+stays listed; `--archived` lists them too, in every output
+([ADR 26-12-01-697](../docs/adr/26-12-01-697-ls-leaves-out-archived-discoboxes-unless-asked.md)).
+That is `ls`'s alone: the shared listing (`listProjectSandboxes`) keeps them.
 
 The commands that take a discobox by name or offer a pick — the pickers
 behind `attach`, `push`, `proxy` and `tools`, `exec`, `cp`, and `rm`,

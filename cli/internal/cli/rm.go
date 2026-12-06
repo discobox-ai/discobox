@@ -74,7 +74,7 @@ To destroy a discobox and its data now, use "discobox admin box purge".
 			if err != nil {
 				return err
 			}
-			// The whole `discobox ls` listing, archived discoboxes included,
+			// The whole `discobox ls --archived` listing, archived included,
 			// rather than the runtime candidates the picker offers: archiving
 			// is not something a discobox needs a runtime for, and a name the
 			// listing still shows must not come back as no such discobox.
