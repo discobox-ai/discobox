@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"gorm.io/gorm/clause"
 )
 
 // PurgeResult reports what a purge of one client's audit removed.
@@ -69,25 +71,33 @@ func (r *Recorder) PurgeClient(ctx context.Context, clientID string) (PurgeResul
 	r.clientsMu.Unlock()
 
 	request := purgeRequest{ctx: ctx, clientID: clientID, done: make(chan purgeOutcome, 1)}
-	r.enqueueMu.RLock()
-	if r.closed.Load() {
-		r.enqueueMu.RUnlock()
-		return PurgeResult{}, errors.New("audit recorder closed")
-	}
-	// Never dropped as an event is when the queue is full: a purge that did
-	// not happen must say so, and waiting for room is what the caller asked.
-	select {
-	case r.ch <- request:
-		r.enqueueMu.RUnlock()
-	case <-ctx.Done():
-		r.enqueueMu.RUnlock()
-		return PurgeResult{}, ctx.Err()
+	if err := r.submit(ctx, request); err != nil {
+		return PurgeResult{}, err
 	}
 	select {
 	case outcome := <-request.done:
 		return outcome.result, outcome.err
 	case <-ctx.Done():
 		return PurgeResult{}, ctx.Err()
+	}
+}
+
+// submit queues a request for the writer to run in order with every event
+// queued before it: a purge, or the end of a handover. Unlike an event it is
+// never dropped when the queue is full: a request that did not run must say
+// so, and waiting for room is what the caller asked. The caller waits on the
+// request's own answer.
+func (r *Recorder) submit(ctx context.Context, request any) error {
+	r.enqueueMu.RLock()
+	defer r.enqueueMu.RUnlock()
+	if r.closed.Load() {
+		return errors.New("audit recorder closed")
+	}
+	select {
+	case r.ch <- request:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 
@@ -205,8 +215,119 @@ func (r *Recorder) purge(request purgeRequest) {
 			}
 		}
 		r.purged[request.clientID] = time.Now()
+		err = r.notePurgeForHandover(request.ctx, request.clientID)
 	}
 	request.done <- purgeOutcome{result: result, err: err}
+}
+
+// HandoverPurge is a purge this proxy ran while another proxy wrote the same
+// audit (BeginHandover), kept so it is run again once that one has exited
+// (FinishHandover). It is a row, not memory, so a restart of this proxy before
+// the other exits still runs it again.
+type HandoverPurge struct {
+	ClientID string    `gorm:"primaryKey"`
+	PurgedAt time.Time `gorm:"not null"`
+}
+
+// TableName keeps the handover purges beside the audit tables they purge.
+func (HandoverPurge) TableName() string { return "audit_handover_purges" }
+
+// BeginHandover tells the recorder that another proxy writes this audit too:
+// one draining beside this one, still carrying exchanges it accepted before
+// the handover (ADR 26-11-26-536 §3). A purge reaches only this proxy, while
+// the draining one writes a purged client's rows and spools as its exchanges
+// end, so each purge from now until FinishHandover is recorded to be run
+// again then. The draining proxy is told nothing: it is usually the release
+// this one replaces, which knows of no purge record.
+func (r *Recorder) BeginHandover() {
+	if r == nil || !r.enabled {
+		return
+	}
+	r.handover.Store(true)
+}
+
+// FinishHandover runs again every purge recorded while another proxy wrote this
+// audit, once nothing but this proxy does: what the draining one wrote of a
+// purged client after its purge goes with it. It also takes any recorded by an
+// earlier run of this proxy that never finished its handover. A purge that
+// fails stays recorded, for the next call.
+//
+// The handover ends on the writer, behind every purge queued before it: each
+// of those has recorded itself by the time the records are listed, and each
+// purge after it is final. Ended from any other goroutine, a purge under way
+// could read the handover as over and never be recorded, or record itself
+// after the list was taken.
+func (r *Recorder) FinishHandover(ctx context.Context) (int, error) {
+	if r == nil || !r.enabled {
+		return 0, nil
+	}
+	request := handoverEnd{ctx: ctx, done: make(chan handoverEndOutcome, 1)}
+	if err := r.submit(ctx, request); err != nil {
+		return 0, err
+	}
+	var outcome handoverEndOutcome
+	select {
+	case outcome = <-request.done:
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
+	if outcome.err != nil {
+		return 0, outcome.err
+	}
+	var errs []error
+	repurged := 0
+	for _, client := range outcome.clients {
+		// Outside a handover the writer forgets the record once the purge
+		// has succeeded (notePurgeForHandover).
+		if _, err := r.PurgeClient(ctx, client); err != nil {
+			errs = append(errs, fmt.Errorf("purge %s again: %w", client, err))
+			continue
+		}
+		repurged++
+	}
+	return repurged, errors.Join(errs...)
+}
+
+// handoverEnd is FinishHandover on its way through the writer, which ends the
+// handover and lists the purges it recorded.
+type handoverEnd struct {
+	ctx  context.Context
+	done chan handoverEndOutcome
+}
+
+type handoverEndOutcome struct {
+	clients []string
+	err     error
+}
+
+// endHandover is the writer's half of FinishHandover.
+func (r *Recorder) endHandover(request handoverEnd) {
+	r.handover.Store(false)
+	var clients []string
+	err := r.db.WithContext(request.ctx).Model(&HandoverPurge{}).Order("purged_at").Pluck("client_id", &clients).Error
+	if err != nil {
+		err = fmt.Errorf("list handover purges: %w", err)
+	}
+	request.done <- handoverEndOutcome{clients: clients, err: err}
+}
+
+// notePurgeForHandover keeps a purge that succeeded during a handover, to run
+// it again once the handover is over, and forgets one that succeeded after: a
+// purge with no other proxy writing is final. It runs on the writer with the
+// purge, so a record is never written behind the purge that satisfies it.
+func (r *Recorder) notePurgeForHandover(ctx context.Context, clientID string) error {
+	db := r.db.WithContext(ctx)
+	if r.handover.Load() {
+		record := HandoverPurge{ClientID: clientID, PurgedAt: time.Now().UTC()}
+		if err := db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&record).Error; err != nil {
+			return fmt.Errorf("record the purge of %s for the handover: %w", clientID, err)
+		}
+		return nil
+	}
+	if err := db.Where("client_id = ?", clientID).Delete(&HandoverPurge{}).Error; err != nil {
+		return fmt.Errorf("forget the handover purge of %s: %w", clientID, err)
+	}
+	return nil
 }
 
 func (r *Recorder) purgeClient(ctx context.Context, clientID string) (PurgeResult, error) {
