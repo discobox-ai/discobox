@@ -1,7 +1,11 @@
 # 26-12-01-178 — A sandbox reaches no peer: each Docker sandbox gets a network shared only with its pool, and the pool's proxy refuses its sandboxes
 
-- **Status**: Proposed
+- **Status**: Superseded by [26-11-24-077](26-11-24-077-disco-vm-holds-a-pool-discobox-asks-for-its-host-and-members-and-the-driver-fences-them.md)
 - **Date**: 2026-12-01
+  Accepted by the owner by merging #1914, 2026-12-02. Superseded before
+  implementation, 2026-12-02 (#1840): Docker pools move onto disco-vm, so a
+  sandbox's isolation is the pool boundary 077 draws, held by disco-vm's
+  driver, not a network discobox makes.
 - **Issue**: #1840
 - **Relates to**:
   - [26-11-11-963](26-11-11-963-one-vm-provider-type-every-pool-runs-a-linux-pool-agent-in-a-machine-its-driver-makes.md)
