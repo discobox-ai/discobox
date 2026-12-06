@@ -7,6 +7,7 @@ import (
 	"maps"
 	"time"
 
+	"github.com/glebarez/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -463,7 +464,54 @@ func (s *Store) PruneSandboxEvents(ctx context.Context, before time.Time) (int64
 		removed = result.RowsAffected
 		return nil
 	})
-	return removed, err
+	if err != nil || removed == 0 {
+		return removed, err
+	}
+	return removed, s.reclaimFreePages(ctx)
+}
+
+// reclaimFreePages gives a SQLite database's file back the pages it has freed
+// (ADR 26-12-02-624 §3). The event prune is the server's one recurring bulk
+// delete, so it runs after each that removed anything. Only a database
+// VacuumsSQLite says the server compacts is asked; in any mode but INCREMENTAL
+// SQLite does nothing for it, and Postgres reclaims space itself.
+func (s *Store) reclaimFreePages(ctx context.Context) error {
+	write, err := s.getWrite(ctx)
+	if err != nil || !VacuumsSQLite(write) {
+		return err
+	}
+	return IncrementalVacuum(write)
+}
+
+// VacuumsSQLite reports whether db is a SQLite database the server compacts
+// itself, with auto_vacuum = INCREMENTAL (ADR 26-12-02-624 §3): one the
+// sqlite driver opened. A Turso database, local or synced, speaks the same
+// dialect through a driver of its own, over an engine whose vacuum this
+// server does not rely on, and is left alone. The database package's upgrade
+// and the event prune both ask this, so they agree on which databases those
+// are.
+func VacuumsSQLite(db *gorm.DB) bool {
+	switch dialector := db.Dialector.(type) {
+	case sqlite.Dialector:
+		return dialector.DriverName == sqlite.DriverName
+	case *sqlite.Dialector:
+		return dialector.DriverName == sqlite.DriverName
+	}
+	return false
+}
+
+// IncrementalVacuum runs PRAGMA incremental_vacuum to the end: SQLite frees
+// one page each time the statement is stepped, and an Exec steps it once, so
+// its rows are read until there are none.
+func IncrementalVacuum(db *gorm.DB) error {
+	rows, err := db.Raw("PRAGMA incremental_vacuum").Rows()
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+	}
+	return rows.Err()
 }
 
 // OldestPrunableSandboxEvent is when the oldest event retention may remove

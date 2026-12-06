@@ -159,11 +159,19 @@ save silently replays a stale value.
   `sandboxPlatformColumns` too, for the same reason: the sandbox's platform is
   written by the insert and by placement (`SchedulablePoolForSandbox`), which
   runs inside the reconciler's provider call, and the reconciler then saves the
-  row it loaded before that call. And `sandboxSkillColumns` (`skills`,
-  `skill_names`): skills are fixed at create, and every scan of many sandboxes
-  (`ListSandboxes`, a pool's state sync, the upgrade sweep) leaves `skills`
-  unloaded — only a read of one sandbox loads them — so a scanned row saved
-  back must not write an empty set over them (ADR 26-10-09-395).
+  row it loaded before that call. And `sandboxSkillColumns` (`skill_names`):
+  the names of the skills a sandbox was created with, written by the insert
+  alone (ADR 26-10-09-395).
+- A sandbox's create-time skills are a row of `sandbox_skills`, not a column
+  of `sandboxes` (ADR 26-12-02-624 §1): SQLite rewrites a whole record that
+  changes size, overflow pages included, and a sandbox's row is written many
+  times a minute. `CreateSandbox` inserts the row in its transaction, only for
+  a sandbox with skills, and `DeleteSandbox` deletes it in its own. Every read
+  of one sandbox (`GetSandbox`, `GetSandboxByID`, `GetSandboxByName`,
+  `FindSandboxByIDPrefix`) calls `loadSandboxSkills`, which reads the row only
+  when `skill_names` names any; a listing never does, and answers with the
+  names. A new read of one sandbox loads them the same way, since the
+  fingerprint the reconciler compares a container against includes them.
 - The egress level of a sandbox, a project, and a harness config
   (`egressColumn`, ADR 26-10-01-032) is written by create and by its own
   setter alone — `SetSandboxEgress`, `SetProjectEgress`,
@@ -301,7 +309,7 @@ Keep files split by resource area:
 | `harness_configs.go` | Harness configs. |
 | `sandboxes.go` | Sandbox desired-state persistence, reconcile scans, archive expiry, agent-status/resource telemetry. |
 | `sandbox_state_reports.go` | Pool-agent state and provisioning-progress reports (the observed columns' only writer), what each box was made from (`started_from`) among them. |
-| `sandbox_events.go` | Sandbox events: the per-transaction batch and its recording, the stream's reads, retention, and the backfill `database.Migrate` runs. |
+| `sandbox_events.go` | Sandbox events: the per-transaction batch and its recording, the stream's reads, retention, which gives SQLite's freed pages back after it removes anything (`IncrementalVacuum`, ADR 26-12-02-624 §3), and the backfill `database.Migrate` runs. |
 | `providers.go` | Provider instance persistence. |
 | `vmproviders.go` | The upgrade of each retired `vm` provider row to its driver's type, and the drop of `deliverProviderKey` from every linked driver's row (`MigrateVMProviders`). |
 | `pools.go` | Pool persistence: CRUD, enrollment (the key a pool's maker read from its box) and heartbeats (the first registers it), telemetry, the schedulable-pool placement gate, and pool-scoped sandbox counts. |

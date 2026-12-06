@@ -3,9 +3,11 @@ package sandboxes
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	api "github.com/discobox-ai/discobox/api/gen"
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/services"
@@ -179,5 +181,54 @@ func TestHarnessChangeWaitsOutAPoolAgentOlderThanTheServer(t *testing.T) {
 	}
 	if got.HarnessConfigID == nil || *got.HarnessConfigID != target.ID || got.PendingHarnessChange != nil {
 		t.Fatalf("after the retry the harness is %v with %+v pending; want %s applied", got.HarnessConfigID, got.PendingHarnessChange, target.ID)
+	}
+}
+
+// A harness change's proposal carries no skills, since it waits in the
+// sandbox's row and skills are kept out of it, and applying the change keeps
+// the sandbox's own (ADR 26-12-02-624 §1).
+func TestHarnessChangeKeepsTheSkillsOutOfItsProposalAndOnTheSandbox(t *testing.T) {
+	svc, st := newUpgradeEngineFixture(t)
+	old := &model.HarnessConfig{ProjectID: "project-1", Slug: "old", Name: "Old", Bundle: codexBundle, BundleDigest: codexBundleV2}
+	if err := st.CreateHarnessConfig(context.Background(), old); err != nil {
+		t.Fatal(err)
+	}
+	target := bundledConfig(t, st, codexBundle, codexBundleV2)
+	skills := sandboxconfig.Skills{"a": {Skill: "# a"}}
+	sb := eligibleSandbox(t, st, old.ID, codexBundle, codexBundleV2, func(sb *model.Sandbox) { sb.Skills = skills })
+	provider := &recordingProvider{}
+	manager := sandbox.NewProviderManager(svc.store)
+	manager.RegisterProvider("docker", provider)
+	manager.SetDefault("docker")
+	svc.sandboxProviders = manager
+
+	loaded, err := st.GetSandbox(context.Background(), sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	change, err := svc.prepareHarnessChange(context.Background(), loaded, api.SandboxUpdateConfig{Harness: api.NewOptString(target.Slug)})
+	if err != nil || change == nil {
+		t.Fatalf("prepare = %+v, %v", change, err)
+	}
+	if change.Manifest.Skills != nil {
+		t.Fatalf("the proposal carries skills %#v; want none", change.Manifest.Skills)
+	}
+
+	updated, err := svc.UpdateSandbox(context.Background(), sb.ProjectID, sb.ID, services.UpdateSandboxBody{Config: api.NewOptSandboxUpdateConfig(api.SandboxUpdateConfig{Harness: api.NewOptString(target.Slug)})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.HarnessConfigID == nil || *updated.HarnessConfigID != target.ID || updated.PendingHarnessChange != nil {
+		t.Fatalf("change did not apply: %+v", updated)
+	}
+	if !reflect.DeepEqual(updated.Skills, skills) {
+		t.Fatalf("skills after the change = %#v, want %#v", updated.Skills, skills)
+	}
+	stored, err := st.GetSandbox(context.Background(), sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(stored.Skills, skills) || stored.Fingerprint() != updated.Fingerprint() {
+		t.Fatalf("stored skills %#v, fingerprint %s; want %#v, %s", stored.Skills, stored.Fingerprint(), skills, updated.Fingerprint())
 	}
 }

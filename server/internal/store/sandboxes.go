@@ -201,9 +201,6 @@ func (s *Store) ListStoppedSandboxes(ctx context.Context, projectID, harnessConf
 		// intent that clears the latched error and retries on the new image.
 		// Retries are bounded by the caller: it only re-pins a sandbox whose
 		// pin differs from a digest that just moved.
-		// Its rows choose which to re-pin; the intent is recorded on a fresh
-		// read, so the skills' content is not loaded here (sandboxSkillColumns).
-		Omit("skills").
 		Where("generation = observed_generation").
 		Where("(state = ? AND runtime_state = ?) OR (state = ? AND runtime_state IN ?)",
 			model.SandboxStateReady, model.SandboxRuntimeStateStopped,
@@ -233,7 +230,6 @@ func (s *Store) ListUndeliveredSandboxes(ctx context.Context) ([]model.Sandbox, 
 		Where("platform_bundle_digest = ?", "").
 		Where(noBundleList).
 		Where("generation = observed_generation").
-		Omit("skills").
 		Where("(desired_state = ? AND ((state = ? AND runtime_state = ?) OR (state = ? AND runtime_state IN ?))) OR (desired_state = ? AND state = ?)",
 			model.DesiredStatePresent,
 			model.SandboxStateReady, model.SandboxRuntimeStateStopped,
@@ -288,10 +284,9 @@ func (s *Store) ListSandboxes(ctx context.Context, projectID, sourceRoot string,
 		query = query.Where("origin_key IN ?", originKeys)
 	}
 	// A listing leaves the skills' content unloaded and answers with their
-	// names (sandboxSkillColumns).
+	// names (loadSandboxSkills).
 	var sandboxes []model.Sandbox
 	err = query.
-		Omit("skills").
 		Order("created_at ASC").
 		Find(&sandboxes).Error
 	return sandboxes, err
@@ -300,7 +295,8 @@ func (s *Store) ListSandboxes(ctx context.Context, projectID, sourceRoot string,
 func (s *Store) CreateSandbox(ctx context.Context, sandbox *model.Sandbox) error {
 	// Creation starts with the creator as parent (ADR 26-11-03-970).
 	sandbox.ParentSandboxID = sandbox.CreatedBySandboxID
-	// The names listings read in place of the skills (sandboxSkillColumns).
+	// The names listings read in place of the skills, and that tell a read of
+	// one sandbox whether it has a row of them to load (loadSandboxSkills).
 	sandbox.SkillNames = nil
 	if len(sandbox.Skills) > 0 {
 		sandbox.SkillNames = sandbox.Skills.Names()
@@ -325,9 +321,34 @@ func (s *Store) CreateSandbox(ctx context.Context, sandbox *model.Sandbox) error
 		if err := tx.Create(persisted).Error; err != nil {
 			return err
 		}
+		if len(persisted.Skills) > 0 {
+			if err := tx.Create(&model.SandboxSkills{SandboxID: persisted.ID, Skills: persisted.Skills}).Error; err != nil {
+				return err
+			}
+		}
 		txStore.sandboxChanged(persisted.ID)
 		return nil
 	})
+}
+
+// loadSandboxSkills fills in the skills a sandbox was created with, from
+// their own row (ADR 26-12-02-624 §1). Every read of one sandbox calls it, and
+// no listing does: up to a megabyte a sandbox is too much to read for rows
+// that only need their state, so a listing answers with SkillNames. Those
+// names are written with the skills, so a sandbox that names none has no row,
+// and is not asked for one.
+func loadSandboxSkills(db *gorm.DB, sandbox *model.Sandbox) (*model.Sandbox, error) {
+	if len(sandbox.SkillNames) == 0 {
+		return sandbox, nil
+	}
+	var rows []model.SandboxSkills
+	if err := db.Session(&gorm.Session{NewDB: true}).Where("sandbox_id = ?", sandbox.ID).Limit(1).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) == 1 {
+		sandbox.Skills = rows[0].Skills
+	}
+	return sandbox, nil
 }
 
 // GetSandboxByID looks a sandbox up by its globally unique ID alone, for
@@ -342,7 +363,11 @@ func (s *Store) GetSandboxByID(ctx context.Context, sandboxID string) (*model.Sa
 	if err != nil {
 		return nil, err
 	}
-	return firstByID[model.Sandbox](read, "id", sandboxID)
+	sandbox, err := firstByID[model.Sandbox](read, "id", sandboxID)
+	if err != nil {
+		return nil, err
+	}
+	return loadSandboxSkills(read, sandbox)
 }
 
 func (s *Store) GetSandbox(ctx context.Context, projectID, sandboxID string, options ...SandboxGetOption) (*model.Sandbox, error) {
@@ -378,9 +403,13 @@ func (s *Store) GetSandbox(ctx context.Context, projectID, sandboxID string, opt
 		if sandbox.Generation != *opts.generation {
 			return nil, ErrGenerationConflict
 		}
-		return sandbox, nil
+		return loadSandboxSkills(read, sandbox)
 	}
-	return firstByID[model.Sandbox](query, "id", sandboxID)
+	sandbox, err := firstByID[model.Sandbox](query, "id", sandboxID)
+	if err != nil {
+		return nil, err
+	}
+	return loadSandboxSkills(read, sandbox)
 }
 
 // FindSandboxByIDPrefix resolves a sandbox ID or ID-prefix across all
@@ -398,7 +427,11 @@ func (s *Store) FindSandboxByIDPrefix(ctx context.Context, idOrPrefix string) (*
 		Preload("Pool").
 		Preload("Pool.ProviderInstance").
 		Preload("HarnessConfig", withBoundSecrets)
-	return firstByID[model.Sandbox](query, "id", idOrPrefix)
+	sandbox, err := firstByID[model.Sandbox](query, "id", idOrPrefix)
+	if err != nil {
+		return nil, err
+	}
+	return loadSandboxSkills(read, sandbox)
 }
 
 // observedSandboxColumns are written by ApplySandboxStateReports and by nothing
@@ -461,17 +494,11 @@ var sandboxMetaColumns = []string{
 // the empty platform back over the one just settled.
 var sandboxPlatformColumns = []string{"platform"}
 
-// sandboxSkillColumns are the skills a sandbox was created with and their
-// names, written by the insert and by nothing else: skills are fixed at create
-// (ADR 26-10-09-395 §2). UpdateSandbox omits them so that a row loaded by
-// ListSandboxes, which leaves the skills unloaded, cannot put an empty set
-// back over them when it is saved.
-//
-// Only the reads of one sandbox load the skills' content; every scan of many
-// leaves "skills" unloaded — a listing, a pool's state sync, the upgrade
-// sweep — since up to a megabyte a sandbox is too much to read for rows that
-// only need their state.
-var sandboxSkillColumns = []string{"skills", "skill_names"}
+// sandboxSkillColumns are the names of the skills a sandbox was created with,
+// written by the insert and by nothing else: skills are fixed at create
+// (ADR 26-10-09-395 §2). The skills themselves are a row of their own, which
+// no save of the sandbox writes (loadSandboxSkills, ADR 26-12-02-624 §1).
+var sandboxSkillColumns = []string{"skill_names"}
 
 // sandboxEgressColumns are the sandbox's own egress level, which only
 // SetSandboxEgress writes (see egressColumn).
@@ -829,6 +856,9 @@ func (s *Store) DeleteSandbox(ctx context.Context, projectID, sandboxID string, 
 		if err := tx.Where("sandbox_id = ?", sandbox.ID).Delete(&model.SandboxInventory{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("sandbox_id = ?", sandbox.ID).Delete(&model.SandboxSkills{}).Error; err != nil {
+			return err
+		}
 		if err := DenySandboxOpenRequestsTx(tx, projectID, sandbox.ID); err != nil {
 			return err
 		}
@@ -940,7 +970,7 @@ func (s *Store) GetSandboxByName(ctx context.Context, projectID, name string) (*
 	if len(rows) == 0 {
 		return nil, ErrNotFound
 	}
-	return &rows[0], nil
+	return loadSandboxSkills(read, &rows[0])
 }
 
 // SandboxNameTaken reports whether a sandbox already holds name in the project.
