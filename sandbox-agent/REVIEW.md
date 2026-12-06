@@ -592,6 +592,12 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   review of ADR 26-11-01-692 found `ensureHomeTarget` checks each component
   before it makes the next, and `wireSources` follows links; the machine's
   wiring replays a link planted on its volume at every boot.
+- **A submodule's `.git` file is written last.** `UninitializedSubmodules`
+  drops any path whose `.git` exists, so one written before its fetch or
+  checkout succeeds turns a failed submodule into one that reads as brought
+  in. Fetch and configure through `--git-dir`, write the file, and remove it
+  if the checkout fails. Paths and names come from the tree and
+  `.gitmodules`, anyone's: write under the checkout only through `os.Root`.
 - **The token stays out of the checkout.** No `extraHeader`, no tokenized URL,
   no `-c` carrying it on a command line; git reads it through the helper only.
 - **A path test for a route whose path carries a slug comes first** in
@@ -908,6 +914,14 @@ user waits on every single start.
   sandbox's status every 15 seconds and holds a wait on its ports open
   around the clock (ADR 26-11-03-815), so anything a read counts as activity
   keeps every sandbox up forever.
+- **Add a field or enum value to the git status only with its cost named.**
+  `SandboxAgentGitSourceStatus` is strict (`additionalProperties: false`, ADR
+  0118), and the CLI's `agentGitSourceStatus` (`cli/internal/cli/gitstate.go`)
+  treats a decode failure as no report: every older CLI shows that box's git
+  columns as `-`, with no error — `explainUndecodable` never runs, so nobody
+  is told to upgrade. Name that skew in the change's ADR or `DESIGN.md` and
+  weigh it, until the CLI's read is tolerant (`uninitializedSubmodules` did,
+  in ADR 26-12-01-215 §6).
 - **A status read never takes a git lock.** Every git command `agentstatus`
   runs goes through `gitCommand`, which passes `--no-optional-locks`. The poll
   is SIGKILLed at its deadline, and a killed `git status` leaves

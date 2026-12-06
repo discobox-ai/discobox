@@ -314,7 +314,7 @@ func (a *App) listProjectSandboxCandidates(ctx context.Context, client *apiclien
 
 // sandboxPickerItems renders the picker rows for sandboxes. A row's detail is
 // `discobox ls`'s answer in the same words: the runtime state, then whether the
-// working tree holds work — dirty, ready, applied, clean — then when it was
+// working tree holds work — dirty, ready, applied, partial, clean — then when it was
 // last touched. The git word is dropped rather than drawn as "-" when no agent
 // has reported: an empty column reads as a column in a table, but as noise in a
 // sentence.

@@ -24,6 +24,10 @@ type sandboxGitState struct {
 	Branch string
 	Commit string // head, full SHA
 	Clean  bool   // no uncommitted changes in the working tree
+	// UninitializedSubmodules counts the submodules the sandbox's checkout
+	// left uninitialised, which git reads as clean and the box lacks
+	// (ADR 26-12-01-215 §4).
+	UninitializedSubmodules int
 
 	// The diff stat the agent measured: what the sandbox holds against the
 	// spawn commit, forwarded to the merge base with upstream once the
@@ -42,6 +46,7 @@ type sandboxGitState struct {
 
 // changes describes the working tree and committed history relative to spawn.
 // Ready means clean with commits beyond spawn; it does not track Git pushes.
+// Partial is what would be clean but for submodules the box never got.
 func (g sandboxGitState) changes(spawnCommit string) string {
 	switch {
 	case !g.Known:
@@ -50,6 +55,8 @@ func (g sandboxGitState) changes(spawnCommit string) string {
 		return "dirty"
 	case g.Commit != "" && g.Commit != spawnCommit:
 		return "ready"
+	case g.UninitializedSubmodules > 0:
+		return "partial"
 	default:
 		return "clean"
 	}
@@ -101,6 +108,8 @@ func sandboxGitStatus(sb apimodel.Sandbox) sandboxGitState {
 		Commit:     strings.TrimSpace(status.HeadCommit.Or("")),
 		Clean:      status.Clean,
 		ObservedAt: status.ObservedAt,
+
+		UninitializedSubmodules: len(status.UninitializedSubmodules),
 	}
 	if strings.TrimSpace(status.DiffBase.Or("")) != "" {
 		state.DiffKnown = true

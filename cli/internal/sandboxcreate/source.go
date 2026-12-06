@@ -445,7 +445,7 @@ func resolveLocalRunSource(ctx context.Context, source, ref string, explicitRef 
 		}
 		resolved.Checkout = localRunCheckout(ctx, repoRoot, ref, commit)
 		resolved.UpstreamURL, resolved.DefaultBranch = localUpstream(ctx, repoRoot, resolved.Checkout)
-		return resolved, nil
+		return resolved, warnSubmodules(ctx, repoRoot, commit, false, opts)
 	}
 	baseCommit, err := gitutil.ResolveCommit(ctx, repoRoot, "HEAD")
 	if err != nil {
@@ -454,21 +454,24 @@ func resolveLocalRunSource(ctx context.Context, source, ref string, explicitRef 
 	resolved.Checkout = localRunCheckout(ctx, repoRoot, "", baseCommit)
 	resolved.UpstreamURL, resolved.DefaultBranch = localUpstream(ctx, repoRoot, resolved.Checkout)
 	if opts.IncludeDirty == IncludeDirtyNever {
-		return resolved, warnLeftOut(ctx, repoRoot, opts)
+		if err := warnLeftOut(ctx, repoRoot, opts); err != nil {
+			return resolvedRunSource{}, err
+		}
+		return resolved, warnSubmodules(ctx, repoRoot, baseCommit, false, opts)
 	}
 	workspaceTree, err := captureWorkspaceTree(ctx, repoRoot, repoRoot, baseCommit)
 	if err != nil {
 		return resolvedRunSource{}, err
 	}
 	if !workspaceTree.Dirty {
-		return resolved, nil
+		return resolved, warnSubmodules(ctx, repoRoot, baseCommit, true, opts)
 	}
 	workspace, err := snapshotWorkspace(ctx, repoRoot, workspaceTree)
 	if err != nil {
 		return resolvedRunSource{}, err
 	}
 	resolved.Workspace = workspace
-	return resolved, nil
+	return resolved, warnSubmodules(ctx, repoRoot, workspace.SnapshotRef, true, opts)
 }
 
 // refuseShallowRepository refuses a shallow checkout as a source, saying what

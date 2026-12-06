@@ -259,6 +259,11 @@ type Source struct {
 	// source's own remote. Absent is a source delivered before that, whose
 	// origin is the pool.
 	PoolRemote string `json:"poolRemote,omitempty"`
+	// RemoteURLSource marks a source that is a remote URL rather than a
+	// client's checkout: nobody has its submodules checked out, so none is
+	// delivered with it, and the sandbox names each one it leaves
+	// uninitialised as the remote's (ADR 26-12-01-215 §5).
+	RemoteURLSource bool `json:"remoteUrlSource,omitempty"`
 	// Workspace is the client's uncommitted work, delivered as a snapshot
 	// commit on the source's origin and restored into the working tree, all
 	// unstaged, by the clone. Absent for a clean checkout.

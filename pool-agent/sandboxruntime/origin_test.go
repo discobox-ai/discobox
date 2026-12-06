@@ -2,6 +2,7 @@ package sandboxruntime
 
 import (
 	"errors"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -177,6 +178,29 @@ func TestOnlyASourceDeliveredBeforeTheCacheHasItsOwnOrigin(t *testing.T) {
 	}
 }
 
+// A source that is a remote URL is marked so in sandbox.json, so the sandbox
+// can say whose its uninitialised submodules are; a checkout from a client's
+// machine, with or without a remote of its own, is not.
+func TestOnlyARemoteURLSourceIsMarkedOne(t *testing.T) {
+	cache := workerclient.NewOptGitSourceDelivery(workerclient.GitSourceDeliveryCache)
+	key := workerclient.NewOptString(originTestCacheKey)
+	for name, test := range map[string]struct {
+		source workerapimodel.GitSource
+		remote bool
+	}{
+		// What the control plane forwards for each: a cache-delivered remote
+		// URL names its URL only as its upstream.
+		"a cache-delivered remote URL":    {workerapimodel.GitSource{Delivery: cache, CacheKey: key, UpstreamUrl: workerclient.NewOptString("https://github.com/example/app.git")}, true},
+		"a remote URL the sandbox clones": {workerapimodel.GitSource{URL: workerclient.NewOptURI(url.URL{Scheme: "https", Host: "github.com", Path: "/example/app.git"})}, true},
+		"a cache-delivered checkout":      {workerapimodel.GitSource{Delivery: cache, CacheKey: key, LocalDirectory: workerclient.NewOptString("/home/dev/project"), UpstreamUrl: workerclient.NewOptString("https://github.com/example/app.git")}, false},
+		"a pushed source":                 {workerapimodel.GitSource{Delivery: workerclient.NewOptGitSourceDelivery(workerclient.GitSourceDeliveryPush)}, false},
+	} {
+		if got := gitSourceIsRemoteURL(test.source); got != test.remote {
+			t.Errorf("%s: marked a remote URL = %v, want %v", name, got, test.remote)
+		}
+	}
+}
+
 // sandbox.json carries how each source is checked out, which the sandbox agent
 // reads when it clones the source itself (ADR 0126 §4).
 func TestSandboxDocumentCarriesEachSourcesCheckout(t *testing.T) {
@@ -195,7 +219,7 @@ func TestSandboxDocumentCarriesEachSourcesCheckout(t *testing.T) {
 		bySlug[source.Slug] = source
 	}
 	got := bySlug["primary"]
-	if got.RefName != "feature" || got.RefType != "branch" || got.UpstreamURL != "https://github.com/example/app.git" || got.DefaultBranch != "main" {
+	if got.RefName != "feature" || got.RefType != "branch" || got.UpstreamURL != "https://github.com/example/app.git" || got.DefaultBranch != "main" || got.RemoteURLSource {
 		t.Fatalf("primary = %+v, want branch feature, its remote and the remote's default branch", got)
 	}
 	// A cache-delivered source reaches its pool as the discobox remote, and

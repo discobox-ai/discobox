@@ -46,3 +46,10 @@
   Keep their capture and measurement exclusions together, including copies of
   home/config ancestors, direct store paths, path aliases and .gitignore negations.
   A retained bare repository carries another directory's original private bytes.
+
+- A submodule's path comes from a commit's tree, which can be anyone's: a ref
+  or snapshot is never checked against git's own path rules. Follow one only
+  when `localPath` accepts it and its resolved directory stays inside the
+  resolved source root; anything else is named as left out, never pushed
+  from. A shallow submodule cannot go into a cache (`refuseShallowRepository`),
+  so it is named, not pushed.
