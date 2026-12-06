@@ -1,9 +1,10 @@
 # 26-12-02-358 — The sandbox event stream carries what raises a console band
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-02
+  Accepted by the owner by merging #1947, 2026-12-02
 - **Issue**: [#1541](https://github.com/discobox-ai/discobox/issues/1541)
-- **Would amend**:
+- **Amends**:
   [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
   §1's fields, and its rule that an event's data is only the sandbox row's
   own columns: an event also carries the box's pending approvals, its
@@ -16,7 +17,7 @@
   (Proposed), whose box-level blocker is a pending approval and which leaves
   its field names open;
   [26-12-01-572](26-12-01-572-an-event-names-a-box-as-its-listing-does.md)
-  (Proposed), which changes the event's `name`;
+  which changes the event's `name`;
   [0132](0132-a-credential-rejected-after-its-retry-is-recorded-against-its-secret.md),
   the refusal record;
   [0149](0149-a-host-certificate-is-trusted-for-one-sandbox-when-a-person-pins-it.md)

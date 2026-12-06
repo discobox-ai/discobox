@@ -741,6 +741,10 @@ by the hand-wired `GET /projects/{projectId}/events` (`internal/server`).
 The store writes the events with each change ([`store/DESIGN.md`](../../store/DESIGN.md#sandbox-events));
 this package owns where a client stands in them (`events.go`):
 
+- A sandbox principal's stream leaves `rejections` out of every event: a
+  refusal names a secret and a host, and is a person's to fix. It is deleted
+  from the stored JSON, so the rest goes as written
+  ([ADR 26-12-02-358](../../../../docs/adr/26-12-02-358-the-sandbox-event-stream-carries-what-raises-a-console-band.md) §3).
 - `OpenSandboxEvents` takes the client's cursor. None is a replay of the
   project's current state, every sandbox's latest event, and then each change.
   A cursor at or past the watermark is every event after it. One before it,

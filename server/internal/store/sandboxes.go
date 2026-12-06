@@ -687,7 +687,7 @@ func (s *Store) UpdateSandboxAgentStatus(ctx context.Context, projectID, sandbox
 		if result.RowsAffected == 0 {
 			return ErrNotFound
 		}
-		txStore.sandboxChanged(sandboxID)
+		txStore.sandboxStatusChanged(sandboxID)
 		return nil
 	})
 }
@@ -829,7 +829,7 @@ func (s *Store) DeleteSandbox(ctx context.Context, projectID, sandboxID string, 
 		if err := tx.Where("sandbox_id = ?", sandbox.ID).Delete(&model.SandboxInventory{}).Error; err != nil {
 			return err
 		}
-		if err := DenySandboxOpenRequestsTx(tx, projectID, sandbox.ID); err != nil {
+		if err := txStore.DenySandboxOpenRequestsTx(tx, projectID, sandbox.ID); err != nil {
 			return err
 		}
 		txStore.sandboxDeleted(sandbox)
@@ -849,12 +849,28 @@ func (s *Store) DeleteSandbox(ctx context.Context, projectID, sandboxID string, 
 // access and adoption requests, which take it first; a person's secret
 // approval takes no project lock but locks the sandbox before it writes the
 // request, so the sandbox, too, comes before the request here.
-func DenySandboxOpenRequestsTx(tx *gorm.DB, projectID, sandboxID string) error {
+//
+// It notes the sandbox and every other whose approvals it closed (ADR
+// 26-12-02-358 §2), so it runs on the transaction's store. The sandboxes
+// asking to adopt this one are noted too, and the event record locks them at
+// commit; so they are locked here with the sandbox, in ID order, before
+// anything is written (store/REVIEW.md).
+func (s *Store) DenySandboxOpenRequestsTx(tx *gorm.DB, projectID, sandboxID string) error {
 	if err := lockProject(tx, projectID); err != nil {
 		return err
 	}
-	if _, err := firstByID[model.Sandbox](tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ?", projectID), "id", sandboxID); err != nil {
+	adopters, err := pendingAdoptersTx(tx, projectID, sandboxID)
+	if err != nil {
 		return err
+	}
+	var locked []model.Sandbox
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").
+		Where("project_id = ? AND (id = ? OR id IN ?)", projectID, sandboxID, adopters).
+		Order("id ASC").Find(&locked).Error; err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(locked, func(sandbox model.Sandbox) bool { return sandbox.ID == sandboxID }) {
+		return ErrNotFound
 	}
 	if err := denySandboxSecretRequestsTx(tx, projectID, sandboxID); err != nil {
 		return err
@@ -865,7 +881,8 @@ func DenySandboxOpenRequestsTx(tx *gorm.DB, projectID, sandboxID string) error {
 	if err := denySandboxAPIAccessRequestsTx(tx, projectID, sandboxID); err != nil {
 		return err
 	}
-	return denySandboxAdoptionRequestsTx(tx, projectID, sandboxID)
+	s.attentionChanged(sandboxID)
+	return s.denySandboxAdoptionRequestsTx(tx, projectID, sandboxID)
 }
 
 // deleteSandboxSecretsTx removes a sandbox's secret assignments and the anonymous
