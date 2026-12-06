@@ -194,6 +194,51 @@ func TestAttachReplaySnapshotPrecedesBufferedLiveOutput(t *testing.T) {
 	}
 }
 
+func TestSizedScreenReplayKeepsResizeBetweenOutputFrames(t *testing.T) {
+	replay := &fakeReplayer{snapshot: []byte("legacy")}
+	stream := New(Options{Replay: replay})
+	conn, client := newPipe(t)
+	finished := make(chan error, 1)
+	go func() {
+		finished <- stream.Attach(t.Context(), conn, AttachOptions{
+			Replay: true,
+			Screen: func() []byte { return frame.EncodeScreenReplay(80, 24, []byte("history")) },
+			Ready: func() error {
+				stream.Broadcast(frame.Stdout, []byte("before"))
+				stream.ApplyResize(frame.ResizePayload{Cols: 96, Rows: 29}, nil)
+				stream.Broadcast(frame.Stdout, []byte("after"))
+				return nil
+			},
+		})
+	}()
+	if err := frame.Write(client, frame.Ready, nil); err != nil {
+		t.Fatal(err)
+	}
+	got := readFrames(t, client, 4)
+	if len(got) != 4 || got[0].Type != frame.ScreenReplay ||
+		got[1].Type != frame.Stdout || string(got[1].Payload) != "before" ||
+		got[2].Type != frame.Resize || got[3].Type != frame.Stdout || string(got[3].Payload) != "after" {
+		t.Fatalf("expected sized replay, output, resize, output, got %+v", got)
+	}
+	size, vt, err := frame.DecodeScreenReplay(got[0].Payload)
+	if err != nil || size.Cols != 80 || size.Rows != 24 || string(vt) != "history" {
+		t.Fatalf("sized replay = %v, %q, %v", size, vt, err)
+	}
+	if err := client.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		t.Fatal("attach did not finish")
+	}
+	replay.mu.Lock()
+	defer replay.mu.Unlock()
+	if replay.after != 0 {
+		t.Fatalf("sized replay triggered %d redraws", replay.after)
+	}
+}
+
 // Only stdout is replayable state. A stderr chunk must reach attachers without
 // being folded into the screen a repaint would reproduce.
 func TestBroadcastFeedsReplayerStdoutOnly(t *testing.T) {
@@ -370,7 +415,7 @@ func TestResizeIsRetainedForLaunch(t *testing.T) {
 
 	waited := make(chan struct{})
 	go func() { s.WaitForResize(context.Background()); close(waited) }()
-	s.ApplyResize(frame.ResizePayload{Cols: 101, Rows: 33})
+	s.ApplyResize(frame.ResizePayload{Cols: 101, Rows: 33}, nil)
 
 	select {
 	case <-waited:
@@ -513,7 +558,7 @@ func TestReplayFenceDropsWhatTheSnapshotAlreadyHolds(t *testing.T) {
 
 	// A snapshot taken when the Replayer had absorbed seven chunks; its screen
 	// is not what this test is about.
-	attach.beginReplay(7, nil)
+	attach.beginReplay(7, frame.Stdout, nil)
 
 	// Drained continuously, and broadcast from a goroutine: a chunk that should
 	// have been dropped has to have somewhere to go, or this fails as a

@@ -10,13 +10,13 @@ var controlMethods = []string{
 	"block.event", "block.method", "block_creator.list", "client.key", "client.keymap",
 	"client.set_label", "data.connect", "help.all", "hosts.list",
 	"server.status", "server.version", "server.whoami", "session.attach", "session.attach_all",
-	"session.bootstrap", "session.describe_block", "session.detach", "session.focus_block",
+	"session.bootstrap", "session.describe_block", "session.detach", "session.disown_block", "session.focus_block",
 	"session.focus_window", "session.list", "session.list_blocks", "session.list_clients",
-	"session.view", "target.resolve",
+	"session.own_block", "session.view", "target.resolve",
 }
 
 var terminalMethods = []string{
-	"input_mode", "modes", "process", "program_status", "pwd", "resize", "set_theme", "size", "title", "write",
+	"format", "input_mode", "modes", "process", "program_status", "pwd", "resize", "set_theme", "size", "title", "write",
 }
 
 func creator() fields {

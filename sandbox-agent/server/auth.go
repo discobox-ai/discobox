@@ -13,6 +13,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/gitbackend"
 	hc "github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/rexproto"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 )
 
@@ -368,6 +369,9 @@ func requiredRequestScope(r *http.Request) string {
 	// names the source. Told by their route segments, like the Git route above
 	// and for the same reason: the slug is a path segment and can spell what
 	// the tests below look for — a source named "execs" is not an exec.
+	if rexproto.IsAgentTerminalPath(routedPath(r)) {
+		return ScopeExecWrite
+	}
 	if sourcesRoute(routedPath(r)) {
 		return ScopeRuntimeConfig
 	}

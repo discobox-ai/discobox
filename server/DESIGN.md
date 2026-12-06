@@ -89,11 +89,11 @@ come from the sandbox's listed name. Discovery reads the project and does not
 wake sandboxes.
 
 The control WebSocket issues short-lived, one-use data tickets bound to
-the user and project. The data WebSocket attaches through the existing
-sandbox-agent transport and translates PTY input, resize, and replay. A blank
-Rex terminal snapshot initializes the client before Discobox's VT replay.
-Rex disconnects release their exec attachments while the sandbox owns the
-primary terminal's lifetime.
+the user and project. The data WebSocket relays the sandbox agent's Rex
+terminal stream over the existing leased sandbox-agent transport. Terminal
+block calls follow the same transport. The sandbox agent owns snapshot
+encoding, input, and resize. See the
+[sandbox agent terminal protocol](../sandbox-agent/DESIGN.md#rex-terminal-protocol).
 
 ### Hand-Wired Sandbox Proxies
 

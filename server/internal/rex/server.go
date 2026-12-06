@@ -14,13 +14,14 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
+	"github.com/discobox-ai/discobox/pkg/rexproto"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/services"
 )
 
 const (
 	controlProtocol = "rex.control.v1"
-	dataProtocol    = "rex.data.terminal.v1"
+	dataProtocol    = rexproto.DataProtocol
 	apiRevision     = 31
 	maxMessageBytes = 1 << 20
 	handshakeLimit  = 5 * time.Second
@@ -45,9 +46,10 @@ type control struct {
 
 	mu       sync.Mutex
 	attached map[string]bool
-	streams  map[string]*terminalStream
-	sizes    map[string]terminalSize
+	streams  map[string]*connection
 }
+
+type connection struct{ cancel context.CancelFunc }
 
 type user struct {
 	id, issuer, peer string
@@ -123,7 +125,7 @@ func (s *server) serveControl(w http.ResponseWriter, r *http.Request) {
 	c := &control{
 		server: s, ctx: ctx, projectID: chi.URLParam(r, "projectId"), user: requestUser(ctx),
 		id: "client:" + uuid.NewString(), attached: make(map[string]bool),
-		streams: make(map[string]*terminalStream), sizes: make(map[string]terminalSize),
+		streams: make(map[string]*connection),
 	}
 	if err := writeJSON(ctx, conn, fields{
 		"type": "welcome", "protocol": controlProtocol,

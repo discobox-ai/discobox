@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"sync"
 	"time"
 
@@ -166,6 +167,21 @@ func (r *Runtime) Snapshot() []byte {
 	return snapshot
 }
 
+// screenReplay records size and VT from the same emulator state. The host
+// holds its output fence while calling this method.
+func (r *Runtime) screenReplay() []byte {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.screen == nil {
+		return nil
+	}
+	var snapshot []byte
+	r.runScreenLocked(func(screen *screenBuffer) {
+		snapshot = frame.EncodeScreenReplay(uint16(screen.emu.Width()), uint16(screen.emu.Height()), screen.snapshot())
+	})
+	return snapshot
+}
+
 // AfterReplay forces the running program to repaint itself by shrinking the PTY
 // by one row and restoring it, which delivers SIGWINCH and makes a TUI redraw at
 // the (restored) real size. It implements host.Replayer.
@@ -305,7 +321,7 @@ func ListenUnix(ctx context.Context, socketPath string) (net.Listener, error) {
 // after the attacher has joined the broadcast set: a client that sees the
 // upgrade may start the process immediately, and output broadcast before
 // registration would be lost.
-func (r *Runtime) HandleAttach(w http.ResponseWriter, repaintRequested bool) {
+func (r *Runtime) HandleAttach(w http.ResponseWriter, replay string) {
 	netConn, rw, err := http.NewResponseController(w).Hijack()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -318,13 +334,18 @@ func (r *Runtime) HandleAttach(w http.ResponseWriter, repaintRequested bool) {
 	_ = netConn.SetDeadline(time.Time{})
 
 	conn := &upgradeConn{rw: rw, conn: netConn}
-	err = r.stream.Attach(context.Background(), conn, host.AttachOptions{
-		Replay: repaintRequested,
+	repaint, _ := strconv.ParseBool(replay)
+	opts := host.AttachOptions{
+		Replay: repaint || replay == frame.ScreenReplayMode,
 		Ready: func() error {
 			_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: " + r.protocol + "\r\n\r\n")
 			return rw.Flush()
 		},
-	})
+	}
+	if replay == frame.ScreenReplayMode {
+		opts.Screen = r.screenReplay
+	}
+	err = r.stream.Attach(context.Background(), conn, opts)
 	// A viewer the stream detached for not keeping up is the one ending worth
 	// a line: its client sees only a dropped connection (and a terminal
 	// reconnects and is repainted), so this is where the reason is left. A
@@ -397,17 +418,18 @@ func (r *Runtime) InitialWinsize(rows, cols uint16) *pty.Winsize {
 
 // ApplyResize records the requested size and applies it to the screen and PTY.
 func (r *Runtime) ApplyResize(resize frame.ResizePayload) {
-	r.stream.ApplyResize(resize)
-	// The ioctl stays under the lock for the reason AfterReplay's does: the
-	// handle is only a handle while ReleaseTTY has not been called.
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.screen != nil {
-		r.runScreenLocked(func(screen *screenBuffer) { screen.resize(resize.Rows, resize.Cols) })
-	}
-	if r.tty != nil {
-		_ = pty.Setsize(r.tty, &pty.Winsize{Rows: resize.Rows, Cols: resize.Cols})
-	}
+	r.stream.ApplyResize(resize, func() {
+		// The ioctl stays under the lock for the reason AfterReplay's does: the
+		// handle is only a handle while ReleaseTTY has not been called.
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.screen != nil {
+			r.runScreenLocked(func(screen *screenBuffer) { screen.resize(resize.Rows, resize.Cols) })
+		}
+		if r.tty != nil {
+			_ = pty.Setsize(r.tty, &pty.Winsize{Rows: resize.Rows, Cols: resize.Cols})
+		}
+	})
 }
 
 // HasScreen reports whether the exec has a terminal screen: repaint on attach,

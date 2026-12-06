@@ -377,16 +377,19 @@ func writeScreen(b *strings.Builder, render string) {
 // tracked here.
 var trackedModes = map[int]struct{}{
 	1:    {}, // DECCKM: application cursor keys
+	9:    {}, // X10 mouse tracking
 	25:   {}, // DECTCEM: cursor visibility
 	1000: {}, // mouse: normal tracking
 	1002: {}, // mouse: button-event tracking
 	1003: {}, // mouse: any-event tracking
+	1004: {}, // focus reports
 	1006: {}, // mouse: SGR extended coordinates
+	1007: {}, // alternate screen mouse wheel scrolling
 	2004: {}, // bracketed paste
 }
 
 // modeOrder fixes a deterministic emission order for restored modes.
-var modeOrder = []int{1, 25, 1000, 1002, 1003, 1006, 2004}
+var modeOrder = []int{1, 9, 25, 1000, 1002, 1003, 1004, 1006, 1007, 2004}
 
 // maxCarry bounds the partial escape sequence carried between writes so a
 // malformed, never-terminated sequence cannot grow the carry buffer without

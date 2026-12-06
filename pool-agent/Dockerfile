@@ -150,6 +150,7 @@ COPY pkg/poolassets ./pkg/poolassets
 COPY pkg/poolauth ./pkg/poolauth
 COPY pkg/pooloutbound ./pkg/pooloutbound
 COPY pkg/requestprogress ./pkg/requestprogress
+COPY pkg/rexproto ./pkg/rexproto
 COPY proxy ./proxy
 COPY pkg/runcca ./pkg/runcca
 COPY pkg/sandboxconfig ./pkg/sandboxconfig

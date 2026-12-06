@@ -12,6 +12,8 @@ import (
 
 type arguments struct {
 	SessionID          string          `json:"session_id"`
+	BlockIDs           []string        `json:"block_ids"`
+	Mode               string          `json:"mode"`
 	BlockID            string          `json:"block_id"`
 	WindowID           string          `json:"window_id"`
 	PreferredSessionID string          `json:"preferred_session_id"`
@@ -21,16 +23,13 @@ type arguments struct {
 	Subprotocol        string          `json:"subprotocol"`
 	Kinds              []string        `json:"kinds"`
 	Queries            []string        `json:"queries"`
-	Key                terminalKey     `json:"key"`
 	Scope              struct {
 		Session string `json:"session"`
 	} `json:"scope"`
+	Key    json.RawMessage `json:"key"`
 	Method string          `json:"method"`
 	Args   json.RawMessage `json:"args"`
-	Event  struct {
-		Type    string          `json:"type"`
-		Payload json.RawMessage `json:"payload"`
-	} `json:"event"`
+	Event  json.RawMessage `json:"event"`
 }
 
 var (
@@ -106,6 +105,35 @@ func (c *control) call(ctx context.Context, req request) (any, *rpcError) {
 		return fields{"revision": s.revision}, nil
 	}
 
+	if req.Method == "session.own_block" || req.Method == "session.disown_block" {
+		if !c.isAttached(s.ID) {
+			return nil, notAttached
+		}
+		for _, block := range args.BlockIDs {
+			if block != s.blockID() {
+				return nil, badArguments
+			}
+		}
+		mode := args.Mode
+		if req.Method == "session.disown_block" {
+			mode = "release"
+		} else if mode != "request" && mode != "take" {
+			return nil, badArguments
+		}
+		payload, err := json.Marshal(fields{"mode": mode})
+		if err != nil {
+			return nil, badArguments
+		}
+		result, failure := c.terminalMethod(ctx, s, "claim", payload)
+		if failure != nil {
+			return nil, failure
+		}
+		var reply struct{ Owner any }
+		if err := json.Unmarshal(result, &reply); err != nil {
+			return nil, &rpcError{"internal_error", "invalid block ownership reply", http.StatusBadGateway}
+		}
+		return fields{"blocks": []fields{{"block_id": s.blockID(), "owner": reply.Owner}}}, nil
+	}
 	if req.Method == "client.key" {
 		if !c.isAttached(s.ID) {
 			return nil, notAttached
@@ -113,7 +141,11 @@ func (c *control) call(ctx context.Context, req request) (any, *rpcError) {
 		if args.BlockID != "" && args.BlockID != s.blockID() {
 			return nil, missingBlock
 		}
-		if failure := c.writeInput(ctx, s, args.Key.input()); failure != nil {
+		event, err := json.Marshal(fields{"type": "key", "payload": args.Key})
+		if err != nil {
+			return nil, badArguments
+		}
+		if _, failure := c.terminalMethod(ctx, s, "event", event); failure != nil {
 			return nil, failure
 		}
 		return fields{"handled": true}, nil
@@ -139,7 +171,7 @@ func (c *control) call(ctx context.Context, req request) (any, *rpcError) {
 	case "block.method":
 		return c.terminalMethod(ctx, s, strings.TrimPrefix(args.Method, terminalCreator+"."), args.Args)
 	case "block.event":
-		return c.terminalEvent(ctx, s, args)
+		return c.terminalMethod(ctx, s, "event", args.Event)
 	default:
 		return c.terminalMethod(ctx, s, strings.TrimPrefix(req.Method, terminalCreator+"."), args.Args)
 	}

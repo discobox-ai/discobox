@@ -515,8 +515,7 @@ func (r *shimRuntime) serve() {
 
 func (r *shimRuntime) handleAttach(w http.ResponseWriter, req *http.Request) {
 	r.touchAccess()
-	repaint, _ := strconv.ParseBool(req.URL.Query().Get("replay"))
-	r.stream.HandleAttach(w, repaint)
+	r.stream.HandleAttach(w, req.URL.Query().Get("replay"))
 	// Leaving is access too: the sandbox's idle stop starts its clock when the
 	// last client left, not at that client's last keystroke (ADR 0108 §2).
 	r.touchAccess()

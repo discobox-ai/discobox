@@ -11,6 +11,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -165,7 +167,7 @@ func CallJSON[T any](ctx context.Context, socketPath, method, path string, body 
 }
 
 func AttachHTTPUpgrade(ctx context.Context, w http.ResponseWriter, socketPath, protocol string, replay bool) error {
-	shimConn, shimReader, err := attachShim(ctx, socketPath, protocol, replay)
+	shimConn, shimReader, err := OpenAttach(ctx, socketPath, protocol, strconv.FormatBool(replay))
 	if err != nil {
 		return err
 	}
@@ -207,7 +209,7 @@ func AttachHTTPUpgrade(ctx context.Context, w http.ResponseWriter, socketPath, p
 // raw-byte tunnel never would. A ping is judged after pingTimeout (see
 // keepalive).
 func AttachWebSocket(ctx context.Context, w http.ResponseWriter, r *http.Request, socketPath, protocol string, replay bool, pingInterval, pingTimeout time.Duration) error {
-	shimConn, shimReader, err := attachShim(ctx, socketPath, protocol, replay)
+	shimConn, shimReader, err := OpenAttach(ctx, socketPath, protocol, strconv.FormatBool(replay))
 	if err != nil {
 		return err
 	}
@@ -416,7 +418,7 @@ type OneShot struct {
 // the agent speaks the frame protocol itself, keeping that protocol from leaking
 // into callers that only want "feed it bytes, give me its output".
 func ConnectOneShot(ctx context.Context, socketPath, protocol string) (*OneShot, error) {
-	shimConn, shimReader, err := attachShim(ctx, socketPath, protocol, false)
+	shimConn, shimReader, err := OpenAttach(ctx, socketPath, protocol, "false")
 	if err != nil {
 		return nil, err
 	}
@@ -472,14 +474,15 @@ func (o *OneShot) drain(ctx context.Context) ([]byte, error) {
 	}
 }
 
-func attachShim(ctx context.Context, socketPath, protocol string, replay bool) (net.Conn, *bufio.Reader, error) {
+// OpenAttach opens the framed shim transport and retains bytes buffered by the HTTP reader.
+func OpenAttach(ctx context.Context, socketPath, protocol, replay string) (net.Conn, *bufio.Reader, error) {
 	shimConn, err := Dial(ctx, socketPath, defaultDialTimeout)
 	if err != nil {
 		return nil, nil, err
 	}
 	attachURL := "http://unix/attach"
-	if replay {
-		attachURL += "?replay=true"
+	if replay != "" && replay != "false" {
+		attachURL += "?replay=" + url.QueryEscape(replay)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, attachURL, nil)
 	if err != nil {

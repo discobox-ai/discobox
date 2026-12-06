@@ -695,7 +695,7 @@ func harnessMetadata(path string) (string, error) {
 // point: a newly added import is picked up automatically, where a hand-written
 // list silently goes stale exactly when it matters.
 func goModuleFiles(ctx context.Context, moduleRoot, repoRoot string, packages ...string) ([]string, error) {
-	args := append([]string{"list", "-deps", "-f", "{{if not .Standard}}{{.Dir}}{{end}}"}, packages...)
+	args := append([]string{"list", "-deps", "-f", `{{if not .Standard}}{{.Dir}}{{range .EmbedFiles}}{{printf "\n%s/%s" $.Dir .}}{{end}}{{end}}`}, packages...)
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = moduleRoot
 	var stderr bytes.Buffer
@@ -707,7 +707,7 @@ func goModuleFiles(ctx context.Context, moduleRoot, repoRoot string, packages ..
 	seen := map[string]struct{}{}
 	scanner := bufio.NewScanner(bytes.NewReader(out))
 	for scanner.Scan() {
-		dir := strings.TrimSpace(scanner.Text())
+		dir := filepath.Clean(strings.TrimSpace(scanner.Text()))
 		if dir == "" || !inside(repoRoot, dir) {
 			continue
 		}
@@ -722,7 +722,7 @@ func goModuleFiles(ctx context.Context, moduleRoot, repoRoot string, packages ..
 				}
 				return nil
 			}
-			if strings.HasSuffix(path, ".go") {
+			if path == dir || strings.HasSuffix(path, ".go") {
 				seen[path] = struct{}{}
 			}
 			return nil

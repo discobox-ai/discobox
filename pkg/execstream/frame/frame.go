@@ -70,6 +70,9 @@ const (
 	//
 	// Carries no payload; a stream with no screen to repaint ignores it.
 	Repaint byte = 14
+	// ScreenReplay carries the dimensions and VT repaint at the attach
+	// fence. Only a shim client that requested replay=screen receives it.
+	ScreenReplay byte = 15
 )
 
 const maxPayload = 16 * 1024 * 1024
@@ -80,8 +83,10 @@ type Frame struct {
 }
 
 type ResizePayload struct {
-	Cols uint16 `json:"cols"`
-	Rows uint16 `json:"rows"`
+	Cols         uint16 `json:"cols"`
+	Rows         uint16 `json:"rows"`
+	CellWidthPx  uint16 `json:"cellWidthPx,omitempty"`
+	CellHeightPx uint16 `json:"cellHeightPx,omitempty"`
 }
 
 type ExitPayload struct {

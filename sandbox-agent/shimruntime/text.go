@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
@@ -11,20 +12,23 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/discobox-ai/discobox/pkg/programstatus"
+	"github.com/discobox-ai/discobox/sandbox-agent/procio"
 )
 
 // ScreenText is a terminal's screen as a person looking at it would read it
 // (ADR 0137 §1): rendered from the emulator's cells, so a region a program
 // redrew a hundred times is there once, and carrying no escape sequences.
 type ScreenText struct {
-	Rows          int      `json:"rows"`
-	Cols          int      `json:"cols"`
-	CursorRow     int      `json:"cursorRow"`
-	CursorCol     int      `json:"cursorCol"`
-	CursorVisible bool     `json:"cursorVisible"`
-	Title         string   `json:"title,omitempty"`
-	AltScreen     bool     `json:"altScreen"`
-	Lines         []string `json:"lines"`
+	Rows          int               `json:"rows"`
+	Cols          int               `json:"cols"`
+	CursorRow     int               `json:"cursorRow"`
+	CursorCol     int               `json:"cursorCol"`
+	CursorVisible bool              `json:"cursorVisible"`
+	Title         string            `json:"title,omitempty"`
+	PrivateModes  map[int]bool      `json:"privateModes,omitempty"`
+	InputMode     *procio.InputMode `json:"inputMode,omitempty"`
+	AltScreen     bool              `json:"altScreen"`
+	Lines         []string          `json:"lines"`
 	// Scrollback are the lines above the screen, oldest first. The alternate
 	// screen has none.
 	Scrollback []string   `json:"scrollback,omitempty"`
@@ -52,6 +56,7 @@ func (r *Runtime) ScreenText(scrollback int) (ScreenText, error) {
 	}
 	var text ScreenText
 	r.runScreenLocked(func(screen *screenBuffer) { text = screen.text(scrollback) })
+	text.InputMode = procio.ReadInputMode(r.tty)
 	if !r.outputAt.IsZero() {
 		at := r.outputAt
 		text.OutputAt = &at
@@ -74,6 +79,7 @@ func (s *screenBuffer) text(scrollback int) ScreenText {
 		CursorVisible: !s.modes.seen[25] || s.modes.set[25],
 		Title:         s.title,
 		AltScreen:     s.emu.IsAltScreen(),
+		PrivateModes:  maps.Clone(s.modes.set),
 		Lines:         make([]string, height),
 	}
 	for y := 0; y < height; y++ {
