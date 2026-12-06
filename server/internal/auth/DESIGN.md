@@ -400,3 +400,4 @@ ownership and the service filters lists to that requester. Approve and deny
 never bypass the gate and are absent from the sandbox role, even for a parent.
 A service-level person check protects decisions as well. The new request
 contract reuses the fixed API role and persistent on/off setting.
+See [ADR 26-12-01-790](../../../docs/adr/26-12-01-790-a-discobox-asks-for-discobox-api-access-and-a-person-turns-it-on-until-turned-off.md).

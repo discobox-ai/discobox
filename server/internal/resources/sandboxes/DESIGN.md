@@ -1406,6 +1406,7 @@ person may approve or deny. Approval enables the existing `DiscoboxAPI` setting
 and grants no credential or new role. Settings still changes access directly.
 The fixed role, direct-parent authority, egress limits and credential delegation
 checks apply on every subsequent call. Consent records outlive sandbox purge.
+See ADR 26-12-01-790.
 
 ## Actions during initial pool bootstrap
 
