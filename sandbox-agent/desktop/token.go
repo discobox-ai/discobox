@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -99,7 +98,7 @@ var errNoToken = errors.New("desktop: this desktop has no access token; restart 
 //
 // A link's token is traded for the cookie and the browser is sent back to the
 // same URL without it. Everything after the page itself — its scripts, the
-// noVNC client, the API, the VNC websocket — then carries the cookie, which
+// voxl client, the API, the stream websocket — then carries the cookie, which
 // the page's own requests do without being told.
 func (s *Server) requireToken(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -107,7 +106,7 @@ func (s *Server) requireToken(next http.Handler) http.Handler {
 		// serving another forwarded port sees it, and a page it serves could
 		// rebind a name of its own onto this port and present it there, where
 		// that name would be its own origin and pass checkViewerOrigin.
-		if !s.viewerHost(r) {
+		if !s.access.allowedHost(r.Host) {
 			s.fail(w, http.StatusForbidden, errors.New("desktop: open the viewer using localhost or the forwarded IP address"))
 			return
 		}
@@ -192,18 +191,20 @@ func cookieValue(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// viewerHost reports whether a request names the viewer by localhost, an IP
-// address, or the address it listens on. A browser can be pointed at this
-// port under any DNS name that resolves to it, and a name is an origin the
-// page that owns it controls; an address or localhost is not one a page on
-// the web can rebind.
-func (s *Server) viewerHost(r *http.Request) bool {
-	host, _, err := net.SplitHostPort(r.Host)
-	if err != nil {
-		host = strings.Trim(r.Host, "[]")
+// HTTP through a TCP forward retains the browser's Host and Origin, including
+// when the user binds the forward to a LAN address or uses a local DNS alias.
+func (s *Server) checkViewerOrigin(w http.ResponseWriter, r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
 	}
-	return strings.EqualFold(host, "localhost") || net.ParseIP(host) != nil ||
-		(s.listenHost != "" && strings.EqualFold(host, s.listenHost))
+	u, err := url.Parse(origin)
+	if err == nil && (u.Scheme == "http" || u.Scheme == "https") &&
+		strings.EqualFold(u.Host, r.Host) && u.User == nil && u.Path == "" && u.RawQuery == "" && u.Fragment == "" {
+		return true
+	}
+	s.fail(w, http.StatusForbidden, errors.New("desktop: request must come from the viewer's own origin"))
+	return false
 }
 
 // refuse is the answer to a request without the token. It is a page rather
