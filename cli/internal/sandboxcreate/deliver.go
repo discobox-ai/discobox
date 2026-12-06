@@ -435,14 +435,14 @@ func completeSourcePush(ctx context.Context, client sourceDeliveryClient, projec
 	if _, ok := res.(*apimodel.Sandbox); ok {
 		return nil
 	}
-	return createResponseError(res)
+	return ResponseError(res)
 }
 
 func expectSandbox(res any) (*apimodel.Sandbox, error) {
 	if sandbox, ok := res.(*apimodel.Sandbox); ok {
 		return sandbox, nil
 	}
-	return nil, createResponseError(res)
+	return nil, ResponseError(res)
 }
 
 // PendingSourcePush is one source a discobox is waiting to be given: the slug
