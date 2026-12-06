@@ -221,8 +221,8 @@ dial, and nothing to enable, because every server serves it.
 `hostkey.go`'s `LoadOrCreateHostKey` writes an ed25519 key once to
 `<data dir>/ssh_host_ed25519_key` and never regenerates it implicitly —
 rotating it breaks every enrolled client's `known_hosts` entry. The iroh
-endpoint key (`internal/irohd`'s `LoadOrCreateEndpointKey`) is kept the same
-way, and what follows holds for both.
+endpoint key has the same property but is not a file: it is kept sealed in
+the database (`internal/irohd`'s `LoadOrCreateEndpointKey`, ADR 26-11-24-664).
 
 Creation is [`privatefs.WriteExclusive`](../../../internal/privatefs): the key
 is staged in a directory of its own, restricted to this user before the key is
@@ -239,7 +239,7 @@ A key that already exists is restricted again on every load, which repairs one
 an earlier Windows server left with only its directory's ACL. That is
 best-effort: a failure is logged as an error and the key is used as it is,
 because refusing to start does not make a readable key any less exposed.
-Only the two key files are restricted; the data directory and the database in
+Only the host key file is restricted; the data directory and the database in
 it are not.
 
 ## Auto-start

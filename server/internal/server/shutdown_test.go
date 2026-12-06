@@ -130,9 +130,11 @@ func TestServeErrorIsLoggedWhenItHappens(t *testing.T) {
 	defer inner.Close()
 	httpServer := newTestHTTPServer()
 
-	err = serveAll(httpServer, []serverListener{{Listener: &failingListener{Listener: inner}, display: "http://example.test"}})
+	serving := &serveGroup{server: httpServer}
+	serving.serve([]serverListener{{Listener: &failingListener{Listener: inner}, display: "http://example.test"}})
+	err = serving.wait()
 	if err == nil || !strings.Contains(err.Error(), "http://example.test: accept: too many open files") {
-		t.Fatalf("serveAll() = %v, want the listener's error", err)
+		t.Fatalf("serveGroup.wait() = %v, want the listener's error", err)
 	}
 	if want := "shutting down: listener http://example.test failed: accept: too many open files\n"; !strings.Contains(logs.String(), want) {
 		t.Fatalf("log = %q, want %q", logs.String(), want)

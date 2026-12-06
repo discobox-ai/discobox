@@ -525,8 +525,8 @@ only supplies the default port for an HTTP endpoint that was asked for.
 whatever it names unless it names one itself, so a server is never left with
 no endpoint the CLI can reach. Each scheme's bare form means the address this
 machine derives rather than one the operator chooses: `unix://` and `npipe://`
-are the default socket and pipe, and `iroh://` is the identity in the server's
-key file. `unix://,iroh://` therefore reads as "where I always listen, plus
+are the default socket and pipe, and `iroh://` is the server's own identity,
+the key kept sealed in its database. `unix://,iroh://` therefore reads as "where I always listen, plus
 iroh".
 
 An iroh endpoint is logged once, as `discobox://` and this server's peer ID
@@ -560,11 +560,17 @@ right now (see Transport Logging and Reach). It is the same shape as `GET /ssh`
 — a server telling a client who it is, over the transport that client already
 has — and it exists because the alternative was grepping the startup log line.
 
-Every server has one, whatever it listens on (ADR 0117). The key
-(`<data dir>/iroh_endpoint_key`) is loaded or generated on every start by
-`configureIroh`, in Go and binding nothing, like the SSH host key; only the
+Every server has one, whatever it listens on (ADR 0117). The key is a
+`server_state` row, `iroh_endpoint_key`, whose private half is sealed in the
+keyring's `server` scope beside the pool-agent issuer key (ADR 26-11-24-664),
+so it is backed up and moved with the database, not the data directory.
+`configureIroh` loads or creates it on every start, once the database and
+keyring are open, binding nothing; a key file an earlier release left in the
+data directory is imported once, keeping the peer ID, and removed. Only the
 iroh endpoint — the native library, the UDP socket, the relay, admission — is
-set up when a listen endpoint names one. So a server reached over a socket or
+set up when a listen endpoint names one, and it binds then, after every other
+listener: the others bind before the database opens and answer with the
+startup status, and so does the iroh endpoint from when it binds. So a server reached over a socket or
 http still has an identity a client can record, and adding `iroh://` later
 keeps it. Over those transports the ID is the server's word rather than
 something the connection proved (ADR 0117 §3). `serverPeer` refuses to report
@@ -690,8 +696,8 @@ so revoking also refuses an established connection's next request, though
 it does not tear the connection down.
 
 The wait exists because the server binds before it initializes: `configureIroh`
-runs ahead of `database.New`, so the gate is built before there is a store to
-ask and is handed one by `SetStore` when `NewApp` returns. A peer arriving in
+runs once the database is open but before `NewApp` builds the app's store
+(ADR 26-11-24-664 §3), so the gate is built before there is a store to ask and is handed one by `SetStore` when `NewApp` returns. A peer arriving in
 that window waits rather than being told it is not enrolled — refusing would be
 a wrong answer that sends an operator to the wrong file. Startup failure closes
 the listener, which cancels the wait and refuses the peers parked on it.
@@ -760,6 +766,13 @@ migrating it, building the services and seeding the built-in harness configs are
 all slow at least once; binding first means a client sees a server that is
 still coming up rather than a refused connection it cannot tell from one that
 died on startup.
+
+The iroh endpoint is the exception: it answers as the server's identity, which
+is kept sealed in the database, so it binds once the database has opened and
+migrated and the encryption provider has connected, and before the services are
+built (ADR 26-11-24-664 §3). Until then a starting server answers nothing over
+iroh, release image staging included; from then it is served by the same
+startup handler as every other listener.
 
 `startupHandler` occupies the listeners from the moment they bind. `/healthz` answers `503` with a `health.Status` naming the step in progress.
 API requests answer `503` with a safe startup-phase explanation in their

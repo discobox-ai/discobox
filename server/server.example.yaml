@@ -108,9 +108,8 @@
 # Environment: DISCOBOX_SERVER_NAME
 #name:
 
-# Durable server state: the database, the SSH host key, the iroh endpoint
-# key, authorized_keys and authorized_ids. Defaults to <XDG data
-# home>/discobox.
+# Durable server state: the database, the SSH host key, authorized_keys
+# and authorized_ids. Defaults to <XDG data home>/discobox.
 # Example: dataDir: /var/lib/discobox
 # Environment: DISCOBOX_DATA_DIR
 #dataDir:

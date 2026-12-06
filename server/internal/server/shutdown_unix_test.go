@@ -34,7 +34,8 @@ func serveShutdownRoute(t *testing.T) (string, <-chan struct{}) {
 	}))
 	httpServer.Handler = mux
 	t.Cleanup(func() { _ = httpServer.Close() })
-	go func() { _ = serveAll(httpServer, []serverListener{{Listener: listener, display: display}}) }()
+	serving := &serveGroup{server: httpServer}
+	serving.serve([]serverListener{{Listener: listener, display: display}})
 	return raw, stopped
 }
 

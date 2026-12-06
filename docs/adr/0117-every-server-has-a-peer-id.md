@@ -3,6 +3,7 @@
 - **Status**: Accepted
 - **Supersedes**: [0098](0098-a-server-serves-its-own-peer-id.md) §2 — the ID is no longer absent on a server that does not listen for peers — and [0052](0052-iroh-is-an-optional-endpoint-scheme.md) §6's "a key is loaded only for an endpoint that is bound". The iroh endpoint itself stays opt-in.
 - **Date**: 2026-09-11
+- **§1's `<data dir>/iroh_endpoint_key`, and the Consequence that the key is backed up and moved with the data directory, superseded by**: [26-11-24-664](26-11-24-664-the-iroh-endpoint-key-is-kept-sealed-in-the-database-and-the-iroh-endpoint-binds-once-it-is-read.md) — the key is kept sealed in the database, and moves with it. What the identity is for, and that every server loads it on every start, stand.
 
 ## Context
 
