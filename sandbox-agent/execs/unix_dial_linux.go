@@ -46,7 +46,7 @@ func DialUnix(ctx context.Context, user *User, path string) (*net.UnixConn, erro
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, fmt.Errorf("Unix socket dial helper: %w: %s", err, oneLine(stderr.String()))
+		return nil, fmt.Errorf("unix socket dial helper: %w: %s", err, oneLine(stderr.String()))
 	}
 
 	rights := make([]byte, unix.CmsgSpace(4))

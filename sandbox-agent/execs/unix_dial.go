@@ -2,6 +2,7 @@ package execs
 
 import (
 	"context"
+	"fmt"
 	"net"
 )
 
@@ -14,5 +15,10 @@ func dialUnix(ctx context.Context, path string) (*net.UnixConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return conn.(*net.UnixConn), nil
+	socket, ok := conn.(*net.UnixConn)
+	if !ok {
+		_ = conn.Close()
+		return nil, fmt.Errorf("unix dial returned %T", conn)
+	}
+	return socket, nil
 }
