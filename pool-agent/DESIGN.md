@@ -1854,6 +1854,18 @@ flowchart TD
   neither arrived in the push's quarantine nor is reachable from its own
   namespaces. Git alone accepts a ref at any object the store holds. Its
   delivery does not move `refs/cache`, and it cannot fetch the remote view.
+- **Refresh** (`gitcache.Store.Refresh`, `POST …/sources/{slug}/refresh`,
+  ADR 26-11-24-142 §§1, 4). A pull's refresh form for a delivered namespace:
+  the same HTTPS fetch into temporary refs, anonymous or with a credential
+  lent for the request, then the cache's shared record of the remote and the
+  namespace's `refs/remotes/origin/*` and tags are written from what it
+  fetched — never `refs/heads/*`, never a delivery marker. Without a branch,
+  the namespace's remote-tracking branches the remote dropped are dropped;
+  with one, only it and the tags. Its namespace writes are made under
+  `writeShared`, each naming the value it read. It answers `refreshed` with
+  the refs it moved, `needs_credential`, `unreachable` or `missing_branch`.
+  It is the only refresh that drops a branch: a client's refresh is a push,
+  and pushes take no delete.
 - **The remote view** (`git-cache-remotes`) serves `refs/cache/*` with every
   namespace hidden, fetch-only: what a client fetches before it fetches the
   remote itself.
