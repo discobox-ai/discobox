@@ -40,6 +40,7 @@ var yamlEnumAliases = map[string]string{
 	"Pool.sandboxOs":                     "PoolManifest.sandboxOs",
 	"CreatePoolBody.sandboxOs":           "PoolManifest.sandboxOs",
 	"CreateSecretBody.type":              "Secret.type",
+	"HarnessLoginCredential.type":        "Secret.type",
 	"CreateSandboxSecretBindingBody.raw": "SecretBinding.raw",
 	"CreateSecretBindingBody.raw":        "SecretBinding.raw",
 	"SandboxBindingInput.raw":            "SecretBinding.raw",

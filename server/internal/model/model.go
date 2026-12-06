@@ -1814,7 +1814,10 @@ type Secret struct {
 	// binding a person makes raw (ADR 26-10-27-840 §1). It is part of the
 	// furthest the secret may go: no binding is raw unless it is set, and
 	// clearing it deletes the raw bindings that stand.
-	AllowRaw bool `gorm:"column:allow_raw;not null;default:false" json:"allowRaw,omitempty" doc:"The value itself may be handed to a discobox by a raw binding a person makes; clearing it deletes those bindings"`
+	AllowRaw    bool   `gorm:"column:allow_raw;not null;default:false" json:"allowRaw,omitempty" doc:"The value itself may be handed to a discobox by a raw binding a person makes; clearing it deletes those bindings"`
+	AllowReveal bool   `gorm:"not null;default:false" json:"allowReveal,omitempty"`
+	Account     string `gorm:"type:text" json:"-"`
+	Plan        string `gorm:"type:text" json:"-"`
 	// ValueUpdatedAt is when the current value was written, set by the store
 	// on create and on every replaced value.
 	ValueUpdatedAt *time.Time `gorm:"column:value_updated_at" json:"valueUpdatedAt,omitempty" doc:"When the current value was written" format:"date-time"`

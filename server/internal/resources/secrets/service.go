@@ -119,6 +119,7 @@ func (s *Service) ListSecrets(ctx context.Context, projectID string) ([]model.Se
 		s.describeOAuth(ctx, &secrets[i])
 		describeStaleness(&secrets[i])
 		withholdRenewalFromSandbox(ctx, &secrets[i])
+		withholdAccountMetadata(ctx, &secrets[i])
 	}
 	return secrets, nil
 }
@@ -194,7 +195,14 @@ func (s *Service) CreateSecret(ctx context.Context, projectID string, input serv
 	if err := guardAllowRaw(ctx, allowRaw); err != nil {
 		return nil, err
 	}
+	allowReveal := input.AllowReveal.Or(false)
+	if _, ok := auth.DirectUser(ctx); allowReveal && !ok {
+		return nil, apperrors.NewStatusError(http.StatusForbidden, "direct user authentication required")
+	}
 	sec := &model.Secret{
+		AllowReveal:    allowReveal,
+		Account:        input.Account.Or(""),
+		Plan:           input.Plan.Or(""),
 		ProjectID:      projectID,
 		Name:           name,
 		Type:           secretType,
@@ -230,6 +238,7 @@ func (s *Service) GetSecret(ctx context.Context, projectID, secretID string) (*m
 	s.describeOAuth(ctx, sec)
 	describeStaleness(sec)
 	withholdRenewalFromSandbox(ctx, sec)
+	withholdAccountMetadata(ctx, sec)
 	return sec, nil
 }
 
@@ -283,6 +292,12 @@ func (s *Service) UpdateSecret(ctx context.Context, projectID, secretID string, 
 			if routesChanged, err = replaceRoutes(sec, routes); err != nil {
 				return err
 			}
+		}
+		if input.Account.IsSet() || input.Value.IsSet() {
+			sec.Account = input.Account.Or("")
+		}
+		if input.Plan.IsSet() || input.Value.IsSet() {
+			sec.Plan = input.Plan.Or("")
 		}
 		if valueVal, ok := input.Value.Get(); ok {
 			if err := checkTokenValue(sec.Type, valueVal); err != nil {
