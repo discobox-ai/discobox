@@ -48,6 +48,19 @@ func TestStreamingCacheStoresAndRestores(t *testing.T) {
 	}
 }
 
+func TestCacheSkipsUpgradeRequests(t *testing.T) {
+	c, err := New(Config{Enabled: true, Dir: t.TempDir(), MaxSizeBytes: 1024, Patterns: []string{".*"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := newCacheTestRequest(t, "https://example.com/stream")
+	req.Header.Set("Connection", "keep-alive, Upgrade")
+	req.Header.Set("Upgrade", "test-echo")
+	if c.Matcher().ShouldCache(req) {
+		t.Fatal("an upgrade and its fallback response must bypass the cache")
+	}
+}
+
 func TestCacheEvictsLeastRecentlyUsed(t *testing.T) {
 	c, err := New(Config{Enabled: true, Dir: t.TempDir(), MaxSizeBytes: 1024, Patterns: []string{`.*`}})
 	if err != nil {

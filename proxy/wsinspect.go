@@ -57,7 +57,7 @@ func websocketUpgrade(req *http.Request) bool {
 // client's credentials covers it. An inspected handshake offers no
 // extension, so no message is compressed in either direction.
 func (h *httpProxy) planInspection(req *http.Request, meta *requestMeta, client clientIdentity, preURL string) {
-	if !websocketUpgrade(req) || !h.swapper.InspectsMessages(meta.ctx, secrets.PlacesRequest{
+	if !headerContainsToken(req.Header, "Connection", "Upgrade") || !h.swapper.InspectsMessages(meta.ctx, secrets.PlacesRequest{
 		ClientID: client.ID,
 		Method:   req.Method,
 		Host:     req.Host,

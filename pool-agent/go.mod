@@ -118,4 +118,4 @@ tool github.com/ogen-go/ogen/cmd/ogen
 //
 // Drop this with the one in the root go.mod, once an upstream release fixes all
 // of it (elazarl/goproxy#805 covers only the MITM half of the first).
-replace github.com/elazarl/goproxy => github.com/discobox-ai/goproxy v0.0.0-20261116173614-9cdd04791161
+replace github.com/elazarl/goproxy => github.com/discobox-ai/goproxy v0.0.0-20261206022955-f2a9558190a7

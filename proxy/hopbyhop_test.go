@@ -141,7 +141,7 @@ func TestDropHopByHopHeaders(t *testing.T) {
 			want: http.Header{"Te": {"trailers"}},
 		},
 		{
-			name: "an upgrade other than WebSocket loses both",
+			name: "h2c negotiation loses both",
 			in: http.Header{
 				"Connection":     {"Upgrade, HTTP2-Settings"},
 				"Upgrade":        {"h2c"},
@@ -165,7 +165,7 @@ func TestDropHopByHopHeaders(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dropHopByHopHeaders(tc.in)
+			dropHopByHopHeaders(&http.Request{ProtoMajor: 1, ProtoMinor: 1, Header: tc.in})
 			if len(tc.in) != len(tc.want) {
 				t.Fatalf("headers = %v, want %v", tc.in, tc.want)
 			}
