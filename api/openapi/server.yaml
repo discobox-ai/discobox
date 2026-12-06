@@ -2334,6 +2334,9 @@ components:
                 createdBySandboxId:
                     description: The sandbox that created this one, when a sandbox did. It never changes.
                     type: string
+                oomKill:
+                    $ref: '#/components/schemas/SandboxOOMKill'
+                    description: The last process the kernel's out-of-memory killer killed in the sandbox, in its current or last boot. Present whether or not the sandbox is running, and absent once a new boot has reported no kill.
                 powerDownReason:
                     description: Why the sandbox is down, when it powered itself down - idle for its pool's idle timeout, sleep at an agent's request, or exit when its primary terminal's shell exited. Present only while runtimeState is stopping, stopped or suspended, and absent when it was stopped or suspended by an instruction, or went down any other way.
                     enum:
@@ -2350,6 +2353,42 @@ components:
                 - desiredState
                 - state
                 - displayState
+            type: object
+        SandboxOOMKill:
+            additionalProperties: false
+            description: The last out-of-memory kill in a sandbox, in its current or last boot. A kill changes neither the sandbox's state nor its errorMessage. Every field but at and count is present only where the sandbox could attribute it; a sandbox that is a container names only a process in one of its own terminals or commands, and only one killed while its agent ran.
+            properties:
+                at:
+                    description: When the kill was seen.
+                    format: date-time
+                    type: string
+                count:
+                    description: How many processes have been killed for want of memory in the sandbox this boot.
+                    format: int64
+                    type: integer
+                command:
+                    description: The killed process's command name.
+                    type: string
+                pid:
+                    description: The killed process's ID as the kernel numbers it - for a sandbox that is a container, its ID where the container runs, not in the sandbox.
+                    format: int64
+                    type: integer
+                terminalId:
+                    description: The terminal the process was in.
+                    type: string
+                limit:
+                    description: Which memory ran out - box is the sandbox's own (its memory size, or the whole of its machine's), host the memory where a container sandbox runs (its pool VM's, or its Docker host's), which other sandboxes share. Absent when it was a limit on a group inside the sandbox, such as a container run in it.
+                    enum:
+                        - box
+                        - host
+                    type: string
+                limitBytes:
+                    description: The size of the memory that ran out, where it is known.
+                    format: int64
+                    type: integer
+            required:
+                - at
+                - count
             type: object
         SandboxEventProgram:
             additionalProperties: false
@@ -5512,6 +5551,9 @@ components:
                     "$ref": "#/components/schemas/SandboxAutomaticRepair"
                 powerDown:
                     "$ref": "#/components/schemas/SandboxPowerDown"
+                oomKill:
+                    "$ref": "#/components/schemas/SandboxOOMKill"
+                    description: The last process the kernel's out-of-memory killer killed in the sandbox, in its current or last boot, as its sandbox agent last reported it. Present whether or not the sandbox is running.
             required:
                 - desiredState
                 - state

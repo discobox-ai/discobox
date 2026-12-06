@@ -45,6 +45,8 @@ func TestSameStateComparesEveryFieldButAt(t *testing.T) {
 			if value.Type().Elem().Kind() == reflect.String {
 				message := "ensure failed"
 				value.Set(reflect.ValueOf(&message))
+			} else if value.Type().Elem() == reflect.TypeOf(model.SandboxOOMKill{}) {
+				value.Set(reflect.ValueOf(&model.SandboxOOMKill{At: time.Unix(3, 0), Count: 1}))
 			} else {
 				value.Set(reflect.ValueOf(&model.SandboxEventProgram{State: "working", App: "a"}))
 			}

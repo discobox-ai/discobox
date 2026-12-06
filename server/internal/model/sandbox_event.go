@@ -71,6 +71,11 @@ type SandboxEventData struct {
 	// (Sandbox.CurrentPowerDown): idle, sleep or exit. Absent while it is up,
 	// and when it was stopped from outside or went down on its own.
 	PowerDownReason string `json:"powerDownReason,omitempty" enum:"idle,sleep,exit"`
+	// OOMKill is the last out-of-memory kill in the sandbox's current or last
+	// boot (Sandbox.LastOOMKill). Unlike Program it is reported whether or
+	// not the sandbox is running: it is most needed on a box that went down
+	// because of it (ADR 26-12-01-242 §3).
+	OOMKill *SandboxOOMKill `json:"oomKill,omitempty"`
 }
 
 // SandboxEventProgram is the part of the primary session's OSC 7501 status an

@@ -1,9 +1,13 @@
 # 26-12-01-242 — An out-of-memory kill in a box is recorded by its sandbox agent and reported as the box's state
 
-- **Status**: Proposed (would amend [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
+- **Status**: Accepted (amends [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
   §1, the event data gaining `oomKill`, and [26-10-16-424](26-10-16-424-a-terminals-status-is-what-its-program-reports-over-osc-7501.md)
   §5, the `AGENT` column saying a primary terminal has ended)
 - **Date**: 2026-12-01
+- Accepted by the owner by merging #1906, 2026-12-02
+- Amended before anything shipped against it, 2026-12-02, in review of its
+  implementation: §2's attribution of a kernel log line and its limit, and
+  §4's `ERROR` precedence and console, each marked where it changed.
 - **Issue**: [#1834](https://github.com/discobox-ai/discobox/issues/1834)
   (with what #1844, closed as its duplicate, carried over)
 - **Relates to**: [26-11-23-445](26-11-23-445-a-box-may-ask-for-a-cpu-and-memory-size-and-its-pools-size-is-the-default.md)
@@ -112,17 +116,32 @@ machine of its own. So it, not the pool agent, detects kills.
   goes with it. A kill whose unit is already gone when it is read is still
   counted by the box-wide sum; it is then a kill in no known terminal.
 - **The process's name and pid** come from the kernel log's `oom-kill:`
-  line when the agent can attribute it to this box: in a machine box, any
-  such line (the kernel is the box's own); in a container, only a line whose
-  `task_memcg` ends in one of this box's exec unit names, because the log is
-  the pool VM's and holds other boxes' kills. A kill the agent cannot
-  attribute has no name. A box never reports a line it did not attribute to
-  itself.
-- **The limit that applied** is the line's constraint: the box's own limit
-  (`CONSTRAINT_MEMCG`) or the memory where the box runs (`CONSTRAINT_NONE`,
-  the pool VM's or the machine's). The agent reports the latter's size
-  (`MemTotal`); the server has the box's size (ADR 26-11-23-445 §2). Without
-  an attributed line the constraint is unknown.
+  line when the agent can attribute it to this box. The agent reads the log
+  from when it starts, and only the kernel's own records (facility 0). In a
+  machine box any such line is the box's (the kernel is the box's own). In a
+  container, a line is the box's only when its `task_memcg` is one of this
+  box's exec units and that unit's own `oom_kill` rose with it, because the
+  log is the pool VM's: it holds other boxes' kills, and another box can
+  write to it or name a group of its own after this box's unit. A kill the
+  agent cannot attribute has no name. A box never reports a line it did not
+  attribute to itself. *Amended before anything shipped against it
+  (2026-12-02): this said any line whose `task_memcg` ended in one of the
+  box's exec unit names, from the log's backlog; a userspace record, or
+  another box's group named after this box's unit, would have passed, and
+  the backlog's timestamps cannot be compared with the box's boot after a
+  suspend.*
+- **The limit that applied** is the line's constraint and where the box
+  runs. `CONSTRAINT_NONE` in a machine is the box's own memory, and in a
+  container the memory where it runs (the pool VM's, or the Docker host's),
+  which other boxes share; the agent reports that size (`MemTotal`).
+  `CONSTRAINT_MEMCG` is the box's own limit only when the group whose limit
+  was reached (`oom_memcg`) is the container's root; the server has its size
+  (ADR 26-11-23-445 §2). A limit on a group inside the box (a container run
+  in it with its own limit), and a kill without an attributed line, have no
+  limit. *Amended before anything shipped against it (2026-12-02): this said
+  `CONSTRAINT_MEMCG` was always the box's limit and `CONSTRAINT_NONE` the
+  machine's or the pool VM's, which words a machine's own memory as shared
+  and a nested container's limit as the box's.*
 
 The agent keeps what it recorded in its store, so a restart of the agent
 within a boot keeps it. A new boot of the box starts with none: a kill is a
@@ -154,13 +173,19 @@ written to `errorMessage`.
   (`execStatus` `exited`, `failed` or `lost`) shows that status instead of
   `-`, and `oom-killed` when the last kill was in the primary terminal and
   it ended at or after the kill. A box with no record still shows `-`.
-- **`ERROR` shows the last kill when there is no reconcile failure**, as
-  `out of memory: killed <command> in <terminal> (<limit>)`, the limit worded
-  as the box's limit or as the memory the pool's boxes share. A reconcile
-  failure keeps precedence: it is what a person can act on in discobox.
-- **The console** draws a kill as it draws a running box's warning (ADR
-  26-11-07-519 §2), the line above under the cursor, without changing the
-  state dot.
+- **`ERROR` shows the last kill when there is nothing a person can act on
+  in discobox to show**, as `out of memory: killed <command> in <terminal>
+  (<limit>)`, the limit worded as the box's memory or as memory it shares
+  with other boxes. A reconcile failure, a repair's cause and the box's
+  features' provisioning keep precedence. *Amended before anything shipped
+  against it (2026-12-02): this gave precedence to a reconcile failure
+  alone, which let a kill hide a failed feature.*
+- **The console** draws a running box's kill as it draws a running box's
+  warning (ADR 26-11-07-519 §2), the line above under the cursor, without
+  changing the state dot, on the same terms as `ERROR`; a stopped box's is
+  not drawn, since its row says why it is down. *Amended before anything
+  shipped against it (2026-12-02): this did not say a stopped box's kill is
+  not drawn.*
 
 JSON output carries `oomKill` as the API serves it.
 

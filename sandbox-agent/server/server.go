@@ -41,6 +41,7 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/intake"
 	"github.com/discobox-ai/discobox/sandbox-agent/meta"
 	"github.com/discobox-ai/discobox/sandbox-agent/monitors"
+	"github.com/discobox-ai/discobox/sandbox-agent/oomwatch"
 	"github.com/discobox-ai/discobox/sandbox-agent/ports"
 	"github.com/discobox-ai/discobox/sandbox-agent/provision"
 	"github.com/discobox-ai/discobox/sandbox-agent/rawsecrets"
@@ -183,6 +184,7 @@ type agentRuntime struct {
 	services   *services.Manager
 	store      *agentstore.Store
 	portsWatch *ports.Watcher
+	oomKills   *oomwatch.Watcher
 	autostop   *autostop.Policy
 	listenAddr string
 	// awaitSources is the readiness gate — a push-delivered sandbox's working
@@ -391,6 +393,7 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		slog.Default().Warn("sandbox agent files API disabled", "error", err)
 		fileService = nil
 	}
+	oomKills := oomwatch.New(oomwatch.Config{Logger: slog.Default()})
 	handler := &handler{
 		identity:          cfg.Identity,
 		terminals:         manager,
@@ -404,6 +407,7 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		sources:           cfg.Sources,
 		execUser:          execManager.DefaultUser(),
 		ports:             portsWatch,
+		oomKills:          oomKills,
 		autostop:          idleStop,
 		meta:              metaFile,
 		runtimeConfig:     cfg.RuntimeConfig,
@@ -462,6 +466,7 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		services:     serviceManager,
 		store:        localStore,
 		portsWatch:   portsWatch,
+		oomKills:     oomKills,
 		autostop:     idleStop,
 		listenAddr:   cfg.ListenAddress,
 		awaitSources: awaitSources,
@@ -818,6 +823,7 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 	// loop behind it, because classifying a port means connecting to whatever
 	// is behind it (ADR 0046).
 	go built.portsWatch.Run(ctx)
+	go built.oomKills.Run(ctx)
 	// The sandbox powers itself off once nothing has happened in it for the
 	// idle timeout, and the pool agent's auto-start brings it back (ADR 0108).
 	go built.autostop.Run(ctx)

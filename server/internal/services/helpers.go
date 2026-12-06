@@ -355,6 +355,9 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, basis SandboxUpgr
 	if powerDown := sandbox.CurrentPowerDown(); powerDown != nil {
 		runtime["powerDown"] = powerDown
 	}
+	if kill := sandbox.LastOOMKill(); kill != nil {
+		runtime["oomKill"] = kill
+	}
 	if len(sandbox.AgentStatus) > 0 {
 		status := sandbox.AgentStatus
 		if sandbox.HarnessChangeID != "" && sandbox.HarnessConfigID != nil {
