@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -95,6 +96,13 @@ func run(name string, args []string) int {
 	// 26-10-22-499 §2).
 	if len(args) > 0 && args[0] == files.HelperCommand {
 		return files.RunHelper(os.Stdin, os.Stdout)
+	}
+	if len(args) == 2 && args[0] == execs.UnixDialCommand {
+		if err := execs.RunUnixDialHelper(args[1]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		return 0
 	}
 	if len(args) > 0 && args[0] == "proxy-bridge" {
 		return runProxyBridge(args[1:])

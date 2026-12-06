@@ -31,6 +31,13 @@ import (
 // real shims, in processes of their own, exactly as a sandbox does. It is also
 // the program the repaint test runs on a PTY: see runSizeRecorder.
 func TestMain(m *testing.M) {
+	if len(os.Args) == 3 && os.Args[1] == UnixDialCommand {
+		if err := RunUnixDialHelper(os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "exec-shim" {
 		os.Exit(runTestShim(os.Args[2:]))
 	}

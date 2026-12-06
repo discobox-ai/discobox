@@ -100,6 +100,7 @@ func registerSandboxProxyRoutes(router chi.Router, service *sandboxService) {
 	// the ADR asks for, achieved by literally reusing onUse rather than
 	// reimplementing it.
 	router.Method(http.MethodGet, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/tcp/attach", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
+	router.Method(http.MethodGet, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/unix/attach", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
 	// Its datagram twin (ADR 0109 §4), registered the same way for the same
 	// reasons, and gated by udp:connect below.
 	router.Method(http.MethodGet, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/udp/attach", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
@@ -229,6 +230,9 @@ func sandboxAgentRequiredScope(r *http.Request) string {
 			return ScopeExecRead
 		}
 		return ""
+	}
+	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/unix/attach") {
+		return ScopeUnixConnect
 	}
 	if strings.Contains(r.URL.Path, "/tcp/attach") {
 		if r.Method == http.MethodGet {

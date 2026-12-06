@@ -1722,6 +1722,10 @@ other route does, since several require no scope at all. Sandbox operation handl
 under this route own only local runtime work; control-plane persistence, user
 authorization, and desired-state orchestration remain outside this module.
 
+`.../sandboxes/{sandbox_id}/unix/attach` uses the same start-on-use proxy
+and checks the `unix:connect` scope before forwarding the socket path to
+the selected sandbox agent.
+
 `.../sandboxes/{sandbox_id}/tcp/attach` (scope `tcp:connect`) is the pool-agent
 side of ADR 0024's SSH `direct-tcpip` tunnel: it reuses the generic
 sandbox-agent proxy handler and `onUse` wrapper unchanged, forwarding to

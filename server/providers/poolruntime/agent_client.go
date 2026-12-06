@@ -769,11 +769,11 @@ func requiresSandboxAgentToken(scopes []string) bool {
 		case harnesscapture.ScopeRead, harnesscapture.ScopeCapture, harnesscapture.ScopeWrite,
 			poolagentauth.ScopeTerminalRead, poolagentauth.ScopeTerminalWrite, poolagentauth.ScopeExecRead, poolagentauth.ScopeExecWrite,
 			poolagentauth.ScopeFilesRead, poolagentauth.ScopeFilesWrite,
-			poolagentauth.ScopeTCPConnect, poolagentauth.ScopeUDPConnect,
+			poolagentauth.ScopeTCPConnect, poolagentauth.ScopeUDPConnect, poolagentauth.ScopeUnixConnect,
 			// The worktree's Git route is served by the sandbox agent, which
 			// checks these itself (ADR 0126 §4).
 			poolagentauth.ScopeSandboxRead, poolagentauth.ScopeSandboxWrite,
-			"terminal:*", "exec:*", "files:*", "tcp:*", "udp:*", "sandbox:*", "*":
+			"terminal:*", "exec:*", "files:*", "tcp:*", "udp:*", "unix:*", "sandbox:*", "*":
 			return true
 		}
 	}
