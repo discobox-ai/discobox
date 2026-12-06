@@ -257,10 +257,11 @@ type sandboxBaseAptStage struct {
 	packages []string
 }
 
-// sandboxBaseAptStages reads each RUN that runs apt-get install, with the
-// comment above it.
+// sandboxBaseAptStages reads each RUN that runs apt-get or apt-get-retry
+// install, with the comment above it.
 func sandboxBaseAptStages(dockerfile string) []sandboxBaseAptStage {
 	const marker = "Preinstalled for provisioning:"
+	installCommand := regexp.MustCompile(`(?m)^(?:RUN|&&)[ \t]+apt-get(?:-retry)?[ \t]+install[ \t]`)
 	packageLine := regexp.MustCompile(`^[a-z0-9][a-z0-9.+-]*$`)
 	var stages []sandboxBaseAptStage
 	var comment []string
@@ -281,7 +282,7 @@ func sandboxBaseAptStages(dockerfile string) []sandboxBaseAptStage {
 			line = strings.TrimSpace(lines[i])
 			run = append(run, line)
 		}
-		if !strings.Contains(strings.Join(run, "\n"), "apt-get install") {
+		if !installCommand.MatchString(strings.Join(run, "\n")) {
 			comment = nil
 			continue
 		}
