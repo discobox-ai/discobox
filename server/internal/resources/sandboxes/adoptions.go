@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 
+	"gorm.io/gorm"
+
 	"github.com/discobox-ai/discobox/proxy/egress"
 
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
@@ -67,7 +69,14 @@ func (s *Service) DecideAdoptionRequest(ctx context.Context, projectID, requestI
 	if !ok || principal.Type != auth.PrincipalTypeUser {
 		return nil, apperrors.NewStatusError(http.StatusForbidden, "only a person may answer adoption requests")
 	}
-	result, err := s.store.DecideAdoptionRequest(ctx, projectID, requestID, principal.UserID, approve)
+	var result *model.AdoptionRequest
+	err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		var err error
+		if result, err = txStore.DecideAdoptionRequest(ctx, projectID, requestID, principal.UserID, approve); err != nil {
+			return err
+		}
+		return s.MarkRequestAnsweredTx(ctx, txStore, txDB, projectID, result.RequesterSandboxID)
+	})
 	return result, apperrors.NotFound(err, "adoption request not found")
 }
 

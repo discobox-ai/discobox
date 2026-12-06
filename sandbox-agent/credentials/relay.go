@@ -27,6 +27,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/proxy/bridge"
+	"github.com/discobox-ai/discobox/sandbox-agent/approvalwait"
 )
 
 const (
@@ -47,7 +48,9 @@ const ListenAddress = agentcreds.DefaultAddress
 
 // Relay implements the protocol by forwarding to the pool. Every method is a
 // pass-through: interpreting a request here would be interpreting it on the
-// untrusted side of the boundary.
+// untrusted side of the boundary. The one thing it reads of what it relays is
+// whether a request's answer is pending, which it records in its waits for
+// the idle policy (ADR 26-12-02-054 §1): it decides nothing on it.
 //
 // The material it relays with is delivered to the sandbox while it runs — in
 // the pool's runtime-config document, and again whenever the pool renews or
@@ -58,7 +61,8 @@ const ListenAddress = agentcreds.DefaultAddress
 // connections open between calls, each carrying the certificate it was opened
 // with; a new client is what makes the next call handshake again.
 type Relay struct {
-	path string
+	path  string
+	waits *approvalwait.Tracker
 
 	mu     sync.Mutex
 	built  materialStamp
@@ -77,8 +81,9 @@ type poolClient struct {
 var _ agentcreds.Service = (*Relay)(nil)
 
 // New builds a relay from the intake-rendered bridge config at path (or
-// DefaultBridgeConfigPath when empty).
-func New(path string) (*Relay, error) {
+// DefaultBridgeConfigPath when empty). It records the waits it relays in
+// waits, which may be nil.
+func New(path string, waits *approvalwait.Tracker) (*Relay, error) {
 	if path == "" {
 		path = DefaultBridgeConfigPath
 	}
@@ -86,7 +91,7 @@ func New(path string) (*Relay, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Relay{path: path, built: stamp, client: client}, nil
+	return &Relay{path: path, waits: waits, built: stamp, client: client}, nil
 }
 
 // materialStamp is the size and modification time of each file a relay was
@@ -170,11 +175,30 @@ func (r *Relay) List(ctx context.Context) ([]agentcreds.Credential, error) {
 }
 
 func (r *Relay) Request(ctx context.Context, body agentcreds.RequestBody) (agentcreds.RequestStatus, error) {
-	return r.current().protocol.Request(ctx, body)
+	status, err := r.current().protocol.Request(ctx, body)
+	if err == nil {
+		r.record(approvalwait.KindRequest, status.RequestID, status.Status)
+	}
+	return status, err
 }
 
 func (r *Relay) RequestStatus(ctx context.Context, requestID string) (agentcreds.RequestStatus, error) {
-	return r.current().protocol.RequestStatus(ctx, requestID)
+	status, err := r.current().protocol.RequestStatus(ctx, requestID)
+	if err == nil {
+		r.record(approvalwait.KindRequest, requestID, status.Status)
+	}
+	return status, err
+}
+
+// record notes a request's answer as it is relayed: pending keeps its wait in
+// flight, anything else ends it. A failed call says nothing about the request
+// and records nothing.
+func (r *Relay) record(kind, requestID, status string) {
+	if status == agentcreds.StatusPending {
+		r.waits.Pending(kind, requestID, time.Now())
+		return
+	}
+	r.waits.Settled(kind, requestID)
 }
 
 func (r *Relay) Environment(ctx context.Context) (map[string]string, error) {
@@ -186,11 +210,19 @@ func (r *Relay) Trusts(ctx context.Context) ([]agentcreds.Trust, error) {
 }
 
 func (r *Relay) RequestTrust(ctx context.Context, body agentcreds.TrustRequestBody) (agentcreds.TrustRequestStatus, error) {
-	return r.current().protocol.RequestTrust(ctx, body)
+	status, err := r.current().protocol.RequestTrust(ctx, body)
+	if err == nil {
+		r.record(approvalwait.KindTrust, status.RequestID, status.Status)
+	}
+	return status, err
 }
 
 func (r *Relay) TrustRequestStatus(ctx context.Context, requestID string) (agentcreds.TrustRequestStatus, error) {
-	return r.current().protocol.TrustRequestStatus(ctx, requestID)
+	status, err := r.current().protocol.TrustRequestStatus(ctx, requestID)
+	if err == nil {
+		r.record(approvalwait.KindTrust, requestID, status.Status)
+	}
+	return status, err
 }
 
 func (r *Relay) AuditHTTP(ctx context.Context, query agentcreds.AuditQuery) ([]agentcreds.AuditExchange, error) {

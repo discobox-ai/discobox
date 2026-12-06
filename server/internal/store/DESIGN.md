@@ -300,6 +300,7 @@ Keep files split by resource area:
 | `projects.go`, `users.go` | Projects, members, per-user defaults, users, project user keys. |
 | `harness_configs.go` | Harness configs. |
 | `sandboxes.go` | Sandbox desired-state persistence, reconcile scans, archive expiry, agent-status/resource telemetry. |
+| `sandbox_blocked_wake.go` | Whether any request a sandbox made was answered since a time, across the four request tables, for the power reconcile's wake of a sandbox down for `blocked` (ADR 26-12-02-054 §4). A trust request is dated by its `updated_at`: only the writes that settle one set it. |
 | `sandbox_state_reports.go` | Pool-agent state and provisioning-progress reports (the observed columns' only writer), what each box was made from (`started_from`) among them. |
 | `sandbox_events.go` | Sandbox events: the per-transaction batch and its recording, the stream's reads, retention, and the backfill `database.Migrate` runs. |
 | `providers.go` | Provider instance persistence. |

@@ -6864,7 +6864,9 @@ type PoolSandboxPowerDownRequest struct {
 	// stops it; sleep when it reported a sleep request, which a
 	// runtime that can freeze freezes and any other stops; exit
 	// when it reported its primary terminal's shell has exited,
-	// which always stops it.
+	// which always stops it; blocked when it reported itself idle
+	// while waiting on a person, which a runtime that can freeze
+	// freezes, as for sleep, and any other stops.
 	Reason PoolSandboxPowerDownRequestReason `json:"reason"`
 }
 
@@ -6882,13 +6884,16 @@ func (s *PoolSandboxPowerDownRequest) SetReason(val PoolSandboxPowerDownRequestR
 // stops it; sleep when it reported a sleep request, which a
 // runtime that can freeze freezes and any other stops; exit
 // when it reported its primary terminal's shell has exited,
-// which always stops it.
+// which always stops it; blocked when it reported itself idle
+// while waiting on a person, which a runtime that can freeze
+// freezes, as for sleep, and any other stops.
 type PoolSandboxPowerDownRequestReason string
 
 const (
-	PoolSandboxPowerDownRequestReasonIdle  PoolSandboxPowerDownRequestReason = "idle"
-	PoolSandboxPowerDownRequestReasonSleep PoolSandboxPowerDownRequestReason = "sleep"
-	PoolSandboxPowerDownRequestReasonExit  PoolSandboxPowerDownRequestReason = "exit"
+	PoolSandboxPowerDownRequestReasonIdle    PoolSandboxPowerDownRequestReason = "idle"
+	PoolSandboxPowerDownRequestReasonSleep   PoolSandboxPowerDownRequestReason = "sleep"
+	PoolSandboxPowerDownRequestReasonExit    PoolSandboxPowerDownRequestReason = "exit"
+	PoolSandboxPowerDownRequestReasonBlocked PoolSandboxPowerDownRequestReason = "blocked"
 )
 
 // AllValues returns all PoolSandboxPowerDownRequestReason values.
@@ -6897,6 +6902,7 @@ func (PoolSandboxPowerDownRequestReason) AllValues() []PoolSandboxPowerDownReque
 		PoolSandboxPowerDownRequestReasonIdle,
 		PoolSandboxPowerDownRequestReasonSleep,
 		PoolSandboxPowerDownRequestReasonExit,
+		PoolSandboxPowerDownRequestReasonBlocked,
 	}
 }
 
@@ -6908,6 +6914,8 @@ func (s PoolSandboxPowerDownRequestReason) MarshalText() ([]byte, error) {
 	case PoolSandboxPowerDownRequestReasonSleep:
 		return []byte(s), nil
 	case PoolSandboxPowerDownRequestReasonExit:
+		return []byte(s), nil
+	case PoolSandboxPowerDownRequestReasonBlocked:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -6925,6 +6933,9 @@ func (s *PoolSandboxPowerDownRequestReason) UnmarshalText(data []byte) error {
 		return nil
 	case PoolSandboxPowerDownRequestReasonExit:
 		*s = PoolSandboxPowerDownRequestReasonExit
+		return nil
+	case PoolSandboxPowerDownRequestReasonBlocked:
+		*s = PoolSandboxPowerDownRequestReasonBlocked
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)

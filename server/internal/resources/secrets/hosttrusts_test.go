@@ -85,11 +85,18 @@ func TestTrustRequestRefusesAnAskWithNothingToPin(t *testing.T) {
 func TestApprovingATrustPinsTheChainsCAByDefault(t *testing.T) {
 	ctx := testPrincipalContext()
 	svc, _ := newAgentCredentialService(t)
+	marks := &sentinelMarks{}
+	svc.SetSecretHolders(marks)
 	req := createTrustRequest(ctx, t, svc, testLeaf, testCA)
 
 	approved, err := svc.ApproveTrustRequest(ctx, "project-1", req.ID, services.ApproveTrustRequestBody{})
 	if err != nil {
 		t.Fatalf("approve: %v", err)
+	}
+	// The answer marks the discobox that asked, so one down waiting on it is
+	// woken (ADR 26-12-02-054 §4).
+	if len(marks.answered) != 1 || marks.answered[0] != testSandboxID {
+		t.Fatalf("answered = %v, want the asking discobox", marks.answered)
 	}
 	if approved.Status != model.HostTrustRequestStatusApproved || approved.TrustID == "" {
 		t.Fatalf("approved = %+v", approved)

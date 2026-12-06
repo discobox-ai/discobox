@@ -59,6 +59,9 @@ func (r *sandboxPowerReconciler) Reconcile(ctx context.Context, id string) (reco
 	if sb.DesiredState != model.DesiredStatePresent {
 		return reconcile.Result{}, nil
 	}
+	if err := r.wakeAnswered(ctx, sb); err != nil {
+		return reconcile.Result{}, err
+	}
 	if sb.WakeAt != nil && !r.now().Before(*sb.WakeAt) {
 		result, wakeErr := r.wake(ctx, sb)
 		if wakeErr == nil {
@@ -88,6 +91,9 @@ func (r *sandboxPowerReconciler) Reconcile(ctx context.Context, id string) (reco
 	}
 	if reason, ok := reportedPowerDown(sb); ok {
 		if err := r.powerDown(ctx, sb, reason); err != nil {
+			return reconcile.Result{}, err
+		}
+		if err := r.wakeAnswered(ctx, sb); err != nil {
 			return reconcile.Result{}, err
 		}
 	}
@@ -159,6 +165,59 @@ func (r *sandboxPowerReconciler) powerDown(ctx context.Context, sb *model.Sandbo
 		sb.PowerDown = &powerDown
 	}
 	return nil
+}
+
+// blockedAnswerLookback is how long before a blocked power-down an answer to
+// one of the sandbox's requests still wakes it (ADR 26-12-02-054 §4). The
+// sandbox confirms blocked on what it last saw: a waiting client's poll every
+// 2 seconds, or a pending answer up to a minute old when nothing polls
+// (approvalwait.Freshness). An answer that came that long before the
+// confirmation may not have reached it yet, and the reconcile that answer
+// marked may have run before the power-down was recorded. The answer's own
+// date may be another replica's clock, too. Waking for an answer the sandbox
+// had already seen costs one thaw; missing one leaves it down.
+const blockedAnswerLookback = 2 * time.Minute
+
+// wakeAnswered schedules a start, now, for a sandbox down for blocked whose
+// request has been answered since shortly before it went down (ADR
+// 26-12-02-054 §4): an answer marks this reconcile in its own transaction
+// (MarkRequestAnsweredTx), so a wake is never lost to a crash after the
+// answer commits, and the reconcile that recorded the power-down asks too, for
+// an answer that came while it was under way. The wake is written as the
+// power-down's own (RecordSandboxPowerDownIfEpoch), on the epoch read with
+// the row, so an outside instruction since cancels it as it cancels any.
+func (r *sandboxPowerReconciler) wakeAnswered(ctx context.Context, sb *model.Sandbox) error {
+	powerDown := sb.PowerDown
+	if powerDown == nil || powerDown.Reason != model.SandboxPowerDownBlocked {
+		return nil
+	}
+	now := r.now().UTC()
+	if sb.WakeAt != nil && !sb.WakeAt.After(now) {
+		return nil
+	}
+	answered, err := r.store.SandboxRequestAnsweredSince(ctx, sb.ProjectID, sb.ID, powerDown.At.Add(-blockedAnswerLookback))
+	if err != nil || !answered {
+		return err
+	}
+	written, err := r.store.RecordSandboxPowerDownIfEpoch(ctx, sb.ProjectID, sb.ID, sb.WakeEpoch, *powerDown, &now)
+	if err != nil || !written {
+		return err
+	}
+	slog.Default().Info("a request of a sandbox down waiting on a person was answered; waking it", "sandboxId", sb.ID)
+	sb.WakeAt = &now
+	return nil
+}
+
+// MarkRequestAnsweredTx marks the power reconcile of the sandbox that made a
+// request, in the transaction that answers it: a sandbox down for blocked is
+// woken by it (wakeAnswered, ADR 26-12-02-054 §4), and any other reads as
+// nothing to do. Intent, not drift: an answer is a write, and once per
+// request.
+func (s *Service) MarkRequestAnsweredTx(ctx context.Context, _ *store.Store, txDB *gorm.DB, projectID, sandboxID string) error {
+	if sandboxID == "" || s.engine == nil {
+		return nil
+	}
+	return s.engine.MarkDirtyTx(ctx, txDB, SandboxPowerResourceType, SandboxDirtyID(projectID, sandboxID))
 }
 
 // wakePoolWait is how long a due wake whose pool is not active and ready
@@ -282,10 +341,11 @@ func reportedPowerDown(sb *model.Sandbox) (PowerDownReason, bool) {
 }
 
 // powerDownAsked reads the power-down a sandbox status asks for: exit when its
-// primary terminal's shell has exited, which wins over both others (ADR
-// 26-11-16-372 §2), then sleep when a sleep request is pending, and idle when
-// the sandbox reports itself idle. A sandbox whose power the control plane
-// does not hold reports none of them.
+// primary terminal's shell has exited, which wins over every other (ADR
+// 26-11-16-372 §2), then sleep when a sleep request is pending, blocked when
+// the sandbox reports itself idle while waiting on a person (ADR 26-12-02-054
+// §2), and idle when it reports itself idle. A sandbox whose power the control
+// plane does not hold reports none of them.
 func powerDownAsked(agentStatus []byte) (PowerDownReason, bool) {
 	if len(agentStatus) == 0 {
 		return "", false
@@ -293,6 +353,7 @@ func powerDownAsked(agentStatus []byte) (PowerDownReason, bool) {
 	var status struct {
 		Autostop *struct {
 			Idle            bool            `json:"idle"`
+			Blocked         bool            `json:"blocked"`
 			Sleep           json.RawMessage `json:"sleep"`
 			PrimaryExitedAt json.RawMessage `json:"primaryExitedAt"`
 		} `json:"autostop"`
@@ -305,6 +366,8 @@ func powerDownAsked(agentStatus []byte) (PowerDownReason, bool) {
 		return PowerDownExit, true
 	case len(status.Autostop.Sleep) > 0 && string(status.Autostop.Sleep) != "null":
 		return PowerDownSleep, true
+	case status.Autostop.Idle && status.Autostop.Blocked:
+		return PowerDownBlocked, true
 	case status.Autostop.Idle:
 		return PowerDownIdle, true
 	}

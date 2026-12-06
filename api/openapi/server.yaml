@@ -2335,11 +2335,12 @@ components:
                     description: The sandbox that created this one, when a sandbox did. It never changes.
                     type: string
                 powerDownReason:
-                    description: Why the sandbox is down, when it powered itself down - idle for its pool's idle timeout, sleep at an agent's request, or exit when its primary terminal's shell exited. Present only while runtimeState is stopping, stopped or suspended, and absent when it was stopped or suspended by an instruction, or went down any other way.
+                    description: Why the sandbox is down, when it powered itself down - idle for its pool's idle timeout, sleep at an agent's request, exit when its primary terminal's shell exited, or blocked when it was idle for its pool's idle timeout while waiting on a person. Present only while runtimeState is stopping, stopped or suspended, and absent when it was stopped or suspended by an instruction, or went down any other way.
                     enum:
                         - idle
                         - sleep
                         - exit
+                        - blocked
                     type: string
             required:
                 - projectId
@@ -5242,10 +5243,14 @@ components:
                         Why it powered down. idle: it reported itself idle for its pool's idle timeout. A changing screen,
                         an attached client, or a keepalive lease taken inside it is activity.
                         sleep: an agent in it asked it to sleep. exit: its primary terminal's shell exited.
+                        blocked: it was idle for its pool's idle timeout while waiting on a person - its program
+                        reported blocked, or a wait for a credential or trust request's answer was in flight in it.
+                        It is frozen where its pool can, and answering the request starts it again.
                     enum:
                         - idle
                         - sleep
                         - exit
+                        - blocked
                     type: string
                 at:
                     description: When the control plane powered it down.
