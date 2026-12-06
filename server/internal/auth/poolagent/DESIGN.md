@@ -8,6 +8,10 @@ sandbox agents it runs. The private key remains on the control plane in
 `server_state` under `worker_agent_request_issuer`. It is sealed at rest, in the
 keyring's `server` scope, when an encryption provider is configured and stored
 in plaintext otherwise; `Reseal` brings an older one up to date at startup.
+The key is made first-writer-wins: a server whose create is refused uses the
+key the winner committed. The manager reads it through `database.DB.CurrentRead`,
+since a lagging replica would hide that key, and the write handle would queue
+every token mint behind SQLite's write transactions.
 
 `server/providers/poolruntime` mints short-lived PASETO v4.public bearer tokens
 through an auth token provider on each pool-agent client lease. Tokens are:

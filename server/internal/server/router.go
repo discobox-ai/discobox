@@ -195,7 +195,10 @@ func NewRouter(svc services.Services) (*chi.Mux, error) {
 // provider. It is separate from the router because a provider owns resources
 // outside this process -- a wslc pool VM, for one -- that outlive the HTTP
 // server unless something closes them.
-func NewApp(ctx context.Context, writeDB, readDB *gorm.DB, opts AppOptions) (*chi.Mux, services.Services, *store.Store, func(context.Context) error, error) {
+//
+// currentReadDB sees every committed write without queuing on SQLite's one
+// write connection (database.DB.CurrentRead); readDB may be a replica that lags.
+func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts AppOptions) (*chi.Mux, services.Services, *store.Store, func(context.Context) error, error) {
 	// Before anything touches the database: an empty directory would put the
 	// blob store in the process's working directory.
 	if opts.AssetDir == "" {
@@ -215,7 +218,11 @@ func NewApp(ctx context.Context, writeDB, readDB *gorm.DB, opts AppOptions) (*ch
 		return nil, services.Services{}, nil, nil, fmt.Errorf("prepare encryption: %w", err)
 	}
 	logEncryption(opts.Keyring, report)
-	poolAgentAuth := poolagentauth.NewManager(appStore, opts.Keyring)
+	// On currentReadDB: whether the issuer key exists decides whether this
+	// server makes one, and a replica behind would have it skip the key
+	// another server made, or fail the create it lost instead of using the
+	// winner's key. Not the write handle: every token mint reads the key.
+	poolAgentAuth := poolagentauth.NewManager(store.New(writeDB, currentReadDB), opts.Keyring)
 	if err := poolAgentAuth.Reseal(ctx); err != nil {
 		return nil, services.Services{}, nil, nil, fmt.Errorf("prepare encryption: %w", err)
 	}
