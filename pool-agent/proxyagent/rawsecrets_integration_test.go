@@ -139,6 +139,8 @@ func TestCredentialsEndpointHandsTheSandboxItsRawSecrets(t *testing.T) {
 	wantEnv := map[string]string{
 		"GH_TOKEN":              "ghp_SENTINEL",
 		"AWS_SECRET_ACCESS_KEY": sandboxconfig.RawSecretPath("AWS_SECRET_ACCESS_KEY"),
+		"DB_PASSWORD_FILE":      sandboxconfig.RawSecretPath("DB_PASSWORD"),
+		"GONE_FILE":             sandboxconfig.RawSecretPath("GONE"),
 	}
 	if !reflect.DeepEqual(env, wantEnv) {
 		t.Fatalf("environment = %v, want %v", env, wantEnv)

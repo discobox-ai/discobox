@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -316,7 +317,46 @@ func (b *credentialBroker) List(ctx context.Context) ([]agentcreds.Credential, e
 		}
 		out = append(out, credential)
 	}
+	if err := b.nameRawFiles(out); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// nameRawFiles sets each value delivered in its variable's FileVar to the
+// variable Environment names its file in, from the same record, so what list
+// and a granted request say is what env sets (ADR 26-12-01-794). It reads the
+// record only when there is such a credential.
+func (b *credentialBroker) nameRawFiles(credentials []agentcreds.Credential) error {
+	if !slices.ContainsFunc(credentials, func(c agentcreds.Credential) bool { return c.Raw == agentcreds.RawEnv }) {
+		return nil
+	}
+	doc, err := readSecretsDoc(b.secretsPath)
+	if err != nil {
+		return err
+	}
+	for i := range credentials {
+		if credentials[i].Raw == agentcreds.RawEnv {
+			credentials[i].FileVar = rawFileVar(doc, b.sandboxID, credentials[i].EnvVar)
+		}
+	}
+	return nil
+}
+
+// rawFileVar is the variable the environment read names the file of the value
+// delivered in envVar in: agentcreds.RawFileVar's, unless a credential of the
+// sandbox is delivered in a variable of that name, which keeps it; then none.
+func rawFileVar(doc secretsDoc, sandboxID, envVar string) string {
+	name := agentcreds.RawFileVar(envVar)
+	if _, ok := doc.Environment[sandboxID][name]; ok {
+		return ""
+	}
+	for _, raw := range doc.Raw[sandboxID] {
+		if raw.EnvName == name {
+			return ""
+		}
+	}
+	return name
 }
 
 // Environment answers with every variable a credential is delivered in for
@@ -327,23 +367,30 @@ func (b *credentialBroker) List(ctx context.Context) ([]agentcreds.Credential, e
 // started before it changed.
 //
 // A raw secret delivered in a file (ADR 26-10-27-840) is its variable and the
-// file's path, which is all its variable ever holds; one delivered as its
-// value is left out, since the value is the one thing this never hands a
-// process that asks.
+// file's path, which is all its variable ever holds. One delivered as its
+// value is never its variable, since the value is the one thing this never
+// hands a process that asks; it is agentcreds.RawFileVar's variable and the
+// same file's path, so a process started before it arrived — a running
+// harness's tool calls — can still read it (ADR 26-12-01-794). That name
+// gives way to a variable a credential is delivered in.
 func (b *credentialBroker) Environment(context.Context) (map[string]string, error) {
 	doc, err := readSecretsDoc(b.secretsPath)
 	if err != nil {
 		return nil, err
 	}
 	env := maps.Clone(doc.Environment[b.sandboxID])
+	if env == nil {
+		env = map[string]string{}
+	}
 	for _, raw := range doc.Raw[b.sandboxID] {
-		if raw.Delivery != sandboxconfig.RawDeliveryFile {
-			continue
+		switch raw.Delivery {
+		case sandboxconfig.RawDeliveryFile:
+			env[raw.EnvName] = sandboxconfig.RawSecretPath(raw.EnvName)
+		case sandboxconfig.RawDeliveryEnv:
+			if name := rawFileVar(doc, b.sandboxID, raw.EnvName); name != "" {
+				env[name] = sandboxconfig.RawSecretPath(raw.EnvName)
+			}
 		}
-		if env == nil {
-			env = map[string]string{}
-		}
-		env[raw.EnvName] = sandboxconfig.RawSecretPath(raw.EnvName)
 	}
 	return env, nil
 }
@@ -364,7 +411,7 @@ func (b *credentialBroker) Request(ctx context.Context, body agentcreds.RequestB
 	if err != nil {
 		return agentcreds.RequestStatus{}, b.forSandbox(ctx, err)
 	}
-	return doc.protocol(), nil
+	return b.withRawFiles(doc.protocol())
 }
 
 func (b *credentialBroker) RequestStatus(ctx context.Context, requestID string) (agentcreds.RequestStatus, error) {
@@ -372,7 +419,21 @@ func (b *credentialBroker) RequestStatus(ctx context.Context, requestID string) 
 	if err != nil {
 		return agentcreds.RequestStatus{}, b.forSandbox(ctx, err)
 	}
-	return doc.protocol(), nil
+	return b.withRawFiles(doc.protocol())
+}
+
+// withRawFiles names the file of a value a granted use part hands over in its
+// variable (nameRawFiles), as list does.
+func (b *credentialBroker) withRawFiles(status agentcreds.RequestStatus) (agentcreds.RequestStatus, error) {
+	if status.Use == nil || status.Use.Credential == nil {
+		return status, nil
+	}
+	granted := []agentcreds.Credential{*status.Use.Credential}
+	if err := b.nameRawFiles(granted); err != nil {
+		return agentcreds.RequestStatus{}, err
+	}
+	status.Use.Credential = &granted[0]
+	return status, nil
 }
 
 // protocol is the status as the sandbox is answered with it: each part the

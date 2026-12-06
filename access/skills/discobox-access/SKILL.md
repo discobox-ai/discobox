@@ -100,8 +100,9 @@ discobox-access request \
 - `--name` names the credential the way a person would recognise it
   (`github`, `npm`, `openai`).
 - `--env-var` is the variable you want it in. Once granted, it is set for
-  every command you start from then on; a shell already running keeps its old
-  environment, so start a new one.
+  every command your discobox starts from then on; your harness's tool shell
+  keeps the environment the harness was launched with, so take it up with
+  `env` (§3).
 - `--route` is each place you will send it, one route per flag, as narrow
   as the task: the person approving reads every route, and a narrow one is
   easier to say yes to. It is sent nowhere else: a request carrying it
@@ -254,9 +255,17 @@ eval "$(discobox-access env)"
 it now: a placeholder your egress exchanges, never the credential itself
 (`--json` for the map). A person may instead hand you a credential's real
 value (`list` says `the value itself`): one in a file is printed as the file's
-path, one in its variable is left out of `env` and reaches only commands
-started after it arrived. Send it only where it is meant to go; a request
-carrying it anywhere else is refused, and recorded.
+path. One in its variable is never printed: the variable holds it only in a
+new discobox exec or terminal, never in your running harness or the commands
+it runs. `env` prints `VAR_FILE` instead, the path of the file holding it, so
+read it from there (`"$(cat "$VAR_FILE")"`) or give the path to a program that
+takes one, rather than asking for it again. The file follows the grant by a
+few seconds, as the variable does. `list` names the file's variable beside the
+credential; when it names none, `env` names no file for it either: have the
+person restart your harness, or bind it to you in a file instead. A request
+cannot ask for that, since how a value is handed over is the person's choice;
+say why in its `--justification`. Send it only where it is meant to go; a
+request carrying it anywhere else is refused, and recorded.
 
 A request the credential is not allowed to go on is refused by the egress
 before it leaves, and the reason is in the response and in the audit (§6):
