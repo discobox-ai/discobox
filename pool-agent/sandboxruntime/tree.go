@@ -433,7 +433,7 @@ func (b *tailBuffer) message() string {
 // than none: it would be adopted by a create just as readily as a whole one,
 // and the sandbox would come up with a workspace missing files nobody can name.
 func (r *DockerSandboxRuntime) ImportTree(ctx context.Context, sandboxID string, tree io.Reader) (err error) {
-	unlock, err := r.lockPower(ctx, sandboxID)
+	unlock, err := r.lockPower(ctx, sandboxID, "tree import")
 	if err != nil {
 		return err
 	}

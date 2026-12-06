@@ -50,7 +50,7 @@ func (r *sandboxCore) writeHarnessFence(id string, f harnessChangeFence) error {
 // reserveHarnessChange holds the same lock as every power transition. Retrying
 // the same ID is safe after the replacement has landed, even if it has started.
 func (r *sandboxCore) reserveHarnessChange(ctx context.Context, id, change string) (*Sandbox, error) {
-	unlock, err := r.lockPower(ctx, id)
+	unlock, err := r.lockPower(ctx, id, "harness change")
 	if err != nil {
 		return nil, err
 	}
