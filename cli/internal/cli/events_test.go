@@ -168,7 +168,7 @@ func TestSandboxEventJSONPreservesWarningSnapshots(t *testing.T) {
 	cmd := &cobra.Command{}
 	var out bytes.Buffer
 	cmd.SetOut(&out)
-	_, err := app.readSandboxEvents(ctx, "proj_1", "", nil, func(event sandboxEvent) error { return app.writeSandboxEvent(cmd, event) })
+	_, err := app.readSandboxEvents(ctx, "proj_1", "", nil, nil, func(event sandboxEvent) error { return app.writeSandboxEvent(cmd, event) })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestSandboxEventCarriesTheNameAndTheHandle(t *testing.T) {
 		cmd := &cobra.Command{}
 		var out bytes.Buffer
 		cmd.SetOut(&out)
-		if _, err := app.readSandboxEvents(context.Background(), "proj_1", "", nil, func(event sandboxEvent) error { return app.writeSandboxEvent(cmd, event) }); err != nil {
+		if _, err := app.readSandboxEvents(context.Background(), "proj_1", "", nil, nil, func(event sandboxEvent) error { return app.writeSandboxEvent(cmd, event) }); err != nil {
 			t.Fatal(err)
 		}
 		if output == "" {

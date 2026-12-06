@@ -52,11 +52,12 @@ type imageOfferListedMsg struct {
 // next one may have been asked for before the failure was recorded — the poll's,
 // already on its way — and would say nothing about it. A read issued from here
 // was issued after the attach failed, and the attach wait gives up only once
-// the failure is on the row.
+// the failure is on the row. The box is its focus, so it is read afresh
+// however the data source keeps the rest of the listing.
 func (m *Model) checkImageOffer(box Sandbox) tea.Cmd {
 	ctx, ds := m.ctx, m.ds.ForServer(box.Server)
 	return func() tea.Msg {
-		listing, err := ds.List(ctx)
+		listing, err := ds.List(ctx, ListFocus{Server: box.Server, ID: box.ID})
 		return imageOfferListedMsg{box: box, listing: listing, err: err}
 	}
 }
