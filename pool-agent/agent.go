@@ -271,6 +271,7 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 	// its driver's.
 	status := dockerPoolStatus()
 	var machines *engine.Engine
+	var sandboxEdge *poolEdge
 	if runtimeKind == RuntimeMachine {
 		if machines, err = openMachineEngine(root, bootstrap, poolbundle.ProvisioningKeyFile, sentinel); err != nil {
 			return err
@@ -287,6 +288,10 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 			return err
 		}
 		status = machinePoolStatus(bootstrap.Driver, capabilities, fencing, hop.form, bootstrap.HostedMaxMachines())
+		if sandboxEdge = sandboxPoolEdge(hop, capabilities); sandboxEdge != nil {
+			status.sandboxEdge = sandboxEdge
+			go sandboxEdge.watch(loops)
+		}
 	}
 
 	// A first report the control plane refuses is a pool whose key it does
@@ -344,7 +349,7 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 	}
 	var runtime sandboxruntime.Runtime
 	if machines != nil {
-		if runtime, err = newMachineSandboxRuntime(root, bootstrap, hop, machines, identity.PrivateKey, assets, client, audit); err != nil {
+		if runtime, err = newMachineSandboxRuntime(root, bootstrap, hop, machines, sandboxEdge, identity.PrivateKey, assets, client, audit); err != nil {
 			return err
 		}
 	} else {
@@ -438,6 +443,10 @@ type poolStatus struct {
 	// sandboxes are containers on this host. A machine pool's run on its
 	// driver, and reports none of the pool machine's.
 	hostCapacity bool
+	// sandboxEdge is the edge a machine pool's sandboxes are handed a
+	// credential for, whose verdict each report carries as its sandboxEdge
+	// condition (ADR 26-12-01-339 §4); nil on any other pool.
+	sandboxEdge *poolEdge
 }
 
 // dockerPoolStatus is a Docker pool's: its sandboxes are containers on the
@@ -491,6 +500,11 @@ func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.R
 		}
 		reported := maps.Clone(conditions)
 		reported["host"] = hostCondition
+		if status.sandboxEdge != nil {
+			if edge := status.sandboxEdge.condition(); edge != nil {
+				reported["sandboxEdge"] = edge
+			}
+		}
 		ctx, cancel := context.WithTimeout(ctx, statusReportTimeout)
 		defer cancel()
 		var cpus float64

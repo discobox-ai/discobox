@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/discobox-ai/discobox/proxy/bridge"
 )
 
 func TestHTTPFetcherTrustsTheCAThatSSLCertFileNamesWhenItFetches(t *testing.T) {
@@ -95,16 +97,34 @@ func TestHTTPFetcherClassifiesFailures(t *testing.T) {
 	})
 }
 
+// A CONNECT the proxy answers 5xx is an outage the fetch waits out, and a
+// 403 is not; a 502 the sandbox's bridge marks as the pool's edge refusing
+// the box's credential is final too, and says so (ADR 26-12-01-339 §2).
 func TestHTTPFetcherRetriesProxyConnectOutage(t *testing.T) {
-	for _, status := range []int{403, 502, 503} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
-			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+	for _, answer := range []struct {
+		name    string
+		status  int
+		refused bool
+	}{
+		{"Forbidden", 403, false},
+		{"Bad Gateway", 502, false},
+		{"Service Unavailable", 503, false},
+		{"edge refused", 502, true},
+	} {
+		t.Run(answer.name, func(t *testing.T) {
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if answer.refused {
+					w.Header().Set(bridge.EdgeRefusedHeader, "401")
+				}
+				w.WriteHeader(answer.status)
+			}))
 			defer proxy.Close()
 			// This subtest runs in a fresh process because ProxyFromEnvironment caches
 			// the environment on first use.
 			//nolint:gosec // G204: re-executes this test binary with a fixed test name.
 			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestProxyConnectChild$")
-			cmd.Env = append(os.Environ(), "DISCOBOX_TEST_PROXY_CONNECT=1", "HTTPS_PROXY="+proxy.URL, "https_proxy="+proxy.URL, "NO_PROXY=", "no_proxy=", fmt.Sprintf("DISCOBOX_TEST_PROXY_STATUS=%d", status))
+			cmd.Env = append(os.Environ(), "DISCOBOX_TEST_PROXY_CONNECT=1", "HTTPS_PROXY="+proxy.URL, "https_proxy="+proxy.URL, "NO_PROXY=", "no_proxy=",
+				fmt.Sprintf("DISCOBOX_TEST_PROXY_STATUS=%d", answer.status), fmt.Sprintf("DISCOBOX_TEST_PROXY_REFUSED=%t", answer.refused))
 			if out, err := cmd.CombinedOutput(); err != nil {
 				t.Fatalf("%v: %s", err, out)
 			}
@@ -118,8 +138,12 @@ func TestProxyConnectChild(t *testing.T) {
 	}
 	t.Setenv("SSL_CERT_FILE", "")
 	_, err := (HTTPFetcher{}).Fetch(context.Background(), "/blob")
-	want := os.Getenv("DISCOBOX_TEST_PROXY_STATUS") != "403"
+	refused := os.Getenv("DISCOBOX_TEST_PROXY_REFUSED") == "true"
+	want := os.Getenv("DISCOBOX_TEST_PROXY_STATUS") != "403" && !refused
 	if err == nil || Retryable(err) != want {
 		t.Fatalf("CONNECT: err=%v retryable=%v want=%v", err, Retryable(err), want)
+	}
+	if errors.Is(err, ErrEdgeRefused) != refused {
+		t.Fatalf("CONNECT: err=%v, edge refused %v, want %v", err, errors.Is(err, ErrEdgeRefused), refused)
 	}
 }

@@ -17,6 +17,9 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -199,6 +202,7 @@ func (f *Forwarder) forward(local net.Conn) {
 		// from inside the sandbox and from the pool's journal alike.
 		slog.Error("sandbox proxy bridge could not reach the pool proxy",
 			"worker", f.worker.URL(), "error", err)
+		answerUnreachable(local, client, err, f.worker)
 		_ = local.Close()
 		return
 	}
@@ -209,6 +213,49 @@ func (f *Forwarder) forward(local net.Conn) {
 		_, err := io.Copy(worker, client)
 		return err
 	})
+}
+
+// unreachableAnswerWait bounds how long a client that could not be carried
+// is waited on for the start of its request, which says whether it can be
+// answered.
+const unreachableAnswerWait = 5 * time.Second
+
+// answerUnreachable tells a client whose connection starts with an HTTP proxy
+// request that the pool could not be reached, and why, with a 502 rather
+// than a bare reset; one refused at the pool's edge is marked so
+// (EdgeRefusedHeader, ADR 26-12-01-339 §1). A client that speaks anything
+// else, SOCKS or TLS, is left to be closed: nothing it reads would say more.
+func answerUnreachable(local net.Conn, client *bufio.Reader, cause error, worker *Dialer) {
+	_ = local.SetReadDeadline(time.Now().Add(unreachableAnswerWait))
+	line, ok := "", false
+	if first, err := client.Peek(1); err == nil && first[0] >= 'A' && first[0] <= 'Z' {
+		line, ok = peekLine(client)
+	}
+	_ = local.SetReadDeadline(time.Time{})
+	if !ok || !proxyRequestLine(line) {
+		return
+	}
+	body := "the sandbox's proxy bridge could not reach its pool: " + cause.Error() + "\n"
+	head := "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n"
+	if status, refused := worker.EdgeRefusal(cause); refused {
+		head += EdgeRefusedHeader + ": " + strconv.Itoa(status) + "\r\n"
+	}
+	_ = local.SetWriteDeadline(time.Now().Add(unreachableAnswerWait))
+	_, _ = io.WriteString(local, head+"Content-Length: "+strconv.Itoa(len(body))+"\r\n\r\n"+body)
+}
+
+// proxyRequestLine reports whether line starts an HTTP proxy request: a
+// CONNECT, or a request in absolute form.
+func proxyRequestLine(line string) bool {
+	method, rest, ok := strings.Cut(line, " ")
+	if !ok {
+		return false
+	}
+	target, version, ok := strings.Cut(rest, " ")
+	if !ok || !strings.HasPrefix(version, "HTTP/") {
+		return false
+	}
+	return method == http.MethodConnect || strings.Contains(target, "://")
 }
 
 // splice copies remote's bytes to local while toRemote sends local's the other

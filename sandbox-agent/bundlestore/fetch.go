@@ -13,6 +13,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/discobox-ai/discobox/proxy/bridge"
 )
 
 // AssetsURL is where a box fetches its bundles: the pool's proxy answers it,
@@ -23,6 +25,14 @@ const AssetsURL = "https://assets.discobox.internal"
 // stall is how long a fetch may wait for its response, or for its next byte,
 // before it is given up, as a provisioning download is.
 var stall = time.Minute
+
+// ErrEdgeRefused is a fetch the sandbox's proxy bridge could not carry
+// because the pool's edge refused the credential the box reaches its pool
+// with (bridge.EdgeRefusedHeader). It is not retryable: the box's next
+// runtime-config document carries the credential the server places in its
+// stead, and the box's automatic reprovision fetches again (ADR 26-12-01-339
+// §2).
+var ErrEdgeRefused = errors.New("the pool's edge refused the credential this box reaches its pool with; a new one is placed automatically, and provisioning is retried on its own")
 
 // HTTPFetcher fetches from the asset host through the sandbox's proxy, the
 // environment's (HTTPS_PROXY), trusting the system's roots and the one
@@ -57,6 +67,9 @@ func (f HTTPFetcher) Fetch(ctx context.Context, path string) (io.ReadCloser, err
 			// net/http otherwise turns a failed CONNECT into an untyped
 			// status string, losing whether the proxy is temporarily down.
 			OnProxyConnectResponse: func(_ context.Context, _ *url.URL, _ *http.Request, resp *http.Response) error {
+				if status := resp.Header.Get(bridge.EdgeRefusedHeader); status != "" {
+					return fmt.Errorf("%w (it answered %s)", ErrEdgeRefused, status)
+				}
 				if retryableStatus(resp.StatusCode) {
 					return transientError{fmt.Errorf("proxy CONNECT: %s", resp.Status)}
 				}

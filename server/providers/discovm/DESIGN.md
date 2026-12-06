@@ -402,12 +402,10 @@ too, and the server holds two (`pooledge.go`, ADR 26-11-16-619 §2):
   which places everything again, or as soon as the server mints one of its
   own for the machine afresh after it was placed (`freshAt`): the first
   since the process started, or one after the edge refused the server's
-  (below), not a half-life renewal. That catches a revoke of the machine's
-  tokens at the provider, which took the server's and theirs together in
-  #1879, through the server's own calls, since the sandboxes' 401s reach
-  nobody here. A revoke of theirs alone is not seen before its half-life
-  (#1880). Kept over a renewal
-  that fails while it still works. It is no part of the placement or its
+  (below), not a half-life renewal. That catches a provider revoke of both
+  credentials, as in #1879. The pool agent's report of a refusal can also
+  bring renewal forward (below). Kept over a renewal that fails while the
+  credential is unexpired. It is no part of the placement or its
   fingerprint: the agent reads it as it decides each sandbox's runtime-config
   document, so a renewal restarts nothing
   ([pool-agent](../../../pool-agent/DESIGN.md#the-hop)). This is how the
@@ -415,6 +413,19 @@ too, and the server holds two (`pooledge.go`, ADR 26-11-16-619 §2):
   token's life and renewal (owner, 2026-11-21): the bootstrap is read once at
   start and is in the placement's fingerprint, so a token renewed in it would
   restart the agent and proxy at every renewal.
+
+The agent probes its edge with the sandboxes' credential once a minute and
+reports the verdict as its `sandboxEdge` condition
+([pool-agent](../../../pool-agent/DESIGN.md#the-hop), ADR 26-12-01-339). The
+status intake marks the pool for a reconcile when a report newly carries a
+refusal (`newSandboxEdgeRefusal`), and `ensureSandboxEdge` replaces the
+credential when a fresh report says the edge refuses the one recorded, named by
+its expiry (`model.Pool.SandboxEdgeRefusal`), once it has been kept a minute,
+doubled for each refusal in a row that placed it (`Refusals` in the record),
+up to half its life: an edge that refuses every new credential falls back to
+the half-life's rate of minting. A placing for any other reason starts the
+count again. A report about a credential since replaced replaces nothing
+more.
 
 On such a driver each URL lookup mints a token, so the server reads a pool
 machine's URLs, the placement's included, through `serviceEndpoints`: held in
