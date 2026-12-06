@@ -42,7 +42,7 @@ func TestReferencePublicSurface(t *testing.T) {
 		flags := pflag.NewFlagSet("test", pflag.ContinueOnError)
 		flags.AddFlagSet(cmd.LocalNonPersistentFlags())
 		flags.AddFlagSet(cmd.PersistentFlags())
-		flags.AddFlagSet(cmd.InheritedFlags())
+		flags.AddFlagSet(offeredInheritedFlags(cmd))
 		flags.VisitAll(func(f *pflag.Flag) {
 			if f.Hidden {
 				return
