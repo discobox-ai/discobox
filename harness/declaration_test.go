@@ -2,6 +2,7 @@ package harness
 
 import (
 	"encoding/json"
+	"io/fs"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -57,6 +58,9 @@ func TestAValidDeclarationLoads(t *testing.T) {
 // asset nothing references, and two parts that disagree all fail the build
 // rather than produce a bundle (ADR 26-11-06-596 §2).
 func TestADeclarationIsRefused(t *testing.T) {
+	pluginPrompt := func(d map[string]any) {
+		d["launch"].(map[string]any)["prompt"] = map[string]any{"form": "plugin", "asset": "assets/plugin"}
+	}
 	for _, tc := range []struct {
 		name  string
 		edit  func(map[string]any)
@@ -76,6 +80,10 @@ func TestADeclarationIsRefused(t *testing.T) {
 		{"an unknown prompt form", func(d map[string]any) {
 			d["launch"].(map[string]any)["prompt"] = map[string]any{"form": "stdin"}
 		}, nil, "prompt form"},
+		{"a launch plugin asset that is a file", pluginPrompt,
+			fstest.MapFS{"toy/assets/plugin": &fstest.MapFile{Data: []byte("//")}}, "plugin asset must be a directory"},
+		{"a launch plugin asset without files", pluginPrompt,
+			fstest.MapFS{"toy/assets/plugin/empty": &fstest.MapFile{Mode: fs.ModeDir}}, "plugin asset must contain files"},
 		{"trust none with no reason", func(d map[string]any) {
 			d["localState"].(map[string]any)["trust"] = map[string]any{"strategy": "none"}
 		}, nil, "needs a reason"},

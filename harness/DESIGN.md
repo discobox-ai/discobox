@@ -55,7 +55,7 @@ stay separate fields with separate meanings.
 | --- | --- | --- | --- |
 | Identity | `id` (harness ID and config slug), `bundle`, `name`, `description`, `platformAPIVersion` | label `harness.id`, `name`, `description`; the registry's `Definition` | at registration |
 | Install | `requires`, `package`, `executable`, `osPackages`, `env` | the `cli` step (`npm-global` install and check), a `packages` step, `<id>-agent.conf`, label `env` | at provisioning, machine-scoped |
-| Launch | `args`, `resume` and `resumeNeedsSession`, `prompt` (form, option, leading `@`), `home`, `retry` | the launcher `<id>-run`; label `runCommand` and `relaunchCommand`, `discobox-harness-run <id>` | every conventional launch, as the sandbox user |
+| Launch | `args`, `resume` and `resumeNeedsSession`, `prompt` (form, option, plugin asset, leading `@`), `home`, `retry` | the launcher `<id>-run`; label `runCommand` and `relaunchCommand`, `discobox-harness-run <id>` | every conventional launch, as the sandbox user |
 | Environment | `static`, `defaults`, `aliases` and their `profile`, `fromSettings`, `volumes` | label `env` and `volumes`; launcher calls; a `/etc/profile.d` script | static in the manifest; the rest at launch and in login shells |
 | Settings | `files` (portable seeds), `policy` assets and their vendor `layer` | label `harness.files`; file steps | seeds by delivery; policy at provisioning |
 | Local state | `trust` (`none`, `local-state`, `system-layer`), `memory` (`none`, `managed-setting`, `bind-mount`) | launcher calls; the system layer's baseline | at launch, before the CLI |
@@ -75,16 +75,17 @@ each bundle carries the copy it was built with, under its own id.
   lines it exports; a preparation that fails outright stops a launch whose
   local-state trust or settings environment it prepares, and a CLI whose
   preparation is only a native import starts without it); then the prompt
-  joined into one argument, encoded as declared or replaced by the resume
+  joined into one string, passed as a quoted argument or delivered on stdin
+  to the adapter’s prompt capability for a plugin. A resume replaces it with the
   arguments (only when `<id>-capture session` answers `yes`, for a declaration
   with `resumeNeedsSession`; a check that cannot answer is said and starts
   fresh), and the CLI `exec`'d, or run under the declared retry. Argv is never
   evaluated by a shell: declared arguments are words validation keeps free of
-  quoting and whitespace, and the prompt stays one quoted word. The platform's
+  quoting and whitespace. The platform's
   pre-harness source gate runs before it, unchanged.
 - `runtime.ts` is the capture runtime, run by `main.ts`: the export,
   reconsideration and acknowledged-handoff transaction, the native-store
-  guard, `prepare`, the resume `session` check and the system-layer `trust`
+  guard, `prepare`, plugin `prompt` preparation, the resume `session` check and the system-layer `trust`
   writer, with safe file access, atomic writes, reference resolution and
   baseline projection, and the planning machinery a provider store's planner
   uses (secret names, the previous save's entries, the renewable secret, the
