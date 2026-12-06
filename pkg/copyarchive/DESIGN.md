@@ -10,8 +10,10 @@ format, separate from `sandboxtree`'s durable restore format (ADR 26-11-04-684).
 - `tarsums` supplies the final required `SHA256SUMS`, outside `files/`.
   `Import` verifies it and consumes the complete body before reporting success.
 - Decoded member names are validated, never cleaned into acceptable names.
-  Absolute, parent, drive/UNC, alternate separators, duplicate/colliding names,
-  links and special members fail. Limits bound entry count, depth, names and aggregate metadata (64 MiB);
+  Absolute, parent, UNC, alternate separators, duplicate/colliding names,
+  links and special members fail. `Name` judges by the platform it runs on:
+  on Windows it refuses every `:` (and so drive prefixes); elsewhere `x:y.txt`
+  is an ordinary name. Limits bound entry count, depth, names and aggregate metadata (64 MiB);
   Go's tar parser bounds extended-header allocation.
 - `os.Root` pins source/destination trees. Caller-selected ancestor symlinks
   resolve before pinning; symlinks inside a destination tree remain refused. Each destination directory is opened

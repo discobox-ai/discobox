@@ -85,3 +85,12 @@ func TestWindowsSetsPinnedFileAndDirectoryTimes(t *testing.T) {
 		})
 	}
 }
+
+// Windows still refuses drive prefixes, through its refusal of every ":".
+func TestWindowsRefusesDriveNames(t *testing.T) {
+	for _, name := range []string{"C:", "c:notes.txt", "x:y.txt", "sub/C:/outside"} {
+		if err := Name(name); err == nil {
+			t.Errorf("accepted %q", name)
+		}
+	}
+}
