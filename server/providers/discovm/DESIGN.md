@@ -240,8 +240,17 @@ as ADR 26-10-09-106 §1 places it:
   A base is matched by what it is called, so one replaced under the same
   name is not seen by the pool's snapshot key: clear the pool's cache.
   Repair stops
-  and starts the same machine, keeping its disk, and provisions it again;
-  remove deletes it, revokes the pool's keys, then force-removes every
+  and starts the same machine, keeping its disk, and provisions it again.
+  The pool's record counts repairs (`repair`), from the moment a repair
+  has closed placement and before it touches the machine, until the pool
+  reports a working host after one (`repairHeld`: a fresh report of a ready
+  pool whose host hasn't failed), which the next ordinary pass clears. A
+  repair that finds the last one didn't hold removes the machine instead
+  (a forced remove: stopped, then deleted), and `converge` makes it again from the base as it does a machine
+  lost outside discobox: keys revoked, record reset but for the count, a
+  new agent with no state
+  ([ADR 26-12-01-848](../../../docs/adr/26-12-01-848-a-pool-repair-that-did-not-hold-recreates-the-machine.md)).
+  Remove deletes it, revokes the pool's keys, then force-removes every
   machine the driver lists in the pool's own scope (`emptyPoolScope`: its
   committed snapshots, a snapshot build's machine, any sandbox machine
   left), on the provider's driver opened in that scope (`engineIn`). The

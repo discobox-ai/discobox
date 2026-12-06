@@ -205,3 +205,14 @@
   is due (`ensureSandboxEdge`). A bare `Engine.URL` in `converge`, `placement`
   or a lease is a finding. Why: `placement` first called it twice a pass,
   minting two live 24-hour tokens a minute per pool and throwing both away.
+- Check a claim about what a recreate or upgrade keeps of the pool's
+  machine against what `create` asks of it, not against what the driver can
+  do. The pool's machine is made with no data volume, and its agent keeps
+  its state on the root. Why: the first draft of the recreate (ADR
+  26-12-01-848) gave it a fresh root through `engine.Upgrade` "to keep its
+  data volume". That path refuses on every driver, and would have kept
+  nothing of the pool's anyway.
+- Count a repair only once it is sure to act (after `state` and `begin`),
+  never before. Why: a repair counted before its driver's service answered
+  made the next one, on the very next pass, recreate a machine that was
+  never restarted (ADR 26-12-01-848 §1).
