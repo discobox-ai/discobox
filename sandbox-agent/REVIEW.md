@@ -583,8 +583,10 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   and `wireMachineBoot`'s `wireVolumes`, do the same in the data root the
   user writes, at every boot and onto a fresh root too, and `moveIn` renames
   what a path held into a directory there. The autostop wake hand-over
-  (`TakeDueWakes`, `Resumed`) renames, as root, out of `~/.discobox/wake/`
-  and its `.next/` into `.done/`, every one a path the user can make a link.
+  (`TakeDueWakes`, `Resumed`, `Woken`) renames, as root, out of
+  `~/.discobox/wake/` and its `.next/` into `.done/`, and `Woken` on out of
+  `.done/` into `.next/` (ADR 26-12-05-903 §3), every one a path the user can
+  make a link.
   That crosses nothing
   only because boot gives the sandbox user passwordless sudo. A change that
   offers a box without it must make all of them refuse links race-free first
@@ -891,10 +893,15 @@ user waits on every single start.
   before a wake file's mtime leaves that wake pending, so the next
   confirmation hands it over as due and the next sleep is undone at once.
   Neither end's tests see it: check any new time the pool or control plane
-  acts on against the nanosecond comparison it meets back here. Due-ness is
-  also judged on two clocks (the control plane's when it starts, the
-  sandbox's when it sets wakes aside), so a change to one hop's timing says
-  what skew it tolerates.
+  acts on against the nanosecond comparison it meets back here, and compare
+  a wake file against a time the control plane sent at whole-second
+  precision (`startDueBy`), never by `After` on the raw mtime: the first cut
+  of ADR 26-12-05-903's `Resumed`/`Woken` did, and set aside only
+  `--at HH:MM` wakes. Due-ness is also judged on two clocks (the control
+  plane's when it starts, the sandbox's when it sets wakes aside): a start
+  made for a wake names it (`wakeAt`, ADR 26-12-05-903), and the sandbox
+  sets aside what is due by it, so a change to one hop's timing says what
+  skew it tolerates.
 - **A confirmed sleep consumes its requests before anything powers down.** A
   frozen sandbox keeps `/run`, and an unconsumed request would put it straight
   back to sleep when it resumes.

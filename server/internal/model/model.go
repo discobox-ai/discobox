@@ -829,7 +829,14 @@ type Pool struct {
 	// without them: it would hold a route naming one as one it cannot read,
 	// dropping it or, blocked, refusing the list it is in, and it swaps
 	// nothing in a form, so leaving form places out only narrows.
-	SentinelFormPlaces    bool    `gorm:"column:sentinel_form_places;not null;default:false" json:"-"`
+	SentinelFormPlaces bool `gorm:"column:sentinel_form_places;not null;default:false" json:"-"`
+	// WakeStarts is whether the pool's agent takes a scheduled wake's start
+	// with the wake's time (wakeAt) and tells the sandbox it boots or thaws
+	// which wake the start was for (ADR 26-12-05-903 §1), declared on every
+	// status report. A pool whose agent has not declared it is sent its wake
+	// starts without the time, which its decoder would refuse, and its
+	// sandboxes judge a wake due by their own clock alone, as before.
+	WakeStarts            bool    `gorm:"column:wake_starts;not null;default:false" json:"-"`
 	PublicKey             string  `gorm:"column:public_key;type:text" json:"publicKey,omitempty" doc:"Pool agent public key"`
 	KeyType               string  `gorm:"column:key_type;type:text;default:'ed25519'" json:"keyType,omitempty" doc:"Pool agent key type"`
 	Ready                 bool    `gorm:"column:ready;not null;default:false" json:"ready" doc:"Whether the pool host is alive and healthy"`

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -52,7 +53,7 @@ var errInstructionNotSent = errors.New("instruction not sent")
 // A sandbox with no resolvable provider is a no-op rather than an error: the
 // instruction has nowhere to go, and refusing it would turn a
 // provider-less configuration into a failure of the caller's request.
-func instructSandbox(ctx context.Context, st *store.Store, provider Provider, sb *model.Sandbox, instruction sandboxInstruction, startEpoch *int64, suspendID string) error {
+func instructSandbox(ctx context.Context, st *store.Store, provider Provider, sb *model.Sandbox, instruction sandboxInstruction, startEpoch *int64, wakeAt *time.Time, suspendID string) error {
 	if provider == nil {
 		return nil
 	}
@@ -62,6 +63,7 @@ func instructSandbox(ctx context.Context, st *store.Store, provider Provider, sb
 	}
 	ref := sandboxRefFromSandbox(sb)
 	ref.StartEpoch = startEpoch
+	ref.WakeAt = wakeAt
 	ref.SuspendID = suspendID
 	ref.SuspendEpoch = sb.WakeEpoch
 	var rotated []byte

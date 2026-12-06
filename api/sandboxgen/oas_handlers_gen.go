@@ -6783,7 +6783,9 @@ func (s *Server) handleRestartSandboxServiceRequest(args [3]string, argsEscaped 
 // Tells the sandbox its pool has just thawed it from a suspend. Nothing booted, so the sandbox moves
 // the wakes now due, and the notes kept for the next start, into ~/.discobox/wake/.done/ as a boot
 // does, and the wake that brought it back is not returned again by its next power-down's
-// confirmation. Only a token carrying the pool-only autostop scope may call it.
+// confirmation. A wake is due by the sandbox's own clock, or by wakeAt when the body names the wake
+// the thaw's start was made for, whichever is later, so a pool whose clock runs behind the control
+// plane's still sets that wake aside. Only a token carrying the pool-only autostop scope may call it.
 //
 // POST /api/projects/{projectId}/sandboxes/{sandboxId}/autostop/resumed
 func (s *Server) handleResumeSandboxAutostopRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -6869,6 +6871,21 @@ func (s *Server) handleResumeSandboxAutostopRequest(args [2]string, argsEscaped 
 	}
 
 	var rawBody []byte
+	request, rawBody, close, err := s.decodeResumeSandboxAutostopRequest(r)
+	if err != nil {
+		err = &ogenerrors.DecodeRequestError{
+			OperationContext: opErrContext,
+			Err:              err,
+		}
+		defer recordError("DecodeRequest", err)
+		s.cfg.ErrorHandler(ctx, w, r, err)
+		return
+	}
+	defer func() {
+		if err := close(); err != nil {
+			recordError("CloseRequest", err)
+		}
+	}()
 
 	var response *SandboxAutostopResumption
 	if m := s.cfg.Middleware; m != nil {
@@ -6877,7 +6894,7 @@ func (s *Server) handleResumeSandboxAutostopRequest(args [2]string, argsEscaped 
 			OperationName:    ResumeSandboxAutostopOperation,
 			OperationSummary: "Tell the sandbox its pool thawed it.",
 			OperationID:      "resume-sandbox-autostop",
-			Body:             nil,
+			Body:             request,
 			RawBody:          rawBody,
 			Params: middleware.Parameters{
 				{
@@ -6893,7 +6910,7 @@ func (s *Server) handleResumeSandboxAutostopRequest(args [2]string, argsEscaped 
 		}
 
 		type (
-			Request  = struct{}
+			Request  = OptSandboxAutostopResumeRequest
 			Params   = ResumeSandboxAutostopParams
 			Response = *SandboxAutostopResumption
 		)
@@ -6906,12 +6923,12 @@ func (s *Server) handleResumeSandboxAutostopRequest(args [2]string, argsEscaped 
 			mreq,
 			unpackResumeSandboxAutostopParams,
 			func(ctx context.Context, request Request, params Params) (response Response, err error) {
-				response, err = s.h.ResumeSandboxAutostop(ctx, params)
+				response, err = s.h.ResumeSandboxAutostop(ctx, request, params)
 				return response, err
 			},
 		)
 	} else {
-		response, err = s.h.ResumeSandboxAutostop(ctx, params)
+		response, err = s.h.ResumeSandboxAutostop(ctx, request, params)
 	}
 	if err != nil {
 		if errRes, ok := errors.Into[*ErrorResponseStatusCode](err); ok {
@@ -8622,6 +8639,185 @@ func (s *Server) handleWaitSandboxExecRequest(args [3]string, argsEscaped bool, 
 	}
 
 	if err := encodeWaitSandboxExecResponse(response, w, span); err != nil {
+		defer recordError("EncodeResponse", err)
+		if !errors.Is(err, ht.ErrInternalServerErrorResponse) {
+			s.cfg.ErrorHandler(ctx, w, r, err)
+		}
+		return
+	}
+}
+
+// handleWokenSandboxAutostopRequest handles woken-sandbox-autostop operation.
+//
+// Tells the sandbox that the start which just booted it was made for the wake at wakeAt, as the
+// control plane judged it due. The boot set aside only the wakes due by the sandbox's own clock;
+// every wake still pending that is due by wakeAt is taken now, so a clock running behind the control
+// plane's does not leave it to undo the next sleep. Taken before the primary terminal launched, the
+// wakes go into ~/.discobox/wake/.done/ and the launch carries them in DISCOBOX_WAKE; taken after,
+// they go into ~/.discobox/wake/.next/ as notes for the next start. Only a token carrying the
+// pool-only autostop scope may call it.
+//
+// POST /api/projects/{projectId}/sandboxes/{sandboxId}/autostop/woken
+func (s *Server) handleWokenSandboxAutostopRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
+	statusWriter := &codeRecorder{ResponseWriter: w}
+	w = statusWriter
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("woken-sandbox-autostop"),
+		semconv.HTTPRequestMethodKey.String("POST"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/autostop/woken"),
+	}
+	// Add attributes from config.
+	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
+
+	// Start a span for this request.
+	ctx, span := s.cfg.Tracer.Start(r.Context(), WokenSandboxAutostopOperation,
+		trace.WithAttributes(otelAttrs...),
+		serverSpanKind,
+	)
+	defer span.End()
+
+	// Add Labeler to context.
+	labeler := &Labeler{attrs: otelAttrs}
+	ctx = contextWithLabeler(ctx, labeler)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		elapsedDuration := time.Since(startTime)
+
+		attrSet := labeler.AttributeSet()
+		attrs := attrSet.ToSlice()
+		code := statusWriter.status
+		if code != 0 {
+			codeAttr := semconv.HTTPResponseStatusCode(code)
+			attrs = append(attrs, codeAttr)
+			span.SetAttributes(codeAttr)
+		}
+		attrOpt := metric.WithAttributes(attrs...)
+
+		// Increment request counter.
+		s.requests.Add(ctx, 1, attrOpt)
+
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		s.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), attrOpt)
+	}()
+
+	var (
+		recordError = func(stage string, err error) {
+			span.RecordError(err)
+
+			// https://opentelemetry.io/docs/specs/semconv/http/http-spans/#status
+			// Span Status MUST be left unset if HTTP status code was in the 1xx, 2xx or 3xx ranges,
+			// unless there was another error (e.g., network error receiving the response body; or 3xx codes with
+			// max redirects exceeded), in which case status MUST be set to Error.
+			code := statusWriter.status
+			if code < 100 || code >= 500 {
+				span.SetStatus(codes.Error, stage)
+			}
+
+			attrSet := labeler.AttributeSet()
+			attrs := attrSet.ToSlice()
+			if code != 0 {
+				attrs = append(attrs, semconv.HTTPResponseStatusCode(code))
+			}
+
+			s.errors.Add(ctx, 1, metric.WithAttributes(attrs...))
+		}
+		err          error
+		opErrContext = ogenerrors.OperationContext{
+			Name: WokenSandboxAutostopOperation,
+			ID:   "woken-sandbox-autostop",
+		}
+	)
+	params, err := decodeWokenSandboxAutostopParams(args, argsEscaped, r)
+	if err != nil {
+		err = &ogenerrors.DecodeParamsError{
+			OperationContext: opErrContext,
+			Err:              err,
+		}
+		defer recordError("DecodeParams", err)
+		s.cfg.ErrorHandler(ctx, w, r, err)
+		return
+	}
+
+	var rawBody []byte
+	request, rawBody, close, err := s.decodeWokenSandboxAutostopRequest(r)
+	if err != nil {
+		err = &ogenerrors.DecodeRequestError{
+			OperationContext: opErrContext,
+			Err:              err,
+		}
+		defer recordError("DecodeRequest", err)
+		s.cfg.ErrorHandler(ctx, w, r, err)
+		return
+	}
+	defer func() {
+		if err := close(); err != nil {
+			recordError("CloseRequest", err)
+		}
+	}()
+
+	var response *SandboxAutostopWaking
+	if m := s.cfg.Middleware; m != nil {
+		mreq := middleware.Request{
+			Context:          ctx,
+			OperationName:    WokenSandboxAutostopOperation,
+			OperationSummary: "Tell the sandbox which wake its boot was for.",
+			OperationID:      "woken-sandbox-autostop",
+			Body:             request,
+			RawBody:          rawBody,
+			Params: middleware.Parameters{
+				{
+					Name: "projectId",
+					In:   "path",
+				}: params.ProjectId,
+				{
+					Name: "sandboxId",
+					In:   "path",
+				}: params.SandboxId,
+			},
+			Raw: r,
+		}
+
+		type (
+			Request  = *SandboxAutostopWakeRequest
+			Params   = WokenSandboxAutostopParams
+			Response = *SandboxAutostopWaking
+		)
+		response, err = middleware.HookMiddleware[
+			Request,
+			Params,
+			Response,
+		](
+			m,
+			mreq,
+			unpackWokenSandboxAutostopParams,
+			func(ctx context.Context, request Request, params Params) (response Response, err error) {
+				response, err = s.h.WokenSandboxAutostop(ctx, request, params)
+				return response, err
+			},
+		)
+	} else {
+		response, err = s.h.WokenSandboxAutostop(ctx, request, params)
+	}
+	if err != nil {
+		if errRes, ok := errors.Into[*ErrorResponseStatusCode](err); ok {
+			if err := encodeErrorResponse(errRes, w, span); err != nil {
+				defer recordError("Internal", err)
+			}
+			return
+		}
+		if errors.Is(err, ht.ErrNotImplemented) {
+			s.cfg.ErrorHandler(ctx, w, r, err)
+			return
+		}
+		if err := encodeErrorResponse(s.h.NewError(ctx, err), w, span); err != nil {
+			defer recordError("Internal", err)
+		}
+		return
+	}
+
+	if err := encodeWokenSandboxAutostopResponse(response, w, span); err != nil {
 		defer recordError("EncodeResponse", err)
 		if !errors.Is(err, ht.ErrInternalServerErrorResponse) {
 			s.cfg.ErrorHandler(ctx, w, r, err)

@@ -617,65 +617,154 @@ func (p *Policy) TakeDueWakes() ([]string, error) {
 // start, and a note left waiting would reach a later boot's harness stale.
 // It returns the moved files' paths, oldest first.
 //
+// wakeAt is the wake the thaw's start was made for, as the control plane
+// judged it due, or zero for a thaw no wake made (ADR 26-12-05-903 §2). A
+// wake is due by the later of it and the sandbox's own clock: a pool whose
+// clock runs behind the control plane's thaws the sandbox for a wake not yet
+// due by the sandbox's, and left in place it would undo the next sleep.
+//
 // A thaw is a start for the idle clock, as the agent's own start is for a
 // boot: the freeze stopped every terminal and client from counting, and the
 // wall clock ran on through it, so without this a sandbox frozen past its
 // idle timeout would be idle the moment it thawed.
-func (p *Policy) Resumed() ([]string, error) {
+func (p *Policy) Resumed(wakeAt time.Time) ([]string, error) {
 	if p == nil {
 		return nil, nil
 	}
+	now := p.now().UTC()
 	p.mu.Lock()
-	p.seen.consider(p.now().UTC(), "resumed from a suspend")
+	p.seen.consider(now, "resumed from a suspend")
 	p.mu.Unlock()
 	if p.wakeDir == "" {
 		return nil, nil
 	}
-	paths, err := p.setAsideDueWakes()
+	dueBy := now
+	if start := startDueBy(wakeAt); start.After(dueBy) {
+		dueBy = start
+	}
+	paths, err := p.setAside(p.dueWakes(dueBy), true, filepath.Join(p.wakeDir, WakeDoneDir))
 	if err != nil {
 		return paths, err
 	}
-	p.logger.Info("sandbox resumed from a suspend", "setAside", len(paths))
+	p.logger.Info("sandbox resumed from a suspend", "setAside", len(paths), "wakeAt", wakeAt)
 	return paths, nil
+}
+
+// Woken is the pool telling the sandbox that the start which booted it was
+// made for the wake at wakeAt, as the control plane judged it due (ADR
+// 26-12-05-903 §3). The boot set aside only the wakes due by the sandbox's own
+// clock (TakeDueWakes); one that clock, running behind the control plane's,
+// did not find due is taken now, every wake still pending that is due by
+// wakeAt. Left in place, it would be returned by the next power-down's
+// confirmation and undo the next sleep.
+//
+// handOver offers the taken wakes' paths to the boot's handover and reports
+// whether the primary's launch will still carry them. When it will, they are
+// in WakeDoneDir, as a boot leaves the wakes it hands over. When the primary
+// already launched without them, they are moved on into WakeNextDir as notes
+// for the next start instead: no longer asking for a start, so the next sleep
+// is kept, and handed to the harness by whatever next starts the sandbox —
+// late, rather than never (ADR 26-10-16-337 §7). It returns where the wakes
+// ended up, oldest first.
+func (p *Policy) Woken(wakeAt time.Time, handOver func([]string) bool) ([]string, error) {
+	if p == nil || p.wakeDir == "" || wakeAt.IsZero() {
+		return nil, nil
+	}
+	wakes := p.dueWakes(startDueBy(wakeAt))
+	if len(wakes) == 0 {
+		return nil, nil
+	}
+	// Oldest first, as setAside orders them, so paths[i] is wakes[i].
+	sort.SliceStable(wakes, func(i, j int) bool { return wakes[i].At.Before(wakes[j].At) })
+	paths, err := p.setAside(wakes, false, filepath.Join(p.wakeDir, WakeDoneDir))
+	if err != nil {
+		return paths, err
+	}
+	if handOver != nil && handOver(paths) {
+		p.logger.Info("sandbox woken for a wake its clock had not reached; handed to the primary's launch", "wakes", paths, "wakeAt", wakeAt)
+		return paths, nil
+	}
+	done := filepath.Join(p.wakeDir, WakeDoneDir)
+	handed := make([]move, len(paths))
+	for i, path := range paths {
+		handed[i] = move{Request{At: wakes[i].At, Name: filepath.Base(path)}, done}
+	}
+	notes, err := p.setAside(handed, false, filepath.Join(p.wakeDir, WakeNextDir))
+	if err != nil {
+		return notes, err
+	}
+	p.logger.Info("sandbox woken for a wake its clock had not reached, after its primary launched; kept as notes for the next start", "notes", notes, "wakeAt", wakeAt)
+	return notes, nil
 }
 
 // setAsideDueWakes moves every wake whose time has come, and every note for
 // the next start, into WakeDoneDir and returns the moved files' paths, oldest
-// first. A note keeps its name there unless a wake moved in the same pass
-// already took it (a pending "sleep" wake and a later "sleep" note), when it
-// takes the first free "<name>.<n>": one pass never moves two files onto one
-// path, so nothing it hands over is lost.
+// first.
 func (p *Policy) setAsideDueWakes() ([]string, error) {
-	now := p.now().UTC()
-	type move struct {
-		Request
-		dir string
+	return p.setAside(p.dueWakes(p.now().UTC()), true, filepath.Join(p.wakeDir, WakeDoneDir))
+}
+
+// startDueBy is the latest wake time a start made for the wake at wakeAt was
+// made for. The control plane's time crosses the API as RFC 3339 whole seconds
+// (the confirmation, its wake_at, the start's wakeAt), while a wake file is
+// dated to the nanosecond (discobox-power --in). Confirm rounds up, so a wake
+// is at or before the time it confirmed; an older agent's confirmation was
+// truncated, and its wake falls inside that second. Either way the line is the
+// end of wakeAt's second. Zero for a start no wake made.
+func startDueBy(wakeAt time.Time) time.Time {
+	if wakeAt.IsZero() {
+		return time.Time{}
 	}
+	return wakeAt.UTC().Truncate(time.Second).Add(time.Second - time.Nanosecond)
+}
+
+// move is one file to set aside: its name and mtime, and the directory it is
+// in.
+type move struct {
+	Request
+	dir string
+}
+
+// dueWakes is every wake in the wake directory due by dueBy.
+func (p *Policy) dueWakes(dueBy time.Time) []move {
 	var due []move
 	for _, wake := range p.wakes() {
-		if !wake.At.After(now) {
+		if !wake.At.After(dueBy) {
 			due = append(due, move{wake, p.wakeDir})
 		}
 	}
-	next := filepath.Join(p.wakeDir, WakeNextDir)
-	for _, note := range ReadRequests(next) {
-		due = append(due, move{note, next})
+	return due
+}
+
+// setAside moves due, and with notes every note for the next start, into
+// target, a directory inside the wake directory, and returns the moved files'
+// paths, oldest first. A wake moved from the wake directory keeps its name;
+// wakes in one directory never share one, so their names are reserved first.
+// Any other file takes the first free "<name>.<n>" when a file moved before it
+// in the same pass has its name, or, moved anywhere but WakeDoneDir, when one
+// already there has it: a pass never moves two files onto one path, and never
+// replaces a note still waiting for the next start, so nothing it hands over
+// is lost.
+func (p *Policy) setAside(due []move, notes bool, target string) ([]string, error) {
+	if notes {
+		next := filepath.Join(p.wakeDir, WakeNextDir)
+		for _, note := range ReadRequests(next) {
+			due = append(due, move{note, next})
+		}
 	}
 	if len(due) == 0 {
 		return nil, nil
 	}
 	sort.SliceStable(due, func(i, j int) bool { return due[i].At.Before(due[j].At) })
-	done := filepath.Join(p.wakeDir, WakeDoneDir)
-	if err := os.MkdirAll(done, 0o755); err != nil {
+	if err := os.MkdirAll(target, 0o755); err != nil {
 		return nil, err
 	}
 	if p.wakeOwner != nil {
-		if err := os.Lchown(done, p.wakeOwner.UID, p.wakeOwner.GID); err != nil {
+		if err := os.Lchown(target, p.wakeOwner.UID, p.wakeOwner.GID); err != nil {
 			return nil, err
 		}
 	}
-	// Every wake's own name is reserved first: wakes in one directory never
-	// share a name, so only a note can have to step aside.
+	intoDone := target == filepath.Join(p.wakeDir, WakeDoneDir)
 	taken := make(map[string]bool, len(due))
 	for _, m := range due {
 		if m.dir == p.wakeDir {
@@ -686,18 +775,24 @@ func (p *Policy) setAsideDueWakes() ([]string, error) {
 	for _, m := range due {
 		name := m.Name
 		if m.dir != p.wakeDir {
-			for n := 1; taken[name]; n++ {
+			for n := 1; taken[name] || (!intoDone && present(filepath.Join(target, name))); n++ {
 				name = fmt.Sprintf("%s.%d", m.Name, n)
 			}
 			taken[name] = true
 		}
-		target := filepath.Join(done, name)
-		if err := os.Rename(filepath.Join(m.dir, m.Name), target); err != nil {
+		dest := filepath.Join(target, name)
+		if err := os.Rename(filepath.Join(m.dir, m.Name), dest); err != nil {
 			return paths, fmt.Errorf("hand over wake %s: %w", m.Name, err)
 		}
-		paths = append(paths, target)
+		paths = append(paths, dest)
 	}
 	return paths, nil
+}
+
+// present reports whether something is at path, a link included.
+func present(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil
 }
 
 // wakes reads the wake directory, which holds none when it is not configured.

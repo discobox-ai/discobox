@@ -2732,6 +2732,52 @@ func (o OptSandboxAgentSourceStateWaitingOn) Or(d SandboxAgentSourceStateWaiting
 	return d
 }
 
+// NewOptSandboxAutostopResumeRequest returns new OptSandboxAutostopResumeRequest with value set to v.
+func NewOptSandboxAutostopResumeRequest(v SandboxAutostopResumeRequest) OptSandboxAutostopResumeRequest {
+	return OptSandboxAutostopResumeRequest{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxAutostopResumeRequest is optional SandboxAutostopResumeRequest.
+type OptSandboxAutostopResumeRequest struct {
+	Value SandboxAutostopResumeRequest
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxAutostopResumeRequest was set.
+func (o OptSandboxAutostopResumeRequest) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxAutostopResumeRequest) Reset() {
+	var v SandboxAutostopResumeRequest
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxAutostopResumeRequest) SetTo(v SandboxAutostopResumeRequest) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxAutostopResumeRequest) Get() (v SandboxAutostopResumeRequest, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxAutostopResumeRequest) Or(d SandboxAutostopResumeRequest) SandboxAutostopResumeRequest {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSandboxExecEnv returns new OptSandboxExecEnv with value set to v.
 func NewOptSandboxExecEnv(v SandboxExecEnv) OptSandboxExecEnv {
 	return OptSandboxExecEnv{
@@ -6060,6 +6106,24 @@ func (s *SandboxAutostopConfirmation) SetWakeAt(val OptDateTime) {
 	s.WakeAt = val
 }
 
+// The wake a thaw's start was made for, when one was.
+// Ref: #/components/schemas/SandboxAutostopResumeRequest
+type SandboxAutostopResumeRequest struct {
+	// The time of the wake the start that thawed the sandbox was made for, as the control plane judged
+	// it due. Absent for a thaw no wake made.
+	WakeAt OptDateTime `json:"wakeAt"`
+}
+
+// GetWakeAt returns the value of WakeAt.
+func (s *SandboxAutostopResumeRequest) GetWakeAt() OptDateTime {
+	return s.WakeAt
+}
+
+// SetWakeAt sets the value of WakeAt.
+func (s *SandboxAutostopResumeRequest) SetWakeAt(val OptDateTime) {
+	s.WakeAt = val
+}
+
 // What the sandbox did on being told it was thawed.
 // Ref: #/components/schemas/SandboxAutostopResumption
 type SandboxAutostopResumption struct {
@@ -6075,6 +6139,56 @@ func (s *SandboxAutostopResumption) GetWakes() []string {
 
 // SetWakes sets the value of Wakes.
 func (s *SandboxAutostopResumption) SetWakes(val []string) {
+	s.Wakes = val
+}
+
+// The wake a boot's start was made for.
+// Ref: #/components/schemas/SandboxAutostopWakeRequest
+type SandboxAutostopWakeRequest struct {
+	// The time of the wake the start that booted the sandbox was made for, as the control plane judged
+	// it due.
+	WakeAt time.Time `json:"wakeAt"`
+}
+
+// GetWakeAt returns the value of WakeAt.
+func (s *SandboxAutostopWakeRequest) GetWakeAt() time.Time {
+	return s.WakeAt
+}
+
+// SetWakeAt sets the value of WakeAt.
+func (s *SandboxAutostopWakeRequest) SetWakeAt(val time.Time) {
+	s.WakeAt = val
+}
+
+// Where the sandbox put the wakes its boot's start was made for.
+// Ref: #/components/schemas/SandboxAutostopWaking
+type SandboxAutostopWaking struct {
+	// True when the primary terminal's launch carries the wakes in DISCOBOX_WAKE; false when it had
+	// already launched and they were kept as notes for the next start.
+	HandedOver OptBool `json:"handedOver"`
+	// Paths the wakes were moved to, in ~/.discobox/wake/.done/ when handed over and in ~/.
+	// discobox/wake/.next/ otherwise, oldest first. Empty when nothing was pending. Text the sandbox
+	// chose.
+	Wakes []string `json:"wakes"`
+}
+
+// GetHandedOver returns the value of HandedOver.
+func (s *SandboxAutostopWaking) GetHandedOver() OptBool {
+	return s.HandedOver
+}
+
+// GetWakes returns the value of Wakes.
+func (s *SandboxAutostopWaking) GetWakes() []string {
+	return s.Wakes
+}
+
+// SetHandedOver sets the value of HandedOver.
+func (s *SandboxAutostopWaking) SetHandedOver(val OptBool) {
+	s.HandedOver = val
+}
+
+// SetWakes sets the value of Wakes.
+func (s *SandboxAutostopWaking) SetWakes(val []string) {
 	s.Wakes = val
 }
 
