@@ -391,15 +391,17 @@ func (d *Declaration) Validate(fsys fs.FS) error {
 		fail("presentation: %v", err)
 	}
 	assets := map[string]bool{}
-	asset := func(what, name string) {
+	asset := func(what, name string) fs.FileInfo {
 		if name == "" || path.Clean(name) != name || !strings.HasPrefix(name, "assets/") {
 			fail("%s asset %q must be a clean path under assets/", what, name)
-			return
+			return nil
 		}
-		if _, err := fs.Stat(fsys, path.Join(d.Directory, name)); err != nil {
+		info, err := fs.Stat(fsys, path.Join(d.Directory, name))
+		if err != nil {
 			fail("%s asset %s: %v", what, name, err)
 		}
 		assets[name] = true
+		return info
 	}
 	absolute := func(what, p string) {
 		if !path.IsAbs(p) || path.Clean(p) != p {
@@ -475,7 +477,26 @@ func (d *Declaration) Validate(fsys fs.FS) error {
 			fail("prompt form %q is not positional, separator, option, option-joined or plugin", d.Launch.Prompt.Form)
 		}
 		if d.Launch.Prompt.Form == "plugin" {
-			asset("launch prompt plugin", d.Launch.Prompt.Asset)
+			if info := asset("launch prompt plugin", d.Launch.Prompt.Asset); info != nil {
+				if !info.IsDir() {
+					fail("launch prompt plugin asset must be a directory")
+				} else {
+					root := path.Join(d.Directory, d.Launch.Prompt.Asset)
+					found := false
+					err := fs.WalkDir(fsys, root, func(_ string, entry fs.DirEntry, err error) error {
+						if err == nil && !entry.IsDir() {
+							found = true
+							return fs.SkipAll
+						}
+						return err
+					})
+					if err != nil {
+						fail("launch prompt plugin asset: %v", err)
+					} else if !found {
+						fail("launch prompt plugin asset must contain files")
+					}
+				}
+			}
 		} else if d.Launch.Prompt.Asset != "" {
 			fail("only a plugin prompt takes an asset")
 		}
