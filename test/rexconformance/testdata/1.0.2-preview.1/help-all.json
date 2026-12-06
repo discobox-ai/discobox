@@ -1,0 +1,71 @@
+{
+  "source": "reference",
+  "prototype": "reported_partial",
+  "request": {
+    "type": "request",
+    "id": "control-1",
+    "method": "help.all"
+  },
+  "response": {
+    "type": "response",
+    "id": "control-1",
+    "seq": 0,
+    "payload": {
+      "methods": [
+        {
+          "name": "session.list",
+          "invoke": {
+            "method": "session.list"
+          },
+          "input_schema": {
+            "type": "object",
+            "additionalProperties": false
+          },
+          "output_schema": {
+            "type": "object"
+          }
+        }
+      ],
+      "block_types": [
+        {
+          "creator": "com.superlogical.terminal",
+          "flavors": [
+            "com.superlogical.terminal.shell"
+          ],
+          "methods": [
+            {
+              "name": "write",
+              "invoke": {
+                "method": "com.superlogical.terminal.write"
+              },
+              "args_schema": {
+                "type": "object",
+                "properties": {
+                  "data": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "data"
+                ],
+                "additionalProperties": false
+              },
+              "output_schema": {
+                "type": "object",
+                "properties": {
+                  "bytes_written": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "bytes_written"
+                ],
+                "additionalProperties": false
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

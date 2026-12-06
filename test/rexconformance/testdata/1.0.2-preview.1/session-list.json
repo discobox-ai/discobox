@@ -1,0 +1,22 @@
+{
+  "source": "reference",
+  "prototype": "reported_partial",
+  "request": {
+    "type": "request",
+    "id": "control-1",
+    "method": "session.list"
+  },
+  "response": {
+    "type": "response",
+    "id": "control-1",
+    "seq": 0,
+    "payload": {
+      "sessions": [
+        {
+          "session_id": "session:00000000-0000-7000-8000-000000000001",
+          "label": "example-box"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "source": "reference",
+  "prototype": "unverified",
+  "event": {
+    "type": "event",
+    "seq": 2,
+    "payload": {
+      "type": "session_event",
+      "payload": {
+        "session_id": "session:00000000-0000-7000-8000-000000000001",
+        "event": {
+          "type": "block_event",
+          "payload": {
+            "block_id": "block:00000000-0000-7000-8000-000000000002",
+            "creator_name": "com.superlogical.terminal",
+            "name": "title_changed",
+            "payload": {
+              "title": "Example title",
+              "owner": {
+                "pid": 1234,
+                "name": "example-program"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

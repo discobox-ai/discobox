@@ -1,0 +1,24 @@
+{
+  "source": "reference",
+  "prototype": "reported_implemented",
+  "request": {
+    "type": "request",
+    "id": "control-1",
+    "method": "com.superlogical.terminal.write",
+    "payload": {
+      "session_id": "session:00000000-0000-7000-8000-000000000001",
+      "block_id": "block:00000000-0000-7000-8000-000000000002",
+      "args": {
+        "data": "é"
+      }
+    }
+  },
+  "response": {
+    "type": "response",
+    "id": "control-1",
+    "seq": 1,
+    "payload": {
+      "bytes_written": 2
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "source": "discobox_expectation",
+  "prototype": "reported_missing",
+  "request": {
+    "type": "request",
+    "id": "control-1",
+    "method": "session.new_split",
+    "payload": {
+      "session_id": "session:00000000-0000-7000-8000-000000000001",
+      "direction": "horizontal",
+      "side": "after",
+      "layout": {
+        "block": {
+          "flavor": "com.superlogical.terminal.shell"
+        }
+      }
+    }
+  },
+  "response": {
+    "type": "response",
+    "id": "control-1",
+    "seq": 1,
+    "error": {
+      "code": "not_supported",
+      "message": "Splitting project terminals is unsupported",
+      "status": 501
+    }
+  }
+}
