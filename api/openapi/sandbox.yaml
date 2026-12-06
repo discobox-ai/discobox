@@ -811,6 +811,10 @@ components:
                 async:
                     description: Whether the feature is provisioned in the background, after the sandbox is ready.
                     type: boolean
+                endedAt:
+                    description: When the feature became ready or failed in the run named by run. A done feature keeps its times until a later run provisions it again.
+                    format: date-time
+                    type: string
                 error:
                     description: Why the feature failed.
                     type: string
@@ -829,6 +833,13 @@ components:
                 reason:
                     description: Why the feature is off.
                     type: string
+                run:
+                    description: The provisioning run startedAt and endedAt belong to.
+                    type: integer
+                startedAt:
+                    description: When the feature's first step started in the run named by run. Absent while it is pending or off, and for a feature that run found ready.
+                    format: date-time
+                    type: string
                 state:
                     description: pending, provisioning, ready, failed, or off - the project turned it off, and it is not to be installed by hand.
                     enum:
@@ -840,6 +851,10 @@ components:
                     type: string
                 step:
                     description: The step being applied now.
+                    type: string
+                stepStartedAt:
+                    description: When the step named by step started. Absent when no step is being applied.
+                    format: date-time
                     type: string
                 version:
                     description: The version the adopted copy reported.
@@ -910,6 +925,13 @@ components:
                     type: boolean
                 retry:
                     $ref: '#/components/schemas/SandboxAgentProvisionRetry'
+                run:
+                    description: The number of the provisioning run this reports. Every line the run writes to a feature's log carries it. Absent from a sandbox that numbers none.
+                    type: integer
+                runStartedAt:
+                    description: When that run started.
+                    format: date-time
+                    type: string
                 state:
                     description: pending - not started; provisioning - a feature is still being provisioned; ready - every feature is; failed - all are done, and one failed or readiness did.
                     enum:
@@ -3794,6 +3816,74 @@ paths:
             summary: Change the name, description or tags in the sandbox's meta file.
             tags:
                 - Sandbox Meta
+    /api/projects/{projectId}/sandboxes/{sandboxId}/provision/logs:
+        get:
+            description: |-
+                Streams the sandbox's provisioning log as server-sent events, every item's or the named items', their lines merged in time order. The first event is a status event, the sandbox's provisioning as it stands (a SandboxAgentProvisionStatus). Each line event's data is one line of an item's log - item, the feature it is of; time, when the sandbox read it; run, the provisioning run it belongs to; step, the step that wrote it; stream, stdout, stderr, or agent for a line the sandbox wrote itself (where a run or a step starts, and how a step ended); and text. A line written before the sandbox stamped its logs has only item and text. Without follow the stream ends once the lines asked for are sent. With follow it stays open, sending each new line as it is written and a status event each time the provisioning changes, until the client leaves; it does not end when provisioning does.
+
+                The sandbox keeps each item's current log and the one before it. Before a line leaves the sandbox, the values of URL query parameters named like a credential (token, sig, signature, key, secret, password, auth, and their common spellings) and a URL's password are replaced with REDACTED. That is best effort: a credential printed any other way is served as it was, so the log is not safe to share.
+
+                It is answered on a running sandbox whether or not it is ready, and conflicts when the sandbox is not running, which this never starts: starting it would begin a new run. Its last reported provisioning is in its status.
+            operationId: stream-sandbox-provision-logs
+            parameters:
+                - description: Project that owns the sandbox.
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    type: string
+                - description: Sandbox resource ID.
+                  in: path
+                  name: sandboxId
+                  required: true
+                  schema:
+                    type: string
+                - description: An item to read, the name of a feature the sandbox provisions. Repeat it to read several. None reads every item.
+                  explode: true
+                  in: query
+                  name: item
+                  required: false
+                  schema:
+                    items:
+                        type: string
+                    type: array
+                - description: How many lines to send from the end of what is selected, before following. 0 sends every line kept.
+                  in: query
+                  name: tail
+                  required: false
+                  schema:
+                    default: 200
+                    minimum: 0
+                    type: integer
+                - description: Only the lines of this provisioning run. Without it, every run the sandbox kept.
+                  in: query
+                  name: run
+                  required: false
+                  schema:
+                    minimum: 1
+                    type: integer
+                - description: Keep the stream open and send new lines and status as they come.
+                  in: query
+                  name: follow
+                  required: false
+                  schema:
+                    type: boolean
+            responses:
+                "200":
+                    content:
+                        text/event-stream:
+                            schema:
+                                type: string
+                    description: Server-sent status and log line events.
+                default:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorResponse'
+                    description: Error response.
+            summary: Stream a sandbox's provisioning log.
+            tags:
+                - Sandbox Status
     /api/projects/{projectId}/sandboxes/{sandboxId}/reprovision:
         post:
             description: Runs the sandbox's provisioning again for every feature that failed, and the features that failed because they require one, in the running sandbox. Nothing else about the sandbox changes - no rebuild, no new container or machine, no restart of it or of anything running in it - and a feature that is ready or off runs nothing. A failed feature the sandbox waits for before it launches anything makes it wait again, so a terminal launched meanwhile waits for the outcome. The run goes on whether or not the caller stays; follow it in the sandbox's reported provisioning, where each feature it runs moves to provisioning and then to ready, or to failed with its new error. When nothing failed, nothing runs. When a run is already in progress, this joins it. Conflicts when the sandbox is not running, which this never starts (its next start provisions anyway), or when it has no provisioning. Unlike a repair, it records nothing and clears no failure of the sandbox itself.

@@ -8106,6 +8106,197 @@ func (s *Server) handleStreamSandboxExecResourcesRequest(args [3]string, argsEsc
 	}
 }
 
+// handleStreamSandboxProvisionLogsRequest handles stream-sandbox-provision-logs operation.
+//
+// Streams the sandbox's provisioning log as server-sent events, every item's or the named items',
+// their lines merged in time order. The first event is a status event, the sandbox's provisioning as
+// it stands (a SandboxAgentProvisionStatus). Each line event's data is one line of an item's log -
+// item, the feature it is of; time, when the sandbox read it; run, the provisioning run it belongs
+// to; step, the step that wrote it; stream, stdout, stderr, or agent for a line the sandbox wrote
+// itself (where a run or a step starts, and how a step ended); and text. A line written before the
+// sandbox stamped its logs has only item and text. Without follow the stream ends once the lines
+// asked for are sent. With follow it stays open, sending each new line as it is written and a status
+// event each time the provisioning changes, until the client leaves; it does not end when
+// provisioning does.
+// The sandbox keeps each item's current log and the one before it. Before a line leaves the sandbox,
+// the values of URL query parameters named like a credential (token, sig, signature, key, secret,
+// password, auth, and their common spellings) and a URL's password are replaced with REDACTED. That
+// is best effort: a credential printed any other way is served as it was, so the log is not safe to
+// share.
+// It is answered on a running sandbox whether or not it is ready, and conflicts when the sandbox is
+// not running, which this never starts: starting it would begin a new run. Its last reported
+// provisioning is in its status.
+//
+// GET /api/projects/{projectId}/sandboxes/{sandboxId}/provision/logs
+func (s *Server) handleStreamSandboxProvisionLogsRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
+	statusWriter := &codeRecorder{ResponseWriter: w}
+	w = statusWriter
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("stream-sandbox-provision-logs"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.HTTPRouteKey.String("/api/projects/{projectId}/sandboxes/{sandboxId}/provision/logs"),
+	}
+	// Add attributes from config.
+	otelAttrs = append(otelAttrs, s.cfg.Attributes...)
+
+	// Start a span for this request.
+	ctx, span := s.cfg.Tracer.Start(r.Context(), StreamSandboxProvisionLogsOperation,
+		trace.WithAttributes(otelAttrs...),
+		serverSpanKind,
+	)
+	defer span.End()
+
+	// Add Labeler to context.
+	labeler := &Labeler{attrs: otelAttrs}
+	ctx = contextWithLabeler(ctx, labeler)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		elapsedDuration := time.Since(startTime)
+
+		attrSet := labeler.AttributeSet()
+		attrs := attrSet.ToSlice()
+		code := statusWriter.status
+		if code != 0 {
+			codeAttr := semconv.HTTPResponseStatusCode(code)
+			attrs = append(attrs, codeAttr)
+			span.SetAttributes(codeAttr)
+		}
+		attrOpt := metric.WithAttributes(attrs...)
+
+		// Increment request counter.
+		s.requests.Add(ctx, 1, attrOpt)
+
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		s.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), attrOpt)
+	}()
+
+	var (
+		recordError = func(stage string, err error) {
+			span.RecordError(err)
+
+			// https://opentelemetry.io/docs/specs/semconv/http/http-spans/#status
+			// Span Status MUST be left unset if HTTP status code was in the 1xx, 2xx or 3xx ranges,
+			// unless there was another error (e.g., network error receiving the response body; or 3xx codes with
+			// max redirects exceeded), in which case status MUST be set to Error.
+			code := statusWriter.status
+			if code < 100 || code >= 500 {
+				span.SetStatus(codes.Error, stage)
+			}
+
+			attrSet := labeler.AttributeSet()
+			attrs := attrSet.ToSlice()
+			if code != 0 {
+				attrs = append(attrs, semconv.HTTPResponseStatusCode(code))
+			}
+
+			s.errors.Add(ctx, 1, metric.WithAttributes(attrs...))
+		}
+		err          error
+		opErrContext = ogenerrors.OperationContext{
+			Name: StreamSandboxProvisionLogsOperation,
+			ID:   "stream-sandbox-provision-logs",
+		}
+	)
+	params, err := decodeStreamSandboxProvisionLogsParams(args, argsEscaped, r)
+	if err != nil {
+		err = &ogenerrors.DecodeParamsError{
+			OperationContext: opErrContext,
+			Err:              err,
+		}
+		defer recordError("DecodeParams", err)
+		s.cfg.ErrorHandler(ctx, w, r, err)
+		return
+	}
+
+	var rawBody []byte
+
+	var response StreamSandboxProvisionLogsOK
+	if m := s.cfg.Middleware; m != nil {
+		mreq := middleware.Request{
+			Context:          ctx,
+			OperationName:    StreamSandboxProvisionLogsOperation,
+			OperationSummary: "Stream a sandbox's provisioning log.",
+			OperationID:      "stream-sandbox-provision-logs",
+			Body:             nil,
+			RawBody:          rawBody,
+			Params: middleware.Parameters{
+				{
+					Name: "projectId",
+					In:   "path",
+				}: params.ProjectId,
+				{
+					Name: "sandboxId",
+					In:   "path",
+				}: params.SandboxId,
+				{
+					Name: "item",
+					In:   "query",
+				}: params.Item,
+				{
+					Name: "tail",
+					In:   "query",
+				}: params.Tail,
+				{
+					Name: "run",
+					In:   "query",
+				}: params.Run,
+				{
+					Name: "follow",
+					In:   "query",
+				}: params.Follow,
+			},
+			Raw: r,
+		}
+
+		type (
+			Request  = struct{}
+			Params   = StreamSandboxProvisionLogsParams
+			Response = StreamSandboxProvisionLogsOK
+		)
+		response, err = middleware.HookMiddleware[
+			Request,
+			Params,
+			Response,
+		](
+			m,
+			mreq,
+			unpackStreamSandboxProvisionLogsParams,
+			func(ctx context.Context, request Request, params Params) (response Response, err error) {
+				response, err = s.h.StreamSandboxProvisionLogs(ctx, params)
+				return response, err
+			},
+		)
+	} else {
+		response, err = s.h.StreamSandboxProvisionLogs(ctx, params)
+	}
+	if err != nil {
+		if errRes, ok := errors.Into[*ErrorResponseStatusCode](err); ok {
+			if err := encodeErrorResponse(errRes, w, span); err != nil {
+				defer recordError("Internal", err)
+			}
+			return
+		}
+		if errors.Is(err, ht.ErrNotImplemented) {
+			s.cfg.ErrorHandler(ctx, w, r, err)
+			return
+		}
+		if err := encodeErrorResponse(s.h.NewError(ctx, err), w, span); err != nil {
+			defer recordError("Internal", err)
+		}
+		return
+	}
+
+	if err := encodeStreamSandboxProvisionLogsResponse(response, w, span); err != nil {
+		defer recordError("EncodeResponse", err)
+		if !errors.Is(err, ht.ErrInternalServerErrorResponse) {
+			s.cfg.ErrorHandler(ctx, w, r, err)
+		}
+		return
+	}
+}
+
 // handleUpdateSandboxAgentMetaRequest handles update-sandbox-agent-meta operation.
 //
 // Applies a change to the sandbox's meta file, ~/.discobox/meta.json under the sandbox user's home,

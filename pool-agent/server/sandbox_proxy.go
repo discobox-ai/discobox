@@ -71,6 +71,11 @@ func registerSandboxProxyRoutes(router chi.Router, service *sandboxService) {
 	// but never starts one: there is no run to do in a stopped sandbox, whose
 	// next start provisions anyway. The control plane marks it so.
 	router.Method(http.MethodPost, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/reprovision", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
+	// Reading its provisioning log (ADR 26-11-25-752 §§4–5), gated as reading
+	// an exec's output is, and like reprovisioning never starting a sandbox:
+	// a start begins a run that writes the log being read. The control plane
+	// marks it so.
+	router.Method(http.MethodGet, "/api/project/{projectId}/pool/{poolId}/sandboxes/{sandboxId}/provision/logs", service.onUse(needsSandbox, service.sandboxAgentProxyHandler()))
 
 	// The files API (ADR 26-10-22-499). The control plane marks a stat, a
 	// listing or a read with the read use, which starts a stopped sandbox and
@@ -264,6 +269,12 @@ func sandboxAgentRequiredScope(r *http.Request) string {
 		}
 		return ""
 	}
+	if provisionLogsRoute(r.URL.EscapedPath()) {
+		if r.Method == http.MethodGet {
+			return ScopeExecRead
+		}
+		return ""
+	}
 	if strings.Contains(r.URL.Path, "/services") {
 		switch r.Method {
 		case http.MethodGet:
@@ -308,6 +319,13 @@ func filesRoute(path string) (string, bool) {
 func reprovisionRoute(path string) bool {
 	segments := strings.Split(strings.Trim(path, "/"), "/")
 	return len(segments) == 8 && segments[0] == "api" && segments[1] == "project" && segments[3] == "pool" && segments[5] == "sandboxes" && segments[7] == "reprovision"
+}
+
+// provisionLogsRoute reports whether path is the provisioning log route, by
+// its whole route.
+func provisionLogsRoute(path string) bool {
+	segments := strings.Split(strings.Trim(path, "/"), "/")
+	return len(segments) == 9 && segments[0] == "api" && segments[1] == "project" && segments[3] == "pool" && segments[5] == "sandboxes" && segments[7] == "provision" && segments[8] == "logs"
 }
 
 func parsePort(value string) (int, bool) {

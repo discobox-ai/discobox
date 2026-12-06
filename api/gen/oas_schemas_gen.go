@@ -3489,6 +3489,7 @@ func (*ErrorResponseStatusCode) statSandboxFileRes()                    {}
 func (*ErrorResponseStatusCode) stopSandboxServiceRes()                 {}
 func (*ErrorResponseStatusCode) streamSandboxEventsRes()                {}
 func (*ErrorResponseStatusCode) streamSandboxExecResourcesRes()         {}
+func (*ErrorResponseStatusCode) streamSandboxProvisionLogsRes()         {}
 func (*ErrorResponseStatusCode) waitSandboxExecRes()                    {}
 func (*ErrorResponseStatusCode) writeSandboxFileRes()                   {}
 
@@ -24569,6 +24570,16 @@ type SandboxAgentProvisionFeature struct {
 	// Why the feature failed.
 	Error    OptString                        `json:"error"`
 	Progress OptSandboxAgentProvisionProgress `json:"progress"`
+	// When the feature's first step started in the run named by run. Absent while it is pending or off,
+	// and for a feature that run found ready.
+	StartedAt OptDateTime `json:"startedAt"`
+	// When the feature became ready or failed in the run named by run. A done feature keeps its times
+	// until a later run provisions it again.
+	EndedAt OptDateTime `json:"endedAt"`
+	// When the step named by step started. Absent when no step is being applied.
+	StepStartedAt OptDateTime `json:"stepStartedAt"`
+	// The provisioning run startedAt and endedAt belong to.
+	Run OptInt `json:"run"`
 }
 
 // GetState returns the value of State.
@@ -24616,6 +24627,26 @@ func (s *SandboxAgentProvisionFeature) GetProgress() OptSandboxAgentProvisionPro
 	return s.Progress
 }
 
+// GetStartedAt returns the value of StartedAt.
+func (s *SandboxAgentProvisionFeature) GetStartedAt() OptDateTime {
+	return s.StartedAt
+}
+
+// GetEndedAt returns the value of EndedAt.
+func (s *SandboxAgentProvisionFeature) GetEndedAt() OptDateTime {
+	return s.EndedAt
+}
+
+// GetStepStartedAt returns the value of StepStartedAt.
+func (s *SandboxAgentProvisionFeature) GetStepStartedAt() OptDateTime {
+	return s.StepStartedAt
+}
+
+// GetRun returns the value of Run.
+func (s *SandboxAgentProvisionFeature) GetRun() OptInt {
+	return s.Run
+}
+
 // SetState sets the value of State.
 func (s *SandboxAgentProvisionFeature) SetState(val SandboxAgentProvisionFeatureState) {
 	s.State = val
@@ -24659,6 +24690,26 @@ func (s *SandboxAgentProvisionFeature) SetError(val OptString) {
 // SetProgress sets the value of Progress.
 func (s *SandboxAgentProvisionFeature) SetProgress(val OptSandboxAgentProvisionProgress) {
 	s.Progress = val
+}
+
+// SetStartedAt sets the value of StartedAt.
+func (s *SandboxAgentProvisionFeature) SetStartedAt(val OptDateTime) {
+	s.StartedAt = val
+}
+
+// SetEndedAt sets the value of EndedAt.
+func (s *SandboxAgentProvisionFeature) SetEndedAt(val OptDateTime) {
+	s.EndedAt = val
+}
+
+// SetStepStartedAt sets the value of StepStartedAt.
+func (s *SandboxAgentProvisionFeature) SetStepStartedAt(val OptDateTime) {
+	s.StepStartedAt = val
+}
+
+// SetRun sets the value of Run.
+func (s *SandboxAgentProvisionFeature) SetRun(val OptInt) {
+	s.Run = val
 }
 
 // Where a ready feature came from. installed - this boot installed or wired some of it; adopted -
@@ -24915,6 +24966,11 @@ type SandboxAgentProvisionStatus struct {
 	Retry     OptSandboxAgentProvisionRetry `json:"retry"`
 	// Each feature the sandbox provisions, by name. A tool the sandbox's image came with is not one.
 	Features SandboxAgentProvisionStatusFeatures `json:"features"`
+	// The number of the provisioning run this reports. Every line the run writes to a feature's log
+	// carries it. Absent from a sandbox that numbers none.
+	Run OptInt `json:"run"`
+	// When that run started.
+	RunStartedAt OptDateTime `json:"runStartedAt"`
 }
 
 // GetState returns the value of State.
@@ -24947,6 +25003,16 @@ func (s *SandboxAgentProvisionStatus) GetFeatures() SandboxAgentProvisionStatusF
 	return s.Features
 }
 
+// GetRun returns the value of Run.
+func (s *SandboxAgentProvisionStatus) GetRun() OptInt {
+	return s.Run
+}
+
+// GetRunStartedAt returns the value of RunStartedAt.
+func (s *SandboxAgentProvisionStatus) GetRunStartedAt() OptDateTime {
+	return s.RunStartedAt
+}
+
 // SetState sets the value of State.
 func (s *SandboxAgentProvisionStatus) SetState(val SandboxAgentProvisionStatusState) {
 	s.State = val
@@ -24975,6 +25041,16 @@ func (s *SandboxAgentProvisionStatus) SetRetry(val OptSandboxAgentProvisionRetry
 // SetFeatures sets the value of Features.
 func (s *SandboxAgentProvisionStatus) SetFeatures(val SandboxAgentProvisionStatusFeatures) {
 	s.Features = val
+}
+
+// SetRun sets the value of Run.
+func (s *SandboxAgentProvisionStatus) SetRun(val OptInt) {
+	s.Run = val
+}
+
+// SetRunStartedAt sets the value of RunStartedAt.
+func (s *SandboxAgentProvisionStatus) SetRunStartedAt(val OptDateTime) {
+	s.RunStartedAt = val
 }
 
 func (*SandboxAgentProvisionStatus) reprovisionSandboxRes() {}
@@ -35690,6 +35766,22 @@ func (s StreamSandboxExecResourcesOK) Read(p []byte) (n int, err error) {
 }
 
 func (*StreamSandboxExecResourcesOK) streamSandboxExecResourcesRes() {}
+
+type StreamSandboxProvisionLogsOK struct {
+	Data io.Reader
+}
+
+// Read reads data from the Data reader.
+//
+// Kept to satisfy the io.Reader interface.
+func (s StreamSandboxProvisionLogsOK) Read(p []byte) (n int, err error) {
+	if s.Data == nil {
+		return 0, io.EOF
+	}
+	return s.Data.Read(p)
+}
+
+func (*StreamSandboxProvisionLogsOK) streamSandboxProvisionLogsRes() {}
 
 // Ref: #/components/schemas/SuspendSandboxBody
 type SuspendSandboxBody struct {

@@ -20,6 +20,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/discobox-ai/discobox/internal/originkey"
+	"github.com/discobox-ai/discobox/pkg/provisionspec"
 	"github.com/discobox-ai/discobox/pkg/sourceref"
 
 	"github.com/discobox-ai/discobox/pkg/tools"
@@ -206,6 +207,14 @@ type fakeSource struct {
 	runWarnings    []string
 	provisionLines []string
 	watched        []string
+	// provisionRows are the rows a provisioning wait draws, offered as the
+	// items to pick from too; provisionStatus, provisionLog and provisionErr
+	// what ProvisionLogs serves, and provisionFollow what it follows.
+	provisionRows   []string
+	provisionStatus provisionspec.Status
+	provisionLog    []provisionspec.LogRecord
+	provisionErr    error
+	provisionFollow chan provisionspec.LogRecord
 
 	// delivered records which discoboxes the window asked to deliver the
 	// source of before attaching, deliverSteps what that delivery reports, and
@@ -597,13 +606,52 @@ func (f *fakeSource) Run(_ context.Context, req RunRequest, report, warn func(st
 // that is already up — which is every discobox in these tests — so returning is
 // the faithful behavior for a fake with nothing staged, and it keeps a window
 // under test from waiting on a watch that will never say anything.
-func (f *fakeSource) WatchProvisioning(_ context.Context, sandboxID string, report func(string)) {
+func (f *fakeSource) WatchProvisioning(_ context.Context, sandboxID string, report func(string), ui ProvisionWaitUI) {
 	f.mu.Lock()
 	f.watched = append(f.watched, sandboxID)
 	lines := append([]string(nil), f.provisionLines...)
+	rows := f.provisionRows
 	f.mu.Unlock()
 	for _, line := range lines {
 		report(line)
+	}
+	if rows != nil {
+		ui.Pick(rows)
+		ui.Rows(rows)
+	}
+}
+
+// ProvisionLogs serves the staged status and lines, then what is sent on
+// provisionFollow until ctx ends or it is closed.
+func (f *fakeSource) ProvisionLogs(ctx context.Context, _ string, _ int, follow bool, onStatus func(provisionspec.Status), onLine func(provisionspec.LogRecord)) error {
+	f.mu.Lock()
+	status, lines, err, more := f.provisionStatus, f.provisionLog, f.provisionErr, f.provisionFollow
+	f.mu.Unlock()
+	if err != nil {
+		// What the real one gives of a discobox that cannot serve its log:
+		// what it last reported, staged here as the status.
+		if len(status.Features) > 0 {
+			onStatus(status)
+		}
+		return err
+	}
+	onStatus(status)
+	for _, line := range lines {
+		onLine(line)
+	}
+	if !follow || more == nil {
+		return nil
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case line, ok := <-more:
+			if !ok {
+				return nil
+			}
+			onLine(line)
+		}
 	}
 }
 

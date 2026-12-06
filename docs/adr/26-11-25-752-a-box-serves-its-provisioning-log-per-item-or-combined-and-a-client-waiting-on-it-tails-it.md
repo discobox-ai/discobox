@@ -1,9 +1,12 @@
 # 26-11-25-752 — A box serves its provisioning log, per item or combined, and a client waiting on it tails it
 
-- **Status**: Proposed (would extend [26-10-16-423](26-10-16-423-a-harness-is-a-provisioning-bundle-and-the-agent-provisions-any-box.md)
-  §6's `provision.json` with a feature's times, and give the per-feature logs
+- **Status**: Accepted (extends [26-10-16-423](26-10-16-423-a-harness-is-a-provisioning-bundle-and-the-agent-provisions-any-box.md)
+  §6's `provision.json` with a feature's times, and gives the per-feature logs
   of `sandbox-agent/provision` a line format of their own)
 - **Date**: 2026-11-25
+  Accepted by the owner by merging #1854, 2026-11-29;
+  amended in implementation, before anything shipped against it, 2026-12-03
+  (§3's older log's name, §4's status signal)
 - **Issue**: [#1789](https://github.com/discobox-ai/discobox/issues/1789)
 - **Relates to**: [26-11-24-336](26-11-24-336-a-provisioning-step-reports-its-progress-and-the-agent-counts-what-the-box-receives.md)
   (Proposed), a running step's `progress` and the CLI's wait line, which §7
@@ -110,7 +113,9 @@ document, so a client knows which run "now" is.
 
 Attempts and boots stay in one appended file, split by §2's markers. At the
 start of a run, a feature log larger than 4 MiB is renamed to
-`<feature>.1.log`, replacing any earlier one, and a new one is begun. So a
+`<feature>.log.1`, replacing any earlier one, and a new one is begun. (Amended:
+it first said `<feature>.1.log`, which is also the current log of a feature
+named `<feature>.1`.) So a
 feature keeps at least its current run and, as far as 4 to 8 MiB reach, its
 earlier ones. A log written before §1 (no prefix) is renamed the first time
 a run starts, so a stamped file never holds unstamped lines, and the reader
@@ -139,7 +144,10 @@ item. Items whose stamps tie keep their file order.
 
 With `follow`, the response is a stream that also carries the document's
 status (`provision.json`) as an event: first, before any line, and again each
-time the tracker's change signal (`Tracker.Changes`) fires. So one
+time it changes, behind the lines written before the change. (Amended: it
+first said each time the tracker's change signal, `Tracker.Changes`, fires.
+That signal never moves on a step, which §§7–8 show, so the agent compares
+the document as it reads the new lines instead.) So one
 connection gives a client the item list and the log, which is what §§7–8
 show, and it doesn't poll the sandbox for status while it follows. The
 stream doesn't end when provisioning does: a client stops following when it
