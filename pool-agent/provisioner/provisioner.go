@@ -39,6 +39,10 @@ type Plan struct {
 	// command may read, and nothing may keep, goes here rather than in the
 	// tree, which is written to the machine's disk.
 	Stdin io.Reader
+	// Stdout, when set, is handed the command's standard output as it comes,
+	// besides the tail its Result keeps: a caller that reads the command's
+	// progress reads it here.
+	Stdout io.Writer
 }
 
 // Result is what the command reported: its exit code and the last
@@ -85,7 +89,7 @@ func Provision(ctx context.Context, guest machine.Guest, plan Plan) (Result, err
 	if err := Place(ctx, guest, plan.Dir, plan.Tree); err != nil {
 		return Result{}, err
 	}
-	return Run(ctx, guest, plan.Command, plan.Stdin)
+	return Run(ctx, guest, plan.Command, plan.Stdin, plan.Stdout)
 }
 
 // Place copies tree, a tar stream, into the machine at dir with the guest's
@@ -199,19 +203,24 @@ func readSearchBits(mode int64) string {
 }
 
 // Run runs command in the machine, with stdin as its standard input (nil is
-// none), and reports as Provision does: a non-zero exit is its Result with an
+// none), handing its standard output to stdout as it comes when that is set,
+// and reports as Provision does: a non-zero exit is its Result with an
 // *ExitError, and one that never reported an exit code is what it wrote
 // until then, with ExitCode -1. The command must not ask for a TTY.
-func Run(ctx context.Context, guest machine.Guest, command machine.ExecRequest, stdin io.Reader) (Result, error) {
+func Run(ctx context.Context, guest machine.Guest, command machine.ExecRequest, stdin io.Reader, stdout io.Writer) (Result, error) {
 	if len(command.Argv) == 0 {
 		return Result{}, errors.New("run in a machine: no command to run")
 	}
 	if command.TTY {
 		return Result{}, errors.New("run in a machine: the command cannot run on a TTY")
 	}
-	var stdout, stderr tailBuffer
-	code, err := machine.Run(ctx, guest, command, stdin, &stdout, &stderr)
-	result := Result{ExitCode: code, Stdout: stdout.Bytes(), Stderr: stderr.Bytes()}
+	var tail, stderr tailBuffer
+	var out io.Writer = &tail
+	if stdout != nil {
+		out = io.MultiWriter(&tail, stdout)
+	}
+	code, err := machine.Run(ctx, guest, command, stdin, out, &stderr)
+	result := Result{ExitCode: code, Stdout: tail.Bytes(), Stderr: stderr.Bytes()}
 	if err != nil {
 		result.ExitCode = -1
 		return result, fmt.Errorf("run %s: %w", strings.Join(command.Argv, " "), err)

@@ -1393,7 +1393,7 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 			slog.InfoContext(ctx, "the agent placed in a sandbox machine cannot wire it in place; restarting the machine onto it", "sandboxId", sandboxID)
 			return true, nil, nil
 		}
-		result, err = provisioner.Run(ctx, guest, machine.ExecRequest{Argv: applyInPlaceCommand}, nil)
+		result, err = provisioner.Run(ctx, guest, machine.ExecRequest{Argv: applyInPlaceCommand}, nil, nil)
 	default:
 		result, err = provisioner.Provision(ctx, guest, provisioner.Plan{
 			Dir:     "/",
