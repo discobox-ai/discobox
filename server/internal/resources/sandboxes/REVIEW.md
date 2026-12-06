@@ -112,6 +112,14 @@
   first. The scan re-drives every row asking for deletion
   (`ListSandboxRefsBeingDeleted`), and `delete` restarts one settled before
   that fix as fresh intent, so it is not stranded.
+- **The one delete without a provider's confirmation is a pool whose
+  provider type this server cannot build** (`ProviderManager.Buildable`
+  false, on a loaded pool and instance; ADR 26-12-03-800 §4). Keep it that
+  narrow: never a fallback for a provider that fails to build or to answer,
+  which retries like any refusal. It is safe only because every type is
+  registered before the reconcile engine runs (`service.New`); a type
+  registered later would see its boxes' rows dropped while their data
+  stays. It logs a warning, because nothing it ran was removed.
 
 ## An action's wait
 

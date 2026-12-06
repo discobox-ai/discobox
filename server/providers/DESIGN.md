@@ -25,7 +25,7 @@ type is the exception: its sandboxes are disco-vm machines (ADR
 26-10-09-106), and none of the engine's Docker mechanics apply to it.
 
 `providers.RegisterBuiltInSandboxProviderFactories` registers the portable
-providers (`docker`, `digitalocean`, `exec`, `libkrun`) everywhere, one
+providers (`docker`, `libkrun`) everywhere, one
 build-tagged platform provider (`vz` on macOS, `wslc` on Windows), and last a
 type per linked disco-vm driver, by the driver's name (`boxd`, `archil`, and
 `hcs` on Windows; ADR 26-11-11-080 §1), which panics on a taken name.
@@ -57,8 +57,6 @@ flowchart TD
     engine["dockerworker.Engine\nthe Docker poolruntime.RuntimeProvider\npool-agent container, networks, volumes, drift"]
     driver["dockerworker.Driver\nVM lifecycle · two connection leases ·\nhost log · guest build spec"]
     local["docker.LocalDriver\nVM CRUD no-op · host socket ·\npublished loopback agent port"]
-    do["digitalocean.Driver\ndroplet CRUD by pool tag ·\ndocker over SSH · agent at public IP"]
-    execd["execvm.Driver\ndelegates every op to an external\ncommand (shell-script backends)"]
     libkrun["libkrun.Driver (Linux)\nre-executed launcher child ·\nregistry-seeded guest · Unix/VSOCK leases"]
     vz["vz.Driver (macOS)\nVirtualization.framework VM ·\nregistry-seeded guest · VSOCK leases"]
     wslc["wslc.Driver (Windows)\nWSL Containers VM ·\nrelay-multiplexed leases"]
@@ -66,7 +64,7 @@ flowchart TD
     dvdriver["disco-vm driver, one type each (boxd, archil, hcs)\nreached at its URLs: pool machine · held: host pool agent"]
 
     pool --> engine --> driver
-    driver --> local & do & execd & libkrun & vz & wslc
+    driver --> local & libkrun & vz & wslc
     pool --> discovm --> dvdriver
 ```
 
@@ -126,18 +124,14 @@ reading the engine:
   driver passes to `NewDockerClientLease` and cannot omit: it is what decides
   whether an image is loaded from this machine's store or pulled by the daemon
   (ADR 0113 §4). `vz`, `libkrun` and `wslc` answer `DaemonOnThisMachine`;
-  `sshdocker`, and so DigitalOcean, answers `DaemonElsewhere`; `docker` and
-  `exec` answer `DaemonLocalityForHost` of the host they were pointed at, which
-  is the socket-transport rule the docker provider applies to bind mounts — the host socket locally, the in-VM daemon over SSH for
-  DigitalOcean, VSOCK terminated at a private Unix socket for libkrun, a VSOCK
+  `docker` answers `DaemonLocalityForHost` of the host it was pointed at, which
+  is the socket-transport rule the docker provider applies to bind mounts — the host socket locally,
+  VSOCK terminated at a private Unix socket for libkrun, a VSOCK
   connection to the VM for `vz`, or a guest Unix-socket dial over the WSL
-  session for `wslc`. Its context bounds the acquiring only (an SSH handshake
-  included); the lease outlives it. `NewDockerClientForDialer` adapts any `net.Conn`
-  dialer; `dockerworker/sshdocker` is the shared pure-Go SSH-to-docker-socket
-  dialer for cloud VM drivers and for `ssh://` endpoints from the exec driver.
+  session for `wslc`. Its context bounds the acquiring only; the lease
+  outlives it. `NewDockerClientForDialer` adapts any `net.Conn` dialer.
 - `AcquirePoolAgentClient`: an HTTP lease reaching the pool-agent API — the
-  container's published loopback port locally, `http://<public-ip>:<agent
-  port>` for cloud VMs, VSOCK (via a private Unix socket for libkrun, directly
+  container's published loopback port locally, VSOCK (via a private Unix socket for libkrun, directly
   for `vz`), or the relay-multiplexed session for `wslc`.
 - `PoolLogs`: the backend's own record of the host — see
   [Pool Host Logs](#pool-host-logs).
@@ -462,9 +456,8 @@ by ID when the stores match, and by its config and its layers' diff IDs, which
 neither store changes, when they do not. The same check verifies a load.
 
 This is engine behavior, not a driver capability. Local Docker therefore
-usually performs no transfer, while libkrun, DigitalOcean, and exec drivers
-receive the same images over their existing VSOCK, SSH, or configured Docker
-transport. Synchronization failures fail pool reconciliation rather than
+usually performs no transfer, while libkrun, vz and wslc receive the same
+images over their existing VSOCK or relay transport. Synchronization failures fail pool reconciliation rather than
 allowing a host with incomplete development images to become ready.
 
 The manifest has a second form. On a host with no Docker daemon of its own —
@@ -538,8 +531,7 @@ every provider puts it on its engine's `Config.ImageCache`. What decides a load
 is the lease: an image is only loaded into a daemon whose lease says
 `DaemonOnThisMachine`, because one elsewhere is closer to its registry than to
 this disk. The driver answers for every client it hands over, so a docker
-provider pointed at a remote host and an exec pool whose endpoint is an
-`ssh://` target are both pulled to rather than loaded into.
+provider pointed at a remote host is pulled to rather than loaded into.
 
 A load must arrive under the registry digest a sandbox is pinned to (ADR 0016
 §6), and the two image stores get there differently. The containerd store
@@ -656,9 +648,8 @@ would kill a healthy pool on every retry without fixing it; the local Docker
 driver has no VM to restart at all.
 
 The control plane launches and provisions the pool's container over the VM's
-Docker daemon on every backend. Cloud VM images therefore stay generic:
-DigitalOcean cloud-init only installs and enables Docker; the bootstrap is
-placed in the pool's box by the engine.
+Docker daemon on every backend; the bootstrap is placed in the pool's box by
+the engine.
 
 ## Pool Host Console
 
@@ -725,9 +716,7 @@ stream carries that description to the operator:
 | --- | --- | --- |
 | `vz`, `libkrun` | guest serial console | the file the VM appends across every boot, in the pool's state (vz) or runtime (libkrun) directory |
 | `docker` | Docker daemon journal | `journalctl` on the control plane's own machine |
-| `digitalocean` | droplet's Docker daemon journal | `journalctl` over the SSH connection the driver already uses for Docker (`sshdocker.Dialer.StreamCommand`) |
 | `wslc` | guest journal, else its kernel ring buffer | a guest process over the session, since the platform owns the guest's boot and the host captures no console |
-| `execvm` | whatever the command prints | a `logs` operation, streamed rather than collected |
 
 A followed read waits for a log that does not exist yet rather than failing.
 The console file is created when the VM starts, and everything before that — the
@@ -779,8 +768,6 @@ same driver check (`checkDriver`) and marks its unanswered service
 | --- | --- | --- |
 | `vm` (disco-vm) | the driver's `Check`: boxd's account and region, a held driver's hypervisor | `unreachable`: a dial or gRPC unavailability; `ErrProviderNotReachable` |
 | `docker` | a ping of the daemon it is pointed at, the same one its build makes | the client cannot connect (not a socket it may not open); `ErrProviderNotReachable` |
-| `digitalocean` | `GET /v2/account` with the token | the request got no answer; `ErrProviderNotReachable` |
-| `execvm` | the command's `check` op, with no pool | never: a non-zero exit refuses, with stderr |
 | `libkrun` | `CheckHost` with KVM: libkrun, passt, `/dev/kvm` | never: no service |
 | `vz` | `vzvm.Supported` | never: no service |
 | `wslc` | Windows, and `EnsureInstalled` | never: no service |
@@ -996,7 +983,7 @@ from what the server is actually listening on, because HTTP is opt-in (see
 | `wslc` | `unix://` socket served by the in-guest relay |
 | `docker`, local daemon | `unix://` the control plane's own socket, bind-mounted into the pool container at the same path (`Config.RelaySocketDir`) |
 | `docker`, remote daemon | the configured HTTP listener, rewritten to the container-resolvable host-gateway address |
-| `digitalocean`, `execvm`, `vm` on a remote driver (boxd) | `controlPlaneUrl` when one is configured; otherwise `unix://` the agent's own socket, over the [control-plane channel](#the-control-plane-channel) |
+| `vm` on a remote driver (boxd) | `controlPlaneUrl` when one is configured; otherwise `unix://` the agent's own socket, over the [control-plane channel](#the-control-plane-channel) |
 
 The Docker provider prefers the socket whenever its daemon is local, which is
 what lets a default install open no TCP port at all. A remote daemon cannot see
@@ -1050,8 +1037,8 @@ sequenceDiagram
   replacement channel. The separate create stream recovers an unanswered
   request through fresh protocol discovery and a retry of the same sandbox
   ID (`poolruntime.createOnPool`), rather than replaying bytes on a new channel.
-- **What it trusts.** The TLS is the channel's own whatever the front is (a
-  droplet's agent port is plain HTTP): the agent presents the pool's enrolled
+- **What it trusts.** The TLS is the channel's own whatever the front is (an
+  edge that terminates HTTPS sees cleartext): the agent presents the pool's enrolled
   key, which the server checks against the pool row, and the server presents
   its pool-agent issuer key (`PoolManager.AgentIssuerKey`), which the agent
   checks against its bootstrap's `controlPlanePublicKey`. No CA.
@@ -1139,8 +1126,7 @@ declares CPU and memory (`dockerworker.SizeFields`), since each of its boxes
 is a container the pool agent limits; vz, libkrun and wslc also set
 `BoxesInPoolVM`, so a box larger than a size its pool sets for the VM is
 refused, and the pool's size, which the driver may clamp (vz to the host's
-cores), is never copied to a box. execvm and DigitalOcean size no VM from a
-pool's size, so on them it is only the boxes' default. A disco-vm provider
+cores), is never copied to a box. A disco-vm provider
 declares CPU and memory where disco-vm declares that its driver sizes a
 machine, and none where it does not
 ([discovm](discovm/DESIGN.md#drivers)); with them, on a remote driver,
@@ -1415,23 +1401,6 @@ Nothing is shared into the VM from Windows: the guest's only program arrives
 over stdin, and the session makes exactly one private COM call
 (`CreateRootNamespaceProcess`) (docs/adr/0120).
 
-## DigitalOcean Driver
-
-`server/providers/digitalocean` implements the `dockerworker.Driver` contract
-with one Docker-enabled Droplet per pool, keyed by the
-`discobox-pool-<pool_id>` tag. Configuration includes the API token, control
-plane URL, region/size/droplet image, sandbox base image, registered
-SSH keys plus the matching SSH private key, VPC UUID, tags, and feature flags.
-
-## Exec Driver
-
-`server/providers/execvm` implements the `dockerworker.Driver` contract by
-invoking an external command as `<command> <op> <pool-id>` (`<command> check`
-for the provider check, which is about no pool), so a pool backend can be a
-shell script. The protocol is documented in the `execvm` package doc;
-it exists both as an escape hatch and as the proof that the driver seam needs
-nothing Docker-shaped.
-
 ## Placement
 
 Placement is a gate, not a search: `SchedulablePoolForSandbox` verifies the
@@ -1536,9 +1505,9 @@ other timeout is read as the pool not answering (`poolAgentUnanswered` still
 excludes them, for a create the agent may still be working on). Cutting the
 call ends the agent handler's request, which is what abandons its wait for the
 lock: every lease transport in this repository closes the agent's connection
-when the server's request ends (Docker and DigitalOcean over TCP, libkrun's
-unix socket to vsock, vz's framed vsock, wslc's relay stream), while the
-discovm edge and an execvm endpoint are outside it.
+when the server's request ends (Docker over TCP, libkrun's unix socket to
+vsock, vz's framed vsock, wslc's relay stream), while the discovm edge is
+outside it.
 
 Only a driver whose acquire can see the pool container can refuse it. The
 local driver inspects the container for its port anyway, and refuses one that
@@ -1553,7 +1522,7 @@ missing host is the pool reconciler's to bring back, never the sandbox having
 no runtime (#893). The refusal wraps `sandbox.ErrPoolNotReachable`, so the operations
 that do not wait here still let their caller wait: the attach wait
 ([sandboxes](../internal/resources/sandboxes/DESIGN.md#attach-waits-acquire-does-not))
-treats it as "not yet". Once their host is up, the VM and cloud drivers
+treats it as "not yet". Once their host is up, the VM drivers
 return a lease without touching the container, so on those backends a create landing on a container
 being replaced still fails on its first call to the agent.
 
@@ -1636,9 +1605,7 @@ existing control-plane channel (`guestrelay`); development can bootstrap before
 any bundles are built. The published VM image and its protocol remain unchanged.
 Changing boot material on a running VM reports restart required and keeps its
 applied material. No dockerd is required on the server.
-Hosted machines reject host-local upstreams without a relay. DigitalOcean
-includes proxy/trust in cloud-init before package installation; external exec
-backends receive private resolved material in `DISCOBOX_VM_OUTBOUND` on ensure-vm.
+Hosted machines reject host-local upstreams without a relay.
 Operator-owned Docker daemons remain responsible for their own registry proxy
 and trust; container settings cannot configure that earlier hop.
 

@@ -6,7 +6,10 @@ backend identity only — type, name, connection config, its credentials, and a
 disabled flag (`model.SandboxProviderInstance`). Disabled closes an instance
 to new pools and nothing else (ADR 26-11-22-507): the pool service refuses a
 create on it (409), and its existing pools reconcile, upgrade, take
-sandboxes and delete through it as on an enabled one. Capacity, sharing policy, and
+sandboxes and delete through it as on an enabled one. An instance whose type
+this server cannot build takes no new pools either, its pools take no new
+sandboxes, and its pools and sandboxes delete as rows alone (ADR
+26-12-03-800). Capacity, sharing policy, and
 observed runtime status belong to `Pool` (`internal/resources/pools`).
 
 ## Credentials
@@ -40,8 +43,7 @@ rest of the config (ADR 26-10-31-694):
   instance from the running engine and the startup pass together, and a
   second build closed the first while it was in use.
 - **No project secret** is named, so no binding, request, delegation or raw
-  delivery reaches a provider's credential. An environment reference
-  (`tokenEnv`, `sshPrivateKeyEnv`) is refused by name (400).
+  delivery reaches a provider's credential.
 
 ## Boundaries
 

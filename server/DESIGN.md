@@ -238,7 +238,7 @@ Two things are the handler's own:
   which record they are. Errors after the first byte end the response rather
   than appending an explanation into the log.
 - The client disconnecting closes the stream. That is what stops the driver —
-  a `journalctl` on the pool host, an SSH connection to a droplet — and a read
+  a `journalctl` on the pool host, a guest process over a VM's session — and a read
   of an idle followed log blocks until the next line, which may never come, so
   the handler cannot wait to notice on its next write.
 

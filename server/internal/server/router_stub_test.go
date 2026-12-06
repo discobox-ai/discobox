@@ -554,7 +554,7 @@ func (s *routerTestServices) DeleteHarnessConfig(_ context.Context, projectID, c
 }
 
 func (s *routerTestServices) ListSandboxProviderCatalogItems(context.Context) ([]services.SandboxProviderCatalogItem, error) {
-	return []services.SandboxProviderCatalogItem{{ID: "digitalocean", Name: "DigitalOcean"}}, nil
+	return []services.SandboxProviderCatalogItem{{ID: "docker", Name: "Docker"}}, nil
 }
 
 func (s *routerTestServices) ListSandboxProviderInstances(_ context.Context, projectID string) ([]model.SandboxProviderInstance, error) {

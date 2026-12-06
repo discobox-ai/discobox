@@ -5,11 +5,9 @@ import (
 
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/transport/carrierhub"
-	"github.com/discobox-ai/discobox/server/providers/digitalocean"
 	"github.com/discobox-ai/discobox/server/providers/discovm"
 	"github.com/discobox-ai/discobox/server/providers/docker"
 	"github.com/discobox-ai/discobox/server/providers/dockerworker"
-	"github.com/discobox-ai/discobox/server/providers/execvm"
 	"github.com/discobox-ai/discobox/server/providers/libkrun"
 	"github.com/discobox-ai/discobox/server/providers/poolruntime"
 )
@@ -38,15 +36,9 @@ func RegisterBuiltInSandboxProviderFactories(manager *sandbox.ProviderManager, p
 	if manager == nil {
 		return
 	}
-	manager.RegisterProviderDefinition(digitalocean.ProviderType, digitalocean.Definition())
-	manager.RegisterFactory(digitalocean.ProviderType, digitalocean.FactoryWithPoolManager(poolManager, options.DevelopmentImageSync, options.ServerDefaults, options.ControlPlaneStreams))
-	manager.RegisterProviderConfigValidator(digitalocean.ProviderType, digitalocean.Validate)
 	manager.RegisterProviderDefinition(docker.ProviderType, docker.Definition())
 	manager.RegisterFactory(docker.ProviderType, docker.FactoryWithPoolManager(poolManager, options.DevelopmentImageSync, options.ListenEndpoints, options.ServerDefaults))
 	manager.RegisterProviderConfigValidator(docker.ProviderType, docker.Validate)
-	manager.RegisterProviderDefinition(execvm.ProviderType, execvm.Definition())
-	manager.RegisterFactory(execvm.ProviderType, execvm.FactoryWithPoolManager(poolManager, options.DevelopmentImageSync, options.ServerDefaults, options.ControlPlaneStreams))
-	manager.RegisterProviderConfigValidator(execvm.ProviderType, execvm.Validate)
 	manager.RegisterProviderDefinition(libkrun.ProviderType, libkrun.Definition())
 	manager.RegisterFactory(libkrun.ProviderType, libkrun.FactoryWithPoolManager(poolManager, options.DevelopmentImageSync, options.ServerDefaults))
 	manager.RegisterProviderConfigValidator(libkrun.ProviderType, libkrun.Validate)

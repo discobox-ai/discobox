@@ -176,8 +176,11 @@ flowchart LR
   (container/VM/pod) toward its desired state through the provider's
   `PoolRuntime`. A missing provider instance, one whose type this server
   cannot build (`ProviderManager.Buildable`: `unsupported`, a migrated `vm`
-  row, a `vz` or `wslc` row on another OS), or one with no pool runtime,
-  converges trivially, and a delete of its pool drops the row alone. A
+  row, a `vz` or `wslc` row on another OS, a row of a removed provider such
+  as `digitalocean` or `exec`), or one with no pool runtime, converges
+  trivially, and a delete of its pool drops the row alone, as a delete of
+  each of its sandboxes does. `CreatePool` refuses a type that cannot be
+  built (409), as it refuses a disabled instance (ADR 26-12-03-800). A
   disabled instance converges like an enabled one, and its pool's delete
   calls `RemovePool` (ADR 26-11-22-507); a buildable type whose build fails
   is a failure that retries, never a row-only delete. A `ReconcilePool` that reports
