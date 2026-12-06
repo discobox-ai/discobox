@@ -1,0 +1,19 @@
+{
+  "source": "reference",
+  "prototype": "reported_missing",
+  "request": {
+    "type": "request",
+    "id": "control-1",
+    "method": "server.apple.privacy_status"
+  },
+  "response": {
+    "type": "response",
+    "id": "control-1",
+    "seq": 0,
+    "error": {
+      "code": "internal",
+      "message": "method \"server.apple.privacy_status\" requires the local Unix socket",
+      "status": 403
+    }
+  }
+}

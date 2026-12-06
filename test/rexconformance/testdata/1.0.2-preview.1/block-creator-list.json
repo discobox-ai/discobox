@@ -1,0 +1,96 @@
+{
+  "source": "reference",
+  "prototype": "reported_partial",
+  "request": {
+    "type": "request",
+    "id": "control-1",
+    "method": "block_creator.list"
+  },
+  "response": {
+    "type": "response",
+    "id": "control-1",
+    "seq": 0,
+    "payload": {
+      "creators": [
+        {
+          "name": "com.superlogical.terminal",
+          "title": "Example terminal",
+          "host_id": "00000000-0000-7000-8000-000000000003",
+          "flavors": [
+            {
+              "flavor": "com.superlogical.terminal.shell",
+              "name": "shell",
+              "title": "Example shell",
+              "options_schema": {
+                "type": "object"
+              }
+            }
+          ],
+          "api": {
+            "methods": {
+              "write": {
+                "input_schema": {
+                  "type": "object",
+                  "properties": {
+                    "data": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "data"
+                  ],
+                  "additionalProperties": false
+                },
+                "output_schema": {
+                  "type": "object",
+                  "properties": {
+                    "bytes_written": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "bytes_written"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "events": {
+              "title_changed": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string"
+                  },
+                  "owner": {
+                    "type": [
+                      "null",
+                      "object"
+                    ],
+                    "properties": {
+                      "pid": {
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "pid",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "title"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
