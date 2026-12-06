@@ -146,6 +146,7 @@ COPY harness ./harness
 COPY pkg/hostscope ./pkg/hostscope
 COPY pkg/harnesscapture ./pkg/harnesscapture
 COPY pkg/imagecache ./pkg/imagecache
+COPY pkg/modelusage ./pkg/modelusage
 COPY internal/filelock ./internal/filelock
 COPY pkg/platform ./pkg/platform
 COPY pkg/poolassets ./pkg/poolassets
@@ -245,6 +246,7 @@ COPY pkg/health ./pkg/health
 COPY pkg/hostscope ./pkg/hostscope
 COPY pkg/harnesscapture ./pkg/harnesscapture
 COPY pkg/imagecache ./pkg/imagecache
+COPY pkg/modelusage ./pkg/modelusage
 COPY internal ./internal
 COPY pkg/platform ./pkg/platform
 COPY pkg/programstatus ./pkg/programstatus

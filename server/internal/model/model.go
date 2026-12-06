@@ -22,6 +22,7 @@ import (
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/internal/originkey"
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
@@ -377,6 +378,10 @@ type HarnessConfig struct {
 	// API's config. A row from before them holds none until a snapshot
 	// writes them.
 	harness.Presentation `gorm:"embedded;embeddedPrefix:presentation_"`
+	// ImageUsageRoutes are where the bundle declares its model traffic
+	// carries a provider's usage (ADR 26-12-01-953 §3), normalized: the pool
+	// proxy reads each box's tokens on them.
+	ImageUsageRoutes []modelusage.Route `gorm:"column:image_usage_routes;type:text;serializer:json" json:"imageUsageRoutes,omitempty" doc:"Routes on which the registered bundle's model traffic carries a provider's token usage, snapshotted from its label."`
 	// Egress is the harness level a person set (ADR 26-10-01-032). It is kept
 	// apart from ImageEgressHosts so registering a new bundle replaces what the
 	// bundle declares and leaves what a person chose alone.
@@ -418,6 +423,7 @@ func (a *HarnessConfig) InheritBundle(parent *HarnessConfig) {
 	a.Volumes, a.AdditionalGroups = parent.Volumes, parent.AdditionalGroups
 	a.SaveBack, a.ImageEgressHosts = parent.SaveBack, parent.ImageEgressHosts
 	a.Presentation = parent.Presentation
+	a.ImageUsageRoutes = parent.ImageUsageRoutes
 }
 
 func (HarnessConfig) TableName() string { return "harness_configs" }
@@ -827,6 +833,12 @@ type Pool struct {
 	// agent has not declared it is sent the bare set: its decoder refuses a
 	// field it does not know.
 	PoolSyncListAge bool `gorm:"column:pool_sync_list_age;not null;default:false" json:"-"`
+	// UsageRoutes is whether the pool's agent takes a sandbox's usage routes
+	// and its proxy reads each model response's tokens on them (ADR
+	// 26-12-01-953 §3), declared on every status report. A pool whose agent
+	// has not declared it is sent none: its decoder refuses a field it does
+	// not know.
+	UsageRoutes bool `gorm:"column:usage_routes;not null;default:false" json:"-"`
 	// SentinelWebSocket is whether the pool's agent takes a sentinel route's
 	// WebSocket block and its proxy swaps a sentinel at the message places it
 	// names (ADR 26-11-06-442), declared on every status report. A pool whose
@@ -1369,6 +1381,12 @@ type Sandbox struct {
 	// ticks on its own schedule.
 	Resources           RawJSON    `gorm:"column:resources;type:text" json:"resources,omitempty" doc:"Latest CPU, memory and disk consumption for this sandbox, computed by the hosting pool agent"`
 	ResourcesObservedAt *time.Time `gorm:"column:resources_observed_at" json:"resourcesObservedAt,omitempty" doc:"When Resources was observed" format:"date-time"`
+	// ModelUsage is the sandbox's model tokens as the API serves them
+	// (modelusage.Usage): its SandboxModelUsage rows summed over their
+	// series, and the task its pool last reported (ADR 26-12-01-953 §5). It
+	// is kept on the row, summed when a report writes it, so a listing reads
+	// it without a query per sandbox. Only RecordSandboxModelUsage writes it.
+	ModelUsage RawJSON `gorm:"column:model_usage;type:text" json:"modelUsage,omitempty" doc:"The sandbox's model tokens, as its pools' proxies counted them"`
 	// StartedFrom is what the sandbox's current container or machine was made
 	// from — one of its pool's snapshots, by key, or the sandbox base image —
 	// as the pool reported it on the state channel, stored in the API's
@@ -1787,6 +1805,9 @@ type Secret struct {
 	// they were captured with it; this is filled in on read, so a caller can
 	// see what a credential is good for without the credential.
 	OAuth *SecretOAuth `gorm:"-" json:"oauth,omitempty" doc:"What an OAuth credential is; never the tokens themselves"`
+	// Plan is the newest subscription plan windows a response that spent the
+	// secret reported (SecretPlanObservation), filled in on read.
+	Plan *SecretPlan `gorm:"-" json:"plan,omitempty" doc:"The newest plan windows a response that spent the secret reported"`
 	// MaxBindingTTL is the longest a binding of this credential may last, and
 	// the lifetime a binding takes when nobody names one. It is a ceiling
 	// rather than a suggestion: a longer binding, or one that never lapses, is
@@ -2387,6 +2408,44 @@ type SandboxInventory struct {
 	ObservedAt time.Time `gorm:"column:observed_at;not null" json:"observedAt" doc:"When the sandbox last had this inventory" format:"date-time"`
 }
 
+// SandboxModelUsage is the latest running total a pool's proxy reported for
+// one sandbox and model, in one series (ADR 26-12-01-953 §5). The proxy's
+// series names its rollup, which starts again as a new series when the pool
+// is rebuilt or the sandbox's trail is purged, so the sandbox's total is the
+// sum over its series: a sandbox moved to another pool keeps what the first
+// one counted. It is deleted with its sandbox.
+type SandboxModelUsage struct {
+	SandboxID        string    `gorm:"primaryKey;column:sandbox_id;type:text" json:"sandboxId"`
+	SeriesID         string    `gorm:"primaryKey;column:series_id;type:text" json:"seriesId"`
+	Model            string    `gorm:"primaryKey;column:model;type:text" json:"model"`
+	ProjectID        string    `gorm:"column:project_id;not null;type:text;index" json:"projectId"`
+	Requests         int64     `gorm:"column:requests;not null;default:0" json:"requests"`
+	InputTokens      int64     `gorm:"column:input_tokens;not null;default:0" json:"inputTokens"`
+	CacheReadTokens  int64     `gorm:"column:cache_read_tokens;not null;default:0" json:"cacheReadTokens"`
+	CacheWriteTokens int64     `gorm:"column:cache_write_tokens;not null;default:0" json:"cacheWriteTokens"`
+	OutputTokens     int64     `gorm:"column:output_tokens;not null;default:0" json:"outputTokens"`
+	ReasoningTokens  int64     `gorm:"column:reasoning_tokens;not null;default:0" json:"reasoningTokens"`
+	ReportedAt       time.Time `gorm:"column:reported_at;not null" json:"reportedAt"`
+}
+
+// SecretPlanObservation is the newest subscription plan windows a response
+// that spent the secret reported, across every pool (ADR 26-12-01-953 §8).
+// The windows are the account's, shared by every sandbox signed in with it,
+// so they are kept on the secret and never divided among sandboxes. A report
+// replaces it only with a newer observation. It is deleted with its secret.
+type SecretPlanObservation struct {
+	SecretID   string                  `gorm:"primaryKey;column:secret_id;type:text" json:"secretId"`
+	ProjectID  string                  `gorm:"column:project_id;not null;type:text;index" json:"projectId"`
+	ObservedAt time.Time               `gorm:"column:observed_at;not null" json:"observedAt"`
+	Windows    []modelusage.PlanWindow `gorm:"column:windows;type:text;serializer:json" json:"windows"`
+}
+
+// SecretPlan is a secret's plan windows as the API serves them.
+type SecretPlan struct {
+	ObservedAt time.Time               `json:"observedAt"`
+	Windows    []modelusage.PlanWindow `json:"windows"`
+}
+
 // SandboxSecret is one sentinel a sandbox is delivered: the materialized form
 // of a use binding that applies to it, never edited by a person. The sandbox is provisioned with the sentinel value; the
 // proxy swaps it for the real value resolved from the referenced secret. The
@@ -2507,6 +2566,8 @@ func AllModels() []any {
 		&SecretBindingEvent{},
 		&SandboxSecret{},
 		&SandboxInventory{},
+		&SandboxModelUsage{},
+		&SecretPlanObservation{},
 		&SandboxSuspendReceipt{},
 		&SSHKey{},
 		&ProjectSkillsSource{},

@@ -141,6 +141,8 @@ func (r *Recorder) dropPurged(event any) bool {
 		client = e.ClientID
 	case DNSEvent:
 		client = e.ClientID
+	case usageWrite:
+		client = e.clientID
 	default:
 		return false
 	}
@@ -151,6 +153,12 @@ func (r *Recorder) dropPurged(event any) bool {
 	if time.Since(purgedAt) > purgedClientMemory {
 		delete(r.purged, client)
 		return false
+	}
+	if write, ok := event.(usageWrite); ok {
+		// The extractor's change to a record the purge took: nothing to
+		// change, and nothing went wrong.
+		write.done <- nil
+		return true
 	}
 	for i, file := range files {
 		dir := r.bodyDir
@@ -230,6 +238,15 @@ func (r *Recorder) purgeClient(ctx context.Context, clientID string) (PurgeResul
 		return result, fmt.Errorf("delete dns audit rows of %s: %w", clientID, res.Error)
 	}
 	result.DNSRows = res.RowsAffected
+	// The usage its records were summed into goes with them, rollup and
+	// series too (ADR 26-12-01-953 §5): new traffic after a purge starts a
+	// new series.
+	for _, model := range []any{&WebSocketResponse{}, &UsageRollup{}, &UsageSeries{}, &PlanObservation{}} {
+		if err := db.Where("client_id = ?", clientID).Delete(model).Error; err != nil {
+			return result, fmt.Errorf("delete usage of %s: %w", clientID, err)
+		}
+	}
+	r.forgetClient(clientID)
 
 	var errs []error
 	for _, tree := range []struct{ dir, kind string }{{r.bodyDir, "bodies"}, {r.streamDir, "streams"}} {

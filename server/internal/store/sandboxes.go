@@ -500,8 +500,14 @@ const sandboxAttachedHarnessColumn = "attached_harness_config_ids"
 // read before an event would point it at an older one.
 const sandboxEventSeqColumn = "event_seq"
 
+// sandboxModelUsageColumn is the sandbox's model tokens, which
+// RecordSandboxModelUsage alone writes, summed from the rows it writes in the
+// same transaction. It is not an observed column: a state report writes those
+// back from the row it loaded, which would put an older sum back.
+const sandboxModelUsageColumn = "model_usage"
+
 // sandboxOmittedColumns is what UpdateSandbox never writes.
-var sandboxOmittedColumns = append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxEventSeqColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create")
+var sandboxOmittedColumns = append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxEventSeqColumn, sandboxModelUsageColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create")
 
 // CancelSandboxWakeTx is what every power instruction from outside writes: no
 // scheduled start, and a new epoch, whether or not a wake was set — the race
@@ -829,6 +835,9 @@ func (s *Store) DeleteSandbox(ctx context.Context, projectID, sandboxID string, 
 		if err := tx.Where("sandbox_id = ?", sandbox.ID).Delete(&model.SandboxInventory{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("sandbox_id = ?", sandbox.ID).Delete(&model.SandboxModelUsage{}).Error; err != nil {
+			return err
+		}
 		if err := DenySandboxOpenRequestsTx(tx, projectID, sandbox.ID); err != nil {
 			return err
 		}
@@ -892,6 +901,13 @@ func deleteSandboxSecretsTx(tx *gorm.DB, projectID, sandboxID string) error {
 	if err := tx.Model(&model.Secret{}).
 		Where("project_id = ? AND anonymous = ? AND id IN ?", projectID, true, secretIDs).
 		Update("encrypted_value", nil).Error; err != nil {
+		return err
+	}
+	// The plan windows observed for an anonymous secret go with it, as
+	// DeleteSecret's do.
+	if err := tx.Where("project_id = ? AND secret_id IN (?)", projectID,
+		tx.Model(&model.Secret{}).Select("id").Where("project_id = ? AND anonymous = ? AND id IN ?", projectID, true, secretIDs)).
+		Delete(&model.SecretPlanObservation{}).Error; err != nil {
 		return err
 	}
 	return tx.Where("project_id = ? AND anonymous = ? AND id IN ?", projectID, true, secretIDs).

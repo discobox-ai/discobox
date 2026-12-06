@@ -197,7 +197,7 @@ func (c *client) stream(ctx context.Context, cursor string, onEvent func(streamE
 	// on from. Only an event too long to read is, since every run would meet
 	// it again.
 	var handled error
-	err = sse.Read(resp.Body, nil, func(id, typ, data string) error {
+	err = sse.Read(resp.Body, 1<<20, nil, func(id, typ, data string) error {
 		ev := streamEvent{id: id, typ: typ}
 		if typ == eventCreated || typ == eventUpdated || typ == eventDeleted {
 			if err := json.Unmarshal([]byte(data), &ev.data); err != nil {

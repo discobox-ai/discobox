@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/harnessdefs"
 	"github.com/discobox-ai/discobox/server/internal/model"
@@ -101,10 +102,10 @@ func (s *Service) extendConfig(ctx context.Context, cfg *model.HarnessConfig, pa
 		if err != nil {
 			return err
 		}
-		beforeHosts := cfg.ImageEgressHosts
+		beforeHosts, beforeUsage := cfg.ImageEgressHosts, cfg.ImageUsageRoutes
 		cfg.ExtendsID = &parent.ID
 		cfg.InheritBundle(parent)
-		return s.writeSnapshot(ctx, tx, db, cfg, beforeHosts)
+		return s.writeSnapshot(ctx, tx, db, cfg, beforeHosts, beforeUsage)
 	})
 	if err != nil {
 		return nil, err
@@ -113,14 +114,18 @@ func (s *Service) extendConfig(ctx context.Context, cfg *model.HarnessConfig, pa
 	return s.store.GetHarnessConfig(ctx, cfg.ProjectID, cfg.ID)
 }
 
-func (s *Service) writeSnapshot(ctx context.Context, tx *store.Store, db *gorm.DB, cfg *model.HarnessConfig, previousHosts []string) error {
+// writeSnapshot saves a config's bundle snapshot, and marks its discoboxes'
+// proxy policy for delivery when what the bundle declares of it changed: its
+// egress hosts, or its usage routes (ADR 26-12-01-953 §3).
+func (s *Service) writeSnapshot(ctx context.Context, tx *store.Store, db *gorm.DB, cfg *model.HarnessConfig, previousHosts []string, previousUsage []modelusage.Route) error {
 	if err := tx.UpdateHarnessConfig(ctx, cfg); err != nil {
 		return err
 	}
 	if err := s.syncConfiguredSecretRoutes(ctx, tx, db, cfg); err != nil {
 		return err
 	}
-	return s.markEgressChangedTx(ctx, tx, db, cfg, !slices.Equal(previousHosts, cfg.ImageEgressHosts))
+	changed := !slices.Equal(previousHosts, cfg.ImageEgressHosts) || !reflect.DeepEqual(previousUsage, cfg.ImageUsageRoutes)
+	return s.markEgressChangedTx(ctx, tx, db, cfg, changed)
 }
 
 // publishSnapshot commits the root and each changed materialized child together,
@@ -142,7 +147,7 @@ func (s *Service) publishSnapshot(ctx context.Context, cfg *model.HarnessConfig)
 		}
 		// A refresh that started before a conversion cannot overwrite its source.
 		if !reflect.DeepEqual(*current, *cfg) {
-			if err := s.writeSnapshot(ctx, tx, db, cfg, current.ImageEgressHosts); err != nil {
+			if err := s.writeSnapshot(ctx, tx, db, cfg, current.ImageEgressHosts, current.ImageUsageRoutes); err != nil {
 				return err
 			}
 			moved = append(moved, movedConfig{*cfg, configPins(current)})
@@ -161,7 +166,7 @@ func (s *Service) publishSnapshot(ctx context.Context, cfg *model.HarnessConfig)
 			if reflect.DeepEqual(before, *child) {
 				continue
 			}
-			if err := s.writeSnapshot(ctx, tx, db, child, before.ImageEgressHosts); err != nil {
+			if err := s.writeSnapshot(ctx, tx, db, child, before.ImageEgressHosts, before.ImageUsageRoutes); err != nil {
 				return err
 			}
 			moved = append(moved, movedConfig{*child, configPins(&before)})

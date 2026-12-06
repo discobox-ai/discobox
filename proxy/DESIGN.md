@@ -368,12 +368,76 @@ flowchart TD
   budget on every write. A pass also runs on every retention tick, and each
   pass corrects the total from its own walk. The age sweep and the budget pass share
   one goroutine, so they never race over a file.
+- **A response waiting to be counted.** A response body on a declared usage
+  route is held from the pass, as an open spool is, until the usage
+  extractor reads it or `UsageHoldDeadline` (10m) passes
+  ([Model Usage](#model-usage)): its stream's last event carries the tokens,
+  and that tail is what the pass cuts first. The hold is in memory until the
+  body's row is written, and from then it is the row still `pending`, read
+  from the database at the start of each pass (`pendingUsageBodies`), so a
+  proxy that took over from a draining one holds that one's bodies too.
 
 A reader is told what it is reading. A cut file is served with
 `X-Discobox-Audit-Truncated: <original size>`, which the pool agent and the
 server relay. A file a row names that is gone, or a cache entry the cache has
 evicted, answers `410 Gone` rather than 404, because the artifact was recorded
 and has since been reclaimed.
+
+## Model Usage
+
+The proxy counts the tokens of each model response a sandbox's harness
+declared a usage format for, from what it recorded, never on the request path
+([ADR 26-12-01-953](../docs/adr/26-12-01-953-a-model-responses-tokens-are-recorded-on-its-proxy-audit-row-and-a-boxs-totals-are-summed-from-them.md)).
+`Config.Usage` maps each client to its routes (`pkg/modelusage.Route`: hosts,
+paths and a format), which the pool agent publishes beside the client's other
+policy. `internal/usage` holds one parser per format; `internal/audit`'s
+extractor runs them.
+
+```mermaid
+flowchart LR
+    finish["response finishes<br/>(responseStream.finish)"] -->|"row written pending,<br/>spool held"| queue["extractor queue"]
+    ws["WebSocket message<br/>(stream worker)"] -->|"may carry usage"| queue
+    queue --> read["read the spool / message<br/>(internal/usage)"]
+    read -->|usageWrite| tx["the writer, one transaction:<br/>record's tokens + rollup by the difference"]
+    routes["routes change /<br/>newer extractor"] -->|back-populate| read
+    tick["1m tick"] -->|"rows still pending"| read
+```
+
+- **The record.** An HTTP exchange's row carries `usage_*` columns: a state
+  (`pending`, `recorded`, `none`, `unavailable`), the format and extractor
+  version that filled it, the model, the response ID and the five counts.
+  `recorded` and `none` are what count, as a request. A WebSocket
+  connection's own row is no response: once its recording is read it is
+  `connection`, which nothing counts. Each message that ends a model response
+  gets a `websocket_responses` row, keyed by the connection's
+  `StreamSessionID` and the message's position in its recording, written as
+  the message is observed. Reading the recording again skips messages older
+  than the retention (`ConfigureRetention`): the sweep may have taken their
+  rows, whose tokens the rollup keeps.
+- **One writer.** The extractor reads and parses on its own goroutine and
+  writes nothing there. Each change is a `usageWrite` the recorder's writer
+  applies in one transaction, re-reading what it changes by, so the writer
+  stays the only thing in this process that writes the audit database, and a
+  purge queued before a change drops it as it drops a row (`dropPurged`).
+- **The rollup.** `usage_rollups` holds each client's running total per model,
+  moved in the transaction that changes a record by exactly the change. The
+  age sweep never touches it, so it outlives the rows; a purge takes it.
+  `usage_series` names it, so a rollup that starts again is a new series,
+  never a decrease.
+- **Back-population.** When a client's routes change, or a proxy with a newer
+  `UsageExtractorVersion` starts, every record in retention whose format or
+  version is not what the routes now give is read again from its spool. A
+  record whose spool is gone keeps what it had, or becomes `unavailable`.
+- **Plans.** A response's `anthropic-ratelimit-unified-*` headers are kept per
+  secret it spent and client (`plan_observations`), newest first, swept with
+  the rows.
+- **Reads.** `GET /usage` on the control API answers a client's series, totals
+  per model, plan windows, and with `task_since` the sums of its records at or
+  after that time and where they begin within retention.
+- **Start and stop.** The extractor passes over the records and trees every
+  proxy on the database shares, so it starts behind `RecordingConfig.SweepGate`
+  with the sweeper (`StartUsage`), and stops at `Drain` (`StopUsage`).
+  Its first pass reads every row still pending.
 
 ## Draining
 
@@ -386,10 +450,13 @@ which closes an idle one at once, and one in a response after it), then
 closes this proxy's listener, so a client's next request reaches the new
 proxy. `Drain` then serves what it accepted to its end, until its context
 ends: a hijacked connection, a CONNECT tunnel (MITM'd or passed through) or
-an upgraded stream, runs until it ends. The retention sweeper stops at once,
-since the new proxy sweeps the same trees; the new proxy's first pass waits
-on `RecordingConfig.SweepGate` until the draining one has exited, since a
-budget pass would cut a stream spool it is still writing. `Close` afterwards cuts what is
+an upgraded stream, runs until it ends. The retention sweeper and the usage
+extractor stop at once, since the new proxy sweeps and reads the same trees
+and records; the new proxy's first pass of each waits on
+`RecordingConfig.SweepGate` until the draining one has exited, since a budget
+pass would cut a stream spool it is still writing, and two extractors would
+read the same records. What the draining one's writer still writes pending,
+the new extractor's first pass reads. `Close` afterwards cuts what is
 left and flushes the audit.
 
 ## Upgraded Streams
@@ -1135,7 +1202,9 @@ read an entry three ways.
 Runtime policy changes only through `ApplyConfig`, which hot-swaps the allowlist,
 the passthrough hosts ([Passthrough](#passthrough)), the gateways ([Gateways](#gateways)), the sentinel set with its swap tuning — installed in the running
 `Swapper`, so its cache survives — and the host trusts
-([Host Trust](#host-trust)). Pool-agent calls it directly to publish
+([Host Trust](#host-trust)), and each client's usage routes
+([Model Usage](#model-usage)), whose change reads that client's records
+again. Pool-agent calls it directly to publish
 sentinel sets and trusts. The proxy does not expose an HTTP configuration API; listener,
 certificate, audit database, recording, cache, control, and upstream settings
 remain startup-only.
@@ -1277,7 +1346,9 @@ and DNS rows (`GET /audit/dns`, by `client_id`, `name`, `since`, `until`, `order
 `limit`, and a `dns_` `after_id` or exact `id`, refusing every exchange-only filter and an
 `http_` cursor),
 reports the dropped-event counters (`/audit/dropped`, a client's own or the
-pool's totals), and serves
+pool's totals), answers a client's model tokens (`GET /usage`, `client_id`
+required, with `task_since` for a task's sums; [Model Usage](#model-usage)),
+and serves
 body and upgraded-stream spool files only through the owning HTTP audit row
 (`/audit/http/{id}/{request-body|response-body|stream}`), never by path; every
 read is narrowed to `client_id` when one is given. When `Control.TrustPublicKey` is configured, every control
@@ -1328,7 +1399,9 @@ bodies and upgraded streams (`OpenHTTPArtifact`), scoped the same way, and
 passes `order=asc` for a follower reading forward from a `since` bound and
 `until` for a reader paging back newest first;
 `min_status`, `max_status` and `blocked` filter HTTP rows, and the SOCKS route
-refuses them.
+refuses them. `Usage` reads a sandbox's tokens and its task since a time, and
+`GetHTTP` returns one row whole, with the model responses a WebSocket
+connection's row carried.
 
 A row's ID is written `http_<row>` wherever it leaves this package
 ([`auditid`](../pkg/auditid)): `audit.HTTPExchange.ID` is an integer in the database
