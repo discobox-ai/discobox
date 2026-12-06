@@ -944,3 +944,22 @@ func TestSecretsFileKeepsWebSocketRoutesFromAnOlderReader(t *testing.T) {
 		t.Fatalf("read back %+v, want the WebSocket route in its grant and list", got)
 	}
 }
+
+// A sandbox whose policy is already gone (an archive removed it) needs no write
+// to remove again: a delete on a pool whose proxy directory cannot be written
+// must not fail on rewriting a file it would leave unchanged.
+func TestRemoveSandboxPolicyAlreadyGoneWritesNothing(t *testing.T) {
+	root := withTestRoot(t)
+	if err := UpsertSandboxSentinels(root, testProjectID, testPoolID, "sb-2", []string{"SENT-C"}, nil, nil, nil); err != nil {
+		t.Fatalf("upsert sb-2: %v", err)
+	}
+	dir := root.ProxyPool(testProjectID, testPoolID)
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+
+	if err := RemoveSandboxPolicy(root, testProjectID, testPoolID, "sb-1"); err != nil {
+		t.Fatalf("remove a sandbox with no policy on an unwritable proxy directory: %v", err)
+	}
+}

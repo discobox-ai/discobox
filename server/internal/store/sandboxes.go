@@ -500,8 +500,31 @@ const sandboxAttachedHarnessColumn = "attached_harness_config_ids"
 // read before an event would point it at an older one.
 const sandboxEventSeqColumn = "event_seq"
 
+// sandboxDeleteErrorColumns are the last failed removal of a sandbox being
+// deleted, which RecordSandboxDeleteError alone writes (ADR 26-12-05-146 §1):
+// the reconcile that failed holds a copy of the row read before it wrote them.
+var sandboxDeleteErrorColumns = []string{"delete_error", "delete_error_at"}
+
 // sandboxOmittedColumns is what UpdateSandbox never writes.
-var sandboxOmittedColumns = append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxEventSeqColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create")
+var sandboxOmittedColumns = append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxEventSeqColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create")
+
+// RecordSandboxDeleteError records why an attempt to remove a sandbox being
+// deleted failed, and when (ADR 26-12-05-146 §1). It is outside the
+// generation contract, like an observation: the purge it reports on is never
+// settled, so the generation it ran on is the one the next attempt runs on
+// too, unless a second purge request moved it, and the error is that
+// sandbox's either way. It writes only a sandbox whose desired state is still
+// deleted, and does not stamp updated_at or record an event: nothing in a
+// sandbox event reports it.
+func (s *Store) RecordSandboxDeleteError(ctx context.Context, projectID, sandboxID, message string, at time.Time) error {
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return err
+	}
+	return write.WithContext(ctx).Model(&model.Sandbox{}).
+		Where("project_id = ? AND id = ? AND desired_state = ?", projectID, sandboxID, model.DesiredStateDeleted).
+		UpdateColumns(map[string]any{"delete_error": message, "delete_error_at": at.UTC()}).Error
+}
 
 // CancelSandboxWakeTx is what every power instruction from outside writes: no
 // scheduled start, and a new epoch, whether or not a wake was set — the race

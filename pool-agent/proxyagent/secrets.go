@@ -119,7 +119,7 @@ const secretsDocVersion = 4
 // generation of each sentinel (secretsDoc.Generations); nil from a control
 // plane that sends none.
 func UpsertSandboxSentinels(root layout.Root, projectID, poolID string, sandboxID string, sentinels []string, raw map[string]RawSentinel, grants map[string][]secretroute.Grant, generations map[string]string) error {
-	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) {
+	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) bool {
 		current := map[string]string{}
 		for _, sentinel := range sentinels {
 			if generation := generations[sentinel]; generation != "" {
@@ -173,6 +173,7 @@ func UpsertSandboxSentinels(root layout.Root, projectID, poolID string, sandboxI
 			}
 			doc.Routes[sandboxID] = held
 		}
+		return true
 	})
 }
 
@@ -191,7 +192,7 @@ func SandboxRawSentinels(root layout.Root, projectID, poolID, sandboxID string) 
 // updating SecretsFile. An unrestricted policy removes the sandbox's allow
 // entry, and an empty passthrough its passthrough entry.
 func SetSandboxEgress(root layout.Root, projectID, poolID string, sandboxID string, policy egress.Policy) error {
-	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) {
+	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) bool {
 		if passthrough := egress.Normalize(policy.Passthrough); len(passthrough) > 0 {
 			doc.Passthrough[sandboxID] = passthrough
 		} else {
@@ -199,21 +200,23 @@ func SetSandboxEgress(root layout.Root, projectID, poolID string, sandboxID stri
 		}
 		if !policy.DenyByDefault {
 			delete(doc.Egress, sandboxID)
-			return
+			return true
 		}
 		doc.Egress[sandboxID] = append([]string{}, egress.Normalize(policy.Allow)...)
+		return true
 	})
 }
 
 // SetSandboxGateways records a sandbox's gateways for the proxy by updating
 // SecretsFile. None removes the sandbox's entry.
 func SetSandboxGateways(root layout.Root, projectID, poolID string, sandboxID string, routes []gateway.Route) error {
-	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) {
+	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) bool {
 		if len(routes) == 0 {
 			delete(doc.Gateways, sandboxID)
-			return
+			return true
 		}
 		doc.Gateways[sandboxID] = slices.Clone(routes)
+		return true
 	})
 }
 
@@ -221,32 +224,47 @@ func SetSandboxGateways(root layout.Root, projectID, poolID string, sandboxID st
 // delivered in, each with its sentinel, by updating SecretsFile. None removes
 // the sandbox's entry.
 func SetSandboxEnvironment(root layout.Root, projectID, poolID string, sandboxID string, env map[string]string) error {
-	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) {
+	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) bool {
 		if len(env) == 0 {
 			delete(doc.Environment, sandboxID)
-			return
+			return true
 		}
 		doc.Environment[sandboxID] = maps.Clone(env)
+		return true
 	})
 }
 
 // RemoveSandboxPolicy drops a sandbox's sentinel set, its raw sentinels, its
 // sentinels' routes, its egress policy, its gateways, and its credential
 // environment from SecretsFile.
+//
+// A sandbox with nothing in the file is not written for: an archive has
+// already removed its policy, and a delete that follows must not depend on
+// rewriting a file it would leave as it is (ADR 26-12-05-146 §3).
 func RemoveSandboxPolicy(root layout.Root, projectID, poolID string, sandboxID string) error {
-	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) {
-		delete(doc.Clients, sandboxID)
-		delete(doc.Raw, sandboxID)
-		delete(doc.Routes, sandboxID)
-		delete(doc.Generations, sandboxID)
-		delete(doc.Egress, sandboxID)
-		delete(doc.Passthrough, sandboxID)
-		delete(doc.Gateways, sandboxID)
-		delete(doc.Environment, sandboxID)
+	return updateSecretsDoc(root, projectID, poolID, func(doc *secretsDoc) bool {
+		removed := deleteEntry(doc.Clients, sandboxID)
+		removed = deleteEntry(doc.Raw, sandboxID) || removed
+		removed = deleteEntry(doc.Routes, sandboxID) || removed
+		removed = deleteEntry(doc.Generations, sandboxID) || removed
+		removed = deleteEntry(doc.Egress, sandboxID) || removed
+		removed = deleteEntry(doc.Passthrough, sandboxID) || removed
+		removed = deleteEntry(doc.Gateways, sandboxID) || removed
+		removed = deleteEntry(doc.Environment, sandboxID) || removed
+		return removed
 	})
 }
 
-func updateSecretsDoc(root layout.Root, projectID, poolID string, update func(*secretsDoc)) error {
+// deleteEntry deletes key from m and reports whether it was there.
+func deleteEntry[V any](m map[string]V, key string) bool {
+	_, ok := m[key]
+	delete(m, key)
+	return ok
+}
+
+// updateSecretsDoc applies update to SecretsFile under its lock and writes the
+// result, unless update reports it changed nothing.
+func updateSecretsDoc(root layout.Root, projectID, poolID string, update func(*secretsDoc) bool) error {
 	path := root.ProxySecretsFile(projectID, poolID)
 	secretsFileMu.Lock()
 	defer secretsFileMu.Unlock()
@@ -272,7 +290,9 @@ func updateSecretsDoc(root layout.Root, projectID, poolID string, update func(*s
 	if doc.Raw == nil {
 		doc.Raw = map[string]map[string]RawSentinel{}
 	}
-	update(&doc)
+	if !update(&doc) {
+		return nil
+	}
 	doc.Version = secretsDocVersion
 	return writeJSONAtomic(path, secretsFileOf(doc))
 }
