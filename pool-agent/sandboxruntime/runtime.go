@@ -1718,7 +1718,7 @@ func proxySentinelGrants(grants map[string][]workerapimodel.SentinelGrant, route
 		for sentinel, held := range grants {
 			converted := make([]secretroute.Grant, 0, len(held))
 			for _, grant := range held {
-				item := secretroute.Grant{Lists: proxyRouteLists(grant.Lists)}
+				item := secretroute.Grant{Lists: proxyRouteLists(grant.Lists), Binding: grant.Binding.Or(""), Revision: grant.Revision.Or("")}
 				if expires, ok := grant.ExpiresAt.Get(); ok {
 					expires := expires.UTC()
 					item.ExpiresAt = &expires

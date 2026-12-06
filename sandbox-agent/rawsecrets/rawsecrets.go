@@ -145,6 +145,23 @@ func (h *Holder) Deliveries() map[string]string {
 	return out
 }
 
+// Holds reports whether the value of the raw secret delivered in name is
+// held, in delivery, as the pool answered for the set the applied document
+// names now: what a process started now is given (ADR 26-12-04-514 §2). A
+// set the pool has not answered for since it changed holds nothing new yet.
+func (h *Holder) Holds(name, delivery string) bool {
+	if h == nil {
+		return false
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if !h.told || h.fetchedGen != h.gen {
+		return false
+	}
+	secret, ok := h.held[name]
+	return ok && secret.delivery == delivery
+}
+
 // Sweep removes every file in the directory: values a previous run of the
 // agent kept are not trusted to still stand, so a start holds none until the
 // pool answers again.

@@ -3031,7 +3031,7 @@ flowchart LR
     relay -->|"mTLS client cert = sandbox ID"| broker["proxy unit :17083"]
     broker -->|"scoped pool token"| cp["control plane"]
     broker -->|"probe host, apply pins, read own audit"| proxy["pool proxy"]
-    broker -->|"read the sandbox's credential environment"| file["SecretsFile"]
+    broker -->|"read what the proxy applied: grants, credential environment"| file["policyPublisher (SecretsFile as applied)"]
 ```
 
 It lives in the proxy unit rather than the agent process because what it
@@ -3052,10 +3052,25 @@ The one exception is a raw binding's, on a route outside the protocol (below).
   A status reports each part, and a granted part says what the sandbox now
   holds under it — name, variable, hosts, lifetime — as the approver chose
   it. A delegate part names no variable.
+- **A grant is reported once the proxy holds it**
+  ([ADR 26-12-04-514](../docs/adr/26-12-04-514-a-grant-is-reported-once-the-box-can-use-it.md)).
+  The control plane names a granted use part's binding and revision, and
+  each listed grant's; the grants it sends this agent carry the same pair
+  (`secretroute.Grant.Binding`, `Revision`), which the agent declares it
+  takes (`sentinelGrantMarks`). The broker answers a granted use part as
+  `delivering`, and lists a credential as pending delivery, until the policy
+  the proxy has applied (`policyPublisher.appliedDoc`, not the file ahead of
+  it) holds each named grant on a sentinel of the sandbox: in the part's
+  variable, or for a raw grant the raw sentinel for its variable and
+  delivery. An answer naming no revision, from a control plane before marks,
+  is passed on as it came. The sandbox's relay then checks what only the box
+  sees (sandbox-agent `credentials`).
 - **The environment verb** (`Environment`) answers with every variable a
   credential is delivered in for the certificate's sandbox, and the sentinel
   in each, so a process started before a grant takes up the new variable
-  (`discobox-access env`). It reads SecretsFile's `environment`, which
+  (`discobox-access env`). It reads SecretsFile's `environment` as the proxy
+  applied it, leaving out a variable whose sentinel the proxy does not swap
+  yet. That `environment` is what
   `sandboxruntime` writes (`SetSandboxEnvironment`, by
   `publishCredentialEnvironment`) whenever it records a sandbox's secret
   environment — on create and on every update that carries one — less the

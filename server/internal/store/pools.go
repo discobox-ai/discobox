@@ -303,6 +303,7 @@ func (s *Store) UpdatePoolStatus(ctx context.Context, poolID string, hosts platf
 		stored.SentinelBodyPlaces = takes.BodyPlaces
 		stored.SentinelWebSocket = takes.WebSocket
 		stored.SentinelFormPlaces = takes.FormPlaces
+		stored.SentinelGrantMarks = takes.GrantMarks
 		stored.SourceDefaultBranch = takes.SourceDefaultBranch
 		stored.PoolSyncListAge = takes.PoolSyncListAge
 		stored.SecretMetadata = takes.SecretMetadata
@@ -335,8 +336,8 @@ func (s *Store) UpdatePoolStatus(ctx context.Context, poolID string, hosts platf
 // that it takes of what an older agent's decoder would refuse. An agent from
 // before a field declares it false, and is sent nothing it names.
 type AgentDeclarations struct {
-	// Grants, Generations, BodyPlaces, WebSocket and FormPlaces are how it
-	// takes its sandboxes' sentinels (sentinelShapeChanged).
+	// Grants, Generations, BodyPlaces, WebSocket, FormPlaces and GrantMarks
+	// are how it takes its sandboxes' sentinels (sentinelShapeChanged).
 	//
 	// Grants: it holds a sentinel to grants (ADR 26-11-03-329 §3).
 	Grants bool
@@ -351,6 +352,9 @@ type AgentDeclarations struct {
 	// FormPlaces: it takes a body block's form places, and its proxy swaps
 	// a sentinel at the form fields they name (#1577).
 	FormPlaces bool
+	// GrantMarks: it takes each grant's binding and revision, and reports a
+	// grant delivered only once its proxy holds it (ADR 26-12-04-514 §2).
+	GrantMarks bool
 	// SourceDefaultBranch: it takes a git source's defaultBranch (#245). It
 	// is read when a sandbox is created, so a change of it resends nothing.
 	SourceDefaultBranch bool
@@ -370,7 +374,7 @@ type AgentDeclarations struct {
 func (d AgentDeclarations) sentinelShapeChanged(stored *model.Pool) bool {
 	return stored.SentinelGrants != d.Grants || stored.SentinelGenerations != d.Generations ||
 		stored.SentinelBodyPlaces != d.BodyPlaces || stored.SentinelWebSocket != d.WebSocket ||
-		stored.SentinelFormPlaces != d.FormPlaces ||
+		stored.SentinelFormPlaces != d.FormPlaces || stored.SentinelGrantMarks != d.GrantMarks ||
 		stored.SecretMetadata != d.SecretMetadata
 }
 

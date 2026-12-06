@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -257,10 +258,11 @@ type sandboxBaseAptStage struct {
 	packages []string
 }
 
-// sandboxBaseAptStages reads each RUN that runs apt-get install, with the
+// sandboxBaseAptStages reads each RUN that installs apt packages, with the
 // comment above it.
 func sandboxBaseAptStages(dockerfile string) []sandboxBaseAptStage {
 	const marker = "Preinstalled for provisioning:"
+	installLine := regexp.MustCompile(`^(?:RUN |&& )?apt-get(?:-retry)? install(?: |$)`)
 	packageLine := regexp.MustCompile(`^[a-z0-9][a-z0-9.+-]*$`)
 	var stages []sandboxBaseAptStage
 	var comment []string
@@ -281,7 +283,7 @@ func sandboxBaseAptStages(dockerfile string) []sandboxBaseAptStage {
 			line = strings.TrimSpace(lines[i])
 			run = append(run, line)
 		}
-		if !strings.Contains(strings.Join(run, "\n"), "apt-get install") {
+		if !slices.ContainsFunc(run, installLine.MatchString) {
 			comment = nil
 			continue
 		}

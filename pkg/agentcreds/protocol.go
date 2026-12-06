@@ -77,12 +77,28 @@ const (
 )
 
 // Request status values. A request settles from Pending to exactly one of
-// Granted or Denied and never moves again.
+// Granted or Denied and never moves again, by way of Delivering when what a
+// person granted is not yet usable where the caller runs.
 const (
 	StatusPending = "pending"
-	StatusGranted = "granted"
-	StatusDenied  = "denied"
+	// StatusDelivering is granted by a person and not yet usable: the
+	// implementation is still delivering it (ADR 26-12-04-514). It is not
+	// settled, so a client waiting for an answer keeps waiting through it.
+	StatusDelivering = "delivering"
+	StatusGranted    = "granted"
+	StatusDenied     = "denied"
 )
+
+// DeliveryPending is Credential.Delivery for a credential granted and not
+// yet usable where the caller runs; empty is delivered.
+const DeliveryPending = "pending"
+
+// DefaultDeliveryTimeout is how long a waiting client waits, once a request
+// is granted, for what was granted to be delivered (ADR 26-12-04-514 §4). A
+// delivery normally takes seconds; one that has not finished in this long is
+// stuck rather than slow, and the caller is better told so while it is still
+// at the task.
+const DefaultDeliveryTimeout = 2 * time.Minute
 
 // Credential is one credential the caller may use, as reported by list. It
 // never carries a value: EnvVar is the variable its sentinel is delivered in,
@@ -103,6 +119,10 @@ const (
 // renewing it did not help: holding a credential is not the same as it
 // working, and a 401 a program swallowed is otherwise found out the slow way.
 // Empty when nothing is known to refuse it, or the service does not say.
+//
+// Delivery is DeliveryPending for one granted and not yet usable where the
+// caller runs (ADR 26-12-04-514), and Awaiting then says what it waits on;
+// both are empty once it is delivered, or when the service does not say.
 type Credential struct {
 	Name       string                `json:"name"`
 	EnvVar     string                `json:"envVar,omitempty"`
@@ -112,6 +132,14 @@ type Credential struct {
 	ExpiresAt  *time.Time            `json:"expiresAt,omitempty"`
 	Grants     []CredentialGrant     `json:"grants,omitempty"`
 	Rejections []CredentialRejection `json:"rejections,omitempty"`
+	Delivery   string                `json:"delivery,omitempty"`
+	Awaiting   string                `json:"awaiting,omitempty"`
+}
+
+// Undelivered marks the credential granted and not yet usable where the
+// caller runs, waiting on what awaiting says.
+func (c *Credential) Undelivered(awaiting string) {
+	c.Delivery, c.Awaiting = DeliveryPending, awaiting
 }
 
 // CredentialRejection is one host refusing a credential's value. Reason says
@@ -293,7 +321,8 @@ const (
 
 // RequestStatus is what request and its poll both answer with. Status is
 // pending until a person answers; then granted when any part was, denied
-// when none was. Use and Delegate report each part the request has (ADR
+// when none was, and delivering instead of granted while a granted part is
+// (ADR 26-12-04-514). Use and Delegate report each part the request has (ADR
 // 26-11-02-022 §4).
 type RequestStatus struct {
 	RequestID string      `json:"requestId"`
@@ -305,7 +334,9 @@ type RequestStatus struct {
 // PartStatus is one part of a request. Once granted, Credential is what the
 // caller now holds under it, as the approver chose it: the hosts and lifetime
 // may differ from the ones asked for. A credential granted for use is in its
-// variable for every command started from then on.
+// variable for every command started from then on. While the part is
+// delivering, Credential is what it will hold, and its Awaiting says what
+// delivery waits on.
 //
 // GrantedAs is, once the use part is granted, how (ADR 26-11-03-329 §4):
 // GrantedAsAdd, beside what the caller held in the variable, which stays as
@@ -324,9 +355,25 @@ const (
 )
 
 // Settled reports whether a request has reached a terminal status, which is
-// what a polling client waits for.
+// what a polling client waits for. Delivering is not one.
 func (s RequestStatus) Settled() bool {
 	return s.Status == StatusGranted || s.Status == StatusDenied
+}
+
+// Undelivered marks a granted part as delivering, awaiting what awaiting
+// says, and the request with it. A part that is not granted is left as it
+// is: delivery only ever holds a grant back, never makes one.
+func (s *RequestStatus) Undelivered(part *PartStatus, awaiting string) {
+	if part == nil || part.Status != StatusGranted {
+		return
+	}
+	part.Status = StatusDelivering
+	if part.Credential != nil {
+		part.Credential.Undelivered(awaiting)
+	}
+	if s.Status == StatusGranted {
+		s.Status = StatusDelivering
+	}
 }
 
 // Complete reports whether every part the request has was granted: what a

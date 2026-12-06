@@ -56,6 +56,11 @@ const (
 	// output says how to resume. A script that runs on `&&` must not take it
 	// for approval.
 	exitPending = 3
+	// exitUndelivered is a wait that ended with the request granted and
+	// what was granted not yet usable in this sandbox (ADR 26-12-04-514 §4).
+	// A person said yes; delivery is what is stuck. It is not exitPending,
+	// which says the answer itself is still to come.
+	exitUndelivered = 4
 )
 
 // debugHTTP is set by --debug for one Run: every call to the credentials
@@ -126,7 +131,9 @@ func usage(w io.Writer) {
       you create (delegate). A credential you hold is already in its variable for every
       command you start; use it as you would any token. A host seen refusing
       a credential, where renewing it did not help, is listed under it
-      (REFUSED by HOST), with when it was last and first refused.
+      (REFUSED by HOST), with when it was last and first refused. One a
+      person granted that is not usable here yet says PENDING DELIVERY and
+      what it waits on; it is usually there within seconds.
 
   %[1]s env [--json]
       Print every credential variable and what is delivered in it now, as
@@ -135,15 +142,16 @@ func usage(w io.Writer) {
       placeholders your egress exchanges, never the credential itself, or,
       for one a person handed over raw in a file, the path of that file; one
       handed over raw in its variable is left out, and reaches only commands
-      started after it was.
+      started after it was. A credential still pending delivery is left out.
 
   %[1]s request [--json] --name NAME --env-var VAR --route ROUTE... [flags]
   %[1]s request [--json] --name NAME --delegate-route ROUTE... [flags]
       Ask a human for a credential: to use it yourself, to delegate it to
       the discoboxes you create, or both in one request. Returns a request
-      id immediately unless you --wait for an answer. Once the use is
-      granted, the credential is in VAR for every command started from then
-      on, and is sent only on the routes the human approved. A request
+      id immediately unless you --wait for an answer. --wait exits 0 only
+      once what was granted is usable here: in VAR for every command started
+      from then on, and sent only on the routes the human approved. Granted
+      and not delivered within --delivery-timeout (2m), it exits 4. A request
       states the whole access you want of each kind: approving it replaces
       what you held of that kind, wider or narrower.
 
@@ -230,7 +238,8 @@ func usage(w io.Writer) {
       64 KiB, one JSON object with no repeated key. The request body is at
       most 1 MiB and each part may resolve to at most 512 routes.
       grantTTLSeconds runs from 1 to 2592000 (thirty days);
-      timeoutSeconds is only how long wait waits. A key given twice is
+      timeoutSeconds is only how long wait waits, and deliveryTimeoutSeconds
+      how long it waits, once granted, for delivery. A key given twice is
       refused.
 
   %[1]s trust HOST[:PORT] --justification "..." [--ca-file CA.pem] [--ttl 4h] [--wait]
@@ -246,12 +255,17 @@ func usage(w io.Writer) {
       justification, suppliedCA, grantTTLSeconds, wait and timeoutSeconds from
       stdin.
 
-  %[1]s wait [--json] [--timeout 1h] request|trust REQUEST_ID
+  %[1]s wait [--json] [--timeout 1h] [--delivery-timeout 2m] request|trust REQUEST_ID
       Wait for an existing credential or trust request by ID without creating
       another. Flags precede the kind and ID. A request with any part denied
       exits 1, though a part granted is delivered; a wait that runs out with
       the request still pending prints it pending and exits 3 (wait again
-      on the same ID). A failed poll does not end the wait.
+      on the same ID). A request is answered "granted", exit 0, only once
+      what was granted is usable in this discobox; until then it is
+      "delivering". Still delivering --delivery-timeout after it was
+      granted, it is printed delivering, with what it waits on, and exits 4:
+      the grant stands, so do not ask again; wait again on the same ID. A
+      failed poll does not end the wait.
 
       While waiting, keep monitoring the running execution even if your shell
       tool yields a session ID. Resume the authorized task after approval;

@@ -156,7 +156,7 @@ func TestRelayDialsUnixURLWithMTLS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	relay, err := New(configPath)
+	relay, err := New(configPath, Box{})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

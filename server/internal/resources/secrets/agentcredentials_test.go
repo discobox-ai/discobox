@@ -267,11 +267,23 @@ func TestGrantedCredentialIsListedForItsSandbox(t *testing.T) {
 	}
 	want := []services.SandboxCredential{
 		{Name: "github", EnvName: "GH_TOKEN", SecretID: secret.ID, BindingID: project.ID, Hosts: []string{"github.com"}, Purpose: model.SecretPurposeUse,
-			Grants: []services.SandboxCredentialGrant{{BindingID: project.ID, Hosts: []string{"github.com"}}}},
+			Grants: []services.SandboxCredentialGrant{{BindingID: project.ID, BindingRevision: storedRevision(t, st, project), Hosts: []string{"github.com"}}}},
 		{Name: "github", SecretID: secret.ID, BindingID: delegate.ID, Hosts: []string{"api.github.com"}, Purpose: model.SecretPurposeDelegate},
 	}
 	if !reflect.DeepEqual(credentials, want) {
 		t.Fatalf("credentials = %+v, want %+v", credentials, want)
+	}
+
+	// A pool that does not take grant marks holds its grants unmarked, so it
+	// is named no revision to look for (ADR 26-12-04-514 §5).
+	if err := st.Transaction(ctx, func(_ *store.Store, tx *gorm.DB) error {
+		return tx.Model(&model.Pool{}).Where("id = ?", testPoolID).Update("sentinel_grant_marks", false).Error
+	}); err != nil {
+		t.Fatal(err)
+	}
+	unmarked, err := svc.ListSandboxCredentials(ctx, testPoolID, testSandboxID)
+	if err != nil || len(unmarked) == 0 || len(unmarked[0].Grants) != 1 || unmarked[0].Grants[0].BindingRevision != "" {
+		t.Fatalf("credentials = %+v, %v; want no revision for a pool that takes no marks", unmarked, err)
 	}
 }
 
@@ -292,7 +304,7 @@ func TestAgentCredentialCallsRefuseAnotherPoolsSandbox(t *testing.T) {
 // once it is removed.
 func TestPollingReportsGrantedOnceApprovedAndDeniedOnceRemoved(t *testing.T) {
 	ctx := testPrincipalContext()
-	svc, _ := newAgentCredentialService(t)
+	svc, st := newAgentCredentialService(t)
 	secret := createBearerSecret(ctx, t, svc)
 	req := createAgentRequest(ctx, t, svc)
 	got, bindings, err := svc.GetSandboxCredentialRequest(ctx, testPoolID, testSandboxID, req.ID)
@@ -306,6 +318,11 @@ func TestPollingReportsGrantedOnceApprovedAndDeniedOnceRemoved(t *testing.T) {
 	got, bindings, err = svc.GetSandboxCredentialRequest(ctx, testPoolID, testSandboxID, req.ID)
 	if err != nil || services.AgentCredentialRequestStatus(got, bindings) != "granted" {
 		t.Fatalf("poll after approval = %+v, %v; want granted", got, err)
+	}
+	// The use binding's revision is named to a pool that takes grant marks,
+	// as the listing names it (ADR 26-12-04-514 §2).
+	if bindings.Use == nil || bindings.UseRevision != storedRevision(t, st, bindings.Use) {
+		t.Fatalf("bindings = %+v, want the use binding's revision named", bindings)
 	}
 	if _, err := svc.DeleteSecretBinding(ctx, "project-1", approved.Use.BindingID); err != nil {
 		t.Fatal(err)
@@ -530,6 +547,17 @@ func mustBindAs(t *testing.T, st *store.Store, binding *model.SecretBinding) *mo
 	return binding
 }
 
+// storedRevision is a binding's revision as stored, which the listing and a
+// request's status name it by.
+func storedRevision(t *testing.T, st *store.Store, binding *model.SecretBinding) string {
+	t.Helper()
+	stored, err := st.SecretBindingByExactID(context.Background(), binding.ProjectID, binding.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stored.RevisionMark()
+}
+
 // mustDeliverAs binds a secret for use in env on a sandbox.
 func mustDeliverAs(t *testing.T, st *store.Store, sandboxID, secretID, env string) *model.SecretBinding {
 	t.Helper()
@@ -566,9 +594,10 @@ func newAgentCredentialService(t *testing.T, dsns ...string) (*resourcesecrets.S
 		t.Fatalf("create provider: %v", err)
 	}
 	if err := write.Create(&model.Pool{
-		ID:           testPoolID,
-		ProjectID:    "project-1",
-		PoolManifest: model.PoolManifest{Name: "pool", ProviderInstanceID: "provider-1"},
+		ID:                 testPoolID,
+		ProjectID:          "project-1",
+		PoolManifest:       model.PoolManifest{Name: "pool", ProviderInstanceID: "provider-1"},
+		SentinelGrantMarks: true,
 	}).Error; err != nil {
 		t.Fatalf("create pool: %v", err)
 	}

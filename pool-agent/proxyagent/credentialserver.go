@@ -54,11 +54,12 @@ func newControlPlaneCredentials(root layout.Root, projectID, poolID string) *con
 // sandbox cannot ask about another sandbox's credentials by saying so in a
 // body (ADR 0031 §2). Its listener is given, so a test can drive the real
 // mTLS stack on an ephemeral port.
-func serveCredentialsOn(ctx context.Context, logger *slog.Logger, tcp net.Listener, bundle *proxy.CertificateBundle, controlPlane *controlPlaneCredentials, secretsPath string, trusts *hostTrusts, proxyServer *proxy.Server) error {
+func serveCredentialsOn(ctx context.Context, logger *slog.Logger, tcp net.Listener, bundle *proxy.CertificateBundle, controlPlane *controlPlaneCredentials, secretsPath string, policy *policyPublisher, trusts *hostTrusts, proxyServer *proxy.Server) error {
 	handler := &credentialsHandler{
 		logger:       logger,
 		controlPlane: controlPlane,
 		secretsPath:  secretsPath,
+		policy:       policy,
 		trusts:       trusts,
 		proxy:        proxyServer,
 	}
@@ -99,6 +100,7 @@ type credentialsHandler struct {
 	logger       *slog.Logger
 	controlPlane *controlPlaneCredentials
 	secretsPath  string
+	policy       *policyPublisher
 	trusts       *hostTrusts
 	proxy        *proxy.Server
 }
@@ -118,7 +120,7 @@ func (h *credentialsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	agentcreds.NewHandler(&credentialBroker{
 		sandboxID:   sandboxID,
 		controlPlan: h.controlPlane,
-		secretsPath: h.secretsPath,
+		policy:      h.policy,
 		trusts:      h.trusts,
 		proxy:       h.proxy,
 		logger:      h.logger,
