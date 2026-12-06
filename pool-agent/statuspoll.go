@@ -244,8 +244,9 @@ func (p *sandboxAgentStatusPoller) pollOne(ctx context.Context, sandboxID, token
 		Autostop              struct {
 			ControlPlanePower bool `json:"controlPlanePower"`
 		} `json:"autostop"`
-		RawSecrets     bool `json:"rawSecrets"`
-		SecretMetadata bool `json:"secretMetadata"`
+		RawSecrets            bool   `json:"rawSecrets"`
+		SecretMetadata        bool   `json:"secretMetadata"`
+		ManagedSkillsRevision *int64 `json:"managedSkillsRevision"`
 	}
 	if err := json.Unmarshal(data, &decoded); err != nil {
 		return SandboxAgentStatusEntry{}, err
@@ -256,9 +257,10 @@ func (p *sandboxAgentStatusPoller) pollOne(ctx context.Context, sandboxID, token
 	// It runs beside the report rather than in it, so a slow delivery never
 	// holds the batch.
 	go p.convergeRuntimeConfig(context.WithoutCancel(ctx), sandboxID, decoded.RuntimeConfigRevision, sandboxruntime.Advertised{
-		ControlPlanePower: decoded.Autostop.ControlPlanePower,
-		RawSecrets:        decoded.RawSecrets,
-		SecretMetadata:    decoded.SecretMetadata,
+		ControlPlanePower:     decoded.Autostop.ControlPlanePower,
+		RawSecrets:            decoded.RawSecrets,
+		SecretMetadata:        decoded.SecretMetadata,
+		ManagedSkillsRevision: decoded.ManagedSkillsRevision,
 	})
 	observedAt := decoded.ObservedAt
 	if observedAt.IsZero() {
