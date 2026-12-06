@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_0166tr8wTtwpJPQjpuqk8hHi",
+  "agent_id": "a1c2d002dc3d152f5",
+  "subagent_type": "Explore",
+  "task_description": "Trace grant delivery path",
+  "token_usage": {
+    "input_tokens": 46,
+    "cache_creation_tokens": 64725,
+    "cache_read_tokens": 924167,
+    "output_tokens": 8426,
+    "api_call_count": 23
+  },
+  "started_at": "2026-12-04T15:55:14.318177675-07:00",
+  "completed_at": "2026-12-04T15:56:34.011191576-07:00"
+}

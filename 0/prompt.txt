@@ -1,0 +1,101 @@
+can you debug why sbx_a3z4zddf7mfwt0qs is not getting it's tokens delivered to it? there is a GH_TOKEN var that should be availble from `discobox-access env`
+
+---
+
+<task-notification>
+<task-id>a1c2d002dc3d152f5</task-id>
+<tool-use-id>toolu_0166tr8wTtwpJPQjpuqk8hHi</tool-use-id>
+<output-file>/tmp/claude-1000/-home-darren-src-disco2/e9c447bd-b0c8-4a7c-9feb-014ef1ea6288/tasks/a1c2d002dc3d152f5.output</output-file>
+<status>completed</status>
+<summary>Agent "Trace grant delivery path" finished</summary>
+<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>
+<result>Approving a credential request does not push anything to the pool directly. The approval transaction marks a reconcile row dirty; a reconciler then pushes the sandbox's whole sentinel set and secret environment to the pool with one `PoolUpdateSandbox` call. Every pool, Docker included, receives it the same way.
+
+## 1. Server side: approval → dirty mark → `SentinelReconciler`
+
+**Approval and marking** (`/home/darren/src/disco2/server/internal/resources/secrets/service.go`):
+- `ApproveSecretRequest` at :464 checks the decision for each part, then calls `commitApproval` at :677. That is one transaction which writes the binding, sets `req.Status`/`Grant`/`Receipt` and calls `UpdateSecretRequestIfPending`.
+- Inside it, the binding is written by `addBinding` (:862, which marks at :884) or `replaceBindings` (:911, which marks at :980, :1012 or :1017). A person's rebind also marks the bindings it touches at :722.
+- All of these go through `markBindingHolders` (:1047). It does nothing if `s.holders == nil`; in practice it is wired at `/home/darren/src/disco2/server/internal/service/service.go:157`.
+- That calls `sandboxes.MarkBindingHoldersDirtyTx` → `markBindingHoldersTx` → `markSentinelsTx` (`/home/darren/src/disco2/server/internal/resources/sandboxes/secrets.go:383`, :389, :408). For each sandbox, :418 runs `engine.MarkDirtyTx(txDB, "sandboxSentinels", "&lt;projectID&gt;/&lt;sandboxID&gt;")`.
+- The sandboxes covered come from `ListSandboxIDsCoveredBy` (`/home/darren/src/disco2/server/internal/store/secret_bindings.go:576`). It skips sandboxes whose `state` is `archived` or `deleted`.
+
+**Other places that mark the same resource:**
+- `ReportSandboxStates`, when a sandbox comes up (`/home/darren/src/disco2/server/internal/resources/sandboxes/observations.go:43`).
+- `proxy_policy.go:136`.
+- `markSentinelsIfStale` (`sentinels.go:94`, marks at :113).
+
+**Reconciler** (`/home/darren/src/disco2/server/internal/resources/sandboxes/sentinels.go`):
+- `SentinelsResourceType = "sandboxSentinels"` (:34), registered at `sandboxes/service.go:103`.
+- `SentinelReconciler.Reconcile` (:48) does three things:
+  1. Loads the sandbox.
+  2. Re-materializes the `sandbox_secrets` rows from the effective bindings: `materializeSandboxSecrets`, `secrets.go:120`, which uses `ResolveSandboxBindings` at `store/effective_bindings.go:91`.
+  3. Calls `pushSandboxSentinels`.
+- `ScanDirty` returns nil (:118). Delivery state is not stored anywhere, so a lost mark is never rediscovered by scanning.
+
+**Push** (`pushSandboxSentinels`, `sandboxes/secrets.go:302`):
+- Reads `ListSandboxSecrets`.
+- `sentinelDelivery` (:344) splits the rows into sentinels, `secretEnv` (env→sentinel, non-raw rows only) and raw secrets.
+- Reads `store.SentinelGrants` and `SentinelGenerations` (`store/sandbox_secrets.go:203`, :226).
+- Calls `provider.Update(... UpdateOptions{Sentinels, SentinelGrants, SentinelGenerations, RawSecrets, SecretEnv})` (:334), then `markSentinelsIfStale`.
+- It always sends an empty slice or map rather than nil, so removals reach the pool.
+
+**Provider → pool:**
+- `poolruntime.Provider.Update` (`/home/darren/src/disco2/server/providers/poolruntime/provider.go:993`) → `poolAgentClient.Update` (`agent_client.go:463`) → `client.PoolUpdateSandbox`.
+- The pool's `SentinelGrants` capability flag decides whether grants go as `SentinelGrants` or as legacy `SentinelRoutes`. The `SentinelGenerations` flag decides whether generations are sent at all (:85, :484–499).
+- Raw secrets are sent only when there are some (:503).
+
+## 2. Pool-agent side
+
+- **Handler:** `PoolUpdateSandbox` at `/home/darren/src/disco2/pool-agent/server/sandbox_handlers.go:103` calls `runtime.UpdateSandbox`.
+- **`sandboxCore.UpdateSandbox`** (`/home/darren/src/disco2/pool-agent/sandboxruntime/runtime.go:1770`):
+  - If `Sentinels` is set (:1789), it calls `updateSandboxProxyPolicy` (:1967). That takes the power lock, checks the sandbox exists and is not archived, then runs `proxyagent.UpsertSandboxSentinels`.
+  - If `SecretEnv` is set (:1815), it calls `updateSandboxSecretEnv` (:1835). If `SecretEnv` is not set, it calls `redeliverRuntimeConfig` (:1863) instead.
+- **`updateSandboxSecretEnv`** (:1835) holds the power lock and calls `publishCredentialEnvironment` at :1849.
+  - Not running: it calls `recordRuntimeConfig`, so the sandbox gets the secrets at its next start.
+  - Running: it calls `deliverRuntimeConfig`.
+- **`publishCredentialEnvironment`** (:1892) removes the file-delivered secret names listed in `&lt;sandboxRoot&gt;/file-secrets.json`, then calls `proxyagent.SetSandboxEnvironment`. If that record file does not exist, it publishes an empty map, which removes the sandbox's `environment` entry.
+- **`/home/darren/src/disco2/pool-agent/proxyagent/secrets.go`** (all writes go through `updateSecretsDoc` :249, which takes a mutex, writes the JSON atomically, and sets version 4):
+  - `UpsertSandboxSentinels` (:121) writes `doc.Clients[sbx] = sentinels`, `doc.Raw[sbx]`, `doc.Generations[sbx]` and `doc.Routes[sbx][sentinel] = grants` (each route passes through `heldList`). A sentinel with no grants gets no `routes` entry, which means it is sent nowhere.
+  - `SetSandboxEnvironment` (:223) writes `doc.Environment[sbx]`.
+  - `secretsFileOf` (:313) moves body and WebSocket routes into `bodyRoutes` and `websocketRoutes`.
+  - The proxy picks up the change through `watchSecretsFile` (:1120) / `pollSecretsFile`.
+
+## 3. When delivery is skipped or fails silently
+
+**Server:**
+- The engine is nil: `markSentinelsTx` and `markSentinelsIfStale` return without marking.
+- The sandbox's `state` is archived or deleted: `ListSandboxIDsCoveredBy` never selects it.
+- In `Reconcile`:
+  - the sandbox row is gone (:53);
+  - `DesiredState != present` (:61);
+  - `ProviderState` is empty, meaning it was never placed (:73);
+  - the pool answers `ErrNotFound`, meaning it has no container (:78).
+- The binding does not apply at that moment (for example it has expired, or the TTL or scope does not match): materialize makes no row. If the secret row is missing, it is skipped silently (`secrets.go:151`, :180).
+- Any other error is returned, and the engine retries with backoff, recorded in `reconcile_dirty.attempts`/`last_error`.
+- If the pool has no grant or generation capability flags, it gets only legacy routes or no generations.
+
+**Pool:**
+- `updateSandboxProxyPolicy` returns an error if the sandbox is unknown or archived. `updateSandboxSecretEnv` returns nil, delivering nothing, if the sandbox is not found or is archived.
+- If the sandbox is not running, the change is only recorded in its runtime-config document and delivered at the next start.
+- In `logRuntimeConfigFailure` (`runtimeconfig.go:522`), a failed live runtime-config delivery is only logged as a warning ("the status poll will retry") and nil is returned. Only `ErrRuntimeConfigUnsupported`/`Refused` come back as errors. So the server sees success even though the sandbox's runtime-config never arrived. The proxy's `secrets.json` has already been written by that point.
+
+## DB tables to query in sqlite
+- `secret_requests`: status and per-part outcome, binding ID, grant and receipt. Model at `model.go:2115`.
+- `secret_bindings`: target kind/id, env name, routes, raw, `expires_at`, adds, parent (:2255). `secret_binding_events` (:2305).
+- `sandbox_secrets`: the materialized env→sentinel rows per sandbox, with secret/binding ID, raw and format (:2392). This is what gets pushed.
+- `secrets` (:1820) for routes, revision and generation.
+- `reconcile_dirty`: look for `resource_type='sandboxSentinels' AND resource_id='&lt;proj&gt;/&lt;sbx&gt;'`. A row still present (with `attempts`/`last_error`) means a delivery is pending or failing. A missing row means it succeeded or was never marked.
+- `sandboxes`: `state`, `desired_state`, `provider_state`, `harness_config_id`, `attached_harness_config_ids`.
+
+On the pool host, check the proxy's `secrets.json` at `root.ProxySecretsFile(project, pool)` (keys `clients`, `routes`, `environment`, `raw`, `generations`), plus `file-secrets.json` and `runtime-config.json` in the sandbox's root directory.</result>
+<usage><subagent_tokens>68195</subagent_tokens><tool_uses>22</tool_uses><duration_ms>79832</duration_ms></usage>
+</task-notification>
+
+---
+
+please put in an issue in discobox or discovm for this issue. out of curiousity is there a concurrency limit to how how many of these we will process?
+
+---
+
+so I just restarted the server, so that should unblock it, right?
