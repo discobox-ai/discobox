@@ -769,9 +769,10 @@ inside a discobox can work out: from in there, a credential the upstream refuses
 looks exactly like Discobox failing to deliver one. Its call is the remedy, where
 there is one. A harness's shared login has none this window can start (ADR
 26-12-01-379 §5): its band is a warning with no call and is inert, the
-palette's remedy command is off with the reason, the refusal's own key opens
-nothing and says why on the status line, and the key the band names is the
-dismiss. Any other secret's value is
+palette's remedy command is off with the reason, and the band names
+the dismiss key. The band and the refusal key advise signing in again in
+a new trusted discobox. A box can provoke the refusal and read a login typed there.
+The band drops this advice whole at narrow widths. Any other secret's value is
 replaced out here, from the same card the secrets screen opens, and its call
 says *on this machine*. A refusal stays up over the harness-changes band
 (`bannerWanted`): the refusal is the control plane's record and a pending

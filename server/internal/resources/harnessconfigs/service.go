@@ -982,7 +982,7 @@ func sameSecretDeclarations(a, b []model.HarnessConfigSecret) bool {
 	return slices.EqualFunc(a, b, func(x, y model.HarnessConfigSecret) bool {
 		return x.Name == y.Name && x.Required == y.Required && x.OneOfGroup == y.OneOfGroup && x.Delivery == y.Delivery &&
 			slices.EqualFunc(x.RejectionScope, y.RejectionScope, func(p, q model.HarnessSecretRejectionRule) bool {
-				return p.Host == q.Host && slices.Equal(p.Paths, q.Paths)
+				return p.Host == q.Host && slices.Equal(p.Paths, q.Paths) && slices.Equal(p.Statuses, q.Statuses)
 			}) &&
 			model.SameRoutes(x.Routes, y.Routes)
 	})
@@ -1012,7 +1012,7 @@ func rejectionScope(rules []harness.RejectionRule) []model.HarnessSecretRejectio
 	}
 	out := make([]model.HarnessSecretRejectionRule, 0, len(rules))
 	for _, rule := range rules {
-		out = append(out, model.HarnessSecretRejectionRule{Host: hostscope.Normalize(rule.Host), Paths: slices.Clone(rule.Paths)})
+		out = append(out, model.HarnessSecretRejectionRule{Host: hostscope.Normalize(rule.Host), Paths: slices.Clone(rule.Paths), Statuses: slices.Clone(rule.Statuses)})
 	}
 	return out
 }

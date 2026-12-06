@@ -156,14 +156,31 @@ func (m *Model) viewRejectedBanner(width int) string {
 	// would leave the dead credential bound to the harness and the new one
 	// belonging to nobody. It is last in the sentence because it is the first
 	// thing a narrow window should drop.
-	if waiting := len(m.pendingFor(box)); waiting > 0 {
-		subject += st.attentionHint.Render("  ·  " + plural(waiting, "request", "requests") + " waiting behind it")
+	waiting := ""
+	if n := len(m.pendingFor(box)); n > 0 {
+		waiting = plural(n, "request", "requests") + " waiting behind it"
 	}
-	// A harness's refused login is a warning with nothing to press, so it has
-	// no call, and the key it names is the one that does something to it: the
-	// dismiss, beside the ✕ that is the same thing.
+	// A harness's refused login has nothing to press, so its band names the
+	// key that dismisses it, beside the ✕ that does the same, and no chip.
+	//
+	// A box can provoke a refusal of its harness's login (a 403 the harness
+	// declared, for a model or policy it may not use), so the band never
+	// leaves a person to sign in again in the box it shows on: a login typed
+	// there is readable by the code running there. Its parts are dropped
+	// whole on a narrow window, never cut: "sign in again in…" would say the
+	// opposite of what the whole does.
 	if rejection.harnessOwned() {
-		return bannerRow(st, alertPalette, width, subject, "", m.leader()+" "+bannerDismissKey, 0)
+		key := m.leader() + " " + bannerDismissKey
+		sep := st.attentionHint.Render("  ·  ")
+		fields := []string{subject, st.attentionHint.Render(signInElsewhere)}
+		if waiting != "" {
+			fields = append(fields, st.attentionHint.Render(waiting))
+		}
+		subject = strings.Join(fitFields(fields, sep, bannerSubjectRoom(st, alertPalette, width, key)), sep)
+		return bannerRow(st, alertPalette, width, subject, "", key, 0)
+	}
+	if waiting != "" {
+		subject += st.attentionHint.Render("  ·  " + waiting)
 	}
 	call := bannerChip(st, "click to replace it on this machine", colAlertChip)
 	return bannerRow(st, alertPalette, width, subject, call, m.leader()+" "+rejectedKey, 0)
@@ -183,6 +200,8 @@ func rejectionHeadline(rejection SecretRejection) string {
 	return rejection.name() + " refused"
 }
 
+const signInElsewhere = "sign in again in a new discobox you trust"
+
 // openRejectedRemedy answers a press on the band: the refused secret's card,
 // over the workspace, ending back on the discobox you were watching.
 //
@@ -195,7 +214,11 @@ func (m *Model) openRejectedRemedy(box Sandbox) tea.Cmd {
 		return m.report(false, "nothing refused on this discobox")
 	}
 	if rejection.harnessOwned() {
-		return m.report(false, "%s", m.rejectionNoRemedy(rejection))
+		// The band above names the harness; the report is only the advice.
+		// A status line too narrow for it is cut from the middle, keeping
+		// two thirds from the end, so the advice ends on where to sign in:
+		// any cut that keeps "sign in again" keeps that too.
+		return m.report(false, "%s", signInElsewhere)
 	}
 	m.busy = "reading " + rejection.name() + "…"
 	// The credential's own server, not the one the header names: the fix goes

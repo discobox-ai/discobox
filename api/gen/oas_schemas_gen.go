@@ -33756,6 +33756,9 @@ type SecretReportRule struct {
 	// Path prefixes on a segment boundary; /v1/messages covers /v1/messages and /v1/messages/batches.
 	// Empty is every path on the host.
 	Paths []string `json:"paths"`
+	// HTTP statuses besides 401 that mean the upstream refused the credential on a request this rule
+	// covers. A 401 always does and is never listed. Empty is a 401 alone.
+	Statuses []int `json:"statuses"`
 }
 
 // GetHost returns the value of Host.
@@ -33768,6 +33771,11 @@ func (s *SecretReportRule) GetPaths() []string {
 	return s.Paths
 }
 
+// GetStatuses returns the value of Statuses.
+func (s *SecretReportRule) GetStatuses() []int {
+	return s.Statuses
+}
+
 // SetHost sets the value of Host.
 func (s *SecretReportRule) SetHost(val string) {
 	s.Host = val
@@ -33776,6 +33784,11 @@ func (s *SecretReportRule) SetHost(val string) {
 // SetPaths sets the value of Paths.
 func (s *SecretReportRule) SetPaths(val []string) {
 	s.Paths = val
+}
+
+// SetStatuses sets the value of Statuses.
+func (s *SecretReportRule) SetStatuses(val []int) {
+	s.Statuses = val
 }
 
 // Ref: #/components/schemas/SecretRequest
