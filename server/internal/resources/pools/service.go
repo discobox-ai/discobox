@@ -815,7 +815,7 @@ func (s *Service) auditRuntime(ctx context.Context, pool *model.Pool) (sandbox.P
 	return runtime, nil
 }
 
-// OpenPoolConsole attaches to the pool host's administrative console.
+// OpenPoolConsole runs one command in the pool host's administrative console.
 //
 // It resolves the pool's provider and asks it for the console directly. It
 // deliberately does not require the pool to be ready, registered, or

@@ -496,7 +496,7 @@ enforces the ones a tree walk can see. These are the ones it cannot:
 
 - **A change to how a terminal attach ends reaches every caller of it.**
   `attachSandboxTerminal` and `copyTerminalInput` serve `attach`, `run`,
-  `admin terminal attach`/`create --attach` and the pool console alike, and
+  and `admin terminal attach`/`create --attach` alike, and
   their stdin means different things: an attach command's is the caller, while
   `run . -` has already read the prompt from it. Make a new ending a per-caller
   option (`execAttachOptions.detachAtInputEnd`), and check `run`'s piped prompt

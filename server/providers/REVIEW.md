@@ -172,8 +172,11 @@
   check would withhold it exactly then. For the same reason it must keep
   reaching the host through the driver's Docker client, never through the pool
   agent.
-- Keep console teardown in `RemovePool`. Nothing reconciles the console, so
-  pool deletion is the only thing that removes it.
+- Keep console teardown in `RemovePool`, by label (`LabelPoolConsole` and
+  `LabelPoolID`), never by a name. Nothing reconciles a console container, so
+  pool deletion is the only thing that removes one a command left behind (its
+  server died, or its removal failed against the daemon being debugged), and
+  the persistent console an earlier release kept has no other way out.
 - A path that removes a pool for good — `RemovePool`, or the drift watcher's
   cleanup of a container with no pool row — goes through
   `Engine.RemovePoolRuntime`, never a bare `ContainerRemove`: an older pool's
