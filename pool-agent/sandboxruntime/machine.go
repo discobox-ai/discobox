@@ -1364,11 +1364,23 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 			return false, nil, fmt.Errorf("stop the agent on sandbox %s's machine before placing: %w", sandboxID, err)
 		}
 	}
-	if err := provisioner.Place(ctx, guest, "/", bootstrapTree(bootstrap, keypair)); err != nil {
+	hostname := sandboxHostname(sandboxID)
+	if err := provisioner.Place(ctx, guest, "/", bootstrapTree(bootstrap, keypair, hostname)); err != nil {
 		return false, nil, fmt.Errorf("place sandbox %s's bootstrap: %w", sandboxID, err)
 	}
 	if err := r.recordSandboxConfig(sandboxID, version); err != nil {
 		return false, nil, err
+	}
+	// The running machine takes the name now, at every placement: a machine
+	// is not restarted onto its first (ADR 26-11-23-458 §1), one placed on
+	// before this was written booted on its base's, and a new root or a
+	// forced restart may boot on another. Where it already has it, nothing
+	// is written. The pool does it, not the agent's apply: a sandbox may be
+	// pinned to an agent from before this (§6).
+	if hostname != "" {
+		if err := setRunningHostname(ctx, guest, hostname); err != nil {
+			slog.WarnContext(ctx, "name a sandbox machine for this boot; it takes its name at its next", "sandboxId", sandboxID, "error", err)
+		}
 	}
 	reader, writer := io.Pipe()
 	go func() {
@@ -1478,6 +1490,37 @@ func stopPlacedAgent(ctx context.Context, guest machine.Guest) error {
 	return nil
 }
 
+// setHostnameScript sets the running machine's hostname to its argument
+// where it is another. It reads and writes the kernel's own with shell
+// builtins, so it needs no `hostname`, `hostnamectl` or `cat` in the base,
+// only the /bin/sh stopAgentCommand already runs under.
+const setHostnameScript = `read -r current < /proc/sys/kernel/hostname; [ "$current" = "$1" ] || printf %s "$1" > /proc/sys/kernel/hostname`
+
+// setHostnameTimeout bounds setHostnameScript, which a guest answers at
+// once, so a guest exec that hangs does not hold the start.
+const setHostnameTimeout = 30 * time.Second
+
+// setHostnameStderrLimit bounds what the pool keeps of setHostnameScript's
+// stderr, which the guest's own shell writes.
+const setHostnameStderrLimit = 1024
+
+// setRunningHostname names the running machine in guest hostname, for the
+// rest of this boot: /etc/hostname, placed with the bootstrap, names it at
+// every boot after.
+func setRunningHostname(ctx context.Context, guest machine.Guest, hostname string) error {
+	ctx, cancel := context.WithTimeout(ctx, setHostnameTimeout)
+	defer cancel()
+	stderr := &tailBuffer{limit: setHostnameStderrLimit}
+	code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: []string{"/bin/sh", "-c", setHostnameScript, "sh", hostname}}, nil, io.Discard, stderr)
+	switch {
+	case err != nil:
+		return err
+	case code != 0:
+		return fmt.Errorf("set hostname %s: exit %d: %s", hostname, code, stderr.message())
+	}
+	return nil
+}
+
 // mountsInPlaceCommand asks the placed agent whether its apply wires a
 // running machine in place (ADR 26-11-23-458 §6): it exits 0 where it does,
 // and an agent from before answers its usage, a failure.
@@ -1558,10 +1601,26 @@ func (r *MachineSandboxRuntime) placementCurrent(ctx context.Context, sandboxID,
 // secret (its runtime-config document is what carries them). Beside it is the
 // keypair the agent serves its API over TLS with, where it does, its key
 // root's alone.
-func bootstrapTree(data []byte, keypair *sandboxconfig.AgentTLS) io.Reader {
+//
+// It also names the machine hostname, as Docker names a container sandbox
+// (sandboxHostname): /etc/hostname, and an /etc/hosts that resolves it. A
+// container runtime mounts its own of both over its image's; a machine boots
+// its base's as they are, which name whatever built the base (Debian's,
+// "debuerreotype") and leave the machine unable to resolve its own name, as
+// every sudo then says. Both are written whole at every start, as a container
+// runtime writes its own at each: the name follows from the sandbox ID, so a
+// machine made from another's snapshot takes its own. They are no part of
+// the bootstrap's digest, since the ID they follow from is in it. The
+// running machine is named too, at every placement (setRunningHostname). An
+// empty hostname writes neither, leaving the base's.
+func bootstrapTree(data []byte, keypair *sandboxconfig.AgentTLS, hostname string) io.Reader {
 	var buf bytes.Buffer
 	tw := configTree(&buf)
 	writeTreeFile(tw, "etc/discobox/"+sandboxDocumentName, 0o644, data)
+	if hostname != "" {
+		writeTreeFile(tw, "etc/hostname", 0o644, []byte(hostname+"\n"))
+		writeTreeFile(tw, "etc/hosts", 0o644, []byte(machineHosts(hostname)))
+	}
 	if keypair != nil {
 		agentTLSDir := "etc/discobox/" + sandboxconfig.AgentTLSDirName + "/"
 		_ = tw.WriteHeader(&tar.Header{Name: agentTLSDir, Typeflag: tar.TypeDir, Mode: 0o755, ModTime: time.Unix(0, 0)})
@@ -1571,6 +1630,19 @@ func bootstrapTree(data []byte, keypair *sandboxconfig.AgentTLS) io.Reader {
 	}
 	_ = tw.Close()
 	return &buf
+}
+
+// machineHosts is a machine's /etc/hosts: localhost, and hostname at
+// 127.0.1.1 as Debian and Ubuntu name a machine with no fixed address
+// (vm-image/assemble-guest-image writes the pool guest's alike).
+func machineHosts(hostname string) string {
+	return "127.0.0.1\tlocalhost\n" +
+		"127.0.1.1\t" + hostname + "\n" +
+		"::1\tlocalhost ip6-localhost ip6-loopback\n" +
+		"fe00::\tip6-localnet\n" +
+		"ff00::\tip6-mcastprefix\n" +
+		"ff02::1\tip6-allnodes\n" +
+		"ff02::2\tip6-allrouters\n"
 }
 
 // configTree starts a tar, placed at a machine's root, of what goes in
