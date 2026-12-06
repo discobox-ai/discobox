@@ -1,32 +1,45 @@
-# GitHub Copilot Harness Design
+# GitHub Copilot harness
 
-The `copilot` bundle: GitHub Copilot CLI (`@github/copilot`). Its slug,
-folder, image and hook provider are all `copilot`. What every harness shares
-is in [`harness/DESIGN.md`](../DESIGN.md); this is what is particular to
-Copilot.
+GitHub's Copilot CLI (`@github/copilot`). Its declaration is [`harness.json`](harness.json) and its vendor
+operations are [`adapter.ts`](adapter.ts); what every built-in shares, and
+when each part runs, is [`../DESIGN.md`](../DESIGN.md#built-in-harness-shape).
+This file is what is particular to this vendor.
 
-## Image
+| Identity | |
+| --- | --- |
+| Directory | `copilot` |
+| Harness ID and built-in config slug | `copilot` |
+| Hook provider | `copilot` |
+| Bundle | `discobox-harness-copilot` |
+| Package and command | `@github/copilot`, `copilot` |
 
-- **`egressHosts`** is empty until Copilot's hosts are established from its own
-  documentation (ADR 26-10-01-032 §3), so a restricted project lists them
-  itself.
-- **The updater is off**: `COPILOT_AUTO_UPDATE=false` in the env layer, since
-  the agent version store is the version source.
-- Copilot unpacks itself under `~/.cache/copilot/pkg` on first run (about
-  185 MB per version), which the base layer's `%HOME%/.cache` volume already
-  makes per-user pool cache.
-- Copilot's memory has no setting or variable that names where it keeps
+## What it declares
+
+- **Launch**: `--allow-all` always; the prompt to `--interactive=`; a relaunch
+  is `--continue`.
+- **Environment**: `COPILOT_ALLOW_ALL=true` (folder trust) and
+  `COPILOT_AUTO_UPDATE=false`: the updater is off, since the agent version
+  store is the version source.
+- **Local state**: none: the environment and `--allow-all` are the trust.
+  Copilot's memory has no setting or variable that names where it keeps
   memories, so it is not pointed at the source-data mount.
+- **Credentials**: `COPILOT_GITHUB_TOKEN`, delivered in the environment, with
+  routes; a `file` store, Copilot's own `.copilot/config.json`, never
+  delivered. No `egressHosts` until Copilot's hosts are established from its
+  own documentation (ADR 26-10-01-032 §3), so a restricted project lists them
+  itself.
+- **Hooks**: `command`, Copilot's format, at
+  `/etc/github-copilot/policy.d/discobox.json`.
 
-## Hooks
+## Adapter operations
 
-The managed layer is `/etc/github-copilot/policy.d/discobox.json`. Copilot
-loads every file in that directory as **policy** hooks, beside the user's own
-(`~/.copilot/hooks`, the `hooks` setting) rather than instead of them, and
-keeps them when the user's settings say `disableAllHooks`. Its
-`/etc/github-copilot/managed-settings.json` is read too, but not for hooks.
-The file uses Copilot's own hook schema (`version: 1`, `bash` commands) and
-publishes all fifteen of its events.
+- `credentials`: `logins` (the token `lastLoggedInUser` names), `token`,
+  `deliver` (none: the login is delivered in the environment), `replace`
+  (removes the acknowledged token and its sibling key).
+- The store is `retire` (declared in `credentials.store`): handoff removes
+  the acknowledged plaintext token rather than replacing it (the
+  environment's sentinel is delivered on restart), and reconsideration has no
+  document to compose.
 
 ## Credentials and settings
 
@@ -49,8 +62,8 @@ Requests" is the least-privilege alternative.
   from the environment of the commands its agent runs. Neither sign-in yields
   anything to refresh. `config.json` is never exported as a file: it is
   Copilot's state, rewritten as it runs. After a save the handoff removes the
-  acknowledged plaintext token; a running process keeps its previous
-  environment until it restarts, when the sentinel is delivered.
+  saved plaintext token; a running process keeps its previous environment
+  until it restarts.
 - **Only github.com.** A login to another host is refused by the export: an
   Enterprise Cloud account also needs `COPILOT_GH_HOST` in every sandbox, and
   a harness change carries no env.
@@ -78,3 +91,17 @@ Requests" is the least-privilege alternative.
   leaves an interactive session on manual approval. A launch prompt goes to
   `--interactive=`, whose `=` keeps a prompt starting with a dash a prompt;
   resume is `--continue`, which opens a new session when there is none.
+- Copilot unpacks itself under `~/.cache/copilot/pkg` on first run (about
+  185 MB per version), which the base layer's `%HOME%/.cache` volume already
+  makes per-user pool cache.
+
+## Hooks
+
+The managed layer is `/etc/github-copilot/policy.d/discobox.json`, which the
+generator writes from the declared `hooks.events`. Copilot loads every file in
+that directory as **policy** hooks, beside the user's own (`~/.copilot/hooks`,
+the `hooks` setting) rather than instead of them, and keeps them when the
+user's settings say `disableAllHooks`. Its
+`/etc/github-copilot/managed-settings.json` is read too, but not for hooks.
+The file uses Copilot's own hook schema (`version: 1`, `bash` commands) and
+publishes all fifteen of its events.

@@ -8,7 +8,7 @@
 // when it is demonstrably newer, ask the registry twice a day, keep two
 // versions and anything still in use — provable only by running the script,
 // which is what this test does (the same argument as harness/internal/
-// launchertest for the launchers).
+// harnesstest for the launchers).
 package agentstore_test
 
 import (
@@ -307,6 +307,51 @@ func TestPinTakesTheNewestVersionInTheStore(t *testing.T) {
 	}
 	if calls := b.npmCalls(); len(calls) != 0 {
 		t.Fatalf("pin ran npm %v, want a pin decided from the store alone", calls)
+	}
+}
+
+// A box declares an agent per harness, in <id>-agent.conf, or in agent.conf
+// for a bundle that predates it (ADR 26-12-01-878 §3). Every one is pinned,
+// and a command two files name is served once, the current harness's: a
+// leftover agent.conf naming another package under it is not.
+func TestEveryDeclaredAgentIsServedOnce(t *testing.T) {
+	t.Parallel()
+	store := t.TempDir()
+	seedVersion(t, store, "2.1.10")
+	writeFile(t, filepath.Join(store, "earendil-works-pi-coding-agent", "1.7.0", "bin", "pi"), "#!/bin/sh\n", 0o755)
+	b := newBox(t, store, "2.0.0")
+	writeFile(t, filepath.Join(b.imgDir, "@earendil-works/pi-coding-agent", "package.json"), "{\n  \"version\": \"1.0.0\"\n}\n", 0o644)
+	libexec := t.TempDir()
+	images := "AGENT_IMAGE_DIRS='" + b.imgDir + "'\n"
+	writeFile(t, filepath.Join(libexec, "agent.conf"), "AGENT_PACKAGE=claude-code-old\nAGENT_BIN="+agentBin+"\n"+images, 0o644)
+	writeFile(t, filepath.Join(libexec, "claude-code-agent.conf"), "AGENT_PACKAGE='"+agentPackage+"'\nAGENT_BIN='"+agentBin+"'\n"+images, 0o644)
+	writeFile(t, filepath.Join(libexec, "pi-agent.conf"), "AGENT_PACKAGE='@earendil-works/pi-coding-agent'\nAGENT_BIN='pi'\n"+images, 0o644)
+	every := func(args ...string) string {
+		t.Helper()
+		//nolint:gosec // The command is the image's own script and arguments this test wrote.
+		cmd := exec.CommandContext(t.Context(), "sh", append([]string{absScript(t)}, args...)...)
+		cmd.Env = append(os.Environ(), "HOME="+b.home, "DISCOBOX_NODE_ENV="+b.nodeEnv, "DISCOBOX_LIBEXEC_DIR="+libexec, "DISCOBOX_AGENT_CONF=")
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("agent-store %v: %v\n%s", args, err, out)
+		}
+		return string(out)
+	}
+
+	every("pin")
+
+	if got := b.pinnedVersion(); got != "2.1.10" {
+		t.Fatalf("claude pinned %q, want the store's", got)
+	}
+	if target, err := os.Readlink(filepath.Join(b.home, ".local", "bin", "pi")); err != nil || !strings.Contains(target, "/1.7.0/") {
+		t.Fatalf("pi pinned at %q (%v), want the store's 1.7.0", target, err)
+	}
+	status := every("status")
+	if n := strings.Count(status, "package: "+agentPackage+"\n"); n != 1 || strings.Contains(status, "claude-code-old") {
+		t.Fatalf("status reports claude %d times, or the leftover package, want the current one once:\n%s", n, status)
+	}
+	if !strings.Contains(status, "package: @earendil-works/pi-coding-agent\n") {
+		t.Fatalf("status leaves out pi:\n%s", status)
 	}
 }
 

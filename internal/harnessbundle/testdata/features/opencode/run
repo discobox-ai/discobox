@@ -1,0 +1,10 @@
+#!/bin/sh
+# The opencode harness's launcher, which `discobox-harness-run opencode` runs,
+# generated from its harness.json by discobox-harness-bundle (ADR 26-11-06-596).
+# Change the declaration, not this file; what each call does is
+# harness/runtime/launch.sh's.
+set -eu
+# shellcheck source=/dev/null # The runtime's library, installed by the same feature.
+. '/usr/local/libexec/discobox/opencode-runtime/launch.sh'
+discobox_harness_prepare '/usr/local/libexec/discobox/opencode-capture' 'OpenCode' required
+discobox_harness_run --name 'OpenCode' --executable 'opencode' --args '--standalone --auto' --resume '--continue' --prompt 'plugin' --prompt-capture '/usr/local/libexec/discobox/opencode-capture' -- "$@"

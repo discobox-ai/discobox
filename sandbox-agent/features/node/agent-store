@@ -23,12 +23,41 @@
 #     sandboxes stop themselves when idle (ADR 0108), so a timer would only ever
 #     fire in a box that stayed up for the whole window.
 #
-# The image says which agent it installed in agent.conf (ADR 0114 §7); an image
-# that ships no agent.conf — the `shell` harness — makes every command here a
-# no-op.
+# Each harness in the box says which agent it installed, in its own
+# <id>-agent.conf (ADR 26-12-01-878 §3), or in agent.conf for a bundle that
+# predates that (ADR 0114 §7). Every command here serves each agent the box
+# declares, once per command, since the pin is ~/.local/bin/<command>; a
+# current <id>-agent.conf comes before a leftover agent.conf naming the same
+# command. DISCOBOX_AGENT_CONF names exactly one. A box with none — the
+# `shell` harness — makes every command a no-op.
 set -eu
 
-conf=${DISCOBOX_AGENT_CONF:-/usr/local/libexec/discobox/agent.conf}
+if [ -z "${DISCOBOX_AGENT_CONF:-}" ]; then
+	libexec=${DISCOBOX_LIBEXEC_DIR:-/usr/local/libexec/discobox}
+	status=0
+	seen=
+	for conf in "$libexec"/*-agent.conf "$libexec/agent.conf"; do
+		[ -r "$conf" ] || continue
+		agent=$(
+			AGENT_BIN=
+			# shellcheck source=/dev/null
+			. "$conf"
+			printf '%s' "$AGENT_BIN"
+		) || agent=$conf
+		case "
+$seen
+" in
+		*"
+$agent
+"*) continue ;;
+		esac
+		seen="$seen
+$agent"
+		DISCOBOX_AGENT_CONF=$conf sh "$0" "$@" || status=$?
+	done
+	exit "$status"
+fi
+conf=$DISCOBOX_AGENT_CONF
 
 # Twice a day, keep two versions, and a pin counts as live for thirty days.
 # ADR 0114 §§4-5.
