@@ -440,20 +440,48 @@ func (r *MachineSandboxRuntime) GetSandbox(ctx context.Context, sandboxID string
 // ListSandboxes is every sandbox of this pool with a machine, archived ones
 // aside. A machine of the pool's disco-vm pool that no sandbox's record names is
 // an orphan, which the volume reaper removes (WatchSandboxVolumes).
+//
+// A machine whose state cannot be read fails the list rather than leaving it
+// out: what reads the list takes absence as no machine.
 func (r *MachineSandboxRuntime) ListSandboxes(ctx context.Context) ([]*Sandbox, error) {
-	ids, err := r.StoredSandboxIDs(ctx)
+	sandboxes, unread, err := r.readSandboxes(ctx, true)
 	if err != nil {
 		return nil, err
 	}
+	if len(unread) > 0 {
+		return nil, unread[0].err
+	}
+	return sandboxes, nil
+}
+
+// unreadSandbox is a sandbox the pool holds, with a record and a machine,
+// whose state could not be read, and why.
+type unreadSandbox struct {
+	sandboxID string
+	err       error
+}
+
+// readSandboxes is ListSandboxes with the sandboxes it holds and could not
+// read set apart rather than failing it, for the state channel, which says
+// so (ADR 26-12-05-569 §3). It fails only when the pool cannot be listed at
+// all. firstUnread stops at the first sandbox it cannot read, for a caller
+// that fails on one anyway: each read of a wedged machine can wait on its
+// driver, so reading on would make that caller wait on every one.
+func (r *MachineSandboxRuntime) readSandboxes(ctx context.Context, firstUnread bool) ([]*Sandbox, []unreadSandbox, error) {
+	ids, err := r.StoredSandboxIDs(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
 	instances, err := r.engine.List(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	byName := make(map[string]machine.Instance, len(instances))
 	for _, inst := range instances {
 		byName[inst.Name] = inst
 	}
 	out := make([]*Sandbox, 0, len(ids))
+	var unread []unreadSandbox
 	for _, sandboxID := range ids {
 		if r.isArchived(sandboxID) {
 			continue
@@ -468,20 +496,26 @@ func (r *MachineSandboxRuntime) ListSandboxes(ctx context.Context) ([]*Sandbox, 
 		}
 		record, ok, err := r.readMachineRecord(sandboxID)
 		if err != nil {
-			return nil, err
+			unread = append(unread, unreadSandbox{sandboxID: sandboxID, err: err})
+			if firstUnread {
+				return nil, unread, nil
+			}
+			continue
 		}
 		if !ok {
 			continue
 		}
-		// A machine whose state cannot be read fails the list rather than
-		// leaving it out: what reads the list takes absence as no machine.
 		sb, err := r.sandbox(ctx, sandboxID, inst, record)
 		if err != nil {
-			return nil, err
+			unread = append(unread, unreadSandbox{sandboxID: sandboxID, err: err})
+			if firstUnread {
+				return nil, unread, nil
+			}
+			continue
 		}
 		out = append(out, sb)
 	}
-	return out, nil
+	return out, unread, nil
 }
 
 // CreateSandbox makes the sandbox's machine, or makes it again: a spec that
@@ -2188,8 +2222,10 @@ const machineStatePollInterval = 10 * time.Second
 
 // WatchSandboxStates runs the state channel until ctx ends: each poll
 // publishes what changed since the last, and every sandboxStateSyncInterval
-// a complete sync. A poll that cannot read every machine publishes nothing,
-// since a sync built without one would report it gone.
+// a complete sync. A machine whose state cannot be read is named unread in
+// a complete sync, never left out of it, which would report it gone, and a
+// delta says nothing of it (ADR 26-12-05-569 §3): the rest of the pool is
+// still reported. A poll that cannot list the pool at all publishes nothing.
 func (r *MachineSandboxRuntime) WatchSandboxStates(ctx context.Context, logger *slog.Logger, publish func(context.Context, SandboxStateBatch) error) {
 	if logger == nil {
 		logger = slog.Default()
@@ -2204,7 +2240,7 @@ func (r *MachineSandboxRuntime) WatchSandboxStates(ctx context.Context, logger *
 	last := map[string]string{}
 	var synced time.Time
 	for {
-		sandboxes, err := r.ListSandboxes(ctx)
+		sandboxes, unread, err := r.readSandboxes(ctx, false)
 		if err != nil {
 			if ctx.Err() == nil {
 				logger.Warn("list sandbox machines for the state channel", "error", err)
@@ -2213,7 +2249,21 @@ func (r *MachineSandboxRuntime) WatchSandboxStates(ctx context.Context, logger *
 			now := time.Now()
 			complete := now.Sub(synced) >= sandboxStateSyncInterval
 			batch := SandboxStateBatch{Complete: complete, ReportedAt: now.UTC()}
-			seen := make(map[string]string, len(sandboxes))
+			seen := make(map[string]string, len(sandboxes)+len(unread))
+			// An unread sandbox keeps the state last published for it, so a
+			// delta neither reports it gone now nor restates it when it
+			// reads again unchanged.
+			for _, u := range unread {
+				if ctx.Err() == nil {
+					logger.Warn("read a sandbox machine for the state channel", "sandboxId", u.sandboxID, "error", u.err)
+				}
+				if state, ok := last[u.sandboxID]; ok {
+					seen[u.sandboxID] = state
+				}
+				if complete {
+					batch.Unread = append(batch.Unread, u.sandboxID)
+				}
+			}
 			var paused, settle []string
 			for _, sb := range sandboxes {
 				switch sb.Status {

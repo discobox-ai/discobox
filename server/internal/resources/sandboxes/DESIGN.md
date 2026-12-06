@@ -659,7 +659,10 @@ Observed state arrives on the agent's reporting channel and lands in
   rather than a change to what was asked for.
 - A complete sync distinguishes "stopped" from "no container", which record the
   same runtime state. Only the second needs a rebuild, and it gets one through a
-  dirty mark plus the reconciler's idempotent ensure.
+  dirty mark plus the reconciler's idempotent ensure. A sandbox the sync names
+  `unread` is held by the pool, which could not read its state: it is not
+  omitted, so it is not "no container", and nothing of it is written (runtime
+  state, `startedFrom` and watermark stand; ADR 26-12-05-569 §2).
 
 ## Two state fields, one writer each
 
