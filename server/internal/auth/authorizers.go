@@ -31,6 +31,10 @@ type ProjectAuthorizer struct {
 
 func (a ProjectAuthorizer) Authorize(r *http.Request) (bool, error) {
 	projectID, ok := projectIDFromPath(r.URL.Path)
+	if rex, isRex := strings.CutPrefix(r.URL.Path, "/rex/"); isRex {
+		projectID, _, _ = strings.Cut(rex, "/")
+		ok = projectID != ""
+	}
 	if !ok {
 		return false, nil
 	}

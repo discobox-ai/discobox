@@ -27,6 +27,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/harnessdefs"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
 	"github.com/discobox-ai/discobox/server/internal/resources/gateways"
+	"github.com/discobox-ai/discobox/server/internal/rex"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/service"
 	services "github.com/discobox-ai/discobox/server/internal/services"
@@ -319,6 +320,7 @@ func NewApp(ctx context.Context, writeDB, readDB *gorm.DB, opts AppOptions) (*ch
 	registerSandboxHTTPRoutes(router, appServices)
 	registerSandboxAgentTerminalRoutes(router, appServices)
 	registerSandboxEventRoutes(router, appServices)
+	rex.RegisterRoutes(router, svc.Sandboxes)
 	registerSandboxTunnelRoutes(router, appServices)
 	registerPoolConsoleRoutes(router, appServices)
 	registerPoolLogsRoutes(router, appServices)

@@ -86,6 +86,22 @@ func TestADiscobotAssertionReachesNoOtherProject(t *testing.T) {
 	}
 }
 
+func TestRexRoutesRequireAccessToTheNamedProject(t *testing.T) {
+	public, private := discobotKey(t)
+	token := sign(t, private, "proj_acme")
+	for _, endpoint := range []string{"help", "control", "data"} {
+		path := "/rex/default/api/" + endpoint
+		want := "/rex/proj_acme/api/" + endpoint
+		if status, _, actual := asserted(t, public, http.MethodGet, path, token); status != http.StatusNoContent || actual != want {
+			t.Errorf("%s: status = %d, path = %q, want 204 and %q", path, status, actual, want)
+		}
+		path = "/rex/proj_other/api/" + endpoint
+		if status, _, _ := asserted(t, public, http.MethodGet, path, token); status != http.StatusForbidden {
+			t.Errorf("%s: status = %d, want 403", path, status)
+		}
+	}
+}
+
 func TestADiscobotAssertionReachesOnlySomeServerRoutes(t *testing.T) {
 	public, private := discobotKey(t)
 	token := sign(t, private, "")
