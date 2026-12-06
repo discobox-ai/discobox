@@ -326,6 +326,18 @@ func (h *httpProxy) roundTrip(req *http.Request, ctx *goproxy.ProxyCtx) (*http.R
 	case cleartextHTTP2(outbound):
 		transport = h.h2c
 	}
+	if headerContainsToken(outbound.Header, "Connection", "Upgrade") {
+		// Preserve the chosen transport's dialer, upstream proxy and TLS
+		// verification. An Upgrade handshake must leave over HTTP/1.1.
+		transport = transport.Clone()
+		transport.Protocols = new(http.Protocols)
+		transport.Protocols.SetHTTP1(true)
+		transport.TLSNextProto = nil
+		if transport.TLSClientConfig != nil {
+			transport.TLSClientConfig.NextProtos = []string{"http/1.1"}
+		}
+		defer transport.CloseIdleConnections()
+	}
 	resp, err := transport.RoundTrip(outbound)
 	switch {
 	case err == nil || meta == nil:

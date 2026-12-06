@@ -758,8 +758,8 @@ var ErrQueryNotReadable = errors.New("the query carries a credential's sentinel 
 // refuses it rather than send a sentinel no route judged.
 var ErrQueryNameSentinel = errors.New("the query carries a credential's sentinel in a parameter's name, where it is never swapped; send it as a parameter's value")
 
-// eachValue calls visit with every header value and every query value,
-// writing back the ones visit says it changed. It returns the header names and
+// eachValue visits header values outside protocol negotiation and every query
+// value, writing back the ones it changes. It returns the header names and
 // query parameters that were written, and every query parameter as it was
 // read (formPairs), for Match to judge what visit does not see.
 //
@@ -769,6 +769,9 @@ var ErrQueryNameSentinel = errors.New("the query carries a credential's sentinel
 // query was swapped is never retried at all.
 func eachValue(req *http.Request, visit func(value string) (string, bool)) (headers, params []string, pairs []formPair, written []string) {
 	for name, values := range req.Header {
+		if strings.EqualFold(name, "Upgrade") || strings.EqualFold(name, "Connection") {
+			continue
+		}
 		for i, value := range values {
 			swapped, ok := visit(value)
 			if !ok {
@@ -1204,6 +1207,9 @@ func (s *Swapper) ApplyPrevious(req *http.Request, clientID string) Result {
 	now := s.now()
 	var res Result
 	for name, values := range req.Header {
+		if strings.EqualFold(name, "Upgrade") || strings.EqualFold(name, "Connection") {
+			continue
+		}
 		for i, value := range values {
 			var swapped []string
 			out := swapSentinels(value, sentinels, func(sentinel string) (string, bool) {

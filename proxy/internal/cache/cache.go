@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/net/http/httpguts"
 )
 
 var (
@@ -525,7 +527,7 @@ func NewMatcher(patterns []string, contentAware bool) (*Matcher, error) {
 }
 
 func (m *Matcher) ShouldCache(req *http.Request) bool {
-	if m == nil || req == nil || req.Method != http.MethodGet {
+	if m == nil || req == nil || req.Method != http.MethodGet || httpguts.HeaderValuesContainsToken(req.Header.Values("Connection"), "Upgrade") {
 		return false
 	}
 	path := req.URL.Path

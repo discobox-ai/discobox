@@ -396,11 +396,13 @@ replace github.com/charmbracelet/x/ansi => github.com/discobox-ai/charm-x/ansi v
 // file (#655). proxy's TestHTTPProxyGateUpstreamBodyFailureIsAnIncompleteTransfer
 // says whether a goproxy without it is safe, and #1247 tracks offering it upstream.
 //
+// The fork also relays validated HTTP/1.1 application upgrades (#2110).
+//
 // Drop this once an upstream release fixes all of it: elazarl/goproxy#805 covers
 // the MITM path in https.go of the first, and the plain HTTP path this proxy uses
 // — hijackConnection in websocket.go — is untouched by it. discobox-ai/discobox#25
 // tracks that, and proxy's TestHTTPProxyUpgradeEarlyClientBytes is what says
 // whether it is safe.
-replace github.com/elazarl/goproxy => github.com/discobox-ai/goproxy v0.0.0-20261116173614-9cdd04791161
+replace github.com/elazarl/goproxy => github.com/discobox-ai/goproxy v0.0.0-20261206022955-f2a9558190a7
 
 replace github.com/charmbracelet/ultraviolet => github.com/discobox-ai/ultraviolet v0.0.0-20260926043624-eff2d8acf8a4

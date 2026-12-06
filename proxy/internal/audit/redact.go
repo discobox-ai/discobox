@@ -76,6 +76,18 @@ func redactHeaders(headers http.Header, redactor Redactor) http.Header {
 	return out
 }
 
+// RedactHeaderValues keeps handshake credential echoes out of recorded
+// headers. The live response is forwarded unchanged.
+func RedactHeaderValues(headers http.Header, patterns [][]byte) http.Header {
+	out := headers.Clone()
+	for _, values := range out {
+		for i, value := range values {
+			values[i] = string(redactPatterns([]byte(value), patterns))
+		}
+	}
+	return out
+}
+
 // redactPatterns replaces every pattern in data.
 func redactPatterns(data []byte, patterns [][]byte) []byte {
 	for _, pattern := range patterns {
