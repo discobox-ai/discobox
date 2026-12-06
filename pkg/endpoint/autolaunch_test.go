@@ -548,7 +548,8 @@ func TestEnsureRunningInstallsOnceTheOlderServerHasStopped(t *testing.T) {
 			return Command{Path: "/the/versioned/server", Install: func() (string, error) {
 				installs++
 				// The listener can close before Server.Close returns.
-				conn, err := net.DialTimeout("tcp", server.Listener.Addr().String(), time.Second)
+				dialer := net.Dialer{Timeout: time.Second}
+				conn, err := dialer.DialContext(t.Context(), "tcp", server.Listener.Addr().String())
 				if err == nil {
 					_ = conn.Close()
 					t.Error("Install ran while the older server was still listening")
