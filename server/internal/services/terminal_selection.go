@@ -7,6 +7,11 @@ import (
 // CurrentTerminalHarness composes the control-plane-owned selection with a
 // terminal's posted observation, preserving its historical harnessId and fields
 // unknown to this server. A plain exec has no harnessId and remains unchanged.
+//
+// The one posted field dropped is restartCommand when the harness the record
+// was posted under is not the selected one: the agent showed it only because
+// it was registered under the harness then running, and the next start, under
+// the selected harness, will not type it.
 func CurrentTerminalHarness(record json.RawMessage, harnessID string) (json.RawMessage, error) {
 	if harnessID == "" {
 		return record, nil
@@ -25,6 +30,15 @@ func CurrentTerminalHarness(record json.RawMessage, harnessID string) (json.RawM
 	}
 	if historical == "" {
 		return record, nil
+	}
+	if posted, ok := fields["currentHarnessId"]; ok {
+		var postedID string
+		if err := json.Unmarshal(posted, &postedID); err != nil {
+			return nil, err
+		}
+		if postedID != harnessID {
+			delete(fields, "restartCommand")
+		}
 	}
 	encoded, err := json.Marshal(harnessID)
 	if err != nil {

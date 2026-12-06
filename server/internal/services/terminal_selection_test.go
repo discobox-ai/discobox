@@ -26,3 +26,29 @@ func TestCachedHarnessSelectionPreservesPostedHistory(t *testing.T) {
 		t.Fatalf("selection changed history: %s", selected)
 	}
 }
+
+func TestSelectionDropsARestartCommandPostedUnderAnotherHarness(t *testing.T) {
+	record := json.RawMessage(`{"terminalId":"ex_1","harnessId":"old","currentHarnessId":"old","restartCommand":["claude","--resume","s"]}`)
+	switched, err := CurrentTerminalHarness(record, "new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(switched, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["restartCommand"]; ok {
+		t.Fatalf("a restart command registered under another harness is shown: %s", switched)
+	}
+	same, err := CurrentTerminalHarness(record, "old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields = nil
+	if err := json.Unmarshal(same, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if string(fields["restartCommand"]) != `["claude","--resume","s"]` {
+		t.Fatalf("a restart command under the selected harness is dropped: %s", same)
+	}
+}

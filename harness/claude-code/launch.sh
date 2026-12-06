@@ -24,11 +24,18 @@ set -eu
 # that prefix (Claude Code 2.1.331). A conversation file is written with its
 # first message. The name is computed in JavaScript, as Claude Code does, so a
 # non-ASCII path counts characters, not bytes.
+#
+# Given a session id, it asks for that session's conversation, <id>.jsonl,
+# rather than any.
 has_conversation() {
 	node -e '
 const fs = require("fs");
 const path = require("path");
 const projects = process.argv[1];
+const session = process.argv[2] || "";
+if (session !== "" && !/^[A-Za-z0-9-]+$/.test(session)) {
+	process.exit(1);
+}
 const name = process.cwd().replace(/[^a-zA-Z0-9]/g, "-");
 let dirs = [name];
 if (name.length > 200) {
@@ -41,17 +48,35 @@ if (name.length > 200) {
 }
 const found = dirs.some((dir) => {
 	try {
-		return fs.readdirSync(path.join(projects, dir)).some((file) => file.endsWith(".jsonl"));
+		const want = session === "" ? (file) => file.endsWith(".jsonl") : (file) => file === session + ".jsonl";
+		return fs.readdirSync(path.join(projects, dir)).some(want);
 	} catch {
 		return false;
 	}
 });
 process.exit(found ? 0 : 1);
-' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
+' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" "${1-}"
 }
 
+# `--resume-session <id>` is the restart command this harness registers over
+# OSC 7577 (ADR 26-12-04-219; claude-code-restart, the UserPromptSubmit
+# hook, sends it once a prompt was sent in the session), which the runtime
+# types in place of `--resume` when the terminal is started again. It resumes
+# that session when it has a conversation. One whose prompt was never saved
+# (claude stopped as it was sent) has none, and `claude --resume` fails on it,
+# so it then does what `--resume` does with no prompt.
 resume=
-if [ "${1-}" = "--resume" ]; then
+if [ "${1-}" = "--resume-session" ]; then
+	session="${2-}"
+	set --
+	if [ -n "$session" ] && has_conversation "$session"; then
+		resume=1
+		set -- --resume "$session"
+	elif has_conversation; then
+		resume=1
+		set -- --continue
+	fi
+elif [ "${1-}" = "--resume" ]; then
 	shift
 	if has_conversation; then
 		resume=1
@@ -120,4 +145,9 @@ if [ -d "$SOURCE_DATA" ]; then
 fi
 
 /usr/local/libexec/discobox/claude-code-capture init
+# The claude this execs keeps this pid. The UserPromptSubmit hook registers a
+# restart only for the claude the launcher started, never one started inside
+# it (a `claude -p` its tools run), which inherits the variable, not the pid.
+DISCOBOX_CLAUDE_CODE_PID=$$
+export DISCOBOX_CLAUDE_CODE_PID
 exec claude "$@"

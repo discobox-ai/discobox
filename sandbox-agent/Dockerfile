@@ -153,6 +153,7 @@ COPY pkg/poolauth ./pkg/poolauth
 COPY pkg/pooloutbound ./pkg/pooloutbound
 COPY pkg/programstatus ./pkg/programstatus
 COPY pkg/provisionspec ./pkg/provisionspec
+COPY pkg/restartcommand ./pkg/restartcommand
 COPY proxy ./proxy
 COPY pkg/runcca ./pkg/runcca
 COPY pkg/sandboxconfig ./pkg/sandboxconfig
@@ -249,6 +250,7 @@ COPY internal ./internal
 COPY pkg/platform ./pkg/platform
 COPY pkg/programstatus ./pkg/programstatus
 COPY pkg/provisionspec ./pkg/provisionspec
+COPY pkg/restartcommand ./pkg/restartcommand
 COPY pkg/randomname ./pkg/randomname
 COPY pkg/releasemanifest ./pkg/releasemanifest
 COPY pkg/sandboxconfig ./pkg/sandboxconfig

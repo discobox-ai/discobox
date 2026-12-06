@@ -405,6 +405,8 @@ func (a *App) writeSandboxExec(cmd *cobra.Command, exec *apimodel.SandboxExec) e
 		return nil
 	}
 	if a.output == "json" {
+		// A box writes these records, its program's restart command among
+		// them: escaped, as every view of what a box wrote is.
 		return writeTerminalSafeJSON(cmd.OutOrStdout(), exec)
 	}
 	return a.writeSandboxExecs(cmd, []apimodel.SandboxExec{*exec}, exec.ObservedAt.Or(time.Time{}))
@@ -861,6 +863,7 @@ type sandboxExecRecord struct {
 	ID               string                         `json:"id"`
 	Status           apiclientgen.SandboxExecStatus `json:"status"`
 	Command          []string                       `json:"command"`
+	RestartCommand   []string                       `json:"restartCommand"`
 	Workdir          string                         `json:"workdir"`
 	Env              map[string]string              `json:"env"`
 	User             *sandboxExecUser               `json:"user"`
@@ -1133,6 +1136,9 @@ func (r sandboxExecRecord) model() apimodel.SandboxExec {
 		Workdir:   r.Workdir,
 		Tty:       r.Tty,
 		CreatedAt: r.CreatedAt,
+	}
+	if len(r.RestartCommand) > 0 {
+		exec.SetRestartCommand(append([]string{}, r.RestartCommand...))
 	}
 	if r.Env != nil {
 		exec.SetEnv(apiclientgen.NewOptSandboxExecEnv(apiclientgen.SandboxExecEnv(r.Env)))

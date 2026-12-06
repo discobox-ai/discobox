@@ -6181,8 +6181,13 @@ type SandboxExec struct {
 	// Sandbox-local process ID when known.
 	Pid OptInt64 `json:"pid"`
 	// Whether this is the sandbox's primary harness terminal.
-	Primary   OptBool     `json:"primary"`
-	StartedAt OptDateTime `json:"startedAt"`
+	Primary OptBool `json:"primary"`
+	// The command the program in this terminal registered as the one that
+	// restarts it (OSC 7577). When the terminal is started again it runs this,
+	// exactly as registered, in place of the harness's resume command. Absent
+	// while none is registered under the harness the discobox runs now.
+	RestartCommand []string    `json:"restartCommand"`
+	StartedAt      OptDateTime `json:"startedAt"`
 	// Harness terminal mode only: the command typed into the shell (command
 	// above) once it starts, as if the caller had typed it themselves. This is
 	// what is actually running in the foreground, and what gives it real job
@@ -6271,6 +6276,11 @@ func (s *SandboxExec) GetPid() OptInt64 {
 // GetPrimary returns the value of Primary.
 func (s *SandboxExec) GetPrimary() OptBool {
 	return s.Primary
+}
+
+// GetRestartCommand returns the value of RestartCommand.
+func (s *SandboxExec) GetRestartCommand() []string {
+	return s.RestartCommand
 }
 
 // GetStartedAt returns the value of StartedAt.
@@ -6376,6 +6386,11 @@ func (s *SandboxExec) SetPid(val OptInt64) {
 // SetPrimary sets the value of Primary.
 func (s *SandboxExec) SetPrimary(val OptBool) {
 	s.Primary = val
+}
+
+// SetRestartCommand sets the value of RestartCommand.
+func (s *SandboxExec) SetRestartCommand(val []string) {
+	s.RestartCommand = val
 }
 
 // SetStartedAt sets the value of StartedAt.

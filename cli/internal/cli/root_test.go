@@ -373,6 +373,65 @@ func TestTerminalListUsesAdminCommand(t *testing.T) {
 	}
 }
 
+func TestTerminalListShowsRegisteredRestartCommand(t *testing.T) {
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"execs":[
+			{"id":"ex_registered","status":"exited","command":["/bin/bash","-l"],"workdir":"/src","tty":true,"createdAt":"2026-12-04T00:00:00Z","harnessId":"claude-code","restartCommand":["discobox-harness-run","--resume-session","6a1f"]},
+			{"id":"ex_plain","status":"running","command":["/bin/bash","-l"],"workdir":"/src","tty":true,"createdAt":"2026-12-04T00:00:01Z","harnessId":"shell"}
+		]}`))
+	}))
+	t.Cleanup(server.Close)
+
+	cmd := NewRootCommand()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"--server", server.URL, "--project", "project-1", "admin", "terminal", "ls", "sbx_h1ssjzhp60emtc2n"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("execute terminal list: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 3 || !strings.Contains(lines[0], "RESTART") {
+		t.Fatalf("terminal list output = %q, want a header with RESTART and two rows", out.String())
+	}
+	for _, line := range lines[1:] {
+		switch {
+		case strings.HasPrefix(line, "ex_registered"):
+			if !strings.Contains(line, "discobox-harness-run --resume-session 6a1f") {
+				t.Fatalf("registered row = %q, want its restart command", line)
+			}
+		case strings.HasPrefix(line, "ex_plain"):
+			if !strings.Contains(line, " - ") {
+				t.Fatalf("unregistered row = %q, want - for no restart command", line)
+			}
+		default:
+			t.Fatalf("unexpected row %q", line)
+		}
+	}
+}
+
+// A terminal's restart command is text its box wrote: the table and the JSON
+// escape what a terminal would act on rather than show.
+func TestTerminalListEscapesTheRestartCommand(t *testing.T) {
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"execs":[{"id":"ex_1","status":"exited","command":["/bin/bash"],"workdir":"/src","tty":true,"createdAt":"2026-12-04T00:00:00Z","harnessId":"shell","restartCommand":["run","\u009b2J\u202eevil"]}]}`))
+	}))
+	t.Cleanup(server.Close)
+	for _, args := range [][]string{nil, {"-o", "json"}} {
+		cmd := NewRootCommand()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetArgs(append([]string{"--server", server.URL, "--project", "project-1", "admin", "terminal", "ls", "sbx_h1ssjzhp60emtc2n"}, args...))
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("execute terminal list %v: %v", args, err)
+		}
+		if strings.ContainsAny(out.String(), "\u009b\u202e") {
+			t.Fatalf("terminal list %v printed %q raw", args, out.String())
+		}
+	}
+}
+
 func TestTerminalCreateFallsBackWhenStartResponseIsTruncated(t *testing.T) {
 	const terminalID = "terminal-full-id"
 	var created, started, listed bool

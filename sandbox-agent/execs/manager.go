@@ -113,6 +113,23 @@ type Exec struct {
 	// in place of ScreenChangedAt. Absent for a program that reported nothing
 	// it still stands by, for pipe execs, and once the shim is gone.
 	ProgramStatus *programstatus.Status `json:"programStatus,omitempty"`
+	// RestartCommand is what the program in the exec last registered over OSC
+	// 7577 as the command that restarts it (ADR 26-12-04-219): the shim
+	// stores it as it arrives, and it is read back from the durable store
+	// with the exec's metadata. It is the exec's, not the run's, so it
+	// outlives the program, the run and a reboot, until it is replaced,
+	// cleared, or the exec is deleted. A terminal that revives types it in
+	// place of its harness's relaunch command.
+	RestartCommand []string `json:"restartCommand,omitempty"`
+	// RestartCommandScope is the RestartScope of the run that registered
+	// RestartCommand. A terminal uses a registration only for a run of the same
+	// scope, so one made under a harness the sandbox no longer runs is not
+	// typed into the one it runs now. Read with RestartCommand.
+	RestartCommandScope string `json:"restartCommandScope,omitempty"`
+	// RestartScope is this run's: the opaque scope its program's OSC 7577
+	// registrations are stored under (CreateRequest.RestartScope). It is the
+	// run's, so the runtime file carries it to the shim.
+	RestartScope string `json:"restartScope,omitempty"`
 	// LastAccessedAt is the last time a client acted on this exec — attached,
 	// typed, or is attached right now — reported live by the shim like
 	// AttacherCount. Absent when no client ever has, or once the shim is gone.
@@ -152,6 +169,10 @@ type CreateRequest struct {
 	Rows     uint16
 	Cols     uint16
 	Metadata map[string]string
+	// RestartScope is the scope the run's OSC 7577 registrations are stored
+	// under (ADR 26-12-04-219). It is opaque here: the terminal layer names
+	// its harness, and uses a registration only for a run of the same scope.
+	RestartScope string
 }
 
 type UnitManager interface {
@@ -225,6 +246,14 @@ type UnitStatus struct {
 // down the attach stream.
 type ExecEventRecorder interface {
 	RecordExecEvent(context.Context, string, string, string, map[string]any) error
+}
+
+// RestartCommandRecorder durably keeps the command an exec's program
+// registered over OSC 7577 (ADR 26-12-04-219), replacing the last; an empty
+// command clears it. The shim, which hears the registration, writes it through
+// its own connection to the sandbox's database, like the transcript.
+type RestartCommandRecorder interface {
+	SetExecRestartCommand(ctx context.Context, execID, scope string, command []string) error
 }
 
 type AuditRecorder interface {
@@ -604,6 +633,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (Exec, error) {
 		Metadata:       cloneMap(req.Metadata),
 		SocketPath:     socketPath,
 		RuntimePath:    runtimePath,
+		RestartScope:   req.RestartScope,
 	}
 	// The first write of a new exec is the one write a deletion does not
 	// refuse: the id may be one a deleted exec had, and this is a new exec.
@@ -671,7 +701,7 @@ func (m *Manager) List() []Exec {
 	for i := range execs {
 		seen[execs[i].ID] = true
 		if record, ok := records[execs[i].ID]; ok {
-			execs[i] = hydrateMetadata(execs[i], record)
+			execs[i] = hydrateFromRecord(execs[i], record)
 		}
 	}
 	// Surface execs whose tmpfs runtime files are gone (e.g. after a reboot)
@@ -818,7 +848,7 @@ func (m *Manager) Get(id string) (Exec, bool) {
 	exec = m.refreshExec(ctx, exec, true)
 	exec.CurrentBoot = true
 	if record, ok := records[id]; ok {
-		exec = hydrateMetadata(exec, record)
+		exec = hydrateFromRecord(exec, record)
 	}
 	return cloneExec(exec), true
 }
@@ -961,8 +991,14 @@ type RelaunchRequest struct {
 	Env            map[string]string
 	User           *User
 	StartupCommand []string
-	Rows           uint16
-	Cols           uint16
+	// Registered says StartupCommand is the restart command the exec's
+	// program registered (ADR 26-12-04-219), for the relaunch's event to
+	// say which it ran.
+	Registered bool
+	// RestartScope is the new run's, as CreateRequest.RestartScope.
+	RestartScope string
+	Rows         uint16
+	Cols         uint16
 }
 
 // Relaunch revives an ended exec record in place: same exec id, socket, and
@@ -1003,6 +1039,7 @@ func (m *Manager) Relaunch(ctx context.Context, req RelaunchRequest) (Exec, erro
 	current.Status = StatusStarting
 	current.Stopped = false
 	current.StartupCommand = append([]string{}, req.StartupCommand...)
+	current.RestartScope = req.RestartScope
 	current.Env = cloneMap(env)
 	current.User = user.Clone()
 	current.Unit = nextUnitGeneration(exec.ID, exec.Unit)
@@ -1021,8 +1058,10 @@ func (m *Manager) Relaunch(ctx context.Context, req RelaunchRequest) (Exec, erro
 		return Exec{}, err
 	}
 	_ = m.recordEvent(ctx, current, "exec.relaunched", "relaunched", map[string]any{
-		"unit":    current.Unit,
-		"command": current.Command,
+		"unit":           current.Unit,
+		"command":        current.Command,
+		"startupCommand": current.StartupCommand,
+		"registered":     req.Registered,
 	})
 	result, err := m.units.Start(ctx, StartRequest{
 		ID:             current.ID,
@@ -1753,13 +1792,16 @@ func (m *Manager) loadRecords(ctx context.Context) map[string]Exec {
 	return out
 }
 
-// hydrateMetadata restores an exec's metadata from its durable record when a
-// shim runtime write dropped it. The record is immutable, so it is safe to
-// treat as authoritative.
-func hydrateMetadata(exec, record Exec) Exec {
+// hydrateFromRecord restores what only an exec's durable record holds: its
+// metadata, when a shim runtime write dropped it (the record is immutable, so
+// it is safe to treat as authoritative), and its registered restart command,
+// which the runtime file never carries.
+func hydrateFromRecord(exec, record Exec) Exec {
 	if len(exec.Metadata) == 0 && len(record.Metadata) > 0 {
 		exec.Metadata = cloneMap(record.Metadata)
 	}
+	exec.RestartCommand = append([]string(nil), record.RestartCommand...)
+	exec.RestartCommandScope = record.RestartCommandScope
 	return exec
 }
 
@@ -1802,6 +1844,10 @@ func runtimeFileState(exec Exec) Exec {
 	exec.ScreenChangedAt = nil
 	exec.ProgramStatus = nil
 	exec.LastAccessedAt = nil
+	// Not live, but not the run's either: the store holds it, and a copy here
+	// would go stale at the next registration.
+	exec.RestartCommand = nil
+	exec.RestartCommandScope = ""
 	return exec
 }
 
@@ -1872,6 +1918,7 @@ func cloneExec(in Exec) Exec {
 	out.StartupCommand = append([]string{}, in.StartupCommand...)
 	out.Env = cloneMap(in.Env)
 	out.Metadata = cloneMap(in.Metadata)
+	out.RestartCommand = append([]string(nil), in.RestartCommand...)
 	out.SocketPath = in.SocketPath
 	out.User = in.User.Clone()
 	return out
