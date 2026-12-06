@@ -148,6 +148,7 @@ COPY pkg/layout ./pkg/layout
 COPY pkg/platform ./pkg/platform
 COPY pkg/poolassets ./pkg/poolassets
 COPY pkg/poolauth ./pkg/poolauth
+COPY pkg/poolhealth ./pkg/poolhealth
 COPY pkg/pooloutbound ./pkg/pooloutbound
 COPY pkg/pprofserve ./pkg/pprofserve
 COPY pkg/requestprogress ./pkg/requestprogress

@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -44,25 +45,32 @@ func TestPoolWithoutAStatusReportIsUnknown(t *testing.T) {
 	}
 }
 
-// A pool's host failure is read from its agent's `host` condition, and only a
-// failed one is a failure: a ready host, an agent from before the check, and
-// conditions that do not parse are none.
+// A pool's host failure is read from its agent's typed `host` health
+// condition (ADR 26-11-26-003), and only a failed one is a failure: an ok
+// host, a low disk (a hold, not a failure), and an agent from before the
+// check are none. The display conditions are never read for it.
 func TestPoolHostFailureIsTheAgentsFailedHostCondition(t *testing.T) {
 	since := time.Date(2026, 11, 26, 7, 5, 38, 0, time.UTC)
-	pool := model.Pool{Conditions: model.RawJSON(`{"agent":{"status":"ready"},"host":{"status":"failed","reason":"read-only file system","since":"2026-11-26T07:05:38Z"}}`)}
+	pool := model.Pool{HealthConditions: []poolhealth.Condition{
+		{Type: poolhealth.TypeDisk, Status: poolhealth.StatusLow, Message: "the pool's disk is nearly full", Since: &since},
+		{Type: poolhealth.TypeHost, Status: poolhealth.StatusFailed, Message: "the pool's host cannot write its disk: read-only file system", Since: &since},
+	}}
 	failure, ok := pool.HostFailure()
-	if !ok || failure.Reason != "read-only file system" || !failure.Since.Equal(since) {
+	if !ok || failure.Reason != "the pool's host cannot write its disk: read-only file system" || !failure.Since.Equal(since) {
 		t.Fatalf("HostFailure() = %+v, %t; want the reported failure since %s", failure, ok, since)
 	}
-	for _, conditions := range []string{
-		``,
-		`{"agent":{"status":"ready"}}`,
-		`{"host":{"status":"ready"}}`,
-		`not json`,
+	for name, conditions := range map[string][]poolhealth.Condition{
+		"none":         nil,
+		"ok host":      {{Type: poolhealth.TypeHost, Status: poolhealth.StatusOK}},
+		"low disk":     {{Type: poolhealth.TypeDisk, Status: poolhealth.StatusLow, Message: "the pool's disk is nearly full", Since: &since}},
+		"no since yet": {{Type: poolhealth.TypeHost, Status: poolhealth.StatusFailed, Message: "x"}},
 	} {
-		pool := model.Pool{Conditions: model.RawJSON(conditions)}
+		pool := model.Pool{
+			HealthConditions: conditions,
+			Conditions:       model.RawJSON(`{"host":{"status":"failed","reason":"display only","since":"2026-11-26T07:05:38Z"}}`),
+		}
 		if failure, ok := pool.HostFailure(); ok {
-			t.Errorf("HostFailure() of %q = %+v, want none", conditions, failure)
+			t.Errorf("HostFailure() of %s = %+v, want none", name, failure)
 		}
 	}
 }

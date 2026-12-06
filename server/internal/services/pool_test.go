@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/platform"
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 	"github.com/discobox-ai/discobox/proxy/egress"
 	"github.com/discobox-ai/discobox/server/internal/auth"
@@ -146,5 +147,37 @@ func TestSandboxAPISendsADiscoboxItsPoolNarrowed(t *testing.T) {
 	}
 	if !out.Pool.Set || strings.Contains(string(encoded), "leak") {
 		t.Fatalf("a discobox's sandbox read carries its pool unnarrowed: %s", encoded)
+	}
+}
+
+// The agent's health conditions are shown only while the pool is ready and
+// in service, as placement reads them (ADR 26-11-26-003 §3–4): stored ones
+// outlive an agent that stopped reporting, and a pool being replaced still
+// holds its last agent's.
+func TestPoolAPIShowsHealthConditionsOnlyWhileReadyAndInService(t *testing.T) {
+	now := time.Now()
+	conditions := []poolhealth.Condition{{Type: poolhealth.TypeDisk, Status: poolhealth.StatusLow, Message: "the pool's disk is nearly full", Since: &now}}
+	pool := &model.Pool{ID: "pool-1", Ready: true, Schedulable: false, HealthConditions: conditions,
+		StatusReportedAt: &now, ResourceLifecycle: model.ResourceLifecycle{DesiredState: model.DesiredStatePresent, State: model.PoolStateActive}}
+	view, err := PoolToAPI(context.Background(), pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.HealthConditions) != 1 || view.HealthConditions[0].Type != poolhealth.TypeDisk ||
+		view.HealthConditions[0].Status != poolhealth.StatusLow || view.HealthConditions[0].Message.Or("") != "the pool's disk is nearly full" {
+		t.Fatalf("ready held pool's conditions = %#v, want the low disk", view.HealthConditions)
+	}
+	pool.SetState(model.PoolStateRegistering)
+	if view, err = PoolToAPI(context.Background(), pool); err != nil || len(view.HealthConditions) != 0 {
+		t.Fatalf("registering pool's conditions = %#v (%v), want none", view.HealthConditions, err)
+	}
+	pool.SetState(model.PoolStateActive)
+	stale := now.Add(-model.PoolHeartbeatTimeout - time.Second)
+	pool.StatusReportedAt = &stale
+	if view, err = PoolToAPI(context.Background(), pool); err != nil || len(view.HealthConditions) != 0 {
+		t.Fatalf("stale pool's conditions = %#v (%v), want none", view.HealthConditions, err)
+	}
+	if len(pool.HealthConditions) != 1 {
+		t.Fatal("projection mutated the agent's observation")
 	}
 }
