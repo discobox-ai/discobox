@@ -18,8 +18,9 @@ import (
 // `shell`, which still runs it, hidden (ADR 26-11-04-204 §1).
 func (a *App) newExecCommand() *cobra.Command {
 	var workdir string
+	var detach bool
 	cmd := &cobra.Command{
-		Use:   "exec [--workdir DIR] [DISCOBOX] [--] [CMD...]",
+		Use:   "exec [--workdir DIR] [-d] [DISCOBOX] [--] [CMD...]",
 		Short: "Run a command in a discobox, or its login shell",
 		Long: `Run a command in a discobox and stream it to this terminal, or open its login
 shell.
@@ -45,17 +46,32 @@ the discobox's PATH once its login profile and the directory's .envrc have
 loaded, so a shell the repository's dev environment provides counts. Otherwise
 it is the discobox user's login shell, from that user's passwd entry.
 
-Stdin is always attached, and a PTY is allocated only when this terminal is one,
+Stdin is attached, and a PTY is allocated only when this terminal is one,
 so piping and redirecting behave like a local command. Signals are forwarded to
 the remote process, and exec exits with its exit code. If an interrupt stops
 getting through — the discobox or the server has gone quiet — Ctrl-C again says
-so, and one more quits exec and leaves the command where it is.`,
+so, and one more quits exec and leaves the command where it is.
+
+Everything a command starts ends with it. A process it leaves running in the
+background — "cmd &", nohup — is stopped about a minute after the command
+returns, and setsid or a daemon that forks is no way to keep one either. To
+leave a server or any other long-running process up, run it with --detach (-d)
+instead, in the foreground of its own command:
+
+  discobox exec -d mybox -- python server.py
+
+not "discobox exec mybox -- sh -c 'nohup python server.py &'". A detached exec
+takes no stdin and has no terminal; exec prints its ID and returns, and it
+keeps running until its command exits or the discobox stops. Its output is
+"discobox admin exec logs DISCOBOX EXEC_ID", and its pid in the discobox is in
+"discobox admin exec ls DISCOBOX".`,
 		Example: `  discobox exec
   discobox exec mybox
   discobox exec mybox -- go test ./...
   discobox exec sbx_01hq ls -la
   discobox exec -- git log --oneline
-  discobox exec --workdir '~' mybox -- sha256sum big.bin`,
+  discobox exec --workdir '~' mybox -- sha256sum big.bin
+  discobox exec -d mybox -- python server.py --port 8080`,
 		Args:              cobra.ArbitraryArgs,
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -64,16 +80,25 @@ so, and one more quits exec and leaves the command where it is.`,
 			if err != nil {
 				return err
 			}
+			// -d starts the command as an exec of its own and leaves it running
+			// with nothing attached: the supported way to leave a process up,
+			// since an exec owns everything it started (#1579) and a server a
+			// command backgrounds ends with that command's exec. With nothing
+			// attached there is no stdin to send and no terminal to size, and a
+			// shell would have nobody to type into.
+			if detach && len(cmdArgs) == 0 {
+				return fmt.Errorf("--detach needs a command, as in %s -d DISCOBOX -- COMMAND", cmd.CommandPath())
+			}
 			// A PTY is only correct when every stream this exec touches is one:
 			// allocating one for a pipe would echo input back and dress output in
 			// escape sequences the consumer never asked for.
-			tty := isTerminalStream(cmd.InOrStdin()) && isTerminalStream(cmd.OutOrStdout()) && isTerminalStream(cmd.ErrOrStderr())
+			tty := !detach && isTerminalStream(cmd.InOrStdin()) && isTerminalStream(cmd.OutOrStdout()) && isTerminalStream(cmd.ErrOrStderr())
 			// No command means a shell. Only the sandbox can say which shell its
 			// user has, so the request asks for one rather than naming it, and
 			// says which one this machine's user would rather have — for a
 			// terminal only: a shell reading a script piped into it must be the
 			// one the script was written for, not whatever $SHELL says.
-			opts := sandboxExecCreateOptions{workdir: workdir, interactive: true, tty: tty, shell: len(cmdArgs) == 0}
+			opts := sandboxExecCreateOptions{workdir: workdir, interactive: !detach, tty: tty, shell: len(cmdArgs) == 0}
 			if opts.shell && tty {
 				opts.env = preferredShellEnv()
 			}
@@ -95,6 +120,22 @@ so, and one more quits exec and leaves the command where it is.`,
 			if err != nil {
 				return err
 			}
+			if detach {
+				// The exec's ID goes to stdout, so a script can keep it, and what
+				// to do with it to stderr. The discobox wrote the ID, so it is
+				// escaped like any text from there.
+				exec, err = a.startSandboxExec(cmd.Context(), projectID, sandboxID, exec.ID)
+				if err != nil {
+					return err
+				}
+				if a.output == "json" {
+					return writeTerminalSafeJSON(cmd.OutOrStdout(), exec)
+				}
+				id := terminalSafe(exec.ID)
+				fmt.Fprintln(cmd.OutOrStdout(), id)
+				fmt.Fprintf(cmd.ErrOrStderr(), "Started detached; it runs until its command exits. Output: %s admin exec logs %s %s\n", cmd.Root().Name(), sandboxID, id)
+				return nil
+			}
 			if err := a.attachSandboxExec(cmd.Context(), projectID, sandboxID, exec.ID, true, tty, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()); err != nil {
 				return err
 			}
@@ -103,6 +144,7 @@ so, and one more quits exec and leaves the command where it is.`,
 	}
 	cmd.Flags().SetInterspersed(false)
 	cmd.Flags().StringVar(&workdir, "workdir", "", "Directory inside the discobox to start in, instead of its source directory; quote a leading ~ so it means the discobox user's home")
+	cmd.Flags().BoolVarP(&detach, "detach", "d", false, "Start the command, print its exec ID and return, leaving it running until it exits; the way to keep a server up")
 	return cmd
 }
 

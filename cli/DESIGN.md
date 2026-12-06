@@ -1256,13 +1256,20 @@ configurable form (workdir, env, user, detach, explicit `-i`/`-t`). Both drive
 the same exec create/attach/status sequence. Exec requests `wait=ready` on
 create, since it cannot reach the waiting attach until an exec exists. Raw
 `admin exec create` keeps the immediate API answer. The root form has no `-it`: stdin
-is always attached, and a PTY is requested only when stdin, stdout, and stderr
+is attached, and a PTY is requested only when stdin, stdout, and stderr
 are all terminals, so pipes and redirects behave like a local command. The attach
 session writes stdout frames to stdout and stderr frames to stderr, with no
 special case for the PTY: a TTY exec merges at the PTY and simply never sends a
 stderr frame, which the client neither detects nor needs to.
+`-d`/`--detach` creates and starts the command (in `--workdir` when given, as
+an attached one is) and prints its exec ID, attaching nothing (no stdin, no
+PTY, no shell): an exec owns
+everything it started, so a process backgrounded by an attached command ends
+with that exec (#1579, [`sandbox-agent`](../sandbox-agent/DESIGN.md)), and a
+command of its own, detached, is the way to leave a server running. Its help
+says so, because `nohup cmd &` is the first thing a person or an agent tries.
 
-`discobox exec [--workdir DIR] [DISCOBOX] [--] [CMD...]` and the tool and exec-create
+`discobox exec [--workdir DIR] [-d] [DISCOBOX] [--] [CMD...]` and the tool and exec-create
 commands read the first positional as DISCOBOX and the remaining words as the
 command through `splitTargetCommand`. An optional `--` immediately after
 DISCOBOX separates it explicitly; a leading `--` omits DISCOBOX and selects

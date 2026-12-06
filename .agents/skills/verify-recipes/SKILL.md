@@ -755,8 +755,9 @@ opened. Notes:
   first (`could not set log level`), so compare old and new by the probe's
   count, not by the client's log. iroh's own tracing also lands in the
   console's pane, not on the redirected stderr.
-- A process started by `discobox exec` dies with the exec: start a box-side
-  helper with `setsid -f`, and check it with a second exec.
+- A process started by `discobox exec` dies with the exec, `setsid` or not:
+  start a box-side helper as an exec of its own with `discobox exec -d`, and
+  check it with a second exec.
 - `pgrep -f <cli path>` also matches your own tool shell, and a `kill` of
   that kills the shell (exit 144): use `pgrep -x`.
 
@@ -1262,8 +1263,9 @@ exit status comes back as the client's (`d exec $id -- sh -c 'exit 7'; echo $?`)
 - A probe you run with `d exec` is itself the newest exec; pick the file by
   its `command`, not by `ls -t`.
 - The dev server restarts whenever the image watcher finishes an image, which
-  drops every `d exec` in flight. Run an in-box loop detached (`nohup sh
-  script > /root/log &`) and read its log afterwards.
+  drops every `d exec` in flight. Run an in-box loop as an exec of its own
+  (`d exec -d <box> -- sh -c 'sh script > /root/log 2>&1'`) and read its log
+  afterwards; a `nohup … &` ends with the exec that started it.
 
 # Verifying sleep and wake (autostop, discobox-power, the power reconcile)
 
