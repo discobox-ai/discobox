@@ -374,7 +374,10 @@ from attach to every action).
   host whose container is being replaced or whose healthcheck has not passed,
   a host it cannot find, and a VM still booting,
   which the row cannot see because it reads ready until the agent is noticed
-  gone. The service answers both with 409. The host refusal carries its own
+  gone. The service answers both with 409, begun with the same words
+  (`poolNotReachableRefusal`, "sandbox pool is not reachable"), which a
+  client that waits out a pool (`discobox wait`, ADR 26-12-02-200 §6) matches
+  since the pool may read ready. The host refusal carries its own
   recovery ceiling (`sandboxPoolHostWaitCeiling`), except for an eligible initial
   bootstrap governed by durable work evidence, because the stall budget cannot bound
   it: a failed acquire marks the pool for reconcile, and every reconcile stamps

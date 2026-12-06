@@ -386,7 +386,7 @@ func (p *hostComingUpProvider) ReconcilePool(context.Context, sandbox.PoolManage
 	return fmt.Errorf("%w: container abc health check is starting", sandbox.ErrPoolNotReachable)
 }
 
-func (p *hostComingUpProvider) RepairPool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool, string, func(context.Context) error) error {
+func (p *hostComingUpProvider) RepairPool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool, string, func(context.Context) error, sandbox.HostStopped) error {
 	p.repairs++
 	return nil
 }
@@ -397,7 +397,7 @@ func (stubPoolProvider) ReconcilePool(context.Context, sandbox.PoolManager, *mod
 	return nil
 }
 
-func (stubPoolProvider) RepairPool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool, string, func(context.Context) error) error {
+func (stubPoolProvider) RepairPool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool, string, func(context.Context) error, sandbox.HostStopped) error {
 	return nil
 }
 
@@ -744,7 +744,7 @@ func (p *supersededAtBeginProvider) ReconcilePool(ctx context.Context, _ sandbox
 	return err
 }
 
-func (p *supersededAtBeginProvider) RepairPool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool, string, func(context.Context) error) error {
+func (p *supersededAtBeginProvider) RepairPool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool, string, func(context.Context) error, sandbox.HostStopped) error {
 	p.repairs++
 	return nil
 }

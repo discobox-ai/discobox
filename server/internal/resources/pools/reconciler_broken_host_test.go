@@ -20,14 +20,21 @@ type brokenHostProvider struct {
 	stubPoolProvider
 	reconciled error
 	repairs    []string
+	// stoppedFor is, when set, the cause each repair says it stopped the
+	// host for, which it says before begin, as a provider does once it has
+	// stopped the host and before a new one comes up.
+	stoppedFor string
 }
 
 func (p *brokenHostProvider) ReconcilePool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool, func(context.Context) error) error {
 	return p.reconciled
 }
 
-func (p *brokenHostProvider) RepairPool(ctx context.Context, _ sandbox.PoolManager, _ *model.Project, _ *model.SandboxProviderInstance, _ *model.Pool, reason string, begin func(context.Context) error) error {
+func (p *brokenHostProvider) RepairPool(ctx context.Context, _ sandbox.PoolManager, _ *model.Project, _ *model.SandboxProviderInstance, _ *model.Pool, reason string, begin func(context.Context) error, hostStopped sandbox.HostStopped) error {
 	p.repairs = append(p.repairs, reason)
+	if p.stoppedFor != "" {
+		hostStopped(ctx, p.stoppedFor)
+	}
 	return begin(ctx)
 }
 
@@ -278,5 +285,76 @@ func TestSettlingAnOfflinePoolKeepsWhenItWentOffline(t *testing.T) {
 	pool := getBrokenHostPool(t, appStore)
 	if pool.State != model.PoolStateOffline || !pool.StateChangedAt.Equal(wentOffline) {
 		t.Fatalf("state %q changed at %s, want offline since %s", pool.State, pool.StateChangedAt, wentOffline)
+	}
+}
+
+// A repair that stopped the pool's host is recorded on the pool, with the
+// reconciler's reason and the provider's cause, and on each of its boxes that
+// was up when it began; a box already stopped is not one it stopped
+// (ADR 26-12-02-200 §§2–3). A repair that stopped nothing records nothing.
+func TestReconcileRecordsARepairThatStoppedThePoolsBoxes(t *testing.T) {
+	for _, stopped := range []bool{true, false} {
+		t.Run(fmt.Sprintf("stopped=%t", stopped), func(t *testing.T) {
+			ctx := context.Background()
+			runtime := &brokenHostProvider{reconciled: errUnresponsiveHost}
+			if stopped {
+				runtime.stoppedFor = "the pool's VM did not answer: its Docker daemon did not answer within 15s"
+			}
+			appStore, reconciler, id := brokenHostPool(t, runtime, time.Now().Add(-time.Hour), nil)
+			for i, state := range []string{model.SandboxRuntimeStateRunning, model.SandboxRuntimeStateStopped} {
+				row := &model.Sandbox{ID: fmt.Sprintf("sandbox-%d", i), ProjectID: "project-1", PoolID: "pool-1", CreatedByUserID: "user-1", Name: fmt.Sprintf("box-%d", i)}
+				row.DesiredState = model.DesiredStatePresent
+				if err := appStore.CreateSandbox(ctx, row); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := appStore.ApplySandboxStateReports(ctx, store.SandboxStateReportBatch{
+					PoolID: "pool-1", BootID: "boot-1", Sequence: int64(i + 1), ReportedAt: time.Now().UTC().Add(-time.Hour),
+					Reports: []store.SandboxStateReport{{SandboxID: row.ID, State: state}},
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := time.Now().UTC()
+
+			if _, err := reconciler.Reconcile(ctx, id); err != nil {
+				t.Fatalf("reconcile: %v", err)
+			}
+			if len(runtime.repairs) != 1 {
+				t.Fatalf("repairs = %q, want one", runtime.repairs)
+			}
+			restart := getBrokenHostPool(t, appStore).LastRestart
+			running, err := appStore.GetSandbox(ctx, "project-1", "sandbox-0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			idle, err := appStore.GetSandbox(ctx, "project-1", "sandbox-1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !stopped {
+				if restart != nil || running.PoolRestart != nil {
+					t.Fatalf("a repair that stopped no box recorded %+v and %+v", restart, running.PoolRestart)
+				}
+				return
+			}
+			if restart == nil {
+				t.Fatal("the pool records no restart")
+			}
+			if restart.At.Before(before.Add(-time.Second)) || !strings.HasPrefix(restart.Reason, "pool agent has not reported since") ||
+				!strings.HasSuffix(restart.Reason, "; "+runtime.stoppedFor) {
+				t.Fatalf("restart = %+v, want the repair's moment and its reason then the provider's cause", restart)
+			}
+			if len(restart.SandboxIDs) != 1 || restart.SandboxIDs[0] != "sandbox-0" {
+				t.Fatalf("restart stopped %v, want the running box alone", restart.SandboxIDs)
+			}
+			// A box is told the provider's cause alone, not the pool's
+			// failure text, which a box is not sent.
+			if running.PoolRestart == nil || !running.PoolRestart.At.Equal(restart.At) || running.PoolRestart.Reason != runtime.stoppedFor {
+				t.Fatalf("running box records %+v, want the restart's time and the provider's cause", running.PoolRestart)
+			}
+			if idle.PoolRestart != nil {
+				t.Fatalf("a box already stopped records %+v", idle.PoolRestart)
+			}
+		})
 	}
 }

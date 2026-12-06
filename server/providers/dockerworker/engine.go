@@ -356,7 +356,11 @@ func (e *Engine) EnsurePool(ctx context.Context, _ *model.Project, provider *mod
 	return e.recordPoolRuntime(pool, vmInfo, inst, box, started)
 }
 
-func (e *Engine) RepairPool(ctx context.Context, _ *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, maker poolruntime.PoolMaker, _ string, begin func(context.Context) error) (resultErr error) {
+// RepairPool replaces the pool's box, and its VM too when the VM is missing or
+// unhealthy. The pool's boxes are containers in that VM, so replacing it stops
+// them all: the repair says so, and why, as soon as it has stopped the VM
+// (ADR 26-12-02-200 §1).
+func (e *Engine) RepairPool(ctx context.Context, _ *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, maker poolruntime.PoolMaker, _ string, begin func(context.Context) error, hostStopped sandbox.HostStopped) (resultErr error) {
 	defer func() { resultErr = pool.Outbound.RedactError(resultErr) }()
 	previousOutboundRevision := pool.OutboundAppliedRevision
 	// Replace the VM only when it is missing or unhealthy, which includes a VM
@@ -366,7 +370,14 @@ func (e *Engine) RepairPool(ctx context.Context, _ *model.Project, provider *mod
 	if err != nil && !errors.Is(err, sandbox.ErrNotFound) {
 		return err
 	}
-	replaceVM := vmInfo == nil || vmInfo.Status != sandbox.StatusRunning
+	var cause string
+	switch {
+	case vmInfo == nil:
+		cause = "the pool's VM was gone"
+	case vmInfo.Status != sandbox.StatusRunning:
+		cause = fmt.Sprintf("the pool's VM was %s", vmInfo.Status)
+	}
+	replaceVM := cause != ""
 	if !replaceVM && vmInfo.HostedHere {
 		// Running is the hypervisor's word, and it says nothing about the guest.
 		// A guest whose storage never mounted runs without Docker, and one wedged
@@ -384,6 +395,7 @@ func (e *Engine) RepairPool(ctx context.Context, _ *model.Project, provider *mod
 		if answerErr != nil {
 			slog.WarnContext(ctx, "restarting pool VM whose Docker daemon does not answer",
 				"pool_id", pool.ID, "error", answerErr)
+			cause = fmt.Sprintf("the pool's VM did not answer: its Docker daemon did not answer within %s", dockerAnswerWait)
 			replaceVM = true
 		} else {
 			lease.Release()
@@ -397,6 +409,10 @@ func (e *Engine) RepairPool(ctx context.Context, _ *model.Project, provider *mod
 		if err := e.driver.StopVM(ctx, pool.ID); err != nil && !errors.Is(err, sandbox.ErrNotFound) {
 			return err
 		}
+		// From here the boxes are stopped, whatever the rest of the repair
+		// does. Said before the new VM starts, so it is recorded before its
+		// agent can report a box.
+		hostStopped(ctx, cause)
 		steps.Step(ctx, "stopped the pool's VM to replace it")
 	}
 	vmCtx, releaseVM := e.cfg.ProgressReporter.Hold(ctx, pool.ID, sandbox.PoolPhaseStartingVM)

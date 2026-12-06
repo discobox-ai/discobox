@@ -71,7 +71,7 @@ func TestAnEventSaysWhyADiscoboxPoweredItselfDown(t *testing.T) {
 // The console's row carries why the box powered itself down.
 func TestTheConsoleRowCarriesWhyADiscoboxPoweredItselfDown(t *testing.T) {
 	row := toTUISandbox(poweredDownSandbox(apiclientgen.SandboxRuntimeDisplayStateStopped, apiclientgen.SandboxPowerDownReasonIdle), "")
-	if row.State != tui.StateStopped || !strings.Contains(row.PowerDown, "idle") {
-		t.Fatalf("row = %s %q, want stopped and why", row.State, row.PowerDown)
+	if row.State != tui.StateStopped || !strings.Contains(row.Down, "idle") {
+		t.Fatalf("row = %s %q, want stopped and why", row.State, row.Down)
 	}
 }

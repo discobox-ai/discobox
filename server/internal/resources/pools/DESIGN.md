@@ -445,6 +445,7 @@ field its owner saves by more than one path names each:
 | `ProvisionProgress`, `ProvisionProgressAt` | provider driver | `ControlPlane.ReportPoolProvisionProgress` |
 | `State`, `ErrorMessage`, `ObservedGeneration`, `ReconciledAt` | reconciler | `PoolReconciler`, and nothing else |
 | `RuntimeState`, `HostCredential`, `PoolMachineSize` | runtime provider, within its reconcile pass | the provider sets them on the pool (`HostCredential` when it places a credential of its own on the pool's host: a disco-vm driver's key or sentinel; `PoolMachineSize` when it makes or adopts a disco-vm pool machine); `PoolReconciler` persists them as the pass settles, and `ControlPlane.RecordPoolHost` mid-pass, ungated by generation, where the host's agent may ask for what they name before then (a placed key), or the pass may end waiting on a machine it just made |
+| `LastRestart`, and each stopped box's `PoolRestart` | reconciler, after a repair that stopped the boxes | `Store.RecordPoolRestart`, a narrow write; `UpdatePoolWithGeneration` and the intent writer leave the column out, and a box's record is cleared only by the state report that sees it running (ADR 26-12-02-200 §§2–3) |
 
 Health answers "can this host take work right now"; `State`/`ErrorMessage` are
 the reconciler's verdict on whether the runtime converged, and
@@ -536,6 +537,32 @@ restart doesn't mend are at least one bound apart. That is why a settle
 sets the derived state once (`offline` straight away, never `active` and
 then `offline`), and leaves `StateChangedAt` alone while a pool stays
 offline.
+
+## A repair that stops the boxes is recorded
+
+Every repair goes through `PoolReconciler.repairPool`
+([ADR 26-12-02-200](../../../../docs/adr/26-12-02-200-a-pool-restart-that-stops-boxes-is-recorded-and-each-box-says-why-it-stopped.md)).
+`repairPool` hands `RepairPool` a `sandbox.HostStopped`, which the provider
+calls with its cause the moment it has stopped the host the boxes run in (a
+pool VM it replaces), before it starts a new one. That call records the
+restart with `Store.RecordPoolRestart`, whatever the repair then does, and
+before the new host's agent can report a box stopped, so no box reads
+stopped by a restart without saying so:
+
+- the pool's `lastRestart`: when the repair began, the reconciler's reason
+  then the provider's cause, and the boxes it stopped;
+- each of those boxes' `poolRestart`: the same `at`, and the provider's
+  cause alone as its `reason`, since every box with the API enabled reads
+  it. It is served, and carried by its events, only while the box is down
+  (`Sandbox.CurrentPoolRestart`).
+
+The boxes it stopped are the pool's rows whose `runtimeState` read up
+(`starting`, `running`, `stopping`, `suspended`) before the repair began
+(`ListSandboxIDsUpOnPool`). They are read first because a box the restart
+stopped reads stopped, or running again after a use, once the new agent
+reports. A record that cannot be written is logged: failing the pass would
+repair the pool again. Nothing starts the boxes (ADR 0017 §13); they start
+on use, as any stopped box does.
 
 ## Initial bootstrap waits
 

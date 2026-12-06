@@ -4714,8 +4714,9 @@ primary terminal's window title, so a new title is a line too.
 A discobox that powered itself down says why after its power, in the server's
 words as power= is: why=idle when it was idle for its pool's idle timeout,
 why=sleep when an agent in it went to sleep, why=exit when its primary
-terminal's shell exited. A discobox stopped by a person, or one that went
-down any other way, a crash among them, has none.
+terminal's shell exited. One a restart of its pool's VM stopped says
+why=pool-restart until it runs again. A discobox stopped by a person, or one
+that went down any other way, a crash among them, has none.
 
 It begins with each discobox's state now, then follows. A dropped connection is
 resumed where it left off: no event is printed twice and none is skipped. When
@@ -4839,7 +4840,9 @@ STATE says why a discobox that powered itself down is down: "stopped (idle)"
 is one that was idle for its pool's idle timeout, "paused (asleep)" or
 "stopped (asleep)" one an agent in it put to sleep, and "stopped (shell
 exited)" one whose primary terminal's shell exited. A plain "stopped" was
-stopped by a person, or went down any other way, a crash among them.
+stopped by a person, or went down any other way, a crash among them. One
+stopped because its pool's VM stopped answering and was restarted says so in
+ERROR, with when and why, until it runs again; nothing starts it but using it.
 
 A discobox is idle while nothing is using it: its screen not changing, no
 client attached, and no keepalive lease taken inside it ("discobox-power
@@ -6928,6 +6931,8 @@ point a later --after resumes from.
 
 A discobox still starting is waited on until it runs, within --for, and one
 whose start fails ends the wait with why. wait never starts a stopped one.
+A pool that cannot be reached for a while, as while its VM is restarted, is
+waited out within --for; if the restart stops the discobox, wait says so.
 ~~~~
 
 ```text

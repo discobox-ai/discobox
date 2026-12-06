@@ -114,8 +114,10 @@ type RuntimeProvider interface {
 	// succeed: the reconciler closes scheduling before preload.
 	EnsurePool(ctx context.Context, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, maker PoolMaker, begin func(context.Context) error) error
 	// RepairPool replaces an unhealthy pool runtime in place, preserving pool
-	// identity and pool-local state, and enrolls its box again.
-	RepairPool(ctx context.Context, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, maker PoolMaker, reason string, begin func(context.Context) error) error
+	// identity and pool-local state, and enrolls its box again. It calls
+	// hostStopped as soon as it has stopped the host the pool's boxes run in
+	// (sandbox.HostStopped), and never when it does not.
+	RepairPool(ctx context.Context, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, maker PoolMaker, reason string, begin func(context.Context) error, hostStopped sandbox.HostStopped) error
 	RemovePool(ctx context.Context, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool) error
 	// AcquirePoolAgentClient returns an HTTP client lease that reaches the pool
 	// agent API for the pool.
@@ -413,7 +415,7 @@ func syncWithRetry(ctx context.Context, attempt func(context.Context) error) (in
 	return attempts, err
 }
 
-func (p *Provider) RepairPool(ctx context.Context, manager sandbox.PoolManager, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, reason string, begin func(context.Context) error) error {
+func (p *Provider) RepairPool(ctx context.Context, manager sandbox.PoolManager, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, reason string, begin func(context.Context) error, hostStopped sandbox.HostStopped) error {
 	if manager == nil {
 		return fmt.Errorf("pool manager is required")
 	}
@@ -422,7 +424,7 @@ func (p *Provider) RepairPool(ctx context.Context, manager sandbox.PoolManager, 
 		return err
 	}
 	p.holdChannel(pool)
-	return p.runtimeProvider.RepairPool(ctx, project, provider, pool, maker, reason, begin)
+	return p.runtimeProvider.RepairPool(ctx, project, provider, pool, maker, reason, begin, hostStopped)
 }
 
 // holdChannel has the pool's control-plane channel held open, when this
