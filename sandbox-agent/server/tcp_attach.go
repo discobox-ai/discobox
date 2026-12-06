@@ -3,22 +3,26 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
 
 	sandboxapi "github.com/discobox-ai/discobox/api/sandboxgen"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
+	"github.com/discobox-ai/discobox/sandbox-agent/execs"
 )
 
-// tcpDialTimeout bounds how long attachTCPTunnelHTTP waits to connect before
+// streamDialTimeout bounds how long a stream attach waits to connect before
 // rejecting the upgrade, so a caller gets a prompt, clean failure instead of a
 // silently-closed websocket.
-const tcpDialTimeout = 10 * time.Second
+const streamDialTimeout = 10 * time.Second
 
 // attachTCPTunnelHTTP serves an SSH direct-tcpip channel's tunnel (ADR 0024
 // §3): dial host:port from inside the sandbox-agent process, which shares the
@@ -39,14 +43,45 @@ func (h *handler) attachTCPTunnelHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	dialCtx, cancel := context.WithTimeout(r.Context(), tcpDialTimeout)
-	defer cancel()
+	dialCtx, cancel := context.WithTimeout(r.Context(), streamDialTimeout)
 	var dialer net.Dialer
-	conn, err := dialer.DialContext(dialCtx, "tcp", net.JoinHostPort(host, portText))
+	address := net.JoinHostPort(host, portText)
+	conn, err := dialer.DialContext(dialCtx, "tcp", address)
+	cancel()
 	if err != nil {
-		// Reject before upgrading, matching what a real sshd does for a
-		// refused -L target: a clean error, not a silently-closed websocket.
-		writeJSON(w, http.StatusBadGateway, sandboxapi.ErrorResponse{Error: "dial " + net.JoinHostPort(host, portText) + ": " + err.Error()})
+		h.attachStream(w, r, nil, fmt.Errorf("dial %s: %w", address, err), "tcp", address)
+		return
+	}
+	h.attachStream(w, r, conn.(*net.TCPConn), nil, "tcp", address)
+}
+
+func (h *handler) attachUnixTunnelHTTP(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Query().Get("path")
+	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
+		writeJSON(w, http.StatusBadRequest, sandboxapi.ErrorResponse{Error: "an absolute Unix socket path is required"})
+		return
+	}
+
+	user, err := h.execs.ResolveUser(execs.CreateRequest{})
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, sandboxapi.ErrorResponse{Error: err.Error()})
+		return
+	}
+	dialCtx, cancel := context.WithTimeout(r.Context(), streamDialTimeout)
+	conn, err := execs.DialUnix(dialCtx, user, path)
+	cancel()
+	h.attachStream(w, r, conn, err, "unix", path)
+}
+
+type streamConn interface {
+	net.Conn
+	CloseWrite() error
+}
+
+func (h *handler) attachStream(w http.ResponseWriter, r *http.Request, conn streamConn, dialErr error, network, address string) {
+	if dialErr != nil {
+		// A failed dial is reported before the websocket upgrade.
+		writeJSON(w, http.StatusBadGateway, sandboxapi.ErrorResponse{Error: dialErr.Error()})
 		return
 	}
 	defer conn.Close()
@@ -59,56 +94,56 @@ func (h *handler) attachTCPTunnelHTTP(w http.ResponseWriter, r *http.Request) {
 	// A tunnel is a client of this sandbox as much as an attached terminal is,
 	// and no shim counts it: hold the idle stop off for as long as it is open
 	// (ADR 0108 §2).
-	release := h.autostop.Hold("tcp tunnel to " + net.JoinHostPort(host, portText))
+	release := h.autostop.Hold(network + " tunnel to " + address)
 	defer release()
 	ctx := r.Context()
 	wsNetConn := websocket.NetConn(ctx, wsConn, websocket.MessageBinary)
 	defer wsNetConn.Close()
 
-	pumpTCPToFrames(conn, wsNetConn)
+	pumpStreamToFrames(conn, wsNetConn)
 }
 
-// pumpTCPToFrames blocks until both sides are done. The websocket side is read
-// in one goroutine (Input/CloseInput -> the TCP conn) while this goroutine
-// reads the TCP conn and writes Stdout frames.
+// pumpStreamToFrames blocks until both sides are done. The websocket side is read
+// in one goroutine (Input/CloseInput -> the target) while this goroutine
+// reads the target and writes Stdout frames.
 //
-// Each direction ends on its own. A TCP conn read EOF means the target is done
+// Each direction ends on its own. A target read EOF means the target is done
 // sending and says so with CloseOutput, the mirror of the CloseInput the client
 // sends when it is done sending; the tunnel closes when the *websocket* side
 // ends, because until then the client may still be sending data the target can
 // still receive. Ending the whole tunnel on the target's EOF — which is what
 // this did — cuts off exactly that.
-func pumpTCPToFrames(tcpConn net.Conn, wsConn net.Conn) {
+func pumpStreamToFrames(target streamConn, wsConn net.Conn) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer target.Close()
 		for {
 			f, err := frame.Read(wsConn)
 			if err != nil {
-				_ = tcpConn.Close()
 				return
 			}
 			switch f.Type {
 			case frame.Input:
-				if _, err := tcpConn.Write(f.Payload); err != nil {
+				if _, err := target.Write(f.Payload); err != nil {
 					return
 				}
 			case frame.CloseInput:
 				// The SSH client is done sending, not done reading: a TCP
 				// half-close, not a full close (ADR 0024 §4's reason for
 				// reusing execstream/frame instead of raw bytes).
-				if cw, ok := tcpConn.(interface{ CloseWrite() error }); ok {
-					_ = cw.CloseWrite()
-				}
+				_ = target.CloseWrite()
 			}
 		}
 	}()
 
 	buf := make([]byte, 32*1024)
 	for {
-		n, err := tcpConn.Read(buf)
+		n, err := target.Read(buf)
 		if n > 0 {
 			if werr := frame.Write(wsConn, frame.Stdout, buf[:n]); werr != nil {
+				_ = wsConn.Close()
+				_ = target.Close()
 				break
 			}
 		}

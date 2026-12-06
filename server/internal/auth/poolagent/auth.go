@@ -39,6 +39,8 @@ const (
 	// dialing an arbitrary host:port from inside the sandbox's own network
 	// namespace, distinct from ScopeSandboxHTTP's container-IP-only reach.
 	ScopeTCPConnect = "tcp:connect"
+	// ScopeUnixConnect gates SSH stream-local forwarding.
+	ScopeUnixConnect = "unix:connect"
 	// ScopeUDPConnect gates the UDP tunnel endpoint, the same reach as
 	// ScopeTCPConnect for datagrams (ADR 0109 §4).
 	ScopeUDPConnect = "udp:connect"

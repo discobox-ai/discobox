@@ -1,7 +1,7 @@
 // Package sshd is the SSH control-plane ingress ADR 0024 describes, reached
 // only through the /ssh/connect websocket route (ADR 0057) — there is no TCP
 // listener. It maps SSH session channels onto the existing exec primitive
-// and, for direct-tcpip, a sandbox-agent TCP dial endpoint. It authenticates independently of internal/auth's HTTP
+// and, for direct-tcpip, a sandbox-agent stream dial endpoint. It authenticates independently of internal/auth's HTTP
 // Authentication/Authorization chain — see DESIGN.md — and, once a
 // connection is authenticated, drives services.SandboxService exactly the
 // way an HTTP caller would.
@@ -130,6 +130,8 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 			go s.handleSessionChannel(connCtx, newChannel, projectID, sandboxID)
 		case "direct-tcpip":
 			go s.handleDirectTCPIPChannel(connCtx, newChannel, projectID, sandboxID)
+		case "direct-streamlocal@openssh.com":
+			go s.handleDirectStreamLocalChannel(connCtx, newChannel, projectID, sandboxID)
 		default:
 			_ = newChannel.Reject(ssh.UnknownChannelType, fmt.Sprintf("unsupported channel type %q", newChannel.ChannelType()))
 		}
@@ -206,6 +208,6 @@ func principalFromPermissions(perms *ssh.Permissions, defaultUserID string) (pri
 	return auth.Principal{
 		Type:   auth.PrincipalTypeUser,
 		UserID: userID,
-		Scopes: []string{poolagentauth.ScopeExecRead, poolagentauth.ScopeExecWrite, poolagentauth.ScopeTCPConnect},
+		Scopes: []string{poolagentauth.ScopeExecRead, poolagentauth.ScopeExecWrite, poolagentauth.ScopeTCPConnect, poolagentauth.ScopeUnixConnect},
 	}, projectID, sandboxID
 }

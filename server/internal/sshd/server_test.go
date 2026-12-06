@@ -295,7 +295,7 @@ func TestHandshakeProjectKeyGetsScopedBundle(t *testing.T) {
 	if call.principal.UserID != "user_enrolled" {
 		t.Fatalf("UserID = %q, want the enrolling user", call.principal.UserID)
 	}
-	wantScopes := map[string]bool{"exec:read": true, "exec:write": true, "tcp:connect": true}
+	wantScopes := map[string]bool{"exec:read": true, "exec:write": true, "tcp:connect": true, "unix:connect": true}
 	if len(call.principal.Scopes) != len(wantScopes) {
 		t.Fatalf("scopes = %v, want exactly %v", call.principal.Scopes, wantScopes)
 	}

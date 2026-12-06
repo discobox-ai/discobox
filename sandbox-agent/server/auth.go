@@ -40,6 +40,8 @@ const (
 	ScopeInventoryRead = "inventory:read"
 	// ScopeTCPConnect gates the direct-tcpip tunnel endpoint (ADR 0024 §3).
 	ScopeTCPConnect = "tcp:connect"
+	// ScopeUnixConnect gates SSH stream-local forwarding.
+	ScopeUnixConnect = "unix:connect"
 	// ScopeUDPConnect gates the UDP tunnel endpoint, its datagram twin
 	// (ADR 0109 §4).
 	ScopeUDPConnect = "udp:connect"
@@ -104,6 +106,10 @@ func (c SignedTokenClaims) HasScope(scope string) bool {
 			}
 		case "tcp:*":
 			if strings.HasPrefix(scope, "tcp:") {
+				return true
+			}
+		case "unix:*":
+			if strings.HasPrefix(scope, "unix:") {
 				return true
 			}
 		case "udp:*":
@@ -472,6 +478,9 @@ func requiredRequestScope(r *http.Request) string {
 	// serve must not be the one that needs no token scope at all.
 	if strings.HasSuffix(r.URL.Path, "/runtime-config") {
 		return ScopeRuntimeConfig
+	}
+	if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/unix/attach") {
+		return ScopeUnixConnect
 	}
 	if strings.Contains(r.URL.Path, "/tcp/attach") {
 		if r.Method == http.MethodGet {

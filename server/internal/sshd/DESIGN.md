@@ -2,8 +2,8 @@
 
 `internal/sshd` is the SSH control-plane ingress ADR 0024 describes: a real
 SSH server (`golang.org/x/crypto/ssh`) that maps SSH session channels onto the
-existing exec primitive and serves `direct-tcpip` through the sandbox-agent's
-`/tcp/attach` endpoint. The sandbox runs no `sshd` — every SSH primitive here
+existing exec primitive. It routes TCP and Unix socket forwarding through
+the sandbox agent's stream attach endpoints. The sandbox runs no `sshd` — every SSH primitive here
 is translated into the same `execs` primitive and `pkg/execstream/frame` codec the
 CLI already drives.
 
@@ -29,7 +29,7 @@ builds an `auth.Principal` directly from the callback's grant
 `context.Context` via `auth.WithPrincipal`, then calls
 `services.SandboxService.AcquireSandboxHTTPClient` — the exact same choke
 point `internal/server`'s hand-wired HTTP proxies call — for every
-session-channel attach and every `direct-tcpip` dial. This is what makes ADR
+session-channel attach and every forwarded stream dial. This is what makes ADR
 0024's "does not skip authorization" true without new authorization logic:
 the scope check inside `AcquireSandboxHTTPClient` cannot tell an SSH-derived
 principal from an HTTP one.
@@ -43,7 +43,7 @@ principal from an HTTP one.
   `Scopes: [auth.ScopeAll]`.
 - Project-scoped `model.SSHKey` rows (`server/internal/resources/sshkeys`) —
   a match authenticates as the enrolling user (`SSHKey.CreatedBy`) with
-  `Scopes: [exec:read, exec:write, tcp:connect]`, valid only for that
+  `Scopes: [exec:read, exec:write, tcp:connect, unix:connect]`, valid only for that
   project's sandboxes.
 
 `publicKeyCallback` resolves the username first (a username that does not
@@ -80,7 +80,8 @@ an unauthenticated connection attempt must not learn what exists.
 ## Connection handling
 
 `handleConn` runs the handshake, builds the principal, and dispatches channels
-by type: `session` and `direct-tcpip` each get a goroutine; any other channel
+by type. Each `session`, `direct-tcpip`, and `direct-streamlocal@openssh.com`
+gets a goroutine. Any other channel
 type is rejected with `UnknownChannelType`. Global requests are handled
 separately (see the last section).
 
@@ -145,7 +146,7 @@ collapses 401/403/404 into one generic message; everything else — a pool
 that is not reachable, a sandbox that is being deleted, an exec that cannot be
 created or started — says what happened, because reporting it as an
 authorization problem sends the reader to look at keys and grants for
-something that is neither. A session and a `direct-tcpip` dial are actions
+something that is neither. A session and a forwarded stream dial are actions
 (ADR 26-10-12-711 §1), so the acquire waits for a sandbox or pool that is still
 coming up, under the stall budget every action shares, and a session to a
 sandbox that failed and lost its container repairs it once. A repair the
@@ -159,7 +160,7 @@ converts a signal death to the shell convention (128+signum), so
 `frame.ExitPayload` never carries a bare signal name to build an
 `exit-signal` message from.
 
-## `direct-tcpip` (ADR 0024 §3–4)
+## Direct stream forwarding (ADR 0024 §3–4)
 
 `tcpip.go`'s `handleDirectTCPIPChannel` unmarshals the RFC 4254 §7.2
 payload, authorizes with `tcp:connect`, and dials the sandbox-agent's
@@ -172,7 +173,12 @@ authorization or dial failure rejects the channel before accepting it
 (`ConnectionFailed`), matching what a real `sshd` does for a refused `-L`
 target.
 
-`pumpDirectTCPIP` ends each direction on its own, because a forwarded
+OpenSSH's `direct-streamlocal@openssh.com` channel carries a socket path.
+It uses the same per-channel authorization and frame pump through
+`/unix/attach?path=`, with its own `unix:connect` scope. The path is resolved
+by the selected sandbox's agent under the default SSH session identity.
+
+`pumpForwardedStream` ends each direction on its own, because a forwarded
 connection's two halves do. `CloseInput` carries the client's EOF to the
 target; `CloseOutput` carries the target's back and becomes `CloseWrite` on the
 SSH channel, leaving the other half open. Only the attach connection ending
@@ -244,7 +250,7 @@ it are not.
 
 ## Auto-start
 
-Inherited for free. Every session-channel attach and `direct-tcpip` dial
+Inherited for free. Every session-channel attach and forwarded stream dial
 goes through `AcquireSandboxHTTPClient` as an action, which has the pool start
 a stopped sandbox before anything is forwarded; the pool-agent's proxy routes
 start it again by the token's mark if it stopped in between (`onUse`,

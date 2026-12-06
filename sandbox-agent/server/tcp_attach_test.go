@@ -5,6 +5,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -73,6 +75,35 @@ func TestAttachTCPTunnelRejectsUnreachableTarget(t *testing.T) {
 	}
 }
 
+func TestAttachUnixTunnelAuthorizationAndPath(t *testing.T) {
+	publicKey, signToken := sandboxAgentTestSigner(t)
+	router, err := NewRouter(testConfig(t, publicKey))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, sandbox, scope, query string
+		status                      int
+	}{
+		{"TCP scope", "sandbox-1", ScopeTCPConnect, "?path=/tmp/service.sock", http.StatusForbidden},
+		{"other sandbox", "sandbox-2", ScopeUnixConnect, "?path=/tmp/service.sock", http.StatusForbidden},
+		{"abstract path", "sandbox-1", ScopeUnixConnect, "?path=@service", http.StatusBadRequest},
+		{"relative path", "sandbox-1", ScopeUnixConnect, "?path=service.sock", http.StatusBadRequest},
+		{"NUL in path", "sandbox-1", ScopeUnixConnect, "?path=/tmp/service.sock%00ignored", http.StatusBadRequest},
+		{"missing socket", "sandbox-1", ScopeUnixConnect, "?path=" + url.QueryEscape(filepath.Join(t.TempDir(), "missing.sock")), http.StatusBadGateway},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/projects/project-1/sandboxes/sandbox-1/unix/attach"+tc.query, nil)
+			req.Header.Set("Authorization", "Bearer "+signToken("project-1", tc.sandbox, "worker-1", tc.scope))
+			resp := httptest.NewRecorder()
+			router.ServeHTTP(resp, req)
+			if resp.Code != tc.status {
+				t.Fatalf("status = %d, want %d: %s", resp.Code, tc.status, resp.Body)
+			}
+		})
+	}
+}
+
 // TestPumpTCPToFramesRoundTrip exercises the frame<->TCP bridging directly:
 // Input frames become writes to the TCP conn, TCP reads become Stdout
 // frames, and CloseInput half-closes the TCP conn (ADR 0024 §4) rather than
@@ -117,7 +148,7 @@ func TestPumpTCPToFramesRoundTrip(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		pumpTCPToFrames(tcpConn, wsSide)
+		pumpStreamToFrames(tcpConn.(*net.TCPConn), wsSide)
 	}()
 
 	// Input -> TCP -> Stdout frame back.
@@ -166,10 +197,25 @@ func readFrameWithTimeout(t *testing.T, conn net.Conn) (frame.Frame, error) {
 // tunnel: the client may still be sending, and used to be cut off when this
 // closed the websocket outright (ADR 0024 §4).
 func TestPumpTCPToFramesHalfClosesOnTargetEOF(t *testing.T) {
-	target, agentSide := net.Pipe()
+	ln, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	target, err := net.DialTCP("tcp", nil, ln.Addr().(*net.TCPAddr))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+	agentSide, err := ln.AcceptTCP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer agentSide.Close()
 	clientSide, wsSide := net.Pipe()
 
-	go pumpTCPToFrames(agentSide, wsSide)
+	defer clientSide.Close()
+	go pumpStreamToFrames(agentSide, wsSide)
 
 	// The target answers and hangs up its own side.
 	go func() {
