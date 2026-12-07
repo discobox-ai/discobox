@@ -1,8 +1,8 @@
 # 26-12-01-697 — `ls` leaves out archived discoboxes unless `--archived` is given
 
-- **Status**: Proposed (would supersede [26-10-10-954](26-10-10-954-ls-lists-every-discobox-and-narrows-by-on-source-and-tag.md)
+- **Status**: Accepted with #1933 (supersedes [26-10-10-954](26-10-10-954-ls-lists-every-discobox-and-narrows-by-on-source-and-tag.md)
   §1's "lists every discobox in the project" for the archived discoboxes, and
-  narrow §3's "a name the listing shows" to the listing `ls --archived`
+  narrows §3's "a name the listing shows" to the listing `ls --archived`
   shows; its filters, §2, and which listing names resolve against, §3, stand)
 - **Date**: 2026-12-01
 - **Issue**: [#1581](https://github.com/discobox-ai/discobox/issues/1581)
