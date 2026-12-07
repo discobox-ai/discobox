@@ -271,3 +271,40 @@ func TestMatchKeepsParametersThatRerouteNothing(t *testing.T) {
 		}
 	}
 }
+
+// A gateway on an IP address matches every spelling of that address: an
+// IPv4 address in IPv6's mapped form is the IPv4 address, which the proxy's
+// dialer connects to, so a sandbox cannot reach the origin around the
+// gateway by writing it so (#1621); so is a global IPv6 address with a zone,
+// which the kernel ignores on any address that is not link-scoped.
+func TestMatchReadsAnIPLiteralAsItsAddress(t *testing.T) {
+	table := NewTable([]Route{
+		Normalize(Route{Name: "v4", Match: "http://192.0.2.1/v1", Target: "https://gateway.example.com/v4"}),
+		Normalize(Route{Name: "v6", Match: "https://[2001:DB8:0::1]/v1", Target: "https://gateway.example.com/v6"}),
+	})
+	for in, want := range map[string]string{
+		"http://192.0.2.1/v1/x":                    "v4",
+		"http://192.0.2.1:80/v1/x":                 "v4",
+		"http://[::ffff:192.0.2.1]/v1/x":           "v4",
+		"http://[::ffff:c000:201]:80/v1/x":         "v4",
+		"http://[0:0:0:0:0:ffff:192.0.2.1]/v1/x":   "v4",
+		"https://[2001:db8::1]/v1/x":               "v6",
+		"https://[2001:0db8:0:0:0:0:0:1]:443/v1/x": "v6",
+		"https://[2001:db8::1%25eth0]/v1/x":        "v6",
+		"http://[::ffff:192.0.2.1]:8080/v1/x":      "",
+		"http://[::192.0.2.1]/v1/x":                "",
+	} {
+		u, err := url.Parse(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		route, _, ok, err := table.Match(u)
+		if err != nil {
+			t.Errorf("%s: %v", in, err)
+			continue
+		}
+		if got := map[bool]string{true: route.Name, false: ""}[ok]; got != want {
+			t.Errorf("%s matched %q, want %q", in, got, want)
+		}
+	}
+}

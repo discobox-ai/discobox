@@ -610,7 +610,8 @@ A route's host is a pattern read by [`secretroute`](../../../../pkg/secretroute)
 (ADR 26-10-27-880 §4, ADR 26-10-27-939): an exact name covers itself alone,
 `*.suffix` the hosts strictly beneath the suffix, and `*` everything. Hosts are
 stored lowercased with no port and no trailing dot (`hostscope.Normalize`), the
-form the proxy reports, so `h.` is matched as h. A route stored before patterns, whose host covered the hosts beneath
+form the proxy reports, so `h.` is matched as h, and an IP literal in its
+canonical form, so `::ffff:192.0.2.1` is matched as 192.0.2.1. A route stored before patterns, whose host covered the hosts beneath
 it, was converted by the upgrade without widening (`database`'s
 `upgradeRouteShapes`).
 

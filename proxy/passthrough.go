@@ -20,6 +20,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/discobox-ai/discobox/pkg/hostscope"
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 	"github.com/discobox-ai/discobox/proxy/internal/audit"
 )
@@ -128,7 +129,7 @@ func (h *httpProxy) servePassthrough(req *http.Request, client net.Conn, entry s
 			versions = append(versions, tls.VersionName(v))
 		}
 		t.record.TLSVersions = strings.Join(versions, ",")
-		t.record.ServerNameMismatch = hello.ServerName != "" && authorityHostname(hello.ServerName) != authorityHostname(authority)
+		t.record.ServerNameMismatch = hello.ServerName != "" && hostscope.Normalize(hello.ServerName) != hostscope.Normalize(authority)
 	}
 	t.record.Phase = audit.TunnelPhaseOpen
 	h.recordTunnel(t, http.StatusOK)
