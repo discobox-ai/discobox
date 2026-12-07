@@ -156,7 +156,7 @@ func TestOIDCWorkloadRoutes(t *testing.T) {
 	}
 	do(http.MethodGet, path+"/"+operatorBox.ID, valid, nil, http.StatusForbidden)
 
-	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 	req.Header.Set("Authorization", "Bearer "+valid)
 	req.Header.Set(discobot.AssertionHeader, "also-asserted")
 	for _, req := range []*http.Request{req, req.WithContext(auth.WithCarrierPool(ctx, "pool-test"))} {
@@ -166,7 +166,7 @@ func TestOIDCWorkloadRoutes(t *testing.T) {
 			t.Fatalf("ambiguous credentials = %d", resp.Code)
 		}
 	}
-	req = httptest.NewRequest(http.MethodGet, path, nil).WithContext(auth.WithCarrierPool(ctx, "pool-test"))
+	req = httptest.NewRequestWithContext(auth.WithCarrierPool(ctx, "pool-test"), http.MethodGet, path, nil)
 	req.Header.Set("Authorization", "Bearer "+valid)
 	resp = httptest.NewRecorder()
 	router.ServeHTTP(resp, req)

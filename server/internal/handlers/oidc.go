@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+
 	api "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/server/internal/services"
 )
