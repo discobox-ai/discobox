@@ -151,10 +151,11 @@ func (r *repository) checkoutSubmodules(ctx context.Context, pool string, spec s
 		}
 		return nil
 	}
-	gitDir, err := r.output(ctx, r.dir, nil, "rev-parse", "--absolute-git-dir")
-	if err != nil {
-		return err
-	}
+	// The materializer put .git directly under r.dir. Use that same path
+	// prefix for both sides of the relative paths in each submodule. Git
+	// resolves symlinked ancestors (such as /var on macOS), so mixing its
+	// absolute Git directory with r.dir can give the wrong number of "..".
+	gitDir := filepath.Join(r.dir, ".git")
 	pass := &submoduleCheckout{repo: r, gitDir: gitDir, delivered: map[string]bool{}, remoteURL: spec.RemoteURLSource}
 	// Only a namespace in the pool's cache is one a client delivers into
 	// (ADR 26-10-10-545 §3); any other origin has nothing to ask about.
