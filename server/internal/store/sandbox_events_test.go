@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
+	"reflect"
 	"testing"
 	"time"
 
@@ -569,14 +571,22 @@ func TestSandboxEventsCarryTagsAndCreator(t *testing.T) {
 	}
 	cursor = events[0].Seq
 
-	// A description is not an event's; a report that changes only it, or
-	// nothing, records nothing.
+	// A description-only edit is visible, and restamping it writes nothing.
 	at = at.Add(time.Second)
 	if err := s.UpdateSandboxMeta(ctx, "project-1", sandbox.ID, sandboxmeta.Meta{Name: "renamed", Description: "d", Tags: map[string]string{"issue": "427"}}, at); err != nil {
 		t.Fatalf("meta: %v", err)
 	}
+	events = sandboxEvents(t, s, cursor)
+	if len(events) != 1 || eventData(t, events[0]).Meta.Description != "d" {
+		t.Fatalf("description change recorded %+v", events)
+	}
+	cursor = events[0].Seq
+	at = at.Add(time.Second)
+	if err := s.UpdateSandboxMeta(ctx, "project-1", sandbox.ID, sandboxmeta.Meta{Name: "renamed", Description: "d", Tags: map[string]string{"issue": "427"}}, at); err != nil {
+		t.Fatal(err)
+	}
 	if got := sandboxEvents(t, s, cursor); len(got) != 0 {
-		t.Fatalf("a description recorded %+v", got)
+		t.Fatalf("restamped meta recorded %+v", got)
 	}
 	// An older report loses, and records nothing.
 	if err := s.UpdateSandboxMeta(ctx, "project-1", sandbox.ID, sandboxmeta.Meta{}, at.Add(-time.Minute)); err != nil {
@@ -590,8 +600,8 @@ func TestSandboxEventsCarryTagsAndCreator(t *testing.T) {
 		t.Fatalf("meta: %v", err)
 	}
 	events = sandboxEvents(t, s, cursor)
-	if len(events) != 1 || eventData(t, events[0]).Tags != nil {
-		t.Fatalf("after clearing tags: %+v, want one event with no tags", events)
+	if len(events) != 1 || eventData(t, events[0]).Tags != nil || eventData(t, events[0]).Meta != nil {
+		t.Fatalf("after clearing meta: %+v, want one event with no meta or tags", events)
 	}
 }
 
@@ -642,7 +652,22 @@ func TestBackfillSandboxEventsUpdatesAStaleLatestEvent(t *testing.T) {
 		UpdateColumn("tags", `{"role":"worker"}`).Error; err != nil {
 		t.Fatalf("raw tags: %v", err)
 	}
-	cursor := sandboxEvents(t, s, 0)[1].Seq
+	history := sandboxEvents(t, s, 0)
+	var historical map[string]any
+	if err := json.Unmarshal(history[0].Data, &historical); err != nil {
+		t.Fatal(err)
+	}
+	delete(historical, "createdAt")
+	delete(historical, "pool")
+	encoded, err := json.Marshal(historical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Write.Model(&model.SandboxEvent{}).Where("seq = ?", history[0].Seq).
+		UpdateColumn("data", model.RawJSON(encoded)).Error; err != nil {
+		t.Fatal(err)
+	}
+	cursor := history[1].Seq
 	for range 2 {
 		if err := store.BackfillSandboxEvents(db.Write); err != nil {
 			t.Fatalf("backfill: %v", err)
@@ -652,8 +677,11 @@ func TestBackfillSandboxEventsUpdatesAStaleLatestEvent(t *testing.T) {
 	if len(events) != 1 || events[0].SandboxID != "sandbox-tagged" || events[0].Type != model.SandboxEventUpdated {
 		t.Fatalf("backfilled %+v, want one sandbox.updated for sandbox-tagged", events)
 	}
-	if data := eventData(t, events[0]); data.Tags["role"] != "worker" {
-		t.Fatalf("backfilled data = %+v, want its tags", data)
+	if data := eventData(t, events[0]); data.Tags["role"] != "worker" || data.CreatedAt == nil || data.Pool == nil {
+		t.Fatalf("backfilled snapshot lacks listing fields: %s", events[0].Data)
+	}
+	if old := sandboxEvents(t, s, 0)[0]; old.Seq != history[0].Seq || eventData(t, old).CreatedAt != nil {
+		t.Fatalf("historical event changed: %s", old.Data)
 	}
 }
 
@@ -964,5 +992,168 @@ func TestSandboxEventsCarryTheLastOutOfMemoryKill(t *testing.T) {
 	events = sandboxEvents(t, s, cursor)
 	if len(events) != 1 || eventData(t, events[0]).OOMKill != nil {
 		t.Fatalf("after a new boot's first status: %+v, want the kill cleared", events)
+	}
+}
+
+func TestSandboxEventListingReferences(t *testing.T) {
+	for engine, open := range wakeStores() {
+		t.Run(engine, func(t *testing.T) {
+			ctx := context.Background()
+			s := open(t)
+			const project = "project-1"
+			createTestPool(t, s, project, "pool-1")
+			harness := &model.HarnessConfig{ID: "config-1", ProjectID: project, Slug: "shell", Name: "Shell"}
+			if err := s.CreateHarnessConfig(ctx, harness); err != nil {
+				t.Fatal(err)
+			}
+
+			localDirectory := "/work/project"
+			remote := "https://demo-token@git.example/project.git"
+			upstreamURL := url.URL{
+				Scheme: "ssh", Host: "git.example", Path: "/project.git",
+				User: url.UserPassword("git", "fixture-"+t.Name()),
+			}
+			upstream := upstreamURL.String()
+			safeRemote := "https://git.example/project.git"
+			safeUpstream := "ssh://git@git.example/project.git"
+			originKey := "host-key"
+			box := &model.Sandbox{
+				ID: "sandbox-1", ProjectID: project, PoolID: "pool-1", CreatedByUserID: "user-1", Name: "alpha",
+				Origin: &model.Origin{HostID: "host", Hostname: "workstation"}, OriginKey: &originKey,
+				SandboxManifest: model.SandboxManifest{
+					HarnessConfigID: &harness.ID,
+					Source:          &model.GitSource{Kind: "git", LocalDirectory: &localDirectory, URL: &remote, UpstreamURL: &upstream},
+				},
+			}
+			box.DesiredState, box.State = model.DesiredStateArchived, model.SandboxStateArchived
+			if err := s.CreateSandbox(ctx, box); err != nil {
+				t.Fatal(err)
+			}
+			list, err := s.ListSandboxes(ctx, project, "", nil, "")
+			if err != nil || len(list) != 1 {
+				t.Fatalf("list = %v, %v", list, err)
+			}
+			events, err := s.ListLatestSandboxEvents(ctx, project, 0)
+			if err != nil || len(events) != 1 {
+				t.Fatalf("replay = %v, %v", events, err)
+			}
+			data := eventData(t, events[0])
+			expectedSource := *list[0].Source
+			expectedSource.URL, expectedSource.UpstreamURL = &safeRemote, &safeUpstream
+			if data.CreatedAt == nil || !data.CreatedAt.Equal(list[0].CreatedAt) ||
+				data.Config == nil || !reflect.DeepEqual(data.Config.Source, &expectedSource) ||
+				!reflect.DeepEqual(data.Origin, list[0].Origin) || !reflect.DeepEqual(data.OriginKey, list[0].OriginKey) ||
+				data.Pool == nil || *data.Pool != (model.SandboxEventPool{ID: "pool-1", Name: "pool-1"}) ||
+				data.HarnessConfig == nil || *data.HarnessConfig != (model.SandboxEventHarness{ID: harness.ID, Name: harness.Name, Slug: harness.Slug}) {
+				t.Fatalf("unexpected replay projection: %s", events[0].Data)
+			}
+
+			cursor := events[0].Seq
+			pool, err := s.GetPool(ctx, project, box.PoolID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			pool.CPUVCPUs++
+			if err := s.UpdatePool(ctx, pool); err != nil {
+				t.Fatal(err)
+			}
+			harness.Bundle = "example.com/test:shell"
+			if err := s.UpdateHarnessConfig(ctx, harness); err != nil {
+				t.Fatal(err)
+			}
+			if events := sandboxEvents(t, s, cursor); len(events) != 0 {
+				t.Fatalf("non-listing writes advanced the stream: %v", events)
+			}
+
+			pool.Name = "New Pool"
+			harness.Name, harness.Slug = "New Shell", "new-shell"
+			if err := s.UpdatePool(ctx, pool); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.UpdateHarnessConfig(ctx, harness); err != nil {
+				t.Fatal(err)
+			}
+			events = sandboxEvents(t, s, cursor)
+			if len(events) != 2 || eventData(t, events[0]).Pool.Name != pool.Name ||
+				*eventData(t, events[1]).HarnessConfig != (model.SandboxEventHarness{ID: harness.ID, Name: harness.Name, Slug: harness.Slug}) {
+				t.Fatalf("expected two rename snapshots, got %v", events)
+			}
+
+			cursor = events[1].Seq
+			box.HarnessConfigID = nil
+			if err := s.UpdateSandbox(ctx, box); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.DeleteSandbox(ctx, project, box.ID); err != nil {
+				t.Fatal(err)
+			}
+			events = sandboxEvents(t, s, cursor)
+			if len(events) != 2 || eventData(t, events[0]).HarnessConfig != nil ||
+				events[1].Type != model.SandboxEventDeleted ||
+				!eventData(t, events[0]).SameState(eventData(t, events[1])) {
+				t.Fatalf("expected association clearing and final deletion snapshot, got %v", events)
+			}
+		})
+	}
+}
+
+func TestSandboxEventReferenceRenameRacesAssociationChange(t *testing.T) {
+	for engine, open := range wakeStores() {
+		t.Run(engine, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			s := open(t)
+			const project = "project-1"
+			createTestPool(t, s, project, "pool-1")
+			config := &model.HarnessConfig{ID: "config-1", ProjectID: project, Slug: "shell", Name: "Shell"}
+			if err := s.CreateHarnessConfig(ctx, config); err != nil {
+				t.Fatal(err)
+			}
+			box := &model.Sandbox{ID: "sandbox-1", ProjectID: project, PoolID: "pool-1", CreatedByUserID: "user-1", Name: "alpha"}
+			if err := s.CreateSandbox(ctx, box); err != nil {
+				t.Fatal(err)
+			}
+
+			attached := make(chan struct{})
+			renaming := make(chan struct{})
+			result := make(chan error, 1)
+			go func() {
+				select {
+				case <-ctx.Done():
+					result <- ctx.Err()
+					return
+				case <-attached:
+				}
+				config.Name = "Renamed"
+				close(renaming)
+				result <- s.UpdateHarnessConfig(ctx, config)
+			}()
+			if err := s.ProjectTransaction(ctx, project, func(tx *store.Store, _ *gorm.DB) error {
+				box.HarnessConfigID = &config.ID
+				if err := tx.UpdateSandbox(ctx, box); err != nil {
+					return err
+				}
+				close(attached)
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-renaming:
+					return nil
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-result; err != nil {
+				t.Fatal(err)
+			}
+			events, err := s.ListLatestSandboxEvents(ctx, project, 0)
+			if err != nil || len(events) != 1 {
+				t.Fatalf("replay = %v, %v", events, err)
+			}
+			data := eventData(t, events[0])
+			if data.HarnessConfig == nil || data.HarnessConfig.Name != "Renamed" {
+				t.Fatalf("latest event lost the concurrent reference update: %s", events[0].Data)
+			}
+		})
 	}
 }

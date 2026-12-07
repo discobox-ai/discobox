@@ -37,7 +37,7 @@ func (s *Service) createSandboxIntent(ctx context.Context, sandbox *model.Sandbo
 		return nil, errors.New("reconcile engine is required")
 	}
 	var created *model.Sandbox
-	if err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+	if err := s.store.ProjectTransaction(ctx, sandbox.ProjectID, func(txStore *store.Store, txDB *gorm.DB) error {
 		sandbox.IncrementGeneration()
 		sandbox.RecordIntent(model.DesiredStatePresent)
 		if err := txStore.CreateSandbox(ctx, sandbox); err != nil {
@@ -95,7 +95,7 @@ func (s *Service) recordSandboxIntent(ctx context.Context, projectID, sandboxID,
 		return nil, errors.New("reconcile engine is required")
 	}
 	var recorded *model.Sandbox
-	if err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+	if err := s.store.ProjectTransaction(ctx, projectID, func(txStore *store.Store, txDB *gorm.DB) error {
 		// An archive or a delete removes the runtime, so the agent that asked
 		// a person for something is gone: its open requests close with the
 		// intent rather than wait for an answer nothing reads. First: it locks
@@ -143,7 +143,7 @@ func (s *Service) recordSandboxIntent(ctx context.Context, projectID, sandboxID,
 // changed, so there is nothing for the reconcile engine to act on.
 func (s *Service) updateSandboxMetadata(ctx context.Context, projectID, sandboxID string, mutate func(*model.Sandbox)) (*model.Sandbox, error) {
 	var updated *model.Sandbox
-	if err := s.store.Transaction(ctx, func(txStore *store.Store, _ *gorm.DB) error {
+	if err := s.store.ProjectTransaction(ctx, projectID, func(txStore *store.Store, _ *gorm.DB) error {
 		sandbox, err := txStore.GetSandbox(ctx, projectID, sandboxID)
 		if err != nil {
 			return err

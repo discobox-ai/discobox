@@ -1537,7 +1537,7 @@ type Sandbox struct {
 	// §§2, 4). Zero is a sandbox with no event yet. Only the store's event
 	// recorder writes it, and UpdateSandbox omits it.
 	EventSeq  int64     `gorm:"column:event_seq;not null;default:0;index" json:"-"`
-	CreatedAt time.Time `gorm:"autoCreateTime;index:idx_sandbox_project_created,priority:2" json:"createdAt" doc:"Creation timestamp" format:"date-time"`
+	CreatedAt time.Time `gorm:"autoCreateTime;<-:create;index:idx_sandbox_project_created,priority:2" json:"createdAt" doc:"Creation timestamp" format:"date-time"`
 	UpdatedAt time.Time `gorm:"autoUpdateTime" json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
 
 	Project       *Project       `gorm:"foreignKey:ProjectID" json:"-"`

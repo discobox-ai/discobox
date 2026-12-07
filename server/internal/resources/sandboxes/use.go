@@ -190,7 +190,7 @@ func (s *Service) recordAutomaticRepair(ctx context.Context, observed *model.San
 		}
 	}
 	var record *model.AutomaticRepair
-	err = s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+	err = s.store.ProjectTransaction(ctx, observed.ProjectID, func(txStore *store.Store, txDB *gorm.DB) error {
 		sb, err := txStore.GetSandbox(ctx, observed.ProjectID, observed.ID)
 		if err != nil {
 			return err

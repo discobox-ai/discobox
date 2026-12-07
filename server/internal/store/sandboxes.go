@@ -320,11 +320,8 @@ func (s *Store) CreateSandbox(ctx context.Context, sandbox *model.Sandbox) error
 	if err != nil {
 		return err
 	}
-	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+	return s.inProjectTx(ctx, sandbox.ProjectID, func(txStore *Store, tx *gorm.DB) error {
 		if persisted.ParentSandboxID != nil {
-			if err := lockProject(tx, persisted.ProjectID); err != nil {
-				return err
-			}
 			var parent model.Sandbox
 			if err := tx.Where("project_id = ? AND id = ?", persisted.ProjectID, *persisted.ParentSandboxID).First(&parent).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -707,7 +704,7 @@ func (s *Store) UpdateSandbox(ctx context.Context, sandbox *model.Sandbox, optio
 	if err != nil {
 		return err
 	}
-	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+	return s.inProjectTx(ctx, sandbox.ProjectID, func(txStore *Store, tx *gorm.DB) error {
 		if opts.generation == nil {
 			if err := tx.Omit(sandboxOmittedColumns...).Save(persisted).Error; err != nil {
 				return err
@@ -912,7 +909,7 @@ func (s *Store) DeleteSandbox(ctx context.Context, projectID, sandboxID string, 
 		// Locked before its bindings are deleted, so a binding being written
 		// for it (CreateSecretBinding) either finds it gone or is deleted with
 		// it.
-		query := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ?", projectID)
+		query := tx.Scopes(withSandboxEventReferences).Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ?", projectID)
 		if opts.generation != nil {
 			query = query.Where("generation = ?", *opts.generation)
 		}

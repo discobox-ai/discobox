@@ -234,7 +234,9 @@ func (s *Store) ListProjectsToConverge(ctx context.Context) ([]string, error) {
 // changes to its gateways.
 func lockProject(tx *gorm.DB, projectID string) error {
 	var project model.Project
-	return tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&project, "id = ?", projectID).Error
+	// A project lock coordinates writers without blocking foreign-key checks
+	// on inserts into the project's child tables.
+	return tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Select("id").First(&project, "id = ?", projectID).Error
 }
 
 // sameRoute reports whether a stored gateway is already route. The headers
