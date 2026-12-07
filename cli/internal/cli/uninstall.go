@@ -205,7 +205,7 @@ func (a *App) uninstall(cmd *cobra.Command) error {
 	}
 
 	if err := plan.pools.apply(ctx, out, plan.entries); err != nil {
-		return fmt.Errorf("Docker pool teardown failed: %w; uninstall files were kept so you can retry", err)
+		return fmt.Errorf("teardown of Docker pools failed: %w; uninstall files were kept so you can retry", err)
 	}
 
 	var errs []error

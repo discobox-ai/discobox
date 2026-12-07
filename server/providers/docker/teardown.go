@@ -22,7 +22,7 @@ func TeardownPool(ctx context.Context, cfg Config, defaults dockerworker.ServerD
 	cancel()
 	if err != nil {
 		if expired && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Errorf("Docker daemon did not answer: %w: %w", sandbox.ErrProviderNotReachable, err)
+			return fmt.Errorf("no response from the Docker daemon: %w: %w", sandbox.ErrProviderNotReachable, err)
 		}
 		return err
 	}
@@ -38,7 +38,7 @@ func TeardownPool(ctx context.Context, cfg Config, defaults dockerworker.ServerD
 		checkErr := driver.Check(probe)
 		if errors.Is(checkErr, sandbox.ErrProviderNotReachable) ||
 			probe.Err() == context.DeadlineExceeded && errors.Is(checkErr, context.DeadlineExceeded) {
-			return fmt.Errorf("Docker daemon at %s did not answer: %w: %w", driver.DaemonHost(), sandbox.ErrProviderNotReachable, checkErr)
+			return fmt.Errorf("no response from the Docker daemon at %s: %w: %w", driver.DaemonHost(), sandbox.ErrProviderNotReachable, checkErr)
 		}
 	}
 	return err
