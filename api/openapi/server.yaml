@@ -1,5 +1,100 @@
 components:
     schemas:
+        CreateOIDCIssuerBody:
+            type: object
+            properties:
+                url:
+                    type: string
+                audience:
+                    type: string
+                algorithms:
+                    type: array
+                    items:
+                        type: string
+                jwks:
+                    type: string
+                label:
+                    type: string
+            required:
+                - url
+                - audience
+        OIDCIssuer:
+            type: object
+            properties:
+                id:
+                    type: string
+                url:
+                    type: string
+                audience:
+                    type: string
+                algorithms:
+                    type: array
+                    items:
+                        type: string
+                jwks:
+                    type: string
+                label:
+                    type: string
+            required:
+                - id
+                - url
+                - audience
+                - algorithms
+        ListOIDCIssuersBody:
+            type: object
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/OIDCIssuer'
+            required:
+                - items
+        CreateOIDCRuleBody:
+            type: object
+            properties:
+                issuerId:
+                    type: string
+                projectId:
+                    type: string
+                claims:
+                    type: object
+                    additionalProperties:
+                        type: string
+                label:
+                    type: string
+            required:
+                - issuerId
+                - projectId
+                - claims
+        OIDCRule:
+            type: object
+            properties:
+                id:
+                    type: string
+                issuerId:
+                    type: string
+                projectId:
+                    type: string
+                claims:
+                    type: object
+                    additionalProperties:
+                        type: string
+                label:
+                    type: string
+            required:
+                - id
+                - issuerId
+                - projectId
+                - claims
+        ListOIDCRulesBody:
+            type: object
+            properties:
+                items:
+                    type: array
+                    items:
+                        $ref: '#/components/schemas/OIDCRule'
+            required:
+                - items
         BoundSecret:
             additionalProperties: false
             description: 'One credential a target holds, resolved: the binding that applies (the narrowest per variable), each addition stacking on it, and every route list a request carrying it is held to.'
@@ -15304,6 +15399,138 @@ paths:
             summary: Describe this server
             tags:
                 - Server
+    /oidc-issuers:
+        get:
+            operationId: list-oidc-issuers
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListOIDCIssuersBody'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: List trusted OIDCIssuers
+            tags:
+                - OIDC
+        post:
+            operationId: create-oidc-issuer
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/CreateOIDCIssuerBody'
+                required: true
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/OIDCIssuer'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: Create an OIDCIssuer
+            tags:
+                - OIDC
+    /oidc-issuers/{issuerId}:
+        delete:
+            operationId: delete-oidc-issuer
+            parameters:
+                - description: OIDCIssuer ID
+                  in: path
+                  name: issuerId
+                  required: true
+                  schema:
+                    description: OIDCIssuer ID
+                    type: string
+            responses:
+                204:
+                    description: No Content
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: Remove an OIDCIssuer
+            tags:
+                - OIDC
+    /oidc-rules:
+        get:
+            operationId: list-oidc-rules
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ListOIDCRulesBody'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: List trusted OIDCRules
+            tags:
+                - OIDC
+        post:
+            operationId: create-oidc-rule
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/CreateOIDCRuleBody'
+                required: true
+            responses:
+                200:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/OIDCRule'
+                    description: OK
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: Create an OIDCRule
+            tags:
+                - OIDC
+    /oidc-rules/{ruleId}:
+        delete:
+            operationId: delete-oidc-rule
+            parameters:
+                - description: OIDCRule ID
+                  in: path
+                  name: ruleId
+                  required: true
+                  schema:
+                    description: OIDCRule ID
+                    type: string
+            responses:
+                204:
+                    description: No Content
+                default:
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+                    description: Error
+            summary: Remove an OIDCRule
+            tags:
+                - OIDC
     /peers:
         get:
             operationId: list-peers

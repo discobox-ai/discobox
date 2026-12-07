@@ -287,8 +287,8 @@ func (d cacheDelivery) deliverRemote(ctx context.Context, source apimodel.GitSou
 		// fetch and not a sandbox's, and worth nothing but bytes saved, so a
 		// refusal is not a failure.
 		if poolURL, err := sandboxgit.CacheRemoteURL(d.serverURL, d.projectID, d.sandboxID, source); err == nil {
-			_, _ = sandboxgit.Output(ctx, cache, nil, sandboxgit.NoPromptEnv,
-				sandboxgit.AuthArgs(d.token, []string{"--git-dir=.", "fetch", "--quiet", "--no-tags", poolURL, poolTrackingRefspec})...)
+			args, env := sandboxgit.AuthConfig(d.token, poolURL, []string{"--git-dir=.", "fetch", "--quiet", "--no-tags", poolURL, poolTrackingRefspec})
+			_, _ = sandboxgit.Output(ctx, cache, nil, env, args...)
 		}
 		if err := fetchRemote(ctx, cache, remote, commit, d.report); err != nil {
 			return fmt.Errorf("fetch source %q from %s: %w", slug, remote, err)
@@ -362,8 +362,9 @@ func remoteWorkingPath(source apimodel.GitSource) string {
 func (d cacheDelivery) push(ctx context.Context, repoRoot, originURL string, refspecs []string, gitOptions ...string) error {
 	args := append(gitOptions, "push", "--atomic", "--progress", originURL)
 	args = append(args, refspecs...)
+	args, env := sandboxgit.PushConfig(d.token, originURL, args)
 	attempt := func() error {
-		return gitTransfer(ctx, repoRoot, sandboxgit.NoPromptEnv, StepPushingSource, d.report, sandboxgit.PushArgs(d.token, args)...)
+		return gitTransfer(ctx, repoRoot, env, StepPushingSource, d.report, args...)
 	}
 	err := attempt()
 	if err == nil {

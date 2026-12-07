@@ -212,6 +212,11 @@ func (a *App) consumeProviderCreateGlobalFlags(args []string) []string {
 			i++
 		case strings.HasPrefix(arg, "--token="):
 			a.token = strings.TrimPrefix(arg, "--token=")
+		case arg == "--token-file" && i+1 < len(args):
+			a.tokenFile = args[i+1]
+			i++
+		case strings.HasPrefix(arg, "--token-file="):
+			a.tokenFile = strings.TrimPrefix(arg, "--token-file=")
 		case arg == "--output" || arg == "-o":
 			if i+1 < len(args) {
 				a.output = args[i+1]

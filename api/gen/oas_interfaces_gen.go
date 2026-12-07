@@ -65,6 +65,14 @@ type CreateHarnessConfigRes interface {
 	createHarnessConfigRes()
 }
 
+type CreateOidcIssuerRes interface {
+	createOidcIssuerRes()
+}
+
+type CreateOidcRuleRes interface {
+	createOidcRuleRes()
+}
+
 type CreatePeerRes interface {
 	createPeerRes()
 }
@@ -119,6 +127,14 @@ type CreateSecretRes interface {
 
 type DeleteHarnessConfigRes interface {
 	deleteHarnessConfigRes()
+}
+
+type DeleteOidcIssuerRes interface {
+	deleteOidcIssuerRes()
+}
+
+type DeleteOidcRuleRes interface {
+	deleteOidcRuleRes()
 }
 
 type DeletePeerRes interface {
@@ -359,6 +375,14 @@ type ListHarnessHooksRes interface {
 
 type ListJobsRes interface {
 	listJobsRes()
+}
+
+type ListOidcIssuersRes interface {
+	listOidcIssuersRes()
+}
+
+type ListOidcRulesRes interface {
+	listOidcRulesRes()
 }
 
 type ListPeersRes interface {

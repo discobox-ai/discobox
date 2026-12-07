@@ -88,12 +88,12 @@ func TestSSHClientProxyCommandIsQuotedForWindows(t *testing.T) {
 func TestChildCLIEnvCarriesWhatTheAppDialsWith(t *testing.T) {
 	t.Setenv("DISCOBOX_TOKEN", "primary-token")
 	primary := &App{serverURL: "http://primary", token: "primary-token", irohRelayURLs: "https://relay.example"}
-	if env := primary.childCLIEnv(primary.token); !slices.Contains(env, "DISCOBOX_TOKEN=primary-token") ||
+	if env := primary.childCLIEnv(primary.token, primary.tokenFile); !slices.Contains(env, "DISCOBOX_TOKEN=primary-token") ||
 		!slices.Contains(env, "DISCOBOX_IROH_RELAY_URLS=https://relay.example") {
 		t.Fatalf("env = %v, want the primary's token and relays", env)
 	}
 	registered := primary.forServer("http://registered")
-	env := registered.childCLIEnv(registered.token)
+	env := registered.childCLIEnv(registered.token, registered.tokenFile)
 	if last := lastEnv(env, "DISCOBOX_TOKEN"); last != "" {
 		t.Fatalf("DISCOBOX_TOKEN = %q for a registered server, want it cleared", last)
 	}

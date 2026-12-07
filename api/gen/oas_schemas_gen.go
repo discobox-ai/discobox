@@ -1202,6 +1202,124 @@ func (s *CreateHarnessConfigBody) SetSlug(val OptString) {
 	s.Slug = val
 }
 
+// Ref: #/components/schemas/CreateOIDCIssuerBody
+type CreateOIDCIssuerBody struct {
+	URL        string    `json:"url"`
+	Audience   string    `json:"audience"`
+	Algorithms []string  `json:"algorithms"`
+	Jwks       OptString `json:"jwks"`
+	Label      OptString `json:"label"`
+}
+
+// GetURL returns the value of URL.
+func (s *CreateOIDCIssuerBody) GetURL() string {
+	return s.URL
+}
+
+// GetAudience returns the value of Audience.
+func (s *CreateOIDCIssuerBody) GetAudience() string {
+	return s.Audience
+}
+
+// GetAlgorithms returns the value of Algorithms.
+func (s *CreateOIDCIssuerBody) GetAlgorithms() []string {
+	return s.Algorithms
+}
+
+// GetJwks returns the value of Jwks.
+func (s *CreateOIDCIssuerBody) GetJwks() OptString {
+	return s.Jwks
+}
+
+// GetLabel returns the value of Label.
+func (s *CreateOIDCIssuerBody) GetLabel() OptString {
+	return s.Label
+}
+
+// SetURL sets the value of URL.
+func (s *CreateOIDCIssuerBody) SetURL(val string) {
+	s.URL = val
+}
+
+// SetAudience sets the value of Audience.
+func (s *CreateOIDCIssuerBody) SetAudience(val string) {
+	s.Audience = val
+}
+
+// SetAlgorithms sets the value of Algorithms.
+func (s *CreateOIDCIssuerBody) SetAlgorithms(val []string) {
+	s.Algorithms = val
+}
+
+// SetJwks sets the value of Jwks.
+func (s *CreateOIDCIssuerBody) SetJwks(val OptString) {
+	s.Jwks = val
+}
+
+// SetLabel sets the value of Label.
+func (s *CreateOIDCIssuerBody) SetLabel(val OptString) {
+	s.Label = val
+}
+
+// Ref: #/components/schemas/CreateOIDCRuleBody
+type CreateOIDCRuleBody struct {
+	IssuerId  string                   `json:"issuerId"`
+	ProjectId string                   `json:"projectId"`
+	Claims    CreateOIDCRuleBodyClaims `json:"claims"`
+	Label     OptString                `json:"label"`
+}
+
+// GetIssuerId returns the value of IssuerId.
+func (s *CreateOIDCRuleBody) GetIssuerId() string {
+	return s.IssuerId
+}
+
+// GetProjectId returns the value of ProjectId.
+func (s *CreateOIDCRuleBody) GetProjectId() string {
+	return s.ProjectId
+}
+
+// GetClaims returns the value of Claims.
+func (s *CreateOIDCRuleBody) GetClaims() CreateOIDCRuleBodyClaims {
+	return s.Claims
+}
+
+// GetLabel returns the value of Label.
+func (s *CreateOIDCRuleBody) GetLabel() OptString {
+	return s.Label
+}
+
+// SetIssuerId sets the value of IssuerId.
+func (s *CreateOIDCRuleBody) SetIssuerId(val string) {
+	s.IssuerId = val
+}
+
+// SetProjectId sets the value of ProjectId.
+func (s *CreateOIDCRuleBody) SetProjectId(val string) {
+	s.ProjectId = val
+}
+
+// SetClaims sets the value of Claims.
+func (s *CreateOIDCRuleBody) SetClaims(val CreateOIDCRuleBodyClaims) {
+	s.Claims = val
+}
+
+// SetLabel sets the value of Label.
+func (s *CreateOIDCRuleBody) SetLabel(val OptString) {
+	s.Label = val
+}
+
+type CreateOIDCRuleBodyClaims map[string]string
+
+func (s *CreateOIDCRuleBodyClaims) init() CreateOIDCRuleBodyClaims {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
+		*s = m
+	}
+	return m
+}
+
 // Ref: #/components/schemas/CreatePeerBody
 type CreatePeerBody struct {
 	// A URL to the JSON Schema for this object.
@@ -3035,6 +3153,16 @@ type DeleteHarnessConfigNoContent struct{}
 
 func (*DeleteHarnessConfigNoContent) deleteHarnessConfigRes() {}
 
+// DeleteOidcIssuerNoContent is response for DeleteOidcIssuer operation.
+type DeleteOidcIssuerNoContent struct{}
+
+func (*DeleteOidcIssuerNoContent) deleteOidcIssuerRes() {}
+
+// DeleteOidcRuleNoContent is response for DeleteOidcRule operation.
+type DeleteOidcRuleNoContent struct{}
+
+func (*DeleteOidcRuleNoContent) deleteOidcRuleRes() {}
+
 // DeletePeerNoContent is response for DeletePeer operation.
 type DeletePeerNoContent struct{}
 
@@ -3373,6 +3501,8 @@ func (*ErrorModelStatusCode) completeSandboxSourcePushRes()             {}
 func (*ErrorModelStatusCode) createAPIAccessRequestRes()                {}
 func (*ErrorModelStatusCode) createAdoptionRequestRes()                 {}
 func (*ErrorModelStatusCode) createHarnessConfigRes()                   {}
+func (*ErrorModelStatusCode) createOidcIssuerRes()                      {}
+func (*ErrorModelStatusCode) createOidcRuleRes()                        {}
 func (*ErrorModelStatusCode) createPeerRes()                            {}
 func (*ErrorModelStatusCode) createPoolRes()                            {}
 func (*ErrorModelStatusCode) createProjectRes()                         {}
@@ -3386,6 +3516,8 @@ func (*ErrorModelStatusCode) createSandboxTrustRequestRes()             {}
 func (*ErrorModelStatusCode) createSecretBindingRes()                   {}
 func (*ErrorModelStatusCode) createSecretRes()                          {}
 func (*ErrorModelStatusCode) deleteHarnessConfigRes()                   {}
+func (*ErrorModelStatusCode) deleteOidcIssuerRes()                      {}
+func (*ErrorModelStatusCode) deleteOidcRuleRes()                        {}
 func (*ErrorModelStatusCode) deletePeerRes()                            {}
 func (*ErrorModelStatusCode) deletePoolRes()                            {}
 func (*ErrorModelStatusCode) deleteProjectGatewayRes()                  {}
@@ -3435,6 +3567,8 @@ func (*ErrorModelStatusCode) listDNSAuditRes()                          {}
 func (*ErrorModelStatusCode) listHTTPAuditRes()                         {}
 func (*ErrorModelStatusCode) listHarnessConfigsRes()                    {}
 func (*ErrorModelStatusCode) listJobsRes()                              {}
+func (*ErrorModelStatusCode) listOidcIssuersRes()                       {}
+func (*ErrorModelStatusCode) listOidcRulesRes()                         {}
 func (*ErrorModelStatusCode) listPeersRes()                             {}
 func (*ErrorModelStatusCode) listPoolHeldSandboxesRes()                 {}
 func (*ErrorModelStatusCode) listPoolHostTrustsRes()                    {}
@@ -8661,6 +8795,40 @@ func (s *ListJobsBody) SetJobs(val []Job) {
 
 func (*ListJobsBody) listJobsRes() {}
 
+// Ref: #/components/schemas/ListOIDCIssuersBody
+type ListOIDCIssuersBody struct {
+	Items []OIDCIssuer `json:"items"`
+}
+
+// GetItems returns the value of Items.
+func (s *ListOIDCIssuersBody) GetItems() []OIDCIssuer {
+	return s.Items
+}
+
+// SetItems sets the value of Items.
+func (s *ListOIDCIssuersBody) SetItems(val []OIDCIssuer) {
+	s.Items = val
+}
+
+func (*ListOIDCIssuersBody) listOidcIssuersRes() {}
+
+// Ref: #/components/schemas/ListOIDCRulesBody
+type ListOIDCRulesBody struct {
+	Items []OIDCRule `json:"items"`
+}
+
+// GetItems returns the value of Items.
+func (s *ListOIDCRulesBody) GetItems() []OIDCRule {
+	return s.Items
+}
+
+// SetItems sets the value of Items.
+func (s *ListOIDCRulesBody) SetItems(val []OIDCRule) {
+	s.Items = val
+}
+
+func (*ListOIDCRulesBody) listOidcRulesRes() {}
+
 // Ref: #/components/schemas/ListPeersBody
 type ListPeersBody struct {
 	// A URL to the JSON Schema for this object.
@@ -9527,6 +9695,150 @@ func (s *MintSandboxAgentStatusTokensResponseBody) SetTokens(val []SandboxAgentS
 }
 
 func (*MintSandboxAgentStatusTokensResponseBody) mintSandboxAgentStatusTokensRes() {}
+
+// Ref: #/components/schemas/OIDCIssuer
+type OIDCIssuer struct {
+	ID         string    `json:"id"`
+	URL        string    `json:"url"`
+	Audience   string    `json:"audience"`
+	Algorithms []string  `json:"algorithms"`
+	Jwks       OptString `json:"jwks"`
+	Label      OptString `json:"label"`
+}
+
+// GetID returns the value of ID.
+func (s *OIDCIssuer) GetID() string {
+	return s.ID
+}
+
+// GetURL returns the value of URL.
+func (s *OIDCIssuer) GetURL() string {
+	return s.URL
+}
+
+// GetAudience returns the value of Audience.
+func (s *OIDCIssuer) GetAudience() string {
+	return s.Audience
+}
+
+// GetAlgorithms returns the value of Algorithms.
+func (s *OIDCIssuer) GetAlgorithms() []string {
+	return s.Algorithms
+}
+
+// GetJwks returns the value of Jwks.
+func (s *OIDCIssuer) GetJwks() OptString {
+	return s.Jwks
+}
+
+// GetLabel returns the value of Label.
+func (s *OIDCIssuer) GetLabel() OptString {
+	return s.Label
+}
+
+// SetID sets the value of ID.
+func (s *OIDCIssuer) SetID(val string) {
+	s.ID = val
+}
+
+// SetURL sets the value of URL.
+func (s *OIDCIssuer) SetURL(val string) {
+	s.URL = val
+}
+
+// SetAudience sets the value of Audience.
+func (s *OIDCIssuer) SetAudience(val string) {
+	s.Audience = val
+}
+
+// SetAlgorithms sets the value of Algorithms.
+func (s *OIDCIssuer) SetAlgorithms(val []string) {
+	s.Algorithms = val
+}
+
+// SetJwks sets the value of Jwks.
+func (s *OIDCIssuer) SetJwks(val OptString) {
+	s.Jwks = val
+}
+
+// SetLabel sets the value of Label.
+func (s *OIDCIssuer) SetLabel(val OptString) {
+	s.Label = val
+}
+
+func (*OIDCIssuer) createOidcIssuerRes() {}
+
+// Ref: #/components/schemas/OIDCRule
+type OIDCRule struct {
+	ID        string         `json:"id"`
+	IssuerId  string         `json:"issuerId"`
+	ProjectId string         `json:"projectId"`
+	Claims    OIDCRuleClaims `json:"claims"`
+	Label     OptString      `json:"label"`
+}
+
+// GetID returns the value of ID.
+func (s *OIDCRule) GetID() string {
+	return s.ID
+}
+
+// GetIssuerId returns the value of IssuerId.
+func (s *OIDCRule) GetIssuerId() string {
+	return s.IssuerId
+}
+
+// GetProjectId returns the value of ProjectId.
+func (s *OIDCRule) GetProjectId() string {
+	return s.ProjectId
+}
+
+// GetClaims returns the value of Claims.
+func (s *OIDCRule) GetClaims() OIDCRuleClaims {
+	return s.Claims
+}
+
+// GetLabel returns the value of Label.
+func (s *OIDCRule) GetLabel() OptString {
+	return s.Label
+}
+
+// SetID sets the value of ID.
+func (s *OIDCRule) SetID(val string) {
+	s.ID = val
+}
+
+// SetIssuerId sets the value of IssuerId.
+func (s *OIDCRule) SetIssuerId(val string) {
+	s.IssuerId = val
+}
+
+// SetProjectId sets the value of ProjectId.
+func (s *OIDCRule) SetProjectId(val string) {
+	s.ProjectId = val
+}
+
+// SetClaims sets the value of Claims.
+func (s *OIDCRule) SetClaims(val OIDCRuleClaims) {
+	s.Claims = val
+}
+
+// SetLabel sets the value of Label.
+func (s *OIDCRule) SetLabel(val OptString) {
+	s.Label = val
+}
+
+func (*OIDCRule) createOidcRuleRes() {}
+
+type OIDCRuleClaims map[string]string
+
+func (s *OIDCRuleClaims) init() OIDCRuleClaims {
+	m := *s
+	if m == nil {
+		m = map[string]string{}
+		*s = m
+	}
+	return m
+}
 
 // One certificate a host presented to the pool's egress, as a person reads it to decide whether to
 // trust the host. Public material only.

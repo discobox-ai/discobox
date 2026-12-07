@@ -559,6 +559,10 @@ func (e authorizationError) StatusCode() int {
 }
 
 var authenticatedAllowedPaths = []string{
+	"/oidc-issuers",
+	"/oidc-issuers/",
+	"/oidc-rules",
+	"/oidc-rules/",
 	"/harness-definitions",
 	"/harness-definitions/",
 	// Enrolling and revoking peers (ADR 0095 §1, enrolled iroh IDs). There is no

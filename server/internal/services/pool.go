@@ -37,7 +37,7 @@ func PoolToAPI(ctx context.Context, pool *model.Pool) (apimodel.Pool, error) {
 	if err != nil {
 		return view, err
 	}
-	if principal, ok := auth.PrincipalFromContext(ctx); ok && principal.Type == auth.PrincipalTypeSandbox {
+	if principal, ok := auth.PrincipalFromContext(ctx); ok && (principal.Type == auth.PrincipalTypeSandbox || principal.Type == auth.PrincipalTypeWorkload) {
 		return sandboxPoolView(view), nil
 	}
 	return view, nil

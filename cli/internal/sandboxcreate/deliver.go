@@ -388,7 +388,8 @@ func pushSource(ctx context.Context, repoRoot, repoURL, token, leaseRef, commit,
 	}
 	args := []string{"push", repoURL}
 	args = append(args, refspecs...)
-	if _, err := sandboxgit.Output(ctx, repoRoot, nil, sandboxgit.NoPromptEnv, sandboxgit.PushArgs(token, args)...); err != nil {
+	args, env := sandboxgit.PushConfig(token, repoURL, args)
+	if _, err := sandboxgit.Output(ctx, repoRoot, nil, env, args...); err != nil {
 		return fmt.Errorf("push source to discobox: %w", err)
 	}
 	if !held {

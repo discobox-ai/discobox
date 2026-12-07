@@ -3129,6 +3129,138 @@ func decodeDeleteHarnessConfigParams(args [2]string, argsEscaped bool, r *http.R
 	return params, nil
 }
 
+// DeleteOidcIssuerParams is parameters of delete-oidc-issuer operation.
+type DeleteOidcIssuerParams struct {
+	// OIDCIssuer ID.
+	IssuerId string
+}
+
+func unpackDeleteOidcIssuerParams(packed middleware.Parameters) (params DeleteOidcIssuerParams) {
+	{
+		key := middleware.ParameterKey{
+			Name: "issuerId",
+			In:   "path",
+		}
+		params.IssuerId = packed[key].(string)
+	}
+	return params
+}
+
+func decodeDeleteOidcIssuerParams(args [1]string, argsEscaped bool, r *http.Request) (params DeleteOidcIssuerParams, _ error) {
+	// Decode path: issuerId.
+	if err := func() error {
+		param := args[0]
+		if argsEscaped {
+			unescaped, err := url.PathUnescape(args[0])
+			if err != nil {
+				return errors.Wrap(err, "unescape path")
+			}
+			param = unescaped
+		}
+		if len(param) > 0 {
+			d := uri.NewPathDecoder(uri.PathDecoderConfig{
+				Param:   "issuerId",
+				Value:   param,
+				Style:   uri.PathStyleSimple,
+				Explode: false,
+			})
+
+			if err := func() error {
+				val, err := d.DecodeValue()
+				if err != nil {
+					return err
+				}
+
+				c, err := conv.ToString(val)
+				if err != nil {
+					return err
+				}
+
+				params.IssuerId = c
+				return nil
+			}(); err != nil {
+				return err
+			}
+		} else {
+			return validate.ErrFieldRequired
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "issuerId",
+			In:   "path",
+			Err:  err,
+		}
+	}
+	return params, nil
+}
+
+// DeleteOidcRuleParams is parameters of delete-oidc-rule operation.
+type DeleteOidcRuleParams struct {
+	// OIDCRule ID.
+	RuleId string
+}
+
+func unpackDeleteOidcRuleParams(packed middleware.Parameters) (params DeleteOidcRuleParams) {
+	{
+		key := middleware.ParameterKey{
+			Name: "ruleId",
+			In:   "path",
+		}
+		params.RuleId = packed[key].(string)
+	}
+	return params
+}
+
+func decodeDeleteOidcRuleParams(args [1]string, argsEscaped bool, r *http.Request) (params DeleteOidcRuleParams, _ error) {
+	// Decode path: ruleId.
+	if err := func() error {
+		param := args[0]
+		if argsEscaped {
+			unescaped, err := url.PathUnescape(args[0])
+			if err != nil {
+				return errors.Wrap(err, "unescape path")
+			}
+			param = unescaped
+		}
+		if len(param) > 0 {
+			d := uri.NewPathDecoder(uri.PathDecoderConfig{
+				Param:   "ruleId",
+				Value:   param,
+				Style:   uri.PathStyleSimple,
+				Explode: false,
+			})
+
+			if err := func() error {
+				val, err := d.DecodeValue()
+				if err != nil {
+					return err
+				}
+
+				c, err := conv.ToString(val)
+				if err != nil {
+					return err
+				}
+
+				params.RuleId = c
+				return nil
+			}(); err != nil {
+				return err
+			}
+		} else {
+			return validate.ErrFieldRequired
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "ruleId",
+			In:   "path",
+			Err:  err,
+		}
+	}
+	return params, nil
+}
+
 // DeletePeerParams is parameters of delete-peer operation.
 type DeletePeerParams struct {
 	// Peer ID, or an unambiguous prefix of one.

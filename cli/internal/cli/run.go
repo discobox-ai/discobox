@@ -610,7 +610,10 @@ func (a *App) createRunSandbox(cmd *cobra.Command, opts *runCommandOptions, args
 	if err != nil {
 		return a.sourceNotDelivered(projectID, sandbox.ID, local, err)
 	}
-	err = sandboxcreate.DeliverSource(cmd.Context(), client, projectID, sandbox, local, gitServerURL, a.token, report, credentialDeliveryOptions(cmd, status))
+	token, err := readBearerToken(a.token, a.tokenFile)
+	if err == nil {
+		err = sandboxcreate.DeliverSource(cmd.Context(), client, projectID, sandbox, local, gitServerURL, token, report, credentialDeliveryOptions(cmd, status))
+	}
 	releaseGitServerURL()
 	local.Close()
 	if err != nil {
