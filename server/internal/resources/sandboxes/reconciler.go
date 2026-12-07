@@ -55,7 +55,7 @@ func (r *SandboxReconciler) Reconcile(ctx context.Context, id string) (reconcile
 	if err != nil {
 		return reconcile.Result{}, err
 	}
-	sandbox, err := r.store.GetSandbox(ctx, projectID, sandboxID)
+	sandbox, err := r.store.GetSandbox(ctx, projectID, sandboxID, store.WithSandboxSkills())
 	if errors.Is(err, store.ErrNotFound) {
 		return reconcile.Result{}, nil
 	}

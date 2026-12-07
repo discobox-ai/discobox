@@ -83,7 +83,7 @@ func TestMigrateMovesSandboxSkillsToTheirOwnTable(t *testing.T) {
 		}
 		st := store.New(db.Write, db.Read)
 		for _, id := range []string{"sbx-named", "sbx-unnamed"} {
-			got, err := st.GetSandbox(ctx, "project-1", id)
+			got, err := st.GetSandbox(ctx, "project-1", id, store.WithSandboxSkills())
 			if err != nil {
 				t.Fatal(err)
 			}
