@@ -40,7 +40,10 @@ func (o *origin) deliverSubmodule(from, path, commit string) {
 
 func materializeWithSubmodules(t *testing.T, o *origin, spec sandboxconfig.Source, pinned string) (*harness, string) {
 	t.Helper()
-	target := filepath.Join(t.TempDir(), "workspace")
+	target := spec.Target
+	if target == "" {
+		target = filepath.Join(t.TempDir(), "workspace")
+	}
 	if err := os.MkdirAll(target, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -58,6 +61,11 @@ func materializeWithSubmodules(t *testing.T, o *origin, spec sandboxconfig.Sourc
 // git resolves it; one the client did not have checked out is left empty and
 // named.
 func TestDeliveredSubmodulesAreCheckedOutAndTheRestNamed(t *testing.T) {
+	testDeliveredSubmodules(t, "")
+}
+
+func testDeliveredSubmodules(t *testing.T, target string) {
+	t.Helper()
 	o := newOrigin(t)
 	o.commit("README.md", "superproject\n")
 	inner := submoduleRepo(t, "inner")
@@ -75,7 +83,7 @@ func TestDeliveredSubmodulesAreCheckedOutAndTheRestNamed(t *testing.T) {
 	o.publish("main", "main:"+sourcecache.SubmodulesConsideredRef)
 
 	const remoteURL = "https://git.invalid/acme/widget.git"
-	h, target := materializeWithSubmodules(t, o, sandboxconfig.Source{RefName: "main", RefType: "branch", UpstreamURL: remoteURL, PoolRemote: "discobox"}, pinned)
+	h, target := materializeWithSubmodules(t, o, sandboxconfig.Source{Target: target, RefName: "main", RefType: "branch", UpstreamURL: remoteURL, PoolRemote: "discobox"}, pinned)
 	read := func(dir string, args ...string) string {
 		t.Helper()
 		out, err := h.git(t, dir, args...)
