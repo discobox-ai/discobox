@@ -1,6 +1,6 @@
 # 26-12-01-895 — The primary runner reports the harness ending as its status
 
-- **Status**: Proposed
+- **Status**: Accepted with #1910
 - **Date**: 2026-12-01
 - **Amends**: [26-11-05-719](26-11-05-719-a-repository-can-run-an-interactive-tour-before-its-primary-harness.md)
   §2 ("An absent hook preserves current behavior": on Linux every primary
