@@ -1,0 +1,33 @@
+can you look why I have so may backed up jobs in `discobox admin jobs`
+
+---
+
+can you look and see if we already have an issue for this?
+
+---
+
+okay, i merged some PRs it should be running new code, just the running version and the jobs and see what's going on now
+
+---
+
+can you look again
+
+---
+
+are you saying the archil upgrade is stuck because of the power operations hangin?
+
+---
+
+can you look at proc/locks you have access through `discobox admin pool console` and you have sudo access
+
+---
+
+yes, stop a, and continue to debug
+
+---
+
+yes do 1 and 2
+
+---
+
+you don't need to do the full test suite, it will run in CI anyhow
