@@ -56,12 +56,9 @@ bridge could not reach the pool, and why. A client that speaks anything else
 
 When the tunnel sent the edge file's credential and its opening request was
 answered `401` (the edge refused the credential), the answer also carries
-`X-Discobox-Pool-Edge-Refused: 401`. `wstunnel` reports a refused opening as
-a typed error carrying the status, and the bridge checks for that error. The
-tunnel listener behind the edge never answers 401 itself, so a 401 there is
-the edge's. A tunnel with no edge file sends no credential. A 401 in front of
-it comes from an edge a person runs, with an authentication of its own, and
-nothing the pool's server places would mend it, so it is answered unmarked.
+`X-Discobox-Pool-Edge-Refused: 401`. The bridge's edge transport identifies that response on the request that
+sent the credential. The tunnel listener behind the edge never answers 401
+itself. A 401 to a request that carried no credential is unmarked.
 
 ### 2. A box's bundle fetch takes the mark as final, and provisioning fails with it
 
@@ -119,7 +116,8 @@ The server acts on it in two places:
   pool's fresh report says the edge refused the credential with that expiry,
   and the recorded one has been kept long enough: a minute, doubled for each
   refusal in a row that placed it, up to half its life. The record counts
-  those refusals; a placing for any other reason starts the count again. A
+  those refusals. Half-life, fresh server mints, and repairs are independent
+  renewal triggers and reset the count. A
   refused credential is then minted and placed again, as at half its life. The agent reads the
   new file on the next document it decides, and running boxes take it with
   their next revision, with no restart.

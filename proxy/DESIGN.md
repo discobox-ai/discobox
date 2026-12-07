@@ -109,14 +109,10 @@ When the forwarder cannot reach the pool and the client's connection starts
 with an HTTP proxy request (`CONNECT`, or absolute form), it answers `502 Bad
 Gateway` with the reason, rather than a bare reset; a client that speaks
 anything else (SOCKS, TLS) is closed. A tunnel that sends the edge file's credential
-and whose opening is answered `401` (`wstunnel.RefusedError`; the tunnel
-listener never answers one) is the edge refusing that credential, and the 502
-says so in
+and receives a `401` on that opening request is refused by the edge. The
+bridge's edge transport identifies that response and the 502 carries
 `X-Discobox-Pool-Edge-Refused` (`bridge.EdgeRefusedHeader`, ADR 26-12-01-339
-§1), so a client can tell it from a pool that is briefly down. A tunnel with
-no edge file sends no credential, and a 401 in front of it (an edge a person
-runs, with an authentication of its own) is answered unmarked: nothing the
-pool's server places would mend it.
+§1). A 401 to a request that sent no credential is answered unmarked.
 
 A connection whose first request is an HTTP proxy request (`CONNECT`, or an
 absolute-form `http://` request) for an IP address in one of the sandbox's own

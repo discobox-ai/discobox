@@ -90,12 +90,6 @@ func (c *Client) DialNew(ctx context.Context) (*Stream, error) {
 		_ = resp.Body.Close()
 	}
 	if err != nil {
-		// An opening answered, but not with an upgrade, is the answer of
-		// whatever stands in front of the tunnel's server: an edge refusing
-		// the credential its caller sent answers 401.
-		if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols {
-			err = &RefusedError{StatusCode: resp.StatusCode, err: err}
-		}
 		return nil, fmt.Errorf("open tunnel to %s: %w", c.url, err)
 	}
 	if ws.Subprotocol() != Subprotocol {
@@ -113,17 +107,6 @@ func (c *Client) DialNew(ctx context.Context) (*Stream, error) {
 	go t.keepalive()
 	return s, nil
 }
-
-// RefusedError is a tunnel's opening request answered with a status other
-// than the upgrade: StatusCode is that answer's.
-type RefusedError struct {
-	StatusCode int
-	err        error
-}
-
-func (e *RefusedError) Error() string { return e.err.Error() }
-
-func (e *RefusedError) Unwrap() error { return e.err }
 
 // release takes back a tunnel whose stream ended cleanly, or retires it when
 // it is too old to reuse or the client holds enough.

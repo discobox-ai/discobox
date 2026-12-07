@@ -54,12 +54,9 @@ type Dialer struct {
 	transportHost string
 	address       string
 	// dial opens the transport, except for wss, which tunnel opens.
-	dial   func(context.Context, string, string) (net.Conn, error)
-	tunnel *wstunnel.Client
-	// credentialed is a tunnel that sends the edge file's credential, which
-	// the pool's server places and renews (EdgeRefusal).
-	credentialed bool
-	material     *Material
+	dial     func(context.Context, string, string) (net.Conn, error)
+	tunnel   *wstunnel.Client
+	material *Material
 }
 
 // NewDialer loads the sandbox's mTLS material and resolves the transport cfg.URL
@@ -143,7 +140,6 @@ func NewDialer(cfg DialConfig) (*Dialer, error) {
 		address:       address,
 		dial:          dial,
 		tunnel:        tunnel,
-		credentialed:  cfg.EdgePath != "",
 		material:      material,
 	}, nil
 }

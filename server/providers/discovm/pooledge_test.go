@@ -192,6 +192,26 @@ func TestFakePoolMachineReplacesASandboxesEdgeCredentialItsEdgeRefuses(t *testin
 	if ensure().Token == third.Token || recordOf(t, pool).SandboxEdge.Refusals != 0 {
 		t.Fatalf("a half-life renewal recorded %+v, want no refusals in a row", recordOf(t, pool).SandboxEdge)
 	}
+
+	// A fresh server mint takes precedence even when this credential is
+	// also eligible for refusal-triggered renewal.
+	current := guestEdgeCredential(t, r, pool)
+	placedAgo(5 * time.Minute)
+	record = recordOf(t, pool)
+	record.SandboxEdge.Refusals = 2
+	pool.RuntimeState = mustJSON(t, record)
+	reports(current.Expires, time.Now())
+	endpoints.mu.Lock()
+	for _, held := range endpoints.held {
+		held.mu.Lock()
+		held.fresh = time.Now()
+		held.mu.Unlock()
+	}
+	endpoints.mu.Unlock()
+	if ensure().Token == current.Token || recordOf(t, pool).SandboxEdge.Refusals != 0 {
+		t.Fatalf("a fresh server mint with a qualifying refusal recorded %+v, want a new credential and no refusals in a row", recordOf(t, pool).SandboxEdge)
+	}
+
 }
 
 // A credential placed over refusals in a row is kept a minute, doubled for

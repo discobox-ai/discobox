@@ -10,8 +10,6 @@ import (
 	"os"
 	"strings"
 	"time"
-
-	"github.com/discobox-ai/discobox/pkg/wstunnel"
 )
 
 // EdgeFile is the edge file's name in the proxy material directory, which the
@@ -24,24 +22,9 @@ const EdgeFile = "edge.json"
 // credential, which no retry of its own mends, from a pool briefly down.
 const EdgeRefusedHeader = "X-Discobox-Pool-Edge-Refused"
 
-// EdgeRefusal reports whether err, from Dial, is the pool's edge refusing
-// the credential the edge file names, and the status it answered: a tunnel's
-// opening answered 401 by a dialer that sends one. The tunnel's own server
-// never answers 401, so on a pool whose server places the credential (ADR
-// 26-11-16-619 §2) only its edge does. A dialer with no edge file sends no
-// credential, and a 401 in front of it (an edge a person runs, with an
-// authentication of its own) is no refusal of anything the pool's server
-// renews: it is not marked.
-func (d *Dialer) EdgeRefusal(err error) (int, bool) {
-	if !d.credentialed {
-		return 0, false
-	}
-	var refused *wstunnel.RefusedError
-	if errors.As(err, &refused) && refused.StatusCode == http.StatusUnauthorized {
-		return refused.StatusCode, true
-	}
-	return 0, false
-}
+// errEdgeRefused is returned only by the request that sent the edge
+// credential. A 401 received without it cannot trigger credential recovery.
+var errEdgeRefused = errors.New("the pool's edge refused the tunnel credential (401 Unauthorized)")
 
 // Edge is how a sandbox reaches its pool's edge, as the intake writes it from
 // a runtime-config document (sandboxconfig.RuntimeEdge) and every tunnel
@@ -147,6 +130,12 @@ func (c edgeCredential) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		req = req.Clone(req.Context())
 		req.Header.Set(edge.Header, edge.Token)
+		resp, err := c.next.RoundTrip(req)
+		if err == nil && resp.StatusCode == http.StatusUnauthorized {
+			_ = resp.Body.Close()
+			return nil, errEdgeRefused
+		}
+		return resp, err
 	}
 	return c.next.RoundTrip(req)
 }

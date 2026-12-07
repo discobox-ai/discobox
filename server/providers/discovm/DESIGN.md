@@ -423,8 +423,8 @@ credential when a fresh report says the edge refuses the one recorded, named by
 its expiry (`model.Pool.SandboxEdgeRefusal`), once it has been kept a minute,
 doubled for each refusal in a row that placed it (`Refusals` in the record),
 up to half its life: an edge that refuses every new credential falls back to
-the half-life's rate of minting. A placing for any other reason starts the
-count again. A report about a credential since replaced replaces nothing
+the half-life's rate of minting from refusal reports. Independent renewal
+triggers still apply and reset the refusal count. A report about a credential since replaced replaces nothing
 more.
 
 On such a driver each URL lookup mints a token, so the server reads a pool
