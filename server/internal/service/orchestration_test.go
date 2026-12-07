@@ -607,7 +607,7 @@ func installDefaultSandboxProviderInstance(ctx context.Context, t *testing.T, ap
 	}
 	// Declared as a Linux pool's agent declares it on its first report: a
 	// create naming no user waits for it (ADR 26-11-19-859).
-	if _, _, err := appStore.UpdatePoolStatus(ctx, pool.ID, platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, false, 1, 1, 1, nil); err != nil {
+	if _, _, err := appStore.UpdatePoolStatus(ctx, pool.ID, platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
 		t.Fatalf("declare test pool platform: %v", err)
 	}
 	project, err := appStore.GetProject(ctx, projectID)
