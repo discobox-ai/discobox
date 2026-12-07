@@ -3,7 +3,7 @@
 - **Status**: Accepted
 - **Date**: 2026-12-07
 
-  Accepted with this PR.
+  Accepted with #2133.
 
 - **Amends**: [26-11-04-204](26-11-04-204-help-is-grouped-and-colored-and-a-terminal-is-driven-from-the-top-level.md)
   §§3–5 for wait conditions, quiet fallback and result names.
