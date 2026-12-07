@@ -259,8 +259,7 @@ It is documented in `server.yaml`, `stream-sandbox-events`, with the event data
 as `SandboxEventData`, and hand-wired (`sandbox_events.go`) because each event
 is flushed as it is read, which the generated handler's one write cannot do;
 the generated handler answers 501. It is authorized as any project route is,
-for a member; a sandbox principal is refused, since its role lists no such
-route.
+for a member or a sandbox principal with the project's listing capability.
 
 The handler takes the cursor from `Last-Event-ID`, or `lastEventId` for a first
 connection, and polls the stream the sandboxes service opens

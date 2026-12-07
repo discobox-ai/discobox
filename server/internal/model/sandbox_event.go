@@ -33,7 +33,7 @@ type SandboxEvent struct {
 func (SandboxEvent) TableName() string { return "sandbox_events" }
 
 // SandboxEventData is an event's data: the state a sandbox's events report,
-// and nothing else (ADR 26-10-29-316 §1). Adding a field changes the
+// including its listing projection (ADR 26-12-07-186 §1). Adding a field changes the
 // contract, `SandboxEventData` in server.yaml.
 type SandboxEventData struct {
 	ProjectID string `json:"projectId"`
@@ -45,11 +45,18 @@ type SandboxEventData struct {
 	Name string `json:"name"`
 	// Handle is the generated handle the sandbox was created with
 	// (Sandbox.Name), which a rename leaves alone (§3).
-	Handle       string    `json:"handle"`
-	At           time.Time `json:"at"`
-	DesiredState string    `json:"desiredState"`
-	State        string    `json:"state"`
-	RuntimeState string    `json:"runtimeState,omitempty"`
+	Handle        string               `json:"handle"`
+	At            time.Time            `json:"at"`
+	CreatedAt     *time.Time           `json:"createdAt,omitempty"`
+	HarnessConfig *SandboxEventHarness `json:"harnessConfig,omitempty"`
+	Pool          *SandboxEventPool    `json:"pool,omitempty"`
+	Config        *SandboxEventConfig  `json:"config,omitempty"`
+	Meta          *SandboxEventMeta    `json:"meta,omitempty"`
+	OriginKey     *string              `json:"originKey,omitempty"`
+	Origin        *Origin              `json:"origin,omitempty"`
+	DesiredState  string               `json:"desiredState"`
+	State         string               `json:"state"`
+	RuntimeState  string               `json:"runtimeState,omitempty"`
 	// DisplayState is the sandbox's displayState, its two state axes combined
 	// by the one rule (Sandbox.DisplayState), so no client combines them
 	// itself (ADR 26-11-01-560 §2).
@@ -138,6 +145,26 @@ type SandboxEventHarnessChanges struct {
 // that offers a save.
 func HarnessChangeOffered(state string) bool {
 	return state == "pending" || state == "saved-handoff-pending"
+}
+
+type SandboxEventHarness struct {
+	ID   string `json:"id"`
+	Slug string `json:"slug"`
+	Name string `json:"name"`
+}
+
+type SandboxEventPool struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type SandboxEventConfig struct {
+	Source *GitSource `json:"source,omitempty"`
+}
+
+type SandboxEventMeta struct {
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
 }
 
 // SandboxEventProgram is the part of the primary session's OSC 7501 status an

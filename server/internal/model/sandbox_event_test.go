@@ -2,8 +2,11 @@ package model_test
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
@@ -64,7 +67,11 @@ func TestSameStateComparesEveryFieldButAt(t *testing.T) {
 			case *model.SandboxEventHarnessChanges:
 				value.Set(reflect.ValueOf(&model.SandboxEventHarnessChanges{CandidateID: "c", State: "pending"}))
 			default:
-				t.Fatalf("field %s is a %s this test cannot change: teach it", field.Name, value.Type())
+				replacement := reflect.New(value.Type().Elem())
+				if reflect.DeepEqual(value.Interface(), replacement.Interface()) {
+					t.Fatalf("field %s needs a different test value", field.Name)
+				}
+				value.Set(replacement)
 			}
 		case reflect.Slice:
 			switch value.Interface().(type) {
@@ -105,5 +112,28 @@ func TestCurrentPoolRestartIsReportedOnlyWhileTheSandboxIsDown(t *testing.T) {
 		if got := sb.CurrentPoolRestart() != nil; got != tc.want {
 			t.Errorf("%s/%s reports the restart: %t, want %t", tc.desired, tc.runtime, got, tc.want)
 		}
+	}
+}
+
+func TestListingProvenanceOmitsOversizedFieldsIndependently(t *testing.T) {
+	oversized := strings.Repeat("x", 1<<20)
+	key := "origin-key"
+	sandbox := &model.Sandbox{
+		SandboxManifest: model.SandboxManifest{Source: &model.GitSource{Kind: "git", UpstreamURL: &oversized}},
+		Origin:          &model.Origin{HostID: "host", Hostname: oversized},
+		OriginKey:       &key,
+	}
+	source, origin, originKey := sandbox.ListingProvenance()
+	if source != nil || origin != nil || originKey == nil || *originKey != key {
+		t.Fatal("listing must omit oversized provenance and preserve the remaining fields")
+	}
+}
+
+func TestListedDescriptionTruncatesLegacyDescriptionsAtACharacterBoundary(t *testing.T) {
+	prefix := strings.Repeat("x", sandboxmeta.MaxDescriptionLength-1)
+	description := prefix + "é"
+	sandbox := &model.Sandbox{Description: &description}
+	if got := sandbox.ListedDescription(); got != prefix {
+		t.Fatalf("listed description ends with %q", got[len(prefix)-1:])
 	}
 }

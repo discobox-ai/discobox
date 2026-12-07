@@ -838,21 +838,19 @@ this package owns where a client stands in them (`events.go`):
   next event to come due. Nothing else marks it, so once nothing is due its
   scan is what finds the next event that is.
 
-An event's data is the projection of the sandbox, and nothing else:
-`desiredState`, `state`, `runtimeState` (none from the archive on: a pool
-stops reporting on an archived sandbox, so until its next complete sync puts
-it down the row's last value is from before it), and the primary session's program state (`state`, `kind`, `app`),
-while the sandbox is running, chosen by the
-rule `discobox ls` uses (`programstatus.PrimaryPosted`), its `tags`, and
-`createdBySandboxId` and `parentSandboxId`
-([ADR 26-11-01-560](../../../../docs/adr/26-11-01-560-discobox-box-watches-other-boxes-through-the-sandbox-event-stream.md)
-§2), and `displayState`, the row's display state by the one rule
-(`Sandbox.DisplayState`), so no client combines the axes itself. The name is the listed name, the one `discobox ls` prints, never with the
-activity (see Name and activity below). A box with the discobox API reads the whole
-project's stream, as it lists the project's sandboxes, and narrows it
-itself (§1). What is in it is
-the contract, `SandboxEventData` in `server.yaml`. A new field changes what
-every write is compared on, so it is an ADR's decision, not a convenience.
+Each event carries the sandbox's listing projection
+([ADR 26-12-07-186](../../../../docs/adr/26-12-07-186-sandbox-events-carry-a-listing-projection.md)).
+An event's `name` is the listed name, the one `discobox ls` prints, never
+with the activity (see Name and activity below). A client seeds rows from the replay, replaces a row on create or update,
+and removes it on delete. Reset clears the cache before replay. The ID-only
+frame marks the end of that replay, including for an empty project. A
+historical event can lack `createdAt`. A current snapshot includes it.
+A sandbox with project API access sees the same listing fields as on the
+project's list route, on both replay and live events. Listings and events
+redact Git URL userinfo that could hold credentials and omit individual
+provenance fields over 128 KiB encoded, so existing SSE readers can consume
+them. The OpenAPI
+`SandboxEventData` schema documents the fields.
 
 ## A discobox is portable
 

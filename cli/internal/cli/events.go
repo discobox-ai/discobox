@@ -87,7 +87,7 @@ With DISCOBOX, only that discobox's events are printed. DISCOBOX is the NAME
 "discobox ls" shows, its ID, or a short prefix of that ID.
 
 With -o json each event is one line of JSON: its id, its event type and its
-data, the discobox's state as the server documents it (SandboxEventData).`,
+data, the discobox's listing snapshot as the server documents it (SandboxEventData).`,
 		Example: `  discobox events
   discobox events mybox
   discobox events -o json | jq 'select(.data.program.state == "blocked")'`,
@@ -130,14 +130,21 @@ type sandboxEventData struct {
 	// Name is what the discobox is called, as "discobox ls" names it
 	// without its program's msg; Handle is the handle it was created with
 	// (ADR 26-12-01-572).
-	Name         string               `json:"name,omitempty"`
-	Handle       string               `json:"handle,omitempty"`
-	At           *time.Time           `json:"at,omitempty"`
-	DesiredState string               `json:"desiredState,omitempty"`
-	State        string               `json:"state,omitempty"`
-	RuntimeState string               `json:"runtimeState,omitempty"`
-	ErrorMessage *string              `json:"errorMessage,omitempty"`
-	Program      *sandboxEventProgram `json:"program,omitempty"`
+	Name          string               `json:"name,omitempty"`
+	Handle        string               `json:"handle,omitempty"`
+	At            *time.Time           `json:"at,omitempty"`
+	CreatedAt     *time.Time           `json:"createdAt,omitempty"`
+	HarnessConfig json.RawMessage      `json:"harnessConfig,omitempty"`
+	Pool          json.RawMessage      `json:"pool,omitempty"`
+	Config        json.RawMessage      `json:"config,omitempty"`
+	Meta          json.RawMessage      `json:"meta,omitempty"`
+	OriginKey     *string              `json:"originKey,omitempty"`
+	Origin        json.RawMessage      `json:"origin,omitempty"`
+	DesiredState  string               `json:"desiredState,omitempty"`
+	State         string               `json:"state,omitempty"`
+	RuntimeState  string               `json:"runtimeState,omitempty"`
+	ErrorMessage  *string              `json:"errorMessage,omitempty"`
+	Program       *sandboxEventProgram `json:"program,omitempty"`
 	// DisplayState, Tags and CreatedBySandboxID are ADR 26-11-01-560 §2's.
 	DisplayState       string            `json:"displayState,omitempty"`
 	Tags               map[string]string `json:"tags,omitempty"`

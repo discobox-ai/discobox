@@ -2360,7 +2360,7 @@ components:
             type: string
         SandboxEventData:
             additionalProperties: false
-            description: The data of a sandbox event on the project's event stream (ADR 26-10-29-316 §1) - the sandbox's whole state, not what changed, so its latest event is all a client needs to know about it. These fields are the whole contract, and an event is sent only when one of them changes.
+            description: A complete sandbox listing snapshot. Each event replaces the previous snapshot for its sandbox. An absent optional field clears its previous value.
             properties:
                 projectId:
                     description: Project the sandbox belongs to.
@@ -2378,6 +2378,54 @@ components:
                     description: When the change was recorded. On a sandbox.deleted, when it was deleted.
                     format: date-time
                     type: string
+                createdAt:
+                    description: When the sandbox was created. Present on current snapshots and may be absent on historical events.
+                    format: date-time
+                    type: string
+                harnessConfig:
+                    description: The sandbox's registered harness configuration, when present.
+                    additionalProperties: false
+                    required: [id, slug, name]
+                    properties:
+                        id:
+                            type: string
+                        slug:
+                            type: string
+                        name:
+                            type: string
+                    type: object
+                pool:
+                    description: The sandbox's pool, when present.
+                    additionalProperties: false
+                    required: [id, name]
+                    properties:
+                        id:
+                            type: string
+                        name:
+                            type: string
+                    type: object
+                config:
+                    additionalProperties: false
+                    description: Primary source as listed, with Git URL credentials removed. Oversized provenance fields are omitted.
+                    properties:
+                        source:
+                            $ref: '#/components/schemas/GitSource'
+                    type: object
+                meta:
+                    additionalProperties: false
+                    properties:
+                        name:
+                            description: The name given to the sandbox.
+                            type: string
+                        description:
+                            description: The sandbox's description.
+                            type: string
+                    type: object
+                originKey:
+                    description: The recorded key for the sandbox's originating folder.
+                    type: string
+                origin:
+                    $ref: '#/components/schemas/Origin'
                 desiredState:
                     description: Requested existence. An archive is desiredState archived, and then state archived.
                     enum:
@@ -9171,9 +9219,9 @@ paths:
     /projects/{projectId}/events:
         get:
             description: |-
-                The project's sandbox state changes as server-sent events (ADR 26-10-29-316). An event is sent when a sandbox is created or deleted, and when its existence, its power state, its display state, the state of the program in its primary session, its tags, its name, the requests it waits on a person for, the refused credentials shown on it or the harness change it offers change; its data is a SandboxEventData, the sandbox's whole state. A sandbox allowed to call the API reads its whole project's stream, as it lists its sandboxes (ADR 26-11-01-560), without the refused credentials.
+                The project's sandbox listing changes as server-sent events. A sandbox.created or sandbox.updated event supplies a complete SandboxEventData listing snapshot. Clients replace that sandbox's row, including clearing absent optional fields. A sandbox.deleted event supplies the last snapshot and removes the row. An event is sent when any of those fields change, including the requests the sandbox waits on a person for, the refused credentials shown on it and the harness change it offers. A sandbox allowed to call the API reads its whole project's stream, as it lists its sandboxes (ADR 26-11-01-560), without the refused credentials.
 
-                Events are sandbox.created, sandbox.updated and sandbox.deleted, each with an id that increases in the order the changes committed, and reset. With no cursor the stream begins with the latest event of every sandbox in the project - its current state - and goes on with each change. With a cursor it sends every event after it. When retention has removed an event after the cursor, or the cursor is past every event there is, it sends a reset, with no id, and then the current state: the client drops what it holds and takes what follows as the truth. The current state always ends with an event with only an id, where the stream stands, so a client knows it has all arrived (ADR 26-11-01-560); while the project is quiet and the stream stands past the last event it sent, it sends one too. Such an event moves the client's cursor and dispatches nothing.
+                Events are sandbox.created, sandbox.updated and sandbox.deleted, each with an id that increases in the order the changes committed, and reset. With no cursor the stream replays the latest snapshot of every sandbox in the project, then follows changes. Clients can build the listing from the replay alone. With a cursor it sends every event after it. When retention has removed an event after the cursor, or the cursor is past every event there is, it sends a reset, with no id, and then the current state: the client drops what it holds and takes what follows as the truth. The current state always ends with an event with only an id, where the stream stands, so a client knows it has all arrived (ADR 26-11-01-560); while the project is quiet and the stream stands past the last event it sent, it sends one too. Such an event moves the client's cursor and dispatches nothing.
 
                 The cursor is the Last-Event-ID header an EventSource sends when it reconnects, or the lastEventId query parameter. An idle stream sends a comment every 15 seconds.
             operationId: stream-sandbox-events

@@ -82,6 +82,29 @@ func (s *Store) sandboxStatusChanged(sandboxID string) {
 	s.sandboxEvents.touch(sandboxID, true)
 }
 
+func (s *Store) sandboxReferenceChanged(tx *gorm.DB, projectID, column, id string) error {
+	var ids []string
+	// Callers can mark reconcile jobs dirty after this write. Take the
+	// affected sandbox locks first, like state reports that mark those jobs.
+	if err := tx.Model(&model.Sandbox{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("project_id = ? AND "+column+" = ?", projectID, id).
+		Order("id").Pluck("id", &ids).Error; err != nil {
+		return err
+	}
+	for _, id := range ids {
+		s.sandboxChanged(id)
+	}
+	return nil
+}
+
+func withSandboxEventReferences(db *gorm.DB) *gorm.DB {
+	return db.Preload("Pool", func(db *gorm.DB) *gorm.DB {
+		return db.Select("id", "name")
+	}).Preload("HarnessConfig", func(db *gorm.DB) *gorm.DB {
+		return db.Select("id", "slug", "name")
+	})
+}
+
 // sandboxDeleted notes a sandbox this transaction is deleting, with the state
 // it had: the row will be gone when the batch is recorded.
 func (s *Store) sandboxDeleted(sandbox *model.Sandbox) {
@@ -98,6 +121,7 @@ func (s *Store) sandboxDeleted(sandbox *model.Sandbox) {
 var sandboxEventColumns = []string{
 	"id", "project_id", "name", "meta_name", "desired_state", "state", "runtime_state", "agent_status", "tags", "created_by_sandbox_id", "parent_sandbox_id",
 	"generation", "observed_generation", "repair_generation", "error_message", "agent_unreachable", "teardown_error", "teardown_error_generation", "event_seq", "power_down", "harness_config_id", sandboxPoolRestartColumn, "size_memory_bytes",
+	"created_at", "pool_id", "source", "description", "origin_key", "origin",
 }
 
 type pendingSandboxEvent struct {
@@ -136,6 +160,7 @@ func (b *sandboxEventBatch) record(tx *gorm.DB) error {
 		return err
 	}
 	var pending []pendingSandboxEvent
+	slices.Sort(b.touched)
 	for _, sandboxID := range b.touched {
 		sandbox, ok := sandboxes[sandboxID]
 		if !ok {
@@ -211,7 +236,7 @@ func (b *sandboxEventBatch) record(tx *gorm.DB) error {
 // the servers sharing the database.
 func BackfillSandboxEvents(db *gorm.DB) error {
 	var sandboxes []model.Sandbox
-	if err := db.Model(&model.Sandbox{}).Select(sandboxEventColumns).
+	if err := db.Model(&model.Sandbox{}).Scopes(withSandboxEventReferences).Select(sandboxEventColumns).
 		Order("created_at ASC").Order("id ASC").Find(&sandboxes).Error; err != nil {
 		return err
 	}
@@ -273,7 +298,7 @@ func lockSandboxesForEvents(tx *gorm.DB, sandboxIDs []string) (map[string]*model
 	for start := 0; start < len(ids); start += attentionPage {
 		var rows []model.Sandbox
 		if err := tx.Model(&model.Sandbox{}).Clauses(clause.Locking{Strength: "UPDATE"}).
-			Select(sandboxEventColumns).Where("id IN ?", ids[start:min(start+attentionPage, len(ids))]).
+			Scopes(withSandboxEventReferences).Select(sandboxEventColumns).Where("id IN ?", ids[start:min(start+attentionPage, len(ids))]).
 			Order("id ASC").Find(&rows).Error; err != nil {
 			return nil, err
 		}
@@ -375,7 +400,12 @@ func allocateSandboxEventSeqs(tx *gorm.DB, n int) (int64, error) {
 // sandboxEventData projects a sandbox onto what its events report, with its
 // share of the approval and refusal tables.
 func sandboxEventData(sandbox *model.Sandbox, at time.Time, attention sandboxAttention) model.SandboxEventData {
+	createdAt := sandbox.CreatedAt.UTC()
+	source, origin, originKey := sandbox.ListingProvenance()
 	data := model.SandboxEventData{
+		CreatedAt:    &createdAt,
+		Origin:       origin,
+		OriginKey:    originKey,
 		ProjectID:    sandbox.ProjectID,
 		SandboxID:    sandbox.ID,
 		Name:         sandbox.ListedName(),
@@ -390,6 +420,19 @@ func sandboxEventData(sandbox *model.Sandbox, at time.Time, attention sandboxAtt
 		Tags:       maps.Clone(sandbox.Tags),
 		Approvals:  attention.approvals,
 		Rejections: attention.rejections,
+	}
+	if config := sandbox.HarnessConfig; config != nil {
+		data.HarnessConfig = &model.SandboxEventHarness{ID: config.ID, Slug: config.Slug, Name: config.Name}
+	}
+	if pool := sandbox.Pool; pool != nil {
+		data.Pool = &model.SandboxEventPool{ID: pool.ID, Name: pool.Name}
+	}
+	if source != nil {
+		data.Config = &model.SandboxEventConfig{Source: source}
+	}
+	meta := model.SandboxEventMeta{Name: sandbox.GivenName(), Description: sandbox.ListedDescription()}
+	if meta.Name != "" || meta.Description != "" {
+		data.Meta = &meta
 	}
 	if len(data.Tags) == 0 {
 		data.Tags = nil
