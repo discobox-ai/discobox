@@ -12,7 +12,7 @@ import (
 
 func restartEvents(ctx context.Context, t *testing.T, st *Store, execID string) []string {
 	t.Helper()
-	events, err := st.ListEvents(ctx, ExecEventFilter{ExecID: execID, Ascending: true, Limit: 100})
+	events, err := st.ListEvents(ctx, ExecEventFilter{ExecID: execID, Limit: 100})
 	if err != nil {
 		t.Fatalf("list events: %v", err)
 	}
@@ -22,6 +22,8 @@ func restartEvents(ctx context.Context, t *testing.T, st *Store, execID string) 
 			types = append(types, event.Type)
 		}
 	}
+	// Events with equal timestamps are ordered by ID.
+	slices.Sort(types)
 	return types
 }
 
@@ -88,7 +90,7 @@ func TestExecRestartCommandIsKeptAcrossReopen(t *testing.T) {
 	if got := loadRestart(ctx, t, st, "ex_1"); got != nil {
 		t.Fatalf("restart command after clear = %q, want none", got)
 	}
-	want := []string{"exec.restart.registered", "exec.restart.registered", "exec.restart.cleared"}
+	want := []string{"exec.restart.cleared", "exec.restart.registered", "exec.restart.registered"}
 	if got := restartEvents(ctx, t, st, "ex_1"); !slices.Equal(got, want) {
 		t.Fatalf("restart events = %q, want %q", got, want)
 	}

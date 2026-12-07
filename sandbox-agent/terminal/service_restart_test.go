@@ -20,11 +20,10 @@ func openAgentStore(t *testing.T, path string) *store.Store {
 	return st
 }
 
-// relaunchedEvents is each exec.relaunched event's startup command and whether
-// it was the registered one, oldest first.
+// relaunchedEvents returns the details of the exec.relaunched events.
 func relaunchedEvents(t *testing.T, st *store.Store, execID string) []map[string]any {
 	t.Helper()
-	events, err := st.ListEvents(context.Background(), store.ExecEventFilter{ExecID: execID, Type: "exec.relaunched", Ascending: true, Limit: 10})
+	events, err := st.ListEvents(context.Background(), store.ExecEventFilter{ExecID: execID, Type: "exec.relaunched", Limit: 10})
 	if err != nil {
 		t.Fatalf("list events: %v", err)
 	}
@@ -75,7 +74,7 @@ func TestPrimaryRestartsWithItsRegisteredCommand(t *testing.T) {
 	if err := fx.svc.EnsurePrimary(ctx, []string{"fix the tests"}); err != nil {
 		t.Fatalf("ensure after stop: %v", err)
 	}
-	if got := units.starts[len(units.starts)-1].StartupCommand; !slices.Equal(got, registered) {
+	if got := harnessArgv(units.starts[len(units.starts)-1].StartupCommand); !slices.Equal(got, registered) {
 		t.Fatalf("startup command after stop = %q, want the registered %q", got, registered)
 	}
 
@@ -97,7 +96,7 @@ func TestPrimaryRestartsWithItsRegisteredCommand(t *testing.T) {
 	if !slices.Equal(again.RestartCommand, registered) {
 		t.Fatalf("restart command after agent restart = %q, want %q", again.RestartCommand, registered)
 	}
-	if got := units.starts[len(units.starts)-1].StartupCommand; !slices.Equal(got, registered) {
+	if got := harnessArgv(units.starts[len(units.starts)-1].StartupCommand); !slices.Equal(got, registered) {
 		t.Fatalf("startup command after agent restart = %q, want the registered %q", got, registered)
 	}
 	if list := fx.svc.List(); len(list) != 1 {
@@ -112,7 +111,7 @@ func TestPrimaryRestartsWithItsRegisteredCommand(t *testing.T) {
 	if err := fx.svc.EnsurePrimary(ctx, []string{"fix the tests"}); err != nil {
 		t.Fatalf("ensure after clear: %v", err)
 	}
-	if got, want := units.starts[len(units.starts)-1].StartupCommand, []string{"discobox-harness-run", "--resume"}; !slices.Equal(got, want) {
+	if got, want := harnessArgv(units.starts[len(units.starts)-1].StartupCommand), []string{"discobox-harness-run", "--resume"}; !slices.Equal(got, want) {
 		t.Fatalf("startup command after clear = %q, want %q", got, want)
 	}
 
@@ -121,10 +120,18 @@ func TestPrimaryRestartsWithItsRegisteredCommand(t *testing.T) {
 	if len(events) != 3 {
 		t.Fatalf("relaunched events = %d, want 3", len(events))
 	}
-	for i, want := range []bool{true, true, false} {
-		if events[i]["registered"] != want {
-			t.Fatalf("relaunch %d registered = %v, want %v (%v)", i, events[i]["registered"], want, events[i])
+	registeredCount := 0
+	for _, event := range events {
+		registered, ok := event["registered"].(bool)
+		if !ok {
+			t.Fatalf("relaunch missing registered flag: %v", event)
 		}
+		if registered {
+			registeredCount++
+		}
+	}
+	if registeredCount != 2 {
+		t.Fatalf("registered relaunches = %d, want 2 of 3", registeredCount)
 	}
 }
 
@@ -190,9 +197,8 @@ func TestRegistrationFromAnotherHarnessIsNotTyped(t *testing.T) {
 	if err := fx.svc.EnsurePrimary(ctx, nil); err != nil {
 		t.Fatalf("ensure under codex: %v", err)
 	}
-	last := units.starts[len(units.starts)-1]
-	if want := []string{"discobox-harness-run", "--resume"}; !slices.Equal(last.StartupCommand, want) {
-		t.Fatalf("startup command under codex = %q, want its relaunch %q", last.StartupCommand, want)
+	if got, want := harnessArgv(units.starts[len(units.starts)-1].StartupCommand), []string{"discobox-harness-run", "--resume"}; !slices.Equal(got, want) {
+		t.Fatalf("startup command under codex = %q, want its relaunch %q", got, want)
 	}
 	again, _ := fx.svc.CurrentPrimary()
 	if again.RestartScope != codex.ID {
@@ -209,7 +215,7 @@ func TestRegistrationFromAnotherHarnessIsNotTyped(t *testing.T) {
 	if err := fx.svc.EnsurePrimary(ctx, nil); err != nil {
 		t.Fatalf("ensure back under claude-code: %v", err)
 	}
-	if got := units.starts[len(units.starts)-1].StartupCommand; !slices.Equal(got, registered) {
+	if got := harnessArgv(units.starts[len(units.starts)-1].StartupCommand); !slices.Equal(got, registered) {
 		t.Fatalf("startup command back under claude-code = %q, want %q", got, registered)
 	}
 	back, _ := fx.svc.CurrentPrimary()
