@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/discobox-ai/discobox/server/internal/auth/discobot"
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
@@ -15,6 +16,10 @@ func Authentication(authenticators ...Authenticator) func(http.Handler) http.Han
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if IsPublicPath(r.URL.Path) {
 				next.ServeHTTP(w, r)
+				return
+			}
+			if len(r.Header.Values(discobot.AssertionHeader)) > 0 && hasBearer(r) {
+				http.Error(w, "ambiguous workload credentials", http.StatusUnauthorized)
 				return
 			}
 			for _, authenticator := range authenticators {

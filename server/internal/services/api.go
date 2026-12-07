@@ -700,6 +700,16 @@ type GatewayService interface {
 	ResolveGatewayHeaders(ctx context.Context, poolID, sandboxID, name string, env []string) (map[string]string, error)
 }
 
+// OIDCService manages the server-scoped workload trust records.
+type OIDCService interface {
+	ListOIDCIssuers(context.Context) ([]model.OIDCIssuer, error)
+	CreateOIDCIssuer(context.Context, apimodel.CreateOIDCIssuerBody) (*model.OIDCIssuer, error)
+	DeleteOIDCIssuer(context.Context, string) error
+	ListOIDCRules(context.Context) ([]model.OIDCRule, error)
+	CreateOIDCRule(context.Context, apimodel.CreateOIDCRuleBody) (*model.OIDCRule, error)
+	DeleteOIDCRule(context.Context, string) error
+}
+
 // PeerService manages the iroh endpoint IDs enrolled on this server (ADR
 // 0095). It is server-scoped rather than project-scoped: an iroh connection
 // carries the entire control-plane API, so an enrolled ID authenticates as a
@@ -804,6 +814,7 @@ type Services struct {
 	SkillsSources  SkillsSourceService
 	Gateways       GatewayService
 	Peers          PeerService
+	OIDC           OIDCService
 	// Assets answers a pool's reads of the bundles in its scope (ADR
 	// 26-10-16-423 §13). Only a pool reaches it.
 	Assets AssetService

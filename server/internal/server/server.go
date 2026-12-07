@@ -203,6 +203,15 @@ func Run(ctx context.Context) error {
 	if err := db.Migrate(ctx); err != nil {
 		return fmt.Errorf("migrate database: %w", err)
 	}
+	if cfg.AuthRequired && cfg.DiscobotPublicKey == "" && !config.HasIrohEndpoint(cfg.Listen) {
+		issuers, err := store.New(db.Write, db.CurrentRead()).ListOIDCIssuers(ctx)
+		if err != nil {
+			return fmt.Errorf("read OIDC trust: %w", err)
+		}
+		if len(issuers) == 0 {
+			return errors.New("authRequired requires a trusted OIDC issuer, discobotPublicKey or an iroh endpoint in listen")
+		}
+	}
 	startup.setPhase("analyzing the database")
 	db.KeepPlannerStats(ctx)
 

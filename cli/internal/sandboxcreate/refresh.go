@@ -183,8 +183,8 @@ func (r refresher) local(ctx context.Context, unreachable bool) (RefreshResult, 
 		report(StepFetchingSource)
 	}
 	if poolURL, err := sandboxgit.CacheRemoteURL(r.serverURL, r.projectID, r.sandboxID, r.source); err == nil {
-		_, _ = sandboxgit.Output(ctx, cache, nil, sandboxgit.NoPromptEnv,
-			sandboxgit.AuthArgs(r.token, []string{"--git-dir=.", "fetch", "--quiet", "--no-tags", poolURL, poolTrackingRefspec})...)
+		args, env := sandboxgit.AuthConfig(r.token, poolURL, []string{"--git-dir=.", "fetch", "--quiet", "--no-tags", poolURL, poolTrackingRefspec})
+		_, _ = sandboxgit.Output(ctx, cache, nil, env, args...)
 	}
 	branch := r.options.Branch
 	heads := "+refs/heads/*:" + remoteTrackingPrefix + "*"
@@ -234,7 +234,8 @@ func (r refresher) push(ctx context.Context, cache, originURL string, refspecs .
 	// refresh reports it, and as the JSON report states it.
 	full := []string{"-c", "core.abbrev=no", "--git-dir=.", "push", "--porcelain", "--atomic", originURL}
 	full = append(full, refspecs...)
-	out, err := sandboxgit.Output(ctx, cache, nil, sandboxgit.NoPromptEnv, sandboxgit.PushArgs(r.token, full)...)
+	full, env := sandboxgit.PushConfig(r.token, originURL, full)
+	out, err := sandboxgit.Output(ctx, cache, nil, env, full...)
 	if err != nil {
 		return nil, fmt.Errorf("push the refresh of %s to the discobox's pool: %w", displaySafe(r.remote), err)
 	}

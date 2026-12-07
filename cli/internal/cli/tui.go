@@ -1585,7 +1585,10 @@ func (d *apiDataSource) create(ctx context.Context, req tui.RunRequest, report, 
 	if err != nil {
 		return made, fmt.Errorf("discobox %s is awaiting source%s; retry with %s: %w", sandbox.ID, local.RetainedSources(), d.app.sourceRetryCommand(projectID, sandbox.ID), err)
 	}
-	err = sandboxcreate.DeliverSource(ctx, d.client, projectID, sandbox, local, gitServerURL, d.app.token, step, tuiCredentialDeliveryOptions(ctx, req.Credentials))
+	token, err := readBearerToken(d.app.token, d.app.tokenFile)
+	if err == nil {
+		err = sandboxcreate.DeliverSource(ctx, d.client, projectID, sandbox, local, gitServerURL, token, step, tuiCredentialDeliveryOptions(ctx, req.Credentials))
+	}
 	releaseGitServerURL()
 	local.Close()
 	if err != nil {

@@ -643,3 +643,8 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   box's title starting with `-` is an option to `osascript` (`-e` runs it as
   a statement, on the user's machine). Put it after `--`, or behind a fixed
   first argument (`desknotify`'s `osascriptArgs`).
+
+- Bearers read from a token file must stay out of Git command arguments and
+  debug traces. Pass the credential through child-only Git config for the
+  Discobox transport, with redirects disabled, and clear both token settings
+  for child tools aimed at another server.

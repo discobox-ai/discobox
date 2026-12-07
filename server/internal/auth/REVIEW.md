@@ -46,3 +46,12 @@
 - Do not store pool private keys centrally: a workload's key lives with the workload, and only the issuer keys the control plane signs with live with it (`Credential Flows` in `DESIGN.md`).
 - Prefer short-lived, audience- and scope-bound tokens. Token validation checks expiry, audience and scope, resource ownership, and revocation where applicable.
 - Do not issue a credential nothing verifies. A key or token added without its verifier in the same change is a second trust root that nobody checks.
+
+- An OIDC bearer is consumed or refused before iroh and default user admission.
+  Pool credentials and carrier isolation run first. Keep the bearer out of
+  downstream requests and check issuer and rule records on the authoritative
+  database on every request, even when signature keys are cached.
+- Workloads hold the workload role only. Every route naming a box in that
+  role must check its exact ID and recorded creator. A prefix can resolve to a
+  different row on a replica. Never admit workloads to operator
+  trust-management routes or to routes for secrets and delegation.

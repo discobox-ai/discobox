@@ -12,6 +12,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/endpoint"
 	"github.com/discobox-ai/discobox/pkg/health"
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
+	"github.com/discobox-ai/discobox/server/internal/auth"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
 	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/devbundles"
@@ -21,6 +22,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/resources/gateways"
 	"github.com/discobox-ai/discobox/server/internal/resources/harnessconfigs"
 	resourcejobs "github.com/discobox-ai/discobox/server/internal/resources/jobs"
+	"github.com/discobox-ai/discobox/server/internal/resources/oidc"
 	"github.com/discobox-ai/discobox/server/internal/resources/peers"
 	"github.com/discobox-ai/discobox/server/internal/resources/pools"
 	"github.com/discobox-ai/discobox/server/internal/resources/projects"
@@ -55,6 +57,7 @@ type Service struct {
 	services.SkillsSourceService
 	services.GatewayService
 	services.PeerService
+	services.OIDCService
 
 	store            *store.Store
 	engine           *reconcile.Engine
@@ -66,6 +69,7 @@ type Service struct {
 	harnessConfigs   *harnessconfigs.Service
 	secrets          *secrets.Service
 	assets           *assets.Service
+	oidcAuth         *auth.OIDCAuthenticator
 	gateways         *gateways.Service
 
 	// stopWatchingProviders ends the loop that resolves the provider
@@ -233,6 +237,8 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 	// The server configuration file's gateways (ADR 26-10-17-271), which
 	// follow the default project when it moves.
 	gatewayService := gateways.NewService(store, sandboxService, options.ConfiguredGateways, DefaultUserID)
+	oidcStore := store.WithPrimaryRead()
+	oidcAuth := &auth.OIDCAuthenticator{Store: oidcStore}
 	return &Service{
 		ProjectService:                 projects.NewService(store, providerService, poolService, harnessConfigService, sandboxService, gatewayService),
 		HarnessConfigService:           harnessConfigService,
@@ -246,6 +252,8 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 		SkillsSourceService:            skillssources.NewService(store),
 		GatewayService:                 gatewayService,
 		PeerService:                    peers.NewService(store, options.PeerRevoked),
+		OIDCService:                    &oidc.Service{Store: oidcStore, Authenticator: oidcAuth},
+		oidcAuth:                       oidcAuth,
 
 		jobs:            jobsService,
 		providerService: providerService,
@@ -415,6 +423,9 @@ func (s *Service) PoolsUpgrading(ctx context.Context) services.PoolUpgrades {
 	}
 	return count
 }
+
+// OIDCAuthenticator shares the issuer key cache with the OIDC resource.
+func (s *Service) OIDCAuthenticator() *auth.OIDCAuthenticator { return s.oidcAuth }
 
 // Assets is the asset API's service, which only a pool reaches.
 func (s *Service) Assets() *assets.Service { return s.assets }

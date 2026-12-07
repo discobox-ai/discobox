@@ -2781,6 +2781,8 @@ func AllModels() []any {
 		&ProjectSkillsSource{},
 		&ProjectGateway{},
 		&Peer{},
+		&OIDCIssuer{},
+		&OIDCRule{},
 		&SecretRejection{},
 		&HostTrustRequest{},
 		&AdoptionRequest{},

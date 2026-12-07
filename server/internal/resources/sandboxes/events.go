@@ -34,7 +34,7 @@ type sandboxEventStream struct {
 	// of the events: when that read comes back short, every event of the
 	// project up to it has been seen.
 	head int64
-	// withholdRejections is set on a sandbox's stream: a refusal names a
+	// withholdRejections is set on sandbox and workload streams: a refusal names a
 	// secret and a host, and is a person's to fix (ADR 26-12-02-358 §3).
 	withholdRejections bool
 }
@@ -46,7 +46,7 @@ func (s *Service) OpenSandboxEvents(ctx context.Context, projectID string, lastE
 		return nil, apperrors.NotFound(err, "project not found")
 	}
 	stream := &sandboxEventStream{store: s.store, projectID: projectID}
-	if principal, ok := auth.PrincipalFromContext(ctx); !ok || principal.Type == auth.PrincipalTypeSandbox {
+	if principal, ok := auth.PrincipalFromContext(ctx); !ok || principal.Type == auth.PrincipalTypeSandbox || principal.Type == auth.PrincipalTypeWorkload {
 		stream.withholdRejections = true
 	}
 	if lastEventID == nil {

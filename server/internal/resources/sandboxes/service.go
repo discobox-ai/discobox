@@ -172,6 +172,9 @@ const generatedNameAttempts = 8
 func (s *Service) CreateSandbox(ctx context.Context, projectID string, input services.CreateSandboxBody) (*model.Sandbox, error) {
 	// An omitted config is an empty one (ADR 26-11-19-859).
 	config := input.Config.Value
+	if principal, _ := auth.PrincipalFromContext(ctx); principal.Type == auth.PrincipalTypeWorkload && (len(input.Bindings) > 0 || len(config.Secrets) > 0 || input.DiscoboxApi.Set) {
+		return nil, apperrors.NewStatusError(http.StatusForbidden, "a workload cannot set sandbox secrets, bindings or DiscoboxAPI")
+	}
 	// The name, description and tags the sandbox is created with are its meta
 	// file's first content, so they are checked as a meta change is, the name
 	// normalized as a change's is, before anything is created (ADR 0136,
@@ -766,8 +769,8 @@ func authorizeRequestedScopes(ctx context.Context, scopes []string) error {
 		return nil
 	}
 	principal, ok := auth.PrincipalFromContext(ctx)
-	if ok && principal.Type == auth.PrincipalTypeSandbox {
-		// A sandbox holds no scopes. The sandbox role admits four kinds of
+	if ok && (principal.Type == auth.PrincipalTypeSandbox || principal.Type == auth.PrincipalTypeWorkload) {
+		// Sandboxes and workloads hold no scopes. Their role admits these kinds of
 		// call of its that reach into a discobox in its project: the push
 		// into its origin (ADR 26-09-24-630 §2), its terminals and services
 		// (ADR 26-10-01-397 §1, ADR 26-10-14-320 §3), writing its meta file
@@ -779,7 +782,7 @@ func authorizeRequestedScopes(ctx context.Context, scopes []string) error {
 			switch scope {
 			case poolagentauth.ScopeSandboxWrite, poolagentauth.ScopeExecRead, poolagentauth.ScopeExecWrite, poolagentauth.ScopeSandboxHTTP, poolagentauth.ScopeFilesRead, poolagentauth.ScopeFilesWrite:
 			default:
-				return apperrors.NewStatusError(http.StatusForbidden, "a discobox may only push source into another, drive its terminals and services, change its meta, or reach its ports over HTTP: "+scope)
+				return apperrors.NewStatusError(http.StatusForbidden, "scope is outside the principal’s role: "+scope)
 			}
 		}
 		return nil

@@ -22,11 +22,9 @@ type Principal struct {
 	// user who created the sandbox, whose authority what it creates carries.
 	SandboxID string
 	ProjectID string
-	// Issuer names who asserted a user principal, when someone did: discobot,
-	// for the person a request is for (ADR 26-10-07-005 §2). Such a principal
-	// acts only in ProjectID, which discobot signed, and is not checked
-	// against member rows; discobox keeps no users of its own. Empty for the
-	// default user and for pool and sandbox principals.
+	// Issuer identifies a principal’s external authority. For an asserted
+	// user it is discobot (ADR 26-10-07-005 §2). For a workload it is the
+	// configured OIDC issuer URL (ADR 26-12-02-549).
 	Issuer string
 	// IrohPeer is the enrolled iroh identity a user principal was
 	// authenticated by (IrohPeerAuthenticator), when it was. Empty otherwise.
@@ -63,8 +61,9 @@ func carrierPoolFromContext(ctx context.Context) (string, bool) {
 }
 
 const (
-	PrincipalTypeUser = "user"
-	PrincipalTypePool = "pool"
+	PrincipalTypeUser     = "user"
+	PrincipalTypePool     = "pool"
+	PrincipalTypeWorkload = "workload"
 	// PrincipalTypeSandbox is a sandbox's own call, forwarded by the pool that
 	// hosts it. It holds the sandbox role and nothing else.
 	PrincipalTypeSandbox = "sandbox"
@@ -108,8 +107,8 @@ func UserID(ctx context.Context) (string, error) {
 // (ADR 0140 §4); the sandbox is recorded as the one that did it.
 func ActingUserID(ctx context.Context) (string, error) {
 	principal, ok := PrincipalFromContext(ctx)
-	if !ok || principal.UserID == "" || (principal.Type != PrincipalTypeUser && principal.Type != PrincipalTypeSandbox) {
-		return "", fmt.Errorf("authenticated user or sandbox is required")
+	if !ok || principal.UserID == "" || (principal.Type != PrincipalTypeUser && principal.Type != PrincipalTypeSandbox && principal.Type != PrincipalTypeWorkload) {
+		return "", fmt.Errorf("authenticated user, sandbox or workload is required")
 	}
 	return principal.UserID, nil
 }
