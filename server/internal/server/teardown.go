@@ -62,7 +62,7 @@ func Teardown(ctx context.Context, dryRun bool, in io.Reader, out io.Writer) err
 		if err != nil {
 			return fmt.Errorf("lock the server data directory for teardown: %w", err)
 		}
-		defer lock.Release()
+		defer func() { _ = lock.Release() }()
 	}
 
 	plan := teardown.Plan{DataDir: dataDir, Database: path}
