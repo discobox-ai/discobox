@@ -1,6 +1,6 @@
 # 26-12-05-248 — Updates and power calls to a pool agent are bounded, as teardowns are
 
-- **Status**: Proposed
+- **Status**: Accepted with #2124
 - **Date**: 2026-12-05
 - **Issue**: [#2085](https://github.com/discobox-ai/discobox/issues/2085)
 - **Relates to**: [26-11-24-783](26-11-24-783-a-teardown-the-pool-does-not-answer-in-time-is-not-answered-and-frees-its-reconcile.md),
