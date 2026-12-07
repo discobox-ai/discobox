@@ -260,7 +260,7 @@ var blockedKinds = []string{
 	string(programstatus.NeedsInput), string(programstatus.TaggedBlocked),
 }
 
-// parseWaitUntil reads each --until: blocked[:KIND], finished, idle[=DURATION],
+// parseWaitUntil reads each --until: blocked[:KIND], done, error, idle[=DURATION],
 // exit, or a hook by name, hook:NAME for one named like a keyword or one the
 // box's harness does not publish (ADR 26-11-04-204 §3, ADR 26-12-01-879 §3).
 // A word that looks like a misspelled keyword is refused rather than waited
@@ -268,7 +268,7 @@ var blockedKinds = []string{
 func parseWaitUntil(values []string) (waitUntil, error) {
 	var until waitUntil
 	if len(values) == 0 {
-		return until, fmt.Errorf("nothing to wait for: give --until blocked, finished, idle, exit, or a hook")
+		return until, fmt.Errorf("nothing to wait for: give --until blocked, done, error, idle, exit, or a hook")
 	}
 	for _, value := range values {
 		switch {
@@ -284,15 +284,17 @@ func parseWaitUntil(values []string) (waitUntil, error) {
 				Kind:  apiclientgen.NewOptSandboxExecWaitProgramStateKind(apiclientgen.SandboxExecWaitProgramStateKind(kind)),
 			})
 		case value == "finished":
-			// No longer working, by whichever word the harness uses for it.
-			for _, state := range []apiclientgen.SandboxExecWaitProgramStateState{
-				apiclientgen.SandboxExecWaitProgramStateStateIdle,
-				apiclientgen.SandboxExecWaitProgramStateStateDone,
-				apiclientgen.SandboxExecWaitProgramStateStateError,
-			} {
-				until.program = append(until.program, apimodel.SandboxExecWaitProgramState{State: state})
-			}
+			return until, fmt.Errorf("--until finished was removed; use --until done --until idle --until error (hook:finished for a hook of that name)")
+		case value == "done" || value == "error":
+			until.program = append(until.program, apimodel.SandboxExecWaitProgramState{
+				State: apiclientgen.SandboxExecWaitProgramStateState(value),
+			})
 		case value == "idle" || strings.HasPrefix(value, "idle="):
+			if until.quiet == 0 {
+				until.program = append(until.program, apimodel.SandboxExecWaitProgramState{
+					State: apiclientgen.SandboxExecWaitProgramStateStateIdle,
+				})
+			}
 			quiet := defaultIdle
 			if text, ok := strings.CutPrefix(value, "idle="); ok {
 				parsed, err := time.ParseDuration(text)
@@ -320,8 +322,7 @@ func parseWaitUntil(values []string) (waitUntil, error) {
 			until.bare = append(until.bare, value)
 		}
 	}
-	// An agent that failed will neither finish nor block, so its error ends
-	// a wait on either (ADR 26-12-01-895 §3).
+	// An agent failure ends any wait on an agent state (ADR 26-12-01-895 §3).
 	if len(until.program) > 0 && !slices.ContainsFunc(until.program, func(state apimodel.SandboxExecWaitProgramState) bool {
 		return state.State == apiclientgen.SandboxExecWaitProgramStateStateError
 	}) {
@@ -331,7 +332,7 @@ func parseWaitUntil(values []string) (waitUntil, error) {
 }
 
 // waitKeywords are the --until words that are not hook names.
-var waitKeywords = []string{"blocked", "finished", "idle", "exit"}
+var waitKeywords = []string{"blocked", "done", "error", "idle", "exit"}
 
 // nearWaitKeyword reports the --until a hook-name word is most likely a
 // misspelling of. The word, or its part before a ":" or "=" (blocked:KIND,
@@ -399,31 +400,33 @@ func (a *App) newWaitCommand() *cobra.Command {
 	var limit time.Duration
 	cmd := &cobra.Command{
 		Use:   "wait DISCOBOX",
-		Short: "Wait until a discobox is blocked, finished, idle, or exits",
+		Short: "Wait for an agent state, a hook, or terminal exit",
 		Long: `Wait until something happens in a discobox's terminal, and say what.
 
 UNTIL is one of:
   blocked[:KIND]   the agent is waiting on a person (KIND: permission, question,
                    auth, or needs-input or blocked for a discobox tagged so
                    whose agent ended its turn)
-  finished         the agent ended its turn
-  idle[=DURATION]  no output or input for DURATION (default 5s)
+  done             the agent reports a completed result
+  error            the agent reports a failure
+  idle[=DURATION]  the agent reports idle, or the terminal is quiet for
+                   DURATION (default 5s) while the agent's current state
+                   is neither working nor blocked
   exit             the terminal's program exited
   HOOK             a hook the discobox's harness publishes, such as Stop or
                    Notification; a word a letter or two from one of the
                    words above is refused as a typo
-  hook:NAME        any hook, unchecked: one named like a word above, or one
+  hook:NAME        any hook, unchecked: one named like a word above or finished, or one
                    something other than the harness publishes
 
-blocked and finished are what the agent reports of itself, and a discobox
-tagged needs-input or blocked whose agent ended its turn is also blocked, with
-that tag as its kind; a harness that reports nothing is waited on by a HOOK,
-idle or exit. An error the agent reports, or its harness ending with a
-failure, ends a blocked or finished wait: wait prints "error" and exits 1
-with what the agent said. Repeat --until to wait for whichever comes first.
-A terminal whose program has exited ends any wait with exit. By default only
-what happens after the last input sent to the terminal counts, so "send"
-then "wait" never misses the answer.
+A discobox tagged needs-input or blocked whose agent ended its turn is
+blocked with that tag as its kind. A harness that reports no agent state
+can be waited on by a HOOK, idle or exit. An error the agent reports, or its
+harness ending with a failure, ends a wait on an agent state. Wait prints
+"error" and exits 1 with what the agent said. Repeat --until to wait
+for whichever comes first. A terminal whose program has exited ends any wait
+with exit. By default only what happens after the last input sent to the
+terminal counts, so "send" then "wait" never misses the answer.
 Without --for, wait has no time limit; with it, wait exits 124 when DURATION
 passes, and --for 0s checks once. It prints what held, or timeout, then the
 point a later --after resumes from.
@@ -431,7 +434,7 @@ point a later --after resumes from.
 A discobox still starting is waited on until it runs, within --for, and one
 whose start fails ends the wait with why. wait never starts a stopped one.`,
 		Example: `  discobox send mybox 'run the tests again' && discobox send-key mybox Enter
-  discobox wait mybox --until finished --until blocked
+  discobox wait mybox --until done --until idle --until error --until blocked
   discobox wait mybox --until idle=10s --for 5m || echo timed out
   discobox send-key mybox C-c`,
 		Args:              cobra.ExactArgs(1),
@@ -516,7 +519,7 @@ func checkHarnessHooks(ctx context.Context, api *apiclientgen.Client, projectID,
 		}
 		harnessName := cmp.Or(config.Name, config.Slug)
 		if len(declared) == 0 {
-			return fmt.Errorf("--until %s: this discobox's harness, %s, publishes no hooks; wait on finished, blocked, idle or exit, or write hook:%s for a hook something else in the discobox publishes",
+			return fmt.Errorf("--until %s: this discobox's harness, %s, publishes no hooks; wait on done, error, blocked, idle or exit, or write hook:%s for a hook something else in the discobox publishes",
 				terminalSafe(hook), terminalSafe(harnessName), terminalSafe(hook))
 		}
 		names := make([]string, 0, len(declared))
@@ -735,16 +738,11 @@ func waitAnswer(result *apimodel.SandboxExecWaitResult) string {
 		held = "hook:" + terminalSafe(hook.CanonicalEvent.Or(hook.Event)) + " " + terminalSafe(hook.ID)
 	case apiclientgen.SandboxExecWaitResultReasonProgram:
 		status, _ := result.ProgramStatus.Get()
-		switch status.State {
-		case apiclientgen.SandboxAgentProgramStatusStateBlocked:
-			held = "blocked"
+		held = terminalSafe(string(status.State))
+		if status.State == apiclientgen.SandboxAgentProgramStatusStateBlocked {
 			if kind, ok := status.Kind.Get(); ok {
-				held += ":" + string(kind)
+				held += ":" + terminalSafe(string(kind))
 			}
-		case apiclientgen.SandboxAgentProgramStatusStateError:
-			held = "error"
-		default:
-			held = "finished"
 		}
 	case apiclientgen.SandboxExecWaitResultReasonQuiet:
 		held = "idle"

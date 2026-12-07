@@ -436,7 +436,7 @@ on a question. Read its screen to tell which, and answer it:
 ```bash
 discobox capture <discobox-id> --trim
 discobox send <discobox-id> "carry on and commit when the tests pass" && discobox send-key <discobox-id> Enter
-discobox wait <discobox-id> --until finished --until blocked
+discobox wait <discobox-id> --until done --until idle --until error --until blocked
 ```
 
 `wait` counts from the input you just sent, so it never misses the answer;

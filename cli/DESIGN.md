@@ -2302,12 +2302,15 @@ take `DISCOBOX` first and always — none picks a box — and the terminal by
   `wait` reads the box the same way (`refusedTerminalBox`).
   While an exited terminal lingers, capture prints its final screen with
   `terminalExitedNote` on stderr. The terminal takes no further input.
-- `wait --until` reads `blocked[:KIND]` and `finished` as OSC 7501 states for
-  the route (`finished` is `idle`, `done` or `error`; a KIND is the protocol's
-  three or a waiting tag's, `needs-input` or `blocked`, which the sandbox agent
-  matches. An agent error ends any wait on a state), `idle[=D]` as quiet,
-  `exit`, and anything else as a hook (`hook:NAME` past a keyword)
-  (`parseWaitUntil`). A word that looks like a misspelled keyword (it, or its
+- `wait --until` sends `blocked[:KIND]`, `idle`, `done` and `error` as
+  individual OSC 7501 states and prints the state that held. A blocked kind
+  can also be a waiting tag, `needs-input` or `blocked`, matched by the
+  sandbox agent. An agent error ends any wait on a state. `idle[=D]` also
+  requests terminal quiet for D (default 5s), gated by the effective report
+  in the shim. The other conditions are `exit` and named hooks
+  (`hook:NAME` for a reserved word, including the removed `finished`).
+  See [ADR 26-12-07-631](../docs/adr/26-12-07-631-wait-names-the-states-an-agent-reports.md).
+  A word that looks like a misspelled keyword (it, or its
   part before a `:` or `=`, one edit from a keyword or the keyword with up to
   two letters added, ignoring case: `nearWaitKeyword`) is refused with the keyword it suggests, since a hook no
   harness emits would wait out `--for`; a real hook named so is written
@@ -2358,7 +2361,8 @@ each, under `admin terminal` beside `attach` and `logs` and taking the same
   `input` prints a resume point too. A longer wait is a series of calls, each
   passing the last resume point as `--after`, so nothing between them is
   missed. `--after` is also where `--idle` counts from (ADR 26-11-04-204
-  §4): a terminal already quiet that long since the point answers at once.
+  §4). Quiet can answer at once after that interval if the effective
+  agent status is neither working nor blocked.
 
 Hooks are listed by `admin audit hooks`.
 ## Audit Reads (`discobox admin audit`)

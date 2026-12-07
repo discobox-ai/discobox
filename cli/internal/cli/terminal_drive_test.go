@@ -133,8 +133,6 @@ func TestCapturePrintsEveryRowUnlessTrimmed(t *testing.T) {
 func TestParseWaitUntilRefusesAMisspelledKeyword(t *testing.T) {
 	for _, tc := range []struct{ value, want string }{
 		{"exited", "exit"},
-		{"finishd", "finished"},
-		{"finishedd", "finished"},
 		{"blokced", "blocked"},
 		{"idel", "idle"},
 		{"idel=10s", "idle=10s"},
@@ -326,12 +324,13 @@ func TestParseWaitUntil(t *testing.T) {
 		exit    bool
 		err     string
 	}{
-		{untils: []string{"finished"}, program: `[{"state":"idle"},{"state":"done"},{"state":"error"}]`},
+		{untils: []string{"done", "error"}, program: `[{"state":"done"},{"state":"error"}]`},
 		{untils: []string{"blocked", "blocked:question"}, program: `[{"state":"blocked"},{"state":"blocked","kind":"question"},{"state":"error"}]`},
 		{untils: []string{"blocked:needs-input", "blocked:blocked"}, program: `[{"state":"blocked","kind":"needs-input"},{"state":"blocked","kind":"blocked"},{"state":"error"}]`},
-		{untils: []string{"idle"}, quiet: "5s"},
-		{untils: []string{"idle=10s", "idle=3s"}, quiet: "3s"},
+		{untils: []string{"idle"}, program: `[{"state":"idle"},{"state":"error"}]`, quiet: "5s"},
+		{untils: []string{"idle=10s", "idle=3s"}, program: `[{"state":"idle"},{"state":"error"}]`, quiet: "3s"},
 		{untils: []string{"exit", "Stop", "hook:idle", "session.idle"}, hooks: `["Stop","idle","session.idle"]`, bare: `["Stop","session.idle"]`, exit: true},
+		{untils: []string{"finished"}, err: "was removed"},
 		{untils: nil, err: "nothing to wait for"},
 		{untils: []string{"blocked:questoin"}, err: "a blocked kind is permission, question, auth, needs-input, blocked"},
 		{untils: []string{"idle=1.5s"}, err: "whole number of seconds"},
@@ -376,12 +375,12 @@ func TestWaitCountsFromTheLastInputAndCallsAgainUntilSomethingHolds(t *testing.T
 	sandboxID := testSandboxID(t)
 	calls, out, _, err := runDriveCommand(t, []string{
 		`{"reason":"timeout","resumeAfter":"2026-11-04T00:00:01.5Z"}`,
-		`{"reason":"program","programStatus":{"state":"idle","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"2026-11-04T00:01:30.25Z"}`,
-	}, "wait", sandboxID, "--until", "finished", "--until", "blocked")
+		`{"reason":"program","programStatus":{"state":"done","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"2026-11-04T00:01:30.25Z"}`,
+	}, "wait", sandboxID, "--until", "done", "--until", "blocked")
 	if err != nil {
 		t.Fatalf("wait: %v", err)
 	}
-	if out != "finished 2026-11-04T00:01:30.25Z\n" {
+	if out != "done 2026-11-04T00:01:30.25Z\n" {
 		t.Fatalf("wait printed %q, want what held and the resume point", out)
 	}
 	if len(calls) != 2 {
@@ -397,7 +396,7 @@ func TestWaitCountsFromTheLastInputAndCallsAgainUntilSomethingHolds(t *testing.T
 	if until := second["until"].(map[string]any); until["after"] != "2026-11-04T00:00:01.5Z" || until["fromLastInput"] != nil {
 		t.Fatalf("second wait = %s, want it resuming where the first left off", jsonOf(t, second))
 	}
-	if states := jsonOf(t, first["until"].(map[string]any)["programStates"]); states != `[{"state":"idle"},{"state":"done"},{"state":"error"},{"state":"blocked"}]` {
+	if states := jsonOf(t, first["until"].(map[string]any)["programStates"]); states != `[{"state":"done"},{"state":"blocked"},{"state":"error"}]` {
 		t.Fatalf("program states = %s", states)
 	}
 }
@@ -409,12 +408,13 @@ func TestWaitAnswersInTheWordsItWasAsked(t *testing.T) {
 	for _, tc := range []struct{ reply, want string }{
 		{`{"reason":"program","programStatus":{"state":"blocked","kind":"question","reportedAt":"2026-11-04T00:00:02Z"},"resumeAfter":"P"}`, "blocked:question P\n"},
 		{`{"reason":"program","programStatus":{"state":"blocked","reportedAt":"2026-11-04T00:00:02Z"},"resumeAfter":"P"}`, "blocked P\n"},
+		{`{"reason":"program","programStatus":{"state":"idle","reportedAt":"2026-11-04T00:00:02Z"},"resumeAfter":"P"}`, "idle P\n"},
 		{`{"reason":"quiet","resumeAfter":"P"}`, "idle P\n"},
 		{`{"reason":"exit","resumeAfter":"P"}`, "exit P\n"},
 		{`{"reason":"hook","hook":{"id":"evt_2","terminalId":"exec_1","provider":"opencode","event":"session.idle","canonicalEvent":"Stop","payload":{},"createdAt":"2026-11-04T00:00:02Z"},"resumeAfter":"P"}`, "hook:Stop evt_2 P\n"},
 		{`{"reason":"hook","hook":{"id":"evt_3","terminalId":"exec_1","provider":"x","event":"odd\u001b[2J","payload":{},"createdAt":"2026-11-04T00:00:02Z"},"resumeAfter":"P"}`, "hook:odd\\x1b[2J evt_3 P\n"},
 	} {
-		calls, out, _, err := runDriveCommand(t, []string{tc.reply}, "wait", sandboxID, "--until", "blocked", "--until", "idle", "--until", "exit", "--until", "hook:Stop", "--after", "2026-11-04T00:00:01Z")
+		calls, out, _, err := runDriveCommand(t, []string{tc.reply}, "wait", sandboxID, "--until", "blocked", "--until", "idle", "--until", "error", "--until", "exit", "--until", "hook:Stop", "--after", "2026-11-04T00:00:01Z")
 		if err != nil {
 			t.Fatalf("wait: %v", err)
 		}
@@ -427,12 +427,12 @@ func TestWaitAnswersInTheWordsItWasAsked(t *testing.T) {
 	}
 }
 
-// An error the agent reports ends a wait on finished or on blocked alike, says
+// An error the agent reports ends a wait on an agent state, says
 // error, and exits 1 with what the agent said: here the primary runner's word
 // that the harness exited at start (#1889).
 func TestWaitEndsOnTheAgentsErrorAndExits1(t *testing.T) {
 	sandboxID := testSandboxID(t)
-	for _, until := range []string{"finished", "blocked"} {
+	for _, until := range []string{"done", "blocked", "idle", "error"} {
 		calls, out, _, err := runDriveCommand(t, []string{
 			`{"reason":"program","programStatus":{"state":"error","app":"discobox","msg":"the harness exited with status 1\u001b[2J","reportedAt":"2026-11-04T00:00:02Z"},"resumeAfter":"P"}`,
 		}, "wait", sandboxID, "--until", until)
@@ -452,7 +452,7 @@ func TestWaitEndsOnTheAgentsErrorAndExits1(t *testing.T) {
 // asks for more than what is left of it.
 func TestWaitForGivesUpAndExits124(t *testing.T) {
 	sandboxID := testSandboxID(t)
-	calls, out, _, err := runDriveCommand(t, []string{`{"reason":"timeout","resumeAfter":"2026-11-04T00:00:01Z"}`}, "wait", sandboxID, "--until", "finished", "--for", "1s")
+	calls, out, _, err := runDriveCommand(t, []string{`{"reason":"timeout","resumeAfter":"2026-11-04T00:00:01Z"}`}, "wait", sandboxID, "--until", "done", "--for", "1s")
 	var exit client.ExitError
 	if !errors.As(err, &exit) || exit.Code != 124 {
 		t.Fatalf("wait --for 1s: err = %v, want exit 124", err)
@@ -546,7 +546,7 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 					_, _ = w.Write([]byte("sandbox not found\n"))
 					return
 				}
-				_, _ = w.Write([]byte(`{"reason":"program","programStatus":{"state":"idle","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"P"}`))
+				_, _ = w.Write([]byte(`{"reason":"program","programStatus":{"state":"done","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"P"}`))
 			default:
 				w.WriteHeader(http.StatusNotFound)
 				_, _ = w.Write([]byte(`{"error":"unexpected ` + r.Method + ` ` + r.URL.Path + `"}`))
@@ -571,11 +571,11 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 			return sandboxJSON("ready", "running", "")
 		})
 		defer server.Close()
-		out, _, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "30s")
+		out, _, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s")
 		if err != nil {
 			t.Fatalf("wait on a starting discobox: %v, want it to wait for the start", err)
 		}
-		if out != "finished P\n" {
+		if out != "done P\n" {
 			t.Fatalf("wait printed %q, want the agent's state once started", out)
 		}
 		if *waits != 2 {
@@ -591,7 +591,7 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 			return sandboxJSON("failed", "error", "feature node: install failed")
 		})
 		defer server.Close()
-		_, _, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "30s")
+		_, _, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s")
 		if err == nil || !strings.Contains(err.Error(), "feature node: install failed") {
 			t.Fatalf("wait on a discobox that fails to start: err = %v, want the start's failure", err)
 		}
@@ -600,7 +600,7 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 	t.Run("stopped", func(t *testing.T) {
 		server, waits := serve(func(int) string { return sandboxJSON("ready", "stopped", "") })
 		defer server.Close()
-		_, _, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "30s")
+		_, _, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s")
 		if err == nil || !strings.Contains(err.Error(), "is stopped") || strings.Contains(err.Error(), "not found") {
 			t.Fatalf("wait on a stopped discobox: err = %v, want it to say the box is stopped", err)
 		}
@@ -612,7 +612,7 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 	t.Run("still starting when --for passes", func(t *testing.T) {
 		server, _ := serve(func(int) string { return sandboxJSON("pending", "starting", "") })
 		defer server.Close()
-		out, errOut, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "1s")
+		out, errOut, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "1s")
 		var exit client.ExitError
 		if !errors.As(err, &exit) || exit.Code != 124 {
 			t.Fatalf("wait --for 1s on a box that does not start: err = %v, want exit 124", err)
@@ -627,7 +627,7 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 			return sandboxJSON("ready", "error", "", `,"agentStatus":{"provision":{"ready":false,"error":"feature node: install failed"}}`)
 		})
 		defer server.Close()
-		_, _, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "30s")
+		_, _, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s")
 		if err == nil || !strings.Contains(err.Error(), "discobox preparation failed: feature node: install failed") {
 			t.Fatalf("wait on a discobox whose provisioning failed: err = %v, want the agent's reason", err)
 		}
@@ -636,7 +636,7 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 	t.Run("a failure the box wrote is escaped", func(t *testing.T) {
 		server, _ := serve(func(int) string { return sandboxJSON("failed", "error", "install failed\n\u001b]52;c;cHduZWQ=\u0007") })
 		defer server.Close()
-		_, _, err := run(server.URL, "wait", sandboxID, "--until", "finished")
+		_, _, err := run(server.URL, "wait", sandboxID, "--until", "done")
 		if err == nil || strings.ContainsAny(err.Error(), "\x1b\x07") || !strings.Contains(err.Error(), "install failed\n") {
 			t.Fatalf("wait on a discobox that failed: err = %q, want its reason with the escape sequence escaped and its lines kept", err)
 		}
@@ -667,15 +667,15 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 				}
 				return
 			}
-			_, _ = w.Write([]byte(`{"reason":"program","programStatus":{"state":"idle","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"P"}`))
+			_, _ = w.Write([]byte(`{"reason":"program","programStatus":{"state":"done","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"P"}`))
 		})), waits
 	}
 
 	t.Run("running, with its terminal not up yet", func(t *testing.T) {
 		server, waits := primaryNotUp(2, false)
 		defer server.Close()
-		out, _, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "30s")
-		if err != nil || out != "finished P\n" || *waits != 3 {
+		out, _, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s")
+		if err != nil || out != "done P\n" || *waits != 3 {
 			t.Fatalf("wait while the terminal comes up: out %q, err %v, %d calls; want it to wait the terminal out", out, err, *waits)
 		}
 	})
@@ -683,7 +683,7 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 	t.Run("running, with its terminal never up", func(t *testing.T) {
 		server, _ := primaryNotUp(-1, false)
 		defer server.Close()
-		_, _, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "2s")
+		_, _, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "2s")
 		if err == nil || !strings.Contains(err.Error(), "primary terminal is not available") {
 			t.Fatalf("wait on a terminal that never comes up: err = %v, want the refusal once --for passes", err)
 		}
@@ -695,8 +695,8 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 	t.Run("restarted, with its previous terminal listed", func(t *testing.T) {
 		server, waits := primaryNotUp(2, true)
 		defer server.Close()
-		out, _, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "30s")
-		if err != nil || out != "finished P\n" || *waits != 3 {
+		out, _, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s")
+		if err != nil || out != "done P\n" || *waits != 3 {
 			t.Fatalf("wait on a restarted box: out %q, err %v, %d calls; want it to wait for the new terminal", out, err, *waits)
 		}
 	})
@@ -704,7 +704,7 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 	t.Run("running, with its terminal ended", func(t *testing.T) {
 		server, waits := primaryNotUp(-1, true)
 		defer server.Close()
-		_, _, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "2s")
+		_, _, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "2s")
 		if err == nil || !strings.Contains(err.Error(), "has ended") || *waits < 2 {
 			t.Fatalf("wait on a terminal that ended: err = %v after %d calls, want the refusal once --for passes", err, *waits)
 		}
@@ -723,7 +723,7 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":"exec not found"}`))
 		}))
 		defer server.Close()
-		_, _, err := run(server.URL, "wait", sandboxID, "--until", "finished")
+		_, _, err := run(server.URL, "wait", sandboxID, "--until", "done")
 		if err == nil || !strings.Contains(err.Error(), "exec not found") || gets != 1 {
 			t.Fatalf("wait refused on a running discobox: err = %v after %d reads, want the refusal after one", err, gets)
 		}

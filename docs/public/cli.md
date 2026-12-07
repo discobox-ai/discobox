@@ -7294,24 +7294,26 @@ UNTIL is one of:
   blocked[:KIND]   the agent is waiting on a person (KIND: permission, question,
                    auth, or needs-input or blocked for a discobox tagged so
                    whose agent ended its turn)
-  finished         the agent ended its turn
-  idle[=DURATION]  no output or input for DURATION (default 5s)
+  done             the agent reports a completed result
+  error            the agent reports a failure
+  idle[=DURATION]  the agent reports idle, or the terminal is quiet for
+                   DURATION (default 5s) while the agent's current state
+                   is neither working nor blocked
   exit             the terminal's program exited
   HOOK             a hook the discobox's harness publishes, such as Stop or
                    Notification; a word a letter or two from one of the
                    words above is refused as a typo
-  hook:NAME        any hook, unchecked: one named like a word above, or one
+  hook:NAME        any hook, unchecked: one named like a word above or finished, or one
                    something other than the harness publishes
 
-blocked and finished are what the agent reports of itself, and a discobox
-tagged needs-input or blocked whose agent ended its turn is also blocked, with
-that tag as its kind; a harness that reports nothing is waited on by a HOOK,
-idle or exit. An error the agent reports, or its harness ending with a
-failure, ends a blocked or finished wait: wait prints "error" and exits 1
-with what the agent said. Repeat --until to wait for whichever comes first.
-A terminal whose program has exited ends any wait with exit. By default only
-what happens after the last input sent to the terminal counts, so "send"
-then "wait" never misses the answer.
+A discobox tagged needs-input or blocked whose agent ended its turn is
+blocked with that tag as its kind. A harness that reports no agent state
+can be waited on by a HOOK, idle or exit. An error the agent reports, or its
+harness ending with a failure, ends a wait on an agent state. Wait prints
+"error" and exits 1 with what the agent said. Repeat --until to wait
+for whichever comes first. A terminal whose program has exited ends any wait
+with exit. By default only what happens after the last input sent to the
+terminal counts, so "send" then "wait" never misses the answer.
 Without --for, wait has no time limit; with it, wait exits 124 when DURATION
 passes, and --for 0s checks once. It prints what held, or timeout, then the
 point a later --after resumes from.
@@ -7328,7 +7330,7 @@ Examples:
 
 ```text
   discobox send mybox 'run the tests again' && discobox send-key mybox Enter
-  discobox wait mybox --until finished --until blocked
+  discobox wait mybox --until done --until idle --until error --until blocked
   discobox wait mybox --until idle=10s --for 5m || echo timed out
   discobox send-key mybox C-c
 ```

@@ -1533,7 +1533,7 @@ components:
                         $ref: '#/components/schemas/SandboxExecWaitProgramState'
                     type: array
                 quietSeconds:
-                    description: Neither output nor input for this many seconds, counted from no earlier than the point the wait counts from.
+                    description: Neither output nor input for this many seconds, counted from no earlier than the point the wait counts from. Quiet cannot end the wait while the effective program status is working or blocked.
                     format: int64
                     minimum: 1
                     type: integer

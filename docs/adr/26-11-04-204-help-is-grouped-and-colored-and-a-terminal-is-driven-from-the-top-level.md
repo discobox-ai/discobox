@@ -11,6 +11,8 @@
   §3, whose wait gains two conditions and a resume point of its own, and whose
   `quietSeconds` counts from the point the wait counts from rather than from
   the call. The rest of 0137, its 60s bound included, stands.
+- **Superseded in part by**: [26-12-07-631](26-12-07-631-wait-names-the-states-an-agent-reports.md)
+  for wait conditions, quiet fallback and result names in §§3–5.
 - **Relates to**: [0146](0146-a-hook-keeps-the-name-its-harness-used-and-gains-a-canonical-one.md),
   a hook's canonical name; [26-10-16-424](26-10-16-424-a-terminals-status-is-what-its-program-reports-over-osc-7501.md),
   the program status a terminal reports; [26-10-24-254](26-10-24-254-a-discobox-is-one-positional-and-flags-take-one-type-each.md),

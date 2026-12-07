@@ -269,3 +269,56 @@ func TestAwaitQuietEndsOnExitOrContext(t *testing.T) {
 		t.Fatalf("reason = %q, want timeout", got)
 	}
 }
+
+// A program that reports it is working is not idle because its terminal went
+// quiet for a moment: an agent thinking or running a long tool call between
+// redraws has not stopped.
+func TestAwaitQuietDoesNotEndWhileProgramReportsWorking(t *testing.T) {
+	r := screenRuntime(t, 4, 20)
+	since := time.Now().UTC()
+	r.Broadcast(frame.Stdout, []byte("\x1b]7501;state=working\x1b\\"))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if got := r.Await(ctx, Await{Since: since, Quiet: 60 * time.Millisecond}).Reason; got != WaitTimeout {
+		t.Fatalf("reason = %q, want timeout: the program still reports working", got)
+	}
+}
+
+func TestAwaitQuietRespectsBlockedReportBeforeResumePoint(t *testing.T) {
+	r := screenRuntime(t, 4, 20)
+	r.Broadcast(frame.Stdout, []byte("\x1b]7501;state=blocked:kind=question\x1b\\"))
+	since := time.Now().UTC()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if got := r.Await(ctx, Await{Since: since, Quiet: 20 * time.Millisecond}).Reason; got != WaitTimeout {
+		t.Fatalf("reason = %q, want timeout: the program still reports blocked", got)
+	}
+
+	r.Broadcast(frame.Stdout, []byte("\x1b]7501;state=idle\x1b\\"))
+	ctx, cancel = context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if got := r.Await(ctx, Await{Since: time.Now().UTC(), Quiet: 20 * time.Millisecond}).Reason; got != WaitQuiet {
+		t.Fatalf("reason = %q, want quiet: the program already reported idle", got)
+	}
+}
+
+func TestAwaitQuietResumesWhenForegroundJobLeavesWithoutOutput(t *testing.T) {
+	r := screenRuntime(t, 4, 20)
+	var foregroundReads int
+	r.screen.foreground = func() int {
+		foregroundReads++
+		if foregroundReads <= 2 {
+			return 123
+		}
+		return 456
+	}
+	r.Broadcast(frame.Stdout, []byte("\x1b]7501;state=working\x1b\\"))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if got := r.Await(ctx, Await{Quiet: 20 * time.Millisecond}).Reason; got != WaitQuiet {
+		t.Fatalf("reason = %q, want quiet after the foreground job left", got)
+	}
+}
