@@ -19,6 +19,12 @@ metadata from the registered bundle. Only the access-token sentinel enters
 subsequent boxes. The save-back document excludes local trust and
 credential-bearing provider settings.
 
+The manifest records Google's OAuth client ID and client secret for the
+distributed `agy` CLI. The CLI exposes the ID in its browser authorization
+URL and ships the client secret in the public native binary. Both values are
+non-confidential metadata for this installed client. Users' OAuth tokens
+remain confidential.
+
 A Gemini API key can be created as a Discobox secret and bound to this harness
 as `GEMINI_API_KEY`. The launcher selects the Gemini provider for that session.
 The binding persists through the normal secret configuration. The CLI itself
