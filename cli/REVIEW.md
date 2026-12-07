@@ -79,6 +79,13 @@
   `writeJSON` while the new table escaped every cell. Grep for every writer
   of the resource and send each through `terminalSafe` or
   `writeTerminalSafeJSON`.
+- **A field added to a wire contract reopens every CLI report that embeds
+  it.** Server text added to `health.Status` (a pool's error) reaches the
+  diagnosis steps and `admin server status`; its table escaped the new
+  detail while `-o json` still went through plain `writeJSON`. Follow the
+  field to every report that carries it, and write each report's JSON
+  through `writeTerminalSafeJSON`. This is the third time one form was
+  escaped while the other reached the screen.
 - **A writer of a resource includes what is derived from it.** A short ID
   resolved against a listing is the listed ID, so the line that confirms it
   (`terminal rm`'s "deleted terminal"), an ambiguous-match error listing the

@@ -358,7 +358,7 @@ func waitReady(ctx context.Context, opts LaunchOptions, deadline time.Time) (hea
 			// On the step changing, not on every poll: uptime moves with each
 			// answer, so comparing whole statuses reports the same step over
 			// and over.
-			if status.Status != drawn.Status || status.Phase != drawn.Phase || status.PoolsUpgrading != drawn.PoolsUpgrading || !slices.Equal(status.Warnings, drawn.Warnings) {
+			if status.Status != drawn.Status || status.Phase != drawn.Phase || status.PoolsUpgrading != drawn.PoolsUpgrading || !slices.Equal(status.Warnings, drawn.Warnings) || !slices.Equal(status.PoolErrors, drawn.PoolErrors) {
 				opts.progress(status)
 				drawn = status
 			}

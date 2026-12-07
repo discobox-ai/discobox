@@ -207,6 +207,43 @@ func TestServerStartupTextNamesPoolsUpgrading(t *testing.T) {
 	}
 }
 
+// A pool whose upgrade failed shows its error on the line, after the count
+// and how many have failed, so a narrow line cuts the error and not those; the
+// error is the server's words, and drawn terminal-safe.
+func TestServerStartupTextShowsAFailingPoolsError(t *testing.T) {
+	docker := health.PoolError{Pool: "docker", Error: "dial unix /var/run/docker.sock: connect: no such file or directory"}
+	for _, tc := range []struct {
+		status health.Status
+		want   string
+	}{
+		{
+			health.Status{Status: health.StatusUpgradingPools, PoolsUpgrading: 1, PoolErrors: []health.PoolError{docker}},
+			"Upgrading pools: 1 left; docker: dial unix /var/run/docker.sock: connect: no such file or directory",
+		},
+		{
+			health.Status{Status: health.StatusUpgradingPools, PoolsUpgrading: 3, PoolErrors: []health.PoolError{docker, {Pool: "vm", Error: "boot"}}},
+			"Upgrading pools: 3 left, 2 failing; docker: dial unix /var/run/docker.sock: connect: no such file or directory",
+		},
+		{
+			health.Status{Status: health.StatusUpgradingPools, PoolsUpgrading: 9, PoolErrors: []health.PoolError{
+				{Pool: "a", Error: "x"}, {Pool: "b", Error: "x"}, {Pool: "c", Error: "x"}, {Pool: "d", Error: "x"}, {Pool: "e", Error: "x"},
+			}},
+			"Upgrading pools: 9 left, at least 5 failing; a: x",
+		},
+		{
+			health.Status{Status: health.StatusUpgradingPools, PoolsUpgrading: 1, PoolErrors: []health.PoolError{{Pool: "p\x1b[2J", Error: "bad\x1b]0;title\x07"}}},
+			"Upgrading pools: 1 left; " + terminalSafe("p\x1b[2J") + ": " + terminalSafe("bad\x1b]0;title\x07"),
+		},
+	} {
+		if got := serverStartupText(tc.status); got != tc.want {
+			t.Errorf("serverStartupText(%+v) = %q, want %q", tc.status, got, tc.want)
+		}
+		if strings.ContainsRune(serverStartupText(tc.status), 0x1b) {
+			t.Errorf("serverStartupText(%+v) carries an escape", tc.status)
+		}
+	}
+}
+
 // While the line is up it owns the row it is on, so a report from anywhere else
 // in the command goes through it. Written past it, the report came out with the
 // spinner on the front of it: "⠧ preparing sourcesource x: /home/ada/src/x".

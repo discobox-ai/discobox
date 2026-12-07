@@ -840,14 +840,28 @@ func (a *App) serverStartupLine() *statusLine {
 // only what it is, because "Starting server: starting" is the same word twice.
 //
 // A server upgrading pools has started, and says how many pools it is waiting
-// on: progress of its own, not a step of starting. Which they are is in its
-// log, never in the health answer anyone can read.
+// on: progress of its own, not a step of starting. When some of them have
+// failed, the line shows the first one's error (ADR 26-12-02-231), and how
+// many have one, before it rather than after, so a narrow line cuts the error
+// and not the count. A pool still on its way is in the log only.
 func serverStartupText(status health.Status) string {
 	if status.UpgradingPools() {
-		if status.PoolsUpgrading > 0 {
+		if status.PoolsUpgrading <= 0 {
+			return "Upgrading pools"
+		}
+		if len(status.PoolErrors) == 0 {
 			return fmt.Sprintf("Upgrading pools: %d left (`discobox admin server logs` says which)", status.PoolsUpgrading)
 		}
-		return "Upgrading pools"
+		failing := ""
+		switch n := len(status.PoolErrors); {
+		case n >= health.MaxPoolErrors && status.PoolsUpgrading > n:
+			failing = fmt.Sprintf(", at least %d failing", n)
+		case n > 1:
+			failing = fmt.Sprintf(", %d failing", n)
+		}
+		first := status.PoolErrors[0]
+		return fmt.Sprintf("Upgrading pools: %d left%s; %s: %s",
+			status.PoolsUpgrading, failing, terminalSafe(first.Pool), terminalSafe(first.Error))
 	}
 	if phase := strings.TrimSpace(status.Phase); phase != "" {
 		return "Starting server: " + phase

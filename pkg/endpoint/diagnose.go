@@ -905,12 +905,11 @@ func healthDetail(status health.Status) []string {
 	if status.PoolsUpgrading > 0 {
 		pools = fmt.Sprintf("%d pool(s) upgrading", status.PoolsUpgrading)
 	}
-	return details(
-		phaseDetail(status.Phase),
-		pools,
-		versionDetail(status.Version),
-		uptime,
-	)
+	lines := []string{phaseDetail(status.Phase), pools}
+	for _, failing := range status.PoolErrors {
+		lines = append(lines, fmt.Sprintf("pool %s: %s", failing.Pool, failing.Error))
+	}
+	return details(append(lines, versionDetail(status.Version), uptime)...)
 }
 
 func phaseDetail(phase string) string {

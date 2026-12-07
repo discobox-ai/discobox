@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
 	"github.com/discobox-ai/discobox/pkg/endpoint"
 	"github.com/discobox-ai/discobox/pkg/health"
 )
@@ -234,5 +236,43 @@ func healthyStatusReport() statusReport {
 			},
 		},
 		Reachable: true,
+	}
+}
+
+// A pool's error is the server's words, carried in a diagnosis detail: both
+// forms of the report escape it, the JSON as well as the table, so a C1
+// control or a bidirectional override in it is shown, not obeyed.
+func TestStatusEscapesAPoolErrorInBothForms(t *testing.T) {
+	hostile := "pool docker: dial unix \u009b2J\u202e/var/run/docker.sock\x1b[31m"
+	report := healthyStatusReport()
+	report.Endpoint.Steps = append(report.Endpoint.Steps, endpoint.DiagnosisStep{
+		Layer: endpoint.DiagnosisLayerServer, Status: endpoint.DiagnosisWarn,
+		Summary: "upgrading pools", Detail: []string{hostile},
+	})
+	var table bytes.Buffer
+	printStatus(&table, colorAuto, report)
+	for _, name := range []string{"json", ""} {
+		var out bytes.Buffer
+		cmd := &cobra.Command{}
+		cmd.SetOut(&out)
+		if err := (&App{output: name}).writeStatus(cmd, report); err != nil {
+			t.Fatalf("writeStatus(%q) = %v", name, err)
+		}
+		if strings.ContainsAny(out.String(), "\u009b\u202e\x1b") {
+			t.Fatalf("writeStatus(%q) passed a control through raw:\n%q", name, out.String())
+		}
+		if name == "json" {
+			var decoded statusReport
+			if err := json.Unmarshal(out.Bytes(), &decoded); err != nil {
+				t.Fatal(err)
+			}
+			steps := decoded.Endpoint.Steps
+			if got := steps[len(steps)-1].Detail; len(got) != 1 || got[0] != hostile {
+				t.Fatalf("JSON detail = %q, want the recorded value back", got)
+			}
+		}
+	}
+	if strings.ContainsAny(table.String(), "\u009b\u202e\x1b") {
+		t.Fatalf("table passed a control through raw:\n%q", table.String())
 	}
 }
