@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/url"
 	"reflect"
 	"testing"
@@ -1080,7 +1081,12 @@ func TestSandboxEventListingReferences(t *testing.T) {
 			}
 
 			cursor = events[1].Seq
+			box, err = s.GetSandbox(ctx, project, box.ID)
+			if err != nil || box.HarnessConfig == nil {
+				t.Fatalf("load associated sandbox: %v", err)
+			}
 			box.HarnessConfigID = nil
+			box.CreatedAt = time.Time{}
 			if err := s.UpdateSandbox(ctx, box); err != nil {
 				t.Fatal(err)
 			}
@@ -1089,6 +1095,7 @@ func TestSandboxEventListingReferences(t *testing.T) {
 			}
 			events = sandboxEvents(t, s, cursor)
 			if len(events) != 2 || eventData(t, events[0]).HarnessConfig != nil ||
+				!eventData(t, events[0]).CreatedAt.Equal(list[0].CreatedAt) ||
 				events[1].Type != model.SandboxEventDeleted ||
 				!eventData(t, events[0]).SameState(eventData(t, events[1])) {
 				t.Fatalf("expected association clearing and final deletion snapshot, got %v", events)
@@ -1097,63 +1104,91 @@ func TestSandboxEventListingReferences(t *testing.T) {
 	}
 }
 
-func TestSandboxEventReferenceRenameRacesAssociationChange(t *testing.T) {
-	for engine, open := range wakeStores() {
-		t.Run(engine, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			s := open(t)
-			const project = "project-1"
-			createTestPool(t, s, project, "pool-1")
-			config := &model.HarnessConfig{ID: "config-1", ProjectID: project, Slug: "shell", Name: "Shell"}
-			if err := s.CreateHarnessConfig(ctx, config); err != nil {
-				t.Fatal(err)
+func TestSandboxEventSerializesReferenceRenamesAndAssociations(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s := wakeStores()["postgres"](t)
+	const project = "project-1"
+	createTestPool(t, s, project, "pool-1")
+	config := &model.HarnessConfig{ID: "config-1", ProjectID: project, Slug: "shell", Name: "Shell"}
+	if err := s.CreateHarnessConfig(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	box := &model.Sandbox{ID: "sandbox-1", ProjectID: project, PoolID: "pool-1", CreatedByUserID: "user-1", Name: "alpha"}
+	if err := s.CreateSandbox(ctx, box); err != nil {
+		t.Fatal(err)
+	}
+	locked, finish := make(chan struct{}), make(chan struct{})
+	renamed := make(chan error, 1)
+	go func() {
+		renamed <- s.HarnessConfigsTransaction(ctx, project, func(tx *store.Store, _ *gorm.DB) error {
+			config.Name = "Renamed"
+			if err := tx.UpdateHarnessConfig(ctx, config); err != nil {
+				return err
 			}
-			box := &model.Sandbox{ID: "sandbox-1", ProjectID: project, PoolID: "pool-1", CreatedByUserID: "user-1", Name: "alpha"}
-			if err := s.CreateSandbox(ctx, box); err != nil {
-				t.Fatal(err)
-			}
-
-			attached := make(chan struct{})
-			renaming := make(chan struct{})
-			result := make(chan error, 1)
-			go func() {
-				select {
-				case <-ctx.Done():
-					result <- ctx.Err()
-					return
-				case <-attached:
-				}
-				config.Name = "Renamed"
-				close(renaming)
-				result <- s.UpdateHarnessConfig(ctx, config)
-			}()
-			if err := s.ProjectTransaction(ctx, project, func(tx *store.Store, _ *gorm.DB) error {
-				box.HarnessConfigID = &config.ID
-				if err := tx.UpdateSandbox(ctx, box); err != nil {
-					return err
-				}
-				close(attached)
-				select {
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-renaming:
-					return nil
-				}
-			}); err != nil {
-				t.Fatal(err)
-			}
-			if err := <-result; err != nil {
-				t.Fatal(err)
-			}
-			events, err := s.ListLatestSandboxEvents(ctx, project, 0)
-			if err != nil || len(events) != 1 {
-				t.Fatalf("replay = %v, %v", events, err)
-			}
-			data := eventData(t, events[0])
-			if data.HarnessConfig == nil || data.HarnessConfig.Name != "Renamed" {
-				t.Fatalf("latest event lost the concurrent reference update: %s", events[0].Data)
+			close(locked)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-finish:
+				return nil
 			}
 		})
+	}()
+	select {
+	case <-locked:
+	case err := <-renamed:
+		t.Fatalf("rename failed to acquire its reference lock: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+
+	heartbeatErr := s.UpdateSandboxAgentStatus(ctx, project, box.ID, model.RawJSON(`{}`), time.Now(), nil, "", time.Time{}, "")
+	updateErr := s.UpdateSandbox(ctx, box)
+	createErr := s.CreateSandbox(ctx, &model.Sandbox{ID: "sandbox-2", ProjectID: project, PoolID: "pool-1", CreatedByUserID: "user-1", Name: "beta"})
+	box.HarnessConfigID = &config.ID
+	associationErr := s.UpdateSandbox(ctx, box)
+	box.HarnessConfigID = nil
+	box.PendingHarnessConfigID = &config.ID
+	pendingErr := s.UpdateSandbox(ctx, box)
+	close(finish)
+	if err := <-renamed; err != nil {
+		t.Fatal(err)
+	}
+	if heartbeatErr != nil || updateErr != nil || createErr != nil {
+		t.Fatalf("rename blocked unrelated sandbox writes: heartbeat=%v update=%v create=%v", heartbeatErr, updateErr, createErr)
+	}
+	for _, err := range []error{associationErr, pendingErr} {
+		var status interface{ StatusCode() int }
+		if !errors.As(err, &status) || status.StatusCode() != http.StatusConflict || errors.Is(err, store.ErrGenerationConflict) {
+			t.Fatalf("moving into the locked reference returned %v, want a retryable conflict", err)
+		}
+	}
+	box.PendingHarnessConfigID = nil
+	box.HarnessConfigID = &config.ID
+	// Now let the association win, and start a second rename while it is
+	// still uncommitted. The rename must discover the box after waiting.
+	renameStarted := make(chan struct{})
+	if err := s.Transaction(ctx, func(tx *store.Store, _ *gorm.DB) error {
+		if err := tx.UpdateSandbox(ctx, box); err != nil {
+			return err
+		}
+		go func() {
+			close(renameStarted)
+			config.Name = "Renamed again"
+			renamed <- s.UpdateHarnessConfig(ctx, config)
+		}()
+		<-renameStarted
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-renamed; err != nil {
+		t.Fatal(err)
+	}
+	events := sandboxEvents(t, s, 0)
+	data := eventData(t, events[len(events)-1])
+	if data.HarnessConfig == nil || data.HarnessConfig.Name != "Renamed again" {
+		t.Fatalf("rename after the association retry recorded a stale reference: %s", events[0].Data)
 	}
 }

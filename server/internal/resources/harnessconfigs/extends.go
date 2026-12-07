@@ -58,7 +58,7 @@ func (s *Service) createVariant(ctx context.Context, projectID string, input ser
 		return nil, err
 	}
 	cfg := &model.HarnessConfig{ProjectID: projectID, Name: name, Slug: slug, FileOverrides: overrides}
-	err = s.store.ProjectTransaction(ctx, projectID, func(tx *store.Store, _ *gorm.DB) error {
+	err = s.store.HarnessConfigsTransaction(ctx, projectID, func(tx *store.Store, _ *gorm.DB) error {
 		parent, err := variantParent(ctx, tx, projectID, "", input.Extends.Value)
 		if err != nil {
 			return err
@@ -96,7 +96,7 @@ func (s *Service) extendConfig(ctx context.Context, cfg *model.HarnessConfig, pa
 		splitFileOverrides(cfg, bundleFiles(metadata))
 	}
 	previous := configPins(cfg)
-	err := s.store.ProjectTransaction(ctx, cfg.ProjectID, func(tx *store.Store, db *gorm.DB) error {
+	err := s.store.HarnessConfigsTransaction(ctx, cfg.ProjectID, func(tx *store.Store, db *gorm.DB) error {
 		parent, err := variantParent(ctx, tx, cfg.ProjectID, cfg.ID, parentID)
 		if err != nil {
 			return err
@@ -132,7 +132,7 @@ func (s *Service) publishSnapshot(ctx context.Context, cfg *model.HarnessConfig)
 		before pins
 	}
 	var moved []movedConfig
-	err := s.store.ProjectTransaction(ctx, cfg.ProjectID, func(tx *store.Store, db *gorm.DB) error {
+	err := s.store.HarnessConfigsTransaction(ctx, cfg.ProjectID, func(tx *store.Store, db *gorm.DB) error {
 		current, err := tx.GetHarnessConfig(ctx, cfg.ProjectID, cfg.ID)
 		if err != nil {
 			return err

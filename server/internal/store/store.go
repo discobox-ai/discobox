@@ -32,9 +32,6 @@ type Store struct {
 	// sandboxEvents is set on a store bound to a transaction: the sandboxes
 	// it changed, whose events it records before it commits.
 	sandboxEvents *sandboxEventBatch
-
-	// lockedProject identifies a project lock held by this transaction or an enclosing one.
-	lockedProject string
 }
 
 type Option func(*Store)
@@ -101,12 +98,11 @@ func (s *Store) withTx(write, read *gorm.DB) *Store {
 		read = write
 	}
 	return &Store{
-		write:         s.write,
-		read:          s.read,
-		txWrite:       write,
-		txRead:        read,
-		keyring:       s.keyring,
-		lockedProject: s.lockedProject,
+		write:   s.write,
+		read:    s.read,
+		txWrite: write,
+		txRead:  read,
+		keyring: s.keyring,
 	}
 }
 

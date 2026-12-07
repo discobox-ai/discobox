@@ -24020,23 +24020,21 @@ func (s *Server) handleStopSandboxServiceRequest(args [3]string, argsEscaped boo
 
 // handleStreamSandboxEventsRequest handles stream-sandbox-events operation.
 //
-// The project's sandbox listing changes as server-sent events. A sandbox.created or sandbox.updated
-// event supplies a complete SandboxEventData listing snapshot. Clients replace that sandbox's row,
-// including clearing absent optional fields. A sandbox.deleted event supplies the last snapshot and
-// removes the row. An event is sent when any of those fields change, including the requests the
-// sandbox waits on a person for, the refused credentials shown on it and the harness change it
-// offers. A sandbox allowed to call the API reads its whole project's stream, as it lists its
-// sandboxes (ADR 26-11-01-560), without the refused credentials.
+// The project's sandbox changes as server-sent events. Each event carries a complete
+// SandboxEventData listing snapshot. A client can build the listing from replay, replace rows on
+// create and update, and remove them on delete. An event is sent when any of those fields change,
+// including the requests the sandbox waits on a person for, the refused credentials shown on it and
+// the harness change it offers. A sandbox allowed to call the API reads its whole project's stream,
+// as it lists its sandboxes (ADR 26-11-01-560), without the refused credentials.
 // Events are sandbox.created, sandbox.updated and sandbox.deleted, each with an id that increases in
-// the order the changes committed, and reset. With no cursor the stream replays the latest snapshot
-// of every sandbox in the project, then follows changes. Clients can build the listing from the
-// replay alone. With a cursor it sends every event after it. When retention has removed an event
-// after the cursor, or the cursor is past every event there is, it sends a reset, with no id, and
-// then the current state: the client drops what it holds and takes what follows as the truth. The
-// current state always ends with an event with only an id, where the stream stands, so a client
-// knows it has all arrived (ADR 26-11-01-560); while the project is quiet and the stream stands past
-// the last event it sent, it sends one too. Such an event moves the client's cursor and dispatches
-// nothing.
+// the order the changes committed, and reset. With no cursor the stream begins with the latest event
+// of every sandbox in the project - its current state - and goes on with each change. With a cursor
+// it sends every event after it. When retention has removed an event after the cursor, or the cursor
+// is past every event there is, it sends a reset, with no id, and then the current state: the client
+// drops what it holds and takes what follows as the truth. The current state always ends with an
+// event with only an id, where the stream stands, so a client knows it has all arrived (ADR
+// 26-11-01-560); while the project is quiet and the stream stands past the last event it sent, it
+// sends one too. Such an event moves the client's cursor and dispatches nothing.
 // The cursor is the Last-Event-ID header an EventSource sends when it reconnects, or the lastEventId
 // query parameter. An idle stream sends a comment every 15 seconds.
 //
