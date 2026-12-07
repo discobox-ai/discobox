@@ -4,12 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -374,21 +371,6 @@ func TestARefreshSentAndUnansweredIsMarkedPossiblySpent(t *testing.T) {
 	_, err := refreshOAuthToken(context.Background(), val)
 	if err == nil || errors.As(err, new(unheardRenewal)) {
 		t.Fatalf("refresh that never reached the endpoint = %v, want an error not marked possibly spent", err)
-	}
-}
-
-// A renewal that got no answer is logged without its token URL: the
-// transport's error names the whole URL, query included.
-func TestARenewalErrorIsLoggedWithoutItsURL(t *testing.T) {
-	err := fmt.Errorf("oauth refresh request: %w", &url.Error{
-		Op: "Post", URL: "https://auth.example.com/token?key=hush", Err: context.DeadlineExceeded,
-	})
-	got := withoutURL(err).Error()
-	if strings.Contains(got, "hush") || strings.Contains(got, "auth.example.com") {
-		t.Fatalf("logged error = %q, want it without the token URL", got)
-	}
-	if !errors.Is(withoutURL(err), context.DeadlineExceeded) {
-		t.Fatalf("logged error = %q, want the transport's cause kept", got)
 	}
 }
 

@@ -82,7 +82,7 @@ func oneRenewalLine(t *testing.T, recs []map[string]any, sec *model.Secret, trig
 	if err != nil {
 		t.Fatalf("marshal renewal line: %v", err)
 	}
-	if bytes.Contains(line, []byte("rt-")) || bytes.Contains(line, []byte("at-")) {
+	if bytes.Contains(line, []byte("rt-")) || bytes.Contains(line, []byte("at-")) || bytes.Contains(line, []byte("provider-private-diagnostic")) {
 		t.Errorf("renewal line carries a token value: %s", line)
 	}
 	return rec
@@ -113,12 +113,12 @@ func TestEveryOAuthRefreshAttemptLogsItsOutcome(t *testing.T) {
 		"refused": {
 			handler: func(context.CancelFunc) http.HandlerFunc {
 				return func(w http.ResponseWriter, _ *http.Request) {
-					http.Error(w, `{"error":"invalid_grant","error_description":"refresh token reused"}`, http.StatusBadRequest)
+					http.Error(w, `{"error":"invalid_grant","error_description":"provider-private-diagnostic"}`, http.StatusBadRequest)
 				}
 			},
 			outcome: "refused",
 			level:   "WARN",
-			attrs:   map[string]any{"status": "400 Bad Request", "upstreamError": "invalid_grant", "upstreamErrorDescription": "refresh token reused"},
+			attrs:   map[string]any{"status": float64(http.StatusBadRequest)},
 		},
 		"no verdict": {
 			handler: func(context.CancelFunc) http.HandlerFunc {
@@ -128,7 +128,7 @@ func TestEveryOAuthRefreshAttemptLogsItsOutcome(t *testing.T) {
 			},
 			outcome: "no-verdict",
 			level:   "WARN",
-			attrs:   map[string]any{"status": "503 Service Unavailable"},
+			attrs:   map[string]any{"status": float64(http.StatusServiceUnavailable)},
 		},
 		"never sent": {
 			// Nothing reached the endpoint, so nothing was spent.
@@ -215,7 +215,7 @@ func TestRejectionRenewalLogsItsTrigger(t *testing.T) {
 	}
 
 	rec := oneRenewalLine(t, logs(), sec, "rejected")
-	if rec["outcome"] != "refused" || rec["upstreamError"] != "invalid_grant" {
-		t.Fatalf("renewal line = %v, want a refusal naming invalid_grant", rec)
+	if rec["outcome"] != "refused" || rec["status"] != float64(http.StatusBadRequest) {
+		t.Fatalf("renewal line = %v, want a refusal with HTTP status 400", rec)
 	}
 }

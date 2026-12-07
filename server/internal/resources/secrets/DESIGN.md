@@ -835,8 +835,8 @@ revision and value generation before and after, its duration, and its
   refused. Lost to a renewal another process stored first
   (`WARN`, `stored: false`, `lostToConcurrentRenewal`), the row holds that process's new pair, which
   stands unless the endpoint revoked it for seeing one refresh token twice.
-- `refused` (`WARN`), with the status and the endpoint's OAuth `error` and
-  `error_description`.
+- `refused` (`WARN`), with the numeric HTTP status. Renewal logs use
+  locally defined outcomes and omit provider response text and raw errors.
 - `no-verdict` (`WARN`): a `429`, a `5xx`, or a request that never reached the
   endpoint whole, with the backoff it started.
 - `unknown` (`WARN`): the request reached the endpoint and no usable answer
