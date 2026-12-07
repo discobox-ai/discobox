@@ -1153,6 +1153,11 @@ components:
                 linkTarget:
                     description: What a symbolic link points to, as written in it. Set only for a symlink.
                     type: string
+                skippedCopyPaths:
+                    description: Relative paths skipped by an archive import.
+                    items:
+                        type: string
+                    type: array
             required:
                 - path
                 - name
@@ -12615,7 +12620,7 @@ paths:
             x-sandbox-agent: true
     /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive:
         get:
-            description: Streams regular files and directories under a files/ prefix, starting with the root directory metadata, and ending with a required SHA256SUMS manifest. Links are dereferenced within the selected source root. Ownership and special files are excluded.
+            description: Streams directory contents under a files/ prefix with root metadata and a required closing SHA256SUMS manifest. With links enabled, the archive starts with DISCOBOX-COPY-LINKS, preserves symbolic and hard links, and reports skipped special files. A legacy reader must upgrade to copy a linked tree.
             operationId: export-sandbox-files
             parameters:
                 - description: Project that owns the sandbox.
@@ -12636,6 +12641,11 @@ paths:
                   required: true
                   schema:
                     type: string
+                - description: Accept the link-capable archive profile, including skipped paths.
+                  in: query
+                  name: links
+                  schema:
+                    type: boolean
             responses:
                 200:
                     content:
@@ -12655,7 +12665,7 @@ paths:
                 - Sandbox Files
             x-sandbox-agent: true
         put:
-            description: Merges a restricted copy archive below the selected directory. Completed files remain after a failed batch. Each file publishes atomically. Requires the final SHA256SUMS manifest and complete body; rejects links, special entries, duplicate names and paths outside the root. Directory metadata is finalized after children. preserve applies ordinary permissions and access and modification times, never ownership or privileged bits.
+            description: Merges a restricted copy archive below the selected directory. Completed files remain after a failed batch. Each file publishes atomically. Requires the final SHA256SUMS manifest and complete body. The DISCOBOX-COPY-LINKS profile preserves links without following them. Special filesystem members, duplicate names and paths outside the root are rejected. Directory metadata is finalized after children. preserve applies ordinary permissions and access and modification times, never ownership or privileged bits.
             operationId: import-sandbox-files
             parameters:
                 - description: Project that owns the sandbox.

@@ -12939,6 +12939,16 @@ func (s *SandboxFileStat) encodeFields(e *jx.Encoder) {
 		e.Int64(s.Size)
 	}
 	{
+		if s.SkippedCopyPaths != nil {
+			e.FieldStart("skippedCopyPaths")
+			e.ArrStart()
+			for _, elem := range s.SkippedCopyPaths {
+				e.Str(elem)
+			}
+			e.ArrEnd()
+		}
+	}
+	{
 		e.FieldStart("type")
 		s.Type.Encode(e)
 	}
@@ -12948,7 +12958,7 @@ func (s *SandboxFileStat) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSandboxFileStat = [11]string{
+var jsonFieldsNameOfSandboxFileStat = [12]string{
 	0:  "accessedAt",
 	1:  "fileIdentity",
 	2:  "linkTarget",
@@ -12958,8 +12968,9 @@ var jsonFieldsNameOfSandboxFileStat = [11]string{
 	6:  "path",
 	7:  "resolvedPath",
 	8:  "size",
-	9:  "type",
-	10: "version",
+	9:  "skippedCopyPaths",
+	10: "type",
+	11: "version",
 }
 
 // Decode decodes SandboxFileStat from json.
@@ -13071,8 +13082,27 @@ func (s *SandboxFileStat) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"size\"")
 			}
+		case "skippedCopyPaths":
+			if err := func() error {
+				s.SkippedCopyPaths = make([]string, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem string
+					v, err := d.Str()
+					elem = string(v)
+					if err != nil {
+						return err
+					}
+					s.SkippedCopyPaths = append(s.SkippedCopyPaths, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"skippedCopyPaths\"")
+			}
 		case "type":
-			requiredBitSet[1] |= 1 << 1
+			requiredBitSet[1] |= 1 << 2
 			if err := func() error {
 				if err := s.Type.Decode(d); err != nil {
 					return err
@@ -13082,7 +13112,7 @@ func (s *SandboxFileStat) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"type\"")
 			}
 		case "version":
-			requiredBitSet[1] |= 1 << 2
+			requiredBitSet[1] |= 1 << 3
 			if err := func() error {
 				v, err := d.Str()
 				s.Version = string(v)
@@ -13104,7 +13134,7 @@ func (s *SandboxFileStat) Decode(d *jx.Decoder) error {
 	var failures []validate.FieldError
 	for i, mask := range [2]uint8{
 		0b01111000,
-		0b00000111,
+		0b00001101,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.

@@ -38,14 +38,15 @@ func do(ctx context.Context, req Request, body io.Reader) (Result, io.ReadCloser
 		stat, err := lstat(req.Path)
 		return Result{Stat: stat}, nil, err
 	case OpImport:
-		if err := copyarchive.Import(ctx, body, req.Path, req.Preserve); err != nil {
+		var skipped []string
+		if err := copyarchive.Import(ctx, body, req.Path, req.Preserve, func(name string) { skipped = append(skipped, name) }); err != nil {
 			return Result{}, nil, errorf(KindInvalid, "%s", err)
 		}
 		stat, err := lstat(req.Path)
-		return Result{Stat: stat}, nil, err
+		return Result{Stat: stat, SkippedCopyPaths: skipped}, nil, err
 	case OpExport:
 		reader, writer := io.Pipe()
-		go func() { err := copyarchive.Export(ctx, writer, req.Path); writer.CloseWithError(err) }()
+		go func() { err := copyarchive.Export(ctx, writer, req.Path, req.Links); writer.CloseWithError(err) }()
 		return Result{}, reader, nil
 
 	case OpStat:
@@ -81,7 +82,7 @@ func do(ctx context.Context, req Request, body io.Reader) (Result, io.ReadCloser
 			if req.Mode != nil {
 				mode = *req.Mode & 0777
 			}
-			err = copyarchive.WriteFile(ctx, parent, filepath.Base(req.Path), body, copyarchive.Metadata{Mode: fs.FileMode(mode)}, false)
+			_, err = copyarchive.WriteFile(ctx, parent, filepath.Base(req.Path), body, copyarchive.Metadata{Mode: fs.FileMode(mode)}, false, false)
 			if err != nil {
 				return Result{}, nil, err
 			}

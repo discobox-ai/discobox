@@ -4,6 +4,8 @@ package copyarchive
 
 import (
 	"archive/tar"
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -20,12 +22,15 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
+	"github.com/discobox-ai/discobox/pkg/tarlinks"
 	"github.com/discobox-ai/discobox/pkg/tarsums"
 )
 
 const maxEntries = 1000000
 const maxDepth = 256
-const maxMetadata = 64 << 20
+
+// MaxMetadata bounds the total archive metadata, including skipped paths.
+const MaxMetadata = 64 << 20
 
 // Metadata contains only ordinary permissions and timestamps, never ownership.
 type Metadata struct {
@@ -137,10 +142,75 @@ func openChild(r *os.Root, name string) (*os.Root, error) {
 	return child, nil
 }
 
-// Export streams directory contents, with the selected root represented by
-// the first `files/` directory header. Source links are followed only inside
-// this root; cycles and special files are refused before reading content.
-func Export(ctx context.Context, w io.Writer, source string) error {
+// LinkProfile precedes any filesystem member in a link-capable archive.
+// Legacy importers reject this member before publishing any entries.
+const LinkProfile = "DISCOBOX-COPY-LINKS"
+
+// The custom type makes legacy importers report the marker's name in their
+// unsupported-member error, before they interpret the filesystem namespace.
+const linkProfileType = 'D'
+const skippedPrefix = "skipped/"
+const exportError = "DISCOBOX-COPY-ERROR"
+
+const legacyReaderError = "upgrade the discobox CLI to copy link "
+
+// RequireLinkProfile checks the leading member without consuming the stream.
+// The fixed header fits in bufio.Reader's default buffer.
+func RequireLinkProfile(r *bufio.Reader) error {
+	block, err := r.Peek(512)
+	if err != nil {
+		return err
+	}
+	h, err := tar.NewReader(bytes.NewReader(block)).Next()
+	if err != nil || !isLinkProfile(h) {
+		return fmt.Errorf("upgrade the source discobox to export a directory with links")
+	}
+	return nil
+}
+
+func isLinkProfile(h *tar.Header) bool {
+	return h.Name == LinkProfile && h.Typeflag == linkProfileType && h.Size == 0 && h.Linkname == "" && len(h.PAXRecords) == 0
+}
+
+// refuseLegacyLink exposes the refused path in the legacy reader's
+// unsupported-member diagnostic.
+func refuseLegacyLink(tw *tarsums.Writer, name string) error {
+	message := legacyReaderError + name
+	_ = tw.WriteHeader(&tar.Header{Name: message, Typeflag: 'D', Format: tar.FormatPAX})
+	return fmt.Errorf("%s%q", legacyReaderError, name)
+}
+
+const windowsLinkKind = "discobox.windows.link-kind"
+
+// Export streams a directory from its pinned root. Only the explicitly
+// selected source is resolved. Descendant links are archived as target text.
+func Export(ctx context.Context, w io.Writer, source string, links bool) error {
+	tw := tarsums.NewWriter(w)
+	if links {
+		if err := tw.WriteHeader(&tar.Header{Name: LinkProfile, Typeflag: linkProfileType}); err != nil {
+			return err
+		}
+	}
+	err := exportTree(ctx, tw, source, links)
+	if err != nil {
+		if links && ctx.Err() == nil {
+			// HTTP streaming cannot return a source error after the response starts.
+			// A reader sees this record only if the previous member completed.
+			message := []byte(err.Error())
+			if len(message) > 8192 {
+				message = message[:8192]
+			}
+			if tw.WriteHeader(&tar.Header{Name: exportError, Typeflag: tar.TypeReg, Size: int64(len(message))}) == nil {
+				_, _ = tw.Write(message)
+				_ = tw.Close()
+			}
+		}
+		return err
+	}
+	return tw.Close()
+}
+
+func exportTree(ctx context.Context, tw *tarsums.Writer, source string, links bool) error {
 	resolved, err := filepath.EvalSymlinks(source)
 	if err != nil {
 		return err
@@ -150,90 +220,130 @@ func Export(ctx context.Context, w io.Writer, source string) error {
 		return err
 	}
 	defer root.Close()
-	tw := tarsums.NewWriter(w)
-	var walk func(string, string, []fs.FileInfo) error
-	count := 0
-	metadataBytes := 0
-	walk = func(actual, name string, ancestors []fs.FileInfo) error {
+
+	index := tarlinks.NewIndex()
+	count, metadataBytes := 0, 0
+	var walk func(*os.Root, string, string) error
+	walk = func(parent *os.Root, base, name string) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		count++
 		metadataBytes += len(name) + 256
-		if metadataBytes > maxMetadata {
-			return fmt.Errorf("copy metadata exceeds 64 MiB")
-		}
-		if count > maxEntries {
-			return fmt.Errorf("copy has too many entries")
-		}
-		if len(ancestors) > maxDepth {
-			return fmt.Errorf("copy is too deeply nested")
+		if metadataBytes > MaxMetadata || count > maxEntries {
+			return fmt.Errorf("copy limits exceeded at %q", name)
 		}
 		if name != "" {
 			if err := Name(name); err != nil {
 				return err
 			}
 		}
-		info, err := root.Stat(actual)
+		info, err := parent.Lstat(base)
 		if err != nil {
-			return err
+			return fmt.Errorf("source %q: %w", name, err)
 		}
-		if !info.IsDir() && !info.Mode().IsRegular() {
-			return fmt.Errorf("%q is a special file and cannot be copied", name)
-		}
-		f, err := root.OpenFile(actual, readFlags(), 0)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		pinned, err := f.Stat()
-		if err != nil {
-			return err
-		}
-		if !os.SameFile(info, pinned) {
-			return fmt.Errorf("source %q changed during copy", name)
-		}
-		meta := Info(pinned)
+		meta := Info(info)
 		header := &tar.Header{Name: "files/" + name, Mode: int64(meta.Mode), ModTime: meta.ModifiedAt, AccessTime: meta.AccessedAt, Format: tar.FormatPAX}
-		if pinned.IsDir() {
-			for _, ancestor := range ancestors {
-				if os.SameFile(ancestor, pinned) {
-					return fmt.Errorf("source link cycle at %q", name)
-				}
+		if specialSource(info) {
+			if !links {
+				return fmt.Errorf("source %q is a special file", name)
+			}
+			return tw.WriteHeader(&tar.Header{Name: skippedPrefix + name, Typeflag: tar.TypeReg})
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			if !links {
+				return refuseLegacyLink(tw, name)
+			}
+			target, err := parent.Readlink(base)
+			if err != nil {
+				return fmt.Errorf("source link %q: %w", name, err)
+			}
+			target = filepath.ToSlash(target)
+			if err := linkTarget(target); err != nil {
+				return fmt.Errorf("source link %q: %w", name, err)
+			}
+			metadataBytes += len(target)
+			if metadataBytes > MaxMetadata {
+				return fmt.Errorf("copy metadata exceeds 64 MiB at %q", name)
+			}
+			header.Typeflag, header.Linkname = tar.TypeSymlink, target
+			if kind := sourceLinkKind(info); kind != "" {
+				header.PAXRecords = map[string]string{windowsLinkKind: kind}
+			}
+			return tw.WriteHeader(header)
+		}
+		if info.IsDir() {
+			child, err := openChild(parent, base)
+			if err != nil {
+				return fmt.Errorf("source directory %q: %w", name, err)
+			}
+			defer child.Close()
+			dir, err := child.Open(".")
+			if err != nil {
+				return fmt.Errorf("source directory %q: %w", name, err)
+			}
+			defer dir.Close()
+			pinned, err := dir.Stat()
+			if err != nil || !os.SameFile(info, pinned) {
+				return fmt.Errorf("source directory %q changed during copy", name)
 			}
 			header.Typeflag = tar.TypeDir
 			if err := tw.WriteHeader(header); err != nil {
 				return err
 			}
-			// Read in bounded pages; directory order is irrelevant to the format.
 			for {
-				entries, err := f.ReadDir(128)
+				entries, err := dir.ReadDir(128)
 				for _, entry := range entries {
-					if err := walk(path.Join(actual, entry.Name()), path.Join(name, entry.Name()), append(ancestors, pinned)); err != nil {
+					if err := walk(child, entry.Name(), path.Join(name, entry.Name())); err != nil {
 						return err
 					}
 				}
 				if errors.Is(err, io.EOF) {
-					break
+					return nil
 				}
 				if err != nil {
-					return err
+					return fmt.Errorf("read source directory %q: %w", name, err)
 				}
 			}
-			return nil
 		}
-		header.Typeflag = tar.TypeReg
-		header.Size = pinned.Size()
+
+		f, err := parent.OpenFile(base, metadataFlags(), 0)
+		if err != nil {
+			return fmt.Errorf("open source %q: %w", name, err)
+		}
+		defer f.Close()
+		pinned, err := f.Stat()
+		if err != nil || !os.SameFile(info, pinned) {
+			return fmt.Errorf("source %q changed during copy", name)
+		}
+		if target, ok := index.Seen(f, pinned, name); ok {
+			if !links {
+				return refuseLegacyLink(tw, name)
+			}
+			header.Typeflag, header.Linkname = tar.TypeLink, "files/"+target
+			metadataBytes += len(header.Linkname)
+			if metadataBytes > MaxMetadata {
+				return fmt.Errorf("copy metadata exceeds 64 MiB at %q", name)
+			}
+			return tw.WriteHeader(header)
+		}
+		header.Typeflag, header.Size = tar.TypeReg, pinned.Size()
 		if err := tw.WriteHeader(header); err != nil {
 			return err
 		}
-		_, err = io.CopyN(tw, &contextReader{ctx, f}, header.Size)
-		return err
+		if _, err := io.CopyN(tw, &contextReader{ctx, f}, header.Size); err != nil {
+			return fmt.Errorf("read source %q: %w", name, err)
+		}
+		return nil
 	}
-	if err := walk(".", "", nil); err != nil {
-		return err
+	return walk(root, ".", "")
+}
+
+func linkTarget(target string) error {
+	if target == "" || len(target) > 4096 || !utf8.ValidString(target) || strings.ContainsRune(target, 0) {
+		return fmt.Errorf("invalid symbolic link target")
 	}
-	return tw.Close()
+	return nil
 }
 
 type contextReader struct {
@@ -250,16 +360,17 @@ func (r *contextReader) Read(p []byte) (int, error) {
 
 // Import merges completed entries. A failed batch leaves completed files in
 // place and leaves a truncated current file's previous target intact.
-func Import(ctx context.Context, body io.Reader, destination string, preserve bool) error {
-	_, initialErr := os.Lstat(destination)
-	rootCreated := errors.Is(initialErr, fs.ErrNotExist)
-	root, err := OpenDirectory(destination, true)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
+func Import(ctx context.Context, body io.Reader, destination string, preserve bool, skipped func(string)) error {
 	tr := tarsums.NewReader(&contextReader{ctx, body})
-	seen := map[string]bool{}
+	seen := map[string]byte{}
+	regular := map[string]fs.FileInfo{}
+	var root *os.Root
+	var rootCreated, links bool
+	defer func() {
+		if root != nil {
+			_ = root.Close()
+		}
+	}()
 	type directory struct {
 		name  string
 		meta  Metadata
@@ -267,7 +378,7 @@ func Import(ctx context.Context, body io.Reader, destination string, preserve bo
 	}
 	dirs := []directory{}
 	rootSeen := false
-	metadataBytes := 0
+	metadataBytes, count := 0, 0
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
@@ -276,25 +387,63 @@ func Import(ctx context.Context, body io.Reader, destination string, preserve bo
 		if err != nil {
 			return fmt.Errorf("partial copy: %w", err)
 		}
-		if len(seen) >= maxEntries {
+		if count >= maxEntries {
 			return fmt.Errorf("copy has too many entries")
 		}
-		metadataBytes += len(h.Name) + 256
+		count++
+		metadataBytes += len(h.Name) + len(h.Linkname) + 256
 		for key, value := range h.PAXRecords {
 			metadataBytes += len(key) + len(value)
 		}
-		if metadataBytes > maxMetadata {
+		if metadataBytes > MaxMetadata {
 			return fmt.Errorf("copy metadata exceeds 64 MiB")
 		}
-		if len(h.PAXRecords) > 16 || len(h.Linkname) > 0 {
-			return fmt.Errorf("unsupported copy metadata")
+		switch {
+		case count == 1 && !links && isLinkProfile(h):
+			links = true
+			count--
+			continue
+		case links && h.Name == exportError && h.Typeflag == tar.TypeReg && h.Size > 0 && h.Size <= 8192:
+			message, err := io.ReadAll(tr)
+			if err != nil {
+				return err
+			}
+			return fmt.Errorf("copy source: %q", message)
 		}
-		if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeDir {
+		if len(h.PAXRecords) > 16 {
+			return fmt.Errorf("unsupported copy metadata on %q", h.Name)
+		}
+		if h.Typeflag != tar.TypeReg && h.Typeflag != tar.TypeDir && (!links || (h.Typeflag != tar.TypeSymlink && h.Typeflag != tar.TypeLink)) {
 			return fmt.Errorf("unsupported copy member %q", h.Name)
+		}
+		if h.Typeflag != tar.TypeSymlink && h.Typeflag != tar.TypeLink && h.Linkname != "" {
+			return fmt.Errorf("unexpected link target on %q", h.Name)
+		}
+		if name, ok := strings.CutPrefix(h.Name, skippedPrefix); ok && links && rootSeen {
+			if err := Name(name); err != nil {
+				return err
+			}
+			if h.Typeflag != tar.TypeReg || h.Size != 0 || seen[collisionKey(path.Dir(name))] != tar.TypeDir || seen[collisionKey(name)] != 0 {
+				return fmt.Errorf("invalid skipped copy member %q", name)
+			}
+			seen[collisionKey(name)] = tar.TypeReg
+			if skipped != nil {
+				skipped(name)
+			}
+			continue
 		}
 		var name string
 		if h.Name == "files/" && h.Typeflag == tar.TypeDir {
 			name = "."
+			if rootSeen || h.Size != 0 {
+				return fmt.Errorf("invalid copy archive root")
+			}
+			_, initialErr := os.Lstat(destination)
+			rootCreated = errors.Is(initialErr, fs.ErrNotExist)
+			root, err = OpenDirectory(destination, true)
+			if err != nil {
+				return err
+			}
 			rootSeen = true
 		} else {
 			if !rootSeen {
@@ -310,11 +459,11 @@ func Import(ctx context.Context, body io.Reader, destination string, preserve bo
 			}
 		}
 		key := collisionKey(name)
-		if seen[key] {
+		if seen[key] != 0 {
 			return fmt.Errorf("duplicate or colliding copy entry %q", name)
 		}
-		seen[key] = true
-		if name != "." && !seen[collisionKey(path.Dir(name))] {
+		seen[key] = h.Typeflag
+		if name != "." && seen[collisionKey(path.Dir(name))] != tar.TypeDir {
 			return fmt.Errorf("copy entry %q precedes its directory", name)
 		}
 		meta := Metadata{fs.FileMode(h.Mode) & 0777, h.AccessTime, h.ModTime}
@@ -369,7 +518,28 @@ func Import(ctx context.Context, body io.Reader, destination string, preserve bo
 		if err != nil {
 			return err
 		}
-		err = WriteFile(ctx, parent, path.Base(name), tr, meta, preserve)
+		base := path.Base(name)
+		switch h.Typeflag {
+		case tar.TypeSymlink:
+			var unsupported bool
+			unsupported, err = writeSymlink(ctx, parent, base, h.Linkname, h.PAXRecords[windowsLinkKind])
+			if unsupported && skipped != nil {
+				skipped(name)
+			}
+		case tar.TypeLink:
+			target, ok := strings.CutPrefix(h.Linkname, "files/")
+			if !ok || regular[target] == nil {
+				err = fmt.Errorf("hard link target %q is not an earlier regular member", h.Linkname)
+			} else {
+				err = writeHardlink(ctx, root, parent, base, target, regular[target], preserve)
+			}
+		default:
+			var info fs.FileInfo
+			info, err = WriteFile(ctx, parent, base, tr, meta, preserve, links)
+			if err == nil && links {
+				regular[name] = info
+			}
+		}
 		parent.Close()
 		if err != nil {
 			return fmt.Errorf("partial copy at %q: %w", name, err)
@@ -440,52 +610,51 @@ func openRelativeDirectory(root *os.Root, name string) (*os.Root, error) {
 }
 
 // WriteFile publishes through a temporary sibling under an already pinned
-// destination directory. Symlinks and non-regular existing entries fail.
-func WriteFile(ctx context.Context, root *os.Root, name string, body io.Reader, meta Metadata, preserve bool) error {
+// destination directory and returns the published inode identity.
+func WriteFile(ctx context.Context, root *os.Root, name string, body io.Reader, meta Metadata, preserve, replaceLink bool) (fs.FileInfo, error) {
 	if err := Name(name); err != nil {
-		return err
+		return nil, err
 	}
 	if strings.Contains(name, "/") {
-		return fmt.Errorf("file name must be one component")
+		return nil, fmt.Errorf("file name must be one component")
 	}
 	existing, err := root.Lstat(name)
 	exists := err == nil
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+		return nil, err
 	}
-	if exists && !existing.Mode().IsRegular() {
-		return fmt.Errorf("destination %q is not a regular file", name)
+	if exists && !replaceable(existing, replaceLink) {
+		return nil, fmt.Errorf("destination %q is not a regular file", name)
 	}
 	temporary := ".discobox-copy-" + rand.Text()
 	mode := meta.Mode.Perm()
-	if exists && !preserve {
+	if exists && existing.Mode().IsRegular() && !preserve {
 		mode = existing.Mode().Perm()
 	}
 	f, err := root.OpenFile(temporary, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = f.Close(); _ = root.Remove(temporary) }()
 	if _, err := io.Copy(f, &contextReader{ctx, body}); err != nil {
-		return err
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return nil, err
 	}
-	if preserve || exists {
+	if preserve || (exists && existing.Mode().IsRegular()) {
 		if err := apply(f, Metadata{mode, meta.AccessedAt, meta.ModifiedAt}, preserve); err != nil {
-			return err
+			return nil, err
 		}
 	}
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
 	if err := f.Close(); err != nil {
-		return err
+		return nil, err
 	}
-	if latest, err := root.Lstat(name); err == nil && !latest.Mode().IsRegular() {
-		return fmt.Errorf("destination %q became a link or special file", name)
-	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
-	}
-	return root.Rename(temporary, name)
+	return info, publish(ctx, root, temporary, name, replaceLink)
 }
 
 func apply(f *os.File, meta Metadata, times bool) error {

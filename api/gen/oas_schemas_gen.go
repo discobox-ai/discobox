@@ -28418,6 +28418,8 @@ type SandboxFileStat struct {
 	FileIdentity OptString `json:"fileIdentity"`
 	// What a symbolic link points to, as written in it. Set only for a symlink.
 	LinkTarget OptString `json:"linkTarget"`
+	// Relative paths skipped by an archive import.
+	SkippedCopyPaths []string `json:"skippedCopyPaths"`
 }
 
 // GetPath returns the value of Path.
@@ -28475,6 +28477,11 @@ func (s *SandboxFileStat) GetLinkTarget() OptString {
 	return s.LinkTarget
 }
 
+// GetSkippedCopyPaths returns the value of SkippedCopyPaths.
+func (s *SandboxFileStat) GetSkippedCopyPaths() []string {
+	return s.SkippedCopyPaths
+}
+
 // SetPath sets the value of Path.
 func (s *SandboxFileStat) SetPath(val string) {
 	s.Path = val
@@ -28528,6 +28535,11 @@ func (s *SandboxFileStat) SetFileIdentity(val OptString) {
 // SetLinkTarget sets the value of LinkTarget.
 func (s *SandboxFileStat) SetLinkTarget(val OptString) {
 	s.LinkTarget = val
+}
+
+// SetSkippedCopyPaths sets the value of SkippedCopyPaths.
+func (s *SandboxFileStat) SetSkippedCopyPaths(val []string) {
+	s.SkippedCopyPaths = val
 }
 
 func (*SandboxFileStat) copySandboxFileRes()        {}

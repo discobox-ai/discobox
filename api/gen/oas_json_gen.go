@@ -46523,9 +46523,19 @@ func (s *SandboxFileStat) encodeFields(e *jx.Encoder) {
 			s.LinkTarget.Encode(e)
 		}
 	}
+	{
+		if s.SkippedCopyPaths != nil {
+			e.FieldStart("skippedCopyPaths")
+			e.ArrStart()
+			for _, elem := range s.SkippedCopyPaths {
+				e.Str(elem)
+			}
+			e.ArrEnd()
+		}
+	}
 }
 
-var jsonFieldsNameOfSandboxFileStat = [11]string{
+var jsonFieldsNameOfSandboxFileStat = [12]string{
 	0:  "path",
 	1:  "name",
 	2:  "type",
@@ -46537,6 +46547,7 @@ var jsonFieldsNameOfSandboxFileStat = [11]string{
 	8:  "resolvedPath",
 	9:  "fileIdentity",
 	10: "linkTarget",
+	11: "skippedCopyPaths",
 }
 
 // Decode decodes SandboxFileStat from json.
@@ -46669,6 +46680,25 @@ func (s *SandboxFileStat) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"linkTarget\"")
+			}
+		case "skippedCopyPaths":
+			if err := func() error {
+				s.SkippedCopyPaths = make([]string, 0)
+				if err := d.Arr(func(d *jx.Decoder) error {
+					var elem string
+					v, err := d.Str()
+					elem = string(v)
+					if err != nil {
+						return err
+					}
+					s.SkippedCopyPaths = append(s.SkippedCopyPaths, elem)
+					return nil
+				}); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"skippedCopyPaths\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)
