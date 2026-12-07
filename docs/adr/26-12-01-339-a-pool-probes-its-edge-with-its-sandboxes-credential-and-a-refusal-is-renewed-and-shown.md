@@ -1,6 +1,6 @@
 # 26-12-01-339 — A pool probes its edge with its sandboxes' credential, and a refusal is renewed and shown
 
-- **Status**: Proposed
+- **Status**: Accepted with #1992
 - **Date**: 2026-12-01
 - **Issue**: [#1880](https://github.com/discobox-ai/discobox/issues/1880)
 - **Relates to**:
