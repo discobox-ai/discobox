@@ -45,7 +45,7 @@ func (s *Store) ListPoolsForProviderInstance(ctx context.Context, projectID, pro
 }
 
 func (s *Store) CreatePool(ctx context.Context, pool *model.Pool) error {
-	return s.inProjectTx(ctx, pool.ProjectID, func(txStore *Store, tx *gorm.DB) error {
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
 		if err := tx.Create(pool).Error; err != nil {
 			return err
 		}
@@ -77,17 +77,23 @@ func (s *Store) GetPoolByName(ctx context.Context, projectID, name string) (*mod
 }
 
 func (s *Store) UpdatePool(ctx context.Context, pool *model.Pool) error {
-	return s.inProjectTx(ctx, pool.ProjectID, func(txStore *Store, tx *gorm.DB) error {
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
 		var previous model.Pool
-		err := tx.Select("name").Where("id = ?", pool.ID).Take(&previous).Error
+		err := tx.Select("name").Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Where("id = ?", pool.ID).Take(&previous).Error
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
+		}
+		referenceChanged := err == nil && previous.Name != pool.Name
+		if referenceChanged {
+			if err := lockSandboxReference(tx, &model.Pool{}, pool.ID, "UPDATE", ""); err != nil {
+				return err
+			}
 		}
 		result := tx.Model(pool).Select("proxy_intent", "proxy_bootstrap", "name", "cpu_vcpus", "memory_bytes", "storage_bytes", "pool_machine_cpu_vcpus", "pool_machine_memory_bytes", "disable_agent_endpoint_tls", "profiling", "egress", "updated_at").Updates(pool)
 		if result.Error != nil {
 			return result.Error
 		}
-		if result.RowsAffected != 0 && previous.Name != pool.Name {
+		if result.RowsAffected != 0 && referenceChanged {
 			return txStore.sandboxReferenceChanged(tx, pool.ProjectID, "pool_id", pool.ID)
 		}
 		return nil
@@ -95,7 +101,7 @@ func (s *Store) UpdatePool(ctx context.Context, pool *model.Pool) error {
 }
 
 func (s *Store) DeletePool(ctx context.Context, projectID, poolID string) error {
-	return s.inProjectTx(ctx, projectID, func(txStore *Store, tx *gorm.DB) error {
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
 		pool, err := firstByID[model.Pool](tx.Where("project_id = ?", projectID), "id", poolID)
 		if err != nil {
 			return err

@@ -127,13 +127,15 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
 - Each snapshot carries the listing's creation time, primary source, origin,
   given name and description, and compact pool and harness references
   ([ADR 26-12-07-186](../../../docs/adr/26-12-07-186-sandbox-events-carry-a-listing-projection.md)).
-  Sandbox association writes and reference writes take the project lock
-  before locking resource rows. A reference write locks and notes associated
-  boxes in ID order before marking reconcile jobs, across all states when its
-  displayed fields or presence change. A heartbeat
-  holds only its sandbox row and reads reference labels without locking them.
-  If it reads a label before a concurrent rename commits, the rename's
-  fan-out records the new label after the heartbeat releases the sandbox.
+  On Postgres, inserts acquire key-share locks through their foreign keys.
+  Reference renames lock the reference row exclusively before finding and
+  locking associated boxes in ID order. A box changing an association
+  requests the same key-share lock without waiting, so it can fail with
+  a retryable conflict while holding a box the rename might need. SQLite
+  serializes writers.
+  Ordinary reports hold only the sandbox row and read reference labels
+  without locking them. A rename that follows such a report projects its
+  committed box state after acquiring that box lock.
 - `Store.Transaction` records the batch just before the outermost transaction
   commits. Each noted sandbox is projected from the row as committed
   (`sandboxEventData`) and compared with its latest event, so a write that moved

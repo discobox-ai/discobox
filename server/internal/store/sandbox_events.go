@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
+	"net/http"
 	"slices"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/discobox-ai/discobox/pkg/programstatus"
+	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -80,6 +83,45 @@ func (s *Store) sandboxChanged(sandboxID string) {
 // transaction wrote.
 func (s *Store) sandboxStatusChanged(sandboxID string) {
 	s.sandboxEvents.touch(sandboxID, true)
+}
+
+// A reference rename locks its row exclusively before looking for boxes.
+// The foreign keys protect new boxes with key-share locks. A reassociation
+// already holds an existing box row, so take its destination locks without
+// waiting, to avoid a cycle with a rename's fan-out. Ordinary reports take
+// neither lock.
+func lockSandboxAssociations(tx *gorm.DB, previous, next *model.Sandbox) error {
+	if tx.Dialector.Name() != "postgres" {
+		return nil // SQLite serializes writers.
+	}
+	if next.PoolID != "" && (previous.PoolID != next.PoolID) {
+		if err := lockSandboxReference(tx, &model.Pool{}, next.PoolID, "KEY SHARE", "NOWAIT"); err != nil {
+			return err
+		}
+	}
+	for _, ids := range [][2]*string{
+		{previous.HarnessConfigID, next.HarnessConfigID},
+		{previous.PendingHarnessConfigID, next.PendingHarnessConfigID},
+	} {
+		before, after := ids[0], ids[1]
+		if after != nil && (before == nil || *before != *after) {
+			if err := lockSandboxReference(tx, &model.HarnessConfig{}, *after, "KEY SHARE", "NOWAIT"); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func lockSandboxReference(tx *gorm.DB, resource any, id, strength, options string) error {
+	var ids []string
+	err := tx.Model(resource).Clauses(clause.Locking{Strength: strength, Options: options}).
+		Where("id = ?", id).Pluck("id", &ids).Error
+	var pgError interface{ SQLState() string }
+	if errors.As(err, &pgError) && pgError.SQLState() == "55P03" {
+		return apperrors.NewStatusError(http.StatusConflict, "sandbox pool or harness is being updated; retry the operation")
+	}
+	return err
 }
 
 func (s *Store) sandboxReferenceChanged(tx *gorm.DB, projectID, column, id string) error {
@@ -401,7 +443,7 @@ func allocateSandboxEventSeqs(tx *gorm.DB, n int) (int64, error) {
 // share of the approval and refusal tables.
 func sandboxEventData(sandbox *model.Sandbox, at time.Time, attention sandboxAttention) model.SandboxEventData {
 	createdAt := sandbox.CreatedAt.UTC()
-	source, origin, originKey := sandbox.ListingProvenance()
+	source, origin, originKey := sandbox.EventProvenance()
 	data := model.SandboxEventData{
 		CreatedAt:    &createdAt,
 		Origin:       origin,
@@ -430,7 +472,7 @@ func sandboxEventData(sandbox *model.Sandbox, at time.Time, attention sandboxAtt
 	if source != nil {
 		data.Config = &model.SandboxEventConfig{Source: source}
 	}
-	meta := model.SandboxEventMeta{Name: sandbox.GivenName(), Description: sandbox.ListedDescription()}
+	meta := model.SandboxEventMeta{Name: sandbox.GivenName(), Description: sandbox.EventDescription()}
 	if meta.Name != "" || meta.Description != "" {
 		data.Meta = &meta
 	}

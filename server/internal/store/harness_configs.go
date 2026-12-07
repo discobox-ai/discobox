@@ -73,8 +73,24 @@ func (s *Store) ListHarnessConfigs(ctx context.Context, projectID string) ([]mod
 	return configs, err
 }
 
+// HarnessConfigsTransaction serializes bundle publication, relationship writes and
+// deletion within a project. Take this lock before reading a parent's snapshot.
+func (s *Store) HarnessConfigsTransaction(ctx context.Context, projectID string, fn func(*Store, *gorm.DB) error) error {
+	return s.Transaction(ctx, func(tx *Store, db *gorm.DB) error {
+		// Harness operations serialize with each other but may hold harness
+		// rows a sandbox insert references. Leave the insert's project FK
+		// check compatible, even if it already holds a harness key-share.
+		var project model.Project
+		if err := db.Select("id").Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).
+			Take(&project, "id = ?", projectID).Error; err != nil {
+			return err
+		}
+		return fn(tx, db)
+	})
+}
+
 func (s *Store) CreateHarnessConfig(ctx context.Context, config *model.HarnessConfig) error {
-	return s.inProjectTx(ctx, config.ProjectID, func(txStore *Store, tx *gorm.DB) error {
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
 		if err := tx.Create(config).Error; err != nil {
 			return err
 		}
@@ -128,7 +144,7 @@ func (s *Store) GetHarnessConfigBySlug(ctx context.Context, projectID, slug stri
 // person set, which only SetHarnessConfigEgress writes (see egressColumn).
 func (s *Store) UpdateHarnessConfig(ctx context.Context, config *model.HarnessConfig) error {
 	previousRevision := config.Revision
-	err := s.inProjectTx(ctx, config.ProjectID, func(txStore *Store, tx *gorm.DB) error {
+	err := s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
 		var previous model.HarnessConfig
 		result := tx.Select("name", "slug").Where("id = ? AND project_id = ? AND revision = ?", config.ID, config.ProjectID, previousRevision).Find(&previous)
 		if result.Error != nil {
@@ -136,6 +152,12 @@ func (s *Store) UpdateHarnessConfig(ctx context.Context, config *model.HarnessCo
 		}
 		if result.RowsAffected != 1 {
 			return ErrGenerationConflict
+		}
+		referenceChanged := previous.Name != config.Name || previous.Slug != config.Slug
+		if referenceChanged {
+			if err := lockSandboxReference(tx, &model.HarnessConfig{}, config.ID, "UPDATE", ""); err != nil {
+				return err
+			}
 		}
 		config.Revision++
 		result = tx.Model(&model.HarnessConfig{}).Where("id = ? AND project_id = ? AND revision = ?", config.ID, config.ProjectID, previousRevision).Select("*").Omit(egressColumn, "Project", "Sandboxes").Updates(config)
@@ -145,7 +167,7 @@ func (s *Store) UpdateHarnessConfig(ctx context.Context, config *model.HarnessCo
 		if result.RowsAffected != 1 {
 			return ErrGenerationConflict
 		}
-		if previous.Name != config.Name || previous.Slug != config.Slug {
+		if referenceChanged {
 			return txStore.sandboxReferenceChanged(tx, config.ProjectID, "harness_config_id", config.ID)
 		}
 		return nil
@@ -162,7 +184,7 @@ func (s *Store) UpdateHarnessConfig(ctx context.Context, config *model.HarnessCo
 // bindings it took with it: the config's own, and those other discoboxes were
 // handed on under its delegate bindings, whose holders it marks.
 func (s *Store) DeleteHarnessConfig(ctx context.Context, projectID, configID string, onBindingsDeleted BindingsDeletedFunc) error {
-	return s.ProjectTransaction(ctx, projectID, func(txStore *Store, tx *gorm.DB) error {
+	return s.HarnessConfigsTransaction(ctx, projectID, func(txStore *Store, tx *gorm.DB) error {
 		// Locked before its bindings are deleted, as DeleteSandbox does.
 		config, err := firstByID[model.HarnessConfig](tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("project_id = ?", projectID), "id", configID)
 		if err != nil {

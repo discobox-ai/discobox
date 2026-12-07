@@ -87,7 +87,7 @@ With DISCOBOX, only that discobox's events are printed. DISCOBOX is the NAME
 "discobox ls" shows, its ID, or a short prefix of that ID.
 
 With -o json each event is one line of JSON: its id, its event type and its
-data, the discobox's listing snapshot as the server documents it (SandboxEventData).`,
+data, the discobox's state as the server documents it (SandboxEventData).`,
 		Example: `  discobox events
   discobox events mybox
   discobox events -o json | jq 'select(.data.program.state == "blocked")'`,

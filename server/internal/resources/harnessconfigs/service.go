@@ -596,7 +596,7 @@ func (s *Service) EnsureHarnessAvailable(ctx context.Context, projectID string) 
 // §5); a change to the hosts its bundle declares is marked where the bundle is
 // re-snapshotted, with its secret routes.
 func (s *Service) updateHarnessConfig(ctx context.Context, config *model.HarnessConfig, personLevel *egress.Policy) error {
-	return s.store.ProjectTransaction(ctx, config.ProjectID, func(txStore *store.Store, txDB *gorm.DB) error {
+	return s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
 		if err := txStore.UpdateHarnessConfig(ctx, config); err != nil {
 			return err
 		}

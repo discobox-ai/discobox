@@ -11,23 +11,22 @@ import (
 
 // The stream also serves older clients with a 1 MiB SSE line buffer. Bound
 // each free-form provenance field well below that, including JSON escaping.
-const maxListingProvenanceBytes = 128 << 10
+const maxEventProvenanceBytes = 128 << 10
 
-// ListingProvenance returns the source and origin for a listing or persisted
-// listing snapshot. Raw sources stay on the sandbox for materialization.
-func (s *Sandbox) ListingProvenance() (source *GitSource, origin *Origin, originKey *string) {
+// EventProvenance returns the source and origin safe to retain in event history.
+func (s *Sandbox) EventProvenance() (source *GitSource, origin *Origin, originKey *string) {
 	if s.Source != nil {
 		listed := *s.Source
-		listed.URL = listingGitURL(listed.URL)
-		listed.UpstreamURL = listingGitURL(listed.UpstreamURL)
-		source = boundedListingProvenance(&listed)
+		listed.URL = eventGitURL(listed.URL)
+		listed.UpstreamURL = eventGitURL(listed.UpstreamURL)
+		source = boundedEventProvenance(&listed)
 	}
-	return source, boundedListingProvenance(s.Origin), boundedListingProvenance(s.OriginKey)
+	return source, boundedEventProvenance(s.Origin), boundedEventProvenance(s.OriginKey)
 }
 
-// ListedDescription caps legacy and imported descriptions at the same byte
+// EventDescription caps legacy and imported descriptions in events at the same byte
 // length as descriptions set through the sandbox's meta API.
-func (s *Sandbox) ListedDescription() string {
+func (s *Sandbox) EventDescription() string {
 	if s.Description == nil {
 		return ""
 	}
@@ -42,18 +41,18 @@ func (s *Sandbox) ListedDescription() string {
 	return description[:end]
 }
 
-func boundedListingProvenance[T any](value *T) *T {
+func boundedEventProvenance[T any](value *T) *T {
 	if value == nil {
 		return nil
 	}
 	encoded, err := json.Marshal(value)
-	if err != nil || len(encoded) > maxListingProvenanceBytes {
+	if err != nil || len(encoded) > maxEventProvenanceBytes {
 		return nil
 	}
 	return value
 }
 
-func listingGitURL(value *string) *string {
+func eventGitURL(value *string) *string {
 	if value == nil || !strings.Contains(*value, "://") {
 		// Git also accepts SCP-style SSH remotes with an optional username.
 		return value

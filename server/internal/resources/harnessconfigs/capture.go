@@ -269,7 +269,7 @@ func (s *Service) SaveSandboxHarnessConfigChanges(ctx context.Context, p, b stri
 
 func (s *Service) commitCapture(ctx context.Context, p, b, configID string, c harnesscapture.Candidate) (*model.HarnessCaptureReceipt, error) {
 	var receipt *model.HarnessCaptureReceipt
-	err := s.store.ProjectTransaction(ctx, p, func(tx *store.Store, db *gorm.DB) error {
+	err := s.store.Transaction(ctx, func(tx *store.Store, db *gorm.DB) error {
 		// Serialize writes against current rows. Saving applies the chosen patch
 		// even when config edits or credential renewals followed its capture.
 		var locked model.HarnessConfig

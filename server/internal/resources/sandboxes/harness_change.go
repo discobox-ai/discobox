@@ -103,7 +103,7 @@ func (r *SandboxReconciler) applyHarnessChange(ctx context.Context, sb *model.Sa
 		sb.ObservedGeneration = sb.Generation
 		return reconcile.Result{}, r.update(ctx, sb, sb.Generation)
 	}
-	err = r.store.ProjectTransaction(ctx, sb.ProjectID, func(st *store.Store, db *gorm.DB) error {
+	err = r.store.Transaction(ctx, func(st *store.Store, db *gorm.DB) error {
 		current, err := st.GetSandbox(ctx, sb.ProjectID, sb.ID, store.WithSandboxSkills())
 		if err != nil {
 			return err

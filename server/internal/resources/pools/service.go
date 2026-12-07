@@ -284,7 +284,7 @@ func (s *Service) UpdatePool(ctx context.Context, projectID, poolID string, inpu
 		}
 		egressChanged = true
 	}
-	if err := s.store.ProjectTransaction(ctx, projectID, func(txStore *store.Store, txDB *gorm.DB) error {
+	if err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
 		if input.Proxy.IsSet() {
 			current, err := txStore.GetPool(ctx, projectID, poolID)
 			if err != nil {

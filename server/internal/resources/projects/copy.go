@@ -333,7 +333,7 @@ func (s *Service) copyHarnessConfig(ctx context.Context, sourceConfig *model.Har
 		config.ID = id.NewString(id.PrefixHarnessConfig)
 		config.ProjectID = projectID
 		config.ConfiguredSecretIDs = configuredSecretIDs
-		if err := s.store.ProjectTransaction(ctx, projectID, func(tx *store.Store, _ *gorm.DB) error {
+		if err := s.store.HarnessConfigsTransaction(ctx, projectID, func(tx *store.Store, _ *gorm.DB) error {
 			if config.ExtendsID != nil {
 				parent, err := tx.GetHarnessConfig(ctx, projectID, *config.ExtendsID)
 				if err != nil {

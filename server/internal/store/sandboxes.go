@@ -320,8 +320,11 @@ func (s *Store) CreateSandbox(ctx context.Context, sandbox *model.Sandbox) error
 	if err != nil {
 		return err
 	}
-	return s.inProjectTx(ctx, sandbox.ProjectID, func(txStore *Store, tx *gorm.DB) error {
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
 		if persisted.ParentSandboxID != nil {
+			if err := lockProject(tx, persisted.ProjectID); err != nil {
+				return err
+			}
 			var parent model.Sandbox
 			if err := tx.Where("project_id = ? AND id = ?", persisted.ProjectID, *persisted.ParentSandboxID).First(&parent).Error; err != nil {
 				if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -330,7 +333,9 @@ func (s *Store) CreateSandbox(ctx context.Context, sandbox *model.Sandbox) error
 				return err
 			}
 		}
-		if err := tx.Create(persisted).Error; err != nil {
+		// The insert checks the project and reference foreign keys. On
+		// Postgres those checks already hold key-share locks until commit.
+		if err := tx.Omit(clause.Associations).Create(persisted).Error; err != nil {
 			if isSandboxNameViolation(err) {
 				return ErrSandboxNameTaken
 			}
@@ -562,7 +567,7 @@ const sandboxEventSeqColumn = "event_seq"
 var sandboxDeleteErrorColumns = []string{"delete_error", "delete_error_at"}
 
 // sandboxOmittedColumns is what UpdateSandbox never writes.
-var sandboxOmittedColumns = append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create", "pin_refresh", "agent_probe_at", "agent_unreachable", "teardown_error", "teardown_error_generation")
+var sandboxOmittedColumns = append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create", "pin_refresh", "agent_probe_at", "agent_unreachable", "teardown_error", "teardown_error_generation", clause.Associations)
 
 // RecordSandboxDeleteError records why an attempt to remove a sandbox being
 // deleted failed, and when (ADR 26-12-05-146 §1). It is outside the
@@ -704,7 +709,22 @@ func (s *Store) UpdateSandbox(ctx context.Context, sandbox *model.Sandbox, optio
 	if err != nil {
 		return err
 	}
-	return s.inProjectTx(ctx, sandbox.ProjectID, func(txStore *Store, tx *gorm.DB) error {
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		if tx.Dialector.Name() == "postgres" {
+			var previous model.Sandbox
+			err := tx.Select("pool_id", "harness_config_id", "pending_harness_config_id").
+				Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).
+				Where("id = ? AND project_id = ?", persisted.ID, persisted.ProjectID).
+				Take(&previous).Error
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+			if err == nil {
+				if err := lockSandboxAssociations(tx, &previous, persisted); err != nil {
+					return err
+				}
+			}
+		}
 		if opts.generation == nil {
 			if err := tx.Omit(sandboxOmittedColumns...).Save(persisted).Error; err != nil {
 				return err

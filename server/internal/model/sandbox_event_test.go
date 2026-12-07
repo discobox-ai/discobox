@@ -115,7 +115,7 @@ func TestCurrentPoolRestartIsReportedOnlyWhileTheSandboxIsDown(t *testing.T) {
 	}
 }
 
-func TestListingProvenanceOmitsOversizedFieldsIndependently(t *testing.T) {
+func TestEventProvenanceOmitsOversizedFieldsIndependently(t *testing.T) {
 	oversized := strings.Repeat("x", 1<<20)
 	key := "origin-key"
 	sandbox := &model.Sandbox{
@@ -123,17 +123,17 @@ func TestListingProvenanceOmitsOversizedFieldsIndependently(t *testing.T) {
 		Origin:          &model.Origin{HostID: "host", Hostname: oversized},
 		OriginKey:       &key,
 	}
-	source, origin, originKey := sandbox.ListingProvenance()
+	source, origin, originKey := sandbox.EventProvenance()
 	if source != nil || origin != nil || originKey == nil || *originKey != key {
 		t.Fatal("listing must omit oversized provenance and preserve the remaining fields")
 	}
 }
 
-func TestListedDescriptionTruncatesLegacyDescriptionsAtACharacterBoundary(t *testing.T) {
+func TestEventDescriptionTruncatesLegacyDescriptionsAtACharacterBoundary(t *testing.T) {
 	prefix := strings.Repeat("x", sandboxmeta.MaxDescriptionLength-1)
 	description := prefix + "é"
 	sandbox := &model.Sandbox{Description: &description}
-	if got := sandbox.ListedDescription(); got != prefix {
+	if got := sandbox.EventDescription(); got != prefix {
 		t.Fatalf("listed description ends with %q", got[len(prefix)-1:])
 	}
 }

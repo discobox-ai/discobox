@@ -307,16 +307,15 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, basis SandboxUpgr
 	if activity := sandbox.Activity(); activity != "" {
 		result.Activity = serverapi.NewOptString(activity)
 	}
-	_, origin, originKey := sandbox.ListingProvenance()
-	if origin != nil {
-		converted, err := Convert[serverapi.OptOrigin](origin)
+	if sandbox.Origin != nil {
+		converted, err := Convert[serverapi.OptOrigin](sandbox.Origin)
 		if err != nil {
 			return serverapi.Sandbox{}, fmt.Errorf("sandbox origin: %w", err)
 		}
 		result.Origin = converted
 	}
-	if originKey != nil {
-		result.OriginKey = serverapi.NewOptString(*originKey)
+	if sandbox.OriginKey != nil {
+		result.OriginKey = serverapi.NewOptString(*sandbox.OriginKey)
 	}
 	if sandbox.PoolID != "" {
 		result.PoolId = serverapi.NewOptString(sandbox.PoolID)
@@ -370,8 +369,8 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, basis SandboxUpgr
 	if name := sandbox.GivenName(); name != "" {
 		meta.Name = serverapi.NewOptString(name)
 	}
-	if description := sandbox.ListedDescription(); description != "" {
-		meta.Description = serverapi.NewOptString(description)
+	if sandbox.Description != nil && *sandbox.Description != "" {
+		meta.Description = serverapi.NewOptString(*sandbox.Description)
 	}
 	result.Meta = serverapi.NewOptSandboxMeta(meta)
 	if sandbox.MetaObservedAt != nil {
@@ -424,8 +423,8 @@ func sandboxConfigToAPI(sandbox *model.Sandbox) (serverapi.SandboxConfig, error)
 	if len(sandbox.Prompt) > 0 {
 		config.Prompt = sandbox.Prompt
 	}
-	if source, _, _ := sandbox.ListingProvenance(); source != nil {
-		converted, err := Convert[serverapi.OptGitSource](source)
+	if sandbox.Source != nil {
+		converted, err := Convert[serverapi.OptGitSource](sandbox.Source)
 		if err != nil {
 			return serverapi.SandboxConfig{}, fmt.Errorf("sandbox source: %w", err)
 		}

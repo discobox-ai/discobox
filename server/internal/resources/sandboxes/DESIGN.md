@@ -846,10 +846,9 @@ and removes it on delete. Reset clears the cache before replay. The ID-only
 frame marks the end of that replay, including for an empty project. A
 historical event can lack `createdAt`. A current snapshot includes it.
 A sandbox with project API access sees the same listing fields as on the
-project's list route, on both replay and live events. Listings and events
-redact Git URL userinfo that could hold credentials and omit individual
-provenance fields over 128 KiB encoded, so existing SSE readers can consume
-them. The OpenAPI
+project's list route, on both replay and live events. Event snapshots strip credential-bearing Git URL userinfo
+and omit individual provenance fields over 128 KiB encoded so existing SSE
+readers can consume them. The OpenAPI
 `SandboxEventData` schema documents the fields.
 
 ## A discobox is portable
