@@ -7,6 +7,8 @@
   on the typed command line
 - **Date**: 2026-12-01
 - Accepted by the owner by merging #1916, 2026-12-02
+- Amended before anything shipped against it (§2, a terminal takes a prompt
+  and no arguments): the owner's decision on #1837, 2026-12-07
 - **Issue**: [#1837](https://github.com/discobox-ai/discobox/issues/1837)
 - **Relates to**: [0086](0086-a-harness-image-extends-the-base-and-its-manifest-is-override-only.md)
   §§3–4 (the harness-run convention), [0027](0027-harness-terminals-run-as-a-shells-typed-in-job.md)
@@ -90,6 +92,16 @@ prompt without anyone retyping it, and `cat "$DISCOBOX_PROMPT_FILE"` shows
 it. Typing a prompt of a hundred kilobytes would also have flooded the
 scrollback and the exec's input log. The prompt is still recorded on the
 sandbox, server-side.
+
+**A terminal takes a prompt, and no arguments.** A terminal created through
+the exec API in harness mode took `args`, appended to its typed command, and
+every wrapper joined them into its prompt. That field is replaced by
+`prompt`, a string, which the agent writes to that terminal's own file and
+names in the same variable, as §1 does for the primary. This is a breaking
+change to the API and to `discobox admin terminal create`, whose `--arg`
+becomes `--prompt`. A command that needs arguments runs as a plain exec, not
+as a terminal. A wrapper therefore receives nothing but `--resume`, and
+ignores any other argument.
 
 ### 3. A wrapper hands its CLI the prompt verbatim when it fits, and by file when it doesn't
 
@@ -180,6 +192,12 @@ surfaced.
   below the limit. The cost is two delivery channels for the same thing,
   where every wrapper must know which one is in use. A harness outside the
   built-ins switches to `DISCOBOX_PROMPT_FILE` once (see Consequences).
+- **Hand a terminal create request's `args` to the CLI as they are.** Once
+  wrappers stopped joining them into a prompt, this kept the field meaningful,
+  but what an argument means differs per CLI (opencode's positional is a
+  project directory), and a terminal is for running a harness on a prompt.
+  The owner chose (on #1837) to drop `args` for `prompt`; arguments belong to
+  a plain exec.
 - **Split the prompt across several arguments.** Every CLI takes its prompt
   as a single argument, and the total of argv and the environment is
   capped too (`ARG_MAX`).
