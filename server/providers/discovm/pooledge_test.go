@@ -20,6 +20,7 @@ import (
 
 	"github.com/discobox-ai/vm/pkg/machine"
 
+	"github.com/discobox-ai/discobox/pkg/edgeauth"
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/discobox/pool-agent/bundle"
 	"github.com/discobox-ai/discobox/pool-agent/cpchannel"
@@ -736,3 +737,27 @@ func TestEdgeClientSendsItsCredentialToItsHostAlone(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// DRAFT WORKAROUND (daytona): a request through the edge carries its
+// Authorization in edgeauth.Header too, since Daytona's edge strips
+// Authorization.
+func TestEdgeClientCarriesAuthorization(t *testing.T) {
+	got := make(chan http.Header, 1)
+	front := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got <- r.Header.Clone() }))
+	t.Cleanup(front.Close)
+	base, _ := front.Client().Transport.(*http.Transport)
+	client := mustEdgeClient(t, base, front.URL, machine.Credential{Header: testEdgeHeader, Token: "t", Expires: time.Now().Add(time.Hour)})
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, front.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer agent-token")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if h := <-got; h.Get(edgeauth.Header) != "Bearer agent-token" {
+		t.Fatalf("%s = %q, want the request's Authorization", edgeauth.Header, h.Get(edgeauth.Header))
+	}
+}

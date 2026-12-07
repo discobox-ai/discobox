@@ -18,6 +18,7 @@ import (
 	"github.com/discobox-ai/vm/pkg/engine"
 	"github.com/discobox-ai/vm/pkg/machine"
 
+	"github.com/discobox-ai/discobox/pkg/edgeauth"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/discobox/pool-agent/bundle"
@@ -396,6 +397,8 @@ func (c edgeCredential) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	req = req.Clone(req.Context())
 	req.Header.Set(c.credential.Header, c.credential.Token)
+	// DRAFT WORKAROUND (daytona): its edge strips Authorization.
+	edgeauth.Carry(req.Header)
 	resp, err := c.next.RoundTrip(req)
 	if err != nil {
 		return resp, err

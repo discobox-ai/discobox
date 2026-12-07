@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strconv"
 
+	"github.com/discobox-ai/discobox/pkg/edgeauth"
 	"github.com/discobox-ai/discobox/pool-agent/internalhttp"
 	"github.com/discobox-ai/vm/pkg/machine"
 )
@@ -83,6 +84,8 @@ func (t *AgentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		req = req.Clone(req.Context())
 		req.Host = dial.edgeHost
 		req.Header.Set(dial.credential.Header, dial.credential.Token)
+		// DRAFT WORKAROUND (daytona): its edge strips Authorization.
+		edgeauth.Carry(req.Header)
 	}
 	return transport.RoundTrip(req)
 }
