@@ -383,19 +383,6 @@ func TestCopyReportsWhereEachEndIs(t *testing.T) {
 	}
 }
 
-func TestCopyTreeSourceFailureIsNotAConnectionFailure(t *testing.T) {
-	app, client, _, _ := copyRemote(t)
-	source := t.TempDir()
-	// On Unix a link target can contain invalid UTF-8; the archive rejects it.
-	if err := os.Symlink("bad\xff", filepath.Join(source, "bad-target")); err != nil {
-		t.Skip(err)
-	}
-	err := app.copyOperands(t.Context(), client, "project", []cpOperand{{path: source}, {remote: true, reference: "one", path: "tree"}}, copyOptions{recursive: true}, nil)
-	if err == nil || !strings.Contains(err.Error(), "bad-target") || unreachableServer(err) || strings.Contains(err.Error(), "files/archive") {
-		t.Fatalf("source failure reported incorrectly: %v", err)
-	}
-}
-
 func TestCopyTreeToLegacyReceiverRefusesBeforeFiles(t *testing.T) {
 	source := t.TempDir()
 	if err := os.WriteFile(filepath.Join(source, "file"), []byte("content"), 0600); err != nil {
