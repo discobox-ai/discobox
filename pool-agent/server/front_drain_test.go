@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 )
@@ -20,12 +21,19 @@ func TestADrainingFrontCarriesItsStreamsToTheirEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	front, err := NewFront(slog.New(slog.DiscardHandler), listener, Identity{ProjectID: "project-1", PoolID: "pool-1"}, "", nil)
+	releaseAccept := make(chan struct{})
+	unblockAccept := sync.OnceFunc(func() { close(releaseAccept) })
+	front, err := NewFront(slog.New(slog.DiscardHandler), drainTestListener{listener, releaseAccept}, Identity{ProjectID: "project-1", PoolID: "pool-1"}, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Keep the listener registered until Shutdown has tried to close it.
+	front.server.RegisterOnShutdown(unblockAccept)
 	front.Start()
-	t.Cleanup(func() { _ = front.server.Close() })
+	t.Cleanup(func() {
+		unblockAccept()
+		_ = front.server.Close()
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	// A stream the way the sandbox proxy relays one: hijacked, and held by
@@ -130,4 +138,17 @@ func TestADrainingFrontCarriesItsStreamsToTheirEnd(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the drain did not end with the stream")
 	}
+}
+
+type drainTestListener struct {
+	net.Listener
+	releaseAccept <-chan struct{}
+}
+
+func (l drainTestListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		<-l.releaseAccept
+	}
+	return conn, err
 }

@@ -121,7 +121,13 @@ func (f *Front) StopAccepting() {
 // so its client's next request opens a connection the agent that took over
 // accepts. Whatever is left when ctx ends is cut.
 func (f *Front) Drain(ctx context.Context) error {
-	err := errors.Join(f.server.Shutdown(ctx), f.inFlight.Wait(ctx))
+	shutdownErr := f.server.Shutdown(ctx)
+	// Shutdown can close the listener again before Serve unregisters it
+	// after StopAccepting. The listener is already closed in that case.
+	if errors.Is(shutdownErr, net.ErrClosed) {
+		shutdownErr = nil
+	}
+	err := errors.Join(shutdownErr, f.inFlight.Wait(ctx))
 	if err != nil {
 		_ = f.server.Close()
 	}
