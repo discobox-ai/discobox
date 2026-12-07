@@ -118,7 +118,8 @@ func (l *Lock) Release() error {
 
 // ReadHolder reads the record of the process holding the lock at path. It
 // reads without the lock, so the answer is advisory: a caller must not depend
-// on it for anything but a message. It reports false when there is no record
+// on it for anything but a message or how long to wait — never for whether to
+// proceed, which only the lock decides. It reports false when there is no record
 // to trust: none was written (an older holder, or another program that locked
 // the file), the process that wrote it is no longer running, its pid now names
 // another process, or the file is not a regular file this user owns, whose

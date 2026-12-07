@@ -37,6 +37,13 @@
 - Singleton refusal reaches the launching CLI through its per-launch error
   record, including systemd launches that have no child process handle. A
   useful log tail alone still left those launches reporting `never answered`.
+- A holder marks itself `stopping` on every accepted shutdown, so any bound on
+  the stopping wait is also a bound on the handoff drain unless it is applied
+  only with no handoff known. The first version of the marker cut every
+  handoff's five minutes to one.
+- Read the holder's `stopping` record on every pass of the lock wait, never
+  latch it: the lock can change hands between passes, and a latched marker
+  stopped the waiter probing a healthy new holder, then called it stuck.
 
 - Validate a WebSocket handshake and Origin before executing query-supplied
   commands. Rejecting an upgrade after opening the provider is too late: an

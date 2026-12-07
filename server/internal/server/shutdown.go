@@ -84,15 +84,15 @@ func describeSignal(sig os.Signal, goos, event string) string {
 	return name
 }
 
-// shutdownOnCancel stops the HTTP server once ctx is done. The cause was
-// logged by whoever canceled it (ShutdownOnSignal). ctx is already done when
-// this fires, so the drain deadline comes from a fresh context; using ctx
-// would abort the shutdown at once.
-func shutdownOnCancel(ctx context.Context, httpServer *http.Server) {
+// shutdownOnCancel stops the HTTP server through shutdown once ctx is done.
+// The cause was logged by whoever canceled it (ShutdownOnSignal). ctx is
+// already done when this fires, so the drain deadline comes from a fresh
+// context; using ctx would abort the shutdown at once.
+func shutdownOnCancel(ctx context.Context, shutdown func(context.Context) error) {
 	<-ctx.Done()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := httpServer.Shutdown(shutdownCtx); err != nil {
+	if err := shutdown(shutdownCtx); err != nil {
 		log.Printf("graceful shutdown: %v", err)
 	}
 }
