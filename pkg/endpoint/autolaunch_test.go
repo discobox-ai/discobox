@@ -518,19 +518,16 @@ func TestEnsureRunningGivesUpOnALaunchLockHeldElsewhere(t *testing.T) {
 	}
 }
 
-// A command's Install runs in the switch-over gap: after the older server has
-// stopped, since what it replaces may be that server's running executable, and
-// before the launch, which starts the path it returns.
+// The command is resolved before shutdown, and Install runs after the older
+// server closes its listener and before launch.
 func TestEnsureRunningInstallsOnceTheOlderServerHasStopped(t *testing.T) {
-	var stopped atomic.Bool
+	var shutdownRequested atomic.Bool
 	var server *httptest.Server
 	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/shutdown" {
+			shutdownRequested.Store(true)
 			w.WriteHeader(http.StatusOK)
-			go func() {
-				server.Close()
-				stopped.Store(true)
-			}()
+			go server.Close()
 			return
 		}
 		_, _ = w.Write([]byte(`{"status":"ready","version":"v0.5.0"}`))
@@ -540,18 +537,26 @@ func TestEnsureRunningInstallsOnceTheOlderServerHasStopped(t *testing.T) {
 	// at once on a path that is not there.
 	t.Setenv("PATH", t.TempDir())
 	installed := filepath.Join(t.TempDir(), "run", "discobox-server-not-there")
-	var stoppedAtInstall atomic.Bool
+	addr := server.Listener.Addr().String()
 	installs := 0
 	opts := LaunchOptions{
 		Endpoint: server.URL, LockPath: filepath.Join(t.TempDir(), "launch.lock"),
 		LogPath: filepath.Join(t.TempDir(), "server.log"),
 		Command: func(context.Context) (Command, error) {
-			if stopped.Load() {
-				t.Error("the command was resolved after the older server stopped")
+			if shutdownRequested.Load() {
+				t.Error("the command was resolved after shutdown was requested")
 			}
 			return Command{Path: "/the/versioned/server", Install: func() (string, error) {
 				installs++
-				stoppedAtInstall.Store(stopped.Load())
+				// Close shuts the listener before it finishes draining handlers.
+				dialer := net.Dialer{Timeout: 5 * time.Second}
+				conn, err := dialer.DialContext(t.Context(), "tcp", addr)
+				if err == nil {
+					_ = conn.Close()
+				}
+				if !ListenerGone(err) {
+					t.Errorf("Install ran before the older server's listener closed: dial error = %v", err)
+				}
 				return installed, nil
 			}}, nil
 		},
@@ -559,8 +564,8 @@ func TestEnsureRunningInstallsOnceTheOlderServerHasStopped(t *testing.T) {
 		ProbeTimeout:    200 * time.Millisecond, ProbeInterval: time.Millisecond, ReadyTimeout: 10 * time.Second,
 	}
 	_, err := EnsureRunning(context.Background(), opts)
-	if installs != 1 || !stoppedAtInstall.Load() {
-		t.Fatalf("Install ran %d times, after the older server stopped: %v", installs, stoppedAtInstall.Load())
+	if installs != 1 {
+		t.Fatalf("Install ran %d times, want 1", installs)
 	}
 	// What was started is the installed path, which is not there.
 	if err == nil || !strings.Contains(err.Error(), "start local server") {
