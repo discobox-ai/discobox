@@ -7,6 +7,7 @@ package repohooks_test
 import (
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -30,6 +31,12 @@ var untrackedInputs = map[string]bool{
 // with a wildcard ("**/*.bash", "Dockerfile*") names a kind of file, which the
 // repository may have none of, and only the whole pattern is held to it.
 func TestEveryFileHookPatternMatchesATrackedFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// The runner reads only a platform's own hook forms, .ps1 files on
+		// Windows, and this repository's hooks are all shell scripts: Windows
+		// has none to check, and the patterns are checked on the others.
+		t.Skip("this repository's hooks are not Windows hook forms")
+	}
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
