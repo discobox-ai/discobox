@@ -74,8 +74,9 @@ authenticated status report, holds back the pool.
    **The agent derives `schedulable` from its conditions**: it reports it
    only while every condition is `ok` or `unknown`. The server never derives
    it, and reads the conditions only as signals: to repair a failed host,
-   and to say why a create is refused. The opaque `conditions` blob stays for
-   display (the disk's byte figures, the runtime) and no client decodes it.
+   and to say why a create is refused. The `conditions` blob still carries
+   diagnostics such as the disk byte figures and runtime, and the
+   `sandboxEdge` verdict used for credential renewal.
 4. **A create on such a pool fails at once, with the conditions' messages.**
    Placement finds a ready pool, in service, that isn't schedulable and
    reports conditions that aren't ok. It doesn't start a reconcile or wait
