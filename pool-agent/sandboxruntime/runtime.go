@@ -3630,9 +3630,10 @@ func (r *MemorySandboxRuntime) AppliedRuntimeConfig(sandboxID string) (int64, bo
 	return applied, ok
 }
 
-// SandboxDialer reaches nothing: a memory sandbox has nothing in it to dial.
+// ObserveAgentReachability has no effect in the in-memory runtime.
 func (r *MemorySandboxRuntime) ObserveAgentReachability(string, time.Time, bool, bool, bool) {}
 
+// SandboxDialer reaches nothing: a memory sandbox has nothing in it to dial.
 func (r *MemorySandboxRuntime) SandboxDialer(context.Context, string, int) (*Dialer, error) {
 	return nil, ErrNotFound
 }
