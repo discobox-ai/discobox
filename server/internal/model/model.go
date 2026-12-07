@@ -1291,11 +1291,9 @@ type Sandbox struct {
 	SandboxManifest `gorm:"embedded"`
 	// SkillNames are the names of the manifest's Skills, written when the
 	// row is inserted and never after (skills are fixed at create).
-	// Listings read these instead of the skills, which they leave unloaded:
-	// up to a megabyte a sandbox is too much to hydrate for a name
-	// (ADR 26-10-09-395 §2). A read of one sandbox loads its SandboxSkills
-	// row only when these name any. Outside the manifest, so no fingerprint
-	// moves.
+	// Ordinary reads expose the names without the bodies. A manifest read
+	// that requests skill bodies loads the SandboxSkills row when these
+	// name any. Outside the manifest, so the names do not affect its fingerprint.
 	SkillNames        []string `gorm:"column:skill_names;type:text;serializer:json" json:"skillNames,omitempty" doc:"Names of the skills the sandbox was created with"`
 	ResourceLifecycle `gorm:"embedded"`
 	// Egress is the discobox's own level of its egress policy

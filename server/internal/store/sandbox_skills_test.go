@@ -7,6 +7,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/server/internal/model"
+	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
 // A listing answers with the names of a sandbox's skills and leaves their
@@ -38,7 +39,7 @@ func TestListingsCarrySkillNamesAndSavesKeepTheSkills(t *testing.T) {
 	if err := st.UpdateSandbox(ctx, &listed[0]); err != nil {
 		t.Fatal(err)
 	}
-	got, err := st.GetSandbox(ctx, "project-1", "sb-1")
+	got, err := st.GetSandbox(ctx, "project-1", "sb-1", store.WithSandboxSkills())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,9 +48,8 @@ func TestListingsCarrySkillNamesAndSavesKeepTheSkills(t *testing.T) {
 	}
 }
 
-// Every read of one sandbox loads its skills from their own row, and its hard
-// delete removes that row with it (ADR 26-12-02-624 §1).
-func TestReadsOfOneSandboxLoadItsSkillsAndItsDeleteRemovesThem(t *testing.T) {
+// Only explicit reads load the skill bodies. A hard delete removes their row.
+func TestReadsLoadSkillsOnRequestAndDeleteRemovesThem(t *testing.T) {
 	ctx := context.Background()
 	st, db := newSandboxNameTestStore(t)
 	skills := sandboxconfig.Skills{"a": {Skill: "# a"}}
@@ -72,11 +72,15 @@ func TestReadsOfOneSandboxLoadItsSkillsAndItsDeleteRemovesThem(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if !reflect.DeepEqual(got.Skills, skills) {
-			t.Fatalf("%s skills = %#v, want %#v", name, got.Skills, skills)
+		if got.Skills != nil || !reflect.DeepEqual(got.SkillNames, []string{"a"}) {
+			t.Fatalf("%s skills = %#v, names = %v; want names only", name, got.Skills, got.SkillNames)
 		}
 	}
-	plain, err := st.GetSandbox(ctx, "project-1", "sbx-plain")
+	skilled, err := st.GetSandbox(ctx, "project-1", "sbx-skilled", store.WithSandboxSkills())
+	if err != nil || !reflect.DeepEqual(skilled.Skills, skills) {
+		t.Fatalf("opt-in read = %#v, %v; want skills", skilled, err)
+	}
+	plain, err := st.GetSandbox(ctx, "project-1", "sbx-plain", store.WithSandboxSkills())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,5 +104,33 @@ func TestReadsOfOneSandboxLoadItsSkillsAndItsDeleteRemovesThem(t *testing.T) {
 	}
 	if n := countRows(); n != 0 {
 		t.Fatalf("sandbox_skills holds %d rows after the delete; want none", n)
+	}
+}
+
+// A read of one sandbox leaves its skills' content unloaded too, and answers
+// with their names: the skills are fixed at create, and only the create that
+// delivers them reads their content. Every other caller (the terminal proxy,
+// the harness config poll, a pool's resource report, GET of one sandbox)
+// would otherwise copy and decode every skill on every call.
+func TestGetSandboxLeavesSkillContentUnloaded(t *testing.T) {
+	ctx := context.Background()
+	st, _ := newSandboxNameTestStore(t)
+	skills := sandboxconfig.Skills{"a": {Skill: "# a", Files: []sandboxconfig.SkillFile{{Path: "x", Content: []byte("x")}}}}
+	if err := st.CreateSandbox(ctx, &model.Sandbox{
+		ID: "sb-1", ProjectID: "project-1", PoolID: "pool-1", CreatedByUserID: "user-1", Name: "skilled",
+		SandboxManifest: model.SandboxManifest{Skills: skills},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := st.GetSandbox(ctx, "project-1", "sb-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Skills != nil {
+		t.Fatalf("GetSandbox() skills = %#v, want them unloaded", got.Skills)
+	}
+	if !reflect.DeepEqual(got.SkillNames, []string{"a"}) {
+		t.Fatalf("GetSandbox() names = %v, want [a]", got.SkillNames)
 	}
 }

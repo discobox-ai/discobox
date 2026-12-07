@@ -14,6 +14,7 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/sandboxexport"
 	"github.com/discobox-ai/discobox/server/internal/services"
+	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
 // A create's skills are kept with the sandbox's spec, content and all, and a
@@ -41,7 +42,7 @@ func TestCreateKeepsItsSkillsAndRefusesBadOnes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create with skills: %v", err)
 	}
-	sb, err := st.GetSandbox(ctx, "project-1", created.ID)
+	sb, err := st.GetSandbox(ctx, "project-1", created.ID, store.WithSandboxSkills())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +118,7 @@ func TestImportHoldsSkillsToTheCreatesLine(t *testing.T) {
 	if err != nil {
 		t.Fatalf("import with good skills: %v", err)
 	}
-	sb, err := st.GetSandbox(ctx, "project-1", result.Sandbox.ID)
+	sb, err := st.GetSandbox(ctx, "project-1", result.Sandbox.ID, store.WithSandboxSkills())
 	if err != nil {
 		t.Fatal(err)
 	}

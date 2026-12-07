@@ -37,7 +37,7 @@ import (
 // Stopping it first is the caller's decision and not something taken on their
 // behalf here.
 func (s *Service) ExportSandbox(ctx context.Context, projectID, sandboxID string) (io.ReadCloser, error) {
-	sb, err := s.store.GetSandbox(ctx, projectID, sandboxID)
+	sb, err := s.store.GetSandbox(ctx, projectID, sandboxID, store.WithSandboxSkills())
 	if err != nil {
 		return nil, apperrors.NotFound(err, "sandbox not found")
 	}

@@ -195,12 +195,17 @@ save silently replays a stale value.
   of `sandboxes` (ADR 26-12-02-624 §1): SQLite rewrites a whole record that
   changes size, overflow pages included, and a sandbox's row is written many
   times a minute. `CreateSandbox` inserts the row in its transaction, only for
-  a sandbox with skills, and `DeleteSandbox` deletes it in its own. Every read
-  of one sandbox (`GetSandbox`, `GetSandboxByID`, `GetSandboxByName`,
-  `FindSandboxByIDPrefix`) calls `loadSandboxSkills`, which reads the row only
-  when `skill_names` names any; a listing never does, and answers with the
-  names. A new read of one sandbox loads them the same way, since the
-  fingerprint the reconciler compares a container against includes them.
+  a sandbox with skills, and `DeleteSandbox` deletes it in its own. Sandbox
+  reads return `skill_names`. Reconciliation and export request the bodies
+  with `GetSandbox(..., WithSandboxSkills())`; the store queries
+  `sandbox_skills` only when that option is set and the sandbox has names.
+  The reconciler includes the bodies in the delivered spec and its fingerprint.
+- State report transactions lock rows in sandbox ID order and read only the
+  state, watermark and power-down fields they need. Deltas select the reported
+  IDs in the authenticated pool. Complete reports also inspect omitted rows
+  to detect missing runtimes and clear archived observations. Progress,
+  resource accounting and the last known started-from value stay in place
+  unless their owning report supplies a new value.
 - The egress level of a sandbox, a project, and a harness config
   (`egressColumn`, ADR 26-10-01-032) is written by create and by its own
   setter alone — `SetSandboxEgress`, `SetProjectEgress`,
