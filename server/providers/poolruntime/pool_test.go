@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -196,11 +197,11 @@ type testRuntimeProvider struct {
 	// staticToken returns a lease without a token provider, so the agent
 	// client attaches its own claims-minting provider (asserted by tests).
 	staticToken bool
-	acquireErrs []error
+	acquireErrs []error // Fixed before the first acquire, indexed by attempt.
 	// unreachable fails every acquire once acquireErrs is spent, standing in
 	// for a pool host that never comes back.
 	unreachable  error
-	acquireCalls int
+	acquireCalls atomic.Int64
 	consoleCalls int
 	logCalls     int
 }
@@ -249,13 +250,9 @@ func (p *testRuntimeProvider) OpenLogs(context.Context, *model.SandboxProviderIn
 }
 
 func (p *testRuntimeProvider) AcquirePoolAgentClient(context.Context, *model.Pool) (*transport.HTTPClientLease, error) {
-	p.acquireCalls++
-	if len(p.acquireErrs) > 0 {
-		err := p.acquireErrs[0]
-		p.acquireErrs = p.acquireErrs[1:]
-		if err != nil {
-			return nil, err
-		}
+	attempt := p.acquireCalls.Add(1) - 1
+	if attempt < int64(len(p.acquireErrs)) && p.acquireErrs[attempt] != nil {
+		return nil, p.acquireErrs[attempt]
 	}
 	if p.unreachable != nil {
 		return nil, p.unreachable
@@ -462,8 +459,8 @@ func TestPoolProviderAcquireHTTPClientReconcilesPoolAndRetries(t *testing.T) {
 	if manager.scheduledReconciles != 1 {
 		t.Fatalf("scheduled pool reconciles = %d, want 1", manager.scheduledReconciles)
 	}
-	if runtimeProvider.acquireCalls != 2 {
-		t.Fatalf("AcquirePoolAgentClient calls = %d, want 2", runtimeProvider.acquireCalls)
+	if runtimeProvider.acquireCalls.Load() != 2 {
+		t.Fatalf("AcquirePoolAgentClient calls = %d, want 2", runtimeProvider.acquireCalls.Load())
 	}
 	if _, err := lease.AuthorizationToken(context.Background()); err != nil {
 		t.Fatalf("lease authorization token: %v", err)
@@ -508,8 +505,8 @@ func TestPoolProviderCreateWaitsForAPoolHostThatIsComingBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create on a pool host that came back: %v", err)
 	}
-	if runtimeProvider.acquireCalls != 4 {
-		t.Fatalf("AcquirePoolAgentClient calls = %d, want 4", runtimeProvider.acquireCalls)
+	if runtimeProvider.acquireCalls.Load() != 4 {
+		t.Fatalf("AcquirePoolAgentClient calls = %d, want 4", runtimeProvider.acquireCalls.Load())
 	}
 	if manager.scheduledReconciles != 1 {
 		t.Fatalf("scheduled pool reconciles = %d, want 1", manager.scheduledReconciles)
@@ -534,8 +531,8 @@ func TestPoolProviderReportsWhyAPoolHostNeverCameBack(t *testing.T) {
 	if !errors.Is(err, notRunning) {
 		t.Fatalf("create error = %v, want %v", err, notRunning)
 	}
-	if runtimeProvider.acquireCalls < 2 {
-		t.Fatalf("AcquirePoolAgentClient calls = %d, want the wait to keep trying", runtimeProvider.acquireCalls)
+	if runtimeProvider.acquireCalls.Load() < 2 {
+		t.Fatalf("AcquirePoolAgentClient calls = %d, want the wait to keep trying", runtimeProvider.acquireCalls.Load())
 	}
 }
 
@@ -628,8 +625,8 @@ func TestPoolProviderOnlyCreateWaitsForAPoolHost(t *testing.T) {
 	if !errors.Is(err, notRunning) {
 		t.Fatalf("AcquireHTTPClient error = %v, want %v without waiting", err, notRunning)
 	}
-	if runtimeProvider.acquireCalls != 2 {
-		t.Fatalf("AcquirePoolAgentClient calls = %d, want 2", runtimeProvider.acquireCalls)
+	if runtimeProvider.acquireCalls.Load() != 2 {
+		t.Fatalf("AcquirePoolAgentClient calls = %d, want 2", runtimeProvider.acquireCalls.Load())
 	}
 }
 
@@ -689,8 +686,8 @@ func TestPoolProviderMarksAPoolForReconcileOnceWhileItsHostIsDown(t *testing.T) 
 		t.Fatalf("scheduled reconciles = %d, want 1 for three passes over the same unreachable pool", manager.scheduledReconciles)
 	}
 	// Every pass still looks at the driver — that is what the poll is for.
-	if runtimeProvider.acquireCalls < 3 {
-		t.Fatalf("driver acquires = %d, want one per pass at least", runtimeProvider.acquireCalls)
+	if runtimeProvider.acquireCalls.Load() < 3 {
+		t.Fatalf("driver acquires = %d, want one per pass at least", runtimeProvider.acquireCalls.Load())
 	}
 }
 

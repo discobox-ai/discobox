@@ -63,8 +63,8 @@ func TestPoolProviderRemoveWithoutProviderStateDoesNotWaitOnAnUnreachablePool(t 
 	if _, err := provider.Remove(context.Background(), ref, nil); !errors.Is(err, sandbox.ErrNotFound) {
 		t.Fatalf("remove without state on an unreachable pool: %v, want not found", err)
 	}
-	if runtimeProvider.acquireCalls != 1 || manager.scheduledReconciles != 0 {
-		t.Fatalf("acquires = %d, reconciles = %d; want one acquire and no reconcile of the pool", runtimeProvider.acquireCalls, manager.scheduledReconciles)
+	if runtimeProvider.acquireCalls.Load() != 1 || manager.scheduledReconciles != 0 {
+		t.Fatalf("acquires = %d, reconciles = %d; want one acquire and no reconcile of the pool", runtimeProvider.acquireCalls.Load(), manager.scheduledReconciles)
 	}
 
 	state := poolRuntimeState(t, &sandbox.Sandbox{SandboxID: "sandbox-1", Metadata: map[string]string{"pool_id": "pool-1"}})

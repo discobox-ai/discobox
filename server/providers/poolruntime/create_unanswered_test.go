@@ -81,8 +81,8 @@ func TestPoolProviderCreateIsSentAgainWhenThePoolAgentLeavesMidRequest(t *testin
 	if got := creates.Load(); got != 3 {
 		t.Fatalf("creates sent = %d, want 3: two dropped and the one answered", got)
 	}
-	if runtimeProvider.acquireCalls != 3 {
-		t.Fatalf("AcquirePoolAgentClient calls = %d, want 3: every attempt needs its own lease", runtimeProvider.acquireCalls)
+	if runtimeProvider.acquireCalls.Load() != 3 {
+		t.Fatalf("AcquirePoolAgentClient calls = %d, want 3: every attempt needs its own lease", runtimeProvider.acquireCalls.Load())
 	}
 }
 
@@ -545,7 +545,7 @@ func TestPoolProviderCreateOnACreatedPoolThatNeverAnswersSaysWhatItRecorded(t *t
 	if !errors.Is(err, notRunning) || !strings.Contains(err.Error(), message) {
 		t.Fatalf("create error = %v, want %q and the pool's recorded %q", err, notRunning, message)
 	}
-	if runtimeProvider.acquireCalls < 2 {
-		t.Fatalf("AcquirePoolAgentClient calls = %d, want the wait to keep trying", runtimeProvider.acquireCalls)
+	if runtimeProvider.acquireCalls.Load() < 2 {
+		t.Fatalf("AcquirePoolAgentClient calls = %d, want the wait to keep trying", runtimeProvider.acquireCalls.Load())
 	}
 }
