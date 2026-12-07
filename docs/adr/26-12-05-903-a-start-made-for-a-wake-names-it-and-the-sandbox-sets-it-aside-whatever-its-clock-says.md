@@ -1,6 +1,6 @@
 # 26-12-05-903 — A start made for a wake names it, and the sandbox sets it aside whatever its clock says
 
-- **Status**: Proposed (amends [26-10-16-337](26-10-16-337-a-discobox-asks-to-sleep-and-names-when-to-wake.md)
+- **Status**: Accepted with #2097 (amends [26-10-16-337](26-10-16-337-a-discobox-asks-to-sleep-and-names-when-to-wake.md)
   §7: a boot also sets aside the wake its start was made for, and hands it
   over late, as a note for the next start, when its harness was launched
   without it; amends [26-10-16-420](26-10-16-420-a-docker-pool-freezes-a-sleeping-sandbox-and-a-person-can-suspend-one.md)
