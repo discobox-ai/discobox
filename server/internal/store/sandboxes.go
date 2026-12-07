@@ -371,6 +371,18 @@ func isSandboxNameViolation(err error) bool {
 		strings.Contains(text, `unique constraint "idx_sandbox_project_name"`)
 }
 
+// SandboxDeliveryPoolKey reads the immutable assignment for a delivery's
+// project/sandbox dirty ID. Use the sandbox primary key for the lookup.
+func SandboxDeliveryPoolKey(db *gorm.DB) clause.Expression {
+	slash := "instr(reconcile_dirty.resource_id, '/')"
+	if db.Name() == "postgres" {
+		slash = "strpos(reconcile_dirty.resource_id, '/')"
+	}
+	slash = "NULLIF(" + slash + ", 0)"
+	return clause.Expr{SQL: "SELECT pool_id FROM sandboxes WHERE id = substr(reconcile_dirty.resource_id, " + slash +
+		" + 1) AND project_id = substr(reconcile_dirty.resource_id, 1, " + slash + " - 1)"}
+}
+
 // GetSandboxByID looks a sandbox up by its globally unique ID alone, for
 // callers that have not been told which project it belongs to.
 //
