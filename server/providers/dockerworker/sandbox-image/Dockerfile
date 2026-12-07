@@ -194,8 +194,8 @@ RUN set -eux \
 # (all of core's).
 RUN set -eux \
     && cat /etc/apt/mirrors/ubuntu.list \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends \
+    && apt-get-retry update \
+    && apt-get-retry install -y --no-install-recommends \
         direnv \
         expect \
         file \
@@ -228,8 +228,8 @@ RUN set -eux \
 # would rebuild it on every one of their pin bumps (ADR 26-12-02-547 §2).
 RUN set -eux \
     && cat /etc/apt/mirrors/ubuntu.list \
-    && apt-get update \
-    && apt-get install -y --no-install-recommends \
+    && apt-get-retry update \
+    && apt-get-retry install -y --no-install-recommends \
         dbus-x11 \
         elementary-xfce-icon-theme \
         fonts-liberation \

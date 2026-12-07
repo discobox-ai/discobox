@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -31,10 +33,10 @@ func TestRoundTripMergeAndPreserve(t *testing.T) {
 		t.Fatal(err)
 	}
 	var archive bytes.Buffer
-	if err := Export(t.Context(), &archive, source); err != nil {
+	if err := Export(t.Context(), &archive, source, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := Import(t.Context(), bytes.NewReader(archive.Bytes()), dest, true); err != nil {
+	if err := Import(t.Context(), bytes.NewReader(archive.Bytes()), dest, true, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(filepath.Join(dest, ".file"))
@@ -59,8 +61,17 @@ func TestRoundTripMergeAndPreserve(t *testing.T) {
 
 func hostile(t *testing.T, headers ...*tar.Header) []byte {
 	t.Helper()
+	return makeArchive(t, false, headers...)
+}
+func makeArchive(t *testing.T, links bool, headers ...*tar.Header) []byte {
+	t.Helper()
 	var b bytes.Buffer
 	w := tarsums.NewWriter(&b)
+	if links {
+		if err := w.WriteHeader(&tar.Header{Name: LinkProfile, Typeflag: linkProfileType}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := w.WriteHeader(&tar.Header{Name: "files/", Typeflag: tar.TypeDir, Mode: 0755}); err != nil {
 		t.Fatal(err)
 	}
@@ -83,19 +94,19 @@ func TestHostileArchives(t *testing.T) {
 	for _, name := range []string{"../outside", "/outside", "C:/outside", "//host/outside", "files/../outside", "files/a\\outside", "files/./outside", "files//outside"} {
 		t.Run(name, func(t *testing.T) {
 			data := hostile(t, &tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0644, Size: 1})
-			if err := Import(t.Context(), bytes.NewReader(data), t.TempDir(), false); err == nil {
+			if err := Import(t.Context(), bytes.NewReader(data), t.TempDir(), false, nil); err == nil {
 				t.Fatal("accepted hostile name")
 			}
 		})
 	}
 	for _, typ := range []byte{tar.TypeSymlink, tar.TypeLink, tar.TypeChar, tar.TypeBlock, tar.TypeFifo} {
 		data := hostile(t, &tar.Header{Name: "files/escape", Typeflag: typ, Linkname: "../outside", Mode: 0644})
-		if err := Import(t.Context(), bytes.NewReader(data), t.TempDir(), false); err == nil {
+		if err := Import(t.Context(), bytes.NewReader(data), t.TempDir(), false, nil); err == nil {
 			t.Fatalf("accepted type %d", typ)
 		}
 	}
 	data := hostile(t, &tar.Header{Name: "files/a", Typeflag: tar.TypeReg}, &tar.Header{Name: "files/a", Typeflag: tar.TypeReg})
-	if err := Import(t.Context(), bytes.NewReader(data), t.TempDir(), false); err == nil {
+	if err := Import(t.Context(), bytes.NewReader(data), t.TempDir(), false, nil); err == nil {
 		t.Fatal("accepted duplicate")
 	}
 }
@@ -108,14 +119,14 @@ func TestTruncatedCurrentFileKeepsPreviousAndRequiresManifest(t *testing.T) {
 	}
 	data := hostile(t, &tar.Header{Name: "files/a", Typeflag: tar.TypeReg, Mode: 0644, Size: 1000})
 	// Root directory, file header, and only part of the current file.
-	if err := Import(t.Context(), bytes.NewReader(data[:1024+10]), dest, false); err == nil {
+	if err := Import(t.Context(), bytes.NewReader(data[:1024+10]), dest, false, nil); err == nil {
 		t.Fatal("accepted truncation")
 	}
 	content, _ := os.ReadFile(target)
 	if string(content) != "before" {
 		t.Fatalf("published truncated content %q", content)
 	}
-	if err := Import(t.Context(), bytes.NewReader(data[:2560]), dest, false); err == nil {
+	if err := Import(t.Context(), bytes.NewReader(data[:2560]), dest, false, nil); err == nil {
 		t.Fatal("accepted missing manifest")
 	}
 	entries, _ := os.ReadDir(dest)
@@ -125,59 +136,121 @@ func TestTruncatedCurrentFileKeepsPreviousAndRequiresManifest(t *testing.T) {
 		}
 	}
 }
-func TestSourceAndDestinationLinksCannotEscape(t *testing.T) {
+func TestSymlinksLeavingTheTreeCopyAsSymlinks(t *testing.T) {
 	source, dest, outside := t.TempDir(), t.TempDir(), t.TempDir()
 	sentinel := filepath.Join(outside, "sentinel")
-	if err := os.WriteFile(sentinel, []byte("secret"), 0600); err != nil {
+	if err := os.WriteFile(sentinel, []byte("outside-sentinel-content"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(sentinel, filepath.Join(source, "escape")); err != nil {
-		t.Skip(err)
+	if err := os.MkdirAll(filepath.Join(source, ".venv", "bin"), 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "app.py"), []byte("print(1)\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	links := map[string]string{
+		".venv/bin/python3": sentinel,
+		".venv/bin/python":  "python3",
+		"broken":            "missing",
+		"internal":          "app.py",
+		"cycle":             ".",
+	}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(source, name)); err != nil {
+			t.Skip(err)
+		}
+	}
+	if err := os.Symlink(sentinel, filepath.Join(dest, "app.py")); err != nil {
+		t.Fatal(err)
 	}
 	var archive bytes.Buffer
-	if err := Export(t.Context(), &archive, source); err == nil {
-		t.Fatal("export read escaping link")
+	if err := Export(t.Context(), &archive, source, true); err != nil {
+		t.Fatalf("export: %v", err)
 	}
-	if bytes.Contains(archive.Bytes(), []byte("secret")) {
-		t.Fatal("sentinel leaked")
+	if bytes.Contains(archive.Bytes(), []byte("outside-sentinel-content")) {
+		t.Fatal("export read the sentinel")
 	}
-	if err := os.Symlink(sentinel, filepath.Join(dest, "a")); err != nil {
-		t.Fatal(err)
+	// The unprivileged Windows API used to make the fixture can be allowed
+	// even when the account lacks permission to create a rooted reparse point.
+	// Probe the standard library's rooted operation so a regression in our
+	// writer cannot turn into a skipped test on a capable receiver.
+	rootedLinksAvailable := true
+	if runtime.GOOS == "windows" {
+		probe, err := os.OpenRoot(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer probe.Close()
+		if err := probe.Symlink("missing", "probe"); err != nil {
+			if !platformLinkUnsupported(err) {
+				t.Fatalf("probe for rooted symlink support: %v", err)
+			}
+			rootedLinksAvailable = false
+			t.Logf("rooted symlinks unavailable: %v", err)
+		}
 	}
-	data := hostile(t, &tar.Header{Name: "files/a", Typeflag: tar.TypeReg, Mode: 0644, Size: 1})
-	if err := Import(t.Context(), bytes.NewReader(data), dest, true); err == nil {
-		t.Fatal("import followed destination link")
+	for range 2 {
+		var skipped []string
+		if err := Import(t.Context(), bytes.NewReader(archive.Bytes()), dest, false, func(name string) { skipped = append(skipped, name) }); err != nil {
+			t.Fatalf("import: %v", err)
+		}
+		for name, target := range links {
+			got, err := os.Readlink(filepath.Join(dest, name))
+			if !rootedLinksAvailable && os.IsNotExist(err) && slices.Contains(skipped, name) {
+				continue
+			}
+			if err != nil || filepath.ToSlash(got) != filepath.ToSlash(target) {
+				t.Errorf("%s: link %q, %v; want link to %q (reported skips: %q)", name, got, err, target, skipped)
+			}
+		}
 	}
-	content, _ := os.ReadFile(sentinel)
-	if string(content) != "secret" {
-		t.Fatal("sentinel changed")
+	content, err := os.ReadFile(sentinel)
+	if err != nil || string(content) != "outside-sentinel-content" {
+		t.Fatalf("outside sentinel changed: %q, %v", content, err)
 	}
 }
-func TestInternalSourceLinkAndCycle(t *testing.T) {
+
+func TestLinkProfileRefusesInvalidMembers(t *testing.T) {
+	for name, members := range map[string][]*tar.Header{
+		"below-link":       {{Name: "files/link", Typeflag: tar.TypeSymlink, Linkname: ".."}, {Name: "files/link/outside", Typeflag: tar.TypeReg}},
+		"later-target":     {{Name: "files/link", Typeflag: tar.TypeLink, Linkname: "files/later"}, {Name: "files/later", Typeflag: tar.TypeReg}},
+		"nonmember-target": {{Name: "files/link", Typeflag: tar.TypeLink, Linkname: "files/existing"}},
+		"invalid-target":   {{Name: "files/link", Typeflag: tar.TypeSymlink, Linkname: strings.Repeat("a", 4097), Format: tar.FormatPAX}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dest := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dest, "existing"), []byte("keep"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			b := makeArchive(t, true, members...)
+			if err := Import(t.Context(), bytes.NewReader(b), dest, false, nil); err == nil {
+				t.Fatal("accepted invalid archive")
+			}
+		})
+	}
+	if err := linkTarget("bad\x00target"); err == nil {
+		t.Fatal("accepted NUL in link target")
+	}
+}
+
+func TestLegacyReaderArchiveProfile(t *testing.T) {
 	source := t.TempDir()
-	if err := os.WriteFile(filepath.Join(source, "file"), []byte("x"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(source, "file"), []byte("content"), 0600); err != nil {
 		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	if err := Export(t.Context(), &b, source, false); err != nil {
+		t.Fatal(err)
+	}
+	if first, err := tar.NewReader(bytes.NewReader(b.Bytes())).Next(); err != nil || first.Name != "files/" {
+		t.Fatalf("legacy archive begins with %v, %v", first, err)
 	}
 	if err := os.Symlink("file", filepath.Join(source, "link")); err != nil {
 		t.Skip(err)
 	}
-	var b bytes.Buffer
-	if err := Export(t.Context(), &b, source); err != nil {
-		t.Fatal(err)
-	}
-	dest := t.TempDir()
-	if err := Import(t.Context(), &b, dest, false); err != nil {
-		t.Fatal(err)
-	}
-	info, _ := os.Lstat(filepath.Join(dest, "link"))
-	if !info.Mode().IsRegular() {
-		t.Fatal("source link was not dereferenced")
-	}
-	if err := os.Symlink(".", filepath.Join(source, "cycle")); err != nil {
-		t.Fatal(err)
-	}
-	if err := Export(t.Context(), io.Discard, source); err == nil {
-		t.Fatal("accepted cycle")
+	b.Reset()
+	if err := Export(t.Context(), &b, source, false); err == nil || !strings.Contains(err.Error(), "upgrade") || !strings.Contains(err.Error(), "link") {
+		t.Fatalf("legacy export error: %v", err)
 	}
 }
 func TestCancellationKeepsPreviousFile(t *testing.T) {
@@ -192,7 +265,7 @@ func TestCancellationKeepsPreviousFile(t *testing.T) {
 	defer root.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := WriteFile(ctx, root, "a", strings.NewReader("after"), Metadata{Mode: 0644}, false); err == nil {
+	if _, err := WriteFile(ctx, root, "a", strings.NewReader("after"), Metadata{Mode: 0644}, false, false); err == nil {
 		t.Fatal("accepted canceled write")
 	}
 	content, _ := os.ReadFile(filepath.Join(dest, "a"))
@@ -218,10 +291,10 @@ func TestSelectedRootMayHaveSymlinkedAncestors(t *testing.T) {
 		t.Fatal(err)
 	}
 	var archive bytes.Buffer
-	if err := Export(t.Context(), &archive, filepath.Join(alias, "source")); err != nil {
+	if err := Export(t.Context(), &archive, filepath.Join(alias, "source"), true); err != nil {
 		t.Fatal(err)
 	}
-	if err := Import(t.Context(), &archive, filepath.Join(alias, "destination"), false); err != nil {
+	if err := Import(t.Context(), &archive, filepath.Join(alias, "destination"), false, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(filepath.Join(actual, "destination", "file"))

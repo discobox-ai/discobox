@@ -215,7 +215,11 @@ resource forever.
     carries the sentinels and the policy itself; these re-deliver after a
     change, or to a pool that lost its record. A slot is one box's delivery,
     so one pool that hangs on four of its boxes' deliveries holds every slot
-    and delays re-delivery for every box on the server.
+    and delays re-delivery for every box on the server. The pool provider
+    bounds each delivery to an agent (5 minutes,
+    [ADR 26-12-05-248](../../../docs/adr/26-12-05-248-updates-and-power-calls-to-a-pool-agent-are-bounded-as-teardowns-are.md)),
+    so that delay is one deadline per attempt, not until the
+    server restarts.
   - `harnessConfig` delivers save-back acknowledgments; `sandboxEventPrune`
     and `secretBindingExpiry` are a single row each.
 - **Cross-node**: the same resource cannot run twice (claim is atomic); total

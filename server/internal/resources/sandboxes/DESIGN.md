@@ -532,7 +532,7 @@ its dirty mark are durable before the inline attempt starts, so a purge that
 fails or loses its client still converges in the background. The row is deleted
 only after the provider confirms the data is gone. A removal that fails is never
 settled, whatever failed it, the pool's own refusal included: the purge stays
-unobserved and records nothing, so it reads `deleting` (even from `failed`:
+unobserved and records no failure, so it reads `deleting` (even from `failed`:
 `DisplayState` answers an unfinished archive or purge before the state it
 tears down, so an archive waiting on its pool reads `archiving` too), the
 engine retries it with its backoff, and the request answers 409, saying it
@@ -540,7 +540,13 @@ will be retried, with the cause (ADR 0022 §3). The scan also re-drives every
 row asking for deletion whatever its generations say
 (`ListSandboxRefsBeingDeleted`), so a purge an earlier server settled as
 failed is retried too: `delete` starts it over as fresh delete intent, which
-clears the old failure and puts it back on the engine's backoff.
+clears the old failure and puts it back on the engine's backoff. Why it is
+still `deleting` is kept apart from any failure: each failed removal writes its
+error and time to the sandbox's `DeleteError`/`DeleteErrorAt`
+(`store.RecordSandboxDeleteError`, a column write outside the generation
+contract that no whole-row save touches), served as `runtime.deleteError` and
+shown in the CLI's `ERROR` column, so a purge nobody is waiting on still says
+why (ADR 26-12-05-146). Nothing clears them: the row goes with the purge.
 
 Repair (ADR 0035) is archive, unarchive, and start as one operation, for a
 sandbox that is wedged — typically a settled failure whose container or
@@ -1360,7 +1366,10 @@ failures and a silent startup timeout propagate to the sandbox error.
 requires a settled, present sandbox and a compatible target.
 
 A persisted `PendingHarnessChange` carries the proposed manifest separately from
-its effective spec, with a generation bump and dirty mark. Reconciliation asks
+its effective spec, with a generation bump and dirty mark. It carries no skills:
+it waits in the sandbox's row, which skills are kept out of, and a harness
+change never changes them, so applying it keeps the sandbox's own
+(ADR 26-12-02-624 §1). Reconciliation asks
 the pool to reserve its stopped runtime using that proposal's ID. A runtime
 refusal clears the proposal and records the refusal without changing the
 selected harness. A transient connection failure keeps the proposal retryable,

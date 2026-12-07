@@ -42,7 +42,7 @@ func TestSyncKnownPoolsAcquiresAClientPerAttempt(t *testing.T) {
 	manager := &fakePoolManager{pool: reportedPool("pool-1"), schedulable: true}
 	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
 
-	before := runtimeProvider.acquireCalls
+	before := runtimeProvider.acquireCalls.Load()
 	made, err := provider.syncKnownPools(context.Background(), manager,
 		&model.SandboxProviderInstance{ID: "provider-1", ProjectID: "project-1"},
 		activePool("pool-1"))
@@ -51,7 +51,7 @@ func TestSyncKnownPoolsAcquiresAClientPerAttempt(t *testing.T) {
 	}
 
 	attempts := len(poolSyncRetryBackoff) + 1
-	if got := runtimeProvider.acquireCalls - before; got != attempts {
+	if got := runtimeProvider.acquireCalls.Load() - before; got != int64(attempts) {
 		t.Fatalf("AcquirePoolAgentClient calls = %d, want %d: every attempt needs its own lease", got, attempts)
 	}
 	if made != attempts {

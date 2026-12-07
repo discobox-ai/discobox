@@ -134,6 +134,7 @@ COPY pkg/agentlayer ./pkg/agentlayer
 COPY pkg/agentcreds ./pkg/agentcreds
 COPY api ./api
 COPY pkg/auditid ./pkg/auditid
+COPY pkg/callbudget ./pkg/callbudget
 COPY pkg/controlplane ./pkg/controlplane
 COPY pkg/fsdurable ./pkg/fsdurable
 COPY pkg/genfile ./pkg/genfile
@@ -160,6 +161,7 @@ COPY pkg/sandboxuser ./pkg/sandboxuser
 COPY pkg/secretroute ./pkg/secretroute
 COPY pkg/sourcecache ./pkg/sourcecache
 COPY pkg/sourceref ./pkg/sourceref
+COPY pkg/tarlinks ./pkg/tarlinks
 COPY pkg/tarsums ./pkg/tarsums
 COPY pkg/vsock ./pkg/vsock
 COPY pkg/wire ./pkg/wire

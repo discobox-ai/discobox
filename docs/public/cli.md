@@ -4666,8 +4666,8 @@ place.
 
 Remote paths are literal: spaces, Unicode, colons and shell characters are
 filenames, without shell or glob expansion. -- ends options. Source links are
-followed; links inside a recursive tree must stay within that tree. Destination
-links and special files are refused. A failed recursive copy may leave completed
+followed. Recursive copies preserve symbolic links and hard links. Special
+files are skipped with a warning. Destination directory links are refused. A failed recursive copy may leave completed
 files, but never publishes a truncated current file.
 
 Copy no longer uses SSH or scp. SSH/transport flags and other unsupported scp
@@ -4835,6 +4835,11 @@ discobox help [command] [flags]
 List every discobox in the project, whichever directory and machine it was
 created from, with what each was cut from in the SOURCE column.
 
+The discoboxes "discobox rm" archived, or is archiving, are left out. They are
+kept until they are purged, and --archived lists them too, with STATE
+"archived", to find one to unarchive or purge. One whose archive failed is
+listed, with STATE "error".
+
 STATE says why a discobox that powered itself down is down: "stopped (idle)"
 is one that was idle for its pool's idle timeout, "paused (asleep)" or
 "stopped (asleep)" one an agent in it put to sleep, and "stopped (shell
@@ -4887,11 +4892,13 @@ Examples:
   discobox ls --source ~/src/api
   discobox ls --source https://github.com/acme/api.git
   discobox ls --on beta --tag wip --tag ticket=ENG-12
+  discobox ls --archived
   discobox ls -o json
 ```
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
+| --archived | bool | false | Also list the archived discoboxes, which are kept until they are purged Value when passed without an argument: true. |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --help, -h | bool | false | help for ls Value when passed without an argument: true. |

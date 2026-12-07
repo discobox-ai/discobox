@@ -1757,9 +1757,10 @@ func (s *Server) handleDiscardSandboxHarnessConfigChangesRequest(args [2]string,
 
 // handleExportSandboxFilesRequest handles export-sandbox-files operation.
 //
-// Streams regular files and directories under a files/ prefix, starting with the root directory
-// metadata, and ending with a required SHA256SUMS manifest. Links are dereferenced within the
-// selected source root. Ownership and special files are excluded.
+// Streams directory contents under a files/ prefix with root metadata and a required closing
+// SHA256SUMS manifest. With links enabled, the archive starts with DISCOBOX-COPY-LINKS, preserves
+// symbolic and hard links, and reports skipped special files. A legacy reader must upgrade to copy a
+// linked tree.
 //
 // GET /api/projects/{projectId}/sandboxes/{sandboxId}/files/archive
 func (s *Server) handleExportSandboxFilesRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -1868,6 +1869,10 @@ func (s *Server) handleExportSandboxFilesRequest(args [2]string, argsEscaped boo
 					Name: "path",
 					In:   "query",
 				}: params.Path,
+				{
+					Name: "links",
+					In:   "query",
+				}: params.Links,
 			},
 			Raw: r,
 		}
@@ -3545,9 +3550,10 @@ func (s *Server) handleGetSandboxSourceStatesRequest(args [2]string, argsEscaped
 //
 // Merges a restricted copy archive below the selected directory. Completed files remain after a
 // failed batch. Each file publishes atomically. Requires the final SHA256SUMS manifest and complete
-// body; rejects links, special entries, duplicate names and paths outside the root. Directory
-// metadata is finalized after children. preserve applies ordinary permissions and access and
-// modification times, never ownership or privileged bits.
+// body. The DISCOBOX-COPY-LINKS profile preserves links without following them. Special filesystem
+// members, duplicate names and paths outside the root are rejected. Directory metadata is finalized
+// after children. preserve applies ordinary permissions and access and modification times, never
+// ownership or privileged bits.
 //
 // PUT /api/projects/{projectId}/sandboxes/{sandboxId}/files/archive
 func (s *Server) handleImportSandboxFilesRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {

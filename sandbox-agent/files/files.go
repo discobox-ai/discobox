@@ -39,8 +39,9 @@ const (
 // Request is one operation on resolved, absolute paths (Resolve). It is also
 // what the agent hands the helper, as JSON.
 type Request struct {
-	Op   Op     `json:"op"`
-	Path string `json:"path"`
+	Links bool   `json:"links,omitempty"`
+	Op    Op     `json:"op"`
+	Path  string `json:"path"`
 	// To is a move's or a copy's destination.
 	To string `json:"to,omitempty"`
 
@@ -96,8 +97,9 @@ type Stat struct {
 // Result is what an operation answers, besides a read's content: the path it
 // made or was asked about, and a directory's entries.
 type Result struct {
-	Stat    *Stat  `json:"stat,omitempty"`
-	Entries []Stat `json:"entries,omitempty"`
+	Stat             *Stat    `json:"stat,omitempty"`
+	Entries          []Stat   `json:"entries,omitempty"`
+	SkippedCopyPaths []string `json:"skippedCopyPaths,omitempty"`
 }
 
 // Kind is the class of a failure, which is what the API answers with.

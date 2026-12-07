@@ -166,6 +166,7 @@ COPY pkg/secretroute ./pkg/secretroute
 COPY pkg/sourcecache ./pkg/sourcecache
 COPY pkg/sourceref ./pkg/sourceref
 COPY pkg/sse ./pkg/sse
+COPY pkg/tarlinks ./pkg/tarlinks
 COPY pkg/tarsums ./pkg/tarsums
 COPY pkg/tools ./pkg/tools
 COPY pkg/vsock ./pkg/vsock
@@ -264,6 +265,7 @@ COPY pkg/sourcecache ./pkg/sourcecache
 COPY pkg/sourceref ./pkg/sourceref
 COPY pkg/requestprogress ./pkg/requestprogress
 COPY pkg/sse ./pkg/sse
+COPY pkg/tarlinks ./pkg/tarlinks
 COPY pkg/tarsums ./pkg/tarsums
 COPY pkg/tools ./pkg/tools
 COPY pkg/version ./pkg/version

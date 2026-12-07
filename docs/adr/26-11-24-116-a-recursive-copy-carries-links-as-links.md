@@ -1,7 +1,8 @@
 # 26-11-24-116 — A recursive copy carries links as links
 
-- **Status**: Proposed (would supersede [26-11-04-684](26-11-04-684-a-lead-runs-child-commands-and-copies-files-through-the-files-api.md) §3's "the copy archive profile carries only regular files and directories" and its dereference of descendant source links, §4's link and special-file bullet and its "no hard-link topology", and §3's refusal of every existing destination entry symlink for a file member)
+- **Status**: Accepted (supersedes [26-11-04-684](26-11-04-684-a-lead-runs-child-commands-and-copies-files-through-the-files-api.md) §3's "the copy archive profile carries only regular files and directories" and its dereference of descendant source links, §4's link and special-file bullet and its "no hard-link topology", and §3's refusal of every existing destination entry symlink for a file member)
 - **Date**: 2026-11-24
+- Accepted by the owner by merging #1734, 2026-11-25
 - **Issue**: [#1732](https://github.com/discobox-ai/discobox/issues/1732)
 - **Relates to**: [26-11-04-684](26-11-04-684-a-lead-runs-child-commands-and-copies-files-through-the-files-api.md) (the files API copy and its archive), [26-10-22-499](26-10-22-499-a-discobox-has-a-files-api-that-acts-as-its-user.md) (the files API), [26-11-10-203](26-11-10-203-the-console-shows-a-boxs-files-beside-its-workspace-and-moves-them-by-drag-drop-and-key.md) (the console's file panel, which reuses this copy), [0123](0123-a-discobox-is-exported-as-its-spec-and-its-durable-tree.md) (`sandboxtree`, the format `run -i` delivers through)
 

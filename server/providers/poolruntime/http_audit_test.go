@@ -308,8 +308,8 @@ func TestPoolProviderHTTPAuditDoesNotReconcileAnUnreachablePool(t *testing.T) {
 	if manager.scheduledReconciles != 0 {
 		t.Fatalf("an audit read scheduled %d reconciles of the pool it read", manager.scheduledReconciles)
 	}
-	if runtimeProvider.acquireCalls != 1 {
-		t.Fatalf("acquired %d clients, want one attempt and no retry", runtimeProvider.acquireCalls)
+	if runtimeProvider.acquireCalls.Load() != 1 {
+		t.Fatalf("acquired %d clients, want one attempt and no retry", runtimeProvider.acquireCalls.Load())
 	}
 }
 

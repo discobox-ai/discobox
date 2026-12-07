@@ -53,3 +53,42 @@ func TestAFailedPurgeCompletesInTheBackground(t *testing.T) {
 		})
 	}
 }
+
+// A purge whose removal fails keeps why on the sandbox, apart from its
+// failure, so a purge nobody is waiting on says why it is still deleting: the
+// generation stays unconverged and errorMessage empty, so it is still
+// retried, and the next attempt's error replaces the last (ADR 26-12-05-146).
+func TestAFailedPurgeKeepsItsLastErrorWithoutSettling(t *testing.T) {
+	svc, p := readyStartFixture(t)
+	ctx := useContext(t)
+	first := errors.New("pool-agent request failed: open .secrets.json.tmp: read-only file system")
+	p.removeErr.Store(&first)
+
+	before := time.Now().UTC()
+	if err := svc.PurgeSandbox(ctx, "project-1", "sb-1"); err == nil {
+		t.Fatal("purge succeeded with the removal failing")
+	}
+	sb := storedSandbox(t, svc)
+	if sb.Converged() || sb.ErrorMessage != nil {
+		t.Fatalf("the purge settled (converged %v, errorMessage %v); nothing would retry it", sb.Converged(), sb.ErrorMessage)
+	}
+	if sb.DeleteError == nil || *sb.DeleteError != first.Error() {
+		t.Fatalf("delete error = %v, want %q", sb.DeleteError, first)
+	}
+	if sb.DeleteErrorAt == nil || sb.DeleteErrorAt.Before(before.Add(-time.Second)) {
+		t.Fatalf("delete error at = %v, want the attempt's time (after %v)", sb.DeleteErrorAt, before)
+	}
+
+	second := errors.New("remove sandbox data: device busy")
+	p.removeErr.Store(&second)
+	for {
+		sb := storedSandbox(t, svc)
+		if sb.DeleteError != nil && *sb.DeleteError == second.Error() {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("the retried purge's error did not replace the first: %v", sb.DeleteError)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}

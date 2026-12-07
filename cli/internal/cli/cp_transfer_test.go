@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"archive/tar"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -46,6 +47,7 @@ func copyRemote(t *testing.T) (*App, *api.Client, map[string]string, map[string]
 			requested = ""
 		}
 		name := filepath.Join(root, strings.TrimPrefix(requested, "/"))
+		var skipped []string
 		writeStat := func() {
 			w.Header().Set("Content-Type", "application/json")
 			info, err := os.Stat(name)
@@ -66,6 +68,7 @@ func copyRemote(t *testing.T) (*App, *api.Client, map[string]string, map[string]
 				t.Error(err)
 			}
 			stat.FileIdentity = api.NewOptString(identity)
+			stat.SkippedCopyPaths = skipped
 			resolved, err := filepath.EvalSymlinks(name)
 			if err == nil {
 				stat.ResolvedPath = api.NewOptString(resolved)
@@ -109,11 +112,11 @@ func copyRemote(t *testing.T) (*App, *api.Client, map[string]string, map[string]
 			writeStat()
 		case "GET archive":
 			w.Header().Set("Content-Type", "application/x-tar")
-			if err := copyarchive.Export(r.Context(), w, name); err != nil {
+			if err := copyarchive.Export(r.Context(), w, name, r.URL.Query().Get("links") == "true"); err != nil {
 				t.Errorf("export: %v", err)
 			}
 		case "PUT archive":
-			if err := copyarchive.Import(r.Context(), r.Body, name, r.URL.Query().Get("preserve") == "true"); err != nil {
+			if err := copyarchive.Import(r.Context(), r.Body, name, r.URL.Query().Get("preserve") == "true", func(name string) { skipped = append(skipped, name) }); err != nil {
 				http.Error(w, err.Error(), 400)
 				return
 			}
@@ -377,5 +380,75 @@ func TestCopyReportsWhereEachEndIs(t *testing.T) {
 	}
 	if err := app.copyOperands(t.Context(), client, "project", []cpOperand{{path: source}, {remote: true, reference: "one", path: "quiet.bin"}}, copyOptions{}, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCopyTreeToLegacyReceiverRefusesBeforeFiles(t *testing.T) {
+	source := t.TempDir()
+	if err := os.WriteFile(filepath.Join(source, "file"), []byte("content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.UserAgent() == "discobox-sandbox-agent (port probe)" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		header, err := tar.NewReader(r.Body).Next()
+		if err != nil {
+			t.Errorf("read archive profile: %v", err)
+			http.Error(w, "unreadable archive", http.StatusBadRequest)
+			return
+		}
+		// The legacy importer rejects all types except regular files and directories.
+		if header.Typeflag == tar.TypeReg || header.Typeflag == tar.TypeDir {
+			t.Errorf("legacy receiver got a filesystem member before the profile: %q", header.Name)
+		}
+		http.Error(w, fmt.Sprintf("unsupported copy member %q", header.Name), http.StatusBadRequest)
+	}))
+	t.Cleanup(server.Close)
+	app := &App{serverURL: server.URL, autoStart: autoStartServerFalse}
+	dest := cpOperand{remote: true, reference: "one", path: "tree"}
+	_, err := app.copyDirectory(t.Context(), "project", cpOperand{path: source}, dest, false, nil)
+	if err == nil || !strings.Contains(err.Error(), "upgrade the destination discobox") {
+		t.Fatalf("legacy receiver error: %v", err)
+	}
+}
+
+func TestCopyTreeFromLegacySourceRefusesBeforeDestination(t *testing.T) {
+	source := t.TempDir()
+	if err := os.WriteFile(filepath.Join(source, "file"), []byte("content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.UserAgent() == "discobox-sandbox-agent (port probe)" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if r.Method != http.MethodGet {
+			t.Errorf("attempted destination write to %s", r.URL.Path)
+			http.Error(w, "unexpected write", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/x-tar")
+		if err := copyarchive.Export(r.Context(), w, source, false); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(server.Close)
+	app := &App{serverURL: server.URL, autoStart: autoStartServerFalse}
+	remote := cpOperand{remote: true, reference: "one", path: "source"}
+	for _, dest := range []cpOperand{
+		{path: filepath.Join(t.TempDir(), "download")},
+		{remote: true, reference: "two", path: "tree"},
+	} {
+		_, err := app.copyDirectory(t.Context(), "project", remote, dest, false, nil)
+		if err == nil || !strings.Contains(err.Error(), "upgrade the source discobox") {
+			t.Fatalf("legacy source error: %v", err)
+		}
+		if !dest.remote {
+			if _, err := os.Stat(dest.path); !os.IsNotExist(err) {
+				t.Fatalf("legacy source created a destination: %v", err)
+			}
+		}
 	}
 }

@@ -1448,6 +1448,8 @@ type ExportSandboxFilesParams struct {
 	SandboxId string
 	// The path. Absolute, or relative to the default user's home; a leading `~` is that home.
 	Path string
+	// Accept the link-capable archive profile, including skipped paths.
+	Links OptBool `json:",omitempty,omitzero"`
 }
 
 func unpackExportSandboxFilesParams(packed middleware.Parameters) (params ExportSandboxFilesParams) {
@@ -1471,6 +1473,15 @@ func unpackExportSandboxFilesParams(packed middleware.Parameters) (params Export
 			In:   "query",
 		}
 		params.Path = packed[key].(string)
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "links",
+			In:   "query",
+		}
+		if v, ok := packed[key]; ok {
+			params.Links = v.(OptBool)
+		}
 	}
 	return params
 }
@@ -1599,6 +1610,47 @@ func decodeExportSandboxFilesParams(args [2]string, argsEscaped bool, r *http.Re
 	}(); err != nil {
 		return params, &ogenerrors.DecodeParamError{
 			Name: "path",
+			In:   "query",
+			Err:  err,
+		}
+	}
+	// Decode query: links.
+	if err := func() error {
+		cfg := uri.QueryParameterDecodingConfig{
+			Name:    "links",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.HasParam(cfg); err == nil {
+			if err := q.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotLinksVal bool
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToBool(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotLinksVal = c
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.Links.SetTo(paramsDotLinksVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "links",
 			In:   "query",
 			Err:  err,
 		}

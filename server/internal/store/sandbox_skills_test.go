@@ -46,3 +46,59 @@ func TestListingsCarrySkillNamesAndSavesKeepTheSkills(t *testing.T) {
 		t.Fatalf("after a save of the listed row: name %q, skills %#v, names %v; want the skills kept", got.Name, got.Skills, got.SkillNames)
 	}
 }
+
+// Every read of one sandbox loads its skills from their own row, and its hard
+// delete removes that row with it (ADR 26-12-02-624 §1).
+func TestReadsOfOneSandboxLoadItsSkillsAndItsDeleteRemovesThem(t *testing.T) {
+	ctx := context.Background()
+	st, db := newSandboxNameTestStore(t)
+	skills := sandboxconfig.Skills{"a": {Skill: "# a"}}
+	for _, sb := range []*model.Sandbox{
+		{ID: "sbx-skilled", ProjectID: "project-1", PoolID: "pool-1", CreatedByUserID: "user-1", Name: "skilled", SandboxManifest: model.SandboxManifest{Skills: skills}},
+		{ID: "sbx-plain", ProjectID: "project-1", PoolID: "pool-1", CreatedByUserID: "user-1", Name: "plain"},
+	} {
+		if err := st.CreateSandbox(ctx, sb); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reads := map[string]func() (*model.Sandbox, error){
+		"GetSandbox":            func() (*model.Sandbox, error) { return st.GetSandbox(ctx, "project-1", "sbx-skilled") },
+		"GetSandboxByID":        func() (*model.Sandbox, error) { return st.GetSandboxByID(ctx, "sbx-skilled") },
+		"GetSandboxByName":      func() (*model.Sandbox, error) { return st.GetSandboxByName(ctx, "project-1", "skilled") },
+		"FindSandboxByIDPrefix": func() (*model.Sandbox, error) { return st.FindSandboxByIDPrefix(ctx, "sbx-skilled") },
+	}
+	for name, read := range reads {
+		got, err := read()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if !reflect.DeepEqual(got.Skills, skills) {
+			t.Fatalf("%s skills = %#v, want %#v", name, got.Skills, skills)
+		}
+	}
+	plain, err := st.GetSandbox(ctx, "project-1", "sbx-plain")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.Skills != nil {
+		t.Fatalf("a sandbox created without skills reads %#v", plain.Skills)
+	}
+
+	countRows := func() int64 {
+		t.Helper()
+		var n int64
+		if err := db.Write.Model(&model.SandboxSkills{}).Count(&n).Error; err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := countRows(); n != 1 {
+		t.Fatalf("sandbox_skills holds %d rows; want 1, for the one sandbox created with skills", n)
+	}
+	if err := st.DeleteSandbox(ctx, "project-1", "sbx-skilled"); err != nil {
+		t.Fatal(err)
+	}
+	if n := countRows(); n != 0 {
+		t.Fatalf("sandbox_skills holds %d rows after the delete; want none", n)
+	}
+}

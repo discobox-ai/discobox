@@ -1521,15 +1521,25 @@ VM the server boots again after every restart, and an archive accepted just
 before a shutdown has been seen reset there with only "connection reset by
 peer" to say why.
 
-A teardown the agent takes and does not answer within
-`poolAgentTeardownDeadline` (5 minutes) is reported the same way, a remove of a
-sandbox with no state included: "pool P did not answer the archive of sandbox S
-within 5m0s"
-([ADR 26-11-24-783](../../docs/adr/26-11-24-783-a-teardown-the-pool-does-not-answer-in-time-is-not-answered-and-frees-its-reconcile.md)).
-The agent answers a teardown only when it is done, after the sandbox's power
-lock, and a start holding that lock and never finishing would otherwise keep
-the reconcile, and one of the node's sandbox reconcile slots, until the server
-stopped; with a few of those no box was created. A remove with no state is
+These writes to a sandbox, when the agent takes one and does not answer in
+time, are reported the same way: a teardown, a remove of a sandbox with no state
+included, an update (sentinels, proxy policy, secret environment, a harness
+change's reservation), a power instruction, an ensure-running and a
+power-down. "pool P did not answer the update of sandbox S within 5m0s"
+([ADR 26-11-24-783](../../docs/adr/26-11-24-783-a-teardown-the-pool-does-not-answer-in-time-is-not-answered-and-frees-its-reconcile.md),
+[ADR 26-12-05-248](../../docs/adr/26-12-05-248-updates-and-power-calls-to-a-pool-agent-are-bounded-as-teardowns-are.md)).
+A call that can start the sandbox (start, restart, ensure-running) has
+`poolAgentStartDeadline` (30 minutes): a machine pool boots under the request
+and stops the machine when it ends, with up to 10 minutes of its own for each
+boot, after a stop and a new root, and boots twice when the placement moved, so
+a shorter bound would fail a slow healthy start on every retry. Every other one has `poolAgentCallDeadline` (5
+minutes). The create (its own budgets) and the tree import (streamed under its
+importing request's context, which holds no slot) are not under either. Each
+bounded call takes the sandbox's power lock on the agent, and one the agent
+(or an edge in front of it) took and never answered would otherwise keep its
+reconcile, and a slot of its type, until the server stopped: with a few such
+teardowns no box was created, and with four such updates to one pool no
+credential reached any box on the server (#2085). A remove with no state is
 retried here too, not answered not-found as it is when the agent went away:
 this agent took it and may still finish the create it waits behind, which
 would leave a box running that nothing deletes. The deadline is told apart by
@@ -1540,7 +1550,16 @@ call ends the agent handler's request, which is what abandons its wait for the
 lock: every lease transport in this repository closes the agent's connection
 when the server's request ends (Docker and DigitalOcean over TCP, libkrun's
 unix socket to vsock, vz's framed vsock, wslc's relay stream), while the
-discovm edge and an execvm endpoint are outside it.
+discovm edge and an execvm endpoint are outside it. So the agent does not
+rely on it: each bounded call carries the time left on its deadline in
+`X-Discobox-Call-Budget-Ms` (`withCallDeadline` marks the context,
+`contractClient` sends it, `pkg/callbudget`), and the agent ends the call
+itself just before the server would, answering 503 typed
+`call-budget-spent`, which the provider reads as its own deadline expiring
+(`errAgentBudgetSpent`, `expiredCallError`; when the budget sent was a
+shorter caller deadline, the caller's own end, waited for, instead), so a call cut here is never left
+queued on the lock to land after its retry
+([ADR 26-12-05-248](../../docs/adr/26-12-05-248-updates-and-power-calls-to-a-pool-agent-are-bounded-as-teardowns-are.md) §3).
 
 Only a driver whose acquire can see the pool container can refuse it. The
 local driver inspects the container for its port anyway, and refuses one that

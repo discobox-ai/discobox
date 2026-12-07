@@ -1021,7 +1021,13 @@ type SandboxManifest struct {
 	// and part of the fingerprint. Omitted when empty, which keeps the
 	// fingerprint of every sandbox created without them what it was before
 	// they existed (ADR 26-10-09-395 §2).
-	Skills sandboxconfig.Skills `gorm:"column:skills;type:text;serializer:json" json:"skills,omitempty" doc:"Skills installed into the harness's skill directories on the sandbox's first launch"`
+	//
+	// They are kept in a row of their own, SandboxSkills, not in the
+	// sandbox's: a sandbox's row is written many times a minute, and SQLite
+	// rewrites all of a record that changes size, skills included
+	// (ADR 26-12-02-624 §1). The store fills this field on a read of one
+	// sandbox that has skills, and leaves it empty on a listing.
+	Skills sandboxconfig.Skills `gorm:"-" json:"skills,omitempty" doc:"Skills installed into the harness's skill directories on the sandbox's first launch"`
 	// SkillsSources are spec for the same reason, and omitted when empty for
 	// the same reason (ADR 26-10-14-294 §2).
 	SkillsSources []SkillsSource `gorm:"column:skills_sources;type:text;serializer:json" json:"skillsSources,omitempty" doc:"Directories of skills sources whose skills are linked into the harness's skill directories on the sandbox's first launch, in order"`
@@ -1258,11 +1264,13 @@ type Sandbox struct {
 	// was created with, which is what seeds that file.
 	Description     *string `gorm:"type:text" json:"description,omitempty" doc:"The sandbox's description as it last reported it, or the one it was created with until it has"`
 	SandboxManifest `gorm:"embedded"`
-	// SkillNames are the names of the manifest's Skills, written beside them
-	// when the row is inserted and never after (skills are fixed at create).
+	// SkillNames are the names of the manifest's Skills, written when the
+	// row is inserted and never after (skills are fixed at create).
 	// Listings read these instead of the skills, which they leave unloaded:
 	// up to a megabyte a sandbox is too much to hydrate for a name
-	// (ADR 26-10-09-395 §2). Outside the manifest, so no fingerprint moves.
+	// (ADR 26-10-09-395 §2). A read of one sandbox loads its SandboxSkills
+	// row only when these name any. Outside the manifest, so no fingerprint
+	// moves.
 	SkillNames        []string `gorm:"column:skill_names;type:text;serializer:json" json:"skillNames,omitempty" doc:"Names of the skills the sandbox was created with"`
 	ResourceLifecycle `gorm:"embedded"`
 	// Egress is the discobox's own level of its egress policy
@@ -1319,6 +1327,14 @@ type Sandbox struct {
 	// it is never the reason for a later stop. Read it through
 	// CurrentPowerDown, which answers only while the sandbox is down.
 	PowerDown *SandboxPowerDown `gorm:"column:power_down;type:text;serializer:json" json:"-"`
+	// DeleteError is why the last attempt to remove a sandbox being deleted
+	// failed, and DeleteErrorAt when it was made (ADR 26-12-05-146 §1). A purge
+	// is never settled, so ErrorMessage stays empty while it retries; this is
+	// what says why it has not finished. Only store.RecordSandboxDeleteError
+	// writes them, and nothing clears them: a delete is terminal intent, and
+	// the row goes once a removal succeeds.
+	DeleteError   *string    `gorm:"column:delete_error;type:text" json:"-"`
+	DeleteErrorAt *time.Time `gorm:"column:delete_error_at" json:"-"`
 	// AutomaticRepair is the last repair nobody typed: the one recorded when an
 	// action found this sandbox failed with no container (ADR 26-10-12-711).
 	// Its generation is what bounds automatic repair to one. A sandbox that
@@ -2365,6 +2381,21 @@ type SandboxSecretResolution struct {
 	ReportScope []HarnessSecretRejectionRule
 }
 
+// SandboxSkills are the skills a sandbox was created with
+// (SandboxManifest.Skills), one row a sandbox, and none for a sandbox created
+// without any. They are a row of their own because the sandbox's row is
+// written many times a minute and they never change: in it, SQLite would
+// rewrite them with every write (ADR 26-12-02-624 §1). The row is inserted
+// with its sandbox and deleted with it. It has no foreign key, since SQLite
+// rebuilds the sandboxes table for some schema changes, and a cascade would
+// empty this one.
+type SandboxSkills struct {
+	SandboxID string               `gorm:"primaryKey;column:sandbox_id;type:text"`
+	Skills    sandboxconfig.Skills `gorm:"column:skills;not null;type:text;serializer:json"`
+}
+
+func (SandboxSkills) TableName() string { return "sandbox_skills" }
+
 // SandboxInventory is what a sandbox's list reads last answered — its execs,
 // services, tools, and each terminal's visible screen — as its sandbox agent
 // posted it (ADR 26-10-11-657). The control plane answers those reads from it
@@ -2507,6 +2538,7 @@ func AllModels() []any {
 		&SecretBindingEvent{},
 		&SandboxSecret{},
 		&SandboxInventory{},
+		&SandboxSkills{},
 		&SandboxSuspendReceipt{},
 		&SSHKey{},
 		&ProjectSkillsSource{},

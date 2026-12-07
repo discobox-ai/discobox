@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -116,7 +118,7 @@ func (a *App) copyOperands(ctx context.Context, client *api.Client, project stri
 		}
 		var landed string
 		if isDir {
-			landed, err = a.copyDirectory(ctx, project, source, dest, options.preserve)
+			landed, err = a.copyDirectory(ctx, project, source, dest, options.preserve, options.warn)
 		} else {
 			landed, err = a.copyFile(ctx, client, project, source, dest, stat, options.preserve)
 		}
@@ -166,6 +168,67 @@ func copyLanded(resp *http.Response) (string, error) {
 		return "", fmt.Errorf("files API: the write's answer is not a file stat: %s", terminalSafe(err.Error()))
 	}
 	return stat.Path, nil
+}
+
+// copyArchiveLanded reads skipped paths one at a time. Bound both the entire
+// response and any individual JSON value before the decoder buffers it.
+func copyArchiveLanded(resp *http.Response, warn noteFunc) (string, error) {
+	defer resp.Body.Close()
+	const fieldLimit = 1 << 20
+	const pathLimit = 32 << 10
+	total := &io.LimitedReader{R: resp.Body, N: copyarchive.MaxMetadata*6 + fieldLimit}
+	field := &io.LimitedReader{R: total, N: fieldLimit}
+	decoder := json.NewDecoder(field)
+	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+		return "", fmt.Errorf("files API: expected an archive import result")
+	}
+	var landed string
+	for decoder.More() {
+		field.N = fieldLimit
+		key, err := decoder.Token()
+		if err != nil {
+			return "", err
+		}
+		switch key {
+		case "path":
+			if err := decoder.Decode(&landed); err != nil {
+				return "", err
+			}
+		case "skippedCopyPaths":
+			if token, err := decoder.Token(); err != nil || token != json.Delim('[') {
+				return "", fmt.Errorf("files API: expected an array of skipped paths")
+			}
+			for decoder.More() {
+				field.N = pathLimit
+				var name string
+				if err := decoder.Decode(&name); err != nil {
+					return "", err
+				}
+				reportSkipped(warn, name)
+			}
+			if _, err := decoder.Token(); err != nil {
+				return "", err
+			}
+		default:
+			var value json.RawMessage
+			if err := decoder.Decode(&value); err != nil {
+				return "", err
+			}
+		}
+	}
+	if _, err := decoder.Token(); err != nil {
+		return "", err
+	}
+	if landed == "" {
+		return "", fmt.Errorf("files API: archive import result has no destination path")
+	}
+	return landed, nil
+}
+
+func reportSkipped(warn noteFunc, name string) {
+	if warn != nil {
+		warn("skipped %s: special file or unsupported symbolic link", terminalSafe(name))
+	}
 }
 
 func trailingSlash(p string) bool {
@@ -286,46 +349,62 @@ func (a *App) copyRequest(ctx context.Context, project string, operand cpOperand
 
 // copyDirectory copies a tree, and says where it landed: the absolute path of
 // dest.
-func (a *App) copyDirectory(ctx context.Context, project string, source, dest cpOperand, preserve bool) (string, error) {
+func (a *App) copyDirectory(ctx context.Context, project string, source, dest cpOperand, preserve bool, warn noteFunc) (string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	var body io.ReadCloser
+	var body io.Reader
+	var closer io.Closer
 	var producer <-chan error
 	if source.remote {
 		//nolint:bodyclose // The body is assigned below and closed on every exit.
-		resp, err := a.copyRequest(ctx, project, source, "archive", http.MethodGet, nil, nil)
+		resp, err := a.copyRequest(ctx, project, source, "archive", http.MethodGet, nil, url.Values{"links": {"true"}})
 		if err != nil {
 			return "", err
 		}
-		body = resp.Body
+		sourceBody := bufio.NewReader(resp.Body)
+		if err := copyarchive.RequireLinkProfile(sourceBody); err != nil {
+			resp.Body.Close()
+			return "", err
+		}
+		body, closer = sourceBody, resp.Body
 	} else {
 		reader, writer := io.Pipe()
-		body = reader
+		body, closer = reader, reader
 		done := make(chan error, 1)
 		producer = done
-		go func() { err := copyarchive.Export(ctx, writer, source.path); writer.CloseWithError(err); done <- err }()
+		go func() {
+			err := copyarchive.Export(ctx, writer, source.path, true)
+			writer.CloseWithError(err)
+			done <- err
+		}()
 	}
-	defer body.Close()
+	defer closer.Close()
 	var err error
 	var landed string
 	if dest.remote {
 		var resp *http.Response
 		resp, err = a.copyRequest(ctx, project, dest, "archive", http.MethodPut, body, url.Values{"preserve": {fmt.Sprint(preserve)}})
 		if err == nil {
-			landed, err = copyLanded(resp)
+			landed, err = copyArchiveLanded(resp, warn)
 		}
 	} else {
-		err = copyarchive.Import(ctx, body, dest.path, preserve)
+		err = copyarchive.Import(ctx, body, dest.path, preserve, func(name string) {
+			reportSkipped(warn, name)
+		})
 		if err == nil {
 			landed, err = filepath.Abs(dest.path)
 		}
 	}
 	cancel()
-	body.Close()
+	closer.Close()
 	if producer != nil {
-		if e := <-producer; err == nil {
-			err = e
+		if sourceErr := <-producer; sourceErr != nil &&
+			(err == nil || (!errors.Is(sourceErr, io.ErrClosedPipe) && !errors.Is(sourceErr, context.Canceled))) {
+			err = sourceErr
 		}
+	}
+	if dest.remote && err != nil && strings.Contains(err.Error(), "unsupported copy member") && strings.Contains(err.Error(), copyarchive.LinkProfile) {
+		err = fmt.Errorf("upgrade the destination discobox to copy a directory with this CLI: %w", err)
 	}
 	return landed, err
 }
@@ -357,7 +436,7 @@ func (a *App) copyFile(ctx context.Context, client *api.Client, project string, 
 			return "", err
 		}
 		defer root.Close()
-		if err := copyarchive.WriteFile(ctx, root, filepath.Base(dest.path), checked, meta, preserve); err != nil {
+		if _, err := copyarchive.WriteFile(ctx, root, filepath.Base(dest.path), checked, meta, preserve, false); err != nil {
 			return "", err
 		}
 		return filepath.Abs(dest.path)

@@ -388,9 +388,11 @@ func (r *SandboxReconciler) delete(ctx context.Context, sandbox *model.Sandbox, 
 		// failure — it is retried until the pool confirms the data is gone
 		// (ADR 0022 §3, ADR 26-11-03-724 §2). Settled, nothing retried it,
 		// and a retention's purge has no one to purge again. Like a teardown
-		// the pool did not answer it records nothing, so the sandbox reads
-		// `deleting`, not `error`, while it waits; the purge's 409 and the
-		// engine's log carry why.
+		// the pool did not answer it records no failure, so the sandbox reads
+		// `deleting`, not `error`, while it waits. Why it waits is kept apart
+		// from the failure, in the sandbox's delete error, which the next
+		// attempt overwrites (ADR 26-12-05-146 §1).
+		r.recordDeleteError(ctx, sandbox, err)
 		return err
 	}
 	sandbox.ObservedGeneration = generation
@@ -400,6 +402,19 @@ func (r *SandboxReconciler) delete(ctx context.Context, sandbox *model.Sandbox, 
 		return err
 	}
 	return r.softDelete(ctx, sandbox, generation)
+}
+
+// recordDeleteError keeps why an attempt to remove the sandbox failed on it
+// (ADR 26-12-05-146 §1). An attempt cut short by its own context says nothing
+// about the pool, so it is not kept. Failing to keep it fails nothing: the
+// purge is retried either way, and the next attempt writes it again.
+func (r *SandboxReconciler) recordDeleteError(ctx context.Context, sandbox *model.Sandbox, cause error) {
+	if ctx.Err() != nil {
+		return
+	}
+	if err := r.store.RecordSandboxDeleteError(ctx, sandbox.ProjectID, sandbox.ID, cause.Error(), time.Now()); err != nil {
+		slog.Warn("record sandbox delete error", "project", sandbox.ProjectID, "sandbox", sandbox.ID, "error", err)
+	}
 }
 
 func (r *SandboxReconciler) softDelete(ctx context.Context, sandbox *model.Sandbox, generation int64) error {

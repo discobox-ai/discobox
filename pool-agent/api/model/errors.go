@@ -60,6 +60,14 @@ const ErrorTypeSandboxNoContainer = "https://discobox.ai/errors/sandbox-no-conta
 // do rather than as a failure.
 const ErrorTypeSandboxPowerDownRefused = "https://discobox.ai/errors/sandbox-power-down-refused"
 
+// ErrorTypeCallBudgetSpent is the RFC 7807 `type` a pool agent sets on the 503
+// it returns for a call it stopped serving because the control plane's budget
+// for it ran out (callbudget, ADR 26-12-05-248 §3). The agent ends it just
+// before the server's own deadline, so the server reads it as that deadline:
+// the pool did not answer the call in time, which each caller retries or
+// reports as "try again shortly", never as the call failing.
+const ErrorTypeCallBudgetSpent = "https://discobox.ai/errors/call-budget-spent"
+
 // ErrorTypeSandboxNotRunning is the RFC 7807 `type` a pool agent sets on the
 // 409 it returns for an instruction that needs the sandbox running and found it
 // not: a suspend of a stopped sandbox (ADR 26-10-16-420 §3). Nothing was

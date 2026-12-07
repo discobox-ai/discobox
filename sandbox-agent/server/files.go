@@ -205,7 +205,7 @@ func fileStatToAPI(in *files.Stat) *sandboxapi.SandboxFileStat {
 }
 
 func (h *handler) ExportSandboxFiles(ctx context.Context, p sandboxapi.ExportSandboxFilesParams) (sandboxapi.ExportSandboxFilesOK, error) {
-	_, content, err := h.doFiles(ctx, files.Request{Op: files.OpExport}, p.Path, "", nil)
+	_, content, err := h.doFiles(ctx, files.Request{Op: files.OpExport, Links: p.Links.Or(false)}, p.Path, "", nil)
 	return sandboxapi.ExportSandboxFilesOK{Data: content}, err
 }
 func (h *handler) ImportSandboxFiles(ctx context.Context, b sandboxapi.ImportSandboxFilesReq, p sandboxapi.ImportSandboxFilesParams) (*sandboxapi.SandboxFileStat, error) {
@@ -213,7 +213,9 @@ func (h *handler) ImportSandboxFiles(ctx context.Context, b sandboxapi.ImportSan
 	if err != nil {
 		return nil, err
 	}
-	return fileStatToAPI(result.Stat), nil
+	stat := fileStatToAPI(result.Stat)
+	stat.SkippedCopyPaths = result.SkippedCopyPaths
+	return stat, nil
 }
 func (h *handler) SetSandboxFileMetadata(ctx context.Context, b *sandboxapi.SandboxFileMetadataRequest, _ sandboxapi.SetSandboxFileMetadataParams) (*sandboxapi.SandboxFileStat, error) {
 	req := files.Request{Op: files.OpMetadata, Mode: fileMode(b.Mode)}

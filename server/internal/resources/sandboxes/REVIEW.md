@@ -38,9 +38,9 @@
   unchecked (#234). Before deleting what reads a stored value, find what else
   the deletion stops refusing.
 - **Check a client-produced path with `Clean`, never `Rooted`.** `Rooted` is
-  the pool's placement reading: it refuses whitespace, so as a validity test it
-  refuses every repository whose path has a space in it, which the client
-  mirrors as is.
+  the pool's placement reading, not a validity test: it trims surrounding
+  space, reads a relative path from the root, and answers "" for the root
+  itself, so a value it accepts is not the value the client sent.
 
 ## Power on a sandbox's own request
 
@@ -102,8 +102,10 @@
   `poolAgentWaitCeiling` for its host and then settles, by design
   (`server/providers/DESIGN.md`); it waits on the older agent only.
 - **A delete never settles, the pool's own refusal included** (ADR 0022 §3).
-  It returns every removal failure unsettled and records nothing, so the box
-  reads `deleting` while the engine retries. Settled, a purge on a pool whose
+  It returns every removal failure unsettled and records no failure, so the
+  box reads `deleting` while the engine retries; the cause goes to the
+  sandbox's `DeleteError` alone (`recordDeleteError`, ADR 26-12-05-146), which
+  nothing reads as a failure. Settled, a purge on a pool whose
   host was away kept its data while its 409 promised a retry, and a
   retention's purge has no one to purge again (#928). Do not record the cause
   as `ErrorMessage` on an unsettled teardown either: `DisplayState` reads any
