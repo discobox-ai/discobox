@@ -4,10 +4,8 @@ import (
 	"testing"
 
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
-	"github.com/discobox-ai/discobox/server/providers/digitalocean"
 	"github.com/discobox-ai/discobox/server/providers/discovm"
 	"github.com/discobox-ai/discobox/server/providers/docker"
-	"github.com/discobox-ai/discobox/server/providers/execvm"
 	"github.com/discobox-ai/discobox/server/providers/libkrun"
 	"github.com/discobox-ai/discobox/server/providers/vz"
 	"github.com/discobox-ai/discobox/server/providers/wslc"
@@ -23,13 +21,11 @@ func TestPoolVMOnServerHostIsTheHostedHereProviders(t *testing.T) {
 		definition sandbox.ProviderDefinition
 		local      bool
 	}{
-		"vz":           {vz.Definition(), true},
-		"libkrun":      {libkrun.Definition(), true},
-		"wslc":         {wslc.Definition(), true},
-		"docker":       {docker.Definition(), false},
-		"digitalocean": {digitalocean.Definition(), false},
-		"exec":         {execvm.Definition(), false},
-		"disco-vm":     {discovm.Definition("archil"), false},
+		"vz":       {vz.Definition(), true},
+		"libkrun":  {libkrun.Definition(), true},
+		"wslc":     {wslc.Definition(), true},
+		"docker":   {docker.Definition(), false},
+		"disco-vm": {discovm.Definition("archil"), false},
 	} {
 		if tc.definition.PoolVMOnServerHost != tc.local {
 			t.Errorf("%s declares PoolVMOnServerHost %v, want %v", name, tc.definition.PoolVMOnServerHost, tc.local)
