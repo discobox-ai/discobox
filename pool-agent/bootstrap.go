@@ -544,22 +544,24 @@ type MintSandboxAgentStatusTokensResponse struct {
 // across its tick, and they travel to the control plane in that agent-authored
 // report instead (ADR 0071 resource accounting §2).
 type SandboxAgentStatusEntry struct {
-	SandboxID  string          `json:"sandboxId"`
-	Status     json.RawMessage `json:"status"`
-	ObservedAt time.Time       `json:"observedAt"`
+	SandboxID   string          `json:"sandboxId"`
+	Status      json.RawMessage `json:"status,omitempty"`
+	Unreachable string          `json:"unreachable,omitempty"`
+	ObservedAt  time.Time       `json:"observedAt"`
 
-	// Resources never leaves this process on this channel.
+	// Idle evidence and resources are consumed locally.
+	idle      bool
 	Resources *sandboxapi.SandboxAgentResourceUsage `json:"-"`
 }
 
-// SandboxAgentStatusReportRequest pushes this tick's successfully polled
-// sandbox-agent status batch to the control plane. Sandboxes that failed to
-// poll this tick are omitted, not reported as stale.
+// SandboxAgentStatusReportRequest pushes status samples and sustained
+// reachability failures to the control plane.
 type SandboxAgentStatusReportRequest struct {
 	ControlPlaneURL string                    `json:"-"`
 	ProjectID       string                    `json:"-"`
 	PoolID          string                    `json:"-"`
 	PrivateKey      ed25519.PrivateKey        `json:"-"`
+	ProbeAt         time.Time                 `json:"-"`
 	Sandboxes       []SandboxAgentStatusEntry `json:"sandboxes"`
 }
 

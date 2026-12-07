@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/discobox-ai/discobox/pkg/poolauth"
 	"github.com/discobox-ai/discobox/pool-agent/internalhttp"
@@ -230,6 +231,9 @@ func (c *HTTPClient) ReportSandboxAgentStatus(ctx context.Context, req SandboxAg
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return err
+	}
+	if !req.ProbeAt.IsZero() {
+		httpReq.Header.Set("X-Discobox-Probe-At", req.ProbeAt.Format(time.RFC3339Nano))
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+token)

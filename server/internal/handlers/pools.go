@@ -221,7 +221,7 @@ func (h *Handler) ReportPoolSandboxStates(ctx context.Context, req *apimodel.Rep
 }
 
 func (h *Handler) ReportSandboxAgentStatus(ctx context.Context, req *apimodel.ReportSandboxAgentStatusBody, params serverapi.ReportSandboxAgentStatusParams) (serverapi.ReportSandboxAgentStatusRes, error) {
-	if err := h.services.Pools.ReportSandboxAgentStatus(ctx, params.PoolId, *req); err != nil {
+	if err := h.services.Pools.ReportSandboxAgentStatus(ctx, params.PoolId, params.XDiscoboxProbeAt.Or(time.Time{}), *req); err != nil {
 		return apiError(err), nil
 	}
 	return &serverapi.ReportSandboxAgentStatusNoContent{}, nil

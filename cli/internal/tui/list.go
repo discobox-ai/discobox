@@ -870,7 +870,7 @@ func (l *sandboxList) stateStyle(st *styles, s Sandbox) lipgloss.Style {
 		return st.stateRun
 	case StateStarting, StateRepairing, StatePaused:
 		return st.stateBusy
-	case StateError:
+	case StateError, StateDegraded:
 		return st.stateErr
 	default:
 		return st.stateOff
@@ -938,7 +938,7 @@ func stateDot(s Sandbox) string {
 		return "◐"
 	case StatePaused:
 		return "‖"
-	case StateError:
+	case StateError, StateDegraded:
 		return "✗"
 	case StateArchived:
 		return "▪"
@@ -1309,7 +1309,7 @@ func (l *sandboxList) row(st *styles, z *zones, s Sandbox, i, y int, focused boo
 	name := s.Name
 	// Under the cursor the name gives way to what the state is about: the
 	// error a box settled on, or what a repair nobody typed is answering.
-	if (s.State == StateError || s.State == StateRepairing || s.State == StateRunning) && s.Message != "" && atCursor {
+	if (s.State == StateError || s.State == StateDegraded || s.State == StateRepairing || s.State == StateRunning) && s.Message != "" && atCursor {
 		name = s.Message
 	} else if (s.Agent.State == programstatus.Blocked || s.Agent.State == programstatus.Error) && s.Agent.Msg != "" && atCursor {
 		// And to what an agent blocked on a person, or failed, said about it.
@@ -1408,7 +1408,7 @@ func (l *sandboxList) rowHead(st *styles, s Sandbox, atCursor bool) string {
 		head += l.stateStyle(st, s).Render(stateDot(s)) + " " + agentGlyph(st, s.Agent.State) + " "
 	}
 	provisionWarning := s.ProvisionFailed && (s.State == StateRunning || s.State == StateError)
-	if provisionWarning || (s.State == StateRunning && s.Message != "") {
+	if provisionWarning || ((s.State == StateRunning || s.State == StateDegraded) && s.Message != "") {
 		head += st.statusWA.Render("⚠") + " "
 	}
 	return head

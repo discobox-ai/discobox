@@ -2699,7 +2699,7 @@ func (m *Model) actions(targets []Sandbox) []action {
 		anyUpgrade = anyUpgrade || s.Upgrade
 		anyRepair = anyRepair || s.repairable()
 		// A paused box takes both: stop powers it off, start resumes it.
-		anyRunning = anyRunning || s.State == StateRunning || s.State == StatePaused
+		anyRunning = anyRunning || s.State == StateRunning || s.State == StateDegraded || s.State == StatePaused
 		anyPausable = anyPausable || s.pausable()
 		anyStopped = anyStopped || s.startable()
 		anyArchived = anyArchived || s.State == StateArchived

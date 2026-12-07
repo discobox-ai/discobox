@@ -565,7 +565,7 @@ const sandboxEventSeqColumn = "event_seq"
 var sandboxDeleteErrorColumns = []string{"delete_error", "delete_error_at"}
 
 // sandboxOmittedColumns is what UpdateSandbox never writes.
-var sandboxOmittedColumns = append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create", "pin_refresh")
+var sandboxOmittedColumns = append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create", "pin_refresh", "agent_probe_at", "agent_unreachable", "teardown_error", "teardown_error_generation")
 
 // RecordSandboxDeleteError records why an attempt to remove a sandbox being
 // deleted failed, and when (ADR 26-12-05-146 §1). It is outside the
@@ -731,7 +731,7 @@ func (s *Store) UpdateSandbox(ctx context.Context, sandbox *model.Sandbox, optio
 	})
 }
 
-// UpdateSandboxAgentStatus writes only the two agent-status columns, pushed
+// UpdateSandboxAgentStatus writes the agent payload or reachability observation, pushed
 // periodically by the hosting pool-agent (ADR 0030). It deliberately does not
 // go through UpdateSandbox/WithGeneration: this is telemetry, not part of the
 // desired/observed generation contract, so gating it on generation would make
@@ -750,28 +750,60 @@ func (s *Store) UpdateSandbox(ctx context.Context, sandbox *model.Sandbox, optio
 // event reports of them (ADR 26-12-01-242 §3), so the write is recorded like
 // any other (ADR 26-10-29-316 §2): almost every report leaves those as they
 // were, and records nothing.
-func (s *Store) UpdateSandboxAgentStatus(ctx context.Context, projectID, sandboxID string, status model.RawJSON, observedAt time.Time, lastActiveAt *time.Time) error {
-	columns := map[string]any{
-		"agent_status":             status,
-		"agent_status_observed_at": observedAt,
+func (s *Store) UpdateSandboxAgentStatus(ctx context.Context, projectID, sandboxID string, status model.RawJSON, observedAt time.Time, lastActiveAt *time.Time, poolID string, probeAt time.Time, unreachable string) error {
+	columns := map[string]any{"agent_unreachable": nil}
+	if !probeAt.IsZero() {
+		columns["agent_probe_at"] = probeAt
 	}
-	if lastActiveAt != nil {
-		columns["last_active_at"] = gorm.Expr(
-			"CASE WHEN last_active_at IS NULL OR last_active_at < ? THEN ? ELSE last_active_at END",
-			*lastActiveAt, *lastActiveAt)
+	if unreachable != "" {
+		columns["agent_unreachable"] = unreachable
+	} else {
+		columns["agent_status"] = status
+		columns["agent_status_observed_at"] = observedAt
+		if lastActiveAt != nil {
+			columns["last_active_at"] = gorm.Expr(
+				"CASE WHEN last_active_at IS NULL OR last_active_at < ? THEN ? ELSE last_active_at END",
+				*lastActiveAt, *lastActiveAt)
+		}
 	}
 	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
-		result := tx.Model(&model.Sandbox{}).
-			Where("project_id = ? AND id = ?", projectID, sandboxID).
-			UpdateColumns(columns)
+		query := tx.Model(&model.Sandbox{}).Where("project_id = ? AND id = ?", projectID, sandboxID)
+		if poolID != "" {
+			query = query.Where("pool_id = ?", poolID)
+		}
+		if !probeAt.IsZero() {
+			query = query.Where("(agent_probe_at IS NULL OR agent_probe_at <= ?)", probeAt)
+		}
+		if unreachable != "" {
+			query = query.Where("runtime_state = ?", model.SandboxRuntimeStateRunning)
+		}
+		result := query.UpdateColumns(columns)
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
 			return ErrNotFound
 		}
-		txStore.sandboxStatusChanged(sandboxID)
+		if unreachable != "" {
+			txStore.sandboxChanged(sandboxID)
+		} else {
+			txStore.sandboxStatusChanged(sandboxID)
+		}
 		return nil
+	})
+}
+
+// RecordSandboxTeardownError records why the current archive or repair is
+// still pending. A newer generation already supersedes this report.
+func (s *Store) RecordSandboxTeardownError(ctx context.Context, sandbox *model.Sandbox, generation int64, message string) error {
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		result := tx.Model(&model.Sandbox{}).
+			Where("project_id = ? AND id = ? AND generation = ? AND observed_generation < ?", sandbox.ProjectID, sandbox.ID, generation, generation).
+			UpdateColumns(map[string]any{"teardown_error": message, "teardown_error_generation": generation})
+		if result.Error == nil && result.RowsAffected != 0 {
+			txStore.sandboxChanged(sandbox.ID)
+		}
+		return result.Error
 	})
 }
 

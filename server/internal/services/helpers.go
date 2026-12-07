@@ -485,9 +485,9 @@ func sandboxRuntimeToAPI(sandbox *model.Sandbox, basis SandboxUpgradeBasis) (ser
 	if sandbox.RuntimeStateChangedAt != nil {
 		runtime.RuntimeStateChangedAt = serverapi.NewOptDateTime(*sandbox.RuntimeStateChangedAt)
 	}
-	if sandbox.ErrorMessage != nil {
-		runtime.ErrorMessage = serverapi.NewOptString(*sandbox.ErrorMessage)
-		if sandbox.ErrorReason != "" {
+	if message := sandbox.RuntimeMessage(); message != nil {
+		runtime.ErrorMessage = serverapi.NewOptString(*message)
+		if message == sandbox.ErrorMessage && sandbox.ErrorReason != "" {
 			runtime.ErrorReason = serverapi.NewOptSandboxRuntimeErrorReason(serverapi.SandboxRuntimeErrorReason(sandbox.ErrorReason))
 		}
 	}

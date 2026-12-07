@@ -269,6 +269,9 @@ func (s *sandboxService) PoolPowerDownSandbox(ctx context.Context, req *workerap
 		return nil, mapRuntimeError(err)
 	}
 	out := &workerapimodel.PoolSandboxPowerDownResult{}
+	if wake.Unconfirmed {
+		out.Unconfirmed = workerapi.NewOptBool(true)
+	}
 	if !wake.At.IsZero() {
 		out.WakeAt = workerapi.NewOptDateTime(wake.At)
 		out.Wake = workerapi.NewOptString(wake.Name)

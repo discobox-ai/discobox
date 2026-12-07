@@ -3,6 +3,7 @@ package poolagent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 
 	sandboxapi "github.com/discobox-ai/discobox/api/sandboxgen"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
+	"github.com/discobox-ai/vm/pkg/machine"
 )
 
 const (
@@ -22,6 +24,7 @@ const (
 	// readiness wait, not a standing loop.
 	sandboxAgentStatusPollInterval = 15 * time.Second
 	sandboxAgentStatusCallTimeout  = 5 * time.Second
+	sandboxAgentUnreachableGrace   = 30 * time.Second
 	// sandboxAgentStatusTokenRefreshMargin mints a fresh token once less than
 	// this much of its TTL remains, well inside the 15-minute TTL the control
 	// plane issues.
@@ -31,8 +34,8 @@ const (
 // startSandboxAgentStatusPoller runs the standing loop that polls every
 // hosted sandbox's sandbox-agent status endpoint and pushes a batch of
 // results to the control plane (ADR 0030). It never affects sandbox
-// lifecycle: a poll or push failure is logged and skipped for this tick,
-// never treated as a signal to stop or recreate a sandbox.
+// lifecycle on its own. Sustained transport failures are reported separately
+// from successful samples and can corroborate an existing idle request.
 //
 // It returns the poller so the resource reporter can read the counters it
 // collects, or nil when there is nothing to poll.
@@ -76,6 +79,13 @@ func startSandboxAgentStatusPoller(ctx context.Context, logger *slog.Logger, boo
 	return poller
 }
 
+var errStatusTransport = errors.New("sandbox agent transport failed")
+
+type statusFailures struct {
+	first time.Time
+	count int
+}
+
 type cachedSandboxAgentToken struct {
 	token     string
 	expiresAt time.Time
@@ -90,9 +100,10 @@ type sandboxAgentStatusPoller struct {
 
 	// tokenMu serializes cache fills from ticks and port waiters without
 	// holding mu across the control-plane request. Acquire it before mu.
-	tokenMu sync.Mutex
-	mu      sync.Mutex
-	tokens  map[string]cachedSandboxAgentToken
+	tokenMu  sync.Mutex
+	mu       sync.Mutex
+	tokens   map[string]cachedSandboxAgentToken
+	failures map[string]statusFailures
 	// samples is the newest resource counters seen for each sandbox, handed to
 	// the resource reporter so the two loops share one poll of each sandbox
 	// rather than each making its own (ADR 0071 resource accounting §2).
@@ -155,11 +166,13 @@ func (p *sandboxAgentStatusPoller) pollAndReport(ctx context.Context, running []
 	if len(running) == 0 {
 		return
 	}
+	probeAt := time.Now().UTC()
 	tokens := p.ensureTokens(ctx, running)
 
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	entries := make([]SandboxAgentStatusEntry, 0, len(running))
+	var unreachableEntries []SandboxAgentStatusEntry
 	for _, sandboxID := range running {
 		token, ok := tokens[sandboxID]
 		if !ok {
@@ -168,13 +181,51 @@ func (p *sandboxAgentStatusPoller) pollAndReport(ctx context.Context, running []
 		wg.Add(1)
 		go func(sandboxID, token string) {
 			defer wg.Done()
+			started := time.Now()
+			stateChanges := p.stateChangesSoFar()
 			entry, err := p.pollOne(ctx, sandboxID, token)
-			if err != nil {
-				p.logger.Warn("poll sandbox-agent status", "sandboxId", sandboxID, "error", err)
+			p.mu.Lock()
+			if p.stateChangedAt[sandboxID] > stateChanges {
+				p.mu.Unlock()
 				return
 			}
+			if p.failures == nil {
+				p.failures = make(map[string]statusFailures)
+			}
+			failure := p.failures[sandboxID]
+			if errors.Is(err, errStatusTransport) && ctx.Err() == nil {
+				if failure.count == 0 {
+					failure.first = started
+				}
+				failure.count++
+				p.failures[sandboxID] = failure
+			} else {
+				delete(p.failures, sandboxID)
+				failure = statusFailures{}
+			}
+			p.mu.Unlock()
+			unreachable := failure.count >= 3 && started.Sub(failure.first) >= sandboxAgentUnreachableGrace
+			p.runtime.ObserveAgentReachability(sandboxID, started, entry.idle, errors.Is(err, errStatusTransport), unreachable)
+			if err != nil {
+				p.logger.Warn("poll sandbox-agent status", "sandboxId", sandboxID, "error", err)
+				if !unreachable {
+					return
+				}
+				message := err.Error()
+				if errors.Is(err, machine.ErrGuestNotRunning) {
+					message = fmt.Sprintf("guest init is down: %v; run discobox admin box repair %s", err, sandboxID)
+				}
+				entry = SandboxAgentStatusEntry{
+					SandboxID: sandboxID, ObservedAt: time.Now().UTC(),
+					Unreachable: strings.ToValidUTF8(message, "�"),
+				}
+			}
 			mu.Lock()
-			entries = append(entries, entry)
+			if entry.Unreachable != "" {
+				unreachableEntries = append(unreachableEntries, entry)
+			} else {
+				entries = append(entries, entry)
+			}
 			mu.Unlock()
 			if entry.Resources != nil {
 				p.mu.Lock()
@@ -185,17 +236,21 @@ func (p *sandboxAgentStatusPoller) pollAndReport(ctx context.Context, running []
 	}
 	wg.Wait()
 
-	if len(entries) == 0 {
-		return
-	}
-	if err := p.client.ReportSandboxAgentStatus(ctx, SandboxAgentStatusReportRequest{
-		ControlPlaneURL: p.bootstrap.ControlPlaneURL,
-		ProjectID:       p.bootstrap.ProjectID,
-		PoolID:          p.bootstrap.PoolID,
-		PrivateKey:      p.identity.PrivateKey,
-		Sandboxes:       entries,
-	}); err != nil {
-		p.logger.Warn("push sandbox-agent status batch", "error", err)
+	// A server rolled back to the old schema still accepts healthy samples.
+	for _, batch := range [][]SandboxAgentStatusEntry{entries, unreachableEntries} {
+		if len(batch) == 0 {
+			continue
+		}
+		if err := p.client.ReportSandboxAgentStatus(ctx, SandboxAgentStatusReportRequest{
+			ControlPlaneURL: p.bootstrap.ControlPlaneURL,
+			ProjectID:       p.bootstrap.ProjectID,
+			PoolID:          p.bootstrap.PoolID,
+			PrivateKey:      p.identity.PrivateKey,
+			ProbeAt:         probeAt,
+			Sandboxes:       batch,
+		}); err != nil {
+			p.logger.Warn("push sandbox-agent status batch", "error", err)
+		}
 	}
 }
 
@@ -204,6 +259,9 @@ func (p *sandboxAgentStatusPoller) pollOne(ctx context.Context, sandboxID, token
 	defer cancel()
 	dial, err := p.runtime.SandboxDialer(callCtx, sandboxID, sandboxruntime.SandboxAgentPort)
 	if err != nil {
+		if sandboxruntime.AgentTransportFailure(err) {
+			err = fmt.Errorf("%w: %w", errStatusTransport, err)
+		}
 		return SandboxAgentStatusEntry{}, err
 	}
 	statusURL := sandboxruntime.HTTPURL(sandboxruntime.SandboxAgentPort, fmt.Sprintf("/api/projects/%s/sandboxes/%s/status", p.bootstrap.ProjectID, sandboxID))
@@ -216,6 +274,9 @@ func (p *sandboxAgentStatusPoller) pollOne(ctx context.Context, sandboxID, token
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := (&http.Client{Transport: dial.Transport()}).Do(req)
 	if err != nil {
+		if sandboxruntime.AgentTransportFailure(err) {
+			err = fmt.Errorf("%w: %w", errStatusTransport, err)
+		}
 		return SandboxAgentStatusEntry{}, err
 	}
 	defer resp.Body.Close()
@@ -242,7 +303,11 @@ func (p *sandboxAgentStatusPoller) pollOne(ctx context.Context, sandboxID, token
 		Resources             *sandboxapi.SandboxAgentResourceUsage `json:"resources"`
 		RuntimeConfigRevision int64                                 `json:"runtimeConfigRevision"`
 		Autostop              struct {
-			ControlPlanePower bool `json:"controlPlanePower"`
+			ControlPlanePower bool       `json:"controlPlanePower"`
+			Idle              bool       `json:"idle"`
+			Sleep             *struct{}  `json:"sleep"`
+			PrimaryExitedAt   *time.Time `json:"primaryExitedAt"`
+			WakeAt            *time.Time `json:"wakeAt"`
 		} `json:"autostop"`
 		RawSecrets     bool `json:"rawSecrets"`
 		SecretMetadata bool `json:"secretMetadata"`
@@ -272,6 +337,7 @@ func (p *sandboxAgentStatusPoller) pollOne(ctx context.Context, sandboxID, token
 	}
 	return SandboxAgentStatusEntry{
 		SandboxID:  sandboxID,
+		idle:       decoded.Autostop.ControlPlanePower && decoded.Autostop.Idle && decoded.Autostop.Sleep == nil && decoded.Autostop.PrimaryExitedAt == nil && decoded.Autostop.WakeAt == nil,
 		Status:     json.RawMessage(data),
 		ObservedAt: observedAt,
 		Resources:  decoded.Resources,

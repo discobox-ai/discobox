@@ -96,7 +96,7 @@ func (r *SandboxReconciler) archive(ctx context.Context, sandbox *model.Sandbox,
 
 	if err := r.archiveSandbox(ctx, sandbox); err != nil {
 		if teardownNotAnswered(ctx, err) {
-			return reconcile.Result{}, err
+			return reconcile.Result{}, r.recordTeardownError(ctx, sandbox, generation, err)
 		}
 		sandbox.ObservedGeneration = generation
 		sandbox.RecordFailure(model.SandboxStateFailed, err.Error(), failureReason(err))
@@ -113,6 +113,14 @@ func (r *SandboxReconciler) archive(ctx context.Context, sandbox *model.Sandbox,
 		return reconcile.Result{}, err
 	}
 	return r.armArchiveExpiry(sandbox, retention), nil
+}
+
+// The provider call may have exhausted its budget. Give recording its error
+// a short budget of its own while preserving the pending generation.
+func (r *SandboxReconciler) recordTeardownError(ctx context.Context, sandbox *model.Sandbox, generation int64, cause error) error {
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return errors.Join(cause, r.store.RecordSandboxTeardownError(recordCtx, sandbox, generation, cause.Error()))
 }
 
 // expireArchive turns an expired archive into a delete. It writes the intent

@@ -141,6 +141,7 @@ func (r *DockerSandboxRuntime) pauseLocked(ctx context.Context, sb *Sandbox) err
 // the status poll converges the document, and a resumed call that fails anyway
 // costs at most the next sleep, undone by the wake it hands back.
 func (r *DockerSandboxRuntime) resumeLocked(ctx context.Context, sb *Sandbox, wake time.Time) error {
+	r.ObserveAgentReachability(sb.SandboxID, time.Now(), false, false, false)
 	if _, err := r.client.ContainerUnpause(ctx, sb.ID, client.ContainerUnpauseOptions{}); err != nil {
 		return fmt.Errorf("resume sandbox %s: %w", sb.SandboxID, err)
 	}
@@ -213,15 +214,63 @@ func (r *DockerSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID s
 
 // confirmPowerDown asks the sandbox agent to confirm reason, with a token the
 // pool signs for that alone.
+var errAutostopTransport = errors.New("sandbox autostop transport failed")
+
+type agentReachability struct {
+	at          time.Time
+	idle        bool
+	unreachable bool
+}
+
+// ObserveAgentReachability keeps local evidence for the idle confirmation
+// fallback. Power transitions and a newer confirmation fence earlier probes.
+func (r *sandboxCore) ObserveAgentReachability(sandboxID string, observedAt time.Time, idle, transportFailure, unreachable bool) {
+	for {
+		value, found := r.agentReachability.Load(sandboxID)
+		previous, _ := value.(*agentReachability)
+		next := &agentReachability{at: observedAt, idle: idle, unreachable: unreachable}
+		if !found {
+			if transportFailure {
+				return
+			}
+			if _, loaded := r.agentReachability.LoadOrStore(sandboxID, next); !loaded {
+				return
+			}
+			continue
+		}
+		if !observedAt.After(previous.at) {
+			return
+		}
+		if transportFailure {
+			next.idle = previous.idle
+		}
+		if r.agentReachability.CompareAndSwap(sandboxID, previous, next) {
+			return
+		}
+	}
+}
+
 func (r *sandboxCore) confirmPowerDown(ctx context.Context, sandboxID string, reason PowerDownReason) (Wake, error) {
 	status, data, err := r.callAutostop(ctx, sandboxID, "confirm", map[string]string{"reason": string(reason)})
+	if status != 0 || (err != nil && !errors.Is(err, errAutostopTransport)) {
+		r.ObserveAgentReachability(sandboxID, time.Now(), false, false, false)
+	}
+	if status == http.StatusConflict {
+		return Wake{}, ErrPowerDownRefused
+	}
 	if err != nil {
+		if reason == PowerDownIdle && errors.Is(err, errAutostopTransport) && ctx.Err() == nil {
+			if value, ok := r.agentReachability.Load(sandboxID); ok {
+				evidence := value.(*agentReachability)
+				if evidence.idle && evidence.unreachable && time.Since(evidence.at) <= time.Minute {
+					return Wake{Unconfirmed: true}, nil
+				}
+			}
+		}
 		return Wake{}, fmt.Errorf("confirm power-down with sandbox %s: %w", sandboxID, err)
 	}
 	switch status {
 	case http.StatusOK:
-	case http.StatusConflict:
-		return Wake{}, ErrPowerDownRefused
 	default:
 		return Wake{}, fmt.Errorf("confirm power-down with sandbox %s: status %d: %s", sandboxID, status, strings.TrimSpace(string(data)))
 	}
@@ -302,6 +351,9 @@ func (r *sandboxCore) callAutostop(ctx context.Context, sandboxID, route string,
 	}
 	dial, err := r.boxes.SandboxDialer(ctx, sandboxID, SandboxAgentPort)
 	if err != nil {
+		if AgentTransportFailure(err) {
+			err = fmt.Errorf("%w: %w", errAutostopTransport, err)
+		}
 		return 0, nil, err
 	}
 	payload, err := json.Marshal(body)
@@ -319,12 +371,15 @@ func (r *sandboxCore) callAutostop(ctx context.Context, sandboxID, route string,
 	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := (&http.Client{Transport: dial.Transport()}).Do(req)
 	if err != nil {
+		if AgentTransportFailure(err) {
+			err = fmt.Errorf("%w: %w", errAutostopTransport, err)
+		}
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return 0, nil, err
+		return resp.StatusCode, data, err
 	}
 	return resp.StatusCode, data, nil
 }
@@ -441,6 +496,7 @@ func (r *DockerSandboxRuntime) powerTarget(ctx context.Context, sandboxID string
 // for, zero for any other, which a thaw or a boot tells the sandbox (ADR
 // 26-12-05-903 §§2–3).
 func (r *DockerSandboxRuntime) startLocked(ctx context.Context, sandboxID string, wake time.Time) error {
+	r.ObserveAgentReachability(sandboxID, time.Now(), false, false, false)
 	if err := r.finishSuspend(ctx, sandboxID); err != nil {
 		return err
 	}

@@ -149,7 +149,9 @@ func (r *sandboxPowerReconciler) powerDown(ctx context.Context, sb *model.Sandbo
 	}
 	slog.Default().Info("sandbox powered down on its own request", "sandboxId", sb.ID, "reason", reason, "wakeAt", wake.At)
 	var at *time.Time
-	if !wake.At.IsZero() {
+	if wake.Unconfirmed {
+		at = sb.WakeAt
+	} else if !wake.At.IsZero() {
 		confirmed := wake.At.UTC()
 		at = &confirmed
 	}

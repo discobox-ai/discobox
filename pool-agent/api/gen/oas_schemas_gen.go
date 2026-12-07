@@ -7114,10 +7114,17 @@ func (s *PoolSandboxPowerDownRequestReason) UnmarshalText(data []byte) error {
 // it again.
 // Ref: #/components/schemas/PoolSandboxPowerDownResult
 type PoolSandboxPowerDownResult struct {
+	// The pool stopped an idle sandbox whose agent was unreachable. The existing wake is preserved.
+	Unconfirmed OptBool `json:"unconfirmed"`
 	// When the sandbox asks to be started again. Absent when it has no pending wake.
 	WakeAt OptDateTime `json:"wakeAt"`
 	// The file name of that wake. Text the sandbox chose.
 	Wake OptString `json:"wake"`
+}
+
+// GetUnconfirmed returns the value of Unconfirmed.
+func (s *PoolSandboxPowerDownResult) GetUnconfirmed() OptBool {
+	return s.Unconfirmed
 }
 
 // GetWakeAt returns the value of WakeAt.
@@ -7128,6 +7135,11 @@ func (s *PoolSandboxPowerDownResult) GetWakeAt() OptDateTime {
 // GetWake returns the value of Wake.
 func (s *PoolSandboxPowerDownResult) GetWake() OptString {
 	return s.Wake
+}
+
+// SetUnconfirmed sets the value of Unconfirmed.
+func (s *PoolSandboxPowerDownResult) SetUnconfirmed(val OptBool) {
+	s.Unconfirmed = val
 }
 
 // SetWakeAt sets the value of WakeAt.

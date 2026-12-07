@@ -251,11 +251,11 @@ func TestReportSandboxAgentStatusWritesOwnedSandbox(t *testing.T) {
 	})
 	observedAt := time.Now().UTC().Truncate(time.Second)
 
-	err := svc.ReportSandboxAgentStatus(ctx, "pool-a", services.ReportSandboxAgentStatusBody{
+	err := svc.ReportSandboxAgentStatus(ctx, "pool-a", time.Time{}, services.ReportSandboxAgentStatusBody{
 		Sandboxes: []serverapi.SandboxAgentStatusEntry{
 			{
 				SandboxId:  "sandbox-a",
-				Status:     serverapi.SandboxAgentStatusEntryStatus{"sessions": jx.Raw("[]")},
+				Status:     serverapi.NewOptSandboxAgentStatusEntryStatus(serverapi.SandboxAgentStatusEntryStatus{"sessions": jx.Raw("[]")}),
 				ObservedAt: observedAt,
 			},
 		},
@@ -284,9 +284,9 @@ func TestReportSandboxAgentStatusSkipsSandboxOutsidePool(t *testing.T) {
 	})
 	observedAt := time.Now().UTC().Truncate(time.Second)
 
-	err := svc.ReportSandboxAgentStatus(ctx, "pool-a", services.ReportSandboxAgentStatusBody{
+	err := svc.ReportSandboxAgentStatus(ctx, "pool-a", time.Time{}, services.ReportSandboxAgentStatusBody{
 		Sandboxes: []serverapi.SandboxAgentStatusEntry{
-			{SandboxId: "sandbox-b", Status: serverapi.SandboxAgentStatusEntryStatus{}, ObservedAt: observedAt},
+			{SandboxId: "sandbox-b", Status: serverapi.NewOptSandboxAgentStatusEntryStatus(serverapi.SandboxAgentStatusEntryStatus{}), ObservedAt: observedAt},
 		},
 	})
 	if err != nil {
@@ -311,7 +311,7 @@ func TestReportSandboxAgentStatusRequiresPoolPrincipal(t *testing.T) {
 		UserID: "user-1",
 	})
 
-	err := svc.ReportSandboxAgentStatus(ctx, "pool-a", services.ReportSandboxAgentStatusBody{})
+	err := svc.ReportSandboxAgentStatus(ctx, "pool-a", time.Time{}, services.ReportSandboxAgentStatusBody{})
 	var statusErr interface{ StatusCode() int }
 	if err == nil || !errors.As(err, &statusErr) || statusErr.StatusCode() != 403 {
 		t.Fatalf("report status = %v, want 403 forbidden", err)
@@ -694,8 +694,8 @@ func TestReportSandboxAgentStatusRecordsMeta(t *testing.T) {
 	observedAt := time.Now().UTC().Truncate(time.Second)
 	report := func(at time.Time, status serverapi.SandboxAgentStatusEntryStatus) {
 		t.Helper()
-		err := svc.ReportSandboxAgentStatus(ctx, "pool-a", services.ReportSandboxAgentStatusBody{
-			Sandboxes: []serverapi.SandboxAgentStatusEntry{{SandboxId: "sandbox-a", Status: status, ObservedAt: at}},
+		err := svc.ReportSandboxAgentStatus(ctx, "pool-a", time.Time{}, services.ReportSandboxAgentStatusBody{
+			Sandboxes: []serverapi.SandboxAgentStatusEntry{{SandboxId: "sandbox-a", Status: serverapi.NewOptSandboxAgentStatusEntryStatus(status), ObservedAt: at}},
 		})
 		if err != nil {
 			t.Fatalf("report status: %v", err)

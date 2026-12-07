@@ -68,6 +68,13 @@ func (r *MachineSandboxRuntime) RestartSandbox(ctx context.Context, sandboxID st
 		return err
 	}
 	defer unlock()
+	record, ok, err := r.readMachineRecord(sandboxID)
+	if err != nil {
+		return err
+	}
+	if ok && record.GuestRepairNeeded {
+		return errors.New(guestRepairMessage(sandboxID))
+	}
 	if err := r.stopLocked(ctx, sandboxID); err != nil {
 		return err
 	}
@@ -386,6 +393,7 @@ func (r *MachineSandboxRuntime) powerTarget(ctx context.Context, sandboxID strin
 // power lock.
 // wake is the scheduled wake's time, or zero for other starts.
 func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID string, wake time.Time) error {
+	r.ObserveAgentReachability(sandboxID, time.Now(), false, false, false)
 	if err := r.awaitSandboxMachine(ctx, sandboxID); err != nil {
 		return err
 	}
@@ -408,6 +416,9 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	}
 	if !ok {
 		return ErrNoContainer
+	}
+	if record.GuestRepairNeeded {
+		return errors.New(guestRepairMessage(sandboxID))
 	}
 	// One the pool froze that runs again was thawed outside it, and is owed
 	// its after-thaw steps; one stopped since is no longer frozen. One still
@@ -669,6 +680,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 // request with its port token), and it is resumed. The caller holds the
 // sandbox's power lock.
 func (r *MachineSandboxRuntime) resumeLocked(ctx context.Context, sandboxID string, record machineRecord) error {
+	r.ObserveAgentReachability(sandboxID, time.Now(), false, false, false)
 	if err := r.awaitSandboxMachine(ctx, sandboxID); err != nil {
 		return err
 	}

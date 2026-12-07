@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -31,7 +32,7 @@ type statusPollTestRuntime struct {
 
 func (r *statusPollTestRuntime) SandboxDialer(_ context.Context, sandboxID string, _ int) (*sandboxruntime.Dialer, error) {
 	if sandboxID == r.failSandboxID {
-		return nil, fmt.Errorf("simulated unreachable sandbox %s", sandboxID)
+		return nil, fmt.Errorf("simulated unreachable sandbox %s: %w", sandboxID, syscall.ECONNREFUSED)
 	}
 	srv, ok := r.servers[sandboxID]
 	if !ok {

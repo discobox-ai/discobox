@@ -97,7 +97,7 @@ func (s *Store) sandboxDeleted(sandbox *model.Sandbox) {
 // Sandbox.LastOOMKill reads the memory size for a box limit.
 var sandboxEventColumns = []string{
 	"id", "project_id", "name", "meta_name", "desired_state", "state", "runtime_state", "agent_status", "tags", "created_by_sandbox_id", "parent_sandbox_id",
-	"generation", "observed_generation", "repair_generation", "error_message", "event_seq", "power_down", "harness_config_id", sandboxPoolRestartColumn, "size_memory_bytes",
+	"generation", "observed_generation", "repair_generation", "error_message", "agent_unreachable", "teardown_error", "teardown_error_generation", "event_seq", "power_down", "harness_config_id", sandboxPoolRestartColumn, "size_memory_bytes",
 }
 
 type pendingSandboxEvent struct {
@@ -385,7 +385,7 @@ func sandboxEventData(sandbox *model.Sandbox, at time.Time, attention sandboxAtt
 		State:        sandbox.State,
 		RuntimeState: sandbox.RuntimeState,
 		DisplayState: sandbox.DisplayState(),
-		ErrorMessage: sandbox.ErrorMessage,
+		ErrorMessage: sandbox.RuntimeMessage(),
 		// An empty map is no tags, as the listing serves it.
 		Tags:       maps.Clone(sandbox.Tags),
 		Approvals:  attention.approvals,
@@ -415,7 +415,7 @@ func sandboxEventData(sandbox *model.Sandbox, at time.Time, attention sandboxAtt
 	// Running or not: a stopped box's last kill is most often why it stopped
 	// (ADR 26-12-01-242 §3).
 	data.OOMKill = sandbox.LastOOMKill()
-	if sandbox.RuntimeState == model.SandboxRuntimeStateRunning {
+	if sandbox.RuntimeState == model.SandboxRuntimeStateRunning && data.DisplayState != "degraded" {
 		// A stopped sandbox keeps the last status it posted, and says nothing
 		// about now.
 		data.Program = primaryProgramStatus(sandbox.AgentStatus)

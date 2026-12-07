@@ -150,7 +150,7 @@ func (f *powerFixture) report(t *testing.T, autostop map[string]any) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.st.UpdateSandboxAgentStatus(context.Background(), "project-1", f.sandboxID, status, f.now, nil); err != nil {
+	if err := f.st.UpdateSandboxAgentStatus(context.Background(), "project-1", f.sandboxID, status, f.now, nil, "", time.Time{}, ""); err != nil {
 		t.Fatal(err)
 	}
 }
