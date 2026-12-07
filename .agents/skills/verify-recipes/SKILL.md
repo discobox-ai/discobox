@@ -122,7 +122,7 @@ lags it by the 15s poll). `d cp` scripts into `/tmp`.
   `~/.claude.json` in, accept the trust dialog (`Down Enter`), and run with
   `--permission-mode default` to get a permission prompt. Leave it with
   `/exit` Enter: two `C-c` sent a second apart did not exit it, and the next
-  `send` became a prompt it acted on. `d wait <id> --until finished --until
+  `send` became a prompt it acted on. `d wait <id> --until done --until idle --until error --until
   blocked` returns on its turn's end or its prompt.
 - The console speaks OSC 7501 only to a terminal that answers its probe, and
   tmux does not. Run it under a Python `pty.fork()` stand-in that answers

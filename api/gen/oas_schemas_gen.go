@@ -28490,7 +28490,7 @@ type SandboxExecWaitUntil struct {
 	// after.
 	FromLastInput OptBool `json:"fromLastInput"`
 	// Neither output nor input for this many seconds, counted from no earlier than the point the wait
-	// counts from.
+	// counts from. Quiet cannot end the wait while the effective program status is working or blocked.
 	QuietSeconds OptInt64 `json:"quietSeconds"`
 	// The exec has ended.
 	Exit OptBool `json:"exit"`

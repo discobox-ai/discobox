@@ -1214,7 +1214,12 @@ signer. Error output never includes exporter stderr or parse fragments.
   Quiet counts from the latest of output, input, and that point, so a wait
   right after typing cannot be satisfied by output that predates it, and one
   made again after 60s does not restart a quiet period it was halfway
-  through. A program status holds on the effective status (ADR 26-10-16-424
+  through. Quiet is suppressed while the effective OSC 7501 status is
+  working or blocked, even if its report predates the wait's starting point
+  ([ADR 26-12-07-631](../docs/adr/26-12-07-631-wait-names-the-states-an-agent-reports.md)).
+  A suppressed quiet wait rechecks the foreground job once a second so a
+  job that returns silently to its shell can release the wait.
+  A program status holds on the effective status (ADR 26-10-16-424
   §3) after a report past the point, so a state that held before the input
   never ends the wait; a report arrives as output, which wakes the wait under
   the lock the emulator is fed under. A shim that predates `since`, `program` and

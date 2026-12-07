@@ -1417,7 +1417,7 @@ components:
                     description: Count from the last input this route's input operation wrote to the terminal - not what an attach carries, which includes what a person's own terminal sends unasked - so a wait on what the input caused misses nothing however late it is made (ADR 26-11-04-204 §4). A terminal never sent input counts from the start of its current run, whose launch carried its first input. Refused beside after.
                     type: boolean
                 quietSeconds:
-                    description: Neither output nor input for this many seconds, counted from no earlier than the point the wait counts from.
+                    description: Neither output nor input for this many seconds, counted from no earlier than the point the wait counts from. Quiet cannot end the wait while the effective program status is working or blocked.
                     format: int64
                     minimum: 1
                     type: integer

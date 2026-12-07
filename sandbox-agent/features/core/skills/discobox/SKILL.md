@@ -556,7 +556,7 @@ discobox attach     open a box's window
 discobox exec       a command, or a login shell, in a box
 discobox send       type text into a box's terminal (send-key presses keys)
 discobox capture    print a box's screen
-discobox wait       wait until a box's agent is finished, blocked, idle
+discobox wait       wait for an agent state, terminal exit, or harness hook
 discobox events     follow boxes' state changes as they happen
 discobox push       push local commits into a box, to rebase there
 discobox proxy      forward a box's ports without the window open
@@ -608,7 +608,7 @@ pools (`admin pool ls`, `admin pool get`), which shows you their names,
 platforms and room but not how they are configured. On the discoboxes **you lead** (created or adopted), and no others, you
 may run commands and login shells (`discobox exec`), copy files both ways
 (`discobox cp`, `scp` alias), attach to and end existing execs, and read and type into their terminals (`discobox capture`, `send`,
-`send-key`, and `wait --until finished --until blocked`, which counts from
+`send-key`, and `wait --until done --until idle --until error --until blocked`, which counts from
 what you last sent, and exits 1 saying why when the agent reports an error or
 its harness ends with a failure) and read their logs (`admin terminal logs`); start, stop, and restart them (`discobox
 start`, `stop`, `restart`); repair and upgrade them (`admin box repair`,
