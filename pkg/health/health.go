@@ -30,6 +30,12 @@ const (
 // still waiting on: the same ceiling an explicit start waits on its pool.
 const PoolUpgradeWait = 5 * time.Minute
 
+// LockWait is the longest a starting server waits for another to release its
+// data directory before it refuses to start: a holder finishing its startup, or
+// draining after it was asked to shut down. A server that launched it reports
+// the wait, and its launcher's patience is this and a margin.
+const LockWait = 5 * time.Minute
+
 // Status is what the server reports about itself.
 //
 // It is served from the moment the listener binds rather than only once the

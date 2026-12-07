@@ -26,7 +26,13 @@ import (
 const (
 	// StartupErrorFileEnv carries a private, per-launch refusal record from the
 	// server to its launcher, including when systemd owns the child.
-	StartupErrorFileEnv  = "DISCOBOX_SERVER_START_ERROR_FILE"
+	StartupErrorFileEnv = "DISCOBOX_SERVER_START_ERROR_FILE"
+	// StartupWaitFileEnv carries a private, per-launch record of what a
+	// launched server is waiting on before it can listen (another server
+	// still holding the data directory), so its launcher shows that wait and
+	// sits it out rather than reading the silence as a server that never
+	// came up.
+	StartupWaitFileEnv   = "DISCOBOX_SERVER_START_WAIT_FILE" //nolint:gosec // G101: an environment variable name, not a credential.
 	defaultProbePath     = health.Path
 	defaultProbeInterval = 100 * time.Millisecond
 	// probesBeforeGone is how many consecutive probes finding nothing listening
@@ -156,23 +162,23 @@ func EnsureRunning(ctx context.Context, opts LaunchOptions) (bool, error) {
 		}
 		command.Path = path
 	}
-	// Create before either launch path, and keep the file private. An empty
-	// record is not a failure. Each launch has its own file so an earlier
-	// refusal cannot poison a subsequent attempt.
+	// Create before either launch path, and keep the files private. An empty
+	// record is not a failure, or a wait. Each launch has its own files so an
+	// earlier refusal cannot poison a subsequent attempt.
 	if err := os.MkdirAll(filepath.Dir(opts.logPath()), 0o700); err != nil {
 		return false, err
 	}
-	failure, err := os.CreateTemp(filepath.Dir(opts.logPath()), ".server-start-error-*")
+	failurePath, err := createLaunchRecord(opts, ".server-start-error-*")
 	if err != nil {
 		return false, err
 	}
-	failurePath := failure.Name()
-	if err := failure.Close(); err != nil {
-		_ = os.Remove(failurePath)
+	defer os.Remove(failurePath)
+	waitPath, err := createLaunchRecord(opts, ".server-start-wait-*")
+	if err != nil {
 		return false, err
 	}
-	defer os.Remove(failurePath)
-	opts.Env = append(opts.Env, StartupErrorFileEnv+"="+failurePath)
+	defer os.Remove(waitPath)
+	opts.Env = append(opts.Env, StartupErrorFileEnv+"="+failurePath, StartupWaitFileEnv+"="+waitPath)
 	opts.progress(health.Status{Status: health.StatusStarting, Phase: "launching the server"})
 	child, err := startDetached(ctx, opts, command)
 	if err != nil {
@@ -193,6 +199,10 @@ func EnsureRunning(ctx context.Context, opts LaunchOptions) (bool, error) {
 	}
 	deadline := time.Now().Add(startWait)
 	var lastErr error
+	// waiting is what the launched server last said it waits on before it can
+	// listen: another server still holding the data directory, most often
+	// one that was just told to shut down and is stopping its pools.
+	var waiting string
 	for time.Now().Before(deadline) {
 		status, err := probeEndpoint(ctx, opts)
 		if err == nil {
@@ -226,6 +236,18 @@ func EnsureRunning(ctx context.Context, opts LaunchOptions) (bool, error) {
 		if data, err := os.ReadFile(failurePath); err == nil && len(data) > 0 {
 			return true, fmt.Errorf("local server refused startup: %s", data)
 		}
+		// A server waiting for the data directory is alive and has said so:
+		// not a child that never came up. It bounds that wait itself
+		// (health.LockWait) and refuses through the record above when it runs
+		// out, so the start timeout gives way to that bound and a margin, and
+		// the server's own refusal is what gets reported.
+		if data, err := os.ReadFile(waitPath); err == nil && len(data) > 0 && string(data) != waiting {
+			if waiting == "" {
+				deadline = time.Now().Add(health.LockWait + serverBoundMargin)
+			}
+			waiting = string(data)
+			opts.progress(health.Status{Status: health.StatusStarting, Phase: waiting})
+		}
 		if child.exited() {
 			return true, fmt.Errorf("local server at %s exited during startup%s", opts.Endpoint, opts.logTail())
 		}
@@ -238,7 +260,24 @@ func EnsureRunning(ctx context.Context, opts LaunchOptions) (bool, error) {
 	if replacedOlder {
 		return true, fmt.Errorf("local server at %s did not finish shutdown handoff: %w%s", opts.Endpoint, lastErr, opts.logTail())
 	}
+	if waiting != "" {
+		return true, fmt.Errorf("local server at %s was still %s: %w%s", opts.Endpoint, waiting, lastErr, opts.logTail())
+	}
 	return true, fmt.Errorf("local server at %s never answered: %w%s", opts.Endpoint, lastErr, opts.logTail())
+}
+
+// createLaunchRecord creates an empty, private per-launch record file beside
+// the server log, for the launched server to write to.
+func createLaunchRecord(opts LaunchOptions, pattern string) (string, error) {
+	f, err := os.CreateTemp(filepath.Dir(opts.logPath()), pattern)
+	if err != nil {
+		return "", err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
 }
 
 // olderServer is deliberately one-way. An older CLI must not downgrade a
@@ -696,16 +735,17 @@ func (o LaunchOptions) readyTimeout() time.Duration {
 	return 5 * time.Minute
 }
 
-// upgradeMargin is how much longer than the server's own bound a client waits
-// on a server upgrading its pools: past the bound the server answers ready,
-// and a client cut off at the same instant would fail on that answer's eve.
-const upgradeMargin = time.Minute
+// serverBoundMargin is how much longer than the server's own bound a client waits
+// on it — a server upgrading its pools, one waiting for the data directory:
+// past the bound the server answers (ready, or its refusal), and a client cut
+// off at the same instant would fail on that answer's eve.
+const serverBoundMargin = time.Minute
 
 func (o LaunchOptions) upgradeTimeout() time.Duration {
 	if o.UpgradeTimeout > 0 {
 		return o.UpgradeTimeout
 	}
-	return health.PoolUpgradeWait + upgradeMargin
+	return health.PoolUpgradeWait + serverBoundMargin
 }
 
 func (o LaunchOptions) probeInterval() time.Duration {

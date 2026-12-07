@@ -1089,7 +1089,13 @@ that never answers has died and is given `StartTimeout`; one that answers
 `starting` is working and is given `ReadyTimeout`; one that answers
 `upgrading_pools` has started and is bringing its pools onto its agent, and is
 given `UpgradeTimeout` from when that is first seen: the server's own bound
-(`health.PoolUpgradeWait`) and a minute (ADR 26-11-14-624). Each new phase is drawn on
+(`health.PoolUpgradeWait`) and a minute (ADR 26-11-14-624). A server that cannot
+listen yet because another still holds the data directory — most often one
+`admin server shutdown` just stopped, still powering off its pools — writes
+what it waits on to the launch's wait record (`endpoint.StartupWaitFileEnv`);
+that is shown as its phase and is given the server's own bound on that wait
+(`health.LockWait`) and a minute, from when it is first seen, so the server's
+refusal through its error record arrives before the CLI gives up (see [the server singleton](../server/DESIGN.md#single-server-per-data-directory)). Each new phase is drawn on
 one status line ("Upgrading pools: <n> left" for the second, followed by the
 first failing pool's name and error, and how many have one, when health
 carries `poolErrors`) — rewritten in place and taken back down before the command that

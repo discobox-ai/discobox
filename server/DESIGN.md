@@ -864,18 +864,38 @@ no metadata. A valid starting health response (HTTP 503 included) preserves the
 readiness allowance. Otherwise a three-second discovery grace yields an
 unreachable-holder error rather than an indefinite wait (ADR 26-11-04-074).
 The CLI passes its observed upgrade handoff in `DISCOBOX_SERVER_HANDOFF`, scoped
-to the endpoint it shut down. This is wait policy, never lock authority.
+to the endpoint it shut down. A holder whose own record says it is stopping
+(below) is waited for too, with no handoff known, up to
+`singletonStoppingAllowance`: its 10s drain, 30s service shutdown, the
+providers' close that follows with no deadline (a libkrun VM stop alone can
+take a minute), and a margin. Past it the holder is reported as stuck. A known
+handoff keeps its five minutes (`health.LockWait`) even when the holder also
+says it is stopping, as it does on every accepted shutdown. A holder with no
+marker that cannot be reached keeps the three-second grace, started again
+when a holder stops saying it is stopping while the lock is still held (a new
+holder not bound yet, or a release between removing the record and
+unlocking). This is wait policy, never lock authority.
 
 Singleton refusal is atomically written to the launcher's private per-launch
 error record, so a systemd-owned child can report its diagnostic directly too.
-The launcher removes its record when startup completes or fails.
+Each pass of a wait is written the same way to the launcher's wait record
+(`endpoint.StartupWaitFileEnv`), which is how the CLI tells a server that cannot
+listen yet from one that never came up (see the CLI's
+[autolaunch](../cli/DESIGN.md)). The launcher creates both before the launch and
+removes them when startup completes or fails; the server never recreates one
+that is gone.
 
 The holder atomically publishes its PID and listen endpoints in private
-`server-holder.json` beside the lock, removing it before normal unlock. This
-advisory record supplies diagnostics only: missing, malformed and stale records
-cannot block a free lock or authorize shutdown. `Run` takes the lock first and
-releases it last, after listener and database cleanup. The kernel releases it
-on process death, including `SIGKILL`.
+`server-holder.json` beside the lock, removing it before normal unlock. `Run`
+republishes it with `stopping` before anything closes its listeners (a
+`/shutdown`, a signal, serve failing), because from then until the lock is
+released (seconds, while a libkrun pool VM powers off) the holder can be
+neither reached nor asked to leave. The record is advisory: missing, malformed
+and stale records cannot block a free lock or authorize shutdown. `stopping`
+is read on every pass of a wait, and counts only while the lock names a
+running holder (`filelock.ReadHolder`) and that is the record's PID, so a
+record left by a holder killed mid-shutdown is not evidence. `Run` takes the
+lock first and releases it last, after listener and database cleanup. The kernel releases it on process death, including `SIGKILL`.
 
 ## Why the Server Stopped
 
