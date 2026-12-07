@@ -21958,8 +21958,8 @@ type Project struct {
 	// How long archived sandboxes are kept before being purged, in seconds. Zero means the server
 	// default.
 	ArchiveRetentionSeconds OptInt64 `json:"archiveRetentionSeconds"`
-	// Whether this project's stopped and failed sandboxes follow their harness config's image. Absent
-	// means the server default, which is automatic.
+	// Whether this project upgrades stopped and failed sandboxes automatically. Absent means the server
+	// default, which is automatic.
 	SandboxUpgradePolicy OptProjectSandboxUpgradePolicy `json:"sandboxUpgradePolicy"`
 	// Stable project ID.
 	ID string `json:"id"`
@@ -22423,8 +22423,8 @@ func (s *ProjectMember) SetUserId(val string) {
 	s.UserId = val
 }
 
-// Whether this project's stopped and failed sandboxes follow their harness config's image. Absent
-// means the server default, which is automatic.
+// Whether this project upgrades stopped and failed sandboxes automatically. Absent means the server
+// default, which is automatic.
 type ProjectSandboxUpgradePolicy string
 
 const (
@@ -37284,10 +37284,9 @@ type UpdateProjectBody struct {
 	// How long this project's archived sandboxes are kept before they are purged, in seconds. Zero
 	// restores the server default, which the project then follows as it changes.
 	ArchiveRetentionSeconds OptInt64 `json:"archiveRetentionSeconds"`
-	// Whether this project's stopped and failed sandboxes are moved onto their harness config's image
-	// when that image changes; a failed one is rebuilt on the new image, which clears its error.
-	// `manual` holds every sandbox on the image it was built with. An empty string restores the server
-	// default, which the project then follows as it changes.
+	// Whether this project upgrades sandboxes automatically. A stopped sandbox upgrades on explicit
+	// start or after its next observed stop following an autonomous wake. A failed sandbox retries when
+	// a target bundle changes. Use `manual` to opt out. An empty string restores the server default.
 	SandboxUpgradePolicy OptUpdateProjectBodySandboxUpgradePolicy `json:"sandboxUpgradePolicy"`
 	// Whether this project has already explained saving a discobox's harness changes. The console sets
 	// it once, the first time it sees a discobox with harness changes to save; clearing it explains
@@ -37355,10 +37354,9 @@ func (s *UpdateProjectBody) SetHarnessChangesExplained(val OptBool) {
 	s.HarnessChangesExplained = val
 }
 
-// Whether this project's stopped and failed sandboxes are moved onto their harness config's image
-// when that image changes; a failed one is rebuilt on the new image, which clears its error.
-// `manual` holds every sandbox on the image it was built with. An empty string restores the server
-// default, which the project then follows as it changes.
+// Whether this project upgrades sandboxes automatically. A stopped sandbox upgrades on explicit
+// start or after its next observed stop following an autonomous wake. A failed sandbox retries when
+// a target bundle changes. Use `manual` to opt out. An empty string restores the server default.
 type UpdateProjectBodySandboxUpgradePolicy string
 
 const (

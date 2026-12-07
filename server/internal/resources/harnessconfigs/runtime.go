@@ -37,8 +37,8 @@ type SandboxRuntime interface {
 	// reconcile in the transaction that changes its routes, so each converges
 	// on them (ADR 26-10-02-924).
 	MarkSecretHoldersDirtyTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB, projectID, secretID string) error
-	// UpgradeHarnessConfigSandboxes moves this config's stopped sandboxes onto
-	// the bundle it now resolves to (ADR 0082). Called wherever this config's
+	// UpgradeHarnessConfigSandboxes flags healthy stopped sandboxes and retries
+	// eligible failures. Called wherever this config's
 	// BundleDigest or ManifestDigest is written to a different value,
 	// through applyResolvedPins.
 	UpgradeHarnessConfigSandboxes(ctx context.Context, projectID, harnessConfigID string) error

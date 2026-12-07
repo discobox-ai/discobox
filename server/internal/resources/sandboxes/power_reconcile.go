@@ -143,7 +143,7 @@ func (r *sandboxPowerReconciler) powerDown(ctx context.Context, sb *model.Sandbo
 		return err
 	}
 	if len(rotated) > 0 || secretState != nil {
-		if err := persistSandboxSecretState(ctx, r.store, sb, rotated); err != nil {
+		if err := r.store.UpdateSandboxSecretState(ctx, sb.ProjectID, sb.ID, rotated); err != nil {
 			return err
 		}
 	}

@@ -133,16 +133,13 @@ before they are purged. Deleting a discobox archives it, so this is how long a
 deleted discobox can still be restored with "discobox admin box unarchive".
 Zero restores the server default.
 
---sandbox-upgrade-policy decides whether this project's *stopped* and *errored*
-discoboxes follow their harness bundle. Under "automatic" (the default), a new
-harness bundle rebuilds them where they rest, so the next start is already on it;
-an errored one is retried on the new bundle, and its error is cleared unless the
-retry fails again. A running discobox is never touched, and nothing is ever
-started. "manual" holds every
-discobox on the image it was built with, and "discobox admin box upgrade" is
-then the only way one moves. Rebuilding a discobox keeps its volumes, sources
-and history, but discards whatever was written to its container filesystem
-outside them -- which is the reason to hold one back.
+--sandbox-upgrade-policy decides whether stopped and errored discoboxes follow
+new bundles. Under "automatic" (the default), a stopped discobox upgrades when
+explicitly started. Traffic can wake it on its existing bundles, with the
+upgrade due at its next observed stop. An errored discobox is retried when a
+bundle changes. Use "manual" to opt out of automatic upgrades. A rebuild keeps
+volumes, sources and history, and discards changes to the container filesystem
+outside the volumes.
 
 --harness-changes-explained=false shows the console's explanation of saving a
 discobox's harness changes again: it is otherwise shown once, the first time the

@@ -4064,7 +4064,7 @@ components:
                     minimum: 0
                     type: integer
                 sandboxUpgradePolicy:
-                    description: Whether this project's stopped and failed sandboxes are moved onto their harness config's image when that image changes; a failed one is rebuilt on the new image, which clears its error. `manual` holds every sandbox on the image it was built with. An empty string restores the server default, which the project then follows as it changes.
+                    description: Whether this project upgrades sandboxes automatically. A stopped sandbox upgrades on explicit start or after its next observed stop following an autonomous wake. A failed sandbox retries when a target bundle changes. Use `manual` to opt out. An empty string restores the server default.
                     enum:
                         - ""
                         - automatic
@@ -4110,7 +4110,7 @@ components:
                     format: int64
                     type: integer
                 sandboxUpgradePolicy:
-                    description: Whether this project's stopped and failed sandboxes follow their harness config's image. Absent means the server default, which is automatic.
+                    description: Whether this project upgrades stopped and failed sandboxes automatically. Absent means the server default, which is automatic.
                     enum:
                         - automatic
                         - manual

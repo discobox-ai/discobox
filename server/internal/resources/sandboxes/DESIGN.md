@@ -626,22 +626,26 @@ in what an unavailable target means — upgrade 409s, because the re-pin is what
 it was asked for; repair proceeds on the pin it has, because the re-pin is a
 rider on a rebuild that is happening anyway.
 
-`UpgradeHarnessConfigSandboxes` is the automatic author of that same upgrade
-(ADR 0082). `resources/harnessconfigs` calls it wherever a harness config's
-`BundleDigest` or its `ManifestDigest` moves, and `UpgradePlatformSandboxes` is the
-same for every project's sandboxes whenever the release's platform reference
-resolves to a new digest (`assets.Service.OnPlatformMoved`, first on every
-start). Each re-pins its present, settled sandboxes — the config's, or for
-the platform every project's — that are `ready` and observed `stopped`, or `failed` and observed `stopped` or
-never observed at all — the eligibility query is
-`Store.ListStoppedSandboxes`, and whether each is actually
-behind is still `SandboxUpgradeTarget`'s answer, never restated in SQL.
-A failed sandbox is included (ADR 0121): the re-pin is intent, so it clears the
-latched error and the reconciler retries the create on the new pins — at most
-once per digest move, since only a pin that differs from the new digest is
-re-pinned. It is the plain upgrade, not a repair: no teardown, no start. A
-sandbox still owed a client push is skipped, because the retry could only park
-it at `awaiting_source` again.
+### Automatic bundle upgrades
+
+`UpgradeHarnessConfigSandboxes` and `UpgradeReleaseSandboxes` handle changes
+to the target digests. `Store.ListStoppedSandboxes` finds the eligible
+settled sandboxes. `SandboxUpgradeTarget` determines whether their pins
+differ from the target. A healthy stopped sandbox gets a stale marker
+without changing its generation or dirtying any reconciler.
+
+An explicit start under the automatic policy uses the authoritative harness
+config and the last resolved release pins to record a re-pin before entering
+the ordinary pending-upgrade wait. Starts on
+use and scheduled wakes can use the delivered pins. A state report that takes a healthy sandbox from live to stopped makes an
+upgrade check due, including for boxes that were running during the digest
+sweep. The sandbox reconcile job checks the current state and project policy
+before admitting that intent. The new generation’s mark drives runtime delivery. If another wake has already been observed, it defers until the next
+stop. Both Docker and machine pools use this policy.
+
+Failed sandboxes observed stopped or never observed retain the immediate
+retry on a digest change (ADR 0121). A sandbox owed a client push is skipped.
+Manual projects do not take automatic re-pins.
 
 `PinUndeliveredSandboxes` runs on every start, each time the platform moves,
 and every ten minutes (`StartPinningUndelivered`), so one that was running
@@ -657,10 +661,8 @@ container while its spec does not move, and it reports its upgrade until it
 stops, is upgraded or repaired. One whose config has no bundle to pin, or whose platform
 cannot be resolved yet, waits for a later pass.
 
-There is no automatic-upgrade code path, only an automatic author of the upgrade
-every sandbox already had: the same `sandboxRepin`, the same
-`recordSandboxIntent`, the same generation bump, so the pool agent cannot tell
-one from a typed `POST .../upgrade`. Delivery is therefore also unchanged — the
+Automatic and typed upgrades share `sandboxRepin` and transactional intent
+admission. The
 re-pin moves the pins the create carries, the pool agent rebuilds a container
 that no longer matches its fingerprint or restarts a delivered one into its
 pins, and because it found that container stopped it leaves it stopped (ADR

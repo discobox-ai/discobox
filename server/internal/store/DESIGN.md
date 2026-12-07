@@ -194,6 +194,12 @@ save silently replays a stale value.
   row it loaded before that call. And `sandboxSkillColumns` (`skill_names`):
   the names of the skills a sandbox was created with, written by the insert
   alone (ADR 26-10-09-395).
+- `UpdateSandbox` omits `pin_refresh`. Digest sweeps mark healthy stopped
+  sandboxes stale, locked state reports make a check due on a live-to-stopped
+  transition, and upgrade admission clears the marker. The additive column
+  defaults to empty for existing rows. Power instruction replies write rotated
+  credentials through `UpdateSandboxSecretState`, which updates only the sealed
+  state and cannot overwrite a concurrent re-pin.
 - A sandbox's create-time skills are a row of `sandbox_skills`, not a column
   of `sandboxes` (ADR 26-12-02-624 §1): SQLite rewrites a whole record that
   changes size, overflow pages included, and a sandbox's row is written many

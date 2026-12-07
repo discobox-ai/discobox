@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/sandbox"
@@ -53,25 +54,96 @@ func storedPin(t *testing.T, st *store.Store, sandboxID string) (bundle, digest 
 	return stored.Bundle, stored.BundleDigest, stored.Generation
 }
 
-// The whole point: a harness bundle that moved carries the sandboxes stopped on
-// it forward, with nobody typing anything (ADR 0082 §1).
-func TestAutomaticUpgradeMovesAStoppedSandbox(t *testing.T) {
-	ctx := context.Background()
+func TestDigestMoveMarksStoppedSandboxWithoutReconcile(t *testing.T) {
+	ctx := t.Context()
 	svc, st := newUpgradeEngineFixture(t)
 	config := bundledConfig(t, st, codexBundle, codexBundleV2)
 	sb := eligibleSandbox(t, st, config.ID, codexBundle, codexBundleV1)
-	before := sb.Generation
 
-	if err := svc.UpgradeHarnessConfigSandboxes(ctx, "project-1", config.ID); err != nil {
-		t.Fatalf("upgrade harness config sandboxes: %v", err)
+	for range 2 {
+		if err := svc.UpgradeHarnessConfigSandboxes(ctx, sb.ProjectID, config.ID); err != nil {
+			t.Fatal(err)
+		}
 	}
+	stored, err := st.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.BundleDigest != codexBundleV1 || stored.Generation != sb.Generation || stored.PinRefresh != model.SandboxPinsStale {
+		t.Fatalf("pin=%s generation=%d refresh=%s", stored.BundleDigest, stored.Generation, stored.PinRefresh)
+	}
+	basis, err := svc.UpgradeBasis(ctx, sb.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if upgrade := services.SandboxUpgrade(stored, basis); upgrade["available"] != true {
+		t.Fatalf("upgrade = %v, want available without rewriting the pins", upgrade)
+	}
+	for _, kind := range []string{SandboxResourceType, SentinelsResourceType, SandboxProxyPolicyResourceType} {
+		dirty, err := svc.engine.ListDirty(ctx, kind)
+		if err != nil || len(dirty) != 0 {
+			t.Fatalf("%s dirty=%v err=%v", kind, dirty, err)
+		}
+	}
+}
 
-	bundle, digest, generation := storedPin(t, st, sb.ID)
-	if bundle != codexBundle || digest != codexBundleV2 {
-		t.Fatalf("pin = %q/%q, want the config's current bundle", bundle, digest)
-	}
-	if generation <= before {
-		t.Fatalf("generation = %d, want a bump past %d: the re-pin is intent like any other", generation, before)
+func TestTrafficWakeDefersRepinUntilObservedStop(t *testing.T) {
+	for name, marked := range map[string]bool{"marked at digest move": true, "missed by digest sweep": false} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			svc, st := newUpgradeEngineFixture(t)
+			config := bundledConfig(t, st, codexBundle, codexBundleV2)
+			sb := eligibleSandbox(t, st, config.ID, codexBundle, codexBundleV1)
+			if marked {
+				if err := svc.UpgradeHarnessConfigSandboxes(ctx, sb.ProjectID, config.ID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			report := func(seq int64, state string) *model.Sandbox {
+				t.Helper()
+				if err := svc.ReportSandboxStates(ctx, store.SandboxStateReportBatch{
+					PoolID: sb.PoolID, BootID: "boot", Sequence: seq, ReportedAt: time.Now(),
+					Reports: []store.SandboxStateReport{{SandboxID: sb.ID, State: state}},
+				}); err != nil {
+					t.Fatal(err)
+				}
+				current, err := st.GetSandbox(ctx, sb.ProjectID, sb.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return current
+			}
+			running := report(1, model.SandboxRuntimeStateRunning)
+			if running.PinRefresh == model.SandboxPinsUpgradeDue || running.BundleDigest != codexBundleV1 {
+				t.Fatalf("traffic wake pin=%s refresh=%s", running.BundleDigest, running.PinRefresh)
+			}
+			stopped := report(2, model.SandboxRuntimeStateStopped)
+			if stopped.PinRefresh != model.SandboxPinsUpgradeDue || stopped.Generation != sb.Generation {
+				t.Fatalf("stop generation=%d refresh=%s", stopped.Generation, stopped.PinRefresh)
+			}
+			provider := &retryRecordingProvider{}
+			r := &sandboxReconcileJob{SandboxReconciler: svc.NewSandboxReconciler(), service: svc}
+			r.provider = provider
+			if _, err := r.Reconcile(ctx, SandboxDirtyID(sb.ProjectID, sb.ID)); err != nil {
+				t.Fatal(err)
+			}
+			if provider.creates != 0 {
+				t.Fatal("the admission pass delivered the upgrade")
+			}
+			if _, err := r.Reconcile(ctx, SandboxDirtyID(sb.ProjectID, sb.ID)); err != nil {
+				t.Fatal(err)
+			}
+			current, err := st.GetSandbox(ctx, sb.ProjectID, sb.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if current.BundleDigest != codexBundleV2 || current.Generation != sb.Generation+1 || current.PinRefresh != "" {
+				t.Fatalf("reconciled pin=%s generation=%d refresh=%s", current.BundleDigest, current.Generation, current.PinRefresh)
+			}
+			if provider.creates != 1 || provider.started {
+				t.Fatalf("creates=%d start requested=%t", provider.creates, provider.started)
+			}
+		})
 	}
 }
 
@@ -213,9 +285,7 @@ func TestAutomaticUpgradeRespectsAManualProject(t *testing.T) {
 	}
 }
 
-// There is no automatic-upgrade code path, only an automatic author of the
-// upgrade every sandbox already had — so the row it writes must be
-// indistinguishable from the one a typed upgrade writes (ADR 0082 §1).
+// A deferred re-pin writes the same spec and generation as a typed upgrade.
 func TestAutomaticUpgradeWritesWhatAnExplicitUpgradeWrites(t *testing.T) {
 	ctx := context.Background()
 	svc, st := newUpgradeEngineFixture(t)
@@ -228,6 +298,14 @@ func TestAutomaticUpgradeWritesWhatAnExplicitUpgradeWrites(t *testing.T) {
 	}
 	if err := svc.UpgradeHarnessConfigSandboxes(ctx, "project-1", config.ID); err != nil {
 		t.Fatalf("upgrade harness config sandboxes: %v", err)
+	}
+
+	automatic, err := st.GetSandbox(ctx, automatic.ProjectID, automatic.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.maybeRepinStoppedSandbox(ctx, automatic, automaticRepinStart); err != nil {
+		t.Fatal(err)
 	}
 
 	typedBundle, typedDigest, typedGeneration := storedPin(t, st, typed.ID)

@@ -16,8 +16,8 @@ import (
 // hosts (ADR 0017 §10).
 //
 // This is the only path that writes a sandbox's RuntimeState, and it writes
-// nothing else: no generation bump, no desired state, no existence state. What
-// the agent saw is not a request.
+// the deferred upgrade marker when a healthy sandbox comes to a stop. It changes
+// neither the generation, desired state, nor existence state.
 //
 // A state change is also an observation the reconciler may care about, so the
 // sandboxes whose state actually moved are marked dirty. The case that matters
@@ -36,6 +36,11 @@ func (s *Service) ReportSandboxStates(ctx context.Context, batch store.SandboxSt
 		}
 		for i := range changed {
 			sandbox := &changed[i].Sandbox
+			if sandbox.PinRefresh == model.SandboxPinsUpgradeDue && sandbox.RuntimeState == model.SandboxRuntimeStateStopped {
+				if err := s.engine.MarkDirtyDriftTx(ctx, txDB, SandboxResourceType, SandboxDirtyID(sandbox.ProjectID, sandbox.ID)); err != nil {
+					return err
+				}
+			}
 			if !cameUp(sandbox) {
 				continue
 			}
@@ -61,6 +66,9 @@ func (s *Service) ReportSandboxStates(ctx context.Context, batch store.SandboxSt
 	for i := range changed {
 		observation := &changed[i]
 		sandbox := &observation.Sandbox
+		if sandbox.PinRefresh == model.SandboxPinsUpgradeDue && sandbox.RuntimeState == model.SandboxRuntimeStateStopped {
+			continue // queued atomically with the observation
+		}
 		if !s.observationNeedsReconcile(sandbox) {
 			continue
 		}
