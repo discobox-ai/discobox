@@ -1,6 +1,6 @@
 # 26-12-02-624 — A sandbox's skills live in their own table, and SQLite reclaims the pages it frees
 
-- **Status**: Proposed (would amend [26-10-09-395](26-10-09-395-a-sandbox-may-be-created-with-skills.md)
+- **Status**: Accepted with #1963 (amends [26-10-09-395](26-10-09-395-a-sandbox-may-be-created-with-skills.md)
   §2: where the server keeps a sandbox's skills, not what they are or how they
   reach the sandbox)
 - **Date**: 2026-12-02
