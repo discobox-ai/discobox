@@ -144,8 +144,9 @@ func (h *startupHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // pools, with 503, while a pool registered before this start has not been
 // brought onto this server's agent and the wait for it has not run out; then
 // ready, with a warning saying how many pools are still upgrading, until none
-// is. It counts them and never names them: this answers anyone, and the log
-// names them (ADR 26-11-14-624 §2).
+// is. It counts them, and names only those with an error, beside that error
+// (ADR 26-12-02-231): this answers anyone, and the log names every pool and
+// what it waits on.
 func (h *startupHandler) servingStatus(ctx context.Context) (int, health.Status) {
 	status := readyStatus()
 	h.mu.Lock()
@@ -160,6 +161,7 @@ func (h *startupHandler) servingStatus(ctx context.Context) (int, health.Status)
 	if status.PoolsUpgrading == 0 {
 		return http.StatusOK, status
 	}
+	status.PoolErrors = upgrades.Errors[:min(len(upgrades.Errors), health.MaxPoolErrors)]
 	if time.Since(readyAt) < wait {
 		status.Status = health.StatusUpgradingPools
 		return http.StatusServiceUnavailable, status

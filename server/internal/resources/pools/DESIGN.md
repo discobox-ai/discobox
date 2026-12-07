@@ -303,9 +303,19 @@ same by), drops out. One on a disabled instance is still waited on.
 Once none is left the watch has cleared for the run. It reads rows and writes
 nothing, resolves no provider, and runs one pass at a time under its own
 bounded context, at most once a second; a probe that cannot wait, or a pass
-that fails, is answered the last answer. Its count is what health serves;
-the names and reasons go to the log when `Begin` fixes them and whenever they
-change.
+that fails, is answered the last answer. Its count is what health serves,
+with each pending pool's last error (`PendingPool.Error`, `lastError`, ADR
+26-12-02-231): the error its latest pass ended with when that was its
+provider not answering (`sandbox.ErrProviderNotReachable`), which
+`Reconcile` hands the watch after every pass (`passEnded`; any other outcome
+clears it), because such a pass fails before it writes the row and records
+no `ErrorMessage`; no other error a pass returns is kept, since health
+answers anyone and such an error can be the store's or a provider build's;
+else, once a reconcile of it has settled this
+run, its `ErrorMessage`; else why its provider kept its box while that keep
+is the latest settle. None while it drains; first line, at most
+`health.MaxPoolErrorBytes`. What every pool waits on goes to the log when `Begin` fixes
+it and whenever it changes.
 
 So a restart's log says where its wait went, the reconciler logs a pass that
 settles, with how long it took (`logSettled`). The drift scan re-checks every

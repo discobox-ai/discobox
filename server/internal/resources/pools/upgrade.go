@@ -9,7 +9,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
+	"github.com/discobox-ai/discobox/pkg/health"
 	"github.com/discobox-ai/discobox/pool-agent/handover"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
@@ -35,6 +37,9 @@ type PendingPool struct {
 	// Draining is a pool whose upgrade waits for its last handover's old
 	// slot to drain (WaitingOn says so too).
 	Draining bool
+	// Error is the pool's last error, its first line, or empty when it has
+	// none (lastError). Health carries it (ADR 26-12-02-231).
+	Error string
 }
 
 // UpgradeWatch answers which pools this server run has not yet brought onto
@@ -86,10 +91,14 @@ type UpgradeWatch struct {
 	// report from a pool agent process (ADR 26-11-15-602 §2), on the clock
 	// StatusReportedAt is stamped with.
 	firstReport map[string]time.Time
-	begun       bool
-	checked     time.Time
-	refreshing  chan struct{}
-	last        []PendingPool
+	// passFailed is, by pool, the first line of the error its latest
+	// reconcile pass ended with when its provider did not answer; a pass that
+	// ends any other way removes it (ADR 26-12-02-231 §1).
+	passFailed map[string]string
+	begun      bool
+	checked    time.Time
+	refreshing chan struct{}
+	last       []PendingPool
 }
 
 type keptBox struct {
@@ -109,6 +118,7 @@ func NewUpgradeWatch(appStore *store.Store, manager *sandbox.ProviderManager) *U
 	return &UpgradeWatch{
 		store: appStore, manager: manager, now: time.Now, kept: map[string]keptBox{},
 		started: map[string]agentStart{}, firstReport: map[string]time.Time{}, draining: map[string]time.Time{},
+		passFailed: map[string]string{},
 	}
 }
 
@@ -158,6 +168,25 @@ func (w *UpgradeWatch) settled(poolID string, settledAt time.Time, kept error) {
 		return
 	}
 	w.kept[poolID] = keptBox{settledAt: settledAt, reason: firstLine(kept.Error())}
+}
+
+// passEnded records how a reconcile pass of the pool ended: err is the error
+// it returned, nil when it returned none (it settled, or asked again later).
+//
+// Only a provider that does not answer (sandbox.ErrProviderNotReachable, as a
+// Docker daemon that is off) is kept, for health to carry. Health answers
+// anyone, and any other error a pass returns before the row can be the
+// store's, or the provider's build with its secrets in hand, which no API
+// gave out before (ADR 26-12-02-231 §1). Every other outcome clears it, so
+// what is kept is always the latest pass's.
+func (w *UpgradeWatch) passEnded(poolID string, err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !errors.Is(err, sandbox.ErrProviderNotReachable) {
+		delete(w.passFailed, poolID)
+		return
+	}
+	w.passFailed[poolID] = firstLine(err.Error())
 }
 
 // drainWaiting records that a reconcile at at found the pool's box would not
@@ -263,6 +292,10 @@ func (w *UpgradeWatch) refresh(ctx context.Context, now time.Time) {
 	for id, at := range w.draining {
 		draining[id] = at
 	}
+	failed := make(map[string]string, len(w.passFailed))
+	for id, reason := range w.passFailed {
+		failed[id] = reason
+	}
 	w.mu.Unlock()
 
 	var pending []PendingPool
@@ -270,7 +303,7 @@ func (w *UpgradeWatch) refresh(ctx context.Context, now time.Time) {
 	var err error
 	for _, id := range ids {
 		var waiting *PendingPool
-		waiting, err = w.waitingOn(ctx, id, kept[id], started[id], firsts[id], draining[id], now)
+		waiting, err = w.waitingOn(ctx, id, kept[id], started[id], firsts[id], draining[id], failed[id], now)
 		if err != nil {
 			break
 		}
@@ -305,7 +338,7 @@ func (w *UpgradeWatch) refresh(ctx context.Context, now time.Time) {
 
 // waitingOn is what one watched pool is still waiting on, or nil once it is
 // upgraded or no longer watched.
-func (w *UpgradeWatch) waitingOn(ctx context.Context, id string, kept keptBox, started agentStart, first, drainAt time.Time, now time.Time) (*PendingPool, error) {
+func (w *UpgradeWatch) waitingOn(ctx context.Context, id string, kept keptBox, started agentStart, first, drainAt time.Time, failed string, now time.Time) (*PendingPool, error) {
 	pool, err := w.store.GetPoolByID(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, nil
@@ -323,17 +356,54 @@ func (w *UpgradeWatch) waitingOn(ctx context.Context, id string, kept keptBox, s
 	if provider == nil {
 		return nil, nil
 	}
-	if drainingNow(pool, drainAt, now) {
-		return &PendingPool{ID: pool.ID, Name: pool.Name, WaitingOn: waitingForDrain, Draining: true}, nil
+	waiting := &PendingPool{ID: pool.ID, Name: pool.Name}
+	switch {
+	case drainingNow(pool, drainAt, now):
+		// Held back on purpose, not failing: no error, whatever the row
+		// last recorded.
+		waiting.WaitingOn, waiting.Draining = waitingForDrain, true
+	case drainStuck(pool, drainAt, now):
+		waiting.WaitingOn, waiting.Error = drainOutlasted, lastError(pool, kept, failed)
+	default:
+		waiting.WaitingOn = upgradeWaitingOn(pool, kept, started, first, now)
+		if waiting.WaitingOn == "" {
+			return nil, nil
+		}
+		waiting.Error = lastError(pool, kept, failed)
 	}
-	if drainStuck(pool, drainAt, now) {
-		return &PendingPool{ID: pool.ID, Name: pool.Name, WaitingOn: drainOutlasted}, nil
+	return waiting, nil
+}
+
+// lastError is a waited-on pool's last error (ADR 26-12-02-231 §1): the error
+// its latest reconcile pass in this run ended with because its provider did
+// not answer (failed), which that pass, failing before it writes the row,
+// records nowhere else; failing that, its recorded ErrorMessage, a failed reconcile
+// or an offline verdict; failing that, why its provider kept the box it last
+// provisioned, while that keep is the latest settle. The row's ErrorMessage
+// counts only once a reconcile of the pool has settled in this run: until
+// then it is an earlier run's, whose cause may be gone. Empty when it has
+// none of these: it waits on something that is not an error.
+func lastError(pool *model.Pool, kept keptBox, failed string) string {
+	if failed != "" {
+		return failed
 	}
-	reason := upgradeWaitingOn(pool, kept, started, first, now)
-	if reason == "" {
-		return nil, nil
+	if !reconciledThisRun(pool) {
+		return ""
 	}
-	return &PendingPool{ID: pool.ID, Name: pool.Name, WaitingOn: reason}, nil
+	if pool.ErrorMessage != nil && strings.TrimSpace(*pool.ErrorMessage) != "" {
+		return firstLine(*pool.ErrorMessage)
+	}
+	if boxKept(pool, kept) {
+		return kept.reason
+	}
+	return ""
+}
+
+// boxKept is whether the latest settle of pool kept its previous box.
+// kept is the reconcile's own clock; the row's copy of it may be truncated by
+// the database, never later.
+func boxKept(pool *model.Pool, kept keptBox) bool {
+	return kept.reason != "" && pool.ReconciledAt != nil && !pool.ReconciledAt.After(kept.settledAt)
 }
 
 const waitingForReconcile = "waiting for its reconcile"
@@ -378,9 +448,7 @@ func upgradeWaitingOn(pool *model.Pool, kept keptBox, started agentStart, first 
 		return "its reconcile failed: " + firstLine(*pool.ErrorMessage)
 	case pool.ObservedGeneration < pool.Generation:
 		return waitingForReconcile
-	// The record is the reconcile's own clock; the row's copy of it may be
-	// truncated by the database, never later.
-	case kept.reason != "" && !pool.ReconciledAt.After(kept.settledAt):
+	case boxKept(pool, kept):
 		return "keeping its previous agent: " + kept.reason
 	case !agentReported(pool, started, first):
 		return "waiting for its agent to report"
@@ -450,14 +518,21 @@ func describePending(pending []PendingPool) string {
 	return strings.Join(parts, "; ")
 }
 
+// firstLine is text's first line, at most health.MaxPoolErrorBytes with the
+// ellipsis that marks a cut, which falls on a rune boundary: health carries
+// it, so it stays valid UTF-8.
 func firstLine(text string) string {
+	const ellipsis = "…"
 	text = strings.TrimSpace(text)
 	if i := strings.IndexAny(text, "\r\n"); i >= 0 {
 		text = text[:i]
 	}
-	const limit = 200
-	if len(text) > limit {
-		text = text[:limit] + "…"
+	if len(text) > health.MaxPoolErrorBytes {
+		cut := health.MaxPoolErrorBytes - len(ellipsis)
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		text = text[:cut] + ellipsis
 	}
 	return text
 }

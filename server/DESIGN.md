@@ -813,8 +813,10 @@ Handing over is not yet being ready. There are three states
 | `upgrading_pools` | every route serves | `503` | a pool registered before this start has not yet been brought onto this server's agent; `poolsUpgrading` counts them |
 | `ready` | every route serves | `200` | the router is serving and every such pool is upgraded — or `health.PoolUpgradeWait` (5m) ran out, and `poolsUpgrading` and a warning count those still upgrading until none is; a pool held back while its last handover drains (`sandbox.ErrPoolSlotDraining`) gets a warning of its own, apart from one stuck |
 
-`/healthz` answers anyone, before authentication, so it counts pools and never
-names them; the log names each and what it waits on.
+`/healthz` answers anyone, before authentication. It counts every pool, and
+names only those with an error, beside that error in `poolErrors` (at most
+`health.MaxPoolErrors`, by name), while it counts them (ADR 26-12-02-231);
+the log names each pool and what it waits on.
 
 `startupHandler` answers every route itself until handover, and `/healthz`
 after it, from `pools.UpgradeWatch` (ADR 26-11-14-624; see

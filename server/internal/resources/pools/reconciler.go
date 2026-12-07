@@ -183,6 +183,16 @@ func (r *PoolReconciler) Reconcile(ctx context.Context, id string) (reconcile.Re
 	if errors.Is(err, reconcile.ErrSuperseded) {
 		return reconcile.Result{}, nil
 	}
+	// The upgrade watch hears how every pass ended, not only those that
+	// settle: a pass that fails before it writes the pool's row (its
+	// provider does not answer, as a Docker daemon that is off) records no
+	// ErrorMessage, and is still why the pool is not upgraded. The watch
+	// keeps only that kind (ADR 26-12-02-231 §1).
+	if r.pools != nil {
+		if _, poolID, splitErr := splitPoolDirtyID(id); splitErr == nil {
+			r.pools.Upgrades().passEnded(poolID, err)
+		}
+	}
 	return result, err
 }
 
