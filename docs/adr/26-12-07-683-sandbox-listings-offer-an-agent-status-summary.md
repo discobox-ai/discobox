@@ -49,7 +49,7 @@ source and primary session selection as the full-response readers.
 | --- | --- |
 | `ports` | Reported port number, protocol, service ID and service name for the listening-port display. |
 | `terminalTitle` | Primary terminal window title, when reported. |
-| `program` | Primary program state, kind, app, title and message. Present only while the sandbox is running and has a recognized state. |
+| `program` | Primary program state, kind, app, title, message and reported progress, when present. Present only while the sandbox is running and has a recognized state. |
 | `harnessConfigCandidate` | Candidate configuration ID, subject to the same current-harness normalization as the full view. |
 | `git` | Primary source branch, head commit, clean flag, observation time, uninitialized submodule count and optional diff file, added and deleted counts. Select by the configured primary source slug. Omit Git state for a missing or failed observation and omit the diff for an unknown baseline. |
 
