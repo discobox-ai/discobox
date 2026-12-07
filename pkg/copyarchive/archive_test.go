@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -168,14 +170,37 @@ func TestSymlinksLeavingTheTreeCopyAsSymlinks(t *testing.T) {
 	if bytes.Contains(archive.Bytes(), []byte("outside-sentinel-content")) {
 		t.Fatal("export read the sentinel")
 	}
+	// The unprivileged Windows API used to make the fixture can be allowed
+	// even when the account lacks permission to create a rooted reparse point.
+	// Probe the standard library's rooted operation so a regression in our
+	// writer cannot turn into a skipped test on a capable receiver.
+	rootedLinksAvailable := true
+	if runtime.GOOS == "windows" {
+		probe, err := os.OpenRoot(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer probe.Close()
+		if err := probe.Symlink("missing", "probe"); err != nil {
+			if !platformLinkUnsupported(err) {
+				t.Fatalf("probe for rooted symlink support: %v", err)
+			}
+			rootedLinksAvailable = false
+			t.Logf("rooted symlinks unavailable: %v", err)
+		}
+	}
 	for range 2 {
-		if err := Import(t.Context(), bytes.NewReader(archive.Bytes()), dest, false, nil); err != nil {
+		var skipped []string
+		if err := Import(t.Context(), bytes.NewReader(archive.Bytes()), dest, false, func(name string) { skipped = append(skipped, name) }); err != nil {
 			t.Fatalf("import: %v", err)
 		}
 		for name, target := range links {
 			got, err := os.Readlink(filepath.Join(dest, name))
+			if !rootedLinksAvailable && os.IsNotExist(err) && slices.Contains(skipped, name) {
+				continue
+			}
 			if err != nil || filepath.ToSlash(got) != filepath.ToSlash(target) {
-				t.Errorf("%s: link %q, %v; want link to %q", name, got, err, target)
+				t.Errorf("%s: link %q, %v; want link to %q (reported skips: %q)", name, got, err, target, skipped)
 			}
 		}
 	}

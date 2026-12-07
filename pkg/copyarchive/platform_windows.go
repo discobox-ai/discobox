@@ -118,6 +118,12 @@ func makeSymlink(root *os.Root, target, name, kind string) error {
 	if kind != "directory" && kind != "file" {
 		return windows.ERROR_NOT_SUPPORTED
 	}
+	return withSymlinkPrivilege(func() error {
+		return createRootedSymlink(root, target, name, kind == "directory")
+	})
+}
+
+func createRootedSymlink(root *os.Root, target, name string, directory bool) error {
 	dir, err := root.Open(".")
 	if err != nil {
 		return err
@@ -128,8 +134,8 @@ func makeSymlink(root *os.Root, target, name, kind string) error {
 		return err
 	}
 	var handle windows.Handle
-	options := uint32(windows.FILE_OPEN_REPARSE_POINT | windows.FILE_SYNCHRONOUS_IO_NONALERT)
-	if kind == "directory" {
+	options := uint32(windows.FILE_OPEN_REPARSE_POINT | windows.FILE_OPEN_FOR_BACKUP_INTENT | windows.FILE_SYNCHRONOUS_IO_NONALERT)
+	if directory {
 		options |= windows.FILE_DIRECTORY_FILE
 	} else {
 		options |= windows.FILE_NON_DIRECTORY_FILE
@@ -153,9 +159,7 @@ func makeSymlink(root *os.Root, target, name, kind string) error {
 		binary.LittleEndian.PutUint16(buffer[namesOffset+i*2:], unit)
 	}
 	var returned uint32
-	if err := withSymlinkPrivilege(func() error {
-		return windows.DeviceIoControl(handle, windows.FSCTL_SET_REPARSE_POINT, &buffer[0], uint32(len(buffer)), nil, 0, &returned, nil)
-	}); err != nil {
+	if err := windows.DeviceIoControl(handle, windows.FSCTL_SET_REPARSE_POINT, &buffer[0], uint32(len(buffer)), nil, 0, &returned, nil); err != nil {
 		const fileDispositionInformation = 13
 		deleteFile := byte(1)
 		_ = windows.NtSetInformationFile(handle, &windows.IO_STATUS_BLOCK{}, &deleteFile, 1, fileDispositionInformation)
