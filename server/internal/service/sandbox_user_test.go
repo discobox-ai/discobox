@@ -77,7 +77,7 @@ func declareDefaultPoolPlatform(t *testing.T, st *store.Store, projectID string,
 	if err != nil {
 		t.Fatalf("get project: %v", err)
 	}
-	if _, _, err := st.UpdatePoolStatus(ctx, project.DefaultPoolID, hosts, kind, store.AgentDeclarations{}, true, true, false, 1, 1, 1, nil); err != nil {
+	if _, _, err := st.UpdatePoolStatus(ctx, project.DefaultPoolID, hosts, kind, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
 		t.Fatalf("declare pool platform: %v", err)
 	}
 }

@@ -63,7 +63,7 @@ func TestSandboxReconcileExecutorDelegatesToProvider(t *testing.T) {
 	sourceURL := mustParseURL(t, "https://example.com/repo.git")
 	poolID := createPoolForInstance(ctx, t, svc, projectID, providerInstance.ID)
 	// Declared as its agent would: a create naming no user waits for it.
-	if _, _, err := st.UpdatePoolStatus(ctx, poolID, platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, false, 1, 1, 1, nil); err != nil {
+	if _, _, err := st.UpdatePoolStatus(ctx, poolID, platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
 		t.Fatal(err)
 	}
 	sb, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{
