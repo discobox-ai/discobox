@@ -1,6 +1,6 @@
 # 26-12-02-430 — A machine stop or removal whose driver outlives its request is abandoned, and lets go of the power lock
 
-- **Status**: Proposed
+- **Status**: Accepted with #2000
 - **Date**: 2026-12-02
 - **Issue**: [#1944](https://github.com/discobox-ai/discobox/issues/1944)
 - **Relates to**: [26-11-24-783](26-11-24-783-a-teardown-the-pool-does-not-answer-in-time-is-not-answered-and-frees-its-reconcile.md)
