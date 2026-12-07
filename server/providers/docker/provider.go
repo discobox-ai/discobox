@@ -112,11 +112,10 @@ func daemonIsLocal(daemonHost string) bool {
 	return dockerworker.DaemonLocalityForHost(daemonHost) == dockerworker.DaemonOnThisMachine
 }
 
-// engineConfig maps the docker provider configuration to the shared engine
-// configuration, deriving how the pool agent reaches the control plane when the
-// instance does not name it.
-func engineConfig(cfg Config, listenEndpoints []string, daemonHost string, serverDefaults dockerworker.ServerDefaults) (dockerworker.Config, error) {
-	engineCfg := dockerworker.Config{
+// poolEngineConfig is shared by serving and offline teardown so both
+// engines agree on daemon lifetime, image selection and storage layout.
+func poolEngineConfig(cfg Config, serverDefaults dockerworker.ServerDefaults) dockerworker.Config {
+	return dockerworker.Config{
 		ControlPlaneURL:     strings.TrimSpace(cfg.ControlPlaneURL),
 		SandboxBaseImage:    dockerworker.EffectiveSandboxBaseImage(cfg.SandboxBaseImage, serverDefaults),
 		ImageRetention:      serverDefaults.ImageRetention,
@@ -132,6 +131,13 @@ func engineConfig(cfg Config, listenEndpoints []string, daemonHost string, serve
 		AuditSpoolBudget:    cfg.AuditSpoolBudget,
 		SandboxIdleTimeout:  cfg.SandboxIdleTimeout.Value(),
 	}
+}
+
+// engineConfig maps the docker provider configuration to the shared engine
+// configuration, deriving how the pool agent reaches the control plane when the
+// instance does not name it.
+func engineConfig(cfg Config, listenEndpoints []string, daemonHost string, serverDefaults dockerworker.ServerDefaults) (dockerworker.Config, error) {
+	engineCfg := poolEngineConfig(cfg, serverDefaults)
 	if engineCfg.ControlPlaneURL == "" {
 		reach, err := resolveControlPlaneReach(listenEndpoints, daemonHost)
 		if err != nil {

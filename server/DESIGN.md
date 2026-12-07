@@ -1217,6 +1217,23 @@ Add lower-level `DESIGN.md` files next to packages when a package gains its own
 architecture rules. Keep this module-level doc focused on server boundaries and
 cross-package flow.
 
+## Offline uninstall teardown
+
+`discobox-server teardown --dry-run` loads the normal server configuration
+and reads the local SQLite database in a read-only transaction. The inventory
+identifies Docker pools by their project, pool, provider and daemon. It also
+identifies local VM and remote pools. Planning takes no server lock and
+contacts no Docker daemon.
+
+When applying the confirmed inventory from stdin, `teardown` takes the same
+data-directory lock as the server without asking an incumbent to stop. It
+refuses an inventory that has changed and calls the Docker provider's
+[pool removal path](providers/DESIGN.md#pool-runtime-lifecycle). It serves no
+requests, runs no migrations or reconcilers, and changes no database rows.
+It reports a daemon that cannot be reached separately from cleanup failures.
+The CLI owns the subsequent file deletion.
+See [ADR 26-12-02-918](../docs/adr/26-12-02-918-uninstall-has-the-staged-server-remove-its-pools-on-a-shared-docker-daemon.md).
+
 ## First-start provider warnings
 
 Default-provider seeding reports a fallback through `AppOptions.StartupWarning`.

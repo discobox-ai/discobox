@@ -6,6 +6,7 @@ import (
 	"os"
 	"slices"
 
+	"github.com/discobox-ai/discobox/pkg/teardown"
 	"github.com/discobox-ai/discobox/pkg/version"
 	"github.com/discobox-ai/discobox/server"
 )
@@ -17,6 +18,10 @@ func main() {
 	// starts it (ADR 0099), so "what is this binary" has to be a question a
 	// staged file can be asked.
 	if len(os.Args) > 1 && slices.Contains([]string{"--version", "-version", "-v"}, os.Args[1]) {
+		if len(os.Args) == 3 && os.Args[2] == "--capabilities" {
+			fmt.Println(teardown.Capability)
+			return
+		}
 		fmt.Println(version.String())
 		return
 	}
@@ -47,6 +52,18 @@ func main() {
 
 	ctx, stop := server.ShutdownOnSignal(context.Background())
 	defer stop()
+	if len(os.Args) > 1 && os.Args[1] == "teardown" {
+		dryRun := len(os.Args) == 3 && os.Args[2] == "--dry-run"
+		if len(os.Args) != 2 && !dryRun {
+			fmt.Fprintln(os.Stderr, "usage: discobox-server teardown [--dry-run]")
+			os.Exit(1)
+		}
+		if err := server.Teardown(ctx, dryRun, os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := server.Run(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

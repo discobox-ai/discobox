@@ -1,12 +1,9 @@
 package server
 
 import (
-	"fmt"
 	"runtime"
 	"strings"
 
-	"github.com/discobox-ai/discobox/pkg/endpoint"
-	"github.com/discobox-ai/discobox/server/internal/config"
 	"github.com/discobox-ai/discobox/server/providers"
 	"github.com/discobox-ai/discobox/server/providers/dockerworker"
 )
@@ -22,10 +19,9 @@ import (
 // named. Local tags are left out: they exist on no registry, and a development
 // server's images are on its daemon already.
 func Images() ([]string, error) {
-	endpoint.LoadServerEnvFile()
-	cfg, err := config.Load()
+	cfg, err := loadConfig()
 	if err != nil {
-		return nil, fmt.Errorf("load config: %w", err)
+		return nil, err
 	}
 	if cfg.Release != nil {
 		return cfg.Release.Images.References(runtime.GOOS, runtime.GOARCH), nil
