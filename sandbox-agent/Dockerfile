@@ -171,6 +171,7 @@ COPY pkg/tarsums ./pkg/tarsums
 COPY pkg/tools ./pkg/tools
 COPY pkg/vsock ./pkg/vsock
 COPY pkg/wire ./pkg/wire
+COPY pkg/wskeepalive ./pkg/wskeepalive
 COPY pkg/wstunnel ./pkg/wstunnel
 COPY sandbox-agent ./sandbox-agent
 
@@ -272,6 +273,7 @@ COPY pkg/teardown ./pkg/teardown
 COPY pkg/migratedatabase ./pkg/migratedatabase
 COPY pkg/tools ./pkg/tools
 COPY pkg/version ./pkg/version
+COPY pkg/wskeepalive ./pkg/wskeepalive
 COPY pkg/wsrecord ./pkg/wsrecord
 COPY termpane ./termpane
 COPY cli ./cli
