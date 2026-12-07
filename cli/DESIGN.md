@@ -1953,17 +1953,21 @@ session, `pkg/execstream/client`.
   re-declares a frame constant: the compiler cannot catch a mirror that has
   drifted, and a corrupted stream is the first symptom.
   See [ADR 0008](../docs/adr/0008-attach-stream-packages.md).
-- An exec attach's websocket keepalive (`websocketAttachFrames.keepalive`)
-  calls the server dead only when its pong is overdue while a read is waiting
-  on the socket. The websocket reads pongs only inside a read, and the
-  session's one reader stops while it writes output to a consumer that has
-  paused (`| less`, a slow disk), so a pong missed then is unread, not
-  missing, and the CLI does not end the attach for it. It does not yet
-  account for its own input writes: stdin backed up behind a command that is
-  not reading holds the websocket's writer, behind which its pong, and its
-  ping, fail after five seconds (#1680). The sandbox agent's end of the
-  socket accounts for both directions, see
-  [`sandbox-agent`](../sandbox-agent/DESIGN.md) `shimproxy`.
+- An exec attach's websocket runs `pkg/wskeepalive`'s keepalive, the same
+  one the sandbox agent's end runs (`shimproxy`): `websocketAttachFrames`
+  marks its reads and input writes on the dial's `Watch`, the dial answers
+  pings through `Watch.AnswerPing`, and the server is called dead only for a
+  ping that failed or went unanswered while the attach was idle the whole
+  time, a read waiting and no input write pending, begun or ended. A consumer
+  that paused (`| less`) stops the reads, so a pong missed then is unread;
+  stdin backed up behind a command not reading it holds the websocket's one
+  writer, so no ping, pong or timing `Probe` is sent behind it (`Probe`
+  returns `execstream.ErrProbeSkipped`). The cost: a server that vanishes
+  while the attach is backed up is not found by the keepalive. Behind a
+  blocked input write, TCP's retransmission timeout fails the write, many
+  minutes on Linux defaults, and only then does a resumable attach reconnect;
+  behind a paused consumer, it is found once the consumer reads again. The
+  30s/10s constants bound detection only for an idle attach.
 - Everything the session does to this machine goes through `client.Console`:
   raw mode, terminal size, signal delivery, stopping and resuming, and putting
   the display back. The real one is `client.OSConsole`; it is the seam that lets

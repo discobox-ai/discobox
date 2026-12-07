@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"text/tabwriter"
 	"time"
 
@@ -21,6 +20,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/execstream/client"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
 	"github.com/discobox-ai/discobox/pkg/execstream/resume"
+	"github.com/discobox-ai/discobox/pkg/wskeepalive"
 
 	"github.com/coder/websocket"
 	"github.com/spf13/cobra"
@@ -647,8 +647,13 @@ func (a *App) openSandboxExecAttach(ctx context.Context, projectID, sandboxID, e
 	if replay {
 		u.RawQuery = "replay=true"
 	}
+	// The attach answers no ping while an input write is pending: the write
+	// holds the websocket's one writer behind a command not reading its
+	// stdin, and a pong that cannot take it within five seconds fails the read.
+	watch := wskeepalive.NewWatch()
 	conn, resp, err := websocket.Dial(ctx, u.String(), &websocket.DialOptions{
-		HTTPClient: httpClient,
+		HTTPClient:     httpClient,
+		OnPingReceived: watch.AnswerPing,
 	})
 	if err != nil {
 		if resp != nil && resp.Body != nil {
@@ -667,9 +672,9 @@ func (a *App) openSandboxExecAttach(ctx context.Context, projectID, sandboxID, e
 		}
 		return nil, fmt.Errorf("attach exec: %w", err)
 	}
-	frames := newWebsocketAttachFrames(ctx, conn)
+	frames := newWebsocketAttachFrames(ctx, conn, watch)
 	go func() {
-		if err := frames.keepalive(ctx, attachPingInterval, attachPingTimeout); err != nil {
+		if err := watch.Keepalive(ctx, conn, attachPingInterval, attachPingTimeout); err != nil {
 			// The server side is gone; close the conn so the attach session's
 			// blocked reads and writes unblock instead of hanging forever.
 			_ = frames.Close()
@@ -1299,72 +1304,44 @@ func (c *directAttachFrames) WriteFrame(typ byte, payload []byte) error {
 func (c *directAttachFrames) Close() error { return c.conn.Close() }
 
 // websocketAttachFrames adds the websocket's native control ping/pong to the
-// framed stream. The resumable library consumes this optional capability for
-// timing events without putting diagnostic bytes into the terminal protocol.
+// framed stream, marking its reads and input writes on the keepalive's watch
+// (see pkg/wskeepalive). The resumable library consumes Probe for timing
+// events without putting diagnostic bytes into the terminal protocol.
 type websocketAttachFrames struct {
 	*directAttachFrames
 	socket *websocket.Conn
-	// readingSince is when the ReadFrame now waiting on the socket began, in
-	// Unix nanoseconds, and zero while none is: the session is delivering the
-	// last frame to its stdout or stderr. The websocket reads a pong only
-	// inside a read, so a pong is overdue only while a read is waiting.
-	readingSince atomic.Int64
+	watch  *wskeepalive.Watch
 }
 
-func newWebsocketAttachFrames(ctx context.Context, socket *websocket.Conn) *websocketAttachFrames {
+// newWebsocketAttachFrames frames socket, whose dial was given
+// watch.AnswerPing as its OnPingReceived.
+func newWebsocketAttachFrames(ctx context.Context, socket *websocket.Conn, watch *wskeepalive.Watch) *websocketAttachFrames {
 	return &websocketAttachFrames{
 		directAttachFrames: &directAttachFrames{conn: websocket.NetConn(ctx, socket, websocket.MessageBinary)},
 		socket:             socket,
+		watch:              watch,
 	}
 }
 
 func (c *websocketAttachFrames) ReadFrame() (frame.Frame, error) {
-	c.readingSince.Store(time.Now().UnixNano())
-	defer c.readingSince.Store(0)
+	c.watch.ReadStarted()
+	defer c.watch.ReadEnded()
 	return c.directAttachFrames.ReadFrame()
 }
 
+func (c *websocketAttachFrames) WriteFrame(typ byte, payload []byte) error {
+	c.watch.WriteStarted()
+	defer c.watch.WriteEnded()
+	return c.directAttachFrames.WriteFrame(typ, payload)
+}
+
+// Probe sends no ping while an input write is pending: the write holds the
+// websocket's one writer behind a command not reading its stdin, so the ping
+// could only fail, and one that took the writer and stalled past its context
+// would close the connection.
 func (c *websocketAttachFrames) Probe(ctx context.Context) error {
-	return c.socket.Ping(ctx)
-}
-
-// keepalive pings the server every interval until ctx is canceled, and
-// returns an error when the server is gone: a ping failed outright, or its
-// pong did not come within timeout while a read was waiting on the socket the
-// whole time. A pong that did not come while the session was writing output
-// to a consumer that paused (`| less`, a slow disk) is not read yet rather
-// than missing, so it holds the attach back instead of ending it; the next
-// ping, once a read is waiting, still finds a dead server.
-func (c *websocketAttachFrames) keepalive(ctx context.Context, interval, timeout time.Duration) error {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
-			sent := time.Now().UnixNano()
-			pingCtx, cancel := context.WithTimeout(ctx, timeout)
-			err := c.socket.Ping(pingCtx)
-			timedOut := pingCtx.Err() != nil
-			cancel()
-			if err == nil {
-				continue
-			}
-			if ctx.Err() != nil {
-				return nil
-			}
-			if timedOut && !c.readWaitingSince(sent) {
-				continue
-			}
-			return err
-		}
+	if c.watch.Writing() {
+		return execstream.ErrProbeSkipped
 	}
-}
-
-// readWaitingSince reports whether a read has been waiting on the socket
-// since at least t (Unix nanoseconds).
-func (c *websocketAttachFrames) readWaitingSince(t int64) bool {
-	since := c.readingSince.Load()
-	return since != 0 && since <= t
+	return c.socket.Ping(ctx)
 }
