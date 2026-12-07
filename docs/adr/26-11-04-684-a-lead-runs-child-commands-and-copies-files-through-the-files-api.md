@@ -1,6 +1,6 @@
 # 26-11-04-684 — A lead runs child commands and copies files through the files API
 
-- **Status**: Accepted (supersedes 0140 §4's refusal and deferral of execs for a child; 26-10-01-397 §1's refusal of waiting acquire and §2's exclusion of create, start, delete and attach; extends 26-11-03-970 §§2–3's unchanged route set and adoption disclosure; supersedes 26-10-22-499 §4's keeping of cp on scp/SFTP and its Trees deferral)
+- **Status**: Accepted (partly superseded by [26-11-24-116](26-11-24-116-a-recursive-copy-carries-links-as-links.md) for recursive copy links and special files) (supersedes 0140 §4's refusal and deferral of execs for a child; 26-10-01-397 §1's refusal of waiting acquire and §2's exclusion of create, start, delete and attach; extends 26-11-03-970 §§2–3's unchanged route set and adoption disclosure; supersedes 26-10-22-499 §4's keeping of cp on scp/SFTP and its Trees deferral)
 - **Date**: 2026-11-04
 - Accepted by the owner by merging #613, 2026-11-05
 - **Issue**: [#609](https://github.com/discobox-ai/discobox/issues/609)
