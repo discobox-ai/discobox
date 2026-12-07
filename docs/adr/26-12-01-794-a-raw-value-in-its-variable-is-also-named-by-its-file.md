@@ -1,6 +1,6 @@
 # 26-12-01-794 — A raw value in its variable is also named by its file
 
-- **Status**: Proposed
+- **Status**: Accepted with #1982
 - **Date**: 2026-12-01
 - **Amends**:
   [26-10-27-840](26-10-27-840-a-binding-may-hand-over-the-raw-value-held-in-memory-and-watched-for-at-the-proxy.md)
