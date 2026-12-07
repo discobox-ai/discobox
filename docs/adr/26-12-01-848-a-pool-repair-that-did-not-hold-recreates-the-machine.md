@@ -1,10 +1,6 @@
 # 26-12-01-848 — A pool repair that did not hold recreates the machine
 
-- **Status**: Proposed (would settle two Deferred items of
-  [26-12-01-798](26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md):
-  recreating the machine after a repair that didn't hold, and errors that
-  name a read-only or failing filesystem; its third, a typed "guest not running" error,
-  stays deferred)
+- **Status**: Accepted with #1902
 - **Date**: 2026-12-01
 - **Issue**: [#1878](https://github.com/discobox-ai/discobox/issues/1878)
 - **Relates to**: [26-12-01-798](26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md)
