@@ -43,10 +43,10 @@ func TestShimArgsRoundTrip(t *testing.T) {
 		Rows:           40,
 		Cols:           120,
 	}
-	// The environment is not on the command line: the shim reads it from the
-	// runtime record the Manager writes before every start.
+	// The environment and the commands are not on the command line: the shim
+	// reads them from the runtime record the Manager writes before every start.
 	env := map[string]string{"A": "1"}
-	if err := writeRuntime(req.RuntimePath, Exec{ID: req.ID, Env: env}); err != nil {
+	if err := writeRuntime(req.RuntimePath, Exec{ID: req.ID, Command: req.Command, StartupCommand: req.StartupCommand, Env: env}); err != nil {
 		t.Fatal(err)
 	}
 	argv, err := shimArgv("/bin/agent", req)
@@ -56,8 +56,10 @@ func TestShimArgsRoundTrip(t *testing.T) {
 	if argv[0] != "/bin/agent" || argv[1] != "exec-shim" {
 		t.Fatalf("argv = %v, want this binary as the exec shim", argv[:2])
 	}
-	if slices.Contains(argv, "--env") {
-		t.Fatalf("argv = %v, carries the environment", argv)
+	for _, flag := range []string{"--env", "--command", "--startup-command"} {
+		if slices.Contains(argv, flag) {
+			t.Fatalf("argv = %v, carries %s", argv, flag)
+		}
 	}
 	parsed, err := ParseShimArgs(append(argv[2:], "--lifetime", "3"))
 	if err != nil {
@@ -97,14 +99,19 @@ func TestShimArgsRoundTrip(t *testing.T) {
 	}
 }
 
+// A runtime record with no command gives the shim nothing to run.
 func TestShimArgsRequireACommand(t *testing.T) {
-	if _, err := ParseShimArgs([]string{"--exec-id", "ex_1"}); err == nil {
+	runtimePath := filepath.Join(t.TempDir(), "ex_1.json")
+	if err := writeRuntime(runtimePath, Exec{ID: "ex_1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseShimArgs([]string{"--exec-id", "ex_1", "--runtime", runtimePath}); err == nil {
 		t.Fatal("a shim with no command parsed")
 	}
 }
 
-// A shim whose runtime record is gone has no environment to give its command,
-// and refuses to start rather than run without one.
+// A shim whose runtime record is gone has no command and no environment to
+// give it, and refuses to start rather than run without them.
 func TestShimArgsRequireTheRuntimeRecord(t *testing.T) {
 	req := StartRequest{ID: "ex_1", Unit: "discobox-exec-ex_1", Command: []string{"true"}, RuntimePath: filepath.Join(t.TempDir(), "ex_1.json")}
 	argv, err := shimArgv("/bin/agent", req)
