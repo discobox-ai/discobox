@@ -1,11 +1,12 @@
 # 26-12-02-231 — Health carries the last error of each pool it waits on
 
-- **Status**: Proposed (would supersede [26-11-14-624](26-11-14-624-after-an-upgrade-the-server-is-not-ready-until-its-pools-are.md)
+- **Status**: Accepted (supersedes [26-11-14-624](26-11-14-624-after-an-upgrade-the-server-is-not-ready-until-its-pools-are.md)
   §2's "counts the pools and never names them" and its rejected alternative
-  "Name the pools, and why each waits, in the health answer": `/healthz` would
-  also carry, for each waited-on pool that has one, its name and its last
-  error; the states, their codes, the count and the five-minute bound stay)
+  "Name the pools, and why each waits, in the health answer": `/healthz` also
+  carries, for each waited-on pool that has one, its name and its last error;
+  the states, their codes, the count and the five-minute bound stay)
 - **Date**: 2026-12-02
+  Accepted by the owner by merging #1951, 2026-12-07.
 - **Issue**: [#1822](https://github.com/discobox-ai/discobox/issues/1822); split from [#1797](https://github.com/discobox-ai/discobox/issues/1797)
 - **Relates to**: [26-11-15-294](26-11-15-294-a-report-after-the-reconcile-started-the-pools-agent-is-the-new-agents.md),
   [26-11-22-507](26-11-22-507-a-disabled-provider-takes-no-new-pools-and-its-existing-pools-keep-working.md)
