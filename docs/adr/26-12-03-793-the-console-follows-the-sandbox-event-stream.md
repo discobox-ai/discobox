@@ -1,6 +1,6 @@
 # 26-12-03-793 — The console follows the sandbox event stream
 
-- **Status**: Proposed
+- **Status**: Accepted with #2061
 - **Date**: 2026-12-03
 - **Issue**: [#1997](https://github.com/discobox-ai/discobox/issues/1997)
 - **Relates to**:
