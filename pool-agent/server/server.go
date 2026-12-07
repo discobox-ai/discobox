@@ -13,6 +13,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/discobox-ai/discobox/pkg/callbudget"
 	workerapi "github.com/discobox-ai/discobox/pool-agent/api/gen"
 	"github.com/discobox-ai/discobox/pool-agent/handover"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
@@ -119,6 +120,11 @@ func NewRouter(cfg Config) (*chi.Mux, error) {
 		registerSandboxOriginRoutes(origins, handler)
 	})
 	router.Group(func(protected chi.Router) {
+		// A control-plane call bounded on the server is served for no longer
+		// than the server waits, so a wait for a sandbox's power lock the
+		// server gave up on ends here too, even where its going away never
+		// arrives (ADR 26-12-05-248 §3).
+		protected.Use(callbudget.Middleware)
 		protected.Use(authenticator.Middleware)
 		registerCreateProtocol(protected, cfg.Identity, authenticator.Middleware(generated))
 		registerSandboxGitRoutes(protected, handler)

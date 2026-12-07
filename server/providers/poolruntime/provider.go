@@ -11,6 +11,7 @@ package poolruntime
 import (
 	"net/http"
 
+	"github.com/discobox-ai/discobox/pkg/callbudget"
 	"github.com/discobox-ai/discobox/pool-agent/createprotocol"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
 
@@ -69,17 +70,30 @@ const (
 	// takes minutes to come back is asked a couple of dozen times rather than
 	// every second.
 	poolAgentResendMaxInterval = 15 * time.Second
-	// defaultPoolAgentTeardownDeadline bounds the server's wait for a pool
-	// agent to answer an archive or a remove (ADR 26-11-24-783 §1). The agent
-	// answers a teardown only once it is done (ADR 0022 §3), after taking the
-	// sandbox's power lock, and a start or stop holding that lock and never
-	// finishing would otherwise keep the sandbox reconcile waiting, and its
-	// slot on this node taken, until the server stops: with a few of those no
-	// new box is created. It is longer than a healthy teardown's answer: a
-	// container's force-remove, a tree's removal, an archive whose working-root
-	// stash fits in it. A stash that does not goes on on the agent past it, and
-	// the retry finds it done.
-	defaultPoolAgentTeardownDeadline = 5 * time.Minute
+	// defaultPoolAgentCallDeadline bounds the server's wait for a pool agent
+	// to answer a write to one of its sandboxes that cannot start it: an
+	// archive or a remove (ADR 26-11-24-783 §1), an update, a stop, a suspend
+	// or a power-down (ADR 26-12-05-248 §1). Each takes the sandbox's power
+	// lock first; an agent, or an edge in front of it, that takes the request
+	// and never answers would otherwise keep the reconcile waiting, and its
+	// slot on this node taken, until the server stops. sandboxSentinels and
+	// sandboxProxyPolicy run four at once, so four such updates to one hung
+	// pool stopped credential re-delivery to every box on the server (#2085).
+	// It is longer than a healthy answer: a write's seconds, a container's
+	// force-remove or stop, a tree's removal, an archive whose working-root
+	// stash fits in it. A stash that does not goes on on the agent past it,
+	// and the retry finds it done. One queued on the lock behind a slow start
+	// is cut and sent again.
+	defaultPoolAgentCallDeadline = 5 * time.Minute
+	// defaultPoolAgentStartDeadline is the same bound on a call that can start
+	// the sandbox: a start, a restart, an ensure-running (ADR 26-12-05-248
+	// §1). A machine pool boots the machine under the request, and stops it
+	// when the request ends, with up to its own ten minutes for each boot
+	// (pool-agent machineStartTimeout), after a stop and a root upgrade, and
+	// boots it twice when the placement moved; a bound shorter than that
+	// would cut a slow healthy start on every retry, and the sandbox would
+	// never come up.
+	defaultPoolAgentStartDeadline = 30 * time.Minute
 )
 
 var (
@@ -87,7 +101,8 @@ var (
 	poolCapacityPollInterval  = defaultPoolCapacityPollInterval
 	poolProvisionStallTimeout = defaultPoolProvisionStallTimeout
 	poolAgentWaitCeiling      = defaultPoolAgentWaitCeiling
-	poolAgentTeardownDeadline = defaultPoolAgentTeardownDeadline
+	poolAgentCallDeadline     = defaultPoolAgentCallDeadline
+	poolAgentStartDeadline    = defaultPoolAgentStartDeadline
 )
 
 // PoolManager is the control-plane surface a pool provider needs.
@@ -1045,42 +1060,61 @@ func settledFailure(pool *model.Pool) error {
 	return &sandbox.PoolFailure{PoolID: pool.ID, Message: *pool.ErrorMessage}
 }
 
+// Update delivers a change to the sandbox on its pool: its sentinels, proxy
+// policy, secret environment, or a harness change's reservation. One the agent
+// takes and does not answer within poolAgentCallDeadline is the pool not being
+// reachable, and its caller retries it (ADR 26-12-05-248).
 func (p *Provider) Update(ctx context.Context, ref sandbox.SandboxRef, state []byte, opts sandbox.UpdateOptions) (*sandbox.Sandbox, []byte, error) {
 	client, err := p.agentClientFromState(ctx, ref, state)
 	if err != nil {
 		return nil, state, err
 	}
-	return client.Update(ctx, ref, state, opts)
+	callCtx, cancel := withCallDeadline(ctx, poolAgentCallDeadline)
+	defer cancel()
+	updated, rotated, err := client.Update(callCtx, ref, state, opts)
+	if expired := expiredCallError(ctx, callCtx, err, "update", client.poolID, ref.SandboxID, poolAgentCallDeadline); expired != nil {
+		return nil, state, expired
+	}
+	return updated, rotated, err
 }
 
 func (p *Provider) Start(ctx context.Context, ref sandbox.SandboxRef, state []byte) ([]byte, error) {
-	return p.instruct(ctx, ref, state, "start sandbox on", func(client *poolAgentClient) ([]byte, error) {
+	return p.instruct(ctx, ref, state, "start", poolAgentStartDeadline, func(ctx context.Context, client *poolAgentClient) ([]byte, error) {
 		return client.Start(ctx, ref, state)
 	})
 }
 
 func (p *Provider) Stop(ctx context.Context, ref sandbox.SandboxRef, state []byte, timeout time.Duration) ([]byte, error) {
-	return p.instruct(ctx, ref, state, "stop sandbox on", func(client *poolAgentClient) ([]byte, error) {
+	return p.instruct(ctx, ref, state, "stop", poolAgentCallDeadline, func(ctx context.Context, client *poolAgentClient) ([]byte, error) {
 		return client.Stop(ctx, ref, state, timeout)
 	})
 }
 
 func (p *Provider) Suspend(ctx context.Context, ref sandbox.SandboxRef, state []byte) ([]byte, error) {
-	return p.instruct(ctx, ref, state, "suspend sandbox on", func(client *poolAgentClient) ([]byte, error) {
+	return p.instruct(ctx, ref, state, "suspend", poolAgentCallDeadline, func(ctx context.Context, client *poolAgentClient) ([]byte, error) {
 		return client.Suspend(ctx, ref, state)
 	})
 }
 
+// PowerDown asks the sandbox's pool to power it down on its own request. One
+// the agent takes and does not answer within poolAgentCallDeadline is the pool
+// not being reachable, and the power reconciler retries it (ADR 26-12-05-248).
 func (p *Provider) PowerDown(ctx context.Context, ref sandbox.SandboxRef, state []byte, reason sandbox.PowerDownReason) (sandbox.Wake, []byte, error) {
 	client, err := p.agentClientFromState(ctx, ref, state)
 	if err != nil {
 		return sandbox.Wake{}, state, err
 	}
-	return client.PowerDown(ctx, ref, state, reason)
+	callCtx, cancel := withCallDeadline(ctx, poolAgentCallDeadline)
+	defer cancel()
+	wake, rotated, err := client.PowerDown(callCtx, ref, state, reason)
+	if expired := expiredCallError(ctx, callCtx, err, "power-down", client.poolID, ref.SandboxID, poolAgentCallDeadline); expired != nil {
+		return sandbox.Wake{}, state, expired
+	}
+	return wake, rotated, err
 }
 
 func (p *Provider) Restart(ctx context.Context, ref sandbox.SandboxRef, state []byte, timeout time.Duration) ([]byte, error) {
-	return p.instruct(ctx, ref, state, "restart sandbox on", func(client *poolAgentClient) ([]byte, error) {
+	return p.instruct(ctx, ref, state, "restart", poolAgentStartDeadline, func(ctx context.Context, client *poolAgentClient) ([]byte, error) {
 		return client.Restart(ctx, ref, state, timeout)
 	})
 }
@@ -1094,7 +1128,7 @@ func (p *Provider) Get(ctx context.Context, ref sandbox.SandboxRef, state []byte
 }
 
 func (p *Provider) EnsureRunning(ctx context.Context, ref sandbox.SandboxRef, state []byte) error {
-	_, err := p.instruct(ctx, ref, state, "start sandbox on", func(client *poolAgentClient) ([]byte, error) {
+	_, err := p.instruct(ctx, ref, state, "start", poolAgentStartDeadline, func(ctx context.Context, client *poolAgentClient) ([]byte, error) {
 		return state, client.EnsureRunning(ctx, ref)
 	})
 	return err
@@ -1119,14 +1153,25 @@ func (p *Provider) EnsureRunning(ctx context.Context, ref sandbox.SandboxRef, st
 // engine's backoff, fenced on its epoch so it cannot land after a stop
 // (ADR 26-11-15-829), with no reconcile slot waiting on a host. A restart is
 // two steps, which a resend could run twice.
-func (p *Provider) instruct(ctx context.Context, ref sandbox.SandboxRef, state []byte, operation string, call func(*poolAgentClient) ([]byte, error)) ([]byte, error) {
+//
+// An instruction the agent takes and does not answer within deadline is the
+// pool not being reachable too (ADR 26-12-05-248): poolAgentStartDeadline for
+// one that can start the sandbox, which a machine pool boots under the
+// request, and poolAgentCallDeadline for the rest. call runs under the
+// deadline's context, never the caller's.
+func (p *Provider) instruct(ctx context.Context, ref sandbox.SandboxRef, state []byte, operation string, deadline time.Duration, call func(context.Context, *poolAgentClient) ([]byte, error)) ([]byte, error) {
 	client, err := p.agentClientFromState(ctx, ref, state)
 	if err != nil {
 		return state, err
 	}
-	rotated, err := call(client)
+	callCtx, cancel := withCallDeadline(ctx, deadline)
+	defer cancel()
+	rotated, err := call(callCtx, client)
+	if expired := expiredCallError(ctx, callCtx, err, operation, client.poolID, ref.SandboxID, deadline); expired != nil {
+		return state, expired
+	}
 	if poolAgentUnanswered(ctx, err) {
-		return state, poolAgentLostError(operation, client.poolID, err)
+		return state, poolAgentLostError(operation+" sandbox on", client.poolID, err)
 	}
 	return rotated, err
 }
@@ -1168,18 +1213,18 @@ func (p *Provider) AcquireHTTPClient(ctx context.Context, ref sandbox.SandboxRef
 // "connection reset by peer" to say why (#1043).
 //
 // An archive the agent takes and does not answer within
-// poolAgentTeardownDeadline is the pool not being reachable too, and is asked
+// poolAgentCallDeadline is the pool not being reachable too, and is asked
 // again (ADR 26-11-24-783).
 func (p *Provider) Archive(ctx context.Context, ref sandbox.SandboxRef, state []byte) ([]byte, error) {
 	client, err := p.agentClientForSandbox(ctx, ref, state)
 	if err != nil {
 		return state, err
 	}
-	callCtx, cancel := context.WithTimeoutCause(ctx, poolAgentTeardownDeadline, errPoolTeardownExpired)
+	callCtx, cancel := withCallDeadline(ctx, poolAgentCallDeadline)
 	defer cancel()
 	archived, err := client.Archive(callCtx, ref, state)
-	if teardownExpired(ctx, callCtx, err) {
-		return state, poolTeardownExpiredError("archive", client.poolID, ref.SandboxID)
+	if expired := expiredCallError(ctx, callCtx, err, "archive", client.poolID, ref.SandboxID, poolAgentCallDeadline); expired != nil {
+		return state, expired
 	}
 	if poolAgentUnanswered(ctx, err) {
 		return state, poolAgentLostError("archive sandbox on", client.poolID, err)
@@ -1208,7 +1253,7 @@ func (p *Provider) Archive(ctx context.Context, ref sandbox.SandboxRef, state []
 // is not-found as it is when the acquire refuses (#1095).
 //
 // A remove the agent takes and does not answer within
-// poolAgentTeardownDeadline is the pool not being reachable, with or without
+// poolAgentCallDeadline is the pool not being reachable, with or without
 // state, and is retried (ADR 26-11-24-783): an agent that took it is there,
 // and may still finish the work it is queued behind.
 func (p *Provider) Remove(ctx context.Context, ref sandbox.SandboxRef, state []byte) ([]byte, error) {
@@ -1221,16 +1266,16 @@ func (p *Provider) Remove(ctx context.Context, ref sandbox.SandboxRef, state []b
 	if err != nil {
 		return state, err
 	}
-	callCtx, cancel := context.WithTimeoutCause(ctx, poolAgentTeardownDeadline, errPoolTeardownExpired)
+	callCtx, cancel := withCallDeadline(ctx, poolAgentCallDeadline)
 	defer cancel()
 	removed, err := client.Remove(callCtx, ref, state)
-	if teardownExpired(ctx, callCtx, err) {
+	if expired := expiredCallError(ctx, callCtx, err, "remove", client.poolID, ref.SandboxID, poolAgentCallDeadline); expired != nil {
 		// Retried even for a sandbox with no state: unlike an agent that went
 		// away, this one took the remove and is still there, most likely
 		// queued behind the create that never finished. Not-found would drop
 		// the row while that create may still finish and leave a box running,
 		// with its proxy material, that nothing deletes.
-		return state, poolTeardownExpiredError("remove", client.poolID, ref.SandboxID)
+		return state, expired
 	}
 	if !poolAgentUnanswered(ctx, err) {
 		return removed, err
@@ -1246,23 +1291,73 @@ func (p *Provider) Remove(ctx context.Context, ref sandbox.SandboxRef, state []b
 	return state, poolAgentLostError("remove sandbox from", client.poolID, err)
 }
 
-// errPoolTeardownExpired is the cause poolAgentTeardownDeadline ends a
-// teardown call with, which is how its expiry is told from the reconcile's
-// own context ending and from any other timeout.
-var errPoolTeardownExpired = errors.New("pool teardown deadline expired")
+// errPoolCallExpired is the cause poolAgentCallDeadline ends a call with,
+// which is how its expiry is told from the caller's own context ending and
+// from any other timeout.
+var errPoolCallExpired = errors.New("pool agent call deadline expired")
 
-// teardownExpired reports whether a teardown call failed because its own
-// deadline ended it, and not because the caller stopped waiting.
-func teardownExpired(ctx, callCtx context.Context, err error) bool {
-	return err != nil && ctx.Err() == nil && errors.Is(context.Cause(callCtx), errPoolTeardownExpired)
+// withCallDeadline arms a call to the pool agent with its deadline, ended
+// with errPoolCallExpired, and marks it so the agent is sent the time left
+// and stops waiting at the same point (callbudget, ADR 26-12-05-248 §3): a
+// call the server cut is then not left queued on the agent to run after its
+// retry, whether or not the server's going away reaches the agent.
+func withCallDeadline(ctx context.Context, deadline time.Duration) (context.Context, context.CancelFunc) {
+	callCtx, cancel := context.WithTimeoutCause(ctx, deadline, errPoolCallExpired)
+	return callbudget.Tell(callCtx), cancel
 }
 
-// poolTeardownExpiredError is a teardown the pool did not answer in time: the
-// pool not being reachable, which the sandbox reconciler leaves unobserved and
-// retries with backoff rather than settling as a failure (ADR 26-11-24-783 §2).
-func poolTeardownExpiredError(operation, poolID, sandboxID string) error {
+// errAgentBudgetSpent is the agent's answer that it stopped serving a call
+// because the budget withCallDeadline sent it ran out. It does so just before
+// the server's own deadline would, so it is that deadline expiring.
+var errAgentBudgetSpent = errors.New("the pool agent stopped at the call's budget")
+
+// expiredCallError is what a failed call to the pool agent ended as when a
+// deadline ended it, or nil when none did (the caller stopped waiting, or the
+// call failed on its own). The call's own deadline ending, on the server or on
+// the agent (errAgentBudgetSpent: the agent stops a margin before the server
+// would), is the pool not answering in time, one error whichever side gave up
+// first (ADR 26-12-05-248 §2).
+//
+// The agent is sent the earliest deadline on the call, which is the caller's
+// when the caller's ends first (an action's attach wait gives each attempt
+// its own). The agent's answer is then that deadline, a margin early, not the
+// call's own: the caller's end is waited for, at most that margin, and
+// reported as itself, as it would have been with no budget sent.
+func expiredCallError(ctx, callCtx context.Context, err error, operation, poolID, sandboxID string, deadline time.Duration) error {
+	if err == nil {
+		return nil
+	}
+	select {
+	case <-ctx.Done():
+		// The caller stopped waiting: its own end, which the call reports.
+		return nil
+	default:
+	}
+	ownExpired := errors.Is(context.Cause(callCtx), errPoolCallExpired)
+	if !ownExpired && !errors.Is(err, errAgentBudgetSpent) {
+		return nil
+	}
+	if !ownExpired {
+		// The call's deadline is the earlier of the caller's and its own, so
+		// the caller's being no later than it means the budget sent was the
+		// caller's.
+		callerDeadline, callerHasOne := ctx.Deadline()
+		callDeadline, _ := callCtx.Deadline()
+		if callerHasOne && !callerDeadline.After(callDeadline) {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+	}
+	return poolCallExpiredError(operation, poolID, sandboxID, deadline)
+}
+
+// poolCallExpiredError is a call the pool did not answer in time: the pool not
+// being reachable, which each caller retries or reports as "try again
+// shortly" rather than settling as a failure (ADR 26-11-24-783 §2, ADR
+// 26-12-05-248 §2).
+func poolCallExpiredError(operation, poolID, sandboxID string, deadline time.Duration) error {
 	return fmt.Errorf("%w: pool %s did not answer the %s of sandbox %s within %s",
-		sandbox.ErrPoolNotReachable, poolID, operation, sandboxID, poolAgentTeardownDeadline)
+		sandbox.ErrPoolNotReachable, poolID, operation, sandboxID, deadline)
 }
 
 // placedPoolClient reaches the agent of the pool the control plane placed a

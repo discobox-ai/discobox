@@ -931,6 +931,19 @@ server stops waiting for a teardown's answer after a deadline, and a teardown
 queued behind a start that never finishes would otherwise run later, unasked,
 once for every retry the server sent (ADR 26-11-24-783 §3).
 
+Every power-lock holder waits that way, and the request's life is bounded
+here too: a call the server bounds (a teardown, an update, a power
+instruction, a power-down) carries the time the server will wait in
+`X-Discobox-Call-Budget-Ms`, and the control-plane routes serve it for that
+long less a margin (`pkg/callbudget`, ADR 26-12-05-248 §3), and answer one
+stopped there 503 typed `call-budget-spent` (`NewError`), which the server
+reads as its own deadline expiring. A transport that
+does not carry the server's going away (an edge in front of the agent) would
+otherwise leave the call queued on the lock after the server cut it, to run
+after the retry the server sends and undo what that retry delivered. A
+request without the header (a create, a read, an older server) is served as
+it came.
+
 - `archive` removes the container and the sandbox's proxy material, keeps
   `data/config/secrets/sources`, and writes a `.discobox-archived` marker.
 - `delete` removes all of it, including the durable tree, and confirms.

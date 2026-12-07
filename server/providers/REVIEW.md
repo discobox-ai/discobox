@@ -155,7 +155,7 @@
   agent, then archive and remove after a restart (#1043) each shipped without
   it; check every new call to the agent against it. `Remove` of a sandbox with
   no state is the exception, by the #1095 note above: unanswered there is
-  not-found too. Not so one not answered within the teardown deadline: that
+  not-found too. Not so one not answered within `poolAgentCallDeadline`: that
   agent took the remove and is still there, queued behind work (most likely
   the create that never finished) that may still complete, and not-found
   would drop the row while it leaves a box running, secrets in its egress,
@@ -164,6 +164,37 @@
   about a pool that is gone, not one that is slow. `Archive`'s fallback pool
   is waited on, so its unanswered archive is `ErrPoolNotReachable` like any
   other.
+- Every `poolruntime.Provider` call to the agent that writes a sandbox runs
+  under a deadline of its own, armed by `withCallDeadline` (which also tells
+  the agent the budget, so it stops waiting too) and mapped by `expiredCallError`
+  to `poolCallExpiredError`: `poolAgentStartDeadline` when the
+  call can start the sandbox, `poolAgentCallDeadline` otherwise. The create
+  and the tree import are the only exceptions (ADR 26-12-05-248 §1). The bound
+  is armed per method, so a new one starts unbounded unless it is added: an
+  unbounded write shipped for teardowns (#1728) and again for updates and
+  power calls (#2085), and one hung pool held reconcile slots until restart.
+  A bound on a call that can start a machine must exceed what the agent does
+  under that request (`machineStartTimeout` for each boot, two when the
+  placement moved, and the stops and root upgrade around them): the agent
+  stops a machine whose start request ends, so a shorter bound fails a slow
+  start on every retry. Re-check the sum when that path gains a step.
+- A server-side deadline on a call that replaces state whole (egress,
+  gateways, sentinels, the secret environment) is safe only if the agent
+  stops waiting at the same point: armed any other way than
+  `withCallDeadline`, the agent is sent no `X-Discobox-Call-Budget-Ms`, and
+  on an edge that does not carry the cancel the cut call stays queued on the
+  power lock and lands after its retry, putting back a secret the user
+  unbound or egress they narrowed, with nothing to notice it (#2085).
+- A server-side bound and the agent-side budget on the same call end in the
+  same error, whichever fires first: the agent's 503 `call-budget-spent` is
+  `errAgentBudgetSpent`, and `expiredCallError` reads it as the deadline,
+  or as the caller's own end when the budget sent was the caller's shorter
+  deadline. The
+  agent always gives up first, so a call path that maps that answer any
+  other way (a plain 500, "pool-agent request failed") settles an archive as
+  failed, spends a wake, and answers a start 500. A test of a bounded call
+  goes through the agent's real router at least once, since a hanging stub
+  handler never applies the budget.
 - The pool host console must never carry `LabelPoolAgent` (drift detection
   reconciles and deletes what does) or the pool agent's
   `discobox.sandbox.managed` label. It is not a pool runtime and not a sandbox.
