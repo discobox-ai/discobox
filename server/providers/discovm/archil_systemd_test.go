@@ -440,9 +440,6 @@ func (g *archilGuest) journal(ctx context.Context, t *testing.T) string {
 // Exec runs req in systemd's namespaces, through `docker exec`, as Archil's
 // process API runs the archil driver's line.
 func (g *archilGuest) Exec(ctx context.Context, req machine.ExecRequest) (machine.Process, error) {
-	if req.TTY {
-		return nil, errors.New("no terminal in the test's guest")
-	}
 	args := []string{"exec", "--interactive"}
 	for _, kv := range req.Env {
 		args = append(args, "--env", kv)

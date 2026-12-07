@@ -42,7 +42,6 @@ require (
 	github.com/containerd/errdefs/pkg v0.3.0 // indirect
 	github.com/containerd/log v0.1.0 // indirect
 	github.com/containerd/typeurl/v2 v2.2.3 // indirect
-	github.com/creack/pty v1.1.24 // indirect
 	github.com/dlclark/regexp2 v1.12.0 // indirect
 	github.com/docker/go-connections v0.8.2 // indirect
 	github.com/docker/go-units v0.5.0 // indirect
@@ -119,3 +118,5 @@ tool github.com/ogen-go/ogen/cmd/ogen
 // Drop this with the one in the root go.mod, once an upstream release fixes all
 // of it (elazarl/goproxy#805 covers only the MITM half of the first).
 replace github.com/elazarl/goproxy => github.com/discobox-ai/goproxy v0.0.0-20261206022955-f2a9558190a7
+
+replace github.com/discobox-ai/vm => github.com/tensorgrove/discobox-ai-vm v0.0.0-20261207202714-958717ceeb5c

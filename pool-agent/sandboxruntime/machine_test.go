@@ -2519,7 +2519,7 @@ func TestCanceledCallerLeavesMachineEndpointRefreshRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	cache := &machineEndpointCache{}
-	cache.endpoint.Store(&machine.Endpoint{Credential: &machine.Credential{Expires: time.Now().Add(-time.Minute)}})
+	cache.endpoint.Store(&machine.Reach{Credential: &machine.Credential{Expires: time.Now().Add(-time.Minute)}})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)

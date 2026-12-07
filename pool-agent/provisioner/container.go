@@ -36,7 +36,6 @@ var _ machine.Guest = ContainerGuest{}
 func (g ContainerGuest) Exec(ctx context.Context, req machine.ExecRequest) (machine.Process, error) {
 	created, err := g.Client.ExecCreate(ctx, g.Container, client.ExecCreateOptions{
 		User:         req.User,
-		TTY:          req.TTY,
 		AttachStdin:  g.Stdin,
 		AttachStdout: true,
 		AttachStderr: true,
@@ -47,11 +46,11 @@ func (g ContainerGuest) Exec(ctx context.Context, req machine.ExecRequest) (mach
 	if err != nil {
 		return nil, err
 	}
-	attached, err := g.Client.ExecAttach(ctx, created.ID, client.ExecAttachOptions{TTY: req.TTY})
+	attached, err := g.Client.ExecAttach(ctx, created.ID, client.ExecAttachOptions{})
 	if err != nil {
 		return nil, err
 	}
-	return &containerProcess{cli: g.Client, id: created.ID, tty: req.TTY, stdin: g.Stdin, attached: attached}, nil
+	return &containerProcess{cli: g.Client, id: created.ID, stdin: g.Stdin, attached: attached}, nil
 }
 
 func (g ContainerGuest) CopyTo(ctx context.Context, dir string, tarStream io.Reader) error {
