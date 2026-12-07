@@ -3225,7 +3225,7 @@ components:
             type: object
         CreateSandboxExecRequest:
             additionalProperties: false
-            description: Create an exec. Provide command for a plain exec, shell to run the run user's login shell, or harnessId (with optional args) to run a harness in terminal mode.
+            description: Create an exec. Provide command for a plain exec, shell to run the run user's login shell, or harnessId (with an optional prompt) to run a harness in terminal mode.
             properties:
                 command:
                     description: Command argv to execute in the sandbox. Mutually exclusive with harnessId and shell.
@@ -3241,11 +3241,9 @@ components:
                 harnessId:
                     description: Harness CLI to start in terminal mode. Defaults to the sandbox configured harness when omitted. Mutually exclusive with command and shell.
                     type: string
-                args:
-                    description: Additional command arguments appended to the resolved harness command in terminal mode.
-                    items:
-                        type: string
-                    type: array
+                prompt:
+                    description: The prompt the harness starts on, in terminal mode, as its first message. The terminal takes nothing else after its harness command; run a command with arguments as a plain exec instead. Mutually exclusive with command and shell.
+                    type: string
                 workdir:
                     description: Working directory for the exec process. Defaults to the sandbox's primary source directory. A leading `~` or `~/` is expanded against the run user's home directory inside the sandbox.
                     type: string

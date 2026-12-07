@@ -1,11 +1,15 @@
 #!/bin/sh
 set -eu
 
-# The harness-run convention (ADR 0086 §3): the runtime types
-# `discobox-harness-run [--resume] '<prompt>'` into the terminal's login shell.
+# The harness-run convention (ADR 0086 §3, as ADR 26-12-01-209 amends it): the
+# runtime types `discobox-harness-run [--resume]` into the terminal's login
+# shell, and the box's prompt is a file the agent writes and names in
+# DISCOBOX_PROMPT_FILE. discobox-harness-prompt --message reads it: the prompt
+# when it fits in one argument, and over that a pointer that asks the agent to
+# read the file (§3). Nothing else is typed after the command, so any other
+# argument is ignored.
 #
-# The prompt trails a resume too (ADR 0086 §4), so a user whose first launch
-# failed can still see what the sandbox was asked to do. The resumed session
+# The prompt is there for a resume too (ADR 0086 §4). The resumed session
 # already contains it, so `--continue` replaces it rather than re-sending it.
 #
 # A primary relaunched before its harness got a message (the first launch
@@ -73,34 +77,27 @@ process.exit(found ? 0 : 1);
 '
 }
 
-resume=
-if [ "${1-}" = "--resume" ]; then
-	shift
-	if has_session; then
-		resume=1
-		set -- --continue
-	fi
-fi
-if [ -z "$resume" ] && [ "$#" -gt 0 ]; then
-	# A prompt is one prompt, however many words the shell split it into: the
-	# command is typed, so `discobox run . fix the failing tests` arrives here
-	# as four arguments. Joining everything after the flags back together with
-	# single spaces is the wrapper's half of the convention (ADR 0086 §3).
-	#
+
+launch=${1-}
+set --
+if [ "$launch" = "--resume" ] && has_session; then
+	set -- --continue
+else
 	# pi sends each positional argument as a message of its own, so the prompt
 	# is one argument, after `--` so a dash-led prompt stays a prompt. `--` does
 	# not stop pi reading an argument that starts with @ as a file to attach,
 	# though, so such a prompt leads with a space, which pi sends as it is
 	# (ADR 26-10-15-259 §4).
-	prompt="$1"
-	shift
-	for word in "$@"; do
-		prompt="$prompt $word"
-	done
+	prompt=
+	if [ -n "${DISCOBOX_PROMPT_FILE-}" ]; then
+		prompt=$(discobox-harness-prompt --message)
+	fi
 	case "$prompt" in
 	@*) prompt=" $prompt" ;;
 	esac
-	set -- -- "$prompt"
+	if [ -n "$prompt" ]; then
+		set -- -- "$prompt"
+	fi
 fi
 
 # --approve trusts the project's own pi settings and resources for this

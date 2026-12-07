@@ -122,11 +122,9 @@ func (s *CloneProgressStage) UnmarshalText(data []byte) error {
 }
 
 // Create an exec. Provide command for a plain exec, shell to run the run user's login shell, or
-// harnessId (with optional args) to run a harness in terminal mode.
+// harnessId (with an optional prompt) to run a harness in terminal mode.
 // Ref: #/components/schemas/CreateSandboxExecRequest
 type CreateSandboxExecRequest struct {
-	// Additional command arguments appended to the resolved harness command in terminal mode.
-	Args []string `json:"args"`
 	// Initial PTY columns when a PTY is allocated.
 	Cols OptInt `json:"cols"`
 	// Command argv to execute in the sandbox. Mutually exclusive with harnessId and shell.
@@ -138,6 +136,10 @@ type CreateSandboxExecRequest struct {
 	HarnessId OptString `json:"harnessId"`
 	// Caller-supplied metadata to associate with the exec.
 	Metadata OptCreateSandboxExecRequestMetadata `json:"metadata"`
+	// The prompt the harness starts on, in terminal mode, as its first message. The terminal takes
+	// nothing else after its harness command; run a command with arguments as a plain exec instead.
+	// Mutually exclusive with command and shell.
+	Prompt OptString `json:"prompt"`
 	// Initial PTY rows when a PTY is allocated.
 	Rows OptInt `json:"rows"`
 	// Run the run user's login shell instead of a command. The sandbox resolves which shell that is from
@@ -156,11 +158,6 @@ type CreateSandboxExecRequest struct {
 	// Working directory for the exec process. Defaults to the sandbox's primary source directory. A
 	// leading `~` or `~/` is expanded against the run user's home directory inside the sandbox.
 	Workdir OptString `json:"workdir"`
-}
-
-// GetArgs returns the value of Args.
-func (s *CreateSandboxExecRequest) GetArgs() []string {
-	return s.Args
 }
 
 // GetCols returns the value of Cols.
@@ -186,6 +183,11 @@ func (s *CreateSandboxExecRequest) GetHarnessId() OptString {
 // GetMetadata returns the value of Metadata.
 func (s *CreateSandboxExecRequest) GetMetadata() OptCreateSandboxExecRequestMetadata {
 	return s.Metadata
+}
+
+// GetPrompt returns the value of Prompt.
+func (s *CreateSandboxExecRequest) GetPrompt() OptString {
+	return s.Prompt
 }
 
 // GetRows returns the value of Rows.
@@ -218,11 +220,6 @@ func (s *CreateSandboxExecRequest) GetWorkdir() OptString {
 	return s.Workdir
 }
 
-// SetArgs sets the value of Args.
-func (s *CreateSandboxExecRequest) SetArgs(val []string) {
-	s.Args = val
-}
-
 // SetCols sets the value of Cols.
 func (s *CreateSandboxExecRequest) SetCols(val OptInt) {
 	s.Cols = val
@@ -246,6 +243,11 @@ func (s *CreateSandboxExecRequest) SetHarnessId(val OptString) {
 // SetMetadata sets the value of Metadata.
 func (s *CreateSandboxExecRequest) SetMetadata(val OptCreateSandboxExecRequestMetadata) {
 	s.Metadata = val
+}
+
+// SetPrompt sets the value of Prompt.
+func (s *CreateSandboxExecRequest) SetPrompt(val OptString) {
+	s.Prompt = val
 }
 
 // SetRows sets the value of Rows.

@@ -11,11 +11,13 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/harness/internal/featuretest"
+	"github.com/discobox-ai/discobox/harness/internal/launchertest"
 )
 
 // TestImageDeclaresNoCredentials pins the half of the contract the image owns.
@@ -111,35 +113,47 @@ fi
 printf 'config=%s\ncli=%s' "${OPENCODE_CONFIG_CONTENT-}" "${OPENCODE_CLI_CONFIG_CONTENT-}"`
 
 // TestLaunchHandsThePromptToTheLaunchPlugin covers the wrapper's half of the
-// harness-run convention (ADR 0086 §3): the words the shell split are one
-// prompt, which goes to the launch plugin in a file of the launch's own rather
-// than to --prompt, whose TUI submits it before the project's model is known.
-// Every launch is --standalone (ADR 26-10-15-848 §2).
+// harness-run convention (ADR 26-12-01-209 §3): the prompt
+// discobox-harness-prompt reads goes to the launch plugin in a file of the
+// launch's own rather than to --prompt, whose TUI submits it before the
+// project's model is known. Every launch is --standalone (ADR 26-10-15-848
+// §2).
 func TestLaunchHandsThePromptToTheLaunchPlugin(t *testing.T) {
 	plugins := `{"plugins":["` + launchPlugin + `"]}`
 	prompted := func(prompt string) string {
 		return "arg=--standalone\narg=--auto\nprompt=" + prompt + "\nlaunch-in-tmp=yes\nconfig=" + plugins + "\ncli=" + plugins
 	}
 	for _, tc := range []struct {
-		name string
-		args []string
-		want string
+		name   string
+		prompt string
+		args   []string
+		want   string
 	}{
-		{"split words are one prompt", []string{"fix", "the", "failing", "tests"}, prompted("fix the failing tests")},
-		{"an already quoted prompt is unchanged", []string{"fix the failing tests"}, prompted("fix the failing tests")},
-		{"a dash-led prompt is still the prompt", []string{"-x", "fix", "it"}, prompted("-x fix it")},
-		{"no prompt passes none and no plugin", nil, "arg=--standalone\narg=--auto\nconfig=\ncli="},
+		{"a prompt arrives verbatim", "fix the failing tests", nil, prompted("fix the failing tests")},
+		{"a dash-led prompt is still the prompt", "-x fix it", nil, prompted("-x fix it")},
+		{"a prompt's spacing is kept", "  two  spaces ", nil, prompted("  two  spaces ")},
+		{"no prompt passes none and no plugin", "", nil, "arg=--standalone\narg=--auto\nconfig=\ncli="},
+		// A terminal takes a prompt and nothing else (ADR 26-12-01-209 §2).
+		{"an argument after the command is ignored", "fix it", []string{"--model", "a/b"}, prompted("fix it")},
 		// A resumed session already carries the prompt (ADR 0086 §4).
-		{"a resume replaces the prompt", []string{harness.ResumeFlag, "fix", "the", "failing", "tests"}, "arg=--standalone\narg=--auto\narg=--continue\nconfig=\ncli="},
+		{"a resume replaces the prompt", "fix the failing tests", []string{harness.ResumeFlag}, "arg=--standalone\narg=--auto\narg=--continue\nconfig=\ncli="},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tmp := t.TempDir()
 			// A session to continue, so a resume is one.
-			got := runWrapperIn(t, "launch.sh", map[string]string{sessionsPath: oneSession}, launchStub, map[string]string{"TMPDIR": tmp}, tc.args...)
+			got := runWrapperIn(t, "launch.sh", map[string]string{sessionsPath: oneSession}, launchStub, map[string]string{"TMPDIR": tmp}, tc.prompt, tc.args...)
 			if got != tc.want {
 				t.Fatalf("opencode started with\n%s\nwant\n%s", got, tc.want)
 			}
 		})
+	}
+	// A prompt over what one argument carries reaches the plugin as a pointer
+	// to its file (ADR 26-12-01-209 §3).
+	large := launchertest.LargePrompt()
+	got := runWrapper(t, "launch.sh", "", launchStub, map[string]string{"TMPDIR": t.TempDir()}, large)
+	if strings.Contains(got, large) || !strings.Contains(got, "prompt ("+strconv.Itoa(len(large))+" bytes)") ||
+		!strings.Contains(got, "Read the whole file") {
+		t.Fatalf("a prompt over the limit reached opencode as %.400q, want a pointer to its file", got)
 	}
 	// The launcher decides from its own arguments, not from a launch directory
 	// it inherited: a resume started inside a prompted launch's opencode hands
@@ -147,8 +161,8 @@ func TestLaunchHandsThePromptToTheLaunchPlugin(t *testing.T) {
 	// inherits still name the outer launch's plugin, which then has no prompt
 	// to take: TestLaunchPluginSubmitsOnceTheModelIsKnown.)
 	inherited := t.TempDir()
-	got := runWrapperIn(t, "launch.sh", map[string]string{sessionsPath: oneSession}, launchStub,
-		map[string]string{"TMPDIR": t.TempDir(), "DISCOBOX_OPENCODE_LAUNCH": inherited}, harness.ResumeFlag)
+	got = runWrapperIn(t, "launch.sh", map[string]string{sessionsPath: oneSession}, launchStub,
+		map[string]string{"TMPDIR": t.TempDir(), "DISCOBOX_OPENCODE_LAUNCH": inherited}, "fix it", harness.ResumeFlag)
 	if !strings.Contains(got, "arg=--continue") {
 		t.Fatalf("a resume with a session to continue did not continue it:\n%s", got)
 	}
@@ -192,7 +206,7 @@ func TestLaunchResumeWithNoSessionSendsThePrompt(t *testing.T) {
 				files[sessionsPath] = tc.sessions
 			}
 			got := runWrapperIn(t, "launch.sh", files, launchStub, map[string]string{"TMPDIR": t.TempDir()},
-				harness.ResumeFlag, "fix", "the", "failing", "tests")
+				"fix the failing tests", harness.ResumeFlag)
 			if got != want {
 				t.Fatalf("opencode started with\n%s\nwant\n%s\nwith no session to resume the prompt is dropped", got, want)
 			}
@@ -215,7 +229,7 @@ func TestLaunchResumeWhenTheSessionsCannotBeListed(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			env := map[string]string{"TMPDIR": t.TempDir()}
 			maps.Copy(env, tc.env)
-			got := runWrapperIn(t, "launch.sh", tc.files, launchStub, env, harness.ResumeFlag, "fix", "the", "tests")
+			got := runWrapperIn(t, "launch.sh", tc.files, launchStub, env, "fix the tests", harness.ResumeFlag)
 			if want := "arg=--standalone\narg=--auto\narg=--continue\nconfig=\ncli="; got != want {
 				t.Fatalf("opencode started with\n%s\nwant\n%s", got, want)
 			}
@@ -234,21 +248,21 @@ func TestLaunchAddsToTheInheritedConfigLayers(t *testing.T) {
 		setting string
 		config  string
 		cli     string
-		args    []string
+		prompt  string
 		want    string
 	}{
 		{
 			name:   "a prompted launch keeps the user's layers",
 			config: `{"model":"a/b"}`, cli: `{"theme":"x","plugins":["/u/p"]}`,
-			args: []string{"fix", "it"},
+			prompt: "fix it",
 			want: `config={"model":"a/b","plugins":["` + launchPlugin + `"]}` + "\n" +
 				`cli={"theme":"x","plugins":["/u/p","` + launchPlugin + `"]}`,
 		},
 		{
 			name:   "a launch inside a prompted one names the plugin once",
 			config: `{"plugins":["` + launchPlugin + `"]}`, cli: `{"plugins":["` + launchPlugin + `"]}`,
-			args: []string{"fix", "it"},
-			want: `config={"plugins":["` + launchPlugin + `"]}` + "\n" + `cli={"plugins":["` + launchPlugin + `"]}`,
+			prompt: "fix it",
+			want:   `config={"plugins":["` + launchPlugin + `"]}` + "\n" + `cli={"plugins":["` + launchPlugin + `"]}`,
 		},
 		{
 			name:   "an unprompted launch with nothing to say passes the layers on as they are",
@@ -270,14 +284,14 @@ func TestLaunchAddsToTheInheritedConfigLayers(t *testing.T) {
 		{
 			name:   "plugins the plugin cannot join are replaced",
 			config: `{"plugins":"x"}`, cli: `{"plugins":7}`,
-			args: []string{"fix", "it"},
-			want: `config={"plugins":["` + launchPlugin + `"]}` + "\n" + `cli={"plugins":["` + launchPlugin + `"]}`,
+			prompt: "fix it",
+			want:   `config={"plugins":["` + launchPlugin + `"]}` + "\n" + `cli={"plugins":["` + launchPlugin + `"]}`,
 		},
 		{
 			name:    "a field replaced for one edit keeps the other edits and fields",
 			setting: `{"webSearch": false}`,
 			config:  `{"model":"a/b","plugins":"x"}`,
-			args:    []string{"fix", "it"},
+			prompt:  "fix it",
 			want: `config={"model":"a/b","plugins":["` + launchPlugin + `"],"permission":{"websearch":"deny"}}` + "\n" +
 				`cli={"plugins":["` + launchPlugin + `"]}`,
 		},
@@ -293,7 +307,7 @@ func TestLaunchAddsToTheInheritedConfigLayers(t *testing.T) {
 			if tc.cli != "" {
 				extra["OPENCODE_CLI_CONFIG_CONTENT"] = tc.cli
 			}
-			if got := runWrapper(t, "launch.sh", tc.setting, stub, extra, tc.args...); got != tc.want {
+			if got := runWrapper(t, "launch.sh", tc.setting, stub, extra, tc.prompt); got != tc.want {
 				t.Fatalf("opencode started with\n%s\nwant\n%s", got, tc.want)
 			}
 		})
@@ -660,7 +674,7 @@ func TestLaunchAppliesTheWebSearchSetting(t *testing.T) {
 		{`{"webSearch": null}`, "config="},
 		{"", "config="},
 	} {
-		got := runWrapper(t, "launch.sh", tc.setting, `printf 'config=%s\n' "${OPENCODE_CONFIG_CONTENT-}"`, nil)
+		got := runWrapper(t, "launch.sh", tc.setting, `printf 'config=%s\n' "${OPENCODE_CONFIG_CONTENT-}"`, nil, "")
 		if got != tc.want {
 			t.Errorf("setting %q: opencode ran with %q, want %q", tc.setting, got, tc.want)
 		}
@@ -668,7 +682,7 @@ func TestLaunchAppliesTheWebSearchSetting(t *testing.T) {
 	// With a prompt, the launch plugin joins the same layer rather than
 	// replacing the setting.
 	got := runWrapper(t, "launch.sh", `{"webSearch": false}`, `printf 'config=%s\n' "${OPENCODE_CONFIG_CONTENT-}"`,
-		map[string]string{"TMPDIR": t.TempDir()}, "fix", "it")
+		map[string]string{"TMPDIR": t.TempDir()}, "fix it")
 	if want := `config={"permission":{"websearch":"deny"},"plugins":["` + launchPlugin + `"]}`; got != want {
 		t.Errorf("prompted launch with web search off: opencode ran with %q, want %q", got, want)
 	}
@@ -682,7 +696,7 @@ func TestLaunchLoadsTheConfiguredCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := runWrapperIn(t, "launch.sh", map[string]string{credentialsPath: string(delivered)}, stub, nil)
+	got := runWrapperIn(t, "launch.sh", map[string]string{credentialsPath: string(delivered)}, stub, nil, "")
 	if got != `started holding ["cred_discobox_zai"]` {
 		t.Fatalf("launch: %s", got)
 	}
@@ -691,20 +705,20 @@ func TestLaunchLoadsTheConfiguredCredentials(t *testing.T) {
 // runWrapper runs one of the image's wrappers with the settings file holding
 // setting (none when empty), extra in its environment, and a stubbed opencode
 // whose body is stub, and returns what the stub printed.
-func runWrapper(t *testing.T, script, setting, stub string, extra map[string]string, args ...string) string {
+func runWrapper(t *testing.T, script, setting, stub string, extra map[string]string, prompt string, args ...string) string {
 	t.Helper()
 	files := map[string]string{}
 	if setting != "" {
 		files[settingsPath] = setting
 	}
-	return runWrapperIn(t, script, files, stub, extra, args...)
+	return runWrapperIn(t, script, files, stub, extra, prompt, args...)
 }
 
 // runWrapperIn is runWrapper with files written into the home beforehand. The
 // stubbed opencode keeps credentials the way opencode does (storeStub), and the
 // wrapper reaches the credentials helper in this checkout rather than where
 // the image installs it.
-func runWrapperIn(t *testing.T, script string, files map[string]string, stub string, extra map[string]string, args ...string) string {
+func runWrapperIn(t *testing.T, script string, files map[string]string, stub string, extra map[string]string, prompt string, args ...string) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the harness image's scripts run on Linux")
@@ -729,6 +743,11 @@ func runWrapperIn(t *testing.T, script string, files map[string]string, stub str
 		}
 	}
 	writeExecutable(t, filepath.Join(bin, "opencode"), "#!/bin/sh\n"+storeStub+stub+"\n")
+	helper, err := os.ReadFile(launchertest.PromptHelper(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeExecutable(t, filepath.Join(bin, "discobox-harness-prompt"), string(helper))
 	raw, err := os.ReadFile(script)
 	if err != nil {
 		t.Fatal(err)
@@ -744,6 +763,13 @@ func runWrapperIn(t *testing.T, script string, files map[string]string, stub str
 			!strings.HasPrefix(kv, "HOME=") && !strings.HasPrefix(kv, "PATH=") {
 			env = append(env, kv)
 		}
+	}
+	if prompt != "" {
+		file := filepath.Join(dir, "prompt")
+		if err := os.WriteFile(file, []byte(prompt), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		env = append(env, "DISCOBOX_PROMPT_FILE="+file)
 	}
 	for key, value := range extra {
 		env = append(env, key+"="+value)

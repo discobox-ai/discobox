@@ -79,7 +79,10 @@ Meta sign in by device code.
   honors `HTTPS_PROXY` for every provider. A launch prompt follows `--` as one
   argument, led by a space when it starts with `@`: pi sends each positional
   argument as its own message, and reads an `@`-led one as a file to attach
-  even after `--`.
+  even after `--`. A prompt over an argument's limit goes there as
+  `discobox-harness-prompt`'s pointer to its file (ADR 26-12-01-209 §3): a
+  leading `@path` would attach it, but whether pi puts a file that size whole
+  into the first message is unchecked.
 - **A resume continues only a session there is.** `--continue` with none for
   this directory opens an empty one and the prompt is lost, so the launcher
   continues only when pi would find a session file for this directory, and

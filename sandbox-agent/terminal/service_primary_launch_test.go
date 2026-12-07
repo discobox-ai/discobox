@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -245,7 +246,8 @@ func TestConcurrentPrimaryLaunchesCollapseToOne(t *testing.T) {
 
 // Both callers reading the launched flag before either marks it is what makes
 // the user's prompt run twice: each takes primaryCreateRequest's first-launch
-// arm and passes the prompt as argv, instead of one launching and one resuming.
+// arm and hands the harness the prompt, instead of one launching and one
+// resuming.
 func TestConcurrentPrimaryLaunchesRunThePromptOnce(t *testing.T) {
 	installer := newBlockingInstaller()
 	state := &countingPrimaryState{}
@@ -277,16 +279,14 @@ func TestConcurrentPrimaryLaunchesRunThePromptOnce(t *testing.T) {
 	if !ok {
 		t.Fatal("no live primary")
 	}
-	// The prompt is typed into the terminal as the harness's arguments, so the
-	// one terminal must carry it exactly once.
-	seen := 0
-	for _, arg := range primary.StartupCommand {
-		if arg == prompt[0] {
-			seen++
-		}
+	// The one terminal is the first launch, given the prompt once: the run
+	// command with nothing typed after it, and the prompt in the file its
+	// environment names (ADR 26-12-01-209).
+	if !slices.Equal(harnessArgv(primary.StartupCommand), []string{"codex"}) {
+		t.Fatalf("startup command = %v, want the first launch's", primary.StartupCommand)
 	}
-	if seen != 1 {
-		t.Fatalf("prompt appears %d times in %v, want 1", seen, primary.StartupCommand)
+	if primary.Env[PromptFileEnv] == "" {
+		t.Fatalf("primary env = %v, want %s", primary.Env, PromptFileEnv)
 	}
 }
 

@@ -3719,13 +3719,9 @@ func (s *CreateSandboxExecRequest) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
-		if s.Args != nil {
-			e.FieldStart("args")
-			e.ArrStart()
-			for _, elem := range s.Args {
-				e.Str(elem)
-			}
-			e.ArrEnd()
+		if s.Prompt.Set {
+			e.FieldStart("prompt")
+			s.Prompt.Encode(e)
 		}
 	}
 	{
@@ -3777,7 +3773,7 @@ var jsonFieldsNameOfCreateSandboxExecRequest = [12]string{
 	1:  "shell",
 	2:  "shellCommandLine",
 	3:  "harnessId",
-	4:  "args",
+	4:  "prompt",
 	5:  "workdir",
 	6:  "env",
 	7:  "user",
@@ -3844,24 +3840,15 @@ func (s *CreateSandboxExecRequest) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"harnessId\"")
 			}
-		case "args":
+		case "prompt":
 			if err := func() error {
-				s.Args = make([]string, 0)
-				if err := d.Arr(func(d *jx.Decoder) error {
-					var elem string
-					v, err := d.Str()
-					elem = string(v)
-					if err != nil {
-						return err
-					}
-					s.Args = append(s.Args, elem)
-					return nil
-				}); err != nil {
+				s.Prompt.Reset()
+				if err := s.Prompt.Decode(d); err != nil {
 					return err
 				}
 				return nil
 			}(); err != nil {
-				return errors.Wrap(err, "decode field \"args\"")
+				return errors.Wrap(err, "decode field \"prompt\"")
 			}
 		case "workdir":
 			if err := func() error {

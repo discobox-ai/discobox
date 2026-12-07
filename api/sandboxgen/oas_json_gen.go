@@ -65,16 +65,6 @@ func (s *CreateSandboxExecRequest) Encode(e *jx.Encoder) {
 // encodeFields encodes fields.
 func (s *CreateSandboxExecRequest) encodeFields(e *jx.Encoder) {
 	{
-		if s.Args != nil {
-			e.FieldStart("args")
-			e.ArrStart()
-			for _, elem := range s.Args {
-				e.Str(elem)
-			}
-			e.ArrEnd()
-		}
-	}
-	{
 		if s.Cols.Set {
 			e.FieldStart("cols")
 			s.Cols.Encode(e)
@@ -106,6 +96,12 @@ func (s *CreateSandboxExecRequest) encodeFields(e *jx.Encoder) {
 		if s.Metadata.Set {
 			e.FieldStart("metadata")
 			s.Metadata.Encode(e)
+		}
+	}
+	{
+		if s.Prompt.Set {
+			e.FieldStart("prompt")
+			s.Prompt.Encode(e)
 		}
 	}
 	{
@@ -147,12 +143,12 @@ func (s *CreateSandboxExecRequest) encodeFields(e *jx.Encoder) {
 }
 
 var jsonFieldsNameOfCreateSandboxExecRequest = [12]string{
-	0:  "args",
-	1:  "cols",
-	2:  "command",
-	3:  "env",
-	4:  "harnessId",
-	5:  "metadata",
+	0:  "cols",
+	1:  "command",
+	2:  "env",
+	3:  "harnessId",
+	4:  "metadata",
+	5:  "prompt",
 	6:  "rows",
 	7:  "shell",
 	8:  "shellCommandLine",
@@ -169,25 +165,6 @@ func (s *CreateSandboxExecRequest) Decode(d *jx.Decoder) error {
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
-		case "args":
-			if err := func() error {
-				s.Args = make([]string, 0)
-				if err := d.Arr(func(d *jx.Decoder) error {
-					var elem string
-					v, err := d.Str()
-					elem = string(v)
-					if err != nil {
-						return err
-					}
-					s.Args = append(s.Args, elem)
-					return nil
-				}); err != nil {
-					return err
-				}
-				return nil
-			}(); err != nil {
-				return errors.Wrap(err, "decode field \"args\"")
-			}
 		case "cols":
 			if err := func() error {
 				s.Cols.Reset()
@@ -246,6 +223,16 @@ func (s *CreateSandboxExecRequest) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"metadata\"")
+			}
+		case "prompt":
+			if err := func() error {
+				s.Prompt.Reset()
+				if err := s.Prompt.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"prompt\"")
 			}
 		case "rows":
 			if err := func() error {

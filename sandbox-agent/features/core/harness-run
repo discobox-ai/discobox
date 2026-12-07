@@ -1,12 +1,9 @@
 #!/bin/sh
-# The convention every harness image conforms to (ADR 0086 §3): the runtime
-# types `discobox-harness-run [--resume] '<prompt>'` into the terminal's login
-# shell, and the image installs its agent under this name.
-#
-# The prompt is one prompt however many words it arrives as: the command is
-# typed, so a shell splits it before this script sees it. A wrapper joins
-# everything after the flags back together with single spaces and hands its
-# agent that one string. This copy runs nothing, so it has nothing to join.
+# The convention every harness image conforms to (ADR 0086 §3, as ADR
+# 26-12-01-209 §2 amends it): the runtime types `discobox-harness-run
+# [--resume]` into the terminal's login shell, and the image installs its agent
+# under this name. The prompt is not on that line: a wrapper reads it with
+# discobox-harness-prompt, from the file DISCOBOX_PROMPT_FILE names.
 #
 # This is the base image's copy, for an image that installs no agent. It execs
 # nothing, so the user is left at the prompt they are already sitting at rather

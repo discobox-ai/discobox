@@ -151,7 +151,7 @@ func TestServiceCreateResolvesAgentAndTagsMetadata(t *testing.T) {
 	installer := &noopInstaller{}
 	svc, units := newTestService(t, installer)
 
-	ex, err := svc.Create(context.Background(), CreateRequest{Args: []string{"hello"}})
+	ex, err := svc.Create(context.Background(), CreateRequest{Prompt: "hello"})
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -164,8 +164,13 @@ func TestServiceCreateResolvesAgentAndTagsMetadata(t *testing.T) {
 	if len(ex.Command) != 2 || !strings.HasSuffix(ex.Command[0], "sh") || ex.Command[1] != "-l" {
 		t.Fatalf("command = %v, want a login shell (the harness runs as its typed-in startup command)", ex.Command)
 	}
-	if want := []string{"codex", "hello"}; len(ex.StartupCommand) != 2 || ex.StartupCommand[0] != want[0] || ex.StartupCommand[1] != want[1] {
+	// The prompt is a file the environment names, never typed
+	// (ADR 26-12-01-209).
+	if want := []string{"codex"}; !slices.Equal(ex.StartupCommand, want) {
 		t.Fatalf("startupCommand = %v, want %v", ex.StartupCommand, want)
+	}
+	if ex.Env[PromptFileEnv] == "" {
+		t.Fatalf("env = %v, want %s", ex.Env, PromptFileEnv)
 	}
 	if len(units.starts) != 1 {
 		t.Fatalf("expected one unit start, got %d", len(units.starts))
@@ -252,51 +257,47 @@ func TestServiceCreateExplicitAgent(t *testing.T) {
 
 func TestPrimaryCreateRequest(t *testing.T) {
 	harness := config.Harness{ID: "codex", Command: []string{"codex"}, RelaunchCommand: []string{"codex", "resume"}}
-	// First start: prompt as args, no relaunch command.
+	// First start: the prompt, no relaunch command, and nothing typed after
+	// the command (ADR 26-12-01-209 §2).
 	first := primaryCreateRequest(harness, "codex", []string{"do a thing"}, false)
-	if !first.primary || len(first.command) != 0 || len(first.Args) != 1 {
+	if !first.primary || len(first.command) != 0 || first.Prompt != "do a thing" {
 		t.Fatalf("first start = %#v", first)
 	}
 	// Subsequent start: the relaunch command replaces the run command, and the
-	// prompt still trails it (ADR 0086 §4). A harness that resumes a session
+	// prompt is still carried (ADR 0086 §4). A harness that resumes a session
 	// ignores it; a sandbox whose first launch failed has no session to resume,
 	// and its user would otherwise arrive at a terminal that has forgotten what
 	// it was for.
 	resume := primaryCreateRequest(harness, "codex", []string{"do a thing"}, true)
-	if len(resume.command) != 2 || resume.command[1] != "resume" || len(resume.Args) != 1 {
+	if len(resume.command) != 2 || resume.command[1] != "resume" || resume.Prompt != "do a thing" {
 		t.Fatalf("resume = %#v", resume)
 	}
 	// Subsequent start with no relaunch command: the bare command, prompt still
 	// carried.
 	bare := primaryCreateRequest(config.Harness{ID: "codex", Command: []string{"codex"}}, "codex", []string{"p"}, true)
-	if len(bare.command) != 1 || bare.command[0] != "codex" || len(bare.Args) != 1 {
+	if len(bare.command) != 1 || bare.command[0] != "codex" || bare.Prompt != "p" {
 		t.Fatalf("bare = %#v", bare)
 	}
-	// The shell fallback never takes the prompt as arguments, on any start.
+	// The shell fallback never takes the prompt, on any start.
 	shell := primaryCreateRequest(config.Harness{ID: ShellHarnessID, Command: []string{"/bin/sh", "-l"}}, ShellHarnessID, []string{"p"}, false)
-	if len(shell.command) != 0 || len(shell.Args) != 0 {
+	if len(shell.command) != 0 || shell.Prompt != "" {
 		t.Fatalf("shell = %#v", shell)
 	}
 }
 
-// A revived terminal types the same thing a restarted one does, prompt
-// included (ADR 0086 §4): the revive path is exactly where a first launch that
-// died is picked back up, so it is the path that most needs to still say what
-// the sandbox was asked to do.
-func TestReviveStartupCommandCarriesThePrompt(t *testing.T) {
+// A revived terminal types its resume command and nothing after it: its
+// prompt is in the file PromptFileEnv names (ADR 26-12-01-209 §2).
+func TestReviveStartupCommandTypesNoPrompt(t *testing.T) {
 	harness := config.Harness{ID: "codex", Command: []string{"codex"}, RelaunchCommand: []string{"codex", "resume"}}
-	got := reviveStartupCommand(harness, "codex", []string{"do a thing"})
-	want := []string{"codex", "resume", "do a thing"}
-	if !slices.Equal(got, want) {
+	if got, want := reviveStartupCommand(harness, "codex"), []string{"codex", "resume"}; !slices.Equal(got, want) {
 		t.Fatalf("revive = %v, want %v", got, want)
 	}
-	// With no relaunch command, the bare command takes the prompt.
-	got = reviveStartupCommand(config.Harness{ID: "codex", Command: []string{"codex"}}, "codex", []string{"p"})
-	if want := []string{"codex", "p"}; !slices.Equal(got, want) {
+	// With no relaunch command, the bare command.
+	if got, want := reviveStartupCommand(config.Harness{ID: "codex", Command: []string{"codex"}}, "codex"), []string{"codex"}; !slices.Equal(got, want) {
 		t.Fatalf("revive without relaunch = %v, want %v", got, want)
 	}
 	// The shell types nothing: it is the terminal.
-	if got := reviveStartupCommand(harness, ShellHarnessID, []string{"p"}); got != nil {
+	if got := reviveStartupCommand(harness, ShellHarnessID); got != nil {
 		t.Fatalf("shell revive = %v, want nothing typed", got)
 	}
 }
@@ -321,7 +322,10 @@ func TestAHarnessRunsInsideALoginShell(t *testing.T) {
 func TestRegisteredShellHasNoStartupCommand(t *testing.T) {
 	svc, _ := newTestService(t, &noopInstaller{})
 	svc.harness = config.Harness{ID: "registered-shell"}
-	ex, err := svc.Create(context.Background(), CreateRequest{primary: true, Args: []string{"not a shell command"}})
+	if _, err := svc.Create(context.Background(), CreateRequest{Prompt: "not a shell command"}); err == nil {
+		t.Fatal("a shell terminal took a prompt")
+	}
+	ex, err := svc.Create(context.Background(), CreateRequest{primary: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -332,7 +336,7 @@ func TestRegisteredShellHasNoStartupCommand(t *testing.T) {
 		t.Fatalf("harness identity = %q", HarnessID(ex))
 	}
 	req := primaryCreateRequest(svc.harness, svc.harness.ID, []string{"not a shell command"}, false)
-	if len(req.Args) != 0 {
-		t.Fatalf("shell received prompt: %q", req.Args)
+	if req.Prompt != "" {
+		t.Fatalf("shell received prompt: %q", req.Prompt)
 	}
 }

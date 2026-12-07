@@ -36,12 +36,11 @@ const (
 	// (ADR 0027): the shell reports what it could not find and hands back a
 	// live prompt, so a wrong guess costs a line of output, not the terminal.
 	//
-	// Being typed is also why the prompt reaches the wrapper as words rather
-	// than as one argument: the shell splits the line before the wrapper runs.
-	// Rejoining everything after the flags with single spaces, and handing the
-	// agent that one string, is the wrapper's half of the convention — an
-	// agent CLI reads its prompt as a single positional and would otherwise
-	// see only the first word.
+	// Nothing follows it on the typed line but ResumeFlag: the box's prompt
+	// is a file the agent writes and names in DISCOBOX_PROMPT_FILE, which a
+	// wrapper reads with discobox-harness-prompt (ADR 26-12-01-209). An
+	// argument is capped at 128 KiB, and a prompt is whatever a person
+	// pasted.
 	RunCommand = "discobox-harness-run"
 
 	// ResumeFlag marks a relaunch — a terminal returning after its sandbox

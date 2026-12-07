@@ -1902,7 +1902,7 @@ func (s *CreateSandboxCredentialRequestBody) SetSandboxId(val string) {
 }
 
 // Create an exec. Provide command for a plain exec, shell to run the run user's login shell, or
-// harnessId (with optional args) to run a harness in terminal mode.
+// harnessId (with an optional prompt) to run a harness in terminal mode.
 // Ref: #/components/schemas/CreateSandboxExecRequest
 type CreateSandboxExecRequest struct {
 	// Command argv to execute in the sandbox. Mutually exclusive with harnessId and shell.
@@ -1919,8 +1919,10 @@ type CreateSandboxExecRequest struct {
 	// Harness CLI to start in terminal mode. Defaults to the sandbox configured harness when omitted.
 	// Mutually exclusive with command and shell.
 	HarnessId OptString `json:"harnessId"`
-	// Additional command arguments appended to the resolved harness command in terminal mode.
-	Args []string `json:"args"`
+	// The prompt the harness starts on, in terminal mode, as its first message. The terminal takes
+	// nothing else after its harness command; run a command with arguments as a plain exec instead.
+	// Mutually exclusive with command and shell.
+	Prompt OptString `json:"prompt"`
 	// Working directory for the exec process. Defaults to the sandbox's primary source directory. A
 	// leading `~` or `~/` is expanded against the run user's home directory inside the sandbox.
 	Workdir OptString `json:"workdir"`
@@ -1958,9 +1960,9 @@ func (s *CreateSandboxExecRequest) GetHarnessId() OptString {
 	return s.HarnessId
 }
 
-// GetArgs returns the value of Args.
-func (s *CreateSandboxExecRequest) GetArgs() []string {
-	return s.Args
+// GetPrompt returns the value of Prompt.
+func (s *CreateSandboxExecRequest) GetPrompt() OptString {
+	return s.Prompt
 }
 
 // GetWorkdir returns the value of Workdir.
@@ -2018,9 +2020,9 @@ func (s *CreateSandboxExecRequest) SetHarnessId(val OptString) {
 	s.HarnessId = val
 }
 
-// SetArgs sets the value of Args.
-func (s *CreateSandboxExecRequest) SetArgs(val []string) {
-	s.Args = val
+// SetPrompt sets the value of Prompt.
+func (s *CreateSandboxExecRequest) SetPrompt(val OptString) {
+	s.Prompt = val
 }
 
 // SetWorkdir sets the value of Workdir.
