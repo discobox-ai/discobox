@@ -4148,7 +4148,6 @@ discobox admin terminal create [DISCOBOX] [flags]
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| --arg | stringArray | [] | Additional command argument; repeat for multiple arguments |
 | --attach | bool | false | Attach after creating the terminal Value when passed without an argument: true. |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
@@ -4157,6 +4156,7 @@ discobox admin terminal create [DISCOBOX] [flags]
 | --help, -h | bool | false | help for create Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --prompt, -p | string |  | Prompt the harness starts on, as its first message; a terminal takes no other arguments (run a command with arguments with exec) |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 | --workdir | string |  | Working directory inside the discobox |

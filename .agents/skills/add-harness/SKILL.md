@@ -69,6 +69,7 @@ the techniques.
 | Question | Why it matters | How it went before |
 | --- | --- | --- |
 | How does it run a prompt interactively, and non-interactively? | `launch.sh` | claude/codex: positional; opencode: its launch plugin, since its TUI submits `--prompt` before the project's model is known; copilot: `--interactive=` (the `=` keeps a dash-led prompt a prompt) |
+| Can it take its first message from a file, whole, at 200 KB? | `launch.sh`, over an argument's limit | none adopted: every built-in hands its CLI `discobox-harness-prompt`'s pointer to the file instead. pi and omp attach a leading `@path`, and Claude Code expands `@path` mentions, but none was shown to put a file that size into the first message untruncated (ADR 26-12-01-209 §3) |
 | How does it resume, what happens with nothing to resume, and where is a session recorded? | `--resume` in the convention: with nothing to resume the launcher must start fresh with the prompt | `--continue`, `resume --last`; claude exits 1, the rest open an empty session, so each launcher checks the CLI's session store (opencode: its `session list`) |
 | Does a browser sign-in call back to a localhost port? Fixed, or a new one each run? | whether sign-in in a box works from the user's browser | the console's workspace forward binds a box's listening port at its own number when that is free, which is where the redirect goes; when it is taken, the CLI's device-code or paste-back sign-in is the way. codex: fixed 1455; opencode: 1455 and 1456; copilot: a new one each run (`listen(0)`) |
 | Does a first launch with no login reach a sign-in, unattended? | every box starts signed out until a login is saved | omp's setup wizard blocked it until `startup.setupWizard: false`; claude's onboarding is merged into local state by the launcher |
@@ -162,7 +163,7 @@ may use any executable that implements the JSON command contract.
 | `image.json` | `apiVersion`, `platformAPIVersion` (`discobox.ai/platform/v1`, which registration requires), `env` (auto-update off, policy env), `harness.{id,name,description,vendor,icon,accentColor,homepage,secrets,files,saveBack}`: the description worded for a person picking a harness, the icon SVG path data alone in a 24×24 view box from a source whose licence allows it (`harness/DESIGN.md`, Presentation and sign-in), and a provider's `signIn` when a client outside a box can start the CLI's own login (`pkg/harnesscapture`, `SignIn`), naming the same `clientId` and `tokenUrl` as its `oauth`. No `runCommand` — the convention is the command. No `config`: a configure command or its ports is refused at registration (ADR 26-11-02-152) |
 | `agent.conf` | `AGENT_PACKAGE`, `AGENT_BIN` for the pool-cached version store |
 | `driver.go` | `ID()` and `Definition()` naming `Bundle: harness.BundleRef("discobox-harness-<id>")` |
-| `launch.sh` | join prompt words into one prompt, passed so the CLI cannot read it as flags or files (omp: after `--`); `--resume` → the CLI's resume when it has a session to resume, else a fresh launch with the prompt; `exec` the CLI with the policy flags |
+| `launch.sh` | the prompt from `discobox-harness-prompt --message` when `DISCOBOX_PROMPT_FILE` is set (never `"$@"`: nothing but `--resume` is typed after the command, ADR 26-12-01-209), passed so the CLI cannot read it as flags or files (omp: after `--`); `--resume` → the CLI's resume when a session exists, else a fresh launch with the prompt; any other argument ignored; `exec` the CLI with the policy flags |
 | `capture.sh`, `<id>-normalize.cjs` | the save-back export and handoff (see below) |
 | hook config | in the CLI's own schema, at its system layer. A JavaScript hook (opencode, omp, pi) publishes an allowlist of events, and each payload is an allowlist too, never a list of field names to drop: the transcript travels under many names. Projecting by shape (scalars, a tool's input) holds only while nothing large is a scalar — pi's `before_agent_start.systemPrompt` is a string, so pi's extension names the fields it keeps per event; check every scalar of every published event's type |
 
@@ -228,9 +229,11 @@ Every place the last harness touched (find them: `git grep -il <last-id> -- ':!h
 
 In `harness/<id>/`, mirroring the siblings:
 
-- **Launcher**: `launchertest.RunLauncher` — split words, quoted prompt, a
-  dash-led prompt, no prompt, resume with a session fixture, and resume with
-  none, which must start fresh with the prompt.
+- **Launcher**: `launchertest.TestDelivery` with the CLI's prompt form — a
+  prompt verbatim, a dash-led one, none, one over the limit (the pointer),
+  resume with a session, extra arguments — plus `launchertest.RunLauncher` for anything the
+  CLI does of its own (pi's `@`) and for resume without a session, which must
+  launch fresh with the prompt.
 - **Hooks**: every expected event has exactly one publisher with a 1–3 s
   timeout; every published event has a canonical name or is listed as having
   none.

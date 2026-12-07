@@ -154,11 +154,13 @@ func TestImageLaunchesCodexWithSourceScopedMemory(t *testing.T) {
 	}
 	script := string(scriptBytes)
 	for _, required := range []string{
-		// The resume half of the convention, and the prompt that trails it on
+		// The resume half of the convention, and the prompt that is there on
 		// every launch (ADR 0086 §4): a resumed session already carries the
 		// prompt, so the launcher drops it rather than re-sending it.
 		harness.ResumeFlag,
 		"set -- resume --last",
+		// The prompt is the file the agent wrote (ADR 26-12-01-209).
+		"discobox-harness-prompt --message",
 		// Codex sends a copy to the user's terminal only in an SSH session;
 		// without it every copy lands on the box's own X clipboard.
 		`export SSH_CONNECTION="${SSH_CONNECTION:-`,
@@ -195,39 +197,19 @@ func TestImageLaunchesCodexWithSourceScopedMemory(t *testing.T) {
 	}
 }
 
-// TestLaunchJoinsThePromptWords covers the wrapper's half of the harness-run
-// convention (ADR 0086 §3): the command is typed, so the login shell splits the
-// prompt before the launcher sees it, and the launcher hands `codex` the one
-// prompt it takes as a positional rather than its first word.
-func TestLaunchJoinsThePromptWords(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		args []string
-		want []string
-	}{
-		{"split words are one prompt", []string{"fix", "the", "failing", "tests"}, []string{"--", "fix the failing tests"}},
-		{"an already quoted prompt is unchanged", []string{"fix the failing tests"}, []string{"--", "fix the failing tests"}},
-		{"no prompt passes none", nil, nil},
-		// A prompt is text: one that starts with a dash must not reach
-		// codex as an option, nor one that names a subcommand as it.
-		{"a dash-led prompt is still the prompt", []string{"--help output has a typo"}, []string{"--", "--help output has a typo"}},
-		{"a dash-led split prompt is still the prompt", []string{"-v", "should", "print", "the", "version"}, []string{"--", "-v should print the version"}},
-		{"a subcommand's name is still the prompt", []string{"resume"}, []string{"--", "resume"}},
-		// A resumed session already carries the prompt (ADR 0086 §4), so the
-		// launcher replaces it rather than sending it a second time.
-		{"a resume replaces the prompt", []string{harness.ResumeFlag, "fix", "the", "failing", "tests"}, []string{"resume", "--last"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			// A session to resume, so a resume is one.
-			codexHome := t.TempDir()
-			writeRollout(t, codexHome, "rollout-0.jsonl", launchDir(t))
-			t.Setenv("CODEX_HOME", codexHome)
-			got := launchertest.RunLauncher(t, "codex", nil, tc.args)
-			if !slices.Equal(got, tc.want) {
-				t.Fatalf("codex argv = %#v, want %#v", got, tc.want)
-			}
-		})
-	}
+// TestLaunchDeliversThePrompt covers the wrapper's half of the harness-run
+// convention (ADR 26-12-01-209 §3): `codex` takes its prompt as a single
+// positional, after `--` so neither a dash-led prompt nor a subcommand's name
+// is read as anything else (issue #1802).
+func TestLaunchDeliversThePrompt(t *testing.T) {
+	codexHome := t.TempDir()
+	writeRollout(t, codexHome, "rollout-0.jsonl", launchDir(t))
+	t.Setenv("CODEX_HOME", codexHome)
+	launchertest.TestDelivery(t, launchertest.Delivery{
+		Agent:  "codex",
+		Prompt: func(prompt string) []string { return []string{"--", prompt} },
+		Resume: []string{"resume", "--last"},
+	})
 }
 
 // TestLaunchRetriesAStartThatFailedBeforeItsSession covers issue #767: Codex
@@ -275,9 +257,9 @@ fi
 		{"a session that began is not started again", nil, 1, 1, "new", 1, []string{run}},
 		{"a death by signal is not retried", nil, 1, 130, "", 130, []string{run}},
 		{"a failure that would repeat is not retried", nil, 1, 127, "", 127, []string{run}},
-		{"a resume that failed to start is resumed again", []string{harness.ResumeFlag, "fix", "the", "tests"}, 1, 1, "", 0,
+		{"a resume that failed to start is resumed again", []string{harness.ResumeFlag}, 1, 1, "", 0,
 			[]string{"codex resume --last", "sleep 2", "codex resume --last"}},
-		{"a resumed session is not resumed again", []string{harness.ResumeFlag, "fix", "the", "tests"}, 1, 1, "resume", 1,
+		{"a resumed session is not resumed again", []string{harness.ResumeFlag}, 1, 1, "resume", 1,
 			[]string{"codex resume --last"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -289,12 +271,8 @@ fi
 			t.Setenv("CODEX_TEST_FAILS", strconv.Itoa(tc.fails))
 			t.Setenv("CODEX_TEST_STATUS", strconv.Itoa(tc.status))
 			t.Setenv("CODEX_TEST_SESSION", tc.session)
-			args := tc.args
-			if args == nil {
-				args = []string{"fix", "the", "tests"}
-			}
 			out, status := launchertest.Run(t, "codex",
-				map[string]string{"codex": codex, "sleep": sleep}, nil, args)
+				map[string]string{"codex": codex, "sleep": sleep}, nil, "fix the tests", tc.args...)
 			if status != tc.wantStatus {
 				t.Errorf("launcher exit status = %d, want %d", status, tc.wantStatus)
 			}
@@ -324,7 +302,7 @@ func TestLaunchKeysMemoriesByUID(t *testing.T) {
 	}
 	memories := filepath.Join(sourceData, "users", strconv.Itoa(os.Getuid()), "harnesses", "codex", "memories")
 
-	if got, want := launchertest.RunLauncher(t, "codex", map[string]string{launchertest.SourceDataPath: sourceData}, []string{"hi"}), []string{"--", "hi"}; !slices.Equal(got, want) {
+	if got, want := launchertest.RunLauncher(t, "codex", map[string]string{launchertest.SourceDataPath: sourceData}, "hi"), []string{"--", "hi"}; !slices.Equal(got, want) {
 		t.Fatalf("codex argv = %#v, want %#v", got, want)
 	}
 	carried, err := os.ReadFile(filepath.Join(memories, "memory.md"))
@@ -428,7 +406,7 @@ func writeRolloutFrom(t *testing.T, codexHome, name, cwd string, source any) {
 // to tell the launcher.
 func TestLaunchResumeWithNoSessionSendsThePrompt(t *testing.T) {
 	t.Setenv("CODEX_HOME", "")
-	got := launchertest.RunLauncher(t, "codex", nil, []string{harness.ResumeFlag, "fix", "the", "failing", "tests"})
+	got := launchertest.RunLauncher(t, "codex", nil, "fix the failing tests", harness.ResumeFlag)
 	if want := []string{"--", "fix the failing tests"}; !slices.Equal(got, want) {
 		t.Fatalf("codex ran with %q, want %q: with no session to resume the prompt is dropped", got, want)
 	}
@@ -443,7 +421,7 @@ func TestLaunchResumesOnlyThisDirectorysSession(t *testing.T) {
 	writeRollout(t, codexHome, "rollout-other.jsonl", filepath.Join(launchDir(t), "sub"))
 	writeRollout(t, codexHome, "rollout-parent.jsonl", filepath.Dir(launchDir(t)))
 	t.Setenv("CODEX_HOME", codexHome)
-	got := launchertest.RunLauncher(t, "codex", nil, []string{harness.ResumeFlag, "fix", "the", "tests"})
+	got := launchertest.RunLauncher(t, "codex", nil, "fix the tests", harness.ResumeFlag)
 	if want := []string{"--", "fix the tests"}; !slices.Equal(got, want) {
 		t.Fatalf("codex ran with %q, want a fresh start given the prompt %q", got, want)
 	}
@@ -473,7 +451,7 @@ func TestLaunchResumesOnlyAnInteractiveSession(t *testing.T) {
 			codexHome := t.TempDir()
 			writeRolloutFrom(t, codexHome, "rollout-0.jsonl", launchDir(t), tc.source)
 			t.Setenv("CODEX_HOME", codexHome)
-			got := launchertest.RunLauncher(t, "codex", nil, []string{harness.ResumeFlag, "fix", "the", "tests"})
+			got := launchertest.RunLauncher(t, "codex", nil, "fix the tests", harness.ResumeFlag)
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("codex argv = %#v, want %#v", got, tc.want)
 			}

@@ -342,6 +342,11 @@ func (h *handler) CreateSandboxExec(ctx context.Context, req *sandboxapi.CreateS
 	if shell && (harnessID != "" || len(req.Command) > 0) {
 		return nil, statusError{status: http.StatusBadRequest, message: "shell is mutually exclusive with command and harnessId"}
 	}
+	// A prompt is a harness terminal's alone: a plain exec takes its
+	// arguments in command, and a shell has no harness to give it to.
+	if req.Prompt.Or("") != "" && (shell || len(req.Command) > 0) {
+		return nil, statusError{status: http.StatusBadRequest, message: "prompt is for a harness terminal; it is mutually exclusive with command and shell"}
+	}
 	// A shell exec is a plain exec whose command the sandbox resolves, not a
 	// harness terminal: an empty command only means "run the harness" when the
 	// caller did not ask for a shell.
@@ -355,7 +360,7 @@ func (h *handler) CreateSandboxExec(ctx context.Context, req *sandboxapi.CreateS
 		defer cancel()
 		created, err := h.terminals.Create(waiting, terminal.CreateRequest{
 			HarnessID: harnessID,
-			Args:      append([]string{}, req.Args...),
+			Prompt:    req.Prompt.Or(""),
 			Workdir:   req.Workdir.Or(""),
 			Env:       stringMap(req.Env.Or(nil)),
 			Metadata:  stringMap(req.Metadata.Or(nil)),
@@ -407,7 +412,13 @@ func (h *handler) DeleteSandboxExec(ctx context.Context, params sandboxapi.Delet
 	if err != nil {
 		return execResolveStatusError(err)
 	}
-	if err := h.execs.Delete(ctx, execID); err != nil {
+	// Through the terminal layer, which also removes the prompt file a
+	// terminal started on; for a plain exec there is none.
+	remove := h.execs.Delete
+	if h.terminals != nil {
+		remove = h.terminals.Delete
+	}
+	if err := remove(ctx, execID); err != nil {
 		if errors.Is(err, execs.ErrNotFound) {
 			return statusError{status: http.StatusNotFound, message: "sandbox exec not found"}
 		}

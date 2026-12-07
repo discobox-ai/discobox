@@ -135,6 +135,12 @@ so Claude Code never tries to rotate a sentinel.
   It never retries on exit 1, which would restart after real failures. Nor
   does it retry a failed model request at its start: Claude Code stays on its
   screen and retries the request itself.
+- **A launch prompt is one positional after `--`**, so a dash-led prompt is
+  not an option (#1802); one over an argument's limit goes there as
+  `discobox-harness-prompt`'s pointer to its file (ADR 26-12-01-209 §3).
+  Claude Code's `@path` mentions would attach the file instead, but whether
+  one that size reaches the first message whole is unchecked, so they are not
+  used.
 - `.claude/settings.json` is exported as the user left it, and remains
   literal. The bundle defaults to bypass-permission mode and disables
   claude.ai connectors with `disableClaudeAiConnectors: true`. A saved or

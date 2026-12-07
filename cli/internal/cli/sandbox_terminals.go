@@ -29,7 +29,7 @@ var errTerminalDetached = errors.New("detached")
 
 type sandboxTerminalCreateOptions struct {
 	harnessID string
-	args      []string
+	prompt    string
 	workdir   string
 	env       []string
 	attach    bool
@@ -122,7 +122,7 @@ func (a *App) newSandboxTerminalCreateCommand() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&opts.harnessID, "harness", "", "Harness to start, by slug (e.g. codex), name, or ID; defaults to the discobox's configured harness")
-	cmd.Flags().StringArrayVar(&opts.args, "arg", nil, "Additional command argument; repeat for multiple arguments")
+	cmd.Flags().StringVarP(&opts.prompt, "prompt", "p", "", "Prompt the harness starts on, as its first message; a terminal takes no other arguments (run a command with arguments with exec)")
 	cmd.Flags().StringVar(&opts.workdir, "workdir", "", "Working directory inside the discobox")
 	cmd.Flags().StringArrayVarP(&opts.env, "env", "e", nil, "Environment variable as KEY=VALUE or KEY from the local environment; repeat for multiple variables")
 	cmd.Flags().BoolVar(&opts.attach, "attach", false, "Attach after creating the terminal")
@@ -243,8 +243,8 @@ func (a *App) assignSandboxHarnessSecrets(ctx context.Context, client *apiclient
 func createTerminalExecBody(opts sandboxTerminalCreateOptions) (*apimodel.CreateSandboxExecRequest, error) {
 	body := &apimodel.CreateSandboxExecRequest{}
 	body.SetHarnessId(optString(opts.harnessID))
-	if len(opts.args) > 0 {
-		body.SetArgs(append([]string{}, opts.args...))
+	if opts.prompt != "" {
+		body.SetPrompt(apiclientgen.NewOptString(opts.prompt))
 	}
 	body.SetWorkdir(optString(opts.workdir))
 	env, err := keyValueMapFromShell(opts.env)

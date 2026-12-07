@@ -547,6 +547,11 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   it from the exec's runtime record (`--runtime`, owner-only, written by the
   `Manager` before every start) and gives it to the command alone, so the
   command is looked up on the command's PATH (`lookPath`), not the shim's.
+- **Nor does an exec's command or startup command** (ADR 26-12-01-209 §4).
+  The shim reads both from the same runtime record. A command is whatever a
+  caller typed, and one argument over the kernel's 128 KiB cap fails the
+  shim's own `execve` with `E2BIG` before it can say why: the start then
+  reports only that its socket is missing.
 - A new way to start a process goes through `execs.Manager` (or calls its
   `awaitRawSecrets` first). The hold for raw secrets lives there, so a start
   path of its own would launch before the pool has answered for the raw
@@ -789,7 +794,10 @@ user waits on every single start.
   process holds refuses an open, a rename or a remove for a moment, and only
   that — `ERROR_SHARING_VIOLATION`, `ERROR_ACCESS_DENIED` — is waited out; a
   loop retrying every error reports a full disk as a busy file. The exec
-  runtime records and the monitors' queue each had their own once.
+  runtime records and the monitors' queue each had their own once, and the
+  primary's prompt file (`terminal/prompt.go`) was first written without
+  one: any file a harness or another process may hold open while the agent
+  replaces it counts, not only the ones that look like records.
 - **An in-box command that prints text a third party wrote escapes its
   control characters**, as `cli/REVIEW.md` requires of text a discobox wrote.
   A monitor's events carry issue titles, comments and fetched pages verbatim,

@@ -1,8 +1,10 @@
 // Package featurescripts_test runs the platform features' shell scripts that
 // decide where a tool goes and what every user's PATH finds — core's
 // link-command, the node feature's install and select steps and npm-global,
-// and the rust and python installers — against a fake box in a temporary directory, and is
-// the only thing in this directory.
+// and the rust and python installers — against a fake box in a temporary
+// directory, and core's discobox-harness-prompt, which every harness's
+// wrapper reads the box's prompt with. Its tests are the only thing in this
+// directory.
 //
 // What they decide is links, prefixes and modes, and a box's image may have
 // put anything at the names they claim: a link into one user's nvm, an older

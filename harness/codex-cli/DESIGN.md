@@ -138,3 +138,7 @@ machine.
   the first message, and `--last` takes no other directory's, nor a
   `codex exec`, MCP or subagent session. Otherwise it starts fresh with the
   prompt (Codex 0.174.0).
+- A launch prompt is one positional after `--`, so neither a dash-led prompt
+  nor a subcommand's name is read as anything else; one over an argument's
+  limit goes there as `discobox-harness-prompt`'s pointer to its file
+  (ADR 26-12-01-209 §3).

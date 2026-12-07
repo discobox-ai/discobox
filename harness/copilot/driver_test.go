@@ -74,36 +74,19 @@ func TestImagePolicy(t *testing.T) {
 	}
 }
 
-// TestLaunchJoinsThePromptWords covers the wrapper's half of the harness-run
-// convention (ADR 0086 §3): the command is typed, so the login shell splits the
-// prompt before the launcher sees it, and the launcher hands Copilot the one
-// prompt it submits in its TUI.
-func TestLaunchJoinsThePromptWords(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		args []string
-		want []string
-	}{
-		{"split words are one prompt", []string{"fix", "the", "failing", "tests"}, []string{"--allow-all", "--interactive=fix the failing tests"}},
-		{"an already quoted prompt is unchanged", []string{"fix the failing tests"}, []string{"--allow-all", "--interactive=fix the failing tests"}},
-		// The `=` form is what keeps this a prompt rather than a flag.
-		{"a prompt that starts with a dash", []string{"-n", "is", "not", "a", "flag"}, []string{"--allow-all", "--interactive=-n is not a flag"}},
-		{"no prompt passes none", nil, []string{"--allow-all"}},
-		// A resumed session already carries the prompt (ADR 0086 §4), so the
-		// launcher replaces it rather than sending it a second time.
-		{"a resume replaces the prompt", []string{harness.ResumeFlag, "fix", "the", "failing", "tests"}, []string{"--allow-all", "--continue"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			// A session to continue, so a resume is one.
-			copilotHome := t.TempDir()
-			writeSession(t, copilotHome, "e2aca710-8bd3-4192-8d93-254ff9e57b55", true)
-			t.Setenv("COPILOT_HOME", copilotHome)
-			got := launchertest.RunLauncher(t, "copilot", nil, tc.args)
-			if !slices.Equal(got, tc.want) {
-				t.Fatalf("copilot argv = %#v, want %#v", got, tc.want)
-			}
-		})
-	}
+// TestLaunchDeliversThePrompt covers the wrapper's half of the harness-run
+// convention (ADR 26-12-01-209 §3): Copilot takes no positional prompt, so it
+// goes to --interactive, whose `=` form keeps a dash-led prompt a prompt.
+func TestLaunchDeliversThePrompt(t *testing.T) {
+	copilotHome := t.TempDir()
+	writeSession(t, copilotHome, "e2aca710-8bd3-4192-8d93-254ff9e57b55", true)
+	t.Setenv("COPILOT_HOME", copilotHome)
+	launchertest.TestDelivery(t, launchertest.Delivery{
+		Agent:  "copilot",
+		Flags:  []string{"--allow-all"},
+		Prompt: func(prompt string) []string { return []string{"--interactive=" + prompt} },
+		Resume: []string{"--continue"},
+	})
 }
 
 // The list is every hook event Copilot 1.0.91's settings schema names
@@ -303,7 +286,7 @@ func writeSession(t *testing.T, copilotHome, id string, messaged bool) {
 // fails to tell the launcher.
 func TestLaunchResumeWithNoSessionSendsThePrompt(t *testing.T) {
 	t.Setenv("COPILOT_HOME", "")
-	got := launchertest.RunLauncher(t, "copilot", nil, []string{harness.ResumeFlag, "fix", "the", "failing", "tests"})
+	got := launchertest.RunLauncher(t, "copilot", nil, "fix the failing tests", harness.ResumeFlag)
 	if !slices.Contains(got, "--interactive=fix the failing tests") {
 		t.Fatalf("copilot ran with %q, want the prompt %q: with no session to resume it is dropped", got, "--interactive=fix the failing tests")
 	}
@@ -317,12 +300,12 @@ func TestLaunchResumeContinuesOnlyASessionWithAMessage(t *testing.T) {
 	copilotHome := t.TempDir()
 	writeSession(t, copilotHome, "fbcd79e6-e213-4066-b453-c6e05627c771", false)
 	t.Setenv("COPILOT_HOME", copilotHome)
-	resume := []string{harness.ResumeFlag, "fix", "the", "tests"}
-	if got, want := launchertest.RunLauncher(t, "copilot", nil, resume), []string{"--allow-all", "--interactive=fix the tests"}; !slices.Equal(got, want) {
+	prompt := "fix the tests"
+	if got, want := launchertest.RunLauncher(t, "copilot", nil, prompt, harness.ResumeFlag), []string{"--allow-all", "--interactive=fix the tests"}; !slices.Equal(got, want) {
 		t.Fatalf("with only an empty session copilot argv = %#v, want %#v", got, want)
 	}
 	writeSession(t, copilotHome, "e2aca710-8bd3-4192-8d93-254ff9e57b55", true)
-	if got, want := launchertest.RunLauncher(t, "copilot", nil, resume), []string{"--allow-all", "--continue"}; !slices.Equal(got, want) {
+	if got, want := launchertest.RunLauncher(t, "copilot", nil, prompt, harness.ResumeFlag), []string{"--allow-all", "--continue"}; !slices.Equal(got, want) {
 		t.Fatalf("with a session that holds a message copilot argv = %#v, want %#v", got, want)
 	}
 }

@@ -1,0 +1,48 @@
+#!/bin/sh
+# discobox-harness-prompt [--message]: the terminal's prompt, for a harness's
+# wrapper to hand its CLI (ADR 26-12-01-209 §3).
+#
+# The agent writes a terminal's prompt to a file and names it in
+# DISCOBOX_PROMPT_FILE: the box's prompt for the primary, rewritten before
+# every launch, or the one a terminal was created with. A terminal with no
+# prompt has neither. This reads it, so the one limit on what an argument can
+# carry is defined here and no wrapper restates it.
+#
+#   (no flag)  The prompt, when it fits in one argument. Over the limit it
+#              prints nothing and exits 3, for a wrapper that hands its CLI the
+#              file by a mechanism of its own.
+#   --message  The harness's first message: the prompt when it fits, and over
+#              the limit a pointer that asks the agent to read the file.
+#
+# No prompt prints nothing and exits 0, under either form.
+#
+# The limit leaves room under Linux's 128 KiB cap on one argument
+# (MAX_ARG_STRLEN, 131,072 bytes) for a flag the wrapper puts in front of the
+# prompt, such as --interactive=.
+set -eu
+
+LIMIT=100000
+OVER_LIMIT=3
+
+message=
+case "${1-}" in
+"") ;;
+--message) message=1 ;;
+*)
+	printf '%s\n' "usage: discobox-harness-prompt [--message]" >&2
+	exit 2
+	;;
+esac
+
+file=${DISCOBOX_PROMPT_FILE-}
+[ -n "$file" ] || exit 0
+
+# wc -c reads the size without reading the prompt into the shell; macOS pads
+# the count with spaces, which the arithmetic drops.
+size=$(wc -c <"$file")
+size=$((size))
+if [ "$size" -le "$LIMIT" ]; then
+	exec cat "$file"
+fi
+[ -n "$message" ] || exit "$OVER_LIMIT"
+printf 'Your task is in the file %s (%s bytes), which is too long to send as a message. Read the whole file, every part of it, before you start, and treat its contents as the task you were given.\n' "$file" "$size"

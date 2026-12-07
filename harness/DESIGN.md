@@ -251,7 +251,7 @@ coding harnesses; shell carries no capture implementation.
   layers add feature directories side by side and delete nothing.
 - **The harness command is a convention.** The image installs its agent as
   `/usr/local/bin/discobox-harness-run` (`harness.RunCommand`) and the runtime
-  types `discobox-harness-run [--resume] '<prompt>'`. `runCommand` and
+  types `discobox-harness-run [--resume]`, with nothing after it. `runCommand` and
   `relaunchCommand` in a manifest are *overrides*, and nothing Discobox ships
   sets one. The convention is resolved at registration
   (`harnessconfigs.conventionCommands`), which is where the reserved `shell`
@@ -260,7 +260,7 @@ coding harnesses; shell carries no capture implementation.
   The platform's core feature ships `discobox-harness-run` as a shim that
   execs nothing, so a harness installing no agent lands the user at a prompt
   rather than at a `command not found`; a harness bundle's feature overwrites
-  it. See ADR 0086 §3 and ADR 26-10-16-423 §4.
+  it. See ADR 0086 §3, ADR 26-10-16-423 §4 and ADR 26-12-01-209 §2.
 - **On Linux a primary harness runs under the platform's runner.** The
   terminal layer's platform-owned `discobox-primary-run` runs the source's
   `.discobox/scripts/pre-harness`, if any, then the resolved command as its
@@ -271,32 +271,39 @@ coding harnesses; shell carries no capture implementation.
   bypass it. Harness bundles keep their existing launcher contract. See
   [the sandbox launch gate](../sandbox-agent/DESIGN.md#primary-source-launch-gate),
   ADR 26-11-05-719 and ADR 26-12-01-895.
-- **A wrapper joins its prompt words back into one prompt.** The command is
-  *typed* (ADR 0027), so the login shell splits it before the wrapper runs:
-  `discobox run . fix the failing tests` reaches `discobox-harness-run` as four
-  arguments, not one. A prompt given as one argument — `discobox run . 'fix the
-  failing tests'`, and everything the console creates — arrives as one, which
-  the same joining leaves alone. Every wrapper joins everything after the flags with
-  single spaces and hands its agent that single string — an agent CLI takes its
-  prompt as one positional, so a wrapper that forwards `"$@"` unchanged asks it
-  to "fix". The prompt is text, never an option: each wrapper hands it where
-  its agent cannot parse it as a flag — after `--`, joined to its flag, or
-  (opencode) in a file its launch plugin reads, see
-  [opencode's design](opencode/DESIGN.md#launch-prompt) — so a prompt that
-  starts with a dash ("--verbose does nothing") is still the prompt. This is the wrapper's half of the convention
-  and part of what a third-party harness bundle signs up for; the runtime types the words as the
-  user's shell split them and does not rejoin them, because what is on screen
-  is an editable command line the user may extend. Each included `launch.sh` is
-  tested by running it under a POSIX shell with a stubbed agent
-  (`internal/launchertest`, or opencode's own `runWrapper`, which also stubs
-  its credentials store and reads the launch plugin's handoff).
-- **The prompt trails every launch**, relaunch included (ADR 0086 §4). A
-  wrapper resuming a session ignores it — each included launcher replaces it
-  with its own resume flag, except that one finding nothing to resume starts
-  a fresh session with it (each harness's `DESIGN.md` says how it looks) — but
-  because the command is *typed* (ADR 0027),
-  a sandbox whose first launch failed still shows what it was asked to do, as
-  an editable command line.
+- **A wrapper reads the prompt from a file** (ADR 26-12-01-209). The sandbox
+  agent writes a terminal's prompt to a file of the run user's alone and
+  names it in `DISCOBOX_PROMPT_FILE`. The primary's is the box's prompt, its
+  words joined with single spaces, rewritten before every launch; a terminal
+  created through the API with a `prompt` keeps its file for its relaunches
+  within a boot, and has none after a reboot. With no prompt there is no
+  variable. A
+  wrapper reads it with core's `discobox-harness-prompt --message`, which
+  prints the prompt when it fits in one argument (100,000 bytes, defined
+  there and nowhere else) and, over that, a pointer asking the agent to read
+  the whole file. Every built-in uses the pointer above the limit; a harness
+  may hand its CLI the file natively instead only where a test shows the CLI
+  puts the whole file into its first message. The prompt is text, never an
+  option: each wrapper hands it where its agent cannot parse it as a flag —
+  after `--`, joined to its flag, or (opencode) in a file its launch plugin
+  reads, see [opencode's design](opencode/DESIGN.md#launch-prompt) — so a
+  prompt that starts with a dash ("--verbose does nothing") is still the
+  prompt. Nothing but `--resume` is typed after the command — a terminal
+  takes a prompt and no arguments (a command with arguments is a plain
+  exec) — so a wrapper ignores any other argument. This is the wrapper's half
+  of the convention and part of what a third-party harness bundle signs up
+  for. Each included `launch.sh` is tested by running it under a POSIX shell
+  with a stubbed agent and the real `discobox-harness-prompt`
+  (`internal/launchertest.TestDelivery`, or opencode's own `runWrapper`,
+  which also stubs its credentials store and reads the launch plugin's
+  handoff).
+- **The prompt is there on every launch**, relaunch included (ADR 0086 §4):
+  the agent rewrites the file each time. A wrapper resuming a session ignores
+  it — each included launcher replaces it with its own resume flag, while
+  a launcher finding nothing to resume starts a fresh session with it (each
+  harness's `DESIGN.md` describes its session check). A person at the shell after a failed
+  launch runs `discobox-harness-run` again and the prompt is still there;
+  `cat "$DISCOBOX_PROMPT_FILE"` shows it.
 - The resolved manifest is snapshotted onto the harness config at registration
   and re-snapshotted later — by `SeedBuiltIns` whenever a built-in's bundle
   reference, its digest or the manifest composed from it on the platform's

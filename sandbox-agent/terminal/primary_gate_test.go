@@ -42,13 +42,13 @@ func TestPrimaryGateCreationAndRevival(t *testing.T) {
 			if err := os.Mkdir(subdir, 0755); err != nil {
 				t.Fatal(err)
 			}
-			ex, err := svc.Create(context.Background(), CreateRequest{primary: true, Workdir: subdir, Args: []string{"literal $(prompt)"}})
+			ex, err := svc.Create(context.Background(), CreateRequest{primary: true, Workdir: subdir})
 			if err != nil {
 				t.Fatal(err)
 			}
 			want := []string{"discobox-primary-run", root}
 			if !shell {
-				want = append(want, "custom-agent", "--launch", "literal $(prompt)")
+				want = append(want, "custom-agent", "--launch")
 			}
 			if !slices.Equal(ex.StartupCommand, want) {
 				t.Fatalf("startup %q, want %q", ex.StartupCommand, want)
@@ -88,14 +88,15 @@ func TestPrimaryRunsUnderTheRunnerWithoutAHook(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ex, err := svc.Create(context.Background(), CreateRequest{primary: true, Args: []string{"go"}})
+	ex, err := svc.Create(context.Background(), CreateRequest{primary: true, Prompt: "go"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"discobox-primary-run", root, "custom-agent", "go"}; !slices.Equal(ex.StartupCommand, want) {
+	if want := []string{"discobox-primary-run", root, "custom-agent"}; !slices.Equal(ex.StartupCommand, want) {
 		t.Fatalf("startup %q, want %q", ex.StartupCommand, want)
 	}
-	aux, err := svc.Create(context.Background(), CreateRequest{Args: []string{"go"}})
+	assertPromptFile(t, ex.Env[PromptFileEnv], "go")
+	aux, err := svc.Create(context.Background(), CreateRequest{Prompt: "go"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -76,7 +76,9 @@ Requests" is the least-privilege alternative.
   interactive launch stops on a folder-trust dialog that `--allow-all` does
   not skip — and the launcher passes `--allow-all`, since the variable alone
   leaves an interactive session on manual approval. A launch prompt goes to
-  `--interactive=`, whose `=` keeps a prompt starting with a dash a prompt.
+  `--interactive=`, whose `=` keeps a prompt starting with a dash a prompt,
+  and one over an argument's limit goes there as `discobox-harness-prompt`'s
+  pointer to its file (ADR 26-12-01-209 §3).
 - **A resume continues only a session there is.** `--continue` with none
   opens an empty one and the prompt is lost. It resumes the newest
   `session-state/<id>/` holding an `events.jsonl`, which Copilot writes with
