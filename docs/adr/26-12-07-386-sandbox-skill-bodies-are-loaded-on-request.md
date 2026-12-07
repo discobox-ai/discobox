@@ -1,6 +1,6 @@
 # 26-12-07-386 — Sandbox skill bodies are loaded on request
 
-- **Status**: Accepted with the implementation of #1994
+- **Status**: Accepted with #2144
 - **Date**: 2026-12-07
 - **Issue**: [#1994](https://github.com/discobox-ai/discobox/issues/1994)
 - **Supersedes**: [26-12-02-624](26-12-02-624-a-sandboxs-skills-live-in-their-own-table-and-sqlite-reclaims-freed-pages.md) §1's automatic
