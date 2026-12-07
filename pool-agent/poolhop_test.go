@@ -128,6 +128,11 @@ func TestPoolHopFencedByTheDriver(t *testing.T) {
 	if edge.egress.CloseDNS {
 		t.Fatal("fencing the hop changed the fence it was fenced from")
 	}
+	// DRAFT WORKAROUND (daytona): a driver that cannot close DNS keeps
+	// its sandboxes' resolver.
+	if hop, err := edge.fencedBy("daytona", sandboxruntime.FencedAtEdge, false); err != nil || hop.egress.CloseDNS || hop.form != hopEdge {
+		t.Fatalf("an edge hop on a driver with no close-dns = %+v, %v; want DNS left open", hop, err)
+	}
 	if hop, err := edge.fencedBy("boxd", sandboxruntime.FencedOnNetwork, true); err != nil || hop.egress.CloseDNS {
 		t.Fatalf("an edge hop on networks = %+v, %v; want it as resolved", hop, err)
 	}

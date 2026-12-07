@@ -114,7 +114,6 @@ func DaemonPlatform(info system.Info) (imagecache.Platform, bool) {
 type containerProcess struct {
 	cli      *client.Client
 	id       string
-	tty      bool
 	stdin    bool
 	attached client.ExecAttachResult
 }
@@ -133,21 +132,12 @@ func (p *containerProcess) CloseStdin() error {
 	return p.attached.CloseWrite()
 }
 
-func (p *containerProcess) Resize(rows, cols uint16) error {
-	_, err := p.cli.ExecResize(context.Background(), p.id, client.ExecResizeOptions{Height: uint(rows), Width: uint(cols)})
-	return err
-}
-
 // Wait copies the exec's output until it ends, and then reads its exit code,
 // which the daemon records just after the stream closes.
 func (p *containerProcess) Wait(stdout, stderr io.Writer) (int, error) {
-	var err error
-	if p.tty {
-		_, err = io.Copy(stdout, p.attached.Reader)
-	} else {
-		_, err = stdcopy.StdCopy(stdout, stderr, p.attached.Reader)
-	}
-	if err != nil {
+	// No exec has a terminal (disco-vm ADR 26-12-03-648), so the stream is
+	// always multiplexed.
+	if _, err := stdcopy.StdCopy(stdout, stderr, p.attached.Reader); err != nil {
 		return -1, err
 	}
 	for range 100 {

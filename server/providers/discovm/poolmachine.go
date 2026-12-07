@@ -1101,13 +1101,6 @@ func (h *poolMachine) openLogs(ctx context.Context, pool *model.Pool, opts sandb
 	return &sandbox.PoolLogStream{Source: h.logSource, ReadCloser: newGuestProcess(process, false)}, nil
 }
 
-func terminalSize(n int) uint16 {
-	if n <= 0 || n > 0xffff {
-		return 0
-	}
-	return uint16(n)
-}
-
 // guestProcess is a process in a machine, read as one stream: a TTY carries
 // stderr in its output anyway, and a log command explains itself on stderr,
 // which is part of what the operator asked to read. Closing it kills the

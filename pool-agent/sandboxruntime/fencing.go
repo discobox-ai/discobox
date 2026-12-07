@@ -33,8 +33,9 @@ const (
 // with no network device and the server's peer forward (963 §5), is not
 // asked here: no pool reaches one yet.
 func PoolFencing(driver string, caps machine.Capabilities) (Fencing, error) {
-	// Every way strips the account from the machine, and fences its egress
-	// to a list: the host its hop is reached at.
+	// Every way fences a machine's egress to a list: the host its hop is
+	// reached at. The network way also strips the account from the machine
+	// (DRAFT WORKAROUND below: the edge way no longer does).
 	var both []error
 	if !slices.Contains(caps.Egress, machine.EgressAllow) {
 		both = append(both, errors.New("cannot fence a sandbox's machine's egress to its pool"))
