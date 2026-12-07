@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -169,7 +170,10 @@ func NewMachineSandboxRuntime(cfg MachineSandboxRuntimeConfig) (*MachineSandboxR
 			return nil, errors.New("an isolated sandbox machine needs the pool's network, or it reaches nothing")
 		case fencing == FencedAtEdge && network != "":
 			return nil, fmt.Errorf("the %s driver fences a sandbox's machine at its provider's edge, on no network, and was given the network %s", cfg.Engine.Driver.Name(), network)
-		case fencing == FencedAtEdge && (cfg.Egress == nil || len(cfg.Egress.Allow) == 0 || !cfg.Egress.CloseDNS):
+		// DRAFT WORKAROUND (daytona): DNS closed only where the driver
+		// can close it (PoolFencing no longer asks for close-dns).
+		case fencing == FencedAtEdge && (cfg.Egress == nil || len(cfg.Egress.Allow) == 0 ||
+			(!cfg.Egress.CloseDNS && slices.Contains(caps.Egress, machine.EgressCloseDNS))):
 			return nil, fmt.Errorf("the %s driver fences a sandbox's machine at its provider's edge, which needs its egress fenced to the pool's host with DNS closed", cfg.Engine.Driver.Name())
 		}
 		// Only a driver that gives a machine something of the account is

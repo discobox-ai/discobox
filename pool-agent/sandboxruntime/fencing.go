@@ -36,19 +36,20 @@ func PoolFencing(driver string, caps machine.Capabilities) (Fencing, error) {
 	// Every way strips the account from the machine, and fences its egress
 	// to a list: the host its hop is reached at.
 	var both []error
-	if !caps.Bare.Strips() {
-		both = append(both, errors.New("cannot make a sandbox's machine hold nothing of its provider's account"))
-	}
 	if !slices.Contains(caps.Egress, machine.EgressAllow) {
 		both = append(both, errors.New("cannot fence a sandbox's machine's egress to its pool"))
 	}
-	if len(both) == 0 && caps.Networks {
+	if len(both) == 0 && caps.Networks && caps.Bare.Strips() {
 		return FencedOnNetwork, nil
 	}
+	// DRAFT WORKAROUND (daytona): the edge way no longer needs Bare.Strips()
+	// or close-dns, so a driver that has neither (daytona: BareNever, its
+	// guest always holds DAYTONA_SANDBOX_ID and Daytona's daemon; its
+	// resolver answers allowed names) still carries a pool. Its sandboxes'
+	// machines then hold something of the account and can resolve names.
+	// Done only to run daytona end to end in a dev instance; the real route
+	// is ADR 26-12-01-532's members (discobox ADR 26-11-24-077).
 	var edge []error
-	if !slices.Contains(caps.Egress, machine.EgressCloseDNS) {
-		edge = append(edge, errors.New("no resolver closed to its guest"))
-	}
 	if !caps.URLs.Credential {
 		edge = append(edge, errors.New("no URL that answers only a credential its provider checks"))
 	}

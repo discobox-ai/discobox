@@ -25,12 +25,15 @@ func TestPoolFencing(t *testing.T) {
 		{name: "networks and an edge", caps: machine.Capabilities{Bare: machine.BareStrip, Networks: true, Egress: closeDNS, URLs: credentialed}, want: FencedOnNetwork},
 		{name: "archil", caps: machine.Capabilities{Bare: machine.BareAlways, Egress: closeDNS, URLs: credentialed}, want: FencedAtEdge},
 		{name: "a stripping edge", caps: machine.Capabilities{Bare: machine.BareStrip, Egress: closeDNS, URLs: credentialed}, want: FencedAtEdge},
-		{name: "archil before its fence closed DNS", caps: machine.Capabilities{Bare: machine.BareAlways, Egress: allow, URLs: credentialed}, refused: []string{"network of its pool's", "no resolver closed"}},
+		// DRAFT WORKAROUND (daytona): the edge way needs neither close-dns
+		// nor Bare.Strips(), so these are taken at the edge.
+		{name: "archil before its fence closed DNS", caps: machine.Capabilities{Bare: machine.BareAlways, Egress: allow, URLs: credentialed}, want: FencedAtEdge},
+		{name: "daytona", caps: machine.Capabilities{Bare: machine.BareNever, Egress: allow, URLs: credentialed}, want: FencedAtEdge},
 		{name: "an exposed edge", caps: machine.Capabilities{Bare: machine.BareAlways, Egress: closeDNS, URLs: machine.URLCapabilities{Ingress: machine.URLAlways, Pool: machine.URLAlways}}, refused: []string{"network of its pool's", "only a credential"}},
-		{name: "networks without stripping", caps: machine.Capabilities{Networks: true, Egress: allow}, refused: []string{"nothing of its provider's account"}},
-		{name: "an edge without stripping", caps: machine.Capabilities{Egress: closeDNS, URLs: credentialed}, refused: []string{"nothing of its provider's account"}},
+		{name: "networks without stripping", caps: machine.Capabilities{Networks: true, Egress: allow}, refused: []string{"network of its pool's", "only a credential"}},
+		{name: "an edge without stripping", caps: machine.Capabilities{Egress: closeDNS, URLs: credentialed}, want: FencedAtEdge},
 		{name: "no egress fence", caps: machine.Capabilities{Bare: machine.BareStrip, Networks: true}, refused: []string{"cannot fence a sandbox's machine's egress"}},
-		{name: "nothing", refused: []string{"nothing of its provider's account", "cannot fence a sandbox's machine's egress"}},
+		{name: "nothing", refused: []string{"cannot fence a sandbox's machine's egress"}},
 	} {
 		got, err := PoolFencing("fake", tc.caps)
 		if tc.refused == nil {
