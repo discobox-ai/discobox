@@ -10,6 +10,12 @@
   `server.yaml`: `discobox events -o json` decodes and re-encodes through it,
   so an omitted field is silently dropped, as the first `errorMessage` change was.
 
+- **Check refused requests using the `request failed: <code>` prefix.**
+  Random base32 sandbox IDs can contain a bare status number such as `409`.
+  The suffix depends on the response body. A problem body can add the status
+  title and detail, while an `{"error": …}` body can put its message directly
+  after the code.
+
 - A plain `404 page not found` from a route forwarded to a box can be the
   server's, the pool agent's or the box's agent's, whichever predates the
   route. Name every one that may, as `errNoFilesAPI` does, and the remedy that
