@@ -1,6 +1,6 @@
 # 26-12-04-514 — A grant is reported once the box can use it
 
-- **Status**: Proposed (amends [0031](0031-agent-credentials-are-a-portable-protocol-with-ephemeral-sentinels.md):
+- **Status**: Accepted with #2084 (amends [0031](0031-agent-credentials-are-a-portable-protocol-with-ephemeral-sentinels.md):
   a request's status is no longer `granted` the moment a person answers, but
   `delivering` until the box can use what was granted)
 - **Date**: 2026-12-04
