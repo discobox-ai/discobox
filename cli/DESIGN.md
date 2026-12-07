@@ -548,16 +548,26 @@ run's staged copy), and this user's Discobox files in the temporary directory
   when it is local, are probed, and each one that answers is asked to shut
   down. Not answering is not stopped: a server closes its listeners, then
   drains providers and closes its database, and releases `<data>/server.lock`
-  last. That lock is waited for before anything is deleted, and a lock still
-  held at the deadline ends the uninstall with nothing deleted.
+  last. Uninstall waits for that lock before Docker teardown or file removal.
+  A lock still held at the deadline ends the uninstall before either step.
 - **A server can come back.** An editor's ProxyCommand or an open console can
   autolaunch one mid-run, and nothing prevents that. The endpoints are probed
   again afterwards, and a server that answers fails the command.
-- **Not seen, not deleted:** directories a `server.yaml` or
-  `.discobox-server.env` relocates, provider-configured disk directories, the
-  files `DISCOBOX_CONFIG_FILE` and `DISCOBOX_CLIENT_CONFIG_FILE` name (the
-  user's own, anywhere), and Docker's
-  containers, volumes and images. The help says so.
+- **Docker pools use offline teardown.** Before confirmation the CLI asks
+  the staged server for its pool inventory and lists the Docker pools and
+  their recorded box counts. The CLI probes the binary's capability through
+  its version command so that older binaries never interpret the probe as a
+  request to start. After shutdown and before file removal, the CLI submits
+  the confirmed plan to the same binary, which rechecks it under the server
+  lock. A failed removal keeps the database for retry. See the server's
+  [offline teardown](../server/DESIGN.md#offline-uninstall-teardown).
+- **Resources kept.** The plan names remote pools and keeps Docker images.
+  Docker pools are kept when the database survives the uninstall, the
+  inventory is unavailable, or their daemon does not answer. The command
+  prints how to find and remove the remaining Docker resources. Directories
+  relocated by server configuration, provider-configured disk directories,
+  and files named by `DISCOBOX_CONFIG_FILE` and
+  `DISCOBOX_CLIENT_CONFIG_FILE` remain outside file discovery.
 - On the local side, uninstall removes Includes whose generated files are being
   removed or are already gone. From WSL it also removes the distribution's
   Includes in the Windows SSH config, identified by the generated file's

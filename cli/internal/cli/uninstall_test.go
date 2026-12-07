@@ -22,6 +22,7 @@ import (
 	"github.com/discobox-ai/discobox/internal/filelock"
 	"github.com/discobox-ai/discobox/pkg/endpoint"
 	"github.com/discobox-ai/discobox/pkg/health"
+	"github.com/discobox-ai/discobox/pkg/teardown"
 )
 
 // uninstallHome points every directory the uninstall resolves into a temporary
@@ -456,5 +457,109 @@ func TestUninstallManagedShellInstall(t *testing.T) {
 	}
 	if !exists(extra) {
 		t.Error("uninstall removed data it did not own")
+	}
+}
+
+func TestUninstallConfirmsDockerPoolsBeforeRemovingDatabase(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the staged-server fixture is a shell script")
+	}
+	home := uninstallHome(t)
+	fixture := t.TempDir()
+	binary := filepath.Join(fixture, "discobox-server")
+	t.Setenv(ServerBinaryEnv, binary)
+	t.Setenv("TEARDOWN_TEST_FIXTURE", fixture)
+	mustWriteFile(t, binary, `#!/bin/sh
+case "$1 $2" in
+  "--version --capabilities") echo teardown-v1 ;;
+  "teardown --dry-run") cat "$TEARDOWN_TEST_FIXTURE/plan" ;;
+  "teardown ")
+    test -f "$TEARDOWN_TEST_DATABASE" || exit 5
+    cat >"$TEARDOWN_TEST_FIXTURE/confirmed"
+    test "$TEARDOWN_TEST_FAIL" != yes || exit 6
+    echo '{"removed":[{"name":"Default","id":"pool_test"}]}'
+    ;;
+  *) exit 7 ;;
+esac
+`)
+	if err := os.Chmod(binary, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db := filepath.Join(home, ".local", "share", "discobox", "discobox.db")
+	mustWriteFile(t, db, "database")
+	t.Setenv("TEARDOWN_TEST_DATABASE", db)
+	writePlan := func(path string) {
+		t.Helper()
+		data, err := json.Marshal(teardown.Plan{
+			DataDir: filepath.Dir(db), Database: path,
+			Pools: []teardown.Pool{
+				{ID: "pool_test", Name: "Default", Provider: "docker", Daemon: "unix:///var/run/docker.sock", Boxes: 2},
+				{ID: "pool_remote", Name: "Remote", Provider: "exec"},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustWriteFile(t, filepath.Join(fixture, "plan"), string(data))
+	}
+
+	external := filepath.Join(fixture, "external.db")
+	mustWriteFile(t, external, "other server's database")
+	writePlan(external)
+	out, err := runUninstall(t, "no\n")
+	if err != nil || !strings.Contains(out, "the server database is outside the files being deleted") ||
+		!strings.Contains(out, "docker rm -fv CONTAINER") {
+		t.Fatalf("external database plan: %v\n%s", err, out)
+	}
+
+	writePlan(db)
+	out, err = runUninstall(t, "no\n")
+	if err != nil || !strings.Contains(out, `Docker pool "Default" (pool_test)`) ||
+		!strings.Contains(out, "2 boxes recorded") || !strings.Contains(out, "incurring costs") {
+		t.Fatalf("declined plan: %v\n%s", err, out)
+	}
+	confirmed := filepath.Join(fixture, "confirmed")
+	if _, err := os.Stat(confirmed); !os.IsNotExist(err) {
+		t.Fatalf("declining ran teardown: %v", err)
+	}
+
+	t.Setenv("TEARDOWN_TEST_FAIL", "yes")
+	out, err = runUninstall(t, "yes\n")
+	if err == nil || !strings.Contains(err.Error(), "uninstall files were kept") {
+		t.Fatalf("teardown failure: %v\n%s", err, out)
+	}
+	if _, err := os.Stat(db); err != nil {
+		t.Fatalf("database missing after failed teardown: %v", err)
+	}
+	t.Setenv("TEARDOWN_TEST_FAIL", "")
+	out, err = runUninstall(t, "yes\n")
+	if err != nil || !strings.Contains(out, `Removed Docker pool "Default" (pool_test)`) {
+		t.Fatalf("successful teardown: %v\n%s", err, out)
+	}
+	got, err := os.ReadFile(confirmed)
+	if err != nil || !bytes.Contains(got, []byte(`"id":"pool_test"`)) {
+		t.Fatalf("confirmed plan: %v\n%s", err, got)
+	}
+	if _, err := os.Stat(db); !os.IsNotExist(err) {
+		t.Fatalf("database left after successful teardown: %v", err)
+	}
+}
+
+func TestUninstallDeletesDatabasePlannedAsFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "discobox.db")
+	mustWriteFile(t, path, "database")
+	if !uninstallDeletesDatabase([]uninstallEntry{{path: path}}, path) {
+		t.Fatal("a database listed for removal as its own entry was treated as kept")
+	}
+	if runtime.GOOS == "windows" {
+		return // Creating symlinks may require privileges on Windows.
+	}
+	link := filepath.Join(dir, "link.db")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	if uninstallDeletesDatabase([]uninstallEntry{{path: link}}, link) {
+		t.Fatal("removing a symlink was treated as deleting its database")
 	}
 }

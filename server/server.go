@@ -25,6 +25,11 @@ func Run(ctx context.Context) error {
 	return internalserver.Run(ctx)
 }
 
+// Teardown plans or removes the local installation's Docker pools without serving.
+func Teardown(ctx context.Context, dryRun bool, in io.Reader, out io.Writer) error {
+	return internalserver.Teardown(ctx, dryRun, in, out)
+}
+
 // ShutdownOnSignal returns a context canceled by SIGINT or SIGTERM, for Run,
 // having logged which signal stopped the server. stop unregisters the signals.
 func ShutdownOnSignal(parent context.Context) (context.Context, context.CancelFunc) {

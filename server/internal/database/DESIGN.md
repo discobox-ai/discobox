@@ -64,6 +64,11 @@ after opening, so a replacement connection would not be.
 queue on SQLite's one write connection (the store's encryption keys): the read
 pool, unless it is a Postgres replica, which may lag, and then the write pool.
 
+Offline uninstall resolves the configured SQLite file and opens a
+read-only connection without migrations or write-pool initialization. Its
+inventory reads the primary file in one transaction, even when the server is
+running and writing to the WAL.
+
 ## Migration Scope
 
 `DB.Migrate(ctx)` is the only migration entry point and migrates every

@@ -37,10 +37,9 @@ import (
 
 // Run loads configuration, initializes storage and services, and starts the HTTP server.
 func Run(ctx context.Context) error {
-	endpoint.LoadServerEnvFile()
-	cfg, err := config.Load()
+	cfg, err := loadConfig()
 	if err != nil {
-		return fmt.Errorf("load config: %w", err)
+		return err
 	}
 	reportConfigFile(cfg)
 	// The platform's own pool backend is the default on the host it belongs to,
@@ -481,4 +480,13 @@ func connContext(ctx context.Context, conn net.Conn) context.Context {
 		return auth.WithCarrierPool(ctx, conn.PoolID)
 	}
 	return ctx
+}
+
+func loadConfig() (*config.Config, error) {
+	endpoint.LoadServerEnvFile()
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, fmt.Errorf("load config: %w", err)
+	}
+	return cfg, nil
 }

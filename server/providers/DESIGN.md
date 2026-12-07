@@ -617,6 +617,11 @@ reconciler keeps the row and retries until the daemon is back (ADR
 reporting something a retry can fix, and that error keeps driving the
 reconcile.
 
+The local Docker provider also uses `RemovePool` for
+[offline uninstall](../DESIGN.md#offline-uninstall-teardown). Its engine
+runs without the drift watchers, and the confirmed uninstall authorizes
+removal of the pool and its boxes while the serving process is down.
+
 A pool container that is stopped but has not drifted (same image and
 labels) is started in place, not rebuilt
 ([ADR 26-11-17-503](../../docs/adr/26-11-17-503-a-stopped-pool-container-that-has-not-drifted-is-started-in-place.md)):

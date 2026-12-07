@@ -4351,11 +4351,13 @@ Examples:
 Delete Discobox data and managed shell installs from this machine.
 
 That is the CLI's state (this machine's identity and SSH keys), the servers and
-images it downloaded, the local server's database, pool disks, configuration,
-cache and logs, the local agent skill in your home directory, the Include lines
-it added to ~/.ssh/config, and what the install scripts leave beside the command
-(the binary an upgrade replaced, an interrupted install's copy). A local server
-that is running is asked to stop first.
+images it downloaded, the local server's database, configuration, cache and logs,
+locally stored VM disks, the local agent skill in your home directory, the
+Include lines it added to ~/.ssh/config, and what the install scripts leave
+beside the command (the binary an upgrade replaced, an interrupted install's
+copy). A running local server is asked to stop first. The staged server then
+removes the Docker pools recorded in the database being deleted, including
+their boxes, networks, volumes and state. Docker images and remote pools are kept.
 
 Everything that would be deleted is listed first, and nothing is deleted until
 you answer yes. For a versioned shell install, this includes the installed
@@ -4365,10 +4367,11 @@ of the command the way they were installed (for example, brew uninstall discobox
 What this cannot see is left: directories a server.yaml or a
 .discobox-server.env relocates, disk directories set in a provider's own
 configuration, the files DISCOBOX_CONFIG_FILE and DISCOBOX_CLIENT_CONFIG_FILE
-name, and the containers, volumes and images a Docker provider created. A
-directory an environment variable names is deleted only when its name says it
-is Discobox's. The lock file beside ~/.ssh/config (.discobox-ssh-config.lock)
-and the host and CLI install lock files are left for other Discobox processes to use.
+name, and Docker pool resources when the available server cannot identify
+them or the plan keeps their database. A directory an environment variable
+names is deleted only when its name says it is Discobox's. The lock file beside
+~/.ssh/config (.discobox-ssh-config.lock) and the host and CLI install lock files
+are left for other Discobox processes to use.
 
 Close editors and discobox windows first: anything that starts a server again
 while this runs recreates what it deletes.
