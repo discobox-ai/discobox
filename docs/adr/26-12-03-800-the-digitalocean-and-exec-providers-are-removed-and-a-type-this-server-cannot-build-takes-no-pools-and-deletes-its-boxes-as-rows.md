@@ -1,6 +1,6 @@
 # 26-12-03-800 — The digitalocean and exec providers are removed, and a type this server cannot build takes no pools and deletes its boxes as rows
 
-- **Status**: Proposed
+- **Status**: Accepted with #2063
 - **Date**: 2026-12-03
 - **Issue**: #2056
 - **Supersedes in part**
