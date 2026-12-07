@@ -30,7 +30,7 @@ func TestCreateSandboxOnAPoolWhoseProviderCannotBeBuiltIsRefused(t *testing.T) {
 	_, err := svc.CreateSandbox(ctx, projectID, services.CreateSandboxBody{
 		PoolId:      serverapi.NewOptString(pool.ID),
 		HarnessName: serverapi.NewOptString("shell"),
-		Config:      serverapi.SandboxCreateConfig{Name: "late"},
+		Config:      serverapi.NewOptSandboxCreateConfig(serverapi.SandboxCreateConfig{Name: serverapi.NewOptString("late")}),
 	})
 	var status apperrors.StatusError
 	if !errors.As(err, &status) || status.Status != http.StatusConflict || !strings.Contains(err.Error(), "Gone") {
