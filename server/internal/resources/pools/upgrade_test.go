@@ -3,9 +3,13 @@ package pools
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
+	"github.com/discobox-ai/discobox/pkg/health"
 	"github.com/discobox-ai/discobox/pool-agent/handover"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
@@ -104,6 +108,16 @@ func (f *upgradeFixture) pending() map[string]string {
 	return waiting
 }
 
+// lastErrors is, by pool, the last error the watch gives each pending pool.
+func (f *upgradeFixture) lastErrors() map[string]string {
+	f.t.Helper()
+	errs := map[string]string{}
+	for _, pool := range f.watch.Pending(context.Background()) {
+		errs[pool.ID] = pool.Error
+	}
+	return errs
+}
+
 // A pool an earlier server ran is upgrading until, in this run, it has
 // reconciled and its agent has reported ready since; a report from before the
 // reconcile — the old agent's — does not count.
@@ -115,6 +129,9 @@ func TestUpgradeWatchWaitsForAReconcileAndAReportAfterIt(t *testing.T) {
 
 	if got := f.pending()["pool-1"]; got != "waiting for its reconcile" {
 		t.Fatalf("before its reconcile: %q", got)
+	}
+	if got, ok := f.lastErrors()["pool-1"]; !ok || got != "" {
+		t.Fatalf("a pool waiting on its reconcile has no error; got %q (pending %v)", got, ok)
 	}
 	f.reconcile("pool-1")
 	if got := f.pending()["pool-1"]; got != "waiting for its agent to report" {
@@ -144,6 +161,9 @@ func TestUpgradeWatchNamesAFailedReconcile(t *testing.T) {
 	}
 	if got := f.pending()["pool-1"]; got != "its reconcile failed: pool agent did not answer" {
 		t.Fatalf("failed reconcile: %q", got)
+	}
+	if got := f.lastErrors()["pool-1"]; got != "pool agent did not answer" {
+		t.Fatalf("last error = %q, want the failure's first line", got)
 	}
 	f.reconcile("pool-1")
 	f.report("pool-1", true)
@@ -259,6 +279,9 @@ func TestUpgradeWatchWaitsOnAPoolWhoseProviderKeptItsBox(t *testing.T) {
 	f.report("pool-1", true)
 	if got := f.pending()["pool-1"]; got != "keeping its previous agent: resolve the pool bundle: registry unreachable" {
 		t.Fatalf("kept box: %q", got)
+	}
+	if got := f.lastErrors()["pool-1"]; got != "resolve the pool bundle: registry unreachable" {
+		t.Fatalf("last error = %q, want why its provider kept the box", got)
 	}
 	if err := f.db.Model(&model.SandboxProviderInstance{}).Where("id = ?", "provider-1").Update("type", "stub").Error; err != nil {
 		t.Fatal(err)
@@ -465,5 +488,121 @@ func TestUpgradeWatchNamesADrainOutlastingItsBoundStuck(t *testing.T) {
 	f.watch.drainEnded("pool-1")
 	if got := f.pending()["pool-1"]; got == drainOutlasted || got == waitingForDrain {
 		t.Fatalf("pool still named by an ended drain: %q", got)
+	}
+}
+
+// A recorded error from before this run's first reconcile is an earlier
+// run's, whose cause may be gone: the pool waits on its reconcile, and has no
+// error until a reconcile of it settles in this run, failing again.
+func TestUpgradeWatchGivesAPoolOnlyThisRunsError(t *testing.T) {
+	f := newUpgradeFixture(t)
+	f.addPool("pool-1", true)
+	earlier := "dial unix /var/run/docker.sock: connect: no such file or directory"
+	if err := f.db.Model(&model.Pool{}).Where("id = ?", "pool-1").Update("error_message", earlier).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.start()
+	if got := f.pending()["pool-1"]; got != "waiting for its reconcile" {
+		t.Fatalf("before its reconcile: %q", got)
+	}
+	if got, ok := f.lastErrors()["pool-1"]; !ok || got != "" {
+		t.Fatalf("last error = %q (pending %v), want none: the recorded error is an earlier run's", got, ok)
+	}
+	now := time.Now().UTC().Add(time.Millisecond)
+	if err := f.db.Model(&model.Pool{}).Where("id = ?", "pool-1").
+		Updates(map[string]any{"reconciled_at": now, "error_message": earlier}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if got := f.lastErrors()["pool-1"]; got != earlier {
+		t.Fatalf("last error = %q, want this run's failed reconcile", got)
+	}
+}
+
+// The first line is cut to health.MaxPoolErrorBytes on a rune boundary, so
+// what health carries is valid UTF-8.
+func TestFirstLineCutsOnARuneBoundary(t *testing.T) {
+	// The cut falls inside "é", so it backs off to the rune's start.
+	keep := health.MaxPoolErrorBytes - len("…") - 1
+	long := strings.Repeat("a", keep) + "é tail" + strings.Repeat("b", 300) + "\nsecond"
+	got := firstLine(long)
+	if !utf8.ValidString(got) || got != strings.Repeat("a", keep)+"…" || len(got) > health.MaxPoolErrorBytes {
+		t.Fatalf("firstLine() = %q (%d bytes)", got, len(got))
+	}
+	exact := strings.Repeat("c", health.MaxPoolErrorBytes)
+	if got := firstLine(exact); got != exact {
+		t.Fatalf("firstLine() cut a line that fits: %q", got)
+	}
+	if got := firstLine("  short\r\nnext  "); got != "short" {
+		t.Fatalf("firstLine() = %q, want the first line", got)
+	}
+}
+
+// A pass whose provider cannot be built (a Docker daemon that is off) fails
+// before it writes the pool's row, so it records no ErrorMessage; the watch
+// still gives the pool that error, from the pass, until a pass ends another
+// way.
+func TestUpgradeWatchGivesAPoolTheErrorOfAPassThatReachedNoRow(t *testing.T) {
+	f := newUpgradeFixture(t)
+	f.addPool("pool-1", true)
+	daemonOff := "the Docker daemon at unix:///run/docker.sock does not answer: dial unix /run/docker.sock: connect: no such file or directory"
+	f.manager.RegisterFactory("off", func(context.Context, *model.SandboxProviderInstance) (sandbox.Provider, error) {
+		return nil, fmt.Errorf("%s: %w\nsecond line", daemonOff, sandbox.ErrProviderNotReachable)
+	})
+	if err := f.db.Model(&model.SandboxProviderInstance{}).Where("id = ?", "provider-1").Update("type", "off").Error; err != nil {
+		t.Fatal(err)
+	}
+	f.start()
+	if _, err := f.reconciler.Reconcile(context.Background(), PoolDirtyID("project-1", "pool-1")); err == nil {
+		t.Fatal("reconcile with the provider off succeeded")
+	}
+	pool, err := f.store.GetPoolByID(context.Background(), "pool-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pool.ErrorMessage != nil {
+		t.Fatalf("row error = %q, want none: the pass failed before the row", *pool.ErrorMessage)
+	}
+	if got := f.pending()["pool-1"]; got != "waiting for its reconcile" {
+		t.Fatalf("provider off: %q", got)
+	}
+	if got := f.lastErrors()["pool-1"]; got != daemonOff+": "+sandbox.ErrProviderNotReachable.Error() {
+		t.Fatalf("last error = %q, want the failed pass's first line", got)
+	}
+
+	if err := f.db.Model(&model.SandboxProviderInstance{}).Where("id = ?", "provider-1").Update("type", "stub").Error; err != nil {
+		t.Fatal(err)
+	}
+	f.reconcile("pool-1")
+	if got, ok := f.lastErrors()["pool-1"]; !ok || got != "" {
+		t.Fatalf("last error = %q (pending %v), want none once a pass settles", got, ok)
+	}
+}
+
+// Health answers anyone, so of the errors a pass returns before the row only
+// a provider that does not answer is carried: another (the store's, or a
+// provider build's, made with its secrets in hand) clears what an earlier
+// pass left and is never given.
+func TestUpgradeWatchCarriesOnlyAnUnansweringProvidersPassError(t *testing.T) {
+	f := newUpgradeFixture(t)
+	f.addPool("pool-1", true)
+	unanswered := true
+	f.manager.RegisterFactory("flaky", func(context.Context, *model.SandboxProviderInstance) (sandbox.Provider, error) {
+		if unanswered {
+			return nil, fmt.Errorf("the daemon does not answer: %w", sandbox.ErrProviderNotReachable)
+		}
+		return nil, errors.New("build provider with api key sk-secret-value: refused")
+	})
+	if err := f.db.Model(&model.SandboxProviderInstance{}).Where("id = ?", "provider-1").Update("type", "flaky").Error; err != nil {
+		t.Fatal(err)
+	}
+	f.start()
+	_, _ = f.reconciler.Reconcile(context.Background(), PoolDirtyID("project-1", "pool-1"))
+	if got := f.lastErrors()["pool-1"]; !strings.Contains(got, "does not answer") {
+		t.Fatalf("last error = %q, want the unanswering provider's", got)
+	}
+	unanswered = false
+	_, _ = f.reconciler.Reconcile(context.Background(), PoolDirtyID("project-1", "pool-1"))
+	if got := f.lastErrors()["pool-1"]; got != "" {
+		t.Fatalf("last error = %q, want none: only an unanswering provider's pass error is carried", got)
 	}
 }

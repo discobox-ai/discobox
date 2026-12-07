@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/endpoint"
+	"github.com/discobox-ai/discobox/pkg/health"
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
 	"github.com/discobox-ai/discobox/server/internal/devbundles"
@@ -359,13 +360,17 @@ func (s *Service) SandboxProviderManager() *sandbox.ProviderManager {
 }
 
 // PoolsUpgrading counts the pools this run has not yet brought onto its agent,
-// which the health endpoint waits on (ADR 26-11-14-624).
+// which the health endpoint waits on (ADR 26-11-14-624), with the last error
+// of each that has one, by name (ADR 26-12-02-231).
 func (s *Service) PoolsUpgrading(ctx context.Context) services.PoolUpgrades {
 	pending := s.poolControlPlane.Upgrades().Pending(ctx)
 	count := services.PoolUpgrades{Upgrading: len(pending)}
 	for _, pool := range pending {
 		if pool.Draining {
 			count.Draining++
+		}
+		if pool.Error != "" {
+			count.Errors = append(count.Errors, health.PoolError{Pool: pool.Name, Error: pool.Error})
 		}
 	}
 	return count
