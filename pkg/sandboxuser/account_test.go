@@ -149,7 +149,7 @@ func TestDefaultGIDIsTheGuests(t *testing.T) {
 }
 
 // A home directory the pool would not place (sandboxpath.Paths.Rooted reads
-// it as no home at all) is refused, not silently dropped.
+// it as absent) is refused before the sandbox can resolve a fallback home.
 func TestValidateAccountRefusesAHomeThePoolWouldNotPlace(t *testing.T) {
 	for _, home := range []string{"/home/dis\tcobox", "/home/dis\ncobox", "/home/dis\x00cobox", "/"} {
 		u := &User{Name: "discobox", UID: ID(10000), GID: ID(10000), HomeDirectory: home}

@@ -286,9 +286,9 @@ func ValidateSkillsDirectory(dir string) error {
 // 26-10-15-417). Any other directory must name a place below the root by one
 // of rules (sandboxpath.Paths.Rooted, the reading the pool places it by), the
 // sandbox's platform's, or each one it may be when that is not known yet: the
-// pool puts a source whose directory names no such place at the working root,
-// so the create is refused instead. A skills source is, besides, home-relative
-// or a clean absolute path. With no rules, only the home-relative form is
+// create rejects a directory the pool would replace with a fallback target. A skills
+// source must also be home-relative or a clean absolute path. With no
+// rules, only the home-relative form is
 // judged, and any other directory is left to the rules that place it. An
 // empty directory names nothing and passes.
 func ValidateSourceDirectory(directory string, skills bool, rules ...sandboxpath.Paths) error {
@@ -307,9 +307,8 @@ func ValidateSourceDirectory(directory string, skills bool, rules ...sandboxpath
 	if len(rules) == 0 {
 		return nil
 	}
-	// The pool places any other directory by Rooted, and puts a source whose
-	// directory Rooted refuses at the working root instead, so a directory it
-	// refuses under every rule is refused here rather than silently moved.
+	// A directory Rooted refuses under every rule would fall back to a
+	// different target in the pool. Reject it here.
 	placed := false
 	for _, paths := range rules {
 		if paths.Rooted(directory) != "" {

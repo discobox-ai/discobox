@@ -39,8 +39,8 @@
   the deletion stops refusing.
 - **Check source and home placement with `Rooted`.** Create rejects a source
   directory, reference key or home that the pool's placement rules refuse
-  (#1667). The pool would otherwise use the working root for the source or
-  drop the home. Check other client-produced paths, such as working
+  (#1667). The pool would otherwise use a fallback target for the source or
+  omit the supplied home and let the sandbox resolve it. Check other client-produced paths, such as working
   directories, with `Clean` to validate the value the client sent.
 - **Preserve valid host paths when changing `Rooted`.** The CLI mirrors host
   source and home paths, which can contain spaces. Tightening the placement
