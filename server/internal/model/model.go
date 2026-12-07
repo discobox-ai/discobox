@@ -159,8 +159,8 @@ var (
 	}
 )
 
-// SandboxUpgradesAutomatically reports whether a project's stopped sandboxes
-// are moved onto their harness config's bundle when it changes (ADR 0082).
+// SandboxUpgradesAutomatically reports whether a project permits
+// unattended sandbox re-pins.
 //
 // Empty is automatic, which is what makes the default a server-side answer the
 // project follows rather than a value copied into every row at create.
@@ -1293,7 +1293,18 @@ type SandboxHarnessChange struct {
 }
 
 // Sandbox is the managed runtime/session unit.
+const (
+	// SandboxPinsStale records an available upgrade at rest. A transition
+	// from live to stopped makes the upgrade check due.
+	SandboxPinsStale      = "stale"
+	SandboxPinsUpgradeDue = "due"
+)
+
 type Sandbox struct {
+	// PinRefresh is internal admission metadata. It does not affect the spec
+	// fingerprint, the runtime, or the computed availability of an upgrade.
+	PinRefresh string `gorm:"not null;default:''" json:"-"`
+
 	// UpgradeGeneration identifies a re-pin; prior success is recorded independently.
 	UpgradeGeneration    int64 `gorm:"not null;default:0" json:"-"`
 	LastSuccessfulCreate int64 `gorm:"not null;default:0" json:"-"`

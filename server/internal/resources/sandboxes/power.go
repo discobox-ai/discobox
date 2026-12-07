@@ -83,21 +83,5 @@ func instructSandbox(ctx context.Context, st *store.Store, provider Provider, sb
 	if len(rotated) == 0 && secretState == nil {
 		return nil
 	}
-	return persistSandboxSecretState(ctx, st, sb, rotated)
-}
-
-// persistSandboxSecretState writes back only the sealed secret material an
-// instruction rotated.
-//
-// It deliberately re-reads the sandbox and writes without a generation guard.
-// An instruction is not intent, so it must not lose a race with one: a delete
-// landing concurrently should win the lifecycle fields and still keep the
-// credentials the instruction just rotated.
-func persistSandboxSecretState(ctx context.Context, st *store.Store, sb *model.Sandbox, secretState []byte) error {
-	current, err := st.GetSandbox(ctx, sb.ProjectID, sb.ID)
-	if err != nil {
-		return err
-	}
-	current.SecretState = secretState
-	return st.UpdateSandbox(ctx, current)
+	return st.UpdateSandboxSecretState(ctx, sb.ProjectID, sb.ID, rotated)
 }

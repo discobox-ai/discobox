@@ -1049,16 +1049,13 @@ never moves a running sandbox, and they are what the pool lets the box fetch
   restarting it if it was running and leaving it stopped if it was not (ADR
   0021) — or, for a moved platform alone, restarts it into the new one. There
   is no upgrade operation and no upgrade counter.
-- **A stopped sandbox follows its harness bundle; a live one never moves.**
-  When a harness config's resolved bundle changes, `applyResolvedPins` runs
-  `UpgradeHarnessConfigSandboxes`, and when the release's platform reference
-  resolves somewhere new — first on every start — `UpgradePlatformSandboxes`
-  does the same for every project's sandboxes: the same re-pin as the action,
-  through the same `recordSandboxIntent`, for that config's sandboxes observed
-  stopped, and its failed sandboxes that are stopped or were never observed
-  (ADR 0082, ADR 0121). A project opts out with `sandboxUpgradePolicy: manual`.
-  No reconcile moves the pin; every other sandbox runs what it is pinned to
-  until somebody upgrades it.
+- **Automatic upgrades for stopped sandboxes are deferred.** A harness or
+  release digest change flags healthy stopped sandboxes without scheduling
+  reconciliation. An explicit start records the current re-pin and waits for
+  it before sending the start. A pool-managed wake can use its delivered
+  pins, and its next observed stop makes the upgrade check due. Settled failures
+  still retry on a digest change (ADR 0121). See
+  [sandbox upgrades](internal/resources/sandboxes/DESIGN.md#automatic-bundle-upgrades).
 - **A sandbox from before bundles is pinned to them regardless.** It carries
   the runnable harness image it ran and no platform pin, and no release
   builds that image any more, so `PinUndeliveredSandboxes` — on every start,

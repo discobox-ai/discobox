@@ -154,6 +154,7 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 				continue
 			}
 			previous := sandbox.RuntimeState
+			wasLive := model.SandboxIsLive(sandbox)
 			sandbox.SetRuntimeState(report.State)
 
 			reportedAt := batch.ReportedAt
@@ -164,6 +165,11 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 			if report.StartedFrom != nil {
 				sandbox.StartedFrom = report.StartedFrom
 				columns = append(columns, "started_from")
+			}
+			if sandbox.PinRefresh != model.SandboxPinsUpgradeDue && sandbox.DesiredState == model.DesiredStatePresent &&
+				sandbox.State == model.SandboxStateReady && wasLive && sandbox.RuntimeState == model.SandboxRuntimeStateStopped {
+				sandbox.PinRefresh = model.SandboxPinsUpgradeDue
+				columns = append(columns, "pin_refresh")
 			}
 			// A sandbox seen coming up again is no longer down from the
 			// power-down it asked for: cleared on the transition alone, since
