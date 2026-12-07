@@ -62,24 +62,26 @@ Global review expectations:
   generate hook watched three directories that no longer existed, and never
   fired, until #21.
 - A websocket keepalive must not call its peer dead for a ping left
-  unanswered while this end was not reading. coder/websocket reads a pong only
-  inside a `Read`, so a reader stopped behind a paused consumer (`| less`) holds
-  the pong behind its data. Count a missing pong only while a read was
-  waiting, as `websocketAttachFrames.keepalive` in `cli/internal/cli` does, or
-  never, as `pkg/wstunnel` does. coder/websocket also gives every ping and
-  pong it writes five seconds to take the connection's one writer and be
-  written, and closes the connection when one that took it stalls that long:
-  behind a data write blocked on a peer that is not reading, a ping fails and
-  an automatic pong fails the `Read` that answered it. An end that writes data
-  as well sends no ping and answers none (`OnPingReceived`) while a write of
-  its own is pending, and counts a failed or missing pong only if no write was
-  pending or moving either, as `shimproxy.keepalive` in `sandbox-agent` does.
-  No write pending does not mean the next frame will not block: a write
-  returns once the kernel has its bytes, and a full send buffer stalls the
-  next ping or pong into that five-second close with nothing pending (#1695).
-  Check both ends of the socket: the exec attach's sandbox agent end got this
-  wrong (#1408), and its CLI end keeps only the read half (#1268): it still
-  pings, and answers pings, behind its own blocked input writes (#1680).
+  unanswered while this end was not reading or was backed up behind its own
+  write. coder/websocket reads a pong only inside a `Read`, and gives every
+  ping and pong it writes five seconds to take the connection's one writer,
+  closing the connection when one that took it stalls that long; behind a
+  data write blocked on a peer that is not reading, a ping fails and an
+  automatic pong fails the `Read` that answered it. An end that carries data
+  both ways uses `pkg/wskeepalive`: it marks its reads and data writes on the
+  `Watch`, passes `Watch.AnswerPing` as `OnPingReceived`, and runs
+  `Watch.Keepalive`; a probe of its own (`execstream.Prober`) sends nothing
+  while `Watch.Writing()` and returns `execstream.ErrProbeSkipped`. A
+  declined ping is gone for good (coder/websocket sends no pong for it), so a
+  ping whose window was busy at any point is given up, never carried into the
+  next window and judged there; carried, it called a live peer dead. Change
+  the rule in `pkg/wskeepalive`, never in one end: the exec attach's two ends were hand-kept
+  copies, and the sandbox agent's got it wrong (#1408) while the CLI's kept
+  only the read half (#1268) until #1680. An end that only reads data may
+  count no missing pong at all, as `pkg/wstunnel` does. No write pending does
+  not mean the next frame will not block: a write returns once the kernel has
+  its bytes, and a full send buffer stalls the next ping or pong into that
+  five-second close with nothing pending (#1695).
 - A file or tree something trusts after a hard stop (a record, a marker, a
   key, a cache entry, a harness's settings) is staged and renamed through
   `pkg/fsdurable`, in every module, and so is any staged write that syncs at

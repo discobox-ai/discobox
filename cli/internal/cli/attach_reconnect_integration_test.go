@@ -2,16 +2,20 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/discobox-ai/discobox/pkg/execstream"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
 	"github.com/discobox-ai/discobox/pkg/execstream/host"
 	"github.com/discobox-ai/discobox/pkg/execstream/resume"
+	"github.com/discobox-ai/discobox/pkg/wskeepalive"
 )
 
 // This test crosses the actual CLI websocket boundary. It deliberately drops
@@ -170,7 +174,7 @@ func TestAttachWebSocketKeepaliveClosesUnresponsivePeerAndUnblocksRead(t *testin
 	}
 	defer socket.CloseNow()
 	<-serverSocket
-	frames := newWebsocketAttachFrames(ctx, socket)
+	frames := newWebsocketAttachFrames(ctx, socket, wskeepalive.NewWatch())
 
 	readDone := make(chan error, 1)
 	go func() {
@@ -179,7 +183,7 @@ func TestAttachWebSocketKeepaliveClosesUnresponsivePeerAndUnblocksRead(t *testin
 	}()
 	pingDone := make(chan error, 1)
 	go func() {
-		err := frames.keepalive(ctx, 10*time.Millisecond, 30*time.Millisecond)
+		err := frames.watch.Keepalive(ctx, socket, 10*time.Millisecond, 30*time.Millisecond)
 		if err != nil {
 			_ = frames.Close()
 		}
@@ -237,12 +241,139 @@ func TestAttachWebSocketKeepaliveSurvivesPausedReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer socket.CloseNow()
-	frames := newWebsocketAttachFrames(ctx, socket)
+	frames := newWebsocketAttachFrames(ctx, socket, wskeepalive.NewWatch())
 
 	// No one reads the client's socket: the output consumer is paused.
 	pingCtx, stopPing := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer stopPing()
-	if err := frames.keepalive(pingCtx, 10*time.Millisecond, 30*time.Millisecond); err != nil {
+	if err := frames.watch.Keepalive(pingCtx, socket, 10*time.Millisecond, 30*time.Millisecond); err != nil {
 		t.Fatalf("keepalive declared a live peer dead while output delivery was paused: %v", err)
+	}
+}
+
+// fillAttachInput writes input frames until one stays blocked: the server has
+// stopped reading, as the sandbox agent does while the command is not reading
+// its stdin, and the client's write now holds the websocket's one writer.
+func fillAttachInput(t *testing.T, frames *websocketAttachFrames) {
+	t.Helper()
+	chunk := make([]byte, 64*1024)
+	for {
+		done := make(chan error, 1)
+		go func() { done <- frames.WriteFrame(frame.Input, chunk) }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("input write failed before backing up: %v", err)
+			}
+		case <-time.After(200 * time.Millisecond):
+			return
+		}
+	}
+}
+
+// The command is not reading its stdin, so the server stops reading the
+// socket and the client's input write blocks holding the writer. The server is
+// alive; the keepalive's own ping, which cannot take the writer, must not call
+// it dead.
+func TestAttachWebSocketKeepaliveSurvivesBackedUpInput(t *testing.T) {
+	releaseServer := make(chan struct{})
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		socket, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		// Never reads: the command is not taking its input.
+		<-releaseServer
+		_ = socket.CloseNow()
+	}))
+	defer server.Close()
+	defer close(releaseServer)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	socket, response, err := websocket.Dial(ctx, "ws"+server.URL[len("http"):], nil)
+	if response != nil && response.Body != nil {
+		defer response.Body.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer socket.CloseNow()
+	frames := newWebsocketAttachFrames(ctx, socket, wskeepalive.NewWatch())
+
+	// The session's read waits the whole time, as it does behind an exec.
+	go func() { _, _ = frames.ReadFrame() }()
+	fillAttachInput(t, frames)
+
+	// A timing probe sends no ping behind the blocked write either.
+	if err := frames.Probe(ctx); !errors.Is(err, execstream.ErrProbeSkipped) {
+		t.Fatalf("probe while input was backed up: %v, want %v", err, execstream.ErrProbeSkipped)
+	}
+	pingCtx, stopPing := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer stopPing()
+	if err := frames.watch.Keepalive(pingCtx, socket, 10*time.Millisecond, 30*time.Millisecond); err != nil {
+		t.Fatalf("keepalive declared a live peer dead while its input was backed up: %v", err)
+	}
+}
+
+// The server pings the client while the client's input is backed up behind a
+// command not reading it. The client's automatic pong cannot take the writer
+// held by that input write, and must not end the attach.
+func TestAttachWebSocketServerPingSurvivesBackedUpInput(t *testing.T) {
+	ping := make(chan struct{})
+	resumeReading := make(chan struct{})
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		socket, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer socket.CloseNow()
+		<-ping
+		pingCtx, cancel := context.WithTimeout(r.Context(), 100*time.Millisecond)
+		_ = socket.Ping(pingCtx) // the pong is never read: the server is not reading
+		cancel()
+		<-resumeReading
+		// The command takes its input again, and writes some output.
+		conn := websocket.NetConn(r.Context(), socket, websocket.MessageBinary)
+		drained := make(chan struct{})
+		go func() {
+			_, _ = io.Copy(io.Discard, conn)
+			close(drained)
+		}()
+		_ = frame.Write(conn, frame.Stdout, []byte("output"))
+		<-drained
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	app := &App{serverURL: server.URL, autoStart: autoStartServerFalse}
+	conn, err := app.openSandboxExecAttach(ctx, "project-1", "sandbox-1", "exec-1", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	frames := conn.(*websocketAttachFrames)
+
+	read := make(chan error, 1)
+	go func() {
+		next, err := frames.ReadFrame()
+		if err == nil && string(next.Payload) != "output" {
+			err = fmt.Errorf("read %q, want output", next.Payload)
+		}
+		read <- err
+	}()
+	fillAttachInput(t, frames)
+	close(ping)
+
+	// coder/websocket gives the automatic pong 5s to take the writer.
+	select {
+	case err := <-read:
+		t.Fatalf("attach read ended while input was backed up: %v", err)
+	case <-time.After(6 * time.Second):
+	}
+	close(resumeReading)
+	if err := <-read; err != nil {
+		t.Fatalf("attach read after input drained: %v", err)
 	}
 }
