@@ -10,6 +10,7 @@ package execstream
 
 import (
 	"context"
+	"errors"
 
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
 )
@@ -37,9 +38,17 @@ type Conn interface {
 // Resumable streams use this only for timing observations. Positioned action
 // acknowledgements remain the authoritative measurement that input reached the
 // hosted process.
+//
+// A probe the transport cannot make now without harming the connection (a
+// WebSocket whose one writer is held by a data write blocked on a peer that
+// is not reading) returns ErrProbeSkipped: nothing was measured, which is not
+// a failed round trip.
 type Prober interface {
 	Probe(context.Context) error
 }
+
+// ErrProbeSkipped is a Prober's result when it made no probe.
+var ErrProbeSkipped = errors.New("probe skipped: the transport is backed up")
 
 // Delivery is an optional client-transport capability reporting how much of
 // what the client has written the host has confirmed applying. Only a

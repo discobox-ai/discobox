@@ -667,6 +667,10 @@ func (c *Conn) observeHeartbeats() {
 		if c.ctx.Err() != nil {
 			return
 		}
+		if errors.Is(err, execstream.ErrProbeSkipped) {
+			// Nothing was measured; a skipped probe is not a slow one.
+			continue
+		}
 
 		// A late result from the physical connection that was replaced while its
 		// probe was in flight says nothing about the current attach.
