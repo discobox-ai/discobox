@@ -335,7 +335,7 @@ const (
 
 // RequestStatus is what request and its poll both answer with. Status is
 // pending until a person answers; then granted when any part was, denied
-// when none was, and delivering instead of granted while a granted part is
+// when none was, and delivering while a granted part is still delivering
 // (ADR 26-12-04-514). Use and Delegate report each part the request has (ADR
 // 26-11-02-022 §4). Message is, on a denial, what whoever denied it said:
 // why, and what to do instead (ADR 26-12-04-993).

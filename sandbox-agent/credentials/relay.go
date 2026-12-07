@@ -20,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -298,7 +299,7 @@ func (r *Relay) Environment(ctx context.Context) (map[string]string, error) {
 		if value == sandboxconfig.RawSecretPath(name) && !r.box.Raw.Holds(name, sandboxconfig.RawDeliveryFile) {
 			delete(env, name)
 		}
-		if rawName, alias := strings.CutSuffix(name, "_FILE"); alias &&
+		if rawName := path.Base(value); name == agentcreds.RawFileVar(rawName) &&
 			value == sandboxconfig.RawSecretPath(rawName) && !r.box.Raw.Holds(rawName, sandboxconfig.RawDeliveryEnv) {
 			delete(env, name)
 		}
