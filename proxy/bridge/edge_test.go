@@ -355,6 +355,13 @@ func TestForwarderMarksOnlyTheEdgesRefusal(t *testing.T) {
 		t.Fatalf("CONNECT through a front that answers 401 with no edge file = %d %v %q, want 502 unmarked, naming the 401", got.status, got.header, got.body)
 	}
 
+	// An address-only file also sends no credential.
+	writeEdge(t, edgePath, bridge.Edge{Address: "127.0.0.1"})
+	got, err = send(t, refused, "CONNECT assets.discobox.internal:443 HTTP/1.1\r\nHost: assets.discobox.internal:443\r\n\r\n")
+	if err != nil || got.status != http.StatusBadGateway || got.header.Get(bridge.EdgeRefusedHeader) != "" || !strings.Contains(string(got.body), "401") {
+		t.Fatalf("CONNECT through an edge with only an address = %+v, %v, want 502 unmarked, naming the 401", got, err)
+	}
+
 	// A SOCKS5 greeting is closed unanswered.
 	if _, err := send(t, refused, "\x05\x01\x00"); err == nil {
 		t.Fatal("a SOCKS greeting through a refused edge was answered over HTTP, want it closed")

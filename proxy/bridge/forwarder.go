@@ -14,6 +14,7 @@ package bridge
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -202,7 +203,7 @@ func (f *Forwarder) forward(local net.Conn) {
 		// from inside the sandbox and from the pool's journal alike.
 		slog.Error("sandbox proxy bridge could not reach the pool proxy",
 			"worker", f.worker.URL(), "error", err)
-		answerUnreachable(local, client, err, f.worker)
+		answerUnreachable(local, client, err)
 		_ = local.Close()
 		return
 	}
@@ -225,7 +226,7 @@ const unreachableAnswerWait = 5 * time.Second
 // than a bare reset; one refused at the pool's edge is marked so
 // (EdgeRefusedHeader, ADR 26-12-01-339 §1). A client that speaks anything
 // else, SOCKS or TLS, is left to be closed: nothing it reads would say more.
-func answerUnreachable(local net.Conn, client *bufio.Reader, cause error, worker *Dialer) {
+func answerUnreachable(local net.Conn, client *bufio.Reader, cause error) {
 	_ = local.SetReadDeadline(time.Now().Add(unreachableAnswerWait))
 	line, ok := "", false
 	if first, err := client.Peek(1); err == nil && first[0] >= 'A' && first[0] <= 'Z' {
@@ -237,8 +238,8 @@ func answerUnreachable(local net.Conn, client *bufio.Reader, cause error, worker
 	}
 	body := "the sandbox's proxy bridge could not reach its pool: " + cause.Error() + "\n"
 	head := "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n"
-	if status, refused := worker.EdgeRefusal(cause); refused {
-		head += EdgeRefusedHeader + ": " + strconv.Itoa(status) + "\r\n"
+	if errors.Is(cause, errEdgeRefused) {
+		head += EdgeRefusedHeader + ": " + strconv.Itoa(http.StatusUnauthorized) + "\r\n"
 	}
 	_ = local.SetWriteDeadline(time.Now().Add(unreachableAnswerWait))
 	_, _ = io.WriteString(local, head+"Content-Length: "+strconv.Itoa(len(body))+"\r\n\r\n"+body)

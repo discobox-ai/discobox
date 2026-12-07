@@ -42,13 +42,9 @@ import (
 // A token can also stop being taken before it expires: revoked at the
 // provider, as the machine's were by hand in #1879. The edge's refusal of the
 // server's own, a 401 the agent did not write (workerapimodel.PoolAgentHeader),
-// drops it, and the next call asks for another. The sandboxes' is never seen
-// refused, since their 401s reach no one here; it is replaced whenever the
-// server mints one of its own afresh (serviceEndpoints.freshAt) after it was
-// placed: after a refusal, which a revoke of the machine's tokens shows on
-// both, or the first since the process started, which knows nothing of what
-// came before. A revoke of the sandboxes' token alone is not seen, and waits
-// for its half-life renewal (#1880).
+// flags it for replacement. A fresh server mint also renews the sandboxes'
+// credential if it predates that mint. Separately, the pool agent probes
+// the sandboxes' credential and reports refusals for renewal with backoff.
 
 // sandboxEdgeRecord is the credential placed for the pool's sandboxes, as the
 // provider's record keeps it: never the token.

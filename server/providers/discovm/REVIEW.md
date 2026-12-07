@@ -205,9 +205,9 @@
   is due (`ensureSandboxEdge`). A bare `Engine.URL` in `converge`, `placement`
   or a lease is a finding. Why: `placement` first called it twice a pass,
   minting two live 24-hour tokens a minute per pool and throwing both away.
-- Bound every early renewal of the sandboxes' credential the way the
-  half-life one is bounded: by something kept in the pool's record, backing
-  off to the half-life when the trigger persists (`refusalRenewAfter`). Why:
+- Bound renewals triggered only by the agent's refusal report using the
+  pool's record and `refusalRenewAfter`. Half-life, fresh server mints, and
+  repairs are independent triggers and reset the refusal count. Why:
   a renewal on the agent's reported refusal (ADR 26-12-01-339) first came
   due every minute for as long as the report stood. An edge that refused
   every new token, or a probe that misread its edge, would have minted about
