@@ -1,6 +1,6 @@
 # 26-12-05-146 — A purge that keeps failing shows its last error
 
-- **Status**: Proposed (would amend [0022](0022-sandbox-deletion-is-archive-then-confirmed-purge.md)
+- **Status**: Accepted with #2092 (amends [0022](0022-sandbox-deletion-is-archive-then-confirmed-purge.md)
   §3, where a failed purge is retried, not settled, and so records nothing
   on the sandbox; keeps [0017](0017-resource-state-is-desired-and-observed-with-no-operations.md)
   §§3–4, where `errorMessage` is a settled failure, as they stand)
