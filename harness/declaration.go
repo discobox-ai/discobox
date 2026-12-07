@@ -669,18 +669,26 @@ func (d *Declaration) Validate(fsys fs.FS) error {
 			fail("hooks.provider %q", d.Hooks.Provider)
 		}
 		absolute("hooks.path", d.Hooks.Path)
+		if len(d.Hooks.Events) == 0 {
+			fail("hooks need published events")
+		}
+		events := map[string]bool{}
+		for _, event := range d.Hooks.Events {
+			if !argPattern.MatchString(event) {
+				fail("hook event %q", event)
+			}
+			if events[event] {
+				fail("duplicate hook event %q", event)
+			}
+			events[event] = true
+		}
 		switch d.Hooks.Transport {
 		case "command":
 			if !slices.Contains([]string{"claude-code", "codex", "copilot"}, d.Hooks.Format) {
 				fail("command hooks format %q is not claude-code, codex or copilot", d.Hooks.Format)
 			}
-			if len(d.Hooks.Events) == 0 || d.Hooks.Timeout <= 0 {
-				fail("command hooks need events and a timeout")
-			}
-			for _, e := range d.Hooks.Events {
-				if !argPattern.MatchString(e) {
-					fail("hook event %q", e)
-				}
+			if d.Hooks.Timeout <= 0 {
+				fail("command hooks need a timeout")
 			}
 			if d.Hooks.Asset != "" || d.Hooks.HomeFile != "" {
 				fail("command hooks are generated, from no asset")
@@ -702,8 +710,8 @@ func (d *Declaration) Validate(fsys fs.FS) error {
 		default:
 			fail("hooks transport %q is not command, extension or plugin", d.Hooks.Transport)
 		}
-	} else if d.Hooks.Transport != "" {
-		fail("hooks are none and declare a transport")
+	} else if d.Hooks.Transport != "" || d.Hooks.Provider != "" || len(d.Hooks.Events) != 0 {
+		fail("hooks are none and declare a transport, provider or events")
 	}
 
 	// Capture, and what it shares with the rest.

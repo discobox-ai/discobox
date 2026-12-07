@@ -60,7 +60,18 @@
     "transport": "extension",
     "path": "/usr/local/libexec/discobox/pi-hook-extension.js",
     "asset": "assets/hook-extension.js",
-    "homeFile": ".pi/agent/extensions/discobox-hooks.js"
+    "homeFile": ".pi/agent/extensions/discobox-hooks.js",
+    "events": [
+      "session_start",
+      "session_shutdown",
+      "before_agent_start",
+      "tool_call",
+      "tool_result",
+      "session_before_compact",
+      "session_compact",
+      "session_compact_failed",
+      "agent_settled"
+    ]
   },
   "capture": {
     "version": 1,

@@ -71,7 +71,20 @@
     "provider": "opencode",
     "transport": "plugin",
     "path": "/usr/local/libexec/discobox/opencode-hook-plugin",
-    "asset": "assets/hook-plugin"
+    "asset": "assets/hook-plugin",
+    "events": [
+      "session.created",
+      "session.deleted",
+      "session.execution.started",
+      "session.execution.succeeded",
+      "session.execution.failed",
+      "session.execution.interrupted",
+      "session.compaction.ended",
+      "permission.asked",
+      "permission.replied",
+      "tool.execute.before",
+      "tool.execute.after"
+    ]
   },
   "capture": {
     "version": 1,

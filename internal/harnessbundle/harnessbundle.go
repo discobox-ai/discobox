@@ -187,12 +187,13 @@ func Label(d *harness.Declaration) ([]byte, error) {
 		ID   string `json:"id,omitempty"`
 		Name string `json:"name,omitempty"`
 		harness.Presentation
-		RunCommand      []string        `json:"runCommand,omitempty"`
-		RelaunchCommand []string        `json:"relaunchCommand,omitempty"`
-		EgressHosts     []string        `json:"egressHosts,omitempty"`
-		Files           json.RawMessage `json:"files,omitempty"`
-		Secrets         json.RawMessage `json:"secrets,omitempty"`
-		SaveBack        any             `json:"saveBack,omitempty"`
+		RunCommand      []string           `json:"runCommand,omitempty"`
+		RelaunchCommand []string           `json:"relaunchCommand,omitempty"`
+		EgressHosts     []string           `json:"egressHosts,omitempty"`
+		Files           json.RawMessage    `json:"files,omitempty"`
+		Secrets         json.RawMessage    `json:"secrets,omitempty"`
+		SaveBack        any                `json:"saveBack,omitempty"`
+		Hooks           harness.ImageHooks `json:"hooks"`
 	}
 	type label struct {
 		APIVersion         string            `json:"apiVersion"`
@@ -212,13 +213,15 @@ func Label(d *harness.Declaration) ([]byte, error) {
 	if len(env) > 0 {
 		l.Env = env
 	}
+	l.Harness = &labelHarness{Presentation: d.Presentation, Hooks: harness.ImageHooks{Provider: d.Hooks.Provider, Events: append([]string{}, d.Hooks.Events...)}}
 	if d.Coding() {
 		files, err := labelFiles(d)
 		if err != nil {
 			return nil, err
 		}
-		h := &labelHarness{ID: d.ID, Name: d.Name, Presentation: d.Presentation, EgressHosts: d.Credentials.EgressHosts,
-			Files: files, Secrets: d.Credentials.Secrets}
+		h := l.Harness
+		h.ID, h.Name = d.ID, d.Name
+		h.EgressHosts, h.Files, h.Secrets = d.Credentials.EgressHosts, files, d.Credentials.Secrets
 		if def := d.SaveBack(); def != nil {
 			h.SaveBack = def
 		}
@@ -227,9 +230,6 @@ func Label(d *harness.Declaration) ([]byte, error) {
 		if d.Launch.None == "" {
 			h.RunCommand, h.RelaunchCommand = d.RunCommand(), d.RelaunchCommand()
 		}
-		l.Harness = h
-	} else if d.Presentation != (harness.Presentation{}) {
-		l.Harness = &labelHarness{Presentation: d.Presentation}
 	}
 	out, err := json.MarshalIndent(l, "", "  ")
 	if err != nil {

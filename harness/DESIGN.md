@@ -60,7 +60,7 @@ stay separate fields with separate meanings.
 | Settings | `files` (portable seeds), `policy` assets and their vendor `layer` | label `harness.files`; file steps | seeds by delivery; policy at provisioning |
 | Local state | `trust` (`none`, `local-state`, `system-layer`), `memory` (`none`, `managed-setting`, `bind-mount`) | launcher calls; the system layer's baseline | at launch, before the CLI |
 | Credentials | `secrets`, `egressHosts`, `store` (`none`, `file`, `native`; its document's facts: `single`, `retire`, `empty`) | label `secrets`, `egressHosts` | delivery by the agent; a native import at launch; export and handoff at capture |
-| Hooks | `provider`; `command` (format, path, timeout, events), `extension` (asset, path, home file) or `plugin` (asset, path) | a command hook file, or the asset's file steps and the home file | wired at provisioning; published on the vendor's callback |
+| Hooks | `provider`; `command` (format, path, timeout, events), `extension` (asset, path, home file) or `plugin` (asset, path), with published events for every transport | label `harness.hooks`, plus a command hook file or the asset's file steps and the home file | wired at provisioning; published on the vendor's callback |
 | Capture | the save-back definition, less its commands | label `saveBack`, naming `<id>-capture` | the agent's watch, export, reconsideration and handoff |
 
 **What every coding harness shares is the runtime's**, `harness/runtime`,
@@ -658,8 +658,8 @@ a denylist, so an event the CLI ships next is not published by default.
 Every hook runs `discobox-hook-publish --provider <harness> --event <name>`,
 the sandbox agent's generic publisher.
 
-Each harness's `image.json` declares what its wiring publishes, as
-`harness.hooks`: the `provider` it publishes as, which a canonical name is
+The built-in declaration lists what its wiring publishes in `hooks`. The
+generator publishes that list as `harness.hooks` in the OCI label: the `provider` it publishes as, which a canonical name is
 looked up by and need not be the harness's ID (codex's is `codex`, its
 provider `codex-cli`), and the `events` (`{"events": []}` for shell, which
 wires none). The server snapshots the list onto the harness config with each
@@ -669,9 +669,10 @@ word the box's harness does not publish; `hook:NAME` is not checked
 The declaration and the wiring are one fact in two places, so each harness's
 own test (`TestImageDeclaresTheHooksItsWiringPublishes`) hands what its wiring
 publishes, read by that package's own parser, to `internal/hooktest`, which
-fails unless `image.json` declares the same provider and events; a wiring
-change updates `image.json` in the same change. `TestEveryHarnessDeclaresItsHooks`
-fails for a harness that declares none.
+fails unless the generated label names the same provider and events.
+Update `hooks.events` in the declaration when the wiring changes.
+`TestEveryHarnessDeclaresItsHooks` checks that every built-in publishes a
+hook declaration, including an empty list for shell.
 
 ## Canonical hook event names
 

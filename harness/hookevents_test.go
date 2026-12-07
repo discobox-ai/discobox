@@ -2,13 +2,12 @@ package harness_test
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/discobox-ai/discobox/harness"
+	"github.com/discobox-ai/discobox/harness/internal/harnesstest"
 )
 
 // Every included harness declares its hooks, so `wait --until` can check a
@@ -17,28 +16,18 @@ import (
 // publishes is each harness's own test (hooktest.MatchesWiring), which reads
 // the wiring in that harness's format.
 func TestEveryHarnessDeclaresItsHooks(t *testing.T) {
-	manifests, err := filepath.Glob(filepath.Join("*", "image.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(manifests) == 0 {
-		t.Fatal("no harness has an image.json")
-	}
-	for _, manifest := range manifests {
-		t.Run(filepath.Dir(manifest), func(t *testing.T) {
-			raw, err := os.ReadFile(manifest)
-			if err != nil {
-				t.Fatal(err)
-			}
+	for _, directory := range harness.BuiltinDirectories() {
+		t.Run(directory, func(t *testing.T) {
+			raw := harnesstest.Stage(t, directory).Label()
 			var metadata harness.ImageMetadata
 			if err := json.Unmarshal(raw, &metadata); err != nil {
 				t.Fatal(err)
 			}
 			if metadata.Harness == nil || metadata.Harness.Hooks == nil || metadata.Harness.Hooks.Events == nil {
-				t.Fatal("image.json declares no harness.hooks.events; a harness that publishes none declares []")
+				t.Fatal("label declares no harness.hooks.events; a harness that publishes none declares []")
 			}
 			if hooks := metadata.Harness.Hooks; len(hooks.Events) > 0 && hooks.Provider == "" {
-				t.Fatal("image.json declares hook events and no harness.hooks.provider to look their canonical names up by")
+				t.Fatal("label declares hook events and no harness.hooks.provider to look their canonical names up by")
 			}
 		})
 	}

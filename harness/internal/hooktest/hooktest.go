@@ -11,26 +11,24 @@ import (
 	"testing"
 
 	"github.com/discobox-ai/discobox/harness"
+	"github.com/discobox-ai/discobox/harness/internal/harnesstest"
 )
 
-// Declared reads the hooks the image.json in the test's directory declares.
+// Declared reads the hooks the built-in’s generated label declares.
 func Declared(t testing.TB) harness.ImageHooks {
 	t.Helper()
-	raw, err := os.ReadFile("image.json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := harnesstest.Stage(t, ".").Label()
 	var metadata harness.ImageMetadata
 	if err := json.Unmarshal(raw, &metadata); err != nil {
 		t.Fatal(err)
 	}
 	if metadata.Harness == nil || metadata.Harness.Hooks == nil {
-		t.Fatal("image.json declares no harness.hooks")
+		t.Fatal("the label declares no harness.hooks")
 	}
 	return *metadata.Harness.Hooks
 }
 
-// MatchesWiring fails unless image.json declares exactly the events the wiring
+// MatchesWiring fails unless the label declares exactly the events the wiring
 // publishes, under the provider the wiring publishes them as. The two are one
 // fact in two places: an event wired and not declared is refused by `wait
 // --until` as a typo, and one declared and not wired is waited on forever.
@@ -38,7 +36,7 @@ func MatchesWiring(t testing.TB, provider string, published []string) {
 	t.Helper()
 	declared := Declared(t)
 	if declared.Provider != provider {
-		t.Errorf("image.json's harness.hooks.provider = %q, want %q, the provider the wiring publishes as", declared.Provider, provider)
+		t.Errorf("the label's harness.hooks.provider = %q, want %q, the provider the wiring publishes as", declared.Provider, provider)
 	}
 	events := slices.Sorted(slices.Values(declared.Events))
 	if len(slices.Compact(slices.Clone(events))) != len(events) {
@@ -47,12 +45,12 @@ func MatchesWiring(t testing.TB, provider string, published []string) {
 	wired := slices.Compact(slices.Sorted(slices.Values(published)))
 	for _, event := range wired {
 		if !slices.Contains(events, event) {
-			t.Errorf("the wiring publishes %s, which image.json's harness.hooks.events does not declare", event)
+			t.Errorf("the wiring publishes %s, which the label's harness.hooks.events does not declare", event)
 		}
 	}
 	for _, event := range events {
 		if !slices.Contains(wired, event) {
-			t.Errorf("image.json's harness.hooks.events declares %s, which the wiring does not publish", event)
+			t.Errorf("the label's harness.hooks.events declares %s, which the wiring does not publish", event)
 		}
 	}
 }
