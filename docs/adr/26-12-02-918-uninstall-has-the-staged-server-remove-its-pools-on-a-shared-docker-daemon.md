@@ -1,6 +1,6 @@
 # 26-12-02-918 — Uninstall has the staged server remove its pools on a shared Docker daemon
 
-- **Status**: Proposed (reverses the choice, made when `admin uninstall` was
+- **Status**: Accepted with #1995 (reverses the choice, made when `admin uninstall` was
   added, to leave what a Docker provider created; keeps
   [0099](0099-the-cli-downloads-the-server-it-starts.md) and
   [0113](0113-the-cli-stages-the-images-its-server-loads.md) §1 as they stand)
