@@ -1,6 +1,6 @@
 # 26-12-04-993 — A denial carries the person's message to the box that asked
 
-- **Status**: Proposed.
+- **Status**: Accepted with #2083.
 - **Date**: 2026-12-04
 - **Issue**: [#2081](https://github.com/discobox-ai/discobox/issues/2081)
 - **Relates to**:
