@@ -131,12 +131,12 @@ func TestImportHoldsSkillsToTheCreatesLine(t *testing.T) {
 func TestCreateRefusesADirectoryThePoolWouldNotPlace(t *testing.T) {
 	ctx, svc, st, _ := transferFixture(t)
 	configuredHarness(t, st, "codex", "Codex")
-	placed := serverapi.SandboxCreateConfig{Name: "placed"}
+	placed := serverapi.SandboxCreateConfig{Name: serverapi.NewOptString("placed")}
 	placed.SetSource(serverapi.NewOptGitSource(serverapi.GitSource{
 		Kind:        serverapi.GitSourceKindGit,
 		Destination: serverapi.NewOptGitSourceDestination(serverapi.GitSourceDestination{Directory: serverapi.NewOptString("/work\tspace")}),
 	}))
-	homed := serverapi.SandboxCreateConfig{Name: "homed"}
+	homed := serverapi.SandboxCreateConfig{Name: serverapi.NewOptString("homed")}
 	homed.SetUser(serverapi.NewOptSandboxUser(serverapi.SandboxUser{
 		Name:          serverapi.NewOptString("discobox"),
 		UID:           serverapi.NewOptInt64(10000),
@@ -152,14 +152,14 @@ func TestCreateRefusesADirectoryThePoolWouldNotPlace(t *testing.T) {
 	} {
 		_, err := svc.CreateSandbox(ctx, "project-1", services.CreateSandboxBody{
 			HarnessName: serverapi.NewOptString("codex"),
-			Config:      tc.config,
+			Config:      serverapi.NewOptSandboxCreateConfig(tc.config),
 		})
 		var status interface{ StatusCode() int }
 		if !errors.As(err, &status) || status.StatusCode() != http.StatusBadRequest {
-			t.Fatalf("%s: err = %v, want a 400", tc.config.Name, err)
+			t.Fatalf("%s: err = %v, want a 400", tc.config.Name.Value, err)
 		}
 		if !strings.Contains(err.Error(), tc.field) {
-			t.Fatalf("%s: err %q does not name %q", tc.config.Name, err, tc.field)
+			t.Fatalf("%s: err %q does not name %q", tc.config.Name.Value, err, tc.field)
 		}
 	}
 	all, err := st.ListSandboxes(ctx, "project-1", "", nil, "")
