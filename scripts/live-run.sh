@@ -635,7 +635,7 @@ ask_harness() {
 		fi
 		return
 	fi
-	if ! dcout out 0 'done P' wait "$id" --until done --until idle --until error --until blocked --for "$harness_timeout"; then
+	if ! dcout out 0 'done P' wait "$id" --until 'done' --until idle --until error --until blocked --for "$harness_timeout"; then
 		fail "$step" "did not finish within $harness_timeout: $out $err"
 		return
 	fi
