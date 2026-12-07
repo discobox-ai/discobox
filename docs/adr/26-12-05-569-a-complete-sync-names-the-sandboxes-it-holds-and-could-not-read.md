@@ -1,6 +1,6 @@
 # 26-12-05-569 — A complete sync names the sandboxes it holds and could not read
 
-- **Status**: Proposed
+- **Status**: Accepted with #2095
 - **Date**: 2026-12-05
 - **Issue**: [#2089](https://github.com/discobox-ai/discobox/issues/2089)
 - **Narrows**: [0017](0017-resource-state-is-desired-and-observed-with-no-operations.md)
