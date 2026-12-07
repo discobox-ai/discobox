@@ -143,7 +143,7 @@ func (d *apiDataSource) DownloadFile(ctx context.Context, sandboxID, remote stri
 	}
 	dest := cpOperand{path: filepath.Join(dir, claimed)}
 	if isDir {
-		_, err = d.app.copyDirectory(ctx, d.projectID, source, dest, false)
+		_, err = d.app.copyDirectory(ctx, d.projectID, source, dest, false, nil)
 	} else {
 		_, err = d.app.copyFile(ctx, d.client, d.projectID, source, dest, stat, false)
 	}

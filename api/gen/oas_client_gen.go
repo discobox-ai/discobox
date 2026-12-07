@@ -325,9 +325,10 @@ type Invoker interface {
 	DismissSecretRefreshRequest(ctx context.Context, params DismissSecretRefreshRequestParams) (DismissSecretRefreshRequestRes, error)
 	// ExportSandboxFiles invokes export-sandbox-files operation.
 	//
-	// Streams regular files and directories under a files/ prefix, starting with the root directory
-	// metadata, and ending with a required SHA256SUMS manifest. Links are dereferenced within the
-	// selected source root. Ownership and special files are excluded.
+	// Streams directory contents under a files/ prefix with root metadata and a required closing
+	// SHA256SUMS manifest. With links enabled, the archive starts with DISCOBOX-COPY-LINKS, preserves
+	// symbolic and hard links, and reports skipped special files. A legacy reader must upgrade to copy a
+	// linked tree.
 	//
 	// GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 	ExportSandboxFiles(ctx context.Context, params ExportSandboxFilesParams) (ExportSandboxFilesRes, error)
@@ -503,9 +504,10 @@ type Invoker interface {
 	//
 	// Merges a restricted copy archive below the selected directory. Completed files remain after a
 	// failed batch. Each file publishes atomically. Requires the final SHA256SUMS manifest and complete
-	// body; rejects links, special entries, duplicate names and paths outside the root. Directory
-	// metadata is finalized after children. preserve applies ordinary permissions and access and
-	// modification times, never ownership or privileged bits.
+	// body. The DISCOBOX-COPY-LINKS profile preserves links without following them. Special filesystem
+	// members, duplicate names and paths outside the root are rejected. Directory metadata is finalized
+	// after children. preserve applies ordinary permissions and access and modification times, never
+	// ownership or privileged bits.
 	//
 	// PUT /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 	ImportSandboxFiles(ctx context.Context, request ImportSandboxFilesReq, params ImportSandboxFilesParams) (ImportSandboxFilesRes, error)
@@ -6475,9 +6477,10 @@ func (c *Client) sendDismissSecretRefreshRequest(ctx context.Context, params Dis
 
 // ExportSandboxFiles invokes export-sandbox-files operation.
 //
-// Streams regular files and directories under a files/ prefix, starting with the root directory
-// metadata, and ending with a required SHA256SUMS manifest. Links are dereferenced within the
-// selected source root. Ownership and special files are excluded.
+// Streams directory contents under a files/ prefix with root metadata and a required closing
+// SHA256SUMS manifest. With links enabled, the archive starts with DISCOBOX-COPY-LINKS, preserves
+// symbolic and hard links, and reports skipped special files. A legacy reader must upgrade to copy a
+// linked tree.
 //
 // GET /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 func (c *Client) ExportSandboxFiles(ctx context.Context, params ExportSandboxFilesParams) (ExportSandboxFilesRes, error) {
@@ -6576,6 +6579,23 @@ func (c *Client) sendExportSandboxFiles(ctx context.Context, params ExportSandbo
 
 		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
 			return e.EncodeValue(conv.StringToString(params.Path))
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	{
+		// Encode "links" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "links",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.Links.Get(); ok {
+				return e.EncodeValue(conv.BoolToString(val))
+			}
+			return nil
 		}); err != nil {
 			return res, errors.Wrap(err, "encode query")
 		}
@@ -9678,9 +9698,10 @@ func (c *Client) sendGetTrustRequest(ctx context.Context, params GetTrustRequest
 //
 // Merges a restricted copy archive below the selected directory. Completed files remain after a
 // failed batch. Each file publishes atomically. Requires the final SHA256SUMS manifest and complete
-// body; rejects links, special entries, duplicate names and paths outside the root. Directory
-// metadata is finalized after children. preserve applies ordinary permissions and access and
-// modification times, never ownership or privileged bits.
+// body. The DISCOBOX-COPY-LINKS profile preserves links without following them. Special filesystem
+// members, duplicate names and paths outside the root are rejected. Directory metadata is finalized
+// after children. preserve applies ordinary permissions and access and modification times, never
+// ownership or privileged bits.
 //
 // PUT /projects/{projectId}/sandboxes/{sandboxId}/agent/files/archive
 func (c *Client) ImportSandboxFiles(ctx context.Context, request ImportSandboxFilesReq, params ImportSandboxFilesParams) (ImportSandboxFilesRes, error) {

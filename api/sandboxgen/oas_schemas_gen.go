@@ -7492,8 +7492,10 @@ type SandboxFileStat struct {
 	// The canonical path with source symlinks resolved, when its target exists.
 	ResolvedPath OptString `json:"resolvedPath"`
 	// Size in bytes.
-	Size int64           `json:"size"`
-	Type SandboxFileType `json:"type"`
+	Size int64 `json:"size"`
+	// Relative paths skipped by an archive import.
+	SkippedCopyPaths []string        `json:"skippedCopyPaths"`
+	Type             SandboxFileType `json:"type"`
 	// An opaque tag that changes whenever the content does. A write may name it to replace only what was
 	// read. A link's is the version of what it points to, which a read or a write of it reaches.
 	Version string `json:"version"`
@@ -7542,6 +7544,11 @@ func (s *SandboxFileStat) GetResolvedPath() OptString {
 // GetSize returns the value of Size.
 func (s *SandboxFileStat) GetSize() int64 {
 	return s.Size
+}
+
+// GetSkippedCopyPaths returns the value of SkippedCopyPaths.
+func (s *SandboxFileStat) GetSkippedCopyPaths() []string {
+	return s.SkippedCopyPaths
 }
 
 // GetType returns the value of Type.
@@ -7597,6 +7604,11 @@ func (s *SandboxFileStat) SetResolvedPath(val OptString) {
 // SetSize sets the value of Size.
 func (s *SandboxFileStat) SetSize(val int64) {
 	s.Size = val
+}
+
+// SetSkippedCopyPaths sets the value of SkippedCopyPaths.
+func (s *SandboxFileStat) SetSkippedCopyPaths(val []string) {
+	s.SkippedCopyPaths = val
 }
 
 // SetType sets the value of Type.

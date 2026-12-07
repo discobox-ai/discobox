@@ -40,8 +40,8 @@ place.
 
 Remote paths are literal: spaces, Unicode, colons and shell characters are
 filenames, without shell or glob expansion. -- ends options. Source links are
-followed; links inside a recursive tree must stay within that tree. Destination
-links and special files are refused. A failed recursive copy may leave completed
+followed. Recursive copies preserve symbolic links and hard links. Special
+files are skipped with a warning. Destination directory links are refused. A failed recursive copy may leave completed
 files, but never publishes a truncated current file.
 
 Copy no longer uses SSH or scp. SSH/transport flags and other unsupported scp
@@ -89,6 +89,7 @@ func (a *App) runCP(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	options.warn = printedNotes(cmd.ErrOrStderr())
 	var copied noteFunc
 	if !options.quiet {
 		copied = printedNotes(cmd.OutOrStdout())
@@ -457,7 +458,10 @@ func windowsDrivePath(operand string) bool {
 	return (letter >= 'a' && letter <= 'z') || (letter >= 'A' && letter <= 'Z')
 }
 
-type copyOptions struct{ recursive, preserve, quiet bool }
+type copyOptions struct {
+	recursive, preserve, quiet bool
+	warn                       noteFunc
+}
 
 func parseCopyArgs(args []string) (copyOptions, []string, error) {
 	var options copyOptions

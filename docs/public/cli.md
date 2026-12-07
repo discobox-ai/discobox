@@ -4666,8 +4666,8 @@ place.
 
 Remote paths are literal: spaces, Unicode, colons and shell characters are
 filenames, without shell or glob expansion. -- ends options. Source links are
-followed; links inside a recursive tree must stay within that tree. Destination
-links and special files are refused. A failed recursive copy may leave completed
+followed. Recursive copies preserve symbolic links and hard links. Special
+files are skipped with a warning. Destination directory links are refused. A failed recursive copy may leave completed
 files, but never publishes a truncated current file.
 
 Copy no longer uses SSH or scp. SSH/transport flags and other unsupported scp

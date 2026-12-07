@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/discobox-ai/discobox/pkg/tarlinks"
 	"github.com/discobox-ai/discobox/pkg/tarsums"
 )
 
@@ -79,13 +80,13 @@ func EntryName(name string, subtrees ...string) (string, error) {
 // still stored once.
 type Writer struct {
 	archive *tarsums.Writer
-	links   *linkIndex
+	links   *tarlinks.Index
 }
 
 // NewWriter writes into archive. Closing archive, which writes its SHA256SUMS,
 // stays the caller's, since the caller may add entries of its own.
 func NewWriter(archive *tarsums.Writer) *Writer {
-	return &Writer{archive: archive, links: newLinkIndex()}
+	return &Writer{archive: archive, links: tarlinks.NewIndex()}
 }
 
 // AddDir writes the directory dir into the archive as name, and everything
@@ -158,7 +159,7 @@ func (w *Writer) writeEntry(ctx context.Context, file, name string, info os.File
 	header.Uname, header.Gname = "", ""
 
 	if mode.IsRegular() {
-		if target, ok := w.links.seen(info, name); ok {
+		if target, ok := w.links.Seen(nil, info, name); ok {
 			// A second name for one inode. pnpm's store and git's alternates
 			// both do this at scale, and writing the bytes again would inflate
 			// an export by however many times the file is linked.
