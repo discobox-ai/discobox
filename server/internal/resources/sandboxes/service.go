@@ -102,10 +102,10 @@ func (s *Service) RegisterJobs(concurrency JobConcurrency) error {
 	if err := s.engine.Register(SandboxResourceType, s.NewSandboxReconciler(), reconcile.WithConcurrency(concurrency.Sandbox)); err != nil {
 		return err
 	}
-	if err := s.engine.Register(SentinelsResourceType, s.NewSentinelReconciler()); err != nil {
+	if err := s.engine.Register(SentinelsResourceType, s.NewSentinelReconciler(), reconcile.WithPartitionKey(store.SandboxDeliveryPoolKey)); err != nil {
 		return err
 	}
-	if err := s.engine.Register(SandboxProxyPolicyResourceType, &sandboxProxyPolicyReconciler{store: s.store, providers: s.sandboxProviders}); err != nil {
+	if err := s.engine.Register(SandboxProxyPolicyResourceType, &sandboxProxyPolicyReconciler{store: s.store, providers: s.sandboxProviders}, reconcile.WithPartitionKey(store.SandboxDeliveryPoolKey)); err != nil {
 		return err
 	}
 	if err := s.engine.Register(SandboxPowerResourceType, &sandboxPowerReconciler{store: s.store, providers: s.sandboxProviders, now: time.Now}, reconcile.WithConcurrency(concurrency.Power)); err != nil {

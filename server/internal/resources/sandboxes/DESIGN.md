@@ -1042,6 +1042,11 @@ one a discobox created (`CreatedBySandboxID`), restricted or not
   purpose: it reaches a settled failure, which ensure skips, and an
   unreachable pool is the engine's retry, never a failure recorded on the
   sandbox. A sandbox never built settles it: its create carries the policy.
+- **Delivery slots are shared across pools.** Proxy policy and sentinel
+  delivery each cap a pool at two concurrent updates per server node. The
+  engine looks up the sandbox's pool assignment when claiming either job,
+  including marks persisted before the cap was introduced. Failed updates
+  use the engine's per-row retry schedule.
 - **Every create is followed by a push.** `updateAfterCreate`, the write
   that ends each create attempt, failed ones included, marks the delivery in
   its own transaction, so a push merged before the create, and taken by the

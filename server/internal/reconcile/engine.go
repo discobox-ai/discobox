@@ -11,11 +11,13 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type registration struct {
-	reconciler  Reconciler
-	concurrency int
+	reconciler   Reconciler
+	concurrency  int
+	partitionKey func(*gorm.DB) clause.Expression
 }
 
 // Engine owns the dirty set and runs registered reconcilers. Every node runs
@@ -31,7 +33,7 @@ type Engine struct {
 	// running holds the rows this node is executing, by type then id: its
 	// size per type is that type's concurrency in use, and its rows are the
 	// only claims leaseLoop renews.
-	running map[string]map[string]struct{}
+	running map[string]map[string]string
 	started bool
 
 	notify chan struct{}
@@ -63,7 +65,7 @@ func New(db *gorm.DB, opt Options) (*Engine, error) {
 		opt:     opt.withDefaults(),
 		log:     slog.Default().With("component", "reconcile"),
 		regs:    map[string]*registration{},
-		running: map[string]map[string]struct{}{},
+		running: map[string]map[string]string{},
 		notify:  make(chan struct{}, 1),
 	}, nil
 }
@@ -108,6 +110,9 @@ func (e *Engine) Register(resourceType string, r Reconciler, opts ...RegisterOpt
 	reg := &registration{reconciler: r, concurrency: e.opt.DefaultConcurrency}
 	for _, opt := range opts {
 		opt(reg)
+	}
+	if reg.partitionKey != nil && reg.concurrency < 2 {
+		return fmt.Errorf("reconcile: %q requires at least two slots for partitioned concurrency", resourceType)
 	}
 	e.regs[resourceType] = reg
 	return nil
@@ -245,9 +250,9 @@ func (e *Engine) claimAvailable() {
 		}
 		e.mu.Lock()
 		if e.running[row.ResourceType] == nil {
-			e.running[row.ResourceType] = map[string]struct{}{}
+			e.running[row.ResourceType] = map[string]string{}
 		}
-		e.running[row.ResourceType][row.ResourceID] = struct{}{}
+		e.running[row.ResourceType][row.ResourceID] = row.PartitionKey
 		e.mu.Unlock()
 		e.wg.Add(1)
 		go e.execute(row)
@@ -266,20 +271,61 @@ func (e *Engine) typesWithCapacity() []string {
 	return types
 }
 
+// claimCandidates excludes saturated partitions before claimOne limits its
+// candidate window. Only the claim loop adds running entries, so concurrent
+// completions can only free capacity between this snapshot and a claim.
+func (e *Engine) claimCandidates(query *gorm.DB, types []string) *gorm.DB {
+	var expressions []string
+	var args []any
+	var exclusions []clause.Expression
+	e.mu.Lock()
+	for _, resourceType := range types {
+		reg := e.regs[resourceType]
+		if reg == nil || reg.partitionKey == nil {
+			continue
+		}
+		expressions = append(expressions, "WHEN ? THEN (?)")
+		args = append(args, resourceType, reg.partitionKey(e.db))
+		counts := make(map[string]int)
+		for _, key := range e.running[resourceType] {
+			counts[key]++
+		}
+		for key, count := range counts {
+			if key != "" && count >= reg.concurrency/2 {
+				exclusions = append(exclusions, clause.Expr{
+					SQL:  "NOT (resource_type = ? AND partition_key = ?)",
+					Vars: []any{resourceType, key},
+				})
+			}
+		}
+	}
+	e.mu.Unlock()
+	if len(expressions) == 0 {
+		return query
+	}
+	partitions := query.Select("reconcile_dirty.*, COALESCE(CASE resource_type "+
+		strings.Join(expressions, " ")+" END, '') AS partition_key", args...)
+	return e.db.WithContext(e.ctx).Table("(?) AS eligible", partitions).Where(clause.And(exclusions...))
+}
+
 // claimOne atomically claims a runnable row for this worker. The two-step
 // select-then-guarded-update is portable across SQLite and Postgres; losing a
 // race costs one retry, not correctness.
 func (e *Engine) claimOne(types []string) (dirtyRow, bool) {
 	now := time.Now()
 	var candidates []dirtyRow
-	err := e.db.WithContext(e.ctx).
+	query := e.db.WithContext(e.ctx).Model(&dirtyRow{}).
 		Where("resource_type IN ?", types).
 		Where("not_before <= ?", now).
-		Where("claimed_by IS NULL OR lease_expires < ?", now).
+		Where("claimed_by IS NULL OR lease_expires < ?", now)
+	err := e.claimCandidates(query, types).
 		Order("not_before ASC").
 		Limit(8).
 		Find(&candidates).Error
-	if err != nil || len(candidates) == 0 {
+	if err != nil {
+		if e.ctx.Err() == nil {
+			e.log.Warn("read reconcile candidates", "err", err)
+		}
 		return dirtyRow{}, false
 	}
 	for _, c := range candidates {
