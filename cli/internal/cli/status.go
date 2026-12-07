@@ -285,7 +285,9 @@ func (a *App) statusServer(ctx context.Context, diagnosis endpoint.Diagnosis) *s
 
 func (a *App) writeStatus(cmd *cobra.Command, report statusReport) error {
 	if a.output == "json" {
-		if err := writeJSON(cmd.OutOrStdout(), report); err != nil {
+		// The report carries the server's own words (a pool's error, a
+		// phase), so its JSON is as terminal-safe as its table.
+		if err := writeTerminalSafeJSON(cmd.OutOrStdout(), report); err != nil {
 			return err
 		}
 		return statusExit(report)
@@ -377,8 +379,10 @@ func printStatus(out io.Writer, color colorWhen, report statusReport) {
 			row += "  " + paint(statusStyleDim, elapsed)
 		}
 		fmt.Fprintln(writer, row)
+		// A detail can carry the server's own words (a pool's error), so it
+		// is made safe for the terminal like every other value it sent.
 		for _, detail := range step.Detail {
-			fmt.Fprintf(writer, "%s%s\n", indent, paint(statusStyleDim, detail))
+			fmt.Fprintf(writer, "%s%s\n", indent, paint(statusStyleDim, terminalSafe(detail)))
 		}
 		// The transport's own words, kept under the summary that interprets
 		// them: the summary is what this command concluded, and this is what it

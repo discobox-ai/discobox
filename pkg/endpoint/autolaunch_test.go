@@ -594,3 +594,40 @@ func TestEnsureRunningStopsWhenInstallFails(t *testing.T) {
 		t.Fatalf("EnsureRunning() = %v, %v; want the install's error and nothing started", started, err)
 	}
 }
+
+// A pool's error showing up, or changing, is drawn even when the count of
+// pools left stays the same: it is what the waiting line says next.
+func TestWaitReadyRedrawsWhenAPoolsErrorChanges(t *testing.T) {
+	answers := []string{
+		`{"status":"upgrading_pools","poolsUpgrading":1}`,
+		`{"status":"upgrading_pools","poolsUpgrading":1,"poolErrors":[{"pool":"docker","error":"dial unix /var/run/docker.sock"}]}`,
+		`{"status":"upgrading_pools","poolsUpgrading":1,"poolErrors":[{"pool":"docker","error":"dial unix /var/run/docker.sock"}]}`,
+	}
+	var probes atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if n := int(probes.Add(1)) - 1; n < len(answers) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(answers[n]))
+			return
+		}
+		_, _ = w.Write([]byte(`{"status":"ready"}`))
+	}))
+	defer server.Close()
+	var reported []health.Status
+	opts := LaunchOptions{
+		Endpoint: server.URL, ProbeInterval: time.Millisecond,
+		OnProgress: func(status health.Status) { reported = append(reported, status) },
+	}
+	if _, err := waitReady(context.Background(), opts, time.Now().Add(time.Minute)); err != nil {
+		t.Fatalf("waitReady() = %v", err)
+	}
+	var errs []int
+	for _, status := range reported {
+		if status.UpgradingPools() {
+			errs = append(errs, len(status.PoolErrors))
+		}
+	}
+	if !slices.Equal(errs, []int{0, 1}) {
+		t.Fatalf("progress = %+v, want the count, then the count with the pool's error, once", reported)
+	}
+}

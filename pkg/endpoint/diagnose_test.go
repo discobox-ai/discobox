@@ -172,8 +172,8 @@ func TestDiagnoseCarriesTheServerStatus(t *testing.T) {
 // warning saying how many, and the API above it is still asked: it serves.
 func TestDiagnoseCountsThePoolsStillUpgrading(t *testing.T) {
 	for _, status := range []health.Status{
-		{Status: health.StatusUpgradingPools, PoolsUpgrading: 2},
-		{Status: health.StatusReady, PoolsUpgrading: 2},
+		{Status: health.StatusUpgradingPools, PoolsUpgrading: 2, PoolErrors: []health.PoolError{{Pool: "docker", Error: "dial unix /var/run/docker.sock"}}},
+		{Status: health.StatusReady, PoolsUpgrading: 2, PoolErrors: []health.PoolError{{Pool: "docker", Error: "dial unix /var/run/docker.sock"}}},
 	} {
 		server, client := irohPair(t, admitAll)
 		serveHealth(t, server, status)
@@ -184,6 +184,9 @@ func TestDiagnoseCountsThePoolsStillUpgrading(t *testing.T) {
 		step := stepFor(t, diagnosis, DiagnosisLayerServer)
 		if step.Status != DiagnosisWarn || !strings.Contains(strings.Join(step.Detail, " "), "2 pool(s) upgrading") {
 			t.Fatalf("%s: server step = %+v, want a warning counting the pools", status.Status, step)
+		}
+		if !slices.Contains(step.Detail, "pool docker: dial unix /var/run/docker.sock") {
+			t.Fatalf("%s: server detail = %q, want the failing pool's error", status.Status, step.Detail)
 		}
 	}
 }
