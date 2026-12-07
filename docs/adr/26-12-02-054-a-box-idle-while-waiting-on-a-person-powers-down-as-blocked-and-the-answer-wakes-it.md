@@ -1,10 +1,10 @@
 # 26-12-02-054 — A box idle while waiting on a person powers down as `blocked`, and the answer wakes it
 
-- **Status**: Proposed (would decide [26-10-16-337](26-10-16-337-a-discobox-asks-to-sleep-and-names-when-to-wake.md)'s
+- **Status**: Accepted with #1970 (decides [26-10-16-337](26-10-16-337-a-discobox-asks-to-sleep-and-names-when-to-wake.md)'s
   Deferred **An idle sandbox whose agent is blocked is frozen, not stopped**,
   and [26-10-16-420](26-10-16-420-a-docker-pool-freezes-a-sleeping-sandbox-and-a-person-can-suspend-one.md)'s
   Deferred **Freezing an idle sandbox whose agent is blocked on a person**;
-  would amend [26-11-16-372](26-11-16-372-a-sandbox-powers-down-when-its-primary-terminals-shell-exits.md)
+  amends [26-11-16-372](26-11-16-372-a-sandbox-powers-down-when-its-primary-terminals-shell-exits.md)
   §2, the power-down reasons gaining a fourth, `blocked`, between sleep and
   idle)
 - **Date**: 2026-12-02
