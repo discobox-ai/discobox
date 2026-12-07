@@ -135,6 +135,10 @@ sandbox-agent WebSocket endpoint. It does not enter the exec shim or the PTY.
 - Action metadata is zero because a heartbeat is not terminal input.
 - A transport without `execstream.Prober` emits no heartbeat samples. Absence
   of that capability is not a probe failure.
+- A probe the transport skipped (`execstream.ErrProbeSkipped`: the CLI's
+  WebSocket while an input write is blocked behind a command not reading its
+  stdin) emits no sample. Nothing was measured, and a ping behind that write
+  could only fail.
 - A result from a physical connection replaced while the probe was in flight is
   discarded because it does not describe the current attach.
 
