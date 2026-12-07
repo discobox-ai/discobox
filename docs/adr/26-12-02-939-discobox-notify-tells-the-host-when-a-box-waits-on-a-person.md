@@ -1,6 +1,6 @@
 # 26-12-02-939 — `discobox notify` tells the host when a box waits on a person, and the console rings for a box it is not showing
 
-- **Status**: Proposed
+- **Status**: Accepted with #1964
 - **Date**: 2026-12-02
 - **Issue**: [#1960](https://github.com/discobox-ai/discobox/issues/1960)
 - **Builds on**:
