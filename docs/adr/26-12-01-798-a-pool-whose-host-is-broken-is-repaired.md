@@ -3,10 +3,9 @@
 - **Status**: Proposed (would amend [0017](0017-resource-state-is-desired-and-observed-with-no-operations.md)
   §4: `offline` would stay a liveness observation, and a pool offline past a
   bound, with evidence against its host, would also be repaired; §4–5's
-  `conditions.host` would be amended by
+  `conditions.host` amended by
   [26-11-26-003](26-11-26-003-a-pool-whose-disk-is-nearly-full-takes-no-new-sandboxes-and-says-why.md)
-  §3, also Proposed: the host failure would be the typed `host` health
-  condition)
+  §3: the host failure is the typed `host` health condition)
 - **Date**: 2026-12-01
 - **Issue**: [#1876](https://github.com/discobox-ai/discobox/issues/1876)
 - **Relates to**: [0017](0017-resource-state-is-desired-and-observed-with-no-operations.md)
