@@ -8,9 +8,9 @@ require (
 	github.com/Microsoft/go-winio v0.6.2
 	github.com/adrg/xdg v0.5.3
 	github.com/coder/websocket v1.8.14
-	github.com/discobox-ai/hooks v0.0.0-20261106181846-3ae3f1405a2b
+	github.com/discobox-ai/hooks v0.0.0-20261207001821-0201bd128c3a
 	github.com/discobox-ai/iroh-go v0.4.0
-	github.com/discobox-ai/x v0.0.0-20260928053835-39c36487e906
+	github.com/discobox-ai/x v0.0.0-20261118155110-679a6f41f8d1
 	github.com/ebitengine/purego v0.11.1
 	github.com/elazarl/goproxy v1.9.0
 	github.com/go-faster/errors v0.7.1

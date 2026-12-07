@@ -221,8 +221,8 @@ github.com/discobox-ai/charm-x/ansi v0.11.9-0.20260926040046-9d904b1c7255 h1:d0Z
 github.com/discobox-ai/charm-x/ansi v0.11.9-0.20260926040046-9d904b1c7255/go.mod h1:DG/hpOnaI2QJ/KMMqLL2h0KVhluuJLazf8973P+Vy5w=
 github.com/discobox-ai/goproxy v0.0.0-20261206022955-f2a9558190a7 h1:Uk1Zm9rf30rsJzqNvu0MHEvbe2vW1ek0+YjqmB5SDJk=
 github.com/discobox-ai/goproxy v0.0.0-20261206022955-f2a9558190a7/go.mod h1:THdE5ix2clxX9lZzcICPpZ67d6CdrPZxdOYsNgU5e30=
-github.com/discobox-ai/hooks v0.0.0-20261106181846-3ae3f1405a2b h1:Q3v5S8ieTEtiqxFDxaxdN4mIo6NLXnCMOPPLDCyB2as=
-github.com/discobox-ai/hooks v0.0.0-20261106181846-3ae3f1405a2b/go.mod h1:7d0f2wr0FrIVLVhzyapt1P2oiYkGxxG4iOl9Mbrwwyo=
+github.com/discobox-ai/hooks v0.0.0-20261207001821-0201bd128c3a h1:XWa5fPBEBCkTec+kXAMlQhLMo8XU9y+j53YBu9mjH1I=
+github.com/discobox-ai/hooks v0.0.0-20261207001821-0201bd128c3a/go.mod h1:9ZOINafjkv4rg5SQLOrnY/guIO3EN/17NbvnEuTkEzo=
 github.com/discobox-ai/iroh-go v0.4.0 h1:ogqDwo1cxUY08s6n3dBKg48iQlZ7rHtLLRWO4Ps8lhQ=
 github.com/discobox-ai/iroh-go v0.4.0/go.mod h1:iRfJfbqYtoGA2DUeEeqpEnk9lOIjP2ZuSULSiqL3/74=
 github.com/discobox-ai/iroh-go/libs/darwin_amd64 v0.4.0 h1:SUSrjNv1Q2hl8OWbGmqM1U/HN5hhP0pw/tzKQJIrH24=
@@ -245,8 +245,8 @@ github.com/discobox-ai/ultraviolet v0.0.0-20260926043624-eff2d8acf8a4 h1:YtkB9JJ
 github.com/discobox-ai/ultraviolet v0.0.0-20260926043624-eff2d8acf8a4/go.mod h1:f/jRa757WUmaOZrbPspXymbg/GnbF+rwe4OLsG7aXYo=
 github.com/discobox-ai/watchnbuild v0.1.1-0.20261025003757-d5a5be30398e h1:K5+Hk77oPvOXlQqdeoZZHFQRQOOwN9JdtAWB1QDG8Mk=
 github.com/discobox-ai/watchnbuild v0.1.1-0.20261025003757-d5a5be30398e/go.mod h1:XiNme2RRgMrmNde9AMnHOklhnPiUItBxdfAaiYMhZgM=
-github.com/discobox-ai/x v0.0.0-20260928053835-39c36487e906 h1:EwLFWyk7Xr5nauNLUpQr6dmIjlBa2SVTM1WiQqwIe/A=
-github.com/discobox-ai/x v0.0.0-20260928053835-39c36487e906/go.mod h1:ozoGHzU8woLHyDsmXikg5H1raf07miXC7vg51QtkQew=
+github.com/discobox-ai/x v0.0.0-20261118155110-679a6f41f8d1 h1:Bg4Z/iiRktXWUuPWveA60wxxZTk20YMlnAQ3ivW5Gsw=
+github.com/discobox-ai/x v0.0.0-20261118155110-679a6f41f8d1/go.mod h1:ozoGHzU8woLHyDsmXikg5H1raf07miXC7vg51QtkQew=
 github.com/dlclark/regexp2 v1.12.0 h1:0j4c5qQmnC6XOWNjP3PIXURXN2gWx76rd3KvgdPkCz8=
 github.com/dlclark/regexp2 v1.12.0/go.mod h1:DHkYz0B9wPfa6wondMfaivmHpzrQ3v9q8cnmRbL6yW8=
 github.com/dlclark/regexp2/v2 v2.7.1 h1:yqDtwI1ptXXvEUNpYTk2lad4jLtAcKqkzepn4savSk4=
