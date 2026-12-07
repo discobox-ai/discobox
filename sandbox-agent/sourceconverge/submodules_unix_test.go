@@ -10,6 +10,20 @@ import (
 	"time"
 )
 
+func TestDeliveredSubmodulesUnderSymlinkedTempDir(t *testing.T) {
+	alias := filepath.Join(t.TempDir(), "tmp")
+	realDir := filepath.Join(t.TempDir(), "physical", "tmp")
+	if err := os.MkdirAll(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realDir, alias); err != nil {
+		t.Fatal(err)
+	}
+	// macOS exposes its temporary directory through /var, a symlink.
+	t.Setenv("TMPDIR", alias)
+	t.Run("nested submodules", TestDeliveredSubmodulesAreCheckedOutAndTheRestNamed)
+}
+
 // A FIFO or a link the box plants where the report goes is not read: opening
 // a FIFO would block the status poll until something wrote it, and a link
 // would have the agent read wherever it points.
