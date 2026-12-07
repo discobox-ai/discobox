@@ -21,11 +21,15 @@ func TestAPITokenFileIsReadForEachRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i, token := range []string{"first", "rotated"} {
 		if err := os.WriteFile(path, []byte(token+"\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		response, err := client.Get(base)
+		response, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -37,7 +41,7 @@ func TestAPITokenFileIsReadForEachRequest(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if response, err := client.Get(base); err == nil {
+	if response, err := client.Do(req); err == nil {
 		response.Body.Close()
 		t.Fatal("a missing configured token file must fail the request")
 	}
