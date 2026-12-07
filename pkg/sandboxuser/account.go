@@ -124,9 +124,8 @@ func (u *User) ValidateAccount(goos string) error {
 	if err := u.Validate(); err != nil || u == nil {
 		return err
 	}
-	// The pool reads a home by Rooted, and creates the account with no home
-	// of its own when it refuses it, so a home it would not place is refused
-	// here rather than dropped.
+	// The pool omits a home Rooted refuses, so the sandbox would resolve a
+	// home itself. Reject the supplied home here.
 	if home := strings.TrimSpace(u.HomeDirectory); home != "" && sandboxpath.For(platform.Platform{OS: goos}).Rooted(home) == "" {
 		return fmt.Errorf("home directory %q names no directory below the sandbox's root", u.HomeDirectory)
 	}

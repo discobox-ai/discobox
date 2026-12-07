@@ -126,10 +126,8 @@ func TestImportHoldsSkillsToTheCreatesLine(t *testing.T) {
 	}
 }
 
-// A create naming a source directory or a home the pool would not place — it
-// would put the source at the working root, or create the account with no
-// home, instead — is refused with a 400 naming the field, before anything is
-// written.
+// A create naming a source directory or home the pool would replace with a
+// fallback is refused with a 400 naming the field before anything is written.
 func TestCreateRefusesADirectoryThePoolWouldNotPlace(t *testing.T) {
 	ctx, svc, st, _ := transferFixture(t)
 	configuredHarness(t, st, "codex", "Codex")

@@ -522,8 +522,7 @@ func TestValidateSourceDirectories(t *testing.T) {
 }
 
 // A source directory or reference key the pool would not place (it reads them
-// by sandboxpath.Paths.Rooted, which places such a source at the working root
-// instead) is refused at create, naming the field.
+// by sandboxpath.Paths.Rooted, which uses a fallback target) is refused at create, naming the field.
 func TestValidateSourceDirectoriesRefusesWhatThePoolWouldNotPlace(t *testing.T) {
 	linux := platform.Platform{OS: "linux", Arch: "amd64"}
 	str := func(v string) *string { return &v }
@@ -546,7 +545,7 @@ func TestValidateSourceDirectoriesRefusesWhatThePoolWouldNotPlace(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			err := validateSourceDirectories(tc.source, tc.refs, linux)
 			if err == nil {
-				t.Fatal("accepted; the pool would place this source at the working root")
+				t.Fatal("accepted; the pool would use a fallback target for this source")
 			}
 			if !strings.Contains(err.Error(), tc.field) {
 				t.Fatalf("error %q does not name %q", err, tc.field)

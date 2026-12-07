@@ -60,19 +60,19 @@ flowchart LR
   narrower than macOS's; its gids are not quite (root's 0, which macOS
   refuses), so root in group 0 passes here and is refused on a macOS guest. An account that lands on a guest whose rule it breaks is
   refused inside the sandbox as it resolves (ADR 0145 §5), never ignored. Its
-  home must be one the pool places (`sandboxpath.Paths.Rooted`), which
-  otherwise creates the account with no home of its own.
+  home must be one the pool places (`sandboxpath.Paths.Rooted`). If the
+  pool omitted the supplied home, the sandbox would resolve it itself.
 - A source's placement is checked at create and at import, by the sandbox's
   platform's path rules or, before its pool declares one, by each it may be
   (`sandboxPathRules`): a working directory is an absolute path inside its
   source (`validateSourceWorkingDirectory`, ADR 26-10-15-417), and only a
   skills source may be placed below home, `~/...`, which the sandbox expands
   (`validateSourceDirectories`, ADR 26-11-01-692). Any other source directory
-  must be one the pool places by `sandboxpath.Paths.Rooted`: the pool puts a
-  source whose directory names no place below the root (the root itself, or a
-  path with a control character in it) at the working root
-  without an error, so the create is refused instead. Both a reference's key and its destination's directory are
-  checked, since the pool reads both.
+  must be one the pool places by `sandboxpath.Paths.Rooted`: create rejects a
+  directory that names no place below the root, such as the root itself or a
+  path containing a control character. The pool would use a fallback target
+  silently. This check covers both a reference's key and its destination
+  directory, since the pool reads both.
 - Sandboxes that have no harness config converge by *upgrade*, not by
   migration. The target comes from the reserved `shell` built-in
   (`fallbackHarnessConfig`). Such a sandbox reports `available` regardless of
