@@ -141,7 +141,7 @@ func matchesOIDCRule(claims map[string]json.RawMessage, matchers map[string]stri
 
 func (a *OIDCAuthenticator) verify(ctx context.Context, issuer model.OIDCIssuer, token *jwt.JSONWebToken, dest any) error {
 	entry, _ := a.keys.LoadOrStore(issuer.ID, &oidcKeys{})
-	cache := entry.(*oidcKeys)
+	cache := entry.(*oidcKeys) //nolint:errcheck // Only *oidcKeys values are stored in this cache.
 	header := token.Headers[0]
 	keys := cache.forToken(ctx, issuer, header.KeyID)
 	for _, key := range keys {
