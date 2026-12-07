@@ -1,6 +1,6 @@
 # 26-12-02-549 — An external workload presents an OIDC ID token, and acts in one project with a fixed role
 
-- **Status**: Proposed. Narrows
+- **Status**: Accepted with #1974. Narrows
   [26-10-07-005](26-10-07-005-discobot-asserts-who-a-person-is-and-discobox-keeps-no-users.md)
   §1: discobox still keeps no users, membership or roles for people, but it
   keeps the trust records that let a workload outside it be authenticated:
