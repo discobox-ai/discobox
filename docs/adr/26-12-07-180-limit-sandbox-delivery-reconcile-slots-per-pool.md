@@ -2,6 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-07
+- Accepted with #2145
 - **Issue**: [#2139](https://github.com/discobox-ai/discobox/issues/2139)
 - **Relates to**: [26-12-05-248](26-12-05-248-updates-and-power-calls-to-a-pool-agent-are-bounded-as-teardowns-are.md)
 
