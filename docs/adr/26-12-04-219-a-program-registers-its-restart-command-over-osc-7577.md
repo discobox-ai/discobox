@@ -1,6 +1,6 @@
 # 26-12-04-219 — A program registers its restart command over OSC 7577
 
-- **Status**: Proposed (would narrow [0086](0086-a-harness-image-extends-the-base-and-its-manifest-is-override-only.md)
+- **Status**: Accepted with #2080 (narrows [0086](0086-a-harness-image-extends-the-base-and-its-manifest-is-override-only.md)
   §4, a relaunch carrying the prompt, to a terminal whose program has
   registered no restart command; keeps [0038](0038-terminal-identity-is-the-exec-id-terminals-revive-in-place.md)
   as it stands)
