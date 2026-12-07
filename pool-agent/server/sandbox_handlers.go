@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/callbudget"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 
 	workerapi "github.com/discobox-ai/discobox/pool-agent/api/gen"
@@ -289,7 +290,14 @@ func (s *sandboxService) PoolRestartSandbox(ctx context.Context, req *workerapim
 	return &workerapimodel.PoolSandboxOperationAccepted{SandboxId: params.SandboxId}, nil
 }
 
-func (s *sandboxService) NewError(_ context.Context, err error) *workerapi.ErrorModelStatusCode {
+func (s *sandboxService) NewError(ctx context.Context, err error) *workerapi.ErrorModelStatusCode {
+	// A call the control plane's budget ran out on is the pool not answering
+	// in time, not a failure of the call, whatever its handler returned as
+	// its context ended: a 500 there would read as the agent's answer, and
+	// settle an archive as failed or spend a wake (ADR 26-12-05-248 §3).
+	if errors.Is(context.Cause(ctx), callbudget.ErrSpent) {
+		err = newTypedStatusError(http.StatusServiceUnavailable, callbudget.ErrSpent.Error(), workerapimodel.ErrorTypeCallBudgetSpent)
+	}
 	status := http.StatusInternalServerError
 	var statusErr interface{ StatusCode() int }
 	if errors.As(err, &statusErr) {

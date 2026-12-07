@@ -21,6 +21,7 @@ import (
 
 	"github.com/discobox-ai/discobox/harness"
 	"github.com/discobox-ai/discobox/pkg/auditid"
+	"github.com/discobox-ai/discobox/pkg/callbudget"
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
@@ -934,6 +935,8 @@ type contractClient struct {
 const maxUnexpectedBody = 512
 
 func (c contractClient) Do(req *http.Request) (*http.Response, error) {
+	// A call the provider bounded tells the agent how long it will wait.
+	callbudget.Set(req)
 	resp, err := c.client.Do(req)
 	if err != nil || resp.StatusCode < http.StatusBadRequest {
 		return resp, err
@@ -1404,6 +1407,9 @@ func mapPoolClientError(err error) error {
 	}
 	var statusErr *poolclient.ErrorModelStatusCode
 	if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusServiceUnavailable {
+		if poolErrorType(statusErr) == poolapimodel.ErrorTypeCallBudgetSpent {
+			return fmt.Errorf("%w: %w", sandbox.ErrPoolNotReachable, errAgentBudgetSpent)
+		}
 		return fmt.Errorf("%w: %s", sandbox.ErrPoolNotReachable, poolClientErrorMessage(statusErr))
 	}
 	if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusNotFound {

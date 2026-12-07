@@ -3,6 +3,7 @@ package poolruntime
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -22,7 +23,8 @@ import (
 // newHangingRuntimeProvider is a pool whose agent takes every write whose path
 // ends in route (every write, for an empty route) and never answers it, as an
 // agent does whose teardown waits on a sandbox's power lock behind a start
-// that never finishes. Each request's context ending is sent on the returned
+// that never finishes, or an edge in front of it that took the connection and
+// went quiet. Each request's context ending is sent on the returned
 // channel: that is the agent seeing the server stop waiting.
 func newHangingRuntimeProvider(t *testing.T, projectID, poolID, route string) (*testRuntimeProvider, <-chan struct{}) {
 	t.Helper()
@@ -36,6 +38,10 @@ func newHangingRuntimeProvider(t *testing.T, projectID, poolID, route string) (*
 	abandoned := make(chan struct{}, 8)
 	agent := newCreateProtocolTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && strings.HasSuffix(r.URL.Path, route) {
+			// Read the body first: until it is read, the server does not
+			// watch the connection, and the client going away never ends
+			// the request's context (an update's PATCH has one).
+			_, _ = io.Copy(io.Discard, r.Body)
 			<-r.Context().Done()
 			select { // never block a handler: the server's Close waits for it
 			case abandoned <- struct{}{}:
@@ -49,11 +55,15 @@ func newHangingRuntimeProvider(t *testing.T, projectID, poolID, route string) (*
 	return &testRuntimeProvider{baseURL: agent.URL, client: agent.Client(), token: poolToken, runtime: runtime}, abandoned
 }
 
-func shortTeardownDeadline(t *testing.T) {
+// shortCallDeadline lowers both of the provider's bounds on an agent call to
+// seconds a loaded runner meets: the dial, the lease's token and the request
+// all run under them. The caller's own context in each test is the stalling
+// agent's much longer cap.
+func shortCallDeadline(t *testing.T) {
 	t.Helper()
-	old := poolAgentTeardownDeadline
-	poolAgentTeardownDeadline = 100 * time.Millisecond
-	t.Cleanup(func() { poolAgentTeardownDeadline = old })
+	oldCall, oldStart := poolAgentCallDeadline, poolAgentStartDeadline
+	poolAgentCallDeadline, poolAgentStartDeadline = 2*time.Second, 3*time.Second
+	t.Cleanup(func() { poolAgentCallDeadline, poolAgentStartDeadline = oldCall, oldStart })
 }
 
 // An archive or a remove the pool's agent takes and never answers ends at the
@@ -62,7 +72,7 @@ func shortTeardownDeadline(t *testing.T) {
 // slot on the node, until the server stops (#1728). The agent sees the request
 // end, so its wait for the sandbox's lock is abandoned with it.
 func TestPoolProviderTeardownThePoolDoesNotAnswerInTimeIsThePoolNotReachable(t *testing.T) {
-	shortTeardownDeadline(t)
+	shortCallDeadline(t)
 	state := poolRuntimeState(t, &sandbox.Sandbox{SandboxID: "sandbox-1", Metadata: map[string]string{"pool_id": "pool-1"}})
 	ref := sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1"}
 
@@ -78,6 +88,7 @@ func TestPoolProviderTeardownThePoolDoesNotAnswerInTimeIsThePoolNotReachable(t *
 		"remove without its state": {"/sandbox-1", nil, (*Provider).Remove},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			runtimeProvider, abandoned := newHangingRuntimeProvider(t, "project-1", "pool-1", tc.route)
 			manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
 			provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
@@ -88,7 +99,7 @@ func TestPoolProviderTeardownThePoolDoesNotAnswerInTimeIsThePoolNotReachable(t *
 			if !errors.Is(err, sandbox.ErrPoolNotReachable) || errors.Is(err, sandbox.ErrNotFound) {
 				t.Fatalf("%s the pool never answers = %v, want the pool not reachable", name, err)
 			}
-			if want := "pool pool-1 did not answer the " + strings.Fields(name)[0]; !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "within 100ms") {
+			if want := "pool pool-1 did not answer the " + strings.Fields(name)[0]; !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "within 2s") {
 				t.Fatalf("%s error = %q, want it to say %q", name, err, want)
 			}
 			select {
@@ -164,7 +175,7 @@ func TestUnansweredTeardownsDoNotStarveANewSandbox(t *testing.T) {
 }
 
 func testUnansweredTeardownsDoNotStarveANewSandbox(t *testing.T, route string, teardown func(*Provider, context.Context, sandbox.SandboxRef, []byte) ([]byte, error)) {
-	shortTeardownDeadline(t)
+	shortCallDeadline(t)
 	runtimeProvider, _ := newHangingRuntimeProvider(t, "project-1", "pool-1", route)
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
 	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
