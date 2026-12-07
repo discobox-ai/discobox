@@ -261,8 +261,8 @@ func (r *sandboxCore) confirmPowerDown(ctx context.Context, sandboxID string, re
 	if err != nil {
 		if reason == PowerDownIdle && errors.Is(err, errAutostopTransport) && ctx.Err() == nil {
 			if value, ok := r.agentReachability.Load(sandboxID); ok {
-				evidence := value.(*agentReachability)
-				if evidence.idle && evidence.unreachable && time.Since(evidence.at) <= time.Minute {
+				evidence, ok := value.(*agentReachability)
+				if ok && evidence.idle && evidence.unreachable && time.Since(evidence.at) <= time.Minute {
 					return Wake{Unconfirmed: true}, nil
 				}
 			}
