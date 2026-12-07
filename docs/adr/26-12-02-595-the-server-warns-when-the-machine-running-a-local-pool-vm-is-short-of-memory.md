@@ -1,6 +1,6 @@
 # 26-12-02-595 — The server warns when the machine running a local pool VM is short of memory
 
-- **Status**: Proposed
+- **Status**: Accepted with #1965
 - **Date**: 2026-12-02
 - **Issue**: [#1941](https://github.com/discobox-ai/discobox/issues/1941)
 - **Relates to**: [26-12-02-200](https://github.com/discobox-ai/discobox/pull/1942)
