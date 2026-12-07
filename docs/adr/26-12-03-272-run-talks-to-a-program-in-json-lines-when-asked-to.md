@@ -1,6 +1,6 @@
 # 26-12-03-272 — `run` talks to a program in JSON lines when asked to
 
-- **Status**: Proposed
+- **Status**: Accepted with #2049
 - **Date**: 2026-12-03
 - **Issue**: [#2030](https://github.com/discobox-ai/discobox/issues/2030)
 - **Relates to**:
