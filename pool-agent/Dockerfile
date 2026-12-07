@@ -160,6 +160,7 @@ COPY pkg/sandboxuser ./pkg/sandboxuser
 COPY pkg/secretroute ./pkg/secretroute
 COPY pkg/sourcecache ./pkg/sourcecache
 COPY pkg/sourceref ./pkg/sourceref
+COPY pkg/tarlinks ./pkg/tarlinks
 COPY pkg/tarsums ./pkg/tarsums
 COPY pkg/vsock ./pkg/vsock
 COPY pkg/wire ./pkg/wire
