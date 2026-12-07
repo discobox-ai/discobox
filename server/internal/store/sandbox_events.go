@@ -91,7 +91,7 @@ func (s *Store) sandboxStatusChanged(sandboxID string) {
 // waiting, to avoid a cycle with a rename's fan-out. Ordinary reports take
 // neither lock.
 func lockSandboxAssociations(tx *gorm.DB, previous, next *model.Sandbox) error {
-	if tx.Dialector.Name() != "postgres" {
+	if tx.Name() != "postgres" {
 		return nil // SQLite serializes writers.
 	}
 	if next.PoolID != "" && (previous.PoolID != next.PoolID) {

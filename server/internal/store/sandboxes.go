@@ -710,7 +710,7 @@ func (s *Store) UpdateSandbox(ctx context.Context, sandbox *model.Sandbox, optio
 		return err
 	}
 	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
-		if tx.Dialector.Name() == "postgres" {
+		if tx.Name() == "postgres" {
 			var previous model.Sandbox
 			err := tx.Select("pool_id", "harness_config_id", "pending_harness_config_id").
 				Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).
