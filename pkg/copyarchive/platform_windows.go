@@ -153,13 +153,41 @@ func makeSymlink(root *os.Root, target, name, kind string) error {
 		binary.LittleEndian.PutUint16(buffer[namesOffset+i*2:], unit)
 	}
 	var returned uint32
-	if err := windows.DeviceIoControl(handle, windows.FSCTL_SET_REPARSE_POINT, &buffer[0], uint32(len(buffer)), nil, 0, &returned, nil); err != nil {
+	if err := withSymlinkPrivilege(func() error {
+		return windows.DeviceIoControl(handle, windows.FSCTL_SET_REPARSE_POINT, &buffer[0], uint32(len(buffer)), nil, 0, &returned, nil)
+	}); err != nil {
 		const fileDispositionInformation = 13
 		deleteFile := byte(1)
 		_ = windows.NtSetInformationFile(handle, &windows.IO_STATUS_BLOCK{}, &deleteFile, 1, fileDispositionInformation)
 		return err
 	}
 	return nil
+}
+
+// Windows can grant a symlink privilege without enabling it by default.
+// Enable it on this thread's impersonation token for just the reparse write.
+func withSymlinkPrivilege(write func() error) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := windows.ImpersonateSelf(windows.SecurityImpersonation); err != nil {
+		return write()
+	}
+	defer func() { _ = windows.RevertToSelf() }()
+	var token windows.Token
+	if err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, false, &token); err != nil {
+		return write()
+	}
+	defer func() { _ = token.Close() }()
+	privilege := windows.Tokenprivileges{PrivilegeCount: 1}
+	privilege.Privileges[0].Attributes = windows.SE_PRIVILEGE_ENABLED
+	name, err := windows.UTF16PtrFromString("SeCreateSymbolicLinkPrivilege")
+	if err != nil {
+		return err
+	}
+	if err := windows.LookupPrivilegeValue(nil, name, &privilege.Privileges[0].Luid); err == nil {
+		_ = windows.AdjustTokenPrivileges(token, false, &privilege, 0, nil, nil)
+	}
+	return write()
 }
 
 func makeHardlink(source *os.Root, oldName string, destination *os.Root, newName string) error {

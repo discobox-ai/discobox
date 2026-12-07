@@ -4,14 +4,15 @@ package copyarchive
 
 import (
 	"bytes"
-	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
-func TestCopyHardLinksAcrossDirectoriesAndReportSocket(t *testing.T) {
+func TestCopyHardLinksAcrossDirectoriesAndReportFIFO(t *testing.T) {
 	source, dest := t.TempDir(), t.TempDir()
 	if err := os.Mkdir(filepath.Join(source, "sub"), 0700); err != nil {
 		t.Fatal(err)
@@ -22,11 +23,9 @@ func TestCopyHardLinksAcrossDirectoriesAndReportSocket(t *testing.T) {
 	if err := os.Link(filepath.Join(source, "file"), filepath.Join(source, "sub", "alias")); err != nil {
 		t.Fatal(err)
 	}
-	socket, err := new(net.ListenConfig).Listen(t.Context(), "unix", filepath.Join(source, "sock"))
-	if err != nil {
+	if err := unix.Mkfifo(filepath.Join(source, "fifo"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	defer socket.Close()
 
 	var archive bytes.Buffer
 	if err := Export(t.Context(), &archive, source, true); err != nil {
@@ -44,10 +43,10 @@ func TestCopyHardLinksAcrossDirectoriesAndReportSocket(t *testing.T) {
 	if err != nil || !os.SameFile(first, second) {
 		t.Fatalf("hard link was split: %v", err)
 	}
-	if !slices.Equal(skipped, []string{"sock"}) {
+	if !slices.Equal(skipped, []string{"fifo"}) {
 		t.Fatalf("skipped paths: %q", skipped)
 	}
-	if _, err := os.Lstat(filepath.Join(dest, "sock")); !os.IsNotExist(err) {
-		t.Fatalf("copied socket: %v", err)
+	if _, err := os.Lstat(filepath.Join(dest, "fifo")); !os.IsNotExist(err) {
+		t.Fatalf("copied FIFO: %v", err)
 	}
 }

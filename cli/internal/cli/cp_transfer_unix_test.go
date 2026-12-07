@@ -4,21 +4,22 @@ package cli
 
 import (
 	"fmt"
-	"net"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
-func TestCopyTreeReportsSkippedSocketInBothDirections(t *testing.T) {
+func TestCopyTreeReportsSkippedFIFOInBothDirections(t *testing.T) {
 	app, client, roots, _ := copyRemote(t)
 	local := t.TempDir()
 	for _, root := range []string{local, roots["two"]} {
-		socket, err := new(net.ListenConfig).Listen(t.Context(), "unix", filepath.Join(root, "sock"))
-		if err != nil {
+		if err := unix.Mkfifo(filepath.Join(root, "fifo"), 0600); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = socket.Close() })
 	}
 	var warnings []string
 	options := copyOptions{recursive: true, warn: func(format string, args ...any) {
@@ -32,8 +33,21 @@ func TestCopyTreeReportsSkippedSocketInBothDirections(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	const warning = "skipped sock: special file or unsupported symbolic link"
+	const warning = "skipped fifo: special file or unsupported symbolic link"
 	if !slices.Equal(warnings, []string{warning, warning}) {
 		t.Fatalf("warning output: %q", warnings)
+	}
+}
+
+func TestCopyTreeSourceFailureIsNotAConnectionFailure(t *testing.T) {
+	app, client, _, _ := copyRemote(t)
+	source := t.TempDir()
+	// On Unix a link target can contain invalid UTF-8; the archive rejects it.
+	if err := os.Symlink("bad\xff", filepath.Join(source, "bad-target")); err != nil {
+		t.Skip(err)
+	}
+	err := app.copyOperands(t.Context(), client, "project", []cpOperand{{path: source}, {remote: true, reference: "one", path: "tree"}}, copyOptions{recursive: true}, nil)
+	if err == nil || !strings.Contains(err.Error(), "bad-target") || unreachableServer(err) || strings.Contains(err.Error(), "files/archive") {
+		t.Fatalf("source failure reported incorrectly: %v", err)
 	}
 }
