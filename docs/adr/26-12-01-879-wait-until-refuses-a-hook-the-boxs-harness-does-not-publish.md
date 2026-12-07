@@ -1,6 +1,6 @@
 # 26-12-01-879 — `wait --until` refuses a hook the box's harness does not publish
 
-- **Status**: Proposed
+- **Status**: Accepted with #1983
 - **Date**: 2026-12-01
 - **Amends**: [26-11-04-204](26-11-04-204-help-is-grouped-and-colored-and-a-terminal-is-driven-from-the-top-level.md)
   §3, whose rule "a word that is none of the keywords is a hook name" gains a
