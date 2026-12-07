@@ -138,7 +138,8 @@ func describeShutdownRequest(r *http.Request) string {
 		reason = reason[:maxShutdownReason] + "…"
 	}
 	// Quoted: the reason is the caller's text, and must not forge log lines.
-	b.WriteString(": " + strconv.Quote(reason))
+	b.WriteString(": ")
+	b.WriteString(strconv.Quote(reason))
 	return b.String()
 }
 
