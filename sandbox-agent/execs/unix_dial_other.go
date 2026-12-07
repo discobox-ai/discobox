@@ -14,5 +14,5 @@ func DialUnix(ctx context.Context, _ *User, path string) (*net.UnixConn, error) 
 }
 
 func RunUnixDialHelper(string) error {
-	return errors.New("Unix socket dial helper is only used on Linux")
+	return errors.New("unix socket dial helper is only used on Linux")
 }
