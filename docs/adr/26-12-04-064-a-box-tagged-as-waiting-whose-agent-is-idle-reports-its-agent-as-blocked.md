@@ -1,6 +1,6 @@
 # 26-12-04-064 — A box tagged as waiting, whose agent is idle, reports its agent as blocked
 
-- **Status**: Proposed (would supersede [26-10-16-424](26-10-16-424-a-terminals-status-is-what-its-program-reports-over-osc-7501.md)
+- **Status**: Accepted with #2071
   §3's "nothing … supplements it", for a box's primary terminal while the box
   carries a waiting tag; and amend its §5, the `AGENT` column and the console
   glyph showing the tag's kind, its §6, the console's re-emitted record joining
