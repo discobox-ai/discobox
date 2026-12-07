@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-func TestDeliveredSubmodulesUnderSymlinkedTempDir(t *testing.T) {
+func TestDeliveredSubmodulesUnderSymlinkedCheckout(t *testing.T) {
 	alias := filepath.Join(t.TempDir(), "tmp")
 	realDir := filepath.Join(t.TempDir(), "physical", "tmp")
 	if err := os.MkdirAll(realDir, 0o755); err != nil {
@@ -20,8 +20,7 @@ func TestDeliveredSubmodulesUnderSymlinkedTempDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	// macOS exposes its temporary directory through /var, a symlink.
-	t.Setenv("TMPDIR", alias)
-	t.Run("nested submodules", TestDeliveredSubmodulesAreCheckedOutAndTheRestNamed)
+	testDeliveredSubmodules(t, filepath.Join(alias, "workspace"))
 }
 
 // A FIFO or a link the box plants where the report goes is not read: opening
