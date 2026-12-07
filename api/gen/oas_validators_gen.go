@@ -8608,6 +8608,8 @@ func (s SandboxRuntimeDisplayState) Validate() error {
 		return nil
 	case "deleted":
 		return nil
+	case "degraded":
+		return nil
 	case "error":
 		return nil
 	default:

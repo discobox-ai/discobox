@@ -2,10 +2,13 @@ package sandboxruntime
 
 import (
 	"context"
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"strconv"
+	"syscall"
 
 	"github.com/discobox-ai/discobox/pool-agent/internalhttp"
 	"github.com/discobox-ai/vm/pkg/machine"
@@ -97,4 +100,17 @@ func HTTPURL(port int, path string) *url.URL {
 		Host:   net.JoinHostPort("localhost", strconv.Itoa(port)),
 		Path:   path,
 	}
+}
+
+// AgentTransportFailure reports connection loss before an HTTP response.
+// Authentication, endpoint setup and protocol errors do not count.
+func AgentTransportFailure(err error) bool {
+	return errors.Is(err, io.EOF) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.ECONNREFUSED) ||
+		errors.Is(err, syscall.ENETUNREACH) ||
+		errors.Is(err, syscall.EHOSTUNREACH) ||
+		errors.Is(err, syscall.ETIMEDOUT) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, machine.ErrGuestNotRunning)
 }

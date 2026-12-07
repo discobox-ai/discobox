@@ -2380,10 +2380,11 @@ components:
                         - archived
                         - deleting
                         - deleted
+                        - degraded
                         - error
                     type: string
                 errorMessage:
-                    description: Recorded reconcile failure, also served in the sandbox runtime. A running sandbox can retain this warning. Each event is a whole snapshot; absence clears the previous message.
+                    description: Latest problem relevant to the sandbox display state, also served in the sandbox runtime. Each event is a whole snapshot. Absence clears the previous message.
                     type: string
                 program:
                     $ref: '#/components/schemas/SandboxEventProgram'
@@ -5673,11 +5674,12 @@ components:
                         - archived
                         - deleting
                         - deleted
+                        - degraded
                         - error
                     readOnly: true
                     type: string
                 errorMessage:
-                    description: Error from the generation currently recorded in observedGeneration. Cleared by every accepted intent.
+                    description: Latest problem relevant to the sandbox display state, including an unreachable agent or an unanswered teardown.
                     type: string
                 errorReason:
                     description: |-
@@ -7806,12 +7808,14 @@ components:
                     additionalProperties: true
                     description: Opaque sandbox-agent status payload (see SandboxAgentStatusResponse), relayed unmodified by pool-agent.
                     type: object
+                unreachable:
+                    description: Latest transport error after sustained unreachability. Sent in place of a status payload.
+                    type: string
                 observedAt:
                     format: date-time
                     type: string
             required:
                 - sandboxId
-                - status
                 - observedAt
             type: object
         ReportSandboxAgentStatusBody:
@@ -7824,7 +7828,7 @@ components:
                     readOnly: true
                     type: string
                 sandboxes:
-                    description: Status reports for sandboxes this pool agent successfully polled this tick. Sandboxes that failed to poll are omitted, not reported as stale.
+                    description: Successful sandbox status samples and sustained sandbox agent reachability failures.
                     items:
                         $ref: '#/components/schemas/SandboxAgentStatusEntry'
                     type: array
@@ -9638,6 +9642,12 @@ paths:
                   schema:
                     description: Bearer pool agent assertion signed with the registered pool agent private key
                     type: string
+                - description: Pool clock when collection of the batch began.
+                  in: header
+                  name: X-Discobox-Probe-At
+                  schema:
+                    type: string
+                    format: date-time
             requestBody:
                 content:
                     application/json:

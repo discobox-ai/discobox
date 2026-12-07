@@ -857,6 +857,15 @@ and nothing changes; a confirmed idle or exit is stopped, a confirmed sleep or b
 (`PowerDownReason.Freezes`; stopped if the freeze fails), and the answer carries the wake the sandbox's
 confirmation named.
 
+The standing status poll sends a separate batch for sustained transport
+failures. This preserves successful reporting during a server rollback. Three failures spanning 30 seconds
+qualify. The last successful sample from the current run must have requested
+idle before a fresh confirmation transport failure permits an ordinary stop.
+The power lock serializes that decision with start and resume, which fence old
+evidence. An HTTP refusal takes precedence. Sleep and exit still require a
+confirmation. The idle fallback tells the server to preserve its stored wake.
+See [ADR 26-12-07-469](../docs/adr/26-12-07-469-a-running-box-can-have-an-unreachable-agent.md).
+
 **Suspended is a frozen container**
 ([ADR 26-10-16-420](../docs/adr/26-10-16-420-a-docker-pool-freezes-a-sleeping-sandbox-and-a-person-can-suspend-one.md)).
 `suspend`, and a confirmed sleep, `docker pause` the container: memory and every

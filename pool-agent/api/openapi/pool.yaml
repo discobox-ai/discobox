@@ -1767,6 +1767,9 @@ components:
                 sandbox's earliest pending wake, at which the control plane starts
                 it again.
             properties:
+                unconfirmed:
+                    description: The pool stopped an idle sandbox whose agent was unreachable. The existing wake is preserved.
+                    type: boolean
                 wakeAt:
                     description: When the sandbox asks to be started again. Absent when it has no pending wake.
                     format: date-time

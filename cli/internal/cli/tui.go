@@ -1172,6 +1172,8 @@ func toTUIState(state string) tui.State {
 	switch state {
 	case "running":
 		return tui.StateRunning
+	case "degraded":
+		return tui.StateDegraded
 	case "starting":
 		return tui.StateStarting
 	case "stopping":

@@ -118,7 +118,7 @@ func TestSandboxEventsCarryPendingApprovals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", "sandbox-1", status, time.Now(), nil); err != nil {
+	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", "sandbox-1", status, time.Now(), nil, "", time.Time{}, ""); err != nil {
 		t.Fatalf("agent status: %v", err)
 	}
 	data := latestEventData(t, s)["sandbox-1"]
@@ -131,7 +131,7 @@ func TestSandboxEventsCarryPendingApprovals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", "sandbox-1", status, time.Now(), nil); err != nil {
+	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", "sandbox-1", status, time.Now(), nil, "", time.Time{}, ""); err != nil {
 		t.Fatalf("agent status: %v", err)
 	}
 	if data := latestEventData(t, s)["sandbox-1"]; data.HarnessChanges != nil {

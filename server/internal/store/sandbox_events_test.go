@@ -111,7 +111,7 @@ func TestSandboxEventsFollowEachWriter(t *testing.T) {
 		t.Fatalf("restamp recorded %+v", got)
 	}
 
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, agentStatusWithProgram("blocked", "permission", "may I?"), time.Now().UTC(), nil); err != nil {
+	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, agentStatusWithProgram("blocked", "permission", "may I?"), time.Now().UTC(), nil, "", time.Time{}, ""); err != nil {
 		t.Fatalf("agent status: %v", err)
 	}
 	events = sandboxEvents(t, s, cursor)
@@ -124,7 +124,7 @@ func TestSandboxEventsFollowEachWriter(t *testing.T) {
 	}
 	cursor = events[0].Seq
 	// The message changes while the state does not.
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, agentStatusWithProgram("blocked", "permission", "may I, please?"), time.Now().UTC(), nil); err != nil {
+	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, agentStatusWithProgram("blocked", "permission", "may I, please?"), time.Now().UTC(), nil, "", time.Time{}, ""); err != nil {
 		t.Fatalf("agent status: %v", err)
 	}
 	if got := sandboxEvents(t, s, cursor); len(got) != 0 {
@@ -387,7 +387,7 @@ func TestSandboxEventsReportNoPowerForAnArchivedSandbox(t *testing.T) {
 	if _, err := s.ApplySandboxStateReports(ctx, batch); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, agentStatusWithProgram("working", "", "busy"), time.Now().UTC(), nil); err != nil {
+	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, agentStatusWithProgram("working", "", "busy"), time.Now().UTC(), nil, "", time.Time{}, ""); err != nil {
 		t.Fatal(err)
 	}
 	cursor := sandboxEvents(t, s, 0)[2].Seq
@@ -792,7 +792,7 @@ func TestSandboxEventsRecordARetitleThatRenamesTheBox(t *testing.T) {
 	cursor := events[0].Seq
 	status := func(title, msg string) {
 		t.Helper()
-		if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, titledAgentStatus(title, msg), time.Now().UTC(), nil); err != nil {
+		if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, titledAgentStatus(title, msg), time.Now().UTC(), nil, "", time.Time{}, ""); err != nil {
 			t.Fatalf("agent status: %v", err)
 		}
 	}
@@ -936,7 +936,7 @@ func TestSandboxEventsCarryTheLastOutOfMemoryKill(t *testing.T) {
 	at := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
 	status := model.RawJSON(`{"sources":[],"sessions":[],"ports":[],"observedAt":"2026-12-02T10:00:01Z",
 		"oomKills":{"count":2,"last":{"at":"2026-12-02T10:00:00Z","command":"node","pid":42,"terminalId":"ex_1","limit":"box"}}}`)
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, status, time.Now().UTC(), nil); err != nil {
+	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, status, time.Now().UTC(), nil, "", time.Time{}, ""); err != nil {
 		t.Fatalf("agent status: %v", err)
 	}
 	events := sandboxEvents(t, s, cursor)
@@ -958,7 +958,7 @@ func TestSandboxEventsCarryTheLastOutOfMemoryKill(t *testing.T) {
 
 	report(3, model.SandboxRuntimeStateRunning)
 	cursor = sandboxEvents(t, s, cursor)[0].Seq
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, model.RawJSON(`{"sources":[],"sessions":[],"ports":[],"observedAt":"2026-12-02T11:00:00Z"}`), time.Now().UTC(), nil); err != nil {
+	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, model.RawJSON(`{"sources":[],"sessions":[],"ports":[],"observedAt":"2026-12-02T11:00:00Z"}`), time.Now().UTC(), nil, "", time.Time{}, ""); err != nil {
 		t.Fatalf("agent status: %v", err)
 	}
 	events = sandboxEvents(t, s, cursor)

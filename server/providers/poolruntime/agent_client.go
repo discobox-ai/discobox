@@ -690,6 +690,9 @@ func (p *poolAgentClient) PowerDown(ctx context.Context, ref sandbox.SandboxRef,
 	if err != nil {
 		return sandbox.Wake{}, state, mapPoolClientError(err)
 	}
+	if result.Unconfirmed.Or(false) {
+		return sandbox.Wake{Unconfirmed: true}, state, nil
+	}
 	wakeAt, ok := result.WakeAt.Get()
 	if !ok {
 		return sandbox.Wake{}, state, nil

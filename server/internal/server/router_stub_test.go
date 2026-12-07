@@ -851,7 +851,7 @@ func (s *routerTestServices) ReportSandboxInventories(context.Context, string, s
 	return &services.ReportSandboxInventoriesResponseBody{Wanted: []string{}}, nil
 }
 
-func (s *routerTestServices) ReportSandboxAgentStatus(context.Context, string, services.ReportSandboxAgentStatusBody) error {
+func (s *routerTestServices) ReportSandboxAgentStatus(context.Context, string, time.Time, services.ReportSandboxAgentStatusBody) error {
 	return nil
 }
 

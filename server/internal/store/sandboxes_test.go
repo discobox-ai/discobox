@@ -337,7 +337,7 @@ func TestUpdateSandboxAgentStatusRoundTrip(t *testing.T) {
 
 	observedAt := time.Now().UTC().Truncate(time.Second)
 	payload := model.RawJSON(`{"sessions":[{"state":"running"}]}`)
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, payload, observedAt, nil); err != nil {
+	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, payload, observedAt, nil, "", time.Time{}, ""); err != nil {
 		t.Fatalf("update agent status: %v", err)
 	}
 
@@ -361,7 +361,7 @@ func TestUpdateSandboxAgentStatusUnknownSandboxReturnsNotFound(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)
 	createTestPool(t, s, "project-1", "pool-1")
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", "does-not-exist", model.RawJSON(`{}`), time.Now().UTC(), nil); !errors.Is(err, store.ErrNotFound) {
+	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", "does-not-exist", model.RawJSON(`{}`), time.Now().UTC(), nil, "", time.Time{}, ""); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("update agent status for unknown sandbox = %v, want ErrNotFound", err)
 	}
 }
@@ -383,7 +383,7 @@ func TestUpdateSandboxAgentStatusComposesWithConcurrentFieldUpdates(t *testing.T
 	}
 
 	observedAt := time.Now().UTC().Truncate(time.Second)
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, model.RawJSON(`{"sessions":[]}`), observedAt, nil); err != nil {
+	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, model.RawJSON(`{"sessions":[]}`), observedAt, nil, "", time.Time{}, ""); err != nil {
 		t.Fatalf("update agent status: %v", err)
 	}
 
@@ -485,7 +485,7 @@ func TestUpdateSandboxAgentStatusLastActiveOnlyMovesForward(t *testing.T) {
 	}
 
 	first := time.Date(2026, 8, 13, 10, 0, 0, 0, time.UTC)
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, model.RawJSON(`{}`), first, &first); err != nil {
+	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, model.RawJSON(`{}`), first, &first, "", time.Time{}, ""); err != nil {
 		t.Fatalf("update: %v", err)
 	}
 	got, err := s.GetSandbox(ctx, "project-1", sandbox.ID)
@@ -497,7 +497,7 @@ func TestUpdateSandboxAgentStatusLastActiveOnlyMovesForward(t *testing.T) {
 	}
 
 	earlier := first.Add(-time.Hour)
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, model.RawJSON(`{}`), earlier, &earlier); err != nil {
+	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, model.RawJSON(`{}`), earlier, &earlier, "", time.Time{}, ""); err != nil {
 		t.Fatalf("update older: %v", err)
 	}
 	if got, err = s.GetSandbox(ctx, "project-1", sandbox.ID); err != nil || !got.LastActiveAt.Equal(first) {
@@ -505,14 +505,14 @@ func TestUpdateSandboxAgentStatusLastActiveOnlyMovesForward(t *testing.T) {
 	}
 
 	later := first.Add(time.Hour)
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, model.RawJSON(`{}`), later, &later); err != nil {
+	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, model.RawJSON(`{}`), later, &later, "", time.Time{}, ""); err != nil {
 		t.Fatalf("update newer: %v", err)
 	}
 	if got, err = s.GetSandbox(ctx, "project-1", sandbox.ID); err != nil || !got.LastActiveAt.Equal(later) {
 		t.Fatalf("lastActiveAt = %v (err %v), want %v", got.LastActiveAt, err, later)
 	}
 
-	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, model.RawJSON(`{}`), later, nil); err != nil {
+	if err := s.UpdateSandboxAgentStatus(ctx, "project-1", sandbox.ID, model.RawJSON(`{}`), later, nil, "", time.Time{}, ""); err != nil {
 		t.Fatalf("update without access: %v", err)
 	}
 	if got, err = s.GetSandbox(ctx, "project-1", sandbox.ID); err != nil || !got.LastActiveAt.Equal(later) {
@@ -587,5 +587,56 @@ func TestUpdateSandboxMetaKeepsTheNewestObservation(t *testing.T) {
 	}
 	if got.Description != nil || got.MetaName != nil || len(got.Tags) != 0 || got.MetaObservedAt == nil {
 		t.Fatalf("meta = %v %v at %v, want none recorded as observed", got.Description, got.Tags, got.MetaObservedAt)
+	}
+}
+
+func TestAgentReachabilityPreservesSampleAndRejectsLateFailures(t *testing.T) {
+	ctx := t.Context()
+	s := newTestStore(t)
+	createTestPool(t, s, "project-1", "pool-1")
+	sb := &model.Sandbox{
+		ID: "sandbox-status", ProjectID: "project-1", PoolID: "pool-1",
+		CreatedByUserID: "user-1", Name: "status",
+	}
+	sb.SetState(model.SandboxStateReady)
+	if err := s.CreateSandbox(ctx, sb); err != nil {
+		t.Fatal(err)
+	}
+	// The pool's clock is behind the server. Its own power transition and
+	// probe timestamps still order correctly.
+	boot := time.Now().Add(-time.Hour).UTC()
+	if _, err := s.ApplySandboxStateReports(ctx, store.SandboxStateReportBatch{
+		PoolID: "pool-1", BootID: "boot", Sequence: 1, ReportedAt: boot,
+		Reports: []store.SandboxStateReport{{SandboxID: sb.ID, State: model.SandboxRuntimeStateRunning}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sample := model.RawJSON(`{"sessions":[]}`)
+	report := func(at time.Time, status model.RawJSON, unreachable string) error {
+		return s.UpdateSandboxAgentStatus(ctx, "project-1", sb.ID, status, at, nil, "pool-1", at, unreachable)
+	}
+	if err := report(boot.Add(time.Second), sample, ""); err != nil {
+		t.Fatal(err)
+	}
+	failAt := boot.Add(30 * time.Second)
+	if err := report(failAt, nil, "agent connection refused"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetSandbox(ctx, "project-1", sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DisplayState() != "degraded" || got.RuntimeMessage() == nil || *got.RuntimeMessage() != "agent connection refused" || !bytes.Equal(got.AgentStatus, sample) {
+		t.Fatalf("outage projection: state=%s message=%v status=%s", got.DisplayState(), got.RuntimeMessage(), got.AgentStatus)
+	}
+	if err := report(failAt.Add(time.Second), sample, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := report(failAt, nil, "late failure"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("late failure: %v", err)
+	}
+	got, err = s.GetSandbox(ctx, "project-1", sb.ID)
+	if err != nil || got.DisplayState() != "running" || got.RuntimeMessage() != nil {
+		t.Fatalf("recovery projection: %+v, %v", got, err)
 	}
 }

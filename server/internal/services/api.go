@@ -476,7 +476,7 @@ type PoolService interface {
 	UpdatePoolStatus(ctx context.Context, poolID string, input UpdatePoolStatusBody) (*model.Pool, error)
 	ReportPoolSandboxStates(ctx context.Context, poolID string, input ReportPoolSandboxStatesBody) error
 	MintSandboxAgentStatusTokens(ctx context.Context, poolID string, input MintSandboxAgentStatusTokensBody) (*MintSandboxAgentStatusTokensResponseBody, error)
-	ReportSandboxAgentStatus(ctx context.Context, poolID string, input ReportSandboxAgentStatusBody) error
+	ReportSandboxAgentStatus(ctx context.Context, poolID string, probeAt time.Time, input ReportSandboxAgentStatusBody) error
 	// ReportSandboxInventories records what the pool's sandboxes' list reads
 	// answer, and names the sandboxes it needs in full (ADR 26-10-11-657 §2).
 	ReportSandboxInventories(ctx context.Context, poolID string, input ReportSandboxInventoriesBody) (*ReportSandboxInventoriesResponseBody, error)

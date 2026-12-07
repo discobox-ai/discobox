@@ -306,7 +306,7 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 	if sandbox.RepairGeneration == generation && !sandbox.Converged() && !firstCreate {
 		if err := r.archiveSandbox(ctx, sandbox); err != nil {
 			if teardownNotAnswered(ctx, err) {
-				return reconcile.Result{}, err
+				return reconcile.Result{}, r.recordTeardownError(ctx, sandbox, generation, err)
 			}
 			sandbox.ObservedGeneration = generation
 			sandbox.RecordFailure(model.SandboxStateFailed, err.Error(), failureReason(err))
@@ -326,9 +326,8 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 			// leave the generation unobserved and the state as it was: the
 			// engine retries the create with backoff, and the first one the
 			// pool's new agent takes converges it. The state is kept so a
-			// sandbox that has never run is still started by that create. A
-			// create is not a teardown, so it records its cause where an
-			// unsettled teardown does not (teardownNotAnswered).
+			// sandbox that has never run is still started by that create. Create failures use the reconcile error field. Unanswered
+			// teardowns record their retry cause separately.
 			sandbox.RecordFailure(sandbox.State, err.Error(), "")
 			if updateErr := r.update(ctx, sandbox, generation); updateErr != nil {
 				return reconcile.Result{}, updateErr

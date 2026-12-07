@@ -59,6 +59,8 @@ type SandboxStateObservation struct {
 	SandboxID string
 	State     string
 	Error     string
+	// Transition identifies a change observed during a complete sync.
+	Transition bool
 	// StartedFrom is what the sandbox's container or machine was made from,
 	// nil when this observation did not read it: the control plane keeps
 	// what it last heard (ADR 26-11-17-316 §5).
@@ -87,6 +89,9 @@ type SandboxStateBatch struct {
 // report is a state that does not exist. Everything else is derived from the
 // event stream.
 func (r *sandboxCore) publishSandboxState(ctx context.Context, sandboxID, state string) {
+	if state != StateStopping {
+		r.ObserveAgentReachability(sandboxID, time.Now(), false, false, false)
+	}
 	publish, _ := r.statePublisher.Load().(func(context.Context, SandboxStateBatch) error)
 	if publish == nil || sandboxID == "" {
 		return

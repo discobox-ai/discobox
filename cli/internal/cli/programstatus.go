@@ -32,6 +32,9 @@ func sandboxProgramStatus(sb apimodel.Sandbox) (programstatus.Status, bool) {
 	if state, ok := sb.Runtime.RuntimeState.Get(); !ok || state != apiclientgen.SandboxRuntimeRuntimeStateRunning {
 		return programstatus.Status{}, false
 	}
+	if sb.Runtime.DisplayState.Or("") == apiclientgen.SandboxRuntimeDisplayStateDegraded {
+		return programstatus.Status{}, false
+	}
 	agentStatus, ok := sb.Runtime.AgentStatus.Get()
 	if !ok {
 		return programstatus.Status{}, false

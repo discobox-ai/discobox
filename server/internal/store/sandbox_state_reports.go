@@ -120,9 +120,11 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 			if sandbox.DesiredState == model.DesiredStateArchived {
 				if _, still := reported[sandbox.ID]; batch.Complete && !still && !held && sandbox.RuntimeState != "" && acceptSandboxStateReport(sandbox, batch) {
 					sandbox.SetRuntimeState("")
+					sandbox.AgentUnreachable = nil
+					sandbox.AgentProbeAt = &batch.ReportedAt
 					if err := tx.Model(&model.Sandbox{}).
 						Where("id = ?", sandbox.ID).
-						Select("runtime_state", "runtime_state_changed_at").
+						Select("runtime_state", "runtime_state_changed_at", "agent_unreachable", "agent_probe_at").
 						Updates(sandbox).Error; err != nil {
 						return err
 					}
@@ -170,6 +172,11 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 				sandbox.State == model.SandboxStateReady && wasLive && sandbox.RuntimeState == model.SandboxRuntimeStateStopped {
 				sandbox.PinRefresh = model.SandboxPinsUpgradeDue
 				columns = append(columns, "pin_refresh")
+			}
+			if previous != sandbox.RuntimeState {
+				sandbox.AgentUnreachable = nil
+				sandbox.AgentProbeAt = &reportedAt
+				columns = append(columns, "agent_unreachable", "agent_probe_at")
 			}
 			// A sandbox seen coming up again is no longer down from the
 			// power-down it asked for: cleared on the transition alone, since

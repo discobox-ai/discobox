@@ -70,7 +70,7 @@ func TestSandboxStateWritesDoNotRewriteItsSkills(t *testing.T) {
 
 	now := time.Now().UTC()
 	status := model.RawJSON(`{"program":{"state":"working","kind":"claude"},"note":"a longer status than none"}`)
-	if err := st.UpdateSandboxAgentStatus(ctx, "project-1", "sb-1", status, now, &now); err != nil {
+	if err := st.UpdateSandboxAgentStatus(ctx, "project-1", "sb-1", status, now, &now, "", time.Time{}, ""); err != nil {
 		t.Fatal(err)
 	}
 

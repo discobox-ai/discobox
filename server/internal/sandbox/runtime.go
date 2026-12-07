@@ -811,6 +811,7 @@ const (
 // Wake is when a sandbox asked to be started again, and the file that asked;
 // zero when it asked for nothing.
 type Wake struct {
-	At   time.Time
-	Name string
+	At          time.Time
+	Name        string
+	Unconfirmed bool
 }

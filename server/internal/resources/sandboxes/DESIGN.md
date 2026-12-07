@@ -247,7 +247,7 @@ a dirty row no other reconcile returns over.
   [ADR 26-12-02-054](../../../../docs/adr/26-12-02-054-a-box-idle-while-waiting-on-a-person-powers-down-as-blocked-and-the-answer-wakes-it.md)),
   which wins over `idle` — for a sandbox observed
   running. The stored status
-  is never acted on as it stands: the runtime asks the sandbox to confirm under
+  is corroborated at the pool: the runtime asks the sandbox to confirm under
   its power lock, and `ErrPowerDownRefused` is the instruction having nothing
   to do. So is `ErrNotFound`: no pool holds anything by the sandbox's id to
   power down (its pool answered so, or the row is bound to none yet), and the
@@ -257,7 +257,9 @@ a dirty row no other reconcile returns over.
   sleep or blocked power-downs,
   which a Docker pool does, and a machine pool on a driver that can freeze
   ([ADR 26-11-21-395](../../../../docs/adr/26-11-21-395-a-machine-pool-freezes-a-sleeping-sandbox-where-its-driver-can-and-stops-it-where-it-cannot.md)):
-  the sandbox then reports `suspended`, is not
+  A sustained transport failure can corroborate an idle request for the
+  same run and complete it while preserving the stored wake. In a confirmed
+  sleep, the sandbox then reports `suspended`, is not
   running, and is not asked again on the status that froze it. The confirmed
   power-down's reason and time are recorded on the row (`PowerDown`) with the
   wake, on the same epoch, so the API (`runtime.powerDown`), the event stream
@@ -565,7 +567,8 @@ An archive or a repair's teardown the pool did not answer —
 (`ErrPoolAgentUnsupported`), or the reconcile's context ended — is not
 finished, so it never settles as a failure (ADR 0017 §3,
 `teardownNotAnswered`): the sandbox stays `archiving` or `repairing` and the
-engine retries with backoff. A pool is unreachable for a while after every
+engine retries with backoff. The latest retry error is published for that
+generation in the runtime status and event stream. A pool is unreachable for a while after every
 server restart, which is when an archive accepted just before a shutdown is
 retried. The pool's own refusal settles, as any failure does, and
 `ErrNotFound` from the pool counts as done. A delete never settles at all

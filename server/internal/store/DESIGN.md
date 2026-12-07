@@ -522,3 +522,12 @@ omit evidence. Control-plane bootstrap reads use the primary so stale replica
 observations cannot extend or revive an attempt.
 
 `HasVerifiedBundle` and `RecordVerifiedBundle` persist successful bundle whiteout checks. Inserts are idempotent; failures and partial checks never create a verdict.
+
+### Sandbox agent reachability and teardown errors
+
+The pool status channel stores sustained transport errors beside the last
+successful agent payload. An owned running box with that error displays as
+degraded. A successful sample or a power-state transition clears the error.
+Reachability writes participate in event projection. An unanswered archive or
+repair teardown records its latest message against the still-pending
+generation. This keeps retry notices out of settled lifecycle failures.

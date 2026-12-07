@@ -1399,7 +1399,9 @@ type Sandbox struct {
 	// so does the pool's report of the sandbox starting or running again, so
 	// it is never the reason for a later stop. Read it through
 	// CurrentPowerDown, which answers only while the sandbox is down.
-	PowerDown *SandboxPowerDown `gorm:"column:power_down;type:text;serializer:json" json:"-"`
+	PowerDown               *SandboxPowerDown `gorm:"column:power_down;type:text;serializer:json" json:"-"`
+	TeardownError           *string           `gorm:"column:teardown_error;type:text" json:"-"`
+	TeardownErrorGeneration int64             `gorm:"column:teardown_error_generation;not null;default:0" json:"-"`
 	// DeleteError is why the last attempt to remove a sandbox being deleted
 	// failed, and DeleteErrorAt when it was made (ADR 26-12-05-146 §1). A purge
 	// is never settled, so ErrorMessage stays empty while it retries; this is
@@ -1443,6 +1445,8 @@ type Sandbox struct {
 	// by the hosting pool-agent (ADR 0030) — a distinct channel from
 	// StateReportedAt above, which is pool-agent's own observed container power
 	// state (ADR 0017 §10).
+	AgentProbeAt          *time.Time `gorm:"column:agent_probe_at" json:"-"`
+	AgentUnreachable      *string    `gorm:"column:agent_unreachable;type:text" json:"-"`
 	AgentStatus           RawJSON    `gorm:"column:agent_status;type:text" json:"agentStatus,omitempty" doc:"Latest sandbox-agent-reported git/session/connection status, pushed periodically by the hosting pool-agent"`
 	AgentStatusObservedAt *time.Time `gorm:"column:agent_status_observed_at" json:"agentStatusObservedAt,omitempty" doc:"When AgentStatus was observed by sandbox-agent" format:"date-time"`
 	// ProvisionProgress is work underway on a sandbox that has no state
@@ -1689,8 +1693,22 @@ func (s *Sandbox) DisplayState() string {
 	}
 }
 
+// RuntimeMessage is the latest problem relevant to the sandbox's display state.
+func (s *Sandbox) RuntimeMessage() *string {
+	if !s.Converged() && s.TeardownErrorGeneration == s.Generation && s.TeardownError != nil {
+		return s.TeardownError
+	}
+	if s.DisplayState() == "degraded" {
+		return s.AgentUnreachable
+	}
+	return s.ErrorMessage
+}
+
 // runningDisplayState qualifies observed running power with blocking provisioning.
 func (s *Sandbox) runningDisplayState() string {
+	if s.AgentUnreachable != nil {
+		return "degraded"
+	}
 	var status struct {
 		Provision *struct {
 			Ready bool   `json:"ready"`

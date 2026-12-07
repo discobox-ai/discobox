@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"syscall"
 	"testing"
 	"time"
 
@@ -162,6 +163,46 @@ func TestMachineBlockedFreezes(t *testing.T) {
 		t.Fatalf("machine is %s, want paused", state)
 	}
 	requireStatus(t, f.runtime, "sbx_24", StatusSuspended, "blocked")
+}
+
+type unreachableMachineAgent struct {
+	*MachineSandboxRuntime
+}
+
+func (unreachableMachineAgent) SandboxDialer(context.Context, string, int) (*Dialer, error) {
+	return nil, syscall.ECONNREFUSED
+}
+
+func TestMachineIdleStopsOnlyWithCurrentUnreachableEvidence(t *testing.T) {
+	const sandboxID = "sbx_22"
+	f, _ := freezeFixture(t, nil, sandboxID)
+	runtime := f.runtime
+	runtime.boxes = unreachableMachineAgent{runtime}
+	now := time.Now()
+	runtime.ObserveAgentReachability(sandboxID, now.Add(-45*time.Second), true, false, false)
+	runtime.ObserveAgentReachability(sandboxID, now.Add(-10*time.Second), false, true, false)
+	if _, err := runtime.PowerDownSandbox(t.Context(), sandboxID, PowerDownIdle); !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Fatalf("brief outage: %v", err)
+	}
+	runtime.ObserveAgentReachability(sandboxID, now.Add(-5*time.Second), false, true, true)
+	if _, err := runtime.PowerDownSandbox(t.Context(), sandboxID, PowerDownSleep); !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Fatalf("sleep during outage: %v", err)
+	}
+	requireStatus(t, runtime, sandboxID, StatusRunning, "brief outage and sleep")
+
+	runtime.publishSandboxState(t.Context(), sandboxID, StateStarting)
+	runtime.ObserveAgentReachability(sandboxID, time.Now(), false, true, true)
+	if _, err := runtime.PowerDownSandbox(t.Context(), sandboxID, PowerDownIdle); !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Fatalf("previous run's request: %v", err)
+	}
+
+	runtime.ObserveAgentReachability(sandboxID, time.Now(), true, false, false)
+	runtime.ObserveAgentReachability(sandboxID, time.Now(), false, true, true)
+	wake, err := runtime.PowerDownSandbox(t.Context(), sandboxID, PowerDownIdle)
+	if err != nil || !wake.Unconfirmed {
+		t.Fatalf("unreachable idle stop: wake=%+v err=%v", wake, err)
+	}
+	requireStatus(t, runtime, sandboxID, StatusStopped, "unreachable idle")
 }
 
 // A suspend freezes a running machine, and again is a no-op. One that fails

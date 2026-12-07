@@ -10633,6 +10633,12 @@ func (s *PoolSandboxPowerDownResult) Encode(e *jx.Encoder) {
 // encodeFields encodes fields.
 func (s *PoolSandboxPowerDownResult) encodeFields(e *jx.Encoder) {
 	{
+		if s.Unconfirmed.Set {
+			e.FieldStart("unconfirmed")
+			s.Unconfirmed.Encode(e)
+		}
+	}
+	{
 		if s.WakeAt.Set {
 			e.FieldStart("wakeAt")
 			s.WakeAt.Encode(e, json.EncodeDateTime)
@@ -10646,9 +10652,10 @@ func (s *PoolSandboxPowerDownResult) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfPoolSandboxPowerDownResult = [2]string{
-	0: "wakeAt",
-	1: "wake",
+var jsonFieldsNameOfPoolSandboxPowerDownResult = [3]string{
+	0: "unconfirmed",
+	1: "wakeAt",
+	2: "wake",
 }
 
 // Decode decodes PoolSandboxPowerDownResult from json.
@@ -10659,6 +10666,16 @@ func (s *PoolSandboxPowerDownResult) Decode(d *jx.Decoder) error {
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
+		case "unconfirmed":
+			if err := func() error {
+				s.Unconfirmed.Reset()
+				if err := s.Unconfirmed.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"unconfirmed\"")
+			}
 		case "wakeAt":
 			if err := func() error {
 				s.WakeAt.Reset()

@@ -14601,6 +14601,52 @@ func (o OptSandboxAgentProvisionRetry) Or(d SandboxAgentProvisionRetry) SandboxA
 	return d
 }
 
+// NewOptSandboxAgentStatusEntryStatus returns new OptSandboxAgentStatusEntryStatus with value set to v.
+func NewOptSandboxAgentStatusEntryStatus(v SandboxAgentStatusEntryStatus) OptSandboxAgentStatusEntryStatus {
+	return OptSandboxAgentStatusEntryStatus{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxAgentStatusEntryStatus is optional SandboxAgentStatusEntryStatus.
+type OptSandboxAgentStatusEntryStatus struct {
+	Value SandboxAgentStatusEntryStatus
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxAgentStatusEntryStatus was set.
+func (o OptSandboxAgentStatusEntryStatus) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxAgentStatusEntryStatus) Reset() {
+	var v SandboxAgentStatusEntryStatus
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxAgentStatusEntryStatus) SetTo(v SandboxAgentStatusEntryStatus) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxAgentStatusEntryStatus) Get() (v SandboxAgentStatusEntryStatus, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxAgentStatusEntryStatus) Or(d SandboxAgentStatusEntryStatus) SandboxAgentStatusEntryStatus {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSandboxAutomaticRepair returns new OptSandboxAutomaticRepair with value set to v.
 func NewOptSandboxAutomaticRepair(v SandboxAutomaticRepair) OptSandboxAutomaticRepair {
 	return OptSandboxAutomaticRepair{
@@ -23459,8 +23505,7 @@ func (*ReportPoolSandboxStatesNoContent) reportPoolSandboxStatesRes() {}
 type ReportSandboxAgentStatusBody struct {
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
-	// Status reports for sandboxes this pool agent successfully polled this tick. Sandboxes that failed
-	// to poll are omitted, not reported as stale.
+	// Successful sandbox status samples and sustained sandbox agent reachability failures.
 	Sandboxes []SandboxAgentStatusEntry `json:"sandboxes"`
 }
 
@@ -25713,8 +25758,10 @@ type SandboxAgentStatusEntry struct {
 	SandboxId string `json:"sandboxId"`
 	// Opaque sandbox-agent status payload (see SandboxAgentStatusResponse), relayed unmodified by
 	// pool-agent.
-	Status     SandboxAgentStatusEntryStatus `json:"status"`
-	ObservedAt time.Time                     `json:"observedAt"`
+	Status OptSandboxAgentStatusEntryStatus `json:"status"`
+	// Latest transport error after sustained unreachability. Sent in place of a status payload.
+	Unreachable OptString `json:"unreachable"`
+	ObservedAt  time.Time `json:"observedAt"`
 }
 
 // GetSandboxId returns the value of SandboxId.
@@ -25723,8 +25770,13 @@ func (s *SandboxAgentStatusEntry) GetSandboxId() string {
 }
 
 // GetStatus returns the value of Status.
-func (s *SandboxAgentStatusEntry) GetStatus() SandboxAgentStatusEntryStatus {
+func (s *SandboxAgentStatusEntry) GetStatus() OptSandboxAgentStatusEntryStatus {
 	return s.Status
+}
+
+// GetUnreachable returns the value of Unreachable.
+func (s *SandboxAgentStatusEntry) GetUnreachable() OptString {
+	return s.Unreachable
 }
 
 // GetObservedAt returns the value of ObservedAt.
@@ -25738,8 +25790,13 @@ func (s *SandboxAgentStatusEntry) SetSandboxId(val string) {
 }
 
 // SetStatus sets the value of Status.
-func (s *SandboxAgentStatusEntry) SetStatus(val SandboxAgentStatusEntryStatus) {
+func (s *SandboxAgentStatusEntry) SetStatus(val OptSandboxAgentStatusEntryStatus) {
 	s.Status = val
+}
+
+// SetUnreachable sets the value of Unreachable.
+func (s *SandboxAgentStatusEntry) SetUnreachable(val OptString) {
+	s.Unreachable = val
 }
 
 // SetObservedAt sets the value of ObservedAt.
@@ -30592,8 +30649,8 @@ type SandboxRuntime struct {
 	// repairing is a repair, typed or automatic, that has been recorded and has not
 	// landed yet; automaticRepair says what triggered an automatic one.
 	DisplayState OptSandboxRuntimeDisplayState `json:"displayState"`
-	// Error from the generation currently recorded in observedGeneration. Cleared by every accepted
-	// intent.
+	// Latest problem relevant to the sandbox display state, including an unreachable agent or an
+	// unanswered teardown.
 	ErrorMessage OptString `json:"errorMessage"`
 	// Machine-readable reason for errorMessage, absent when the failure is unclassified. Set and
 	// cleared with errorMessage. image_unavailable is a sandbox whose pool cannot obtain the image
@@ -31007,6 +31064,7 @@ const (
 	SandboxRuntimeDisplayStateArchived  SandboxRuntimeDisplayState = "archived"
 	SandboxRuntimeDisplayStateDeleting  SandboxRuntimeDisplayState = "deleting"
 	SandboxRuntimeDisplayStateDeleted   SandboxRuntimeDisplayState = "deleted"
+	SandboxRuntimeDisplayStateDegraded  SandboxRuntimeDisplayState = "degraded"
 	SandboxRuntimeDisplayStateError     SandboxRuntimeDisplayState = "error"
 )
 
@@ -31023,6 +31081,7 @@ func (SandboxRuntimeDisplayState) AllValues() []SandboxRuntimeDisplayState {
 		SandboxRuntimeDisplayStateArchived,
 		SandboxRuntimeDisplayStateDeleting,
 		SandboxRuntimeDisplayStateDeleted,
+		SandboxRuntimeDisplayStateDegraded,
 		SandboxRuntimeDisplayStateError,
 	}
 }
@@ -31049,6 +31108,8 @@ func (s SandboxRuntimeDisplayState) MarshalText() ([]byte, error) {
 	case SandboxRuntimeDisplayStateDeleting:
 		return []byte(s), nil
 	case SandboxRuntimeDisplayStateDeleted:
+		return []byte(s), nil
+	case SandboxRuntimeDisplayStateDegraded:
 		return []byte(s), nil
 	case SandboxRuntimeDisplayStateError:
 		return []byte(s), nil
@@ -31089,6 +31150,9 @@ func (s *SandboxRuntimeDisplayState) UnmarshalText(data []byte) error {
 		return nil
 	case SandboxRuntimeDisplayStateDeleted:
 		*s = SandboxRuntimeDisplayStateDeleted
+		return nil
+	case SandboxRuntimeDisplayStateDegraded:
+		*s = SandboxRuntimeDisplayStateDegraded
 		return nil
 	case SandboxRuntimeDisplayStateError:
 		*s = SandboxRuntimeDisplayStateError

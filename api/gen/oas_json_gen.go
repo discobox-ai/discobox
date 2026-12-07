@@ -22683,6 +22683,40 @@ func (s *OptSandboxAgentProvisionRetry) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
+// Encode encodes SandboxAgentStatusEntryStatus as json.
+func (o OptSandboxAgentStatusEntryStatus) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	o.Value.Encode(e)
+}
+
+// Decode decodes SandboxAgentStatusEntryStatus from json.
+func (o *OptSandboxAgentStatusEntryStatus) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptSandboxAgentStatusEntryStatus to nil")
+	}
+	o.Set = true
+	o.Value = make(SandboxAgentStatusEntryStatus)
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptSandboxAgentStatusEntryStatus) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptSandboxAgentStatusEntryStatus) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode encodes SandboxAutomaticRepair as json.
 func (o OptSandboxAutomaticRepair) Encode(e *jx.Encoder) {
 	if !o.Set {
@@ -39994,8 +40028,16 @@ func (s *SandboxAgentStatusEntry) encodeFields(e *jx.Encoder) {
 		e.Str(s.SandboxId)
 	}
 	{
-		e.FieldStart("status")
-		s.Status.Encode(e)
+		if s.Status.Set {
+			e.FieldStart("status")
+			s.Status.Encode(e)
+		}
+	}
+	{
+		if s.Unreachable.Set {
+			e.FieldStart("unreachable")
+			s.Unreachable.Encode(e)
+		}
 	}
 	{
 		e.FieldStart("observedAt")
@@ -40003,10 +40045,11 @@ func (s *SandboxAgentStatusEntry) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSandboxAgentStatusEntry = [3]string{
+var jsonFieldsNameOfSandboxAgentStatusEntry = [4]string{
 	0: "sandboxId",
 	1: "status",
-	2: "observedAt",
+	2: "unreachable",
+	3: "observedAt",
 }
 
 // Decode decodes SandboxAgentStatusEntry from json.
@@ -40031,8 +40074,8 @@ func (s *SandboxAgentStatusEntry) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"sandboxId\"")
 			}
 		case "status":
-			requiredBitSet[0] |= 1 << 1
 			if err := func() error {
+				s.Status.Reset()
 				if err := s.Status.Decode(d); err != nil {
 					return err
 				}
@@ -40040,8 +40083,18 @@ func (s *SandboxAgentStatusEntry) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"status\"")
 			}
+		case "unreachable":
+			if err := func() error {
+				s.Unreachable.Reset()
+				if err := s.Unreachable.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"unreachable\"")
+			}
 		case "observedAt":
-			requiredBitSet[0] |= 1 << 2
+			requiredBitSet[0] |= 1 << 3
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.ObservedAt = v
@@ -40062,7 +40115,7 @@ func (s *SandboxAgentStatusEntry) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [1]uint8{
-		0b00000111,
+		0b00001001,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -51221,6 +51274,8 @@ func (s *SandboxRuntimeDisplayState) Decode(d *jx.Decoder) error {
 		*s = SandboxRuntimeDisplayStateDeleting
 	case SandboxRuntimeDisplayStateDeleted:
 		*s = SandboxRuntimeDisplayStateDeleted
+	case SandboxRuntimeDisplayStateDegraded:
+		*s = SandboxRuntimeDisplayStateDegraded
 	case SandboxRuntimeDisplayStateError:
 		*s = SandboxRuntimeDisplayStateError
 	default:

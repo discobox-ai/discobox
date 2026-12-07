@@ -283,6 +283,8 @@ type machineRecord struct {
 	// the pool froze is suspended; any other paused machine is one its
 	// provider paused (ADR 26-11-21-395 §4).
 	Frozen bool `json:"frozen,omitempty"`
+	// GuestRepairNeeded records a classified init failure until archive or repair.
+	GuestRepairNeeded bool `json:"guestRepairNeeded,omitempty"`
 }
 
 // snapshotProvenName marks, in a sandbox's tree, that the agent of its
@@ -1382,6 +1384,9 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 	had = had && placed.Container == inst.ID
 	guest, err := r.engine.Guest(ctx, inst)
 	if err != nil {
+		if errors.Is(err, machine.ErrGuestNotRunning) {
+			return false, nil, r.recordGuestInitFailure(sandboxID, err)
+		}
 		return false, nil, err
 	}
 	// A machine first placed on is refused when its base carries no systemd,
@@ -1442,8 +1447,12 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 		})
 	}
 	if err != nil {
-		if tail := strings.TrimSpace(string(result.Stderr)); tail != "" {
+		tail := strings.TrimSpace(string(result.Stderr))
+		if tail != "" {
 			err = fmt.Errorf("%w: %s", err, tail)
+		}
+		if errors.Is(err, machine.ErrGuestNotRunning) || strings.Contains(tail, "Failed to connect to system scope bus via local transport: Connection refused") {
+			return false, nil, r.recordGuestInitFailure(sandboxID, err)
 		}
 		return false, nil, fmt.Errorf("provision sandbox %s's machine: %w", sandboxID, err)
 	}
@@ -1460,6 +1469,20 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 		return false, &placement, nil
 	}
 	return false, nil, r.writePlaced(sandboxID, placement)
+}
+
+// recordGuestInitFailure is called under the sandbox's power lock.
+func (r *MachineSandboxRuntime) recordGuestInitFailure(sandboxID string, cause error) error {
+	record, ok, err := r.readMachineRecord(sandboxID)
+	if err == nil && ok {
+		record.GuestRepairNeeded = true
+		err = r.writeMachineRecord(sandboxID, record)
+	}
+	return fmt.Errorf("%s: %w", guestRepairMessage(sandboxID), errors.Join(cause, err))
+}
+
+func guestRepairMessage(sandboxID string) string {
+	return fmt.Sprintf("sandbox %s's guest init is unavailable. Run discobox admin box repair %s", sandboxID, sandboxID)
 }
 
 // applyCommand is `discobox-provision apply` on a machine placed before with
@@ -1893,6 +1916,16 @@ func (r *MachineSandboxRuntime) ArchiveSandbox(ctx context.Context, sandboxID st
 	if err := r.stopMachine(ctx, sandboxID); err != nil && !errors.Is(err, ErrNotFound) {
 		return err
 	}
+	record, ok, err := r.readMachineRecord(sandboxID)
+	if err != nil {
+		return err
+	}
+	if ok && record.GuestRepairNeeded {
+		record.GuestRepairNeeded = false
+		if err := r.writeMachineRecord(sandboxID, record); err != nil {
+			return err
+		}
+	}
 	if err := proxyagent.RemoveSandboxPolicy(r.root, r.projectID, r.poolID, sandboxID); err != nil {
 		return err
 	}
@@ -2282,8 +2315,9 @@ func (r *MachineSandboxRuntime) WatchSandboxStates(ctx context.Context, logger *
 				}
 				state := stateFromStatus(sb.Status)
 				seen[sb.SandboxID] = state
-				if complete || last[sb.SandboxID] != state {
-					batch.States = append(batch.States, SandboxStateObservation{SandboxID: sb.SandboxID, State: state, StartedFrom: sb.StartedFrom})
+				transition := last[sb.SandboxID] != state
+				if complete || transition {
+					batch.States = append(batch.States, SandboxStateObservation{SandboxID: sb.SandboxID, State: state, Transition: transition, StartedFrom: sb.StartedFrom})
 				}
 			}
 			for sandboxID := range last {
