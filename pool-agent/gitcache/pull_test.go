@@ -138,6 +138,11 @@ func TestPullPinsOnlyTheRemoteAndLendsForOneRequest(t *testing.T) {
 // the first delivery still runs. Every delivery of the commit the namespace's
 // branch holds succeeds; one of another commit is still refused.
 func TestConcurrentPullsOfOneDeliveryAllSucceed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// As every pull test here: the pool's HTTPS fetch is never made from
+		// Windows, and there it answers unreachable.
+		t.Skip("pool Git pull over HTTPS runs on a Linux pool only")
+	}
 	w := newWork(t)
 	commit := w.commit("public")
 	remote := filepath.Join(t.TempDir(), "remote.git")
