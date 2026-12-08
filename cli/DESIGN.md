@@ -392,7 +392,7 @@ is not a permission on Windows: `os.WriteFile(path, data, 0600)` sets the
 read-only attribute at most and never writes an ACL, so a file lands with
 whatever its parent grants — and a profile that grants a group anything grants
 it on every private key written underneath. `privatefs.Restrict`
-([`internal/privatefs`](../internal/privatefs), shared with the server's keys)
+([`internal/privatefs`](../internal/privatefs))
 replaces the inherited list with this user, SYSTEM and
 Administrators, and takes ownership; on Unix it is a no-op, because the mode
 bits already said it. Files are restricted individually as well as inheriting
