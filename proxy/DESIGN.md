@@ -1346,6 +1346,13 @@ drained first), so no row queued before it lands after it, and the writer stays
 the only thing that touches the database and the spools' running total. The
 client's open spools are closed before it is queued, rows go before files, and
 a client with nothing recorded purges to nothing, so a repeated purge succeeds.
+A purge once queued runs whether or not its caller still waits: behind a slow
+writer the pool agent's request can time out first, and its retry would queue
+behind the same backlog and time out the same way, so a box would never leave
+`deleting`. A purge of a client the writer remembers purging (below) is still
+queued, to take any spool whose row was dropped from a full queue, but is
+answered at once, empty, without waiting its turn, which is what lets that
+retry confirm it.
 The response cache is not touched. The database is not vacuumed: SQLite reuses
 the pages freed, and the age sweep does not vacuum either.
 
@@ -1374,8 +1381,9 @@ again; a purge outside a handover removes its record. A proxy started with no
 gate finishes at once, so it runs again what an earlier run recorded and never
 finished. The handover ends on the recorder's writer, behind every purge
 queued before it, so each of those is recorded before the records are listed
-and each after it is final. A re-run that fails stays recorded, and is tried
-again on each sweep pass.
+and each after it is final. Each re-run is waited for, though the writer
+remembers its client: only the re-run removes what the draining proxy wrote.
+A re-run that fails stays recorded, and is tried again on each sweep pass.
 
 `ControlClient` is the other half of the control API, in this package so the
 paths, parameters, token and response shape have one owner. It signs a fresh

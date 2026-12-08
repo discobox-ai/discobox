@@ -323,9 +323,12 @@ type Recorder struct {
 	spoolLimit atomic.Int64
 	overBudget chan struct{}
 	// purged is when each client was purged (PurgeClient), so the rows of its
-	// exchanges that end afterwards are dropped rather than written. Only
-	// the writer reads or writes it.
-	purged map[string]time.Time
+	// exchanges that end afterwards are dropped rather than written, and a
+	// repeated purge of the client is answered without waiting for the
+	// writer. Only the writer changes it; purgedMu guards it because
+	// PurgeClient reads it from the caller's goroutine.
+	purgedMu sync.Mutex
+	purged   map[string]time.Time
 	// handover is set while another proxy writes this audit beside this one,
 	// so each purge is recorded to be run again once it has exited
 	// (BeginHandover, FinishHandover). It is set before the proxy serves and

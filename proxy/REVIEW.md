@@ -48,6 +48,15 @@
   request queued like a purge, never from another goroutine. Why: a purge under way read the handover as
   over when `FinishHandover` cleared it from the sweeper, and was never run
   again.
+- A queued purge runs on `context.WithoutCancel` and the writer never checks
+  its caller's context: behind a slow writer the caller times out first, and a
+  purge skipped for that is skipped again on every retry, so a box never leaves
+  `deleting` (#2250). `Recorder.purged` holds only purges the writer finished,
+  because a client in it is what confirms a retry without waiting; a repeat
+  purge is still queued, since an event dropped from a full queue never reaches
+  `dropPurged` and leaves its spool for that purge to take. `FinishHandover`
+  waits for its re-runs instead: a client it runs again is one the writer
+  remembers, and only the re-run removes what the draining proxy wrote.
 - Do not sweep the response cache by age. Its entries are content-addressed and
   bounded by the LRU byte ceiling; anything that puts a file in the cache
   directory must be describable by the index, or it leaks past that ceiling.
