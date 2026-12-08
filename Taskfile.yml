@@ -444,7 +444,7 @@ tasks:
         silent: true
 
   test:server-container:kms:
-    desc: Smoke-test with a dedicated empty external PostgreSQL database and real GCP KMS
+    desc: Smoke-test with a dedicated empty external PostgreSQL database and real GCP KMS (the DSN must reach the database from this host and from a container alike)
     requires:
       vars: [DISCOBOX_TEST_POSTGRES_DSN, DISCOBOX_TEST_GCPKMS_KEY]
     cmds:
@@ -1562,15 +1562,18 @@ tasks:
       # It does mean glibc — a musl system has no loader at this path, and one
       # that dlopens cannot be static instead (ADR 0067 §2's embedded cdylib).
       INTERP: &release-interp '{{if eq .TARGET_OS "linux"}}{{if eq .TARGET_ARCH "amd64"}}/lib64/ld-linux-x86-64.so.2{{else}}/lib/ld-linux-aarch64.so.1{{end}}{{end}}'
-      # Both binaries carry the release version: the CLI prints it, the server
-      # answers it on /healthz, and the CLI compares the two to decide whether
-      # the running server is older than the one it would start.
+      # The release version, which the server answers on /healthz.
       LDFLAGS: &release-ldflags -s -w {{if .INTERP}}-I {{.INTERP}}{{end}} {{if .PIN_TAG}}-X github.com/discobox-ai/discobox/pkg/version.Version={{.PIN_TAG}}{{end}}
-      SERVER_SYSO: &release-server_syso server/{{.SERVER_MAIN}}/zz_version_windows_{{.TARGET_ARCH}}.syso
+      # The Windows version resource the server links, as Go finds one: a .syso
+      # in the main package's directory, named for the architecture it is for.
+      SERVER_SYSO: server/{{.SERVER_MAIN}}/zz_version_windows_{{.TARGET_ARCH}}.syso
     cmds:
       - mkdir -p build/release/bin
-      # Go finds Windows resources in the main package. Remove the temporary
-      # resource even on failure so another architecture never links it.
+      # The -X that stamps version.Version is invisible to Windows, which reads
+      # a file's version from its VS_VERSIONINFO resource: without one,
+      # Get-Command and Explorer report 0.0.0.0. Written into the source tree
+      # because that is the only place go build looks, and removed however the
+      # build ends so a later build for another target never links a stale one.
       - defer: rm -f "{{.SERVER_SYSO}}"
       - cmd: >-
           go run ./internal/cmd/discobox-winres write
@@ -1578,8 +1581,6 @@ tasks:
           -name "{{.SERVER_NAME}}" -description "Discobox server"
           -out "{{.SERVER_SYSO}}"
         if: '[ "{{.TARGET_OS}}" = windows ]'
-      # The server first: the CLI is linked against its digest, so it cannot be
-      # built until the file it describes is final.
       - >-
         cd server &&
         GOOS={{.TARGET_OS}} GOARCH={{.TARGET_ARCH}} CGO_ENABLED={{.CGO}}
@@ -1606,14 +1607,26 @@ tasks:
       CGO: *release-cgo
       SERVER_LDFLAGS: *release-server_ldflags
       INTERP: *release-interp
+      # Both binaries carry the release version: the CLI prints it, the server
+      # answers it on /healthz, and the CLI compares the two to decide whether
+      # the running server is older than the one it would start.
       LDFLAGS: *release-ldflags
-      SERVER_SYSO: *release-server_syso
       OUT: build/release/bin/discobox-{{.TARGET_OS}}-{{.TARGET_ARCH}}{{.EXT}}
+      # A release build autolaunches a server; a development build never does
+      # (cli/internal/cli/server_autolaunch_test.go).
       CLI_LDFLAGS: -X github.com/discobox-ai/discobox/cli/internal/cli.serverAutoLaunch=true
+      # The CLI's Windows version resource, as release:server writes the
+      # server's: a .syso in the main package's directory, named for the
+      # architecture it is for.
       CLI_SYSO: cli/{{.CLI_MAIN}}/zz_version_windows_{{.TARGET_ARCH}}.syso
     cmds:
+      # The server first: the CLI is linked against its digest, so it cannot be
+      # built until the file it describes is final.
       - task: release:server
         vars: { TARGET_OS: '{{.TARGET_OS}}', TARGET_ARCH: '{{.TARGET_ARCH}}' }
+      # Without it Get-Command and Explorer report the CLI as 0.0.0.0 (see
+      # release:server). Removed however the build ends so a later build for
+      # another target never links a stale one.
       - defer: rm -f "{{.CLI_SYSO}}"
       - cmd: >-
           go run ./internal/cmd/discobox-winres write

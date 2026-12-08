@@ -1180,6 +1180,8 @@ and treats a decode failure as "not reported", which the next report heals.
 | Package/path | Ownership |
 | --- | --- |
 | `cmd/discobox-server` | Server binary entrypoint. |
+| `container` | The server image's `server.yaml` and its compose deployment (`compose.yaml`, `compose.adc.yaml`); the image itself is `server/Dockerfile`. |
+| `internal/containertest` | Opt-in smoke test of the shipped server image, run by `task test:server-container` and skipped by ordinary `go test`. |
 | `cmd/discobox-secret-dump` | Operator-only development tool that decrypts one stored secret through the server's own config and store logic. |
 | `internal/server` | HTTP startup, singleton lock, listener binding and startup status, chi router composition, auth middleware wiring, generated route mounting, hand-wired stream transport registration, and application component wiring. |
 | `internal/auth` | Request authentication, authorization, and principal context helpers. |
@@ -1305,17 +1307,20 @@ an explicit logical-forwarder override. Removing it never redetects nesting.
 as the downloadable server. The runtime is the repository's Ubuntu pin, for the
 glibc iroh's embedded library loads, with no packages installed: the CA bundle
 is copied from the build stage. It runs as UID/GID 10001. Its health check is
-`discobox-server health`, which reads the configuration and passes only when
-`/healthz` on the first listener that is not iroh (the internal Unix socket)
-answers ready, because the image has no HTTP client. The binary is PID 1 and
+`discobox-server health`, because the image has no HTTP client. It reads the
+configuration and asks `/healthz` on the first listener that is not iroh (the
+internal Unix socket). It passes on `ready` and `upgrading_pools`, and fails on
+`starting` or anything that is not a Discobox health document: a pool upgrade
+lasts up to `health.PoolUpgradeWait` after every new image, beyond any start
+period, and a runtime that restarts an unhealthy task would restart it. The binary is PID 1 and
 receives SIGTERM directly.
 
 `container/server.yaml` selects authenticated iroh, a fixed UDP bind, PostgreSQL,
-GCP KMS, and `installDefaultProvider: false`. That setting skips platform
-prerequisites and default provider/pool creation, while retaining user,
-project, harness and gateway initialization. It neither deletes existing records nor changes their
-defaults. It is not a driver allowlist; remote providers are configured normally.
-Do not enable local drivers in this image: it has no Docker socket or hypervisor.
+GCP KMS, and `installDefaultProvider: false`, which skips the platform prerequisites
+([Startup and Readiness](#startup-and-readiness)) and the default provider and
+pool ([`internal/service`](internal/service/DESIGN.md)). It is not a driver allowlist;
+remote providers are configured normally. Do not enable local drivers in this
+image: it has no Docker socket or hypervisor.
 
 `container/compose.yaml` publishes only UDP and requires external PostgreSQL,
 GCP KMS and a read-only bootstrap peer file. Data and cache are writable volumes;
@@ -1323,9 +1328,8 @@ runtime sockets use tmpfs. The database and KMS key own durable identity; the
 allowlist is operator-owned. Run one active server per database: the local
 singleton lock and reconciliation mode do not coordinate replicas.
 
-Release and main-build workflows publish the server image through
-`release:images`. The server image is in main-build pruning inventory, never
-in the runtime manifest a server stages for its sandboxes. The provider-neutral
-`test:server-container` exercises the real image with disposable PostgreSQL,
+Releases and main builds publish and prune the image (root
+[DESIGN.md "Build, Check, and Release"](../DESIGN.md#build-check-and-release)).
+The provider-neutral `test:server-container` exercises the real image with disposable PostgreSQL,
 encryption and direct UDP. `test:server-container:kms` uses an explicitly
 supplied dedicated database and KMS key.

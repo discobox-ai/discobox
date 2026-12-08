@@ -416,7 +416,9 @@ flowchart LR
   `MAIN_RELEASE_TOKEN` (contents on that repository alone), then ghcr versions
   whose every tag is a deleted build's with this repository's `GITHUB_TOKEN`.
   That token cannot list the organization's packages, so the images are
-  addressed by name: those the build's `release.json` pins at its version. An
+  addressed by name: those the build's `release.json` pins at its version,
+  and `discobox-server`, which it does not pin
+  (`internal/cmd/discobox-main-build`'s `unpinnedImages`). An
   image a later build no longer pushes keeps its main-build tags until deleted
   by hand.
   Untagged versions stay: the reproducible agent, pool and harness bundles
@@ -519,7 +521,13 @@ winget resolves a portable package's command from the file name whenever it
 cannot create a symlink, so `release:windows-zip` repackages the same binary as
 `discobox.exe` and uploads it alongside the rest.
 
-There is one container image, the Docker driver's sandbox base image, and
+The control plane ships as a container image too, `discobox-server`
+([`server/DESIGN.md` "Server container"](server/DESIGN.md#server-container)):
+`release:images` pushes it with every release and main build, and main builds
+prune it, but it is never in the `release.json` manifest a server stages for
+its sandboxes, because no box runs it.
+
+A box runs one container image, the Docker driver's sandbox base image, and
 everything else is a bundle, `FROM scratch`, applied to a box
 ([ADR 26-10-24-953](docs/adr/26-10-24-953-every-box-is-provisioned-from-an-ordered-list-of-bundles-and-a-pool-is-a-box.md)
 §2). Every sandbox container and every Docker pool's runs the base, and an
@@ -605,7 +613,8 @@ its own, `vm-kernel/v*`.
 
 Every Linux stage this repository builds is Ubuntu 26.04 LTS, **resolute**:
 the sandbox base image, the pool VM guest and the kernel it boots on vz, the
-libkrun kernel's build stage, and the Go builders (ADR 26-11-16-365). One
+libkrun kernel's build stage, the Go builders (ADR 26-11-16-365), and the
+server image's runtime stage, which installs nothing with apt. One
 release, so one version of everything to maintain. Moving to the next LTS is a
 change of its own, made after that release's first point release.
 
@@ -678,8 +687,8 @@ change of its own, made after that release's first point release.
   by default the newest dated resolute image). It moves only what apt would
   otherwise upgrade on top of. Then rebuild and verify what it moves: the
   guest (`vm:build` / `vm:verify` on both architectures), the sandbox base,
-  and the libkrun kernel, whose `vm-image/kernel/Dockerfile` the bump rewrites
-  too.
+  the server image (`test:server-container`), and the libkrun kernel, whose
+  `vm-image/kernel/Dockerfile` the bump rewrites too.
 - **Boxes keep the same sources.** The sandbox base and the guest are built
   with the mirror list and keep it, so a box's own `apt`, and every feature
   provisioned onto it, use the same ordered mirrors. They carry
