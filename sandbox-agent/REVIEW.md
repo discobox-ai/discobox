@@ -802,6 +802,15 @@ user waits on every single start.
   prints it, so a path a third party named cannot slip through an error made
   far from the CLI. `--json` output needs nothing;
   `encoding/json` escapes them.
+- **Each batch `discobox-monitor pop` takes reaches `os.Stdout` before it
+  waits for the next; nothing holds output past the batch.** The batch's
+  own tabwriter, flushed at its end, is fine; a buffer over `os.Stdout` is
+  not. A popped event is off the queue before it is printed, and nothing
+  re-delivers it, so a `pop --follow` killed (the Monitor tool's expiry)
+  while an event sat in a buffer loses it. The unit test pins only
+  `monitorPop`'s writer, not the command's handoff of `os.Stdout`, so check
+  any change to how the command builds its output. #2075 lost events this
+  way, in a `grep` piped after it.
 - **A monitor's runner removes its enabled file only if the file still holds
   what that run acted on** (`finishIf`). `enable --update` rewrites the file
   under a running instance, so a run that started with the old options and

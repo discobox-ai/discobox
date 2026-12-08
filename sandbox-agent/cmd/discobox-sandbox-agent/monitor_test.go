@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -216,6 +217,59 @@ func TestMonitorPopWaitReturnsWhenAnEventArrivesOrItsTimeEnds(t *testing.T) {
 	}
 	if err != nil || !strings.Contains(out, "arrived") {
 		t.Fatalf("pop --wait = %q, %v", out, err)
+	}
+}
+
+// A popped event is off the queue, so pop --follow must write each batch to
+// its writer at once, with no later event to push it out: a reader killed
+// while it sat in a buffer would lose it (#2075). This pins monitorPop;
+// that the command hands it os.Stdout unbuffered is pinned by a comment
+// there and sandbox-agent/REVIEW.md.
+func TestMonitorPopFollowWritesEachEventBeforeTheNext(t *testing.T) {
+	env := testMonitorEnv(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	env.ctx = ctx
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- monitor(env, []string{"pop", "--follow"}, w); w.Close() }()
+	// Registered after t.TempDir's cleanup, so it runs first: pop must have
+	// stopped watching the queue before its directory is removed, or Windows
+	// fails the removal on top of whatever failed the test.
+	stopped := false
+	var popErr error
+	stop := func() error {
+		if !stopped {
+			stopped = true
+			cancel()
+			popErr = <-done
+			r.Close()
+		}
+		return popErr
+	}
+	t.Cleanup(func() { _ = stop() })
+
+	ev, err := env.dirs.Queue().Add(monitors.Event{Instance: "emit", Title: "only one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := make(chan string, 1)
+	go func() {
+		line, _ := bufio.NewReader(r).ReadString('\n')
+		lines <- line
+	}()
+	select {
+	case line := <-lines:
+		if !strings.HasPrefix(line, ev.ID+" ") {
+			t.Fatalf("first line = %q, want event %s (pop --follow: %v)", line, ev.ID, stop())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("event %s popped but not written with no later event", ev.ID)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
 	}
 }
 
