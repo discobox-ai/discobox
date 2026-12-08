@@ -54,3 +54,18 @@ func TestSandboxParentsUpgradeOnceAndPreserveRelease(t *testing.T) {
 		t.Fatal("restart undid release or changed audit")
 	}
 }
+
+// A table from before sandboxes recorded their creator, v0.10.x and earlier.
+func TestSandboxParentsUpgradeWithoutCreatorColumn(t *testing.T) {
+	db, err := New(Config{DSN: filepath.Join(t.TempDir(), "legacy.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Write.Exec("CREATE TABLE sandboxes (id text PRIMARY KEY, project_id text)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := addSandboxParents(db.Write); err != nil {
+		t.Fatal(err)
+	}
+}

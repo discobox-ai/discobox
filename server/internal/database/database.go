@@ -729,6 +729,10 @@ func normalizeSecretHosts(db *gorm.DB) error {
 // which means the same. Only a row whose list is still unset is written, so a
 // step interrupted before the drop and run again changes nothing it already
 // moved, and once the column is gone the step does nothing at all.
+//
+// The list column is added here when the table lacks it. No model declares it
+// any more, so AutoMigrate does not add it to a database from before lists, and
+// the steps after this one read it.
 func moveSecretHostsToLists(db *gorm.DB) error {
 	for _, retired := range []struct {
 		model any
@@ -740,6 +744,11 @@ func moveSecretHostsToLists(db *gorm.DB) error {
 		migrator := db.Migrator()
 		if !migrator.HasTable(retired.table) || !migrator.HasColumn(retired.model, "host") {
 			continue
+		}
+		if !migrator.HasColumn(retired.table, "hosts") {
+			if err := db.Exec(fmt.Sprintf("ALTER TABLE %q ADD COLUMN hosts text", retired.table)).Error; err != nil {
+				return fmt.Errorf("add %s.hosts: %w", retired.table, err)
+			}
 		}
 		var rows []struct {
 			ID   string

@@ -351,7 +351,12 @@ func retireJudgedGrants(db *gorm.DB) error {
 		return nil
 	}
 	var judged []string
-	columns := []string{"id", "project_id", "secret_id", "scope", "scope_key", "purpose", "hosts"}
+	columns := []string{"id", "project_id", "secret_id", "scope", "scope_key", "hosts"}
+	// A grant from before purposes was a use grant, which a missing purpose
+	// reads as.
+	if migrator.HasColumn("secret_grants", "purpose") {
+		columns = append(columns, "purpose")
+	}
 	if hasUses {
 		judged = append(judged, "(uses IS NOT NULL AND uses NOT IN ('', 'null', '[]'))")
 		columns = append(columns, "uses")
