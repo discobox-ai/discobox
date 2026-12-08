@@ -1422,7 +1422,7 @@ func TestFakePoolMachineRepairThatDidNotHoldRecreatesTheMachine(t *testing.T) {
 			seen := time.Now().Add(-time.Hour)
 			pool.LastSeenAt = &seen
 			pool.SetState(model.PoolStateActive)
-			if err := r.RepairPool(ctx, nil, nil, pool, maker, "pool agent has not reported", nil); err != nil {
+			if err := r.RepairPool(ctx, nil, nil, pool, maker, "pool agent has not reported", nil, nil); err != nil {
 				t.Fatalf("first RepairPool() error = %v", err)
 			}
 			if len(driver.created) != 1 || recordOf(t, pool).Key.ID != key {
@@ -1438,7 +1438,7 @@ func TestFakePoolMachineRepairThatDidNotHoldRecreatesTheMachine(t *testing.T) {
 				t.Fatalf("EnsurePool() between repairs error = %v", err)
 			}
 			pool.SetState(model.PoolStateActive)
-			if err := r.RepairPool(ctx, nil, nil, pool, maker, "pool agent has not reported", nil); err != nil {
+			if err := r.RepairPool(ctx, nil, nil, pool, maker, "pool agent has not reported", nil, nil); err != nil {
 				t.Fatalf("second RepairPool() error = %v", err)
 			}
 			after, err := host.instance(ctx, pool)
@@ -1479,7 +1479,7 @@ func TestFakePoolMachineRepairThatDidNothingIsNotCounted(t *testing.T) {
 	pool.SetState(model.PoolStateActive)
 	unavailable := status.Error(codes.Unavailable, "the service dropped the call")
 	driver.serviceErrs = []error{unavailable, unavailable}
-	if err := r.RepairPool(ctx, nil, nil, pool, maker, "test", nil); !errors.Is(err, sandbox.ErrPoolNotReachable) {
+	if err := r.RepairPool(ctx, nil, nil, pool, maker, "test", nil, nil); !errors.Is(err, sandbox.ErrPoolNotReachable) {
 		t.Fatalf("RepairPool() with its driver's service down = %v, want it waited on", err)
 	}
 	if repair := recordOf(t, pool).Repair; repair != nil {
@@ -1487,7 +1487,7 @@ func TestFakePoolMachineRepairThatDidNothingIsNotCounted(t *testing.T) {
 	}
 	driver.serviceErrs = nil
 	pool.SetState(model.PoolStateActive)
-	if err := r.RepairPool(ctx, nil, nil, pool, maker, "test", nil); err != nil {
+	if err := r.RepairPool(ctx, nil, nil, pool, maker, "test", nil, nil); err != nil {
 		t.Fatalf("RepairPool() error = %v", err)
 	}
 	if len(driver.created) != 1 || recordOf(t, pool).Key.ID != key {
@@ -1509,7 +1509,7 @@ func TestFakePoolMachineRepairThatHeldRestartsAgain(t *testing.T) {
 	}
 	key := recordOf(t, pool).Key.ID
 	pool.SetState(model.PoolStateActive)
-	if err := r.RepairPool(ctx, nil, nil, pool, maker, "test", nil); err != nil {
+	if err := r.RepairPool(ctx, nil, nil, pool, maker, "test", nil, nil); err != nil {
 		t.Fatalf("first RepairPool() error = %v", err)
 	}
 	now := time.Now()
@@ -1524,7 +1524,7 @@ func TestFakePoolMachineRepairThatHeldRestartsAgain(t *testing.T) {
 		t.Fatalf("a pass after a healthy report kept the repair record %+v, want it cleared", repair)
 	}
 	pool.SetState(model.PoolStateActive)
-	if err := r.RepairPool(ctx, nil, nil, pool, maker, "test", nil); err != nil {
+	if err := r.RepairPool(ctx, nil, nil, pool, maker, "test", nil, nil); err != nil {
 		t.Fatalf("second RepairPool() error = %v", err)
 	}
 	if len(driver.created) != 1 || recordOf(t, pool).Key.ID != key {
