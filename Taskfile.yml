@@ -565,6 +565,8 @@ tasks:
       vars: [MANIFEST]
     env:
       DISCOBOX_RELEASE_MANIFEST: '{{.MANIFEST}}'
+      # Older released pool agents reject the profiling field in their bootstrap.
+      DISCOBOX_DEFAULT_POOL_PROFILING: '{{.DISCOBOX_DEFAULT_POOL_PROFILING | default "false"}}'
     cmds:
       # A subprocess carries this task's environment into the development loop.
       - go tool task dev:server
