@@ -43,9 +43,10 @@ func healthDocument(code int, status string) func(http.ResponseWriter) {
 	}
 }
 
-// The probe passes exactly when /healthz says ready, which is when curl
-// --fail, the image's health check before this probe, passed.
-func TestHealthProbePassesOnlyWhenReady(t *testing.T) {
+// The probe passes once the server has started: ready, or upgrading its
+// pools, which can outlast any container start period. Starting, and an
+// answer that is not a Discobox health document, fail it.
+func TestHealthProbePassesOnceStarted(t *testing.T) {
 	var answer func(http.ResponseWriter)
 	socket := healthServer(t, &answer)
 	// iroh is listed first and skipped: the probe has no identity to dial it.
@@ -57,12 +58,13 @@ func TestHealthProbePassesOnlyWhenReady(t *testing.T) {
 	}{
 		{"ready", healthDocument(http.StatusOK, health.StatusReady), ""},
 		{"starting", healthDocument(http.StatusServiceUnavailable, health.StatusStarting), "the server is starting"},
-		{"upgrading pools", healthDocument(http.StatusServiceUnavailable, health.StatusUpgradingPools), "the server is upgrading_pools"},
+		{"upgrading pools", healthDocument(http.StatusServiceUnavailable, health.StatusUpgradingPools), ""},
+		{"unknown status", healthDocument(http.StatusOK, "unknown"), "the server is unknown"},
 		{"not a Discobox server", func(w http.ResponseWriter) { w.WriteHeader(http.StatusOK) }, "not a Discobox server"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			answer = tc.answer
-			err := probeReady(t.Context(), listen)
+			err := probeHealthy(t.Context(), listen)
 			if tc.want == "" {
 				if err != nil {
 					t.Fatalf("probe failed: %v", err)
@@ -77,10 +79,10 @@ func TestHealthProbePassesOnlyWhenReady(t *testing.T) {
 }
 
 func TestHealthProbeFailsWithNothingToAsk(t *testing.T) {
-	if err := probeReady(t.Context(), []string{"unix://" + testSocketPath(t)}); err == nil {
+	if err := probeHealthy(t.Context(), []string{"unix://" + testSocketPath(t)}); err == nil {
 		t.Fatal("probe passed with no server listening")
 	}
-	if err := probeReady(t.Context(), []string{"iroh://"}); err == nil || !strings.Contains(err.Error(), "unix://") {
+	if err := probeHealthy(t.Context(), []string{"iroh://"}); err == nil || !strings.Contains(err.Error(), "unix://") {
 		t.Fatalf("probe with only iroh listeners: %v", err)
 	}
 }

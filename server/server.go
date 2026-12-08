@@ -52,9 +52,10 @@ func PrintImages(w io.Writer) error {
 	return nil
 }
 
-// Health returns nil when the server this configuration describes answers
-// ready on a listener that is not iroh, for a container runtime's health
-// check. It reads the configuration and starts nothing.
+// Health returns nil when the server this configuration describes has started
+// and is serving (ready, or upgrading its pools) on a listener that is not
+// iroh, for a container runtime's health check. It reads the configuration
+// and starts nothing.
 func Health(ctx context.Context) error {
 	return internalserver.Health(ctx)
 }
