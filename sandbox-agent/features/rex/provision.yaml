@@ -1,0 +1,25 @@
+# rex-server, run by discobox-rex.service (ADR 26-12-08-817 §§2, 8). The
+# bundle carries no rex: a box that asks for the feature installs it with
+# rex's own installer. Off unless .discobox/settings.json turns it on
+# (§11): nothing runs execs on it yet.
+#
+# Out of every snapshot: boxes that did not ask for rex are made from the
+# same one, and each box that did takes the newest release.
+apiVersion: discobox.ai/provision/v1
+async: true
+optIn: true
+snapshot: false
+steps:
+  # What the installer is fetched with.
+  - name: packages
+    packages:
+      debian: [ca-certificates, curl]
+  - name: install
+    apt: true
+    check: check-rex.sh
+    run: install-rex.sh
+  - name: unit
+    file: {path: /etc/systemd/system/discobox-rex.service, source: systemd/discobox-rex.service, restart: [discobox-rex.service]}
+  - name: service
+    systemd:
+      enable: [discobox-rex.service]
