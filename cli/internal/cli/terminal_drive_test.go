@@ -824,7 +824,7 @@ func TestWaitRidesOutAPoolThatCannotBeReachedForAMoment(t *testing.T) {
 				_, _ = w.Write([]byte(`{"error":"the discobox's pool could not be reached; try again once it is connected"}`))
 				return
 			}
-			_, _ = w.Write([]byte(`{"reason":"program","programStatus":{"state":"idle","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"P"}`))
+			_, _ = w.Write([]byte(`{"reason":"program","programStatus":{"state":"done","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"P"}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"error":"unexpected ` + r.Method + ` ` + r.URL.Path + `"}`))
@@ -835,11 +835,11 @@ func TestWaitRidesOutAPoolThatCannotBeReachedForAMoment(t *testing.T) {
 	cmd := NewRootCommand()
 	cmd.SetOut(out)
 	cmd.SetErr(new(strings.Builder))
-	cmd.SetArgs([]string{"--server", server.URL, "--project", "project-1", "wait", sandboxID, "--until", "finished", "--for", "30s"})
+	cmd.SetArgs([]string{"--server", server.URL, "--project", "project-1", "wait", sandboxID, "--until", "done", "--for", "30s"})
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("wait through a pool outage: %v, want it to call the terminal again", err)
 	}
-	if out.String() != "finished P\n" {
+	if out.String() != "done P\n" {
 		t.Fatalf("wait printed %q, want the agent's state once the pool answers", out.String())
 	}
 }
@@ -890,7 +890,7 @@ func TestWaitOnAPoolOutage(t *testing.T) {
 	t.Run("outlasts --for", func(t *testing.T) {
 		server, waits := serve(func(int) string { return sandboxJSON("running", "") }, http.StatusBadGateway, "application/json", unreached)
 		defer server.Close()
-		out, errOut, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "2s")
+		out, errOut, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "2s")
 		var exit client.ExitError
 		if !errors.As(err, &exit) || exit.Code != 124 {
 			t.Fatalf("wait --for 2s through an outage: err = %v, want exit 124", err)
@@ -906,7 +906,7 @@ func TestWaitOnAPoolOutage(t *testing.T) {
 	t.Run("a hop's plain 503", func(t *testing.T) {
 		server, waits := serve(func(int) string { return sandboxJSON("running", "") }, http.StatusServiceUnavailable, "text/plain; charset=utf-8", "the pool agent is starting\n")
 		defer server.Close()
-		_, _, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "2s")
+		_, _, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "2s")
 		var exit client.ExitError
 		if !errors.As(err, &exit) || exit.Code != 124 || *waits < 2 {
 			t.Fatalf("wait through a hop's 503: err = %v after %d calls, want it called again until --for", err, *waits)
@@ -922,7 +922,7 @@ func TestWaitOnAPoolOutage(t *testing.T) {
 			return sandboxJSON("stopped", restarted)
 		}, http.StatusBadGateway, "application/json", unreached)
 		defer server.Close()
-		_, _, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "30s")
+		_, _, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s")
 		if err == nil || !strings.Contains(err.Error(), "is stopped; wait does not start it (its pool's VM was restarted at ") ||
 			!strings.Contains(err.Error(), "its Docker daemon did not answer within 15s)") {
 			t.Fatalf("wait on a box its pool's restart stopped: err = %v, want the restart said", err)
@@ -939,7 +939,7 @@ func TestWaitOnAPoolOutage(t *testing.T) {
 			`"desiredState":"present","state":"registering","generation":1,"observedGeneration":1,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}}`
 		server, waits := serve(func(int) string { return box }, http.StatusConflict, "application/json", `{"error":"cannot wait sandbox: it is not running"}`)
 		defer server.Close()
-		_, errOut, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "30s")
+		_, errOut, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s")
 		if err == nil || !strings.Contains(err.Error(), "is stopped; wait does not start it") || *waits != 1 || strings.Contains(errOut, "waiting") {
 			t.Fatalf("wait on a stopped box: err %v, %d calls, stderr %q; want it refused at once", err, *waits, errOut)
 		}
@@ -976,11 +976,11 @@ func TestWaitOnAPoolOutage(t *testing.T) {
 				_, _ = w.Write([]byte(`{"error":"sandbox pool is not reachable: pool=pool-1 state=registering ready=false"}`))
 				return
 			}
-			_, _ = w.Write([]byte(`{"reason":"program","programStatus":{"state":"idle","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"P"}`))
+			_, _ = w.Write([]byte(`{"reason":"program","programStatus":{"state":"done","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"P"}`))
 		}))
 		defer server.Close()
-		out, errOut, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "30s", "--terminal", "t-2")
-		if err != nil || out != "finished P\n" || !strings.Contains(errOut, "could not be reached; waiting") {
+		out, errOut, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s", "--terminal", "t-2")
+		if err != nil || out != "done P\n" || !strings.Contains(errOut, "could not be reached; waiting") {
 			t.Fatalf("wait through the server's 409: out %q, stderr %q, err %v; want it waited out", out, errOut, err)
 		}
 	})
@@ -1004,11 +1004,11 @@ func TestWaitOnAPoolOutage(t *testing.T) {
 				_, _ = w.Write([]byte(`{"error":"sandbox pool is not reachable: pool \"pool-1\": pool agent is not reachable: pool pool-1 has no host running"}`))
 				return
 			}
-			_, _ = w.Write([]byte(`{"reason":"program","programStatus":{"state":"idle","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"P"}`))
+			_, _ = w.Write([]byte(`{"reason":"program","programStatus":{"state":"done","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"P"}`))
 		}))
 		defer server.Close()
-		out, errOut, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "30s", "--terminal", "t-2")
-		if err != nil || out != "finished P\n" || strings.Count(errOut, "could not be reached; waiting") != 1 {
+		out, errOut, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s", "--terminal", "t-2")
+		if err != nil || out != "done P\n" || strings.Count(errOut, "could not be reached; waiting") != 1 {
 			t.Fatalf("wait through the driver's 409: out %q, stderr %q, err %v; want it waited out", out, errOut, err)
 		}
 	})
@@ -1016,7 +1016,7 @@ func TestWaitOnAPoolOutage(t *testing.T) {
 	t.Run("another 409 on a pool that reads ready", func(t *testing.T) {
 		server, waits := serve(func(int) string { return sandboxJSON("running", "") }, http.StatusConflict, "application/json", `{"error":"terminal t-2 not found"}`)
 		defer server.Close()
-		_, errOut, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "30s", "--terminal", "t-2")
+		_, errOut, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s", "--terminal", "t-2")
 		if err == nil || *waits != 1 || strings.Contains(errOut, "waiting") {
 			t.Fatalf("wait on a 409 that is an answer: err %v, %d calls, stderr %q; want it refused at once", err, *waits, errOut)
 		}
