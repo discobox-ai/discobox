@@ -558,6 +558,13 @@ and the agent's `units` step name their binaries as `inputs`, and a new
 bundle restarts, or hands over, exactly what it changed. A step added that
 lays a binary needs it there too.
 
+buildkitd's start step removes only network namespaces under `net/cni` that
+are not mount points. A mounted one is the same boot's, left by a buildkitd
+that was killed: buildkitd releases it on start, freeing its CNI address and
+firewall rules. Removing it fails with `EBUSY` and keeps the builder down
+(#2245); unmounting it first leaks what that release frees, one lease and
+rule set per restart.
+
 - Bound incomplete Git stderr lines as well as completed error messages. A
   forge controls sideband text; a line without a newline must not grow the
   trusted pool process's memory without limit (`pkg/gitprogress.Writer`).
