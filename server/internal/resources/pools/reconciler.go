@@ -325,6 +325,19 @@ func (r *PoolReconciler) reconcileActive(ctx context.Context, pool *model.Pool, 
 		pool.Bootstrap = data
 	}
 	ctx = sandbox.WithBootstrapExecutor(ctx, r.pools, pool)
+	ctx = sandbox.WithEdgeReplacement(ctx, sandbox.EdgeReplacement{
+		AssignedBoxes: func(ctx context.Context) ([]string, error) {
+			return r.store.ListSandboxIDsAssignedToPool(ctx, pool.ProjectID, pool.ID)
+		},
+		BoxesStopped: func(ctx context.Context, ids []string, cause string) {
+			at := time.Now().UTC()
+			restart := model.PoolRestart{At: at, Reason: cause, SandboxIDs: ids}
+			box := model.SandboxPoolRestart{At: at, Reason: cause}
+			if err := r.store.RecordPoolRestart(context.WithoutCancel(ctx), pool.ID, restart, box); err != nil {
+				slog.ErrorContext(ctx, "record pool edge replacement", "pool_id", pool.ID, "error", err)
+			}
+		},
+	})
 	// A provider that keeps the box the pool's host last provisioned still
 	// settles cleanly; the upgrade watch hears it here (ADR 26-11-14-624 §1).
 	var keptMu sync.Mutex

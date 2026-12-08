@@ -12,6 +12,9 @@ const (
 	// BootstrapFile is the pool's poolagent.Bootstrap as JSON, root's alone,
 	// which the agent's unit names to it (poolagent.EnvBootstrapFile).
 	BootstrapFile = "/etc/discobox/pool-agent/bootstrap.json"
+
+	// PreviousEdgeHostsFile holds former hostnames recorded by the control plane.
+	PreviousEdgeHostsFile = "/etc/discobox/pool-agent/previous-edge-hosts.json"
 	// EnvironmentFile is the environment the maker sets the agent beside the
 	// bootstrap: the pool's policy the agent reads from its environment.
 	// Optional; the agent's unit reads it when it is there.

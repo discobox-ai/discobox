@@ -610,6 +610,24 @@ type PoolProfile struct {
 // text: that is pool error text a box is not sent.
 type HostStopped func(ctx context.Context, cause string)
 
+// EdgeReplacement records the individual assigned boxes stopped while a
+// replacement edge is being brought up.
+type EdgeReplacement struct {
+	AssignedBoxes func(context.Context) ([]string, error)
+	BoxesStopped  func(context.Context, []string, string)
+}
+
+type edgeReplacementKey struct{}
+
+func WithEdgeReplacement(ctx context.Context, replacement EdgeReplacement) context.Context {
+	return context.WithValue(ctx, edgeReplacementKey{}, replacement)
+}
+
+func PoolEdgeReplacement(ctx context.Context) (EdgeReplacement, bool) {
+	replacement, ok := ctx.Value(edgeReplacementKey{}).(EdgeReplacement)
+	return replacement, ok
+}
+
 // PoolRuntime is the provider surface for a pool's own runtime host: the pool
 // is its own runtime host, so these converge and operate one container/VM/pod.
 // The caller owns pool lifecycle persistence and job semantics. RepairPool is

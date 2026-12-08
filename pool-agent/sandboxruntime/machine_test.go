@@ -1339,6 +1339,108 @@ func TestMachineRuntimeFencesASandboxAtTheEdge(t *testing.T) {
 	}
 }
 
+func TestMachineRuntimeKeepsExistingMachineAfterPoolEdgeChanges(t *testing.T) {
+	ctx := context.Background()
+	driver := edgeDriver{&fencingDriver{
+		Driver: vmtest.IngressOptional(vmtest.FakeDriver(t, t.TempDir(), machineTestPool, nil, nil)),
+		fences: map[string]*machine.Egress{},
+	}}
+	e, err := engine.Open(driver, machineTestPool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const oldHost = "7302-old-pool.zone.archil.app"
+	const newHost = "7302-new-pool.zone.archil.app"
+	r, err := NewMachineSandboxRuntime(MachineSandboxRuntimeConfig{
+		Audit: &fakeAuditPurger{}, Engine: e, HoldToPool: true,
+		Egress:            &machine.Egress{Allow: []string{newHost}, CloseDNS: true},
+		PreviousEdgeHosts: []string{oldHost},
+		Root:              layout.ContainerAt(t.TempDir()),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		fence  *machine.Egress
+		repair bool
+	}{
+		{"earlier", &machine.Egress{Allow: []string{oldHost}, CloseDNS: true}, true},
+		{"unrelated", &machine.Egress{Allow: []string{"7302-other-pool.zone.archil.app"}, CloseDNS: true}, false},
+		{"unfenced", nil, false},
+		{"open", &machine.Egress{Allow: []string{oldHost}}, false},
+		{"extra", &machine.Egress{Allow: []string{oldHost, newHost}, CloseDNS: true}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original, err := driver.Create(ctx, machine.InstanceSpec{Name: "sbx-" + tc.name, Egress: tc.fence})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = e.Remove(context.Background(), original, true) })
+			found, _, err := r.ensureInstance(ctx, "sbx_"+tc.name, nil, true)
+			if !tc.repair {
+				if err == nil || !sameEgress(driver.fences[original.Name], tc.fence) {
+					t.Fatalf("existing fence changed or machine accepted: fence=%+v, err=%v", driver.fences[original.Name], err)
+				}
+				return
+			}
+			if err != nil || found.ID != original.ID || !sameEgress(found.Egress, tc.fence) {
+				t.Fatalf("existing machine = %+v, error = %v; want ID %s and original fence", found, err, original.ID)
+			}
+			if err := e.Start(ctx, found, engine.StartOptions{Timeout: machineStartTimeout}); err != nil {
+				t.Fatal(err)
+			}
+			updated, err := r.updateExistingFence(ctx, found)
+			if err != nil || !sameEgress(updated.Egress, r.egress) {
+				t.Fatalf("update fence = %+v, %v", updated.Egress, err)
+			}
+			if state := e.State(ctx, found); state != engine.Running {
+				t.Fatalf("machine state = %s, want running", state)
+			}
+		})
+	}
+}
+
+func TestMachineSandboxStartsUnderReplacementEdge(t *testing.T) {
+	ctx := context.Background()
+	f := newMachineFixture(t, nil)
+	r := f.runtime
+	const oldHost = "7302-old.zone.archil.app"
+	const newHost = "7302-new.zone.archil.app"
+	r.poolEndpoints = proxyagent.PoolEndpoints("wss://" + oldHost)
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_edge")); err != nil {
+		t.Fatal(err)
+	}
+	original, err := r.instance(ctx, "sbx_edge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.StopSandbox(ctx, "sbx_edge", nil); err != nil {
+		t.Fatal(err)
+	}
+	r.engine.Driver = &fencingDriver{Driver: f.driver, fences: map[string]*machine.Egress{
+		original.Name: {Allow: []string{oldHost}, CloseDNS: true},
+	}}
+	r.egress = &machine.Egress{Allow: []string{newHost}, CloseDNS: true}
+	r.previousEdgeHosts = []string{oldHost}
+	r.poolEndpoints = proxyagent.PoolEndpoints("wss://" + newHost)
+	if err := r.StartSandbox(ctx, "sbx_edge", nil); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := r.instance(ctx, "sbx_edge")
+	if err != nil || inst.ID != original.ID || !sameEgress(inst.Egress, r.egress) {
+		t.Fatalf("machine after replacement = %+v, %v", inst, err)
+	}
+	guest, err := r.engine.Guest(ctx, inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bootstrap := readMachineFile(t, guest, "/etc/discobox/sandbox.json")
+	if !strings.Contains(bootstrap, newHost) || strings.Contains(bootstrap, oldHost) {
+		t.Fatalf("placed bootstrap does not use the replacement edge: %s", bootstrap)
+	}
+}
+
 func readMachineFile(t *testing.T, guest machine.Guest, path string) string {
 	t.Helper()
 	rc, err := guest.CopyFrom(context.Background(), path)
@@ -2313,6 +2415,18 @@ func (d *fencingDriver) Instance(ctx context.Context, name string) (machine.Inst
 	defer d.mu.Unlock()
 	inst.Egress = d.fences[inst.Name]
 	return inst, err
+}
+
+func (d *fencingDriver) SetEgress(ctx context.Context, inst machine.Instance, fence machine.Egress) (machine.Egress, error) {
+	if state, err := d.Driver.State(ctx, inst); err != nil {
+		return machine.Egress{}, err
+	} else if state != machine.StateRunning {
+		return machine.Egress{}, machine.ErrNotRunning
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.fences[inst.Name] = &fence
+	return fence, nil
 }
 
 // A sandbox's machine is made with the pool's fence, which the driver sets

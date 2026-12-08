@@ -101,8 +101,9 @@ type poolTestDriver struct {
 	// fence that closes DNS, and URLs that answer only a credential (ADR
 	// 26-11-16-619 §1). Without it, the driver fences on networks, as boxd.
 	// Each of its Service calls mints a credential, counted in minted.
-	edge   bool
-	minted int
+	edge         bool
+	edgeHostname string
+	minted       int
 	// startDelay is how long a boot takes, Start's or a create's asked to
 	// start (spec.Start), before the machine boots, and startBegan and
 	// startEnded when the last one did: a boot that outlasts a progress
@@ -158,6 +159,9 @@ func (d *poolTestDriver) Service(ctx context.Context, inst machine.Instance) (ma
 	d.minted++
 	token := fmt.Sprintf("edge-token-%d", d.minted)
 	d.mu.Unlock()
+	if d.edgeHostname != "" {
+		service.PoolURL = "https://" + d.edgeHostname
+	}
 	service.Credential = &machine.Credential{Header: testEdgeHeader, Token: token, Expires: time.Now().Add(24 * time.Hour)}
 	return service, nil
 }

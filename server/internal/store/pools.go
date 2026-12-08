@@ -122,6 +122,18 @@ func (s *Store) ListSandboxIDsForPool(ctx context.Context, projectID, poolID str
 	return ids, err
 }
 
+// ListSandboxIDsAssignedToPool reads assigned box identities from the primary
+// before a provider acts on their matching machine names.
+func (s *Store) ListSandboxIDsAssignedToPool(ctx context.Context, projectID, poolID string) ([]string, error) {
+	db, err := s.getWrite(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	err = db.Model(&model.Sandbox{}).Where("project_id = ? AND pool_id = ?", projectID, poolID).Order("id").Pluck("id", &ids).Error
+	return ids, err
+}
+
 // ListSandboxIDsUpOnPool returns the ID of every sandbox on the pool whose
 // recorded runtime state is up: starting, running, stopping or suspended.
 // They are the sandboxes a restart of the pool's host stops (ADR 26-12-02-200
