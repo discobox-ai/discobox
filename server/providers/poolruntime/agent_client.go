@@ -122,10 +122,7 @@ func (p *poolAgentClient) Create(ctx context.Context, ref sandbox.SandboxRef, st
 		return nil, state, err
 	}
 	defer release()
-	request := poolCreateRequestFromOptions(ref.SandboxID, opts, p.holdsGrants, p.holdsGenerations, p.takes, p.takesDefaultBranch, p.takesSecretMetadata)
-	if p.takesUsage && len(opts.UsageRoutes) > 0 {
-		request.UsageRoutes = poolclient.NewOptNilUsageRouteArray(poolUsageRoutes(opts.UsageRoutes))
-	}
+	request := poolCreateRequestFromOptions(ref.SandboxID, opts, p.holdsGrants, p.holdsGenerations, p.takes, p.takesDefaultBranch, p.takesSecretMetadata, p.takesUsage)
 	if opts.ResolvedHarnessConfig != nil {
 		resolved := request.ResolvedHarnessConfig.Value
 		// A box captures with save-back and never signs in from it, so the
@@ -1112,7 +1109,7 @@ func poolHarnessVolumes(volumes []harness.Volume) []poolapimodel.HarnessVolume {
 	return out
 }
 
-func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, holdsGrants, holdsGenerations bool, takes sentinelShape, takesDefaultBranch, takesSecretMetadata bool) *poolapimodel.PoolSandboxCreateRequest {
+func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, holdsGrants, holdsGenerations bool, takes sentinelShape, takesDefaultBranch, takesSecretMetadata, takesUsage bool) *poolapimodel.PoolSandboxCreateRequest {
 	out := &poolapimodel.PoolSandboxCreateRequest{SandboxId: sandboxID, PullSources: poolclient.NewOptBool(opts.PullSources)}
 	if opts.HarnessChangeID != "" {
 		out.HarnessChangeId = poolclient.NewOptString(opts.HarnessChangeID)
@@ -1169,6 +1166,9 @@ func poolCreateRequestFromOptions(sandboxID string, opts sandbox.CreateOptions, 
 	}
 	if takesSecretMetadata && len(opts.SecretMetadata) > 0 {
 		out.SecretMetadata = poolclient.NewOptNilPoolSandboxCreateRequestSecretMetadata(poolclient.PoolSandboxCreateRequestSecretMetadata(poolSecretMetadata(opts.SecretMetadata)))
+	}
+	if takesUsage && len(opts.UsageRoutes) > 0 {
+		out.UsageRoutes = poolclient.NewOptNilUsageRouteArray(poolUsageRoutes(opts.UsageRoutes))
 	}
 	if opts.Name != "" {
 		config.Name = poolclient.NewOptString(opts.Name)

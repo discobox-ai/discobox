@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/harness"
+	"github.com/discobox-ai/discobox/pkg/modelusage"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	poolclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
@@ -66,7 +67,7 @@ func TestPoolCreateRequestForwardsSourceDataKeys(t *testing.T) {
 		SourceDataKey:               primaryKey,
 		SourceCodeReferences:        model.SourceCodeReferences{"library": {Kind: "git"}},
 		SourceCodeReferenceDataKeys: map[string]string{"library": refKey},
-	}, false, false, sentinelShape{}, false, false)
+	}, false, false, sentinelShape{}, false, false, false)
 
 	gotPrimary, ok := request.Config.Source.Get()
 	if !ok || gotPrimary.DataKey.Or("") != primaryKey {
@@ -87,7 +88,7 @@ func TestPoolCreateRequestForwardsSourceSlugs(t *testing.T) {
 	request := poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{
 		Source:               &primary,
 		SourceCodeReferences: model.SourceCodeReferences{"/home/user/src/hooks": {Kind: "git", Slug: &refSlug}},
-	}, false, false, sentinelShape{}, false, false)
+	}, false, false, sentinelShape{}, false, false, false)
 
 	gotPrimary, ok := request.Config.Source.Get()
 	if !ok || gotPrimary.Slug.Or("") != primarySlug {
@@ -147,7 +148,7 @@ func TestPoolCreateRequestSendsTheDefaultBranchOnlyToAnAgentThatTakesIt(t *testi
 	source := model.GitSource{Kind: "git", Delivery: model.GitSourceDeliveryCache, UpstreamURL: &upstream, DefaultBranch: &branch}
 	opts := sandbox.CreateOptions{Source: &source, SourceCodeReferences: model.SourceCodeReferences{"lib": source}}
 	for _, takes := range []bool{false, true} {
-		request := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{bodyPlaces: true}, takes, false)
+		request := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{bodyPlaces: true}, takes, false, false)
 		want := ""
 		if takes {
 			want = "main"
@@ -169,7 +170,7 @@ func TestPoolCreateRequestCarriesSkills(t *testing.T) {
 			{Path: "run.sh", Content: []byte("x"), Executable: true},
 			{Path: "a.md", Content: []byte("y")},
 		}}},
-	}, false, false, sentinelShape{}, false, false)
+	}, false, false, sentinelShape{}, false, false, false)
 	foo, ok := request.Config.Skills.Or(nil)["foo"]
 	if !ok || foo.Skill != "# foo" || len(foo.Files) != 2 {
 		t.Fatalf("skills = %#v, want foo with its two files", request.Config.Skills)
@@ -177,7 +178,7 @@ func TestPoolCreateRequestCarriesSkills(t *testing.T) {
 	if !foo.Files[0].Executable.Or(false) || foo.Files[1].Executable.Set || string(foo.Files[1].Content) != "y" {
 		t.Fatalf("files = %#v", foo.Files)
 	}
-	if request := poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{}, false, false, sentinelShape{}, false, false); request.Config.Skills.Set {
+	if request := poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{}, false, false, sentinelShape{}, false, false, false); request.Config.Skills.Set {
 		t.Fatal("skills set for a sandbox created without any")
 	}
 }
@@ -187,7 +188,7 @@ func TestPoolCreateRequestCarriesSkills(t *testing.T) {
 func TestPoolCreateRequestForwardsTheEgressPolicy(t *testing.T) {
 	restricted := poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{
 		Egress: egress.Policy{DenyByDefault: true, Allow: []string{"github.com"}},
-	}, false, false, sentinelShape{}, false, false)
+	}, false, false, sentinelShape{}, false, false, false)
 	got, ok := restricted.Egress.Get()
 	if !ok || !got.DenyByDefault.Or(false) {
 		t.Fatalf("restricted policy = %+v, set %v", got, ok)
@@ -196,7 +197,7 @@ func TestPoolCreateRequestForwardsTheEgressPolicy(t *testing.T) {
 		t.Fatalf("allow = %v", allow)
 	}
 
-	open := poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{}, false, false, sentinelShape{}, false, false)
+	open := poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{}, false, false, sentinelShape{}, false, false, false)
 	got, ok = open.Egress.Get()
 	if !ok || got.DenyByDefault.Or(true) {
 		t.Fatalf("unrestricted policy = %+v, set %v; want it sent, unrestricted", got, ok)
@@ -208,11 +209,11 @@ func TestPoolCreateRequestForwardsTheEgressPolicy(t *testing.T) {
 func TestPoolCreateRequestCarriesFeatures(t *testing.T) {
 	request := poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{
 		Features: map[string]sandboxconfig.Feature{"brew": {Enabled: false}},
-	}, false, false, sentinelShape{}, false, false)
+	}, false, false, sentinelShape{}, false, false, false)
 	if got := request.Config.Features.Or(nil); len(got) != 1 || got["brew"].Enabled {
 		t.Fatalf("features = %#v", request.Config.Features)
 	}
-	if request := poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{}, false, false, sentinelShape{}, false, false); request.Config.Features.Set {
+	if request := poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{}, false, false, sentinelShape{}, false, false, false); request.Config.Features.Set {
 		t.Fatal("features set for a sandbox created without any")
 	}
 }
@@ -227,7 +228,7 @@ func TestPoolCreateRequestForwardsBundlePins(t *testing.T) {
 	request := poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{Delivery: sandbox.Delivery{
 		Agent:   sandbox.BundlePin{Name: "discobox-agent", Digest: agent},
 		Bundles: []sandbox.BundlePin{{Name: "discobox-platform", Digest: platform}, {Name: "discobox-harness-codex", Digest: harness}},
-	}}, false, false, sentinelShape{}, false, false)
+	}}, false, false, sentinelShape{}, false, false, false)
 	pins, ok := request.Bundles.Get()
 	if !ok || len(pins) != 2 || pins[0].Name != "discobox-platform" || pins[0].Digest != platform || pins[1].Name != "discobox-harness-codex" || pins[1].Digest != harness {
 		t.Fatalf("bundles = %+v", pins)
@@ -235,7 +236,7 @@ func TestPoolCreateRequestForwardsBundlePins(t *testing.T) {
 	if got, ok := request.Agent.Get(); !ok || got.Name != "discobox-agent" || got.Digest != agent {
 		t.Fatalf("agent = %+v", request.Agent)
 	}
-	if request := poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{}, false, false, sentinelShape{}, false, false); request.Bundles.IsSet() || request.Agent.IsSet() {
+	if request := poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{}, false, false, sentinelShape{}, false, false, false); request.Bundles.IsSet() || request.Agent.IsSet() {
 		t.Fatalf("bundles = %+v, agent %+v for a sandbox pinned to none", request.Bundles, request.Agent)
 	}
 }
@@ -244,13 +245,13 @@ func TestPoolCreateRequestForwardsBundlePins(t *testing.T) {
 // is one: a create with none sends a pool that predates raw bindings nothing
 // it would refuse (ADR 26-10-27-840).
 func TestPoolCreateRequestCarriesRawSecretsOnlyWhenThereAreAny(t *testing.T) {
-	none := poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{Sentinels: []string{"s-1"}}, false, false, sentinelShape{}, false, false)
+	none := poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{Sentinels: []string{"s-1"}}, false, false, sentinelShape{}, false, false, false)
 	if none.RawSecrets.IsSet() {
 		t.Fatalf("raw secrets sent with none: %#v", none.RawSecrets)
 	}
 	request := poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{
 		RawSecrets: map[string]sandbox.RawSecret{"raw-1": {EnvName: "AWS_SECRET_ACCESS_KEY", Delivery: sandboxconfig.RawDeliveryFile}},
-	}, false, false, sentinelShape{}, false, false)
+	}, false, false, sentinelShape{}, false, false, false)
 	raw, ok := request.RawSecrets.Get()
 	if !ok || raw["raw-1"].EnvName != "AWS_SECRET_ACCESS_KEY" || string(raw["raw-1"].Delivery) != sandboxconfig.RawDeliveryFile {
 		t.Fatalf("raw secrets = %#v, want the handle's delivery", raw)
@@ -273,7 +274,7 @@ func TestAPoolFromBeforeGrantsIsNeverSentAnAddition(t *testing.T) {
 		Sentinels:      []string{"BASE", "ALONE"},
 		SentinelGrants: map[string][]secretroute.Grant{"BASE": {plain, added}, "ALONE": {added}},
 	}
-	old := poolCreateRequestFromOptions("sandbox-1", opts, false, false, sentinelShape{}, false, false)
+	old := poolCreateRequestFromOptions("sandbox-1", opts, false, false, sentinelShape{}, false, false, false)
 	if old.SentinelGrants.IsSet() {
 		t.Fatal("an agent from before grants was sent sentinelGrants")
 	}
@@ -284,7 +285,7 @@ func TestAPoolFromBeforeGrantsIsNeverSentAnAddition(t *testing.T) {
 	if got := routes["ALONE"]; len(got) != 1 || len(got[0]) != 0 {
 		t.Fatalf("ALONE = %+v, want one empty list, sent nowhere", got)
 	}
-	current := poolCreateRequestFromOptions("sandbox-1", opts, true, false, sentinelShape{}, false, false)
+	current := poolCreateRequestFromOptions("sandbox-1", opts, true, false, sentinelShape{}, false, false, false)
 	grants, _ := current.SentinelGrants.Get()
 	if current.SentinelRoutes.IsSet() || len(grants["BASE"]) != 2 || !grants["BASE"][1].ExpiresAt.IsSet() {
 		t.Fatalf("grants = %+v, want both, the addition with its expiry", grants)
@@ -298,10 +299,10 @@ func TestPoolCreateRequestCarriesGenerationsOnlyToAnAgentThatTakesThem(t *testin
 		Sentinels:           []string{"SENT"},
 		SentinelGenerations: map[string]string{"SENT": "g1"},
 	}
-	if old := poolCreateRequestFromOptions("sandbox-1", opts, true, false, sentinelShape{}, false, false); old.SentinelGenerations.IsSet() {
+	if old := poolCreateRequestFromOptions("sandbox-1", opts, true, false, sentinelShape{}, false, false, false); old.SentinelGenerations.IsSet() {
 		t.Fatal("an agent from before generations was sent sentinelGenerations")
 	}
-	current := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{}, false, false)
+	current := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{}, false, false, false)
 	generations, ok := current.SentinelGenerations.Get()
 	if !ok || generations["SENT"] != "g1" {
 		t.Fatalf("generations = %v, want SENT's", generations)
@@ -316,17 +317,34 @@ func TestPoolCreateRequestCarriesSecretMetadataOnlyToAnAgentThatTakesIt(t *testi
 		SecretEnv:      map[string]string{"CLAUDE_CODE_OAUTH_TOKEN": "SENT"},
 		SecretMetadata: map[string]sandboxconfig.SecretMetadata{"CLAUDE_CODE_OAUTH_TOKEN": {Scopes: []string{"user:inference", "user:profile"}, SubscriptionType: "max"}},
 	}
-	if old := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{}, false, false); old.SecretMetadata.IsSet() {
+	if old := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{}, false, false, false); old.SecretMetadata.IsSet() {
 		t.Fatal("an agent from before secret metadata was sent secretMetadata")
 	}
-	current := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{}, false, true)
+	current := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{}, false, true, false)
 	metadata, ok := current.SecretMetadata.Get()
 	got := metadata["CLAUDE_CODE_OAUTH_TOKEN"]
 	if !ok || len(got.Scopes) != 2 || got.Scopes[1] != "user:profile" || got.SubscriptionType.Or("") != "max" {
 		t.Fatalf("secretMetadata = %v", metadata)
 	}
-	if none := poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{}, true, true, sentinelShape{}, false, true); none.SecretMetadata.IsSet() {
+	if none := poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{}, true, true, sentinelShape{}, false, true, false); none.SecretMetadata.IsSet() {
 		t.Fatal("a create with no metadata sent secretMetadata")
+	}
+}
+
+// A box's usage routes are sent only to an agent that declared it takes them
+// (ADR 26-12-01-953 §3): any other refuses a field it does not know, whole.
+func TestPoolCreateRequestCarriesUsageRoutesOnlyToAnAgentThatTakesThem(t *testing.T) {
+	opts := sandbox.CreateOptions{UsageRoutes: []modelusage.Route{{Hosts: []string{"api.anthropic.com"}, Paths: []string{"/v1/messages"}, Format: modelusage.FormatAnthropicMessages}}}
+	if old := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{}, false, false, false); old.UsageRoutes.IsSet() {
+		t.Fatal("an agent from before usage routes was sent usageRoutes")
+	}
+	current := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{}, false, false, true)
+	routes, ok := current.UsageRoutes.Get()
+	if !ok || len(routes) != 1 || routes[0].Hosts[0] != "api.anthropic.com" || routes[0].Paths.Or(nil)[0] != "/v1/messages" || routes[0].Format != modelusage.FormatAnthropicMessages {
+		t.Fatalf("usageRoutes = %v", routes)
+	}
+	if none := poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{}, true, true, sentinelShape{}, false, false, true); none.UsageRoutes.IsSet() {
+		t.Fatal("a create with no usage routes sent usageRoutes")
 	}
 }
 
@@ -368,7 +386,7 @@ func TestPoolCreateRequestCarriesBodyPlacesOnlyToAnAgentThatTakesThem(t *testing
 		SentinelGrants: map[string][]secretroute.Grant{"SENT": {{Lists: [][]secretroute.Route{{headers, body}}}}, "ONLY": {{Lists: [][]secretroute.Route{{body}}}}},
 	}
 	for _, holdsGrants := range []bool{false, true} {
-		old := poolCreateRequestFromOptions("sandbox-1", opts, holdsGrants, true, sentinelShape{}, false, false)
+		old := poolCreateRequestFromOptions("sandbox-1", opts, holdsGrants, true, sentinelShape{}, false, false, false)
 		lists := map[string][][]poolclient.SentinelRoute{}
 		if holdsGrants {
 			grants, _ := old.SentinelGrants.Get()
@@ -385,7 +403,7 @@ func TestPoolCreateRequestCarriesBodyPlacesOnlyToAnAgentThatTakesThem(t *testing
 			t.Fatalf("grants %v: ONLY = %+v, want one empty list, sent nowhere", holdsGrants, got)
 		}
 	}
-	current := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{bodyPlaces: true, strictMethods: true}, false, false)
+	current := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{bodyPlaces: true, strictMethods: true}, false, false, false)
 	grants, _ := current.SentinelGrants.Get()
 	sent := grants["SENT"][0].Lists[0]
 	if len(sent) != 2 || !sent[1].Body.IsSet() || sent[1].Body.Value.Places[0] != "/api_key" {
@@ -406,12 +424,12 @@ func TestPoolCreateRequestCarriesWebSocketPlacesOnlyToAnAgentThatTakesThem(t *te
 		Sentinels:      []string{"SENT"},
 		SentinelGrants: map[string][]secretroute.Grant{"SENT": {{Lists: [][]secretroute.Route{{headers, ws}}}}},
 	}
-	old := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{bodyPlaces: true}, false, false)
+	old := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{bodyPlaces: true}, false, false, false)
 	grants, _ := old.SentinelGrants.Get()
 	if got := grants["SENT"][0].Lists[0]; len(got) != 1 || got[0].Websocket.IsSet() {
 		t.Fatalf("SENT = %+v, want its header route alone", got)
 	}
-	current := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{bodyPlaces: true, webSocket: true}, false, false)
+	current := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{bodyPlaces: true, webSocket: true}, false, false, false)
 	grants, _ = current.SentinelGrants.Get()
 	sent := grants["SENT"][0].Lists[0]
 	if len(sent) != 2 || !sent[1].Websocket.IsSet() {
@@ -435,7 +453,7 @@ func TestPoolCreateRequestCarriesFormPlacesOnlyToAnAgentThatTakesThem(t *testing
 		Sentinels:      []string{"SENT"},
 		SentinelGrants: map[string][]secretroute.Grant{"SENT": {{Lists: [][]secretroute.Route{{headers, mixed, form}}}}},
 	}
-	old := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{bodyPlaces: true, webSocket: true}, false, false)
+	old := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{bodyPlaces: true, webSocket: true}, false, false, false)
 	grants, _ := old.SentinelGrants.Get()
 	if got := grants["SENT"][0].Lists[0]; len(got) != 2 || got[0].Body.IsSet() || !slices.Equal(got[1].Body.Value.Places, []string{"/api_key"}) {
 		t.Fatalf("SENT = %+v, want its header route and its body route's JSON place alone", got)
@@ -443,7 +461,7 @@ func TestPoolCreateRequestCarriesFormPlacesOnlyToAnAgentThatTakesThem(t *testing
 	if !slices.Equal(mixed.Body.Places, []string{"/api_key", "form:client_secret"}) {
 		t.Fatalf("the route sent was changed in place: %v", mixed.Body.Places)
 	}
-	current := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{bodyPlaces: true, formPlaces: true, webSocket: true}, false, false)
+	current := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{bodyPlaces: true, formPlaces: true, webSocket: true}, false, false, false)
 	grants, _ = current.SentinelGrants.Get()
 	sent := grants["SENT"][0].Lists[0]
 	if len(sent) != 3 || !slices.Equal(sent[1].Body.Value.Places, mixed.Body.Places) || !sent[2].Body.IsSet() {
@@ -459,7 +477,7 @@ func TestPoolCreateRequestForwardsTheMetaSeed(t *testing.T) {
 		MetaName:    &metaName,
 		Description: &description,
 		Tags:        map[string]string{"repo": "a/b", "wip": ""},
-	}, false, false, sentinelShape{}, false, false)
+	}, false, false, sentinelShape{}, false, false, false)
 	if request.Config.MetaName.Or("") != metaName {
 		t.Fatalf("meta name = %q, want %q", request.Config.MetaName.Or(""), metaName)
 	}
@@ -470,7 +488,7 @@ func TestPoolCreateRequestForwardsTheMetaSeed(t *testing.T) {
 	if request.Config.Description.Or("") != description {
 		t.Fatalf("description = %q, want %q", request.Config.Description.Or(""), description)
 	}
-	if untagged := poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{}, false, false, sentinelShape{}, false, false); untagged.Config.Tags.Set || untagged.Config.MetaName.Set {
+	if untagged := poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{}, false, false, sentinelShape{}, false, false, false); untagged.Config.Tags.Set || untagged.Config.MetaName.Set {
 		t.Fatalf("an untagged, unnamed sandbox sent tags %v and name %q", untagged.Config.Tags.Value, untagged.Config.MetaName.Value)
 	}
 }
@@ -482,7 +500,7 @@ func TestPoolCreateRequestForwardsTheMetaSeed(t *testing.T) {
 func TestPoolCreateRequestCarriesTheSandboxSize(t *testing.T) {
 	request := poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{
 		Size: sandbox.Size{CPUVCPUs: 2.5, MemoryBytes: 8 << 30},
-	}, false, false, sentinelShape{}, false, false)
+	}, false, false, sentinelShape{}, false, false, false)
 	size, ok := request.Size.Get()
 	if !ok || size.CpuVcpus.Or(0) != 2.5 || size.MemoryBytes.Or(0) != 8<<30 {
 		t.Fatalf("size = %+v (set %v), want 2.5 vCPUs and 8 GiB", size, ok)
@@ -490,12 +508,12 @@ func TestPoolCreateRequestCarriesTheSandboxSize(t *testing.T) {
 
 	request = poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{
 		Size: sandbox.Size{MemoryBytes: 1 << 30},
-	}, false, false, sentinelShape{}, false, false)
+	}, false, false, sentinelShape{}, false, false, false)
 	if size, ok := request.Size.Get(); !ok || size.CpuVcpus.Set || size.MemoryBytes.Or(0) != 1<<30 {
 		t.Fatalf("memory-only size = %+v (set %v), want memory alone", size, ok)
 	}
 
-	request = poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{}, false, false, sentinelShape{}, false, false)
+	request = poolCreateRequestFromOptions("sandbox-1", sandbox.CreateOptions{}, false, false, sentinelShape{}, false, false, false)
 	if request.Size.Set {
 		t.Fatalf("unsized sandbox sent size %+v, want none", request.Size.Value)
 	}
@@ -520,12 +538,12 @@ func TestPoolCreateRequestCarriesGrantMarksOnlyToAnAgentThatTakesThem(t *testing
 			"GONE": {{Lists: [][]secretroute.Route{{}}}},
 		},
 	}
-	old := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{}, false, false)
+	old := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{}, false, false, false)
 	grants, _ := old.SentinelGrants.Get()
 	if grant := grants["SENT"][0]; grant.Binding.IsSet() || grant.Revision.IsSet() {
 		t.Fatalf("an agent that takes no marks was sent %+v", grant)
 	}
-	current := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{grantMarks: true}, false, false)
+	current := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{grantMarks: true}, false, false, false)
 	grants, _ = current.SentinelGrants.Get()
 	if grant := grants["SENT"][0]; grant.Binding.Or("") != "sbd_1" || grant.Revision.Or("") != "r1" {
 		t.Fatalf("SENT = %+v, want its binding and revision", grant)
