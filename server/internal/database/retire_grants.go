@@ -739,16 +739,25 @@ func markEverySentinelHolder(db *gorm.DB) error {
 // a refresh to its own record, a request the proxy opened closed, and an
 // agent's request with its hosts as routes, its lifetime and its decision
 // under their new names, and the binding its grant became when one did.
+//
+// Every table of the old shape has grant_id. What else it has depends on the
+// release that last wrote it: refreshes, lifetimes and decision times all came
+// later, so each is read only where it is. An answer whose column is not there
+// is not written, so a start stopped part way through the drops does not
+// overwrite what the move before it wrote.
 func moveRetiredRequests(db *gorm.DB, grantBindings map[string]string) error {
 	migrator := db.Migrator()
-	if !migrator.HasTable("secret_requests") || !migrator.HasColumn("secret_requests", "reason") {
+	if !migrator.HasTable("secret_requests") || !migrator.HasColumn("secret_requests", "grant_id") {
 		return nil
 	}
 	var rows []map[string]any
-	columns := []string{"id", "project_id", "secret_id", "sandbox_id", "status", "name", "reason",
-		"COALESCE(refresh_cause, '') AS refresh_cause", "COALESCE(refresh_answer, '') AS refresh_answer",
-		"COALESCE(hosts, '') AS hosts", "COALESCE(grant_ttl_seconds, 0) AS grant_ttl_seconds",
-		"COALESCE(grant_id, '') AS grant_id", "closed_at", "created_at"}
+	columns := []string{"id", "project_id", "secret_id", "sandbox_id", "status", "name", "grant_id", "created_at"}
+	for _, column := range []string{"reason", "refresh_cause", "refresh_answer", "hosts", "grant_ttl_seconds", "closed_at"} {
+		if migrator.HasColumn("secret_requests", column) {
+			columns = append(columns, column)
+		}
+	}
+	hasHosts := slices.Contains(columns, "hosts")
 	if err := db.Table("secret_requests").Select(columns).Order("id").Find(&rows).Error; err != nil {
 		return err
 	}
@@ -765,27 +774,36 @@ func moveRetiredRequests(db *gorm.DB, grantBindings map[string]string) error {
 				}
 				return tx.Exec("DELETE FROM secret_requests WHERE id = ?", requestID).Error
 			}
-			var hosts []string
-			if text := columnText(row["hosts"]); text != "" && text != "null" {
-				if err := json.Unmarshal([]byte(text), &hosts); err != nil {
+			updates := map[string]any{}
+			if hasHosts {
+				var hosts []string
+				if text := columnText(row["hosts"]); text != "" && text != "null" {
+					if err := json.Unmarshal([]byte(text), &hosts); err != nil {
+						return err
+					}
+				}
+				var routes []legacyRoute
+				for _, host := range hosts {
+					routes = append(routes, legacyRoute{Host: host})
+				}
+				what := "request " + requestID
+				encoded, err := json.Marshal(upgradeLegacyRoutes(what, upgradeRoutes(what, routes), nil))
+				if err != nil {
 					return err
 				}
+				updates["routes"] = string(encoded)
 			}
-			var routes []legacyRoute
-			for _, host := range hosts {
-				routes = append(routes, legacyRoute{Host: host})
+			if ttl := row["grant_ttl_seconds"]; ttl != nil {
+				updates["ttl_seconds"] = ttl
 			}
-			what := "request " + requestID
-			encoded, err := json.Marshal(upgradeLegacyRoutes(what, upgradeRoutes(what, routes), nil))
-			if err != nil {
-				return err
-			}
-			updates := map[string]any{"routes": string(encoded), "ttl_seconds": row["grant_ttl_seconds"]}
 			if closed := columnTime(row["closed_at"]); closed != nil {
 				updates["decided_at"] = *closed
 			}
 			if bindingID := grantBindings[columnText(row["grant_id"])]; bindingID != "" {
 				updates["binding_id"] = bindingID
+			}
+			if len(updates) == 0 {
+				return nil
 			}
 			return tx.Table("secret_requests").Where("id = ?", requestID).Updates(updates).Error
 		}); err != nil {
