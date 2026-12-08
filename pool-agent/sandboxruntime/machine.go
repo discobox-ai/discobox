@@ -1178,7 +1178,7 @@ func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID st
 	}
 	inst, err := r.instance(ctx, sandboxID)
 	if err == nil {
-		inst, err = r.fenceExisting(ctx, inst)
+		_, err = r.checkExistingFence(inst)
 		return inst, "", err
 	}
 	if !errors.Is(err, ErrNotFound) {
@@ -1231,7 +1231,7 @@ func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID st
 		if inst, err = r.instance(ctx, sandboxID); err != nil {
 			return inst, "", err
 		}
-		inst, err = r.fenceExisting(ctx, inst)
+		_, err = r.checkExistingFence(inst)
 		return inst, "", err
 	}
 	if err != nil {
@@ -1263,28 +1263,33 @@ func (r *MachineSandboxRuntime) createOptions(name string, size MachineSize) eng
 	return opts
 }
 
-// fenceExisting checks the driver-reported fence before using a machine found
-// by name. Only a closed fence to a recorded former endpoint of this pool
-// can be moved to its current endpoint.
-func (r *MachineSandboxRuntime) fenceExisting(ctx context.Context, inst machine.Instance) (machine.Instance, error) {
+// checkExistingFence accepts a current fence and identifies a closed fence to
+// a former endpoint. The latter can be changed once the machine is running.
+func (r *MachineSandboxRuntime) checkExistingFence(inst machine.Instance) (needsUpdate bool, err error) {
 	if r.egress == nil || sameEgress(inst.Egress, r.egress) {
-		return inst, nil
+		return false, nil
 	}
-	for _, host := range r.previousEdgeHosts {
-		if inst.Egress == nil || len(inst.Egress.Allow) != 1 || !sameEgress(inst.Egress, &machine.Egress{Allow: []string{host}, CloseDNS: true}) {
-			continue
+	if inst.Egress != nil && len(inst.Egress.Allow) == 1 && inst.Egress.CloseDNS {
+		for _, host := range r.previousEdgeHosts {
+			if strings.EqualFold(inst.Egress.Allow[0], host) {
+				return true, nil
+			}
 		}
-		applied, err := r.engine.Driver.SetEgress(ctx, inst, r.egress)
-		if err != nil {
-			return inst, fmt.Errorf("update sandbox machine %s's fence: %w", inst.Name, err)
-		}
-		if !sameEgress(applied, r.egress) {
-			return inst, fmt.Errorf("sandbox machine %s's fence did not match the pool after update", inst.Name)
-		}
-		inst.Egress = applied
-		return inst, nil
 	}
-	return inst, fmt.Errorf("sandbox machine %s is not fenced to a known endpoint of its pool", inst.Name)
+	return false, fmt.Errorf("sandbox machine %s is not fenced to a known endpoint of its pool", inst.Name)
+}
+
+// updateExistingFence changes a running machine's previously verified fence.
+func (r *MachineSandboxRuntime) updateExistingFence(ctx context.Context, inst machine.Instance) (machine.Instance, error) {
+	applied, err := r.engine.Driver.SetEgress(ctx, inst, *r.egress)
+	if err != nil {
+		return inst, fmt.Errorf("update sandbox machine %s's fence: %w", inst.Name, err)
+	}
+	if !sameEgress(&applied, r.egress) {
+		return inst, fmt.Errorf("sandbox machine %s's fence did not match the pool after update", inst.Name)
+	}
+	inst.Egress = &applied
+	return inst, nil
 }
 
 // sameEgress reports whether a machine's fence, as its driver reports it, is

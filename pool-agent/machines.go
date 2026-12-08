@@ -112,6 +112,19 @@ func newMachineSandboxRuntime(root layout.Root, bootstrap Bootstrap, hop poolHop
 	if poolEdge != nil {
 		edge = poolEdge.edge
 	}
+	var previousHosts []string
+	if edge != nil {
+		data, err := os.ReadFile(bundle.PreviousEdgeHostsFile)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return nil, fmt.Errorf("read previous pool edge hostnames: %w", err)
+		default:
+			if err := json.Unmarshal(data, &previousHosts); err != nil {
+				return nil, fmt.Errorf("parse previous pool edge hostnames: %w", err)
+			}
+		}
+	}
 	return sandboxruntime.NewMachineSandboxRuntime(sandboxruntime.MachineSandboxRuntimeConfig{
 		CompleteSuspend: func(ctx context.Context, id, requestID string, epoch int64) error {
 			return client.CompleteSuspend(ctx, bootstrap.ProjectID, bootstrap.PoolID, identityKey, id, requestID, epoch)
@@ -128,7 +141,7 @@ func newMachineSandboxRuntime(root layout.Root, bootstrap Bootstrap, hop poolHop
 		HoldToPool:            true,
 		Network:               bootstrap.MachineNetwork,
 		Egress:                hop.egress,
-		PreviousEdgeHosts:     bootstrap.PreviousEdgeHosts,
+		PreviousEdgeHosts:     previousHosts,
 		SandboxIdleTimeout:    idleTimeout,
 		PoolEndpoints:         hop.endpoints,
 		PoolEdge:              edge,

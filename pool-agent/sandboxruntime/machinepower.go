@@ -413,7 +413,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	if err != nil {
 		return err
 	}
-	inst, err = r.fenceExisting(ctx, inst)
+	needsFenceUpdate, err := r.checkExistingFence(inst)
 	if err != nil {
 		return err
 	}
@@ -421,7 +421,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	// its after-thaw steps; one stopped since is no longer frozen. One still
 	// frozen is resumed below, as one its provider paused is.
 	switch {
-	case record.Frozen && sb.Status == StatusRunning:
+	case record.Frozen && sb.Status == StatusRunning && !needsFenceUpdate:
 		if err := r.thawedLocked(ctx, sandboxID, &record, wake); err != nil {
 			return err
 		}
@@ -448,7 +448,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	// that moved while it was frozen: its agent is told it resumed once it
 	// answers on what was placed (below).
 	thawed := false
-	if (sb.Status == StatusPaused || sb.Status == StatusSuspended) && !record.NewRoot {
+	if (sb.Status == StatusPaused || sb.Status == StatusSuspended) && !record.NewRoot && !needsFenceUpdate {
 		if err := r.resumeLocked(ctx, sandboxID, record); err != nil {
 			// A resume that left the machine stopped (its host restarted,
 			// its provider expired the pause, or the engine stopped what it
@@ -478,7 +478,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 			running, resumed = true, true
 		}
 	}
-	if running && !record.NewRoot {
+	if running && !record.NewRoot && !needsFenceUpdate {
 		current, err := r.placementCurrent(context.WithoutCancel(ctx), sandboxID, sb.ID)
 		if err != nil || current {
 			if err == nil && resumed {
@@ -513,7 +513,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	// A paused or frozen one too: it is not stopped, and only a stopped
 	// machine is given a root (engine.Upgrade). The stop resumes it to shut
 	// it down.
-	if record.NewRoot && (running || sb.Status == StatusPaused || sb.Status == StatusSuspended) {
+	if (record.NewRoot && running) || ((record.NewRoot || needsFenceUpdate) && (sb.Status == StatusPaused || sb.Status == StatusSuspended)) {
 		if err := r.stopLocked(ctx, sandboxID); err != nil {
 			return err
 		}
@@ -577,6 +577,14 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 			return fail(fmt.Errorf("start sandbox %s's machine: %w", sandboxID, err))
 		}
 		started = true
+	}
+	// Archil updates the fence only while the machine is running. The old
+	// closed fence remains in effect during boot. Verify the new fence
+	// before placement, and stop through fail if the update fails.
+	if needsFenceUpdate {
+		if inst, err = r.updateExistingFence(ctx, inst); err != nil {
+			return fail(err)
+		}
 	}
 	if !record.Started {
 		record.Started = true

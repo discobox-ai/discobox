@@ -98,6 +98,34 @@ func TestFakePoolMachinePlacesItsSandboxesEdgeCredential(t *testing.T) {
 	}
 }
 
+func TestFakePoolMachineKeepsEdgeHistoryOnReplacement(t *testing.T) {
+	r, driver := newFakePool(t, "")
+	driver.edge = true
+	ctx := context.Background()
+	pool := &model.Pool{ID: "pool-history", ProjectID: "project-1"}
+	t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+	maker := newTestMaker()
+	driver.edgeHostname = "7302-old.edge.example"
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := r.host.(*poolMachine).instance(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.engine.Remove(ctx, inst, true); err != nil {
+		t.Fatal(err)
+	}
+	driver.edgeHostname = "7302-new.edge.example"
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+		t.Fatal(err)
+	}
+	got := recordOf(t, pool).EdgeHosts
+	if len(got) != 2 || got[0] != "7302-old.edge.example" || got[1] != "7302-new.edge.example" {
+		t.Fatalf("edge hostname history = %v", got)
+	}
+}
+
 // A credential the pool's agent reports its edge refusing, in a fresh report,
 // is replaced on the next reconcile, in its first half-life: matched by its
 // expiry, so a report about one since replaced replaces nothing more; not

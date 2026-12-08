@@ -29,7 +29,7 @@ discards the machine-specific fields without recording the hostname.
    the outgoing host's endpoint before removing it. If a host was already
    lost before its hostname was recorded, its old fences remain ineligible
    for automatic repair. The agent receives the pool's recorded hostnames
-   through its server-authored bootstrap.
+   in a separate server-authored file that older agents can ignore.
 2. disco-vm exposes a required driver operation to set an existing instance's
    egress in place and verify the applied policy by reading it back. Archil
    uses the provider's network policy operation and preserves the instance's
@@ -38,14 +38,15 @@ discards the machine-specific fields without recording the hostname.
 3. On finding an existing box machine in the pool's machine scope, the
    agent accepts its current fence or repairs it when the reported policy is
    exactly a DNS-closed fence to one recorded former hostname. Placement
-   requires the read-back to match the current fence. Missing fences, open
+   requires the read-back to match the current fence. Archil starts the
+  machine under its verified former fence before changing it. Missing fences, open
    DNS, additional hosts, unrelated hostnames, and failed read-back prevent
    placement. A retry after a successful write can accept the current fence
    without writing again. Errors preserve the box machine and its disks.
 4. Use the recorded pool-restart path for affected running boxes. Stop them
    in place before publishing the replacement agent for placement and record
    the restart through the pool lifecycle. On their next start, place the
-   new bootstrap endpoints before starting the sandbox agent. A runtime
+   new bootstrap endpoints before starting or restarting the sandbox agent. A runtime
    revision can rotate a tunnel's address and credentials, while the
    WebSocket Host and TLS server name still come from the bootstrap URL.
    Revisit live handoff when the runtime can deliver and apply the new URL

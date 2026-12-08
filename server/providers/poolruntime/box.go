@@ -74,8 +74,9 @@ func PlacementFingerprint(placement BoxPlacement) (string, error) {
 		Outbound  pooloutbound.Resolved `json:"outbound"`
 		// Fence is left out unless set, so a box that is not fenced keeps
 		// the fingerprint it was placed with.
-		Fence bool `json:"fence,omitempty"`
-	}{placement.Bootstrap, placement.Env, placement.Outbound, placement.Fence})
+		Fence             bool     `json:"fence,omitempty"`
+		PreviousEdgeHosts []string `json:"previousEdgeHosts,omitempty"`
+	}{placement.Bootstrap, placement.Env, placement.Outbound, placement.Fence, placement.PreviousEdgeHosts})
 	if err != nil {
 		return "", err
 	}
@@ -157,10 +158,11 @@ type BoxFile struct {
 // bootstrap and what its box is placed with, and the policy the agent reads
 // from its environment (bundle.EnvironmentFile).
 type BoxPlacement struct {
-	Outbound  pooloutbound.Resolved
-	Bootstrap poolagent.Bootstrap
-	Box       sandbox.PoolBox
-	Env       map[string]string
+	Outbound          pooloutbound.Resolved
+	Bootstrap         poolagent.Bootstrap
+	PreviousEdgeHosts []string
+	Box               sandbox.PoolBox
+	Env               map[string]string
 	// Fence fences the box's network before anything of the pool is placed
 	// (FenceBox): a held driver's pool machine's (ADR 26-11-11-963 §6).
 	Fence bool
@@ -414,10 +416,18 @@ func bootstrapFiles(placement BoxPlacement) ([]BoxFile, error) {
 		env = append(env, key+"="+value+"\n")
 	}
 	sort.Strings(env)
-	return []BoxFile{
+	files := []BoxFile{
 		{Path: bundle.BootstrapFile, Data: data},
 		{Path: bundle.EnvironmentFile, Data: []byte(strings.Join(env, ""))},
-	}, nil
+	}
+	if placement.PreviousEdgeHosts != nil {
+		data, err := json.Marshal(placement.PreviousEdgeHosts)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, BoxFile{Path: bundle.PreviousEdgeHostsFile, Data: data})
+	}
+	return files, nil
 }
 
 // applyTree is the tree `discobox-provision apply` applies: files, and every

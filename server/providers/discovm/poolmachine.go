@@ -345,7 +345,7 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 			return err
 		}
 		if fencing == sandboxruntime.FencedAtEdge && record.Instance != "" {
-			if err := h.stopBoxesForEdgeReplacement(ctx, scope); err != nil {
+			if err := h.stopBoxesForEdgeReplacement(ctx, scope, inst, record.EdgeHosts); err != nil {
 				return err
 			}
 		}
@@ -706,35 +706,69 @@ func poolNetworks(fencing sandboxruntime.Fencing, scope string) []string {
 
 // stopBoxesForEdgeReplacement shuts down boxes whose bootstrap still points
 // to the lost pool host. Their next start places the replacement endpoint.
-func (h *poolMachine) stopBoxesForEdgeReplacement(ctx context.Context, scope string) error {
+func (h *poolMachine) stopBoxesForEdgeReplacement(ctx context.Context, scope string, replacement engine.Instance, previousHosts []string) error {
+	lifecycle, ok := sandbox.PoolEdgeReplacement(ctx)
+	if !ok || len(previousHosts) == 0 {
+		return nil
+	}
+	var current string
+	if replacement.ID != "" {
+		peer, _, err := h.endpoints.endpoint(ctx, h.engine, replacement, machine.URLPool)
+		if err != nil {
+			return notReachable(err)
+		}
+		endpoint, err := url.Parse(peer.URL)
+		if err != nil || endpoint.Hostname() == "" {
+			return fmt.Errorf("replacement pool edge has no valid hostname")
+		}
+		current = strings.ToLower(endpoint.Hostname())
+	}
+	ids, err := lifecycle.AssignedBoxes(ctx)
+	if err != nil || len(ids) == 0 {
+		return err
+	}
 	boxes, err := h.scopeEngine(scope)
 	if err != nil {
 		return err
 	}
-	instances, err := boxes.List(ctx)
-	if err != nil {
-		return notReachable(err)
-	}
-	stopped := false
+	var stopped []string
 	defer func() {
-		if stopped {
-			sandbox.ReportHostStopped(ctx, "the pool's edge host was replaced")
+		if len(stopped) != 0 {
+			lifecycle.BoxesStopped(ctx, stopped, "the pool's edge host was replaced")
 		}
 	}()
-	for _, inst := range instances {
-		if !strings.HasPrefix(inst.Name, "sbx-") {
+	for _, id := range ids {
+		name := strings.ReplaceAll(strings.ToLower(id), "_", "-")
+		inst, err := boxes.Get(ctx, name)
+		if errors.Is(err, engine.ErrNotFound) {
 			continue
 		}
-		switch boxes.State(ctx, inst) {
-		case engine.Stopped:
+		if err != nil {
+			return notReachable(err)
+		}
+		fence := inst.Egress
+		if fence == nil || !fence.CloseDNS || len(fence.Allow) != 1 {
 			continue
-		case engine.Unknown:
-			return fmt.Errorf("cannot determine the power state of box machine %s", inst.Name)
+		}
+		host := strings.ToLower(fence.Allow[0])
+		if host == current || !slices.Contains(previousHosts, host) {
+			continue
+		}
+		state, err := boxes.Driver.State(ctx, inst)
+		if err != nil {
+			return notReachable(err)
+		}
+		switch state {
+		case machine.StateStopped:
+			continue
+		case machine.StateRunning, machine.StatePaused:
+		default:
+			return fmt.Errorf("cannot determine the power state of box machine %s: %s", inst.Name, state)
 		}
 		if err := boxes.Stop(ctx, inst, poolStopTimeout); err != nil && boxes.State(ctx, inst) != engine.Stopped {
 			return fmt.Errorf("stop box machine %s for pool edge replacement: %w", inst.Name, err)
 		}
-		stopped = true
+		stopped = append(stopped, id)
 	}
 	return nil
 }
@@ -802,6 +836,7 @@ func (h *poolMachine) placement(ctx context.Context, pool *model.Pool, inst engi
 		return poolruntime.BoxPlacement{}, fmt.Errorf("pool %s's machine's pool URL: %w", pool.ID, notReachable(err))
 	}
 	bootstrap.IngressURL, bootstrap.PoolURL = ingress.URL, peer.URL
+	var previousEdgeHosts []string
 	if fencing, err := fences(h.engine.Driver); err == nil && fencing == sandboxruntime.FencedAtEdge {
 		endpoint, err := url.Parse(peer.URL)
 		if err != nil || endpoint.Hostname() == "" {
@@ -810,7 +845,7 @@ func (h *poolMachine) placement(ctx context.Context, pool *model.Pool, inst engi
 		host := strings.ToLower(endpoint.Hostname())
 		for _, known := range record.EdgeHosts {
 			if known != host {
-				bootstrap.PreviousEdgeHosts = append(bootstrap.PreviousEdgeHosts, known)
+				previousEdgeHosts = append(previousEdgeHosts, known)
 			}
 		}
 		if !slices.Contains(record.EdgeHosts, host) {
@@ -834,7 +869,7 @@ func (h *poolMachine) placement(ctx context.Context, pool *model.Pool, inst engi
 	// this server's engine holds on this host, whose host agent is not
 	// staged (#64).
 	caps := h.engine.Driver.Capabilities()
-	return poolruntime.BoxPlacement{Bootstrap: bootstrap, Box: box, Env: h.policy, Outbound: pool.Outbound, Fence: held(caps), HandOver: !held(caps)}, nil
+	return poolruntime.BoxPlacement{Bootstrap: bootstrap, PreviousEdgeHosts: previousEdgeHosts, Box: box, Env: h.policy, Outbound: pool.Outbound, Fence: held(caps), HandOver: !held(caps)}, nil
 }
 
 // held reports whether a driver's machines are held by this server's engine
