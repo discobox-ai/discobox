@@ -22,6 +22,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 
@@ -59,7 +60,8 @@ type endpointKeyState struct {
 // sealed with keyring (unsealed when keyring is nil), creating it once if
 // absent. A key a release before this one left in <dataDir>/iroh_endpoint_key
 // is imported, keeping the server's peer ID, and the file removed once the
-// row holds it (ADR 26-11-24-664 §4).
+// row holds it (ADR 26-11-24-664 §4); a file that cannot be removed is logged
+// and left.
 func LoadOrCreateEndpointKey(ctx context.Context, st KeyStore, keyring *encryption.Keyring, dataDir string) (ed25519.PrivateKey, error) {
 	if dataDir == "" {
 		return nil, errors.New("data directory is required for the iroh endpoint key")
@@ -95,9 +97,14 @@ func LoadOrCreateEndpointKey(ctx context.Context, st KeyStore, keyring *encrypti
 		return nil, fmt.Errorf("%s holds the iroh endpoint key of peer %s, but the database holds that of peer %s; remove the file whose identity this server should not have, and start again", path, fileID, storedID)
 	}
 	// The row is committed, so a crash before this leaves the same key in
-	// both places and the next start removes the file.
+	// both places and the next start removes the file. One that cannot be
+	// removed (a read-only mount) does not stop the server: the row is the
+	// identity, and the file is checked against it again on every start. It
+	// is logged, because it is an unsealed copy of the key an operator should
+	// delete.
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		return nil, fmt.Errorf("remove the imported iroh endpoint key file: %w", err)
+		slog.Error("could not remove the iroh endpoint key file after importing it into the database; it is an unsealed copy of this server's identity, so delete it",
+			"path", path, "error", err)
 	}
 	return key, nil
 }

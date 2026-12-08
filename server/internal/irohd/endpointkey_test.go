@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -102,6 +103,28 @@ func TestLoadOrCreateEndpointKeyRemovesAFileHoldingTheStoredKey(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, endpointKeyFileName)); !os.IsNotExist(err) {
 		t.Fatalf("the key file was not removed: %v", err)
+	}
+}
+
+// A key file that cannot be removed after import (a read-only mount) does not
+// stop the server: the row is the identity, and the file stays.
+func TestLoadOrCreateEndpointKeyStartsWhenTheImportedFileCannotBeRemoved(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory this user cannot remove a file from")
+	}
+	states, dir := newMemoryStore(), t.TempDir()
+	fileKey := writeKeyFile(t, dir)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	for range 2 {
+		if !fileKey.Equal(loadKey(t, states, nil, dir)) {
+			t.Fatal("the imported key is not the file's")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, endpointKeyFileName)); err != nil {
+		t.Fatalf("the key file should still be there: %v", err)
 	}
 }
 
