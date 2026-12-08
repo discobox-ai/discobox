@@ -256,6 +256,7 @@ func Run(ctx context.Context) error {
 		AuthRequired:                        cfg.AuthRequired,
 		IrohAdmission:                       irohGate,
 		Keyring:                             keyring,
+		DatabaseInDataDir:                   cfg.DatabaseInDataDir(),
 		DispatcherPollInterval:              cfg.DispatcherPollInterval,
 		SandboxReconcileJobConcurrency:      cfg.SandboxReconcileJobConcurrency,
 		SandboxPowerReconcileJobConcurrency: cfg.SandboxPowerReconcileJobConcurrency,

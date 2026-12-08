@@ -81,6 +81,10 @@ type AppOptions struct {
 	// Keyring seals what the server stores encrypted, over the store's
 	// EncryptionKeys. Nil stores it unsealed.
 	Keyring *encryption.Keyring
+	// DatabaseInDataDir is config.Config.DatabaseInDataDir: false makes a
+	// server with no Keyring warn that its private keys are unsealed in a
+	// database outside its data directory.
+	DatabaseInDataDir bool
 
 	// DispatcherPollInterval is how often the reconcile engine looks for
 	// claimable dirty rows beyond in-process wakeups.
@@ -225,7 +229,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	if err != nil {
 		return nil, services.Services{}, nil, nil, fmt.Errorf("prepare encryption: %w", err)
 	}
-	logEncryption(opts.Keyring, report)
+	logEncryption(opts.Keyring, report, opts.DatabaseInDataDir)
 	// On currentReadDB: whether the issuer key exists decides whether this
 	// server makes one, and a replica behind would have it skip the key
 	// another server made, or fail the create it lost instead of using the
@@ -386,8 +390,17 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 }
 
 // logEncryption says what PrepareEncryption did, and how values are sealed.
-func logEncryption(keyring *encryption.Keyring, report store.EncryptionReport) {
+// With no provider, a database outside the data directory is warned about on every
+// start, whether or not it holds a secret yet: the server's own private keys
+// are in it (its iroh identity, its SSH host key, its pool-agent signing key),
+// and anyone who can read it or its backups can answer as this server. In the
+// data directory they are where the key files were before.
+func logEncryption(keyring *encryption.Keyring, report store.EncryptionReport, databaseInDataDir bool) {
 	if keyring == nil {
+		if !databaseInDataDir {
+			log.Printf("encryption: no encryption.provider is set, so this server's private keys (its iroh identity, SSH host key and pool-agent signing key) and %d stored secret values are unsealed in a database outside its data directory: anyone who can read the database or its backups can answer as this server; set encryption.provider", report.Unsealed)
+			return
+		}
 		if report.Unsealed > 0 {
 			log.Printf("encryption: no encryption.provider is set; %d stored secret values are not sealed", report.Unsealed)
 		}

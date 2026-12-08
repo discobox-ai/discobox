@@ -620,6 +620,14 @@ func (c *Config) validate(configured func(string) bool) error {
 // nothing configures it.
 const PprofTokenFileName = "pprof.token"
 
+// DatabaseInDataDir reports whether the database is the SQLite file in the
+// data directory, where the server kept its key files before they moved into
+// the database (ADR 26-11-24-664 §6): a copy of the directory still carries
+// them, and reading them takes what reading the files took.
+func (c *Config) DatabaseInDataDir() bool {
+	return c.DatabaseDSN == defaultDatabaseDSN(c.DataDir)
+}
+
 func defaultDatabaseDSN(dataDir string) string {
 	return "sqlite3://" + filepath.Join(dataDir, "discobox.db")
 }
