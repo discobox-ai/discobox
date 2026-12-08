@@ -269,7 +269,7 @@ func TestABuildsLogsAndExecRefuseWhatHasNoBox(t *testing.T) {
 			t.Errorf("exec into key %q: %v", key, err)
 		}
 	}
-	build := newSnapshotBuild(SnapshotPlanName{}, func() {})
+	build := newSnapshotBuild(SnapshotPlanName{})
 	r.snapshots.active = map[string]*snapshotBuild{queued: build}
 	if err := r.SnapshotBuildLogs(ctx, queued, SnapshotLogsRequest{}, &bytes.Buffer{}); !errors.Is(err, ErrSnapshotBuildQueued) {
 		t.Fatalf("logs of a queued build: %v", err)

@@ -554,10 +554,6 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	if r.isArchived(sandboxID) {
 		return ErrArchived
 	}
-	sb, err := r.powerTarget(stepCtx, sandboxID)
-	if err != nil {
-		return err
-	}
 	record, ok, err := r.readMachineRecord(sandboxID)
 	if err != nil {
 		return err
@@ -567,6 +563,30 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	}
 	if err := startRefusal(sandboxID, record); err != nil {
 		return err
+	}
+	if record.WarmReplacement != nil {
+		if err := r.finishWarmReplacement(stepCtx, sandboxID, *record.WarmReplacement); err != nil {
+			return err
+		}
+		return r.startLocked(ctx, sandboxID, wake, pollResume)
+	}
+	sb, err := r.powerTarget(stepCtx, sandboxID)
+	if err != nil {
+		return err
+	}
+	if !record.Started && record.WarmIntent != nil && sb.Status != StatusRunning && sb.Status != StatusPaused && sb.Status != StatusSuspended {
+		warm, release := r.warmFor(stepCtx, sandboxID, record.WarmIntent)
+		if warm.Name != "" {
+			key := warm.Plan.key()
+			replacement := warmReplacement{Name: warm.Name, Origin: StartedFrom{Snapshot: warm.Plan.Snapshot.Key(), Warm: key, Commit: warm.Commit}}
+			err = r.replaceWarmRoot(stepCtx, sandboxID, record, replacement)
+			release()
+			if err != nil {
+				return err
+			}
+			return r.startLocked(ctx, sandboxID, wake, pollResume)
+		}
+		release()
 	}
 	// What the start finds says what it does: boots a stopped machine,
 	// resumes a paused or frozen one, or places what a running one boots on.
@@ -745,7 +765,8 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	// boot, the pool agent gone), and then holds the sandbox's work on its
 	// root.
 	fromSnapshot := record.Snapshot != "" && !r.snapshotProven(sandboxID)
-	firstFromSnapshot := fromSnapshot && !record.Started
+	firstStart := !record.Started
+	firstFromSnapshot := fromSnapshot && firstStart
 	r.publishSandboxPhase(ctx, sandboxID, PhaseStartingContainer)
 	if !running {
 		if err := r.engine.Start(ctx, inst, engine.StartOptions{Timeout: machineStartTimeout}); err != nil {
@@ -815,7 +836,10 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	}
 	if err := r.finishBoot(ctx, sandboxID, boot, bootWake); err != nil {
 		if ctx.Err() == nil && errors.Is(err, errAgentNeverUp) {
-			if firstFromSnapshot {
+			switch {
+			case record.Warm != "" && !r.snapshotProven(sandboxID) && firstStart:
+				return r.remakeFromFailedWarm(ctx, sandboxID, record, err, wake)
+			case firstFromSnapshot:
 				return r.remakeFresh(ctx, sandboxID, record.Snapshot, err, wake)
 			}
 		}
@@ -978,7 +1002,7 @@ func (r *MachineSandboxRuntime) remakeFresh(ctx context.Context, sandboxID, key 
 	if err := r.recordSnapshotFailure(key, time.Now(), reason, plan, nil); err != nil {
 		slog.WarnContext(ctx, "record a snapshot whose sandbox did not come up", "snapshot", snapshotMachineName(key), "error", err)
 	}
-	if err := r.remakeMachine(ctx, sandboxID); err != nil {
+	if err := r.remakeMachine(ctx, sandboxID, "", StartedFrom{}); err != nil {
 		return errors.Join(cause, err)
 	}
 	return r.startLocked(ctx, sandboxID, wake, false)

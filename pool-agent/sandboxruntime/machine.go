@@ -267,6 +267,16 @@ type machineRecord struct {
 	// restricts was not made from its plan's snapshot (awaitSnapshot); empty
 	// for any other.
 	StartedReason string `json:"startedReason,omitempty"`
+	// Warm is the key of the warm image the machine's root was made from,
+	// WarmCommit the commit it holds and WarmMachine the warm VM it was
+	// copied from; all empty for a root not made from one (ADR 26-11-23-564).
+	Warm        string `json:"warm,omitempty"`
+	WarmCommit  string `json:"warmCommit,omitempty"`
+	WarmMachine string `json:"warmMachine,omitempty"`
+	// WarmIntent is what a create asked a warm start of, kept until its
+	// first start; WarmReplacement a warm root replacement under way.
+	WarmIntent      *warmIntent      `json:"warmIntent,omitempty"`
+	WarmReplacement *warmReplacement `json:"warmReplacement,omitempty"`
 	// Frozen is that the pool froze the machine (freezeLocked): written,
 	// under the power lock, before the driver is asked, and cleared if the
 	// freeze fails, once a thaw's after-thaw steps have run (thawedLocked),
@@ -406,7 +416,13 @@ func (r *MachineSandboxRuntime) settleCutShortCreate(ctx context.Context, sandbo
 	if !ok {
 		return r.removeMachine(ctx, sandboxID)
 	}
-	return r.remakeMachine(ctx, sandboxID)
+	if record.WarmReplacement != nil {
+		// The create cut short was a warm replacement's: it is finished, from
+		// the machine it was to start from, not made again from the base,
+		// which would drop the replacement the record still holds.
+		return r.finishWarmReplacement(ctx, sandboxID, *record.WarmReplacement)
+	}
+	return r.remakeMachine(ctx, sandboxID, "", StartedFrom{})
 }
 
 // endCreate records that the sandbox's machine record names the machine a
@@ -429,7 +445,7 @@ func (r *MachineSandboxRuntime) machineRecordPath(sandboxID string) string {
 // one with no snapshot is of a machine made fresh, as is one written before
 // snapshots were.
 func (m machineRecord) startedFrom() *StartedFrom {
-	return &StartedFrom{Snapshot: m.Snapshot, Reason: m.StartedReason}
+	return &StartedFrom{Snapshot: m.Snapshot, Warm: m.Warm, Commit: m.WarmCommit, Reason: m.StartedReason}
 }
 
 func (r *MachineSandboxRuntime) readMachineRecord(sandboxID string) (machineRecord, bool, error) {
@@ -978,8 +994,12 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 	r.publishSandboxPhase(ctx, sandboxID, PhaseCreatingContainer)
 	// madeRunning is a create of a new sandbox that starts it, decided once:
 	// its machine is made running, and started below. Its start finds it up
-	// with nothing placed, and places it without starting it again.
-	madeRunning := existing == nil && req.Config.Start.Or(true)
+	// with nothing placed, and places it without starting it again. One a
+	// cached warm image may start is made stopped, as its first start
+	// replaces its root.
+	startsNew := existing == nil && req.Config.Start.Or(true)
+	warm := r.warmIntent(ctx, req)
+	madeRunning := startsNew && !r.cachedWarmOptIn(ctx, warm)
 	// A machine made running is booting from its create until its start
 	// takes it over, as a start's is from before engine.Start ("Running is
 	// not ready", REVIEW.md): nothing reads it as ready while it runs with
@@ -1008,7 +1028,7 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 			r.endBoot(sandboxID, madeBoot, resultErr)
 		}()
 	}
-	inst, snapshot, startedReason, err := r.ensureInstance(ctx, sandboxID, req, madeRunning)
+	inst, snapshot, startedReason, err := r.ensureInstance(ctx, sandboxID, req, madeRunning, "")
 	if err != nil {
 		return nil, false, err
 	}
@@ -1028,6 +1048,9 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 			kept.TreePlaced = record.TreePlaced
 		}
 		record = kept
+	}
+	if !record.Started && record.Warm == "" {
+		record.WarmIntent = warm
 	}
 	listen, err := r.agentListenAddress(ctx, inst)
 	if err != nil {
@@ -1118,10 +1141,7 @@ func (r *MachineSandboxRuntime) rebuildInPlace(ctx context.Context, sandboxID st
 // from the driver's base, and records it as made and never started: its
 // bootstrap names where the new machine's agent listens. The caller holds
 // the sandbox's power lock.
-func (r *MachineSandboxRuntime) remakeMachine(ctx context.Context, sandboxID string) error {
-	if err := r.removeMachine(ctx, sandboxID); err != nil {
-		return err
-	}
+func (r *MachineSandboxRuntime) remakeMachine(ctx context.Context, sandboxID, from string, origin StartedFrom) error {
 	record, ok, err := r.readMachineRecord(sandboxID)
 	if err != nil {
 		return err
@@ -1129,7 +1149,20 @@ func (r *MachineSandboxRuntime) remakeMachine(ctx context.Context, sandboxID str
 	if !ok {
 		return ErrNoContainer
 	}
-	inst, _, _, err := r.ensureInstance(ctx, sandboxID, nil, false)
+	if record.WarmReplacement != nil {
+		inst, err := r.instance(ctx, sandboxID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		if err == nil && inst.ID == record.Instance {
+			if err := r.removeMachine(ctx, sandboxID); err != nil {
+				return err
+			}
+		}
+	} else if err := r.removeMachine(ctx, sandboxID); err != nil {
+		return err
+	}
+	inst, _, _, err := r.ensureInstance(ctx, sandboxID, nil, false, from)
 	if err != nil {
 		return err
 	}
@@ -1140,7 +1173,12 @@ func (r *MachineSandboxRuntime) remakeMachine(ctx context.Context, sandboxID str
 	if err := os.Remove(r.snapshotProvenPath(sandboxID)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	record.Instance, record.Started, record.Snapshot, record.StartedReason = inst.ID, false, "", ""
+	record.Instance, record.Started, record.Snapshot, record.StartedReason = inst.ID, false, origin.Snapshot, origin.Reason
+	record.Warm, record.WarmCommit, record.WarmMachine = origin.Warm, origin.Commit, from
+	record.WarmIntent, record.WarmReplacement = nil, nil
+	if origin.Warm == "" {
+		record.WarmMachine = ""
+	}
 	// A new machine: nothing of the old one's root is left, an imported
 	// tree it held included, which a copy still staged places again.
 	record.TreePlaced = ""
@@ -1216,7 +1254,7 @@ func (r *MachineSandboxRuntime) takesRuntimeConfig(_ context.Context, sandboxID 
 // takes the name during the create (machine.ErrExists) is removed and fails
 // the create. One found with no mark (made by a pool agent from before the
 // mark) is taken over, as before.
-func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, start bool) (machine.Instance, string, string, error) {
+func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, start bool, selected string) (machine.Instance, string, string, error) {
 	size := requestedSize(req)
 	if req != nil {
 		if err := r.recordBoxSize(sandboxID, size); err != nil {
@@ -1259,6 +1297,9 @@ func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID st
 		return machine.Instance{}, "", "", err
 	}
 	defer release()
+	if selected != "" {
+		from = selected
+	}
 	if err := r.beginCreate(sandboxID); err != nil {
 		return machine.Instance{}, "", "", fmt.Errorf("mark sandbox %s's machine create begun: %w", sandboxID, err)
 	}
@@ -1281,6 +1322,9 @@ func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID st
 		}
 	}
 	if opts.From == "" {
+		if selected != "" {
+			return machine.Instance{}, "", "", err
+		}
 		inst, err = r.engine.Create(ctx, opts)
 	}
 	if errors.Is(err, machine.ErrExists) {
@@ -2365,7 +2409,7 @@ func (r *MachineSandboxRuntime) waitForSandboxAgent(ctx context.Context, sandbox
 // a snapshot has answered (snapshotProvenName), once.
 func (r *MachineSandboxRuntime) markSnapshotProven(sandboxID string) error {
 	record, ok, err := r.readMachineRecord(sandboxID)
-	if err != nil || !ok || record.Snapshot == "" || r.snapshotProven(sandboxID) {
+	if err != nil || !ok || (record.Snapshot == "" && record.Warm == "") || r.snapshotProven(sandboxID) {
 		return err
 	}
 	return fsdurable.WriteFile(r.snapshotProvenPath(sandboxID), nil, 0o600)

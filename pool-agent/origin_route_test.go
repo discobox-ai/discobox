@@ -366,3 +366,53 @@ func TestTheOriginListenerServesTheSandboxTheProxyNames(t *testing.T) {
 		}
 	}
 }
+
+func TestWarmBuildOriginCanBeRevokedBeforeTheScriptRuns(t *testing.T) {
+	o := newOriginRoute(t)
+	tip := gitOutput(t, o.developer, "rev-parse", "HEAD")
+	store := o.runtime.GitCache()
+	path, release, err := store.Use(t.Context(), originCacheKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	git(t, o.developer, "push", "-q", path, "HEAD:refs/cache/HEAD")
+	release()
+	const id = "snapshot_warm-test"
+	_, revoke, err := store.PinWarm(t.Context(), originCacheKey, id, tip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = revoke() })
+	router, err := poolagentserver.NewOriginRouter(poolagentserver.Config{
+		Identity: poolagentserver.Identity{ProjectID: "project-1", PoolID: "pool-1"}, Runtime: o.runtime,
+		ControlPlanePublicKey: o.controlPlaneKey, SandboxTokenKey: o.poolKey.Public().(ed25519.PublicKey),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(router)
+	defer srv.Close()
+	origin := srv.URL + "/api/project/project-1/pool/pool-1/sandboxes/" + id + "/git-origins/warm.git"
+	token := o.sandboxToken(t, id)
+	request := func(method, target, proxyID string, want int) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), method, target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set(proxy.PoolClientHeader, proxyID)
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("%s: HTTP %d, want %d", method, resp.StatusCode, want)
+		}
+	}
+	git(t, t.TempDir(), "-c", bearer(token), "-c", "http.extraHeader="+proxy.PoolClientHeader+": "+id, "clone", "-q", origin, "checkout")
+	request(http.MethodDelete, origin, "sandbox-1", http.StatusForbidden)
+	request(http.MethodDelete, origin, id, http.StatusNoContent)
+	request(http.MethodGet, origin+"/info/refs?service=git-upload-pack", id, http.StatusNotFound)
+}

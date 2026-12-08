@@ -544,7 +544,7 @@ func TestABuildLeavesASnapshotACreateHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	release := r.holdSnapshot(key)
-	if err := r.buildMachineSnapshot(ctx, plan, newSnapshotBuild(plan.name(), func() {})); !errors.Is(err, errSnapshotHeld) {
+	if err := r.buildMachineSnapshot(ctx, plan, newSnapshotBuild(plan.name())); !errors.Is(err, errSnapshotHeld) {
 		t.Fatalf("a build of a held snapshot = %v, want errSnapshotHeld", err)
 	}
 	if inst, err := f.owner.Instance(ctx, snapshotMachineName(key)); err != nil || inst.ID != record.Instance {
@@ -635,7 +635,7 @@ func TestASnapshotBuildReachesItsPoolByTheSandboxesHop(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		data, _, err := r.prepareSnapshotBuild(context.Background(), plan)
+		data, _, err := r.prepareSnapshotBuild(context.Background(), plan, plan.buildID(), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -672,7 +672,7 @@ func TestASnapshotBuildBehindAnEdgeCarriesThePoolsEdge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, _, err := r.prepareSnapshotBuild(context.Background(), plan)
+	data, _, err := r.prepareSnapshotBuild(context.Background(), plan, plan.buildID(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -714,7 +714,7 @@ func TestASnapshotBuildBehindAnEdgeWithoutItsAddressOrCredentialIsRefused(t *tes
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := r.prepareSnapshotBuild(context.Background(), plan); err == nil {
+		if _, _, err := r.prepareSnapshotBuild(context.Background(), plan, plan.buildID(), nil); err == nil {
 			t.Errorf("%s: the build was prepared, want it refused", name)
 		}
 		if err := r.removeSnapshotBuildMaterial(context.WithoutCancel(t.Context()), plan.buildID()); err != nil {
