@@ -113,8 +113,10 @@ machine.
   `test/codex-trust/version`; a vendor upgrade updates that contract test.
 - Existing stored trust suffixes and credential references are converted in
   place by the server migration. Old sandbox bootstraps and capture checkpoints
-  use the same bounded conversion on read. Unknown executable templates fail
-  explicitly; migration never evaluates them or discards user preferences.
+  use the same bounded conversion on read. Nothing evaluates a template or
+  discards user preferences: on read, an unknown executable template fails
+  explicitly; in the server migration, it is kept as literal text and logged
+  (ADR 26-12-08-708).
 
 ## Launcher
 
