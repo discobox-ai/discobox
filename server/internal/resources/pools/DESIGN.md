@@ -13,7 +13,7 @@ very different kinds of caller:
 flowchart LR
     handlers[HTTP handlers] --> svc["pools.Service<br/>(untrusted API surface)"]
     drivers["provider drivers<br/>(poolruntime, docker)"] -- sandbox.PoolManager --> cp["pools.ControlPlane<br/>(trusted control plane)"]
-    provsvc[providers.Service] -- SchedulePoolReconciliation --> cp
+    provsvc[providers.Service] -- "SchedulePoolReconciliation /<br/>MarkPoolTx" --> cp
     svc --> store[(store)]
     svc -- "SubmitPoolDelete / SchedulePoolReconciliation /<br/>CreateSandboxAgentToken" --> cp
     svc -- "OpenConsole / OpenLogs / BuildGuestImage / ClearCache / ListHTTPAudit / ListDNSAudit" --> drivers
@@ -170,7 +170,9 @@ flowchart LR
   placement gate, drift marks (`SchedulePoolReconciliation`, via
   `MarkDirtyDrift`, so it never shortens a failure backoff), intent
   (`SubmitPoolDelete`, and `SchedulePoolRepair`: generation bump + mark, so
-  schedulers can tell a pending retry from a settled failure), and
+  schedulers can tell a pending retry from a settled failure;
+  `MarkPoolTx`, a mark in the caller's transaction for a write that changes
+  what the pool should be: a pool edit, or its provider instance's config), and
   display-only driver provisioning progress (`ReportPoolProvisionProgress`,
   ADR 0060). There is deliberately no timer form of the pool mark: a
   reconciler's own re-check belongs in its `reconcile.Result`
@@ -331,7 +333,10 @@ log (`server/providers/DESIGN.md`, "Logging the Steps of Bringing a Pool Up").
 
 Reconciliation is level-triggered: intent writers mark `(pool, id)` dirty and
 the engine (`internal/reconcile`) drives convergence; `ScanDirty` re-checks
-every pool as the drift and lost-mark backstop.
+every pool as the drift and lost-mark backstop. The scan marks as drift, so it
+never cuts a failing pool's backoff: every edit (`Service.UpdatePool`, and a
+provider instance's config change) marks with intent in its own transaction,
+which does.
 
 ## A pool hosts one platform
 
