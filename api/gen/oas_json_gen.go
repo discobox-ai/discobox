@@ -44642,6 +44642,12 @@ func (s *SandboxExec) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.RestartCwd.Set {
+			e.FieldStart("restartCwd")
+			s.RestartCwd.Encode(e)
+		}
+	}
+	{
 		if s.StartupCommand != nil {
 			e.FieldStart("startupCommand")
 			e.ArrStart()
@@ -44743,29 +44749,30 @@ func (s *SandboxExec) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSandboxExec = [22]string{
+var jsonFieldsNameOfSandboxExec = [23]string{
 	0:  "observedAt",
 	1:  "id",
 	2:  "status",
 	3:  "command",
 	4:  "restartCommand",
-	5:  "startupCommand",
-	6:  "workdir",
-	7:  "env",
-	8:  "user",
-	9:  "tty",
-	10: "unit",
-	11: "pid",
-	12: "exitCode",
-	13: "error",
-	14: "stopped",
-	15: "createdAt",
-	16: "startedAt",
-	17: "exitedAt",
-	18: "metadata",
-	19: "currentHarnessId",
-	20: "harnessId",
-	21: "primary",
+	5:  "restartCwd",
+	6:  "startupCommand",
+	7:  "workdir",
+	8:  "env",
+	9:  "user",
+	10: "tty",
+	11: "unit",
+	12: "pid",
+	13: "exitCode",
+	14: "error",
+	15: "stopped",
+	16: "createdAt",
+	17: "startedAt",
+	18: "exitedAt",
+	19: "metadata",
+	20: "currentHarnessId",
+	21: "harnessId",
+	22: "primary",
 }
 
 // Decode decodes SandboxExec from json.
@@ -44848,6 +44855,16 @@ func (s *SandboxExec) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"restartCommand\"")
 			}
+		case "restartCwd":
+			if err := func() error {
+				s.RestartCwd.Reset()
+				if err := s.RestartCwd.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"restartCwd\"")
+			}
 		case "startupCommand":
 			if err := func() error {
 				s.StartupCommand = make([]string, 0)
@@ -44868,7 +44885,7 @@ func (s *SandboxExec) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"startupCommand\"")
 			}
 		case "workdir":
-			requiredBitSet[0] |= 1 << 6
+			requiredBitSet[0] |= 1 << 7
 			if err := func() error {
 				v, err := d.Str()
 				s.Workdir = string(v)
@@ -44900,7 +44917,7 @@ func (s *SandboxExec) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"user\"")
 			}
 		case "tty":
-			requiredBitSet[1] |= 1 << 1
+			requiredBitSet[1] |= 1 << 2
 			if err := func() error {
 				v, err := d.Bool()
 				s.Tty = bool(v)
@@ -44962,7 +44979,7 @@ func (s *SandboxExec) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"stopped\"")
 			}
 		case "createdAt":
-			requiredBitSet[1] |= 1 << 7
+			requiredBitSet[2] |= 1 << 0
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.CreatedAt = v
@@ -45043,9 +45060,9 @@ func (s *SandboxExec) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [3]uint8{
-		0b01001110,
-		0b10000010,
-		0b00000000,
+		0b10001110,
+		0b00000100,
+		0b00000001,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.

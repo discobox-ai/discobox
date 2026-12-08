@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -13,8 +14,8 @@ import (
 	"github.com/creack/pty"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
 	"github.com/discobox-ai/discobox/pkg/execstream/host"
+	"github.com/discobox-ai/discobox/pkg/programresume"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
-	"github.com/discobox-ai/discobox/pkg/restartcommand"
 )
 
 // screenPipe returns a pipe standing in for the PTY master: EnableScreen
@@ -339,31 +340,28 @@ func TestProgramStatusReplyKeepsItsPlaceBeforeDA1(t *testing.T) {
 	}
 }
 
-// A program's OSC 7577 reaches the runtime's onRestart as it goes past, with
-// either terminator and split across writes; a clear arrives as nil, and a
-// report the protocol ignores arrives as nothing.
-func TestRestartCommandReachesOnRestart(t *testing.T) {
+// A program's OSC 7577 report reaches the runtime's onResume as it goes past,
+// with either terminator and split across writes, whole and unchecked, and
+// none of it reaches the screen.
+func TestResumeReportReachesOnResume(t *testing.T) {
 	done := make(chan struct{})
 	defer close(done)
-	var got [][]string
-	r := New("test", done, nil, func(report restartcommand.Report) {
-		if report.Token != "t0k" {
-			t.Errorf("report token = %q, want the one it carried", report.Token)
-		}
-		got = append(got, report.Command)
-	})
+	var got []string
+	r := New("test", done, nil, func(data []byte) { got = append(got, string(data)) })
 	_, tty := screenPipe(t)
 	r.EnableScreen(24, 80, DefaultScrollbackLines, tty)
 
-	seq := restartcommand.Sequence("t0k", []string{"claude", "--resume", "6a1f"})
+	seq := programresume.Sequence("dummy-token-replace-me", programresume.Report{
+		PID: 4242, Time: time.Unix(1795543200, 0), Argv: []string{"nvim"},
+	})
 	r.Broadcast(frame.Stdout, []byte("before"+seq[:9]))
 	r.Broadcast(frame.Stdout, []byte(seq[9:]+"after"))
-	r.Broadcast(frame.Stdout, []byte("\x1b]7577;token=t0k:cmd=***\x07"))
-	r.Broadcast(frame.Stdout, []byte("\x1b]7577;token=t0k\x07"))
+	r.Broadcast(frame.Stdout, []byte("\x1b]7577;pid=1:time=1:clear=1\x07"))
 
-	want := [][]string{{"claude", "--resume", "6a1f"}, nil}
-	if len(got) != len(want) || !slices.Equal(got[0], want[0]) || got[1] != nil {
-		t.Fatalf("registrations = %q, want %q", got, want)
+	body := strings.TrimSuffix(strings.TrimPrefix(seq, "\x1b]"), "\x1b\\")
+	want := []string{body, "7577;pid=1:time=1:clear=1"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("reports = %q, want %q", got, want)
 	}
 	if text := r.Snapshot(); !bytes.Contains(text, []byte("beforeafter")) {
 		t.Fatalf("screen = %q, want the text around the sequence and none of it", text)

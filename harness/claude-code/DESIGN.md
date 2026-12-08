@@ -45,29 +45,46 @@ from `CanonicalHookEvent`'s table and passes through (see
 
 ## Restart command
 
-The terminal restarts the session it was running, not the directory's newest
+The terminal resumes the session it was running, not the directory's newest
 ([ADR 26-12-04-219](../../docs/adr/26-12-04-219-a-program-registers-its-restart-command-over-osc-7577.md)).
-A second `UserPromptSubmit` hook, `restart.sh` installed as
-`/usr/local/libexec/discobox/claude-code-restart`, writes OSC 7577, with the
-terminal's `DISCOBOX_RESTART_TOKEN`, to the launcher's claude's standard
-output (`/proc/<pid>/fd/1`), not `/dev/tty`: Claude Code starts hooks in a
-session of their own, with no controlling terminal, and the sandbox gives a
-terminal to the user it runs as, so the hook can open it. It registers
-`discobox-harness-run --resume-session <id>`, and again only when the session
-changed (it keeps the last under `$TMPDIR`, by the launcher's pid and a hash
-of the run's token). On a prompt rather than at session start, because a
-session nobody has sent a prompt has nothing to resume, and a terminal stopped then must still restart
-with `--resume '<prompt>'`, which sends the box's prompt. It
-registers only for the claude the launcher started: the launcher exports
+Claude Code does not speak OSC 7577, the Program Resume Protocol, itself, so
+the harness reports for it from a hook, as other terminals that implement
+the protocol do for Claude Code. A second `SessionStart` hook, `restart.sh`
+installed as `/usr/local/libexec/discobox/claude-code-restart`, reports
+`discobox-harness-run --resume-session <id>` in claude's directory under
+claude's pid, signed with the terminal's `OSC7577_TOKEN` as the spec says,
+each time a session starts, is resumed, or is begun anew by `/clear`. The
+launcher keeps the token out of claude's environment, where every command
+claude runs and everything it prints would carry it, and hands it to the
+hook in a 0600 file (`DISCOBOX_CLAUDE_CODE_RESUME_TOKEN_FILE`). The hook
+writes to the launcher's claude's standard output (`/proc/<pid>/fd/1`), not
+`/dev/tty`: Claude Code starts hooks in a session of their own, with no
+controlling terminal, and the sandbox gives a terminal to the user it runs
+as, so the hook can open it. The terminal checks that the reported pid is on
+it, and removes the record when that claude exits while the terminal goes
+on.
+
+It reports only for the claude the launcher started: the launcher exports
 `DISCOBOX_CLAUDE_CODE_PID` as the pid `claude` keeps when it is exec'd, and
-the hook registers only when that is its parent or its parent's parent
+the hook reports only when that is its parent or its parent's parent
 (Claude Code runs a hook through `/bin/sh -c`, and Ubuntu's dash stays the
 hook's parent). A `claude -p` that claude's tools run inherits the variable,
-but its hooks are one shell further down. The launcher's `--resume-session <id>` resumes that session when its
-conversation file exists, and otherwise does what `--resume` does with no
-prompt: a session nobody sent a message has no file, and `claude --resume`
-fails on it. The registered command is the launcher, so a restart still
-prepares memory and capture state.
+but its hooks are one shell further down.
+
+A session claude started on the box's prompt reports that prompt after its id:
+the launcher exports it to the hook (`DISCOBOX_CLAUDE_CODE_PROMPT`), and only
+a `startup` session carries it, not one begun by `/clear` or resumed. The
+launcher's `--resume-session <id> [<prompt>]` resumes that session when its
+conversation file exists, and otherwise starts fresh with the prompt it
+carries: a session nobody sent a message has no file, `claude --resume` fails
+on it, and its prompt was never sent. It never continues the directory's
+newest conversation, which may be another terminal's. A prompt the protocol
+cannot carry (a control character, a newline included, or a report over the
+terminal's 4096 bytes) is not reported; the terminal falls back to
+`--resume '<prompt>'`, and the session claude resumes reports itself.
+Reporting at session start, rather than on the first prompt, is what keeps
+the terminal's record current through `/clear` and a resume. The reported argv is the
+launcher, so a resume still prepares memory and capture state.
 
 ## Memory and temp tree
 

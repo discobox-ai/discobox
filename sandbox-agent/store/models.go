@@ -78,16 +78,21 @@ type ExecRecord struct {
 
 func (ExecRecord) TableName() string { return "exec_records" }
 
-// ExecRestartCommand is the command an exec's program last registered over
-// OSC 7577 as what restarts it (ADR 26-12-04-219). It is the exec's, apart
-// from its immutable ExecRecord because it changes: the newest registration
-// replaces the row and a clear deletes it. Deleting the exec deletes it.
+// ExecRestartCommand is an exec's resume record: what its program last
+// reported over OSC 7577, the Program Resume Protocol (ADR 26-12-04-219). It
+// is the exec's, apart from its immutable ExecRecord because it changes: the
+// newest report replaces the row, and a clear, the reporter exiting, or a
+// revive consuming it deletes it. Deleting the exec deletes it.
 type ExecRestartCommand struct {
 	ExecID string `gorm:"primaryKey" json:"execId"`
-	// Scope is the run's that registered it (execs.Exec.RestartScope): the
-	// harness it ran, which the terminal layer compares before using it.
-	Scope        string    `json:"scope,omitempty"`
-	Command      []byte    `gorm:"type:json" json:"-"`
+	// Scope is the reporting run's (execs.Exec.RestartScope): the harness it
+	// ran, which the terminal layer compares before resuming.
+	Scope string `json:"scope,omitempty"`
+	// Argv is the reported argv as JSON, Cwd the reported directory, empty
+	// for none, and UID the user the reporting run ran as.
+	Argv         []byte    `gorm:"type:json" json:"-"`
+	Cwd          string    `json:"cwd,omitempty"`
+	UID          int64     `json:"uid"`
 	RegisteredAt time.Time `json:"registeredAt"`
 }
 

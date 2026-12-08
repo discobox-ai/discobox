@@ -2,11 +2,14 @@ package terminal
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
 
 	"github.com/discobox-ai/discobox/sandbox-agent/config"
+	"github.com/discobox-ai/discobox/sandbox-agent/execs"
 	"github.com/discobox-ai/discobox/sandbox-agent/store"
 	"github.com/discobox-ai/x/shorttmp"
 )
@@ -20,7 +23,7 @@ func openAgentStore(t *testing.T, path string) *store.Store {
 	return st
 }
 
-// relaunchedEvents returns the details of the exec.relaunched events.
+// relaunchedEvents is each exec.relaunched event's details, oldest first.
 func relaunchedEvents(t *testing.T, st *store.Store, execID string) []map[string]any {
 	t.Helper()
 	events, err := st.ListEvents(context.Background(), store.ExecEventFilter{ExecID: execID, Type: "exec.relaunched", Limit: 10})
@@ -34,13 +37,55 @@ func relaunchedEvents(t *testing.T, st *store.Store, execID string) []map[string
 	return out
 }
 
-// A primary whose program registered a restart command keeps its id and its
-// registration when it is stopped and started, and when the sandbox agent
-// restarts in between, which is what a box or server restart does to it
-// (ADR 26-12-04-219, ADR 0038). Started again, it runs exactly the
-// registered command, not the harness's relaunch command and the prompt;
-// cleared, it falls back to the relaunch command.
-func TestPrimaryRestartsWithItsRegisteredCommand(t *testing.T) {
+// restartUses is each exec.relaunched event's restartUse, "" for none,
+// sorted.
+func restartUses(t *testing.T, st *store.Store, execID string) []string {
+	t.Helper()
+	var uses []string
+	for _, event := range relaunchedEvents(t, st, execID) {
+		use, _ := event["restartUse"].(string)
+		uses = append(uses, use)
+	}
+	slices.Sort(uses)
+	return uses
+}
+
+// resumeRecord is a record as a program of this test's user reports it.
+func resumeRecord(scope, cwd string, argv ...string) *execs.RestartCommand {
+	return &execs.RestartCommand{Argv: argv, Cwd: cwd, UID: int64(os.Getuid()), Scope: scope}
+}
+
+// assertResumes checks that the terminal's last start resumes want: it runs
+// discobox-resume, with the record in its environment.
+func assertResumes(t *testing.T, svc *Service, units *shimUnits, id string, want *execs.RestartCommand) {
+	t.Helper()
+	if got := harnessArgv(units.starts[len(units.starts)-1].StartupCommand); !slices.Equal(got, []string{ResumeCommand}) {
+		t.Fatalf("startup command = %q, want %q", got, ResumeCommand)
+	}
+	exec, ok := svc.Get(id)
+	if !ok {
+		t.Fatalf("terminal %s is gone", id)
+	}
+	var resume Resume
+	if err := json.Unmarshal([]byte(exec.Env[ResumeEnv]), &resume); err != nil {
+		t.Fatalf("%s = %q: %v", ResumeEnv, exec.Env[ResumeEnv], err)
+	}
+	if !slices.Equal(resume.Argv, want.Argv) || resume.Cwd != want.Cwd {
+		t.Fatalf("resumes %+v, want %+v", resume, want)
+	}
+	if exec.Restart != nil {
+		t.Fatalf("resume record after the resume = %+v, want it consumed", exec.Restart)
+	}
+}
+
+// A primary whose program reported a resume record keeps its id and its
+// record when it is stopped and started, and when the sandbox agent restarts
+// in between, which is what a box or server restart does to it
+// (ADR 26-12-04-219, ADR 0038). Started again, it resumes the record, not the
+// harness's relaunch command and the prompt, and consumes it: the resumed
+// program reports anew, and a start without a new report falls back to the
+// relaunch command.
+func TestPrimaryResumesItsReportedProgram(t *testing.T) {
 	ctx := context.Background()
 	harness := config.Harness{
 		ID:              "claude-code",
@@ -61,12 +106,12 @@ func TestPrimaryRestartsWithItsRegisteredCommand(t *testing.T) {
 	if !ok {
 		t.Fatal("no primary after first ensure")
 	}
-	registered := []string{"discobox-harness-run", "--resume-session", "6a1f"}
-	if err := st.SetExecRestartCommand(ctx, primary.ID, harness.ID, registered); err != nil {
-		t.Fatalf("register: %v", err)
+	reported := resumeRecord(harness.ID, dir, "discobox-harness-run", "--resume-session", "6a1f")
+	if err := st.SetExecRestartCommand(ctx, primary.ID, reported, "registered"); err != nil {
+		t.Fatalf("report: %v", err)
 	}
-	if got, _ := fx.svc.Get(primary.ID); !slices.Equal(got.RestartCommand, registered) {
-		t.Fatalf("terminal's restart command = %q, want %q", got.RestartCommand, registered)
+	if got, _ := fx.svc.Get(primary.ID); got.Restart == nil || !slices.Equal(got.Restart.Argv, reported.Argv) {
+		t.Fatalf("terminal's resume record = %+v, want %+v", got.Restart, reported)
 	}
 
 	// Stopped and started within the agent's life.
@@ -74,11 +119,13 @@ func TestPrimaryRestartsWithItsRegisteredCommand(t *testing.T) {
 	if err := fx.svc.EnsurePrimary(ctx, []string{"fix the tests"}); err != nil {
 		t.Fatalf("ensure after stop: %v", err)
 	}
-	if got := harnessArgv(units.starts[len(units.starts)-1].StartupCommand); !slices.Equal(got, registered) {
-		t.Fatalf("startup command after stop = %q, want the registered %q", got, registered)
-	}
+	assertResumes(t, fx.svc, units, primary.ID, reported)
 
-	// Stopped, then the agent restarts over the same store and runtime.
+	// The resumed program reports again; stopped, then the agent restarts
+	// over the same store and runtime.
+	if err := st.SetExecRestartCommand(ctx, primary.ID, reported, "registered"); err != nil {
+		t.Fatalf("report again: %v", err)
+	}
 	markExited(t, fx.svc, primary.ID)
 	if err := st.Close(); err != nil {
 		t.Fatalf("close store: %v", err)
@@ -86,6 +133,9 @@ func TestPrimaryRestartsWithItsRegisteredCommand(t *testing.T) {
 	st = openAgentStore(t, dbPath)
 	t.Cleanup(func() { _ = st.Close() })
 	fx = newReviveServiceAt(t, dir, harness, units, st)
+	if again, _ := fx.svc.CurrentPrimary(); again.Restart == nil {
+		t.Fatal("resume record after agent restart = none, want it kept")
+	}
 	if err := fx.svc.EnsurePrimary(ctx, []string{"fix the tests"}); err != nil {
 		t.Fatalf("ensure after agent restart: %v", err)
 	}
@@ -93,51 +143,31 @@ func TestPrimaryRestartsWithItsRegisteredCommand(t *testing.T) {
 	if !ok || again.ID != primary.ID {
 		t.Fatalf("primary after agent restart = %q, want the same identity %q", again.ID, primary.ID)
 	}
-	if !slices.Equal(again.RestartCommand, registered) {
-		t.Fatalf("restart command after agent restart = %q, want %q", again.RestartCommand, registered)
-	}
-	if got := harnessArgv(units.starts[len(units.starts)-1].StartupCommand); !slices.Equal(got, registered) {
-		t.Fatalf("startup command after agent restart = %q, want the registered %q", got, registered)
-	}
+	assertResumes(t, fx.svc, units, primary.ID, reported)
 	if list := fx.svc.List(); len(list) != 1 {
 		t.Fatalf("list = %d terminals, want one identity", len(list))
 	}
 
-	// Cleared, the next start falls back to the harness's relaunch command.
-	if err := st.SetExecRestartCommand(ctx, primary.ID, harness.ID, nil); err != nil {
-		t.Fatalf("clear: %v", err)
-	}
+	// Nothing reported since: the next start runs the harness's relaunch
+	// command.
 	markExited(t, fx.svc, primary.ID)
 	if err := fx.svc.EnsurePrimary(ctx, []string{"fix the tests"}); err != nil {
-		t.Fatalf("ensure after clear: %v", err)
+		t.Fatalf("ensure with no record: %v", err)
 	}
 	if got, want := harnessArgv(units.starts[len(units.starts)-1].StartupCommand), []string{"discobox-harness-run", "--resume"}; !slices.Equal(got, want) {
-		t.Fatalf("startup command after clear = %q, want %q", got, want)
+		t.Fatalf("startup command with no record = %q, want %q", got, want)
 	}
 
-	// The trail says which each relaunch ran.
-	events := relaunchedEvents(t, st, primary.ID)
-	if len(events) != 3 {
-		t.Fatalf("relaunched events = %d, want 3", len(events))
-	}
-	registeredCount := 0
-	for _, event := range events {
-		registered, ok := event["registered"].(bool)
-		if !ok {
-			t.Fatalf("relaunch missing registered flag: %v", event)
-		}
-		if registered {
-			registeredCount++
-		}
-	}
-	if registeredCount != 2 {
-		t.Fatalf("registered relaunches = %d, want 2 of 3", registeredCount)
+	// The trail says what each relaunch did with a record.
+	// Events of one second share a timestamp, so their order is not checked.
+	if got, want := restartUses(t, st, primary.ID), []string{"", RestartResumed, RestartResumed}; !slices.Equal(got, want) {
+		t.Fatalf("relaunches' restartUse = %q, want %q", got, want)
 	}
 }
 
-// A shell terminal types nothing when it revives, unless a program typed into
-// it registered itself: then it restarts that program.
-func TestShellTerminalRestartsTheProgramThatRegistered(t *testing.T) {
+// A shell terminal types nothing when it revives, unless a program run in it
+// reported itself: then it resumes that program.
+func TestShellTerminalResumesTheProgramThatReported(t *testing.T) {
 	ctx := context.Background()
 	dir := shorttmp.Dir(t)
 	units := &shimUnits{}
@@ -149,25 +179,61 @@ func TestShellTerminalRestartsTheProgramThatRegistered(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	registered := []string{"htop", "-d", "10"}
-	if err := st.SetExecRestartCommand(ctx, created.ID, ShellHarnessID, registered); err != nil {
-		t.Fatalf("register: %v", err)
+	reported := resumeRecord(ShellHarnessID, "", "htop", "-d", "10")
+	if err := st.SetExecRestartCommand(ctx, created.ID, reported, "registered"); err != nil {
+		t.Fatalf("report: %v", err)
 	}
 	markExited(t, fx.svc, created.ID)
 	if _, err := fx.svc.Revive(ctx, created.ID); err != nil {
 		t.Fatalf("revive: %v", err)
 	}
-	if got := units.starts[len(units.starts)-1]; !slices.Equal(got.StartupCommand, registered) {
-		t.Fatalf("startup command = %q, want %q", got.StartupCommand, registered)
+	assertResumes(t, fx.svc, units, created.ID, reported)
+}
+
+// A record the terminal cannot resume as reported is discarded, and the
+// terminal starts as it would with none: one reported by a program of another
+// user, and one whose directory is gone.
+func TestUnresumableRecordIsDiscarded(t *testing.T) {
+	ctx := context.Background()
+	dir := shorttmp.Dir(t)
+	units := &shimUnits{}
+	t.Cleanup(units.Close)
+	st := openAgentStore(t, filepath.Join(dir, "agent.db"))
+	t.Cleanup(func() { _ = st.Close() })
+	fx := newReviveServiceAt(t, dir, config.Harness{ID: ShellHarnessID}, units, st)
+	created, err := fx.svc.Create(ctx, CreateRequest{})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	otherUser := resumeRecord(ShellHarnessID, "", "htop")
+	otherUser.UID++
+	gone := resumeRecord(ShellHarnessID, filepath.Join(dir, "gone"), "htop")
+	for _, record := range []*execs.RestartCommand{otherUser, gone} {
+		if err := st.SetExecRestartCommand(ctx, created.ID, record, "registered"); err != nil {
+			t.Fatalf("report: %v", err)
+		}
+		markExited(t, fx.svc, created.ID)
+		if _, err := fx.svc.Revive(ctx, created.ID); err != nil {
+			t.Fatalf("revive: %v", err)
+		}
+		if got := units.starts[len(units.starts)-1].StartupCommand; len(got) != 0 {
+			t.Fatalf("startup command for %+v = %q, want none", record, got)
+		}
+		if got, _ := fx.svc.Get(created.ID); got.Restart != nil {
+			t.Fatalf("record %+v kept, want it discarded", got.Restart)
+		}
+	}
+	if got, want := restartUses(t, st, created.ID), []string{RestartCwdGone, RestartUserChanged}; !slices.Equal(got, want) {
+		t.Fatalf("relaunches' restartUse = %q, want %q", got, want)
 	}
 }
 
-// A registration is its harness's: once the sandbox runs another harness, a
-// revive types that harness's relaunch command, not a command the harness it
-// left behind registered, which the new one's launcher may not know
-// (ADR 26-10-24-650 §4). The registration is kept, and counts again under
-// the harness that made it.
-func TestRegistrationFromAnotherHarnessIsNotTyped(t *testing.T) {
+// A record is its harness's: once the sandbox runs another harness, a revive
+// runs that harness's relaunch command, not a command the harness it left
+// behind reported, which the new one's launcher may not know
+// (ADR 26-10-24-650 §4). The record is kept, and counts again under the
+// harness that made it.
+func TestRecordFromAnotherHarnessIsNotResumed(t *testing.T) {
 	ctx := context.Background()
 	dir := shorttmp.Dir(t)
 	dbPath := filepath.Join(dir, "agent.db")
@@ -186,9 +252,9 @@ func TestRegistrationFromAnotherHarnessIsNotTyped(t *testing.T) {
 	if primary.RestartScope != claude.ID {
 		t.Fatalf("run's restart scope = %q, want its harness %q", primary.RestartScope, claude.ID)
 	}
-	registered := []string{"discobox-harness-run", "--resume-session", "6a1f"}
-	if err := st.SetExecRestartCommand(ctx, primary.ID, claude.ID, registered); err != nil {
-		t.Fatalf("register: %v", err)
+	reported := resumeRecord(claude.ID, "", "discobox-harness-run", "--resume-session", "6a1f")
+	if err := st.SetExecRestartCommand(ctx, primary.ID, reported, "registered"); err != nil {
+		t.Fatalf("report: %v", err)
 	}
 	markExited(t, fx.svc, primary.ID)
 
@@ -206,20 +272,18 @@ func TestRegistrationFromAnotherHarnessIsNotTyped(t *testing.T) {
 	}
 	// What is shown is what a start runs: nothing, under Codex.
 	if got := fx.svc.RestartCommand(again); got != nil {
-		t.Fatalf("restart command shown under codex = %q, want none", got)
+		t.Fatalf("resume record shown under codex = %+v, want none", got)
 	}
 
-	// And back to Claude Code: its registration counts again.
+	// And back to Claude Code: its record counts again.
 	markExited(t, fx.svc, primary.ID)
 	fx = newReviveServiceAt(t, dir, claude, units, st)
+	back, _ := fx.svc.CurrentPrimary()
+	if got := fx.svc.RestartCommand(back); got == nil || !slices.Equal(got.Argv, reported.Argv) {
+		t.Fatalf("resume record shown back under claude-code = %+v, want %+v", got, reported)
+	}
 	if err := fx.svc.EnsurePrimary(ctx, nil); err != nil {
 		t.Fatalf("ensure back under claude-code: %v", err)
 	}
-	if got := harnessArgv(units.starts[len(units.starts)-1].StartupCommand); !slices.Equal(got, registered) {
-		t.Fatalf("startup command back under claude-code = %q, want %q", got, registered)
-	}
-	back, _ := fx.svc.CurrentPrimary()
-	if got := fx.svc.RestartCommand(back); !slices.Equal(got, registered) {
-		t.Fatalf("restart command shown back under claude-code = %q, want %q", got, registered)
-	}
+	assertResumes(t, fx.svc, units, primary.ID, reported)
 }

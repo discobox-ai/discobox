@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/charmbracelet/x/vt"
+	"github.com/discobox-ai/discobox/pkg/programresume"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
-	"github.com/discobox-ai/discobox/pkg/restartcommand"
 )
 
 // DefaultScrollbackLines bounds the history a repaint snapshot carries. A late
@@ -84,11 +84,12 @@ type screenBuffer struct {
 	// Runtime's, set when it enables the screen; nil in a bare buffer.
 	foreground func() int
 	answer     func([]byte)
-	// restart takes each OSC 7577 report the program writes (ADR
-	// 26-12-04-219). The screen keeps none of it: the registration is the
-	// exec's, not the run's, and the shim checks and stores it. The
-	// Runtime's, set when it enables the screen; nil in a bare buffer.
-	restart func(restartcommand.Report)
+	// resume takes the body of each OSC 7577 (Program Resume Protocol)
+	// report the program writes, a copy it may keep. The screen keeps none
+	// of it: the record is the terminal's, not the screen's, and the shim
+	// checks and stores it. The Runtime's, set when it enables the screen;
+	// nil in a bare buffer.
+	resume func([]byte)
 }
 
 func newScreenBuffer(rows, cols uint16, scrollbackLines int) *screenBuffer {
@@ -119,9 +120,9 @@ func newScreenBuffer(rows, cols uint16, scrollbackLines int) *screenBuffer {
 		s.programStatus(data)
 		return true
 	})
-	emu.RegisterOscHandler(restartcommand.Code, func(data []byte) bool {
-		if report, ok := restartcommand.Parse(data); ok && s.restart != nil {
-			s.restart(report)
+	emu.RegisterOscHandler(programresume.Code, func(data []byte) bool {
+		if s.resume != nil {
+			s.resume(bytes.Clone(data))
 		}
 		return true
 	})

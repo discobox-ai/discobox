@@ -151,9 +151,9 @@ COPY pkg/platform ./pkg/platform
 COPY pkg/poolassets ./pkg/poolassets
 COPY pkg/poolauth ./pkg/poolauth
 COPY pkg/pooloutbound ./pkg/pooloutbound
+COPY pkg/programresume ./pkg/programresume
 COPY pkg/programstatus ./pkg/programstatus
 COPY pkg/provisionspec ./pkg/provisionspec
-COPY pkg/restartcommand ./pkg/restartcommand
 COPY proxy ./proxy
 COPY pkg/runcca ./pkg/runcca
 COPY pkg/sandboxconfig ./pkg/sandboxconfig
@@ -251,9 +251,9 @@ COPY pkg/imagecache ./pkg/imagecache
 COPY internal ./internal
 COPY pkg/platform ./pkg/platform
 COPY pkg/poolhealth ./pkg/poolhealth
+COPY pkg/programresume ./pkg/programresume
 COPY pkg/programstatus ./pkg/programstatus
 COPY pkg/provisionspec ./pkg/provisionspec
-COPY pkg/restartcommand ./pkg/restartcommand
 COPY pkg/randomname ./pkg/randomname
 COPY pkg/releasemanifest ./pkg/releasemanifest
 COPY pkg/sandboxconfig ./pkg/sandboxconfig

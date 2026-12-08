@@ -28,7 +28,7 @@ func TestCachedHarnessSelectionPreservesPostedHistory(t *testing.T) {
 }
 
 func TestSelectionDropsARestartCommandPostedUnderAnotherHarness(t *testing.T) {
-	record := json.RawMessage(`{"terminalId":"ex_1","harnessId":"old","currentHarnessId":"old","restartCommand":["claude","--resume","s"]}`)
+	record := json.RawMessage(`{"terminalId":"ex_1","harnessId":"old","currentHarnessId":"old","restartCommand":["claude","--resume","s"],"restartCwd":"/workspace"}`)
 	switched, err := CurrentTerminalHarness(record, "new")
 	if err != nil {
 		t.Fatal(err)
@@ -38,7 +38,10 @@ func TestSelectionDropsARestartCommandPostedUnderAnotherHarness(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, ok := fields["restartCommand"]; ok {
-		t.Fatalf("a restart command registered under another harness is shown: %s", switched)
+		t.Fatalf("a restart command reported under another harness is shown: %s", switched)
+	}
+	if _, ok := fields["restartCwd"]; ok {
+		t.Fatalf("a restart directory reported under another harness is shown: %s", switched)
 	}
 	same, err := CurrentTerminalHarness(record, "old")
 	if err != nil {
@@ -48,7 +51,7 @@ func TestSelectionDropsARestartCommandPostedUnderAnotherHarness(t *testing.T) {
 	if err := json.Unmarshal(same, &fields); err != nil {
 		t.Fatal(err)
 	}
-	if string(fields["restartCommand"]) != `["claude","--resume","s"]` {
+	if string(fields["restartCommand"]) != `["claude","--resume","s"]` || string(fields["restartCwd"]) != `"/workspace"` {
 		t.Fatalf("a restart command under the selected harness is dropped: %s", same)
 	}
 }

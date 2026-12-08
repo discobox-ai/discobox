@@ -14,13 +14,14 @@
 # `discobox-monitor` (event monitors, ADR 26-10-31-073) and `discobox-provision` (a
 # feature's placeholders, and waiting on one), plus `discobox-primary-run`
 # (the runner every Linux primary harness runs under: the source's gate, then
-# the harness, then a report of how it ended). The docker feature lays its own.
+# the harness, then a report of how it ended) and `discobox-resume` (what a
+# revived terminal runs to resume its program). The docker feature lays its own.
 set -eu
 
 dir="${DISCOBOX_PROVISION_FEATURE_DIR:?}"
 install -d -m 0755 /usr/local/bin
 ln -sfn /opt/discobox/current/features/core/discobox-sandbox-agent /usr/local/bin/discobox-sandbox-agent
 ln -sfn "$dir/discobox-access" /usr/local/bin/discobox-access
-for c in discobox-power discobox-ca-anchor discobox-hook-publish discobox-monitor discobox-provision discobox-primary-run; do
+for c in discobox-power discobox-ca-anchor discobox-hook-publish discobox-monitor discobox-provision discobox-primary-run discobox-resume; do
   ln -sf /usr/local/bin/discobox-sandbox-agent "/usr/local/bin/$c"
 done

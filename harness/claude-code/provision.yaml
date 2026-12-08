@@ -28,8 +28,8 @@ steps:
   - name: harness-run
     check: check-launcher.sh
     file: {path: /usr/local/bin/discobox-harness-run, source: launch.sh, mode: "0755"}
-  # The UserPromptSubmit hook that registers the running session as the
-  # terminal's restart command (OSC 7577); managed-settings.json names it.
+  # The SessionStart hook that reports the session to the terminal as what
+  # resumes it (OSC 7577); managed-settings.json names it.
   - name: restart
     file: {path: /usr/local/libexec/discobox/claude-code-restart, source: restart.sh, mode: "0755"}
   - name: capture

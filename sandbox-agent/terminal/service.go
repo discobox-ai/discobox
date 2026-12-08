@@ -8,6 +8,7 @@ package terminal
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -507,6 +508,9 @@ func (s *Service) revive(ctx context.Context, id string) (execs.Exec, error) {
 			s.returnWake(wake)
 		}
 	}
+	// What the program reported over OSC 7577 wins over the harness's
+	// relaunch command (ADR 26-12-04-219). discobox-resume executes its argv
+	// as reported, from the environment: none of it is made into shell text.
 	startup := reviveStartupCommand(harness, harnessID)
 	// Only a harness reads a prompt: the shell types nothing. The primary's
 	// is rewritten for every launch; any other terminal's is whatever its
@@ -525,10 +529,21 @@ func (s *Service) revive(ctx context.Context, id string) (execs.Exec, error) {
 	}
 	maps.Copy(env, promptEnv)
 	restart := s.RestartCommand(exec)
-	registered := len(restart) > 0
-	if registered {
-		startup = restart
-		slog.Info("relaunching terminal with its registered restart command", "execID", id, "command", startup)
+	use := ""
+	if restart != nil {
+		use = s.resumable(restart)
+		if use == RestartResumed {
+			encoded, err := json.Marshal(Resume{Argv: restart.Argv, Cwd: restart.Cwd})
+			if err != nil {
+				giveBack()
+				return execs.Exec{}, err
+			}
+			env[ResumeEnv] = string(encoded)
+			startup = []string{ResumeCommand}
+			slog.Info("relaunching terminal to resume its program", "execID", id, "argv", restart.Argv, "cwd", restart.Cwd)
+		} else {
+			slog.Info("discarding terminal's resume record", "execID", id, "reason", use)
+		}
 	}
 	if primary {
 		startup, err = s.primaryStartupCommand(startup)
@@ -542,7 +557,8 @@ func (s *Service) revive(ctx context.Context, id string) (execs.Exec, error) {
 		Env: env,
 		// No user, as for a launch: the default is s.defaultUser.
 		StartupCommand: startup,
-		Registered:     registered,
+		Restart:        restart,
+		RestartUse:     use,
 		RestartScope:   harnessID,
 	})
 	if err != nil {
@@ -1290,20 +1306,49 @@ func cloneMap(in map[string]string) map[string]string {
 	return out
 }
 
-// RestartCommand is the command a revive of exec types in place of the
-// harness's relaunch command: what its program registered over OSC 7577, when
-// it registered it under the harness the sandbox runs now, and nil otherwise
-// (ADR 26-12-04-219). One a harness the sandbox has since left registered is
-// that harness's own launcher's command, which this one may not know
-// (ADR 26-10-24-650 §4). The scope is the harness's config ID, which is the
-// server's (ADR 0123): a transferred sandbox's registrations stop counting
-// until its program registers again, and it falls back to the relaunch
-// command meanwhile. The API shows the same, so what is shown is what runs.
-func (s *Service) RestartCommand(exec execs.Exec) []string {
-	if len(exec.RestartCommand) == 0 || exec.RestartCommandScope != s.CurrentHarnessID() {
+// RestartCommand is the resume record a revive of exec resumes in place of
+// the harness's relaunch command: what its program reported over OSC 7577,
+// when it reported it under the harness the sandbox runs now, and nil
+// otherwise (ADR 26-12-04-219). One a harness the sandbox has since left
+// reported is that harness's own launcher's command, which this one may not
+// know (ADR 26-10-24-650 §4), so it is kept, unused, for a return to that
+// harness. The scope is the harness's config ID, which is the server's (ADR
+// 0123): a transferred sandbox's records stop counting until its program
+// reports again, and it falls back to the relaunch command meanwhile. The API
+// shows the same, so what is shown is what runs.
+func (s *Service) RestartCommand(exec execs.Exec) *execs.RestartCommand {
+	if exec.Restart == nil || exec.Restart.Scope != s.CurrentHarnessID() {
 		return nil
 	}
-	return append([]string{}, exec.RestartCommand...)
+	return exec.Restart.Clone()
+}
+
+// What a revive did with the resume record it found (execs.RelaunchRequest
+// RestartUse): it resumed it, or discarded it, and why. Either way the record
+// is consumed: a resume is not tried twice, and the program reports anew.
+const (
+	RestartResumed     = "resumed"
+	RestartUserChanged = "discarded: the terminal runs as another user"
+	RestartCwdGone     = "discarded: its directory no longer exists"
+)
+
+// resumable says what a revive does with restart: resume it, or discard it
+// when the terminal would run it as a user other than the one whose program
+// reported it, or in a directory that is gone.
+func (s *Service) resumable(restart *execs.RestartCommand) string {
+	uid := int64(os.Getuid())
+	if user, err := s.execs.ResolveUser(execs.CreateRequest{}); err == nil && user != nil && user.UID != nil {
+		uid = *user.UID
+	}
+	if restart.UID != uid {
+		return RestartUserChanged
+	}
+	if restart.Cwd != "" {
+		if info, err := os.Stat(restart.Cwd); err != nil || !info.IsDir() {
+			return RestartCwdGone
+		}
+	}
+	return RestartResumed
 }
 
 // CurrentHarnessID is the sandbox's selected harness, independent of a

@@ -10,14 +10,15 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
+	"github.com/discobox-ai/discobox/pkg/programresume"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
-	"github.com/discobox-ai/discobox/pkg/restartcommand"
 	"github.com/discobox-ai/discobox/sandbox-agent/procio"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimruntime"
 )
@@ -45,10 +46,11 @@ type ShimConfig struct {
 	// delivered instead. Like Logs it is the shim's own connection to the
 	// sandbox's database.
 	Events ExecEventRecorder
-	// Restarts stores the restart command the exec's program registers over
-	// OSC 7577 (ADR 26-12-04-219), through the shim's own connection like
-	// Logs, as the registration arrives, under RestartScope, the run's
-	// (CreateRequest.RestartScope), which the runtime record carries.
+	// Restarts stores the resume record the exec's program reports over OSC
+	// 7577 (ADR 26-12-04-219), through the shim's own connection like Logs,
+	// as the report arrives, under RestartScope, the run's
+	// (CreateRequest.RestartScope), which the runtime record carries. Nil
+	// for an exec whose reports go nowhere: it is given no token.
 	Restarts     RestartCommandRecorder
 	RestartScope string
 	Rows         uint16
@@ -83,12 +85,11 @@ type shimRuntime struct {
 	outputWG  sync.WaitGroup
 	startMu   sync.Mutex
 	stream    *shimruntime.Runtime
-	// restarts stores what the program registers over OSC 7577; nil when the
-	// config has nowhere to store it. restartToken is the token a report must
-	// carry, given to the command in its environment and to nothing else, so
-	// output the program only prints cannot register (ADR 26-12-04-219).
-	restarts     *restartWriter
-	restartToken string
+	// resume takes the OSC 7577 reports the program writes, with the token
+	// given to the command in its environment and to nothing else, so output
+	// the program only prints cannot register (ADR 26-12-04-219). Nil when
+	// the config has nowhere to store a record, and for a root terminal.
+	resume *resumer
 	// started is when proc was started, and identity the kernel's identity for
 	// it; guarded like proc.
 	started  time.Time
@@ -113,20 +114,21 @@ func (r *shimRuntime) touchAccess() {
 
 func RunShim(ctx context.Context, cfg ShimConfig) error {
 	r := &shimRuntime{cfg: cfg, done: make(chan struct{}), exited: make(chan struct{})}
-	var onRestart func(restartcommand.Report)
-	if cfg.Restarts != nil {
-		token, err := newRestartToken()
+	var onResume func([]byte)
+	if cfg.Restarts != nil && cfg.TTY {
+		resume, err := newResumer(cfg.ExecID, cfg.RestartScope, cfg.User, cfg.Restarts, r.exited)
 		if err != nil {
 			return err
 		}
-		r.restartToken = token
-		r.restarts = newRestartWriter(cfg.ExecID, cfg.RestartScope, cfg.Restarts)
-		onRestart = r.registerRestart
+		if resume != nil {
+			r.resume = resume
+			onResume = resume.handle
+		}
 	}
-	r.stream = shimruntime.New("discobox-sandbox-exec", r.done, r.handleAttachFrame, onRestart)
+	r.stream = shimruntime.New("discobox-sandbox-exec", r.done, r.handleAttachFrame, onResume)
 	if err := r.start(ctx); err != nil {
-		if r.restarts != nil {
-			r.restarts.Close()
+		if r.resume != nil {
+			r.resume.close()
 		}
 		return err
 	}
@@ -173,6 +175,9 @@ const (
 // another command's. askSessionToStop and endSession settle which it is from
 // the start time recorded here.
 func (r *shimRuntime) stop() {
+	if r.resume != nil {
+		r.resume.closing()
+	}
 	// startMu, not mu, so a stop that lands while the command is starting
 	// waits for it and stops it, rather than finding nothing to stop.
 	r.startMu.Lock()
@@ -343,6 +348,9 @@ func (r *shimRuntime) startProcess(opts procio.Options) error {
 	r.status.PID = proc.PID()
 	r.status.ProcessIdentity = identity
 	r.mu.Unlock()
+	if r.resume != nil {
+		r.resume.started(proc.PID())
+	}
 
 	if tty := proc.TTY(); tty != nil {
 		// Track the screen in memory at the PTY's real size so a late attacher
@@ -600,8 +608,13 @@ func (r *shimRuntime) startCommand() error {
 		}
 	}
 	env = append(env, rawEnvList(r.cfg.RawEnv)...)
-	if r.restartToken != "" {
-		env = append(env, restartcommand.TokenEnv+"="+r.restartToken)
+	// A token is this terminal run's alone: one the shim or the request
+	// carries in is another terminal's, and is never passed on.
+	env = slices.DeleteFunc(env, func(entry string) bool {
+		return strings.HasPrefix(entry, programresume.TokenEnv+"=")
+	})
+	if r.resume != nil {
+		env = append(env, programresume.TokenEnv+"="+r.resume.token)
 	}
 	sysProcAttr, err := agentSysProcAttr(r.cfg.User)
 	if err != nil {
@@ -971,8 +984,8 @@ func (r *shimRuntime) close() {
 		r.logger.Close()
 	}
 	// After the process, so nothing it wrote is still to be heard.
-	if r.restarts != nil {
-		r.restarts.Close()
+	if r.resume != nil {
+		r.resume.close()
 	}
 }
 

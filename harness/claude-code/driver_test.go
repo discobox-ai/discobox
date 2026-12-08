@@ -211,9 +211,9 @@ func TestManagedSettingsPublishesEverySupportedEvent(t *testing.T) {
 	for _, event := range wantEvents {
 		groups := settings.Hooks[event]
 		wantCommands := []string{"discobox-hook-publish --provider claude-code --event " + event}
-		if event == "UserPromptSubmit" {
-			// The session a prompt was sent in is registered as the
-			// terminal's restart command.
+		if event == "SessionStart" {
+			// The session that started is reported to the terminal as what
+			// resumes it.
 			wantCommands = append(wantCommands, restartHook)
 		}
 		if len(groups) != 1 || len(groups[0].Hooks) != len(wantCommands) {
@@ -228,7 +228,7 @@ func TestManagedSettingsPublishesEverySupportedEvent(t *testing.T) {
 }
 
 // restartHook is where the feature installs restart.sh, which the managed
-// settings run on UserPromptSubmit.
+// settings run on SessionStart.
 const restartHook = "/usr/local/libexec/discobox/claude-code-restart"
 
 func TestFeatureInstallsTheRestartHook(t *testing.T) {

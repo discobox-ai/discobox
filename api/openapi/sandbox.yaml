@@ -1320,13 +1320,20 @@ components:
                     type: boolean
                 restartCommand:
                     description: |
-                        The command the program in this terminal registered as the one that
-                        restarts it (OSC 7577). When the terminal is started again it runs this,
-                        exactly as registered, in place of the harness's resume command. Absent
-                        while none is registered under the harness the discobox runs now.
+                        The argv the program in this terminal reported as what resumes it, over
+                        OSC 7577 (the Program Resume Protocol). When the terminal is started
+                        again it executes this, each argument exactly as reported and never
+                        through the shell, in restartCwd, in place of the harness's resume
+                        command. Absent while none is reported under the harness the discobox
+                        runs now, and once a start has used it.
                     items:
                         type: string
                     type: array
+                restartCwd:
+                    description: |
+                        The directory restartCommand runs in, as its program reported it.
+                        Absent when it named none, and with restartCommand.
+                    type: string
                 startedAt:
                     format: date-time
                     type: string

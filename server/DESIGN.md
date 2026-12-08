@@ -333,8 +333,10 @@ The pool agent refuses them for a sandbox that is not running, marking the
 (`sandbox_agent_terminals_proxy.go`) answers that refusal from the inventory
 the sandbox last posted (`SandboxService.ReadSandboxInventory`): the part as
 posted, plus `observedAt`. After a harness switch, the new `currentHarnessId` alone is composed from the
-selected config, including in cached status sessions; historical `harnessId`,
-unknown fields and timestamps stay as posted (ADR 26-10-24-650 §4).
+selected config, including in cached status sessions, and a terminal's
+`restartCommand` and `restartCwd` are dropped, since the switch makes them
+not resume (ADR 26-12-04-219 §3); historical `harnessId`, other unknown
+fields and timestamps stay as posted (ADR 26-10-24-650 §4).
 A live answer has no `observedAt`. A sandbox that
 has posted nothing, or lacks the part read, is a 409: one starting or being
 repaired says so (`underwayState`), any other tells the caller that reading

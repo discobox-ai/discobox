@@ -188,19 +188,20 @@ window does not stop the box. The box and its sessions keep running.
 
 A terminal keeps its id when it, or its box, is stopped and started. When it
 starts again it runs its harness's resume command, unless the program in it
-registered its own: a program writes
-`ESC ] 7577 ; token=<token> : cmd=<base64> ESC \` to its terminal, where
-`<token>` is `$DISCOBOX_RESTART_TOKEN` from its environment and `<base64>`
-encodes the command's arguments joined by NUL bytes
-(`printf 'claude\0--resume\0%s' "$id" | base64 -w0`). Without the token
-nothing is registered, so text a terminal only prints cannot choose what it
-runs. The terminal then runs exactly that command, as typed into its shell,
-until the program registers another, clears it with an empty one
-(`printf '\033]7577;token=%s\033\\' "$DISCOBOX_RESTART_TOKEN"`), or the box
-changes harness.
-Claude Code registers its session this way once a prompt is sent, so a
-restarted Claude Code terminal resumes the conversation it was in. `discobox admin terminal ls`
-shows the registered command.
+reported how to resume itself over OSC 7577, the
+[Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume),
+which a box's terminals implement: a program that speaks it is resumed in a
+discobox as in any terminal that does. A report is signed with the
+terminal's `$OSC7577_TOKEN` and names the reporting process, which must be
+on the terminal, so text a terminal only prints cannot choose what it runs.
+The terminal then executes the reported arguments, each exactly as
+reported and never through the shell, in the reported directory, once: a
+resumed program reports again. A report is dropped when its program clears
+it or exits while the terminal goes on, and kept when the terminal or box is
+what stopped it.
+Discobox reports for Claude Code from a session-start hook, so a restarted
+Claude Code terminal resumes the conversation it was in. `discobox admin
+terminal ls` shows the reported command.
 
 An idle box stops on its own. Terminal output, connections and keepalive
 leases count as activity. A server running in the background is not enough,

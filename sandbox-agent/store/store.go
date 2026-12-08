@@ -372,13 +372,13 @@ func (s *Store) DeleteExecRecord(ctx context.Context, execID string) error {
 	})
 }
 
-// SetExecRestartCommand keeps command, under the registering run's scope, as
-// the one an exec's program registered over OSC 7577, replacing the last, or
-// clears it when command is empty (ADR 26-12-04-219). A change is an exec event in the same transaction, so
-// the trail says what was registered and when; registering the command already
-// kept, which a program may do on every start, changes nothing and records
-// nothing.
-func (s *Store) SetExecRestartCommand(ctx context.Context, execID, scope string, command []string) error {
+// SetExecRestartCommand keeps restart as an exec's resume record, replacing
+// the last, or removes the record when restart is nil (ADR 26-12-04-219);
+// reason says why, for the trail. A change is an exec event in the same
+// transaction, so the trail says what was registered, what removed it, and
+// when; registering the record already kept, which a program does each time
+// it starts, and removing none, change nothing and record nothing.
+func (s *Store) SetExecRestartCommand(ctx context.Context, execID string, restart *execs.RestartCommand, reason string) error {
 	if s == nil {
 		return nil
 	}
@@ -392,29 +392,34 @@ func (s *Store) SetExecRestartCommand(ctx context.Context, execID, scope string,
 			return err
 		}
 		had := len(found) > 0
-		if len(command) == 0 {
+		if restart == nil || len(restart.Argv) == 0 {
 			if !had {
 				return nil
 			}
 			if err := tx.Where("exec_id = ?", execID).Delete(&ExecRestartCommand{}).Error; err != nil {
 				return err
 			}
-			return createExecEventTx(tx, execID, "exec.restart.cleared", "restart command cleared", nil)
+			return createExecEventTx(tx, execID, "exec.restart.removed", "resume record removed: "+reason, map[string]any{"reason": reason})
 		}
-		encoded, err := json.Marshal(command)
+		argv, err := json.Marshal(restart.Argv)
 		if err != nil {
 			return err
 		}
-		if had && found[0].Scope == scope && bytes.Equal(found[0].Command, encoded) {
+		if had && found[0].Scope == restart.Scope && bytes.Equal(found[0].Argv, argv) && found[0].Cwd == restart.Cwd && found[0].UID == restart.UID {
 			return nil
 		}
 		if err := tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "exec_id"}},
 			UpdateAll: true,
-		}).Create(&ExecRestartCommand{ExecID: execID, Scope: scope, Command: encoded, RegisteredAt: time.Now().UTC()}).Error; err != nil {
+		}).Create(&ExecRestartCommand{
+			ExecID: execID, Scope: restart.Scope, Argv: argv, Cwd: restart.Cwd, UID: restart.UID,
+			RegisteredAt: time.Now().UTC(),
+		}).Error; err != nil {
 			return err
 		}
-		return createExecEventTx(tx, execID, "exec.restart.registered", "restart command registered", map[string]any{"command": command, "scope": scope})
+		return createExecEventTx(tx, execID, "exec.restart.registered", "resume record "+reason, map[string]any{
+			"argv": restart.Argv, "cwd": restart.Cwd, "uid": restart.UID, "scope": restart.Scope,
+		})
 	})
 }
 
@@ -457,8 +462,10 @@ func (s *Store) LoadExecRecords(ctx context.Context) ([]execs.Exec, error) {
 		_ = json.Unmarshal(record.Command, &exec.Command)
 		_ = json.Unmarshal(record.Metadata, &exec.Metadata)
 		if restart, ok := restartByID[record.ExecID]; ok {
-			_ = json.Unmarshal(restart.Command, &exec.RestartCommand)
-			exec.RestartCommandScope = restart.Scope
+			loaded := &execs.RestartCommand{Cwd: restart.Cwd, UID: restart.UID, Scope: restart.Scope}
+			if json.Unmarshal(restart.Argv, &loaded.Argv) == nil && len(loaded.Argv) > 0 {
+				exec.Restart = loaded
+			}
 		}
 		if state, ok := byID[record.ExecID]; ok {
 			exec.Unit = state.Unit

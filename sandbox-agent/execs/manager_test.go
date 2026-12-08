@@ -448,6 +448,13 @@ func (a *recordingAudit) DeleteExecRecord(_ context.Context, id string) error {
 	delete(a.records, id)
 	return nil
 }
+func (a *recordingAudit) SetExecRestartCommand(_ context.Context, id string, restart *RestartCommand, _ string) error {
+	if record, ok := a.records[id]; ok {
+		record.Restart = restart.Clone()
+		a.records[id] = record
+	}
+	return nil
+}
 func (a *recordingAudit) LoadExecRecords(context.Context) ([]Exec, error) {
 	out := make([]Exec, 0, len(a.records))
 	for _, e := range a.records {

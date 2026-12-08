@@ -550,6 +550,10 @@ func (a *observingAudit) DeleteExecRecord(_ context.Context, id string) error {
 	return nil
 }
 
+func (a *observingAudit) SetExecRestartCommand(context.Context, string, *RestartCommand, string) error {
+	return nil
+}
+
 func (a *observingAudit) LoadExecRecords(context.Context) ([]Exec, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

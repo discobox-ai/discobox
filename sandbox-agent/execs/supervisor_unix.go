@@ -133,10 +133,14 @@ func killProcess(pid int) error {
 // start: its identity — what the kernel says about when it started, exactly,
 // which is how a pid is told apart from a later process that reused the
 // number — and whether it has exited and waits only to be reaped, which no
-// signal can end.
+// signal can end. parent and terminal, its parent's pid and its controlling
+// terminal's device (zero for none), are what a terminal checks an OSC 7577
+// report's pid against (resume.go).
 type processInfo struct {
 	identity string
 	exited   bool
+	parent   int
+	terminal int64
 }
 
 // processIdentity is the identity of the live process pid.

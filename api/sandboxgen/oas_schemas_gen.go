@@ -6717,12 +6717,17 @@ type SandboxExec struct {
 	Pid OptInt64 `json:"pid"`
 	// Whether this is the sandbox's primary harness terminal.
 	Primary OptBool `json:"primary"`
-	// The command the program in this terminal registered as the one that
-	// restarts it (OSC 7577). When the terminal is started again it runs this,
-	// exactly as registered, in place of the harness's resume command. Absent
-	// while none is registered under the harness the discobox runs now.
-	RestartCommand []string    `json:"restartCommand"`
-	StartedAt      OptDateTime `json:"startedAt"`
+	// The argv the program in this terminal reported as what resumes it, over
+	// OSC 7577 (the Program Resume Protocol). When the terminal is started
+	// again it executes this, each argument exactly as reported and never
+	// through the shell, in restartCwd, in place of the harness's resume
+	// command. Absent while none is reported under the harness the discobox
+	// runs now, and once a start has used it.
+	RestartCommand []string `json:"restartCommand"`
+	// The directory restartCommand runs in, as its program reported it.
+	// Absent when it named none, and with restartCommand.
+	RestartCwd OptString   `json:"restartCwd"`
+	StartedAt  OptDateTime `json:"startedAt"`
 	// Harness terminal mode only: the command typed into the shell (command
 	// above) once it starts, as if the caller had typed it themselves. This is
 	// what is actually running in the foreground, and what gives it real job
@@ -6816,6 +6821,11 @@ func (s *SandboxExec) GetPrimary() OptBool {
 // GetRestartCommand returns the value of RestartCommand.
 func (s *SandboxExec) GetRestartCommand() []string {
 	return s.RestartCommand
+}
+
+// GetRestartCwd returns the value of RestartCwd.
+func (s *SandboxExec) GetRestartCwd() OptString {
+	return s.RestartCwd
 }
 
 // GetStartedAt returns the value of StartedAt.
@@ -6926,6 +6936,11 @@ func (s *SandboxExec) SetPrimary(val OptBool) {
 // SetRestartCommand sets the value of RestartCommand.
 func (s *SandboxExec) SetRestartCommand(val []string) {
 	s.RestartCommand = val
+}
+
+// SetRestartCwd sets the value of RestartCwd.
+func (s *SandboxExec) SetRestartCwd(val OptString) {
+	s.RestartCwd = val
 }
 
 // SetStartedAt sets the value of StartedAt.

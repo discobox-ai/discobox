@@ -162,9 +162,12 @@ lags it by the 15s poll). `d cp` scripts into `/tmp`.
   controlling terminal, and dash stays their parent. Trace one by swapping
   the installed hook for `#!/bin/sh\nexec sh -x <orig> 2>>/tmp/log` (`exec`,
   so the process tree is unchanged); a wrapper that pipes adds a level.
-  `d admin terminal ls <id>` shows the registration (`RESTART`), and the
-  exec's `.../agent/execs/<ex>/events` the `exec.restart.*` and
-  `exec.relaunched` (`registered`) events.
+  `d admin terminal ls <id>` shows the resume record (`RESTART`), and the
+  exec's `.../agent/execs/<ex>/events` the `exec.restart.registered`,
+  `exec.restart.removed` (`reason`) and `exec.relaunched` (`restartUse`)
+  events. A report signed under the wrong token is ignored without a log; a
+  rejected one logs `OSC 7577 report rejected` in the shim's journal
+  (`journalctl -u 'discobox-exec-*'` in the box) with its reason.
 - A box made before the dev server picked up a rebuilt bundle keeps the old
   one across `stop`/`start`: `d admin box upgrade <id>` re-pins it. Before a
   run, check the box has your build (`d exec <id> -- grep -c <new string>

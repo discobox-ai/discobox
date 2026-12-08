@@ -869,6 +869,7 @@ type sandboxExecRecord struct {
 	Status           apiclientgen.SandboxExecStatus `json:"status"`
 	Command          []string                       `json:"command"`
 	RestartCommand   []string                       `json:"restartCommand"`
+	RestartCwd       *string                        `json:"restartCwd"`
 	Workdir          string                         `json:"workdir"`
 	Env              map[string]string              `json:"env"`
 	User             *sandboxExecUser               `json:"user"`
@@ -1144,6 +1145,9 @@ func (r sandboxExecRecord) model() apimodel.SandboxExec {
 	}
 	if len(r.RestartCommand) > 0 {
 		exec.SetRestartCommand(append([]string{}, r.RestartCommand...))
+	}
+	if r.RestartCwd != nil {
+		exec.SetRestartCwd(apiclientgen.NewOptString(*r.RestartCwd))
 	}
 	if r.Env != nil {
 		exec.SetEnv(apiclientgen.NewOptSandboxExecEnv(apiclientgen.SandboxExecEnv(r.Env)))

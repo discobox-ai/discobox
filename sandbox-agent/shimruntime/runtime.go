@@ -24,7 +24,6 @@ import (
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
 	"github.com/discobox-ai/discobox/pkg/execstream/host"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
-	"github.com/discobox-ai/discobox/pkg/restartcommand"
 	"github.com/discobox-ai/discobox/sandbox-agent/procio"
 )
 
@@ -58,17 +57,17 @@ type Runtime struct {
 	// sentAt is when the input route last wrote to the terminal: input a
 	// caller sent, as against everything an attach carries (NoteSent).
 	sentAt time.Time
-	// onRestart takes the OSC 7577 reports the program writes (New).
-	onRestart func(restartcommand.Report)
+	// onResume takes the OSC 7577 reports the program writes (New).
+	onResume func([]byte)
 }
 
 // New makes the runtime of one exec. onFrame takes each frame an attacher
-// sends; onRestart, which may be nil, takes each OSC 7577 report the program
-// writes, a registration or a clear, whose token is the receiver's to check
-// (ADR 26-12-04-219). onRestart is called from inside the screen emulator,
-// under the stream lock, so it must not block.
-func New(protocol string, done <-chan struct{}, onFrame func(frame.Frame) error, onRestart func(restartcommand.Report)) *Runtime {
-	r := &Runtime{protocol: protocol, onRestart: onRestart}
+// sends; onResume, which may be nil, takes the body of each OSC 7577 report
+// (Program Resume Protocol) the program writes, unchecked: checking it is the
+// receiver's, which holds the token. onResume is called from inside the
+// screen emulator, under the stream lock, so it must not block.
+func New(protocol string, done <-chan struct{}, onFrame func(frame.Frame) error, onResume func([]byte)) *Runtime {
+	r := &Runtime{protocol: protocol, onResume: onResume}
 	r.stream = host.New(host.Options{Done: done, OnFrame: onFrame})
 	return r
 }
@@ -95,7 +94,7 @@ func (r *Runtime) EnableScreen(rows, cols uint16, scrollbackLines int, tty *os.F
 	// arriving first as "not supported" must see this one first. The pump
 	// below drains the pipe, as it must for the emulator's answers.
 	screen.answer = func(reply []byte) { screen.emu.SendText(string(reply)) }
-	screen.restart = r.onRestart
+	screen.resume = r.onResume
 	r.screen = screen
 	r.tty = tty
 	r.mu.Unlock()

@@ -61,12 +61,14 @@ These apply to every harness; a harness's own pitfalls are in its
   the digest it recorded), and a change to it must keep that rule.
   Claude Code also needs `scopes` beside a file-read token, or it answers
   "Not logged in".
-- A harness that registers its session as the terminal's restart command
-  (OSC 7577) does it once a prompt was sent, not when the session starts: a
-  registration replaces `--resume '<prompt>'`, and a terminal stopped before
-  its first prompt reached the session would lose the box's prompt. Its
-  launcher's flag falls back to `--resume` with no prompt when the session has
-  nothing saved (ADR 26-12-04-219; `claude-code/restart.sh`).
+- Discobox reports a session over OSC 7577, the Program Resume Protocol, for
+  Claude Code alone, from its `SessionStart` hook; any other harness's CLI
+  emits the protocol itself or is not resumed by session. A report replaces
+  `--resume '<prompt>'`, so the argv it names must carry the prompt a session
+  started on and send it when the session has nothing saved, never continue
+  another session in its place (ADR 26-12-04-219;
+  `claude-code/restart.sh`), and the hook signs it with the token from the
+  launcher's file, never from claude's environment.
 - A hook that writes to the terminal does not write to `/dev/tty`: a vendor
   CLI may start its hooks in a session of their own (Claude Code does), with
   no controlling terminal, and the write fails without a word. Write to the

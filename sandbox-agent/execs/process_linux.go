@@ -51,8 +51,9 @@ func inspectProcess(pid int) (processInfo, error) {
 		return processInfo{}, errors.New("malformed /proc stat")
 	}
 	fields := strings.Fields(string(stat[end+1:]))
-	// fields[0] is the state (field 3 of stat(5)); fields[19] is starttime
-	// (field 22), in clock ticks since boot.
+	// fields[0] is the state (field 3 of stat(5)), fields[1] ppid (field
+	// 4), fields[4] tty_nr (field 7), and fields[19] starttime (field 22), in
+	// clock ticks since boot.
 	if len(fields) < 20 {
 		return processInfo{}, errors.New("malformed /proc stat")
 	}
@@ -60,8 +61,18 @@ func inspectProcess(pid int) (processInfo, error) {
 	if err != nil {
 		return processInfo{}, err
 	}
+	parent, err := strconv.Atoi(fields[1])
+	if err != nil {
+		return processInfo{}, errors.New("malformed /proc stat")
+	}
+	terminal, err := strconv.ParseInt(fields[4], 10, 64)
+	if err != nil {
+		return processInfo{}, errors.New("malformed /proc stat")
+	}
 	return processInfo{
 		identity: boot + ":" + fields[19],
 		exited:   fields[0] == "Z" || fields[0] == "X",
+		parent:   parent,
+		terminal: terminal,
 	}, nil
 }

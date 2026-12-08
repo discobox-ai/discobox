@@ -1497,7 +1497,9 @@ config's apply, and the sandbox's own bindings keep winning per variable.
 The pending target has an indexed `PendingHarnessConfigID` foreign key, so it
 cannot be deleted while reservation or promotion is outstanding. Terminal
 inventory and cached status sessions compose only the new `currentHarnessId`
-from the selected config, leaving historical fields and timestamps as posted.
+from the selected config, and drop a terminal's `restartCommand` and
+`restartCwd`, which the switch makes not resume; historical fields and
+timestamps stay as posted.
 The original initial prompt is cleared when selecting another harness.
 
 ### A start across a pending upgrade

@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/discobox-ai/discobox/pkg/restartcommand"
+	"github.com/discobox-ai/discobox/pkg/programresume"
 )
 
 // openPTY opens a pseudo-terminal pair, the master to read what the hook
@@ -60,28 +60,41 @@ const (
 	underNoLauncher    = `unset DISCOBOX_CLAUDE_CODE_PID; sh -c 'sh restart.sh; exit $?'; exit $?`
 )
 
-// runRestartHook runs restart.sh under claude's shell, as Claude Code runs a
-// hook, with input on its stdin and token the one the terminal gave it. state
-// is its TMPDIR, where it remembers what it registered. It returns what
-// reached the terminal.
-func runRestartHook(t *testing.T, input, token, state string) []byte {
-	t.Helper()
-	return runHook(t, underClaudesShell, input, token, state)
+// hookRun is what one run of a hook tree reached the terminal with.
+type hookRun struct {
+	out []byte
+	// claude is the pid of the process playing claude, and dir its directory.
+	claude int
+	dir    string
 }
 
-// runHook runs tree, one of the shapes above, and returns what reached the
-// terminal of the process playing claude.
-func runHook(t *testing.T, tree, input, token, state string) []byte {
+// runHook runs tree, one of the shapes above, with input on the hook's stdin
+// and token in the file the launcher keeps it in (none for ""), and returns
+// what reached the terminal of the process playing claude.
+func runHook(t *testing.T, tree, input, token string) hookRun {
 	t.Helper()
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skipf("no node to read the hook input with: %v", err)
 	}
 	master, slave := openPTY(t)
-	cmd := exec.CommandContext(t.Context(), "sh", "-c", tree)
+	dir := t.TempDir()
+	script, err := filepath.Abs("restart.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", strings.ReplaceAll(tree, "restart.sh", script)) //nolint:gosec // G204: the hook under test, at its path in this checkout.
+	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(input)
 	cmd.Stdout = slave
 	cmd.Stderr = slave
-	cmd.Env = append(os.Environ(), restartcommand.TokenEnv+"="+token, "TMPDIR="+state)
+	cmd.Env = os.Environ()
+	if token != "" {
+		file := filepath.Join(t.TempDir(), "token")
+		if err := os.WriteFile(file, []byte(token), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cmd.Env = append(cmd.Env, "DISCOBOX_CLAUDE_CODE_RESUME_TOKEN_FILE="+file)
+	}
 	// A session of its own and no controlling terminal: /dev/tty is nothing
 	// the hook can write to, as under Claude Code.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -99,102 +112,142 @@ func runHook(t *testing.T, tree, input, token, state string) []byte {
 			break
 		}
 	}
-	return out.Bytes()
+	return hookRun{out: out.Bytes(), claude: cmd.Process.Pid, dir: dir}
 }
 
-// The hook registers the session a prompt was sent in, as the launcher's own
-// `--resume-session`, over OSC 7577 on claude's terminal with the terminal's
-// token, and writes nothing again until the session changes.
-func TestRestartHookRegistersTheSession(t *testing.T) {
-	state, prompts := t.TempDir(), t.TempDir()
-	other := "99999999-0000-0000-0000-000000000000"
-	for name, session := range map[string]string{"1": sessionID, "2": sessionID, "3": other} {
-		input := fmt.Sprintf(`{"session_id":%q,"hook_event_name":"UserPromptSubmit"}`, session)
-		if err := os.WriteFile(filepath.Join(prompts, name), []byte(input), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// Three prompts to one claude: two in a session, then one in another.
-	t.Setenv("PROMPTS", prompts)
-	threePrompts := `export DISCOBOX_CLAUDE_CODE_PID=$$; for n in 1 2 3; do sh -c 'sh restart.sh < "$PROMPTS/$1"; exit $?' _ $n; done; exit $?`
-	out := runHook(t, threePrompts, "", "t0k", state)
-	var registered [][]string
+// reports checks every OSC 7577 report in out under token, as a terminal
+// does, and returns those it accepts.
+func reports(t *testing.T, out []byte, token string) []programresume.Report {
+	t.Helper()
+	var accepted []programresume.Report
 	for rest := out; ; {
 		start := bytes.Index(rest, []byte("\x1b]7577;"))
 		if start < 0 {
-			break
+			return accepted
 		}
 		end := bytes.Index(rest[start:], []byte("\x1b\\"))
 		if end < 0 {
 			t.Fatalf("terminal got %q, an unterminated report", out)
 		}
-		report, ok := restartcommand.Parse(rest[start+2 : start+end])
-		if !ok || report.Token != "t0k" {
-			t.Fatalf("terminal got %q, want reports with the terminal's token", out)
+		report, verdict, err := programresume.Check(rest[start+2:start+end], token, time.Now())
+		if verdict != programresume.Accepted {
+			t.Fatalf("terminal got %q, which it does not accept (%v): %v", rest[start:start+end], verdict, err)
 		}
-		registered = append(registered, report.Command)
+		accepted = append(accepted, report)
 		rest = rest[start+end:]
 	}
+}
+
+// The hook reports the session that started, as the launcher's own
+// `--resume-session` in claude's directory, under claude's pid, over OSC 7577
+// on claude's terminal, signed with the terminal's token as the protocol
+// says, and each time a session starts.
+func TestRestartHookReportsTheSession(t *testing.T) {
+	sessions := t.TempDir()
+	other := "99999999-0000-0000-0000-000000000000"
+	for name, session := range map[string]string{"1": sessionID, "2": other} {
+		input := fmt.Sprintf(`{"session_id":%q,"hook_event_name":"SessionStart","source":"startup"}`, session)
+		if err := os.WriteFile(filepath.Join(sessions, name), []byte(input), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Two sessions in one claude: it started, then `/clear` began another.
+	t.Setenv("SESSIONS", sessions)
+	twoSessions := `export DISCOBOX_CLAUDE_CODE_PID=$$; for n in 1 2; do sh -c 'sh restart.sh < "$SESSIONS/$1"; exit $?' _ $n; done; exit $?`
+	run := runHook(t, twoSessions, "", "dummy-token-replace-me")
+	got := reports(t, run.out, "dummy-token-replace-me")
 	want := [][]string{
 		{"discobox-harness-run", "--resume-session", sessionID},
 		{"discobox-harness-run", "--resume-session", other},
 	}
-	if !slices.EqualFunc(registered, want, slices.Equal) {
-		t.Fatalf("registered %q, want %q: each session once, as it is prompted", registered, want)
+	if !slices.EqualFunc(got, want, func(r programresume.Report, argv []string) bool { return slices.Equal(r.Argv, argv) }) {
+		t.Fatalf("reported %+v, want %q", got, want)
 	}
-	// A later run (the box restarted, and the pid came round again) has its
-	// own token, and registers even the session the earlier run last did.
-	input := fmt.Sprintf(`{"session_id":%q}`, other)
-	if later := runRestartHook(t, input, "n3xt", state); !bytes.Contains(later, []byte("\x1b]7577;")) {
-		t.Fatalf("the same session in a later run wrote %q, want it registered", later)
-	}
-	names, err := os.ReadDir(state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range names {
-		if strings.Contains(name.Name(), "t0k") || strings.Contains(name.Name(), "n3xt") {
-			t.Fatalf("state file %q names the run's token, which is its secret", name.Name())
+	for _, report := range got {
+		if report.PID != run.claude || report.Cwd != run.dir || report.Clear {
+			t.Fatalf("report %+v, want claude's pid %d and directory %q", report, run.claude, run.dir)
 		}
+	}
+	// What the terminal does not hold the token of, it ignores.
+	if _, verdict, _ := programresume.Check(bytes.TrimPrefix(run.out[bytes.Index(run.out, []byte("\x1b]")):], []byte("\x1b]")), "another-token-of-22-chars", time.Now()); verdict != programresume.Ignored {
+		t.Fatalf("a report checked under another token is %v, want it ignored", verdict)
 	}
 }
 
-// A hook command claude's shell execs has claude as its parent, and registers
+// A session claude started on the box's prompt reports the prompt after its
+// id, whole, so a terminal stopped before it was saved still sends it; a
+// session begun by `/clear` or resumed does not. A report that cannot carry
+// the prompt, too long for the terminal or with a control character the
+// protocol refuses, is not made.
+func TestRestartHookReportsThePromptItStartedOn(t *testing.T) {
+	const token = "dummy-token-replace-me" //nolint:gosec // G101: the spec's test token.
+	prompt := "fix the tests: all of them --now  "
+	for _, tc := range []struct {
+		name, source, prompt string
+		want                 []string
+	}{
+		{"startup", "startup", prompt, []string{"discobox-harness-run", "--resume-session", sessionID, prompt}},
+		{"startup with no prompt", "startup", "", []string{"discobox-harness-run", "--resume-session", sessionID}},
+		{"clear", "clear", prompt, []string{"discobox-harness-run", "--resume-session", sessionID}},
+		{"resume", "resume", prompt, []string{"discobox-harness-run", "--resume-session", sessionID}},
+		{"too long", "startup", strings.Repeat("x", programresume.MaxSequence), nil},
+		{"a newline", "startup", "fix the tests\nall of them", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DISCOBOX_CLAUDE_CODE_PROMPT", tc.prompt)
+			input := fmt.Sprintf(`{"session_id":%q,"source":%q}`, sessionID, tc.source)
+			got := reports(t, runHook(t, underClaudesShell, input, token).out, token)
+			if tc.want == nil {
+				if len(got) != 0 {
+					t.Fatalf("reported %+v, want nothing", got)
+				}
+				return
+			}
+			if len(got) != 1 || !slices.Equal(got[0].Argv, tc.want) {
+				t.Fatalf("reported %+v, want argv %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A hook command claude's shell execs has claude as its parent, and reports
 // all the same.
-func TestRestartHookRegistersUnderClaudeItself(t *testing.T) {
+func TestRestartHookReportsUnderClaudeItself(t *testing.T) {
 	input := fmt.Sprintf(`{"session_id":%q}`, sessionID)
-	if out := runHook(t, underClaude, input, "t0k", t.TempDir()); !bytes.Contains(out, []byte("\x1b]7577;")) {
-		t.Fatalf("terminal got %q, want an OSC 7577 report", out)
+	run := runHook(t, underClaude, input, "dummy-token-replace-me")
+	if got := reports(t, run.out, "dummy-token-replace-me"); len(got) != 1 {
+		t.Fatalf("terminal got %q, want one report", run.out)
 	}
 }
 
 // A claude that something under the launcher's claude started (a `claude -p`
 // one of its tools runs) inherits the launcher's variables, and its hooks run
-// one shell further down: they register nothing.
+// one shell further down: they report nothing.
 func TestRestartHookIgnoresANestedClaude(t *testing.T) {
 	input := fmt.Sprintf(`{"session_id":%q}`, sessionID)
-	if out := runHook(t, underANestedClaude, input, "t0k", t.TempDir()); bytes.Contains(out, []byte("7577")) {
-		t.Fatalf("terminal got %q, want nothing registered", out)
+	if run := runHook(t, underANestedClaude, input, "dummy-token-replace-me"); bytes.Contains(run.out, []byte("7577")) {
+		t.Fatalf("terminal got %q, want nothing reported", run.out)
 	}
 }
 
-// The hook registers nothing for a claude the launcher did not start, nor for
-// input that names no session it can use.
-func TestRestartHookRegistersOnlyTheLaunchersSession(t *testing.T) {
+// The hook reports nothing for a claude the launcher did not start, without
+// the token, nor for input that names no session it can use.
+func TestRestartHookReportsOnlyTheLaunchersSession(t *testing.T) {
 	valid := fmt.Sprintf(`{"session_id":%q}`, sessionID)
+	const token = "dummy-token-replace-me" //nolint:gosec // G101: the spec's test token.
 	for _, tc := range []struct {
 		name, tree, input, token string
 	}{
-		{"another claude", underAnotherClaude, valid, "t0k"},
-		{"no launcher", underNoLauncher, valid, "t0k"},
+		{"another claude", underAnotherClaude, valid, token},
+		{"no launcher", underNoLauncher, valid, token},
 		{"no token", underClaudesShell, valid, ""},
-		{"no session", underClaudesShell, `{"hook_event_name":"UserPromptSubmit"}`, "t0k"},
-		{"a session id that is a path", underClaudesShell, `{"session_id":"../x"}`, "t0k"},
-		{"no JSON", underClaudesShell, `not json`, "t0k"},
+		{"no session", underClaudesShell, `{"hook_event_name":"SessionStart"}`, token},
+		{"a session id that is a path", underClaudesShell, `{"session_id":"../x"}`, token},
+		{"no JSON", underClaudesShell, `not json`, token},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if out := runHook(t, tc.tree, tc.input, tc.token, t.TempDir()); bytes.Contains(out, []byte("7577")) {
-				t.Fatalf("terminal got %q, want nothing registered", out)
+			if run := runHook(t, tc.tree, tc.input, tc.token); bytes.Contains(run.out, []byte("7577")) {
+				t.Fatalf("terminal got %q, want nothing reported", run.out)
 			}
 		})
 	}

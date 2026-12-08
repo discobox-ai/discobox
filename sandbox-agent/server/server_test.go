@@ -657,6 +657,10 @@ func (sandboxAgentNoopAudit) SaveExecRecord(context.Context, execs.Exec) error {
 	return nil
 }
 
+func (sandboxAgentNoopAudit) SetExecRestartCommand(context.Context, string, *execs.RestartCommand, string) error {
+	return nil
+}
+
 func (sandboxAgentNoopAudit) LoadExecRecords(context.Context) ([]execs.Exec, error) {
 	return nil, nil
 }

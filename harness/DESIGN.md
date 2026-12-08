@@ -251,13 +251,15 @@ coding harnesses; shell carries no capture implementation.
   layers add feature directories side by side and delete nothing.
 - **The harness command is a convention.** The image installs its agent as
   `/usr/local/bin/discobox-harness-run` (`harness.RunCommand`) and the runtime
-  types `discobox-harness-run [--resume]`, with nothing after it
-, except that a terminal
-  started again types, in place of `--resume`, the command its program
-  registered over OSC 7577 under the harness it still runs
+  types `discobox-harness-run [--resume], with nothing after it`, except that a terminal
+  started again resumes, in place of `--resume`, the argv its program
+  reported over OSC 7577, the Program Resume Protocol, under the harness it
+  still runs
   ([ADR 26-12-04-219](../docs/adr/26-12-04-219-a-program-registers-its-restart-command-over-osc-7577.md)).
-  What that command is belongs to the harness that registers it, not to the
-  convention: Claude Code's launcher alone takes `--resume-session <id>`
+  What that argv is belongs to the program that reports it, not to the
+  convention: discobox reports for Claude Code alone, whose launcher takes
+  `--resume-session <id>`; another CLI resumes by session when it emits the
+  protocol itself
   ([`claude-code/DESIGN.md`](claude-code/DESIGN.md)). `runCommand` and
   `relaunchCommand` in a manifest are *overrides*, and nothing Discobox ships
   sets one. The convention is resolved at registration

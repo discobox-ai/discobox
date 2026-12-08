@@ -563,6 +563,10 @@ func (a *contractAudit) SaveExecRecord(_ context.Context, exec Exec) error {
 	return nil
 }
 
+func (a *contractAudit) SetExecRestartCommand(context.Context, string, *RestartCommand, string) error {
+	return nil
+}
+
 func (a *contractAudit) LoadExecRecords(context.Context) ([]Exec, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

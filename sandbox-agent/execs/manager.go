@@ -124,22 +124,17 @@ type Exec struct {
 	// in place of ScreenChangedAt. Absent for a program that reported nothing
 	// it still stands by, for pipe execs, and once the shim is gone.
 	ProgramStatus *programstatus.Status `json:"programStatus,omitempty"`
-	// RestartCommand is what the program in the exec last registered over OSC
-	// 7577 as the command that restarts it (ADR 26-12-04-219): the shim
-	// stores it as it arrives, and it is read back from the durable store
-	// with the exec's metadata. It is the exec's, not the run's, so it
-	// outlives the program, the run and a reboot, until it is replaced,
-	// cleared, or the exec is deleted. A terminal that revives types it in
-	// place of its harness's relaunch command.
-	RestartCommand []string `json:"restartCommand,omitempty"`
-	// RestartCommandScope is the RestartScope of the run that registered
-	// RestartCommand. A terminal uses a registration only for a run of the same
-	// scope, so one made under a harness the sandbox no longer runs is not
-	// typed into the one it runs now. Read with RestartCommand.
-	RestartCommandScope string `json:"restartCommandScope,omitempty"`
+	// Restart is the resume record a program in the exec last reported over
+	// OSC 7577, the Program Resume Protocol (ADR 26-12-04-219): the shim
+	// checks and stores it as it arrives, and it is read back from the
+	// durable store with the exec's metadata. It is the exec's, not the
+	// run's, so it outlives the program's run and a reboot, until it is
+	// replaced, cleared, consumed by a revive, or the exec is deleted. Nil
+	// when there is none.
+	Restart *RestartCommand `json:"restart,omitempty"`
 	// RestartScope is this run's: the opaque scope its program's OSC 7577
-	// registrations are stored under (CreateRequest.RestartScope). It is the
-	// run's, so the runtime file carries it to the shim.
+	// reports are stored under (CreateRequest.RestartScope). It is the run's,
+	// so the runtime file carries it to the shim.
 	RestartScope string `json:"restartScope,omitempty"`
 	// LastAccessedAt is the last time a client acted on this exec — attached,
 	// typed, or is attached right now — reported live by the shim like
@@ -259,16 +254,49 @@ type ExecEventRecorder interface {
 	RecordExecEvent(context.Context, string, string, string, map[string]any) error
 }
 
-// RestartCommandRecorder durably keeps the command an exec's program
-// registered over OSC 7577 (ADR 26-12-04-219), replacing the last; an empty
-// command clears it. The shim, which hears the registration, writes it through
-// its own connection to the sandbox's database, like the transcript.
+// RestartCommand is one exec's resume record: the argv and working directory
+// a program reported over OSC 7577 (ADR 26-12-04-219), and what the terminal
+// knew of the run that reported it.
+type RestartCommand struct {
+	// Argv is the program's argv, each element exactly as reported. A resume
+	// executes it as it is; no part of it is ever made into shell text.
+	Argv []string `json:"argv"`
+	// Cwd is the absolute directory to resume in; empty when the report named
+	// none, which resumes where the terminal starts.
+	Cwd string `json:"cwd,omitempty"`
+	// UID is the user the reporting run ran as. A resume runs as the same
+	// user or not at all.
+	UID int64 `json:"uid"`
+	// Scope is the RestartScope of the reporting run. A terminal resumes only
+	// a run of the same scope, so a record made under a harness the sandbox
+	// no longer runs is not run under the one it runs now.
+	Scope string `json:"scope,omitempty"`
+}
+
+// Clone copies r, nil for nil.
+func (r *RestartCommand) Clone() *RestartCommand {
+	if r == nil {
+		return nil
+	}
+	out := *r
+	out.Argv = append([]string(nil), r.Argv...)
+	return &out
+}
+
+// RestartCommandRecorder durably keeps an exec's resume record, replacing the
+// last; a nil record removes it. reason says why, for the exec's audit trail:
+// a record is registered, cleared by its program, dropped when its owner
+// exits or reports what the protocol rejects, or consumed by a revive. The
+// shim, which hears reports, writes through its own connection to the
+// sandbox's database, like the transcript; the agent, which consumes a record
+// when it revives the terminal, through its own.
 type RestartCommandRecorder interface {
-	SetExecRestartCommand(ctx context.Context, execID, scope string, command []string) error
+	SetExecRestartCommand(ctx context.Context, execID string, restart *RestartCommand, reason string) error
 }
 
 type AuditRecorder interface {
 	ExecEventRecorder
+	RestartCommandRecorder
 	ObserveExec(context.Context, Exec) error
 	// SaveExecRecord persists an exec's immutable identity/metadata once at
 	// create; LoadExecRecords reads it back (joined with latest status). Together
@@ -1024,10 +1052,13 @@ type RelaunchRequest struct {
 	Env            map[string]string
 	User           *User
 	StartupCommand []string
-	// Registered says StartupCommand is the restart command the exec's
-	// program registered (ADR 26-12-04-219), for the relaunch's event to
-	// say which it ran.
-	Registered bool
+	// Restart is the exec's resume record the caller found, nil for none, and
+	// RestartUse what it did with it: resumed it in StartupCommand, or
+	// discarded it, and why. Relaunch consumes the record from the store
+	// before the run starts, so a resume that fails is not tried again, and
+	// a resumed program reports anew (ADR 26-12-04-219).
+	Restart    *RestartCommand
+	RestartUse string
 	// RestartScope is the new run's, as CreateRequest.RestartScope.
 	RestartScope string
 	Rows         uint16
@@ -1085,15 +1116,29 @@ func (m *Manager) Relaunch(ctx context.Context, req RelaunchRequest) (Exec, erro
 	current.ScreenChangedAt = nil
 	current.ProgramStatus = nil
 	current.LastAccessedAt = nil
+	if req.Restart != nil {
+		if m.audit == nil {
+			return Exec{}, errors.New("relaunch consumes a resume record with no store to consume it from")
+		}
+		if err := m.audit.SetExecRestartCommand(ctx, exec.ID, nil, req.RestartUse); err != nil {
+			return Exec{}, fmt.Errorf("consume exec %s resume record: %w", exec.ID, err)
+		}
+		current.Restart = nil
+	}
 	if err := m.writeRecord(ctx, current); err != nil {
 		return Exec{}, err
 	}
-	_ = m.recordEvent(ctx, current, "exec.relaunched", "relaunched", map[string]any{
+	details := map[string]any{
 		"unit":           current.Unit,
 		"command":        current.Command,
 		"startupCommand": current.StartupCommand,
-		"registered":     req.Registered,
-	})
+	}
+	if req.Restart != nil {
+		details["restartArgv"] = req.Restart.Argv
+		details["restartCwd"] = req.Restart.Cwd
+		details["restartUse"] = req.RestartUse
+	}
+	_ = m.recordEvent(ctx, current, "exec.relaunched", "relaunched", details)
 	result, err := m.units.Start(ctx, StartRequest{
 		ID:             current.ID,
 		Unit:           current.Unit,
@@ -1841,14 +1886,13 @@ func (m *Manager) loadRecords(ctx context.Context) map[string]Exec {
 
 // hydrateFromRecord restores what only an exec's durable record holds: its
 // metadata, when a shim runtime write dropped it (the record is immutable, so
-// it is safe to treat as authoritative), and its registered restart command,
-// which the runtime file never carries.
+// it is safe to treat as authoritative), and its resume record, which the
+// runtime file never carries.
 func hydrateFromRecord(exec, record Exec) Exec {
 	if len(exec.Metadata) == 0 && len(record.Metadata) > 0 {
 		exec.Metadata = cloneMap(record.Metadata)
 	}
-	exec.RestartCommand = append([]string(nil), record.RestartCommand...)
-	exec.RestartCommandScope = record.RestartCommandScope
+	exec.Restart = record.Restart.Clone()
 	return exec
 }
 
@@ -1892,9 +1936,8 @@ func runtimeFileState(exec Exec) Exec {
 	exec.ProgramStatus = nil
 	exec.LastAccessedAt = nil
 	// Not live, but not the run's either: the store holds it, and a copy here
-	// would go stale at the next registration.
-	exec.RestartCommand = nil
-	exec.RestartCommandScope = ""
+	// would go stale at the next report.
+	exec.Restart = nil
 	return exec
 }
 
@@ -1965,7 +2008,7 @@ func cloneExec(in Exec) Exec {
 	out.StartupCommand = append([]string{}, in.StartupCommand...)
 	out.Env = cloneMap(in.Env)
 	out.Metadata = cloneMap(in.Metadata)
-	out.RestartCommand = append([]string(nil), in.RestartCommand...)
+	out.Restart = in.Restart.Clone()
 	out.SocketPath = in.SocketPath
 	out.User = in.User.Clone()
 	return out

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -18,7 +19,7 @@ func restartEvents(ctx context.Context, t *testing.T, st *Store, execID string) 
 	}
 	var types []string
 	for _, event := range events {
-		if event.Type == "exec.restart.registered" || event.Type == "exec.restart.cleared" {
+		if event.Type == "exec.restart.registered" || event.Type == "exec.restart.removed" {
 			types = append(types, event.Type)
 		}
 	}
@@ -27,7 +28,7 @@ func restartEvents(ctx context.Context, t *testing.T, st *Store, execID string) 
 	return types
 }
 
-func loadRestart(ctx context.Context, t *testing.T, st *Store, execID string) []string {
+func loadRestart(ctx context.Context, t *testing.T, st *Store, execID string) *execs.RestartCommand {
 	t.Helper()
 	records, err := st.LoadExecRecords(ctx)
 	if err != nil {
@@ -35,15 +36,15 @@ func loadRestart(ctx context.Context, t *testing.T, st *Store, execID string) []
 	}
 	for _, record := range records {
 		if record.ID == execID {
-			return record.RestartCommand
+			return record.Restart
 		}
 	}
 	t.Fatalf("exec %s has no record", execID)
 	return nil
 }
 
-// A registration is the exec's: it replaces the last, a repeat records
-// nothing, a clear removes it, and it outlives the store being closed and
+// A resume record is the exec's: it replaces the last, a repeat records
+// nothing, a removal removes it, and it outlives the store being closed and
 // opened again, which is what an agent or box restart does to it.
 func TestExecRestartCommandIsKeptAcrossReopen(t *testing.T) {
 	ctx := context.Background()
@@ -57,46 +58,43 @@ func TestExecRestartCommandIsKeptAcrossReopen(t *testing.T) {
 		t.Fatalf("save record: %v", err)
 	}
 	if got := loadRestart(ctx, t, st, "ex_1"); got != nil {
-		t.Fatalf("restart command before any registration = %q, want none", got)
+		t.Fatalf("resume record before any report = %+v, want none", got)
 	}
-	first := []string{"discobox-harness-run", "--resume-session", "one"}
-	second := []string{"discobox-harness-run", "--resume-session", "two"}
-	for _, command := range [][]string{first, first, second} {
-		if err := st.SetExecRestartCommand(ctx, "ex_1", "claude-code", command); err != nil {
-			t.Fatalf("set restart command: %v", err)
+	first := &execs.RestartCommand{Argv: []string{"discobox-harness-run", "--resume-session", "one"}, Cwd: "/workspace", UID: 1000, Scope: "claude-code"}
+	second := first.Clone()
+	second.Argv[2] = "two"
+	for _, restart := range []*execs.RestartCommand{first, first, second} {
+		if err := st.SetExecRestartCommand(ctx, "ex_1", restart, "registered"); err != nil {
+			t.Fatalf("set resume record: %v", err)
 		}
 	}
-	if got := loadRestart(ctx, t, st, "ex_1"); !slices.Equal(got, second) {
-		t.Fatalf("restart command = %q, want the newest %q", got, second)
+	if got := loadRestart(ctx, t, st, "ex_1"); !reflect.DeepEqual(got, second) {
+		t.Fatalf("resume record = %+v, want the newest %+v", got, second)
 	}
 	if err := st.Close(); err != nil {
 		t.Fatalf("close store: %v", err)
 	}
 
 	st = openStore(ctx, t, dbPath)
-	if got := loadRestart(ctx, t, st, "ex_1"); !slices.Equal(got, second) {
-		t.Fatalf("restart command after reopen = %q, want %q", got, second)
+	if got := loadRestart(ctx, t, st, "ex_1"); !reflect.DeepEqual(got, second) {
+		t.Fatalf("resume record after reopen = %+v, want %+v", got, second)
 	}
-	records, err := st.LoadExecRecords(ctx)
-	if err != nil || len(records) != 1 || records[0].RestartCommandScope != "claude-code" {
-		t.Fatalf("records = %+v, %v; want the registration's scope kept", records, err)
+	if err := st.SetExecRestartCommand(ctx, "ex_1", nil, "resumed"); err != nil {
+		t.Fatalf("remove resume record: %v", err)
 	}
-	if err := st.SetExecRestartCommand(ctx, "ex_1", "claude-code", nil); err != nil {
-		t.Fatalf("clear restart command: %v", err)
-	}
-	if err := st.SetExecRestartCommand(ctx, "ex_1", "claude-code", nil); err != nil {
-		t.Fatalf("clear restart command again: %v", err)
+	if err := st.SetExecRestartCommand(ctx, "ex_1", nil, "owner exited"); err != nil {
+		t.Fatalf("remove resume record again: %v", err)
 	}
 	if got := loadRestart(ctx, t, st, "ex_1"); got != nil {
-		t.Fatalf("restart command after clear = %q, want none", got)
+		t.Fatalf("resume record after removal = %+v, want none", got)
 	}
-	want := []string{"exec.restart.cleared", "exec.restart.registered", "exec.restart.registered"}
+	want := []string{"exec.restart.registered", "exec.restart.registered", "exec.restart.removed"}
 	if got := restartEvents(ctx, t, st, "ex_1"); !slices.Equal(got, want) {
 		t.Fatalf("restart events = %q, want %q", got, want)
 	}
 }
 
-// Deleting an exec deletes its registration, so an exec created later under
+// Deleting an exec deletes its resume record, so an exec created later under
 // the same id does not inherit it.
 func TestDeleteExecRecordDeletesRestartCommand(t *testing.T) {
 	ctx := context.Background()
@@ -105,8 +103,8 @@ func TestDeleteExecRecordDeletesRestartCommand(t *testing.T) {
 	if err := st.SaveExecRecord(ctx, exec); err != nil {
 		t.Fatalf("save record: %v", err)
 	}
-	if err := st.SetExecRestartCommand(ctx, "ex_1", "claude-code", []string{"claude", "--resume", "x"}); err != nil {
-		t.Fatalf("set restart command: %v", err)
+	if err := st.SetExecRestartCommand(ctx, "ex_1", &execs.RestartCommand{Argv: []string{"claude", "--resume", "x"}, UID: 1000}, "registered"); err != nil {
+		t.Fatalf("set resume record: %v", err)
 	}
 	if err := st.DeleteExecRecord(ctx, "ex_1"); err != nil {
 		t.Fatalf("delete record: %v", err)
@@ -115,6 +113,6 @@ func TestDeleteExecRecordDeletesRestartCommand(t *testing.T) {
 		t.Fatalf("save record again: %v", err)
 	}
 	if got := loadRestart(ctx, t, st, "ex_1"); got != nil {
-		t.Fatalf("recreated exec's restart command = %q, want none", got)
+		t.Fatalf("recreated exec's resume record = %+v, want none", got)
 	}
 }

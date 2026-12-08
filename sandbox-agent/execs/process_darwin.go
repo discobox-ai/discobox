@@ -38,8 +38,15 @@ func inspectProcess(pid int) (processInfo, error) {
 		return processInfo{}, unix.ESRCH
 	}
 	start := proc.Proc.P_starttime
+	// A process with no controlling terminal has NODEV, -1.
+	terminal := int64(proc.Eproc.Tdev)
+	if terminal < 0 {
+		terminal = 0
+	}
 	return processInfo{
 		identity: fmt.Sprintf("%d.%06d", start.Sec, start.Usec),
 		exited:   proc.Proc.P_stat == sZomb,
+		parent:   int(proc.Eproc.Ppid),
+		terminal: terminal,
 	}, nil
 }

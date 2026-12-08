@@ -318,8 +318,8 @@ func (a *App) writeSandboxTerminals(cmd *cobra.Command, terminals []apimodel.San
 		if len(terminal.StartupCommand) > 0 {
 			command = terminal.StartupCommand
 		}
-		// What the program registered as its restart (OSC 7577), which a
-		// start of this terminal runs in place of the harness's resume. Every
+		// The argv the program reported as what resumes it (OSC 7577), which
+		// a start of this terminal runs in place of the harness's resume. Every
 		// cell is the box's answer, its IDs included, so escaped.
 		restart := "-"
 		if len(terminal.RestartCommand) > 0 {

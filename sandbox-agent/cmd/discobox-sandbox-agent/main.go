@@ -52,7 +52,9 @@ import (
 // discobox-access is not one: it is a client of a portable protocol and stays
 // its own binary (access/DESIGN.md).
 var personalities = map[string]func(args []string) int{
-	"discobox-primary-run":  primaryrun.Run,
+	"discobox-primary-run": primaryrun.Run,
+	// What a revived terminal's shell runs to resume its program.
+	"discobox-resume":       runResume,
 	"discobox-hook-publish": runHookPublish,
 	"discobox-ca-anchor":    runCAAnchor,
 	"discobox-power":        runPower,

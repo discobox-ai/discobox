@@ -8,10 +8,10 @@ import (
 // terminal's posted observation, preserving its historical harnessId and fields
 // unknown to this server. A plain exec has no harnessId and remains unchanged.
 //
-// The one posted field dropped is restartCommand when the harness the record
-// was posted under is not the selected one: the agent showed it only because
-// it was registered under the harness then running, and the next start, under
-// the selected harness, will not type it.
+// The posted fields dropped are restartCommand and restartCwd when the harness
+// the record was posted under is not the selected one: the agent showed them
+// only because they were reported under the harness then running, and the
+// next start, under the selected harness, will not resume them.
 func CurrentTerminalHarness(record json.RawMessage, harnessID string) (json.RawMessage, error) {
 	if harnessID == "" {
 		return record, nil
@@ -38,6 +38,7 @@ func CurrentTerminalHarness(record json.RawMessage, harnessID string) (json.RawM
 		}
 		if postedID != harnessID {
 			delete(fields, "restartCommand")
+			delete(fields, "restartCwd")
 		}
 	}
 	encoded, err := json.Marshal(harnessID)

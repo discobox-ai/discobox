@@ -62,24 +62,27 @@ process.exit(found ? 0 : 1);
 ' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" "${1-}"
 }
 
-# `--resume-session <id>` is the restart command this harness registers over
-# OSC 7577 (ADR 26-12-04-219; claude-code-restart, the UserPromptSubmit
-# hook, sends it once a prompt was sent in the session), which the runtime
-# types in place of `--resume` when the terminal is started again. It resumes
-# that session when it has a conversation. One whose prompt was never saved
-# (claude stopped as it was sent) has none, and `claude --resume` fails on it,
-# so it then does what `--resume` does with no prompt.
+# `--resume-session <id> [<prompt>]` is the argv this harness reports over
+# OSC 7577 as what resumes it (ADR 26-12-04-219; claude-code-restart, the
+# SessionStart hook, reports it as each session starts), which the terminal
+# runs in place of `--resume` when it is started again. It resumes
+# that session when it has a conversation. One with none yet (claude stopped
+# before a message was saved) makes `claude --resume` fail, so it then starts
+# fresh, with the prompt the report carries: a session claude started with
+# the box's prompt reports that prompt, which it has not been sent while there
+# is no conversation. It never continues the directory's newest conversation
+# instead, which may be another terminal's.
 resume=
 launch=${1-}
 session=${2-}
+reportedPrompt=${3-}
+prompt=
 set --
 if [ "$launch" = "--resume-session" ]; then
+	prompt=$reportedPrompt
 	if [ -n "$session" ] && has_conversation "$session"; then
 		resume=1
 		set -- --resume "$session"
-	elif has_conversation; then
-		resume=1
-		set -- --continue
 	fi
 elif [ "$launch" = "--resume" ]; then
 	if has_conversation; then
@@ -87,17 +90,17 @@ elif [ "$launch" = "--resume" ]; then
 		set -- --continue
 	fi
 fi
+unset DISCOBOX_CLAUDE_CODE_PROMPT
 if [ -z "$resume" ]; then
-	# `claude` takes its prompt as a single positional. The prompt is text, so
-	# it follows `--`: without it a prompt that starts with a dash ("--verbose
-	# does nothing") is parsed as an unknown option and Claude Code exits
-	# before it starts (issue #1802).
-	prompt=
-	if [ -n "${DISCOBOX_PROMPT_FILE-}" ]; then
+	# A reported resume carries its own prompt. Ordinary launches read the
+	# agent's prompt file; the shell passes only the launch flag.
+	if [ "$launch" != "--resume-session" ] && [ -n "${DISCOBOX_PROMPT_FILE-}" ]; then
 		prompt=$(discobox-harness-prompt --message)
 	fi
 	if [ -n "$prompt" ]; then
 		set -- -- "$prompt"
+		DISCOBOX_CLAUDE_CODE_PROMPT=$prompt
+		export DISCOBOX_CLAUDE_CODE_PROMPT
 	fi
 fi
 
@@ -144,9 +147,19 @@ if [ -d "$SOURCE_DATA" ]; then
 fi
 
 /usr/local/libexec/discobox/claude-code-capture init
-# The claude this execs keeps this pid. The UserPromptSubmit hook registers a
-# restart only for the claude the launcher started, never one started inside
-# it (a `claude -p` its tools run), which inherits the variable, not the pid.
+# The claude this execs keeps this pid. The SessionStart hook reports only for
+# the claude the launcher started, never one started inside it (a `claude -p`
+# its tools run), which inherits the variable, not the pid.
 DISCOBOX_CLAUDE_CODE_PID=$$
 export DISCOBOX_CLAUDE_CODE_PID
+# The terminal's OSC 7577 token goes to the hook in a file only this user can
+# read, not in claude's environment, where every command claude runs, and so
+# everything those print into the conversation, would carry it. The protocol
+# asks a program to keep the token from the programs it starts.
+if [ -n "${OSC7577_TOKEN-}" ] &&
+	DISCOBOX_CLAUDE_CODE_RESUME_TOKEN_FILE=$(mktemp "${TMPDIR:-/tmp}/discobox-claude-code-resume.XXXXXXXX") &&
+	printf '%s' "$OSC7577_TOKEN" >"$DISCOBOX_CLAUDE_CODE_RESUME_TOKEN_FILE"; then
+	export DISCOBOX_CLAUDE_CODE_RESUME_TOKEN_FILE
+fi
+unset OSC7577_TOKEN
 exec claude "$@"

@@ -21,13 +21,27 @@
 - **A terminal sequence that makes the sandbox act later is authenticated by
   its run's secret.** Everything a terminal prints reaches the shim's
   emulator, a file shown with `cat` or a fetched page included, so a sequence
-  honoured on its bytes alone lets that text decide. OSC 7577 carries the run's
-  `DISCOBOX_RESTART_TOKEN`, which only processes the terminal started know
-  (ADR 26-12-04-219). OSC 7501, by contrast, is honoured on its bytes, so
+  honoured on its bytes alone lets that text decide. An OSC 7577 report is
+  signed with the run's `OSC7577_TOKEN`, which only processes the terminal
+  started know, and names a pid on the terminal (ADR 26-12-04-219). OSC 7501, by contrast, is honoured on its bytes, so
   printed text can set a status the idle stop reads; its effect is limited
   to stopping the box or keeping it up. A new
   sequence that stores something a later run acts on, or runs something,
   takes the same token.
+- **Look for a published protocol before claiming an escape sequence.** An
+  OSC number another terminal already speaks is a protocol programs emit
+  for every terminal; discobox implements it as written, never a format of
+  its own under the same number. Search before claiming one (OSC 7577 was
+  first given a format of discobox's own, then replaced by the published
+  spec).
+- **A resumed argv is never shell text.** `discobox-resume` executes it
+  as reported; nothing builds a command line from any element of it.
+- **A closing terminal keeps its resume record, on every path.** Its own
+  process may already be gone, so no report can be checked against it then:
+  while it ends, every report but the live owner's is ignored, never a reason
+  to remove the record, and only the owner may still replace or clear it
+  (`execs/resume_unix.go`, `handle` and `watch`). A rule about closing holds
+  in each place that removes a record, not only the watcher.
 
 ## The DNS stub's firewall
 
