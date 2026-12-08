@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"time"
@@ -38,7 +39,9 @@ func (o LaunchOptions) lockTimeout() time.Duration {
 // acquireLaunchLock takes the exclusive launch lock at opts.lockPath(), waiting
 // for whoever holds it until ctx ends or opts.lockTimeout() passes. While it
 // waits, OnProgress names the holder; the error it gives up with names the
-// lock, the holder and what to do about it.
+// lock, the holder and what to do about it. A lock directory this user cannot
+// write, or a lock file it cannot open, fails at once, naming which, its owner
+// and how to give it back (unwritableLockError); it is never repaired here.
 //
 // The wait polls a non-blocking lock rather than sitting in a blocking one: a
 // blocking flock or LockFileEx cannot be canceled, so a holder stuck partway
@@ -58,6 +61,9 @@ func acquireLaunchLock(ctx context.Context, opts LaunchOptions) (*filelock.Lock,
 		lock, err := filelock.TryAcquire(path)
 		if err == nil {
 			return lock, nil
+		}
+		if errors.Is(err, fs.ErrPermission) {
+			return nil, unwritableLockError(path, err)
 		}
 		if !errors.Is(err, filelock.ErrBusy) {
 			return nil, err

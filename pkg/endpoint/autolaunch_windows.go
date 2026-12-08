@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"path/filepath"
 	"syscall"
 
 	"golang.org/x/sys/windows"
@@ -32,6 +33,14 @@ func endProcessHint(pid int) string {
 
 func unknownLockHolderHint(string) string {
 	return "end any other discobox process in Task Manager if it is stuck"
+}
+
+// unwritableLockError is the launch lock's failure to open its file at path
+// for lack of permission, naming the lock and its directory rather than giving
+// a bare "access is denied". Windows has no uid to name; their security
+// settings are what to check.
+func unwritableLockError(path string, err error) error {
+	return fmt.Errorf("the server startup lock %s, or its directory %s, is not writable by this user; check who owns it in its Properties > Security and give this user write access, then try again: %w", path, filepath.Dir(path), err)
 }
 
 // setDetachedProcess cuts the launched server loose from the console that
