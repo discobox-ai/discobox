@@ -150,16 +150,15 @@ func TestTheLikeliestSecretIsOfferedFirst(t *testing.T) {
 	for _, option := range m.dialog.form.rows[0].choices {
 		order = append(order, option.key)
 	}
-	if strings.Join(order, ",") != "sec_gh,sec_loose" {
+	if strings.Join(order, ",") != "sec_gh,sec_loose,sec_openai" {
 		t.Fatalf("order = %v, want those that can answer first, the one named github first among them", order)
 	}
 }
 
-// A saved secret named what the request asks for, left off the picker because
-// its routes do not cover the request, is still named on the card with why:
-// otherwise the card offers only some other secret, as if that were the one
-// asked for, and nothing says where the asked-for one went.
-func TestTheAskedForSecretLeftOffThePickerIsExplained(t *testing.T) {
+// The secret named what the request asks for, with routes that do not cover
+// it, is on the picker and picked: the card says why it is not accepted, and
+// the others are a step away.
+func TestTheAskedForSecretThatCannotAnswerSaysWhy(t *testing.T) {
 	t.Parallel()
 	ds := newFakeSource(testSandboxes()...)
 	req := waitingRequest()
@@ -167,6 +166,7 @@ func TestTheAskedForSecretLeftOffThePickerIsExplained(t *testing.T) {
 	ds.requests = []CredentialRequest{req}
 	ds.projectSecrets = []Secret{
 		{ID: "sec_license", Name: "obot-license", Type: "bearer", Routes: []secretroute.Route{{Hosts: []string{"*"}}}},
+		{ID: "sec_openai", Name: "openai", Type: "bearer", Routes: []secretroute.Route{{Hosts: []string{"api.openai.com"}}}},
 		{ID: "sec_gh", Name: "github", Type: "bearer", Routes: []secretroute.Route{{Hosts: []string{"api.github.com"}}}},
 	}
 	m := newTestModel(t, ds)
@@ -176,22 +176,52 @@ func TestTheAskedForSecretLeftOffThePickerIsExplained(t *testing.T) {
 	for _, option := range m.dialog.form.rows[0].choices {
 		offered = append(offered, option.label)
 	}
-	if slices.Contains(offered, "github") {
-		t.Fatalf("picker offers %v, with a secret that does not cover the request", offered)
+	if got := strings.Join(offered, ","); got != "github ✗,obot-license,openai ✗" {
+		t.Fatalf("picker = %q, want every secret, the asked-for one first and the other unusable one last", got)
 	}
-	body := dialogText(m)
-	// The unrelated secret on the picker can be approved, so denying is not
-	// said to be the only other way.
-	if !strings.Contains(body, "choose another") || !strings.Contains(body, "“github” is not offered") || !strings.Contains(body, "beyond “github”") {
-		t.Fatalf("picker offers %v and the card says nothing of the saved “github” it asked for:\n%s", offered, body)
+	check := func(picked string, accepts bool, why string) {
+		t.Helper()
+		if got := m.dialog.form.chosen("credential"); got != picked {
+			t.Fatalf("picked = %q, want %q", got, picked)
+		}
+		body := dialogText(m)
+		if got := m.dialog.formActions[0].enabled; got != accepts {
+			t.Errorf("%s: Accept enabled = %v, want %v:\n%s", picked, got, accepts, body)
+		}
+		if why == "" && strings.Contains(body, "is not accepted") {
+			t.Errorf("%s: card refuses it:\n%s", picked, body)
+		}
+		if !strings.Contains(body, why) {
+			t.Errorf("%s: card does not say %q:\n%s", picked, why, body)
+		}
 	}
+	// A card longer than its window is read to its end before its pickers
+	// move.
+	next := func() {
+		t.Helper()
+		readRequestEnd(t, m, "pgdown")
+		send(t, m, keyPress("right"))
+	}
+	check("sec_gh", false, "why “github” is not accepted")
+	// A wider scope still previews where the refused secret may be sent.
+	m.dialog.form.choose("use-scope", "anywhere")
+	_, anywhere, _ := strings.Cut(dialogText(m), "may be sent")
+	if !strings.Contains(anywhere, "api.github.com") {
+		t.Errorf("no routes under the anywhere scope:\n%s", dialogText(m))
+	}
+	m.dialog.form.choose("use-scope", "routes")
+	next()
+	check("sec_license", true, "")
+	next()
+	check("sec_openai", false, "why “openai” is not accepted")
 }
 
-// What the card says of a left-off secret follows what keeps it off: it names
-// only what the secret lacks, and offers only what would change that.
-func TestWhyTheAskedForSecretIsLeftOff(t *testing.T) {
+// What the card says of a picked secret that cannot answer follows what keeps
+// it from answering.
+func TestWhyAPickedSecretIsNotAccepted(t *testing.T) {
 	t.Parallel()
 	hosts := func(h ...string) []secretroute.Route { return []secretroute.Route{{Hosts: h}} }
+	held := []HeldGrant{{BindingID: "sbd_base", SecretID: "sec_other", SecretName: "other token", From: BindingProject}, {BindingID: "sbd_add", SecretID: "sec_other", SecretName: "other token", From: BindingSandbox, Adds: true}}
 	for _, tc := range []struct {
 		name          string
 		secret        Secret
@@ -205,7 +235,7 @@ func TestWhyTheAskedForSecretIsLeftOff(t *testing.T) {
 		{
 			name:      "its routes",
 			secret:    Secret{Routes: hosts("api.github.com")},
-			want:      []string{"“github” is not offered", "secrets screen (F4)", "only if every discobox holding it", "deny the request, or enter a new credential", "beyond “github”"},
+			want:      []string{"is not accepted", "secrets screen (F4)", "only if every discobox holding it", "beyond “github”"},
 			without:   []string{"harness"},
 			notBeyond: "api.github.com",
 		},
@@ -217,37 +247,30 @@ func TestWhyTheAskedForSecretIsLeftOff(t *testing.T) {
 			notBeyond: "/user",
 		},
 		{
-			name:    "its routes, with no exact host for a new one",
-			secret:  Secret{Routes: hosts("api.github.com")},
-			asked:   hosts("*.github.com"),
-			want:    []string{"“github” is not offered", "otherwise deny the request."},
-			without: []string{"enter a new credential"},
-		},
-		{
 			name:    "a harness's route limits",
 			secret:  Secret{Routes: hosts("*"), RouteConstraints: [][]secretroute.Route{hosts("api.github.com")}},
-			want:    []string{"“github” is not offered", "harness's route limits", "beyond “github”"},
+			want:    []string{"is not accepted", "harness's route limits", "beyond “github”"},
 			without: []string{"F4"},
 		},
 		{
 			name:    "the variable's holder",
 			secret:  Secret{Routes: hosts("*")},
-			held:    []HeldGrant{{BindingID: "sbd_base", SecretID: "sec_other", SecretName: "other token", From: BindingProject}, {BindingID: "sbd_add", SecretID: "sec_other", SecretName: "other token", From: BindingSandbox, Adds: true}},
-			want:    []string{"“github” is not offered", "$GH_TOKEN is held by “other token”"},
-			without: []string{"F4", "enter a new credential", "beyond"},
+			held:    held,
+			want:    []string{"is not accepted", "$GH_TOKEN is held by “other token”", "so only “other token” can answer"},
+			without: []string{"F4", "beyond"},
 		},
 		{
 			name:    "a holder that cannot answer either",
 			secret:  Secret{Routes: hosts("*")},
 			holder:  &Secret{ID: "sec_other", Name: "other token", Type: "bearer", Routes: hosts("api.github.com")},
-			held:    []HeldGrant{{BindingID: "sbd_base", SecretID: "sec_other", SecretName: "other token", From: BindingProject}, {BindingID: "sbd_add", SecretID: "sec_other", SecretName: "other token", From: BindingSandbox, Adds: true}},
-			want:    []string{"no saved credential can answer", "beyond “other token”"},
-			without: []string{"so only", "enter a new credential"},
+			held:    held,
+			want:    []string{"so no saved credential can"},
+			without: []string{"so only"},
 		},
 		{
-			name:    "nothing, so it is offered",
+			name:    "nothing, so it is accepted",
 			secret:  Secret{Routes: hosts("*")},
-			without: []string{"not offered", "beyond"},
+			without: []string{"is not accepted", "beyond"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -267,7 +290,7 @@ func TestWhyTheAskedForSecretIsLeftOff(t *testing.T) {
 			ds.heldGrants = tc.held
 			m := newTestModel(t, ds)
 
-			send(t, m, keyPress("tab"), keyPress(credentialsKey))
+			openApproval(t, m, "sec_gh")
 			// The sentences wrap at the card's width.
 			body := strings.Join(strings.Fields(strings.ReplaceAll(dialogText(m), "│", " ")), " ")
 			for _, want := range tc.want {
@@ -292,10 +315,10 @@ func TestWhyTheAskedForSecretIsLeftOff(t *testing.T) {
 }
 
 // F4 shows the header's server, so a request from another names it.
-func TestALeftOffSecretOnAnotherServerNamesIt(t *testing.T) {
+func TestARefusedSecretOnAnotherServerNamesIt(t *testing.T) {
 	t.Parallel()
 	req := CredentialRequest{Use: &RequestPart{Routes: []secretroute.Route{{Hosts: []string{"github.com"}}}}}
-	why := uncoveredSections(Secret{Name: "github"}, req, "beta", false, true)[0].lines[0].text
+	why := uncoveredSections(Secret{Name: "github"}, req, "beta")[0].lines[0].text
 	if !strings.Contains(why, "server “beta”'s secrets screen") {
 		t.Errorf("why = %q, want the request's server named", why)
 	}

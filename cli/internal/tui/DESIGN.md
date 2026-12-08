@@ -609,18 +609,21 @@ flowchart LR
   P -->|Back to decisions| C
 ```
 
-- **Credential and lifetime.** The credential picker lists compatible saved
-  credentials. Each route list must cover the request (`uncovered`,
-  `secretroute.ProveContained`). When the saved credential named what was
-  asked for is left off, the card says so first, above the routes: what is
-  asked beyond it (`uncoveredSections`), or which credential the variable is
-  held by, and whether that one can answer (`heldElsewhereSections`).
+- **Credential and lifetime.** The credential picker lists every saved
+  credential, and accepts one only when each of its route lists covers the
+  request (`uncovered`, `secretroute.ProveContained`) and the variable can
+  take it. The rest are marked `✗`: picking one disables Accept and says why
+  first, above the routes: what is asked beyond it (`uncoveredSections`), or
+  which credential the variable is held by (`heldElsewhereSections`).
   Widening it on F4 (on the request's server) is left to the person, and not
-  offered when a harness's route constraints are in the way. A variable
-  delivered by the box's own binding lists its current credential first, even if the console can only
-  name it from the held grant; another one rebinds it (below). Lifetime
-  defaults to the requested duration or one hour. Presets and Custom edit it in place. A lifetime above the
-  selected credential's limit disables Accept and explains the limit.
+  offered when a harness's route constraints are in the way. The one named
+  what was asked for leads, usable or not; other unusable ones come last, and
+  with neither a usable one nor that name the picker opens on none. A current
+  credential the console can only name from the held grant is listed first.
+  Over a variable the box's own binding delivers, another one rebinds it
+  (below). Lifetime defaults to the requested duration or one hour. Presets
+  and Custom edit it in place. A lifetime above the selected credential's
+  limit disables Accept and explains the limit.
 - **The gh login.** A request whose every host is GitHub's
   (`asksOnlyGitHub`: `github.com`, `api.github.com`, no pattern) also offers
   a "gh login" row beside "New credential", when `DataSource.GitHubLogin`

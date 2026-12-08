@@ -532,10 +532,10 @@
   sends neither scope nor override routes. A scope wider than the request
   requires a deliberate selection, and requested roles only describe the
   original ask.
-- **A picker that leaves off what was asked for says so.** The approval
-  card drops saved credentials that cannot answer; silent about the one the
-  request names, it offered only an unrelated `*`-routed secret, preselected,
-  as if that were the answer.
+- **The approval card lists every saved credential and explains the one it
+  will not accept; it never drops one.** Filtered out, the secret the request
+  named vanished without a word, leaving an unrelated `*`-routed one
+  preselected as if it were the answer.
 - **A consent card never advises raising a credential's ceiling to fit a
   request.** The routes are the asking box's, and a secret's own routes bound
   every box holding it: say what is asked beyond them, and leave widening to
@@ -543,9 +543,9 @@
 - **A card points back to a choice only when that choice can be taken.**
   The new-credential card's notice of a taken name (`takenNameNotice`)
   offers the secret holding it only when `cannotAnswer` passes it, the test
-  the approval card's credential picker lists by. A person is often on that
-  card because that very secret cannot answer, and "go back and choose it"
-  sent them looking for a credential the picker does not offer.
+  the approval card accepts a credential by. A person is often on that card
+  because that very secret cannot answer, and "go back and choose it" sent
+  them after a credential they could not use.
 - **An add/replace line names the scope `bindingplan` replaces, never just
   the asked variable** (`useMode`, `delegateMode`). A use part's replacement
   is the box's whole use of the credential, in every variable

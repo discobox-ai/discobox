@@ -140,16 +140,17 @@ func ghRoute(paths ...string) secretroute.Route {
 	return secretroute.Route{Hosts: []string{"api.github.com"}, Methods: []string{"GET"}, Paths: paths}
 }
 
-// Only credentials that cover the request can be selected.
-func TestApprovalListsCompatibleCredentials(t *testing.T) {
+// Every credential can be selected, and only one that covers the request can
+// be accepted.
+func TestApprovalAcceptsOnlyCompatibleCredentials(t *testing.T) {
 	t.Parallel()
 	m, ds := sourceWithRequest(t)
 	ds.projectSecrets = append(ds.projectSecrets, Secret{ID: "sec_none", Name: "unrouted"})
 	openApproval(t, m, "sec_gh")
 	for _, id := range []string{"sec_openai", "sec_none"} {
-		m.dialog.form.choose("credential", id)
-		if got := m.dialog.form.chosen("credential"); got != "sec_gh" {
-			t.Fatalf("incompatible credential %q selected", got)
+		selectApprovalCredential(t, m, id)
+		if dialogText(m); m.dialog.formActions[0].enabled {
+			t.Fatalf("incompatible credential %q can be accepted", id)
 		}
 	}
 }
@@ -670,7 +671,7 @@ func TestAnotherSecretRebindsAVariableTheBoxHolds(t *testing.T) {
 
 // A variable a harness config's binding delivers, with the box's own
 // addition stacked on it, holds no binding of the box's to rebind from: no
-// other secret is offered, as the server would refuse it.
+// other secret is accepted, as the server would refuse it.
 func TestAnInheritedVariableWithAnOwnAdditionOffersNoRebind(t *testing.T) {
 	t.Parallel()
 	m, ds := sourceWithRequest(t)
@@ -679,10 +680,9 @@ func TestAnInheritedVariableWithAnOwnAdditionOffersNoRebind(t *testing.T) {
 		{BindingID: "sbd_added", SecretID: "sec_gh", SecretName: "GitHub token", From: BindingSandbox, Adds: true},
 	}
 	ds.projectSecrets = append(ds.projectSecrets, Secret{ID: "sec_gh2", Name: "team github", Routes: []secretroute.Route{{Hosts: []string{"api.github.com"}}}})
-	openApproval(t, m, "sec_gh")
-	m.dialog.form.choose("credential", "sec_gh2")
-	if m.dialog.form.chosen("credential") != "sec_gh" {
-		t.Fatal("another credential was offered over an inherited variable with the box's own addition")
+	openApproval(t, m, "sec_gh2")
+	if dialogText(m); m.dialog.formActions[0].enabled {
+		t.Fatal("another credential can be accepted over an inherited variable with the box's own addition")
 	}
 }
 
@@ -802,9 +802,9 @@ func TestANewCredentialNamedApartSaysSo(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		host    string
-		want    string
-		offered bool
+		host     string
+		want     string
+		accepted bool
 	}{
 		{"example.com", "“github” cannot answer this request: its routes do not cover it.", false},
 		{"api.github.com", "Esc goes back to choose “github” instead.", true},
@@ -826,14 +826,15 @@ func TestANewCredentialNamedApartSaysSo(t *testing.T) {
 		if len(ds.createdSecrets) != 0 {
 			t.Fatalf("%s: created = %v, want nothing stored yet", tc.host, ds.createdSecrets)
 		}
-		// What the notice says of going back is what the approval card offers.
+		// What the notice says of going back is what the approval card accepts.
 		send(t, m, keyPress("esc"))
 		if !onRequestCard(m) {
 			t.Fatalf("%s: dialog = %s, want the approval card back", tc.host, describe(m.dialog))
 		}
-		offered := slices.ContainsFunc(m.dialog.form.rows[0].choices, func(c choice) bool { return c.key == "sec_old" })
-		if offered != tc.offered {
-			t.Fatalf("%s: credential picker offers “github” = %v, want %v", tc.host, offered, tc.offered)
+		selectApprovalCredential(t, m, "sec_old")
+		dialogText(m)
+		if accepted := m.dialog.formActions[0].enabled; accepted != tc.accepted {
+			t.Fatalf("%s: “github” can be accepted = %v, want %v", tc.host, accepted, tc.accepted)
 		}
 	}
 }
