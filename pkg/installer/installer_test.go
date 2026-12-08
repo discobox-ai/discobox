@@ -542,6 +542,73 @@ func TestShellInstallsWithGroupWritableUmask(t *testing.T) {
 	}
 }
 
+// Under umask 0002 (private user groups, the Ubuntu and Debian default) any
+// program that made ~/.local/share or ~/.local/bin first left it
+// group-writable. The install must still go through when that group is the
+// user's own, and the script must still refuse a directory another account
+// can write to (the CLI's own refusal is internal/cliinstall's to test).
+func TestShellInstallsUnderExistingGroupWritableDataDir(t *testing.T) {
+	requireShell(t)
+	if os.Geteuid() == 0 {
+		t.Skip("the default user install requires a non-root user")
+	}
+	const tag = "v1.2.1-main.42.gbbbbbbb"
+	s := newServer(t, ladder)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	local := filepath.Join(home, ".local")
+	bin := filepath.Join(local, "bin")
+	for _, dir := range []string{local, filepath.Join(local, "share"), bin} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		//nolint:gosec // The group-writable mode is what is under test.
+		if err := os.Chmod(dir, 0o775); err != nil {
+			t.Fatal(err)
+		}
+	}
+	install := func() (string, error) {
+		t.Helper()
+		//nolint:gosec // Runs the test-stamped installer with a shell-local umask.
+		cmd := exec.CommandContext(t.Context(), "sh", "-c", `umask 0002; exec sh "$1"`, "sh", s.script(t, tag, ShellName))
+		cmd.Env = append(append(clean(), s.env()...), "HOME="+home, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+
+	// On a host whose primary group is shared, such as macOS's staff, or a
+	// filesystem whose ACLs ls may not show, the install must stop instead.
+	out, err := install()
+	if !ownGroupWrite(t, home) {
+		if err == nil || !strings.Contains(out, "is writable by another account") {
+			t.Fatalf("install under a ~/.local writable by a shared group: %v\n%s", err, out)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatalf("install under a group-writable ~/.local/share: %v\n%s", err, out)
+	}
+	if got := installedVersion(t, filepath.Join(local, "share", "discobox", "bin")); got != tag {
+		t.Fatalf("installed %q, want %q", got, tag)
+	}
+	if got := installedVersion(t, bin); got != tag {
+		t.Fatalf("installed %q in the group-writable ~/.local/bin, want %q", got, tag)
+	}
+
+	//nolint:gosec // The world-writable mode is what is under test.
+	if err := os.Chmod(local, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := install(); err == nil || !strings.Contains(out, local+" is writable by another account") {
+		t.Fatalf("install under a world-writable ~/.local: %v\n%s", err, out)
+	}
+	if err := os.Chmod(local, 0o775); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestShellChannelsAndVersions(t *testing.T) {
 	requireShell(t)
 	s := newServer(t, ladder)
