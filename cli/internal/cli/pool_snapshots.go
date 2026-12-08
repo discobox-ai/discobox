@@ -256,3 +256,21 @@ func heldSnapshot(pool apimodel.Pool, key string) (apimodel.PoolSnapshot, bool) 
 	}
 	return apimodel.PoolSnapshot{}, false
 }
+
+// heldWarmImage is the warm image pool lists under key, if it lists one.
+func heldWarmImage(pool apimodel.Pool, key string) (apimodel.PoolWarmSnapshot, bool) {
+	_, snapshots := poolSnapshotsSummary(pool)
+	if snapshots == nil {
+		return apimodel.PoolWarmSnapshot{}, false
+	}
+	warm, ok := snapshots.Warm.Get()
+	if !ok {
+		return apimodel.PoolWarmSnapshot{}, false
+	}
+	for _, held := range warm.Held {
+		if held.Key == key {
+			return held, true
+		}
+	}
+	return apimodel.PoolWarmSnapshot{}, false
+}
