@@ -233,8 +233,8 @@ func sandboxGitColumn(sandbox apimodel.Sandbox) string {
 	if !ok {
 		return "-"
 	}
-	branch := strings.TrimSpace(checkout.RefName.Or(""))
-	commit := shortCommit(strings.TrimSpace(checkout.Commit.Or("")))
+	branch := terminalSafe(strings.TrimSpace(checkout.RefName.Or("")))
+	commit := shortCommit(terminalSafe(strings.TrimSpace(checkout.Commit.Or(""))))
 	if branch == "" && commit == "" {
 		return "-"
 	}
