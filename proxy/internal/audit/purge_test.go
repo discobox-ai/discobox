@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 	"time"
 )
@@ -242,5 +243,84 @@ func TestHandoverPurgeOutlivesARestartAndOnlyAHandoverRecordsOne(t *testing.T) {
 	}
 	if repurged, err := restarted.FinishHandover(context.Background()); err != nil || repurged != 0 {
 		t.Errorf("a second FinishHandover() = %d, %v; want nothing left to run", repurged, err)
+	}
+}
+
+// holdWriter stalls the recorder's writer at its next database statement by
+// taking the write pool's one connection, until the returned release runs: a
+// writer slower than any caller's deadline, without racing a clock.
+func holdWriter(t *testing.T, recorder *Recorder) func() {
+	t.Helper()
+	sqlDB, err := recorder.db.DB()
+	if err != nil {
+		t.Fatalf("DB() error = %v", err)
+	}
+	conn, err := sqlDB.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("Conn() error = %v", err)
+	}
+	var once sync.Once
+	release := func() { once.Do(func() { _ = conn.Close() }) }
+	t.Cleanup(release)
+	return release
+}
+
+// A purge waits behind every event queued before it, and a writer slower than
+// the caller's deadline means the caller gives up before its turn comes. The
+// purge must still be carried out when the writer reaches it: the caller only
+// retries, and a retry queued behind the same backlog would give up the same
+// way, so a box's deletion would never be confirmed.
+func TestPurgeClientTheCallerGaveUpOnStillRuns(t *testing.T) {
+	recorder, _ := openSweptRecorder(t)
+	release := holdWriter(t, recorder)
+	recorder.RecordHTTP(HTTPEvent{Time: time.Now().UTC(), ClientID: "sbx_gone", Method: http.MethodGet, Host: "example.com"})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := recorder.PurgeClient(ctx, "sbx_gone"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("PurgeClient() behind a held writer error = %v, want the caller's deadline", err)
+	}
+	release()
+	drainRecorder(t, recorder)
+
+	var gone int64
+	recorder.db.Model(&HTTPExchange{}).Where("client_id = ?", "sbx_gone").Count(&gone)
+	if gone != 0 {
+		t.Errorf("rows of the purged client once the writer reached its purge = %d, want 0", gone)
+	}
+}
+
+// The retry that confirms a purge the writer has already run answers without
+// waiting its turn, rather than queuing behind a backlog it would give up on
+// again. It is still queued: a row of the client's dropped from a full queue
+// never reaches the writer, and the spool it named is the queued purge's to
+// remove.
+func TestPurgeClientRepeatedAfterItRanAnswersBehindAHeldWriter(t *testing.T) {
+	recorder, dir := openSweptRecorder(t)
+	recorder.RecordHTTP(HTTPEvent{Time: time.Now().UTC(), ClientID: "sbx_gone", Method: http.MethodGet, Host: "example.com"})
+	if _, err := recorder.PurgeClient(context.Background(), "sbx_gone"); err != nil {
+		t.Fatalf("PurgeClient() error = %v", err)
+	}
+	// The spool of an exchange that ended after the purge and whose row was
+	// dropped from a full queue: nothing but a purge removes it now.
+	leftover := filepath.Join(dir, "bodies", "bodies", "sbx_gone", "response-late.bin")
+	writeSpool(t, leftover, time.Now())
+
+	release := holdWriter(t, recorder)
+	recorder.RecordHTTP(HTTPEvent{Time: time.Now().UTC(), ClientID: "sbx_busy", Method: http.MethodGet, Host: "example.com"})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	again, err := recorder.PurgeClient(ctx, "sbx_gone")
+	if err != nil {
+		t.Fatalf("a repeated PurgeClient() behind a held writer error = %v, want it answered at once", err)
+	}
+	if again != (PurgeResult{}) {
+		t.Errorf("a repeated PurgeClient() = %+v, want nothing reported", again)
+	}
+	release()
+	drainRecorder(t, recorder)
+
+	if _, err := os.Stat(filepath.Dir(leftover)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the purged client's late spool survived the repeated purge (stat error %v)", err)
 	}
 }

@@ -25,7 +25,9 @@ type PurgeResult struct {
 
 // purgeRequest is a purge on its way through the recorder's writer, which runs
 // it after every event queued before it, so no row of the client's written
-// before the purge was asked for is left behind it.
+// before the purge was asked for is left behind it. Once queued it runs
+// whether or not its caller still waits: ctx carries the caller's values but
+// not its cancellation.
 type purgeRequest struct {
 	ctx      context.Context
 	clientID string
@@ -54,6 +56,16 @@ type purgeOutcome struct {
 // is not there. A client with nothing recorded purges to an empty result, so a
 // repeated purge succeeds.
 //
+// A purge waits behind every event queued before it, and a writer slower than
+// the caller's deadline means the caller can give up first. The purge it
+// queued still runs when the writer reaches it. A later purge of a client
+// whose purge has run (one the writer still remembers, purgedClientMemory) is
+// queued as any is, but answered at once, empty, without waiting for its turn:
+// the writer drops every row of that client's that reaches it, and the queued
+// purge removes any spool whose row never did (an event dropped from a full
+// queue). Without both, a caller that retries until a purge is confirmed (a
+// box's deletion) would give up the same way on every attempt.
+//
 // The response cache is not touched: its entries are content-addressed and
 // shared by the pool, and the rows that referred to one are deleted with the
 // rest.
@@ -65,14 +77,27 @@ func (r *Recorder) PurgeClient(ctx context.Context, clientID string) (PurgeResul
 	if r == nil || !r.enabled {
 		return PurgeResult{}, nil
 	}
+	return r.queuePurge(ctx, clientID, true)
+}
+
+// queuePurge queues a purge of a valid client and waits for it. With
+// confirmRemembered, a purge of a client the writer remembers purging is
+// answered at once (PurgeClient); without it, the caller waits for its turn,
+// as FinishHandover must: what the draining proxy wrote of a client it runs
+// again goes only once the writer reaches that purge, and every client it
+// runs again is one the writer remembers.
+func (r *Recorder) queuePurge(ctx context.Context, clientID string, confirmRemembered bool) (PurgeResult, error) {
 	r.closeClientSpools(clientID)
 	r.clientsMu.Lock()
 	delete(r.clients, clientID)
 	r.clientsMu.Unlock()
 
-	request := purgeRequest{ctx: ctx, clientID: clientID, done: make(chan purgeOutcome, 1)}
+	request := purgeRequest{ctx: context.WithoutCancel(ctx), clientID: clientID, done: make(chan purgeOutcome, 1)}
 	if err := r.submit(ctx, request); err != nil {
 		return PurgeResult{}, err
+	}
+	if confirmRemembered && r.remembersPurge(clientID) {
+		return PurgeResult{}, nil
 	}
 	select {
 	case outcome := <-request.done:
@@ -126,6 +151,15 @@ func (r *Recorder) closeClientSpools(clientID string) {
 	}
 }
 
+// remembersPurge reports whether the writer has purged the client within
+// purgedClientMemory, and so drops every row of its that arrives.
+func (r *Recorder) remembersPurge(clientID string) bool {
+	r.purgedMu.Lock()
+	defer r.purgedMu.Unlock()
+	purgedAt, ok := r.purged[clientID]
+	return ok && time.Since(purgedAt) <= purgedClientMemory
+}
+
 // purgedClientMemory is how long the writer drops a purged client's rows.
 // What it catches is an exchange already under way when its client was purged,
 // whose row is written when it ends: after a purge its sandbox's network is
@@ -139,9 +173,6 @@ const purgedClientMemory = 24 * time.Hour
 // purge closed its spool and deleted its file, and nothing else would. Purges
 // older than purgedClientMemory are forgotten as it goes.
 func (r *Recorder) dropPurged(event any) bool {
-	if len(r.purged) == 0 {
-		return false
-	}
 	var client string
 	var files []string
 	switch e := event.(type) {
@@ -154,12 +185,14 @@ func (r *Recorder) dropPurged(event any) bool {
 	default:
 		return false
 	}
+	r.purgedMu.Lock()
 	purgedAt, ok := r.purged[client]
-	if !ok {
-		return false
-	}
-	if time.Since(purgedAt) > purgedClientMemory {
+	if ok && time.Since(purgedAt) > purgedClientMemory {
 		delete(r.purged, client)
+		ok = false
+	}
+	r.purgedMu.Unlock()
+	if !ok {
 		return false
 	}
 	for i, file := range files {
@@ -212,8 +245,16 @@ func (r *Recorder) purge(request purgeRequest) {
 	}
 	result, err := r.purgeClient(request.ctx, request.clientID)
 	if err == nil {
-		// Remembered only once it has succeeded: a failed purge is retried,
-		// and the rows it left must still be there to delete.
+		err = r.notePurgeForHandover(request.ctx, request.clientID)
+	}
+	if err == nil {
+		// Remembered only once it has succeeded, its handover record
+		// included: a failed purge is retried, and the rows it left must
+		// still be there to delete. Being remembered is also what confirms a
+		// retry without waiting for it (PurgeClient), so a purge remembered
+		// before it ran would let a retry report done a purge that never
+		// happened.
+		r.purgedMu.Lock()
 		if r.purged == nil {
 			r.purged = map[string]time.Time{}
 		}
@@ -223,7 +264,7 @@ func (r *Recorder) purge(request purgeRequest) {
 			}
 		}
 		r.purged[request.clientID] = time.Now()
-		err = r.notePurgeForHandover(request.ctx, request.clientID)
+		r.purgedMu.Unlock()
 	}
 	request.done <- purgeOutcome{result: result, err: err}
 }
@@ -287,7 +328,7 @@ func (r *Recorder) FinishHandover(ctx context.Context) (int, error) {
 	for _, client := range outcome.clients {
 		// Outside a handover the writer forgets the record once the purge
 		// has succeeded (notePurgeForHandover).
-		if _, err := r.PurgeClient(ctx, client); err != nil {
+		if _, err := r.queuePurge(ctx, client, false); err != nil {
 			errs = append(errs, fmt.Errorf("purge %s again: %w", client, err))
 			continue
 		}
@@ -340,9 +381,6 @@ func (r *Recorder) notePurgeForHandover(ctx context.Context, clientID string) er
 
 func (r *Recorder) purgeClient(ctx context.Context, clientID string) (PurgeResult, error) {
 	var result PurgeResult
-	if err := ctx.Err(); err != nil {
-		return result, err
-	}
 	db := r.db.WithContext(ctx)
 	res := db.Where("client_id = ?", clientID).Delete(&HTTPExchange{})
 	if res.Error != nil {
