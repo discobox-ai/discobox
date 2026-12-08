@@ -23,7 +23,7 @@ import (
 // server that was not asked to serve iroh should open.
 //
 // It runs before listenAll because binding the endpoint needs the identity.
-func configureIroh(ctx context.Context, dataDir string, listenEndpoints, relayURLs []string, logLevel string) (*irohd.Admission, endpoint.IrohID, *irohd.ListenerWatch, error) {
+func configureIroh(ctx context.Context, dataDir string, listenEndpoints []string, settings config.IrohSettings) (*irohd.Admission, endpoint.IrohID, *irohd.ListenerWatch, error) {
 	key, err := irohd.LoadOrCreateEndpointKey(dataDir)
 	if err != nil {
 		return nil, endpoint.IrohID{}, nil, fmt.Errorf("server identity key: %w", err)
@@ -40,7 +40,7 @@ func configureIroh(ctx context.Context, dataDir string, listenEndpoints, relayUR
 	if !config.HasIrohEndpoint(listenEndpoints) {
 		return nil, id, nil, nil
 	}
-	level, err := endpoint.ParseIrohLogLevel(logLevel)
+	level, err := endpoint.ParseIrohLogLevel(settings.LogLevel)
 	if err != nil {
 		return nil, endpoint.IrohID{}, nil, fmt.Errorf("iroh.logLevel: %w", err)
 	}
@@ -50,6 +50,10 @@ func configureIroh(ctx context.Context, dataDir string, listenEndpoints, relayUR
 	// the file `discobox admin server logs` prints.
 	if err := endpoint.SetIrohLogging(level, log.Writer()); err != nil {
 		return nil, endpoint.IrohID{}, nil, fmt.Errorf("configure iroh logging: %w", err)
+	}
+	bindAddrs, preferredBindAddrs, err := irohBindAddrs(dataDir, settings)
+	if err != nil {
+		return nil, endpoint.IrohID{}, nil, err
 	}
 	// Built here and handed its store once NewApp returns: this runs before
 	// the database exists, so the managed layer cannot be captured (ADR 0095
@@ -67,12 +71,13 @@ func configureIroh(ctx context.Context, dataDir string, listenEndpoints, relayUR
 		// carry no uptime guarantee. A deployment on its own relays has to
 		// configure its clients too: the address carries a peer ID and does
 		// not name ours (ADR 0096 §6, configuration file).
-		RelayURLs: relayURLs,
-		// The ports of the last start, so the clients that remembered them
-		// can still dial this server directly after a restart.
-		PreferredBindAddrs: irohd.LoadSockets(dataDir),
+		RelayURLs: settings.RelayURLs,
+		// Set, exactly these sockets, and a bind failure fails startup:
+		// there is no fallback to a port nobody published.
+		BindAddrs:          bindAddrs,
+		PreferredBindAddrs: preferredBindAddrs,
 		Bound: func(sockets []netip.AddrPort) {
-			if err := irohd.RememberSockets(dataDir, sockets); err != nil {
+			if err := irohd.RememberSockets(dataDir, preferredBindAddrs, sockets); err != nil {
 				log.Printf("iroh: could not remember this server's sockets for the next start: %v", err)
 			}
 		},
@@ -82,6 +87,27 @@ func configureIroh(ctx context.Context, dataDir string, listenEndpoints, relayUR
 	watch := irohd.NewListenerWatch()
 	watch.Start(ctx)
 	return admission, id, watch, nil
+}
+
+// irohBindAddrs is which sockets the endpoint binds and which it tries
+// first.
+//
+// Unset, iroh's own wildcard sockets, preferring the ports of the last start
+// so the clients that remembered them can still dial this server directly
+// after a restart. Set, exactly the configured sockets and no preference: a
+// preferred socket is tried first, so a remembered port would win over the
+// one the operator named, which is the only one anything was told to reach.
+// The configuration was validated when it loaded; it is parsed again here
+// because it keeps the addresses as the operator wrote them.
+func irohBindAddrs(dataDir string, settings config.IrohSettings) (bind, preferred []netip.AddrPort, err error) {
+	bind, err = settings.BindAddrPorts()
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(bind) > 0 {
+		return bind, nil, nil
+	}
+	return nil, irohd.LoadSockets(dataDir), nil
 }
 
 // irohFallbackURL renders a listener's address with this host's direct socket

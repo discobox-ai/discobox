@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/discobox-ai/discobox/pkg/endpoint"
+	"github.com/discobox-ai/discobox/server/internal/config"
 )
 
 // Every server has a peer ID, whatever it listens on (ADR 0117): one that
@@ -15,7 +16,7 @@ func TestConfigureIrohGivesEveryServerAPeerID(t *testing.T) {
 	dataDir := t.TempDir()
 	listen := []string{"http://127.0.0.1:0"}
 
-	admission, id, watch, err := configureIroh(t.Context(), dataDir, listen, nil, "")
+	admission, id, watch, err := configureIroh(t.Context(), dataDir, listen, config.IrohSettings{})
 	if err != nil {
 		t.Fatalf("configureIroh() error = %v", err)
 	}
@@ -29,7 +30,7 @@ func TestConfigureIrohGivesEveryServerAPeerID(t *testing.T) {
 		t.Fatalf("the identity key was not written: %v", err)
 	}
 
-	_, again, _, err := configureIroh(t.Context(), dataDir, listen, nil, "")
+	_, again, _, err := configureIroh(t.Context(), dataDir, listen, config.IrohSettings{})
 	if err != nil {
 		t.Fatalf("configureIroh() again error = %v", err)
 	}

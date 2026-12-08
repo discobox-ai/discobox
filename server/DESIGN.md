@@ -654,9 +654,20 @@ is reconnecting, which sends all of them back through the relay at once.
 - Losing a remembered port is logged, because that restart is the one every
   client pays for. Gaining a socket the last start could not bind is not.
 
-A fixed, operator-chosen port is a different feature — one an `iroh://`
-endpoint has no spelling for — and this does not provide one: it keeps the
-port the OS chose first for as long as nothing else takes it.
+A fixed, operator-chosen port is a different feature, and it replaces this
+one. `iroh.bindAddrs` (`DISCOBOX_IROH_BIND_ADDRS`) names the UDP sockets the
+endpoint binds, for a server reached on a port somebody else fixed: a
+container runtime publishes one UDP port, and neither a fresh port nor a
+remembered one is it. Set, the server passes those sockets as
+`IrohConfig.BindAddrs` and offers no preference, because a preferred socket is
+tried first and the remembered port would win; a socket that cannot be bound
+fails startup instead of falling back. It is a setting rather than part of the
+`iroh://` endpoint because an address names an identity, not a socket. Each
+address is checked when the configuration loads (a port, an unspecified or
+unicast IP, no zone, no IPv6 link-local), since iroh takes it as a string and
+would bind something else or nothing. The bound sockets are still remembered,
+so a start after the setting is removed prefers the configured port; a
+remembered port the start did not offer is not logged as lost.
 
 ## Peer Admission
 

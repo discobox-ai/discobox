@@ -118,7 +118,7 @@ func Run(ctx context.Context) error {
 	// server still coming up from one that died on startup — two very different
 	// problems that would look identical, with a CLI sitting out its whole
 	// start timeout with nothing to report.
-	irohAdmission, irohPeerID, irohWatch, err := configureIroh(ctx, cfg.DataDir, cfg.Listen, cfg.Iroh.RelayURLs, cfg.Iroh.LogLevel)
+	irohAdmission, irohPeerID, irohWatch, err := configureIroh(ctx, cfg.DataDir, cfg.Listen, cfg.Iroh)
 	if err != nil {
 		return err
 	}

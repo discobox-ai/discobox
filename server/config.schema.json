@@ -456,6 +456,22 @@
       "additionalProperties": false,
       "description": "Settings for the iroh transport, which is how a server is reached from another network without a port, a certificate, or a name.",
       "properties": {
+        "bindAddrs": {
+          "description": "UDP sockets the iroh endpoint binds, as IP:port, for a server reached on a fixed port, such as the one a container runtime publishes. Set, the endpoint binds exactly these, instead of a socket per IP family on the ports of its last start, and startup fails if one cannot be bound. The port must not be 0, the IP must be unspecified (0.0.0.0 or [::]) or unicast, and an IPv6 address is written in brackets, without a zone, and not link-local. Comma-separated in the environment. Environment: DISCOBOX_IROH_BIND_ADDRS (takes precedence over this file).",
+          "examples": [
+            [
+              "0.0.0.0:18081",
+              "[::]:18081"
+            ]
+          ],
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "logLevel": {
           "description": "Log the iroh transport as it binds, accepts and refuses: off (the default), error, warn, info, debug, or trace. It also sets the verbosity of iroh's own tracing, which is written to this server's log. The matching client-side setting is discobox --iroh-log. Environment: DISCOBOX_IROH_LOG (takes precedence over this file).",
           "examples": [

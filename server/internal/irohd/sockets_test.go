@@ -20,7 +20,7 @@ func TestSocketsRoundTrip(t *testing.T) {
 		netip.MustParseAddrPort("0.0.0.0:46966"),
 		netip.MustParseAddrPort("[::]:54867"),
 	}
-	if err := RememberSockets(dir, sockets); err != nil {
+	if err := RememberSockets(dir, LoadSockets(dir), sockets); err != nil {
 		t.Fatalf("RememberSockets: %v", err)
 	}
 	if got := LoadSockets(dir); !slices.Equal(got, sockets) {
@@ -29,7 +29,7 @@ func TestSocketsRoundTrip(t *testing.T) {
 
 	// A server that came back somewhere else is remembered where it is now.
 	moved := []netip.AddrPort{netip.MustParseAddrPort("0.0.0.0:41551")}
-	if err := RememberSockets(dir, moved); err != nil {
+	if err := RememberSockets(dir, LoadSockets(dir), moved); err != nil {
 		t.Fatalf("RememberSockets: %v", err)
 	}
 	if got := LoadSockets(dir); !slices.Equal(got, moved) {
@@ -62,7 +62,7 @@ func TestLoadSocketsRefusesAFileItCannotReadWhole(t *testing.T) {
 func TestRememberSocketsLeavesAnUnchangedFileAlone(t *testing.T) {
 	dir := t.TempDir()
 	sockets := []netip.AddrPort{netip.MustParseAddrPort("0.0.0.0:46966")}
-	if err := RememberSockets(dir, sockets); err != nil {
+	if err := RememberSockets(dir, LoadSockets(dir), sockets); err != nil {
 		t.Fatalf("RememberSockets: %v", err)
 	}
 	path := filepath.Join(dir, socketsFileName)
@@ -70,7 +70,7 @@ func TestRememberSocketsLeavesAnUnchangedFileAlone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Stat: %v", err)
 	}
-	if err := RememberSockets(dir, sockets); err != nil {
+	if err := RememberSockets(dir, LoadSockets(dir), sockets); err != nil {
 		t.Fatalf("RememberSockets: %v", err)
 	}
 	after, err := os.Stat(path)
@@ -95,12 +95,12 @@ func TestRememberSocketsLogsOnlyALostPort(t *testing.T) {
 
 	dir := t.TempDir()
 	v4 := netip.MustParseAddrPort("0.0.0.0:46966")
-	if err := RememberSockets(dir, []netip.AddrPort{v4}); err != nil {
+	if err := RememberSockets(dir, LoadSockets(dir), []netip.AddrPort{v4}); err != nil {
 		t.Fatalf("RememberSockets: %v", err)
 	}
 
 	gained := []netip.AddrPort{v4, netip.MustParseAddrPort("[::]:54867")}
-	if err := RememberSockets(dir, gained); err != nil {
+	if err := RememberSockets(dir, LoadSockets(dir), gained); err != nil {
 		t.Fatalf("RememberSockets: %v", err)
 	}
 	if logged.Len() != 0 {
@@ -111,7 +111,7 @@ func TestRememberSocketsLogsOnlyALostPort(t *testing.T) {
 	}
 
 	moved := []netip.AddrPort{netip.MustParseAddrPort("0.0.0.0:41551"), netip.MustParseAddrPort("[::]:54867")}
-	if err := RememberSockets(dir, moved); err != nil {
+	if err := RememberSockets(dir, LoadSockets(dir), moved); err != nil {
 		t.Fatalf("RememberSockets: %v", err)
 	}
 	if !strings.Contains(logged.String(), v4.String()) {
@@ -119,5 +119,31 @@ func TestRememberSocketsLogsOnlyALostPort(t *testing.T) {
 	}
 	if strings.Contains(logged.String(), "[::]:54867 from") {
 		t.Fatalf("logged %q, which names the IPv6 socket that did not move as lost", logged.String())
+	}
+}
+
+// A server whose sockets are configured offered none of the remembered ones,
+// so binding elsewhere is not a lost port, and saying it was would send an
+// operator looking for a port clash that never happened. The configured
+// sockets are still remembered, for a start after the setting is removed.
+func TestRememberSocketsDoesNotLogAPortItWasNotOffered(t *testing.T) {
+	var logged bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	dir := t.TempDir()
+	if err := RememberSockets(dir, nil, []netip.AddrPort{netip.MustParseAddrPort("0.0.0.0:46966")}); err != nil {
+		t.Fatalf("RememberSockets: %v", err)
+	}
+	configured := []netip.AddrPort{netip.MustParseAddrPort("0.0.0.0:18081")}
+	if err := RememberSockets(dir, nil, configured); err != nil {
+		t.Fatalf("RememberSockets: %v", err)
+	}
+	if logged.Len() != 0 {
+		t.Fatalf("binding configured sockets logged %q, but no remembered port was offered", logged.String())
+	}
+	if got := LoadSockets(dir); !slices.Equal(got, configured) {
+		t.Fatalf("LoadSockets = %v, want the configured %v recorded", got, configured)
 	}
 }

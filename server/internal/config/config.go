@@ -4,6 +4,7 @@ package config
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -260,6 +261,46 @@ type IrohSettings struct {
 	// one, so a server that cannot say what it did at each layer can only be
 	// diagnosed from the client side.
 	LogLevel string `yaml:"logLevel" env:"DISCOBOX_IROH_LOG" doc:"Log the iroh transport as it binds, accepts and refuses: off (the default), error, warn, info, debug, or trace. It also sets the verbosity of iroh's own tracing, which is written to this server's log. The matching client-side setting is discobox --iroh-log." example:"debug"`
+
+	// BindAddrs names the UDP sockets the endpoint binds, for a server reached
+	// on a port somebody else fixed: a container runtime publishes one UDP
+	// port, and the port iroh would pick inside the container is not it. Set,
+	// it replaces both iroh's own wildcard sockets and the ones remembered
+	// from the last start, and a socket that cannot be bound fails startup
+	// rather than falling back to a port nobody published.
+	BindAddrs []string `yaml:"bindAddrs" env:"DISCOBOX_IROH_BIND_ADDRS" doc:"UDP sockets the iroh endpoint binds, as IP:port, for a server reached on a fixed port, such as the one a container runtime publishes. Set, the endpoint binds exactly these, instead of a socket per IP family on the ports of its last start, and startup fails if one cannot be bound. The port must not be 0, the IP must be unspecified (0.0.0.0 or [::]) or unicast, and an IPv6 address is written in brackets, without a zone, and not link-local. Comma-separated in the environment." example:"['0.0.0.0:18081', '[::]:18081']"`
+}
+
+// BindAddrPorts parses BindAddrs. Every address is one iroh can bind as
+// given: iroh-go hands it to the native library as a string, so a zone has no
+// way through, and a port of 0 or a multicast address would bind something
+// other than the fixed socket the setting exists to name.
+func (s IrohSettings) BindAddrPorts() ([]netip.AddrPort, error) {
+	if len(s.BindAddrs) == 0 {
+		return nil, nil
+	}
+	out := make([]netip.AddrPort, 0, len(s.BindAddrs))
+	for _, raw := range s.BindAddrs {
+		addr, err := netip.ParseAddrPort(raw)
+		if err != nil {
+			return nil, fmt.Errorf("iroh.bindAddrs: %q is not an IP:port, with an IPv6 address in brackets: %w", raw, err)
+		}
+		ip := addr.Addr()
+		switch {
+		case addr.Port() == 0:
+			return nil, fmt.Errorf("iroh.bindAddrs: %q has port 0; name the port the endpoint is reached on", raw)
+		case ip.Zone() != "":
+			return nil, fmt.Errorf("iroh.bindAddrs: %q has a zone, which the endpoint cannot bind; use [::] or a global IPv6 address", raw)
+		case ip.Is6() && !ip.Is4In6() && ip.IsLinkLocalUnicast():
+			// Without the zone iroh cannot be given, the kernel refuses to
+			// bind a link-local IPv6 address at all.
+			return nil, fmt.Errorf("iroh.bindAddrs: %q is a link-local IPv6 address, which cannot be bound without a zone; use [::] or a global IPv6 address", raw)
+		case !ip.IsUnspecified() && !ip.IsLoopback() && !ip.IsGlobalUnicast() && !ip.IsLinkLocalUnicast():
+			return nil, fmt.Errorf("iroh.bindAddrs: %q is not an unspecified or unicast address", raw)
+		}
+		out = append(out, addr)
+	}
+	return out, nil
 }
 
 // ConfigFileVar names the configuration file, and DefaultConfigFileName is
@@ -563,6 +604,9 @@ func (c *Config) validate(configured func(string) bool) error {
 	}
 	if c.OTelMetricsEnabled && c.OTelMetricExportInterval <= 0 {
 		return fmt.Errorf("otelMetricExportInterval must be greater than 0")
+	}
+	if _, err := c.Iroh.BindAddrPorts(); err != nil {
+		return err
 	}
 	if _, _, err := c.GatewayRoutes(); err != nil {
 		return err
