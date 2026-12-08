@@ -9,7 +9,7 @@ import (
 
 func TestHarnessConstraintsNeverReopenAnOldDenial(t *testing.T) {
 	sec := &Secret{Routes: []SecretRoute{
-		{Hosts: []string{"*"}},
+		{Hosts: []string{"*"}, Methods: []string{"GET"}, Paths: []string{"/v1/**"}},
 	}}
 	policy := []SecretRoute{{Hosts: []string{"api.anthropic.com"}}}
 	if changed, err := sec.RestrictRoutes(policy); err != nil || !changed {
