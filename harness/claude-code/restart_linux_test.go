@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/discobox-ai/discobox/harness/internal/launchertest"
 	"github.com/discobox-ai/discobox/pkg/programresume"
 )
 
@@ -250,5 +251,31 @@ func TestRestartHookReportsOnlyTheLaunchersSession(t *testing.T) {
 				t.Fatalf("terminal got %q, want nothing reported", run.out)
 			}
 		})
+	}
+}
+
+// The launcher keeps the terminal's OSC 7577 token from claude, and so from
+// every command claude runs, and hands it to the SessionStart hook in a file
+// only the user can read. Linux only: the launcher runs in a Linux box, and a
+// file mode means nothing on Windows.
+func TestLaunchKeepsTheTokenFromClaude(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir())
+	t.Setenv(programresume.TokenEnv, "dummy-token-replace-me")
+	stub := `printf '%s\n' "${` + programresume.TokenEnv + `-unset}" "$DISCOBOX_CLAUDE_CODE_RESUME_TOKEN_FILE"`
+	out, status := launchertest.Run(t, "claude", map[string]string{"claude": stub}, nil, nil)
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if status != 0 || len(lines) != 2 || lines[0] != "unset" {
+		t.Fatalf("claude saw %q (status %d), want no token and the token's file", out, status)
+	}
+	info, err := os.Stat(lines[1])
+	if err != nil {
+		t.Fatalf("token file: %v", err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Fatalf("token file mode = %v, want 0600", info.Mode().Perm())
+	}
+	if token, _ := os.ReadFile(lines[1]); string(token) != "dummy-token-replace-me" {
+		t.Fatalf("token file holds %q, want the terminal's token", token)
 	}
 }
