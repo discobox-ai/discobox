@@ -817,8 +817,8 @@ github.com/tenntenn/modver v1.0.1 h1:2klLppGhDgzJrScMpkj9Ujy3rXPUspSjAcev9tSEBgA
 github.com/tenntenn/modver v1.0.1/go.mod h1:bePIyQPb7UeioSRkw3Q0XeMhYZSMx9B8ePqg6SAMGH0=
 github.com/tenntenn/text/transform v0.0.0-20200319021203-7eef512accb3 h1:f+jULpRQGxTSkNYKJ51yaw6ChIqO+Je8UqsTKN/cDag=
 github.com/tenntenn/text/transform v0.0.0-20200319021203-7eef512accb3/go.mod h1:ON8b8w4BN/kE1EOhwT0o+d62W65a6aPw1nouo9LMgyY=
-github.com/tensorgrove/discobox-ai-vm v0.0.0-20261208051958-bba988206838 h1:m9PFjOFKhRoDls9FMOWrNmezkosP+vGGxxZdCntde6o=
-github.com/tensorgrove/discobox-ai-vm v0.0.0-20261208051958-bba988206838/go.mod h1:iVUOlvYMA2MqN5ZdOp7/2yKZ0OCKs+qdgQEUBDe1CDc=
+github.com/tensorgrove/discobox-ai-vm v0.0.0-20261208053030-531ecb9d4dbd h1:Y+9TmE1nUHtJF6nR6b2MeKr6cCJcE3FmT/t9tP4f+1w=
+github.com/tensorgrove/discobox-ai-vm v0.0.0-20261208053030-531ecb9d4dbd/go.mod h1:iVUOlvYMA2MqN5ZdOp7/2yKZ0OCKs+qdgQEUBDe1CDc=
 github.com/tetafro/godot v1.5.6 h1:IEkrFCwXaYHlOn4mGzGS3F3dkP6m9t0jpwqBFPIkKiA=
 github.com/tetafro/godot v1.5.6/go.mod h1:eOkMrVQurDui411nBY2FA05EYH01r14LuWY/NrVDVcU=
 github.com/things-go/go-socks5 v0.1.1 h1:48hy9cHEXPKeG91G/g4n8zW4uynzPUQy/FkcrJ7r5AY=
