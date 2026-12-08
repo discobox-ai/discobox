@@ -1,6 +1,6 @@
 # 26-12-01-961 — The SSH host key is kept sealed in the database
 
-- **Status**: Accepted
+- **Status**: Accepted (§4 amended before release: a key file that cannot be removed after import is logged, and the server starts)
 - **Date**: 2026-12-01
   Accepted by the owner by merging #1915, 2026-12-02.
 - **Issue**: [#1550](https://github.com/discobox-ai/discobox/issues/1550)
@@ -109,7 +109,17 @@ On the first start of a server with this change:
 A file that is not a parseable ed25519 key fails startup, as it does today. The
 file is deleted only after its row is committed, so a crash in between leaves
 the same key in both places and the next start completes the import. After
-import the server never reads or writes the file again.
+import the server never reads or writes the file again, unless it could not
+delete it.
+
+A file holding the row's key that cannot be deleted, because it is bind-mounted
+read-only, does not stop the server: the row is already the key, so refusing
+would only make every start fail the same way (a restart loop for a container).
+The failure is logged as an error naming the file on every start, since it is
+an unsealed copy of the key an operator should delete, and the file is checked
+against the row on every start, as the table above says. A read-only data
+directory never reaches this: the server's startup lock is written there
+first.
 
 The mismatch case refuses, like ADR 26-11-24-664 §4, rather than preferring the
 row. Its cost is lower here (a wrong choice costs clients a refreshed pin, not
