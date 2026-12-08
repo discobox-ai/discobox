@@ -54,23 +54,26 @@ func LoadSockets(dataDir string) []netip.AddrPort {
 // RememberSockets records the sockets the server's iroh endpoint bound, for
 // [endpoint.IrohConfig.Bound].
 //
+// offered is what this start passed as [endpoint.IrohConfig.PreferredBindAddrs].
+//
 // A server that came back where it was writes nothing. One whose set changed
-// is written, and one that lost a port it had is also logged, because that is
-// the restart every client pays for: whatever they remembered is wrong now,
-// and until each of them connects again through the relay, a relay having a
-// bad day is an outage. A set that only gained a socket — a family the last
+// is written, and one that lost a port it was offered is also logged, because
+// that is the restart every client pays for: whatever they remembered is wrong
+// now, and until each of them connects again through the relay, a relay having
+// a bad day is an outage. A set that only gained a socket — a family the last
 // start could not bind — kept every port a client could have learned, and is
-// not news.
-func RememberSockets(dataDir string, sockets []netip.AddrPort) error {
+// not news. Neither is a port that was never offered: a server whose sockets
+// are configured (iroh.bindAddrs) did not try the remembered ones, so
+// replacing them is the operator's choice rather than a loss.
+func RememberSockets(dataDir string, offered, sockets []netip.AddrPort) error {
 	if len(sockets) == 0 {
 		return nil
 	}
-	previous := LoadSockets(dataDir)
-	if slices.Equal(previous, sockets) {
+	if slices.Equal(LoadSockets(dataDir), sockets) {
 		return nil
 	}
 	var lost []netip.AddrPort
-	for _, socket := range previous {
+	for _, socket := range offered {
 		if !slices.Contains(sockets, socket) {
 			lost = append(lost, socket)
 		}

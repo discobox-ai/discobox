@@ -490,6 +490,17 @@
   # Environment: DISCOBOX_IROH_LOG
   #logLevel:
 
+  # UDP sockets the iroh endpoint binds, as IP:port, for a server reached
+  # on a fixed port, such as the one a container runtime publishes. Set,
+  # the endpoint binds exactly these, instead of a socket per IP family
+  # on the ports of its last start, and startup fails if one cannot be
+  # bound. The port must not be 0, the IP must be unspecified (0.0.0.0 or
+  # [::]) or unicast, and an IPv6 address is written in brackets, without
+  # a zone, and not link-local. Comma-separated in the environment.
+  # Example: bindAddrs: ['0.0.0.0:18081', '[::]:18081']
+  # Environment: DISCOBOX_IROH_BIND_ADDRS
+  #bindAddrs:
+
 # Export OpenTelemetry metrics over OTLP/HTTP, to the collector the
 # standard OTEL_EXPORTER_OTLP_ENDPOINT environment variable names, such
 # as http://otel-collector:4318. The OTEL_METRICS_EXPORTER=otlp

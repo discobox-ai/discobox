@@ -1033,6 +1033,26 @@ func TestIrohPreferredSocketsDoNotDropAFamily(t *testing.T) {
 	}
 }
 
+// A configured socket is the one somebody was told to reach, so a socket that
+// cannot be bound fails the bind rather than moving to a port nobody knows.
+func TestIrohBindAddrsTakenFailsTheBind(t *testing.T) {
+	taken, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatalf("ListenUDP() error = %v", err)
+	}
+	t.Cleanup(func() { _ = taken.Close() })
+	held := taken.LocalAddr().(*net.UDPAddr).AddrPort()
+
+	ep := newIrohEndpointForTest(t, IrohConfig{SecretKey: newSecretKey(t)})
+	ep.cfg.BindAddrs = []netip.AddrPort{held}
+	t.Cleanup(ep.close)
+	var bound []netip.AddrPort
+	ep.cfg.Bound = func(sockets []netip.AddrPort) { bound = sockets }
+	if _, err := ep.bind(); err == nil {
+		t.Fatalf("bind() bound %v, want an error for the taken %v", bound, held)
+	}
+}
+
 func TestPreferredBinds(t *testing.T) {
 	v4 := netip.MustParseAddrPort("0.0.0.0:46966")
 	v6 := netip.MustParseAddrPort("[::]:54867")
