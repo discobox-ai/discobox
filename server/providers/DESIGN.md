@@ -706,8 +706,12 @@ container of its own, attached before start so short commands lose no output,
 its output demultiplexed into `sandbox.Stream`'s stdout and stderr, with stdin
 half-close and the container's exit status. Closing the stream removes the
 container and releases the driver lease. `Stream.Signal` sends the client's
-signal (Ctrl-C arrives as one, with no terminal) to the command with
-`ContainerKill`.
+signal (Ctrl-C arrives as one, with no terminal) to the command's process
+group, as a terminal's would reach its foreground group: the runtime makes the
+command a process group leader, and a `kill` run in the console container,
+which shares the host's PID namespace, signals that group. TSTP is carried as
+STOP, since that group is orphaned, and a name the protocol does not carry is
+refused.
 
 The console is deliberately outside the pool's convergence machinery:
 
