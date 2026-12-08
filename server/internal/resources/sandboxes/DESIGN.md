@@ -1104,27 +1104,38 @@ naming it, the provider instance and its type, and on a provider whose boxes
 share one pool VM a field larger than the pool's own (§§6, 7). See
 [Box Size](../../../providers/DESIGN.md#box-size).
 
-## Display name
+## Name and activity
 
-`Sandbox.displayName` is what a listing calls a sandbox, computed on the server
-(`model.Sandbox.DisplayName`) so `discobox ls`, the console, and any other
-client agree. It is `title: msg` (`sandboxmeta.Title`, shared with the console;
-[ADR 26-10-31-618](../../../../docs/adr/26-10-31-618-a-sandboxs-name-is-followed-by-what-its-program-reports.md)).
-The title is the name in the sandbox's meta when one is set
+`Sandbox.name` is what a sandbox is called, computed on the server
+(`model.Sandbox.ListedName`, `sandboxmeta.Name`) so `discobox ls`, the console,
+and any other client agree
+([ADR 26-11-19-075](../../../../docs/adr/26-11-19-075-a-boxs-name-never-holds-what-its-program-is-doing.md)
+§2). It is the name in the sandbox's meta when one is set
 ([ADR 26-10-12-026](../../../../docs/adr/26-10-12-026-a-sandboxs-name-is-meta-and-renaming-it-is-a-meta-write.md)),
 else the window title the primary terminal last set, else the configured name,
-else the sandbox ID. The `msg` is what the primary terminal's program last
-reported over OSC 7501; with none, the title stands alone. Both are read from
-the newest primary session (`programstatus.PrimaryTitleAndMsg`). The title says
-what the box is or is about (Claude Code's is the session's title); a set name
-is what a person or the agent chose, and replaces it. The msg says what the work
-is doing (a harness reports one while it works or waits on a person, none while
-idle), and only ever follows the title. It counts only while the sandbox is
-running: a stopped one's row keeps the last report, which describes nothing
-happening. The title alone, without the msg (`model.Sandbox.ListedName`,
-`sandboxmeta.Name`), is the `name` a sandbox event carries, so `discobox
+else the sandbox ID. The window title says what the box is or is about (Claude
+Code's is the session's title); a set name is what a person or the agent chose,
+and replaces it. The same name is what a sandbox event carries, so `discobox
 events` and `discobox ls` call a box the same thing
 ([ADR 26-12-01-572](../../../../docs/adr/26-12-01-572-an-event-names-a-box-as-its-listing-does.md)).
+
+`Sandbox.activity` is what the work is doing (`model.Sandbox.Activity`,
+`sandboxmeta.Activity`; 075 §3): the msg the primary terminal's program last
+reported over OSC 7501. A harness reports one while it works or waits on a
+person, none while idle. It is sent only while the sandbox is running: a
+stopped one's row keeps the last report, which describes nothing happening. It
+is never part of `name`, so a name copied from a listing keeps resolving while
+the program works. Title and msg are both read from the newest primary session
+(`programstatus.PrimaryTitleAndMsg`).
+
+`Sandbox.displayName` (`model.Sandbox.DisplayName`) is the two joined as
+`name: msg` (`sandboxmeta.Title`;
+[ADR 26-10-31-618](../../../../docs/adr/26-10-31-618-a-sandboxs-name-is-followed-by-what-its-program-reports.md)),
+kept on the wire for a deprecation window (075 §5), for readers of the joined
+form, such as a script reading the JSON. Not for the CLIs from before `name`: they decode responses
+strictly and refuse the new fields before reading it. Nothing in this
+repository reads it; the console's adoption card names its boxes by `ListedName`
+too.
 
 It reads the name from the `meta_name` column and the title and msg out of the
 newest primary session in the last agent-status report already on the row
@@ -1146,7 +1157,7 @@ write lands only when newer, and both are observed columns `UpdateSandbox`
 omits. A create's meta name (`config.metaName`, never `config.name`, the
 handle; ADR 26-11-16-207), description and tags are checked as a meta change
 is, the name normalized, and written to the row unobserved, so its first
-listing carries all three (the name as `displayName`) and its created event
+listing carries all three (the name as `name`) and its created event
 the name and the tags (an event carries no description, ADR 26-10-29-316 §1,
 ADR 26-12-01-572 §2);
 until the first report they are the create-time ones, which the reconciler

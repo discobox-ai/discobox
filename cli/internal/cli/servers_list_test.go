@@ -1446,7 +1446,7 @@ func TestShellTargetFindsARenamedDiscoboxOnARegisteredServer(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"sandboxes":[{"id":%q,"projectId":"project-1","createdByUserId":"user-1",`+
-			`"displayName":"validate-running: checking CI","meta":{"name":"validate-running"},`+
+			`"name":"validate-running","activity":"checking CI","displayName":"validate-running: checking CI","meta":{"name":"validate-running"},`+
 			`"config":{"name":"box-b","image":""},"runtime":{"state":"ready","runtimeState":"running","displayState":"running",`+
 			`"desiredState":"present","generation":1,"observedGeneration":1},"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}]}`, sandboxB)
 	}))
@@ -1454,7 +1454,7 @@ func TestShellTargetFindsARenamedDiscoboxOnARegisteredServer(t *testing.T) {
 	registerForTest(t, registeredServer{Name: "beta", Address: other.URL})
 
 	app := &App{serverURL: primary.URL, projectID: "project-1"}
-	for _, reference := range []string{"validate-running", "validate-running: checking CI"} {
+	for _, reference := range []string{"validate-running"} {
 		cmd, _ := commandForTest()
 		target, _, sandboxID, _, args, err := app.selectDiscoboxCommand(cmd, []string{reference, "--", "true"})
 		if err != nil {

@@ -10,6 +10,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
+	apiclientgen "github.com/discobox-ai/discobox/api/gen"
+	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 	"github.com/discobox-ai/discobox/internal/hostid"
 )
@@ -303,5 +307,102 @@ func TestListCommandArchivedListsTheArchivedToo(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// ls's NAME is the discobox's name alone, and what its program is doing has
+// its own ACTIVITY column (#1462, ADR 26-11-19-075 §3). A server from before
+// name was its own field sends none, and the name is worked out by the
+// server's rule from what it does send, never from its joined displayName.
+func TestListCommandShowsTheActivityBesideTheName(t *testing.T) {
+	sandbox := func(id, names string) string {
+		return `{"id":"` + id + `","projectId":"project-1","createdByUserId":"user-1",` + names + `,` +
+			`"config":{"name":"` + id + `","image":""},"runtime":` + runningRuntime + `,` +
+			`"createdAt":"2026-08-19T00:00:00Z","updatedAt":"2026-08-19T00:00:01Z"}`
+	}
+	listing := `{"sandboxes":[` +
+		sandbox("sbx_new", `"name":"Fix the parser","activity":"1 shell still running","displayName":"Fix the parser: 1 shell still running"`) + `,` +
+		sandbox("sbx_old", `"displayName":"Older server: Running tests","meta":{"name":"Older server"}`) + `]}`
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(listing))
+	}))
+	defer server.Close()
+
+	cmd := NewRootCommand()
+	var out strings.Builder
+	cmd.SetOut(&out)
+	cmd.SetErr(new(strings.Builder))
+	cmd.SetArgs([]string{"--server", server.URL, "--project", "project-1", "ls"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("ls: %v", err)
+	}
+	lines := strings.Split(out.String(), "\n")
+	header := strings.Fields(lines[0])
+	if len(header) < 5 || header[1] != "NAME" || header[3] != "AGENT" || header[4] != "ACTIVITY" {
+		t.Fatalf("header = %q, want ACTIVITY after AGENT", lines[0])
+	}
+	var newRow, oldRow string
+	for _, line := range lines {
+		switch {
+		case strings.HasPrefix(line, "sbx_new"):
+			newRow = line
+		case strings.HasPrefix(line, "sbx_old"):
+			oldRow = line
+		}
+	}
+	if !strings.Contains(newRow, "Fix the parser  ") || strings.Contains(newRow, "Fix the parser:") || !strings.Contains(newRow, "1 shell still running") {
+		t.Fatalf("row = %q, want the name alone and the activity in its own column", newRow)
+	}
+	if !strings.Contains(oldRow, "Older server  ") || strings.Contains(oldRow, "Running tests") {
+		t.Fatalf("row = %q, want an older server's box named by its given name alone", oldRow)
+	}
+}
+
+// One discobox's details print its name escaped, as ls does: the name can be
+// a window title the program inside the box set.
+func TestWriteSandboxEscapesTheName(t *testing.T) {
+	var sandbox apimodel.Sandbox
+	sandbox.ID = "sbx_esc"
+	sandbox.Name = apiclientgen.NewOptString("title\x1b[2J")
+	app := &App{output: "table"}
+	cmd := &cobra.Command{}
+	var out strings.Builder
+	cmd.SetOut(&out)
+	if err := app.writeSandbox(cmd, &sandbox); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "\x1b") || !strings.Contains(out.String(), `title\x1b[2J`) {
+		t.Fatalf("output = %q, want the escape shown as text", out.String())
+	}
+}
+
+// Against a server from before `name`, a box nobody named is called by its
+// primary terminal's window title, else its configured name, else its ID, by
+// the server's own rule, and never by the displayName that server joins the
+// program's msg onto: the console prefills it into its rename dialog.
+func TestSandboxNameFromAServerBeforeName(t *testing.T) {
+	decode := func(raw string) apimodel.Sandbox {
+		t.Helper()
+		var sandbox apimodel.Sandbox
+		if err := sandbox.UnmarshalJSON([]byte(raw)); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		return sandbox
+	}
+	const head = `{"id":"sbx_abc12345000000p3","projectId":"project-1","createdByUserId":"user-1","displayName":"Fix the parser: 1 shell still running",`
+	const tail = `"createdAt":"2026-08-19T00:00:00Z","updatedAt":"2026-08-19T00:00:01Z"}`
+	titled := decode(head + `"config":{"name":"brave-otter","image":""},"runtime":{"state":"ready","desiredState":"present","generation":1,"observedGeneration":1,` +
+		`"agentStatus":{"sessions":[{"terminalId":"exc_1","primary":true,"title":"Fix the parser","programStatus":{"state":"working","msg":"1 shell still running"}}]}},` + tail)
+	if got := sandboxName(titled); got != "Fix the parser" {
+		t.Fatalf("titled: sandboxName = %q, want the window title alone", got)
+	}
+	untitled := decode(head + `"config":{"name":"brave-otter","image":""},"runtime":{"state":"ready","desiredState":"present","generation":1,"observedGeneration":1},` + tail)
+	if got := sandboxName(untitled); got != "brave-otter" {
+		t.Fatalf("untitled: sandboxName = %q, want the configured name", got)
+	}
+	bare := decode(head + `"config":{"name":" ","image":""},"runtime":{"state":"ready","desiredState":"present","generation":1,"observedGeneration":1},` + tail)
+	if got := sandboxName(bare); got != "sbx_abc12345000000p3" {
+		t.Fatalf("bare: sandboxName = %q, want the ID", got)
 	}
 }

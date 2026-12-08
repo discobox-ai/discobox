@@ -171,12 +171,13 @@ func (a *App) selectDiscoboxCommand(cmd *cobra.Command, args []string) (app *App
 // reads a reference before a colon as a discobox only when it names one, and a
 // generated name ("brave-otter") cannot collide with a local path by accident.
 //
-// listedName also matches the NAME `discobox ls` prints, which is that
-// configured name only until something titles the discobox's primary terminal
-// and the window title takes the column (Sandbox.DisplayName, server-side). It
-// is therefore the only name the user of a running discobox ever sees, and it
-// is free-form text a harness chose: two discoboxes running the same agent
-// commonly carry the same one. Arguments that can only be discoboxes take it —
+// listedName also matches the discobox's name, the NAME `discobox ls` prints,
+// and the name it was given (ADR 26-11-19-075 §4). The name is that configured
+// name only until someone names the discobox or something titles its primary
+// terminal (Sandbox.name, server-side). It is therefore the only name the user
+// of a running discobox ever sees, and it is free-form text a person or a
+// harness chose: two discoboxes running the same agent commonly carry the
+// same one. Arguments that can only be discoboxes take it —
 // there is no command word to mistake one for — and pay for it by having to be
 // unique among the candidates, which sandboxesNamed reports on.
 type nameMatch int
@@ -290,22 +291,23 @@ func sandboxesNamed(arg string, sandboxes []apimodel.Sandbox, match nameMatch) [
 // sandboxListedAs reports whether arg is the NAME `discobox ls` prints for
 // sandbox.
 //
-// Two spellings count, because the table does not print the display name
-// verbatim: truncateTableValue collapses runs of whitespace and cuts anything
+// Two spellings count, because the table does not print the name verbatim: truncateTableValue collapses runs of whitespace and cuts anything
 // past the column width down to a prefix and an ellipsis. An agent's title
 // commonly runs past it, so matching the raw name alone would mean the one
 // spelling on the user's screen — the one they can select and paste — is the
 // one that does not resolve, which is the failure listedName exists to end.
 //
-// The name the discobox was given counts on its own too: the listing shows it
-// followed by what its program says (sandboxmeta.Title), and the name alone
-// is what was typed to give it.
+// The name never holds what the discobox's program is doing (its activity),
+// so a name copied from the listing keeps resolving while the program works.
+// The name the discobox was given counts as typed too: the server's name is
+// it, but normalized, and it is what was typed to give it.
 func sandboxListedAs(sandbox apimodel.Sandbox, arg string) bool {
-	if sandbox.DisplayName == arg {
+	name := sandboxName(sandbox)
+	if name == arg {
 		return true
 	}
 	if meta, ok := sandbox.Meta.Get(); ok && strings.TrimSpace(meta.Name.Or("")) == arg {
 		return true
 	}
-	return truncateTableValue(sandbox.DisplayName, sandboxNameColumnWidth) == arg
+	return truncateTableValue(name, sandboxNameColumnWidth) == arg
 }

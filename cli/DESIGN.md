@@ -1276,11 +1276,12 @@ no error or wait comes first.
 
 Which *name* that is, is `nameMatch` (`internal/cli/shell.go`), and `rm` is the
 command that made the distinction necessary. The NAME column is
-`displayName` (`model.Sandbox.DisplayName`): `title: msg`, where the title is the name the discobox
+`name` (`model.Sandbox.ListedName`): the name the discobox
 was given when it has one (`run --name` or `discobox rename`, ADR
 26-11-16-207), else the primary terminal's
-window title, and the configured name only until there is one of those, and
-the msg is what its program reports over OSC 7501 while it reports one — and
+window title, and the configured name only until there is one of those. What
+its program reports over OSC 7501 is `activity`, its own ACTIVITY column (in `ls` and `get`), never
+part of the name (ADR 26-11-19-075) — and
 the configured name is
 generated (`randomname.Generate`; `run --name` sets the given name, never
 this one), so it is a string the
@@ -1290,7 +1291,7 @@ listing has usually stopped printing.
   stands before its colon may be a local path's, where a generated name cannot
   collide by accident but a free-form window title plainly could, and its help
   says which name it means rather than pointing at the listing.
-- `listedName` also matches `DisplayName`, for every DISCOBOX
+- `listedName` also matches the box's name (`sandboxName`), for every DISCOBOX
   (`selectSandbox`) and `rm`, where an argument is a discobox and the name the
   user can see is the only one they can type. Because the box writes that
   name, one that is also a short ID of another discobox is refused
@@ -1299,7 +1300,10 @@ listing has usually stopped printing.
   matches the title as the table prints it as well as raw (`sandboxListedAs`):
   `writeSandboxes` collapses whitespace and cuts past `sandboxNameColumnWidth`,
   and the cut form is the spelling on the user's screen. The given name alone
-  matches too, since the column shows it with the msg after it.
+  matches too, as typed, since the server's name is it normalized. What the
+  box's program is doing (`activity`) is never part of the name, so it
+  resolves nothing, and a name copied from `ls` keeps resolving while the
+  program works (ADR 26-11-19-075 §4).
 
 A window title is not unique — two discoboxes running one agent commonly share
 it — so `listedName` leans on `sandboxesNamed` returning *every* match:
@@ -1738,8 +1742,8 @@ status it posted, and a state this client does not know reads as none. The
 program's text is made displayable before it is kept: no control characters,
 bidirectional overrides or invisible formatting. `get` shows AGENT too. On
 Linux a harness that ends is reported by the primary runner (ADR 26-12-01-895):
-`done`, or `error` with a msg naming its status, which the discobox's name
-then carries (ADR 26-10-31-618).
+`done`, or `error` with a msg naming its status, which is the ACTIVITY column
+`ls` and `get` show beside the name (ADR 26-11-19-075).
 
 A running discobox whose primary terminal has ended shows how instead
 (`sandboxPrimaryEnded`, ADR 26-12-01-242 §4): its exec status as posted
@@ -1842,29 +1846,36 @@ waiting on its person, with no console open
 - `desknotify` raises it. When that fails the bell rings on stderr (and
   always, with `--bell`), and the reason is printed when it differs from the
   last one printed. Every notification is also a line on stdout.
-- A box is named as `ls` names it, its display name from one read of the
-  box when announcing (the event's `name` is the handle); a primary nobody
+- A box is named as `ls` names it, its name (`sandboxName`) from one read of
+  the box when announcing, else the event's `name`, which is the same name; a primary nobody
   registered by the name it offers, when more than one server is followed.
   Names are only said: what is remembered is keyed by the server's address,
   which a name resolving mid-run cannot change.
 - One per user: `notify.lock` in the CLI state directory, the holder's pid
   named to a second.
 
-## Sandbox Display Name
+## Sandbox Name and Activity
 
-The NAME a sandbox listing shows is `Sandbox.displayName`, computed by the
-server (`model.Sandbox.DisplayName`) and read verbatim here — `discobox ls`, the
-console list, and any other client name a sandbox the same way because none of them
-derives it. The console's window title and primary tab are the exception: they
-apply the same rule (`sandboxmeta.Title`) to the msg and title the attached
-stream reported, which are newer than the poll's. A name set with `discobox rename` (the discobox's meta name,
-ADR 26-10-12-026) replaces the window title in it, and the program's OSC 7501
-msg follows either while the box is running and it reports one
-(ADR 26-10-31-618). The given name
+The NAME a sandbox listing shows is `Sandbox.name`, computed by the server
+(`model.Sandbox.ListedName`) and read verbatim here (`sandboxName`) — `discobox
+ls`, the console list, and any other client name a sandbox the same way because
+the server names it. A name set with `discobox rename` (the discobox's meta
+name, ADR 26-10-12-026) replaces the window title in it. What the program
+reports over OSC 7501 while the box runs is `Sandbox.activity`: `ls`'s ACTIVITY
+column, and dim after the name on the console's row, never part of the name
+(ADR 26-11-19-075), so a name copied from `ls` keeps resolving while the
+program works. A server from before `name` sends none, and `sandboxName` works
+it out by the server's own rule (`sandboxmeta.Name`) from what that server does
+send: the given name, else the primary terminal's window title, else the
+configured name, else the ID. Never from that server's `displayName`, which
+ends with the msg: the name is matched against arguments and prefilled into
+the console's rename dialog. The console's window
+title and primary tab join the two (`sandboxmeta.Title`) from the msg and title
+the attached stream reported, which are newer than the poll's. The given name
 resolves alone as any listed name does (`listedName`); `admin box update --name` still edits the configured name,
 which `configuredName` arguments match.
 
-The console's row therefore carries both: `Sandbox.Name` is the display name
+The console's row therefore carries both: `Sandbox.Name` is the name
 and `Sandbox.ConfigName` the configured one (`toTUISandbox`, trimmed the way
 the server trims it before falling back to the id). Its status line says the
 configured name under the cursor, since that is the handle the discobox was
@@ -1911,7 +1922,7 @@ positional requires it first (`admin terminal screen DISCOBOX TERMINAL_ID`)
   shortened origin is drawn unhighlighted because the query's offsets were
   measured against the whole string.
 - The picker prompts on stderr so the command's stdout stays a clean stream.
-- Sandbox picker labels read the server's `Sandbox.displayName`, exactly like
+- Sandbox picker labels read the server's `Sandbox.name` (`sandboxName`), exactly like
   `discobox ls` and the console; configured-name and ID fallbacks only defend
   against an incomplete response. Name resolution still uses the configured
   name, as described above.

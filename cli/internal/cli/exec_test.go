@@ -570,7 +570,7 @@ func TestExecSeparatorWithNoCommandRunsLoginShell(t *testing.T) {
 // the listing prints is the title, and the configured name underneath it is the
 // generated one nobody sees.
 func titledSandbox(id, name, title string) apimodel.Sandbox {
-	sandbox := apimodel.Sandbox{ID: id, DisplayName: title}
+	sandbox := apimodel.Sandbox{ID: id, Name: apiclientgen.NewOptString(title)}
 	sandbox.Config.Name = name
 	return sandbox
 }
@@ -675,9 +675,10 @@ func TestExecTakesTheListedNameAsItsDiscobox(t *testing.T) {
 
 // With several discoboxes listed, `discobox exec` runs the command in the one
 // named by what `discobox ls` shows for it (#545): a box renamed with
-// `discobox rename`, listed by that name and its program's msg, and a box its
-// agent titled. Neither is the generated name the discobox was created with,
-// and neither is asked to be picked from the others.
+// `discobox rename`, listed by that name with its program's msg beside it, and
+// a box its agent titled. Neither is the generated name the discobox was
+// created with, and neither is asked to be picked from the others. What the
+// program is doing is not a name, so it resolves nothing (ADR 26-11-19-075 §4).
 func TestExecRunsInTheDiscoboxNamedAsListedAmongSeveral(t *testing.T) {
 	const (
 		renamedID = "sbx_h1ssjzhp60emtc2n"
@@ -685,7 +686,7 @@ func TestExecRunsInTheDiscoboxNamedAsListedAmongSeveral(t *testing.T) {
 		otherID   = "sbx_p3wd6t0y5e2g9j4s"
 	)
 	renamed := `{"id":"` + renamedID + `","projectId":"project-1","createdByUserId":"user-1",` +
-		`"displayName":"validate-running: checking CI","meta":{"name":"validate-running"},` +
+		`"name":"validate-running","activity":"checking CI","displayName":"validate-running: checking CI","meta":{"name":"validate-running"},` +
 		`"config":{"name":"capable_mccarthy","image":""},"runtime":{"state":"ready","runtimeState":"running","displayState":"running","desiredState":"present","generation":1,"observedGeneration":1},` +
 		`"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`
 	listing := `{"sandboxes":[` + renamed + `,` +
@@ -693,9 +694,8 @@ func TestExecRunsInTheDiscoboxNamedAsListedAmongSeveral(t *testing.T) {
 		namedSandboxJSON(otherID, "quiet-heron", "Claude Code", "present") + `]}`
 
 	for reference, wantID := range map[string]string{
-		"validate-running":              renamedID,
-		"validate-running: checking CI": renamedID,
-		"OpenCode":                      titledID,
+		"validate-running": renamedID,
+		"OpenCode":         titledID,
 	} {
 		var execPath string
 		server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
@@ -805,7 +805,7 @@ func TestMatchSandboxArgRefusesANameThatIsAnotherDiscoboxsShortID(t *testing.T) 
 	}
 	for _, arg := range []string{"01hq", "sbx_01hq"} {
 		if arg == "sbx_01hq" {
-			sandboxes[1].DisplayName = arg
+			sandboxes[1].Name = apiclientgen.NewOptString(arg)
 		}
 		id, ok, err := matchSandboxArg(arg, sandboxes, listedName)
 		if err == nil || ok || id != "" || !strings.Contains(err.Error(), "is a short ID of sbx_01hqzhp60emtc2nx") {

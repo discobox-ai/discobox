@@ -66,8 +66,9 @@ func PrimaryPosted(sessions []byte) (Status, bool) {
 
 // PrimaryTitleAndMsg is the window title a sandbox's primary terminal last set
 // (OSC 0/2) and the msg its program last reported with its status (OSC 7501),
-// read from the sessions its sandbox agent posts, as the server's display name
-// and the console's primary title both read them (sandboxmeta.Title). Each is
+// read from the sessions its sandbox agent posts, as the server's name and
+// activity read them (sandboxmeta.Name, sandboxmeta.Activity), and the CLI
+// when a server from before the name sends none. Each is
 // empty when no primary session has set one, which is the caller's cue to fall
 // back. Sessions live and ended alike are on the record; the newest primary
 // that set either is the one whose words the user last saw, and both are read

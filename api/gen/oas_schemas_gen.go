@@ -24902,14 +24902,22 @@ type Sandbox struct {
 	CreatedBySandboxId OptString `json:"createdBySandboxId"`
 	// Creating user ID.
 	CreatedByUserId string `json:"createdByUserId"`
-	// Name to show for this sandbox in a listing, computed by the server so every
-	// client shows the same one, as "title: msg". The title is the name in the
-	// sandbox's meta when one is set (meta.name), else the window title the
-	// primary terminal last set, else the sandbox's configured name, else its ID.
-	// While the sandbox is running and the primary terminal's program has
-	// reported a msg over OSC 7501, the msg follows it; with none, the title
-	// stands alone. A set name is what a person or the agent chose to call the
-	// sandbox and replaces the harness's title; the msg says what it is doing.
+	// What the sandbox is called, computed by the server so every client shows
+	// the same one, and never empty: the name in the sandbox's meta when one is
+	// set (meta.name), else the window title the primary terminal last set, else
+	// the sandbox's configured name (config.name), else its ID. A set name is what
+	// a person or the agent chose to call the sandbox and replaces the harness's
+	// title. It never holds what the sandbox's program is doing, which is
+	// activity, so it changes only on a rename or a new window title. Names need
+	// not be unique.
+	Name OptString `json:"name"`
+	// What the sandbox's program is doing now: the message the primary terminal's
+	// program last reported over OSC 7501, made displayable. Present only while
+	// the sandbox is running and its program has one. It is never part of name.
+	Activity OptString `json:"activity"`
+	// The name, followed by ": " and the activity while there is one, as one
+	// string. Kept for readers of that joined form; read name and activity
+	// instead.
 	DisplayName string `json:"displayName"`
 	// Stable sandbox ID.
 	ID string `json:"id"`
@@ -24992,6 +25000,16 @@ func (s *Sandbox) GetCreatedBySandboxId() OptString {
 // GetCreatedByUserId returns the value of CreatedByUserId.
 func (s *Sandbox) GetCreatedByUserId() string {
 	return s.CreatedByUserId
+}
+
+// GetName returns the value of Name.
+func (s *Sandbox) GetName() OptString {
+	return s.Name
+}
+
+// GetActivity returns the value of Activity.
+func (s *Sandbox) GetActivity() OptString {
+	return s.Activity
 }
 
 // GetDisplayName returns the value of DisplayName.
@@ -25102,6 +25120,16 @@ func (s *Sandbox) SetCreatedBySandboxId(val OptString) {
 // SetCreatedByUserId sets the value of CreatedByUserId.
 func (s *Sandbox) SetCreatedByUserId(val string) {
 	s.CreatedByUserId = val
+}
+
+// SetName sets the value of Name.
+func (s *Sandbox) SetName(val OptString) {
+	s.Name = val
+}
+
+// SetActivity sets the value of Activity.
+func (s *Sandbox) SetActivity(val OptString) {
+	s.Activity = val
 }
 
 // SetDisplayName sets the value of DisplayName.
@@ -29851,9 +29879,8 @@ func (s *SandboxMemoryConsumptionAdditional) init() SandboxMemoryConsumptionAddi
 // optional, and an absent one is unset.
 // Ref: #/components/schemas/SandboxMeta
 type SandboxMeta struct {
-	// What a person or the agent calls the sandbox, on one line. When set it is the title of the
-	// sandbox's displayName, in place of the title its harness set, and the program's msg follows it. It
-	// identifies nothing, and two sandboxes may share one.
+	// What a person or the agent calls the sandbox, on one line. When set it is the sandbox's name, in
+	// place of the window title its harness set. It identifies nothing, and two sandboxes may share one.
 	Name OptString `json:"name"`
 	// What the sandbox is for, in the words of whoever wrote it. May run to several lines; a listing
 	// shows the first.

@@ -105,23 +105,32 @@ Global review expectations:
   a user's own output under an in-progress name the program reports (the
   CLI's export to `<file>.partial`).
 - Changing how a sandbox is named on screen (`sandboxmeta.Name` and `Title`,
-  `model.Sandbox.ListedName` and `DisplayName`) also updates every place that
+  `model.Sandbox.ListedName`, `Activity` and `DisplayName`) also updates every place that
   tells a person or an agent the rule, most of them off the change's path: the
-  `SandboxMeta.name`, `displayName` and `SandboxEventData.name` descriptions in
+  `SandboxMeta.name`, `Sandbox.name`, `Sandbox.activity`, `displayName` and
+  `SandboxEventData.name` descriptions in
   `api/openapi/server.yaml`, the `Meta.Name`
-  comment, `writeSandboxName` in `cli/internal/cli/rename.go`, the comments on
+  comment, `writeSandboxName` in `cli/internal/cli/rename.go`, `sandboxName`
+  in `cli/internal/cli/output.go` (its rule for a server from before `name`),
+  the names the adoption card shows (`describeAdoption`'s `ChildName` and
+  `RequesterName`), the root `DESIGN.md` package-map rows for
+  `pkg/sandboxmeta` and `pkg/programstatus`, each harness `DESIGN.md` that
+  says what its title becomes, the comments on
   the console's `windowTitle` and `paneName`, the rename dialog in
   `cli/internal/tui/DESIGN.md`, the in-box `discobox` and `discobox-monitor`
   skills (`sandbox-agent/features/core/skills/`; the monitor's names a
   watched box by the event's `name`), the `discobox events` line in
   `cli/DESIGN.md`, and the status
-  line of every ADR the rule supersedes. The rule changed three times in two
-  days, and each change left some of these describing the rule before it.
-- The console's rename dialog prefills what the box is called (`askRename`),
-  so it must offer the resolved title without the msg, never `Sandbox.Name`:
-  the listing's name can end with the program's msg, and a word added to it
-  writes that msg into the box's name for good. A change to the naming rule
-  left this prefill behind twice.
+  line of every ADR the rule supersedes. The rule has changed four times, and
+  each change left some of these describing the rule before it.
+- A box's name (`Sandbox.name`) never holds what its program is doing, which
+  is its activity (ADR 26-11-19-075): never join the two into a value that is
+  read back as a name, matched against an argument, or prefilled into the
+  rename dialog (`askRename`), where a word added to it writes the msg into
+  the box's name for good. The `displayName` the server still sends is that
+  join, kept for readers of the joined form; nothing in this repository reads
+  it, and `sandboxName` works out the name for a server from before `name`
+  by the server's rule, never from `displayName`.
 - Retiring a concept: grep every `DESIGN.md`, `REVIEW.md`, `AGENTS.md` and
   skill under `.agents/skills` for it, and the shared skills in the
   discobox-ai/skills repository, not only the docs on the change's path.

@@ -213,6 +213,26 @@ func TestARowShowsTheTagsItHasRoomFor(t *testing.T) {
 	}
 }
 
+// A row draws what the box's program is doing after its name, as the
+// server's activity, never part of the name (ADR 26-11-19-075 §3): the name
+// is drawn whole first, and the activity takes only the room left over.
+func TestARowDrawsTheActivityAfterTheName(t *testing.T) {
+	t.Parallel()
+	box := Sandbox{ID: "sbx_one", Name: "fix the reaper", Activity: "1 shell still running", State: StateRunning}
+	row := func(width int) string {
+		l := newSandboxList(Session{})
+		l.width = width
+		line, _ := l.row(newStyles(false), &zones{}, box, 0, 0, false)
+		return ansi.Strip(line)
+	}
+	if wide := row(160); !strings.Contains(wide, "fix the reaper: 1 shell still running") {
+		t.Fatalf("wide row = %q, want the name followed by the activity", wide)
+	}
+	if narrow := row(56); !strings.Contains(narrow, "fix the reaper: 1") || strings.Contains(narrow, "still") {
+		t.Fatalf("narrow row = %q, want the name whole and the activity cut", narrow)
+	}
+}
+
 // A row tagged with a status draws the tag in the status's color, blocked
 // over ready, and leaves the row itself unpainted — as it does
 // a row waiting on a credential request, which says so with its red `!`.

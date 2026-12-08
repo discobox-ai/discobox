@@ -208,7 +208,7 @@
 - Read a program's reported status off `agent_status` only for a running
   sandbox. A stopped sandbox's row keeps the last report its agent posted and
   is never rewritten, so a msg or state read from it describes nothing that is
-  happening; the display name drops the msg when the box is not running, as
+  happening; `activity` is absent when the box is not running, as
   the CLI's `sandboxProgramStatus` drops the whole status.
 - A sandbox-role route that reaches a whole update body (the sandbox `PATCH`,
   for passthrough, ADR 26-10-31-819 §5) checks the fields it may set by

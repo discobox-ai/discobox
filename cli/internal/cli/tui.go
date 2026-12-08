@@ -27,7 +27,6 @@ import (
 	"github.com/discobox-ai/discobox/cli/internal/tui"
 	"github.com/discobox-ai/discobox/internal/hostid"
 	"github.com/discobox-ai/discobox/internal/originkey"
-	"github.com/discobox-ai/discobox/pkg/programstatus"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/pkg/sourceref"
 	"github.com/discobox-ai/discobox/pkg/tools"
@@ -1008,11 +1007,13 @@ func percentOf(value, of float64) int {
 
 func toTUISandbox(sb apimodel.Sandbox, hostID string) tui.Sandbox {
 	row := tui.Sandbox{
-		ID:   sb.ID,
-		Name: sb.DisplayName,
+		ID:       sb.ID,
+		Name:     terminalSafe(sandboxName(sb)),
+		Activity: terminalSafe(sb.Activity.Or("")),
 		// The name the box is configured with, beside the name the server
-		// says to show — which is the primary terminal's title once there is
-		// one, and the id when there is no name at all. Trimmed the way the
+		// says it is called — which is the name it was given, else the
+		// primary terminal's title once there is one, and the id when there
+		// is no name at all. Trimmed the way the
 		// server trims it before falling back, so blank and unset are the
 		// same answer on both ends.
 		ConfigName: strings.TrimSpace(sb.Config.Name),
@@ -1138,10 +1139,6 @@ func toTUISandbox(sb apimodel.Sandbox, hostID string) tui.Sandbox {
 		}
 	}
 	row.AgentObservedAt = sb.Runtime.AgentStatusObservedAt.Or(time.Time{})
-	if status, ok := sb.Runtime.AgentStatus.Get(); ok {
-		title, _ := programstatus.PrimaryTitleAndMsg(status["sessions"])
-		row.TerminalTitle = terminalSafe(title)
-	}
 	if git := sandboxGitStatus(sb); git.Known {
 		row.Git = tui.GitState{
 			Known:   true,

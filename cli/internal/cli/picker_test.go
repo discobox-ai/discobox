@@ -54,10 +54,10 @@ func TestPickOneWithoutTerminalIsAmbiguous(t *testing.T) {
 func TestSandboxPickerListsMostRecentlyUpdatedFirst(t *testing.T) {
 	stale := apimodel.Sandbox{ID: "sbx_stale", UpdatedAt: time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)}
 	stale.Config.Name = "stale"
-	stale.DisplayName = "stale"
+	stale.Name = apiclientgen.NewOptString("stale")
 	fresh := apimodel.Sandbox{ID: "sbx_fresh", UpdatedAt: time.Date(2026, 7, 2, 0, 0, 0, 0, time.UTC)}
 	fresh.Config.Name = "fresh"
-	fresh.DisplayName = "fresh"
+	fresh.Name = apiclientgen.NewOptString("fresh")
 
 	m := newPickerModel("Select a sandbox", sandboxPickerItems([]apimodel.Sandbox{stale, fresh}, ""), "")
 	if len(m.matches) != 2 {
@@ -71,13 +71,13 @@ func TestSandboxPickerListsMostRecentlyUpdatedFirst(t *testing.T) {
 	}
 }
 
-func TestSandboxPickerUsesTheServerDisplayName(t *testing.T) {
-	sandbox := apimodel.Sandbox{ID: "sbx_1", DisplayName: "fix the reaper"}
+func TestSandboxPickerUsesTheServerName(t *testing.T) {
+	sandbox := apimodel.Sandbox{ID: "sbx_1", Name: apiclientgen.NewOptString("fix the reaper")}
 	sandbox.Config.Name = "generated-name"
 
 	items := sandboxPickerItems([]apimodel.Sandbox{sandbox}, "")
 	if len(items) != 1 || items[0].title != "fix the reaper" {
-		t.Fatalf("picker items = %+v, want the terminal title from displayName", items)
+		t.Fatalf("picker items = %+v, want the terminal title from name", items)
 	}
 }
 
@@ -361,17 +361,17 @@ func TestSandboxPickerItemsSayWhereARowCameFrom(t *testing.T) {
 	cutFrom := func(sb *apimodel.Sandbox, dir string) {
 		sb.Config.SetSource(apiclientgen.NewOptGitSource(apimodel.GitSource{LocalDirectory: apiclientgen.NewOptString(dir)}))
 	}
-	here := apimodel.Sandbox{ID: "sbx_here", DisplayName: "here"}
+	here := apimodel.Sandbox{ID: "sbx_here", Name: apiclientgen.NewOptString("here")}
 	here.Origin = apiclientgen.NewOptOrigin(apimodel.Origin{HostId: "host_local"})
 	cutFrom(&here, "/home/ada/here")
-	there := apimodel.Sandbox{ID: "sbx_there", DisplayName: "there"}
+	there := apimodel.Sandbox{ID: "sbx_there", Name: apiclientgen.NewOptString("there")}
 	there.Origin = apiclientgen.NewOptOrigin(apimodel.Origin{
 		HostId:   "host_other",
 		Hostname: apiclientgen.NewOptString("laptop"),
 	})
 	cutFrom(&there, "/home/ada/there")
-	nowhere := apimodel.Sandbox{ID: "sbx_nowhere", DisplayName: "nowhere"}
-	empty := apimodel.Sandbox{ID: "sbx_empty", DisplayName: "empty"}
+	nowhere := apimodel.Sandbox{ID: "sbx_nowhere", Name: apiclientgen.NewOptString("nowhere")}
+	empty := apimodel.Sandbox{ID: "sbx_empty", Name: apiclientgen.NewOptString("empty")}
 	empty.Origin = apiclientgen.NewOptOrigin(apimodel.Origin{HostId: "host_local"})
 
 	wide := sandboxPickerItems([]apimodel.Sandbox{here, there, nowhere, empty}, "host_local")
@@ -402,7 +402,7 @@ func TestSandboxPickerRowsCarryTheGitState(t *testing.T) {
 	running := func(id, agentSources string) apimodel.Sandbox {
 		sb := gitStateSandbox(t, spawnSHA, agentSources)
 		sb.ID = id
-		sb.DisplayName = id
+		sb.Name = apiclientgen.NewOptString(id)
 		sb.UpdatedAt = time.Date(2026, 8, 12, 0, 0, 0, 0, time.UTC)
 		sb.Runtime.DisplayState = apiclientgen.NewOptSandboxRuntimeDisplayState(apiclientgen.SandboxRuntimeDisplayStateRunning)
 		return sb

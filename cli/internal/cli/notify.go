@@ -284,17 +284,16 @@ func (n *notifier) handle(ctx context.Context, serverKey, serverName string, sou
 	n.announce(ctx, notifyBoxName(serverName, source.listedName(ctx, data), n.many), lines)
 }
 
-// listedName is the box's name as `ls` shows it, its display name, read once
-// for a notification: the event's name is the handle the box was created
-// with, which a renamed or titled box's row no longer shows. The event's is
-// the answer when the read fails.
+// listedName is the box's name as `ls` shows it, read once for a
+// notification, without what its program is doing (ADR 26-11-19-075 §2). The
+// event's name is the answer when the read fails.
 func (d *apiDataSource) listedName(ctx context.Context, data sandboxEventData) string {
 	ctx, cancel := context.WithTimeout(ctx, registeredServerTimeout)
 	defer cancel()
 	res, err := d.client.GetSandbox(ctx, apiclientgen.GetSandboxParams{ProjectId: d.projectID, SandboxId: data.SandboxID})
 	if err == nil {
-		if sandbox, err := expectResponse[apimodel.Sandbox](res); err == nil && strings.TrimSpace(sandbox.DisplayName) != "" {
-			return sandbox.DisplayName
+		if sandbox, err := expectResponse[apimodel.Sandbox](res); err == nil && strings.TrimSpace(sandboxName(*sandbox)) != "" {
+			return sandboxName(*sandbox)
 		}
 	}
 	if name := strings.TrimSpace(data.Name); name != "" {

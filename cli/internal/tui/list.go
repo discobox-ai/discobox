@@ -1307,22 +1307,27 @@ func (l *sandboxList) row(st *styles, z *zones, s Sandbox, i, y int, focused boo
 	}
 	nameW := max(l.width-lipgloss.Width(head)-lipgloss.Width(tail), 4)
 	name := s.Name
+	// What the box's program says it is doing follows its name, dim: it is
+	// the server's activity, never part of the name (ADR 26-11-19-075 §3),
+	// so it takes only the room the name leaves, and it gives way to
+	// anything the cursor puts in the name's place.
+	activity := s.Activity
 	// Under the cursor the name gives way to what the state is about: the
 	// error a box settled on, or what a repair nobody typed is answering.
 	if (s.State == StateError || s.State == StateDegraded || s.State == StateRepairing || s.State == StateRunning) && s.Message != "" && atCursor {
-		name = s.Message
+		name, activity = s.Message, ""
 	} else if (s.Agent.State == programstatus.Blocked || s.Agent.State == programstatus.Error) && s.Agent.Msg != "" && atCursor {
 		// And to what an agent blocked on a person, or failed, said about it.
-		name = s.Agent.Msg
+		name, activity = s.Agent.Msg, ""
 	} else if s.Down != "" && s.startable() && atCursor {
 		// And to why a box that powered itself down, or whose pool's VM was
 		// restarted, is down.
-		name = s.Down
+		name, activity = s.Down, ""
 	} else if s.Provisioning != "" && atCursor {
 		// And to what the box is still provisioning, or failed to.
-		name = s.Provisioning
+		name, activity = s.Provisioning, ""
 	} else if s.HarnessConfigPending && atCursor {
-		name = "harness changes: H to review"
+		name, activity = "harness changes: H to review", ""
 	}
 
 	// A discobox created on another machine says so after its name, dim,
@@ -1383,6 +1388,9 @@ func (l *sandboxList) row(st *styles, z *zones, s Sandbox, i, y int, focused boo
 	}
 
 	named := nameStyle.Render(truncate(name, nameW))
+	if room := nameW - lipgloss.Width(named); activity != "" && room > 2 {
+		named += st.dimText.Render(truncate(": "+activity, room))
+	}
 	tagged, links := l.tagSpans(st, z, s, shown, lipgloss.Width(head)+lipgloss.Width(named)+lipgloss.Width(from), y)
 	cell := padANSI(named+from+tagged, nameW+lipgloss.Width(from)+taggedW)
 	return l.shade(st, padANSI(head+cell+tail, l.width), atCursor, selected), links

@@ -29,7 +29,7 @@ by the first saved change.
   provisional title from its first prompt, replaces it asynchronously with a
   generated title, and preserves manual `/rename` values. Codex emits that
   thread title as OSC 0; the sandbox agent observes it and Discobox uses it as
-  the sandbox display name.
+  the sandbox's name.
 - **Memory.** The layer enables Codex's `memories` feature, both generation
   and use for new chats, and sets the generation rate-limit threshold to zero;
   a sandbox is short-lived enough that silently skipping its only background

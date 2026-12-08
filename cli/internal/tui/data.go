@@ -220,7 +220,11 @@ type Port struct {
 // Where it came from — source, branch and commit — is what tells two sandboxes
 // with similar names apart, so it is on the row rather than behind a key.
 type Sandbox struct {
-	ID    string
+	ID string
+	// Name is what the box is called, as the server names it (ADR
+	// 26-11-19-075 §2): the name it was given, else its primary terminal's
+	// window title, else its configured name, else its ID. It never holds
+	// what the box's program is doing, which is Activity.
 	Name  string
 	State State
 
@@ -258,8 +262,8 @@ type Sandbox struct {
 	HasRuntime bool
 
 	// ConfigName is the name the sandbox is configured with, which is not
-	// usually what Name shows: the server names a row by its primary
-	// terminal's window title as soon as there is one, because what the
+	// usually what Name shows: the server names a row by the name it was
+	// given, else its primary terminal's window title as soon as there is one, because what the
 	// harness says the work is about tells two boxes apart better than two
 	// generated names do. It is empty when the box was never named, and the
 	// display name is then the id.
@@ -270,18 +274,17 @@ type Sandbox struct {
 	// in the box's meta, which Name then shows (ADR 26-10-12-026).
 	ConfigName string
 
+	// Activity is what the box's program last said it was doing, as the
+	// server sends it beside the name (ADR 26-11-19-075 §3): present only
+	// while the box runs and its program has said something. The row draws
+	// it after the name, dim, and never as part of it.
+	Activity string
+
 	// GivenName is the name in the discobox's meta, the one rename sets, and
 	// empty when nobody has named it. Name is it whenever it is set, so the
 	// row does not draw it; it is here so rename can tell a name that can be
 	// cleared from a title that cannot.
 	GivenName string
-
-	// TerminalTitle is the window title the primary terminal last set, as
-	// the box last reported it (programstatus.PrimaryTitleAndMsg). The
-	// workspace names the box by its pane's own title, which is newer; this
-	// is what it is named by until the pane has drawn one, as the listing
-	// names it (sandboxmeta.Title).
-	TerminalTitle string
 
 	// Tags are the discobox's tags as it last reported them, spelled `key` or
 	// `key=value` in key order, and Description is the first line of its

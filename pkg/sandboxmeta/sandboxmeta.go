@@ -1,8 +1,8 @@
 // Package sandboxmeta is the shape of a sandbox's meta — its name, its
 // description and its tags: the file inside the sandbox that holds them, the
 // rules each must satisfy, the selector grammar a listing filters tags by, and
-// the name a listing shows, in which a set name is the title the sandbox's
-// program's msg follows (Title, ADR 26-10-31-618).
+// the name a listing shows, which a set name is and the sandbox's program's
+// msg never joins (Name, Activity, ADR 26-11-19-075).
 //
 // A sandbox's meta lives in the sandbox, in a JSON file at RelativePath under
 // the sandbox user's home. That file is the system of record: the agent in the
@@ -53,8 +53,8 @@ const (
 // Meta is what the file holds.
 type Meta struct {
 	// Name is what a person or the agent calls the sandbox: one line of
-	// display text that is the title of what a listing shows, in place of the
-	// title its program set, followed by the msg its program reports (Title).
+	// display text that is the sandbox's name (Name), in place of the title
+	// its program set, and never holds what that program is doing.
 	// It identifies nothing — two sandboxes may share one — and an empty one
 	// means none has been set (ADR 26-10-12-026).
 	Name string `json:"name,omitempty"`
@@ -159,15 +159,23 @@ func Name(name, title, fallback string) string {
 	return resolved
 }
 
-// Title is what a sandbox is called on screen (ADR 26-10-31-618): its Name,
-// then the msg its program last reported over OSC 7501 while it has one, as
-// "name: msg". The msg only ever follows the name, never stands in for it: a
-// harness reports a msg while it works or waits on a person and none while
-// idle, so the box keeps one name throughout and says what it is doing beside
-// it. The msg is made displayable, as the title is.
+// Activity is the msg a sandbox's program last reported over OSC 7501, made
+// displayable, as the title is: what it is doing now, shown beside its Name
+// and never in it (ADR 26-11-19-075 §3).
+func Activity(msg string) string {
+	return strings.TrimSpace(programstatus.Displayable(msg, programstatus.MaxMsg))
+}
+
+// Title is a sandbox's Name followed by its Activity while it has one, as
+// "name: msg" (ADR 26-10-31-618), for a surface that draws the two on one
+// line, such as a window title, and for the API's displayName, kept for
+// clients from before the two were separate fields. The activity only ever
+// follows the name, never stands in for it: a harness reports a msg while it
+// works or waits on a person and none while idle, so the box keeps one name
+// throughout and says what it is doing beside it.
 func Title(name, title, fallback, msg string) string {
 	resolved := Name(name, title, fallback)
-	words := strings.TrimSpace(programstatus.Displayable(msg, programstatus.MaxMsg))
+	words := Activity(msg)
 	switch {
 	case words == "":
 		return resolved

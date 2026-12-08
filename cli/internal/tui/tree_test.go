@@ -332,7 +332,7 @@ func TestACursorMovedDuringTheArchiveKeepsItsRow(t *testing.T) {
 		// archived one has left the list.
 		boxes := testSandboxes()
 		third := boxes[1]
-		third.ID, third.Name, third.TerminalTitle = "sbx_five", "another in the folder", "another in the folder"
+		third.ID, third.Name = "sbx_five", "another in the folder"
 		third.Created = third.Created.Add(-time.Minute)
 		ds := newFakeSource(append(boxes[:2:2], append([]Sandbox{third}, boxes[2:]...)...)...)
 		ds.doGate = make(chan struct{})

@@ -583,7 +583,7 @@ func (a *App) boundFromNames(ctx context.Context, client *apiclientgen.Client, p
 				continue
 			}
 			if sandbox, ok := res.(*apimodel.Sandbox); ok {
-				names[b.FromId] = sandbox.DisplayName
+				names[b.FromId] = sandboxName(*sandbox)
 			}
 		}
 	}

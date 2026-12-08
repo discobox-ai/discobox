@@ -377,7 +377,7 @@ func TestToTUISandboxCarriesTheAutomaticRepair(t *testing.T) {
 // configured with, which the launcher's status line says under the cursor.
 func TestToTUISandboxCarriesBothNames(t *testing.T) {
 	named := func(display, configured string) tui.Sandbox {
-		sb := apimodel.Sandbox{ID: "sbx_abc12345000000p3", DisplayName: display}
+		sb := apimodel.Sandbox{ID: "sbx_abc12345000000p3", Name: apiclientgen.NewOptString(display)}
 		sb.Config.Name = configured
 		return toTUISandbox(sb, "host_1")
 	}

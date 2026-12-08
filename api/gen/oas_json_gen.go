@@ -38745,6 +38745,18 @@ func (s *Sandbox) encodeFields(e *jx.Encoder) {
 		e.Str(s.CreatedByUserId)
 	}
 	{
+		if s.Name.Set {
+			e.FieldStart("name")
+			s.Name.Encode(e)
+		}
+	}
+	{
+		if s.Activity.Set {
+			e.FieldStart("activity")
+			s.Activity.Encode(e)
+		}
+	}
+	{
 		e.FieldStart("displayName")
 		e.Str(s.DisplayName)
 	}
@@ -38808,7 +38820,7 @@ func (s *Sandbox) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSandbox = [22]string{
+var jsonFieldsNameOfSandbox = [24]string{
 	0:  "discoboxApi",
 	1:  "egress",
 	2:  "$schema",
@@ -38819,18 +38831,20 @@ var jsonFieldsNameOfSandbox = [22]string{
 	7:  "parentSandboxId",
 	8:  "createdBySandboxId",
 	9:  "createdByUserId",
-	10: "displayName",
-	11: "id",
-	12: "origin",
-	13: "originKey",
-	14: "platform",
-	15: "projectId",
-	16: "pool",
-	17: "poolId",
-	18: "runtime",
-	19: "meta",
-	20: "metaObservedAt",
-	21: "updatedAt",
+	10: "name",
+	11: "activity",
+	12: "displayName",
+	13: "id",
+	14: "origin",
+	15: "originKey",
+	16: "platform",
+	17: "projectId",
+	18: "pool",
+	19: "poolId",
+	20: "runtime",
+	21: "meta",
+	22: "metaObservedAt",
+	23: "updatedAt",
 }
 
 // Decode decodes Sandbox from json.
@@ -38946,8 +38960,28 @@ func (s *Sandbox) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"createdByUserId\"")
 			}
+		case "name":
+			if err := func() error {
+				s.Name.Reset()
+				if err := s.Name.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"name\"")
+			}
+		case "activity":
+			if err := func() error {
+				s.Activity.Reset()
+				if err := s.Activity.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"activity\"")
+			}
 		case "displayName":
-			requiredBitSet[1] |= 1 << 2
+			requiredBitSet[1] |= 1 << 4
 			if err := func() error {
 				v, err := d.Str()
 				s.DisplayName = string(v)
@@ -38959,7 +38993,7 @@ func (s *Sandbox) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"displayName\"")
 			}
 		case "id":
-			requiredBitSet[1] |= 1 << 3
+			requiredBitSet[1] |= 1 << 5
 			if err := func() error {
 				v, err := d.Str()
 				s.ID = string(v)
@@ -39001,7 +39035,7 @@ func (s *Sandbox) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"platform\"")
 			}
 		case "projectId":
-			requiredBitSet[1] |= 1 << 7
+			requiredBitSet[2] |= 1 << 1
 			if err := func() error {
 				v, err := d.Str()
 				s.ProjectId = string(v)
@@ -39033,7 +39067,7 @@ func (s *Sandbox) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"poolId\"")
 			}
 		case "runtime":
-			requiredBitSet[2] |= 1 << 2
+			requiredBitSet[2] |= 1 << 4
 			if err := func() error {
 				if err := s.Runtime.Decode(d); err != nil {
 					return err
@@ -39063,7 +39097,7 @@ func (s *Sandbox) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"metaObservedAt\"")
 			}
 		case "updatedAt":
-			requiredBitSet[2] |= 1 << 5
+			requiredBitSet[2] |= 1 << 7
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.UpdatedAt = v
@@ -39085,8 +39119,8 @@ func (s *Sandbox) Decode(d *jx.Decoder) error {
 	var failures []validate.FieldError
 	for i, mask := range [3]uint8{
 		0b00110000,
-		0b10001110,
-		0b00100100,
+		0b00110010,
+		0b10010010,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.

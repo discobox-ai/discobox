@@ -330,7 +330,7 @@ func sandboxPickerItems(sandboxes []apimodel.Sandbox, localHostID string) []pick
 // sandboxPickerItem is one sandboxPickerItems row.
 func sandboxPickerItem(sandbox apimodel.Sandbox, localHostID string) pickerItem {
 	updatedAt := recencyTime(sandbox.UpdatedAt, sandbox.CreatedAt)
-	name := strings.TrimSpace(sandbox.DisplayName)
+	name := strings.TrimSpace(sandboxName(sandbox))
 	if name == "" {
 		name = strings.TrimSpace(sandbox.Config.Name)
 	}

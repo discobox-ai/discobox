@@ -11,9 +11,9 @@ import (
 // ListedName is what the sandbox is called, without what its program is
 // doing (sandboxmeta.Name): the name in its meta when one is set (ADR
 // 26-10-12-026 §3), else the window title its primary terminal last set, else
-// its handle (Name), else its ID. A sandbox event names the box by it (ADR
-// 26-12-01-572 §1), and DisplayName is it followed by the msg, so the event
-// and the listing cannot call the same box two things. A given name is what a
+// its handle (Name), else its ID. It is the API's Sandbox.name (ADR
+// 26-11-19-075 §2) and a sandbox event's name (ADR 26-12-01-572 §1), so the
+// event and the listing cannot call the same box two things. A given name is what a
 // person or the agent chose to call the box, which outranks what the harness
 // happened to write.
 func (s *Sandbox) ListedName() string {
@@ -21,23 +21,33 @@ func (s *Sandbox) ListedName() string {
 	return sandboxmeta.Name(s.GivenName(), title, s.handleOrID())
 }
 
-// DisplayName is the name a listing shows for the sandbox: its ListedName,
-// followed, while the sandbox is running and its program has one, by the msg
-// that program last reported over OSC 7501, as "name: msg" (sandboxmeta.Title;
-// ADR 26-10-31-618). The name says what the box is or is about, and the msg
-// what it is doing now.
-//
-// It is computed on the server, next to the display state it sits beside on
-// the wire, so every client names a sandbox the same way rather than each
-// rediscovering the rule.
+// DisplayName is the API's displayName: ListedName followed by Activity
+// while there is one, as "name: msg" (sandboxmeta.Title; ADR 26-10-31-618).
+// It is served for clients from before the name and the activity were
+// separate fields (ADR 26-11-19-075 §5); nothing reads it back as a name.
 func (s *Sandbox) DisplayName() string {
-	title, msg := s.primaryTerminalTitleAndMsg()
+	title, _ := s.primaryTerminalTitleAndMsg()
+	return sandboxmeta.Title(s.GivenName(), title, s.handleOrID(), s.runningMsg())
+}
+
+// Activity is what the sandbox's program is doing now: the msg its primary
+// terminal's program last reported over OSC 7501, made displayable
+// (sandboxmeta.Activity; ADR 26-11-19-075 §3). It is empty unless the sandbox
+// is running and its program has one, and it is served beside ListedName,
+// never in it, so the name holds still while the program works.
+func (s *Sandbox) Activity() string {
+	return sandboxmeta.Activity(s.runningMsg())
+}
+
+// runningMsg is the msg the primary terminal's program last reported, while
+// the sandbox runs. A stopped sandbox's row keeps the last status its agent
+// posted, and nothing is doing what that msg says in a box that is off.
+func (s *Sandbox) runningMsg() string {
 	if s.RuntimeState != SandboxRuntimeStateRunning {
-		// A stopped sandbox's row keeps the last status its agent posted,
-		// and nothing is doing what that msg says in a box that is off.
-		msg = ""
+		return ""
 	}
-	return sandboxmeta.Title(s.GivenName(), title, s.handleOrID(), msg)
+	_, msg := s.primaryTerminalTitleAndMsg()
+	return msg
 }
 
 // GivenName is the name the sandbox's meta holds, as the row last recorded

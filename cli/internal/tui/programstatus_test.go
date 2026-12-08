@@ -241,13 +241,14 @@ func TestTheRecordsTitleIsNotTheMsgAgain(t *testing.T) {
 }
 
 // With no given name and no window title, from the pane or the poll, the box
-// is called by its configured name, and the msg still only follows it
-// (sandboxmeta.Title): the msg never stands in for what the box is called.
+// is called by its name, which the server makes its configured name, and the
+// msg only follows it (sandboxmeta.Title): the msg never stands in for what
+// the box is called.
 func TestAnUntitledPrimaryIsCalledByItsConfiguredName(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		boxes := testSandboxes()
-		boxes[0].TerminalTitle, boxes[0].ConfigName = "", "brave-otter"
+		boxes[0].Name, boxes[0].ConfigName = "brave-otter", "brave-otter"
 		ds := newFakeSource(boxes...)
 		d, m, term := openWorkspace(t, ds, "enter")
 		d.wait("the configured name", func() bool { return m.View().WindowTitle == "brave-otter" })
