@@ -1,7 +1,8 @@
 # 26-11-23-564 — A machine pool warms its repository's default branch into an image its boxes start from
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-11-23
+- Accepted by the owner by merging #2178, 2026-12-08
 - **Builds on**:
   [26-11-03-986](26-11-03-986-a-machine-pool-snapshots-a-plan-by-committing-a-vm-it-provisioned-and-shut-down.md),
   whose imaging exec, done record, sweep and fallback this reuses
