@@ -1,6 +1,6 @@
 # 26-12-08-241 — A pool whose in-place apply keeps failing is recorded, and one failing on its host is repaired
 
-- **Status**: Accepted with #PRNUM (amends [26-10-24-953](26-10-24-953-every-box-is-provisioned-from-an-ordered-list-of-bundles-and-a-pool-is-a-box.md)
+- **Status**: Accepted with #2258 (amends [26-10-24-953](26-10-24-953-every-box-is-provisioned-from-an-ordered-list-of-bundles-and-a-pool-is-a-box.md)
   §5: a running pool is still never taken down over its bundles, and the
   next reconcile still tries again, but the failures are counted on the
   pool, shown on it, and one the server sees is its host's is repaired;
