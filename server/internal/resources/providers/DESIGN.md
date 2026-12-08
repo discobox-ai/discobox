@@ -124,7 +124,12 @@ flowchart LR
   and marks the rest, joining any other error. Failing on it leaves the
   provider uncached, so every later pass rebuilds it and fails the same way.
 - `EnqueueProviderPools` marks every pool bound to one instance dirty through
-  `pools.ControlPlane.SchedulePoolReconciliation`.
+  `pools.ControlPlane.SchedulePoolReconciliation`, a drift mark.
+- An update that changes an instance's config marks every pool bound to it
+  with intent, in the update's transaction
+  (`pools.ControlPlane.MarkPoolTx`, each): a new credential or endpoint
+  cuts the failure backoff of a pool failing on the old one. The periodic
+  scan marks only as drift, so without it the fix would wait out the backoff.
 - Provider status reports availability only (`sandbox.ProviderStatus`:
   available, state, message, details, from the required `Provider.Status`). It
   is per registered provider type and surfaced only in the catalog, under the

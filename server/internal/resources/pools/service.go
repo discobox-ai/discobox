@@ -311,9 +311,6 @@ func (s *Service) UpdatePool(ctx context.Context, projectID, poolID string, inpu
 				if err := txStore.UpdatePoolIntentWithGeneration(ctx, current, previous); err != nil {
 					return err
 				}
-				if err := s.pools.engine.MarkDirtyTx(ctx, txDB, PoolResourceType, PoolDirtyID(projectID, poolID)); err != nil {
-					return err
-				}
 			}
 		} else {
 			current, err := txStore.GetPool(ctx, projectID, poolID)
@@ -326,18 +323,20 @@ func (s *Service) UpdatePool(ctx context.Context, projectID, poolID string, inpu
 		if err := txStore.UpdatePool(ctx, pool); err != nil {
 			return err
 		}
+		// An edit is intent, so its mark preempts a failure backoff: a pool
+		// failing on a setting this fixes is retried now, not when its backoff
+		// runs out. The scan marks only as drift, so it no longer does this.
+		if s.pools != nil && s.pools.engine != nil {
+			if err := s.pools.MarkPoolTx(ctx, txDB, projectID, pool.ID); err != nil {
+				return err
+			}
+		}
 		if !egressChanged {
 			return nil
 		}
 		return s.sandboxes.MarkProxyPolicyChangedTx(ctx, txStore, txDB, projectID, pool.ID, "")
 	}); err != nil {
 		return nil, err
-	}
-	// Sizing policy may have changed; let the pool reconciler converge it.
-	if s.pools != nil && s.pools.engine != nil {
-		if err := s.pools.SchedulePoolReconciliation(ctx, projectID, pool.ID); err != nil {
-			return nil, err
-		}
 	}
 	return s.GetPool(ctx, projectID, poolID)
 }
