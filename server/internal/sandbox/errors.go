@@ -65,6 +65,13 @@ var (
 	// 26-12-01-798 §§1–2).
 	ErrPoolHostUnresponsive = errors.New("the pool's host is up but does not answer")
 
+	// ErrPoolHostFilesystem marks a failure to place a pool box's own tree
+	// into it on a filesystem that refuses the write, read-only or failing
+	// with I/O errors: the host's failure, not its bundles'. A pool whose
+	// in-place apply keeps failing so is repaired, as one whose agent
+	// reports its host failed is (ADR 26-12-08-241 §§3–4).
+	ErrPoolHostFilesystem = errors.New("the pool's host refuses writes to its box")
+
 	// ErrPoolEdgeRefused is a call to a pool's agent that an edge in front
 	// of it (a driver whose URLs answer only a credential) refused, the
 	// server's credential with it, before the agent saw it. Like an agent

@@ -340,7 +340,7 @@ func PlaceBoxFiles(ctx context.Context, guest machine.Guest, files ...BoxFile) e
 	}
 	if err := provisioner.Place(ctx, guest, "/", tree); err != nil {
 		if cause := filesystemFailure(err.Error()); cause != "" {
-			return fmt.Errorf("%s: %w", cause, err)
+			return hostFilesystemError{fmt.Errorf("%s: %w", cause, err)}
 		}
 		return err
 	}
@@ -388,16 +388,35 @@ func HandOverFailure(err error) error {
 
 // provisionError names what failed with what the command wrote last, which
 // is where it says why, and before it a filesystem that failed under it
-// (filesystemFailure), which the tool's own words seldom name.
+// (filesystemFailure), which the tool's own words seldom name. One that
+// failed placing the box's own tree is the host's, and is marked
+// sandbox.ErrPoolHostFilesystem; a command's output never is, since a step
+// may write to a mount it made read-only itself (ADR 26-12-08-241 §3).
 func provisionError(what string, result provisioner.Result, err error) error {
 	out := lastLines(strings.TrimSpace(string(result.Stderr)), 20)
 	if cause := filesystemFailure(err.Error() + "\n" + out); cause != "" {
 		what += ": " + cause
 	}
 	if out != "" {
-		return fmt.Errorf("%s: %w: %s", what, err, out)
+		err = fmt.Errorf("%s: %w: %s", what, err, out)
+	} else {
+		err = fmt.Errorf("%s: %w", what, err)
 	}
-	return fmt.Errorf("%s: %w", what, err)
+	if place := (*provisioner.PlaceError)(nil); errors.As(err, &place) && filesystemFailure(place.Error()) != "" {
+		return hostFilesystemError{err}
+	}
+	return err
+}
+
+// hostFilesystemError is a failure to place a pool box's own tree on a
+// filesystem that refused it: sandbox.ErrPoolHostFilesystem, reading as the
+// error it wraps.
+type hostFilesystemError struct{ err error }
+
+func (e hostFilesystemError) Error() string { return e.err.Error() }
+func (e hostFilesystemError) Unwrap() error { return e.err }
+func (e hostFilesystemError) Is(target error) bool {
+	return target == sandbox.ErrPoolHostFilesystem
 }
 
 // filesystemFailure names a filesystem of the pool's box that failed under

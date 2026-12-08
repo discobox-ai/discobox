@@ -88,6 +88,20 @@ func Provision(ctx context.Context, guest machine.Guest, plan Plan) (Result, err
 	return Run(ctx, guest, plan.Command, plan.Stdin)
 }
 
+// PlaceError is Place failing: the copy of its tree, or the restore of the
+// modes of the directories it placed. A caller that must tell a tree the
+// machine refused from a command that failed reads it (ADR 26-12-08-241 §3).
+type PlaceError struct {
+	Dir string
+	Err error
+}
+
+func (e *PlaceError) Error() string {
+	return fmt.Sprintf("place the tree in %s: %v", e.Dir, e.Err)
+}
+
+func (e *PlaceError) Unwrap() error { return e.Err }
+
 // Place copies tree, a tar stream, into the machine at dir with the guest's
 // copy, then gives each directory the tree names that is already in the
 // machine back the read and search bits its entry states.
@@ -106,7 +120,7 @@ func Place(ctx context.Context, guest machine.Guest, dir string, tree io.Reader)
 	err := guest.CopyTo(ctx, dir, scan.tree)
 	dirs := scan.finish()
 	if err != nil {
-		return fmt.Errorf("place the tree in %s: %w", dir, err)
+		return &PlaceError{Dir: dir, Err: err}
 	}
 	if len(dirs) == 0 {
 		return nil
@@ -116,9 +130,9 @@ func Place(ctx context.Context, guest machine.Guest, dir string, tree io.Reader)
 	code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: argv, Dir: dir}, nil, io.Discard, &stderr)
 	switch {
 	case err != nil:
-		return fmt.Errorf("restore the modes of the directories placed in %s: %w", dir, err)
+		return &PlaceError{Dir: dir, Err: fmt.Errorf("restore the modes of the directories placed: %w", err)}
 	case code != 0:
-		return fmt.Errorf("restore the modes of the directories placed in %s: exit %d: %s", dir, code, bytes.TrimSpace(stderr.Bytes()))
+		return &PlaceError{Dir: dir, Err: fmt.Errorf("restore the modes of the directories placed: exit %d: %s", code, bytes.TrimSpace(stderr.Bytes()))}
 	}
 	return nil
 }
