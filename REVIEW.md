@@ -143,6 +143,10 @@ Global review expectations:
   Cache only for `pull_request` events and pushes to a branch, by event rather
   than by ref, since a dispatched release runs off a branch; a release path
   that skips that action has to turn it off itself.
+- A CI job that runs code this repository does not pin (a vendor's install
+  script, say) runs on a GitHub-hosted runner, never a Depot one copied from
+  the job beside it: root there reaches the runner's Depot Cache credential,
+  and what it writes is trusted by later builds that read the cache.
 - A Taskfile target the macOS or Windows CI job runs (`ci:darwin`, `ci:test`,
   `release:build`, and what they call) uses only Go, `go tool`
   dependencies, git, and what the runner image ships (on Windows, Git Bash).

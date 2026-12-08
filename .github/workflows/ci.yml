@@ -3,7 +3,7 @@
 # and runs the same way in a terminal.
 name: CI
 
-# Runners are Depot's. The sizes below match what the GitHub-hosted equivalents
+# Runners are Depot's, but for `rex`. The sizes below match what the GitHub-hosted equivalents
 # gave us (4 CPU / 16 GB) rather than Depot's 2-CPU default; raise the suffix to
 # -8 or -16 to trade money for wall-clock. Windows is -4: -8 was 165s against
 # 223s on -4 with Depot Cache warm, but bills twice the rate, so -4 costs about
@@ -166,6 +166,24 @@ jobs:
       - uses: ./.github/actions/task
         with:
           target: test:race
+
+  # The live Rex conformance tests, against the rex a box's rex feature
+  # installs: the newest release, unpinned (ADR 26-12-08-817 §8), so this job
+  # is also where a rex release that breaks Discobox shows.
+  # GitHub-hosted, not Depot's: it runs rex's unpinned installer as root, and
+  # root on a Depot runner can write the Go cache other jobs trust.
+  rex:
+    needs: changes
+    if: *code-check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/task
+        with:
+          target: ci:rex
 
   codex-trust:
     needs: changes

@@ -1518,6 +1518,32 @@ tasks:
       - task: test:all
       - task: test:secret-generations
 
+  test:rex:
+    desc: "Run the live Rex conformance tests against an installed rex (REX=/usr/bin/rex; run as root for the scope test)"
+    platforms: [linux]
+    vars:
+      REX: '{{.REX | default "/usr/bin/rex"}}'
+    cmds:
+      - DISCOBOX_TEST_REX={{.REX | shellQuote}} go test -count=1 -v -run Live ./test/rexconformance
+
+  ci:rex:
+    desc: "Install rex as a box's rex feature does, start its unit and run the live conformance tests as root (changes the machine, with sudo)"
+    platforms: [linux]
+    # The scope test needs root, so the tests are built as the caller, whose
+    # Go it is, and run under sudo from the package's own directory.
+    cmds:
+      - |
+        set -e
+        sudo=sudo
+        [ -t 0 ] || sudo="sudo -n"
+        $sudo sh sandbox-agent/features/rex/install-rex.sh
+        sandbox-agent/features/rex/check-rex.sh
+        $sudo scripts/rex-unit-check.sh
+        mkdir -p build
+        CGO_ENABLED=0 go test -c -o build/rexconformance.test ./test/rexconformance
+        cd test/rexconformance
+        $sudo env DISCOBOX_TEST_REX=/usr/bin/rex ../../build/rexconformance.test -test.v
+
   test:secret-generations:
     desc: Stress secret replacement notifications and persisted generations on every CI platform
     cmds:
