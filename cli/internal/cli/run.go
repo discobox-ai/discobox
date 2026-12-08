@@ -1046,7 +1046,7 @@ func (a *App) attachRunSandbox(cmd *cobra.Command, projectID string, sandbox *ap
 	// after the attach. If the sandbox itself stops, the attach ends — run does
 	// not restart the sandbox.
 	err := a.attachSandboxTerminal(ctx, projectID, sandbox.ID, primaryExecID, execAttachOptions{}, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
-	reportRunSandbox(cmd.ErrOrStderr(), sandbox.ID, sandbox.DisplayName)
+	reportRunSandbox(cmd.ErrOrStderr(), sandbox.ID, sandboxName(*sandbox))
 	return err
 }
 

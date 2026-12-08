@@ -1735,15 +1735,14 @@ same as Esc, since neither asked for anything. It takes exactly one discobox,
 because a name is a name and a selection cannot share one. The name it sets is
 the one in the discobox's meta (`DataSource.Rename`, the write `discobox rename`
 makes, ADR 26-10-12-026), which the row shows from then on in place of its
-program's title, followed by its msg (ADR 26-10-31-618) — so a row showing a title can be renamed, where it could
+program's title (ADR 26-11-19-075) — so a row showing a title can be renamed, where it could
 not while rename edited the configured name the row was not showing. A stopped
 discobox is started to take it, as it is for a tag, so an archived one, which
 cannot be started, refuses it with the reason. Enter on what is shown is still
 "unchanged" on a box nobody has named: that text is the title its harness
 set, else its configured name, and accepting it would freeze it as the name.
-The dialog offers the box's resolved title alone (`boxTitle`), never the msg
-the row shows after it: `Sandbox.Name` carries that msg while the program
-works. An empty
+The dialog offers the box's name (`Sandbox.Name`), which never holds the
+activity the row shows after it (ADR 26-11-19-075 §4). An empty
 line clears a name that was given (`Sandbox.GivenName`), which puts the title
 back, as `discobox rename` with no name does. It is deliberately
 absent from `verbs`/`interactions`, which is what keeps it off the workspace
@@ -1778,7 +1777,7 @@ action is.
 
 **The status line's right end names the discobox under the cursor**
 (`statusIdentity`): its id, and the name it is configured with. Neither is on
-the row. The name a row shows is the server's display name, which is the
+the row. The name a row shows is the server's name (`Sandbox.name`), which is the
 name it was given or, until it has one, the primary terminal's window title —
 so the configured name, the handle the box was created with and a `discobox`
 command still takes, is exactly what goes missing while a box is working; and
@@ -2811,16 +2810,16 @@ primary terminal — never the focused tab — because it is read
 from outside the window, where what matters is which discobox this is and what
 its agent is doing; a tab or a report is something you are doing inside the
 window and already looking at. What the box is called (`primaryTitle`) comes
-first in both: `title: msg` (`sandboxmeta.Title`, the server's display name
-rule), where the title is the name it was given (`Sandbox.GivenName`), else
-the primary's window title, else its configured name, else its ID, and the msg
-is what its program reports over OSC 7501 while it reports one. The primary's
+first in both: `name: msg` (`sandboxmeta.Title`), where the name is the name it
+was given (`Sandbox.GivenName`), else the primary's window title, else its
+configured name, else its ID, and the msg is what its program reports over OSC
+7501 while it reports one. The primary's
 border and the title bar are that; ADR 26-10-12-026 has a set name show in the
 console and the window title. The msg says what the agent is doing while it works or waits;
 idle it reports none, and the title (Claude Code's is the session's title) says
 what the session is about. The msg is `focusedProgramStatus`'s, so the stream's
-when it is newer than the poll, and the title is the pane's own, else the one
-the box last reported (`Sandbox.TerminalTitle`) until the pane has drawn one. The record sent to the outer terminal names the box
+when it is newer than the poll, and the title is the pane's own, else the
+server's name (`Sandbox.Name`) until the pane has drawn one. The record sent to the outer terminal names the box
 without its program's words — given name, else configured name, else ID
 (`recordTitle`) — since it carries the msg beside it (ADR 26-10-31-618). The given name is read off the listing rather than the
 pane's snapshot, so a name written into the box's meta shows within a poll
@@ -3374,6 +3373,16 @@ its discoboxes, and can be more than `discobox ls` lists there. The tags the
 card offers are the folder's own discoboxes' (`tagChoices`): a tag only a
 nested row carries would narrow the list to nothing, since its creator lacks
 it.
+
+**What a box's program is doing follows its name, dim** (`Sandbox.Activity`,
+the server's `activity`, ADR 26-11-19-075 §3): `fix the reaper: 1 shell still
+running`. It is never part of the name: the name is drawn whole first, and the
+activity takes only the cells the name leaves inside the name's own width, cut
+before anything else on the row is, and gone when fewer than three are left.
+It goes whenever the cursor puts something else in the name's place (an error,
+what a blocked agent asked, why a box is down, what it is provisioning, a
+harness change to review), since that text is what the row is about then. The
+origin qualifier and the tags below come after it.
 
 **A discobox created on another machine says so beside its name**
 (`Sandbox.elsewhere`). A folder's name cannot say it: two machines can hold the

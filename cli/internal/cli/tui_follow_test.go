@@ -50,10 +50,10 @@ func newFollowServer(t *testing.T, stream bool, ids ...string) (*followServer, *
 
 // sandboxJSON is one running box, offering a harness change.
 func (f *followServer) sandboxJSON(id string) string {
-	return fmt.Sprintf(`{"id":%q,"projectId":"project-1","createdByUserId":"user-1","displayName":%q,`+
-		`"config":{"name":%q,"image":""},"runtime":{"state":"ready","runtimeState":"running","displayState":"running",`+
+	return fmt.Sprintf(`{"id":%q,"projectId":"project-1","createdByUserId":"user-1","name":%[2]q,"displayName":%[2]q,`+
+		`"config":{"name":%[1]q,"image":""},"runtime":{"state":"ready","runtimeState":"running","displayState":"running",`+
 		`"desiredState":"present","generation":1,"observedGeneration":1,"agentStatus":{"harnessConfigCandidate":"cand"}},`+
-		`"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`, id, f.names[id], id)
+		`"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`, id, f.names[id])
 }
 
 func (f *followServer) serve(w http.ResponseWriter, r *http.Request) {

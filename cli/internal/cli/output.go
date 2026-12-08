@@ -26,6 +26,7 @@ import (
 	"github.com/discobox-ai/discobox/cli/internal/tui"
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
+	"github.com/discobox-ai/discobox/pkg/programstatus"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 )
@@ -55,12 +56,13 @@ func (a *App) writeSandbox(cmd *cobra.Command, sandbox *apimodel.Sandbox) error 
 	}
 	message, _ := sandboxErrorColumn(*sandbox)
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tNAME\tSTATE\tAGENT\tHARNESS\tGIT\tCHANGES\tSTARTED FROM\tERROR\tUPDATED")
-	fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+	fmt.Fprintln(tw, "ID\tNAME\tSTATE\tAGENT\tACTIVITY\tHARNESS\tGIT\tCHANGES\tSTARTED FROM\tERROR\tUPDATED")
+	fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 		sandbox.ID,
-		truncateTableValue(sandbox.DisplayName, sandboxNameColumnWidth),
+		truncateTableValue(terminalSafe(sandboxName(*sandbox)), sandboxNameColumnWidth),
 		sandboxDisplayState(*sandbox),
 		programStatusColumn(*sandbox),
+		truncateTableValue(sandboxActivityColumn(*sandbox), sandboxActivityColumnWidth),
 		sandboxHarness(*sandbox),
 		sandboxGitColumn(*sandbox),
 		sandboxGitStatus(*sandbox).changes(sandboxSpawnCommit(*sandbox)),
@@ -110,18 +112,19 @@ func (a *App) writeSandboxes(cmd *cobra.Command, sandboxes []apimodel.Sandbox, s
 	if serverOf != nil {
 		header = append(header, "SERVER")
 	}
-	header = append(header, "STATE", "AGENT", "HARNESS", "GIT", "CHANGES", "DIFF", "DISK", "UPGRADE", "TAGS", "ERROR", "CREATED", "SOURCE", "PARENT")
+	header = append(header, "STATE", "AGENT", "ACTIVITY", "HARNESS", "GIT", "CHANGES", "DIFF", "DISK", "UPGRADE", "TAGS", "ERROR", "CREATED", "SOURCE", "PARENT")
 	fmt.Fprintln(tw, strings.Join(header, "\t"))
 	for _, sandbox := range sandboxes {
 		git := sandboxGitStatus(sandbox)
-		fmt.Fprintf(tw, "%s\t%s\t", sandbox.ID, truncateTableValue(sandbox.DisplayName, sandboxNameColumnWidth))
+		fmt.Fprintf(tw, "%s\t%s\t", sandbox.ID, truncateTableValue(terminalSafe(sandboxName(sandbox)), sandboxNameColumnWidth))
 		if serverOf != nil {
 			fmt.Fprintf(tw, "%s\t", serverOf[sandbox.ID])
 		}
 		message, _ := sandboxErrorColumn(sandbox)
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			sandboxDisplayState(sandbox),
 			programStatusColumn(sandbox),
+			truncateTableValue(sandboxActivityColumn(sandbox), sandboxActivityColumnWidth),
 			sandboxHarness(sandbox),
 			sandboxGitColumn(sandbox),
 			git.changes(sandboxSpawnCommit(sandbox)),
@@ -191,6 +194,47 @@ func sandboxTags(sandbox apimodel.Sandbox) map[string]string {
 	}
 	return meta.Tags.Or(nil)
 }
+
+// sandboxName is what the discobox is called: the server's name, which never
+// holds what its program is doing (ADR 26-11-19-075 §2). A server from before
+// that field sends none, and the name is worked out here by the server's own
+// rule (sandboxmeta.Name) from what such a server does send: the given name,
+// else the primary terminal's window title, else the configured name, else
+// the ID. Never displayName, which such a server ends with the program's msg:
+// this is read back as a name, prefilled into the console's rename dialog, and
+// matched against an argument.
+func sandboxName(sandbox apimodel.Sandbox) string {
+	if name, ok := sandbox.Name.Get(); ok {
+		return name
+	}
+	var given, title string
+	if meta, ok := sandbox.Meta.Get(); ok {
+		given = meta.Name.Or("")
+	}
+	if status, ok := sandbox.Runtime.AgentStatus.Get(); ok {
+		title, _ = programstatus.PrimaryTitleAndMsg(status["sessions"])
+	}
+	fallback := strings.TrimSpace(sandbox.Config.Name)
+	if fallback == "" {
+		fallback = sandbox.ID
+	}
+	return sandboxmeta.Name(given, title, fallback)
+}
+
+// sandboxActivityColumn is the ACTIVITY column of `discobox ls`: what the
+// discobox's program says it is doing, which the server sends only while the
+// discobox runs and its program has said something, and "-" otherwise. It is
+// beside the NAME, never in it (ADR 26-11-19-075 §3).
+func sandboxActivityColumn(sandbox apimodel.Sandbox) string {
+	if activity := terminalSafe(sandbox.Activity.Or("")); activity != "" {
+		return activity
+	}
+	return "-"
+}
+
+// sandboxActivityColumnWidth is how much of a discobox's activity the listing
+// prints. Nothing resolves by it, so it is cut wherever reads best.
+const sandboxActivityColumnWidth = 40
 
 // sandboxTagsColumn is the tags as one column spells them, "-" for none.
 func sandboxTagsColumn(sandbox apimodel.Sandbox) string {

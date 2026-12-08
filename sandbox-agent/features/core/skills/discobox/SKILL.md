@@ -273,13 +273,13 @@ the change is written into this same file.
 }
 ```
 
-- `name` — what the box is called: one line, at most 128 bytes. The NAME the
-  user's `discobox ls` and window show is `title: doing` — what the box is
-  called, then what you are doing while you work. When `name` is set it is
-  that title, and your session's title is not shown. This is how you rename
-  the box when asked to; a session title (`/rename` and the like) changes
-  nothing while a name is set. Leave it out, or empty, and your session's title
-  is the title.
+- `name` — what the box is called: one line, at most 128 bytes. It is the
+  NAME the user's `discobox ls` shows, and what you are doing while you work
+  is shown beside it, in its own ACTIVITY column, never in the name. When `name`
+  is set your session's title is not shown. This is how you rename the box
+  when asked to; a session title (`/rename` and the like) changes nothing
+  while a name is set. Leave it out, or empty, and your session's title is the
+  name.
 - `description` — what the box is for. The listing shows its first line, so
   make that line stand on its own; more lines are for detail.
 - `tags` — key to value. An empty value makes a plain label (`"wip": ""`).

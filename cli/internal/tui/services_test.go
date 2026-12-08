@@ -860,7 +860,7 @@ func TestServiceTabsWearSNumbersAndLeaveTheDigitsAlone(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// A short title, so the primary's tab leaves the strip room for the rest.
 		boxes := testSandboxes()
-		boxes[0].Name, boxes[0].TerminalTitle = "reaper", "reaper"
+		boxes[0].Name = "reaper"
 		ds := newFakeSource(boxes...)
 		ds.services = []Service{runningService("api", "API", "exec_api")}
 		ds.execs = []Exec{serviceExecRecord("exec_api", "api", "API")}

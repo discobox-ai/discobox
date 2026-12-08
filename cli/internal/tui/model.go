@@ -3150,11 +3150,9 @@ func (m *Model) askRename(box Sandbox) tea.Cmd {
 	if box.GivenName != "" {
 		question += " An empty name gives back the title its harness set."
 	}
-	// The box's resolved title is offered without the msg its program puts
-	// after it on the row (sandboxmeta.Title): the msg is the program's, and
-	// accepting it would make it part of the name. The row's own text,
-	// box.Name, carries that msg while the program works.
-	current := boxTitle(box, box.TerminalTitle)
+	// The box's name holds nothing its program is doing, which is its
+	// activity (ADR 26-11-19-075 §4), so it is offered as it is.
+	current := displayName(box)
 	m.dialog = inputDialog("Rename", question, "name", current,
 		func(name string) tea.Cmd {
 			if name == current || (name == "" && box.GivenName == "") {
@@ -4456,9 +4454,9 @@ func (m *Model) headerHints() []hint {
 // churn the tab you find it by.
 //
 // What the box is called here is primaryTitle, as on the primary's tab
-// (paneName): its resolved title — the name it was given, else the terminal's
-// title, else its configured name, else its ID — followed by the msg its
-// program reports while it has one (sandboxmeta.Title). The name is read off
+// (paneName): its name — the name it was given, else the terminal's title,
+// else its configured name, else its ID (ADR 26-11-19-075) — followed by the
+// msg its program reports while it has one (sandboxmeta.Title). The name is read off
 // the listing, so a rename reaches the title bar without waiting on the
 // program to retitle itself.
 //

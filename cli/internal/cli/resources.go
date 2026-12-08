@@ -256,7 +256,7 @@ func (a *App) writePoolResources(cmd *cobra.Command, pool *apimodel.Pool, sandbo
 	for _, row := range rows {
 		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			row.sandbox.ID,
-			truncateTableValue(row.sandbox.DisplayName, 30),
+			truncateTableValue(terminalSafe(sandboxName(row.sandbox)), 30),
 			formatVCPUs(row.vcpus),
 			formatOptBytes(row.chargedBytes),
 			formatOptBytes(row.residentBytes),
@@ -309,7 +309,7 @@ func (a *App) writePoolResources(cmd *cobra.Command, pool *apimodel.Pool, sandbo
 			if !ok || len(consumption.Processes) == 0 {
 				continue
 			}
-			fmt.Fprintf(out, "\n%s  %s\n", row.sandbox.ID, truncateTableValue(row.sandbox.DisplayName, sandboxNameColumnWidth))
+			fmt.Fprintf(out, "\n%s  %s\n", row.sandbox.ID, truncateTableValue(terminalSafe(sandboxName(row.sandbox)), sandboxNameColumnWidth))
 			if err := writeProcessTable(out, consumption.Processes); err != nil {
 				return err
 			}
@@ -332,12 +332,12 @@ func (a *App) writeSandboxResources(cmd *cobra.Command, sandbox *apimodel.Sandbo
 	out := cmd.OutOrStdout()
 	consumption, ok := sandboxResourceConsumption(*sandbox)
 	if !ok {
-		fmt.Fprintf(out, "%s (%s) has no resource report yet.\n", sandbox.ID, sandbox.DisplayName)
+		fmt.Fprintf(out, "%s (%s) has no resource report yet.\n", sandbox.ID, terminalSafe(sandboxName(*sandbox)))
 		fmt.Fprintln(out, "Its pool reports every 30s; a discobox that has never run never reports one.")
 		return nil
 	}
 
-	fmt.Fprintf(out, "DISCOBOX %s  %s   observed %s\n\n", sandbox.ID, sandbox.DisplayName, formatAge(consumption.ObservedAt.Or(time.Time{})))
+	fmt.Fprintf(out, "DISCOBOX %s  %s   observed %s\n\n", sandbox.ID, terminalSafe(sandboxName(*sandbox)), formatAge(consumption.ObservedAt.Or(time.Time{})))
 
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 	fmt.Fprintf(tw, "CPU\t%s\n", formatSandboxCPULine(consumption))
@@ -825,7 +825,7 @@ func poolResourcesJSON(pool *apimodel.Pool, sandboxes []apimodel.Sandbox) map[st
 	}
 	entries := make([]map[string]any, 0, len(sandboxes))
 	for _, row := range rankSandboxRows(sandboxes) {
-		entry := map[string]any{"sandboxId": row.sandbox.ID, "name": row.sandbox.DisplayName}
+		entry := map[string]any{"sandboxId": row.sandbox.ID, "name": sandboxName(row.sandbox)}
 		if consumption, ok := sandboxResourceConsumption(row.sandbox); ok {
 			entry["resources"] = &consumption
 		}
@@ -836,7 +836,7 @@ func poolResourcesJSON(pool *apimodel.Pool, sandboxes []apimodel.Sandbox) map[st
 }
 
 func sandboxResourcesJSON(sandbox *apimodel.Sandbox) map[string]any {
-	out := map[string]any{"sandboxId": sandbox.ID, "name": sandbox.DisplayName}
+	out := map[string]any{"sandboxId": sandbox.ID, "name": sandboxName(*sandbox)}
 	if consumption, ok := sandboxResourceConsumption(*sandbox); ok {
 		out["resources"] = &consumption
 	}

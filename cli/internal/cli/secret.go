@@ -840,8 +840,8 @@ func (a *App) writeApprovedBinding(cmd *cobra.Command, client *apiclientgen.Clie
 	}
 	box := request.SandboxId.Or(binding.TargetId)
 	if res, err := client.GetSandbox(cmd.Context(), apiclientgen.GetSandboxParams{ProjectId: projectID, SandboxId: box}); err == nil {
-		if sandbox, ok := res.(*apimodel.Sandbox); ok && sandbox.DisplayName != "" {
-			box = sandbox.DisplayName
+		if sandbox, ok := res.(*apimodel.Sandbox); ok && sandboxName(*sandbox) != "" {
+			box = sandboxName(*sandbox)
 		}
 	}
 	return binding, writeBound(cmd.OutOrStdout(), binding, secret, bindingTarget{kind: apiclientgen.CreateSecretBindingBodyTargetKindSandbox, said: box}, time.Now())

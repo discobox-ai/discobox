@@ -2564,7 +2564,7 @@ components:
             description: A sandbox's name, description and tags, as the file inside it that holds them says. Each is optional, and an absent one is unset.
             properties:
                 name:
-                    description: What a person or the agent calls the sandbox, on one line. When set it is the title of the sandbox's displayName, in place of the title its harness set, and the program's msg follows it. It identifies nothing, and two sandboxes may share one.
+                    description: What a person or the agent calls the sandbox, on one line. When set it is the sandbox's name, in place of the window title its harness set. It identifies nothing, and two sandboxes may share one.
                     type: string
                 description:
                     description: What the sandbox is for, in the words of whoever wrote it. May run to several lines; a listing shows the first.
@@ -5867,16 +5867,28 @@ components:
                 createdByUserId:
                     description: Creating user ID
                     type: string
+                name:
+                    description: |-
+                        What the sandbox is called, computed by the server so every client shows
+                        the same one, and never empty: the name in the sandbox's meta when one is
+                        set (meta.name), else the window title the primary terminal last set, else
+                        the sandbox's configured name (config.name), else its ID. A set name is what
+                        a person or the agent chose to call the sandbox and replaces the harness's
+                        title. It never holds what the sandbox's program is doing, which is
+                        activity, so it changes only on a rename or a new window title. Names need
+                        not be unique.
+                    type: string
+                activity:
+                    description: |-
+                        What the sandbox's program is doing now: the message the primary terminal's
+                        program last reported over OSC 7501, made displayable. Present only while
+                        the sandbox is running and its program has one. It is never part of name.
+                    type: string
                 displayName:
                     description: |-
-                        Name to show for this sandbox in a listing, computed by the server so every
-                        client shows the same one, as "title: msg". The title is the name in the
-                        sandbox's meta when one is set (meta.name), else the window title the
-                        primary terminal last set, else the sandbox's configured name, else its ID.
-                        While the sandbox is running and the primary terminal's program has
-                        reported a msg over OSC 7501, the msg follows it; with none, the title
-                        stands alone. A set name is what a person or the agent chose to call the
-                        sandbox and replaces the harness's title; the msg says what it is doing.
+                        The name, followed by ": " and the activity while there is one, as one
+                        string. Kept for readers of that joined form; read name and activity
+                        instead.
                     type: string
                 id:
                     description: Stable sandbox ID

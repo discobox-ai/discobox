@@ -297,11 +297,15 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, basis SandboxUpgr
 		ID:              sandbox.ID,
 		ProjectId:       sandbox.ProjectID,
 		CreatedByUserId: sandbox.CreatedByUserID,
+		Name:            serverapi.NewOptString(sandbox.ListedName()),
 		DisplayName:     sandbox.DisplayName(),
 		CreatedAt:       sandbox.CreatedAt,
 		UpdatedAt:       sandbox.UpdatedAt,
 		Config:          config,
 		Runtime:         runtime,
+	}
+	if activity := sandbox.Activity(); activity != "" {
+		result.Activity = serverapi.NewOptString(activity)
 	}
 	if sandbox.Origin != nil {
 		converted, err := Convert[serverapi.OptOrigin](sandbox.Origin)
