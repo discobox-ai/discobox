@@ -23,7 +23,7 @@ func TestBlockedIPv4RouteRefusesEverySpellingOfTheAddress(t *testing.T) {
 	}
 }
 
-// A zoned literal is dialled as its address, and a zoned IPv4-mapped one as
+// A zoned literal is dialed as its address, and a zoned IPv4-mapped one as
 // the IPv4 address, so a block on that address holds against every zoned
 // spelling a request's host can carry, bracketed or not, with a port or
 // without, in Decide and in HostAllowed alike (#2032).
