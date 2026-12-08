@@ -116,6 +116,13 @@ func run(ctx context.Context, args []string) error {
 	}
 }
 
+// unpinnedImages are the images release:images pushes that the release
+// manifest does not pin, so releaseImages cannot find them there. The server
+// image ships with every release but is not a sandbox runtime dependency:
+// pinning it in the manifest a server stages for its sandboxes would have
+// servers pull themselves. Nothing ties this list to the Taskfile (REVIEW.md).
+var unpinnedImages = []string{"discobox-server"}
+
 // releaseImages names the ghcr packages the release m pushed under owner: each
 // image and bundle it pins at its own version in ghcr.io/<owner>, and the
 // server image, which release:images pushes with every release but nothing
@@ -137,9 +144,7 @@ func releaseImages(m releasemanifest.Manifest, owner string) ([]string, error) {
 	if len(names) == 0 {
 		return nil, fmt.Errorf("the release manifest names no image under ghcr.io/%s at %s", owner, m.Version)
 	}
-	// The server image ships with the release but is not a sandbox runtime
-	// dependency: including it in that manifest would make servers pull themselves.
-	names = append(names, "discobox-server")
+	names = append(names, unpinnedImages...)
 	slices.Sort(names)
 	return slices.Compact(names), nil
 }
