@@ -105,7 +105,7 @@
       ]
     },
     "defaultPoolProfiling": {
-      "description": "Make the default pool, when the server first creates it, with profiling on: its agent, proxy and BuildKit mediator each serve Go's pprof profiles on the pool's own loopback, which discobox admin pool pprof fetches. It changes nothing once the pool exists; turn a pool's profiling on or off with discobox admin pool update --profiling. Environment: DISCOBOX_DEFAULT_POOL_PROFILING (takes precedence over this file).",
+      "description": "Make the default pool, when the server first creates it, with profiling on: its agent, proxy and BuildKit mediator each serve Go's pprof profiles on the pool's own loopback, which discobox admin pool pprof fetches. It changes nothing once the pool exists, or while installDefaultProvider is off and no default pool is created; turn a pool's profiling on or off with discobox admin pool update --profiling. Environment: DISCOBOX_DEFAULT_POOL_PROFILING (takes precedence over this file).",
       "type": "boolean"
     },
     "defaultSandboxImage": {
@@ -446,6 +446,11 @@
         "string",
         "null"
       ]
+    },
+    "installDefaultProvider": {
+      "default": true,
+      "description": "Install this host's default sandbox provider, and a default pool on it, the first time the server starts, and check at every start that this host can run that provider (on Windows, that WSL Containers is installed). Turn it off for a server that drives only remote providers, such as a control plane in a container: it then installs neither, skips the check, and leaves any provider and pool it already has as they are. Turning it back on later installs them on the next start, if they were never installed; that pool becomes the default pool only if there is none, and is named Default, or Default 2 and so on if that name is taken. Environment: DISCOBOX_INSTALL_DEFAULT_PROVIDER (takes precedence over this file).",
+      "type": "boolean"
     },
     "iroh": {
       "additionalProperties": false,

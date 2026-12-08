@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -423,6 +425,57 @@ func TestInitializeDefaultsInstallsDefaultProviderOnce(t *testing.T) {
 	}
 	if runtime.GOOS == "linux" && len(warnings) != 1 {
 		t.Fatalf("warnings = %q, want no repeated warning after seeding", warnings)
+	}
+}
+
+// A server that ran without installing its default provider writes no
+// installed marker, so a later boot that installs it meets a project its users
+// have set up: the install takes a free pool name rather than failing on
+// "Default", and leaves the default pool they chose as the default.
+func TestInitializeDefaultsInstallsLateIntoAProjectAlreadySetUp(t *testing.T) {
+	useDefaultDockerPing(t)
+	t.Setenv("PATH", t.TempDir())
+	if runtime.GOOS != "linux" {
+		t.Skip("default docker provider is installed on linux")
+	}
+	ctx := context.Background()
+	// The store comes from a boot that skipped the install.
+	appStore, projectID := newProviderCatalogTestStore(t)
+	if _, err := appStore.GetServerState(ctx, "defaults.default_sandbox_provider.installed"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("install state after a boot without the install: err = %v, want not found", err)
+	}
+	installDefaultSandboxProviderInstance(ctx, t, appStore, projectID, id.NewString(id.PrefixSandboxProvider), "recording")
+	project, err := appStore.GetProject(ctx, projectID)
+	if err != nil {
+		t.Fatalf("get project: %v", err)
+	}
+	chosenDefault := project.DefaultPoolID
+
+	svc := service.New(appStore, nil, service.Options{AssetDir: t.TempDir()})
+	if _, err := svc.InitializeDefaults(ctx, service.DefaultUserID); err != nil {
+		t.Fatalf("initialize defaults with the install: %v", err)
+	}
+	if _, err := appStore.GetServerState(ctx, "defaults.default_sandbox_provider.installed"); err != nil {
+		t.Fatalf("get install state: %v", err)
+	}
+	pools, err := appStore.ListPools(ctx, projectID)
+	if err != nil {
+		t.Fatalf("list pools: %v", err)
+	}
+	var names []string
+	for _, pool := range pools {
+		names = append(names, pool.Name)
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"Default", "Default 2"}) {
+		t.Fatalf("pool names = %q, want the user's Default and the installed Default 2", names)
+	}
+	project, err = appStore.GetProject(ctx, projectID)
+	if err != nil {
+		t.Fatalf("get project: %v", err)
+	}
+	if project.DefaultPoolID != chosenDefault {
+		t.Fatalf("project default pool = %q, want the user's %q kept", project.DefaultPoolID, chosenDefault)
 	}
 }
 
