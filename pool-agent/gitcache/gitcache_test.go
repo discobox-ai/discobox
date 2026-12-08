@@ -715,3 +715,163 @@ func TestConcurrentMembersDeliveriesOfOneRemoteAllRecordIt(t *testing.T) {
 		}
 	}
 }
+
+// A branch another delivery into the namespace created between a writer's
+// read and its write fails the writer's transaction. createRefs keeps one
+// that holds what was wanted and writes the rest, and reports one that holds
+// something else without writing anything.
+func TestARefCreatedSinceItWasReadIsJudgedNotFailed(t *testing.T) {
+	ctx := context.Background()
+	s := New(filepath.Join(t.TempDir(), "caches"))
+	path := use(t, s, "github.com/acme/widget")
+	w := newWork(t)
+	first := w.commit("a")
+	second := w.commit("b")
+	if out, err := w.push(s, path, "sbx-seed", "widget", "", second+":refs/heads/main"); err != nil {
+		t.Fatalf("push: %v\n%s", err, out)
+	}
+	ns := "refs/namespaces/sbx-one-widget/"
+	equal := func(want, current string) bool { return current == want }
+	// The race, made certain: the branch is created after the caller read it
+	// as absent.
+	if _, err := git(ctx, path, nil, nil, "update-ref", ns+"refs/heads/main", first); err != nil {
+		t.Fatal(err)
+	}
+
+	lost, err := createRefs(ctx, path, []byte("update "+ns+"refs/remotes/origin/main "+first+"\n"),
+		map[string]string{ns + "refs/heads/main": first, ns + "refs/heads/dev": first}, equal)
+	if err != nil || len(lost) != 0 {
+		t.Fatalf("the same delivery again: lost %v, %v", lost, err)
+	}
+	for _, ref := range []string{"refs/heads/main", "refs/heads/dev", "refs/remotes/origin/main"} {
+		if got := resolve(ctx, path, ns+ref); got != first {
+			t.Errorf("%s = %q, want %s", ref, got, first)
+		}
+	}
+
+	lost, err = createRefs(ctx, path, []byte("update "+ns+"refs/remotes/origin/main "+second+"\n"),
+		map[string]string{ns + "refs/heads/main": second}, equal)
+	if err != nil || !slices.Equal(lost, []string{ns + "refs/heads/main"}) {
+		t.Fatalf("another commit: lost %v, %v", lost, err)
+	}
+	if got := resolve(ctx, path, ns+"refs/remotes/origin/main"); got != first {
+		t.Errorf("a lost delivery wrote the rest of its refs: %s", got)
+	}
+
+	// A failure that is not a lost race is the caller's to report.
+	if _, err := createRefs(ctx, path, []byte("update "+ns+"refs/remotes/origin/main "+strings.Repeat("e", 40)+"\n"),
+		map[string]string{ns + "refs/heads/next": first}, equal); err == nil {
+		t.Fatal("a transaction naming an object the cache lacks succeeded")
+	}
+	if got := resolve(ctx, path, ns+"refs/heads/next"); got != "" {
+		t.Errorf("a failed transaction created a branch: %s", got)
+	}
+}
+
+func TestConcurrentPinsOfOneDeliveryAllSucceed(t *testing.T) {
+	ctx := context.Background()
+	s := New(filepath.Join(t.TempDir(), "caches"))
+	path := use(t, s, "github.com/acme/widget")
+	w := newWork(t)
+	first := w.commit("a")
+	if out, err := w.push(s, path, "sbx-seed", "widget", "", first+":refs/heads/main"); err != nil {
+		t.Fatalf("push: %v\n%s", err, out)
+	}
+	other := newWork(t)
+	unrelated := other.commit("elsewhere")
+	if out, err := other.push(s, path, "sbx-seed", "other", "", unrelated+":refs/heads/main"); err != nil {
+		t.Fatalf("push: %v\n%s", err, out)
+	}
+	const deliveries = 8
+	for round := range 10 {
+		sandboxID := fmt.Sprintf("sbx-%d", round)
+		errs := make(chan error, deliveries)
+		for range deliveries {
+			go func() {
+				result, err := s.Pin(ctx, path, sandboxID, "widget", map[string]string{
+					"refs/heads/main":          first,
+					"refs/remotes/origin/main": first,
+				}, "")
+				if err == nil && (len(result.Missing) != 0 || !slices.Equal(result.Pinned, []string{"refs/heads/main", "refs/remotes/origin/main"})) {
+					err = fmt.Errorf("pin = %+v", result)
+				}
+				errs <- err
+			}()
+		}
+		for range deliveries {
+			if err := <-errs; err != nil {
+				t.Errorf("round %d: %v", round, err)
+			}
+		}
+	}
+
+	// A commit the branch does not reach is still a push's to deliver.
+	result, err := s.Pin(ctx, path, "sbx-0", "widget", map[string]string{"refs/heads/main": unrelated}, "")
+	if err != nil || !slices.Equal(result.Missing, []string{"refs/heads/main"}) || len(result.Pinned) != 0 {
+		t.Fatalf("pin of another commit = %+v, %v", result, err)
+	}
+
+	// A push is not serialized with a pin: whichever creates the branch
+	// first holds it, and the pin reports what it pinned truthfully.
+	for round := range 30 {
+		sandboxID := fmt.Sprintf("sbx-race-%d", round)
+		branch := namespaceRef(Namespace(sandboxID, "widget"), "refs/heads/main")
+		pushed := make(chan struct{})
+		go func() {
+			defer close(pushed)
+			_, _ = git(ctx, path, []byte("create "+branch+" "+unrelated+"\n"), nil, "update-ref", "--stdin")
+		}()
+		result, err := s.Pin(ctx, path, sandboxID, "widget", map[string]string{
+			"refs/heads/main":          first,
+			"refs/remotes/origin/main": first,
+		}, "")
+		<-pushed
+		if err != nil {
+			t.Fatalf("round %d: %v", round, err)
+		}
+		switch got := resolve(ctx, path, branch); got {
+		case first:
+			if len(result.Missing) != 0 || !slices.Equal(result.Pinned, []string{"refs/heads/main", "refs/remotes/origin/main"}) {
+				t.Fatalf("round %d: pin won but reported %+v", round, result)
+			}
+		case unrelated:
+			if !slices.Equal(result.Missing, []string{"refs/heads/main"}) || !slices.Equal(result.Pinned, []string{"refs/remotes/origin/main"}) {
+				t.Fatalf("round %d: push won but pin reported %+v", round, result)
+			}
+		default:
+			t.Fatalf("round %d: branch = %q", round, got)
+		}
+	}
+}
+
+// A pin works through as many refs as its caller names under its namespace's
+// lock, so the lock must hold up no other namespace, and leave nothing
+// behind once let go.
+func TestANamespaceLockHoldsOnlyItsNamespace(t *testing.T) {
+	s := New(t.TempDir())
+	path := s.path("github.com/acme/widget")
+	unlock := s.lockNamespace(path, "sbx-one-widget")
+
+	other := make(chan struct{})
+	go func() { s.lockNamespace(path, "sbx-two-widget")(); close(other) }()
+	select {
+	case <-other:
+	case <-time.After(10 * time.Second):
+		t.Fatal("another namespace waited on a held one")
+	}
+
+	same := make(chan struct{})
+	go func() { s.lockNamespace(path, "sbx-one-widget")(); close(same) }()
+	select {
+	case <-same:
+		t.Fatal("a held namespace was taken again")
+	case <-time.After(50 * time.Millisecond):
+	}
+	unlock()
+	<-same
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if left := len(s.locks[path].namespaces); left != 0 {
+		t.Fatalf("%d namespace locks left behind", left)
+	}
+}

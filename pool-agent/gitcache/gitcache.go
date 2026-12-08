@@ -27,9 +27,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -89,9 +91,26 @@ type cacheLocks struct {
 	// remote otherwise race on those lock files, and git waits for one only
 	// briefly before it fails the write. Sweep's deletes need it not: it
 	// holds use exclusively. A namespace's refs are not shared: deliveries
-	// into different namespaces never meet on a lock file, and two at once
-	// into one namespace are not serialized here.
+	// into different namespaces never meet on a lock file.
 	shared sync.Mutex
+	// namespaces are the namespaces a pin or a pull is reading and writing
+	// now, or waiting to (lockNamespace), guarded by Store.mu.
+	namespaces map[string]*namespaceLock
+}
+
+// namespaceLock is held by a pin's or a pull's read of a namespace's branch
+// and its write of the namespace's refs, while use is held shared, and taken
+// before shared when both are. Two deliveries into one namespace (a retried
+// or repaired launch, a concurrent client) otherwise both read its branch as
+// absent, and meet on its lock files. It is the namespace's alone: a pin
+// names as many refs as its caller chooses, and must not hold up another
+// namespace's delivery while it works through them. A push into the
+// namespace is not held by it, which createRefs answers.
+type namespaceLock struct {
+	sync.Mutex
+	// holders counts those holding it or waiting for it; the last to let go
+	// removes it, so nothing is left to reap.
+	holders int
 }
 
 // New returns the store rooted at root, which need not exist yet.
@@ -124,6 +143,32 @@ func (s *Store) lock(path string) *cacheLocks {
 		s.locks[path] = lock
 	}
 	return lock
+}
+
+// lockNamespace holds namespace of the cache at path against every other
+// pin's or pull's read and write of it (namespaceLock), until unlock.
+func (s *Store) lockNamespace(path, namespace string) (unlock func()) {
+	locks := s.lock(path)
+	s.mu.Lock()
+	lock := locks.namespaces[namespace]
+	if lock == nil {
+		if locks.namespaces == nil {
+			locks.namespaces = map[string]*namespaceLock{}
+		}
+		lock = &namespaceLock{}
+		locks.namespaces[namespace] = lock
+	}
+	lock.holders++
+	s.mu.Unlock()
+	lock.Lock()
+	return func() {
+		lock.Unlock()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if lock.holders--; lock.holders == 0 {
+			delete(locks.namespaces, namespace)
+		}
+	}
 }
 
 // writeShared runs write, which writes refs every user of the cache at path
@@ -364,6 +409,7 @@ func (s *Store) Pin(ctx context.Context, path, sandboxID, slug string, refs map[
 
 	var updates bytes.Buffer
 	var branches []string
+	creates := map[string]string{}
 	for _, ref := range names {
 		if !holds(refs[ref]) {
 			result.Missing = append(result.Missing, ref)
@@ -376,13 +422,17 @@ func (s *Store) Pin(ctx context.Context, path, sandboxID, slug string, refs map[
 		fmt.Fprintf(&updates, "update %s %s\n", namespaceRef(namespace, ref), refs[ref])
 		result.Pinned = append(result.Pinned, ref)
 	}
+	defer s.lockNamespace(path, namespace)()
+	reaches := func(want, current string) bool {
+		return current == want || isAncestor(ctx, path, want, current)
+	}
 	if len(result.Missing) == 0 {
 		for _, ref := range branches {
 			current := resolve(ctx, path, namespaceRef(namespace, ref))
 			switch {
 			case current == "":
-				fmt.Fprintf(&updates, "create %s %s\n", namespaceRef(namespace, ref), refs[ref])
-			case current == refs[ref] || isAncestor(ctx, path, refs[ref], current):
+				creates[namespaceRef(namespace, ref)] = refs[ref]
+			case reaches(refs[ref], current):
 				// The branch already reaches the commit: a delivery made
 				// before, or one `discobox push` has since moved on from.
 			default:
@@ -401,10 +451,23 @@ func (s *Store) Pin(ctx context.Context, path, sandboxID, slug string, refs map[
 	if err != nil {
 		return PinResult{}, err
 	}
-	if updates.Len() > 0 {
-		if _, err := git(ctx, path, updates.Bytes(), nil, "update-ref", "--stdin"); err != nil {
-			return PinResult{}, fmt.Errorf("pin refs: %w", err)
+	// A branch a push created since it was read is judged as one found
+	// above; one that lost goes to the push, and the rest is pinned.
+	for {
+		lost, err := createRefs(ctx, path, updates.Bytes(), creates, reaches)
+		if err != nil {
+			return PinResult{}, fmt.Errorf("pin refs into namespace %s: %w", namespace, err)
 		}
+		if len(lost) == 0 {
+			break
+		}
+		for _, target := range lost {
+			delete(creates, target)
+			ref := strings.TrimPrefix(target, "refs/namespaces/"+namespace+"/")
+			result.Pinned = slices.DeleteFunc(result.Pinned, func(pinned string) bool { return pinned == ref })
+			result.Missing = append(result.Missing, ref)
+		}
+		sort.Strings(result.Missing)
 	}
 	sort.Strings(result.Pinned)
 	if err := s.Delivered(ctx, path, sandboxID, slug, caller == "", before); err != nil {
@@ -471,6 +534,49 @@ func resolve(ctx context.Context, path, ref string) string {
 		return ""
 	}
 	return out
+}
+
+// createRefs writes updates and creates each ref of creates at its object,
+// in one update-ref transaction. A push into the namespace is not held by
+// its namespaceLock, so it can create a ref between the caller's read and
+// this write, which fails the whole transaction. Each such ref is then judged by settled,
+// given the object wanted and the one it holds: settled, it is left as it is
+// and the rest is written again; not, it is returned in lost and nothing is
+// written. A failure no created ref explains is returned as it is.
+func createRefs(ctx context.Context, path string, updates []byte, creates map[string]string, settled func(want, current string) bool) (lost []string, err error) {
+	creates = maps.Clone(creates)
+	for {
+		transaction := bytes.NewBuffer(slices.Clone(updates))
+		for _, ref := range slices.Sorted(maps.Keys(creates)) {
+			fmt.Fprintf(transaction, "create %s %s\n", ref, creates[ref])
+		}
+		if transaction.Len() == 0 {
+			return nil, nil
+		}
+		_, err = git(ctx, path, transaction.Bytes(), nil, "update-ref", "--stdin")
+		if err == nil {
+			return nil, nil
+		}
+		raced := false
+		for ref, want := range creates {
+			current := resolve(ctx, path, ref)
+			if current == "" {
+				continue
+			}
+			raced = true
+			delete(creates, ref)
+			if !settled(want, current) {
+				lost = append(lost, ref)
+			}
+		}
+		if !raced {
+			return nil, err
+		}
+		if len(lost) > 0 {
+			sort.Strings(lost)
+			return lost, nil
+		}
+	}
 }
 
 func isAncestor(ctx context.Context, path, ancestor, descendant string) bool {

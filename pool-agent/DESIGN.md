@@ -2024,9 +2024,18 @@ flowchart TD
   ref delete (which takes `packed-refs.lock`) outside the sweep, runs alone
   per cache (`Store.writeShared`): concurrent deliveries of one remote share
   those lock files, and git waits on a held one only briefly before failing
-  the write. The sweep holds the cache exclusively instead. A namespace's
-  refs are not serialized: deliveries into different namespaces share no
-  lock file.
+  the write. The sweep holds the cache exclusively instead. A pin's or a
+  pull's read of a namespace's branch and its write of the namespace's refs
+  run alone per namespace (`Store.lockNamespace`): two deliveries into one
+  namespace (a retried or repaired launch, a concurrent client) otherwise
+  both read its branch as absent and meet on its lock files. The lock is the
+  namespace's, not the cache's, because a pin names as many refs as its
+  caller chooses; it is dropped when its last holder lets go. Deliveries
+  into different namespaces are not serialized and share no lock file. A
+  push into a namespace is not serialized with them either: a delivery whose
+  `create` loses to one reads the branch again and judges it as it would
+  have up front (`createRefs`): the commit already there (for a pin, reached
+  by it) is a delivery made, and anything else is missing.
 - **A sandbox delivering to a discobox it created**
   ([ADR 26-09-24-630](../docs/adr/26-09-24-630-a-discobox-delivers-the-source-of-the-discoboxes-it-creates.md),
   [ADR 26-10-27-880](../docs/adr/26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md) §9)
