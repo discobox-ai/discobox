@@ -1,6 +1,6 @@
 # 26-12-07-469 — A running box can have an unreachable agent
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-07
 - **Amends**: [ADR 0030 §2](0030-pool-agent-polls-and-pushes-sandbox-agent-status.md)
   and [ADR 26-10-16-337 §5](26-10-16-337-a-discobox-asks-to-sleep-and-names-when-to-wake.md)

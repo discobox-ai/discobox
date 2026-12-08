@@ -253,15 +253,15 @@ a dirty row no other reconcile returns over.
   power down (its pool answered so, or the row is bound to none yet), and the
   reconcile ends rather than retrying for as long as the stored status reads
   idle. The runtime state is corrected only by the pool's next complete sync,
-  which omits a sandbox it does not hold. Exit and idle always stop the sandbox. The runtime can freeze it on
-  sleep or blocked power-downs,
-  which a Docker pool does, and a machine pool on a driver that can freeze
-  ([ADR 26-11-21-395](../../../../docs/adr/26-11-21-395-a-machine-pool-freezes-a-sleeping-sandbox-where-its-driver-can-and-stops-it-where-it-cannot.md)):
-  A sustained transport failure can corroborate an idle request for the
-  same run and complete it while preserving the stored wake. In a confirmed
-  sleep, the sandbox then reports `suspended`, is not
-  running, and is not asked again on the status that froze it. The confirmed
-  power-down's reason and time are recorded on the row (`PowerDown`) with the
+  which omits a sandbox it does not hold. Exit and idle always stop the sandbox.
+  A sustained transport failure can corroborate an idle request for the same
+  run and complete it while preserving the stored wake. A confirmed sleep or
+  blocked power-down can freeze the sandbox on a Docker pool or on a machine
+  driver that supports freezing
+  ([ADR 26-11-21-395](../../../../docs/adr/26-11-21-395-a-machine-pool-freezes-a-sleeping-sandbox-where-its-driver-can-and-stops-it-where-it-cannot.md)).
+  The frozen sandbox reports `suspended` and is not asked again on the status
+  that froze it. The completed power-down's reason and time are recorded on
+  the row (`PowerDown`) with the
   wake, on the same epoch, so the API (`runtime.powerDown`), the event stream
   (`powerDownReason`) and `discobox ls` can tell an idle stop from a person's
   stop or a crash. They are read through `Sandbox.CurrentPowerDown`, which
