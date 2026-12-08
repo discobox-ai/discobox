@@ -454,7 +454,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 		warm, release := r.warmFor(ctx, sandboxID, record.WarmIntent)
 		if warm.Name != "" {
 			key := warm.Plan.key()
-			replacement := warmReplacement{Name: warm.Name, Origin: StartedFrom{Snapshot: warm.Plan.Snapshot.Key(), Warm: key, Commit: warm.Commit}}
+			replacement := warmReplacement{Name: warm.Name, Snapshot: warm.Plan.Snapshot.Key(), Warm: key, Commit: warm.Commit}
 			err = r.replaceWarmRoot(ctx, sandboxID, record, replacement)
 			release()
 			if err != nil {

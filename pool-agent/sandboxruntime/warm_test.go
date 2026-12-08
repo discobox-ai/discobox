@@ -3,16 +3,18 @@ package sandboxruntime
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 	workerclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
 	"github.com/discobox-ai/vm/pkg/engine"
 	"github.com/discobox-ai/vm/pkg/machine"
-	"os"
-	"path/filepath"
-	"slices"
-	"testing"
-	"time"
 )
 
 func TestWarmImageAge(t *testing.T) {
@@ -44,7 +46,7 @@ func TestWarmBuildServesOnlyDeliveredMembersAndFallsBackToPlan(t *testing.T) {
 	r := f.runtime
 	ctx := t.Context()
 	first := machineSnapshotCreate("sbx_1")
-	if _, err := r.CreateSandbox(ctx, first); err != nil {
+	if _, err := r.CreateSandbox(ctx, first, false); err != nil {
 		t.Fatal(err)
 	}
 	waitForSnapshotBuilds(t, r)
@@ -88,11 +90,7 @@ func TestWarmBuildServesOnlyDeliveredMembersAndFallsBackToPlan(t *testing.T) {
 		req.Config.User = workerclient.NewOptSandboxUser(workerclient.SandboxUser{
 			Name: workerclient.NewOptString("builder"), UID: workerclient.NewOptInt64(1000), Gid: workerclient.NewOptInt64(1000), HomeDirectory: workerclient.NewOptString("/home/builder"),
 		})
-		createCtx := ctx
-		if member {
-			createCtx = WithWarmCreate(ctx)
-		}
-		if _, err := r.CreateSandbox(createCtx, req); err != nil {
+		if _, err := r.CreateSandbox(ctx, req, member); err != nil {
 			t.Fatal(err)
 		}
 		if err := r.StartSandbox(ctx, id, nil); err != nil {
@@ -205,5 +203,80 @@ func TestWarmEdgeRetiresOnlyTheBuildCredential(t *testing.T) {
 	}
 	if _, err := os.Stat(r.warmEdgePath(id)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("revoked handle still retained: %v", err)
+	}
+}
+
+// A failure past its retry time holds nothing back and is no longer
+// reported, so the sweep removes it; one still waiting stays.
+func TestWarmFailuresPastTheirRetryAreSwept(t *testing.T) {
+	r := newMachineFixture(t, nil).runtime
+	now := time.Now().UTC()
+	expired, waiting := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for key, retry := range map[string]time.Time{expired: now.Add(-time.Minute), waiting: now.Add(time.Hour)} {
+		if err := writeWarmJSON(r.warmPath(warmFailures, key), warmFailure{Commit: "c", FailedAt: now, RetryAfter: retry, Error: "e"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.snapshots.records.Lock()
+	err := r.sweepWarmFailures(now)
+	r.snapshots.records.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(r.warmPath(warmFailures, expired)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("expired failure still recorded: %v", err)
+	}
+	if _, err := os.Stat(r.warmPath(warmFailures, waiting)); err != nil {
+		t.Errorf("waiting failure removed: %v", err)
+	}
+}
+
+// A create whose checkout a warm build would refuse, such as one outside
+// /workspace, never asks for one: it goes the plan snapshot's way.
+func TestAWarmBuildIsNotAskedForATargetItWouldRefuse(t *testing.T) {
+	r := newMachineFixture(t, nil).runtime
+	create := func(directory string) *warmIntent {
+		req := machineSnapshotCreate("sbx_1")
+		req.Config.Source = workerclient.NewOptGitSource(workerclient.GitSource{
+			Kind: workerclient.GitSourceKindGit, Slug: workerclient.NewOptString("primary"),
+			CacheKey: workerclient.NewOptString("remote/example.org/project"), Delivery: workerclient.NewOptGitSourceDelivery(workerclient.GitSourceDeliveryCache),
+			Destination: workerclient.NewOptGitSourceDestination(workerclient.GitSourceDestination{Directory: workerclient.NewOptString(directory)}),
+		})
+		req.Config.User = workerclient.NewOptSandboxUser(workerclient.SandboxUser{
+			Name: workerclient.NewOptString("builder"), UID: workerclient.NewOptInt64(1000), Gid: workerclient.NewOptInt64(1000), HomeDirectory: workerclient.NewOptString("/home/builder"),
+		})
+		return r.warmIntent(req, true)
+	}
+	if create("/workspace/project") == nil {
+		t.Fatal("a checkout in /workspace has no warm intent")
+	}
+	for _, directory := range []string{"~/src/project", "/srv/project"} {
+		if intent := create(directory); intent != nil {
+			t.Errorf("checkout %s has a warm intent for %s", directory, intent.Plan.Target)
+		}
+	}
+}
+
+type lookupCountingDriver struct {
+	machine.Driver
+	lookups int
+}
+
+func (d *lookupCountingDriver) Instance(ctx context.Context, name string) (machine.Instance, error) {
+	d.lookups++
+	return d.Driver.Instance(ctx, name)
+}
+
+// A repository that has not opted in and has no warm record names no VM, so
+// dropping its image asks the driver nothing.
+func TestDroppingNoWarmImageAsksTheDriverNothing(t *testing.T) {
+	r := newMachineFixture(t, nil).runtime
+	driver := &lookupCountingDriver{Driver: r.engine.Driver}
+	r.engine.Driver = driver
+	if err := r.dropWarmVM(t.Context(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if driver.lookups != 0 {
+		t.Fatalf("driver asked %d times for a nameless machine", driver.lookups)
 	}
 }

@@ -62,6 +62,8 @@ func TestSnapshotWarmPlanRequiresAccountAndPinnedSource(t *testing.T) {
 		{name: "no fetch token", change: func(w *WarmSnapshotPlan) { w.OriginToken = "" }},
 		{name: "unclean path", change: func(w *WarmSnapshotPlan) { w.Target = "/workspace/widget/.." }},
 		{name: "overlapping home", change: func(w *WarmSnapshotPlan) { w.Account.HomeDirectory = "/workspace" }},
+		{name: "home-relative target", change: func(w *WarmSnapshotPlan) { w.Target = "~/src/widget" }},
+		{name: "target outside workspace", change: func(w *WarmSnapshotPlan) { w.Target = "/srv/widget" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			warm := *plan.Warm
