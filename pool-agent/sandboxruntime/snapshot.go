@@ -118,8 +118,9 @@ const snapshotWaitStale = 5 * time.Minute
 // snapshotBuild is one build asked for and not yet ended.
 type snapshotBuild struct {
 	// cancel ends it early: a cache clear does.
-	cancel context.CancelFunc
-	plan   SnapshotPlanName
+	cancel     context.CancelFunc
+	plan       SnapshotPlanName
+	warmCommit string
 	// requested is when a create asked for it; started, once it holds the
 	// build lock, when it began. A build with no start is queued.
 	requested, started time.Time
@@ -224,62 +225,63 @@ func (r *sandboxCore) newSnapshotPlan(base string, req *workerapimodel.PoolSandb
 // requestSnapshot builds plan's snapshot in the background with build,
 // unless one is being built or failed within snapshotRetryAfter.
 func (r *sandboxCore) requestSnapshot(plan snapshotPlan, build func(context.Context, snapshotPlan) error) {
-	key := plan.Key()
-	b := &r.snapshots
-	b.mu.Lock()
-	if b.active == nil {
-		b.active = map[string]*snapshotBuild{}
-	}
-	if _, building := b.active[key]; building || b.clearing > 0 || r.snapshotFailedRecently(key, time.Now()) {
-		b.mu.Unlock()
-		return
-	}
-	// Ended by a clear, and bounded once it starts (below): a build queued
-	// behind another is not cut short by the queue.
-	ctx, cancel := context.WithCancel(context.Background())
-	active := &snapshotBuild{cancel: cancel, plan: plan.name(), requested: time.Now().UTC()}
-	b.active[key] = active
-	b.mu.Unlock()
-	built := r.background.Begin()
-	go func() {
-		defer built()
-		defer cancel()
-		var started time.Time
-		err := func() error {
-			b.one.Lock()
-			defer b.one.Unlock()
-			started = time.Now()
-			b.mu.Lock()
-			active.started = started.UTC()
-			b.mu.Unlock()
-			slog.Info("building a snapshot", "snapshot", key)
-			buildCtx, stop := context.WithTimeout(ctx, snapshotBuildTimeout)
-			defer stop()
-			return build(buildCtx, plan)
-		}()
-		// The failure is recorded before the build stops being one, so a
-		// create in between neither builds it again nor finds it failed.
+	key, name := plan.Key(), plan.name()
+	r.requestImageBuild(key, snapshotBuild{plan: name}, func() bool {
+		return r.snapshotFailedRecently(key, time.Now())
+	}, func(ctx context.Context) error {
+		err := build(ctx, plan)
 		switch {
 		case errors.Is(ctx.Err(), context.Canceled), errors.Is(err, errSnapshotHeld):
 			// Ended by a clear, or by a create holding what it would
 			// replace: the next create asks again.
 		case err != nil:
-			if recordErr := r.recordSnapshotFailure(key, time.Now(), err.Error(), &active.plan); recordErr != nil {
+			if recordErr := r.recordSnapshotFailure(key, time.Now(), err.Error(), &name); recordErr != nil {
 				slog.Warn("record a failed snapshot build", "snapshot", key, "error", recordErr)
 			}
 		default:
-			if forgetErr := r.forgetSnapshotFailure(key); forgetErr != nil {
-				slog.Warn("forget a snapshot build's failure", "snapshot", key, "error", forgetErr)
+			if err := r.forgetSnapshotFailure(key); err != nil {
+				slog.Warn("forget a snapshot build's failure", "snapshot", key, "error", err)
 			}
+		}
+		return err
+	})
+}
+
+// requestImageBuild admits a plan or warm build to the pool's common imaging
+// queue. The operation records its result before releasing the build lock.
+func (r *sandboxCore) requestImageBuild(key string, active snapshotBuild, backedOff func() bool, build func(context.Context) error) {
+	b := &r.snapshots
+	b.mu.Lock()
+	if b.clearing > 0 || b.active[key] != nil || backedOff() {
+		b.mu.Unlock()
+		return
+	}
+	if b.active == nil {
+		b.active = make(map[string]*snapshotBuild)
+	}
+	// Ended by a clear, and bounded once it starts (below): a build queued
+	// behind another is not cut short by the queue.
+	ctx, cancel := context.WithCancel(context.Background())
+	active.cancel, active.requested = cancel, time.Now().UTC()
+	b.active[key] = &active
+	b.mu.Unlock()
+	done := r.background.Begin()
+	go func() {
+		defer done()
+		defer cancel()
+		b.one.Lock()
+		defer b.one.Unlock()
+		b.mu.Lock()
+		active.started = time.Now().UTC()
+		b.mu.Unlock()
+		buildCtx, stop := context.WithTimeout(ctx, snapshotBuildTimeout)
+		defer stop()
+		if err := build(buildCtx); err != nil {
+			slog.Warn("build a snapshot image", "key", key, "error", err)
 		}
 		b.mu.Lock()
 		delete(b.active, key)
 		b.mu.Unlock()
-		if err != nil {
-			slog.Warn("build a snapshot; its plan provisions from scratch", "snapshot", key, "error", err, "retryAfter", snapshotRetryAfter)
-			return
-		}
-		slog.Info("built a snapshot", "snapshot", key, "took", time.Since(started).Round(time.Second))
 	}()
 }
 
@@ -323,8 +325,10 @@ func (r *sandboxCore) buildingSnapshots() map[string]bool {
 	r.snapshots.mu.Lock()
 	defer r.snapshots.mu.Unlock()
 	keys := make(map[string]bool, len(r.snapshots.active))
-	for key := range r.snapshots.active {
-		keys[key] = true
+	for key, build := range r.snapshots.active {
+		if build.warmCommit == "" {
+			keys[key] = true
+		}
 	}
 	return keys
 }
@@ -336,6 +340,9 @@ func (r *sandboxCore) snapshotBuildsReport() []BuildingSnapshot {
 	defer r.snapshots.mu.Unlock()
 	out := make([]BuildingSnapshot, 0, len(r.snapshots.active))
 	for key, build := range r.snapshots.active {
+		if build.warmCommit != "" {
+			continue
+		}
 		entry := BuildingSnapshot{Key: key, Plan: build.plan, RequestedAt: build.requested}
 		if !build.started.IsZero() {
 			started := build.started
@@ -541,8 +548,7 @@ func (r *sandboxCore) snapshotsDir() string {
 // and its proxy material and egress policy — and returns its plan document,
 // and the agent to place beside it. What it laid goes with
 // removeSnapshotBuildMaterial, once the build's box is gone.
-func (r *sandboxCore) prepareSnapshotBuild(ctx context.Context, plan snapshotPlan) ([]byte, agentlayer.Agent, error) {
-	id := plan.buildID()
+func (r *sandboxCore) prepareSnapshotBuild(ctx context.Context, plan snapshotPlan, id string, warm *agentlayer.WarmSnapshotPlan) ([]byte, agentlayer.Agent, error) {
 	// Behind an edge, the edge as it is now: the address the build's bridges
 	// dial, so they resolve nothing their fence closes, and the credential
 	// the edge takes (ADR 26-11-16-619 §3). A build's plan is delivered once
@@ -603,6 +609,7 @@ func (r *sandboxCore) prepareSnapshotBuild(ctx context.Context, plan snapshotPla
 		Env:           material.Env,
 		RuntimeConfig: sandboxconfig.RuntimeConfig{Revision: 1, Proxy: &proxy},
 		Features:      plan.features,
+		Warm:          warm,
 	}
 	if err := doc.Validate(); err != nil {
 		return nil, agentlayer.Agent{}, err
@@ -621,11 +628,11 @@ func (r *sandboxCore) prepareSnapshotBuild(ctx context.Context, plan snapshotPla
 // unrestricted. The tree goes last, since it is what the next sweep finds a
 // build by to try again.
 func (r *sandboxCore) removeSnapshotBuildMaterial(id string) error {
-	if err := errors.Join(
-		proxyagent.RemoveSandboxPolicy(r.root, r.projectID, r.poolID, id),
-		proxyagent.RemoveSandboxMaterial(r.root, r.projectID, r.poolID, id),
-	); err != nil {
-		return fmt.Errorf("remove build %s's proxy record: %w", id, err)
+	if err := proxyagent.RemoveSandboxMaterial(r.root, r.projectID, r.poolID, id); err != nil {
+		return fmt.Errorf("remove build %s's proxy material: %w", id, err)
+	}
+	if err := proxyagent.RemoveSandboxPolicy(r.root, r.projectID, r.poolID, id); err != nil {
+		return fmt.Errorf("remove build %s's proxy policy: %w", id, err)
 	}
 	return os.RemoveAll(r.root.Snapshot(r.projectID, r.poolID, id))
 }
@@ -638,14 +645,18 @@ var snapshotCommand = []string{agentlayer.AgentPath, agentlayer.SnapshotCommand}
 // box and runs the snapshot command there, its plan on standard input — never
 // on the box's disk, since the plan holds the build's client key. Its exit
 // status, and the end of its stderr, are the build's result.
-func runSnapshotCommand(ctx context.Context, guest machine.Guest, agent agentlayer.Agent, pins agentlayer.Pins, plan []byte) error {
+func runSnapshotCommand(ctx context.Context, guest machine.Guest, agent agentlayer.Agent, pins agentlayer.Pins, plan []byte, warm bool) error {
 	reader, writer := io.Pipe()
 	go func() { writer.CloseWithError(agentlayer.Archive(writer, agent, false, pins, agentlayer.Units)) }()
 	defer reader.Close()
+	command := snapshotCommand
+	if warm {
+		command = []string{agentlayer.AgentPath, agentlayer.SnapshotCommand, "--warm"}
+	}
 	result, err := provisioner.Provision(ctx, guest, provisioner.Plan{
 		Dir:     "/",
 		Tree:    reader,
-		Command: machine.ExecRequest{Argv: snapshotCommand},
+		Command: machine.ExecRequest{Argv: command},
 		Stdin:   bytes.NewReader(plan),
 	})
 	if exit := (*provisioner.ExitError)(nil); errors.As(err, &exit) {

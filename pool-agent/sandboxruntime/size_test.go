@@ -103,7 +103,7 @@ func TestASizedMachineBoxAndItsSnapshotAreMadeAtItsSize(t *testing.T) {
 	}
 
 	unlock := holdPower(t, r, "sbx_1")
-	err = r.remakeMachine(ctx, "sbx_1")
+	err = r.remakeMachine(ctx, "sbx_1", "", StartedFrom{})
 	unlock()
 	if err != nil {
 		t.Fatal(err)

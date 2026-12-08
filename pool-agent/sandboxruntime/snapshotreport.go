@@ -15,9 +15,44 @@ import (
 // lists are never nil: an empty report is a pool that has none, which a
 // reader tells from one that did not report.
 type SnapshotReport struct {
-	Held     []HeldSnapshot     `json:"held"`
-	Building []BuildingSnapshot `json:"building"`
-	Failed   []FailedSnapshot   `json:"failed"`
+	Held     []HeldSnapshot      `json:"held"`
+	Building []BuildingSnapshot  `json:"building"`
+	Failed   []FailedSnapshot    `json:"failed"`
+	Warm     *WarmSnapshotReport `json:"warm,omitempty"`
+}
+
+// WarmSnapshotReport is the inventory of repository images on a machine pool.
+type WarmSnapshotReport struct {
+	Held     []HeldWarmSnapshot     `json:"held"`
+	Building []BuildingWarmSnapshot `json:"building"`
+	Failed   []FailedWarmSnapshot   `json:"failed"`
+}
+
+type HeldWarmSnapshot struct {
+	Key        string    `json:"key"`
+	Snapshot   string    `json:"snapshot"`
+	Remote     string    `json:"remote"`
+	Target     string    `json:"target"`
+	Account    string    `json:"account"`
+	Commit     string    `json:"commit"`
+	BuiltAt    time.Time `json:"builtAt"`
+	LastUsedAt time.Time `json:"lastUsedAt"`
+	Boxes      int64     `json:"boxes"`
+}
+
+type BuildingWarmSnapshot struct {
+	Key         string     `json:"key"`
+	Commit      string     `json:"commit"`
+	RequestedAt time.Time  `json:"requestedAt"`
+	StartedAt   *time.Time `json:"startedAt,omitempty"`
+}
+
+type FailedWarmSnapshot struct {
+	Key        string    `json:"key"`
+	Commit     string    `json:"commit"`
+	FailedAt   time.Time `json:"failedAt"`
+	RetryAfter time.Time `json:"retryAfter"`
+	Error      string    `json:"error"`
 }
 
 // HeldSnapshot is a snapshot the pool would start a box from.
@@ -57,11 +92,13 @@ type FailedSnapshot struct {
 }
 
 // StartedFrom is what a sandbox's current container or machine was made
-// from: the snapshot keyed Snapshot, or the base, provisioned from scratch,
-// when Snapshot is empty. A *StartedFrom that is nil is a box the pool cannot
-// say of, as a container made before it recorded it.
+// from. Warm and Commit identify a warm image; Snapshot identifies a plan
+// snapshot. An empty value identifies the base. A nil pointer means there
+// was no observation about the image.
 type StartedFrom struct {
 	Snapshot string
+	Warm     string
+	Commit   string
 	// Reason is, of a box made from the base, why it was not made from its
 	// plan's snapshot, when its own egress restricts it and its features were
 	// to come from one. Empty otherwise.
