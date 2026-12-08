@@ -965,7 +965,9 @@ carries, and streams the agent's relay of the profile back. Nothing is kept.
 The body is an attachment with `nosniff`, and a read that fails part way aborts
 the connection. `discobox admin pool pprof` writes it to a file, and
 `task dev:pool-pprof` opens it. The dev loop seeds its default pool with
-`profiling` on (`defaultPoolProfiling`).
+`profiling` on (`defaultPoolProfiling`). The
+[`dev:released-images` task](../pkg/releasemanifest/DESIGN.md#development)
+defaults it off for compatibility with older pool agents.
 
 A server's output is kept in `<stateDir>/server.log` (`endpoint.ServerLogPath`),
 which `discobox admin server logs` reads back. Its size is checked when a launch

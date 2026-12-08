@@ -85,6 +85,12 @@ hot-reloads local binaries and starts no Docker image watcher. Both binaries
 keep their development version. Image blobs are cached across rebuilds.
 Restart the development command after editing an external manifest file.
 
+`dev:released-images` seeds new default pools with profiling off because older
+pool agents reject the profiling field in their bootstrap. Set
+`DISCOBOX_DEFAULT_POOL_PROFILING=true` to opt in with assets that support it.
+For an existing pool, use `discobox admin pool update <pool> --profiling=false`
+to turn profiling off.
+
 For a downloaded release manifest, pass its path as `MANIFEST` instead. Outside
 watchnbuild, set `DISCOBOX_RELEASE_MANIFEST=/absolute/path/manifest.json` and run
 `./build/discobox admin server --binary ./build/discobox-server`.
