@@ -8,7 +8,8 @@
   a pull request", §5's intent that each failure becomes an issue, and §6
   stand)
 - **Date**: 2026-12-08
-- Decided by the owner on the Dec 8, 2026 call.
+- Decided by the owner on the Dec 8, 2026 call, and confirmed in writing the
+  same day: he reverses 26-11-18-174's rejection of GitHub Actions secrets.
 
 ## Context
 
