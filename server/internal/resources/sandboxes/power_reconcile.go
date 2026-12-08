@@ -143,13 +143,15 @@ func (r *sandboxPowerReconciler) powerDown(ctx context.Context, sb *model.Sandbo
 		return err
 	}
 	if len(rotated) > 0 || secretState != nil {
-		if err := persistSandboxSecretState(ctx, r.store, sb, rotated); err != nil {
+		if err := r.store.UpdateSandboxSecretState(ctx, sb.ProjectID, sb.ID, rotated); err != nil {
 			return err
 		}
 	}
 	slog.Default().Info("sandbox powered down on its own request", "sandboxId", sb.ID, "reason", reason, "wakeAt", wake.At)
 	var at *time.Time
-	if !wake.At.IsZero() {
+	if wake.Unconfirmed {
+		at = sb.WakeAt
+	} else if !wake.At.IsZero() {
 		confirmed := wake.At.UTC()
 		at = &confirmed
 	}
@@ -261,7 +263,9 @@ func (r *sandboxPowerReconciler) wake(ctx context.Context, sb *model.Sandbox) (r
 		return reconcile.Result{}, fmt.Errorf("wake sandbox %s: %w", sb.ID, err)
 	}
 	slog.Default().Info("waking sandbox at the time it asked for", "sandboxId", sb.ID, "wakeAt", at)
-	startErr := instructSandbox(ctx, r.store, provider, sb, sandboxStart, &epoch, "")
+	// The start names the wake, so a sandbox whose clock runs behind this
+	// one's still sets it aside (ADR 26-12-05-903 §1).
+	startErr := instructSandbox(ctx, r.store, provider, sb, sandboxStart, &epoch, &at, "")
 	if startNotTaken(ctx, startErr) {
 		return reconcile.Result{}, fmt.Errorf("wake sandbox %s: the pool did not take the start, so the wake is kept: %w", sb.ID, startErr)
 	}

@@ -30,7 +30,7 @@ var (
 		"POST": "Content-Type",
 	}
 	rn179AllowedHeaders = map[string]string{
-		"POST": "Content-Type",
+		"POST": "Content-Type,X-Discobox-Probe-At",
 	}
 	rn156AllowedHeaders = map[string]string{
 		"POST": "Content-Type",

@@ -295,11 +295,11 @@ func (s *Store) SentinelGrantsFor(ctx context.Context, sandbox *model.Sandbox, a
 }
 
 func (s *Store) sentinelGrants(ctx context.Context, projectID string, assignment *model.SandboxSecret, effective EffectiveBindings) ([]secretroute.Grant, error) {
-	lists, expires, adds, err := s.bindingRouteLists(ctx, projectID, assignment.BindingID, assignment.SecretID)
+	grant, err := s.bindingGrant(ctx, projectID, assignment.BindingID, assignment.SecretID)
 	if err != nil {
 		return nil, err
 	}
-	grants := []secretroute.Grant{{Lists: lists, ExpiresAt: expires, Adds: adds}}
+	grants := []secretroute.Grant{grant}
 	applied, ok := effective.UseFor(assignment.EnvName)
 	// A raw row's sentinel is the handle the pool watches the value itself
 	// by: nothing stacks on it (ADR 26-11-03-329 Deferred). resolveBindings
@@ -323,46 +323,55 @@ func (s *Store) sentinelGrants(ctx context.Context, projectID string, assignment
 			Lists:     RouteLists(secret, &addition.Binding, addition.Parent),
 			ExpiresAt: BindingExpiry(&addition.Binding, addition.Parent),
 			Adds:      true,
+			Binding:   addition.Binding.ID,
+			Revision:  addition.Binding.RevisionMark(),
 		})
 	}
 	return grants, nil
 }
 
-// bindingRouteLists are the route lists a credential delivered under a
-// binding is held to, when the binding stops authorizing, and whether it is
-// an addition. Nowhere, as one empty list, when the binding or its secret is
+// bindingGrant is the grant a credential delivered under a binding is held
+// to: its route lists, when the binding stops authorizing, whether it is an
+// addition, and the binding and revision that mark it (ADR 26-12-04-514 §2).
+// Nowhere, as one empty list and no mark, when the binding or its secret is
 // gone, or the binding is of another secret than the row says.
-func (s *Store) bindingRouteLists(ctx context.Context, projectID, bindingID, secretID string) ([][]secretroute.Route, *time.Time, bool, error) {
-	nowhere := [][]secretroute.Route{{}}
+func (s *Store) bindingGrant(ctx context.Context, projectID, bindingID, secretID string) (secretroute.Grant, error) {
+	nowhere := secretroute.Grant{Lists: [][]secretroute.Route{{}}}
 	if bindingID == "" {
-		return nowhere, nil, false, nil
+		return nowhere, nil
 	}
 	binding, err := s.SecretBindingByExactID(ctx, projectID, bindingID)
 	if errors.Is(err, ErrNotFound) {
-		return nowhere, nil, false, nil
+		return nowhere, nil
 	}
 	if err != nil {
-		return nil, nil, false, err
+		return secretroute.Grant{}, err
 	}
 	if binding.SecretID != secretID {
-		return nowhere, nil, false, nil
+		return nowhere, nil
 	}
 	secret, err := s.GetSecret(ctx, projectID, binding.SecretID)
 	if errors.Is(err, ErrNotFound) {
-		return nowhere, nil, false, nil
+		return nowhere, nil
 	}
 	if err != nil {
-		return nil, nil, false, err
+		return secretroute.Grant{}, err
 	}
 	var parent *model.SecretBinding
 	if binding.ParentID != "" {
 		if parent, err = s.SecretBindingByExactID(ctx, projectID, binding.ParentID); errors.Is(err, ErrNotFound) {
-			return nowhere, nil, false, nil
+			return nowhere, nil
 		} else if err != nil {
-			return nil, nil, false, err
+			return secretroute.Grant{}, err
 		}
 	}
-	return RouteLists(secret, binding, parent), BindingExpiry(binding, parent), binding.Adds, nil
+	return secretroute.Grant{
+		Lists:     RouteLists(secret, binding, parent),
+		ExpiresAt: BindingExpiry(binding, parent),
+		Adds:      binding.Adds,
+		Binding:   binding.ID,
+		Revision:  binding.RevisionMark(),
+	}, nil
 }
 
 // RouteLists are the route lists a credential is held to under binding, and

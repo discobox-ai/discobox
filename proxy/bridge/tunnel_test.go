@@ -142,7 +142,7 @@ func TestDialerCarriesMTLSThroughATunnelAndReusesIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	servePool(t, listener, prepared.Bundle)
+	servePool(t, listener, prepared.Bundle, echoPeer)
 	edge := newTunnelEdge(t, listener.Addr().String())
 
 	dialer, err := bridge.NewDialer(dialConfig(prepared.Clients["sandbox-1"], edge.url, poolServerName))
@@ -190,7 +190,7 @@ func TestDialerRetriesOnceOnANewTunnelWhenAReusedOneWasCut(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	servePool(t, listener, prepared.Bundle)
+	servePool(t, listener, prepared.Bundle, echoPeer)
 	edge := newTunnelEdge(t, listener.Addr().String())
 	dialer, err := bridge.NewDialer(dialConfig(prepared.Clients["sandbox-1"], edge.url, poolServerName))
 	if err != nil {

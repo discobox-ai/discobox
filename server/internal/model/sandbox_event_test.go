@@ -55,6 +55,8 @@ func TestSameStateComparesEveryFieldButAt(t *testing.T) {
 			case *string:
 				message := "ensure failed"
 				value.Set(reflect.ValueOf(&message))
+			case *model.SandboxOOMKill:
+				value.Set(reflect.ValueOf(&model.SandboxOOMKill{At: time.Unix(3, 0), Count: 1}))
 			case *model.SandboxEventProgram:
 				value.Set(reflect.ValueOf(&model.SandboxEventProgram{State: "working", App: "a"}))
 			case *model.SandboxPoolRestart:

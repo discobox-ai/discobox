@@ -184,12 +184,15 @@ type IrohConfig struct {
 
 	// BindAddrs are the local UDP addresses to bind, replacing the default
 	// wildcard sockets. Empty binds the default, which is what a process
-	// reachable from another machine wants.
+	// reachable from another machine wants. A socket here that cannot be
+	// bound fails the bind: there is no fallback to another port.
 	//
-	// It exists for the endpoint that is only ever reached from this machine.
-	// A wildcard bind is what makes Windows Firewall raise its prompt, and a
+	// It exists for two endpoints. One is only ever reached from this machine:
+	// a wildcard bind is what makes Windows Firewall raise its prompt, and a
 	// test binary is a fresh path under a temporary directory on every run, so
-	// no allowance a developer grants is ever asked about again.
+	// no allowance a developer grants is ever asked about again. The other is
+	// reached on a port somebody else fixed, such as the one UDP port a
+	// container runtime publishes.
 	BindAddrs []netip.AddrPort
 
 	// PreferredBindAddrs are sockets to try before the ones BindAddrs, or the

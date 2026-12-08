@@ -32,6 +32,7 @@ type State string
 
 const (
 	StateRunning   State = "running"
+	StateDegraded  State = "degraded"
 	StateStarting  State = "starting"
 	StateRepairing State = "repairing"
 	StateStopped   State = "stopped"
@@ -858,7 +859,7 @@ func (s Sandbox) startable() bool {
 // pausable reports whether pause is offered for this box: only a running one
 // can be frozen. A starting box is not yet, and a paused one already is.
 func (s Sandbox) pausable() bool {
-	return s.State == StateRunning
+	return s.State == StateRunning || s.State == StateDegraded
 }
 
 // live reports whether the box is running, or being brought up, so attaching
@@ -867,7 +868,7 @@ func (s Sandbox) pausable() bool {
 // attach — stopped, paused, and an error whose container may be off, since
 // the state does not say (attachable) — or refuses one.
 func (s Sandbox) live() bool {
-	return s.State == StateRunning || s.State == StateStarting || s.State == StateRepairing
+	return s.State == StateRunning || s.State == StateDegraded || s.State == StateStarting || s.State == StateRepairing
 }
 
 // repairable reports whether repair is offered for this box.
@@ -984,7 +985,7 @@ func shortHostID(hostID string) string {
 // up reports whether the sandbox is running anything, and so whether its usage
 // figures would mean anything.
 func (s Sandbox) up() bool {
-	return s.State == StateRunning || s.State == StateStarting
+	return s.State == StateRunning || s.State == StateDegraded || s.State == StateStarting
 }
 
 // base is the reported Git position, or the spawn position until a report

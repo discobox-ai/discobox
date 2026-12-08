@@ -1,10 +1,14 @@
 package proxy
 
 import (
+	"bufio"
 	"bytes"
+	"crypto/tls"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -203,9 +207,80 @@ func TestPassthroughNeverSplicesTheGate(t *testing.T) {
 	}
 }
 
+// A tunnel whose server is done sending half-closes toward the client and
+// goes on copying everything the client still sends. Closing the client
+// there instead lingers, reading the client alongside the tunnel's copy, so
+// the server would miss what the linger read, or the client be cut off.
+func TestPassthroughHalfClosesTowardTheClient(t *testing.T) {
+	f := newTrustFixture(t, "")
+	f.applyPassthrough(t, nil, map[string][]string{"sandbox-1": {"127.0.0.1"}})
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	// The server answers, half-closes, and reads to the end.
+	received := make(chan []byte, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = io.WriteString(conn, "hello")
+		_ = conn.(*net.TCPConn).CloseWrite()
+		got, _ := io.ReadAll(conn)
+		received <- got
+	}()
+
+	tlsConfig := f.clients["sandbox-1"].Transport.(*http.Transport).TLSClientConfig.Clone()
+	conn, err := (&tls.Dialer{Config: tlsConfig}).DialContext(t.Context(), "tcp", waitForAddr(t, f.server).String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := fmt.Fprintf(conn, "CONNECT %[1]s HTTP/1.1\r\nHost: %[1]s\r\n\r\n", ln.Addr()); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("CONNECT status = %d", resp.StatusCode)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if answer, err := io.ReadAll(reader); err != nil || string(answer) != "hello" {
+		t.Fatalf("client read %q, %v; want the server's answer, then its end", answer, err)
+	}
+
+	// The client still sends after the server's end, as one finishing an
+	// upload would, for longer than the proxy would linger.
+	sent := bytes.Repeat([]byte("0123456789abcdef"), 4<<10)
+	for chunk := range slices.Chunk(sent, 8<<10) {
+		if _, err := conn.Write(chunk); err != nil {
+			t.Fatalf("client write: %v", err)
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	if err := conn.(*tls.Conn).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-received:
+		if !bytes.Equal(got, sent) {
+			t.Fatalf("server received %d bytes, want the %d the client sent", len(got), len(sent))
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the server never saw the client's end")
+	}
+}
+
 // Close must not close the audit recorder before a passthrough tunnel it cuts
-// writes its close row. The row is written after both directions end, and the
-// tunnel closes the client's connection before that, so the connection
+// writes its close row. The row is written after both directions end, which
+// Close closing the client's connection brings about, so the connection
 // closing is not the end of recording on it. The origin here takes a moment
 // to hang up once the proxy half-closes toward it, as a real one may.
 func TestCloseRecordsAPassthroughTunnelsCloseRow(t *testing.T) {

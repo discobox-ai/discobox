@@ -2,6 +2,7 @@ package gitcache
 
 import (
 	"encoding/pem"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 	"github.com/discobox-ai/discobox/pool-agent/githttp"
@@ -129,6 +131,107 @@ func TestPullPinsOnlyTheRemoteAndLendsForOneRequest(t *testing.T) {
 	result, err = store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: "sbx-three", Slug: "primary", Commit: commit, Branch: "main", Snapshot: false, Credential: nil}, nil)
 	if err != nil || result.Status != sourcecache.NeedsCredential {
 		t.Fatalf("later anonymous pull retained credential: %+v, %v", result, err)
+	}
+}
+
+// A retried or repaired launch delivers a box's source again, possibly while
+// the first delivery still runs. Every delivery of the commit the namespace's
+// branch holds succeeds; one of another commit is still refused.
+func TestConcurrentPullsOfOneDeliveryAllSucceed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// As every pull test here: the pool's HTTPS fetch is never made from
+		// Windows, and there it answers unreachable.
+		t.Skip("pool Git pull over HTTPS runs on a Linux pool only")
+	}
+	w := newWork(t)
+	commit := w.commit("public")
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	w.git("clone", "--bare", w.dir, remote)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+		_, suffix, _ := strings.Cut(r.URL.Path, ".git")
+		githttp.ServeBackend(out, r, githttp.Repository{Path: remote, UID: -1, GID: -1}, suffix)
+	}))
+	defer server.Close()
+	url := server.URL + "/repo.git"
+	key := sourcecache.RemoteKey(url)
+	store := New(t.TempDir())
+	path, release, err := store.Use(t.Context(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := git(t.Context(), path, nil, nil, "config", "http.sslCAInfo", cert); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	pull := func(sandboxID, commit string) (sourcecache.Delivery, error) {
+		return store.Pull(t.Context(), sourcecache.PullRequest{Key: key, Remote: url, SandboxID: sandboxID, Slug: "primary", Commit: commit, Branch: "main"}, nil)
+	}
+	const deliveries = 6
+	for round := range 4 {
+		sandboxID := fmt.Sprintf("sbx-%d", round)
+		errs := make(chan error, deliveries)
+		for range deliveries {
+			go func() {
+				result, err := pull(sandboxID, commit)
+				if err == nil && result.Status != sourcecache.Delivered {
+					err = fmt.Errorf("status %s", result.Status)
+				}
+				errs <- err
+			}()
+		}
+		for range deliveries {
+			if err := <-errs; err != nil {
+				t.Errorf("round %d: %v", round, err)
+			}
+		}
+		if got := resolve(t.Context(), path, namespaceRef(Namespace(sandboxID, "primary"), "refs/heads/main")); got != commit {
+			t.Fatalf("round %d: branch = %q", round, got)
+		}
+	}
+
+	other := w.commit("later")
+	w.git("push", remote, "HEAD:refs/heads/main")
+	if result, err := pull("sbx-0", other); err != nil || result.Status != sourcecache.MissingCommit {
+		t.Fatalf("delivery of another commit: %+v, %v", result, err)
+	}
+	if got := resolve(t.Context(), path, namespaceRef(Namespace("sbx-0", "primary"), "refs/heads/main")); got != commit {
+		t.Fatalf("branch moved to %q", got)
+	}
+
+	// A push is not serialized with a pull: whichever creates the branch
+	// first holds it, and the pull says which. The push starts later each
+	// round, so that some land between the pull's read of the branch and its
+	// write, past the fetch.
+	for round := range 40 {
+		sandboxID := fmt.Sprintf("sbx-race-%d", round)
+		branch := namespaceRef(Namespace(sandboxID, "primary"), "refs/heads/main")
+		pushed := make(chan struct{})
+		go func() {
+			defer close(pushed)
+			time.Sleep(time.Duration(round) * time.Millisecond)
+			_, _ = git(t.Context(), path, []byte("create "+branch+" "+other+"\n"), nil, "update-ref", "--stdin")
+		}()
+		result, err := pull(sandboxID, commit)
+		<-pushed
+		if err != nil {
+			t.Fatalf("round %d: %v", round, err)
+		}
+		switch got := resolve(t.Context(), path, branch); got {
+		case commit:
+			if result.Status != sourcecache.Delivered {
+				t.Fatalf("round %d: pull won but reported %s", round, result.Status)
+			}
+		case other:
+			if result.Status != sourcecache.MissingCommit {
+				t.Fatalf("round %d: push won but pull reported %s", round, result.Status)
+			}
+		default:
+			t.Fatalf("round %d: branch = %q", round, got)
+		}
 	}
 }
 

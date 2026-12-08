@@ -8,6 +8,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/endpoint"
 	"github.com/discobox-ai/discobox/server/internal/config"
+	"github.com/discobox-ai/discobox/server/internal/encryption"
 	"github.com/discobox-ai/discobox/server/internal/irohd"
 	"github.com/discobox-ai/discobox/server/internal/services"
 )
@@ -16,15 +17,16 @@ import (
 // asks for one, installs its iroh endpoint and admission policy.
 //
 // The identity is loaded on every start, whatever the server listens on
-// (ADR 0117): an ed25519 key in the data directory, written by Go like the SSH
-// host key, whose public half is the peer ID `GET /server/peer` serves (ADR 0098).
+// (ADR 0117): an ed25519 key kept sealed in the database (ADR 26-11-24-664),
+// whose public half is the peer ID `GET /server/peer` serves (ADR 0098).
 // Loading it binds nothing. What is skipped without an iroh endpoint is the
 // endpoint — the native library, the UDP socket, the relay — none of which a
 // server that was not asked to serve iroh should open.
 //
-// It runs before listenAll because binding the endpoint needs the identity.
-func configureIroh(ctx context.Context, dataDir string, listenEndpoints, relayURLs []string, logLevel string) (*irohd.Admission, endpoint.IrohID, *irohd.ListenerWatch, error) {
-	key, err := irohd.LoadOrCreateEndpointKey(dataDir)
+// It runs once the database and keyring are open and before the iroh
+// endpoints bind, because binding them needs the identity.
+func configureIroh(ctx context.Context, keys irohd.KeyStore, keyring *encryption.Keyring, dataDir string, irohEndpoints []string, settings config.IrohSettings) (*irohd.Admission, endpoint.IrohID, *irohd.ListenerWatch, error) {
+	key, err := irohd.LoadOrCreateEndpointKey(ctx, keys, keyring, dataDir)
 	if err != nil {
 		return nil, endpoint.IrohID{}, nil, fmt.Errorf("server identity key: %w", err)
 	}
@@ -32,15 +34,16 @@ func configureIroh(ctx context.Context, dataDir string, listenEndpoints, relayUR
 	if err != nil {
 		return nil, endpoint.IrohID{}, nil, fmt.Errorf("server peer ID: %w", err)
 	}
-	// Printed on every start, and before any listener: for the one caller GET
-	// /peer cannot serve — a client whose only transport is the endpoint it is
-	// trying to find (ADR 0052 §6) — and for an operator comparing it against
-	// what a client recorded. Every other caller asks for it (ADR 0098).
+	// Printed on every start, and before the iroh endpoint binds: for the one
+	// caller GET /peer cannot serve — a client whose only transport is the
+	// endpoint it is trying to find (ADR 0052 §6) — and for an operator
+	// comparing it against what a client recorded. Every other caller asks for
+	// it (ADR 0098).
 	log.Printf("this server's peer ID is %s", id)
-	if !config.HasIrohEndpoint(listenEndpoints) {
+	if len(irohEndpoints) == 0 {
 		return nil, id, nil, nil
 	}
-	level, err := endpoint.ParseIrohLogLevel(logLevel)
+	level, err := endpoint.ParseIrohLogLevel(settings.LogLevel)
 	if err != nil {
 		return nil, endpoint.IrohID{}, nil, fmt.Errorf("iroh.logLevel: %w", err)
 	}
@@ -51,8 +54,12 @@ func configureIroh(ctx context.Context, dataDir string, listenEndpoints, relayUR
 	if err := endpoint.SetIrohLogging(level, log.Writer()); err != nil {
 		return nil, endpoint.IrohID{}, nil, fmt.Errorf("configure iroh logging: %w", err)
 	}
+	bindAddrs, preferredBindAddrs, err := irohBindAddrs(dataDir, settings)
+	if err != nil {
+		return nil, endpoint.IrohID{}, nil, err
+	}
 	// Built here and handed its store once NewApp returns: this runs before
-	// the database exists, so the managed layer cannot be captured (ADR 0095
+	// the app's store exists, so the managed layer cannot be captured (ADR 0095
 	// §4, enrolled iroh IDs). Both layers are consulted per connection, and
 	// again per request by auth.IrohPeerAuthenticator, rather than cached, so
 	// enrolling or revoking takes effect without a
@@ -67,12 +74,13 @@ func configureIroh(ctx context.Context, dataDir string, listenEndpoints, relayUR
 		// carry no uptime guarantee. A deployment on its own relays has to
 		// configure its clients too: the address carries a peer ID and does
 		// not name ours (ADR 0096 §6, configuration file).
-		RelayURLs: relayURLs,
-		// The ports of the last start, so the clients that remembered them
-		// can still dial this server directly after a restart.
-		PreferredBindAddrs: irohd.LoadSockets(dataDir),
+		RelayURLs: settings.RelayURLs,
+		// Set, exactly these sockets, and a bind failure fails startup:
+		// there is no fallback to a port nobody published.
+		BindAddrs:          bindAddrs,
+		PreferredBindAddrs: preferredBindAddrs,
 		Bound: func(sockets []netip.AddrPort) {
-			if err := irohd.RememberSockets(dataDir, sockets); err != nil {
+			if err := irohd.RememberSockets(dataDir, preferredBindAddrs, sockets); err != nil {
 				log.Printf("iroh: could not remember this server's sockets for the next start: %v", err)
 			}
 		},
@@ -82,6 +90,40 @@ func configureIroh(ctx context.Context, dataDir string, listenEndpoints, relayUR
 	watch := irohd.NewListenerWatch()
 	watch.Start(ctx)
 	return admission, id, watch, nil
+}
+
+// irohBindAddrs is which sockets the endpoint binds and which it tries
+// first.
+//
+// Unset, iroh's own wildcard sockets, preferring the ports of the last start
+// so the clients that remembered them can still dial this server directly
+// after a restart. Set, exactly the configured sockets and no preference: a
+// preferred socket is tried first, so a remembered port would win over the
+// one the operator named, which is the only one anything was told to reach.
+// The configuration was validated when it loaded; it is parsed again here
+// because it keeps the addresses as the operator wrote them.
+func irohBindAddrs(dataDir string, settings config.IrohSettings) (bind, preferred []netip.AddrPort, err error) {
+	bind, err = settings.BindAddrPorts()
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(bind) > 0 {
+		return bind, nil, nil
+	}
+	return nil, irohd.LoadSockets(dataDir), nil
+}
+
+// splitIrohEndpoints separates the listen endpoints iroh serves from the
+// rest, which bind before the database opens.
+func splitIrohEndpoints(listen []string) (others, iroh []string) {
+	for _, raw := range listen {
+		if config.IsIrohEndpoint(raw) {
+			iroh = append(iroh, raw)
+		} else {
+			others = append(others, raw)
+		}
+	}
+	return others, iroh
 }
 
 // irohFallbackURL renders a listener's address with this host's direct socket

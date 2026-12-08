@@ -1,16 +1,17 @@
 # 26-11-24-664 — The iroh endpoint key is kept sealed in the database, and the iroh endpoint binds once it is read
 
-- **Status**: Proposed
+- **Status**: Accepted (§4 amended before release: a key file that cannot be removed after import is logged, and the server starts)
 - **Date**: 2026-11-24
+- Accepted by the owner by merging #1744, 2026-11-24
 - **Issue**: [#1551](https://github.com/discobox-ai/discobox/issues/1551)
-- **Would supersede**:
+- **Supersedes**:
   [0117](0117-every-server-has-a-peer-id.md) §1's `<data dir>/iroh_endpoint_key`
   and its Consequence that the key "is backed up and moved with the data
   directory"; and the server-key cell of
   [0052](0052-iroh-is-an-optional-endpoint-scheme.md) §5's table, with its "the
   identity comes from the key file". What 0117 says the identity is for, and
   that every server loads it on every start, stands.
-- **Would narrow**:
+- **Narrows**:
   [0095](0095-an-enrolled-iroh-id-is-a-managed-resource.md) §4's "`configureIroh`
   runs before `database.New`": the iroh endpoint now binds after the database
   and the keyring are open, and still before the store exists, so Admission
@@ -123,7 +124,17 @@ On the first start of a server with this change:
 A file that is not a parseable ed25519 key fails startup, as it does today. The
 file is deleted only after its row is committed, so a crash in between leaves
 the same key in both places and the next start completes the import. After
-import the server never reads or writes the file again.
+import the server never reads or writes the file again, unless it could not
+delete it.
+
+A file holding the row's key that cannot be deleted, because it is bind-mounted
+read-only, does not stop the server: the row is already the key, so refusing
+would only make every start fail the same way (a restart loop for a container).
+The failure is logged as an error naming the file on every start, since it is
+an unsealed copy of the key an operator should delete, and the file is checked
+against the row on every start, as the table above says. A read-only data
+directory never reaches this: the server's startup lock is written there
+first.
 
 ### 5. What stays in the data directory
 

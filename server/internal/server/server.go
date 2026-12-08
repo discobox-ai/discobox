@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -54,10 +55,18 @@ func Run(ctx context.Context) error {
 	// would cost the user the working server they had rather than just the one
 	// that will not start. The CLI reports a server that exits this early from
 	// its launch log (endpoint.EnsureRunning).
-	if err := providers.EnsurePlatformPrerequisites(ctx, providers.FactoryOptions{
-		WSLCCommand: cfg.WSLCCommand,
-	}); err != nil {
-		return err
+	//
+	// A server told not to install this host's provider is one that drives
+	// remote providers, such as a control plane in a container, and does not
+	// need the platform's component. It skips the check outright: a pool of
+	// the platform's provider that it already has, or is given later, meets a
+	// missing component at its first create instead.
+	if cfg.InstallDefaultProvider {
+		if err := providers.EnsurePlatformPrerequisites(ctx, providers.FactoryOptions{
+			WSLCCommand: cfg.WSLCCommand,
+		}); err != nil {
+			return err
+		}
 	}
 	// Wait until we are the only server on this data directory, asking any
 	// incumbent to shut down. This is deferred first so it releases last: the
@@ -110,11 +119,12 @@ func Run(ctx context.Context) error {
 	// server still coming up from one that died on startup — two very different
 	// problems that would look identical, with a CLI sitting out its whole
 	// start timeout with nothing to report.
-	irohAdmission, irohPeerID, irohWatch, err := configureIroh(ctx, cfg.DataDir, cfg.Listen, cfg.Iroh.RelayURLs, cfg.Iroh.LogLevel)
-	if err != nil {
-		return err
-	}
-	listeners, err := listenAll(ctx, cfg.Listen)
+	//
+	// Every endpoint but iroh's: it answers as this server's identity, which is
+	// kept sealed in the database, so it binds once that is read (ADR
+	// 26-11-24-664 §3).
+	otherEndpoints, irohEndpoints := splitIrohEndpoints(cfg.Listen)
+	listeners, err := listenAll(ctx, otherEndpoints)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
@@ -148,8 +158,8 @@ func Run(ctx context.Context) error {
 	// listeners are released promptly instead of dying with the process. Armed
 	// before the slow work below, so an interrupt during startup is honored.
 	go shutdownOnCancel(ctx, stopServing) //nolint:gosec // G118: intentional detached context for post-cancellation drain.
-	serveErr := make(chan error, 1)
-	go func() { serveErr <- serveAll(httpServer, listeners) }()
+	serving := &serveGroup{server: httpServer}
+	serving.serve(listeners)
 
 	if cfg.Release != nil {
 		startup.setPhase("downloading release images")
@@ -188,6 +198,27 @@ func Run(ctx context.Context) error {
 	}
 	defer keyring.Close()
 
+	// A store of its own, before the app's: the identity is read before the
+	// services are built, so the iroh endpoint is up while they start. Its
+	// reads decide its writes (a missing row is created, a lost create read
+	// back), so they are made where a replica cannot lag behind them.
+	startup.setPhase("reading the server's identity")
+	irohAdmission, irohPeerID, irohWatch, err := configureIroh(ctx, store.New(db.Write, db.CurrentRead()), keyring, cfg.DataDir, irohEndpoints, cfg.Iroh)
+	if err != nil {
+		return err
+	}
+	if len(irohEndpoints) > 0 {
+		irohListeners, err := listenAll(ctx, irohEndpoints)
+		if err != nil {
+			return fmt.Errorf("listen: %w", err)
+		}
+		defer cleanupListeners(irohListeners)
+		// Served by the same startup handler as every other endpoint, which
+		// reports the phases still to come.
+		serving.serve(irohListeners)
+		listeners = append(listeners, irohListeners...)
+	}
+
 	// Nil, not a nil *irohd.Admission, when there is no iroh listener: an
 	// interface holding a nil pointer is not nil.
 	var irohGate auth.IrohAdmission
@@ -225,6 +256,7 @@ func Run(ctx context.Context) error {
 		AuthRequired:                        cfg.AuthRequired,
 		IrohAdmission:                       irohGate,
 		Keyring:                             keyring,
+		DatabaseInDataDir:                   cfg.DatabaseInDataDir(),
 		DispatcherPollInterval:              cfg.DispatcherPollInterval,
 		SandboxReconcileJobConcurrency:      cfg.SandboxReconcileJobConcurrency,
 		SandboxPowerReconcileJobConcurrency: cfg.SandboxPowerReconcileJobConcurrency,
@@ -234,6 +266,7 @@ func Run(ctx context.Context) error {
 		Harnesses:                           cfg.Harnesses,
 		ListenEndpoints:                     cfg.Listen,
 		ArchiveRetention:                    cfg.ArchiveRetention,
+		InstallDefaultProvider:              cfg.InstallDefaultProvider,
 		DefaultPoolProfiling:                cfg.DefaultPoolProfiling,
 		ConfiguredGateways:                  gateways.Configured{Default: defaultGateways, ByProject: projectGateways},
 		PoolOutbound:                        cfg.PoolOutbound,
@@ -310,7 +343,7 @@ func Run(ctx context.Context) error {
 		log.Printf("openapi spec available at %s/openapi.yaml", listener.display)
 		log.Printf("api docs available at %s/docs", listener.display)
 	}
-	return <-serveErr
+	return serving.wait()
 }
 
 // writeLauncherRecord atomically replaces the per-launch file the environment
@@ -437,29 +470,44 @@ func requestEndpointShutdown(ctx context.Context, raw, reason string) bool {
 	return true
 }
 
-func serveAll(server *http.Server, listeners []serverListener) error {
-	errCh := make(chan error, len(listeners))
+// serveGroup serves one HTTP server on listeners added as they bind: the
+// iroh endpoint binds after the others (ADR 26-11-24-664 §3). The first
+// listener to fail shuts the server down, which ends every other.
+type serveGroup struct {
+	server *http.Server
+	wg     sync.WaitGroup
+	mu     sync.Mutex
+	err    error
+}
+
+func (g *serveGroup) serve(listeners []serverListener) {
 	for _, listener := range listeners {
-		go func() {
-			if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				// Logged here, not only returned: the services' teardown runs
-				// and logs before Run's caller prints what Run returned.
-				log.Printf("shutting down: listener %s failed: %v", listener.display, err)
-				errCh <- fmt.Errorf("%s: %w", listener.display, err)
+		g.wg.Go(func() {
+			err := g.server.Serve(listener)
+			if err == nil || errors.Is(err, http.ErrServerClosed) {
 				return
 			}
-			errCh <- nil
-		}()
+			// Log before teardown so the listener failure is visible immediately.
+			log.Printf("shutting down: listener %s failed: %v", listener.display, err)
+			g.mu.Lock()
+			first := g.err == nil
+			if first {
+				g.err = fmt.Errorf("%s: %w", listener.display, err)
+			}
+			g.mu.Unlock()
+			if first {
+				_ = g.server.Shutdown(context.Background())
+			}
+		})
 	}
-	var serveErr error
-	for range listeners {
-		if err := <-errCh; err != nil && serveErr == nil {
-			serveErr = err
-			_ = server.Shutdown(context.Background())
-		}
-	}
-	if serveErr != nil {
-		return fmt.Errorf("server failed: %w", serveErr)
+}
+
+// wait returns once every listener has stopped serving, with the first
+// listener's failure.
+func (g *serveGroup) wait() error {
+	g.wg.Wait()
+	if g.err != nil {
+		return fmt.Errorf("server failed: %w", g.err)
 	}
 	return nil
 }

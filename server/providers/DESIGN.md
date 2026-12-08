@@ -81,7 +81,8 @@ disk and a host's repair outlasts the wait —
 the pool's maker (`PoolMaker`: its bootstrap, what its box is placed with,
 its enrollment, and `RecordHost`, which saves the provider's record of the
 pool's host on the pool's row mid-pass, for what the host's agent asks for
-by it before the pass settles), pool runtime convergence
+by it before the pass settles, a machine just made, or a repair's count
+that a pass dying part way must not lose), pool runtime convergence
 (`sandbox.PoolRuntime`), and user-sandbox operations through the
 pool-agent API. Docker never appears at this layer or above: the boundary
 contract downward is the `poolruntime.RuntimeProvider` interface, and the
@@ -268,7 +269,8 @@ VM stopped to replace it (a repair), VM running, Docker ready, image ready,
 container kept / removed / started, a stopped container started in place and
 its agent up, box provisioned (or provisioned in place), agent restarted, and
 container healthy or still starting. discovm's are
-machine stopped to restart it (a repair), machine made or started, machine
+machine stopped to restart it (a repair), machine removed to make it again
+(a repair after one that didn't hold), machine made or started, machine
 reached, box current or provisioned, and agent restarted.
 
 The drift scan walks the same steps every minute, so they log at info only
@@ -429,7 +431,12 @@ drains the old (ADR 26-11-26-536; see
 [pool-agent](../../pool-agent/DESIGN.md#handing-over)). A Docker pool's moved
 outbound routing then restarts its builder (`RestartPoolBuilder`). What else a provider places for its agent
 — a disco-vm driver's provisioning key — goes in first
-(`poolruntime.PlaceBoxFiles`); see [discovm](discovm/DESIGN.md).
+(`poolruntime.PlaceBoxFiles`); see [discovm](discovm/DESIGN.md). A step of
+either that fails on a filesystem gone read-only, or failing with I/O
+errors, names that before the tool's own words (`filesystemFailure`, matched
+on the kernel's text in what the error shows, the only thing that crosses the
+guest boundary; ADR 26-12-01-848 §4). It names a filesystem, not the root: a
+Docker pool's state trees are bind mounts.
 
 ## Development Image Convergence
 
@@ -1286,7 +1293,11 @@ the platform default provider on Windows (`sandbox.PlatformDefaultProvider`): a
 host without it can run no pool at all, so the server refuses to serve rather
 than letting every sandbox create rediscover it one HRESULT at a time.
 `providers.EnsurePlatformPrerequisites` is the seam — a no-op on Linux and
-macOS, whose backends need nothing installed alongside discobox.
+macOS, whose backends need nothing installed alongside discobox. A server
+with `installDefaultProvider` off does not call it: that setting says the
+server drives remote providers, so a wslc pool it keeps or is given later
+discovers a missing component at its first create, as the check exists to
+prevent.
 
 **Presence is the only thing that refuses a host.** The version is read for the
 log and a program that is found but will not run is logged, not refused: the

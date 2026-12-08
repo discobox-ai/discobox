@@ -248,6 +248,10 @@ func TestThePlatformMovingCarriesStoppedSandboxes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	moved, err = svc.maybeRepinStoppedSandbox(ctx, moved, automaticRepinStart)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if moved.PlatformBundleDigest != platformNew || moved.Generation <= stopped.Generation {
 		t.Fatalf("stopped sandbox platform = %q at generation %d, want %q past %d", moved.PlatformBundleDigest, moved.Generation, platformNew, stopped.Generation)
 	}
@@ -282,6 +286,10 @@ func TestABundleMovingCarriesAStoppedSandboxOffItsImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored, err := st.GetSandbox(ctx, "project-1", sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err = svc.maybeRepinStoppedSandbox(ctx, stored, automaticRepinStart)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,6 +409,10 @@ func TestAPlatformOnlyRepinAdoptsNoConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored, err := st.GetSandbox(ctx, "project-1", sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err = svc.maybeRepinStoppedSandbox(ctx, stored, automaticRepinStart)
 	if err != nil {
 		t.Fatal(err)
 	}

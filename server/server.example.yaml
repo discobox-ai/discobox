@@ -102,11 +102,25 @@
 # Environment: DISCOBOX_PPROF_TOKEN_FILE
 #pprofTokenFile:
 
+# Install this host's default sandbox provider, and a default pool on it,
+# the first time the server starts, and check at every start that this
+# host can run that provider (on Windows, that WSL Containers is
+# installed). Turn it off for a server that drives only remote providers,
+# such as a control plane in a container: it then installs neither, skips
+# the check, and leaves any provider and pool it already has as they are.
+# Turning it back on later installs them on the next start, if they were
+# never installed; that pool becomes the default pool only if there is
+# none, and is named Default, or Default 2 and so on if that name is
+# taken.
+# Environment: DISCOBOX_INSTALL_DEFAULT_PROVIDER
+#installDefaultProvider: true
+
 # Make the default pool, when the server first creates it, with profiling
 # on: its agent, proxy and BuildKit mediator each serve Go's pprof
 # profiles on the pool's own loopback, which discobox admin pool pprof
-# fetches. It changes nothing once the pool exists; turn a pool's
-# profiling on or off with discobox admin pool update --profiling.
+# fetches. It changes nothing once the pool exists, or while
+# installDefaultProvider is off and no default pool is created; turn a
+# pool's profiling on or off with discobox admin pool update --profiling.
 # Environment: DISCOBOX_DEFAULT_POOL_PROFILING
 #defaultPoolProfiling: false
 
@@ -116,9 +130,8 @@
 # Environment: DISCOBOX_SERVER_NAME
 #name:
 
-# Durable server state: the default SQLite database, the iroh endpoint
-# key, authorized_keys and authorized_ids. Defaults to <XDG data
-# home>/discobox.
+# Durable server state: the default SQLite database, authorized_keys and
+# authorized_ids. Defaults to <XDG data home>/discobox.
 # Example: dataDir: /var/lib/discobox
 # Environment: DISCOBOX_DATA_DIR
 #dataDir:
@@ -475,6 +488,17 @@
   # Example: logLevel: debug
   # Environment: DISCOBOX_IROH_LOG
   #logLevel:
+
+  # UDP sockets the iroh endpoint binds, as IP:port, for a server reached
+  # on a fixed port, such as the one a container runtime publishes. Set,
+  # the endpoint binds exactly these, instead of a socket per IP family
+  # on the ports of its last start, and startup fails if one cannot be
+  # bound. The port must not be 0, the IP must be unspecified (0.0.0.0 or
+  # [::]) or unicast, and an IPv6 address is written in brackets, without
+  # a zone, and not link-local. Comma-separated in the environment.
+  # Example: bindAddrs: ['0.0.0.0:18081', '[::]:18081']
+  # Environment: DISCOBOX_IROH_BIND_ADDRS
+  #bindAddrs:
 
 # Export OpenTelemetry metrics over OTLP/HTTP, to the collector the
 # standard OTEL_EXPORTER_OTLP_ENDPOINT environment variable names, such

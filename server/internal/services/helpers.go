@@ -485,9 +485,9 @@ func sandboxRuntimeToAPI(sandbox *model.Sandbox, basis SandboxUpgradeBasis) (ser
 	if sandbox.RuntimeStateChangedAt != nil {
 		runtime.RuntimeStateChangedAt = serverapi.NewOptDateTime(*sandbox.RuntimeStateChangedAt)
 	}
-	if sandbox.ErrorMessage != nil {
-		runtime.ErrorMessage = serverapi.NewOptString(*sandbox.ErrorMessage)
-		if sandbox.ErrorReason != "" {
+	if message := sandbox.RuntimeMessage(); message != nil {
+		runtime.ErrorMessage = serverapi.NewOptString(*message)
+		if message == sandbox.ErrorMessage && sandbox.ErrorReason != "" {
 			runtime.ErrorReason = serverapi.NewOptSandboxRuntimeErrorReason(serverapi.SandboxRuntimeErrorReason(sandbox.ErrorReason))
 		}
 	}
@@ -541,6 +541,13 @@ func sandboxRuntimeToAPI(sandbox *model.Sandbox, basis SandboxUpgradeBasis) (ser
 			At:     restart.At,
 			Reason: restart.Reason,
 		})
+	}
+	if kill := sandbox.LastOOMKill(); kill != nil {
+		converted, err := Convert[serverapi.OptSandboxOOMKill](kill)
+		if err != nil {
+			return serverapi.SandboxRuntime{}, fmt.Errorf("sandbox oomKill: %w", err)
+		}
+		runtime.OomKill = converted
 	}
 	if len(sandbox.AgentStatus) > 0 {
 		status := sandbox.AgentStatus
@@ -954,6 +961,11 @@ func RawMessage(raw []byte) json.RawMessage {
 // lapsed.
 type RequestBindings struct {
 	Use, Delegate *model.SecretBinding
+	// UseRevision is the use binding's revision as the asking pool is named
+	// it, with the binding, to look for in what its proxy holds (ADR
+	// 26-12-04-514 §2): empty when there is no use binding or the pool takes
+	// no grant marks, as SandboxCredentialGrant.BindingRevision is.
+	UseRevision string
 }
 
 // AgentCredentialRequestStatus maps a request's answer onto the protocol's

@@ -610,9 +610,15 @@ components:
                             $ref: '#/components/schemas/SentinelRoute'
                         type: array
                     type: array
+                binding:
+                    description: The binding the grant is, sent to an agent that declared sentinelGrantMarks. With revision, what the agent's credentials broker looks for in what its proxy applied before it reports the binding's grant as delivered in the sandbox. It decides nothing about a request.
+                    type: string
                 expiresAt:
                     description: When the grant lapses; the agent refuses it from then by its own clock. Absent lasts until a delivery removes it.
                     format: date-time
+                    type: string
+                revision:
+                    description: The binding's revision, sent with binding. A grant of the binding at another revision is not the one a request was granted.
                     type: string
             required:
                 - lists
@@ -1767,6 +1773,9 @@ components:
                 sandbox's earliest pending wake, at which the control plane starts
                 it again.
             properties:
+                unconfirmed:
+                    description: The pool stopped an idle sandbox whose agent was unreachable. The existing wake is preserved.
+                    type: boolean
                 wakeAt:
                     description: When the sandbox asks to be started again. Absent when it has no pending wake.
                     format: date-time
@@ -1831,6 +1840,10 @@ components:
                     description: Admission epoch of an explicit start, or the wake epoch of a scheduled wake. The pool validates it with the control plane under its power lock before executing; omitted for actions.
                     type: integer
                     format: int64
+                wakeAt:
+                    description: The time of the wake a scheduled wake's start was made for, as the control plane judged it due. When the start boots or thaws the sandbox, the pool tells the sandbox, which sets aside every wake due by it whatever its own clock says. Sent only to an agent that declared wakeStarts; omitted for every other start.
+                    type: string
+                    format: date-time
                 force:
                     type: boolean
             type: object

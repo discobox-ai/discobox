@@ -51,7 +51,8 @@ func (a *App) newEventsCommand() *cobra.Command {
 		Short: "Print discoboxes' state changes as they happen",
 		Long: `Print a line each time a discobox in the project is created, archived or
 deleted, powers up or down, is renamed, or the program in it starts or stops
-working, finishes, or is blocked on a person.
+working, finishes, or is blocked on a person, or the kernel kills a process
+in it for want of memory.
 
 Each line names the discobox as "discobox ls" does, without what its program
 says it is doing, then gives its ID. A discobox nobody named is called by its
@@ -72,6 +73,10 @@ upstream refused are shown on it, and harness-changes that it offers a
 harness change to save. Each is left out when there is none. A script that
 remembers the request IDs, refusals and candidate it has seen (-o json) can
 tell a new one from one it was told about before.
+
+A discobox in which the kernel has killed a process for want of memory says
+how many it has killed since it started, oom-kills=, and the last one's name,
+quoted, oom-killed=, whether it is running or not.
 
 It begins with each discobox's state now, then follows. A dropped connection is
 resumed where it left off: no event is printed twice and none is skipped. When
@@ -147,6 +152,7 @@ type sandboxEventData struct {
 	Approvals      []sandboxEventApproval      `json:"approvals,omitempty"`
 	Rejections     []sandboxEventRejection     `json:"rejections,omitempty"`
 	HarnessChanges *sandboxEventHarnessChanges `json:"harnessChanges,omitempty"`
+	OOMKill        *sandboxEventOOMKill        `json:"oomKill,omitempty"`
 }
 
 type sandboxEventApproval struct {
@@ -169,6 +175,16 @@ type sandboxEventHarnessChanges struct {
 type sandboxEventPoolRestart struct {
 	At     time.Time `json:"at"`
 	Reason string    `json:"reason"`
+}
+
+type sandboxEventOOMKill struct {
+	At         time.Time `json:"at"`
+	Count      int64     `json:"count"`
+	Command    string    `json:"command,omitempty"`
+	PID        int64     `json:"pid,omitempty"`
+	TerminalID string    `json:"terminalId,omitempty"`
+	Limit      string    `json:"limit,omitempty"`
+	LimitBytes int64     `json:"limitBytes,omitempty"`
 }
 
 type sandboxEventProgram struct {
@@ -388,6 +404,14 @@ func (a *App) writeSandboxEvent(cmd *cobra.Command, event sandboxEvent) error {
 			agent += " " + program.App
 		}
 		fields = append(fields, "agent="+terminalSafe(agent))
+	}
+	if kill := data.OOMKill; kill != nil {
+		fields = append(fields, fmt.Sprintf("oom-kills=%d", kill.Count))
+		if kill.Command != "" {
+			// The process names itself, so its name is quoted: one that holds
+			// " state=stopped" would otherwise read as a field of the line.
+			fields = append(fields, "oom-killed="+terminalSafe(strconv.Quote(kill.Command)))
+		}
 	}
 	if tags := sandboxmeta.FormatTags(data.Tags); tags != "" {
 		fields = append(fields, "tags="+terminalSafe(tags))

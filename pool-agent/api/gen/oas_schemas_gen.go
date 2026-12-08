@@ -6905,7 +6905,12 @@ type PoolSandboxOperationRequest struct {
 	// Admission epoch of an explicit start, or the wake epoch of a scheduled wake. The pool validates it
 	// with the control plane under its power lock before executing; omitted for actions.
 	StartEpoch OptInt64 `json:"startEpoch"`
-	Force      OptBool  `json:"force"`
+	// The time of the wake a scheduled wake's start was made for, as the control plane judged it due.
+	// When the start boots or thaws the sandbox, the pool tells the sandbox, which sets aside every wake
+	// due by it whatever its own clock says. Sent only to an agent that declared wakeStarts; omitted for
+	// every other start.
+	WakeAt OptDateTime `json:"wakeAt"`
+	Force  OptBool     `json:"force"`
 }
 
 // GetSchema returns the value of Schema.
@@ -6926,6 +6931,11 @@ func (s *PoolSandboxOperationRequest) GetSuspendId() OptString {
 // GetStartEpoch returns the value of StartEpoch.
 func (s *PoolSandboxOperationRequest) GetStartEpoch() OptInt64 {
 	return s.StartEpoch
+}
+
+// GetWakeAt returns the value of WakeAt.
+func (s *PoolSandboxOperationRequest) GetWakeAt() OptDateTime {
+	return s.WakeAt
 }
 
 // GetForce returns the value of Force.
@@ -6951,6 +6961,11 @@ func (s *PoolSandboxOperationRequest) SetSuspendId(val OptString) {
 // SetStartEpoch sets the value of StartEpoch.
 func (s *PoolSandboxOperationRequest) SetStartEpoch(val OptInt64) {
 	s.StartEpoch = val
+}
+
+// SetWakeAt sets the value of WakeAt.
+func (s *PoolSandboxOperationRequest) SetWakeAt(val OptDateTime) {
+	s.WakeAt = val
 }
 
 // SetForce sets the value of Force.
@@ -7099,10 +7114,17 @@ func (s *PoolSandboxPowerDownRequestReason) UnmarshalText(data []byte) error {
 // it again.
 // Ref: #/components/schemas/PoolSandboxPowerDownResult
 type PoolSandboxPowerDownResult struct {
+	// The pool stopped an idle sandbox whose agent was unreachable. The existing wake is preserved.
+	Unconfirmed OptBool `json:"unconfirmed"`
 	// When the sandbox asks to be started again. Absent when it has no pending wake.
 	WakeAt OptDateTime `json:"wakeAt"`
 	// The file name of that wake. Text the sandbox chose.
 	Wake OptString `json:"wake"`
+}
+
+// GetUnconfirmed returns the value of Unconfirmed.
+func (s *PoolSandboxPowerDownResult) GetUnconfirmed() OptBool {
+	return s.Unconfirmed
 }
 
 // GetWakeAt returns the value of WakeAt.
@@ -7113,6 +7135,11 @@ func (s *PoolSandboxPowerDownResult) GetWakeAt() OptDateTime {
 // GetWake returns the value of Wake.
 func (s *PoolSandboxPowerDownResult) GetWake() OptString {
 	return s.Wake
+}
+
+// SetUnconfirmed sets the value of Unconfirmed.
+func (s *PoolSandboxPowerDownResult) SetUnconfirmed(val OptBool) {
+	s.Unconfirmed = val
 }
 
 // SetWakeAt sets the value of WakeAt.
@@ -8549,9 +8576,16 @@ func (s *SecretMetadata) SetSubscriptionType(val OptString) {
 type SentinelGrant struct {
 	// The route lists, the secret's first; an empty list allows nothing.
 	Lists [][]SentinelRoute `json:"lists"`
+	// The binding the grant is, sent to an agent that declared sentinelGrantMarks. With revision, what
+	// the agent's credentials broker looks for in what its proxy applied before it reports the binding's
+	// grant as delivered in the sandbox. It decides nothing about a request.
+	Binding OptString `json:"binding"`
 	// When the grant lapses; the agent refuses it from then by its own clock. Absent lasts until a
 	// delivery removes it.
 	ExpiresAt OptDateTime `json:"expiresAt"`
+	// The binding's revision, sent with binding. A grant of the binding at another revision is not the
+	// one a request was granted.
+	Revision OptString `json:"revision"`
 }
 
 // GetLists returns the value of Lists.
@@ -8559,9 +8593,19 @@ func (s *SentinelGrant) GetLists() [][]SentinelRoute {
 	return s.Lists
 }
 
+// GetBinding returns the value of Binding.
+func (s *SentinelGrant) GetBinding() OptString {
+	return s.Binding
+}
+
 // GetExpiresAt returns the value of ExpiresAt.
 func (s *SentinelGrant) GetExpiresAt() OptDateTime {
 	return s.ExpiresAt
+}
+
+// GetRevision returns the value of Revision.
+func (s *SentinelGrant) GetRevision() OptString {
+	return s.Revision
 }
 
 // SetLists sets the value of Lists.
@@ -8569,9 +8613,19 @@ func (s *SentinelGrant) SetLists(val [][]SentinelRoute) {
 	s.Lists = val
 }
 
+// SetBinding sets the value of Binding.
+func (s *SentinelGrant) SetBinding(val OptString) {
+	s.Binding = val
+}
+
 // SetExpiresAt sets the value of ExpiresAt.
 func (s *SentinelGrant) SetExpiresAt(val OptDateTime) {
 	s.ExpiresAt = val
+}
+
+// SetRevision sets the value of Revision.
+func (s *SentinelGrant) SetRevision(val OptString) {
+	s.Revision = val
 }
 
 // Where a secret may be sent (ADR 26-10-02-924, ADR 26-10-27-880 §4). A request falls on the route

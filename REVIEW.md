@@ -244,10 +244,10 @@ Global review expectations:
   range are listed without a probe. This repository is worked on inside a
   sandbox, so an unguarded fixed-port counter is a flake that only fires there. See `sandbox-agent/ports/probe.go`.
 - No file may carry a build constraint that excludes darwin, linux, and
-  windows together (`!darwin && !linux && !windows`). gopls opens such a file
-  in an `aix/ppc64` view, the first port its list has left, and type-checks
-  the whole workspace for aix; the `go-lsp` hook then fails on `syscall.Flock`
-  and `modernc.org/libc`. Nothing here builds for another OS, so write the
+  windows together (`!darwin && !linux && !windows`). An editor's gopls opens
+  such a file in an `aix/ppc64` view, the first port its list has left, and
+  type-checks the whole workspace for aix, failing on `syscall.Flock` and
+  `modernc.org/libc`. Nothing here builds for another OS, so write the
   darwin, linux, and windows halves and no fallback.
 - A `date-time` query parameter that a reader pages by needs
   `x-ogen-time-format: 2006-01-02T15:04:05.999999999Z07:00`. ogen's default

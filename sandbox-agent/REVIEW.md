@@ -592,8 +592,9 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   and `wireMachineBoot`'s `wireVolumes`, do the same in the data root the
   user writes, at every boot and onto a fresh root too, and `moveIn` renames
   what a path held into a directory there. The autostop wake hand-over
-  (`TakeDueWakes`, `Resumed`) renames, as root, out of `~/.discobox/wake/`
-  and its `.next/` into `.done/`, and a blocked power-down's note
+  (`TakeDueWakes`, `Resumed`, `Woken`) renames, as root, out of
+  `~/.discobox/wake/` and its `.next/` into `.done/`, and `Woken` on out of
+  `.done/` into `.next/` (ADR 26-12-05-903 §3), and a blocked power-down's note
   (`writeBlockedNote`) makes the wake directory and writes into `.next/` as
   root (through an `os.Root`, which still follows a link planted at the wake
   directory itself), every one a path the user can make a link.
@@ -801,6 +802,15 @@ user waits on every single start.
   prints it, so a path a third party named cannot slip through an error made
   far from the CLI. `--json` output needs nothing;
   `encoding/json` escapes them.
+- **Each batch `discobox-monitor pop` takes reaches `os.Stdout` before it
+  waits for the next; nothing holds output past the batch.** The batch's
+  own tabwriter, flushed at its end, is fine; a buffer over `os.Stdout` is
+  not. A popped event is off the queue before it is printed, and nothing
+  re-delivers it, so a `pop --follow` killed (the Monitor tool's expiry)
+  while an event sat in a buffer loses it. The unit test pins only
+  `monitorPop`'s writer, not the command's handoff of `os.Stdout`, so check
+  any change to how the command builds its output. #2075 lost events this
+  way, in a `grep` piped after it.
 - **A monitor's runner removes its enabled file only if the file still holds
   what that run acted on** (`finishIf`). `enable --update` rewrites the file
   under a running instance, so a run that started with the old options and
@@ -932,10 +942,15 @@ user waits on every single start.
   before a wake file's mtime leaves that wake pending, so the next
   confirmation hands it over as due and the next sleep is undone at once.
   Neither end's tests see it: check any new time the pool or control plane
-  acts on against the nanosecond comparison it meets back here. Due-ness is
-  also judged on two clocks (the control plane's when it starts, the
-  sandbox's when it sets wakes aside), so a change to one hop's timing says
-  what skew it tolerates.
+  acts on against the nanosecond comparison it meets back here, and compare
+  a wake file against a time the control plane sent at whole-second
+  precision (`startDueBy`), never by `After` on the raw mtime: the first cut
+  of ADR 26-12-05-903's `Resumed`/`Woken` did, and set aside only
+  `--at HH:MM` wakes. Due-ness is also judged on two clocks (the control
+  plane's when it starts, the sandbox's when it sets wakes aside): a start
+  made for a wake names it (`wakeAt`, ADR 26-12-05-903), and the sandbox
+  sets aside what is due by it, so a change to one hop's timing says what
+  skew it tolerates.
 - **A confirmed sleep consumes its requests before anything powers down.** A
   frozen sandbox keeps `/run`, and an unconsumed request would put it straight
   back to sleep when it resumes.
@@ -966,8 +981,9 @@ user waits on every single start.
   pipes open past the kill, so without it the poll outlasts its deadline.
 - **The status wait holds only on the current version.** `GET .../status/wait`
   answers at once unless the caller named the version it has now — one
-  opaque token joining the port snapshot's signal, the harness capture's and
-  provisioning's (`statuswait.Wait`, ADR 26-11-09-062, ADR 26-11-11-560 §6);
+  opaque token joining the port snapshot's signal, the harness capture's,
+  provisioning's and the out-of-memory kills' (`statuswait.Wait`, ADR
+  26-11-09-062, ADR 26-11-11-560 §6, ADR 26-12-01-242 §3);
   the hold is the agent's (`statuswait.Hold`), never a parameter. A change to
   any must move the version, and a tick or rescan that changed nothing must not, or the pool
   re-pushes the same status twice a second.
@@ -1169,3 +1185,19 @@ user waits on every single start.
   ticker. Treat an error as a wake: look again. `monitors.Queue.Wait` and
   `monitors.Reconciler.Run` both missed it; `terminal/capture_watch.go`
   reads it.
+
+## The kernel log
+
+- **In a container, `/dev/kmsg` is not the box's: any line in it may have
+  been written, or caused, by another box.** It is the pool VM's (or the
+  Docker host's) log, every box's root can write to it, and another box can
+  name a cgroup of its own after this box's exec unit (`oomwatch`). Take only
+  facility-0 records, which userspace cannot write, and attribute a line only
+  with a fact the kernel keeps in this box's own cgroup tree, as a unit's
+  `oom_kill` rising with it; never on what the line's text names alone (ADR
+  26-12-01-242 §2).
+- **Never compare a `/dev/kmsg` timestamp with `/proc` times.** The log's
+  clock stops while the host is suspended and `/proc/<pid>/stat`'s start time
+  does not, so a box on a laptop that has slept reads every line as older
+  than itself. Read the log from where it stands (`Seek` to its end) instead
+  of filtering its backlog by time.

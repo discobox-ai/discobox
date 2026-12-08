@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -52,7 +53,7 @@ var errInstructionNotSent = errors.New("instruction not sent")
 // A sandbox with no resolvable provider is a no-op rather than an error: the
 // instruction has nowhere to go, and refusing it would turn a
 // provider-less configuration into a failure of the caller's request.
-func instructSandbox(ctx context.Context, st *store.Store, provider Provider, sb *model.Sandbox, instruction sandboxInstruction, startEpoch *int64, suspendID string) error {
+func instructSandbox(ctx context.Context, st *store.Store, provider Provider, sb *model.Sandbox, instruction sandboxInstruction, startEpoch *int64, wakeAt *time.Time, suspendID string) error {
 	if provider == nil {
 		return nil
 	}
@@ -62,6 +63,7 @@ func instructSandbox(ctx context.Context, st *store.Store, provider Provider, sb
 	}
 	ref := sandboxRefFromSandbox(sb)
 	ref.StartEpoch = startEpoch
+	ref.WakeAt = wakeAt
 	ref.SuspendID = suspendID
 	ref.SuspendEpoch = sb.WakeEpoch
 	var rotated []byte
@@ -81,21 +83,5 @@ func instructSandbox(ctx context.Context, st *store.Store, provider Provider, sb
 	if len(rotated) == 0 && secretState == nil {
 		return nil
 	}
-	return persistSandboxSecretState(ctx, st, sb, rotated)
-}
-
-// persistSandboxSecretState writes back only the sealed secret material an
-// instruction rotated.
-//
-// It deliberately re-reads the sandbox and writes without a generation guard.
-// An instruction is not intent, so it must not lose a race with one: a delete
-// landing concurrently should win the lifecycle fields and still keep the
-// credentials the instruction just rotated.
-func persistSandboxSecretState(ctx context.Context, st *store.Store, sb *model.Sandbox, secretState []byte) error {
-	current, err := st.GetSandbox(ctx, sb.ProjectID, sb.ID)
-	if err != nil {
-		return err
-	}
-	current.SecretState = secretState
-	return st.UpdateSandbox(ctx, current)
+	return st.UpdateSandboxSecretState(ctx, sb.ProjectID, sb.ID, rotated)
 }

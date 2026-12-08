@@ -35,9 +35,9 @@ func poolMaterial(t *testing.T) *proxy.PreparedCertificates {
 }
 
 // servePool stands in for a pool service on listener: it requires a client
-// certificate signed by the pool's mTLS CA, answers each connection with the
-// certificate's common name and serial number, and then echoes.
-func servePool(t *testing.T, listener net.Listener, bundle *proxy.CertificateBundle) {
+// certificate signed by the pool's mTLS CA and hands each connection, its
+// handshake done, to serve.
+func servePool(t *testing.T, listener net.Listener, bundle *proxy.CertificateBundle, serve func(*tls.Conn)) {
 	t.Helper()
 	tlsListener := tls.NewListener(listener, &tls.Config{
 		Certificates: []tls.Certificate{bundle.ServerCert},
@@ -53,25 +53,32 @@ func servePool(t *testing.T, listener net.Listener, bundle *proxy.CertificateBun
 				return
 			}
 			go func() {
-				defer func() { _ = conn.Close() }()
 				tlsConn := conn.(*tls.Conn)
 				if err := tlsConn.HandshakeContext(context.Background()); err != nil {
+					_ = conn.Close()
 					return
 				}
-				peer := tlsConn.ConnectionState().PeerCertificates[0]
-				if _, err := io.WriteString(conn, peer.Subject.CommonName+" "+peer.SerialNumber.String()+"\n"); err != nil {
-					return
-				}
-				_, _ = io.Copy(conn, conn)
+				serve(tlsConn)
 			}()
 		}
 	}()
 }
 
-// unixPool serves a pool service on a Unix socket and returns its URL. The
+// echoPeer answers a pool connection with its client certificate's common
+// name and serial number, and then echoes.
+func echoPeer(conn *tls.Conn) {
+	defer func() { _ = conn.Close() }()
+	peer := conn.ConnectionState().PeerCertificates[0]
+	if _, err := io.WriteString(conn, peer.Subject.CommonName+" "+peer.SerialNumber.String()+"\n"); err != nil {
+		return
+	}
+	_, _ = io.Copy(conn, conn)
+}
+
+// unixPool serves a pool service, serve, on a Unix socket and returns its URL. The
 // directory is short on purpose: a socket path has a length limit that
 // t.TempDir can exceed.
-func unixPool(t *testing.T, bundle *proxy.CertificateBundle) string {
+func unixPool(t *testing.T, bundle *proxy.CertificateBundle, serve func(*tls.Conn)) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "br")
 	if err != nil {
@@ -84,7 +91,7 @@ func unixPool(t *testing.T, bundle *proxy.CertificateBundle) string {
 	if err != nil {
 		t.Fatalf("listen unix: %v", err)
 	}
-	servePool(t, listener, bundle)
+	servePool(t, listener, bundle, serve)
 	return wire.UnixURL(socket)
 }
 
@@ -118,7 +125,7 @@ func readIdentity(t *testing.T, conn net.Conn) (reader *bufio.Reader, identity, 
 // tenant identity it would over TCP.
 func TestForwarderDialsUnixURLWithMTLS(t *testing.T) {
 	prepared := poolMaterial(t)
-	url := unixPool(t, prepared.Bundle)
+	url := unixPool(t, prepared.Bundle, echoPeer)
 	material := prepared.Clients["sandbox-1"]
 
 	forwarder, err := bridge.New(context.Background(), bridge.Config{Pool: dialConfig(material, url, poolServerName)})
@@ -161,7 +168,7 @@ func TestForwarderDialsUnixURLWithMTLS(t *testing.T) {
 // socket the pool's certificate is still verified against the server name.
 func TestDialerVerifiesPoolCertificateOverUnix(t *testing.T) {
 	prepared := poolMaterial(t)
-	url := unixPool(t, prepared.Bundle)
+	url := unixPool(t, prepared.Bundle, echoPeer)
 	dialer, err := bridge.NewDialer(dialConfig(prepared.Clients["sandbox-1"], url, "not-the-pool"))
 	if err != nil {
 		t.Fatalf("NewDialer: %v", err)
@@ -184,7 +191,7 @@ func TestDialerHTTPSDialsTCPAndTakesServerNameFromHost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	servePool(t, listener, prepared.Bundle)
+	servePool(t, listener, prepared.Bundle, echoPeer)
 	url := "https://" + listener.Addr().String()
 
 	dialer, err := bridge.NewDialer(dialConfig(prepared.Clients["sandbox-1"], url, ""))
@@ -255,7 +262,7 @@ func TestDialerDialsTheAddressThatAnswersForTheName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
-	servePool(t, listener, prepared.Bundle)
+	servePool(t, listener, prepared.Bundle, echoPeer)
 	_, port, err := net.SplitHostPort(listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)

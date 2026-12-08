@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -171,6 +172,28 @@ func TestLoadOrCreateHostKeyFinishesAnInterruptedImport(t *testing.T) {
 		t.Fatal("the key changed")
 	}
 	assertNoLegacyFile(t, dir)
+}
+
+// A key file that cannot be removed after import (a read-only mount) does not
+// stop the server: the row is the key, and the file stays.
+func TestLoadOrCreateHostKeyStartsWhenTheImportedFileCannotBeRemoved(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory this user cannot remove a file from")
+	}
+	states, dir := newRouteTestStore(t), t.TempDir()
+	legacy := writeLegacyHostKey(t, dir)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	for range 2 {
+		if !sameKey(legacy, loadHostKey(t, states, nil, dir)) {
+			t.Fatal("the imported key is not the file's")
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, legacyHostKeyFileName)); err != nil {
+		t.Fatalf("the key file should still be there: %v", err)
+	}
 }
 
 // A file holding another key than the database's refuses to start, naming

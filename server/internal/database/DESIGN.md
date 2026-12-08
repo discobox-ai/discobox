@@ -74,7 +74,18 @@ running and writing to the WAL.
 `DB.Migrate(ctx)` is the only migration entry point and migrates every
 application model in one schema; there are no split global/resource or
 database-routing migrations. It runs on every startup, so each step is guarded
-by what it is looking for and is idempotent:
+by what it is looking for and is idempotent.
+
+A database is never too old to migrate: whichever release last wrote it,
+`Migrate` brings it to the current schema. So a step reads only columns it
+knows are there. One added after the oldest release is checked for, or, when no
+model declares it any more and `AutoMigrate` therefore will not add it, added by
+the step that needs it (`moveSecretHostsToLists`,
+`prepareSecretRequestParts`). `TestMigrateFromReleaseSchemas` migrates the
+schemas releases themselves made (`testdata/releases`), with rows in them. One
+refusal stands, and it is about what a row holds rather than its age: a harness
+file template this server does not recognize fails the start
+(`migrateHarnessFileBindings`, below).
 
 1. Pre-`AutoMigrate` repairs, for changes `AutoMigrate` would fail on or get
    wrong: deduplicate sandbox names within a project, clear `NULL`
@@ -92,7 +103,10 @@ by what it is looking for and is idempotent:
    moving a secret request's and grant's one `host` into its `hosts` list and
    dropping the column (`moveSecretHostsToLists`, ADR 26-10-02-393 §6),
    retiring grants for bindings (`retireSecretGrants`, ADR 26-10-27-880 §8 with
-   ADR 26-10-27-939 §3), which widens nothing: a secret's host becomes its
+   ADR 26-10-27-939 §3). It widens nothing past how v0.1.0 and later read the
+   same rows, where a stored host covers the hosts beneath it. The v0.1.0 alphas
+   matched a host exactly; their databases are read as every later release read
+   them. In the conversion, a secret's host becomes its
    route — a route above it is narrowed to it, which unblocks nothing since a
    blocked route refuses whatever an open one beside it matches; one beside it
    is dropped — and one with neither host nor routes gets `*`; a harness config's
@@ -107,7 +121,8 @@ by what it is looking for and is idempotent:
    taking all their hosts and the earliest expiry; a partially migrated binding
    keeps its ID and receives an audited update. What was handed on under
    it becomes its child; refresh requests move to `secret_refresh_requests`, the
-   proxy's own requests are deleted, an agent's keep their hosts as routes;
+   proxy's own requests are deleted, an agent's keep their hosts as routes, in a
+   request table of any release (every old one has `grant_id`);
    each binding is recorded as created by the system for the `upgrade`, takes
    the ID of the row it replaces so a re-run finds it, and arms the expiry
    sweep when it has an expiry; every sandbox holding a sentinel is marked
@@ -328,13 +343,17 @@ Harness file upgrades convert only known shipped trust suffixes and exact legacy
 credential references, without executing templates (`migrateHarnessFileBindings`).
 The migration updates registered/configured files, save-back metadata and receipt
 baselines in one transaction, preserving modification times and credential
-bindings. Unknown executable content leaves the stored documents intact and
-fails migration explicitly.
+bindings. A file holding a template it cannot convert keeps its text verbatim
+as literal settings, which is how the model already reads it, and is logged once
+with where to rewrite it (`admin harness edit` for a saved file, its bundle and
+`admin harness refresh` for a bundle's); the migration and the server go
+on ([ADR 26-12-08-708](../../../docs/adr/26-12-08-708-a-harness-template-the-upgrade-cannot-convert-is-kept-and-logged-and-the-server-starts.md)).
 
 Literal settings and explicit credential references follow [ADR 26-10-30-457](../../../docs/adr/26-10-30-457-harness-settings-are-literal-and-credentials-use-json-bindings.md).
 
 `addSandboxParents` adds `sandboxes.parent_sandbox_id` and backfills it from
-`created_by_sandbox_id` in one pre-AutoMigrate transaction, clearing parents
+`created_by_sandbox_id` in one pre-AutoMigrate transaction (a table from before
+that column has nothing to backfill, and `AutoMigrate` adds both), clearing parents
 whose creator has already been purged or is outside the project; creation
 history stays intact. Column presence is
 the marker; later starts preserve a release or adoption. AutoMigrate adds its

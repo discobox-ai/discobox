@@ -163,7 +163,15 @@ application policy, not engine behavior.
   before writing the provider or pool and reports both failures. The libkrun
   instance records this server's Unix listener for its VM's control-plane
   forward. The installed marker skips this preflight on later boots.
-  `WithoutDefaultProviderInstallation` skips this step.
+  `WithoutDefaultProviderInstallation` skips this step: no provider, no pool,
+  no project default and no installed marker are written, and existing ones
+  are left alone, so a later boot without it installs them then. That late
+  install meets a project its users have set up: the pool takes the first free
+  name after `Default` (`Default 2`, …), and becomes the project's default
+  pool only if it has none.
+  `internal/server` passes it when the server's `installDefaultProvider`
+  setting is off — a server that drives only remote providers, such as a
+  control plane in a container against a shared database.
 
 `EnsureHarnessAvailable` delegates to `harnessconfigs`; `internal/server` calls
 it after `NewApp` and refuses to serve when the default project has no harness.

@@ -45,6 +45,18 @@ func main() {
 		return
 	}
 
+	// And whether the server this configuration describes has started and is
+	// serving, for a container runtime's health check (server/Dockerfile): the image has no
+	// HTTP client to ask /healthz with. It reads the configuration and starts
+	// nothing.
+	if len(os.Args) == 2 && os.Args[1] == "health" {
+		if err := server.Health(context.Background()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	// Then this: the same binary is also a pool VM, re-executed into a hidden
 	// subcommand, and a launcher must do nothing a server does — no database,
 	// no listener, no configuration read.

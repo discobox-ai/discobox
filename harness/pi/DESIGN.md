@@ -79,5 +79,15 @@ Meta sign in by device code.
   honors `HTTPS_PROXY` for every provider. A launch prompt follows `--` as one
   argument, led by a space when it starts with `@`: pi sends each positional
   argument as its own message, and reads an `@`-led one as a file to attach
-  even after `--`. Resume is `--continue`, which opens a new session when
-  there is none.
+  even after `--`.
+- **A resume continues only a session there is.** `--continue` with none for
+  this directory opens an empty one and the prompt is lost, so the launcher
+  continues only when pi would find a session file for this directory, and
+  otherwise starts fresh with the prompt (pi 1.8.0). pi writes a session's
+  `*.jsonl` once it holds a message, its first line the header naming its
+  cwd. It looks in `PI_CODING_AGENT_SESSION_DIR`, else the `sessionDir`
+  setting (the project's `.pi/settings.json` over the agent directory's), and
+  there takes only a session whose header names this directory; else in
+  `sessions/--<cwd, separators and colons made "-">--/` under the agent
+  directory (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`), which holds this
+  directory's alone.

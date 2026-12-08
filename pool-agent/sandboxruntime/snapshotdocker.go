@@ -172,9 +172,13 @@ func (r *DockerSandboxRuntime) buildSnapshot(ctx context.Context, plan snapshotP
 	if err := runSnapshotCommand(ctx, provisioner.ContainerGuest{Client: r.client, Container: created.ID, Stdin: true}, agent, plan.Pins, data); err != nil {
 		return err
 	}
-	// Stopped in order, so what it wrote is on its filesystem whole.
-	timeout := int(snapshotStopTimeout / time.Second)
-	if _, err := r.client.ContainerStop(ctx, created.ID, client.ContainerStopOptions{Timeout: &timeout}); err != nil {
+	// Stopped in order, so what it wrote is on its filesystem whole: the
+	// snapshot command has already sealed the box and returned, so a box
+	// that overran its grace and was killed has nothing left to write, and
+	// is committed as it stands (#1716). Through stopWaitingOutExit: its
+	// nested containers can make Docker give up on the kill's exit event,
+	// though the container exits moments later.
+	if err := r.stopWaitingOutExit(ctx, created.ID, int(snapshotStopTimeout/time.Second)); err != nil {
 		return fmt.Errorf("stop the build container: %w", err)
 	}
 	planLabel, err := json.Marshal(plan.name())

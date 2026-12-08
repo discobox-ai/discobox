@@ -392,7 +392,7 @@ is not a permission on Windows: `os.WriteFile(path, data, 0600)` sets the
 read-only attribute at most and never writes an ACL, so a file lands with
 whatever its parent grants — and a profile that grants a group anything grants
 it on every private key written underneath. `privatefs.Restrict`
-([`internal/privatefs`](../internal/privatefs), shared with the server's keys)
+([`internal/privatefs`](../internal/privatefs))
 replaces the inherited list with this user, SYSTEM and
 Administrators, and takes ownership; on Unix it is a no-op, because the mode
 bits already said it. Files are restricted individually as well as inheriting
@@ -1730,6 +1730,22 @@ Linux a harness that ends is reported by the primary runner (ADR 26-12-01-895):
 `done`, or `error` with a msg naming its status, which the discobox's name
 then carries (ADR 26-10-31-618).
 
+A running discobox whose primary terminal has ended shows how instead
+(`sandboxPrimaryEnded`, ADR 26-12-01-242 §4): its exec status as posted
+(`exited`, `failed`, `lost`; the newest primary session,
+`sandboxPrimarySession`), or `oom-killed` when `runtime.oomKill` names that
+terminal and is no older than its run. The last kill is said by
+`sandboxOOMKillSentence`: its command, its terminal, and whether the memory
+that ran out was the box's own or what it shares with other boxes. It comes
+after anything a person can act on in discobox, in one order owned by
+`sandboxErrorColumn` (recorded error or repair cause, then provisioning, then
+the kill) that `ls`, the single-box view and the console all read; the
+console draws the kill as a running box's warning, never for a stopped box.
+It is not in `sandboxMessage`, which
+the image-gone dialog reads as the reason a box cannot start. The command is
+the box's, escaped for the terminal; `discobox events` prints the kill's
+count and quoted command (`oom-kills=`, `oom-killed=`).
+
 The same status carries the box's provisioning (`runtime.agentStatus.provision`,
 its `provision.json`, ADR 26-10-16-423 §6), read the same way
 (`sandboxProvisioning`) into one line: the features still provisioning, or the
@@ -1850,8 +1866,10 @@ one, which cannot be started to take the write.
 Every command that acts on one discobox takes it as a positional `DISCOBOX`
 and resolves it with `selectSandbox` (`internal/cli/picker.go`): an address,
 or the NAME `discobox ls` prints, an ID or a short ID, on every server
-([Many Servers](#many-servers-adr-0116)). One that names nothing is an error.
-Only zero arguments fall back to a pick, so a `[DISCOBOX]` is optional only
+([Many Servers](#many-servers-adr-0116)). One that names nothing is an error,
+and so is a blank one: `selectSandbox` refuses it rather than take it for none.
+Only zero arguments fall back to a pick (`pickSandbox`, through
+`selectOptionalSandbox`), so a `[DISCOBOX]` is optional only
 where nothing follows it but a `--` (`exec`, `tools`, `admin exec create`) or
 nothing at all (`attach`, `push`, `proxy`, the `ls` of `admin exec`,
 `terminal` and `service`, `audit ls|hooks|execs`); a command with another

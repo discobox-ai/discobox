@@ -70,6 +70,16 @@ for the real value on the routes its secret and its binding allow, and
 refuses a request on any other. A process already running when the binding
 lands does not see it: it reads what is delivered now with `environment`.
 
+A grant is reported as `granted` only once it is delivered: the
+implementation answers `delivering` from a person's yes until a process the
+caller starts can use it
+([ADR 26-12-04-514](adr/26-12-04-514-a-grant-is-reported-once-the-box-can-use-it.md)).
+In Discobox that is once the pool's egress proxy holds the binding, at the
+revision the control plane named, on the sentinel in the variable (or the raw
+sentinel for it), and the sandbox hands that variable, or a raw value it has
+fetched, to the processes it starts. A process already running is past
+delivery's reach either way, and takes the credential up with `environment`.
+
 ## `environment` — what is in my variables now?
 
 ```
@@ -355,9 +365,17 @@ GET /v1/credentials/requests/{requestId}
   "delegate": { "status": "denied" } }
 ```
 
-`status` is one of `pending`, `granted`, `denied`: `pending` until a person
-answers, then `granted` when any part was and `denied` when none was. `use`
-and `delegate` report each part the request has, with the same three
+`status` is one of `pending`, `delivering`, `granted`, `denied`: `pending`
+until a person answers, then `granted` when any part was and `denied` when
+none was, and `delivering` in place of `granted` while a granted part is not
+yet usable where the caller runs. `delivering` is not settled
+(`RequestStatus.Settled`), so a client waiting for an answer waits through
+it; the CLI waits at most `DefaultDeliveryTimeout` (two minutes) after the
+grant, then reports the request delivering and exits 4. A delivering part's
+`credential` carries `"delivery": "pending"` and `awaiting`, a sentence
+saying what it waits on; `list` marks a credential the same way. A
+delegate part delivers nothing to the caller, so it is never delivering.
+`use` and `delegate` report each part the request has, with the same
 statuses; a client exits successfully only when every part asked for was
 granted (`RequestStatus.Complete`), since a part denied leaves the caller
 without what it asked for, though a part granted is delivered. A part's

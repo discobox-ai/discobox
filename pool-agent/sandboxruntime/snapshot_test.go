@@ -208,14 +208,32 @@ type buildDaemon struct {
 	execCmd []string
 	plan    []byte
 	// bound is what the build's bound directory held when it ran.
-	bound     []os.DirEntry
-	stopped   bool
-	commitURL url.Values
-	committed container.Config
+	bound   []os.DirEntry
+	stopped bool
+	// lateExit fails the stop as dockerd does when the killed container's exit
+	// event is late, the container exiting moments later; neverExits fails it
+	// the same way, the container never exiting.
+	lateExit   bool
+	neverExits bool
+	commitURL  url.Values
+	committed  container.Config
 }
 
 func (d *buildDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Api-Version", "1.45")
+	if strings.HasSuffix(r.URL.Path, "/containers/ctr_build/wait") {
+		// Answered without the lock: a container that never exits holds its
+		// wait until the caller gives up.
+		d.mu.Lock()
+		never := d.neverExits
+		d.mu.Unlock()
+		if never {
+			<-r.Context().Done()
+			return
+		}
+		_, _ = w.Write([]byte(`{"StatusCode":137}`))
+		return
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	switch {
@@ -263,6 +281,10 @@ func (d *buildDaemon) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, `{"ID":"exec_1","Running":false,"ExitCode":%d}`, d.code)
 	case strings.HasSuffix(r.URL.Path, "/containers/ctr_build/stop"):
 		d.stopped = true
+		if d.lateExit || d.neverExits {
+			http.Error(w, `{"message":"cannot stop container: ctr_build: tried to kill container, but did not receive an exit event"}`, http.StatusInternalServerError)
+			return
+		}
 		w.WriteHeader(http.StatusNoContent)
 	case strings.HasSuffix(r.URL.Path, "/commit"):
 		d.commitURL = r.URL.Query()
@@ -517,5 +539,36 @@ func TestAFailedSnapshotBuildRecordsItsReason(t *testing.T) {
 	}
 	if !strings.Contains(string(record), "feature go failed: exit status 2") {
 		t.Fatalf("failure record = %q, want it to hold the build's error", record)
+	}
+}
+
+// A build whose container Docker gave up stopping (the kill's exit event was
+// late, as for a build running nested containers) waits out its exit and
+// commits it, rather than failing on Docker's stop error.
+func TestASnapshotBuildWaitsOutAContainerSlowToExitAfterItsKill(t *testing.T) {
+	r, daemon, plan := buildFixture(t, 0, "")
+	daemon.lateExit = true
+	if err := r.buildSnapshot(context.Background(), plan); err != nil {
+		t.Fatalf("build = %v; want the container that exited after its kill committed", err)
+	}
+	if daemon.commitURL == nil {
+		t.Error("the build's container exited after its kill, and was not committed")
+	}
+}
+
+// A build whose container is still running after Docker gave up stopping it,
+// and the wait for its exit ran out, fails saying so and commits nothing.
+func TestASnapshotBuildWhoseContainerNeverExitsFailsAndCommitsNothing(t *testing.T) {
+	wait := containerStopExitWait
+	containerStopExitWait = 200 * time.Millisecond
+	t.Cleanup(func() { containerStopExitWait = wait })
+	r, daemon, plan := buildFixture(t, 0, "")
+	daemon.neverExits = true
+	err := r.buildSnapshot(context.Background(), plan)
+	if err == nil || !strings.Contains(err.Error(), "stop the build container: the container did not exit after it was stopped") {
+		t.Fatalf("build = %v; want it failed saying the build container did not exit", err)
+	}
+	if daemon.commitURL != nil {
+		t.Error("a build container that never exited was committed")
 	}
 }

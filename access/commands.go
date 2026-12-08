@@ -113,6 +113,9 @@ func writeCredential(w io.Writer, credential agentcreds.Credential) {
 	for _, rejection := range credential.Rejections {
 		writeRejection(w, rejection)
 	}
+	if credential.Delivery == agentcreds.DeliveryPending {
+		fmt.Fprintf(w, "  PENDING DELIVERY: granted, and not usable in this discobox yet: %s\n", credential.Awaiting)
+	}
 }
 
 // writeRejection is a host refusing the credential, under the credential's
@@ -168,6 +171,8 @@ type requestInput struct {
 	GrantTTLSeconds int64          `json:"grantTTLSeconds,omitempty"`
 	Wait            bool           `json:"wait,omitempty"`
 	TimeoutSeconds  int            `json:"timeoutSeconds,omitempty"`
+	// DeliveryTimeoutSeconds is --delivery-timeout.
+	DeliveryTimeoutSeconds int `json:"deliveryTimeoutSeconds,omitempty"`
 }
 
 // policyInput is one policy file and its arguments, as an agent names it.
@@ -191,6 +196,7 @@ func runRequest(ctx context.Context, args []string) int {
 		policies       policyScopes
 		structured     bool
 		timeout        time.Duration
+		delivery       time.Duration
 		ttl            time.Duration
 	)
 	flags := flag.NewFlagSet(Name+" request", flag.ContinueOnError)
@@ -208,6 +214,7 @@ func runRequest(ctx context.Context, args []string) int {
 	flags.DurationVar(&ttl, "ttl", 0, "how long you ask to keep it (e.g. 30m, 4h); the approver may choose otherwise")
 	flags.BoolVar(&input.Wait, "wait", false, "block until the request is answered")
 	flags.DurationVar(&timeout, "timeout", time.Hour, "how long --wait waits before giving up")
+	flags.DurationVar(&delivery, "delivery-timeout", agentcreds.DefaultDeliveryTimeout, "how long --wait waits, once granted, for the credential to be usable here")
 	if !parse(flags, args) {
 		return exitUsage
 	}
@@ -228,6 +235,9 @@ func runRequest(ctx context.Context, args []string) int {
 		if input.TimeoutSeconds > 0 {
 			timeout = time.Duration(input.TimeoutSeconds) * time.Second
 		}
+		if input.DeliveryTimeoutSeconds > 0 {
+			delivery = time.Duration(input.DeliveryTimeoutSeconds) * time.Second
+		}
 	} else {
 		input.Hosts, input.Routes, input.Policies = hosts, routes, policies.use
 		if len(delegateRoutes) > 0 || len(policies.delegate) > 0 {
@@ -242,6 +252,9 @@ func runRequest(ctx context.Context, args []string) int {
 	}
 	if msg := input.check(); msg != "" {
 		return usageError(out, "%s", msg)
+	}
+	if delivery <= 0 || input.DeliveryTimeoutSeconds < 0 {
+		return usageError(out, "--delivery-timeout must be positive")
 	}
 	// Bounded on both sides, because what is asked for becomes the answer a
 	// human is shown already chosen. Refused here rather than trimmed to fit:
@@ -287,14 +300,13 @@ func runRequest(ctx context.Context, args []string) int {
 		waitCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		out.pending("request", status.RequestID, true)
-		settled, err := client.WaitForRequest(waitCtx, status, 2*time.Second)
+		settled, err := client.WaitForRequest(waitCtx, status, 2*time.Second, delivery)
 		if err != nil {
 			return out.report(err)
 		}
 		status = settled
 	}
-
-	return waited(out.requestStatus(status), input.Wait && !status.Settled())
+	return out.requestWaited(status, input.Wait)
 }
 
 // check refuses, before anything is sent, a request that is not one: no
@@ -506,6 +518,26 @@ func waited(code int, stillPending bool) int {
 	return code
 }
 
+// requestWaited prints a request's status and is its exit code: a wait that
+// ended with the request unanswered exits exitPending, and one that ended
+// with it granted and still delivering says so and exits exitUndelivered
+// (ADR 26-12-04-514 §4). Neither is zero: a shell-driven agent reads zero as
+// having what it asked for, here, now.
+func (out *emitter) requestWaited(status agentcreds.RequestStatus, waitedFor bool) int {
+	code := out.requestStatus(status)
+	if !waitedFor || code != exitOK {
+		return code
+	}
+	switch status.Status {
+	case agentcreds.StatusPending:
+		return exitPending
+	case agentcreds.StatusDelivering:
+		out.undelivered(status)
+		return exitUndelivered
+	}
+	return code
+}
+
 func (out *emitter) requestStatus(status agentcreds.RequestStatus) int {
 	out.emit(status, func(w io.Writer) {
 		fmt.Fprintf(w, "%s %s\n", status.RequestID, status.Status)
@@ -526,6 +558,7 @@ func (out *emitter) requestStatus(status agentcreds.RequestStatus) int {
 			writeCredential(w, *credential)
 			switch {
 			case credential.Purpose == agentcreds.PurposeDelegate:
+			case part.status.Status == agentcreds.StatusDelivering:
 			case credential.Raw == agentcreds.RawFile:
 				fmt.Fprintf(w, "    (a person handed over the value itself: %[1]s holds the path of a file with it, in a new discobox exec or terminal within seconds; a running harness and the commands it runs take it up with eval \"$(%[2]s env)\". Send it only where it is meant to go)\n", credential.EnvVar, Name)
 			case credential.Raw == agentcreds.RawEnv && credential.FileVar != "":
@@ -550,11 +583,23 @@ func (out *emitter) requestStatus(status agentcreds.RequestStatus) int {
 	// failed one, but it exits non-zero: a shell-driven agent reads zero as
 	// having what it asked for (ADR 26-11-02-022 §4). Whatever part was
 	// granted is delivered all the same, and printed above. Only --wait can
-	// observe this, since without it every request is still pending.
-	if status.Settled() && !status.Complete() {
+	// observe this, since without it every request is still pending. A
+	// request still delivering what it granted is answered all the same: a
+	// part denied beside it is denied now, whatever delivery does.
+	if status.Settled() && !status.Complete() || status.Status == agentcreds.StatusDelivering && partDenied(status) {
 		return exitError
 	}
 	return exitOK
+}
+
+// partDenied reports whether a person denied any part of the request.
+func partDenied(status agentcreds.RequestStatus) bool {
+	for _, part := range []*agentcreds.PartStatus{status.Use, status.Delegate} {
+		if part != nil && part.Status == agentcreds.StatusDenied {
+			return true
+		}
+	}
+	return false
 }
 
 // readRequestBody decodes the JSON request, rejecting unknown fields so a

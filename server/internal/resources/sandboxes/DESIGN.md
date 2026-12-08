@@ -247,19 +247,21 @@ a dirty row no other reconcile returns over.
   [ADR 26-12-02-054](../../../../docs/adr/26-12-02-054-a-box-idle-while-waiting-on-a-person-powers-down-as-blocked-and-the-answer-wakes-it.md)),
   which wins over `idle` — for a sandbox observed
   running. The stored status
-  is never acted on as it stands: the runtime asks the sandbox to confirm under
+  is corroborated at the pool: the runtime asks the sandbox to confirm under
   its power lock, and `ErrPowerDownRefused` is the instruction having nothing
   to do. So is `ErrNotFound`: no pool holds anything by the sandbox's id to
   power down (its pool answered so, or the row is bound to none yet), and the
   reconcile ends rather than retrying for as long as the stored status reads
   idle. The runtime state is corrected only by the pool's next complete sync,
-  which omits a sandbox it does not hold. Exit and idle always stop the sandbox. The runtime can freeze it on
-  sleep or blocked power-downs,
-  which a Docker pool does, and a machine pool on a driver that can freeze
-  ([ADR 26-11-21-395](../../../../docs/adr/26-11-21-395-a-machine-pool-freezes-a-sleeping-sandbox-where-its-driver-can-and-stops-it-where-it-cannot.md)):
-  the sandbox then reports `suspended`, is not
-  running, and is not asked again on the status that froze it. The confirmed
-  power-down's reason and time are recorded on the row (`PowerDown`) with the
+  which omits a sandbox it does not hold. Exit and idle always stop the sandbox.
+  A sustained transport failure can corroborate an idle request for the same
+  run and complete it while preserving the stored wake. A confirmed sleep or
+  blocked power-down can freeze the sandbox on a Docker pool or on a machine
+  driver that supports freezing
+  ([ADR 26-11-21-395](../../../../docs/adr/26-11-21-395-a-machine-pool-freezes-a-sleeping-sandbox-where-its-driver-can-and-stops-it-where-it-cannot.md)).
+  The frozen sandbox reports `suspended` and is not asked again on the status
+  that froze it. The completed power-down's reason and time are recorded on
+  the row (`PowerDown`) with the
   wake, on the same epoch, so the API (`runtime.powerDown`), the event stream
   (`powerDownReason`) and `discobox ls` can tell an idle stop from a person's
   stop or a crash. They are read through `Sandbox.CurrentPowerDown`, which
@@ -309,6 +311,13 @@ a dirty row no other reconcile returns over.
   - *Fenced*: the start carries the `WakeEpoch` read with the wake
     (`SandboxRef.StartEpoch`), so the pool refuses it once an outside
     instruction has moved the epoch, a lost attempt replayed included.
+  - *Named*: the start carries the `WakeAt` it was read with
+    (`SandboxRef.WakeAt`), which the pool passes to the sandbox it thaws or
+    boots, so a sandbox whose clock runs behind the server's sets that wake
+    aside rather than handing it back to undo its next sleep
+    ([ADR 26-12-05-903](../../../../docs/adr/26-12-05-903-a-start-made-for-a-wake-names-it-and-the-sandbox-sets-it-aside-whatever-its-clock-says.md)).
+    Only a pool whose agent declared `wakeStarts` is sent it
+    (`Pool.WakeStarts`).
   - *Spent once the pool answered*: accepted, or refused with an answer of its
     own, which is never retried (ADR 26-10-12-711).
     `SpendSandboxWake` clears it on the epoch and the `WakeAt` read, so neither
@@ -558,7 +567,8 @@ An archive or a repair's teardown the pool did not answer —
 (`ErrPoolAgentUnsupported`), or the reconcile's context ended — is not
 finished, so it never settles as a failure (ADR 0017 §3,
 `teardownNotAnswered`): the sandbox stays `archiving` or `repairing` and the
-engine retries with backoff. A pool is unreachable for a while after every
+engine retries with backoff. The latest retry error is published for that
+generation in the runtime status and event stream. A pool is unreachable for a while after every
 server restart, which is when an archive accepted just before a shutdown is
 retried. The pool's own refusal settles, as any failure does, and
 `ErrNotFound` from the pool counts as done. A delete never settles at all
@@ -626,22 +636,27 @@ in what an unavailable target means — upgrade 409s, because the re-pin is what
 it was asked for; repair proceeds on the pin it has, because the re-pin is a
 rider on a rebuild that is happening anyway.
 
-`UpgradeHarnessConfigSandboxes` is the automatic author of that same upgrade
-(ADR 0082). `resources/harnessconfigs` calls it wherever a harness config's
-`BundleDigest` or its `ManifestDigest` moves, and `UpgradePlatformSandboxes` is the
-same for every project's sandboxes whenever the release's platform reference
-resolves to a new digest (`assets.Service.OnPlatformMoved`, first on every
-start). Each re-pins its present, settled sandboxes — the config's, or for
-the platform every project's — that are `ready` and observed `stopped`, or `failed` and observed `stopped` or
-never observed at all — the eligibility query is
-`Store.ListStoppedSandboxes`, and whether each is actually
-behind is still `SandboxUpgradeTarget`'s answer, never restated in SQL.
-A failed sandbox is included (ADR 0121): the re-pin is intent, so it clears the
-latched error and the reconciler retries the create on the new pins — at most
-once per digest move, since only a pin that differs from the new digest is
-re-pinned. It is the plain upgrade, not a repair: no teardown, no start. A
-sandbox still owed a client push is skipped, because the retry could only park
-it at `awaiting_source` again.
+### Automatic bundle upgrades
+
+`UpgradeHarnessConfigSandboxes` and `UpgradeReleaseSandboxes` handle changes
+to the target digests. `Store.ListStoppedSandboxes` finds the eligible
+settled sandboxes. `SandboxUpgradeTarget` determines whether their pins
+differ from the target. A healthy stopped sandbox gets a stale marker
+without changing its generation or dirtying any reconciler.
+
+An explicit start under the automatic policy uses the authoritative harness
+config and the last resolved release pins to record a re-pin before entering
+the ordinary pending-upgrade wait. Starts on
+use and scheduled wakes can use the delivered pins. A state report that takes a healthy sandbox from live to stopped makes an
+upgrade check due, including for boxes that were running during the digest
+sweep. The sandbox reconcile job checks the current state and project policy
+before admitting that intent. It requeues its active claim to deliver the
+new generation. If another wake has already been observed, it defers until
+the next stop. Both Docker and machine pools use this policy.
+
+Failed sandboxes observed stopped or never observed retain the immediate
+retry on a digest change (ADR 0121). A sandbox owed a client push is skipped.
+Manual projects do not take automatic re-pins.
 
 `PinUndeliveredSandboxes` runs on every start, each time the platform moves,
 and every ten minutes (`StartPinningUndelivered`), so one that was running
@@ -657,10 +672,8 @@ container while its spec does not move, and it reports its upgrade until it
 stops, is upgraded or repaired. One whose config has no bundle to pin, or whose platform
 cannot be resolved yet, waits for a later pass.
 
-There is no automatic-upgrade code path, only an automatic author of the upgrade
-every sandbox already had: the same `sandboxRepin`, the same
-`recordSandboxIntent`, the same generation bump, so the pool agent cannot tell
-one from a typed `POST .../upgrade`. Delivery is therefore also unchanged — the
+Automatic and typed upgrades share `sandboxRepin` and transactional intent
+admission. The
 re-pin moves the pins the create carries, the pool agent rebuilds a container
 that no longer matches its fingerprint or restarts a delivered one into its
 pins, and because it found that container stopped it leaves it stopped (ADR
@@ -1363,7 +1376,13 @@ marks the secret's holders, and the pool drops the value its proxy holds of
 the old generation, which would otherwise be what the next request spends
 until its cache lapsed. A renewal in place keeps the generation and marks
 nothing. `markSentinelsIfStale` compares the generations a send carried as it
-does the grants. A route with a body block (a credential swapped at a place
+does the grants. Each grant carries its mark, its binding and that binding's revision
+(`model.SecretBinding.Revision`, a counter every update advances), to a pool whose agent
+declared it takes them (`Pool.SentinelGrantMarks`): what its credentials
+broker looks for in what its proxy applied before it reports a granted
+credential as delivered (ADR 26-12-04-514 §2). `markSentinelsIfStale`
+compares marks too, so a binding written again with nothing else changed is
+still resent. A route with a body block (a credential swapped at a place
 in a JSON request body, #1012) goes only to a pool whose agent declared it
 takes one (`Pool.SentinelBodyPlaces`); any other is sent its lists without
 such routes, which only narrows them, since it swaps nothing in a body and
@@ -1420,7 +1439,7 @@ began listening on iroh — or before this variable existed — has none until
 something else rebuilds its container; stop and start reuse it. The reverse holds too:
 a value, once set, is never updated or removed, so a sandbox built while the
 server listened on iroh keeps its address after the server stops listening
-there or its peer ID changes (a lost `iroh_endpoint_key`), and that address
+there or its peer ID changes (a lost database, which holds its key), and that address
 then reaches nothing.
 
 ## Creation While Pool Health Is Unknown

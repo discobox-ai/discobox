@@ -55,7 +55,7 @@ func (r *SandboxReconciler) Reconcile(ctx context.Context, id string) (reconcile
 	if err != nil {
 		return reconcile.Result{}, err
 	}
-	sandbox, err := r.store.GetSandbox(ctx, projectID, sandboxID, store.WithSandboxSkills())
+	sandbox, err := r.store.GetSandbox(ctx, projectID, sandboxID, store.SandboxFromPrimary(), store.WithSandboxSkills())
 	if errors.Is(err, store.ErrNotFound) {
 		return reconcile.Result{}, nil
 	}
@@ -63,6 +63,43 @@ func (r *SandboxReconciler) Reconcile(ctx context.Context, id string) (reconcile
 		return reconcile.Result{}, err
 	}
 
+	return r.reconcileLoaded(ctx, sandbox)
+}
+
+// sandboxReconcileJob admits deferred upgrades before handing the recorded
+// spec to the runtime executor. Inline reconciles execute existing intent.
+type sandboxReconcileJob struct {
+	*SandboxReconciler
+	service *Service
+}
+
+func (r *sandboxReconcileJob) Reconcile(ctx context.Context, id string) (reconcile.Result, error) {
+	projectID, sandboxID, err := splitSandboxDirtyID(id)
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	sb, err := r.store.GetSandbox(ctx, projectID, sandboxID, store.SandboxFromPrimary(), store.WithSandboxSkills())
+	if errors.Is(err, store.ErrNotFound) {
+		return reconcile.Result{}, nil
+	}
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	if automaticRepinStop.eligible(sb) {
+		current, err := r.service.maybeRepinStoppedSandbox(ctx, sb, automaticRepinStop)
+		if err != nil {
+			return reconcile.Result{}, err
+		}
+		if current.Generation != sb.Generation {
+			// Requeue the active claim for delivery of the newly recorded spec.
+			return reconcile.RequeueAfter(0), nil
+		}
+		sb = current
+	}
+	return r.reconcileLoaded(ctx, sb)
+}
+
+func (r *SandboxReconciler) reconcileLoaded(ctx context.Context, sandbox *model.Sandbox) (reconcile.Result, error) {
 	result, err := r.ReconcileSandbox(ctx, sandbox)
 	if errors.Is(err, reconcile.ErrSuperseded) {
 		// Superseded: the newer intent's mark re-runs us, and it is the run that
@@ -72,7 +109,7 @@ func (r *SandboxReconciler) Reconcile(ctx context.Context, id string) (reconcile
 	if err == nil {
 		return result, nil
 	}
-	if current, gerr := r.store.GetSandbox(ctx, projectID, sandboxID); gerr == nil &&
+	if current, gerr := r.store.GetSandbox(ctx, sandbox.ProjectID, sandbox.ID); gerr == nil &&
 		current.ErrorMessage != nil && current.Converged() {
 		return reconcile.Result{}, nil // failure recorded on the resource: converged until new intent
 	}
@@ -269,7 +306,7 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 	if sandbox.RepairGeneration == generation && !sandbox.Converged() && !firstCreate {
 		if err := r.archiveSandbox(ctx, sandbox); err != nil {
 			if teardownNotAnswered(ctx, err) {
-				return reconcile.Result{}, err
+				return reconcile.Result{}, r.recordTeardownError(ctx, sandbox, generation, err)
 			}
 			sandbox.ObservedGeneration = generation
 			sandbox.RecordFailure(model.SandboxStateFailed, err.Error(), failureReason(err))
@@ -289,9 +326,8 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 			// leave the generation unobserved and the state as it was: the
 			// engine retries the create with backoff, and the first one the
 			// pool's new agent takes converges it. The state is kept so a
-			// sandbox that has never run is still started by that create. A
-			// create is not a teardown, so it records its cause where an
-			// unsettled teardown does not (teardownNotAnswered).
+			// sandbox that has never run is still started by that create. Create failures use the reconcile error field. Unanswered
+			// teardowns record their retry cause separately.
 			sandbox.RecordFailure(sandbox.State, err.Error(), "")
 			if updateErr := r.update(ctx, sandbox, generation); updateErr != nil {
 				return reconcile.Result{}, updateErr

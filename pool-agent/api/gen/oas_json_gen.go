@@ -10224,6 +10224,12 @@ func (s *PoolSandboxOperationRequest) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.WakeAt.Set {
+			e.FieldStart("wakeAt")
+			s.WakeAt.Encode(e, json.EncodeDateTime)
+		}
+	}
+	{
 		if s.Force.Set {
 			e.FieldStart("force")
 			s.Force.Encode(e)
@@ -10231,12 +10237,13 @@ func (s *PoolSandboxOperationRequest) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfPoolSandboxOperationRequest = [5]string{
+var jsonFieldsNameOfPoolSandboxOperationRequest = [6]string{
 	0: "$schema",
 	1: "suspendEpoch",
 	2: "suspendId",
 	3: "startEpoch",
-	4: "force",
+	4: "wakeAt",
+	5: "force",
 }
 
 // Decode decodes PoolSandboxOperationRequest from json.
@@ -10286,6 +10293,16 @@ func (s *PoolSandboxOperationRequest) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"startEpoch\"")
+			}
+		case "wakeAt":
+			if err := func() error {
+				s.WakeAt.Reset()
+				if err := s.WakeAt.Decode(d, json.DecodeDateTime); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"wakeAt\"")
 			}
 		case "force":
 			if err := func() error {
@@ -10616,6 +10633,12 @@ func (s *PoolSandboxPowerDownResult) Encode(e *jx.Encoder) {
 // encodeFields encodes fields.
 func (s *PoolSandboxPowerDownResult) encodeFields(e *jx.Encoder) {
 	{
+		if s.Unconfirmed.Set {
+			e.FieldStart("unconfirmed")
+			s.Unconfirmed.Encode(e)
+		}
+	}
+	{
 		if s.WakeAt.Set {
 			e.FieldStart("wakeAt")
 			s.WakeAt.Encode(e, json.EncodeDateTime)
@@ -10629,9 +10652,10 @@ func (s *PoolSandboxPowerDownResult) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfPoolSandboxPowerDownResult = [2]string{
-	0: "wakeAt",
-	1: "wake",
+var jsonFieldsNameOfPoolSandboxPowerDownResult = [3]string{
+	0: "unconfirmed",
+	1: "wakeAt",
+	2: "wake",
 }
 
 // Decode decodes PoolSandboxPowerDownResult from json.
@@ -10642,6 +10666,16 @@ func (s *PoolSandboxPowerDownResult) Decode(d *jx.Decoder) error {
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
+		case "unconfirmed":
+			if err := func() error {
+				s.Unconfirmed.Reset()
+				if err := s.Unconfirmed.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"unconfirmed\"")
+			}
 		case "wakeAt":
 			if err := func() error {
 				s.WakeAt.Reset()
@@ -14502,16 +14536,30 @@ func (s *SentinelGrant) encodeFields(e *jx.Encoder) {
 		e.ArrEnd()
 	}
 	{
+		if s.Binding.Set {
+			e.FieldStart("binding")
+			s.Binding.Encode(e)
+		}
+	}
+	{
 		if s.ExpiresAt.Set {
 			e.FieldStart("expiresAt")
 			s.ExpiresAt.Encode(e, json.EncodeDateTime)
 		}
 	}
+	{
+		if s.Revision.Set {
+			e.FieldStart("revision")
+			s.Revision.Encode(e)
+		}
+	}
 }
 
-var jsonFieldsNameOfSentinelGrant = [2]string{
+var jsonFieldsNameOfSentinelGrant = [4]string{
 	0: "lists",
-	1: "expiresAt",
+	1: "binding",
+	2: "expiresAt",
+	3: "revision",
 }
 
 // Decode decodes SentinelGrant from json.
@@ -14549,6 +14597,16 @@ func (s *SentinelGrant) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"lists\"")
 			}
+		case "binding":
+			if err := func() error {
+				s.Binding.Reset()
+				if err := s.Binding.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"binding\"")
+			}
 		case "expiresAt":
 			if err := func() error {
 				s.ExpiresAt.Reset()
@@ -14558,6 +14616,16 @@ func (s *SentinelGrant) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"expiresAt\"")
+			}
+		case "revision":
+			if err := func() error {
+				s.Revision.Reset()
+				if err := s.Revision.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"revision\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)

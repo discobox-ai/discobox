@@ -808,8 +808,14 @@ cannot overwrite a newer sync. The interval's arrival doubles as pool liveness.
 is over, and a state nobody can report is a state that does not exist. A stop
 of a container that is not running publishes nothing and asks dockerd nothing:
 dockerd would answer it 304 with no event, and a `stopping` published for it
-would stand until the next complete sync (#1870). The
-channel deliberately has no `failed` — an exited container looks the same
+would stand until the next complete sync (#1870).
+
+Docker fails a stop whose kill's exit event is late, as for a box running nested
+containers, so a stop waits, bounded, for the container to exit and counts the
+exit as success (`stopWaitingOutExit`, which a snapshot build's stop shares). One still running fails, and publishes the state Docker reports
+rather than leave `stopping` behind.
+
+The channel deliberately has no `failed` — an exited container looks the same
 whether it was stopped on purpose or died, so failure is a judgement about an
 operation rather than something the runtime can observe. For the same reason a
 report carries no error message: what this channel feeds is the control plane's
@@ -851,6 +857,15 @@ and nothing changes; a confirmed idle or exit is stopped, a confirmed sleep or b
 (`PowerDownReason.Freezes`; stopped if the freeze fails), and the answer carries the wake the sandbox's
 confirmation named.
 
+The standing status poll sends a separate batch for sustained transport
+failures. This preserves successful reporting during a server rollback. Three failures spanning 30 seconds
+qualify. The last successful sample from the current run must have requested
+idle before a fresh confirmation transport failure permits an ordinary stop.
+The power lock serializes that decision with start and resume, which fence old
+evidence. An HTTP refusal takes precedence. Sleep and exit still require a
+confirmation. The idle fallback tells the server to preserve its stored wake.
+See [ADR 26-12-07-469](../docs/adr/26-12-07-469-a-running-box-can-have-an-unreachable-agent.md).
+
 **Suspended is a frozen container**
 ([ADR 26-10-16-420](../docs/adr/26-10-16-420-a-docker-pool-freezes-a-sleeping-sandbox-and-a-person-can-suspend-one.md)).
 `suspend`, and a confirmed sleep, `docker pause` the container: memory and every
@@ -868,6 +883,20 @@ aside the wakes now due and the notes kept for the next start. Stop, restart, ar
 on a suspended sandbox as on a running one; Docker delivers the stop signal as
 it thaws. On a machine pool, `suspended` is a machine its provider paused
 (`StatusPaused`), which nothing here froze ([Machine Sandboxes](#machine-sandboxes)).
+
+**A start made for a wake names it to the sandbox**
+([ADR 26-12-05-903](../docs/adr/26-12-05-903-a-start-made-for-a-wake-names-it-and-the-sandbox-sets-it-aside-whatever-its-clock-says.md)).
+The control plane's scheduled wake sends `wakeAt` with its `startEpoch`, to an
+agent that declared `wakeStarts` on its status report (an older decoder
+refuses the field). `StartSandbox` hands it to `startLocked` on either
+runtime (`startWake`), and every other start passes zero. A thaw sends it in
+the `autostop/resumed` body (`afterThaw`, `tellResumed`). A boot sends it to
+the agent's pool-only `POST .../autostop/woken` once the agent answers,
+before the runtime-config document (`finishBoot`, `tellWoken`). The sandbox
+then sets aside the wake its own clock, if behind the control plane's, has
+not reached. A start that finds the sandbox running sends neither, and an
+agent that answers 404 has nothing to do. Neither call is the start's to
+fail.
 
 **The control plane decides what starts a sandbox, and this agent carries it
 out** (ADR 26-10-12-711 §2). Every sandbox-directed route — the HTTP proxy, the
@@ -1123,9 +1152,10 @@ server ever originating a request into a sandbox itself. See
 [ADR 0030](../docs/adr/0030-pool-agent-polls-and-pushes-sandbox-agent-status.md).
 
 Between ticks the poller **waits on each running sandbox's ports, harness
-configuration and provisioning** (`statuswait.go`, [ADR 26-11-03-815](../docs/adr/26-11-03-815-a-pool-waits-on-a-sandboxs-ports-and-reports-a-change-at-once.md),
+configuration, provisioning and out-of-memory kills** (`statuswait.go`, [ADR 26-11-03-815](../docs/adr/26-11-03-815-a-pool-waits-on-a-sandboxs-ports-and-reports-a-change-at-once.md),
 [ADR 26-11-09-062](../docs/adr/26-11-09-062-a-harness-change-wakes-the-pool-like-a-port.md),
-[ADR 26-11-11-560](../docs/adr/26-11-11-560-reprovision-reruns-a-running-boxs-failed-features-in-place.md) §6):
+[ADR 26-11-11-560](../docs/adr/26-11-11-560-reprovision-reruns-a-running-boxs-failed-features-in-place.md) §6,
+[ADR 26-12-01-242](../docs/adr/26-12-01-242-an-out-of-memory-kill-in-a-box-is-recorded-by-its-sandbox-agent-and-reported-as-the-boxs-state.md) §3):
 one held `GET .../status/wait` per sandbox, with the same token. A waiter is
 started the moment the state watch reports a sandbox running (and stopped when
 it leaves running), and the tick starts and prunes them as a backstop — except
@@ -1133,7 +1163,8 @@ for a sandbox whose state changed after the tick listed, which its list is
 older than. The
 first call names no version and is answered at once; each after names the
 last one seen and is held by the agent until its ports, its harness
-configuration capture or a feature's provisioning state change, or its 25s
+configuration capture or a feature's provisioning state change, or an
+out-of-memory kill is recorded in it, or its 25s
 hold is up; the version is opaque and
 the pool never learns which moved it. A changed version — the first answer
 included, since a port may have been bound before the waiter connected — wakes the loop, which polls and
@@ -2002,9 +2033,18 @@ flowchart TD
   ref delete (which takes `packed-refs.lock`) outside the sweep, runs alone
   per cache (`Store.writeShared`): concurrent deliveries of one remote share
   those lock files, and git waits on a held one only briefly before failing
-  the write. The sweep holds the cache exclusively instead. A namespace's
-  refs are not serialized: deliveries into different namespaces share no
-  lock file.
+  the write. The sweep holds the cache exclusively instead. A pin's or a
+  pull's read of a namespace's branch and its write of the namespace's refs
+  run alone per namespace (`Store.lockNamespace`): two deliveries into one
+  namespace (a retried or repaired launch, a concurrent client) otherwise
+  both read its branch as absent and meet on its lock files. The lock is the
+  namespace's, not the cache's, because a pin names as many refs as its
+  caller chooses; it is dropped when its last holder lets go. Deliveries
+  into different namespaces are not serialized and share no lock file. A
+  push into a namespace is not serialized with them either: a delivery whose
+  `create` loses to one reads the branch again and judges it as it would
+  have up front (`createRefs`): the commit already there (for a pin, reached
+  by it) is a delivery made, and anything else is missing.
 - **A sandbox delivering to a discobox it created**
   ([ADR 26-09-24-630](../docs/adr/26-09-24-630-a-discobox-delivers-the-source-of-the-discoboxes-it-creates.md),
   [ADR 26-10-27-880](../docs/adr/26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md) §9)
@@ -2481,7 +2521,11 @@ flowchart LR
   command refuses to seal a box with any feature not done or failed (as
   `discobox-provision wait` reads it), so no snapshot is committed that is
   not provisioned whole. The guest never powers itself off: the taker stops
-  the box in order and commits it.
+  the box in order and commits it. The command has sealed the box before it
+  returns, so one that overruns its grace and is killed is committed as it
+  stands. A Docker build's container is stopped as a sandbox's is, waiting
+  out an exit Docker gave up on (a build running nested containers); one
+  still running fails the build, committing nothing.
 - **The key** (`snapshotPlan`) is everything the snapshot holds depends on
   and nothing of the sandbox: the base (a Docker pool's sandbox base image
   ID; a machine pool's driver and the base its configuration names), the
@@ -3125,7 +3169,7 @@ flowchart LR
     relay -->|"mTLS client cert = sandbox ID"| broker["proxy unit :17083"]
     broker -->|"scoped pool token"| cp["control plane"]
     broker -->|"probe host, apply pins, read own audit"| proxy["pool proxy"]
-    broker -->|"read the sandbox's credential environment"| file["SecretsFile"]
+    broker -->|"read what the proxy applied: grants, credential environment"| file["policyPublisher (SecretsFile as applied)"]
 ```
 
 It lives in the proxy unit rather than the agent process because what it
@@ -3146,10 +3190,25 @@ The one exception is a raw binding's, on a route outside the protocol (below).
   A status reports each part, and a granted part says what the sandbox now
   holds under it — name, variable, hosts, lifetime — as the approver chose
   it. A delegate part names no variable.
+- **A grant is reported once the proxy holds it**
+  ([ADR 26-12-04-514](../docs/adr/26-12-04-514-a-grant-is-reported-once-the-box-can-use-it.md)).
+  The control plane names a granted use part's binding and revision, and
+  each listed grant's; the grants it sends this agent carry the same pair
+  (`secretroute.Grant.Binding`, `Revision`), which the agent declares it
+  takes (`sentinelGrantMarks`). The broker answers a granted use part as
+  `delivering`, and lists a credential as pending delivery, until the policy
+  the proxy has applied (`policyPublisher.appliedDoc`, not the file ahead of
+  it) holds each named grant on a sentinel of the sandbox: in the part's
+  variable, or for a raw grant the raw sentinel for its variable and
+  delivery. An answer naming no revision, from a control plane before marks,
+  is passed on as it came. The sandbox's relay then checks what only the box
+  sees (sandbox-agent `credentials`).
 - **The environment verb** (`Environment`) answers with every variable a
   credential is delivered in for the certificate's sandbox, and the sentinel
-  in each (a raw binding's file path, below), so a process started before a
-  grant takes up the new variable (`discobox-access env`). It reads SecretsFile's `environment`, which
+  in each (or the path of a raw binding’s file), so a process started before a grant takes up the new variable
+  (`discobox-access env`). It reads SecretsFile's `environment` as the proxy
+  applied it, leaving out a variable whose sentinel the proxy does not swap
+  yet. That `environment` is what
   `sandboxruntime` writes (`SetSandboxEnvironment`, by
   `publishCredentialEnvironment`) whenever it records a sandbox's secret
   environment — on create and on every update that carries one — less the
@@ -3176,7 +3235,7 @@ The one exception is a raw binding's, on a route outside the protocol (below).
   calls can read it, unless a credential is delivered in a variable of that
   name (ADR 26-12-01-794): it never hands a process a value. `list` and a
   granted request's status carry that variable on the credential
-  (`fileVar`, `nameRawFiles`), decided from the same record by the same
+  (`fileVar`), decided from the same record by the same
   rule (`rawFileVar`), so the CLI never decides it. `list` says which credentials the
   sandbox holds raw (`raw`); an agent cannot ask for one raw — only a person
   makes a binding raw.

@@ -90,12 +90,8 @@ have open keeps working. Forwarding stops when the command does.`,
 			if err != nil {
 				return err
 			}
-			var sandboxArg string
-			if len(args) > 0 {
-				sandboxArg = args[0]
-			}
 			// Forwarded from the server the discobox is on.
-			a, projectID, sandboxID, client, err := a.selectSandbox(cmd, sandboxArg)
+			a, projectID, sandboxID, client, err := a.selectOptionalSandbox(cmd, args)
 			if err != nil {
 				return err
 			}

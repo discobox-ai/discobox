@@ -1,6 +1,6 @@
 # 0082 — A stopped sandbox tracks its harness image
 
-- **Status**: Accepted
+- **Status**: Accepted (§1’s digest-triggered re-pin for healthy stopped sandboxes superseded by [26-12-07-505](26-12-07-505-defer-stopped-sandbox-upgrades.md))
 - **§2's `state = ready` and `error_message IS NULL` conditions superseded by**: [0121](0121-a-stopped-sandbox-that-failed-tracks-its-harness-image-too.md) — a `failed` sandbox that is stopped or was never observed is upgraded too, and the rejected *"Include `failed` sandboxes"* is reversed. The rest of §2 stands.
 - **Date**: 2026-09-02
 - **Supersedes**: [0021](0021-upgrade-is-a-re-pin-and-preserves-power-state.md) §2

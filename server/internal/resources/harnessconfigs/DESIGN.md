@@ -192,10 +192,9 @@ true of it, and true *by rule* rather than by slug:
 sandboxes on that config (ADR 0082, ADR 26-10-16-423 §7). The rule is stated
 on the fields rather than on a list of callers: **wherever `BundleDigest` or
 `ManifestDigest` is written to a value different from the one it
-replaced**, the config's eligible stopped sandboxes
-are re-pinned onto it through `SandboxRuntime.UpgradeHarnessConfigSandboxes`,
-which does nothing when the project's automatic-upgrade policy is off (ADR
-0082 §3).
+replaced**, `SandboxRuntime.UpgradeHarnessConfigSandboxes` marks the config's eligible
+healthy stopped sandboxes stale and retries eligible failed sandboxes. The
+project's automatic-upgrade policy governs both.
 
 Both writers funnel through it, and they are the same event to a sandbox:
 `SeedBuiltIns` carries a dev rebuild of a stable tag, and

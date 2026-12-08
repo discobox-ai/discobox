@@ -292,8 +292,8 @@ coding harnesses; shell carries no capture implementation.
   its credentials store and reads the launch plugin's handoff).
 - **The prompt trails every launch**, relaunch included (ADR 0086 §4). A
   wrapper resuming a session ignores it — each included launcher replaces it
-  with its own resume flag, except where one finding nothing to resume starts
-  a fresh session with it (each harness's `DESIGN.md` says which) — but
+  with its own resume flag, except that one finding nothing to resume starts
+  a fresh session with it (each harness's `DESIGN.md` says how it looks) — but
   because the command is *typed* (ADR 0027),
   a sandbox whose first launch failed still shows what it was asked to do, as
   an editable command line.
@@ -352,6 +352,16 @@ coding harnesses; shell carries no capture implementation.
     `xvfb.service` is `static`, pulled up on demand by the proxy service
     `x11-display.socket` activates — so
     an unused `DISPLAY` starts no X server.
+  - `%HOME%` is a `data` volume owned by the sandbox user. It keeps user
+    files and configuration across rebuilds and exports, with separate cache
+    mounts for the disposable paths beneath it.
+  - `/var/lib/discobox` is a `data` volume that carries sandbox-agent state.
+    The nested `/var/lib/discobox/harness-capture` declaration keeps the
+    existing backing path mounted with mode `0700`, including when the parent
+    is an overlay. It keeps capture recovery checkpoints across boots and
+    excludes them from export. The agent also excludes capture state from
+    ancestor backing trees when exporting older layouts. See
+    [Harness configuration capture](../sandbox-agent/DESIGN.md#harness-configuration-capture).
   - The four `/nix` volumes: `/nix` on `cache` with `scope: shared`, with
     `/nix/var/nix/profiles`, `/nix/var/nix/gcroots` and
     `/nix/var/nix/daemon-socket` carved back onto `data`. The store is
@@ -390,13 +400,15 @@ coding harnesses; shell carries no capture implementation.
     volume or a machine's root disk, never a declared volume, since a
     machine's data root can be FUSE, which no overlay upper directory takes
     ([ADR 26-11-23-993](../docs/adr/26-11-23-993-container-runtime-state-is-on-the-boxs-root-never-on-a-declared-volume.md)).
-    It is not exported. `/var/lib/discobox` travels — it is the sandbox
-    agent's own state.
+    It is not exported.
   - `features`: `desktop` and `docker`, because the base image's filesystem
     ships both, and a manifest that leaves a feature out has not got it.
   - The rest of the persistent and cached paths, the `brew`, `docker`, and
     `kvm` supplementary groups, the `NIX_*`/`HOMEBREW_*`/`PATH`/
     `NPM_CONFIG_PREFIX` env, and the pnpm `storeDir` seed file.
+- Among built-in harnesses, only
+  [Claude Code](claude-code/DESIGN.md#memory-and-temp-tree) adds a `data` path,
+  `/var/lib/claude-code`, for its user-owned session scratchpads.
 - **The agent version a sandbox runs comes from that store, not from the
   image** ([ADR 0114](../docs/adr/0114-a-sandbox-pins-its-agent-version-from-a-pool-cached-store.md)).
   A harness bundle's feature declares what it installed in

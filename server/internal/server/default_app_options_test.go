@@ -14,3 +14,11 @@ func TestDefaultAppOptionsRun32BoxJobsAtOnce(t *testing.T) {
 		t.Fatalf("DefaultAppOptions().SandboxPowerReconcileJobConcurrency = %d, want 32", opts.SandboxPowerReconcileJobConcurrency)
 	}
 }
+
+// A server started with none of the settings installs this host's default
+// provider, the way every server did before the setting existed.
+func TestDefaultAppOptionsInstallTheDefaultProvider(t *testing.T) {
+	if !DefaultAppOptions().InstallDefaultProvider {
+		t.Fatal("DefaultAppOptions().InstallDefaultProvider = false, want true")
+	}
+}

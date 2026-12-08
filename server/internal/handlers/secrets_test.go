@@ -403,6 +403,18 @@ func TestSandboxCredentialRequestStatusCarriesWhatWasGranted(t *testing.T) {
 		use.Status != serverapi.SandboxCredentialRequestPartStatusStatusGranted {
 		t.Fatalf("use part = %+v, want the grant's name, variable and hosts", use)
 	}
+	// The binding and its revision: what the pool looks for in what its
+	// proxy holds before it reports the part delivered (ADR 26-12-04-514 §2).
+	bound := &model.SecretBinding{ID: "b-1", Use: true, EnvName: "GH_TOKEN", Revision: 3}
+	marked := agentCredentialRequestStatus(approved, svcapi.RequestBindings{Use: bound, UseRevision: bound.RevisionMark()}, secret)
+	if use, _ := marked.Use.Get(); use.BindingId.Or("") != "b-1" || use.BindingRevision.Or("") != "3" {
+		t.Fatalf("use part = %+v, want the binding and its revision", use)
+	}
+	// A pool its grants are not pushed to marked is named nothing to look
+	// for: it would never find it in what it holds.
+	if use, _ := agentCredentialRequestStatus(approved, svcapi.RequestBindings{Use: bound}, secret).Use.Get(); use.BindingId.IsSet() || use.BindingRevision.IsSet() {
+		t.Fatalf("use part = %+v, want no mark for a pool that takes none", use)
+	}
 
 	forever := agentCredentialRequestStatus(approved, svcapi.RequestBindings{Use: &model.SecretBinding{Use: true, EnvName: "GH_TOKEN"}}, secret)
 	if use, _ := forever.Use.Get(); !slices.Equal(use.Hosts, []string{"github.com"}) || use.ExpiresAt.IsSet() {
@@ -418,7 +430,7 @@ func TestSandboxCredentialRequestStatusCarriesWhatWasGranted(t *testing.T) {
 	delegate, _ := status.Delegate.Get()
 	denied, _ := status.Use.Get()
 	if status.Status != serverapi.SandboxCredentialRequestStatusStatusGranted || delegate.Status != serverapi.SandboxCredentialRequestPartStatusStatusGranted ||
-		delegate.EnvVar.IsSet() || denied.Status != serverapi.SandboxCredentialRequestPartStatusStatusDenied || denied.Name.IsSet() {
+		delegate.EnvVar.IsSet() || delegate.BindingId.IsSet() || denied.Status != serverapi.SandboxCredentialRequestPartStatusStatusDenied || denied.Name.IsSet() {
 		t.Fatalf("status = %+v, want the delegation granted in no variable and the use denied", status)
 	}
 

@@ -441,3 +441,73 @@ func TestRetiredJudgeKeysAreIgnoredWithAWarning(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallDefaultProviderCanBeTurnedOff(t *testing.T) {
+	clearConfigEnv(t)
+	writeConfigFile(t, `
+installDefaultProvider: false
+`)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v, want installDefaultProvider accepted", err)
+	}
+	if cfg.InstallDefaultProvider {
+		t.Fatal("InstallDefaultProvider = true, want false")
+	}
+}
+
+// A server configured by neither its file nor its environment installs this
+// host's default provider, as every server did before the setting existed;
+// the environment turns it off over a file that turns it on.
+func TestInstallDefaultProviderDefaultsOnAndTheEnvironmentTurnsItOff(t *testing.T) {
+	clearConfigEnv(t)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if !cfg.InstallDefaultProvider {
+		t.Fatal("InstallDefaultProvider = false with nothing configured, want true")
+	}
+
+	writeConfigFile(t, "installDefaultProvider: true\n")
+	t.Setenv("DISCOBOX_INSTALL_DEFAULT_PROVIDER", "false")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.InstallDefaultProvider {
+		t.Fatal("InstallDefaultProvider = true with DISCOBOX_INSTALL_DEFAULT_PROVIDER=false, want false")
+	}
+}
+
+// A control plane in a container is reached on the one UDP port its runtime
+// publishes, so iroh.bindAddrs names the sockets the endpoint binds exactly,
+// and an address iroh could not bind as given is refused when the
+// configuration loads rather than when the endpoint starts.
+func TestIrohBindAddrsNameTheSocketsToBind(t *testing.T) {
+	clearConfigEnv(t)
+	writeConfigFile(t, "iroh:\n  bindAddrs: ['0.0.0.0:18081', '[::]:18081']\n")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	want := []string{"0.0.0.0:18081", "[::]:18081"}
+	if !reflect.DeepEqual(cfg.Iroh.BindAddrs, want) {
+		t.Fatalf("Iroh.BindAddrs = %v, want %v", cfg.Iroh.BindAddrs, want)
+	}
+
+	clearConfigEnv(t)
+	writeConfigFile(t, "")
+	t.Setenv("DISCOBOX_IROH_BIND_ADDRS", "0.0.0.0:18081,[::]:18081")
+	if cfg, err := Load(); err != nil || !reflect.DeepEqual(cfg.Iroh.BindAddrs, want) {
+		t.Fatalf("Load() from the environment = %v, %v; want %v", cfg, err, want)
+	}
+
+	for _, bad := range []string{"0.0.0.0:0", "224.0.0.1:18081", "[fe80::1%eth0]:18081", "[fe80::1]:18081", "::1:18081"} {
+		clearConfigEnv(t)
+		writeConfigFile(t, "iroh:\n  bindAddrs: ['"+bad+"']\n")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "iroh.bindAddrs") {
+			t.Errorf("Load() with bindAddrs %q error = %v, want one naming iroh.bindAddrs", bad, err)
+		}
+	}
+}

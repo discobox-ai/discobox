@@ -111,7 +111,7 @@ func TestDialerTunnelsThroughACredentialedEdgeAtItsGivenAddress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	servePool(t, listener, prepared.Bundle)
+	servePool(t, listener, prepared.Bundle, echoPeer)
 	edge := newCredentialedEdge(t, listener.Addr().String(), "first")
 	_, port, err := net.SplitHostPort(edge.server.Listener.Addr().String())
 	if err != nil {
@@ -194,7 +194,7 @@ func TestForwarderAnswersAnEdgeRefusalInsteadOfClosing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	servePool(t, pool, prepared.Bundle)
+	servePool(t, pool, prepared.Bundle, echoPeer)
 	edge := newCredentialedEdge(t, pool.Addr().String(), "current")
 	_, port, err := net.SplitHostPort(edge.server.Listener.Addr().String())
 	if err != nil {
@@ -295,7 +295,7 @@ func TestForwarderMarksOnlyTheEdgesRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	servePool(t, pool, prepared.Bundle)
+	servePool(t, pool, prepared.Bundle, echoPeer)
 	edge := newCredentialedEdge(t, pool.Addr().String(), "current")
 	_, port, err := net.SplitHostPort(edge.server.Listener.Addr().String())
 	if err != nil {

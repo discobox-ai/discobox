@@ -111,8 +111,10 @@ func (s *Service) UpdatePoolStatus(ctx context.Context, poolID string, input ser
 			BodyPlaces:          input.SentinelBodyPlaces.Or(false),
 			WebSocket:           input.SentinelWebSocket.Or(false),
 			FormPlaces:          input.SentinelFormPlaces.Or(false),
+			GrantMarks:          input.SentinelGrantMarks.Or(false),
 			SourceDefaultBranch: input.SourceDefaultBranch.Or(false),
 			PoolSyncListAge:     input.PoolSyncListAge.Or(false),
+			WakeStarts:          input.WakeStarts.Or(false),
 			SecretMetadata:      input.SecretMetadata.Or(false),
 		}, input.Ready, input.Schedulable, healthConditions(input.HealthConditions), input.Degraded, input.AvailableCpuVcpus, input.AvailableMemoryBytes, input.AvailableStorageBytes, services.RawMessage(input.Conditions))
 		if err != nil {
@@ -239,7 +241,7 @@ func (s *Service) MintSandboxAgentStatusTokens(ctx context.Context, poolID strin
 // naming a sandbox this pool does not host are skipped rather than failing
 // the whole batch: a pool cannot write status onto a sandbox it doesn't own,
 // but one bad entry must not block every other sandbox's update in the tick.
-func (s *Service) ReportSandboxAgentStatus(ctx context.Context, poolID string, input services.ReportSandboxAgentStatusBody) error {
+func (s *Service) ReportSandboxAgentStatus(ctx context.Context, poolID string, probeAt time.Time, input services.ReportSandboxAgentStatusBody) error {
 	poolID = strings.TrimSpace(poolID)
 	if poolID == "" {
 		return apperrors.NewStatusError(http.StatusBadRequest, "poolId is required")
@@ -261,15 +263,31 @@ func (s *Service) ReportSandboxAgentStatus(ctx context.Context, poolID string, i
 		if err != nil || strings.TrimSpace(sandboxModel.PoolID) != poolID {
 			continue
 		}
-		status, err := json.Marshal(entry.Status)
+		message := entry.Unreachable.Or("")
+		sample, hasSample := entry.Status.Get()
+		if message != "" {
+			if probeAt.IsZero() || hasSample {
+				continue
+			}
+		} else if !hasSample {
+			continue
+		}
+		status, err := json.Marshal(sample)
 		if err != nil {
 			continue
 		}
-		lastActive := reportedLastAccess(entry.Status, entry.ObservedAt)
-		if err := s.store.UpdateSandboxAgentStatus(ctx, pool.ProjectID, sandboxID, status, entry.ObservedAt, lastActive); err != nil && !errors.Is(err, store.ErrNotFound) {
+		lastActive := reportedLastAccess(sample, entry.ObservedAt)
+		err = s.store.UpdateSandboxAgentStatus(ctx, pool.ProjectID, sandboxID, status, entry.ObservedAt, lastActive, poolID, probeAt, message)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
 			return err
 		}
-		if meta, ok := reportedMeta(entry.Status); ok {
+		if message != "" {
+			continue
+		}
+		if meta, ok := reportedMeta(sample); ok {
 			if err := s.store.UpdateSandboxMeta(ctx, pool.ProjectID, sandboxID, meta, entry.ObservedAt); err != nil {
 				return err
 			}

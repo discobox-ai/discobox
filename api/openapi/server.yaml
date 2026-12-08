@@ -2380,10 +2380,11 @@ components:
                         - archived
                         - deleting
                         - deleted
+                        - degraded
                         - error
                     type: string
                 errorMessage:
-                    description: Recorded reconcile failure, also served in the sandbox runtime. A running sandbox can retain this warning. Each event is a whole snapshot; absence clears the previous message.
+                    description: Latest problem relevant to the sandbox display state, also served in the sandbox runtime. Each event is a whole snapshot. Absence clears the previous message.
                     type: string
                 program:
                     $ref: '#/components/schemas/SandboxEventProgram'
@@ -2399,6 +2400,9 @@ components:
                 createdBySandboxId:
                     description: The sandbox that created this one, when a sandbox did. It never changes.
                     type: string
+                oomKill:
+                    $ref: '#/components/schemas/SandboxOOMKill'
+                    description: The last process the kernel's out-of-memory killer killed in the sandbox, in its current or last boot. Present whether or not the sandbox is running, and absent once a new boot has reported no kill.
                 powerDownReason:
                     description: Why the sandbox is down, when it powered itself down - idle for its pool's idle timeout, sleep at an agent's request, exit when its primary terminal's shell exited, or blocked when it was idle for its pool's idle timeout while waiting on a person. Present only while runtimeState is stopping, stopped or suspended, and absent when it was stopped or suspended by an instruction, or went down any other way.
                     enum:
@@ -2431,6 +2435,42 @@ components:
                 - desiredState
                 - state
                 - displayState
+            type: object
+        SandboxOOMKill:
+            additionalProperties: false
+            description: The last out-of-memory kill in a sandbox, in its current or last boot. A kill changes neither the sandbox's state nor its errorMessage. Every field but at and count is present only where the sandbox could attribute it; a sandbox that is a container names only a process in one of its own terminals or commands, and only one killed while its agent ran.
+            properties:
+                at:
+                    description: When the kill was seen.
+                    format: date-time
+                    type: string
+                count:
+                    description: How many processes have been killed for want of memory in the sandbox this boot.
+                    format: int64
+                    type: integer
+                command:
+                    description: The killed process's command name.
+                    type: string
+                pid:
+                    description: The killed process's ID as the kernel numbers it - for a sandbox that is a container, its ID where the container runs, not in the sandbox.
+                    format: int64
+                    type: integer
+                terminalId:
+                    description: The terminal the process was in.
+                    type: string
+                limit:
+                    description: Which memory ran out - box is the sandbox's own (its memory size, or the whole of its machine's), host the memory where a container sandbox runs (its pool VM's, or its Docker host's), which other sandboxes share. Absent when it was a limit on a group inside the sandbox, such as a container run in it.
+                    enum:
+                        - box
+                        - host
+                    type: string
+                limitBytes:
+                    description: The size of the memory that ran out, where it is known.
+                    format: int64
+                    type: integer
+            required:
+                - at
+                - count
             type: object
         SandboxEventProgram:
             additionalProperties: false
@@ -4064,7 +4104,7 @@ components:
                     minimum: 0
                     type: integer
                 sandboxUpgradePolicy:
-                    description: Whether this project's stopped and failed sandboxes are moved onto their harness config's image when that image changes; a failed one is rebuilt on the new image, which clears its error. `manual` holds every sandbox on the image it was built with. An empty string restores the server default, which the project then follows as it changes.
+                    description: Whether this project upgrades sandboxes automatically. A stopped sandbox upgrades on explicit start or after its next observed stop following an autonomous wake. A failed sandbox retries when a target bundle changes. Use `manual` to opt out. An empty string restores the server default.
                     enum:
                         - ""
                         - automatic
@@ -4110,7 +4150,7 @@ components:
                     format: int64
                     type: integer
                 sandboxUpgradePolicy:
-                    description: Whether this project's stopped and failed sandboxes follow their harness config's image. Absent means the server default, which is automatic.
+                    description: Whether this project upgrades stopped and failed sandboxes automatically. Absent means the server default, which is automatic.
                     enum:
                         - automatic
                         - manual
@@ -4704,6 +4744,9 @@ components:
                 adds:
                     description: An addition, stacking on the binding that delivers the variable
                     type: boolean
+                bindingRevision:
+                    description: The binding's revision. The pool reports the credential as delivered in the sandbox only once its proxy holds every grant at its revision.
+                    type: string
                 expiresAt:
                     description: When the grant lapses; empty never
                     format: date-time
@@ -4841,6 +4884,12 @@ components:
                     enum:
                         - env
                         - file
+                    type: string
+                bindingId:
+                    description: Once the use part is granted, the binding that delivers it. With bindingRevision, what the pool looks for in what its proxy holds before it reports the part as delivered in the sandbox.
+                    type: string
+                bindingRevision:
+                    description: Once the use part is granted, the binding's revision.
                     type: string
                 grantedAs:
                     description: "Once the use part is granted, how: add, an addition beside what the sandbox held in envVar, which stays as it was; replace, its whole use of the credential, in place of what it held. It may differ from what was asked."
@@ -5634,11 +5683,12 @@ components:
                         - archived
                         - deleting
                         - deleted
+                        - degraded
                         - error
                     readOnly: true
                     type: string
                 errorMessage:
-                    description: Error from the generation currently recorded in observedGeneration. Cleared by every accepted intent.
+                    description: Latest problem relevant to the sandbox display state, including an unreachable agent or an unanswered teardown.
                     type: string
                 errorReason:
                     description: |-
@@ -5729,6 +5779,9 @@ components:
                     "$ref": "#/components/schemas/SandboxPowerDown"
                 poolRestart:
                     "$ref": "#/components/schemas/SandboxPoolRestart"
+                oomKill:
+                    "$ref": "#/components/schemas/SandboxOOMKill"
+                    description: The last process the kernel's out-of-memory killer killed in the sandbox, in its current or last boot, as its sandbox agent last reported it. Present whether or not the sandbox is running.
             required:
                 - desiredState
                 - state
@@ -7270,8 +7323,14 @@ components:
                 secretMetadata:
                     description: "The agent takes each secret-bound variable's recorded scopes and plan as secretMetadata, and hands them to a sandbox whose agent takes them. Declared on every report; an agent from before it sends none, and is sent none."
                     type: boolean
+                wakeStarts:
+                    description: "The agent takes a scheduled wake's start with the wake's time (wakeAt), and tells the sandbox it boots or thaws which wake the start was for. Declared on every report; an agent from before sends none, and is sent no wakeAt, which its decoder would refuse."
+                    type: boolean
                 sentinelGenerations:
                     description: "The agent takes each sentinel's value generation as sentinelGenerations, and its proxy drops a value it holds of another (#1022). Declared on every report; an agent from before generations sends none, and is sent none."
+                    type: boolean
+                sentinelGrantMarks:
+                    description: "The agent takes each sentinel grant's binding and revision, and reports a granted credential as delivered only once its proxy holds that binding at that revision. Declared on every report; an agent from before it sends none, and is sent grants without them."
                     type: boolean
                 sentinelGrants:
                     description: The agent holds each sentinel to grants, any one of which may allow a request, each with its own expiry, and takes them as sentinelGrants. Declared on every report; an agent from before grants sends none, and is sent each sentinel's first grant's route lists as sentinelRoutes.
@@ -7761,12 +7820,14 @@ components:
                     additionalProperties: true
                     description: Opaque sandbox-agent status payload (see SandboxAgentStatusResponse), relayed unmodified by pool-agent.
                     type: object
+                unreachable:
+                    description: Latest transport error after sustained unreachability. Sent in place of a status payload.
+                    type: string
                 observedAt:
                     format: date-time
                     type: string
             required:
                 - sandboxId
-                - status
                 - observedAt
             type: object
         ReportSandboxAgentStatusBody:
@@ -7779,7 +7840,7 @@ components:
                     readOnly: true
                     type: string
                 sandboxes:
-                    description: Status reports for sandboxes this pool agent successfully polled this tick. Sandboxes that failed to poll are omitted, not reported as stale.
+                    description: Successful sandbox status samples and sustained sandbox agent reachability failures.
                     items:
                         $ref: '#/components/schemas/SandboxAgentStatusEntry'
                     type: array
@@ -9593,6 +9654,12 @@ paths:
                   schema:
                     description: Bearer pool agent assertion signed with the registered pool agent private key
                     type: string
+                - description: Pool clock when collection of the batch began.
+                  in: header
+                  name: X-Discobox-Probe-At
+                  schema:
+                    type: string
+                    format: date-time
             requestBody:
                 content:
                     application/json:

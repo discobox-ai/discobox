@@ -176,17 +176,27 @@ func (s *Service) ensureDefaultSandboxProviderInstalled(ctx context.Context, pro
 	return err
 }
 
-// ensureDefaultPool seeds the project's default pool against the built-in
-// provider instance and points the project's DefaultPoolID at it, so `discobox
-// run` works with zero configuration. It runs exactly once, in the same
-// transaction that installs the default provider — if the user later deletes
-// the pool (or the provider), it is not recreated.
+// ensureDefaultPool seeds a pool against the built-in provider instance and,
+// if the project has no default pool, points its DefaultPoolID at it, so
+// `discobox run` works with zero configuration. It runs exactly once, in the
+// same transaction that installs the default provider — if the user later
+// deletes the pool (or the provider), it is not recreated.
+//
+// On a first boot the project has no pools, so the pool is "Default" and
+// becomes the default. A server that ran with installDefaultProvider off can
+// install later, into a project its users have already set up: the pool then
+// takes the first free name after "Default", rather than failing every start
+// on the unique name, and a default pool they chose stays their default.
 func (s *Service) ensureDefaultPool(ctx context.Context, appStore *store.Store, defaultProvider *model.SandboxProviderInstance) error {
+	name, err := freeDefaultPoolName(ctx, appStore, defaultProvider.ProjectID)
+	if err != nil {
+		return err
+	}
 	pool := &model.Pool{
 		ID:        id.NewString(id.PrefixPool),
 		ProjectID: defaultProvider.ProjectID,
 		PoolManifest: model.PoolManifest{
-			Name:               "Default",
+			Name:               name,
 			ProviderInstanceID: defaultProvider.ID,
 			// Every built-in provider's sandboxes run linux, and a pool made
 			// now names the OS its agent is held to (ADR 26-11-11-963 §1).
@@ -218,8 +228,29 @@ func (s *Service) ensureDefaultPool(ctx context.Context, appStore *store.Store, 
 	if err != nil {
 		return err
 	}
+	if project.DefaultPoolID != "" {
+		return nil
+	}
 	project.DefaultPoolID = pool.ID
 	return appStore.UpsertProject(ctx, project)
+}
+
+// freeDefaultPoolName is "Default", or "Default 2", "Default 3" and so on when
+// the project already has a pool by that name.
+func freeDefaultPoolName(ctx context.Context, appStore *store.Store, projectID string) (string, error) {
+	for n := 1; ; n++ {
+		name := "Default"
+		if n > 1 {
+			name = fmt.Sprintf("Default %d", n)
+		}
+		_, err := appStore.GetPoolByName(ctx, projectID, name)
+		if errors.Is(err, store.ErrNotFound) {
+			return name, nil
+		}
+		if err != nil {
+			return "", err
+		}
+	}
 }
 
 func defaultSandboxProviderForOS(ctx context.Context, projectID, providerID string, listenEndpoints []string) (*model.SandboxProviderInstance, string, error) {

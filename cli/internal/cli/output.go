@@ -53,6 +53,7 @@ func (a *App) writeSandbox(cmd *cobra.Command, sandbox *apimodel.Sandbox) error 
 		// The agent's status in it is the box's text (cli/REVIEW.md).
 		return writeTerminalSafeJSON(cmd.OutOrStdout(), sandbox)
 	}
+	message, _ := sandboxErrorColumn(*sandbox)
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tNAME\tSTATE\tAGENT\tHARNESS\tGIT\tCHANGES\tSTARTED FROM\tERROR\tUPDATED")
 	fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
@@ -64,7 +65,7 @@ func (a *App) writeSandbox(cmd *cobra.Command, sandbox *apimodel.Sandbox) error 
 		sandboxGitColumn(*sandbox),
 		sandboxGitStatus(*sandbox).changes(sandboxSpawnCommit(*sandbox)),
 		formatSandboxStartedFrom(*sandbox),
-		truncateTableValue(sandboxMessage(*sandbox), 80),
+		truncateTableValue(message, 80),
 		formatTime(sandbox.UpdatedAt),
 	)
 	return tw.Flush()
@@ -117,10 +118,7 @@ func (a *App) writeSandboxes(cmd *cobra.Command, sandboxes []apimodel.Sandbox, s
 		if serverOf != nil {
 			fmt.Fprintf(tw, "%s\t", serverOf[sandbox.ID])
 		}
-		message := sandboxMessage(sandbox)
-		if message == "" {
-			message, _ = sandboxProvisioning(sandbox)
-		}
+		message, _ := sandboxErrorColumn(sandbox)
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			sandboxDisplayState(sandbox),
 			programStatusColumn(sandbox),
@@ -235,8 +233,8 @@ func sandboxGitColumn(sandbox apimodel.Sandbox) string {
 	if !ok {
 		return "-"
 	}
-	branch := strings.TrimSpace(checkout.RefName.Or(""))
-	commit := shortCommit(strings.TrimSpace(checkout.Commit.Or("")))
+	branch := terminalSafe(strings.TrimSpace(checkout.RefName.Or("")))
+	commit := shortCommit(terminalSafe(strings.TrimSpace(checkout.Commit.Or(""))))
 	if branch == "" && commit == "" {
 		return "-"
 	}
@@ -346,6 +344,58 @@ func downSentence(sandbox apimodel.Sandbox) string {
 		return powerDownSentence(sandbox)
 	}
 	return poolRestartSentence(sandbox)
+}
+
+// sandboxErrorColumn is what a box's ERROR column says, everywhere it is
+// shown: first what a person can act on in discobox (a reconcile failure, a
+// repair's cause, then a feature's provisioning), and only then the box's
+// last out-of-memory kill (ADR 26-12-01-242 §4). oomKill is whether the text
+// is the kill, which the console draws only for a running box.
+func sandboxErrorColumn(sandbox apimodel.Sandbox) (text string, oomKill bool) {
+	if message := sandboxMessage(sandbox); message != "" {
+		return message, false
+	}
+	if provisioning, _ := sandboxProvisioning(sandbox); provisioning != "" {
+		return provisioning, false
+	}
+	text = sandboxOOMKillSentence(sandbox)
+	return text, text != ""
+}
+
+// sandboxOOMKillSentence says the last out-of-memory kill in a box: "out of
+// memory: killed node in the primary terminal (the box's 2.0GiB of memory)".
+// sandboxErrorColumn decides when it is said. Only what the box could
+// attribute is said. Empty when there has been none. The command is the
+// process's own name, so it is escaped for the terminal.
+func sandboxOOMKillSentence(sandbox apimodel.Sandbox) string {
+	kill, ok := sandbox.Runtime.OomKill.Get()
+	if !ok {
+		return ""
+	}
+	sentence := "out of memory: a process was killed"
+	if command := strings.TrimSpace(terminalSafe(kill.Command.Or(""))); command != "" {
+		sentence = "out of memory: killed " + command
+	}
+	if terminal := kill.TerminalId.Or(""); terminal != "" {
+		if primary, ok := sandboxPrimarySession(sandbox); ok && primary.TerminalID == terminal {
+			sentence += " in the primary terminal"
+		} else {
+			sentence += " in terminal " + terminalSafe(terminal)
+		}
+	}
+	size := ""
+	if bytes := kill.LimitBytes.Or(0); bytes > 0 {
+		size = formatBytes(bytes) + " "
+	}
+	// No limit is a limit on a group inside the box, a container run in it,
+	// say, or one the box could not attribute: nothing is said of it.
+	switch limit, _ := kill.Limit.Get(); limit {
+	case apiclientgen.SandboxOOMKillLimitBox:
+		sentence += " (the box's " + size + "of memory)"
+	case apiclientgen.SandboxOOMKillLimitHost:
+		sentence += " (the " + size + "of memory it shares with other boxes)"
+	}
+	return sentence
 }
 
 // sandboxDisplayState is a sandbox's displayState in the CLI's words, for a

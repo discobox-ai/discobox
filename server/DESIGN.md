@@ -525,8 +525,8 @@ only supplies the default port for an HTTP endpoint that was asked for.
 whatever it names unless it names one itself, so a server is never left with
 no endpoint the CLI can reach. Each scheme's bare form means the address this
 machine derives rather than one the operator chooses: `unix://` and `npipe://`
-are the default socket and pipe, and `iroh://` is the identity in the server's
-key file. `unix://,iroh://` therefore reads as "where I always listen, plus
+are the default socket and pipe, and `iroh://` is the server's own identity,
+the key kept sealed in its database. `unix://,iroh://` therefore reads as "where I always listen, plus
 iroh".
 
 An iroh endpoint is logged once, as `discobox://` and this server's peer ID
@@ -560,24 +560,27 @@ right now (see Transport Logging and Reach). It is the same shape as `GET /ssh`
 — a server telling a client who it is, over the transport that client already
 has — and it exists because the alternative was grepping the startup log line.
 
-Every server has one, whatever it listens on (ADR 0117). The key
-(`<data dir>/iroh_endpoint_key`) is loaded or generated on every start by
-`configureIroh`, in Go and binding nothing, like the SSH host key; only the
+Every server has one, whatever it listens on (ADR 0117). The key is a
+`server_state` row, `iroh_endpoint_key`, whose private half is sealed in the
+keyring's `server` scope beside the pool-agent issuer key (ADR 26-11-24-664),
+so it is backed up and moved with the database, not the data directory.
+`configureIroh` loads or creates it on every start, once the database and
+keyring are open, binding nothing; a key file an earlier release left in the
+data directory is imported once, keeping the peer ID, and removed. A file
+that cannot be removed (a read-only mount) is logged as an error on every start
+and does not stop the server: the row is the identity, and the file is checked
+against it each time. Only the
 iroh endpoint — the native library, the UDP socket, the relay, admission — is
-set up when a listen endpoint names one. So a server reached over a socket or
+set up when a listen endpoint names one, and it binds then, after every other
+listener: the others bind before the database opens and answer with the
+startup status, and so does the iroh endpoint from when it binds. So a server reached over a socket or
 http still has an identity a client can record, and adding `iroh://` later
 keeps it. Over those transports the ID is the server's word rather than
 something the connection proved (ADR 0117 §3). `serverPeer` refuses to report
 the zero ID, which renders as a well-formed address that reaches nothing.
 
-The key file is written once, never regenerated implicitly, by
-[`privatefs.WriteExclusive`](../internal/privatefs): staged in a directory
-restricted to this user and hard-linked into place, so it is private from the
-moment it exists (a mode grants nothing on Windows) and always either absent or
-complete; the loser of a generation race reloads the winner's bytes. An
-existing key is restricted again on every load, best-effort: a failure is
-logged and the key used as it is. Only the key file is restricted, not the
-data directory or the database in it.
+The key is created once. Concurrent starts use the first committed row,
+so they share the same identity.
 
 Unlike `GET /ssh` it is **authenticated**. `/ssh` is public because
 `ssh-config` reads it before any credential exists; nothing needs a peer ID
@@ -654,9 +657,20 @@ is reconnecting, which sends all of them back through the relay at once.
 - Losing a remembered port is logged, because that restart is the one every
   client pays for. Gaining a socket the last start could not bind is not.
 
-A fixed, operator-chosen port is a different feature — one an `iroh://`
-endpoint has no spelling for — and this does not provide one: it keeps the
-port the OS chose first for as long as nothing else takes it.
+A fixed, operator-chosen port is a different feature, and it replaces this
+one. `iroh.bindAddrs` (`DISCOBOX_IROH_BIND_ADDRS`) names the UDP sockets the
+endpoint binds, for a server reached on a port somebody else fixed: a
+container runtime publishes one UDP port, and neither a fresh port nor a
+remembered one is it. Set, the server passes those sockets as
+`IrohConfig.BindAddrs` and offers no preference, because a preferred socket is
+tried first and the remembered port would win; a socket that cannot be bound
+fails startup instead of falling back. It is a setting rather than part of the
+`iroh://` endpoint because an address names an identity, not a socket. Each
+address is checked when the configuration loads (a port, an unspecified or
+unicast IP, no zone, no IPv6 link-local), since iroh takes it as a string and
+would bind something else or nothing. The bound sockets are still remembered,
+so a start after the setting is removed prefers the configured port; a
+remembered port the start did not offer is not logged as lost.
 
 ## Peer Admission
 
@@ -699,8 +713,8 @@ so revoking also refuses an established connection's next request, though
 it does not tear the connection down.
 
 The wait exists because the server binds before it initializes: `configureIroh`
-runs ahead of `database.New`, so the gate is built before there is a store to
-ask and is handed one by `SetStore` when `NewApp` returns. A peer arriving in
+runs once the database is open but before `NewApp` builds the app's store
+(ADR 26-11-24-664 §3), so the gate is built before there is a store to ask and is handed one by `SetStore` when `NewApp` returns. A peer arriving in
 that window waits rather than being told it is not enrolled — refusing would be
 a wrong answer that sends an operator to the wrong file. Startup failure closes
 the listener, which cancels the wait and refuses the peers parked on it.
@@ -771,6 +785,13 @@ all slow at least once; binding first means a client sees a server that is
 still coming up rather than a refused connection it cannot tell from one that
 died on startup.
 
+The iroh endpoint is the exception: it answers as the server's identity, which
+is kept sealed in the database, so it binds once the database has opened and
+migrated and the encryption provider has connected, and before the services are
+built (ADR 26-11-24-664 §3). Until then a starting server answers nothing over
+iroh, release image staging included; from then it is served by the same
+startup handler as every other listener.
+
 `startupHandler` occupies the listeners from the moment they bind. `/healthz` answers `503` with a `health.Status` naming the step in progress.
 API requests answer `503` with a safe startup-phase explanation in their
 contracted error format: legacy JSON or problem JSON. The legacy route set is
@@ -792,7 +813,10 @@ keeps a wrong answer cheap: a refusal after the singleton lock would have
 already asked the incumbent server to shut down, costing the user a working
 server rather than only the one that will not start. A server that exits here
 has not bound its listeners, so the CLI reports it from the launch log
-(`endpoint.EnsureRunning`) rather than from a phase.
+(`endpoint.EnsureRunning`) rather than from a phase. A server with
+`installDefaultProvider` off skips it: it is meant to drive remote providers,
+and a pool of the platform's provider that it already has, or is given later,
+meets a missing component at its first create instead.
 
 A server that seeded **no harness** does not hand over at all. Seeding tolerates
 an image it cannot inspect, because the harnesses that did seed still run;
@@ -965,7 +989,9 @@ carries, and streams the agent's relay of the profile back. Nothing is kept.
 The body is an attachment with `nosniff`, and a read that fails part way aborts
 the connection. `discobox admin pool pprof` writes it to a file, and
 `task dev:pool-pprof` opens it. The dev loop seeds its default pool with
-`profiling` on (`defaultPoolProfiling`).
+`profiling` on (`defaultPoolProfiling`). The
+[`dev:released-images` task](../pkg/releasemanifest/DESIGN.md#development)
+defaults it off for compatibility with older pool agents.
 
 A server's output is kept in `<stateDir>/server.log` (`endpoint.ServerLogPath`),
 which `discobox admin server logs` reads back. Its size is checked when a launch
@@ -1047,16 +1073,13 @@ never moves a running sandbox, and they are what the pool lets the box fetch
   restarting it if it was running and leaving it stopped if it was not (ADR
   0021) — or, for a moved platform alone, restarts it into the new one. There
   is no upgrade operation and no upgrade counter.
-- **A stopped sandbox follows its harness bundle; a live one never moves.**
-  When a harness config's resolved bundle changes, `applyResolvedPins` runs
-  `UpgradeHarnessConfigSandboxes`, and when the release's platform reference
-  resolves somewhere new — first on every start — `UpgradePlatformSandboxes`
-  does the same for every project's sandboxes: the same re-pin as the action,
-  through the same `recordSandboxIntent`, for that config's sandboxes observed
-  stopped, and its failed sandboxes that are stopped or were never observed
-  (ADR 0082, ADR 0121). A project opts out with `sandboxUpgradePolicy: manual`.
-  No reconcile moves the pin; every other sandbox runs what it is pinned to
-  until somebody upgrades it.
+- **Automatic upgrades for stopped sandboxes are deferred.** A harness or
+  release digest change flags healthy stopped sandboxes without scheduling
+  reconciliation. An explicit start records the current re-pin and waits for
+  it before sending the start. A pool-managed wake can use its delivered
+  pins, and its next observed stop makes the upgrade check due. Settled failures
+  still retry on a digest change (ADR 0121). See
+  [sandbox upgrades](internal/resources/sandboxes/DESIGN.md#automatic-bundle-upgrades).
 - **A sandbox from before bundles is pinned to them regardless.** It carries
   the runnable harness image it ran and no platform pin, and no release
   builds that image any more, so `PinUndeliveredSandboxes` — on every start,
@@ -1157,6 +1180,8 @@ and treats a decode failure as "not reported", which the next report heals.
 | Package/path | Ownership |
 | --- | --- |
 | `cmd/discobox-server` | Server binary entrypoint. |
+| `container` | The server image's `server.yaml` and its compose deployment (`compose.yaml`, `compose.adc.yaml`); the image itself is `server/Dockerfile`. |
+| `internal/containertest` | Opt-in smoke test of the shipped server image, run by `task test:server-container` and skipped by ordinary `go test`. |
 | `cmd/discobox-secret-dump` | Operator-only development tool that decrypts one stored secret through the server's own config and store logic. |
 | `internal/server` | HTTP startup, singleton lock, listener binding and startup status, chi router composition, auth middleware wiring, generated route mounting, hand-wired stream transport registration, and application component wiring. |
 | `internal/auth` | Request authentication, authorization, and principal context helpers. |
@@ -1274,3 +1299,37 @@ explicitly empty value as an override (`envEmpty:"set"` in the configuration
 contract). Pool-ID overrides select whole objects; API intent takes precedence.
 Only initial default-pool creation in a recognized enclosing Discobox can seed
 an explicit logical-forwarder override. Removing it never redetects nesting.
+
+## Server container
+
+`server/Dockerfile` packages the Linux control plane for amd64 and arm64 using
+`release:server`, the same linker flags, runtime pins and embedded guest relay
+as the downloadable server. The runtime is the repository's Ubuntu pin, for the
+glibc iroh's embedded library loads, with no packages installed: the CA bundle
+is copied from the build stage. It runs as UID/GID 10001. Its health check is
+`discobox-server health`, because the image has no HTTP client. It reads the
+configuration and asks `/healthz` on the first listener that is not iroh (the
+internal Unix socket). It passes on `ready` and `upgrading_pools`, and fails on
+`starting` or anything that is not a Discobox health document: a pool upgrade
+lasts up to `health.PoolUpgradeWait` after every new image, beyond any start
+period, and a runtime that restarts an unhealthy task would restart it. The binary is PID 1 and
+receives SIGTERM directly.
+
+`container/server.yaml` selects authenticated iroh, a fixed UDP bind, PostgreSQL,
+GCP KMS, and `installDefaultProvider: false`, which skips the platform prerequisites
+([Startup and Readiness](#startup-and-readiness)) and the default provider and
+pool ([`internal/service`](internal/service/DESIGN.md)). It is not a driver allowlist;
+remote providers are configured normally. Do not enable local drivers in this
+image: it has no Docker socket or hypervisor.
+
+`container/compose.yaml` publishes only UDP and requires external PostgreSQL,
+GCP KMS and a read-only bootstrap peer file. Data and cache are writable volumes;
+runtime sockets use tmpfs. The database and KMS key own durable identity; the
+allowlist is operator-owned. Run one active server per database: the local
+singleton lock and reconciliation mode do not coordinate replicas.
+
+Releases and main builds publish and prune the image (root
+[DESIGN.md "Build, Check, and Release"](../DESIGN.md#build-check-and-release)).
+The provider-neutral `test:server-container` exercises the real image with disposable PostgreSQL,
+encryption and direct UDP. `test:server-container:kms` uses an explicitly
+supplied dedicated database and KMS key.

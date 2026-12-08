@@ -386,6 +386,19 @@ type StatusRequest struct {
 	// 26-12-03-730). Always true from an agent that has it; one from before
 	// sends none, and is sent none, which its decoder would refuse.
 	SecretMetadata bool `json:"secretMetadata"`
+	// WakeStarts declares that this agent takes a scheduled wake's start with
+	// the wake's time (wakeAt), and tells a sandbox it boots or thaws which
+	// wake the start was for (ADR 26-12-05-903 §1). Always true from an agent
+	// that has it; one from before sends none, and is sent no wakeAt, which
+	// its decoder would refuse.
+	WakeStarts bool `json:"wakeStarts"`
+	// SentinelGrantMarks declares that this agent takes each sentinel
+	// grant's binding and revision, and its credentials broker reports a
+	// granted credential as delivered only once its proxy holds that binding
+	// at that revision (ADR 26-12-04-514 §2). Always true from an agent that
+	// has them; one from before sends none, and is sent grants without them,
+	// which its decoder would refuse.
+	SentinelGrantMarks bool `json:"sentinelGrantMarks"`
 	// FirstReport marks the one report this agent process sends at start,
 	// before it serves; its heartbeats leave it out. A server upgrading the
 	// pool counts a marked report received after it recorded the agent's
@@ -538,22 +551,24 @@ type MintSandboxAgentStatusTokensResponse struct {
 // across its tick, and they travel to the control plane in that agent-authored
 // report instead (ADR 0071 resource accounting §2).
 type SandboxAgentStatusEntry struct {
-	SandboxID  string          `json:"sandboxId"`
-	Status     json.RawMessage `json:"status"`
-	ObservedAt time.Time       `json:"observedAt"`
+	SandboxID   string          `json:"sandboxId"`
+	Status      json.RawMessage `json:"status,omitempty"`
+	Unreachable string          `json:"unreachable,omitempty"`
+	ObservedAt  time.Time       `json:"observedAt"`
 
-	// Resources never leaves this process on this channel.
+	// Idle evidence and resources are consumed locally.
+	idle      bool
 	Resources *sandboxapi.SandboxAgentResourceUsage `json:"-"`
 }
 
-// SandboxAgentStatusReportRequest pushes this tick's successfully polled
-// sandbox-agent status batch to the control plane. Sandboxes that failed to
-// poll this tick are omitted, not reported as stale.
+// SandboxAgentStatusReportRequest pushes status samples and sustained
+// reachability failures to the control plane.
 type SandboxAgentStatusReportRequest struct {
 	ControlPlaneURL string                    `json:"-"`
 	ProjectID       string                    `json:"-"`
 	PoolID          string                    `json:"-"`
 	PrivateKey      ed25519.PrivateKey        `json:"-"`
+	ProbeAt         time.Time                 `json:"-"`
 	Sandboxes       []SandboxAgentStatusEntry `json:"sandboxes"`
 }
 

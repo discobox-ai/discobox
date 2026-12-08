@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
@@ -139,5 +140,38 @@ func TestSandboxGitColumn(t *testing.T) {
 	unreported := gitStateSandbox(t, spawnSHA, "")
 	if got := sandboxGitColumn(unreported); got != "main@1111111" {
 		t.Fatalf("git column = %q, want the spawn position", got)
+	}
+}
+
+func TestSandboxGitStatusEscapesTheReportedBranchAndCommit(t *testing.T) {
+	sources := `[{"slug":"code","target":"/workspace","clean":true,"branch":"main\u202egnp.exe\u001b[2J","headCommit":"2222222\u001b]0;x\u0007","observedAt":"2026-08-12T00:00:00Z"}]`
+	sb := gitStateSandbox(t, spawnSHA, sources)
+	git := sandboxGitStatus(sb)
+	if git.Branch == "" || git.Commit == "" || git.Branch != terminalSafe(git.Branch) || git.Commit != terminalSafe(git.Commit) {
+		t.Fatalf("git state = branch %q commit %q, want both terminal-safe", git.Branch, git.Commit)
+	}
+	if got := sandboxGitColumn(sb); !strings.HasPrefix(got, `main\u202egnp.exe`) || got != terminalSafe(got) {
+		t.Fatalf("git column = %q, want the escaped branch", got)
+	}
+	if row := toTUISandbox(sb, ""); row.Git.Branch == "" || row.Git.Branch != terminalSafe(row.Git.Branch) {
+		t.Fatalf("console git branch = %q, want it terminal-safe", row.Git.Branch)
+	}
+}
+
+// Before the agent has reported, the GIT column and the console's row fall
+// back to the ref the box was cut from, which is escaped the same way.
+func TestSandboxGitColumnEscapesTheSpawnRef(t *testing.T) {
+	sb := gitStateSandbox(t, spawnSHA, "")
+	source, _ := sb.Config.Source.Get()
+	source.Checkout = apiclientgen.NewOptGitSourceCheckout(apimodel.GitSourceCheckout{
+		RefName: apiclientgen.NewOptString("main\u202egnp.exe\x1b[2J"),
+		Commit:  apiclientgen.NewOptString(spawnSHA),
+	})
+	sb.Config.Source = apiclientgen.NewOptGitSource(source)
+	if got := sandboxGitColumn(sb); got != terminalSafe(got) || got == "-" {
+		t.Fatalf("git column = %q, want the spawn ref, terminal-safe", got)
+	}
+	if row := toTUISandbox(sb, ""); row.Branch == "" || row.Branch != terminalSafe(row.Branch) {
+		t.Fatalf("console branch = %q, want it terminal-safe", row.Branch)
 	}
 }

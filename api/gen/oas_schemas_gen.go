@@ -14601,6 +14601,52 @@ func (o OptSandboxAgentProvisionRetry) Or(d SandboxAgentProvisionRetry) SandboxA
 	return d
 }
 
+// NewOptSandboxAgentStatusEntryStatus returns new OptSandboxAgentStatusEntryStatus with value set to v.
+func NewOptSandboxAgentStatusEntryStatus(v SandboxAgentStatusEntryStatus) OptSandboxAgentStatusEntryStatus {
+	return OptSandboxAgentStatusEntryStatus{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxAgentStatusEntryStatus is optional SandboxAgentStatusEntryStatus.
+type OptSandboxAgentStatusEntryStatus struct {
+	Value SandboxAgentStatusEntryStatus
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxAgentStatusEntryStatus was set.
+func (o OptSandboxAgentStatusEntryStatus) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxAgentStatusEntryStatus) Reset() {
+	var v SandboxAgentStatusEntryStatus
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxAgentStatusEntryStatus) SetTo(v SandboxAgentStatusEntryStatus) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxAgentStatusEntryStatus) Get() (v SandboxAgentStatusEntryStatus, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxAgentStatusEntryStatus) Or(d SandboxAgentStatusEntryStatus) SandboxAgentStatusEntryStatus {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptSandboxAutomaticRepair returns new OptSandboxAutomaticRepair with value set to v.
 func NewOptSandboxAutomaticRepair(v SandboxAutomaticRepair) OptSandboxAutomaticRepair {
 	return OptSandboxAutomaticRepair{
@@ -15883,6 +15929,98 @@ func (o OptSandboxMetaTags) Get() (v SandboxMetaTags, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptSandboxMetaTags) Or(d SandboxMetaTags) SandboxMetaTags {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxOOMKill returns new OptSandboxOOMKill with value set to v.
+func NewOptSandboxOOMKill(v SandboxOOMKill) OptSandboxOOMKill {
+	return OptSandboxOOMKill{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxOOMKill is optional SandboxOOMKill.
+type OptSandboxOOMKill struct {
+	Value SandboxOOMKill
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxOOMKill was set.
+func (o OptSandboxOOMKill) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxOOMKill) Reset() {
+	var v SandboxOOMKill
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxOOMKill) SetTo(v SandboxOOMKill) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxOOMKill) Get() (v SandboxOOMKill, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxOOMKill) Or(d SandboxOOMKill) SandboxOOMKill {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxOOMKillLimit returns new OptSandboxOOMKillLimit with value set to v.
+func NewOptSandboxOOMKillLimit(v SandboxOOMKillLimit) OptSandboxOOMKillLimit {
+	return OptSandboxOOMKillLimit{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxOOMKillLimit is optional SandboxOOMKillLimit.
+type OptSandboxOOMKillLimit struct {
+	Value SandboxOOMKillLimit
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxOOMKillLimit was set.
+func (o OptSandboxOOMKillLimit) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxOOMKillLimit) Reset() {
+	var v SandboxOOMKillLimit
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxOOMKillLimit) SetTo(v SandboxOOMKillLimit) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxOOMKillLimit) Get() (v SandboxOOMKillLimit, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxOOMKillLimit) Or(d SandboxOOMKillLimit) SandboxOOMKillLimit {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -21958,8 +22096,8 @@ type Project struct {
 	// How long archived sandboxes are kept before being purged, in seconds. Zero means the server
 	// default.
 	ArchiveRetentionSeconds OptInt64 `json:"archiveRetentionSeconds"`
-	// Whether this project's stopped and failed sandboxes follow their harness config's image. Absent
-	// means the server default, which is automatic.
+	// Whether this project upgrades stopped and failed sandboxes automatically. Absent means the server
+	// default, which is automatic.
 	SandboxUpgradePolicy OptProjectSandboxUpgradePolicy `json:"sandboxUpgradePolicy"`
 	// Stable project ID.
 	ID string `json:"id"`
@@ -22423,8 +22561,8 @@ func (s *ProjectMember) SetUserId(val string) {
 	s.UserId = val
 }
 
-// Whether this project's stopped and failed sandboxes follow their harness config's image. Absent
-// means the server default, which is automatic.
+// Whether this project upgrades stopped and failed sandboxes automatically. Absent means the server
+// default, which is automatic.
 type ProjectSandboxUpgradePolicy string
 
 const (
@@ -23367,8 +23505,7 @@ func (*ReportPoolSandboxStatesNoContent) reportPoolSandboxStatesRes() {}
 type ReportSandboxAgentStatusBody struct {
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
-	// Status reports for sandboxes this pool agent successfully polled this tick. Sandboxes that failed
-	// to poll are omitted, not reported as stale.
+	// Successful sandbox status samples and sustained sandbox agent reachability failures.
 	Sandboxes []SandboxAgentStatusEntry `json:"sandboxes"`
 }
 
@@ -25621,8 +25758,10 @@ type SandboxAgentStatusEntry struct {
 	SandboxId string `json:"sandboxId"`
 	// Opaque sandbox-agent status payload (see SandboxAgentStatusResponse), relayed unmodified by
 	// pool-agent.
-	Status     SandboxAgentStatusEntryStatus `json:"status"`
-	ObservedAt time.Time                     `json:"observedAt"`
+	Status OptSandboxAgentStatusEntryStatus `json:"status"`
+	// Latest transport error after sustained unreachability. Sent in place of a status payload.
+	Unreachable OptString `json:"unreachable"`
+	ObservedAt  time.Time `json:"observedAt"`
 }
 
 // GetSandboxId returns the value of SandboxId.
@@ -25631,8 +25770,13 @@ func (s *SandboxAgentStatusEntry) GetSandboxId() string {
 }
 
 // GetStatus returns the value of Status.
-func (s *SandboxAgentStatusEntry) GetStatus() SandboxAgentStatusEntryStatus {
+func (s *SandboxAgentStatusEntry) GetStatus() OptSandboxAgentStatusEntryStatus {
 	return s.Status
+}
+
+// GetUnreachable returns the value of Unreachable.
+func (s *SandboxAgentStatusEntry) GetUnreachable() OptString {
+	return s.Unreachable
 }
 
 // GetObservedAt returns the value of ObservedAt.
@@ -25646,8 +25790,13 @@ func (s *SandboxAgentStatusEntry) SetSandboxId(val string) {
 }
 
 // SetStatus sets the value of Status.
-func (s *SandboxAgentStatusEntry) SetStatus(val SandboxAgentStatusEntryStatus) {
+func (s *SandboxAgentStatusEntry) SetStatus(val OptSandboxAgentStatusEntryStatus) {
 	s.Status = val
+}
+
+// SetUnreachable sets the value of Unreachable.
+func (s *SandboxAgentStatusEntry) SetUnreachable(val OptString) {
+	s.Unreachable = val
 }
 
 // SetObservedAt sets the value of ObservedAt.
@@ -26942,6 +27091,9 @@ type SandboxCredentialGrant struct {
 	BindingId string `json:"bindingId"`
 	// An addition, stacking on the binding that delivers the variable.
 	Adds OptBool `json:"adds"`
+	// The binding's revision. The pool reports the credential as delivered in the sandbox only once its
+	// proxy holds every grant at its revision.
+	BindingRevision OptString `json:"bindingRevision"`
 	// When the grant lapses; empty never.
 	ExpiresAt OptDateTime `json:"expiresAt"`
 	// Host patterns of the routes it may be sent on.
@@ -26956,6 +27108,11 @@ func (s *SandboxCredentialGrant) GetBindingId() string {
 // GetAdds returns the value of Adds.
 func (s *SandboxCredentialGrant) GetAdds() OptBool {
 	return s.Adds
+}
+
+// GetBindingRevision returns the value of BindingRevision.
+func (s *SandboxCredentialGrant) GetBindingRevision() OptString {
+	return s.BindingRevision
 }
 
 // GetExpiresAt returns the value of ExpiresAt.
@@ -26976,6 +27133,11 @@ func (s *SandboxCredentialGrant) SetBindingId(val string) {
 // SetAdds sets the value of Adds.
 func (s *SandboxCredentialGrant) SetAdds(val OptBool) {
 	s.Adds = val
+}
+
+// SetBindingRevision sets the value of BindingRevision.
+func (s *SandboxCredentialGrant) SetBindingRevision(val OptString) {
+	s.BindingRevision = val
 }
 
 // SetExpiresAt sets the value of ExpiresAt.
@@ -27279,6 +27441,11 @@ type SandboxCredentialRequestPartStatus struct {
 	// Once the use part is granted, the person approving handed over the value itself rather than a
 	// sentinel (ADR 26-10-27-840): in envVar (env), or the path of a file holding it there (file).
 	Raw OptSandboxCredentialRequestPartStatusRaw `json:"raw"`
+	// Once the use part is granted, the binding that delivers it. With bindingRevision, what the pool
+	// looks for in what its proxy holds before it reports the part as delivered in the sandbox.
+	BindingId OptString `json:"bindingId"`
+	// Once the use part is granted, the binding's revision.
+	BindingRevision OptString `json:"bindingRevision"`
 	// Once the use part is granted, how: add, an addition beside what the sandbox held in envVar, which
 	// stays as it was; replace, its whole use of the credential, in place of what it held. It may differ
 	// from what was asked.
@@ -27310,6 +27477,16 @@ func (s *SandboxCredentialRequestPartStatus) GetName() OptString {
 // GetRaw returns the value of Raw.
 func (s *SandboxCredentialRequestPartStatus) GetRaw() OptSandboxCredentialRequestPartStatusRaw {
 	return s.Raw
+}
+
+// GetBindingId returns the value of BindingId.
+func (s *SandboxCredentialRequestPartStatus) GetBindingId() OptString {
+	return s.BindingId
+}
+
+// GetBindingRevision returns the value of BindingRevision.
+func (s *SandboxCredentialRequestPartStatus) GetBindingRevision() OptString {
+	return s.BindingRevision
 }
 
 // GetGrantedAs returns the value of GrantedAs.
@@ -27345,6 +27522,16 @@ func (s *SandboxCredentialRequestPartStatus) SetName(val OptString) {
 // SetRaw sets the value of Raw.
 func (s *SandboxCredentialRequestPartStatus) SetRaw(val OptSandboxCredentialRequestPartStatusRaw) {
 	s.Raw = val
+}
+
+// SetBindingId sets the value of BindingId.
+func (s *SandboxCredentialRequestPartStatus) SetBindingId(val OptString) {
+	s.BindingId = val
+}
+
+// SetBindingRevision sets the value of BindingRevision.
+func (s *SandboxCredentialRequestPartStatus) SetBindingRevision(val OptString) {
+	s.BindingRevision = val
 }
 
 // SetGrantedAs sets the value of GrantedAs.
@@ -29564,6 +29751,147 @@ func (s *SandboxMetaTags) init() SandboxMetaTags {
 	return m
 }
 
+// The last out-of-memory kill in a sandbox, in its current or last boot. A kill changes neither the
+// sandbox's state nor its errorMessage. Every field but at and count is present only where the
+// sandbox could attribute it; a sandbox that is a container names only a process in one of its own
+// terminals or commands, and only one killed while its agent ran.
+// Ref: #/components/schemas/SandboxOOMKill
+type SandboxOOMKill struct {
+	// When the kill was seen.
+	At time.Time `json:"at"`
+	// How many processes have been killed for want of memory in the sandbox this boot.
+	Count int64 `json:"count"`
+	// The killed process's command name.
+	Command OptString `json:"command"`
+	// The killed process's ID as the kernel numbers it - for a sandbox that is a container, its ID where
+	// the container runs, not in the sandbox.
+	Pid OptInt64 `json:"pid"`
+	// The terminal the process was in.
+	TerminalId OptString `json:"terminalId"`
+	// Which memory ran out - box is the sandbox's own (its memory size, or the whole of its machine's),
+	// host the memory where a container sandbox runs (its pool VM's, or its Docker host's), which other
+	// sandboxes share. Absent when it was a limit on a group inside the sandbox, such as a container run
+	// in it.
+	Limit OptSandboxOOMKillLimit `json:"limit"`
+	// The size of the memory that ran out, where it is known.
+	LimitBytes OptInt64 `json:"limitBytes"`
+}
+
+// GetAt returns the value of At.
+func (s *SandboxOOMKill) GetAt() time.Time {
+	return s.At
+}
+
+// GetCount returns the value of Count.
+func (s *SandboxOOMKill) GetCount() int64 {
+	return s.Count
+}
+
+// GetCommand returns the value of Command.
+func (s *SandboxOOMKill) GetCommand() OptString {
+	return s.Command
+}
+
+// GetPid returns the value of Pid.
+func (s *SandboxOOMKill) GetPid() OptInt64 {
+	return s.Pid
+}
+
+// GetTerminalId returns the value of TerminalId.
+func (s *SandboxOOMKill) GetTerminalId() OptString {
+	return s.TerminalId
+}
+
+// GetLimit returns the value of Limit.
+func (s *SandboxOOMKill) GetLimit() OptSandboxOOMKillLimit {
+	return s.Limit
+}
+
+// GetLimitBytes returns the value of LimitBytes.
+func (s *SandboxOOMKill) GetLimitBytes() OptInt64 {
+	return s.LimitBytes
+}
+
+// SetAt sets the value of At.
+func (s *SandboxOOMKill) SetAt(val time.Time) {
+	s.At = val
+}
+
+// SetCount sets the value of Count.
+func (s *SandboxOOMKill) SetCount(val int64) {
+	s.Count = val
+}
+
+// SetCommand sets the value of Command.
+func (s *SandboxOOMKill) SetCommand(val OptString) {
+	s.Command = val
+}
+
+// SetPid sets the value of Pid.
+func (s *SandboxOOMKill) SetPid(val OptInt64) {
+	s.Pid = val
+}
+
+// SetTerminalId sets the value of TerminalId.
+func (s *SandboxOOMKill) SetTerminalId(val OptString) {
+	s.TerminalId = val
+}
+
+// SetLimit sets the value of Limit.
+func (s *SandboxOOMKill) SetLimit(val OptSandboxOOMKillLimit) {
+	s.Limit = val
+}
+
+// SetLimitBytes sets the value of LimitBytes.
+func (s *SandboxOOMKill) SetLimitBytes(val OptInt64) {
+	s.LimitBytes = val
+}
+
+// Which memory ran out - box is the sandbox's own (its memory size, or the whole of its machine's),
+// host the memory where a container sandbox runs (its pool VM's, or its Docker host's), which other
+// sandboxes share. Absent when it was a limit on a group inside the sandbox, such as a container run
+// in it.
+type SandboxOOMKillLimit string
+
+const (
+	SandboxOOMKillLimitBox  SandboxOOMKillLimit = "box"
+	SandboxOOMKillLimitHost SandboxOOMKillLimit = "host"
+)
+
+// AllValues returns all SandboxOOMKillLimit values.
+func (SandboxOOMKillLimit) AllValues() []SandboxOOMKillLimit {
+	return []SandboxOOMKillLimit{
+		SandboxOOMKillLimitBox,
+		SandboxOOMKillLimitHost,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s SandboxOOMKillLimit) MarshalText() ([]byte, error) {
+	switch s {
+	case SandboxOOMKillLimitBox:
+		return []byte(s), nil
+	case SandboxOOMKillLimitHost:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *SandboxOOMKillLimit) UnmarshalText(data []byte) error {
+	switch SandboxOOMKillLimit(data) {
+	case SandboxOOMKillLimitBox:
+		*s = SandboxOOMKillLimitBox
+		return nil
+	case SandboxOOMKillLimitHost:
+		*s = SandboxOOMKillLimitHost
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 // A restart of the sandbox's pool's host that stopped it: the pool's VM stopped
 // answering, or was gone, and was replaced, losing every process in the sandbox.
 // Nothing starts it again; it starts as any stopped sandbox does, when something
@@ -30359,8 +30687,8 @@ type SandboxRuntime struct {
 	// repairing is a repair, typed or automatic, that has been recorded and has not
 	// landed yet; automaticRepair says what triggered an automatic one.
 	DisplayState OptSandboxRuntimeDisplayState `json:"displayState"`
-	// Error from the generation currently recorded in observedGeneration. Cleared by every accepted
-	// intent.
+	// Latest problem relevant to the sandbox display state, including an unreachable agent or an
+	// unanswered teardown.
 	ErrorMessage OptString `json:"errorMessage"`
 	// Machine-readable reason for errorMessage, absent when the failure is unclassified. Set and
 	// cleared with errorMessage. image_unavailable is a sandbox whose pool cannot obtain the image
@@ -30406,6 +30734,9 @@ type SandboxRuntime struct {
 	AutomaticRepair OptSandboxAutomaticRepair `json:"automaticRepair"`
 	PowerDown       OptSandboxPowerDown       `json:"powerDown"`
 	PoolRestart     OptSandboxPoolRestart     `json:"poolRestart"`
+	// The last process the kernel's out-of-memory killer killed in the sandbox, in its current or last
+	// boot, as its sandbox agent last reported it. Present whether or not the sandbox is running.
+	OomKill OptSandboxOOMKill `json:"oomKill"`
 }
 
 // GetSourceDeliveries returns the value of SourceDeliveries.
@@ -30543,6 +30874,11 @@ func (s *SandboxRuntime) GetPoolRestart() OptSandboxPoolRestart {
 	return s.PoolRestart
 }
 
+// GetOomKill returns the value of OomKill.
+func (s *SandboxRuntime) GetOomKill() OptSandboxOOMKill {
+	return s.OomKill
+}
+
 // SetSourceDeliveries sets the value of SourceDeliveries.
 func (s *SandboxRuntime) SetSourceDeliveries(val OptSandboxRuntimeSourceDeliveries) {
 	s.SourceDeliveries = val
@@ -30678,6 +31014,11 @@ func (s *SandboxRuntime) SetPoolRestart(val OptSandboxPoolRestart) {
 	s.PoolRestart = val
 }
 
+// SetOomKill sets the value of OomKill.
+func (s *SandboxRuntime) SetOomKill(val OptSandboxOOMKill) {
+	s.OomKill = val
+}
+
 // Latest sandbox-agent-reported git/session/connection status, pushed periodically by the hosting
 // pool-agent.
 type SandboxRuntimeAgentStatus map[string]jx.Raw
@@ -30761,6 +31102,7 @@ const (
 	SandboxRuntimeDisplayStateArchived  SandboxRuntimeDisplayState = "archived"
 	SandboxRuntimeDisplayStateDeleting  SandboxRuntimeDisplayState = "deleting"
 	SandboxRuntimeDisplayStateDeleted   SandboxRuntimeDisplayState = "deleted"
+	SandboxRuntimeDisplayStateDegraded  SandboxRuntimeDisplayState = "degraded"
 	SandboxRuntimeDisplayStateError     SandboxRuntimeDisplayState = "error"
 )
 
@@ -30777,6 +31119,7 @@ func (SandboxRuntimeDisplayState) AllValues() []SandboxRuntimeDisplayState {
 		SandboxRuntimeDisplayStateArchived,
 		SandboxRuntimeDisplayStateDeleting,
 		SandboxRuntimeDisplayStateDeleted,
+		SandboxRuntimeDisplayStateDegraded,
 		SandboxRuntimeDisplayStateError,
 	}
 }
@@ -30803,6 +31146,8 @@ func (s SandboxRuntimeDisplayState) MarshalText() ([]byte, error) {
 	case SandboxRuntimeDisplayStateDeleting:
 		return []byte(s), nil
 	case SandboxRuntimeDisplayStateDeleted:
+		return []byte(s), nil
+	case SandboxRuntimeDisplayStateDegraded:
 		return []byte(s), nil
 	case SandboxRuntimeDisplayStateError:
 		return []byte(s), nil
@@ -30843,6 +31188,9 @@ func (s *SandboxRuntimeDisplayState) UnmarshalText(data []byte) error {
 		return nil
 	case SandboxRuntimeDisplayStateDeleted:
 		*s = SandboxRuntimeDisplayStateDeleted
+		return nil
+	case SandboxRuntimeDisplayStateDegraded:
+		*s = SandboxRuntimeDisplayStateDegraded
 		return nil
 	case SandboxRuntimeDisplayStateError:
 		*s = SandboxRuntimeDisplayStateError
@@ -37055,10 +37403,18 @@ type UpdatePoolStatusBody struct {
 	// them to a sandbox whose agent takes them. Declared on every report; an agent from before it sends
 	// none, and is sent none.
 	SecretMetadata OptBool `json:"secretMetadata"`
+	// The agent takes a scheduled wake's start with the wake's time (wakeAt), and tells the sandbox it
+	// boots or thaws which wake the start was for. Declared on every report; an agent from before sends
+	// none, and is sent no wakeAt, which its decoder would refuse.
+	WakeStarts OptBool `json:"wakeStarts"`
 	// The agent takes each sentinel's value generation as sentinelGenerations, and its proxy drops a
 	// value it holds of another (#1022). Declared on every report; an agent from before generations
 	// sends none, and is sent none.
 	SentinelGenerations OptBool `json:"sentinelGenerations"`
+	// The agent takes each sentinel grant's binding and revision, and reports a granted credential as
+	// delivered only once its proxy holds that binding at that revision. Declared on every report; an
+	// agent from before it sends none, and is sent grants without them.
+	SentinelGrantMarks OptBool `json:"sentinelGrantMarks"`
 	// The agent holds each sentinel to grants, any one of which may allow a request, each with its own
 	// expiry, and takes them as sentinelGrants. Declared on every report; an agent from before grants
 	// sends none, and is sent each sentinel's first grant's route lists as sentinelRoutes.
@@ -37152,9 +37508,19 @@ func (s *UpdatePoolStatusBody) GetSecretMetadata() OptBool {
 	return s.SecretMetadata
 }
 
+// GetWakeStarts returns the value of WakeStarts.
+func (s *UpdatePoolStatusBody) GetWakeStarts() OptBool {
+	return s.WakeStarts
+}
+
 // GetSentinelGenerations returns the value of SentinelGenerations.
 func (s *UpdatePoolStatusBody) GetSentinelGenerations() OptBool {
 	return s.SentinelGenerations
+}
+
+// GetSentinelGrantMarks returns the value of SentinelGrantMarks.
+func (s *UpdatePoolStatusBody) GetSentinelGrantMarks() OptBool {
+	return s.SentinelGrantMarks
 }
 
 // GetSentinelGrants returns the value of SentinelGrants.
@@ -37252,9 +37618,19 @@ func (s *UpdatePoolStatusBody) SetSecretMetadata(val OptBool) {
 	s.SecretMetadata = val
 }
 
+// SetWakeStarts sets the value of WakeStarts.
+func (s *UpdatePoolStatusBody) SetWakeStarts(val OptBool) {
+	s.WakeStarts = val
+}
+
 // SetSentinelGenerations sets the value of SentinelGenerations.
 func (s *UpdatePoolStatusBody) SetSentinelGenerations(val OptBool) {
 	s.SentinelGenerations = val
+}
+
+// SetSentinelGrantMarks sets the value of SentinelGrantMarks.
+func (s *UpdatePoolStatusBody) SetSentinelGrantMarks(val OptBool) {
+	s.SentinelGrantMarks = val
 }
 
 // SetSentinelGrants sets the value of SentinelGrants.
@@ -37284,10 +37660,9 @@ type UpdateProjectBody struct {
 	// How long this project's archived sandboxes are kept before they are purged, in seconds. Zero
 	// restores the server default, which the project then follows as it changes.
 	ArchiveRetentionSeconds OptInt64 `json:"archiveRetentionSeconds"`
-	// Whether this project's stopped and failed sandboxes are moved onto their harness config's image
-	// when that image changes; a failed one is rebuilt on the new image, which clears its error.
-	// `manual` holds every sandbox on the image it was built with. An empty string restores the server
-	// default, which the project then follows as it changes.
+	// Whether this project upgrades sandboxes automatically. A stopped sandbox upgrades on explicit
+	// start or after its next observed stop following an autonomous wake. A failed sandbox retries when
+	// a target bundle changes. Use `manual` to opt out. An empty string restores the server default.
 	SandboxUpgradePolicy OptUpdateProjectBodySandboxUpgradePolicy `json:"sandboxUpgradePolicy"`
 	// Whether this project has already explained saving a discobox's harness changes. The console sets
 	// it once, the first time it sees a discobox with harness changes to save; clearing it explains
@@ -37355,10 +37730,9 @@ func (s *UpdateProjectBody) SetHarnessChangesExplained(val OptBool) {
 	s.HarnessChangesExplained = val
 }
 
-// Whether this project's stopped and failed sandboxes are moved onto their harness config's image
-// when that image changes; a failed one is rebuilt on the new image, which clears its error.
-// `manual` holds every sandbox on the image it was built with. An empty string restores the server
-// default, which the project then follows as it changes.
+// Whether this project upgrades sandboxes automatically. A stopped sandbox upgrades on explicit
+// start or after its next observed stop following an autonomous wake. A failed sandbox retries when
+// a target bundle changes. Use `manual` to opt out. An empty string restores the server default.
 type UpdateProjectBodySandboxUpgradePolicy string
 
 const (

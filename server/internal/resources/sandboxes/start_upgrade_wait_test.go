@@ -75,6 +75,38 @@ func TestExplicitStartWaitsForPendingUpgradeRuntimeAfterPoolReturns(t *testing.T
 	}
 }
 
+func TestExplicitStartRepinsStoppedSandboxBeforeDispatch(t *testing.T) {
+	svc, p, db := useFixture(t)
+	config := bundledConfig(t, svc.store, codexBundle, codexBundleV2)
+	if err := db.Model(&model.Sandbox{}).Where("id = ?", "sb-1").Updates(map[string]any{
+		"state": model.SandboxStateReady, "runtime_state": model.SandboxRuntimeStateStopped,
+		"harness_config_id": config.ID, "error_message": nil,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.UpgradeHarnessConfigSandboxes(t.Context(), "project-1", config.ID); err != nil {
+		t.Fatal(err)
+	}
+	p.container.Store(true)
+	p.startCall = func(ctx context.Context, ref sandbox.SandboxRef) error {
+		sb, err := svc.store.GetSandbox(ctx, "project-1", "sb-1", store.SandboxFromPrimary())
+		if err != nil {
+			return err
+		}
+		if !sb.Converged() || sb.BundleDigest != codexBundleV2 || ref.StartEpoch == nil {
+			t.Errorf("dispatch saw generation=%d/%d pin=%s epoch=%v", sb.ObservedGeneration, sb.Generation, sb.BundleDigest, ref.StartEpoch)
+		}
+		return nil
+	}
+	if _, err := svc.StartSandbox(useContext(t), "project-1", "sb-1", services.StartSandboxBody{}); err != nil {
+		t.Fatal(err)
+	}
+	sb := storedSandbox(t, svc)
+	if p.starts.Load() != 1 || p.creates.Load() != 1 || sb.Generation != 4 || sb.UpgradeGeneration != 4 || sb.PinRefresh != "" {
+		t.Fatalf("starts=%d creates=%d generation=%d upgrade=%d refresh=%q", p.starts.Load(), p.creates.Load(), sb.Generation, sb.UpgradeGeneration, sb.PinRefresh)
+	}
+}
+
 func TestPendingUpgradeStartRequiresDurableProvenance(t *testing.T) {
 	baseline := model.Sandbox{PoolID: "pool-1", UpgradeGeneration: 4, LastSuccessfulCreate: 3, ResourceLifecycle: model.ResourceLifecycle{DesiredState: model.DesiredStatePresent, State: model.SandboxStateReady, Generation: 4, ObservedGeneration: 3}}
 	if !pendingUpgradeStart(&baseline) {
@@ -146,7 +178,7 @@ func TestExplicitStartDoesNotWaitForArbitraryMissingRuntime(t *testing.T) {
 func TestUpgradeProvenanceSurvivesAdditiveMigration(t *testing.T) {
 	svc, _, db := useFixture(t)
 	before := storedSandbox(t, svc)
-	for _, column := range []string{"upgrade_generation", "last_successful_create"} {
+	for _, column := range []string{"upgrade_generation", "last_successful_create", "pin_refresh"} {
 		if err := db.Migrator().DropColumn(&model.Sandbox{}, column); err != nil {
 			t.Fatal(err)
 		}
@@ -155,7 +187,7 @@ func TestUpgradeProvenanceSurvivesAdditiveMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	sb := storedSandbox(t, svc)
-	if sb.ID != before.ID || sb.Generation != before.Generation || sb.UpgradeGeneration != 0 || sb.LastSuccessfulCreate != 0 {
+	if sb.ID != before.ID || sb.Generation != before.Generation || sb.UpgradeGeneration != 0 || sb.LastSuccessfulCreate != 0 || sb.PinRefresh != "" {
 		t.Fatalf("migration changed old row: %+v", sb)
 	}
 }

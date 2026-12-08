@@ -569,6 +569,8 @@ func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.R
 			SentinelWebSocket:    true,
 			SentinelFormPlaces:   true,
 			SecretMetadata:       true,
+			WakeStarts:           true,
+			SentinelGrantMarks:   true,
 			FirstReport:          first,
 			Ready:                true,
 			Schedulable:          status.schedulable && len(poolhealth.Unhealthy(healthConditions)) == 0,
@@ -725,9 +727,9 @@ func Serve(ctx context.Context, logger *slog.Logger, root layout.Root, bootstrap
 			for _, observed := range batch.States {
 				// A sandbox seen starting or stopping has its ports waited on
 				// from that moment, not from the next status tick
-				// (ADR 26-11-03-815 §3). A complete sync only restates what
-				// the deltas said, and the tick already prunes against it.
-				if !batch.Complete {
+				// (ADR 26-11-03-815 §3). A machine state poll can also
+				// observe a transition on the tick that sends a complete sync.
+				if !batch.Complete || observed.Transition {
 					poller.sandboxStateChanged(ctx, observed.SandboxID, observed.State)
 				}
 				states = append(states, SandboxState{

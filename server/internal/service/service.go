@@ -192,8 +192,8 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 		assetService.ResolveRelease(ctx)
 	})
 	// Every sandbox is pinned to the platform and the agent the release
-	// names, and a stopped one follows them when a reference resolves
-	// somewhere new (ADR 26-10-16-423 §7, ADR 26-10-24-953 §2). A pool's box
+	// names, and a stopped one becomes eligible to follow them when a
+	// reference resolves somewhere new (ADR 26-10-16-423 §7, ADR 26-10-24-953 §2). A pool's box
 	// is placed with the agent and its bundles, and applies a moved one in
 	// place at its next reconcile, which a move asks for.
 	sandboxService.SetReleaseBundles(assetService)
@@ -201,7 +201,7 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 	assetService.OnReleaseMoved(func(ctx context.Context) {
 		reconcileEveryPool(ctx, store, poolControlPlane, "a release bundle moved")
 		if err := sandboxService.UpgradeReleaseSandboxes(ctx); err != nil {
-			slog.WarnContext(ctx, "a release bundle moved but stopped sandboxes were not upgraded", "error", err)
+			slog.WarnContext(ctx, "a release bundle moved but the sandbox upgrade sweep failed", "error", err)
 		}
 		// A sandbox from before bundles waits on them to be pinned to.
 		if err := sandboxService.PinUndeliveredSandboxes(ctx); err != nil {

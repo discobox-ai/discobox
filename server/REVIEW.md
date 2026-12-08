@@ -96,3 +96,10 @@
   lag, so a server that lost the create reads back nothing and fails to start
   instead of using the winner's key. The host key's load had this right, then
   lost it when it moved into `NewApp`.
+- The iroh endpoint key (`internal/irohd/endpointkey.go`) and the SSH host
+  key (`internal/sshd/hostkey.go`) are kept by one recipe: a sealed
+  `server_state` row, first writer wins, an old key file imported and then
+  removed, a leftover file that cannot be removed logged rather than fatal.
+  Check a change to either's import, re-seal or create path against the
+  other. Why: ADRs 26-11-24-664 and 26-12-01-961 decided them alike, and a
+  fix to the iroh key's import once landed without the host key's.

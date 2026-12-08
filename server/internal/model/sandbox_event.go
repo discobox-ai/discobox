@@ -54,7 +54,7 @@ type SandboxEventData struct {
 	// by the one rule (Sandbox.DisplayState), so no client combines them
 	// itself (ADR 26-11-01-560 §2).
 	DisplayState string `json:"displayState"`
-	// ErrorMessage is the recorded reconcile failure. Absence clears the
+	// ErrorMessage is the latest problem relevant to the display state. Absence clears the
 	// previous snapshot's warning (ADR 26-11-07-519).
 	ErrorMessage *string `json:"errorMessage,omitempty"`
 	// Program is the primary session's program status, present only while
@@ -75,6 +75,11 @@ type SandboxEventData struct {
 	// (Sandbox.CurrentPoolRestart, ADR 26-12-02-200 §3): absent while it is
 	// up, and once it is archived.
 	PoolRestart *SandboxPoolRestart `json:"poolRestart,omitempty"`
+	// OOMKill is the last out-of-memory kill in the sandbox's current or last
+	// boot (Sandbox.LastOOMKill). Unlike Program it is reported whether or
+	// not the sandbox is running: it is most needed on a box that went down
+	// because of it (ADR 26-12-01-242 §3).
+	OOMKill *SandboxOOMKill `json:"oomKill,omitempty"`
 	// Approvals are the requests waiting on a person that this sandbox filed,
 	// of every kind the approval inbox lists, sorted by ID (ADR 26-12-02-358
 	// §1): what raises the console's request band and its `!`.

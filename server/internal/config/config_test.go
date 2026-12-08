@@ -377,7 +377,9 @@ func clearConfigEnv(t *testing.T) {
 		"DISCOBOX_AGENT_BUNDLE",
 		"DISCOBOX_POOL_AGENT_BUNDLE",
 		"DISCOBOX_WSLC_COMMAND",
+		"DISCOBOX_INSTALL_DEFAULT_PROVIDER",
 		"DISCOBOX_IROH_RELAY_URLS",
+		"DISCOBOX_IROH_BIND_ADDRS",
 		"DISCOBOX_JUDGE_COMMANDS",
 		"DISCOBOX_JUDGE_CREDENTIALS",
 		"DISCOBOX_JUDGE_BACKEND",
@@ -553,5 +555,62 @@ func TestLoadPprofTokenFile(t *testing.T) {
 		if want := filepath.Join("/tmp/discobox/state", PprofTokenFileName); cfg.PprofTokenFile != want {
 			t.Fatalf("PprofTokenFile = %q, want the default %q when written empty", cfg.PprofTokenFile, want)
 		}
+	}
+}
+
+// Only the default SQLite file is in the data directory, where the key files
+// were; any other DSN, a SQLite file elsewhere included, is not.
+func TestDatabaseInDataDir(t *testing.T) {
+	dataDir := t.TempDir()
+	for _, tc := range []struct {
+		dsn  string
+		want bool
+	}{
+		{defaultDatabaseDSN(dataDir), true},
+		{"sqlite3://" + filepath.Join(t.TempDir(), "discobox.db"), false},
+		{"postgres://discobox@db.internal:5432/discobox", false},
+	} {
+		cfg := Config{DataDir: dataDir, DatabaseDSN: tc.dsn}
+		if got := cfg.DatabaseInDataDir(); got != tc.want {
+			t.Errorf("DatabaseInDataDir() with %s = %v, want %v", tc.dsn, got, tc.want)
+		}
+	}
+}
+
+func TestContainerConfiguration(t *testing.T) {
+	clearConfigEnv(t)
+	path, err := filepath.Abs("../../container/server.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(ConfigFileVar, path)
+	t.Setenv("DATABASE_DSN", testDatabaseDSN)
+	t.Setenv("DISCOBOX_ENCRYPTION_GCPKMS_KEY", "projects/test/locations/global/keyRings/test/cryptoKeys/test")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DatabaseDriver != gormdb.DriverPostgres || cfg.Encryption.Provider != EncryptionGCPKMS {
+		t.Fatal("container must default to PostgreSQL and GCP KMS")
+	}
+	if cfg.InstallDefaultProvider || !cfg.AuthRequired {
+		t.Fatal("container must require authentication and skip local provider installation")
+	}
+	if !reflect.DeepEqual(cfg.Listen, []string{"unix:///run/discobox/server.sock", "iroh://"}) {
+		t.Fatalf("container listeners: %v", cfg.Listen)
+	}
+	binds, err := cfg.Iroh.BindAddrPorts()
+	if err != nil || len(binds) != 1 || binds[0].String() != "0.0.0.0:18081" {
+		t.Fatalf("container binds: %v, %v", binds, err)
+	}
+	t.Setenv("DISCOBOX_INSTALL_DEFAULT_PROVIDER", "true")
+	t.Setenv("DISCOBOX_IROH_BIND_ADDRS", "127.0.0.1:18082,[::1]:18083")
+	cfg, err = Load()
+	if err != nil || !cfg.InstallDefaultProvider {
+		t.Fatalf("environment overrides: %v", err)
+	}
+	binds, err = cfg.Iroh.BindAddrPorts()
+	if err != nil || len(binds) != 2 || binds[1].String() != "[::1]:18083" {
+		t.Fatalf("environment binds: %v, %v", binds, err)
 	}
 }

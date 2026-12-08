@@ -311,7 +311,7 @@ func (s *Service) UpdateSandboxProviderInstance(ctx context.Context, projectID, 
 	// store, which may be a lagging replica, or an unlocked read beside a
 	// concurrent rotation, would write back a key it had just replaced
 	// (store/REVIEW.md).
-	err := s.store.Transaction(ctx, func(tx *store.Store, _ *gorm.DB) error {
+	err := s.store.Transaction(ctx, func(tx *store.Store, txDB *gorm.DB) error {
 		provider, err := tx.LockSandboxProviderInstance(ctx, projectID, providerID)
 		if err != nil {
 			return apperrors.NotFound(err, "provider instance not found")
@@ -327,7 +327,24 @@ func (s *Service) UpdateSandboxProviderInstance(ctx context.Context, projectID, 
 		if disabled, ok := input.Disabled.Get(); ok {
 			provider.Disabled = disabled
 		}
-		return tx.UpdateSandboxProviderInstance(ctx, provider)
+		if err := tx.UpdateSandboxProviderInstance(ctx, provider); err != nil {
+			return err
+		}
+		if len(input.Config) == 0 || s.pools == nil {
+			return nil
+		}
+		// A changed credential or endpoint is new intent for the pools it
+		// serves: a pool failing on the old one is retried now.
+		poolRows, err := tx.ListPoolsForProviderInstance(ctx, projectID, providerID)
+		if err != nil {
+			return err
+		}
+		for i := range poolRows {
+			if err := s.pools.MarkPoolTx(ctx, txDB, projectID, poolRows[i].ID); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, err

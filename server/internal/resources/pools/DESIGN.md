@@ -13,7 +13,7 @@ very different kinds of caller:
 flowchart LR
     handlers[HTTP handlers] --> svc["pools.Service<br/>(untrusted API surface)"]
     drivers["provider drivers<br/>(poolruntime, docker)"] -- sandbox.PoolManager --> cp["pools.ControlPlane<br/>(trusted control plane)"]
-    provsvc[providers.Service] -- SchedulePoolReconciliation --> cp
+    provsvc[providers.Service] -- "SchedulePoolReconciliation /<br/>MarkPoolTx" --> cp
     svc --> store[(store)]
     svc -- "SubmitPoolDelete / SchedulePoolReconciliation /<br/>CreateSandboxAgentToken" --> cp
     svc -- "OpenConsole / OpenLogs / BuildGuestImage / ClearCache / ListHTTPAudit / ListDNSAudit" --> drivers
@@ -170,7 +170,9 @@ flowchart LR
   placement gate, drift marks (`SchedulePoolReconciliation`, via
   `MarkDirtyDrift`, so it never shortens a failure backoff), intent
   (`SubmitPoolDelete`, and `SchedulePoolRepair`: generation bump + mark, so
-  schedulers can tell a pending retry from a settled failure), and
+  schedulers can tell a pending retry from a settled failure;
+  `MarkPoolTx`, a mark in the caller's transaction for a write that changes
+  what the pool should be: a pool edit, or its provider instance's config), and
   display-only driver provisioning progress (`ReportPoolProvisionProgress`,
   ADR 0060). There is deliberately no timer form of the pool mark: a
   reconciler's own re-check belongs in its `reconcile.Result`
@@ -331,7 +333,10 @@ log (`server/providers/DESIGN.md`, "Logging the Steps of Bringing a Pool Up").
 
 Reconciliation is level-triggered: intent writers mark `(pool, id)` dirty and
 the engine (`internal/reconcile`) drives convergence; `ScanDirty` re-checks
-every pool as the drift and lost-mark backstop.
+every pool as the drift and lost-mark backstop. The scan marks as drift, so it
+never cuts a failing pool's backoff: every edit (`Service.UpdatePool`, and a
+provider instance's config change) marks with intent in its own transaction,
+which does.
 
 ## A pool hosts one platform
 
@@ -410,7 +415,11 @@ WebSocket block (`sentinelWebSocket`, `Pool.SentinelWebSocket`, ADR
 26-11-06-442), without each of which its sandboxes are sent no route with one;
 and whether it takes a body block's form places (`sentinelFormPlaces`,
 `Pool.SentinelFormPlaces`, #1577), without which its sandboxes are sent each
-body route without them, and none that names nothing else.
+body route without them, and none that names nothing else; and whether it
+takes each grant's binding and revision (`sentinelGrantMarks`,
+`Pool.SentinelGrantMarks`, ADR 26-12-04-514 §2), without which its sandboxes
+are sent grants unmarked and its broker reports a grant as the control plane
+answers it.
 It also declares whether it takes a
 git source's `defaultBranch` (`sourceDefaultBranch`, `Pool.SourceDefaultBranch`,
 #245), without which its sandboxes' sources are sent none and their
@@ -418,7 +427,9 @@ git source's `defaultBranch` (`sourceDefaultBranch`, `Pool.SourceDefaultBranch`,
 age (`poolSyncListAge`, `Pool.PoolSyncListAge`, #1643), without which it is sent
 the bare pool set, and whether it takes each secret-bound variable's recorded
 scopes and plan (`secretMetadata`, `Pool.SecretMetadata`, ADR 26-12-03-730),
-without which its sandboxes are sent none. These are `store.AgentDeclarations`.
+without which its sandboxes are sent none. It also declares whether a scheduled wake
+start can carry its wake time (`wakeStarts`, `Pool.WakeStarts`, ADR 26-12-05-903).
+These are `store.AgentDeclarations`.
 A change of `secretMetadata` sends the sentinels again. An agent
 from before any of them sends none, recorded as false. A
 report that changes a sentinel declaration marks every present sandbox on the pool for sentinel
@@ -452,12 +463,12 @@ field its owner saves by more than one path names each:
 | `HealthCheckStartedAt` | server startup | `Store.BeginPoolHealthChecks`, before workers/listeners |
 | `PublicKey`, `KeyType` | pool's maker | `ControlPlane.EnrollPool`, once per box it makes (ADR 26-10-24-953 §4) |
 | `RegisteredAt` | pool agent | its first `UpdatePoolStatus` heartbeat |
-| `Platform`, `ImageKind`, `SentinelGrants`, `SentinelGenerations`, `SentinelBodyPlaces`, `SentinelWebSocket`, `SourceDefaultBranch`, `PoolSyncListAge`, `SecretMetadata` | pool agent | every `UpdatePoolStatus` heartbeat |
+| `Platform`, `ImageKind`, `SentinelGrants`, `SentinelGenerations`, `SentinelBodyPlaces`, `SentinelWebSocket`, `SentinelFormPlaces`, `SentinelGrantMarks`, `SourceDefaultBranch`, `PoolSyncListAge`, `SecretMetadata` | pool agent | every `UpdatePoolStatus` heartbeat |
 | `Ready`, `Schedulable`, `HealthConditions`, `Degraded`, capacity, `Conditions`, `LastSeenAt`, `StatusReportedAt` | pool agent | `UpdatePoolStatus` heartbeats |
 | `Resources`, `ResourcesReportedAt` | pool agent | `ReportPoolResources` |
 | `ProvisionProgress`, `ProvisionProgressAt` | provider driver | `ControlPlane.ReportPoolProvisionProgress` |
 | `State`, `ErrorMessage`, `ObservedGeneration`, `ReconciledAt` | reconciler | `PoolReconciler`, and nothing else |
-| `RuntimeState`, `HostCredential`, `PoolMachineSize` | runtime provider, within its reconcile pass | the provider sets them on the pool (`HostCredential` when it places a credential of its own on the pool's host: a disco-vm driver's key or sentinel; `PoolMachineSize` when it makes or adopts a disco-vm pool machine); `PoolReconciler` persists them as the pass settles, and `ControlPlane.RecordPoolHost` mid-pass, ungated by generation, where the host's agent may ask for what they name before then (a placed key), or the pass may end waiting on a machine it just made |
+| `RuntimeState`, `HostCredential`, `PoolMachineSize` | runtime provider, within its reconcile pass | the provider sets them on the pool (`HostCredential` when it places a credential of its own on the pool's host: a disco-vm driver's key or sentinel; `PoolMachineSize` when it makes or adopts a disco-vm pool machine); `PoolReconciler` persists them as the pass settles, and `ControlPlane.RecordPoolHost` mid-pass, ungated by generation, where the host's agent may ask for what they name before then (a placed key), the pass may end waiting on a machine it just made, or a repair's count must outlive a pass that dies part way (a disco-vm repair, ADR 26-12-01-848 §1) |
 | `LastRestart`, and each stopped box's `PoolRestart` | reconciler, after a repair that stopped the boxes | `Store.RecordPoolRestart`, a narrow write; `UpdatePoolWithGeneration` and the intent writer leave the column out, and a box's record is cleared only by the state report that sees it running (ADR 26-12-02-200 §§2–3) |
 
 Health answers "can this host take work right now"; `State`/`ErrorMessage` are
@@ -558,6 +569,11 @@ restart doesn't mend are at least one bound apart. That is why a settle
 sets the derived state once (`offline` straight away, never `active` and
 then `offline`), and leaves `StateChangedAt` alone while a pool stays
 offline.
+
+What a repair does is the provider's. A Docker pool's replaces its
+container. A disco-vm pool's restarts its machine, and recreates it from its
+base when the last restart didn't hold
+([discovm](../../../providers/discovm/DESIGN.md), ADR 26-12-01-848).
 
 ## A repair that stops the boxes is recorded
 

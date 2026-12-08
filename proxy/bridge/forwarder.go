@@ -260,14 +260,26 @@ func proxyRequestLine(line string) bool {
 }
 
 // splice copies remote's bytes to local while toRemote sends local's the other
-// way, closing each side when its direction ends, until both have.
+// way, until both directions have ended.
+//
+// When the client's direction ends at its EOF, remote is half-closed, not
+// closed: a client that sends its request and shuts down its sending side
+// still reads the answer. That EOF cannot tell a half-close from a client that
+// has gone, so nothing bounds the wait for remote's answer; a client that has
+// gone is found by the answer's write to it failing, which ends the other
+// direction, and the caller's deferred untrackConn then closes remote. When
+// the client's direction ends in an error instead (a reset, or Close closing
+// local), the client is known to be gone and remote is closed outright.
 func splice(local, remote net.Conn, toRemote func() error) {
 	var copyWg sync.WaitGroup
 	copyWg.Add(2)
 	go func() {
 		defer copyWg.Done()
-		_ = toRemote()
-		_ = remote.Close()
+		if err := toRemote(); err != nil {
+			_ = remote.Close()
+			return
+		}
+		closeWrite(remote)
 	}()
 	go func() {
 		defer copyWg.Done()
@@ -275,6 +287,17 @@ func splice(local, remote net.Conn, toRemote func() error) {
 		_ = local.Close()
 	}()
 	copyWg.Wait()
+}
+
+// closeWrite ends the sending direction of conn: a half-close where conn has
+// one (a *tls.Conn to the pool, a *net.TCPConn to a local origin), and a full
+// close where it does not or the half-close fails, so the far side is never
+// left waiting on a direction that has ended.
+func closeWrite(conn net.Conn) {
+	if half, ok := conn.(interface{ CloseWrite() error }); ok && half.CloseWrite() == nil {
+		return
+	}
+	_ = conn.Close()
 }
 
 func (f *Forwarder) trackConn(conn net.Conn) {

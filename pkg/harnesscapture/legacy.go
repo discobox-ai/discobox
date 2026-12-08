@@ -12,114 +12,142 @@ import (
 // templates. Only the shipped trust suffixes and exact credential references
 // are recognized. Unknown executable content is refused rather than discarded.
 func UpgradeLegacyJSON(data []byte) ([]byte, error) {
+	next, refused, err := UpgradeLegacyJSONLeniently(data)
+	if err != nil {
+		return nil, err
+	}
+	if len(refused) > 0 {
+		return nil, refused[0].Err
+	}
+	return next, nil
+}
+
+// LegacyRefusal is a templated file the upgrade could not convert.
+type LegacyRefusal struct {
+	Path string
+	Err  error
+}
+
+// UpgradeLegacyJSONLeniently converts every templated file it can, as
+// UpgradeLegacyJSON does, and names each one it cannot in refused instead of
+// failing. A refused file keeps its content verbatim and loses the retired
+// template flag, so it is the literal text every reader of the document
+// already takes it for. err is only a document that is not JSON.
+func UpgradeLegacyJSONLeniently(data []byte) (next []byte, refused []LegacyRefusal, err error) {
 	if !strings.Contains(string(data), `"template"`) && !strings.Contains(string(data), `"templateSuffix"`) {
-		return data, nil
+		return data, nil, nil
 	}
 	var root any
 	decoder := json.NewDecoder(strings.NewReader(string(data)))
 	decoder.UseNumber()
 	if err := decoder.Decode(&root); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var upgrade func(any) (any, error)
-	upgrade = func(v any) (any, error) {
+	var upgrade func(any) any
+	upgrade = func(v any) any {
 		switch obj := v.(type) {
 		case []any:
 			result := make([]any, 0, len(obj))
 			for _, child := range obj {
-				original := child
-				child, err := upgrade(child)
-				if err != nil {
-					return nil, err
-				}
-				if child != nil || original == nil {
-					result = append(result, child)
+				if next := upgrade(child); next != nil || child == nil {
+					result = append(result, next)
 				}
 			}
-			return result, nil
+			return result
 		case map[string]any:
 			if content, ok := obj["content"].(string); ok && obj["template"] == true {
 				path, _ := obj["path"].(string)
-				if path == ".claude.json" && slices.Contains(legacyClaudeSeeds, content) {
-					return nil, nil
+				converted, seed, err := convertLegacyFile(path, content)
+				switch {
+				case err != nil:
+					refused = append(refused, LegacyRefusal{Path: path, Err: err})
+				case seed:
+					return nil
+				default:
+					obj["content"] = converted
 				}
-				if path == ".codex/config.toml" {
-					for _, suffix := range legacyCodexTrust {
-						if strings.HasSuffix(strings.TrimSpace(content), strings.TrimSpace(suffix)) {
-							content = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(content), strings.TrimSpace(suffix)))
-							break
-						}
-					}
-					if strings.Contains(content, "{{") {
-						return nil, errors.New("unrecognized legacy harness settings template")
-					}
-					if content != "" {
-						content += "\n"
-					}
-				} else {
-					var doc any
-					if json.Unmarshal([]byte(content), &doc) != nil {
-						return nil, errors.New("legacy harness credential template is not JSON")
-					}
-					var convert func(any) (any, error)
-					convert = func(v any) (any, error) {
-						switch x := v.(type) {
-						case string:
-							if m := legacySecret.FindStringSubmatch(x); len(m) == 2 {
-								return map[string]any{"$secret": m[1]}, nil
-							}
-							if strings.Contains(x, "{{") {
-								return nil, errors.New("unrecognized legacy harness credential template")
-							}
-						case map[string]any:
-							for k, c := range x {
-								n, e := convert(c)
-								if e != nil {
-									return nil, e
-								}
-								x[k] = n
-							}
-						case []any:
-							for k, c := range x {
-								n, e := convert(c)
-								if e != nil {
-									return nil, e
-								}
-								x[k] = n
-							}
-						}
-						return v, nil
-					}
-					doc, err := convert(doc)
-					if err != nil {
-						return nil, err
-					}
-					b, err := json.MarshalIndent(doc, "", "  ")
-					if err != nil {
-						return nil, err
-					}
-					content = string(b) + "\n"
-				}
-				obj["content"] = content
 				delete(obj, "template")
 			}
 			// Metadata's old Codex suffix has no meaning in literal settings.
 			delete(obj, "templateSuffix")
 			for k, child := range obj {
-				n, err := upgrade(child)
-				if err != nil {
-					return nil, err
+				obj[k] = upgrade(child)
+			}
+		}
+		return v
+	}
+	root = upgrade(root)
+	next, err = json.Marshal(root)
+	if err != nil {
+		return nil, nil, err
+	}
+	return next, refused, nil
+}
+
+// convertLegacyFile converts one templated file's content to literal
+// settings, or says it is a shipped Claude seed, which carries nothing a user
+// chose and is dropped.
+func convertLegacyFile(path, content string) (converted string, seed bool, err error) {
+	if path == ".claude.json" && slices.Contains(legacyClaudeSeeds, content) {
+		return "", true, nil
+	}
+	if path == ".codex/config.toml" {
+		for _, suffix := range legacyCodexTrust {
+			if strings.HasSuffix(strings.TrimSpace(content), strings.TrimSpace(suffix)) {
+				content = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(content), strings.TrimSpace(suffix)))
+				break
+			}
+		}
+		if strings.Contains(content, "{{") {
+			return "", false, errors.New("unrecognized legacy harness settings template")
+		}
+		if content != "" {
+			content += "\n"
+		}
+		return content, false, nil
+	}
+	var doc any
+	if json.Unmarshal([]byte(content), &doc) != nil {
+		return "", false, errors.New("legacy harness credential template is not JSON")
+	}
+	var convert func(any) (any, error)
+	convert = func(v any) (any, error) {
+		switch x := v.(type) {
+		case string:
+			if m := legacySecret.FindStringSubmatch(x); len(m) == 2 {
+				return map[string]any{"$secret": m[1]}, nil
+			}
+			if strings.Contains(x, "{{") {
+				return nil, errors.New("unrecognized legacy harness credential template")
+			}
+		case map[string]any:
+			for k, c := range x {
+				n, e := convert(c)
+				if e != nil {
+					return nil, e
 				}
-				obj[k] = n
+				x[k] = n
+			}
+		case []any:
+			for k, c := range x {
+				n, e := convert(c)
+				if e != nil {
+					return nil, e
+				}
+				x[k] = n
 			}
 		}
 		return v, nil
 	}
-	root, err := upgrade(root)
+	doc, err = convert(doc)
 	if err != nil {
-		return nil, err
+		return "", false, err
 	}
-	return json.Marshal(root)
+	b, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return "", false, err
+	}
+	return string(b) + "\n", false, nil
 }
 
 var legacySecret = regexp.MustCompile(`^\{\{\s*\.secrets\.([A-Z_][A-Z0-9_]*)\s*\}\}$`)

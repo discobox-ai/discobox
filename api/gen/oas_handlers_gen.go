@@ -20371,6 +20371,10 @@ func (s *Server) handleReportSandboxAgentStatusRequest(args [1]string, argsEscap
 					Name: "poolId",
 					In:   "path",
 				}: params.PoolId,
+				{
+					Name: "X-Discobox-Probe-At",
+					In:   "header",
+				}: params.XDiscoboxProbeAt,
 			},
 			Raw: r,
 		}

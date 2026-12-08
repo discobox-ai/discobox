@@ -270,7 +270,7 @@ func (f *restartFixture) sleepWithWake(wakeAt time.Time) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if err := f.st.UpdateSandboxAgentStatus(ctx, "project-1", f.sandbox, status, time.Now(), nil); err != nil {
+	if err := f.st.UpdateSandboxAgentStatus(ctx, "project-1", f.sandbox, status, time.Now(), nil, "", time.Time{}, ""); err != nil {
 		f.t.Fatal(err)
 	}
 	before := f.start()

@@ -7,10 +7,115 @@ set -eu
 # The prompt trails a resume too (ADR 0086 §4), so a user whose first launch
 # failed can still see what the sandbox was asked to do. The resumed session
 # already contains it, so `--continue` replaces it rather than re-sending it.
-# With no session to continue, omp opens a new one.
+#
+# A primary relaunched before its harness got a message (the first launch
+# stopped at sign-in) has no session, and `omp --continue` then opens a new,
+# empty one, dropping the prompt (issue #1682). So a resume continues only when
+# omp would find a session for this directory, and otherwise starts a fresh one
+# with the prompt, which no session means never reached omp.
+#
+# omp keeps a session as a *.jsonl file in a directory of the sessions root
+# named for the cwd. The names have changed across releases and omp moves old
+# ones forward, so the file is found by its session header instead
+# (`"type":"session"`, after a title record), which names the cwd it ran in,
+# and `--continue` takes only this directory's. It also passes over a session
+# another client started (its header names an `origin`) and one that is
+# empty: omp writes a header-only file for `/new` and before a first prompt is
+# answered, and `--continue` takes a session only once it has a title, a
+# reply, or a user message with text. The root is sessions/ under
+# PI_CODING_AGENT_DIR when that is set, else $XDG_DATA_HOME/omp/sessions when
+# that directory's omp/ exists, else ~/.omp/agent/sessions (omp 19.4.9).
+has_session() {
+	node -e '
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const cwd = process.cwd();
+const xdg = process.env.XDG_DATA_HOME ? path.join(process.env.XDG_DATA_HOME, "omp") : undefined;
+const root = process.env.PI_CODING_AGENT_DIR
+	? path.join(path.resolve(process.env.PI_CODING_AGENT_DIR), "sessions")
+	: xdg && fs.existsSync(xdg)
+		? path.join(xdg, "sessions")
+		: path.join(os.homedir(), ".omp", "agent", "sessions");
+const hasText = (content) =>
+	typeof content === "string"
+		? content.trim() !== ""
+		: Array.isArray(content) && content.some((part) => part && typeof part.text === "string" && part.text.trim() !== "");
+// Calls visit with each record of file in turn until visit returns a result.
+function scan(file, visit) {
+	const fd = fs.openSync(file, "r");
+	try {
+		const chunk = Buffer.alloc(1 << 20);
+		let rest = "";
+		for (;;) {
+			const n = fs.readSync(fd, chunk, 0, chunk.length, null);
+			const lines = (rest + chunk.subarray(0, n).toString("utf8")).split("\n");
+			rest = n === 0 ? "" : lines.pop();
+			for (const line of lines) {
+				let record;
+				try {
+					record = JSON.parse(line);
+				} catch {
+					continue;
+				}
+				const result = visit(record);
+				if (result !== undefined) return result;
+			}
+			if (n === 0) return undefined;
+		}
+	} finally {
+		fs.closeSync(fd);
+	}
+}
+// The title record comes before the header, so what the session holds is
+// noted as it goes and decided once the header has been read.
+function resumable(file) {
+	let header;
+	let held = false;
+	try {
+		return (
+			scan(file, (record) => {
+				if (record.type === "session" && header === undefined) {
+					header = record;
+					if (record.cwd !== cwd || record.origin !== undefined) return false;
+				}
+				if (record.type === "title" && typeof record.title === "string" && record.title.trim() !== "") held = true;
+				const message = record.type === "message" ? record.message : undefined;
+				if (message && (message.role === "assistant" || (message.role === "user" && hasText(message.content)))) held = true;
+				return header !== undefined && held ? true : undefined;
+			}) === true
+		);
+	} catch {
+		return false;
+	}
+}
+function list(dir) {
+	try {
+		return fs.readdirSync(dir, { withFileTypes: true });
+	} catch {
+		return [];
+	}
+}
+const found = list(root).some(
+	(bucket) =>
+		bucket.isDirectory() &&
+		list(path.join(root, bucket.name)).some(
+			(entry) => entry.isFile() && entry.name.endsWith(".jsonl") && resumable(path.join(root, bucket.name, entry.name)),
+		),
+);
+process.exit(found ? 0 : 1);
+'
+}
+
+resume=
 if [ "${1-}" = "--resume" ]; then
-	set -- --continue
-elif [ "$#" -gt 0 ]; then
+	shift
+	if has_session; then
+		resume=1
+		set -- --continue
+	fi
+fi
+if [ -z "$resume" ] && [ "$#" -gt 0 ]; then
 	# A prompt is one prompt, however many words the shell split it into: the
 	# command is typed, so `discobox run . fix the failing tests` arrives here
 	# as four arguments. Joining everything after the flags back together with

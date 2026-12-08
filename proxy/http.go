@@ -223,6 +223,9 @@ type upgradedResponseStream struct {
 	recording *inFlight
 	c2sBytes  atomic.Int64
 	s2cBytes  atomic.Int64
+	// finished is set once the stream's row is written: nothing the client
+	// sends after it is recorded, so nothing after it is sent.
+	finished atomic.Bool
 }
 
 // connectTunnel is the CONNECT a MITM'd request arrived through. goproxy
@@ -309,11 +312,13 @@ func (h *httpProxy) policy() *filter.Filter {
 
 func (h *httpProxy) setupMITM() {
 	tlsConfig := func(host string, _ *goproxy.ProxyCtx) (*tls.Config, error) {
-		// The leaf names the host the way policy does: a client asking for a
-		// fully qualified name (CONNECT host.:443) gets a leaf for host, since
-		// a dNSName SAN never carries the trailing dot (RFC 5280) and a strict
-		// verifier refuses one that does.
-		cert, err := h.certs.SignHost(hostscope.Normalize(host))
+		// The leaf names the host the client asked for (hostscope.Host),
+		// which it verifies the leaf against: a fully qualified name
+		// (CONNECT host.:443) gets a leaf for host, since a dNSName SAN never
+		// carries the trailing dot (RFC 5280) and a strict verifier refuses
+		// one that does, but an address is not read as policy reads it, since
+		// a NAT64 address is not equal to the IPv4 address it embeds (#2021).
+		cert, err := h.certs.SignHost(hostscope.Host(host))
 		if err != nil {
 			return nil, err
 		}
@@ -1591,6 +1596,15 @@ func (s *upgradedResponseStream) Write(p []byte) (int, error) {
 	//
 	// The s2c direction needs no such care: its bytes reach the client only
 	// after Read returns, which is after its own Add and record.
+	//
+	// Once the stream has finished, its session drops what it is handed and its
+	// row is written, so a write then is refused rather than sent unrecorded.
+	// That also ends the relay's client-to-origin copy, which goproxy leaves
+	// running when the other direction ends, while the client connection
+	// lingers (servedConn.linger).
+	if s.finished.Load() {
+		return 0, net.ErrClosed
+	}
 	s.c2sBytes.Add(int64(len(p)))
 	if s.stream != nil {
 		s.stream.RecordChunk(audit.StreamClientToServer, p)
@@ -1619,6 +1633,7 @@ func (s *upgradedResponseStream) Close() error {
 func (s *upgradedResponseStream) finish() {
 	s.finalizeOnce.Do(func() {
 		defer s.recording.done()
+		s.finished.Store(true)
 		if s.inspect != nil {
 			s.inspect.close()
 		}
@@ -2017,12 +2032,12 @@ func headerContainsToken(header http.Header, key, token string) bool {
 // recorded on it. A hijacked connection outlives net/http's Serve: goproxy
 // serves a MITM'd CONNECT's requests on a goroutine of its own, recording
 // each there, until it closes the connection; a passthrough tunnel is served
-// in the handler, which writes its close row after it has closed the
-// connection. So serveConn waits for both the handler to return and the
+// in the handler, which writes its close row once both its directions have
+// ended and closes the connection after. So serveConn waits for both the handler to return and the
 // connection to close. What is recorded when a body stream finishes is
 // counted apart, in recording.
 func (h *httpProxy) serveConn(ctx context.Context, conn *peekedConn, identity clientIdentity) {
-	served := &servedConn{Conn: conn, closed: make(chan struct{})}
+	served := &servedConn{peekedConn: conn, closed: make(chan struct{})}
 	// Bind the client identity to the connection's RemoteAddr for as long as
 	// the connection is open: MITM'd requests read it on goproxy's goroutine.
 	if conn.RemoteAddr() != nil {
@@ -2037,7 +2052,6 @@ func (h *httpProxy) serveConn(ctx context.Context, conn *peekedConn, identity cl
 		}()
 	}
 	listener := &singleConnListener{conn: served, done: make(chan struct{})}
-	var hijacked atomic.Bool
 	// net/http serves a connection's requests one at a time, so this counts
 	// at most one handler.
 	var handlers sync.WaitGroup
@@ -2052,7 +2066,7 @@ func (h *httpProxy) serveConn(ctx context.Context, conn *peekedConn, identity cl
 			// done with the connection once ServeHTTP returns but leaves it
 			// open. The relay's other direction may still be running; its
 			// row is the upgraded stream's, counted in recording.
-			if req.Method != http.MethodConnect && hijacked.Load() {
+			if req.Method != http.MethodConnect && served.hijacked.Load() {
 				_ = served.Close()
 			}
 		}),
@@ -2062,7 +2076,7 @@ func (h *httpProxy) serveConn(ctx context.Context, conn *peekedConn, identity cl
 		},
 		ConnState: func(_ net.Conn, state http.ConnState) {
 			if state == http.StateHijacked {
-				hijacked.Store(true)
+				served.hijacked.Store(true)
 				_ = listener.Close()
 				return
 			}
@@ -2077,7 +2091,7 @@ func (h *httpProxy) serveConn(ctx context.Context, conn *peekedConn, identity cl
 	defer h.untrack(server)
 	_ = server.Serve(listener)
 	_ = listener.Close()
-	if hijacked.Load() {
+	if served.hijacked.Load() {
 		handlers.Wait()
 		<-served.closed
 	}
@@ -2099,15 +2113,78 @@ func (h *httpProxy) clientIdentity(req *http.Request) clientIdentity {
 // goproxy. closed is closed once it is: on a hijacked connection, the signal
 // that goproxy is done with it.
 type servedConn struct {
-	net.Conn
-	closed chan struct{}
-	once   sync.Once
+	*peekedConn
+	// hijacked is set once net/http has handed the connection on: to a relayed
+	// upgrade, goproxy's MITM loop or a passthrough tunnel, each of which
+	// closes it through Close.
+	hijacked atomic.Bool
+	closed   chan struct{}
+	once     sync.Once
+	err      error
 }
 
+// Close closes the connection once. A hijacked one is closed the way net/http
+// closes its own, lingering (see linger); net/http closes one it still serves
+// itself, and lingers where it needs to.
 func (c *servedConn) Close() error {
-	err := c.Conn.Close()
-	c.once.Do(func() { close(c.closed) })
-	return err
+	c.once.Do(func() {
+		if c.hijacked.Load() {
+			c.linger(upgradeLinger)
+		}
+		c.err = c.peekedConn.Close()
+		close(c.closed)
+	})
+	return c.err
+}
+
+// CloseWrite half-closes the connection under the peek (a TLS close_notify,
+// a TCP FIN), which the peek's embedding would otherwise hide: a passthrough
+// tunnel ends its server-to-client direction with it while it still copies
+// the client to the server, so it must not close, and so linger, there. Every
+// connection the proxy accepts is a TLS one, which can; one that could not is
+// closed instead, as a tunnel would close it without this.
+func (c *servedConn) CloseWrite() error {
+	if writeCloser, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return writeCloser.CloseWrite()
+	}
+	return c.Close()
+}
+
+// upgradeLinger bounds how long a hijacked connection is read and discarded
+// once whatever took it over is done with it, before it is closed.
+const upgradeLinger = 2 * time.Second
+
+// linger readies the connection to be closed without resetting it: a socket
+// closed with input unread, or sent more after it closed, is reset, and
+// Windows drops what a reset connection had received and not yet read. A
+// relay that ends while the client still sends (a WebSocket message refused
+// from its header, the rest still on its way) would otherwise lose the close
+// frame it had just sent. So it half-closes, telling the client the proxy is
+// done (a TLS close_notify, a TCP FIN), then reads and discards what the
+// client still sends until it ends its side or bound passes.
+//
+// What it reads is discarded, and the relay's surviving direction (goproxy
+// leaves it running when the other ends) forwards nothing unrecorded
+// meanwhile: an upgraded stream refuses what the client sends once its row is
+// written (upgradedResponseStream.Write). It reads the connection under the
+// peek, since that direction may still be reading the client through the
+// peek's reader, which is not safe for concurrent use, while a TLS or TCP
+// connection's own Read is. A connection that cannot be half-closed is still
+// drained, so a client that has stopped sending is closed, not reset.
+//
+// The one deadline, set first, bounds the half-close as well as the reads: a
+// TLS connection's CloseWrite waits for a write in progress, and the relay's
+// other direction can be stuck writing to a client that has stopped reading.
+// TLS then gives its close_notify a write deadline of its own, 5s.
+func (c *servedConn) linger(bound time.Duration) {
+	conn := c.Conn // under the peek
+	if err := conn.SetDeadline(time.Now().Add(bound)); err != nil {
+		return
+	}
+	if writeCloser, ok := conn.(interface{ CloseWrite() error }); ok {
+		_ = writeCloser.CloseWrite()
+	}
+	_, _ = io.Copy(io.Discard, conn)
 }
 
 // inFlight counts work in progress and says when there is none. Unlike a

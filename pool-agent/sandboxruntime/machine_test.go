@@ -2038,6 +2038,17 @@ type fakeMachineAgent struct {
 	// it was told of (autostop/confirm, autostop/resumed).
 	confirms int
 	resumes  int
+	// calls is what it was told, in order: "runtime-config" for each
+	// delivery, and "resumed" or "woken" with the wakeAt its body named, if
+	// any ("woken 2026-…").
+	calls []string
+}
+
+// told is what the agent was told, in order (calls).
+func (a *fakeMachineAgent) told() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.calls)
 }
 
 // autostopCalls is how many power-downs the agent confirmed and how many
@@ -2090,6 +2101,7 @@ func (a *fakeMachineAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		a.mu.Lock()
 		a.delivered = append(a.delivered, doc.Revision)
+		a.calls = append(a.calls, "runtime-config")
 		a.mu.Unlock()
 		if err := json.NewEncoder(w).Encode(doc); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -2103,16 +2115,31 @@ func (a *fakeMachineAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.clears++
 		a.mu.Unlock()
 		_, _ = io.WriteString(w, `{"paths":[]}`)
-	case r.Method == http.MethodPost && (r.URL.Path == prefix+"/autostop/confirm" || r.URL.Path == prefix+"/autostop/resumed"):
+	case r.Method == http.MethodPost && (r.URL.Path == prefix+"/autostop/confirm" || r.URL.Path == prefix+"/autostop/resumed" || r.URL.Path == prefix+"/autostop/woken"):
 		if !a.authorized(r, sandboxconfig.AutostopConfirmScope) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
+		var body struct {
+			WakeAt *time.Time `json:"wakeAt"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(r.Body).Decode(&body)
+		}
+		route := path.Base(r.URL.Path)
+		call := route
+		if body.WakeAt != nil {
+			call += " " + body.WakeAt.UTC().Format(time.RFC3339)
+		}
 		a.mu.Lock()
-		if strings.HasSuffix(r.URL.Path, "/confirm") {
+		switch route {
+		case "confirm":
 			a.confirms++
-		} else {
+		case "resumed":
 			a.resumes++
+		}
+		if route != "confirm" {
+			a.calls = append(a.calls, call)
 		}
 		a.mu.Unlock()
 		_, _ = io.WriteString(w, `{}`)

@@ -96,7 +96,7 @@ func dialSerial(t *testing.T, dialer *bridge.Dialer) string {
 // presents the renewed certificate (#62, ADR 0126 §7).
 func TestForwarderPresentsARenewedCertificateWithoutRestart(t *testing.T) {
 	prepared := poolMaterial(t)
-	url := unixPool(t, prepared.Bundle)
+	url := unixPool(t, prepared.Bundle, echoPeer)
 	material := prepared.Clients["sandbox-1"]
 	forwarder, err := bridge.New(context.Background(), bridge.Config{Pool: dialConfig(material, url, poolServerName)})
 	if err != nil {
@@ -146,7 +146,7 @@ func TestForwarderPresentsARenewedCertificateWithoutRestart(t *testing.T) {
 // presents the new pair.
 func TestDialerKeepsItsPairWhileADeliveryIsHalfWay(t *testing.T) {
 	prepared := poolMaterial(t)
-	url := unixPool(t, prepared.Bundle)
+	url := unixPool(t, prepared.Bundle, echoPeer)
 	material := prepared.Clients["sandbox-1"]
 	dialer, err := bridge.NewDialer(dialConfig(material, url, poolServerName))
 	if err != nil {
@@ -171,7 +171,7 @@ func TestDialerKeepsItsPairWhileADeliveryIsHalfWay(t *testing.T) {
 // certificate was delivered over a good one or was what the bridge started on.
 func TestDialerNeverPresentsAnExpiredCertificate(t *testing.T) {
 	prepared := poolMaterial(t)
-	url := unixPool(t, prepared.Bundle)
+	url := unixPool(t, prepared.Bundle, echoPeer)
 	material := prepared.Clients["sandbox-1"]
 	expire := func() {
 		issueClient(t, prepared.Bundle, material, time.Now().Add(-48*time.Hour), time.Now().Add(-time.Hour))

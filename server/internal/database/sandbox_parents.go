@@ -7,8 +7,12 @@ import (
 
 // Add and backfill in one transaction. The column's presence is the migration
 // marker, so a crash can never leave a completed marker without its data.
+//
+// A table from before sandboxes recorded their creator has none to backfill
+// from, and is left for AutoMigrate to add both columns to.
 func addSandboxParents(db *gorm.DB) error {
-	if !db.Migrator().HasTable(&model.Sandbox{}) || db.Migrator().HasColumn(&model.Sandbox{}, "parent_sandbox_id") {
+	if !db.Migrator().HasTable(&model.Sandbox{}) || db.Migrator().HasColumn(&model.Sandbox{}, "parent_sandbox_id") ||
+		!db.Migrator().HasColumn(&model.Sandbox{}, "created_by_sandbox_id") {
 		return nil
 	}
 	return db.Transaction(func(tx *gorm.DB) error {

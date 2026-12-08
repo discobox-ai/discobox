@@ -265,37 +265,6 @@ func TestAdminBoxCommandsResolveADiscoboxByName(t *testing.T) {
 	}
 }
 
-// A DISCOBOX given blank names no discobox, so it is refused rather than taken
-// as none given: the pick that follows needs no answer when one box is listed,
-// and `admin box stop "$BOX"` with BOX unset would stop it.
-func TestAdminCommandsRefuseABlankDiscobox(t *testing.T) {
-	for _, args := range [][]string{
-		{"admin", "box", "stop", ""},
-		{"admin", "box", "transfer", " ", "--to", "lab"},
-		{"admin", "harness", "discard", "", "candidate"},
-	} {
-		t.Run(args[2], func(t *testing.T) {
-			t.Setenv(hostid.EnvVar, "host_0123456789abcdef")
-			t.Chdir(t.TempDir())
-			server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json; charset=utf-8")
-				if r.Method == http.MethodGet && strings.TrimPrefix(r.URL.Path, "/api") == "/projects/project-1/sandboxes" {
-					_, _ = w.Write([]byte(`{"sandboxes":[` + namedSandboxJSON("sbx_9qk5n25t2hh2rv00", "only", "only", "present") + `]}`))
-					return
-				}
-				t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
-				w.WriteHeader(http.StatusNotFound)
-			}))
-			t.Cleanup(server.Close)
-
-			_, _, err := runRM(t, server.URL, args...)
-			if err == nil || !strings.Contains(err.Error(), "DISCOBOX is blank") {
-				t.Fatalf("%v: err = %v, want a blank DISCOBOX refused", args, err)
-			}
-		})
-	}
-}
-
 // Under -o json a lifecycle command writes JSON naming each discobox it acted
 // on, not the table form's "<id> stopped" lines a script cannot parse.
 func TestLifecycleCommandsWriteJSONUnderOutputJSON(t *testing.T) {

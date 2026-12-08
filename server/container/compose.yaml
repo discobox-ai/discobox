@@ -1,0 +1,30 @@
+services:
+  server:
+    image: ${DISCOBOX_SERVER_IMAGE:?Set DISCOBOX_SERVER_IMAGE to a release image or a local build}
+    restart: unless-stopped
+    stop_grace_period: 60s
+    environment:
+      DATABASE_DRIVER: postgres
+      DATABASE_DSN: ${DATABASE_DSN:?Set DATABASE_DSN to the external PostgreSQL DSN}
+      DISCOBOX_ENCRYPTION_PROVIDER: gcpkms
+      DISCOBOX_ENCRYPTION_GCPKMS_KEY: ${DISCOBOX_ENCRYPTION_GCPKMS_KEY:?Set the fully qualified Cloud KMS key name}
+    ports:
+      - "${DISCOBOX_UDP_PORT:-18081}:18081/udp"
+    volumes:
+      - data:/var/lib/discobox
+      - cache:/var/cache/discobox
+      - type: bind
+        source: ${DISCOBOX_AUTHORIZED_IDS:?Set the absolute path to the authorized_ids file}
+        target: /var/lib/discobox/authorized_ids
+        read_only: true
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /run/discobox:uid=10001,gid=10001,mode=0700
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+
+volumes:
+  data:
+  cache:

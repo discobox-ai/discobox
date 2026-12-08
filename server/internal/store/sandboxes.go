@@ -25,6 +25,7 @@ type sandboxGetOptions struct {
 	generation *int64
 	primary    bool
 	skills     bool
+	forUpdate  bool
 	// bindingsDeleted is told, in DeleteSandbox's transaction, the bindings
 	// the delete took with it.
 	bindingsDeleted BindingsDeletedFunc
@@ -48,6 +49,11 @@ func WithSandboxSkills() SandboxGetOption {
 	return func(opts *sandboxGetOptions) { opts.skills = true }
 }
 
+// SandboxForUpdate locks the sandbox when read inside a write transaction.
+func SandboxForUpdate() SandboxGetOption {
+	return func(opts *sandboxGetOptions) { opts.primary, opts.forUpdate = true, true }
+}
+
 // OnBindingsDeleted has DeleteSandbox hand fn, in its transaction, the
 // bindings it deleted with the sandbox: its own, and those other discoboxes
 // were handed on under its delegate bindings, whose sentinels fn marks.
@@ -63,8 +69,8 @@ type SandboxOperationRef struct {
 	SandboxID string
 }
 
-// ListSandboxRefsNeedingReconcile returns refs of sandboxes whose generations
-// disagree. It is the reconcile engine's lost-mark backstop (ADR 0017 §1).
+// ListSandboxRefsNeedingReconcile is the lost-mark backstop for pending intent
+// and for deferred pin upgrades made due by a stop report.
 //
 // The generation comparison is the source of truth, so this needs no cutoff and
 // no notion of an operation being in flight. The query it replaces asked which
@@ -79,7 +85,8 @@ func (s *Store) ListSandboxRefsNeedingReconcile(ctx context.Context) ([]SandboxO
 	var rows []model.Sandbox
 	if err := read.Model(&model.Sandbox{}).
 		Select("project_id", "id").
-		Where("generation > observed_generation").
+		Where("generation > observed_generation OR (pin_refresh = ? AND desired_state = ? AND state = ? AND runtime_state = ? AND error_message IS NULL AND pending_harness_change IS NULL AND pending_harness_config_id IS NULL)",
+			model.SandboxPinsUpgradeDue, model.DesiredStatePresent, model.SandboxStateReady, model.SandboxRuntimeStateStopped).
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -426,6 +433,9 @@ func (s *Store) GetSandbox(ctx context.Context, projectID, sandboxID string, opt
 		Preload("Pool.ProviderInstance").
 		Preload("HarnessConfig", withBoundSecrets).
 		Where("project_id = ?", projectID)
+	if opts.forUpdate {
+		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
 	sandbox, err := firstByID[model.Sandbox](query, "id", sandboxID)
 	if err != nil {
 		return nil, err
@@ -555,7 +565,7 @@ const sandboxEventSeqColumn = "event_seq"
 var sandboxDeleteErrorColumns = []string{"delete_error", "delete_error_at"}
 
 // sandboxOmittedColumns is what UpdateSandbox never writes.
-var sandboxOmittedColumns = append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create")
+var sandboxOmittedColumns = append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create", "pin_refresh", "agent_probe_at", "agent_unreachable", "teardown_error", "teardown_error_generation")
 
 // RecordSandboxDeleteError records why an attempt to remove a sandbox being
 // deleted failed, and when (ADR 26-12-05-146 §1). It is outside the
@@ -721,7 +731,7 @@ func (s *Store) UpdateSandbox(ctx context.Context, sandbox *model.Sandbox, optio
 	})
 }
 
-// UpdateSandboxAgentStatus writes only the two agent-status columns, pushed
+// UpdateSandboxAgentStatus writes the agent payload or reachability observation, pushed
 // periodically by the hosting pool-agent (ADR 0030). It deliberately does not
 // go through UpdateSandbox/WithGeneration: this is telemetry, not part of the
 // desired/observed generation contract, so gating it on generation would make
@@ -736,31 +746,64 @@ func (s *Store) UpdateSandbox(ctx context.Context, sandbox *model.Sandbox, optio
 // moves last_active_at forward, so a late or re-delivered report cannot walk
 // real activity back.
 //
-// The program status in it is what a sandbox event reports of the program, so
-// the write is recorded like any other (ADR 26-10-29-316 §2): almost every
-// report leaves that as it was, and records nothing.
-func (s *Store) UpdateSandboxAgentStatus(ctx context.Context, projectID, sandboxID string, status model.RawJSON, observedAt time.Time, lastActiveAt *time.Time) error {
-	columns := map[string]any{
-		"agent_status":             status,
-		"agent_status_observed_at": observedAt,
+// The program status and the last out-of-memory kill in it are what a sandbox
+// event reports of them (ADR 26-12-01-242 §3), so the write is recorded like
+// any other (ADR 26-10-29-316 §2): almost every report leaves those as they
+// were, and records nothing.
+func (s *Store) UpdateSandboxAgentStatus(ctx context.Context, projectID, sandboxID string, status model.RawJSON, observedAt time.Time, lastActiveAt *time.Time, poolID string, probeAt time.Time, unreachable string) error {
+	columns := map[string]any{"agent_unreachable": nil}
+	if !probeAt.IsZero() {
+		columns["agent_probe_at"] = probeAt
 	}
-	if lastActiveAt != nil {
-		columns["last_active_at"] = gorm.Expr(
-			"CASE WHEN last_active_at IS NULL OR last_active_at < ? THEN ? ELSE last_active_at END",
-			*lastActiveAt, *lastActiveAt)
+	if unreachable != "" {
+		columns["agent_unreachable"] = unreachable
+	} else {
+		columns["agent_status"] = status
+		columns["agent_status_observed_at"] = observedAt
+		if lastActiveAt != nil {
+			columns["last_active_at"] = gorm.Expr(
+				"CASE WHEN last_active_at IS NULL OR last_active_at < ? THEN ? ELSE last_active_at END",
+				*lastActiveAt, *lastActiveAt)
+		}
 	}
 	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
-		result := tx.Model(&model.Sandbox{}).
-			Where("project_id = ? AND id = ?", projectID, sandboxID).
-			UpdateColumns(columns)
+		query := tx.Model(&model.Sandbox{}).Where("project_id = ? AND id = ?", projectID, sandboxID)
+		if poolID != "" {
+			query = query.Where("pool_id = ?", poolID)
+		}
+		if !probeAt.IsZero() {
+			query = query.Where("(agent_probe_at IS NULL OR agent_probe_at <= ?)", probeAt)
+		}
+		if unreachable != "" {
+			query = query.Where("runtime_state = ?", model.SandboxRuntimeStateRunning)
+		}
+		result := query.UpdateColumns(columns)
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected == 0 {
 			return ErrNotFound
 		}
-		txStore.sandboxStatusChanged(sandboxID)
+		if unreachable != "" {
+			txStore.sandboxChanged(sandboxID)
+		} else {
+			txStore.sandboxStatusChanged(sandboxID)
+		}
 		return nil
+	})
+}
+
+// RecordSandboxTeardownError records why the current archive or repair is
+// still pending. A newer generation already supersedes this report.
+func (s *Store) RecordSandboxTeardownError(ctx context.Context, sandbox *model.Sandbox, generation int64, message string) error {
+	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		result := tx.Model(&model.Sandbox{}).
+			Where("project_id = ? AND id = ? AND generation = ? AND observed_generation < ?", sandbox.ProjectID, sandbox.ID, generation, generation).
+			UpdateColumns(map[string]any{"teardown_error": message, "teardown_error_generation": generation})
+		if result.Error == nil && result.RowsAffected != 0 {
+			txStore.sandboxChanged(sandbox.ID)
+		}
+		return result.Error
 	})
 }
 
@@ -1005,6 +1048,25 @@ func (s *Store) sealSandboxForWrite(ctx context.Context, sandbox *model.Sandbox)
 	return &persisted, nil
 }
 
+// UpdateSandboxSecretState persists credential rotation from a power
+// instruction independently of the sandbox spec and generation.
+func (s *Store) UpdateSandboxSecretState(ctx context.Context, projectID, sandboxID string, state []byte) error {
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return err
+	}
+	ciphertext, err := s.keyring.SealForWrite(s.keyContext(ctx), encryption.SandboxSecretState(projectID, sandboxID), state)
+	if err != nil {
+		return fmt.Errorf("encrypt sandbox secret state: %w", err)
+	}
+	result := write.Model(&model.Sandbox{}).Where("project_id = ? AND id = ?", projectID, sandboxID).
+		UpdateColumn("secret_state", ciphertext)
+	if result.Error == nil && result.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return result.Error
+}
+
 // OpenSandboxSecretState decrypts a sandbox's secret state for consumers that
 // need to use it. It returns a copy and does not modify the model.
 func (s *Store) OpenSandboxSecretState(ctx context.Context, sandbox *model.Sandbox) ([]byte, error) {
@@ -1116,6 +1178,29 @@ func (s *Store) CompleteSandboxSuspendTx(ctx context.Context, tx *gorm.DB, proje
 	return result.RowsAffected > 0, nil
 }
 
+// MarkSandboxPinsStale is a metadata-only write. A digest sweep must not
+// disturb a newer generation, an already-due upgrade, or a box that woke up.
+func (s *Store) MarkSandboxPinsStale(ctx context.Context, sb *model.Sandbox) error {
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return err
+	}
+	return write.Model(&model.Sandbox{}).
+		Where("project_id = ? AND id = ? AND generation = ?", sb.ProjectID, sb.ID, sb.Generation).
+		Where("desired_state = ? AND state = ? AND runtime_state = ? AND generation = observed_generation AND pin_refresh = ''",
+			model.DesiredStatePresent, model.SandboxStateReady, model.SandboxRuntimeStateStopped).
+		UpdateColumn("pin_refresh", model.SandboxPinsStale).Error
+}
+
+// ClearSandboxPinRefresh is called under the sandbox row lock by admission.
+func (s *Store) ClearSandboxPinRefresh(ctx context.Context, projectID, id string) error {
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return err
+	}
+	return write.Model(&model.Sandbox{}).Where("project_id = ? AND id = ?", projectID, id).UpdateColumn("pin_refresh", "").Error
+}
+
 // RecordSandboxUpgradeProvenance is called by intent admission in its write
 // transaction. Whole-row writes never own these columns.
 func (s *Store) RecordSandboxUpgradeProvenance(ctx context.Context, projectID, id string, generation int64) error {
@@ -1123,7 +1208,7 @@ func (s *Store) RecordSandboxUpgradeProvenance(ctx context.Context, projectID, i
 	if err != nil {
 		return err
 	}
-	return write.WithContext(ctx).Model(&model.Sandbox{}).Where("project_id = ? AND id = ? AND generation = ?", projectID, id, generation).UpdateColumn("upgrade_generation", generation).Error
+	return write.WithContext(ctx).Model(&model.Sandbox{}).Where("project_id = ? AND id = ? AND generation = ?", projectID, id, generation).UpdateColumns(map[string]any{"upgrade_generation": generation, "pin_refresh": ""}).Error
 }
 
 // RecordSuccessfulSandboxCreate is monotonic and safe against stale row saves.

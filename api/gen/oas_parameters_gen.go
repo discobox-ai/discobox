@@ -18782,6 +18782,8 @@ func decodeReportPoolSandboxStatesParams(args [1]string, argsEscaped bool, r *ht
 type ReportSandboxAgentStatusParams struct {
 	// Pool ID.
 	PoolId string
+	// Pool clock when collection of the batch began.
+	XDiscoboxProbeAt OptDateTime `json:",omitempty,omitzero"`
 }
 
 func unpackReportSandboxAgentStatusParams(packed middleware.Parameters) (params ReportSandboxAgentStatusParams) {
@@ -18792,10 +18794,20 @@ func unpackReportSandboxAgentStatusParams(packed middleware.Parameters) (params 
 		}
 		params.PoolId = packed[key].(string)
 	}
+	{
+		key := middleware.ParameterKey{
+			Name: "X-Discobox-Probe-At",
+			In:   "header",
+		}
+		if v, ok := packed[key]; ok {
+			params.XDiscoboxProbeAt = v.(OptDateTime)
+		}
+	}
 	return params
 }
 
 func decodeReportSandboxAgentStatusParams(args [1]string, argsEscaped bool, r *http.Request) (params ReportSandboxAgentStatusParams, _ error) {
+	h := uri.NewHeaderDecoder(r.Header)
 	// Decode path: poolId.
 	if err := func() error {
 		param := args[0]
@@ -18838,6 +18850,45 @@ func decodeReportSandboxAgentStatusParams(args [1]string, argsEscaped bool, r *h
 		return params, &ogenerrors.DecodeParamError{
 			Name: "poolId",
 			In:   "path",
+			Err:  err,
+		}
+	}
+	// Decode header: X-Discobox-Probe-At.
+	if err := func() error {
+		cfg := uri.HeaderParameterDecodingConfig{
+			Name:    "X-Discobox-Probe-At",
+			Explode: false,
+		}
+		if err := h.HasParam(cfg); err == nil {
+			if err := h.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotXDiscoboxProbeAtVal time.Time
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToDateTime(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotXDiscoboxProbeAtVal = c
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.XDiscoboxProbeAt.SetTo(paramsDotXDiscoboxProbeAtVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "X-Discobox-Probe-At",
+			In:   "header",
 			Err:  err,
 		}
 	}

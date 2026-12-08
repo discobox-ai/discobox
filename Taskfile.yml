@@ -46,7 +46,7 @@ vars:
     sh: |
       owner="${GITHUB_REPOSITORY_OWNER:-}"
       if [ -z "$owner" ]; then
-        url="$(git remote get-url origin 2>/dev/null)"
+        url="$(git remote get-url origin 2>/dev/null || true)"
         case "$url" in
           git@github.com:*) path="${url#git@github.com:}" ;;
           https://github.com/*) path="${url#https://github.com/}" ;;
@@ -61,7 +61,7 @@ vars:
     sh: |
       repo="${GITHUB_REPOSITORY:-}"
       if [ -z "$repo" ]; then
-        url="$(git remote get-url origin 2>/dev/null)"
+        url="$(git remote get-url origin 2>/dev/null || true)"
         case "$url" in
           git@github.com:*) repo="${url#git@github.com:}" ;;
           https://github.com/*) repo="${url#https://github.com/}" ;;
@@ -404,6 +404,54 @@ tasks:
     cmds:
       - docker build -f server/providers/dockerworker/sandbox-image/Dockerfile -t {{.BASE_IMAGE}} server/providers/dockerworker/sandbox-image
 
+  build:server-image:
+    desc: Build the control-plane server container for this host
+    vars:
+      SERVER_IMAGE: '{{.SERVER_IMAGE | default "discobox-server:local"}}'
+    cmds:
+      # REGISTRY is empty when origin is not on GitHub. Passing it empty would
+      # replace the Dockerfile's default registry and drop every runtime pin.
+      - docker build -f server/Dockerfile -t {{.SERVER_IMAGE}} --build-arg DISCOBOX_VERSION={{.TAG}}{{if .REGISTRY}} --build-arg DISCOBOX_REGISTRY={{.REGISTRY}}{{end}} .
+
+  test:server-container:
+    desc: Smoke-test the server image with disposable PostgreSQL and direct iroh UDP
+    vars:
+      SERVER_IMAGE: '{{.SERVER_IMAGE | default "discobox-server:container-test"}}'
+    cmds:
+      - task: build:server-image
+        vars: { SERVER_IMAGE: '{{.SERVER_IMAGE}}', TAG: v0.0.0-container-test }
+      - task: test:server-container:run
+        vars: { SERVER_IMAGE: '{{.SERVER_IMAGE}}', SERVER_VERSION: v0.0.0-container-test }
+
+  test:server-container:run:
+    desc: Test an already-built server image (SERVER_IMAGE=)
+    requires:
+      vars: [SERVER_IMAGE]
+    cmds:
+      # Set on the command, not in env:, because a value the caller already
+      # exports would win over env: and the wrong image would be tested. The
+      # database and KMS settings are passed the same way: Task does not
+      # export a variable given on its command line, and the test reads the
+      # environment. Silent, because the DSN can carry a password.
+      - cmd: >-
+          DISCOBOX_TEST_SERVER_IMAGE={{.SERVER_IMAGE | shellQuote}}
+          DISCOBOX_TEST_SERVER_VERSION={{.SERVER_VERSION | default "" | shellQuote}}
+          DISCOBOX_TEST_POSTGRES_DSN={{.DISCOBOX_TEST_POSTGRES_DSN | default "" | shellQuote}}
+          DISCOBOX_TEST_GCPKMS_KEY={{.DISCOBOX_TEST_GCPKMS_KEY | default "" | shellQuote}}
+          DISCOBOX_TEST_ADC_FILE={{.DISCOBOX_TEST_ADC_FILE | default "" | shellQuote}}
+          DISCOBOX_TEST_CLIENT={{.DISCOBOX_TEST_CLIENT | default "" | shellQuote}}
+          go test -count=1 -v -timeout=10m ./server/internal/containertest
+        silent: true
+
+  test:server-container:kms:
+    desc: Smoke-test with a dedicated empty external PostgreSQL database and real GCP KMS (the DSN must reach the database from this host and from a container alike)
+    requires:
+      vars: [DISCOBOX_TEST_POSTGRES_DSN, DISCOBOX_TEST_GCPKMS_KEY]
+    cmds:
+      # test:server-container:run hands both to the test, whether they were
+      # exported or given on Task's command line.
+      - task: test:server-container
+
   build:pool-agent-bundle:
     desc: Build the pool bundle, the pool-agent and pool-builder features FROM scratch
     vars:
@@ -565,6 +613,8 @@ tasks:
       vars: [MANIFEST]
     env:
       DISCOBOX_RELEASE_MANIFEST: '{{.MANIFEST}}'
+      # Older released pool agents reject the profiling field in their bootstrap.
+      DISCOBOX_DEFAULT_POOL_PROFILING: '{{.DISCOBOX_DEFAULT_POOL_PROFILING | default "false"}}'
     cmds:
       # A subprocess carries this task's environment into the development loop.
       - go tool task dev:server
@@ -1036,6 +1086,7 @@ tasks:
         # context so they can carry their common exporter implementation.
         for entry in \
           server/providers/dockerworker/sandbox-image/Dockerfile:server/providers/dockerworker/sandbox-image \
+          server/Dockerfile:. \
           pool-agent/Dockerfile:. \
           sandbox-agent/Dockerfile:. \
           vm-image/Dockerfile:. \
@@ -1125,7 +1176,7 @@ tasks:
       - |
         set -eu
         missing=""
-        for entry in pool-agent/Dockerfile:build:pool-agent sandbox-agent/Dockerfile:sandbox-agent-builder:sandbox-agent sandbox-agent/Dockerfile:sandbox-agent-builder:access sandbox-agent/Dockerfile:discobox-cli-builder:cli; do
+        for entry in server/Dockerfile:build:server pool-agent/Dockerfile:build:pool-agent sandbox-agent/Dockerfile:sandbox-agent-builder:sandbox-agent sandbox-agent/Dockerfile:sandbox-agent-builder:access sandbox-agent/Dockerfile:discobox-cli-builder:cli; do
           dockerfile="${entry%%:*}"
           module="${entry##*:}"
           stage="${entry#*:}"
@@ -1135,7 +1186,7 @@ tasks:
           # build context, and counting it hid a missing COPY.
           copied="$(awk -v stage="$stage" '
             /^FROM / { current = ""; for (i = 2; i < NF; i++) if (toupper($i) == "AS") current = $(i + 1) }
-            /^COPY [a-z]/ && current == stage { split($2, parts, "/"); print (parts[1] == "pkg" ? parts[1] "/" parts[2] : parts[1]) }' "$dockerfile" | sort -u)"
+            /^COPY [a-z]/ && current == stage { split($2, parts, "/"); print (parts[1] == "pkg" && parts[2] != "" ? parts[1] "/" parts[2] : parts[1]) }' "$dockerfile" | sort -u)"
           if [ -z "$copied" ]; then
             missing="$missing$dockerfile: no stage named $stage copies anything; the stage that builds $module was renamed
         "
@@ -1144,7 +1195,7 @@ tasks:
           for dep in $(cd "$module" && go list -deps ./... |
                          sed -n 's|^github.com/discobox-ai/discobox/||p' |
                          awk -F/ '{ print ($1 == "pkg" ? $1 "/" $2 : $1) }' | sort -u); do
-            if ! printf '%s\n' "$copied" | grep -qx "$dep"; then
+            if ! printf '%s\n' "$copied" | grep -qxE "${dep}|${dep%%/*}"; then
               missing="$missing$dockerfile: $module imports $dep, which nothing copies into the build context
         "
             fi
@@ -1447,37 +1498,32 @@ tasks:
       - task: release:binary
         vars: { TARGET_OS: darwin, TARGET_ARCH: arm64 }
 
-  release:binary:
-    desc: Build one platform's release binaries — the CLI and the server it stages (TARGET_OS=, TARGET_ARCH=)
+  release:server:
+    desc: Build a release server (also used by the server container)
     requires:
       vars: [TARGET_OS, TARGET_ARCH]
-    deps:
-      # The server embeds the guest relay, and the Linux CLI the clipboard
-      # helper.
-      - build:cp-relay
-      - build:clipwatch
+    deps: [build:cp-relay]
     vars:
       # The tag the agent images are pinned to, resolved the way release:image
       # and release:publish resolve theirs.
-      PIN_TAG:
+      PIN_TAG: &release-pin_tag
         sh: |
           tag="{{.TAG}}"
           case "$tag" in
             v*) printf %s "$tag" ;;
             *) printf %s "" ;;
           esac
-      EXT: '{{if eq .TARGET_OS "windows"}}.exe{{end}}'
-      OUT: build/release/bin/discobox-{{.TARGET_OS}}-{{.TARGET_ARCH}}{{.EXT}}
+      EXT: &release-ext '{{if eq .TARGET_OS "windows"}}.exe{{end}}'
       # The server is published as its own asset and staged by the CLI on the
       # machine that needs one (ADR 0099). SERVER_NAME is what it is called once
       # staged, which is also what a sibling next to the CLI has to be called;
       # SERVER_OUT is the published asset, whose name says which platform it is
       # for.
-      SERVER_NAME: discobox-server{{.EXT}}
-      SERVER_OUT: build/release/bin/discobox-server-{{.TARGET_OS}}-{{.TARGET_ARCH}}{{.EXT}}
+      SERVER_NAME: &release-server_name discobox-server{{.EXT}}
+      SERVER_OUT: &release-server_out build/release/bin/discobox-server-{{.TARGET_OS}}-{{.TARGET_ARCH}}{{.EXT}}
       # cgo only where the platform's hypervisor bindings need it: Code-Hex/vz
       # on darwin. Everywhere else a static binary is the better artifact.
-      CGO: '{{if eq .TARGET_OS "darwin"}}1{{else}}0{{end}}'
+      CGO: &release-cgo '{{if eq .TARGET_OS "darwin"}}1{{else}}0{{end}}'
       # Every image this release publishes is pinned to the release's own tag:
       # the two agent images, and the registry and tag the built-in harness
       # images resolve through. They reach the server's link and not the
@@ -1497,7 +1543,7 @@ tasks:
       # on every push to prove they still build, with no tag in sight, and an
       # empty PIN_TAG would bake "discobox-sandbox-base:" — a reference no daemon
       # can pull — into a binary that otherwise looks fine.
-      SERVER_LDFLAGS: >-
+      SERVER_LDFLAGS: &release-server_ldflags >-
         {{if and .PIN_TAG .REGISTRY}}-X github.com/discobox-ai/discobox/server/providers/dockerworker.DefaultSandboxBaseImage={{.REGISTRY}}/discobox-sandbox-base:{{.PIN_TAG}}
         -X github.com/discobox-ai/discobox/server/providers/dockerworker.DefaultPoolAgentBundle={{.REGISTRY}}/discobox-pool-agent-bundle:{{.PIN_TAG}}
         -X github.com/discobox-ai/discobox/harness.BundleRegistry={{.REGISTRY}}
@@ -1515,18 +1561,12 @@ tasks:
       # dlopen, dlsym, malloc, abort and pthread_* resolve against any libc.
       # It does mean glibc — a musl system has no loader at this path, and one
       # that dlopens cannot be static instead (ADR 0067 §2's embedded cdylib).
-      INTERP: '{{if eq .TARGET_OS "linux"}}{{if eq .TARGET_ARCH "amd64"}}/lib64/ld-linux-x86-64.so.2{{else}}/lib/ld-linux-aarch64.so.1{{end}}{{end}}'
-      # Both binaries carry the release version: the CLI prints it, the server
-      # answers it on /healthz, and the CLI compares the two to decide whether
-      # the running server is older than the one it would start.
-      LDFLAGS: -s -w {{if .INTERP}}-I {{.INTERP}}{{end}} {{if .PIN_TAG}}-X github.com/discobox-ai/discobox/pkg/version.Version={{.PIN_TAG}}{{end}}
-      # A release build autolaunches a server; a development build never does
-      # (cli/internal/cli/server_autolaunch_test.go).
-      CLI_LDFLAGS: -X github.com/discobox-ai/discobox/cli/internal/cli.serverAutoLaunch=true
-      # The Windows version resource each binary links, as Go finds one: a .syso
+      INTERP: &release-interp '{{if eq .TARGET_OS "linux"}}{{if eq .TARGET_ARCH "amd64"}}/lib64/ld-linux-x86-64.so.2{{else}}/lib/ld-linux-aarch64.so.1{{end}}{{end}}'
+      # The release version, which the server answers on /healthz.
+      LDFLAGS: &release-ldflags -s -w {{if .INTERP}}-I {{.INTERP}}{{end}} {{if .PIN_TAG}}-X github.com/discobox-ai/discobox/pkg/version.Version={{.PIN_TAG}}{{end}}
+      # The Windows version resource the server links, as Go finds one: a .syso
       # in the main package's directory, named for the architecture it is for.
       SERVER_SYSO: server/{{.SERVER_MAIN}}/zz_version_windows_{{.TARGET_ARCH}}.syso
-      CLI_SYSO: cli/{{.CLI_MAIN}}/zz_version_windows_{{.TARGET_ARCH}}.syso
     cmds:
       - mkdir -p build/release/bin
       # The -X that stamps version.Version is invisible to Windows, which reads
@@ -1534,21 +1574,13 @@ tasks:
       # Get-Command and Explorer report 0.0.0.0. Written into the source tree
       # because that is the only place go build looks, and removed however the
       # build ends so a later build for another target never links a stale one.
-      - defer: rm -f "{{.SERVER_SYSO}}" "{{.CLI_SYSO}}"
+      - defer: rm -f "{{.SERVER_SYSO}}"
       - cmd: >-
           go run ./internal/cmd/discobox-winres write
           -version "{{.PIN_TAG}}" -arch {{.TARGET_ARCH}}
           -name "{{.SERVER_NAME}}" -description "Discobox server"
           -out "{{.SERVER_SYSO}}"
         if: '[ "{{.TARGET_OS}}" = windows ]'
-      - cmd: >-
-          go run ./internal/cmd/discobox-winres write
-          -version "{{.PIN_TAG}}" -arch {{.TARGET_ARCH}}
-          -name discobox.exe -description "Discobox CLI"
-          -out "{{.CLI_SYSO}}"
-        if: '[ "{{.TARGET_OS}}" = windows ]'
-      # The server first: the CLI is linked against its digest, so it cannot be
-      # built until the file it describes is final.
       - >-
         cd server &&
         GOOS={{.TARGET_OS}} GOARCH={{.TARGET_ARCH}} CGO_ENABLED={{.CGO}}
@@ -1559,6 +1591,49 @@ tasks:
       # binary that needs the Virtualization entitlement (ADR 0099).
       - task: sign
         vars: { SIGN_BINARY: '{{.SERVER_OUT}}' }
+
+  release:binary:
+    desc: Build one platform's release binaries — the CLI and the server it stages (TARGET_OS=, TARGET_ARCH=)
+    requires:
+      vars: [TARGET_OS, TARGET_ARCH]
+    deps:
+      # The Linux CLI embeds the clipboard helper.
+      - build:clipwatch
+    vars:
+      PIN_TAG: *release-pin_tag
+      EXT: *release-ext
+      SERVER_NAME: *release-server_name
+      SERVER_OUT: *release-server_out
+      CGO: *release-cgo
+      SERVER_LDFLAGS: *release-server_ldflags
+      INTERP: *release-interp
+      # Both binaries carry the release version: the CLI prints it, the server
+      # answers it on /healthz, and the CLI compares the two to decide whether
+      # the running server is older than the one it would start.
+      LDFLAGS: *release-ldflags
+      OUT: build/release/bin/discobox-{{.TARGET_OS}}-{{.TARGET_ARCH}}{{.EXT}}
+      # A release build autolaunches a server; a development build never does
+      # (cli/internal/cli/server_autolaunch_test.go).
+      CLI_LDFLAGS: -X github.com/discobox-ai/discobox/cli/internal/cli.serverAutoLaunch=true
+      # The CLI's Windows version resource, as release:server writes the
+      # server's: a .syso in the main package's directory, named for the
+      # architecture it is for.
+      CLI_SYSO: cli/{{.CLI_MAIN}}/zz_version_windows_{{.TARGET_ARCH}}.syso
+    cmds:
+      # The server first: the CLI is linked against its digest, so it cannot be
+      # built until the file it describes is final.
+      - task: release:server
+        vars: { TARGET_OS: '{{.TARGET_OS}}', TARGET_ARCH: '{{.TARGET_ARCH}}' }
+      # Without it Get-Command and Explorer report the CLI as 0.0.0.0 (see
+      # release:server). Removed however the build ends so a later build for
+      # another target never links a stale one.
+      - defer: rm -f "{{.CLI_SYSO}}"
+      - cmd: >-
+          go run ./internal/cmd/discobox-winres write
+          -version "{{.PIN_TAG}}" -arch {{.TARGET_ARCH}}
+          -name discobox.exe -description "Discobox CLI"
+          -out "{{.CLI_SYSO}}"
+        if: '[ "{{.TARGET_OS}}" = windows ]'
       # The manifest is generated here rather than in a var because it is a
       # digest of a file this target has only just written, and Task evaluates
       # vars before the first command runs.
@@ -2283,8 +2358,13 @@ tasks:
       - scripts/brew-formula.sh {{with .BREW_CHANNEL}}--{{.}} {{end}}"{{.TAG}}" "{{if .RELEASE_REPO}}{{.PUBLISH_REPO}}{{end}}" "{{.BREW_OUT}}"
 
   release:images:
-    desc: Build and push the multi-arch sandbox base image, the pool, agent and platform bundles, and the harness bundles for RELEASE_TAG
+    desc: Build and push the multi-arch server, sandbox base image, the pool, agent and platform bundles, and the harness bundles for RELEASE_TAG
     cmds:
+      - task: release:image
+        vars:
+          IMAGE: server
+          DOCKERFILE: server/Dockerfile
+          BUILD_ARGS: '--build-arg DISCOBOX_VERSION={{.TAG}} --build-arg DISCOBOX_REGISTRY={{.REGISTRY}}'
       # Every sandbox container and every Docker pool's runs it; the server
       # names it as dockerworker.DefaultSandboxBaseImage (ADR 26-10-16-423 §10,
       # ADR 26-10-24-953 §2).

@@ -231,7 +231,8 @@ public half unsealed, for `GET /ssh`; the PKCS#8 PEM private half sealed with
 `encryption.SSHHostKey` in the `server` scope, or unsealed on a server with no
 `encryption.provider`, and sealed again on the first start that has one. A
 sealed key with no provider to open it fails startup; nothing is generated in
-its place.
+its place. The server’s iroh identity is also kept sealed in the database
+(see [The Server’s Own Peer ID](../../DESIGN.md#the-servers-own-peer-id)).
 
 - **Created once, never regenerated.** No row means a new key; a create that
   conflicts with another process's row uses that row (first writer wins, as
@@ -245,7 +246,10 @@ its place.
   interrupted in between finds the same key in both and finishes. A file
   holding another key than the row's refuses startup, naming both
   fingerprints, because the data directory and the database are then not one
-  server's. A file that is not an ed25519 key refuses startup too.
+  server's. A file that is not an ed25519 key refuses startup too. A file
+  holding the row's key that cannot be removed (bind-mounted read-only) is
+  logged as an error on every start and does not stop the server; the iroh
+  endpoint key's import does the same.
 - **Read before the router exists.** `internal/server`'s `NewApp` reads it
   after `PrepareEncryption` and the issuer key's reseal, and before it builds
   the router, through the write handle, which sees every committed write even

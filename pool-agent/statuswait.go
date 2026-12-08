@@ -94,6 +94,8 @@ func (p *sandboxAgentStatusPoller) waitOn(ctx context.Context, running []string,
 	for sandboxID := range p.waiters {
 		if _, changed := p.stateChangedAt[sandboxID]; !keep[sandboxID] && !changed {
 			p.stopWaiterLocked(sandboxID)
+			delete(p.failures, sandboxID)
+			p.clearIdleEvidence(sandboxID)
 		}
 	}
 }
@@ -114,11 +116,19 @@ func (p *sandboxAgentStatusPoller) sandboxStateChanged(ctx context.Context, sand
 	}
 	p.stateChanges++
 	p.stateChangedAt[sandboxID] = p.stateChanges
+	delete(p.failures, sandboxID)
+	p.clearIdleEvidence(sandboxID)
 	if state == sandboxruntime.StateRunning {
 		p.startWaiterLocked(ctx, sandboxID)
 		return
 	}
 	p.stopWaiterLocked(sandboxID)
+}
+
+func (p *sandboxAgentStatusPoller) clearIdleEvidence(sandboxID string) {
+	if p.runtime != nil {
+		p.runtime.ObserveAgentReachability(sandboxID, time.Now(), false, false, false)
+	}
 }
 
 // stateChangesSoFar is how many starts and stops the runtime has reported, for

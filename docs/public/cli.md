@@ -3025,16 +3025,13 @@ before they are purged. Deleting a discobox archives it, so this is how long a
 deleted discobox can still be restored with "discobox admin box unarchive".
 Zero restores the server default.
 
---sandbox-upgrade-policy decides whether this project's *stopped* and *errored*
-discoboxes follow their harness bundle. Under "automatic" (the default), a new
-harness bundle rebuilds them where they rest, so the next start is already on it;
-an errored one is retried on the new bundle, and its error is cleared unless the
-retry fails again. A running discobox is never touched, and nothing is ever
-started. "manual" holds every
-discobox on the image it was built with, and "discobox admin box upgrade" is
-then the only way one moves. Rebuilding a discobox keeps its volumes, sources
-and history, but discards whatever was written to its container filesystem
-outside them -- which is the reason to hold one back.
+--sandbox-upgrade-policy decides whether stopped and errored discoboxes follow
+new bundles. Under "automatic" (the default), a stopped discobox upgrades when
+explicitly started. Traffic can wake it on its existing bundles, with the
+upgrade due at its next observed stop. An errored discobox is retried when a
+bundle changes. Use "manual" to opt out of automatic upgrades. A rebuild keeps
+volumes, sources and history, and discards changes to the container filesystem
+outside the volumes.
 
 --harness-changes-explained=false shows the console's explanation of saving a
 discobox's harness changes again: it is otherwise shown once, the first time the
@@ -4859,7 +4856,8 @@ Examples:
 ~~~~text
 Print a line each time a discobox in the project is created, archived or
 deleted, powers up or down, is renamed, or the program in it starts or stops
-working, finishes, or is blocked on a person.
+working, finishes, or is blocked on a person, or the kernel kills a process
+in it for want of memory.
 
 Each line names the discobox as "discobox ls" does, without what its program
 says it is doing, then gives its ID. A discobox nobody named is called by its
@@ -4880,6 +4878,10 @@ upstream refused are shown on it, and harness-changes that it offers a
 harness change to save. Each is left out when there is none. A script that
 remembers the request IDs, refusals and candidate it has seen (-o json) can
 tell a new one from one it was told about before.
+
+A discobox in which the kernel has killed a process for want of memory says
+how many it has killed since it started, oom-kills=, and the last one's name,
+quoted, oom-killed=, whether it is running or not.
 
 It begins with each discobox's state now, then follows. A dropped connection is
 resumed where it left off: no event is printed twice and none is skipped. When
@@ -5016,6 +5018,16 @@ timeout while waiting on a person, which answering its request starts again.
 A plain "stopped" was stopped by a person or went down another way, such
 as a crash. One stopped by a restart of its pool's VM says when and why in
 ERROR until it runs again.
+
+AGENT is what the program in a running discobox's primary terminal last said
+it was doing. Once that terminal has ended it says how: "exited", "failed" or
+"lost", or "oom-killed" when the kernel killed it for want of memory.
+
+ERROR is the discobox's error, or its features' provisioning. Without
+either, it says the last process the kernel killed in it for want of memory
+since it started: its name, the terminal it was in, and whether the memory
+that ran out was the discobox's own (discobox run --memory) or what it shares
+with other discoboxes.
 
 A discobox is idle while nothing is using it: its screen not changing, no
 client attached, and no keepalive lease taken inside it ("discobox-power

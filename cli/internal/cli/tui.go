@@ -1104,8 +1104,8 @@ func toTUISandbox(sb apimodel.Sandbox, hostID string) tui.Sandbox {
 		}
 		row.RepositoryKey = sourceref.GitHubKey(row.Repository)
 		if checkout, ok := source.Checkout.Get(); ok {
-			row.Branch = strings.TrimSpace(checkout.RefName.Or(""))
-			row.Commit = shortCommit(strings.TrimSpace(checkout.Commit.Or("")))
+			row.Branch = terminalSafe(strings.TrimSpace(checkout.RefName.Or("")))
+			row.Commit = shortCommit(terminalSafe(strings.TrimSpace(checkout.Commit.Or(""))))
 		}
 		// A snapshot ref is the record of uncommitted work carried in at create,
 		// which is exactly what the starred commit on the row means.
@@ -1124,6 +1124,13 @@ func toTUISandbox(sb apimodel.Sandbox, hostID string) tui.Sandbox {
 		row.Agent = agent
 	}
 	row.Provisioning, row.ProvisionFailed = sandboxProvisioning(sb)
+	// A running box's last out-of-memory kill is drawn as its warning, when
+	// the ERROR column would say it (ADR 26-12-01-242 §4). A stopped box's is
+	// not: its row says why it is down, and a box that cannot start is
+	// offered what it needs, not an old kill as the reason.
+	if text, oomKill := sandboxErrorColumn(sb); oomKill && sb.Runtime.RuntimeState.Or("") == apiclientgen.SandboxRuntimeRuntimeStateRunning {
+		row.Message = text
+	}
 	if status, ok := sb.Runtime.AgentStatus.Get(); ok {
 		var candidate string
 		if json.Unmarshal(status["harnessConfigCandidate"], &candidate) == nil {
@@ -1165,6 +1172,8 @@ func toTUIState(state string) tui.State {
 	switch state {
 	case "running":
 		return tui.StateRunning
+	case "degraded":
+		return tui.StateDegraded
 	case "starting":
 		return tui.StateStarting
 	case "stopping":

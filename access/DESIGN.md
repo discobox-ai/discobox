@@ -79,7 +79,11 @@ Rules the shape depends on:
   invocation could not be parsed (bad flags, a missing name, variable or
   host, an unreadable `--json` body, a policy file that is too large, not one
   JSON object, or repeats a key), `3` a wait that ended with the request
-  still pending (resume it on the same ID). A `--wait` that settles with any
+  still pending (resume it on the same ID), `4` a wait that ended with the
+  request granted and still delivering past `--delivery-timeout`
+  ([ADR 26-12-04-514](../docs/adr/26-12-04-514-a-grant-is-reported-once-the-box-can-use-it.md) §4):
+  a person said yes and delivery is stuck, which is neither an answer still
+  to come nor approval to go on. A `--wait` that settles with any
   part *denied* exits non-zero, and so does one that runs out: the call
   completed, but the answer was no or not yet, and a shell-driven agent
   reads a zero as having what it asked for. A part that was granted is
@@ -94,7 +98,15 @@ Rules the shape depends on:
 ## Approval waiting
 
 `request --wait`, `trust --wait`, and `wait` keep polling until the request
-settles or the wait context ends. They emit a pending notice before polling,
+settles or the wait context ends. A credential request settles as `granted`
+only once what was granted is usable here; between a person's yes and that
+it reads `delivering`, which is not settled, and the wait goes on through it
+for at most `--delivery-timeout` (`deliveryTimeoutSeconds`, default
+`agentcreds.DefaultDeliveryTimeout`, two minutes) after it first reads so.
+Past that it prints the request as it stands, says on stderr what delivery
+waits on and how to wait again, and exits 4. `list` shows a credential still
+being delivered as `PENDING DELIVERY` with what it waits on; `env` never
+prints one, since the service leaves it out. The wait commands emit a pending notice before polling,
 also in JSON mode: a `progress` envelope on stderr carries the request kind,
 ID, whether this process is waiting, and instructions to keep monitoring the
 execution across tool yields. stdout remains a single result. A request made

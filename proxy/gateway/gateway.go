@@ -94,8 +94,8 @@ func (r Route) HeaderNames() []string {
 // left as given for Validate to refuse.
 func Normalize(r Route) Route {
 	r.Name = strings.TrimSpace(r.Name)
-	r.Match = normalizeURL(r.Match)
-	r.Target = normalizeURL(r.Target)
+	r.Match = normalizeURL(r.Match, hostscope.Normalize)
+	r.Target = normalizeURL(r.Target, hostscope.Host)
 	var remove []string
 	for _, name := range r.RequestHeaders.Remove {
 		remove = append(remove, http.CanonicalHeaderKey(strings.TrimSpace(name)))
@@ -120,9 +120,9 @@ func normalizeHeaders(in []Header) []Header {
 	return out
 }
 
-func normalizeURL(raw string) string {
+func normalizeURL(raw string, readHost func(string) string) string {
 	raw = strings.TrimSpace(raw)
-	parsed, err := parseOrigin(raw)
+	parsed, err := parseOrigin(raw, readHost)
 	if err != nil {
 		return raw
 	}
@@ -156,10 +156,10 @@ func (r Route) Validate() error {
 	if err := ValidateName(r.Name); err != nil {
 		return err
 	}
-	if _, err := parseOrigin(r.Match); err != nil {
+	if _, err := parseOrigin(r.Match, hostscope.Normalize); err != nil {
 		return fmt.Errorf("gateway %s: match: %w", r.Name, err)
 	}
-	if _, err := parseOrigin(r.Target); err != nil {
+	if _, err := parseOrigin(r.Target, hostscope.Host); err != nil {
 		return fmt.Errorf("gateway %s: target: %w", r.Name, err)
 	}
 	for _, name := range r.RequestHeaders.Remove {
@@ -221,7 +221,12 @@ type origin struct {
 
 func (o origin) String() string { return o.scheme + "://" + o.host + o.path }
 
-func parseOrigin(raw string) (origin, error) {
+// parseOrigin reads raw's host with readHost: a Match as policy reads a
+// request's host (hostscope.Normalize), so every spelling of the matched
+// host is matched, and a Target as it is written (hostscope.Host), so the
+// request is sent where it was configured to go. A NAT64 target is reachable
+// only as written, on the IPv6-only network it exists for (#2021).
+func parseOrigin(raw string, readHost func(string) string) (origin, error) {
 	parsed, err := url.Parse(raw)
 	if err != nil {
 		return origin{}, fmt.Errorf("%q is not a URL", raw)
@@ -249,20 +254,21 @@ func parseOrigin(raw string) (origin, error) {
 		return origin{}, fmt.Errorf("%q has ;parameters, which a server may read as another path", raw)
 	}
 	path = strings.TrimRight(path, "/")
-	return origin{scheme: scheme, host: originHost(scheme, parsed.Host), path: path}, nil
+	return origin{scheme: scheme, host: originHost(scheme, parsed.Host, readHost), path: path}, nil
 }
 
-// originHost reads a host as policy does (hostscope.Normalize) and drops the
-// scheme's default port, so https://h, https://H.:443 and https://h:443 are
-// one origin, as are http://192.0.2.1 and http://[::ffff:192.0.2.1]: any
-// other reading lets a sandbox name the matched host in a spelling no
-// gateway matches and reach it directly (#1538, #1621).
-func originHost(scheme, hostport string) string {
+// originHost reads a host with readHost and drops the scheme's default port.
+// Read as policy reads it (hostscope.Normalize), https://h, https://H.:443
+// and https://h:443 are one origin, as are http://192.0.2.1,
+// http://[::ffff:192.0.2.1] and http://3221225985: any other reading of a
+// request or a Match lets a sandbox name the matched host in a spelling no
+// gateway matches and reach it directly (#1538, #1621, #2021).
+func originHost(scheme, hostport string, readHost func(string) string) string {
 	host, port, err := net.SplitHostPort(hostport)
 	if err != nil {
 		host, port = hostport, ""
 	}
-	host = hostscope.Normalize(host)
+	host = readHost(host)
 	if strings.Contains(host, ":") {
 		host = "[" + host + "]"
 	}
@@ -388,11 +394,11 @@ func NewTable(routes []Route) *Table {
 			continue
 		}
 		seen[route.Match] = true
-		match, err := parseOrigin(route.Match)
+		match, err := parseOrigin(route.Match, hostscope.Normalize)
 		if err != nil {
 			continue
 		}
-		target, err := parseOrigin(route.Target)
+		target, err := parseOrigin(route.Target, hostscope.Host)
 		if err != nil {
 			continue
 		}
@@ -436,7 +442,7 @@ func (t *Table) Match(u *url.URL) (Route, *url.URL, bool, error) {
 		return Route{}, nil, false, nil
 	}
 	scheme := strings.ToLower(u.Scheme)
-	host := originHost(scheme, u.Host)
+	host := originHost(scheme, u.Host, hostscope.Normalize)
 	var routes []compiled
 	for _, route := range t.routes {
 		if route.match.scheme == scheme && route.match.host == host {

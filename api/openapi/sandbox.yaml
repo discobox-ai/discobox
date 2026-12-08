@@ -729,6 +729,50 @@ components:
                 - meta
                 - observedAt
             type: object
+        SandboxAgentOOMKill:
+            additionalProperties: false
+            description: One out-of-memory kill. Every field but at is present only where the sandbox agent could attribute it - the process from the kernel log's line for the kill, logged while the agent ran, which in a container is taken only for a process in one of the sandbox's own terminals or commands whose own count of kills rose with it.
+            properties:
+                at:
+                    description: When the sandbox agent saw the kill.
+                    format: date-time
+                    type: string
+                command:
+                    description: The killed process's command name.
+                    type: string
+                limit:
+                    description: Which memory ran out - the box's own (a container's limit, or a machine's memory), or the memory where a container runs (a pool VM's, or a Docker host's), which other boxes share. Absent for a limit on a group inside the box.
+                    enum:
+                        - box
+                        - host
+                    type: string
+                limitBytes:
+                    description: The size of the memory that ran out, where the sandbox agent knows it - the total memory where the box runs. Never set for a container's own limit.
+                    format: int64
+                    type: integer
+                pid:
+                    description: The process's ID as the kernel numbers it - in a container, its ID where the container runs.
+                    format: int64
+                    type: integer
+                terminalId:
+                    description: The terminal the process was in.
+                    type: string
+            required:
+                - at
+            type: object
+        SandboxAgentOOMKills:
+            additionalProperties: false
+            description: How many processes the kernel's out-of-memory killer has killed in the sandbox this boot, and the last of them.
+            properties:
+                count:
+                    format: int64
+                    type: integer
+                last:
+                    $ref: '#/components/schemas/SandboxAgentOOMKill'
+            required:
+                - count
+                - last
+            type: object
         SandboxAgentProcessUsage:
             additionalProperties: false
             description: |
@@ -1071,6 +1115,9 @@ components:
                 observedAt:
                     format: date-time
                     type: string
+                oomKills:
+                    $ref: '#/components/schemas/SandboxAgentOOMKills'
+                    description: The kernel's out-of-memory kills in the sandbox this boot. Absent while there have been none, and from a sandbox agent that predates it.
                 ports:
                     description: Ports the sandbox serves - the TCP ports its own processes were seen listening on and the UDP ports they have bound, plus those its services declare. Unlike sources and sessions this is a snapshot from a standing watcher rather than computed per request, since classifying a port means connecting to it; it can be up to one watcher interval stale.
                     items:
@@ -1169,12 +1216,45 @@ components:
                     format: date-time
                     type: string
             type: object
+        SandboxAutostopResumeRequest:
+            additionalProperties: false
+            description: The wake a thaw's start was made for, when one was.
+            properties:
+                wakeAt:
+                    description: The time of the wake the start that thawed the sandbox was made for, as the control plane judged it due. Absent for a thaw no wake made.
+                    format: date-time
+                    type: string
+            type: object
         SandboxAutostopResumption:
             additionalProperties: false
             description: What the sandbox did on being told it was thawed.
             properties:
                 wakes:
                     description: Paths of the wakes that were due, and of the notes kept for the next start, moved into ~/.discobox/wake/.done/, oldest first. Text the sandbox chose.
+                    items:
+                        type: string
+                    type: array
+            type: object
+        SandboxAutostopWakeRequest:
+            additionalProperties: false
+            description: The wake a boot's start was made for.
+            properties:
+                wakeAt:
+                    description: The time of the wake the start that booted the sandbox was made for, as the control plane judged it due.
+                    format: date-time
+                    type: string
+            required:
+                - wakeAt
+            type: object
+        SandboxAutostopWaking:
+            additionalProperties: false
+            description: Where the sandbox put the wakes its boot's start was made for.
+            properties:
+                handedOver:
+                    description: True when the primary terminal's launch carries the wakes in DISCOBOX_WAKE; false when it had already launched and they were kept as notes for the next start.
+                    type: boolean
+                wakes:
+                    description: Paths the wakes were moved to, in ~/.discobox/wake/.done/ when handed over and in ~/.discobox/wake/.next/ otherwise, oldest first. Empty when nothing was pending. Text the sandbox chose.
                     items:
                         type: string
                     type: array
@@ -2224,7 +2304,7 @@ paths:
                 - Sandbox Autostop
     /api/projects/{projectId}/sandboxes/{sandboxId}/autostop/resumed:
         post:
-            description: Tells the sandbox its pool has just thawed it from a suspend. Nothing booted, so the sandbox moves the wakes now due, and the notes kept for the next start, into ~/.discobox/wake/.done/ as a boot does, and the wake that brought it back is not returned again by its next power-down's confirmation. Only a token carrying the pool-only autostop scope may call it.
+            description: Tells the sandbox its pool has just thawed it from a suspend. Nothing booted, so the sandbox moves the wakes now due, and the notes kept for the next start, into ~/.discobox/wake/.done/ as a boot does, and the wake that brought it back is not returned again by its next power-down's confirmation. A wake is due by the sandbox's own clock, or by wakeAt when the body names the wake the thaw's start was made for, whichever is later, so a pool whose clock runs behind the control plane's still sets that wake aside. Only a token carrying the pool-only autostop scope may call it.
             operationId: resume-sandbox-autostop
             parameters:
                 - description: Project that owns the sandbox.
@@ -2239,6 +2319,12 @@ paths:
                   required: true
                   schema:
                     type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/SandboxAutostopResumeRequest'
+                required: false
             responses:
                 "200":
                     content:
@@ -2253,6 +2339,45 @@ paths:
                                 $ref: '#/components/schemas/ErrorResponse'
                     description: Error response.
             summary: Tell the sandbox its pool thawed it.
+            tags:
+                - Sandbox Autostop
+    /api/projects/{projectId}/sandboxes/{sandboxId}/autostop/woken:
+        post:
+            description: Tells the sandbox that the start which just booted it was made for the wake at wakeAt, as the control plane judged it due. The boot set aside only the wakes due by the sandbox's own clock; every wake still pending that is due by wakeAt is taken now, so a clock running behind the control plane's does not leave it to undo the next sleep. Taken before the primary terminal launched, the wakes go into ~/.discobox/wake/.done/ and the launch carries them in DISCOBOX_WAKE; taken after, they go into ~/.discobox/wake/.next/ as notes for the next start. Only a token carrying the pool-only autostop scope may call it.
+            operationId: woken-sandbox-autostop
+            parameters:
+                - description: Project that owns the sandbox.
+                  in: path
+                  name: projectId
+                  required: true
+                  schema:
+                    type: string
+                - description: Sandbox resource ID.
+                  in: path
+                  name: sandboxId
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/SandboxAutostopWakeRequest'
+                required: true
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/SandboxAutostopWaking'
+                    description: The wake is taken.
+                default:
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorResponse'
+                    description: Error response.
+            summary: Tell the sandbox which wake its boot was for.
             tags:
                 - Sandbox Autostop
     /api/projects/{projectId}/sandboxes/{sandboxId}/cache/clear:

@@ -122,7 +122,7 @@ func (a *App) newSandboxExecListCommand() *cobra.Command {
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			a, projectID, resolvedSandboxID, _, err := a.selectSandbox(cmd, discoboxArg(args))
+			a, projectID, resolvedSandboxID, _, err := a.selectOptionalSandbox(cmd, args)
 			if err != nil {
 				return err
 			}

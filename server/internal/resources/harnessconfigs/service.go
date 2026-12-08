@@ -658,7 +658,7 @@ func (s *Service) applyResolvedPins(ctx context.Context, projectID, configID str
 		return
 	}
 	if err := s.sandboxes.UpgradeHarnessConfigSandboxes(ctx, projectID, configID); err != nil {
-		slog.WarnContext(ctx, "harness bundle resolved but stopped sandboxes were not upgraded",
+		slog.WarnContext(ctx, "harness bundle resolved but sandbox upgrade sweep failed",
 			"harnessConfigId", configID, "previousBundleDigest", previous.bundle,
 			"bundleDigest", resolved.bundle, "previousManifestDigest", previous.manifest,
 			"manifestDigest", resolved.manifest, "error", err)

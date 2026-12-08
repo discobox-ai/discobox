@@ -17,8 +17,8 @@ func TestExecIDFromUnit(t *testing.T) {
 		"discobox-exec-ex_1-gx": "ex_1-gx",
 		"sshd.service":          "",
 	} {
-		if got := execIDFromUnit(unit); got != want {
-			t.Errorf("execIDFromUnit(%q) = %q, want %q", unit, got, want)
+		if got := ExecIDFromUnit(unit); got != want {
+			t.Errorf("ExecIDFromUnit(%q) = %q, want %q", unit, got, want)
 		}
 	}
 }

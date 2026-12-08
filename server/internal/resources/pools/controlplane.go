@@ -170,6 +170,18 @@ func (s *ControlPlane) SchedulePoolReconciliation(ctx context.Context, projectID
 	return s.engine.MarkDirtyDrift(ctx, PoolResourceType, PoolDirtyID(projectID, poolID))
 }
 
+// MarkPoolTx marks the pool dirty with intent, in the caller's transaction:
+// a write that changes what the pool should be (its own settings, or its
+// provider instance's credential or endpoint). Unlike
+// SchedulePoolReconciliation it cuts a failure backoff, so a pool failing on
+// what the write fixes is retried now rather than when its backoff runs out.
+func (s *ControlPlane) MarkPoolTx(ctx context.Context, txDB *gorm.DB, projectID, poolID string) error {
+	if s.engine == nil {
+		return errors.New("reconcile engine is required")
+	}
+	return s.engine.MarkDirtyTx(ctx, txDB, PoolResourceType, PoolDirtyID(projectID, poolID))
+}
+
 // A pool's timer form is deliberately absent. "Re-check this pool at T" is the
 // reconciler's own business and belongs in the Result it returns, where the
 // engine can arm it on the row it already holds; routing it back through a mark

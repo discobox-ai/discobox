@@ -476,7 +476,7 @@ type PoolService interface {
 	UpdatePoolStatus(ctx context.Context, poolID string, input UpdatePoolStatusBody) (*model.Pool, error)
 	ReportPoolSandboxStates(ctx context.Context, poolID string, input ReportPoolSandboxStatesBody) error
 	MintSandboxAgentStatusTokens(ctx context.Context, poolID string, input MintSandboxAgentStatusTokensBody) (*MintSandboxAgentStatusTokensResponseBody, error)
-	ReportSandboxAgentStatus(ctx context.Context, poolID string, input ReportSandboxAgentStatusBody) error
+	ReportSandboxAgentStatus(ctx context.Context, poolID string, probeAt time.Time, input ReportSandboxAgentStatusBody) error
 	// ReportSandboxInventories records what the pool's sandboxes' list reads
 	// answer, and names the sandboxes it needs in full (ADR 26-10-11-657 §2).
 	ReportSandboxInventories(ctx context.Context, poolID string, input ReportSandboxInventoriesBody) (*ReportSandboxInventoriesResponseBody, error)
@@ -619,9 +619,13 @@ type SandboxCredentialRejection struct {
 // SandboxCredentialGrant is one grant a credential in a variable is held to.
 type SandboxCredentialGrant struct {
 	BindingID string
-	Adds      bool
-	Hosts     []string
-	ExpiresAt *time.Time
+	// BindingRevision is the binding's model.SecretBinding.Revision: with
+	// BindingID, what the pool looks for in what its proxy holds before it
+	// lists the credential as delivered (ADR 26-12-04-514 §2).
+	BindingRevision string
+	Adds            bool
+	Hosts           []string
+	ExpiresAt       *time.Time
 }
 
 // SecretBindingQuery narrows a binding listing. Secret and Target name their

@@ -171,8 +171,9 @@ func (r PowerDownReason) Freezes() bool {
 // Wake is a sandbox's earliest pending wake, as its confirmation of a
 // power-down carried it; zero when it has none.
 type Wake struct {
-	At   time.Time
-	Name string
+	At          time.Time
+	Name        string
+	Unconfirmed bool
 }
 
 // Sandbox is the pool-local runtime view of a sandbox instance.
@@ -253,6 +254,7 @@ const (
 
 // Runtime performs local sandbox operations for one pool agent.
 type Runtime interface {
+	ObserveAgentReachability(sandboxID string, observedAt time.Time, idle, transportFailure, unreachable bool)
 	PublishSandboxProgress(context.Context, SandboxProgressObservation)
 	// ListSandboxes is every sandbox with a container on this pool, running or
 	// stopped. It is the runtime half of a sandbox, and an archived one has
@@ -678,7 +680,7 @@ func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapi
 				if err := r.stopLocked(ctx, sandboxID); err != nil {
 					return nil, err
 				}
-				if err := r.startLocked(ctx, sandboxID); err != nil {
+				if err := r.startLocked(ctx, sandboxID, time.Time{}); err != nil {
 					return nil, err
 				}
 				return r.observedSandbox(ctx, sandboxID)
@@ -782,8 +784,7 @@ func (r *DockerSandboxRuntime) buildSandboxContainer(ctx context.Context, sandbo
 			// Stop it the way a stop would, so the sandbox-agent tears its execs
 			// down and flushes their logs instead of being killed outright.
 			r.publishSandboxState(ctx, sandboxID, StateStopping)
-			timeout := sandboxStopTimeoutSeconds
-			if _, err := r.client.ContainerStop(ctx, replaced.ID, client.ContainerStopOptions{Timeout: &timeout}); err != nil && !cerrdefs.IsNotFound(err) {
+			if err := r.stopContainer(ctx, sandboxID, replaced.ID); err != nil && !cerrdefs.IsNotFound(err) {
 				return nil, false, fmt.Errorf("stop sandbox container for a spec change: %w", err)
 			}
 		}
@@ -896,7 +897,7 @@ func (r *DockerSandboxRuntime) buildSandboxContainer(ctx context.Context, sandbo
 	// sandbox agent's own boot, which reports on no channel this one owns
 	// (ADR 0060).
 	r.publishSandboxPhase(ctx, sandboxID, PhaseWaitingForAgent)
-	if err := r.finishBoot(ctx, sandboxID, boot); err != nil {
+	if err := r.finishBoot(ctx, sandboxID, boot, time.Time{}); err != nil {
 		return nil, false, err
 	}
 	// The sandbox clones its sources now that its agent has the document
@@ -1733,7 +1734,7 @@ func proxySentinelGrants(grants map[string][]workerapimodel.SentinelGrant, route
 		for sentinel, held := range grants {
 			converted := make([]secretroute.Grant, 0, len(held))
 			for _, grant := range held {
-				item := secretroute.Grant{Lists: proxyRouteLists(grant.Lists)}
+				item := secretroute.Grant{Lists: proxyRouteLists(grant.Lists), Binding: grant.Binding.Or(""), Revision: grant.Revision.Or("")}
 				if expires, ok := grant.ExpiresAt.Get(); ok {
 					expires := expires.UTC()
 					item.ExpiresAt = &expires
@@ -3628,6 +3629,9 @@ func (r *MemorySandboxRuntime) AppliedRuntimeConfig(sandboxID string) (int64, bo
 	applied, ok := r.appliedRuntimeConfig[sandboxID]
 	return applied, ok
 }
+
+// ObserveAgentReachability has no effect in the in-memory runtime.
+func (r *MemorySandboxRuntime) ObserveAgentReachability(string, time.Time, bool, bool, bool) {}
 
 // SandboxDialer reaches nothing: a memory sandbox has nothing in it to dial.
 func (r *MemorySandboxRuntime) SandboxDialer(context.Context, string, int) (*Dialer, error) {

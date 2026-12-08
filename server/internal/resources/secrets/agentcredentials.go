@@ -60,15 +60,19 @@ func (s *Service) ListSandboxCredentials(ctx context.Context, poolID, sandboxID 
 	if err != nil {
 		return nil, err
 	}
+	marked, err := s.takesGrantMarks(ctx, sandbox)
+	if err != nil {
+		return nil, err
+	}
 	var out []services.SandboxCredential
 	for _, applied := range effective.Use {
 		if secret := secretOf(applied.Binding.SecretID); secret != nil {
-			out = append(out, sandboxCredential(secret, applied, model.SecretPurposeUse, rejections[secret.ID]))
+			out = append(out, sandboxCredential(secret, applied, model.SecretPurposeUse, rejections[secret.ID], marked))
 		}
 	}
 	for _, applied := range effective.Delegate {
 		if secret := secretOf(applied.Binding.SecretID); secret != nil {
-			out = append(out, sandboxCredential(secret, applied, model.SecretPurposeDelegate, rejections[secret.ID]))
+			out = append(out, sandboxCredential(secret, applied, model.SecretPurposeDelegate, rejections[secret.ID], marked))
 		}
 	}
 	return out, nil
@@ -105,7 +109,11 @@ func (s *Service) standingRejections(ctx context.Context, projectID string) (map
 // grants may send it to. A rejection row is the secret's, reported from any
 // sandbox holding it, so one at a host this sandbox cannot reach would tell it
 // where another sandbox sends the secret, and nothing it could act on.
-func sandboxCredential(secret *model.Secret, applied store.EffectiveBinding, purpose string, rejections []model.SecretRejection) services.SandboxCredential {
+//
+// Each grant carries its binding's revision only when marked: the pool's
+// grants are pushed with marks, so it can find the revision in what its proxy
+// holds (ADR 26-12-04-514 §5).
+func sandboxCredential(secret *model.Secret, applied store.EffectiveBinding, purpose string, rejections []model.SecretRejection, marked bool) services.SandboxCredential {
 	credential := services.SandboxCredential{
 		Name:      secret.Name,
 		SecretID:  secret.ID,
@@ -134,12 +142,16 @@ func sandboxCredential(secret *model.Secret, applied store.EffectiveBinding, pur
 	credential.EnvName = applied.Binding.EnvName
 	credential.Raw = applied.Binding.Raw
 	for _, grant := range append([]store.EffectiveBinding{applied}, applied.Additions...) {
-		credential.Grants = append(credential.Grants, services.SandboxCredentialGrant{
+		held := services.SandboxCredentialGrant{
 			BindingID: grant.Binding.ID,
 			Adds:      grant.Binding.Adds,
 			Hosts:     credentialHosts(secret, grant),
 			ExpiresAt: store.BindingExpiry(&grant.Binding, grant.Parent),
-		})
+		}
+		if marked {
+			held.BindingRevision = grant.Binding.RevisionMark()
+		}
+		credential.Grants = append(credential.Grants, held)
 	}
 	for _, grant := range credential.Grants[1:] {
 		credential.Hosts = hostscope.List(append(credential.Hosts, grant.Hosts...)...)
@@ -396,6 +408,10 @@ func (s *Service) GetSandboxCredentialRequest(ctx context.Context, poolID, sandb
 	if req.SandboxID != sandbox.ID {
 		return nil, bindings, apperrors.NewStatusError(http.StatusNotFound, "secret request not found")
 	}
+	marked, err := s.takesGrantMarks(ctx, sandbox)
+	if err != nil {
+		return nil, bindings, err
+	}
 	for _, part := range []struct {
 		part *model.SecretRequestPart
 		into **model.SecretBinding
@@ -415,6 +431,10 @@ func (s *Service) GetSandboxCredentialRequest(ctx context.Context, poolID, sandb
 		if binding.Live(time.Now().UTC()) {
 			*part.into = binding
 		}
+	}
+	// Named as the listing names a grant's revision, and by the same rule.
+	if bindings.Use != nil && bindings.Use.Use && marked {
+		bindings.UseRevision = bindings.Use.RevisionMark()
 	}
 	return req, bindings, nil
 }
@@ -444,6 +464,22 @@ func requestedRoutes(hosts, typed []string) ([]model.SecretRoute, error) {
 
 // agentRequesterID is the principal recorded on a protocol-originated request.
 func agentRequesterID(sandboxID string) string { return "agent:" + sandboxID }
+
+// takesGrantMarks is whether the sandbox's pool takes grant marks, and so
+// holds its grants marked with their binding and revision: only then is the
+// pool named a revision to look for (ADR 26-12-04-514 §5). A pool agent from
+// before marks, or one whose declaration is not recorded yet, holds unmarked
+// grants it would never find a revision in, and would hold every grant back.
+func (s *Service) takesGrantMarks(ctx context.Context, sandbox *model.Sandbox) (bool, error) {
+	pool, err := s.store.GetPool(ctx, sandbox.ProjectID, sandbox.PoolID)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return pool.SentinelGrantMarks, nil
+}
 
 // sandboxOwnedByPool resolves a sandbox and verifies the calling pool hosts it,
 // the same ownership check ResolveSandboxSecret makes. A pool may only ever

@@ -95,7 +95,9 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   `Sandbox.CurrentPowerDown`: the recorded power-down, only while the sandbox
   is present and stopping, stopped or suspended. `poolRestart` is
   `Sandbox.CurrentPoolRestart`: the recorded pool restart, only while the
-  sandbox is present and stopping, stopped or suspended. Startup backfill appends
+  sandbox is present and stopping, stopped or suspended. `oomKill` is
+  `Sandbox.LastOOMKill`, read from `agent_status` running or not (ADR
+  26-12-01-242 §3), its box limit's size from `size_memory_bytes`. Startup backfill appends
   current snapshots where old JSON lacks the recorded message, retaining history
   and sequence numbers.
 - An event also carries what raises a console band on the sandbox
@@ -162,7 +164,8 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   `UpdateSecretRequestIfPending` (guarded on status) return
   `ErrGenerationConflict` the same way.
 - A secret's `revision` advances in SQL on every write that moves `updated_at`
-  (`UpdateSecret`, `UpdateSecretValueIfUnchanged`). Checks
+  (`UpdateSecret`, `UpdateSecretValueIfUnchanged`), and so does a binding's
+  (`UpdateSecretBinding`), which marks the grants a pool holds. Checks
   compare it, never a timestamp: a coarse clock (Windows) stamps two writes in
   one tick alike.
 - A binding's events carry a per-history `seq` beside their clock time `at`,
@@ -194,6 +197,12 @@ save silently replays a stale value.
   row it loaded before that call. And `sandboxSkillColumns` (`skill_names`):
   the names of the skills a sandbox was created with, written by the insert
   alone (ADR 26-10-09-395).
+- `UpdateSandbox` omits `pin_refresh`. Digest sweeps mark healthy stopped
+  sandboxes stale, locked state reports make a check due on a live-to-stopped
+  transition, and upgrade admission clears the marker. The additive column
+  defaults to empty for existing rows. Power instruction replies write rotated
+  credentials through `UpdateSandboxSecretState`, which updates only the sealed
+  state and cannot overwrite a concurrent re-pin.
 - A sandbox's create-time skills are a row of `sandbox_skills`, not a column
   of `sandboxes` (ADR 26-12-02-624 §1): SQLite rewrites a whole record that
   changes size, overflow pages included, and a sandbox's row is written many
@@ -514,3 +523,12 @@ omit evidence. Control-plane bootstrap reads use the primary so stale replica
 observations cannot extend or revive an attempt.
 
 `HasVerifiedBundle` and `RecordVerifiedBundle` persist successful bundle whiteout checks. Inserts are idempotent; failures and partial checks never create a verdict.
+
+### Sandbox agent reachability and teardown errors
+
+The pool status channel stores sustained transport errors beside the last
+successful agent payload. An owned running box with that error displays as
+degraded. A successful sample or a power-state transition clears the error.
+Reachability writes participate in event projection. An unanswered archive or
+repair teardown records its latest message against the still-pending
+generation. This keeps retry notices out of settled lifecycle failures.

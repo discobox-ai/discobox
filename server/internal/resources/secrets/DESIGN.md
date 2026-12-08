@@ -394,12 +394,21 @@ value.
   A use lists each grant its sentinel is held to — its binding's, then each
   addition's — with its own hosts and expiry; its hosts and expiry are their
   union and the latest of them, which a reader from before grants takes.
+  Each grant names its binding and revision (`model.SecretBinding.Revision`),
+  which the pool looks for in what its proxy holds before it lists the
+  credential as delivered (ADR 26-12-04-514 §2) — the revision only to a pool
+  that takes grant marks (`Pool.SentinelGrantMarks`), since any other holds
+  its grants unmarked and would never find it.
 - **`CreateSandboxCredentialRequest`** — records the ask and returns at once.
 - **`GetSandboxCredentialRequest`** — a sandbox's own request and, for each
   part approved, the binding it made while it stands. The handler reports each
   part (`agentCredentialRequestStatus`): `services.AgentCredentialPartStatus`
   reports an approved part whose binding has gone as `denied`, and
-  `AgentCredentialRequestStatus` is `granted` when any part is.
+  `AgentCredentialRequestStatus` is `granted` when any part is. A granted use
+  part names its binding and revision, to a pool that takes grant marks as
+  for the list, and the pool answers the sandbox
+  `delivering` until its proxy holds that grant (ADR 26-12-04-514 §2): what
+  is answered here is a person's yes, not delivery.
 - **`ListSecretRefreshEvents`** — the refresh trail (ADR 26-09-25-122 §6): each
   refresh request as its `asked` event and, once closed, its `answered` or
   `dismissed` event.
@@ -621,8 +630,9 @@ A route's host is a pattern read by [`secretroute`](../../../../pkg/secretroute)
 `*.suffix` the hosts strictly beneath the suffix, and `*` everything. Hosts are
 stored lowercased with no port and no trailing dot (`hostscope.Normalize`), the
 form the proxy reports, so `h.` is matched as h, and an IP literal in its
-canonical form, so `::ffff:192.0.2.1` is matched as 192.0.2.1. A route stored before patterns, whose host covered the hosts beneath
-it, was converted by the upgrade without widening (`database`'s
+canonical form, so `::ffff:192.0.2.1`, `3221225985` and `64:ff9b::c000:201`
+are matched as 192.0.2.1. A route stored before patterns, whose host covered
+the hosts beneath it, was converted by the upgrade without widening (`database`'s
 `upgradeRouteShapes`).
 
 ## A refused credential is recorded, and only the unfixable kind

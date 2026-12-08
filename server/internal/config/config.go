@@ -4,8 +4,10 @@ package config
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -73,11 +75,20 @@ type Config struct {
 	// is where the server writes the token every request to it must carry.
 	PprofListen    string `yaml:"pprofListen" env:"DISCOBOX_PPROF_LISTEN" doc:"Loopback host:port to serve Go's pprof profiling endpoints on, under /debug/pprof/: CPU, heap, goroutine and execution trace. They get a listener of their own, which no API transport (local IPC, HTTP, iroh, a pool's connection) reaches. The host must be a loopback address or localhost; a wildcard or any other address is refused. Every request must send the token in pprofTokenFile as its basic-auth password, because loopback alone is reachable from a Docker Desktop pool's sandbox, and a profile shows the server's command line and every goroutine's stack, and a long one stalls it. Empty or off opens none, which is the default." example:"127.0.0.1:18060"`
 	PprofTokenFile string `yaml:"pprofTokenFile" env:"DISCOBOX_PPROF_TOKEN_FILE" doc:"Where the server writes the token its pprofListen endpoints require, new on each start, readable only by the server's user, and removed when it stops. Defaults to <stateDir>/pprof.token." example:"/var/lib/discobox/state/pprof.token"`
+	// InstallDefaultProvider is whether the server installs this host's
+	// default sandbox provider and a default pool on it, once, on its first
+	// start, and checks at every start that the host can run that provider. A
+	// server that drives only remote providers turns it off: no provider, no
+	// pool and no installed marker are written, so turning it back on later
+	// installs them then. It removes nothing already installed, and skipping
+	// the check is unconditional: a platform pool the server keeps is not
+	// checked at startup.
+	InstallDefaultProvider bool `yaml:"installDefaultProvider" env:"DISCOBOX_INSTALL_DEFAULT_PROVIDER" default:"true" doc:"Install this host's default sandbox provider, and a default pool on it, the first time the server starts, and check at every start that this host can run that provider (on Windows, that WSL Containers is installed). Turn it off for a server that drives only remote providers, such as a control plane in a container: it then installs neither, skips the check, and leaves any provider and pool it already has as they are. Turning it back on later installs them on the next start, if they were never installed; that pool becomes the default pool only if there is none, and is named Default, or Default 2 and so on if that name is taken."`
 	// DefaultPoolProfiling makes the default pool, when the server first seeds
 	// it, with profiling on (ADR 26-11-24-418 §3): the dev loop sets it, so
 	// its pool can be profiled with no step of its own. It changes nothing
 	// once the pool exists.
-	DefaultPoolProfiling bool `yaml:"defaultPoolProfiling" env:"DISCOBOX_DEFAULT_POOL_PROFILING" doc:"Make the default pool, when the server first creates it, with profiling on: its agent, proxy and BuildKit mediator each serve Go's pprof profiles on the pool's own loopback, which discobox admin pool pprof fetches. It changes nothing once the pool exists; turn a pool's profiling on or off with discobox admin pool update --profiling."`
+	DefaultPoolProfiling bool `yaml:"defaultPoolProfiling" env:"DISCOBOX_DEFAULT_POOL_PROFILING" doc:"Make the default pool, when the server first creates it, with profiling on: its agent, proxy and BuildKit mediator each serve Go's pprof profiles on the pool's own loopback, which discobox admin pool pprof fetches. It changes nothing once the pool exists, or while installDefaultProvider is off and no default pool is created; turn a pool's profiling on or off with discobox admin pool update --profiling."`
 	// Name is what this server calls itself, and what a client offers as the
 	// name to register it under (ADR 0116 §2). It identifies nothing: two
 	// servers may share one, and nothing but a client's default choice reads it.
@@ -86,7 +97,7 @@ type Config struct {
 	// XDG-backed application directories. Their defaults are derived from the
 	// platform's base directories rather than being literals, so they are
 	// described here and computed in Load.
-	DataDir   string `yaml:"dataDir" env:"DISCOBOX_DATA_DIR" doc:"Durable server state: the default SQLite database, the iroh endpoint key, authorized_keys and authorized_ids. Defaults to <XDG data home>/discobox." example:"/var/lib/discobox"`
+	DataDir   string `yaml:"dataDir" env:"DISCOBOX_DATA_DIR" doc:"Durable server state: the default SQLite database, authorized_keys and authorized_ids. Defaults to <XDG data home>/discobox." example:"/var/lib/discobox"`
 	ConfigDir string `yaml:"configDir" env:"DISCOBOX_CONFIG_DIR" doc:"Operator-edited configuration. Defaults to <XDG config home>/discobox. It cannot relocate the configuration file itself, which is found from the environment." example:"/etc/discobox"`
 	CacheDir  string `yaml:"cacheDir" env:"DISCOBOX_CACHE_DIR" doc:"Reproducible data that may be deleted. Defaults to <XDG cache home>/discobox." example:"/var/cache/discobox"`
 	StateDir  string `yaml:"stateDir" env:"DISCOBOX_STATE_DIR" doc:"State that should survive a restart but is not precious. Defaults to <XDG state home>/discobox." example:"/var/lib/discobox/state"`
@@ -251,6 +262,46 @@ type IrohSettings struct {
 	// one, so a server that cannot say what it did at each layer can only be
 	// diagnosed from the client side.
 	LogLevel string `yaml:"logLevel" env:"DISCOBOX_IROH_LOG" doc:"Log the iroh transport as it binds, accepts and refuses: off (the default), error, warn, info, debug, or trace. It also sets the verbosity of iroh's own tracing, which is written to this server's log. The matching client-side setting is discobox --iroh-log." example:"debug"`
+
+	// BindAddrs names the UDP sockets the endpoint binds, for a server reached
+	// on a port somebody else fixed: a container runtime publishes one UDP
+	// port, and the port iroh would pick inside the container is not it. Set,
+	// it replaces both iroh's own wildcard sockets and the ones remembered
+	// from the last start, and a socket that cannot be bound fails startup
+	// rather than falling back to a port nobody published.
+	BindAddrs []string `yaml:"bindAddrs" env:"DISCOBOX_IROH_BIND_ADDRS" doc:"UDP sockets the iroh endpoint binds, as IP:port, for a server reached on a fixed port, such as the one a container runtime publishes. Set, the endpoint binds exactly these, instead of a socket per IP family on the ports of its last start, and startup fails if one cannot be bound. The port must not be 0, the IP must be unspecified (0.0.0.0 or [::]) or unicast, and an IPv6 address is written in brackets, without a zone, and not link-local. Comma-separated in the environment." example:"['0.0.0.0:18081', '[::]:18081']"`
+}
+
+// BindAddrPorts parses BindAddrs. Every address is one iroh can bind as
+// given: iroh-go hands it to the native library as a string, so a zone has no
+// way through, and a port of 0 or a multicast address would bind something
+// other than the fixed socket the setting exists to name.
+func (s IrohSettings) BindAddrPorts() ([]netip.AddrPort, error) {
+	if len(s.BindAddrs) == 0 {
+		return nil, nil
+	}
+	out := make([]netip.AddrPort, 0, len(s.BindAddrs))
+	for _, raw := range s.BindAddrs {
+		addr, err := netip.ParseAddrPort(raw)
+		if err != nil {
+			return nil, fmt.Errorf("iroh.bindAddrs: %q is not an IP:port, with an IPv6 address in brackets: %w", raw, err)
+		}
+		ip := addr.Addr()
+		switch {
+		case addr.Port() == 0:
+			return nil, fmt.Errorf("iroh.bindAddrs: %q has port 0; name the port the endpoint is reached on", raw)
+		case ip.Zone() != "":
+			return nil, fmt.Errorf("iroh.bindAddrs: %q has a zone, which the endpoint cannot bind; use [::] or a global IPv6 address", raw)
+		case ip.Is6() && !ip.Is4In6() && ip.IsLinkLocalUnicast():
+			// Without the zone iroh cannot be given, the kernel refuses to
+			// bind a link-local IPv6 address at all.
+			return nil, fmt.Errorf("iroh.bindAddrs: %q is a link-local IPv6 address, which cannot be bound without a zone; use [::] or a global IPv6 address", raw)
+		case !ip.IsUnspecified() && !ip.IsLoopback() && !ip.IsGlobalUnicast() && !ip.IsLinkLocalUnicast():
+			return nil, fmt.Errorf("iroh.bindAddrs: %q is not an unspecified or unicast address", raw)
+		}
+		out = append(out, addr)
+	}
+	return out, nil
 }
 
 // ConfigFileVar names the configuration file, and DefaultConfigFileName is
@@ -474,12 +525,13 @@ func retiredKeyWarnings(fromFile map[string]bool) []string {
 // HasIrohEndpoint reports whether listen names an iroh endpoint, the one
 // transport whose peers prove an enrolled identity.
 func HasIrohEndpoint(listen []string) bool {
-	for _, raw := range listen {
-		if parsed, err := endpoint.Parse(raw); err == nil && parsed.Scheme == "iroh" {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(listen, IsIrohEndpoint)
+}
+
+// IsIrohEndpoint reports whether raw is an iroh listen endpoint.
+func IsIrohEndpoint(raw string) bool {
+	parsed, err := endpoint.Parse(raw)
+	return err == nil && parsed.Scheme == "iroh"
 }
 
 // validate rejects a configuration the server cannot run on. Messages name the
@@ -555,6 +607,9 @@ func (c *Config) validate(configured func(string) bool) error {
 	if c.OTelMetricsEnabled && c.OTelMetricExportInterval <= 0 {
 		return fmt.Errorf("otelMetricExportInterval must be greater than 0")
 	}
+	if _, err := c.Iroh.BindAddrPorts(); err != nil {
+		return err
+	}
 	if _, _, err := c.GatewayRoutes(); err != nil {
 		return err
 	}
@@ -564,6 +619,14 @@ func (c *Config) validate(configured func(string) bool) error {
 // PprofTokenFileName is pprofTokenFile's name in the state directory when
 // nothing configures it.
 const PprofTokenFileName = "pprof.token"
+
+// DatabaseInDataDir reports whether the database is the SQLite file in the
+// data directory, where the server kept its key files before they moved into
+// the database (ADR 26-11-24-664 §6): a copy of the directory still carries
+// them, and reading them takes what reading the files took.
+func (c *Config) DatabaseInDataDir() bool {
+	return c.DatabaseDSN == defaultDatabaseDSN(c.DataDir)
+}
 
 func defaultDatabaseDSN(dataDir string) string {
 	return "sqlite3://" + filepath.Join(dataDir, "discobox.db")

@@ -52,6 +52,17 @@ func createBinding(t *testing.T, s *store.Store, binding *model.SecretBinding) *
 	return binding
 }
 
+// revision is a binding's revision as stored, which is what a grant is
+// marked with.
+func revision(t *testing.T, s *store.Store, binding *model.SecretBinding) string {
+	t.Helper()
+	stored, err := s.SecretBindingByExactID(context.Background(), binding.ProjectID, binding.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stored.RevisionMark()
+}
+
 // Per variable the narrowest level that binds it wins, with no stacking; a
 // delegation at any level applies; a lapsed binding, and one handed on under
 // a lapsed parent, is not there (ADR 26-10-27-880 §2, §3).
@@ -132,7 +143,7 @@ func TestSentinelGrantsCoverEverySentinel(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string][]secretroute.Grant{
-		"S-CHILD": {{Lists: [][]secretroute.Route{{{Hosts: []string{"github.com"}}}, {{Hosts: []string{"api.github.com"}}}}, ExpiresAt: &expires}},
+		"S-CHILD": {{Lists: [][]secretroute.Route{{{Hosts: []string{"github.com"}}}, {{Hosts: []string{"api.github.com"}}}}, ExpiresAt: &expires, Binding: child.ID, Revision: revision(t, s, child)}},
 		"S-GONE":  {{Lists: [][]secretroute.Route{{}}}},
 		"S-NONE":  {{Lists: [][]secretroute.Route{{}}}},
 	}
@@ -190,8 +201,8 @@ func TestAdditionsStackOnTheBindingOfTheirVariable(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []secretroute.Grant{
-		{Lists: [][]secretroute.Route{{{Hosts: []string{"github.com"}}}, {{Hosts: []string{"github.com"}, Methods: []string{"GET"}}}}},
-		{Lists: [][]secretroute.Route{{{Hosts: []string{"github.com"}}}, {{Hosts: []string{"github.com"}, Methods: []string{"POST"}}}}, ExpiresAt: &hour, Adds: true},
+		{Lists: [][]secretroute.Route{{{Hosts: []string{"github.com"}}}, {{Hosts: []string{"github.com"}, Methods: []string{"GET"}}}}, Binding: base.ID, Revision: revision(t, s, base)},
+		{Lists: [][]secretroute.Route{{{Hosts: []string{"github.com"}}}, {{Hosts: []string{"github.com"}, Methods: []string{"POST"}}}}, ExpiresAt: &hour, Adds: true, Binding: added.ID, Revision: revision(t, s, added)},
 	}
 	if !reflect.DeepEqual(grants["S"], want) {
 		t.Fatalf("grants = %+v, want the base's and the addition's, each whole", grants["S"])
@@ -288,6 +299,32 @@ func TestABindingWithAnExpiryArmsTheSweep(t *testing.T) {
 	}
 	if at := read(); len(at) != 1 || !at[0].Equal(sooner) {
 		t.Fatalf("sweep armed at %v after shortening, want %v", at, sooner)
+	}
+}
+
+// Every update advances a binding's revision, one write after another within
+// a clock tick included, and from the row as stored, not the copy written: a
+// grant marked with it is the binding's grant as of that write (ADR
+// 26-12-04-514 §2).
+func TestEveryUpdateAdvancesABindingsRevision(t *testing.T) {
+	ctx := context.Background()
+	s, sb1, _, secret := bindingFixture(t)
+	binding := createBinding(t, s, &model.SecretBinding{SecretID: secret.ID, TargetKind: model.SecretBindingTargetSandbox, TargetID: sb1.ID, Use: true, EnvName: "GH"})
+	first := revision(t, s, binding)
+	stale := *binding
+	for range 2 {
+		if err := s.UpdateSecretBinding(ctx, binding, store.BindingChange{Actor: "user-1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := revision(t, s, binding); got == first || got != binding.RevisionMark() || binding.Revision != 3 {
+		t.Fatalf("revision = %s after two updates from %s (copy %d), want 3", got, first, binding.Revision)
+	}
+	if err := s.UpdateSecretBinding(ctx, &stale, store.BindingChange{Actor: "user-1"}); err != nil {
+		t.Fatal(err)
+	}
+	if stale.Revision != 4 {
+		t.Fatalf("an update from a copy read before two others left revision %d, want 4", stale.Revision)
 	}
 }
 

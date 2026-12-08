@@ -99,6 +99,9 @@ func runMonitor(args []string) int {
 		now:        time.Now,
 		ctx:        ctx,
 	}
+	// os.Stdout itself, never a buffer over it: pop --follow has taken each
+	// event off the queue by the time it writes it, so a reader killed while
+	// the event sat in a buffer would lose it (#2075).
 	if err := monitor(env, args, os.Stdout); err != nil {
 		// Escaped here, whatever the error: one can carry a path or a name a
 		// third party chose, such as a skills source's skill directory.

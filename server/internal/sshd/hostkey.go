@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,7 +49,8 @@ type hostKeyState struct {
 // LoadOrCreateHostKey returns the server's SSH host key from its server_state
 // row, creating the row once if there is none: from
 // <dataDir>/ssh_host_ed25519_key when an earlier release left one, which is
-// then deleted, and otherwise from a new key. A key stored unsealed is sealed
+// then deleted (or, if it cannot be, logged and left), and otherwise from a
+// new key. A key stored unsealed is sealed
 // again once keyring is set. keyring nil stores it unsealed.
 func LoadOrCreateHostKey(ctx context.Context, states HostKeyStore, keyring *encryption.Keyring, dataDir string) (ssh.Signer, error) {
 	if dataDir == "" {
@@ -82,8 +84,14 @@ func LoadOrCreateHostKey(ctx context.Context, states HostKeyStore, keyring *encr
 		if got, want := ssh.FingerprintSHA256(legacy.PublicKey()), ssh.FingerprintSHA256(signer.PublicKey()); got != want {
 			return nil, fmt.Errorf("%s holds SSH host key %s, but the database holds %s: the data directory and the database are not the same server's; remove the file to keep the database's key", legacyPath, got, want)
 		}
+		// One that cannot be removed (a key file bind-mounted read-only) does
+		// not stop the server: the row is the key, and the file is checked
+		// against it again on every start. It is logged, because it is an
+		// unsealed copy of the key an operator should delete (ADR 26-12-01-961
+		// §4).
 		if err := os.Remove(legacyPath); err != nil && !os.IsNotExist(err) {
-			return nil, fmt.Errorf("remove %s after importing it into the database: %w", legacyPath, err)
+			slog.Error("could not remove the SSH host key file after importing it into the database; it is an unsealed copy of this server's host key, so delete it",
+				"path", legacyPath, "error", err)
 		}
 	}
 	return signer, nil

@@ -38,15 +38,20 @@ var errPickCanceled = errors.New("canceled")
 // commands' rule (resolveListedSandbox), looked for on the primary and then on
 // the registered servers, so a name or an ID copied from `discobox ls` works
 // whichever server listed it. One that names nothing is an error, never a
-// guess at something else. With no argument at all, the candidates are what
-// `discobox ls` shows, across every server, and the user picks one when there
-// is more than one.
+// guess at something else, and so is a blank one: `"$BOX"` with BOX unset
+// names nothing, and is never taken for no argument, which would act on the
+// only discobox there is (ADR 26-10-24-254 §1). No argument at all is
+// pickSandbox's, which only a `[DISCOBOX]` form reaches
+// (selectOptionalSandbox).
 //
 // app is this invocation aimed at the discobox's server. The caller carries on
 // with it in place of the App it called this on: everything after — the
 // terminal, the git transport, the next request — has to reach the same
 // server.
 func (a *App) selectSandbox(cmd *cobra.Command, sandboxArg string) (app *App, projectID string, sandboxID string, client *apiclientgen.Client, err error) {
+	if strings.TrimSpace(sandboxArg) == "" {
+		return nil, "", "", nil, errors.New("DISCOBOX is blank; name a discobox as `discobox ls` lists it")
+	}
 	if address, ok, err := endpoint.ParseSandboxAddress(sandboxArg); ok {
 		if err != nil {
 			return nil, "", "", nil, err
@@ -57,22 +62,40 @@ func (a *App) selectSandbox(cmd *cobra.Command, sandboxArg string) (app *App, pr
 	if err != nil {
 		return nil, "", "", nil, err
 	}
-	if strings.TrimSpace(sandboxArg) != "" {
-		if len(set) > 1 {
-			return a.selectSandboxOnEveryServer(cmd.Context(), set, sandboxArg)
-		}
-		projectID, err = a.projectIDValue()
-		if err != nil {
-			return nil, "", "", nil, err
-		}
-		client, err = a.apiClient()
-		if err != nil {
-			return nil, "", "", nil, err
-		}
-		sandboxID, err = a.resolveListedSandbox(cmd.Context(), client, projectID, sandboxArg)
-		return a, projectID, sandboxID, client, err
+	if len(set) > 1 {
+		return a.selectSandboxOnEveryServer(cmd.Context(), set, sandboxArg)
 	}
+	projectID, err = a.projectIDValue()
+	if err != nil {
+		return nil, "", "", nil, err
+	}
+	client, err = a.apiClient()
+	if err != nil {
+		return nil, "", "", nil, err
+	}
+	sandboxID, err = a.resolveListedSandbox(cmd.Context(), client, projectID, sandboxArg)
+	return a, projectID, sandboxID, client, err
+}
 
+// selectOptionalSandbox resolves the DISCOBOX of a `[DISCOBOX]` form from its
+// positionals: the first one given is selectSandbox's, blank or not, and none
+// at all is pickSandbox's.
+func (a *App) selectOptionalSandbox(cmd *cobra.Command, args []string) (app *App, projectID string, sandboxID string, client *apiclientgen.Client, err error) {
+	if len(args) == 0 {
+		return a.pickSandbox(cmd)
+	}
+	return a.selectSandbox(cmd, args[0])
+}
+
+// pickSandbox is the discobox of a `[DISCOBOX]` form given none: the
+// candidates are what `discobox ls` shows, across every server, and the user
+// picks one when there is more than one. With exactly one there is nothing to
+// ask, so only a command line with no DISCOBOX at all may come here.
+func (a *App) pickSandbox(cmd *cobra.Command) (app *App, projectID string, sandboxID string, client *apiclientgen.Client, err error) {
+	set, err := a.servers()
+	if err != nil {
+		return nil, "", "", nil, err
+	}
 	candidates, unreachable, err := a.sandboxCandidates(cmd.Context())
 	if err != nil {
 		return nil, "", "", nil, err
@@ -88,33 +111,6 @@ func (a *App) selectSandbox(cmd *cobra.Command, sandboxArg string) (app *App, pr
 		return nil, "", "", nil, err
 	}
 	return target.app, projectID, sandboxID, client, nil
-}
-
-// requiredDiscobox is the Args rule of a command whose first positional is a
-// DISCOBOX it requires: args, and that first argument not blank. selectSandbox
-// takes a blank argument as none given and picks, and with one discobox the
-// pick needs no answer, so `admin box stop "$BOX"` with BOX unset would stop
-// whichever box is there; an argument given is the discobox (ADR 26-10-24-254
-// §1), and a blank one names none.
-func requiredDiscobox(args cobra.PositionalArgs) cobra.PositionalArgs {
-	return func(cmd *cobra.Command, positional []string) error {
-		if err := args(cmd, positional); err != nil {
-			return err
-		}
-		if strings.TrimSpace(positional[0]) == "" {
-			return errors.New("DISCOBOX is blank; name a discobox as `discobox ls` lists it")
-		}
-		return nil
-	}
-}
-
-// discoboxArg is a `[DISCOBOX]` positional for selectSandbox: the argument
-// when one was given, and empty, which picks, when none was.
-func discoboxArg(args []string) string {
-	if len(args) == 0 {
-		return ""
-	}
-	return args[0]
 }
 
 // selectSandboxOnEveryServer is selectSandbox's argument once more than one

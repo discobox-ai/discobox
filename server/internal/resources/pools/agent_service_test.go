@@ -251,11 +251,11 @@ func TestReportSandboxAgentStatusWritesOwnedSandbox(t *testing.T) {
 	})
 	observedAt := time.Now().UTC().Truncate(time.Second)
 
-	err := svc.ReportSandboxAgentStatus(ctx, "pool-a", services.ReportSandboxAgentStatusBody{
+	err := svc.ReportSandboxAgentStatus(ctx, "pool-a", time.Time{}, services.ReportSandboxAgentStatusBody{
 		Sandboxes: []serverapi.SandboxAgentStatusEntry{
 			{
 				SandboxId:  "sandbox-a",
-				Status:     serverapi.SandboxAgentStatusEntryStatus{"sessions": jx.Raw("[]")},
+				Status:     serverapi.NewOptSandboxAgentStatusEntryStatus(serverapi.SandboxAgentStatusEntryStatus{"sessions": jx.Raw("[]")}),
 				ObservedAt: observedAt,
 			},
 		},
@@ -284,9 +284,9 @@ func TestReportSandboxAgentStatusSkipsSandboxOutsidePool(t *testing.T) {
 	})
 	observedAt := time.Now().UTC().Truncate(time.Second)
 
-	err := svc.ReportSandboxAgentStatus(ctx, "pool-a", services.ReportSandboxAgentStatusBody{
+	err := svc.ReportSandboxAgentStatus(ctx, "pool-a", time.Time{}, services.ReportSandboxAgentStatusBody{
 		Sandboxes: []serverapi.SandboxAgentStatusEntry{
-			{SandboxId: "sandbox-b", Status: serverapi.SandboxAgentStatusEntryStatus{}, ObservedAt: observedAt},
+			{SandboxId: "sandbox-b", Status: serverapi.NewOptSandboxAgentStatusEntryStatus(serverapi.SandboxAgentStatusEntryStatus{}), ObservedAt: observedAt},
 		},
 	})
 	if err != nil {
@@ -311,7 +311,7 @@ func TestReportSandboxAgentStatusRequiresPoolPrincipal(t *testing.T) {
 		UserID: "user-1",
 	})
 
-	err := svc.ReportSandboxAgentStatus(ctx, "pool-a", services.ReportSandboxAgentStatusBody{})
+	err := svc.ReportSandboxAgentStatus(ctx, "pool-a", time.Time{}, services.ReportSandboxAgentStatusBody{})
 	var statusErr interface{ StatusCode() int }
 	if err == nil || !errors.As(err, &statusErr) || statusErr.StatusCode() != 403 {
 		t.Fatalf("report status = %v, want 403 forbidden", err)
@@ -694,8 +694,8 @@ func TestReportSandboxAgentStatusRecordsMeta(t *testing.T) {
 	observedAt := time.Now().UTC().Truncate(time.Second)
 	report := func(at time.Time, status serverapi.SandboxAgentStatusEntryStatus) {
 		t.Helper()
-		err := svc.ReportSandboxAgentStatus(ctx, "pool-a", services.ReportSandboxAgentStatusBody{
-			Sandboxes: []serverapi.SandboxAgentStatusEntry{{SandboxId: "sandbox-a", Status: status, ObservedAt: at}},
+		err := svc.ReportSandboxAgentStatus(ctx, "pool-a", time.Time{}, services.ReportSandboxAgentStatusBody{
+			Sandboxes: []serverapi.SandboxAgentStatusEntry{{SandboxId: "sandbox-a", Status: serverapi.NewOptSandboxAgentStatusEntryStatus(status), ObservedAt: at}},
 		})
 		if err != nil {
 			t.Fatalf("report status: %v", err)
@@ -983,6 +983,54 @@ func TestAReportThatAnAgentTakesFormPlacesResendsItsSentinels(t *testing.T) {
 	}
 	if pool, err := svc.store.GetPoolByID(context.Background(), "pool-a"); err != nil || !pool.SentinelFormPlaces {
 		t.Fatalf("pool = %+v, %v; want it recorded as taking form places", pool, err)
+	}
+}
+
+// Whether an agent takes a wake's time on a wake's start is recorded from
+// every report, so one rolled back to an agent from before it is sent the
+// start without it again (ADR 26-12-05-903 §1).
+func TestAReportRecordsWhetherTheAgentTakesWakeStarts(t *testing.T) {
+	svc, _ := newAgentServiceTestFixture(t)
+	ctx := auth.WithPrincipal(context.Background(), auth.Principal{Type: auth.PrincipalTypePool, PoolID: "pool-a"})
+	for _, takes := range []bool{true, false} {
+		body := services.UpdatePoolStatusBody{Ready: true, Schedulable: true}
+		if takes {
+			body.WakeStarts = serverapi.NewOptBool(true)
+		}
+		if _, err := svc.UpdatePoolStatus(ctx, "pool-a", body); err != nil {
+			t.Fatalf("report: %v", err)
+		}
+		if pool, err := svc.store.GetPoolByID(context.Background(), "pool-a"); err != nil || pool.WakeStarts != takes {
+			t.Fatalf("pool = %+v, %v; want WakeStarts %v", pool, err, takes)
+		}
+	}
+}
+
+// An agent that now takes grant marks is recorded as taking them, and sent
+// its sandboxes' sentinels again, marked (ADR 26-12-04-514 §2).
+func TestAReportThatAnAgentTakesGrantMarksResendsItsSentinels(t *testing.T) {
+	svc, _ := newAgentServiceTestFixture(t)
+	recorded := svc.sandboxes.(*recordedDelivery)
+	ctx := auth.WithPrincipal(context.Background(), auth.Principal{Type: auth.PrincipalTypePool, PoolID: "pool-a"})
+	report := func(marks bool) {
+		t.Helper()
+		if _, err := svc.UpdatePoolStatus(ctx, "pool-a", services.UpdatePoolStatusBody{
+			Ready: true, Schedulable: true, SentinelGrants: serverapi.NewOptBool(true), SentinelGenerations: serverapi.NewOptBool(true),
+			SentinelBodyPlaces: serverapi.NewOptBool(true), SentinelWebSocket: serverapi.NewOptBool(true), SentinelFormPlaces: serverapi.NewOptBool(true),
+			SentinelGrantMarks: serverapi.NewOptBool(marks),
+		}); err != nil {
+			t.Fatalf("report: %v", err)
+		}
+	}
+	report(false)
+	marked := len(recorded.sentinels)
+	report(true)
+	report(true)
+	if len(recorded.sentinels) != marked+1 {
+		t.Fatalf("marked %v, want pool-a's sentinels once more, when its agent first declared grant marks", recorded.sentinels)
+	}
+	if pool, err := svc.store.GetPoolByID(context.Background(), "pool-a"); err != nil || !pool.SentinelGrantMarks {
+		t.Fatalf("pool = %+v, %v; want it recorded as taking grant marks", pool, err)
 	}
 }
 

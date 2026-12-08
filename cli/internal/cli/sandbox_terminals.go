@@ -61,7 +61,7 @@ func (a *App) newSandboxTerminalListCommand() *cobra.Command {
 		Short:   "List discobox terminals",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			a, projectID, resolvedSandboxID, _, err := a.selectSandbox(cmd, discoboxArg(args))
+			a, projectID, resolvedSandboxID, _, err := a.selectOptionalSandbox(cmd, args)
 			if err != nil {
 				return err
 			}
@@ -83,7 +83,7 @@ func (a *App) newSandboxTerminalCreateCommand() *cobra.Command {
 		Short: "Create a discobox terminal",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			a, projectID, resolvedSandboxID, client, err := a.selectSandbox(cmd, discoboxArg(args))
+			a, projectID, resolvedSandboxID, client, err := a.selectOptionalSandbox(cmd, args)
 			if err != nil {
 				return err
 			}
