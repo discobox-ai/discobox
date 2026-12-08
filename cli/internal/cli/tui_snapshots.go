@@ -71,6 +71,12 @@ func writePoolSnapshotsCard(w io.Writer, pool apimodel.Pool, isDefault bool, now
 			return err
 		}
 	}
+	// Its box not taking what moved in it, run whole (ADR 26-12-08-241 §2).
+	if failure, ok := pool.ApplyFailure.Get(); ok {
+		if _, err := fmt.Fprintf(w, "Apply failing: %s\n", formatPoolApplyFailure(failure, now)); err != nil {
+			return err
+		}
+	}
 	if _, err := fmt.Fprintf(w, "Snapshots: %s\n", summary); err != nil {
 		return err
 	}

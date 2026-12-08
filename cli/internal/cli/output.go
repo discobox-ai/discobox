@@ -637,6 +637,9 @@ func (a *App) writePool(cmd *cobra.Command, pool *apimodel.Pool) error {
 	if restart, ok := pool.LastRestart.Get(); ok {
 		fmt.Fprintf(tw, "LAST RESTART\t%s\n", truncateTableValue(formatPoolRestart(restart, time.Now()), 160))
 	}
+	if failure, ok := pool.ApplyFailure.Get(); ok {
+		fmt.Fprintf(tw, "APPLY FAILING\t%s\n", truncateTableValue(formatPoolApplyFailure(failure, time.Now()), 160))
+	}
 	fmt.Fprintf(tw, "UPDATED\t%s\n", formatTime(pool.UpdatedAt))
 	for _, condition := range poolUnhealthyConditions(*pool) {
 		fmt.Fprintf(tw, "CONDITION\t%s\n", truncateTableValue(formatPoolHealthCondition(condition), 120))
@@ -731,6 +734,21 @@ func formatPoolHostCredential(credential apimodel.PoolHostCredential, now time.T
 	return strings.Join(parts, "; and ")
 }
 
+// formatPoolApplyFailure says since when, and how many times, the pool's
+// box has failed to take what moved in it, since when its host has been the
+// cause, and why the latest attempt failed (ADR 26-12-08-241 §§1–2).
+func formatPoolApplyFailure(failure apimodel.PoolApplyFailure, now time.Time) string {
+	text := "since " + formatClockTime(failure.Since) + " (" + formatRelativeTime(now, failure.Since) + "), " +
+		pluralCount(int64(failure.Failures), "attempt", "attempts")
+	if hostSince, ok := failure.HostSince.Get(); ok {
+		text += ", on its host since " + formatClockTime(hostSince)
+	}
+	if reason := sandboxcreate.OneLine(failure.Reason); reason != "" {
+		text += ": " + reason
+	}
+	return text
+}
+
 // formatPoolRestart is the last restart of a pool's host that stopped its
 // discoboxes (ADR 26-12-02-200 §5): when, why, and how many it stopped.
 func formatPoolRestart(restart apimodel.PoolRestart, now time.Time) string {
@@ -816,13 +834,20 @@ func formatPoolCapacity(pool apimodel.Pool) string {
 
 // poolMessage surfaces the most relevant human-readable detail on the pool.
 //
-// It is the error, or a condition the pool is held in: not yet up, or its
-// agent taking no new boxes for a reason it gives, such as a nearly full disk. A status message
+// It is the error, or a condition the pool is held in: not yet up, its box
+// not taking what moved in it, or its agent taking no new boxes for a reason
+// it gives, such as a nearly full disk. A status message
 // would be narration of an operation in flight, and operations are not a thing
 // the control plane records (ADR 0017 §2).
 func poolMessage(pool apimodel.Pool) string {
 	if message := poolStateMessage(pool); message != "" {
 		return message
+	}
+	// A box that keeps what it last provisioned, because what moved did not
+	// apply: the pool still serves, and says why it has not moved (ADR
+	// 26-12-08-241 §2).
+	if failure, ok := pool.ApplyFailure.Get(); ok {
+		return "not updated: " + sandboxcreate.OneLine(failure.Reason)
 	}
 	if unhealthy := poolUnhealthyConditions(pool); len(unhealthy) > 0 {
 		c := unhealthy[0]
