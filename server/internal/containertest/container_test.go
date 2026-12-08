@@ -8,6 +8,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -40,16 +41,42 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 )
 
+// postgresImage is the disposable database fixture: pinned by digest and
+// pulled from a mirror, so neither a new 17.x release nor Docker Hub's
+// anonymous rate limit changes or fails the test.
+const postgresImage = "public.ecr.aws/docker/library/postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9"
+
+// docker returns the command's stdout only: every value the test reads from
+// it is a container ID, a port or an inspect field, and docker writes pull
+// progress and warnings to stderr ahead of them. Stderr goes only into the
+// failure message.
 func docker(t *testing.T, args ...string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+	out, err := exec.CommandContext(ctx, "docker", args...).Output()
 	if err != nil {
+		var stderr []byte
+		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+			stderr = exitErr.Stderr
+		}
 		// Arguments can carry database credentials. Never print them.
-		t.Fatalf("docker %s: %v\n%s", args[0], err, out)
+		t.Fatalf("docker %s: %v\n%s", args[0], err, stderr)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// containerLogs returns a container's output, both streams: the server logs
+// to stderr, which docker logs replays on its own stderr.
+func containerLogs(t *testing.T, container string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "docker", "logs", container).CombinedOutput()
+	if err != nil {
+		t.Fatalf("docker logs: %v\n%s", err, out)
+	}
+	return string(out)
 }
 
 func eventually(t *testing.T, check func() bool) {
@@ -88,7 +115,8 @@ func TestServerContainer(t *testing.T) {
 	containerDSN := hostDSN
 	var pg string
 	if hostDSN == "" {
-		pg = docker(t, "run", "--detach", "--network", network, "--network-alias", "db", "--publish", "127.0.0.1::5432", "--env", "POSTGRES_PASSWORD=container-test", "--env", "POSTGRES_DB=discobox", "postgres:17")
+		docker(t, "pull", "--quiet", postgresImage)
+		pg = docker(t, "run", "--detach", "--network", network, "--network-alias", "db", "--publish", "127.0.0.1::5432", "--env", "POSTGRES_PASSWORD=container-test", "--env", "POSTGRES_DB=discobox", postgresImage)
 		t.Cleanup(func() { docker(t, "rm", "--force", "--volumes", pg) })
 		eventually(t, func() bool {
 			return exec.CommandContext(t.Context(), "docker", "exec", pg, "pg_isready", "-U", "postgres", "-d", "discobox").Run() == nil
@@ -159,7 +187,7 @@ func TestServerContainer(t *testing.T) {
 		container := docker(t, append(args, image)...)
 		t.Cleanup(func() {
 			if t.Failed() {
-				t.Log(docker(t, "logs", container))
+				t.Log(containerLogs(t, container))
 			}
 			docker(t, "rm", "--force", "--volumes", container)
 		})
@@ -224,7 +252,7 @@ func TestServerContainer(t *testing.T) {
 			out, err := exec.CommandContext(ctx, "docker", "exec", first, "discobox-server", "health").CombinedOutput()
 			return err != nil && strings.Contains(string(out), "the server is starting")
 		})
-		if strings.Contains(docker(t, "logs", first), "this server's peer ID") {
+		if strings.Contains(containerLogs(t, first), "this server's peer ID") {
 			t.Fatal("server announced an identity before opening its database")
 		}
 		docker(t, "unpause", pg)
@@ -268,7 +296,7 @@ func TestServerContainer(t *testing.T) {
 	if docker(t, "inspect", "--format", "{{.State.ExitCode}}", unreadable) == "0" {
 		t.Fatal("server accepted an unavailable encryption key")
 	}
-	if logs := docker(t, "logs", unreadable); !strings.Contains(logs, "encryption") || strings.Contains(logs, "this server's peer ID") {
+	if logs := containerLogs(t, unreadable); !strings.Contains(logs, "encryption") || strings.Contains(logs, "this server's peer ID") {
 		t.Fatalf("expected encryption failure before iroh, got: %s", logs)
 	}
 	if _, unchanged := identity(); string(unchanged) != string(row) {
@@ -281,7 +309,7 @@ func TestServerContainer(t *testing.T) {
 	if code := docker(t, "inspect", "--format", "{{.State.ExitCode}}", bad); code == "0" {
 		t.Fatal("unavailable configured UDP address did not fail")
 	}
-	if logs := docker(t, "logs", bad); !strings.Contains(logs, "bind") {
+	if logs := containerLogs(t, bad); !strings.Contains(logs, "bind") {
 		t.Fatalf("expected bind failure, got: %s", logs)
 	}
 }
