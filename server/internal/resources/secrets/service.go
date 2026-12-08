@@ -623,7 +623,7 @@ func partDecision(which string, part *model.SecretRequestPart, input apigen.OptS
 	switch scope {
 	case apigen.SecretRequestPartDecisionScopeRoutes:
 	case apigen.SecretRequestPartDecisionScopeHosts:
-		hosts := secretroute.OpenRouteHosts(part.Routes)
+		hosts := secretroute.RouteHosts(part.Routes)
 		if len(hosts) == 0 {
 			return nil, apperrors.NewStatusError(http.StatusBadRequest, "requested hosts scope requires an open requested host")
 		}

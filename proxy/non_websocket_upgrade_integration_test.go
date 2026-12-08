@@ -121,8 +121,7 @@ func TestHTTPProxyForwardsNonWebSocketUpgrade(t *testing.T) {
 	dbPath, streams := filepath.Join(dir, "audit.db"), filepath.Join(dir, "streams")
 	resolver := &wsResolver{grants: []secretroute.Grant{wsGrant(t,
 		`POST 127.0.0.1/inspect ws=[{"at":"/token"}]`,
-		"127.0.0.1",
-		"127.0.0.1/credential-denied=blocked",
+		"127.0.0.1/echo,/mismatch",
 	)}}
 	server, err := NewServer(ctx, Config{
 		ListenAddress: "127.0.0.1:0", AllowLoopbackDestinations: true,

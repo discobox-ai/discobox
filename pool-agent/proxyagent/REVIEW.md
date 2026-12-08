@@ -18,16 +18,10 @@
   it was enforced (ADR 26-10-27-939). When route lists became grants (version
   4, ADR 26-11-03-329), a version 3 sentinel's lists became one grant with no
   expiry: what they meant, never a grant that lapses or allows more.
-- Grants are decided apart (`secretroute.DecideGrants`), never merged into
-  one list: a union would let one binding's blocked route cut into another
-  grant, or its open route stand in for another's. A grant's expiry is
-  read by this pool's clock at every request, so an addition stops at its
-  time even when the delivery that removes it is late.
-- A route of an older SecretsFile the new shape cannot say is converted to
-  something that refuses at least what it refused, never dropped if it was
-  blocked. A blocked route dropped allows what it refused; one replaced must
-  match at least every request it matched. Test the conversion with a request
-  the old block refused beside an open route that also matches it.
+- Decide each grant independently and check expiry at each request.
+- Read legacy blocked or judged routes as an explicit refusal of their
+  entire required list, including routes stored outside the main lists.
+  Preserve list boundaries through rewriting and rollback readers.
 - A field added to a route in SecretsFile is read past by an older agent's
   `json.Unmarshal`, at the same `secretsDocVersion`, and a version bump does
   not help, since a reader takes any version from its own up as its own. If

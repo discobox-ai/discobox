@@ -19,11 +19,11 @@ func TestARouteSurvivesTheAPI(t *testing.T) {
 		"api.github.com/graphql graphql=mutation:addComment,createPullRequest",
 		"api.github.com/graphql graphql=*",
 		"mcp.example.com/mcp mcp=search*,fetch",
-		"mcp.example.com mcp=*=blocked",
-		"api.github.com/repos/*/*/pulls/*/merge=blocked",
+		"mcp.example.com mcp=*",
+		"api.github.com/repos/*/*/pulls/*/merge",
 		"POST app.boxd.sh/api/v1/auth/token body=/api_key",
 		`GET *.discord.gg,gateway.discord.gg ws=[{"at":"/d/token","when":{"op":2}},{"at":"/d/token","when":{"op":6,"s":null}},{"at":"/x~1y"}]`,
-		`gateway.discord.gg ws=[{"at":"/d/token","when":{"op":"a b"}}]=blocked`,
+		`gateway.discord.gg ws=[{"at":"/d/token","when":{"op":"a b"}}]`,
 	} {
 		route, err := secretroute.Parse(text)
 		if err != nil {

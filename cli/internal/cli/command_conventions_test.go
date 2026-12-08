@@ -141,7 +141,7 @@ func TestRouteHelpSaysTheGrammarParseReads(t *testing.T) {
 	if !strings.Contains(routeHelp, secretroute.Syntax) {
 		t.Errorf("routeHelp does not say a route is %s", secretroute.Syntax)
 	}
-	for _, example := range []string{"*", "api.github.com", "GET api.github.com/repos/*/*/pulls/**", "api.github.com/graphql graphql=mutation:createPullRequest", "api.github.com/repos/*/*/pulls/*/merge=blocked"} {
+	for _, example := range []string{"*", "api.github.com", "GET api.github.com/repos/*/*/pulls/**", "api.github.com/graphql graphql=mutation:createPullRequest", "POST api.github.com/repos/acme/web/pulls"} {
 		if !strings.Contains(routeHelp, example) {
 			t.Errorf("routeHelp lacks the example %q", example)
 		}

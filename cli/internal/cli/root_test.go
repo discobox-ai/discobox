@@ -616,14 +616,14 @@ func TestSecretCreateCommandSendsSecretValue(t *testing.T) {
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetArgs([]string{"--server", server.URL, "--project", "project-1", "secret", "create", "--name", "github", "--type", "token", "--max-binding-ttl", "7200", "--token", "token-value",
-		"--route", "githubcopilot.com", "--route", "github.com/repos=blocked"})
+		"--route", "githubcopilot.com", "--route", "github.com/repos"})
 
 	if err := cmd.Execute(); err != nil {
 		t.Fatalf("execute secret create: %v", err)
 	}
 	wantRoutes := []any{
 		map[string]any{"hosts": []any{"githubcopilot.com"}},
-		map[string]any{"hosts": []any{"github.com"}, "paths": []any{"/repos"}, "blocked": true},
+		map[string]any{"hosts": []any{"github.com"}, "paths": []any{"/repos"}},
 	}
 	if !reflect.DeepEqual(posted["routes"], wantRoutes) {
 		t.Fatalf("posted routes = %#v, want both --route values in order", posted["routes"])

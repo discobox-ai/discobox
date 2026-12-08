@@ -205,7 +205,7 @@ func (m *Model) credentialApproval(req CredentialRequest, secrets []Secret, held
 			choice{key: PartApprove, label: "Approve"}, choice{key: PartDeny, label: "Deny"})
 		decision.when = func(*form) bool { return advanced }
 		scopes := []choice{{key: "routes", label: "Requested routes"}}
-		if len(secretroute.OpenRouteHosts(part.part.Routes)) > 0 {
+		if len(secretroute.RouteHosts(part.part.Routes)) > 0 {
 			scopes = append(scopes, choice{key: "hosts", label: "Requested hosts · any method and path"})
 		}
 		scopes = append(scopes, choice{key: "anywhere", label: "Anywhere · limited by credential scope"},

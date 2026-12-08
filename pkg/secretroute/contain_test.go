@@ -24,8 +24,6 @@ func TestProveContained(t *testing.T) {
 		grant, limit []string
 		ok           bool
 	}{
-		{"same policy with exception", []string{"api.github.com/repos/acme/**", "DELETE api.github.com/repos/acme/web=blocked"}, []string{"DELETE api.github.com/repos/acme/web=blocked", "api.github.com/repos/acme/**"}, true},
-		{"removed exception", []string{"api.github.com/repos/acme/**"}, []string{"api.github.com/repos/acme/**", "DELETE api.github.com/repos/acme/web=blocked"}, false},
 		{"narrow repository", []string{"GET api.github.com/repos/acme/web/**"}, []string{"GET,POST *.github.com/repos/acme/**"}, true},
 		{"wide host", []string{"GET *.github.com/repos/acme/web/**"}, []string{"GET api.github.com/repos/acme/**"}, false},
 		{"wide method", []string{"api.github.com/repos/acme/**"}, []string{"GET api.github.com/repos/acme/**"}, false},
@@ -34,8 +32,8 @@ func TestProveContained(t *testing.T) {
 		{"graphql widening", []string{"POST api.github.com/graphql graphql=mutation"}, []string{"POST api.github.com/graphql graphql=query"}, false},
 		{"mcp narrowing", []string{"tools.example/mcp mcp=read_file"}, []string{"tools.example/mcp mcp=read_*"}, true},
 		{"mcp widening", []string{"tools.example/mcp mcp=*"}, []string{"tools.example/mcp mcp=read_*"}, false},
-		{"deny only", []string{"*=blocked"}, []string{"api.github.com"}, true},
-		{"exception changed", []string{"api.github.com", "DELETE api.github.com/other=blocked"}, []string{"api.github.com", "DELETE api.github.com/repos/acme/web=blocked"}, false},
+		{"empty required grant", []string{"[]"}, []string{"api.github.com"}, true},
+		{"empty required limit", []string{"api.github.com"}, []string{"[]"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := ProveContained(routes([]string{"*"}), routes(tc.grant), routes(tc.limit))

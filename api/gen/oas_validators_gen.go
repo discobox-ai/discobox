@@ -2264,14 +2264,6 @@ func (s *HarnessCaptureRoute) Validate() error {
 		if s.Hosts == nil {
 			return errors.New("nil is invalid value")
 		}
-		if err := (validate.Array{
-			MinLength:    1,
-			MinLengthSet: true,
-			MaxLength:    0,
-			MaxLengthSet: false,
-		}).ValidateLength(len(s.Hosts)); err != nil {
-			return errors.Wrap(err, "array")
-		}
 		return nil
 	}(); err != nil {
 		failures = append(failures, validate.FieldError{
@@ -10727,14 +10719,6 @@ func (s *SecretRoute) Validate() error {
 		if s.Hosts == nil {
 			return errors.New("nil is invalid value")
 		}
-		if err := (validate.Array{
-			MinLength:    1,
-			MinLengthSet: true,
-			MaxLength:    0,
-			MaxLengthSet: false,
-		}).ValidateLength(len(s.Hosts)); err != nil {
-			return errors.Wrap(err, "array")
-		}
 		return nil
 	}(); err != nil {
 		failures = append(failures, validate.FieldError{
@@ -10892,14 +10876,6 @@ func (s *SecretRouteInput) Validate() error {
 	if err := func() error {
 		if s.Hosts == nil {
 			return errors.New("nil is invalid value")
-		}
-		if err := (validate.Array{
-			MinLength:    1,
-			MinLengthSet: true,
-			MaxLength:    0,
-			MaxLengthSet: false,
-		}).ValidateLength(len(s.Hosts)); err != nil {
-			return errors.Wrap(err, "array")
 		}
 		return nil
 	}(); err != nil {

@@ -78,12 +78,9 @@ type route struct {
 }
 
 // knownRouteKeys are the SecretRoute fields secretroute.Route reads.
-var knownRouteKeys = map[string]bool{"hosts": true, "methods": true, "paths": true, "blocked": true, "graphql": true, "mcp": true, "body": true, "websocket": true}
+var knownRouteKeys = map[string]bool{"hosts": true, "methods": true, "paths": true, "graphql": true, "mcp": true, "body": true, "websocket": true}
 
 func (r *route) UnmarshalJSON(data []byte) error {
-	if err := json.Unmarshal(data, &r.Route); err != nil {
-		return err
-	}
 	var keys map[string]json.RawMessage
 	if err := json.Unmarshal(data, &keys); err != nil {
 		return err
@@ -91,10 +88,15 @@ func (r *route) UnmarshalJSON(data []byte) error {
 	for key := range keys {
 		if !knownRouteKeys[key] {
 			r.unknown = append(r.unknown, key)
+			delete(keys, key)
 		}
 	}
 	slices.Sort(r.unknown)
-	return nil
+	known, err := json.Marshal(keys)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(known, &r.Route)
 }
 
 // String is the route in the form `discobox-access request --route` takes

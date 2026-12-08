@@ -5,6 +5,7 @@
 package harnesscapture
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,47 +73,34 @@ type OAuth struct {
 	Encoding string `json:"encoding,omitempty"`
 }
 
-// Route is one place a credential may be sent, as a harness bundle declares
-// it: for a secret its image declares, and for the secret a save-back
-// provider writes. It is a route of pkg/secretroute (ADR 26-10-27-880 §4),
-// and a blocked one refuses every request it matches (ADR 26-11-23-665).
+// Route is one place a credential may be sent, as declared by a harness.
 type Route secretroute.Route
 
-// UnmarshalJSON reads a declared route. A bundle built before routes named
-// host patterns declares {host, path} instead, and an older pinned bundle, or
-// a person's own, keeps declaring it until rebuilt: that is read as it was
-// meant (secretroute.FromLegacy), the host and every host beneath it and the
-// path and everything beneath it. One that still carries a use — the shape it
-// had while a judge read it — is blocked: the use was its only limit, and
-// nothing reads it any more (ADR 26-10-27-880 §8). A legacy route
-// FromLegacy cannot say without widening is refused.
+// UnmarshalJSON also accepts pinned bundles with host-and-prefix allow routes.
 func (r *Route) UnmarshalJSON(data []byte) error {
-	var declared struct {
-		Hosts []string `json:"hosts"`
-		Host  *string  `json:"host"`
-		Path  string   `json:"path"`
-		Use   string   `json:"use"`
+	var legacy struct {
+		Host *string `json:"host"`
+		Path string  `json:"path"`
 	}
-	if err := json.Unmarshal(data, &declared); err != nil {
+	if err := json.Unmarshal(data, &legacy); err != nil {
 		return err
 	}
-	if declared.Hosts == nil && declared.Host != nil {
-		var legacy struct {
-			Blocked bool `json:"blocked"`
-		}
-		if err := json.Unmarshal(data, &legacy); err != nil {
+	var route secretroute.Route
+	if legacy.Host == nil {
+		if err := json.Unmarshal(data, &route); err != nil {
 			return err
 		}
-		route, err := secretroute.FromLegacy(*declared.Host, declared.Path, legacy.Blocked || strings.TrimSpace(declared.Use) != "")
+	} else {
+		decoder := json.NewDecoder(bytes.NewReader(data))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&legacy); err != nil {
+			return err
+		}
+		var err error
+		route, err = secretroute.FromLegacy(*legacy.Host, legacy.Path)
 		if err != nil {
 			return err
 		}
-		*r = Route(route)
-		return nil
-	}
-	var route secretroute.Route
-	if err := json.Unmarshal(data, &route); err != nil {
-		return err
 	}
 	*r = Route(route)
 	return nil

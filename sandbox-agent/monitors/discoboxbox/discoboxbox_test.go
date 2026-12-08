@@ -392,7 +392,7 @@ func TestASecretRequestIsReportedPendingAndAnswered(t *testing.T) {
 	npm["justification"] = "install deps\nmore"
 	npm["routes"] = []map[string]any{
 		{"hosts": []string{"registry.npmjs.org"}, "methods": []string{"GET"}, "paths": []string{"/**"}},
-		{"hosts": []string{"registry.npmjs.org"}, "paths": []string{"/-/user/**"}, "blocked": true},
+		{"hosts": []string{"registry.npmjs.org"}, "paths": []string{"/-/user/**"}},
 	}
 	// Another box's, which this one did not create: the server lists it
 	// for no one but its creator, and it is not watched here.
@@ -400,7 +400,7 @@ func TestASecretRequestIsReportedPendingAndAnswered(t *testing.T) {
 	got := in.poll()
 	want := []string{"issue-1's request for github (GH_TOKEN) was approved by darren", "issue-2 asks for npm"}
 	if !slices.Equal(titles(got), want) || got[0].Key != "request-r0" || got[1].Key != "request-r1" ||
-		got[1].Summary != "install deps" || got[1].Body != "GET registry.npmjs.org/**\nregistry.npmjs.org/-/user/**=blocked" {
+		got[1].Summary != "install deps" || got[1].Body != "GET registry.npmjs.org/**\nregistry.npmjs.org/-/user/**" {
 		t.Fatalf("events = %+v", got)
 	}
 	if got := in.poll(); len(got) != 0 {
@@ -409,12 +409,11 @@ func TestASecretRequestIsReportedPendingAndAnswered(t *testing.T) {
 }
 
 func TestARouteIsShownWithEverythingThatNarrowsIt(t *testing.T) {
-	// A lead approves what the event says: a narrowing left out would show
-	// a blocked GraphQL subscription as GraphQL refused.
+	// A lead approves what the event says, including protocol constraints.
 	var routes []route
 	if err := json.Unmarshal([]byte(`[
 		{"hosts":["api.github.com"],"paths":["/graphql"]},
-		{"hosts":["api.github.com"],"paths":["/graphql"],"blocked":true,"graphql":{"operations":["subscription"]}},
+		{"hosts":["api.github.com"],"paths":["/graphql"],"graphql":{"operations":["subscription"]}},
 		{"hosts":["mcp.example.com"],"mcp":{"tools":["search","read_*"]}},
 		{"hosts":["x.example.com"],"websocket":{"places":[{"at":"/token","when":{"op":2}}]}},
 		{"hosts":["y.example.com"],"future":{"frames":"all"}}
@@ -427,7 +426,7 @@ func TestARouteIsShownWithEverythingThatNarrowsIt(t *testing.T) {
 	}
 	want := []string{
 		"api.github.com/graphql",
-		"api.github.com/graphql graphql=subscription=blocked",
+		"api.github.com/graphql graphql=subscription",
 		"mcp.example.com mcp=search,read_*",
 		`x.example.com ws=[{"at":"/token","when":{"op":2}}]`,
 		"y.example.com (narrowed by future, not shown)",

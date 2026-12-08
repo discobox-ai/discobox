@@ -249,7 +249,7 @@ for the hosts beneath it).
 the discobox receives a sentinel in VAR — the secret's name upper-snaked when
 left out, so github is GITHUB — which its pool swaps for the value where the
 secret's routes allow, narrowed by any ROUTE given — each a host, exact,
-'*.suffix' for the hosts beneath suffix or '*' for any, optionally =blocked —
+'*.suffix' for the hosts beneath suffix or '*' for any —
 as Copilot CLI's GitHub token is:
 'github:COPILOT_GITHUB_TOKEN@api.github.com,*.githubcopilot.com'. Policy files supply reusable routes, with their own arguments:
 --bind 'github,policy=issues.json,owner=acme,repo=widget'. Repeat policy=FILE

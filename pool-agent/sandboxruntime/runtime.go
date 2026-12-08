@@ -1846,7 +1846,6 @@ func sentinelRoute(in workerapimodel.SentinelRoute) secretroute.Route {
 		Hosts:   in.Hosts,
 		Methods: in.Methods,
 		Paths:   in.Paths,
-		Blocked: in.Blocked.Or(false),
 	}
 	if graphql, ok := in.Graphql.Get(); ok {
 		route.GraphQL = &secretroute.GraphQL{Fields: graphql.Fields}

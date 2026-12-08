@@ -86,7 +86,7 @@ func BodyPlaces(grants []Grant, now time.Time, req Request) []string {
 		}
 		for _, routes := range grant.Lists {
 			for _, route := range routes {
-				if route.Blocked || route.Body == nil {
+				if route.Body == nil {
 					continue
 				}
 				if _, ok := hostScore(route.Hosts, host); !ok {

@@ -19,11 +19,11 @@ func TestADeclaredSecretReadsItsRoutes(t *testing.T) {
 		declared string
 		want     []harnesscapture.Route
 	}{
-		{`[{"hosts":["githubcopilot.com"],"paths":["/mcp/**"],"blocked":true}]`,
-			[]harnesscapture.Route{{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp/**"}, Blocked: true}}},
-		{`[{"host":"githubcopilot.com","path":"/mcp","use":"read-only queries"}, {"host":"github.com","use":"  "}]`,
+		{`[{"hosts":["githubcopilot.com"],"paths":["/mcp/**"]}]`,
+			[]harnesscapture.Route{{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp/**"}}}},
+		{`[{"host":"githubcopilot.com","path":"/mcp"}, {"host":"github.com"}]`,
 			[]harnesscapture.Route{
-				{Hosts: []string{"*.githubcopilot.com", "githubcopilot.com"}, Paths: []string{"/mcp/**"}, Blocked: true},
+				{Hosts: []string{"*.githubcopilot.com", "githubcopilot.com"}, Paths: []string{"/mcp/**"}},
 				{Hosts: []string{"*.github.com", "github.com"}},
 			}},
 	} {

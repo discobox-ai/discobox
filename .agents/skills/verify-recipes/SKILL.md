@@ -329,7 +329,7 @@ and that the process started after the build (no `ps` in the image: walk
   box approved from outside (below); a command started after the binding
   carries it in its variable. Nothing judges it; its secret's routes
   (`d secret update --route ROUTE`, one per flag: `[METHODS ]HOSTS[PATHS][
-  graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked]`, a host exact, `*.h` beneath
+  graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]`, a host exact, `*.h` beneath
   it, `*` any host; `d secret create --help` explains it) and the
   binding's (`--route`) are what refuse it — every list must allow a request.
 - A harness credential's 401 (the refused-credential band, a harness secret's
@@ -367,7 +367,7 @@ and that the process started after the build (no `ps` in the image: walk
   `docker build` command from `/proc/<pid>/cmdline` and run it under a
   throwaway tag to see the error.
 - A secret's routes (ADR 26-10-02-924): `d secret create --token X --route
-  172.17.0.1 --route 172.17.0.1/PATH=blocked`, `d secret bind <secret>
+  172.17.0.1/ALLOWED/**`, `d secret bind <secret>
   --harness shell --as ENV` (a binding's own `--route` narrows further), then
   `d run -d -H shell --no-source -p x`. `d secret bound <box>` shows every
   route list a variable is held to. A plain-HTTP origin on `0.0.0.0` echoing the

@@ -68,7 +68,7 @@ flowchart LR
   delegation it carries still applies.
   A sentinel is then held to a grant for each, any one of which may allow a
   request (`store.SentinelGrants`, `secretroute.DecideGrants`): one binding's
-  blocked routes never cut into another's, and an addition lapsing takes only
+  a grant's routes apply only to that grant, and an addition lapsing takes only
   its own routes away.
 - **Every change is recorded** in `secret_binding_events`, in the transaction
   that makes it: created, updated, deleted, expired, rebound, with who did it
@@ -607,13 +607,10 @@ flowchart LR
 
 ## A secret's routes say where it may go
 
-`Secret.Routes` (ADR 26-10-02-924, ADR 26-10-27-939) say where the credential
-may be sent. Each is `secretroute.Route` (ADR 26-10-27-880 §4): host
-patterns, and optionally methods, path globs and a GraphQL or MCP block, open
-or blocked; `*` covers every host. A request must fall on an open route and
-on no blocked one (ADR 26-11-23-665). A secret with no routes
-is sent nowhere: `*` is how a person says anywhere. A binding may narrow them
-with routes of its own, and a child is held to its parent's too.
+`Secret.Routes` names the [allow routes](../../../../pkg/secretroute/DESIGN.md)
+for the credential. A binding may narrow its routes, and a delegated child
+also inherits its parent's constraint. An explicit empty host set keeps a
+stored binding's refusal distinct from inheritance.
 
 - **Route lists, every one of which must allow, in a grant any one of which
   may.** A binding's lists are the secret's, the binding's when it has any,

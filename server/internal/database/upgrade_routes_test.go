@@ -23,8 +23,8 @@ import (
 // upgraded is the route a legacy route {host, path, blocked} is stored as
 // once its database is upgraded (ADR 26-10-27-880 §8): the host and every host
 // beneath it, `*` alone for `*`, and the path and everything beneath it.
-func upgraded(host, path string, blocked bool) model.SecretRoute {
-	route := model.SecretRoute{Hosts: []string{"*." + host, host}, Blocked: blocked}
+func upgraded(host, path string, _ bool) model.SecretRoute {
+	route := model.SecretRoute{Hosts: []string{"*." + host, host}}
 	if host == secretroute.AnyHost {
 		route.Hosts = []string{host}
 	}
@@ -127,21 +127,12 @@ func TestMigrateUpgradesRouteShapes(t *testing.T) {
 		for _, row := range rows {
 			secrets[row.ID] = row.Routes
 		}
-		wantLegacy := []model.SecretRoute{
-			upgraded("github.com", "", false),
-			upgraded("github.com", "/admin", true),
-			upgraded("*", "/x", false),
-			// The open route whose path holds a * is dropped; the blocked one
-			// is cut back to before the segment that holds it.
-			upgraded("api.github.com", "/repos/acme", true),
-			// A route a judge read is blocked.
-			upgraded("gist.github.com", "/g", true),
-		}
+		wantLegacy := secretroute.RefusingList()
 		for id, want := range map[string][]model.SecretRoute{
 			"sec-legacy":  wantLegacy,
 			"sec-current": current,
 			// A blocked route on a host no route can name refuses its list.
-			"sec-refused": {{Hosts: []string{"*"}, Blocked: true}},
+			"sec-refused": secretroute.RefusingList(),
 		} {
 			if !reflect.DeepEqual(secrets[id], want) {
 				t.Fatalf("run %d: %s routes = %+v, want %+v", run, id, secrets[id], want)
@@ -190,12 +181,12 @@ func TestMigrateUpgradesRouteShapes(t *testing.T) {
 		if err := write.First(&config, "id = ?", "hc-1").Error; err != nil {
 			t.Fatal(err)
 		}
-		declared := []model.SecretRoute{upgraded("githubcopilot.com", "", false), upgraded("githubcopilot.com", "/mcp", true)}
+		declared := secretroute.RefusingList()
 		if len(config.Secrets) != 1 || !reflect.DeepEqual(config.Secrets[0].Routes, declared) || !config.Secrets[0].Required ||
 			len(config.Secrets[0].RejectionScope) != 1 || config.Secrets[0].RejectionScope[0].Host != "api.githubcopilot.com" {
 			t.Fatalf("run %d: declared secrets = %+v, want their routes converted and the rest kept", run, config.Secrets)
 		}
-		saved := []harnesscapture.Route{harnesscapture.Route(upgraded("githubcopilot.com", "", false)), harnesscapture.Route(upgraded("github.com", "", true))}
+		saved := []harnesscapture.Route{harnesscapture.Route(secretroute.RefusingList()[0])}
 		if config.SaveBack == nil || len(config.SaveBack.Providers) != 1 || !reflect.DeepEqual(config.SaveBack.Providers[0].Routes, saved) ||
 			config.SaveBack.Providers[0].Host != "github.com" {
 			t.Fatalf("run %d: save-back = %+v, want its providers' routes converted", run, config.SaveBack)
@@ -217,10 +208,9 @@ func TestMigrateUpgradesRouteShapes(t *testing.T) {
 		"converted the routes of secret_binding bind-1",
 		"converted the routes of secret_binding_event bev-1",
 		"converted the routes of harness_config hc-1",
-		`the routes of secret sec-legacy: dropped open route "api.github.com/a*b"`,
-		`the routes of secret sec-legacy: blocked route "api.github.com/repos/acme/we*b/x"=blocked became *.api.github.com,api.github.com/repos/acme/**=blocked`,
-		`the routes of secret sec-refused: the list refuses every request now`,
-		`the routes of secret_binding bind-2: the list refuses every request now: none of its routes converts`,
+		"the routes of secret sec-legacy now refuse every request",
+		"the routes of secret sec-refused now refuse every request",
+		"the routes of secret_binding bind-2: the list now refuses every request",
 	} {
 		if !strings.Contains(said, want) {
 			t.Errorf("log = %q, want it to say %q", said, want)

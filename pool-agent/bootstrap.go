@@ -380,7 +380,8 @@ type StatusRequest struct {
 	// fields they name. Always true from an agent that has them; one from
 	// before sends none, and is sent its body routes without them, which it
 	// would read as routes it cannot hold.
-	SentinelFormPlaces bool `json:"sentinelFormPlaces"`
+	SentinelFormPlaces    bool `json:"sentinelFormPlaces"`
+	SentinelStrictMethods bool `json:"sentinelStrictMethods,omitempty"`
 	// SecretMetadata declares that this agent takes each secret-bound
 	// variable's recorded scopes and plan as secretMetadata (ADR
 	// 26-12-03-730). Always true from an agent that has it; one from before

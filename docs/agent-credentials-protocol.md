@@ -245,7 +245,7 @@ string
 ([ADR 26-10-27-880](adr/26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md) §4):
 
 ```
-[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked]
+[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]
 ```
 
 - `METHODS`, optional: upper-case methods joined by commas (`GET`,
@@ -288,16 +288,17 @@ string
   body, and a route without one, `*` included, in no message. A message
   holding the credential anywhere else, or past 64 KiB, is not sent and the
   connection is closed.
-- `=blocked` at the end refuses every request the route matches, whatever
-  else the list allows. A list allows only what an open route matches, and
-  routes never rank against one another, so a more specific open route does
-  not reopen what a block refuses.
+Each required route list must positively cover every reading of the request
+and every place that carries the credential. A method-scoped route requires
+the effective methods, including applicable overrides, to be known. For
+example, a PR reader can use `GET api.github.com/repos/acme/web/pulls/**`.
+A role that creates PRs can add `POST api.github.com/repos/acme/web/pulls`,
+and keep merge authority in a separate credential.
 
-`api.github.com`, `*`, `GET api.github.com/repos/*/*/pulls/**`,
-`api.github.com/graphql graphql=mutation:createPullRequest` and
-`api.github.com/repos/*/*/pulls/*/merge=blocked` are all routes. In Discobox
-each host and route becomes a route of the binding asked for, which the
-approver may edit; a route that does not parse makes the ask `invalid`.
+Old policies with blocked routes must be rewritten before submission.
+Saved lists that contained a block now grant no destinations. An owner can
+replace an editable policy with reviewed routes. If a historical constraint
+keeps a credential unavailable, enroll a replacement credential.
 
 `policies` names credential policy files in place of routes and hosts
 ([ADR 26-10-30-584](adr/26-10-30-584-a-credential-policy-file-supplies-a-bindings-routes.md)),
@@ -572,3 +573,19 @@ request becomes a binding on the asking sandbox, and a sentinel in the
 variable asked for. See
 [`pool-agent/DESIGN.md`](../pool-agent/DESIGN.md) and
 [`sandbox-agent/DESIGN.md`](../sandbox-agent/DESIGN.md).
+
+### Upgrading existing installations
+
+Before starting the migrated control plane, stop the credential-serving
+proxy on every pool with existing credential holders. Keep delivery
+stopped until each pool is running the upgraded agent and proxy and the
+agent has rewritten its local policy snapshot. Confirm migration before
+restoring traffic, including on pools whose lists already used only allow
+routes. The new method matching applies to those lists too. A running
+older proxy can authorize cached credentials locally while reconciliation
+is pending.
+
+Roll back using the migrated database and pool snapshots. Keep the updated
+control plane when rolling back a pool, so it sends only constraints that the
+older matcher can enforce. Keep credential delivery stopped if restoring a
+pre-migration backup until its policies have been converted again.

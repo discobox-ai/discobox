@@ -13,11 +13,11 @@ func TestBodyRouteNormalizeParseFormat(t *testing.T) {
 	for text, want := range map[string]string{ //nolint:gosec // routes, not credentials
 		"POST app.boxd.sh/api/v1/auth/token body=/api_key":         "POST app.boxd.sh/api/v1/auth/token body=/api_key",
 		"POST app.boxd.sh/api/v1/auth/token body=/b,/a/0,/a/0":     "POST app.boxd.sh/api/v1/auth/token body=/a/0,/b",
-		"app.boxd.sh body=/a~1b,/c~0d=blocked":                     "app.boxd.sh body=/a~1b,/c~0d=blocked",
-		"POST app.boxd.sh/api/v1/auth/token body=/odd,key=blocked": "POST app.boxd.sh/api/v1/auth/token body=/odd,key=blocked",
+		"app.boxd.sh body=/a~1b,/c~0d":                             "app.boxd.sh body=/a~1b,/c~0d",
+		"POST app.boxd.sh/api/v1/auth/token body=/odd,key":         "POST app.boxd.sh/api/v1/auth/token body=/odd,key",
 		"POST app.boxd.sh/api/v1/auth/token body=/":                "POST app.boxd.sh/api/v1/auth/token body=/",
 		"POST api.x.test/oauth2/get_token body=form:client_secret": "POST api.x.test/oauth2/get_token body=form:client_secret",
-		"api.x.test body=form:b,/a,b,form:a[x]=blocked":            "api.x.test body=/a,b,form:a[x],form:b=blocked",
+		"api.x.test body=form:b,/a,b,form:a[x]":                    "api.x.test body=/a,b,form:a[x],form:b",
 		"api.x.test body=form:blocked":                             "api.x.test body=form:blocked",
 		"api.x.test body=form:form:x":                              "api.x.test body=form:form:x",
 	} {
@@ -127,18 +127,6 @@ func TestDecideBodyPlaces(t *testing.T) {
 			reason: "no route to POST app.boxd.sh/api/v1/auth/token",
 		},
 		{
-			name:   "a blocked route without a body block refuses a body place",
-			routes: []string{"app.boxd.sh/api/v1/auth/token=blocked", "POST app.boxd.sh/api/v1/auth/** body=/api_key"},
-			req:    at(post, "/api_key"),
-			reason: "refuses the body place /api_key of POST app.boxd.sh/api/v1/auth/token",
-		},
-		{
-			name:   "a blocked body route refuses its place",
-			routes: []string{"app.boxd.sh/api/v1/auth/token body=/api_key=blocked", "POST app.boxd.sh/api/** body=/api_key"},
-			req:    at(post, "/api_key"),
-			reason: "refuses",
-		},
-		{
 			name:    "a form field a route names",
 			routes:  []string{"POST app.boxd.sh/api/v1/auth/token body=form:client_secret"},
 			req:     at(post, "form:client_secret"),
@@ -155,18 +143,6 @@ func TestDecideBodyPlaces(t *testing.T) {
 			routes: []string{"POST app.boxd.sh/api/v1/auth/token body=/client_secret"},
 			req:    at(post, "form:client_secret"),
 			reason: "does not name the body place form:client_secret",
-		},
-		{
-			name:   "a blocked form route refuses its field",
-			routes: []string{"app.boxd.sh/api/v1/auth/token body=form:client_secret=blocked", "POST app.boxd.sh/api/** body=form:client_secret"},
-			req:    at(post, "form:client_secret"),
-			reason: "refuses",
-		},
-		{
-			name:    "a blocked body route leaves the headers alone",
-			routes:  []string{"app.boxd.sh/api/v1/auth/token body=/api_key=blocked", "app.boxd.sh"},
-			req:     post,
-			allowed: true,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -195,7 +171,7 @@ func TestDecideGrantsHoldsEveryUseToOneGrant(t *testing.T) {
 func TestBodyPlaces(t *testing.T) {
 	past := time.Now().Add(-time.Minute)
 	grants := []Grant{
-		{Lists: [][]Route{routes(t, "POST app.boxd.sh/api/v1/auth/token body=/api_key", "app.boxd.sh", "app.boxd.sh/api/v1/auth/token body=/x=blocked")}},
+		{Lists: [][]Route{routes(t, "POST app.boxd.sh/api/v1/auth/token body=/api_key", "app.boxd.sh")}},
 		{Lists: [][]Route{routes(t, "app.boxd.sh/api/** body=/b,/api_key,form:client_secret")}},
 		{Lists: [][]Route{routes(t, "app.boxd.sh body=/expired")}, ExpiresAt: &past},
 	}
@@ -231,11 +207,5 @@ func TestProveContainedBodyPlaces(t *testing.T) {
 		if (err == nil) != tc.ok {
 			t.Fatalf("ProveContained(%q within %q) = %v, want ok %v", tc.grant, tc.limit, err, tc.ok)
 		}
-	}
-}
-
-func TestHostAllowedIsNotShutByABlockedBodyRoute(t *testing.T) {
-	if !HostAllowed([][]Route{routes(t, "app.boxd.sh body=/api_key=blocked", "app.boxd.sh/x")}, "app.boxd.sh") {
-		t.Fatal("a blocked body route shut its host")
 	}
 }

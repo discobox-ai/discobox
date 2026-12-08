@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -117,45 +118,76 @@ func upgradeRouteList(what string, raw json.RawMessage) (json.RawMessage, bool, 
 	if err := json.Unmarshal(raw, &elements); err != nil {
 		return nil, false, err
 	}
-	type storedRoute struct {
-		legacyRoute
-		Hosts []string `json:"hosts"`
-		Use   string   `json:"use"`
-	}
-	stored := make([]storedRoute, len(elements))
-	hasLegacy := false
-	for i, element := range elements {
-		if err := json.Unmarshal(element, &stored[i]); err != nil {
-			return nil, false, err
-		}
-		hasLegacy = hasLegacy || stored[i].Hosts == nil
-	}
-	if !hasLegacy {
-		return raw, false, nil
-	}
-	// The legacy routes convert as one list with the routes already in the new
-	// shape, so one that refuses the list refuses it whole, and one that only
-	// drops leaves the new-shape routes standing.
 	var legacy []legacyRoute
 	var current []model.SecretRoute
-	for i, element := range elements {
-		if stored[i].Hosts != nil {
-			var route model.SecretRoute
-			if err := json.Unmarshal(element, &route); err != nil {
+	changed := false
+	for _, element := range elements {
+		clean, retired, stripped, err := secretroute.StripRetiredPolicy(element)
+		if err != nil {
+			return nil, false, err
+		}
+		if retired {
+			log.Printf("the routes of %s now refuse every request because the list contained a blocked or judged route", what)
+			encoded, err := json.Marshal(secretroute.RefusingList())
+			return encoded, true, err
+		}
+		var shape struct {
+			Hosts []string `json:"hosts"`
+		}
+		if err := json.Unmarshal(clean, &shape); err != nil {
+			return nil, false, err
+		}
+		if shape.Hosts == nil {
+			var old legacyRoute
+			if err := json.Unmarshal(clean, &old); err != nil {
 				return nil, false, err
 			}
-			current = append(current, route)
+			legacy = append(legacy, old)
+			changed = true
 			continue
 		}
-		old := stored[i].legacyRoute
-		old.Blocked = old.Blocked || strings.TrimSpace(stored[i].Use) != ""
-		legacy = append(legacy, old)
+		var route model.SecretRoute
+		if err := json.Unmarshal(clean, &route); err != nil {
+			return nil, false, err
+		}
+		current = append(current, route)
+		changed = changed || stripped
 	}
-	encoded, err := json.Marshal(upgradeLegacyRoutes(what, legacy, current))
+	if !changed {
+		return raw, false, nil
+	}
+	if len(legacy) > 0 {
+		current = upgradeLegacyRoutes(what, legacy, current)
+	}
+	encoded, err := json.Marshal(current)
 	if err != nil {
 		return nil, false, err
 	}
 	return encoded, true, nil
+}
+
+// upgradeRouteLists converts each required list independently.
+func upgradeRouteLists(what string, raw json.RawMessage) (json.RawMessage, bool, error) {
+	var lists []json.RawMessage
+	if err := json.Unmarshal(raw, &lists); err != nil {
+		return nil, false, err
+	}
+	changed := false
+	for i, list := range lists {
+		next, moved, err := upgradeRouteList(what, list)
+		if err != nil {
+			return nil, false, err
+		}
+		if moved {
+			lists[i] = next
+			changed = true
+		}
+	}
+	if !changed {
+		return raw, false, nil
+	}
+	next, err := json.Marshal(lists)
+	return next, true, err
 }
 
 // upgradeNestedRoutes converts the route lists inside one stored JSON
@@ -165,6 +197,9 @@ func upgradeNestedRoutes(what string, raw json.RawMessage, path ...string) (json
 	text := bytes.TrimSpace(raw)
 	if len(text) == 0 || string(text) == "null" {
 		return raw, false, nil
+	}
+	if len(path) == 1 && path[0] == "#" {
+		return upgradeRouteLists(what, text)
 	}
 	if text[0] == '[' {
 		var items []json.RawMessage
@@ -190,6 +225,24 @@ func upgradeNestedRoutes(what string, raw json.RawMessage, path ...string) (json
 	var object map[string]json.RawMessage
 	if err := json.Unmarshal(text, &object); err != nil {
 		return nil, false, err
+	}
+	if len(path) == 1 && path[0] == "*" {
+		changed := false
+		for key, list := range object {
+			next, moved, err := upgradeRouteList(what, list)
+			if err != nil {
+				return nil, false, err
+			}
+			if moved {
+				object[key] = next
+				changed = true
+			}
+		}
+		if !changed {
+			return raw, false, nil
+		}
+		next, err := json.Marshal(object)
+		return next, true, err
 	}
 	key := "routes"
 	if len(path) > 0 {
@@ -220,10 +273,12 @@ func upgradeNestedRoutes(what string, raw json.RawMessage, path ...string) (json
 // they change.
 type routeColumn struct {
 	table, column string
+	pending       bool // refuse affected pending approvals
 	lists         bool // column holds independent route lists, rather than one list
 	// path descends from the column's document to the objects whose "routes"
 	// member is a route list; none is the column being the list.
-	path    []string
+	path []string
+
 	holders func(tx *gorm.DB, id string) ([]sandboxRef, error)
 }
 
@@ -232,14 +287,25 @@ var routeColumns = []routeColumn{
 	{table: "secrets", column: "routes", holders: secretHolders},
 	{table: "secrets", column: "route_constraints", lists: true, holders: secretHolders},
 	{table: "secret_bindings", column: "routes", holders: bindingHolders},
-	{table: "secret_requests", column: "routes"},
+	{table: "secret_requests", column: "routes", pending: true},
+	{table: "secret_requests", column: "use_routes", pending: true},
+	{table: "secret_requests", column: "delegate_routes", pending: true},
+	{table: "secret_requests", column: "use_policies", path: []string{}, pending: true},
+	{table: "secret_requests", column: "delegate_policies", path: []string{}, pending: true},
+	{table: "secret_requests", column: "use_grant", path: []string{"routeLists"}},
+	{table: "secret_requests", column: "delegate_grant", path: []string{"routeLists"}},
 	// The snapshot each binding event keeps of its binding.
 	{table: "secret_binding_events", column: "binding", path: []string{}},
+	{table: "secret_bindings", column: "receipt", path: []string{"routeLists", "#"}},
+	{table: "secret_binding_events", column: "binding", path: []string{"receipt", "routeLists", "#"}},
+	{table: "secret_requests", column: "use_receipt", path: []string{"routeLists", "#"}},
+	{table: "secret_requests", column: "delegate_receipt", path: []string{"routeLists", "#"}},
 	// The credentials a harness image declares, each with its routes.
 	{table: "harness_configs", column: "secrets", path: []string{}},
 	// The save-back providers a harness bundle declares, each with its
 	// routes.
 	{table: "harness_configs", column: "save_back", path: []string{"providers"}},
+	{table: "harness_configs", column: "save_back", path: []string{"providers", "typeRoutes", "*"}},
 }
 
 // upgradeRouteShapes converts every stored route of the legacy shape to the
@@ -268,7 +334,7 @@ func upgradeRouteColumn(db *gorm.DB, column routeColumn) error {
 	}
 	// Only a legacy route has a "host" member; a list of new ones has none.
 	var rows []map[string]any
-	if err := db.Table(column.table).Select("id", column.column).Where(column.column+" LIKE ?", `%"host"%`).Order("id").Find(&rows).Error; err != nil {
+	if err := db.Table(column.table).Select("id", column.column).Where("LOWER("+column.column+") LIKE ? OR LOWER("+column.column+") LIKE ? OR LOWER("+column.column+") LIKE ? OR LOWER("+column.column+") LIKE ?", `%"host"%`, `%"blocked"%`, `%"use"%`, `%"useid"%`).Order("id").Find(&rows).Error; err != nil {
 		return err
 	}
 	for _, row := range rows {
@@ -279,20 +345,7 @@ func upgradeRouteColumn(db *gorm.DB, column routeColumn) error {
 		var changed bool
 		var err error
 		if column.lists {
-			var lists []json.RawMessage
-			if err = json.Unmarshal(raw, &lists); err == nil {
-				for i, list := range lists {
-					var moved bool
-					lists[i], moved, err = upgradeRouteList(what, list)
-					if err != nil {
-						break
-					}
-					changed = changed || moved
-				}
-				if err == nil && changed {
-					next, err = json.Marshal(lists)
-				}
-			}
+			next, changed, err = upgradeRouteLists(what, raw)
 		} else if column.path == nil {
 			next, changed, err = upgradeRouteList(what, raw)
 		} else {
@@ -304,10 +357,22 @@ func upgradeRouteColumn(db *gorm.DB, column routeColumn) error {
 		if !changed {
 			continue
 		}
-		log.Printf("converted the routes of %s to host patterns: a host covers only itself now, so each legacy host h is h and *.h, and each path p is p/** (ADR 26-10-27-880 §8)", what)
+		log.Printf("converted the routes of %s to allow-only policy", what)
 		if err := db.Transaction(func(tx *gorm.DB) error {
 			if err := tx.Table(column.table).Where("id = ?", id).UpdateColumn(column.column, string(next)).Error; err != nil {
 				return err
+			}
+			if column.pending && bytes.Contains(next, []byte(`"hosts":[]`)) {
+				if err := tx.Table(column.table).Where("id = ? AND status = ?", id, model.SecretRequestStatusPending).Updates(map[string]any{
+					"status":           model.SecretRequestStatusDenied,
+					"message":          "A requested policy used retired credential routes. Submit a new request with allow-only routes.",
+					"decided_at":       time.Now().UTC(),
+					"decided_by":       model.SecretBindingActorSystem,
+					"use_outcome":      gorm.Expr("CASE WHEN use_asked THEN ? ELSE '' END", model.SecretRequestPartDenied),
+					"delegate_outcome": gorm.Expr("CASE WHEN delegate_asked THEN ? ELSE '' END", model.SecretRequestPartDenied),
+				}).Error; err != nil {
+					return err
+				}
 			}
 			if column.holders == nil {
 				return nil

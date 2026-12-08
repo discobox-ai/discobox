@@ -1049,34 +1049,19 @@ func (s *HarnessCaptureProviderTypeRoutes) init() HarnessCaptureProviderTypeRout
 // A route a harness's captured secret is bound with, in SentinelRoute's shape.
 // Ref: #/components/schemas/HarnessCaptureRoute
 type HarnessCaptureRoute struct {
-	// Refuse every request this route matches, whatever else the list allows.
-	Blocked OptBool                 `json:"blocked"`
 	Graphql OptSentinelRouteGraphQL `json:"graphql"`
 	// Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but
 	// not suffix itself, or `*` alone for any host (ADR 26-10-27-939). A :port is dropped, so a host is
 	// every port of it. A host covers no host beneath it; `*.h` says that.
 	Hosts []string            `json:"hosts"`
 	Mcp   OptSentinelRouteMCP `json:"mcp"`
-	// HTTP methods the route covers, upper case; empty is any method. A request names its request line's
-	// method and every method it overrides it with: the X-HTTP-Method-Override, X-HTTP-Method and
-	// X-Method-Override headers, and _method in its URL, plus, on a POST only, _method in a URL-encoded
-	// form body, a body with no Content-Type (read as a form), or the top level of a JSON object body.
-	// An open route matches only when every one is among methods; of a POST body it ignores only a JSON
-	// body it could not read at all (too large, of undeclared length, in an unknown encoding) and a
-	// multipart body, and refuses a form or untyped body it could not read and any body it read but
-	// could not parse unambiguously. A blocked route matches when any one is among methods, or when a
-	// POST body that may name one cannot be read or parsed. So a _method hidden in an unreadable JSON or
-	// multipart POST is caught only by a blocked method route.
+	// HTTP methods the route covers. Every effective method, including applicable overrides, must be
+	// known and listed.
 	Methods []string `json:"methods"`
 	// Path patterns, each matched against the whole request path one segment at a time: `*` is exactly
 	// one segment, `**` as the last segment is zero or more, anything else is literal, compared ignoring
 	// case (so /repos/acme/** also allows /Repos/ACME/...). Empty is any path.
 	Paths []string `json:"paths"`
-}
-
-// GetBlocked returns the value of Blocked.
-func (s *HarnessCaptureRoute) GetBlocked() OptBool {
-	return s.Blocked
 }
 
 // GetGraphql returns the value of Graphql.
@@ -1102,11 +1087,6 @@ func (s *HarnessCaptureRoute) GetMethods() []string {
 // GetPaths returns the value of Paths.
 func (s *HarnessCaptureRoute) GetPaths() []string {
 	return s.Paths
-}
-
-// SetBlocked sets the value of Blocked.
-func (s *HarnessCaptureRoute) SetBlocked(val OptBool) {
-	s.Blocked = val
 }
 
 // SetGraphql sets the value of Graphql.
@@ -8571,8 +8551,7 @@ func (s *SecretMetadata) SetSubscriptionType(val OptString) {
 }
 
 // One binding's say over a sentinel - its route lists, every one of which a request must pass, and
-// when it lapses. Grants are never merged into one list, so a blocked route refuses only within its
-// own grant.
+// when it lapses. Grants are evaluated independently.
 // Ref: #/components/schemas/SentinelGrant
 type SentinelGrant struct {
 	// The route lists, the secret's first; an empty list allows nothing.
@@ -8629,13 +8608,9 @@ func (s *SentinelGrant) SetRevision(val OptString) {
 	s.Revision = val
 }
 
-// Where a secret may be sent (ADR 26-10-02-924, ADR 26-10-27-880 §4). A request falls on the route
-// when its host, method, path and protocol block all match; a list allows only what an open route
-// matches, and a blocked route refuses every request it matches, whatever else the list allows.
+// A credential route grants requests that match its hosts and every constraint.
 // Ref: #/components/schemas/SentinelRoute
 type SentinelRoute struct {
-	// Refuse every request this route matches, whatever else the list allows.
-	Blocked OptBool                 `json:"blocked"`
 	Body    OptSentinelRouteBody    `json:"body"`
 	Graphql OptSentinelRouteGraphQL `json:"graphql"`
 	// Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but
@@ -8643,27 +8618,14 @@ type SentinelRoute struct {
 	// every port of it. A host covers no host beneath it; `*.h` says that.
 	Hosts []string            `json:"hosts"`
 	Mcp   OptSentinelRouteMCP `json:"mcp"`
-	// HTTP methods the route covers, upper case; empty is any method. A request names its request line's
-	// method and every method it overrides it with: the X-HTTP-Method-Override, X-HTTP-Method and
-	// X-Method-Override headers, and _method in its URL, plus, on a POST only, _method in a URL-encoded
-	// form body, a body with no Content-Type (read as a form), or the top level of a JSON object body.
-	// An open route matches only when every one is among methods; of a POST body it ignores only a JSON
-	// body it could not read at all (too large, of undeclared length, in an unknown encoding) and a
-	// multipart body, and refuses a form or untyped body it could not read and any body it read but
-	// could not parse unambiguously. A blocked route matches when any one is among methods, or when a
-	// POST body that may name one cannot be read or parsed. So a _method hidden in an unreadable JSON or
-	// multipart POST is caught only by a blocked method route.
+	// HTTP methods the route covers. Every effective method, including applicable overrides, must be
+	// known and listed. An empty method list allows any method.
 	Methods []string `json:"methods"`
 	// Path patterns, each matched against the whole request path one segment at a time: `*` is exactly
 	// one segment, `**` as the last segment is zero or more, anything else is literal, compared ignoring
 	// case (so /repos/acme/** also allows /Repos/ACME/...). Empty is any path.
 	Paths     []string                  `json:"paths"`
 	Websocket OptSentinelRouteWebSocket `json:"websocket"`
-}
-
-// GetBlocked returns the value of Blocked.
-func (s *SentinelRoute) GetBlocked() OptBool {
-	return s.Blocked
 }
 
 // GetBody returns the value of Body.
@@ -8699,11 +8661,6 @@ func (s *SentinelRoute) GetPaths() []string {
 // GetWebsocket returns the value of Websocket.
 func (s *SentinelRoute) GetWebsocket() OptSentinelRouteWebSocket {
 	return s.Websocket
-}
-
-// SetBlocked sets the value of Blocked.
-func (s *SentinelRoute) SetBlocked(val OptBool) {
-	s.Blocked = val
 }
 
 // SetBody sets the value of Body.
@@ -8745,16 +8702,14 @@ func (s *SentinelRoute) SetWebsocket(val OptSentinelRouteWebSocket) {
 // the whole of the JSON string at a JSON pointer, or the whole decoded value of a URL-encoded form
 // field, at one of places, and nowhere else in the request. A route with a body block allows the
 // credential at the places it names and nowhere else, not in the headers or query; a route without
-// one allows it in the headers or query and at no body place. A blocked body route refuses the
-// credential at its places; a blocked route without a body block refuses it in the body as well. The
-// proxy reads the body only for a request a route names places for: for JSON pointers when its
-// Content-Type says JSON (/json or +json), for form fields when every Content-Type it carries is
-// application/x-www-form-urlencoded; any other body is sent unread, with nothing in it swapped. A
-// body it cannot read for them is refused, unsent: too large, of undeclared length, holding the
-// credential under a Content-Encoding, not JSON with each member named once, or a form naming a
-// field a place names twice, in any case, or holding a pair that does not decode or holds a ;. The
-// request is recorded as sent, with the placeholder, and the answer to it is recorded without its
-// body.
+// one allows it in the headers or query and at no body place. The proxy reads the body only for a
+// request a route names places for: for JSON pointers when its Content-Type says JSON (/json or
+// +json), for form fields when every Content-Type it carries is application/x-www-form-urlencoded;
+// any other body is sent unread, with nothing in it swapped. A body it cannot read for them is
+// refused, unsent: too large, of undeclared length, holding the credential under a Content-Encoding,
+// not JSON with each member named once, or a form naming a field a place names twice, in any case,
+// or holding a pair that does not decode or holds a ;. The request is recorded as sent, with the
+// placeholder, and the answer to it is recorded without its body.
 // Ref: #/components/schemas/SentinelRouteBody
 type SentinelRouteBody struct {
 	// Where in the body the credential may be, at least one: JSON pointers (RFC 6901) into a JSON body,
@@ -8776,14 +8731,10 @@ func (s *SentinelRouteBody) SetPlaces(val []string) {
 
 // Narrows a route to GraphQL requests by their parsed documents (ADR 26-10-27-880 §4): the body's,
 // a JSON object {query, ...} or a batch of them, and any query in the URL's query string;
-// operationName is never read, and root fragment spreads are expanded. Matching is asymmetric, so a
-// carve-out cannot be stepped around. An open route matches only when every operation is readable
-// and matches, its type among operations and every root field among fields; a persisted query with
-// no document, or a body past the capture limit, unparsable, in an encoding the proxy cannot decode,
-// or on an upgraded connection, does not match. A blocked route matches when any one operation
-// matches, its type among operations and any root field among fields, or when the documents cannot
-// be read for any of those reasons: a blocked GraphQL route refuses every request on its hosts and
-// paths whose body cannot be read.
+// operationName is never read, and root fragment spreads are expanded. A route matches only when
+// every operation is readable and matches, its type among operations and every root field among
+// fields; a persisted query with no document, or a body past the capture limit, unparsable, in an
+// encoding the proxy cannot decode, or on an upgraded connection, does not match.
 // Ref: #/components/schemas/SentinelRouteGraphQL
 type SentinelRouteGraphQL struct {
 	// Root field names every operation's root fields must be among, aliases resolved and root fragment
@@ -8862,15 +8813,12 @@ func (s *SentinelRouteGraphQLOperationsItem) UnmarshalText(data []byte) error {
 }
 
 // Narrows a route to MCP JSON-RPC requests (ADR 26-10-27-880 §4): the body, one JSON-RPC 2.0
-// message or a batch of them. Matching is asymmetric, so a carve-out cannot be stepped around. An
-// open route matches only when every message is readable and is a tools/call whose params.name is
-// among tools, a protocol method (initialize, ping, tools/list, notifications/*), or a response to a
-// request of the server's; a GET that opens the server's stream or a DELETE that ends the session,
-// each with an empty body, matches too, since neither calls a tool. Any other method, or a body past
-// the capture limit, unparsable, in an encoding the proxy cannot decode, or on an upgraded
-// connection, does not match. A blocked route matches when any one message is a tools/call of a tool
-// among tools, or when the body cannot be read for any of those reasons: a blocked MCP route refuses
-// every request on its hosts and paths whose body cannot be read.
+// message or a batch of them. A route matches only when every message is readable and is a
+// tools/call whose params.name is among tools, a protocol method (initialize, ping, tools/list,
+// notifications/*), or a response to a request of the server's; a GET that opens the server's stream
+// or a DELETE that ends the session, each with an empty body, matches too, since neither calls a
+// tool. Any other method, or a body past the capture limit, unparsable, in an encoding the proxy
+// cannot decode, or on an upgraded connection, does not match.
 // Ref: #/components/schemas/SentinelRouteMCP
 type SentinelRouteMCP struct {
 	// Tool names a tools/call may name; a name may end in one `*`. Empty is any tool.
@@ -8940,10 +8888,9 @@ func (s *SentinelRouteMessagePlaceWhen) init() SentinelRouteMessagePlaceWhen {
 // JSON string at one of places, and nowhere else. A route with a WebSocket block allows the
 // credential at the places it names and nowhere else, not in the handshake's headers, query or body;
 // a route without one, any host included, allows it in no message. Hosts, methods and paths match
-// the upgrade request. A blocked WebSocket route refuses the credential at its places. Only a client
-// message that is exactly one JSON object, valid UTF-8 with each member named once, is read for
-// places; a credential anywhere else in a message, in another kind of message, or past 64 KiB closes
-// the connection without sending it.
+// the upgrade request. Only a client message that is exactly one JSON object, valid UTF-8 with each
+// member named once, is read for places; a credential anywhere else in a message, in another kind of
+// message, or past 64 KiB closes the connection without sending it.
 // Ref: #/components/schemas/SentinelRouteWebSocket
 type SentinelRouteWebSocket struct {
 	// Where in a message the credential may be. At least one.

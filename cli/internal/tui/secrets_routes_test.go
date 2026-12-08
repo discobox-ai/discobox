@@ -18,8 +18,8 @@ func routesFixture(t *testing.T) (*Model, *fakeSource) {
 	ds.projectSecrets = []Secret{
 		{ID: "sec_routed", Name: "copilot", Type: "token", MaxTTL: time.Hour, Routes: []secretroute.Route{
 			{Hosts: []string{"githubcopilot.com"}},
-			{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp"}, Blocked: true},
-			{Hosts: []string{"github.com"}, Blocked: true},
+			{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp"}},
+			{Hosts: []string{"github.com"}},
 		}},
 		{ID: "sec_plain", Name: "github", Type: "token", MaxTTL: time.Hour},
 	}
@@ -37,9 +37,9 @@ func TestOpeningASecretShowsItsRoutes(t *testing.T) {
 	send(t, m, keyPress("enter"))
 	body := dialogText(m)
 	for _, want := range []string{
-		"githubcopilot.com · allowed",
-		"githubcopilot.com/mcp · blocked",
-		"github.com · blocked",
+		"githubcopilot.com",
+		"githubcopilot.com/mcp",
+		"github.com",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("body = %q, want %q", body, want)
@@ -54,7 +54,7 @@ func TestRoutesAreEditedRowByRow(t *testing.T) {
 	m, ds := routesFixture(t)
 
 	send(t, m, keyPress("e"))
-	if got := formValue(t, m, secretRouteKey+"1"); got != "githubcopilot.com/mcp=blocked" {
+	if got := formValue(t, m, secretRouteKey+"1"); got != "githubcopilot.com/mcp" {
 		t.Fatalf("second route row = %q", got)
 	}
 	if got := formValue(t, m, secretRouteKey+"3"); got != "" {
@@ -62,11 +62,11 @@ func TestRoutesAreEditedRowByRow(t *testing.T) {
 	}
 	clearRow(t, m, secretRouteKey+"0")
 	clearRow(t, m, secretRouteKey+"2")
-	typeInto(t, m, secretRouteKey+"3", "api.github.com/repos/ = blocked")
+	typeInto(t, m, secretRouteKey+"3", "api.github.com/repos/")
 	drain(t, m, submitForm(t, m), 0)
 	want := []secretroute.Route{
-		{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp"}, Blocked: true},
-		{Hosts: []string{"api.github.com"}, Paths: []string{"/repos"}, Blocked: true},
+		{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp"}},
+		{Hosts: []string{"api.github.com"}, Paths: []string{"/repos"}},
 	}
 	if len(ds.updated) != 1 || ds.updated[0].Routes == nil || !reflect.DeepEqual(*ds.updated[0].Routes, want) {
 		t.Fatalf("updated = %#v, want routes %#v", ds.updated, want)
