@@ -33,8 +33,12 @@ the CLI writes on first run, so reuse one home, or put homes in `/tmp`
 
 Most CLIs accept a custom OpenAI-compatible endpoint (copilot:
 `COPILOT_PROVIDER_BASE_URL` + `COPILOT_MODEL`, "BYOK", which also skips
-sign-in). A ~20-line node server answering `/models` and streaming
-`chat.completion.chunk` SSE lets you:
+sign-in, with `COPILOT_OFFLINE=true`; codex: a `[model_providers.<x>]` with
+`wire_api = "responses"` in `config.toml`; opencode: a `provider` using
+`@ai-sdk/openai-compatible` in `opencode.json`; pi: `~/.pi/agent/models.json`;
+omp: `~/.omp/agent/models.yml`). A ~20-line node server answering `/models`
+and streaming `chat.completion.chunk` SSE (and `response.*` events for
+codex's Responses API) lets you:
 
 - run real sessions, interactive and one-shot, with no account;
 - read every request body: the tools offered (count them to verify a
@@ -43,7 +47,15 @@ sign-in). A ~20-line node server answering `/models` and streaming
   text once a `role: tool` message arrives) to fire tool hooks and read the
   tool's result — e.g. `env | grep TOKEN` to see what a tool's shell inherits;
 - log request headers to see how the CLI authenticates upstream (copilot sent
-  the raw GitHub token as `Bearer`, no exchange).
+  the raw GitHub token as `Bearer`, no exchange);
+- find where it records a session, and when: launch once with a prompt and
+  once with none, and diff its home. Then find what its resume takes: resume
+  with only the empty session, from another directory, and with a session
+  some other way of running it made (copilot leaves a directory for a launch
+  that sent nothing, omp writes a header-only file, codex records `exec`
+  runs), and see which one it opens. Every built-in but Claude Code opens an
+  empty session when there is nothing to resume, so the launcher has to apply
+  the same filters itself (`harness/REVIEW.md`).
 
 ## A fake identity host
 

@@ -1,6 +1,6 @@
 ---
 name: verify-recipes
-description: This repository's recipes for verifying a change at runtime inside a discobox — a CLI or console (TUI) change against the running `task dev` loop (opening the console in an isolated tmux, signalling it, forcing a real out-of-memory kill), the nested-Docker runc wrapper (runcca / the sandbox agent's `runc` personality) via docker run and kind, the pool proxy (`proxy/`) by driving traffic from a box of the dev pool, a pool behind a TLS-terminating edge (`wss` tunnels), the sandbox's DNS stub and nested-Docker name resolution, the runtime-config intake the pool delivers to its sandboxes, a pool route such as the asset API called as the dev pool (minting its assertion), a box's fetches from `assets.discobox.internal` (the pool's bundle cache), feature provisioning (bundle trees, provision.json, placeholders) in a dev box, a Docker pool's box (provisioning, enrollment, an in-place re-apply) and the server's release manifest export, a pool build (`docker build` in a box through the shared builder, its registry at `registry.discobox.internal`, a build through a tunnel), the files API (a box's `.../files/*` routes, curled through the dev server, and the CLI's uses of it), what a box's program reports over OSC 7501 (driving a primary terminal headless, real Claude Code in a dev box, a fake OSC-aware outer terminal for the console), the sandbox event stream (`discobox events` and its SSE route: resume, reset, a forced prune), `discobox notify` and the console's bell (a stand-in API and session D-Bus, no box needed), the pool VM guest itself booted under QEMU with vhost-vsock (its units, `discobox-vsock-guest`, its Docker over VSOCK), and a change to a skill (`.agents/skills`, or one from the discobox-ai/skills skills source) via a headless agent in an isolated HOME. The generic `verify` skill (from the discobox-ai/skills skills source) reads it first and records what it learns here; Claude Code's built-in `/verify` does not know this name. Use when verifying a change to the discobox console, its terminal guard, anything reached from bare `./build/discobox`, the runc wrapper, the pool proxy, the DNS stub, the runtime-config intake, a pool route, a pool's box or its bundle, or a skill.
+description: This repository's recipes for verifying a change at runtime inside a discobox — a CLI or console (TUI) change against the running `task dev` loop (opening the console in an isolated tmux, signalling it, forcing a real out-of-memory kill), the nested-Docker runc wrapper (runcca / the sandbox agent's `runc` personality) via docker run and kind, the pool proxy (`proxy/`) by driving traffic from a box of the dev pool, a pool behind a TLS-terminating edge (`wss` tunnels), the sandbox's DNS stub and nested-Docker name resolution, the runtime-config intake the pool delivers to its sandboxes, a pool route such as the asset API called as the dev pool (minting its assertion), a box's fetches from `assets.discobox.internal` (the pool's bundle cache), feature provisioning (bundle trees, provision.json, placeholders) in a dev box, a Docker pool's box (provisioning, enrollment, an in-place re-apply) and the server's release manifest export, a pool build (`docker build` in a box through the shared builder, its registry at `registry.discobox.internal`, a build through a tunnel), the files API (a box's `.../files/*` routes, curled through the dev server, and the CLI's uses of it), a harness launcher (`harness/<id>/launch.sh`) run with its real CLI against a stand-in model server, what a box's program reports over OSC 7501 (driving a primary terminal headless, real Claude Code in a dev box, a fake OSC-aware outer terminal for the console), the sandbox event stream (`discobox events` and its SSE route: resume, reset, a forced prune), `discobox notify` and the console's bell (a stand-in API and session D-Bus, no box needed), the pool VM guest itself booted under QEMU with vhost-vsock (its units, `discobox-vsock-guest`, its Docker over VSOCK), and a change to a skill (`.agents/skills`, or one from the discobox-ai/skills skills source) via a headless agent in an isolated HOME. The generic `verify` skill (from the discobox-ai/skills skills source) reads it first and records what it learns here; Claude Code's built-in `/verify` does not know this name. Use when verifying a change to the discobox console, its terminal guard, anything reached from bare `./build/discobox`, a harness's launcher, the runc wrapper, the pool proxy, the DNS stub, the runtime-config intake, a pool route, a pool's box or its bundle, or a skill.
 ---
 
 # Verifying the console
@@ -99,6 +99,33 @@ the file gives a removal (`reset` when the bundle ships one). A file the
 exporter cannot read (very deep nesting) comes back `capture-incomplete`
 rather than as a change. Put the file back as delivered and the preview
 returns to `clean`; `d admin box purge <sbx> </dev/null` when done.
+
+# Verifying a harness launcher with its real CLI (`harness/<id>/launch.sh`)
+
+No box and no account needed: run the launcher itself in an isolated tmux,
+with the real CLI on PATH (`npm install --prefix $S/clis <pkg>`), each
+pointed at a stand-in OpenAI-compatible model server
+(`.agents/skills/add-harness/probing-a-cli.md`, A fake model, has each CLI's
+setting). The server's request log shows which prompts reached the model;
+the pane shows what the user sees.
+
+- Give each run a fresh `HOME` and work directory, and type it as the runtime
+  does: `sh launch.sh --resume fix the failing tests`. Stub only image paths:
+  a `sudo` shim that execs its command, the Codex trust line's
+  `sudo -n flock …` made `true`, `opencode-credentials sync` made `true`, and
+  the opencode launch plugin pointed at `harness/opencode/launch-plugin`.
+- Before and after: `git show HEAD:harness/<id>/launch.sh` is the baseline.
+- omp needs `PI_CONFIG_FILES=harness/omp/discobox.yml` or its setup wizard
+  stalls the launch. Copilot needs `COPILOT_OFFLINE=true
+  COPILOT_PROVIDER_BASE_URL=… COPILOT_MODEL=…` and an empty `GH_TOKEN`.
+- omp keeps a per-terminal breadcrumb (`~/.omp/agent/terminal-sessions/`),
+  and `--continue` honours a fresh, never-written session recorded there
+  over every older one: clear it between runs, or `--continue` opens empty.
+- Codex starts an app-server daemon per `CODEX_HOME`; one left behind after
+  its home is deleted fails the next start ("app server did not become
+  ready"). Kill it (by pid) before reusing the path.
+- A CLI's own extra requests (title generation, a follow-up) also carry the
+  prompt: count the turns on screen, not the requests.
 
 # Verifying what a box's program reports (OSC 7501, terminal queries)
 
