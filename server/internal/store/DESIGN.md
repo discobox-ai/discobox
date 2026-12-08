@@ -262,7 +262,8 @@ save silently replays a stale value.
   guard, so new intent is written without them:
   `UpdatePoolIntentWithGeneration`), the agent (`UpdatePoolStatus`), the reconciler, and
   `RecordPoolRestart` (`last_restart` alone, which `UpdatePoolWithGeneration` and the intent
-  writer leave out); see
+  writer leave out). `apply_failure` is the reconciler's alone: `UpdatePoolWithGeneration`
+  writes it and the intent writer leaves it out; see
   [`resources/pools/DESIGN.md`](../resources/pools/DESIGN.md).
 
 When a new field gains a second writer, narrow the write rather than relying on

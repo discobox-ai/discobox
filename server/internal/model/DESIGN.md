@@ -272,7 +272,11 @@ conditions: `disk` `low` is a hold (the host is healthy, and takes no new
 box until space is freed), and `host` `failed` is a failure (the host can't
 write its disk, and the reconciler repairs it,
 [ADR 26-12-01-798](../../../docs/adr/26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md)
-§5, through `Pool.HostFailure`).
+§5, through `Pool.HostFailure`). `Pool.HostFailure` is also the server's
+own record of in-place applies that failed on the host's filesystem
+(`Pool.ApplyFailure` with a `HostSince`), when the agent reports no failed host
+([ADR 26-12-08-241](../../../docs/adr/26-12-08-241-a-pool-whose-in-place-apply-keeps-failing-is-recorded-and-one-failing-on-its-host-is-repaired.md)
+§4).
 
 The agent also reports `available*` capacity and an opaque `conditions` JSON
 blob for display and diagnostics. The control plane also reads the edge

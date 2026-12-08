@@ -55,23 +55,39 @@ func (p *Pool) InService() bool {
 
 var PoolHealthStatuses = []string{PoolHealthUnknown, PoolHealthReady, PoolHealthNotReady, PoolHealthOffline}
 
-// PoolHostFailure is what a pool's agent last reported of a host that cannot
-// write its own disk: why, and since when.
+// PoolHostFailure is a host that cannot write its own disk: why, and since
+// when, as its agent reported it or as the server saw it in an apply.
 type PoolHostFailure struct {
 	Reason string
 	Since  time.Time
+	// Applied is a failure the server saw in the pool's in-place apply
+	// (PoolApplyFailure.HostSince), not one its agent reported. Its Since is
+	// the later of when the apply began failing on the host and its last
+	// repair; the pool's state clock
+	// is no measure of it, since every failed apply moves that (ADR
+	// 26-12-08-241 §4).
+	Applied bool
 }
 
-// HostFailure is the host failure the pool's last status report carried, its
-// typed `host` health condition failed (ADR 26-11-26-003), and false when it
-// carried none: a host that writes, or an agent from before the check. It says nothing of whether that
-// report is fresh; Health does.
+// HostFailure is the pool's host failure: the one its last status report
+// carried, its typed `host` health condition failed (ADR 26-11-26-003), or,
+// with none, the server's own record of in-place applies that failed on
+// the host's filesystem (ADR 26-12-08-241 §4), which an agent too old to
+// check its host, or one that cannot be installed on it, never reports.
+// False when neither holds. It says nothing of whether the agent's report
+// is fresh; Health does.
 func (p *Pool) HostFailure() (PoolHostFailure, bool) {
-	host, ok := poolhealth.Find(p.HealthConditions, poolhealth.TypeHost)
-	if !ok || host.Status != poolhealth.StatusFailed || host.Since == nil {
-		return PoolHostFailure{}, false
+	if host, ok := poolhealth.Find(p.HealthConditions, poolhealth.TypeHost); ok && host.Status == poolhealth.StatusFailed && host.Since != nil {
+		return PoolHostFailure{Reason: host.Message, Since: *host.Since}, true
 	}
-	return PoolHostFailure{Reason: host.Message, Since: *host.Since}, true
+	if applied := p.ApplyFailure; applied != nil && applied.HostSince != nil {
+		since := *applied.HostSince
+		if applied.RepairedAt != nil && applied.RepairedAt.After(since) {
+			since = *applied.RepairedAt
+		}
+		return PoolHostFailure{Reason: applied.Reason, Since: since, Applied: true}, true
+	}
+	return PoolHostFailure{}, false
 }
 
 // PoolSandboxEdgeRefused is the status the pool agent's `sandboxEdge`

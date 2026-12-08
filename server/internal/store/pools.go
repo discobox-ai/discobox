@@ -227,9 +227,11 @@ var poolLifecycleColumns = []string{"desired_state", "state", "state_changed_at"
 // generation matches. Agent observations and other telemetry have separate
 // writers and must survive a reconcile holding an older snapshot. It is the
 // reconciler's: the runtime state, host credential and pool machine size it
-// writes are its own pass's, which RecordPoolHost may have saved already.
+// writes are its own pass's, which RecordPoolHost may have saved already, and
+// the apply failure is its alone (ADR 26-12-08-241 §1), which new intent
+// leaves as it is.
 func (s *Store) UpdatePoolWithGeneration(ctx context.Context, pool *model.Pool, generation int64) error {
-	return s.updatePoolColumns(ctx, pool, generation, append(slices.Clone(poolLifecycleColumns), "runtime_state", "host_credential", "pool_machine_size"))
+	return s.updatePoolColumns(ctx, pool, generation, append(slices.Clone(poolLifecycleColumns), "runtime_state", "host_credential", "pool_machine_size", "apply_failure"))
 }
 
 // UpdatePoolIntentWithGeneration persists new intent (a generation bump, its
