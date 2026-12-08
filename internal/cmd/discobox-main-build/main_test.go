@@ -354,7 +354,7 @@ func TestReleaseImages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"discobox-agent", "discobox-harness-claude-code", "discobox-harness-shell", "discobox-platform", "discobox-pool-agent-bundle", "discobox-sandbox-base"}
+	want := []string{"discobox-agent", "discobox-harness-claude-code", "discobox-harness-shell", "discobox-platform", "discobox-pool-agent-bundle", "discobox-sandbox-base", "discobox-server"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("releaseImages = %v\nwant %v", got, want)
 	}

@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=../config.schema.json
+# Container defaults; environment variables override these settings.
+listen: [unix:///run/discobox/server.sock, iroh://]
+authRequired: true
+installDefaultProvider: false
+databaseDriver: postgres
+encryption:
+  provider: gcpkms
+dataDir: /var/lib/discobox
+cacheDir: /var/cache/discobox
+stateDir: /run/discobox
+configDir: /etc/discobox
+iroh:
+  bindAddrs: [0.0.0.0:18081]

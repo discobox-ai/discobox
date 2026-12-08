@@ -52,6 +52,13 @@ func PrintImages(w io.Writer) error {
 	return nil
 }
 
+// Health returns nil when the server this configuration describes answers
+// ready on a listener that is not iroh, for a container runtime's health
+// check. It reads the configuration and starts nothing.
+func Health(ctx context.Context) error {
+	return internalserver.Health(ctx)
+}
+
 // RunVMLauncherIfInvoked runs this process as a pool VM and never returns, or
 // returns immediately when it was started for anything else.
 //
