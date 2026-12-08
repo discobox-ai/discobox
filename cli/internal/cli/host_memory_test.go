@@ -32,7 +32,7 @@ func TestHostMemoryWarningsOncePerPool(t *testing.T) {
 	if len(lines) != 1 {
 		t.Fatalf("warnings = %q, want one", lines)
 	}
-	want := `warning: the machine running pool "local" has been short of memory since ` + since.Format("15:04") + `: 1.1 GiB of 32.0 GiB available. Free some memory`
+	want := `warning: the machine running pool "local" has been short of memory since ` + hostMemorySince(since, time.Now()) + `: 1.1 GiB of 32.0 GiB available. Free some memory`
 	if !strings.HasPrefix(lines[0], want) {
 		t.Fatalf("warning = %q, want it to begin %q", lines[0], want)
 	}
