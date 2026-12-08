@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -60,28 +61,40 @@ func (m *Model) credentialApproval(req CredentialRequest, secrets []Secret, held
 	if holder.SecretID != "" && !slices.ContainsFunc(ordered, func(s Secret) bool { return s.ID == holder.SecretID }) {
 		ordered = append([]Secret{heldSecret(secrets, holder)}, ordered...)
 	}
-	// A variable held by a secret takes only that secret, which a new one
-	// never is.
-	newAllowed := req.Use == nil || !pinned
 	// F4 shows the header's server, which need not be the request's.
 	otherServer := ""
 	if server := m.session.serverName(req.Server); server != m.configServer() {
 		otherServer = server
 	}
-	// The saved secret named what was asked for, when it is not on the
-	// picker.
-	var left *Secret
-	leftElsewhere := false
+	// Every saved secret is listed: one that cannot answer is marked, and
+	// picking it says why. Those go last, except the one named what was
+	// asked for, which keeps its place at the head.
+	var unable []choice
+	fits := false
 	for _, secret := range ordered {
 		readable := slices.ContainsFunc(secrets, func(s Secret) bool { return s.ID == secret.ID })
-		why := cannotAnswer(secret, req, holder, readable)
-		elsewhere := heldElsewhere(req, held, secret.ID)
-		if why != "" || elsewhere {
+		var refused []section
+		switch {
+		// Held elsewhere first: nothing done to the secret changes that.
+		case heldElsewhere(req, held, secret.ID):
+			holding := heldSecret(secrets, holder)
+			known := slices.ContainsFunc(secrets, func(s Secret) bool { return s.ID == holding.ID })
+			refused = heldElsewhereSections(secret, req, holding, cannotAnswer(holding, req, holder, known) == "")
+		case cannotAnswer(secret, req, holder, readable) != "":
+			refused = uncoveredSections(secret, req, otherServer)
+		}
+		if refused != nil {
+			// The routes still preview under a wider scope.
+			answers[secret.ID] = requestAnswer{credential: secret.Name, secret: secret, credentialRoutes: secret.Routes, refused: refused}
+			option := choice{key: secret.ID, label: secret.Name + " ✗"}
 			if secret.Name == req.Name {
-				left, leftElsewhere = &secret, elsewhere
+				credentials = append(credentials, option)
+			} else {
+				unable = append(unable, option)
 			}
 			continue
 		}
+		fits = true
 		ans := requestAnswer{credential: secret.Name, secret: secret, credentialRoutes: secret.Routes, maxTTL: secret.MaxTTL, held: held, holderID: holder.SecretID}
 		for _, b := range bindings {
 			if b.SecretID == secret.ID && b.TargetKind == BindingSandbox && b.TargetID == req.SandboxID {
@@ -97,22 +110,13 @@ func (m *Model) credentialApproval(req CredentialRequest, secrets []Secret, held
 		answers[secret.ID] = ans
 		credentials = append(credentials, choice{key: secret.ID, label: secret.Name})
 	}
-	noneFits := len(credentials) == 0
-	var leftOff []section
-	switch {
-	case left == nil:
-	case leftElsewhere:
-		holding := heldSecret(secrets, holder)
-		known := slices.ContainsFunc(secrets, func(s Secret) bool { return s.ID == holding.ID })
-		leftOff = heldElsewhereSections(*left, req, holding, cannotAnswer(holding, req, holder, known) == "")
-	default:
-		// A new credential is held to exact hosts, and a request naming none
-		// takes none (enterNewCredential).
-		leftOff = uncoveredSections(*left, req, otherServer, !noneFits, newAllowed && len(newCredentialHosts(req)) > 0)
-	}
-	if noneFits {
+	// With nothing that fits and none by the name asked for, the picker
+	// opens on no secret rather than on why some other one cannot answer.
+	if len(credentials) == 0 {
 		credentials = append(credentials, choice{label: "No compatible saved credential"})
 	}
+	credentials = append(credentials, unable...)
+	noneFits := !fits
 	durations := lifetimeChoices(req.AskedTTL)
 	if !slices.Contains(durations, ttl) {
 		durations = append(slices.Clone(durations), ttl)
@@ -144,9 +148,12 @@ func (m *Model) credentialApproval(req CredentialRequest, secrets []Secret, held
 			choice{key: string(bindingplan.Add), label: "Append to existing bindings"}))
 		rows[len(rows)-1].when = func(f *form) bool {
 			ans, ok := answers[f.chosen("credential")]
-			return ok && f.chosen("use-decision") == PartApprove && ans.canAdd() && ans.replaceUnavailable() == ""
+			return ok && ans.refused == nil && f.chosen("use-decision") == PartApprove && ans.canAdd() && ans.replaceUnavailable() == ""
 		}
 	}
+	// A variable held by a secret takes only that secret, which a new one
+	// never is.
+	newAllowed := req.Use == nil || !pinned
 	// enterNew opens the new-credential card; ghLogin fills it in with this
 	// machine's gh login. Either way what comes back is the one new answer.
 	enterNew := func(command []string) func() tea.Cmd {
@@ -215,7 +222,8 @@ func (m *Model) credentialApproval(req CredentialRequest, secrets []Secret, held
 				routes = part.part.Routes
 			}
 			back := func() tea.Cmd { m.dialog = d; return nil }
-			return m.editRoutes(req, part.label, routesForEditor(routes, part.label, d.form.chosenLabel("credential")), back, func(routes []secretroute.Route) tea.Cmd {
+			name := cmp.Or(answers[d.form.chosen("credential")].credential, "the credential")
+			return m.editRoutes(req, part.label, routesForEditor(routes, part.label, name), back, func(routes []secretroute.Route) tea.Cmd {
 				editedRoutes[part.key] = routes
 				d.reviewState = ""
 				return back()
@@ -251,6 +259,8 @@ func (m *Model) credentialApproval(req CredentialRequest, secrets []Secret, held
 		switch {
 		case !ok:
 			return ans, "Choose a credential to accept."
+		case ans.refused != nil:
+			return ans, "“" + ans.credential + "” cannot answer this request."
 		case bindingErr != nil && !ans.fresh && (ans.use == PartApprove || ans.delegate == PartApprove):
 			return ans, fmt.Sprintf("Cannot preview existing bindings: %v. Reopen the request to try again.", bindingErr)
 		case err != nil:
@@ -288,9 +298,8 @@ func (m *Model) credentialApproval(req CredentialRequest, secrets []Secret, held
 		if req.Server != "" {
 			d.sections = append(d.sections, section{fields: []field{{label: "Server", value: req.Server, tone: toneAccent}}})
 		}
-		// First, so it is on screen without scrolling: the picker under it
-		// otherwise reads as if what it offers were what was asked for.
-		d.sections = append(d.sections, leftOff...)
+		// First, so it is on screen without scrolling.
+		d.sections = append(d.sections, ans.refused...)
 		for _, item := range parts {
 			if item.part == nil {
 				continue
