@@ -109,6 +109,7 @@ func (s *Store) Pull(ctx context.Context, request sourcecache.PullRequest, repor
 	if err = s.markNamespace(path, namespace, sandboxID); err != nil {
 		return result, err
 	}
+	defer s.lockNamespace(path, namespace)()
 	var updates bytes.Buffer
 	// Do not overwrite a branch a concurrent client has already delivered.
 	target := namespaceRef(namespace, "refs/heads/"+branch)
@@ -117,8 +118,9 @@ func (s *Store) Pull(ctx context.Context, request sourcecache.PullRequest, repor
 		result.Status = sourcecache.MissingCommit
 		return result, nil
 	}
+	creates := map[string]string{}
 	if current == "" {
-		fmt.Fprintf(&updates, "create %s %s\n", target, commit)
+		creates[target] = commit
 	}
 	for _, line := range strings.Split(refs, "\n") {
 		ref, object, ok := strings.Cut(line, " ")
@@ -135,8 +137,15 @@ func (s *Store) Pull(ctx context.Context, request sourcecache.PullRequest, repor
 			continue
 		}
 	}
-	if _, err = git(ctx, path, updates.Bytes(), nil, "update-ref", "--stdin"); err != nil {
-		return result, err
+	// One a push created since it was read above is judged the same way: a
+	// delivery of this commit already made, or a branch that holds another.
+	lost, err := createRefs(ctx, path, updates.Bytes(), creates, func(want, current string) bool { return current == want })
+	if err != nil {
+		return result, fmt.Errorf("deliver branch %s of source %q into namespace %s: %w", branch, slug, namespace, err)
+	}
+	if len(lost) > 0 {
+		result.Status = sourcecache.MissingCommit
+		return result, nil
 	}
 	if err = s.EnsureHead(ctx, path, sandboxID, slug, branch); err != nil {
 		return result, err
