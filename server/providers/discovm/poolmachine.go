@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -160,6 +161,9 @@ type poolRuntimeState struct {
 	// its listener with, without its token, on a driver whose URLs answer
 	// only one (ADR 26-11-16-619 §2). Absent is none placed.
 	SandboxEdge *sandboxEdgeRecord `json:"sandboxEdge,omitempty"`
+	// EdgeHosts survives host replacement. Each name came from this pool's
+	// driver-reported peer endpoint before the agent used it for box fences.
+	EdgeHosts []string `json:"edgeHosts,omitempty"`
 	// MachineSize is the size the machine was made at (ADR 26-11-23-445 §8):
 	// the size the pool asked when this server made it, or the one its
 	// driver reports for a machine it adopted. Nothing replaces a machine
@@ -340,6 +344,11 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 		if err := gate(ctx); err != nil {
 			return err
 		}
+		if fencing == sandboxruntime.FencedAtEdge && record.Instance != "" {
+			if err := h.stopBoxesForEdgeReplacement(ctx, scope); err != nil {
+				return err
+			}
+		}
 		// A machine lost outside discobox is made again, and registers anew
 		// (ADR 26-10-23-551 §1); the keys it was given go with it (§4). A
 		// record that was lost costs a placement, not a key: they are found
@@ -349,7 +358,7 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 		}
 		// What the server held of the machine the record named goes with it.
 		h.endpoints.forget(record.Instance)
-		record = poolRuntimeState{}
+		record = poolRuntimeState{EdgeHosts: record.EdgeHosts}
 		if !replaced {
 			// No machine is made that no key could reach.
 			if err := h.keys.keyable(pool); err != nil {
@@ -459,13 +468,14 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 	if err != nil {
 		return err
 	}
+	saved = slices.Clone(pool.RuntimeState)
 	if h.checkMachineLimit(ctx, pool, &record) {
 		if err := h.writeState(pool, record); err != nil {
 			return err
 		}
 	}
 	provisioned := record.Box.Agent != ""
-	placement, err := h.placement(ctx, pool, inst, guest, maker, scope, networks, record.MaxMachines)
+	placement, err := h.placement(ctx, pool, inst, guest, maker, scope, networks, &record)
 	if err != nil {
 		if provisioned && !force {
 			slog.WarnContext(ctx, "keeping the pool's machine as it is: what it is made of does not resolve", "pool", pool.ID, "error", err)
@@ -473,6 +483,16 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 			return nil
 		}
 		return err
+	}
+	// Keep the endpoint provenance even if provisioning or enrollment fails.
+	// The agent must never place a fence whose hostname the server can lose.
+	if err := h.writeState(pool, record); err != nil {
+		return err
+	}
+	if !bytes.Equal(pool.RuntimeState, saved) {
+		if err := maker.RecordHost(ctx, pool.RuntimeState, pool.HostCredential, pool.PoolMachineSize); err != nil {
+			return fmt.Errorf("save pool %s's edge history: %w", pool.ID, err)
+		}
 	}
 	// The sandboxes' credential is no part of the placement: the agent reads
 	// it as it decides each sandbox's document, so a renewal restarts nothing.
@@ -684,13 +704,48 @@ func poolNetworks(fencing sandboxruntime.Fencing, scope string) []string {
 	return nil
 }
 
+// stopBoxesForEdgeReplacement shuts down boxes whose bootstrap still points
+// to the lost pool host. Their next start places the replacement endpoint.
+func (h *poolMachine) stopBoxesForEdgeReplacement(ctx context.Context, scope string) error {
+	boxes, err := h.scopeEngine(scope)
+	if err != nil {
+		return err
+	}
+	instances, err := boxes.List(ctx)
+	if err != nil {
+		return notReachable(err)
+	}
+	stopped := false
+	defer func() {
+		if stopped {
+			sandbox.ReportHostStopped(ctx, "the pool's edge host was replaced")
+		}
+	}()
+	for _, inst := range instances {
+		if !strings.HasPrefix(inst.Name, "sbx-") {
+			continue
+		}
+		switch boxes.State(ctx, inst) {
+		case engine.Stopped:
+			continue
+		case engine.Unknown:
+			return fmt.Errorf("cannot determine the power state of box machine %s", inst.Name)
+		}
+		if err := boxes.Stop(ctx, inst, poolStopTimeout); err != nil && boxes.State(ctx, inst) != engine.Stopped {
+			return fmt.Errorf("stop box machine %s for pool edge replacement: %w", inst.Name, err)
+		}
+		stopped = true
+	}
+	return nil
+}
+
 // placement is what the pool's machine is made the pool's box with: its
 // bootstrap, naming its own engine, the network its sandboxes' machines are
 // made on, where its agent listens, and its driver's machine limit; and the
 // agent and bundles for the machine's platform. Its URLs are the server's
 // own view of them (serviceEndpoints), so a pass on a driver whose URLs mint
 // a credential mints none while those held are in their first half-life.
-func (h *poolMachine) placement(ctx context.Context, pool *model.Pool, inst engine.Instance, guest machine.Guest, maker poolruntime.PoolMaker, scope string, networks []string, maxMachines map[machine.OS]int) (poolruntime.BoxPlacement, error) {
+func (h *poolMachine) placement(ctx context.Context, pool *model.Pool, inst engine.Instance, guest machine.Guest, maker poolruntime.PoolMaker, scope string, networks []string, record *poolRuntimeState) (poolruntime.BoxPlacement, error) {
 	bootstrap, err := maker.Bootstrap(ctx)
 	if err != nil {
 		return poolruntime.BoxPlacement{}, err
@@ -731,7 +786,7 @@ func (h *poolMachine) placement(ctx context.Context, pool *model.Pool, inst engi
 	// The driver's machine limit, which only the provider's key may read, so
 	// the agent reports it (ADR 26-11-15-831 §3). It is in the placement's
 	// fingerprint: a pool on a driver that reports none keeps the one it had.
-	bootstrap.MaxMachines = maxMachines
+	bootstrap.MaxMachines = record.MaxMachines
 	// Where the server reaches the pool's agent, its ingress URL, and where
 	// its sandboxes' machines, its peers, reach the pool, its pool URL, from
 	// which the agent derives their endpoints and their fence (ADR
@@ -747,6 +802,21 @@ func (h *poolMachine) placement(ctx context.Context, pool *model.Pool, inst engi
 		return poolruntime.BoxPlacement{}, fmt.Errorf("pool %s's machine's pool URL: %w", pool.ID, notReachable(err))
 	}
 	bootstrap.IngressURL, bootstrap.PoolURL = ingress.URL, peer.URL
+	if fencing, err := fences(h.engine.Driver); err == nil && fencing == sandboxruntime.FencedAtEdge {
+		endpoint, err := url.Parse(peer.URL)
+		if err != nil || endpoint.Hostname() == "" {
+			return poolruntime.BoxPlacement{}, fmt.Errorf("pool %s's edge endpoint has no valid hostname", pool.ID)
+		}
+		host := strings.ToLower(endpoint.Hostname())
+		for _, known := range record.EdgeHosts {
+			if known != host {
+				bootstrap.PreviousEdgeHosts = append(bootstrap.PreviousEdgeHosts, known)
+			}
+		}
+		if !slices.Contains(record.EdgeHosts, host) {
+			record.EdgeHosts = append(record.EdgeHosts, host)
+		}
+	}
 	if err := bootstrap.Validate(); err != nil {
 		return poolruntime.BoxPlacement{}, fmt.Errorf("pool %s's bootstrap: %w", pool.ID, err)
 	}

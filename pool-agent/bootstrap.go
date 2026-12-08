@@ -147,6 +147,9 @@ type Bootstrap struct {
 	// other.
 	IngressURL string `json:"ingressUrl,omitempty"`
 	PoolURL    string `json:"poolUrl,omitempty"`
+	// PreviousEdgeHosts are this pool's former edge hostnames, recorded by
+	// the control plane from the driver before provisioning the pool.
+	PreviousEdgeHosts []string `json:"previousEdgeHosts,omitempty"`
 	// DisableAgentEndpointTLS has the pool reach its sandboxes' agents over
 	// plain HTTP rather than TLS its CA issues, the pool's own setting (ADR
 	// 26-10-29-481 §3). The pool tells each sandbox in its bootstrap.
@@ -232,7 +235,7 @@ func (b Bootstrap) Validate() error {
 		if b.Driver != "" {
 			return fmt.Errorf("driver %q is for the %s runtime; this pool's is %s", b.Driver, RuntimeMachine, RuntimeDocker)
 		}
-		if b.MachinePool != "" || b.MachineBase != "" || len(b.DriverConfig) > 0 || b.KeySentinel || b.MachineNetwork != "" || len(b.MaxMachines) > 0 || b.IngressURL != "" || b.PoolURL != "" {
+		if b.MachinePool != "" || b.MachineBase != "" || len(b.DriverConfig) > 0 || b.KeySentinel || b.MachineNetwork != "" || len(b.MaxMachines) > 0 || b.IngressURL != "" || b.PoolURL != "" || len(b.PreviousEdgeHosts) > 0 {
 			return fmt.Errorf("a machine pool, base, network, key sentinel, machine limit and URLs are for the %s runtime; this pool's is %s", RuntimeMachine, RuntimeDocker)
 		}
 	case RuntimeMachine:

@@ -1339,7 +1339,11 @@ flowchart LR
   keep to that: nothing re-checks a machine for a URL. A driver that carries
   no pool is refused, and a machine found by name whose fence its
   driver reports otherwise — made before the fence, or by hand — is refused
-  rather than run (`fenced`).
+  rather than run (`fenceExisting`). On an edge pool, the server supplies
+  previous hostnames it recorded for that pool. An exact DNS-closed fence
+  to one of those names is updated in place and checked again before the
+  machine is used. Placement renders the current pool endpoint in the
+  sandbox bootstrap. See [ADR 26-12-08-202](../docs/adr/26-12-08-202-pool-edge-replacement-preserves-box-machines.md).
 - **A new machine that is to start is made running** (`ensureInstance`,
   `engine.CreateOptions.Start`, disco-vm ADR 26-11-23-458): a create asked to
   start (or not told otherwise) of a sandbox with no machine makes it

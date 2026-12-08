@@ -396,7 +396,7 @@ func (r *PoolReconciler) reconcileActive(ctx context.Context, pool *model.Pool, 
 		if err = r.repairPool(ctx, runtimeProvider, project, provider, pool, repair, begin); err == nil {
 			_, _ = sandbox.ReportBootstrap(ctx, model.BootstrapEvidence{Repaired: true})
 		}
-	} else if err = runtimeProvider.ReconcilePool(ctx, r.pools, project, provider, pool, begin); errors.Is(err, sandbox.ErrPoolSlotDraining) {
+	} else if err = runtimeProvider.ReconcilePool(sandbox.WithHostStopReporter(ctx, r.hostStopReporter(ctx, pool, "")), r.pools, project, provider, pool, begin); errors.Is(err, sandbox.ErrPoolSlotDraining) {
 		// A pool whose last handover still drains moved nothing and failed
 		// nothing: it serves as it was. This pass settles nothing, records no
 		// failure, and asks again once the drain may have ended.
@@ -791,11 +791,22 @@ func (r *PoolReconciler) repairAssignedPool(ctx context.Context, runtimeProvider
 // repair it describes has happened either way, and failing would repair the
 // pool again.
 func (r *PoolReconciler) repairPool(ctx context.Context, runtimeProvider sandbox.PoolRuntime, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, reason string, begin func(context.Context) error) error {
+	return runtimeProvider.RepairPool(ctx, r.pools, project, provider, pool, reason, begin, r.hostStopReporter(ctx, pool, reason))
+}
+
+func (r *PoolReconciler) hostStopReporter(ctx context.Context, pool *model.Pool, reason string) sandbox.HostStopped {
 	at := time.Now().UTC()
-	up, listErr := r.store.ListSandboxIDsUpOnPool(ctx, pool.ProjectID, pool.ID)
+	var up []string
+	var listErr error
+	if reason != "" {
+		up, listErr = r.store.ListSandboxIDsUpOnPool(ctx, pool.ProjectID, pool.ID)
+	}
 	// Recorded as the host stops, before a new host's agent can report a box
 	// stopped, so a box never reads stopped by the restart without saying so.
-	hostStopped := func(ctx context.Context, cause string) {
+	return func(ctx context.Context, cause string) {
+		if reason == "" {
+			up, listErr = r.store.ListSandboxIDsUpOnPool(context.WithoutCancel(ctx), pool.ProjectID, pool.ID)
+		}
 		if listErr != nil {
 			slog.WarnContext(ctx, "pool restart recorded without the boxes it stopped", "pool_id", pool.ID, "error", listErr)
 		}
@@ -812,7 +823,6 @@ func (r *PoolReconciler) repairPool(ctx context.Context, runtimeProvider sandbox
 			slog.ErrorContext(ctx, "record pool restart", "pool_id", pool.ID, "error", err)
 		}
 	}
-	return runtimeProvider.RepairPool(ctx, r.pools, project, provider, pool, reason, begin, hostStopped)
 }
 
 func (r *PoolReconciler) resolve(ctx context.Context, pool *model.Pool) (*model.Project, *model.SandboxProviderInstance, sandbox.PoolRuntime, error) {

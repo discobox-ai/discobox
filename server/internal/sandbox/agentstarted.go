@@ -41,3 +41,17 @@ func ReportAgentStarted(ctx context.Context, at time.Time, kind AgentStartKind) 
 		report(at, kind)
 	}
 }
+
+// hostStopReporterKey carries the restart reporter through pool convergence,
+// where a host lost outside the server can also stop its boxes.
+type hostStopReporterKey struct{}
+
+func WithHostStopReporter(ctx context.Context, report HostStopped) context.Context {
+	return context.WithValue(ctx, hostStopReporterKey{}, report)
+}
+
+func ReportHostStopped(ctx context.Context, cause string) {
+	if report, ok := ctx.Value(hostStopReporterKey{}).(HostStopped); ok && report != nil {
+		report(ctx, cause)
+	}
+}

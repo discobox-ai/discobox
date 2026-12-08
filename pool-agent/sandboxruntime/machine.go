@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -93,6 +94,8 @@ type MachineSandboxRuntimeConfig struct {
 	// §4). Nil leaves the driver's default, which only a test runtime does; a
 	// driver that cannot fence is refused for it.
 	Egress *machine.Egress
+	// PreviousEdgeHosts comes from this pool's control-plane record.
+	PreviousEdgeHosts []string
 	// SandboxIdleTimeout is how long a sandbox runs idle before it powers
 	// itself off (ADR 0108). Zero leaves the sandbox-agent's default.
 	SandboxIdleTimeout time.Duration
@@ -122,11 +125,12 @@ type MachineSandboxRuntimeConfig struct {
 // MachineSandboxRuntime runs a pool's sandboxes as disco-vm machines.
 type MachineSandboxRuntime struct {
 	sandboxCore
-	engine  *engine.Engine
-	base    string
-	bare    bool
-	network string
-	egress  *machine.Egress
+	engine            *engine.Engine
+	base              string
+	bare              bool
+	network           string
+	egress            *machine.Egress
+	previousEdgeHosts []string
 	// observed is each sandbox's power state as the runtime last saw it,
 	// which answers what the driver cannot say for now (an unreachable
 	// service).
@@ -157,6 +161,7 @@ func NewMachineSandboxRuntime(cfg MachineSandboxRuntimeConfig) (*MachineSandboxR
 	}
 	var bare bool
 	var network string
+	var previousEdgeHosts []string
 	if cfg.HoldToPool {
 		caps := cfg.Engine.Driver.Capabilities()
 		fencing, err := PoolFencing(cfg.Engine.Driver.Name(), caps)
@@ -169,8 +174,11 @@ func NewMachineSandboxRuntime(cfg MachineSandboxRuntimeConfig) (*MachineSandboxR
 			return nil, errors.New("an isolated sandbox machine needs the pool's network, or it reaches nothing")
 		case fencing == FencedAtEdge && network != "":
 			return nil, fmt.Errorf("the %s driver fences a sandbox's machine at its provider's edge, on no network, and was given the network %s", cfg.Engine.Driver.Name(), network)
-		case fencing == FencedAtEdge && (cfg.Egress == nil || len(cfg.Egress.Allow) == 0 || !cfg.Egress.CloseDNS):
+		case fencing == FencedAtEdge && (cfg.Egress == nil || len(cfg.Egress.Allow) != 1 || !cfg.Egress.CloseDNS):
 			return nil, fmt.Errorf("the %s driver fences a sandbox's machine at its provider's edge, which needs its egress fenced to the pool's host with DNS closed", cfg.Engine.Driver.Name())
+		}
+		if fencing == FencedAtEdge {
+			previousEdgeHosts = slices.Clone(cfg.PreviousEdgeHosts)
 		}
 		// Only a driver that gives a machine something of the account is
 		// asked to strip it: one that gives nothing is Bare already.
@@ -197,11 +205,12 @@ func NewMachineSandboxRuntime(cfg MachineSandboxRuntimeConfig) (*MachineSandboxR
 			agentLayers:           cfg.AgentLayers,
 			audit:                 cfg.Audit,
 		},
-		engine:  cfg.Engine,
-		base:    strings.TrimSpace(cfg.Base),
-		bare:    bare,
-		network: network,
-		egress:  cfg.Egress,
+		engine:            cfg.Engine,
+		base:              strings.TrimSpace(cfg.Base),
+		bare:              bare,
+		network:           network,
+		egress:            cfg.Egress,
+		previousEdgeHosts: previousEdgeHosts,
 	}
 	r.boxes = r
 	return r, nil
@@ -1169,7 +1178,8 @@ func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID st
 	}
 	inst, err := r.instance(ctx, sandboxID)
 	if err == nil {
-		return inst, "", r.fenced(inst)
+		inst, err = r.fenceExisting(ctx, inst)
+		return inst, "", err
 	}
 	if !errors.Is(err, ErrNotFound) {
 		return inst, "", err
@@ -1221,7 +1231,8 @@ func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID st
 		if inst, err = r.instance(ctx, sandboxID); err != nil {
 			return inst, "", err
 		}
-		return inst, "", r.fenced(inst)
+		inst, err = r.fenceExisting(ctx, inst)
+		return inst, "", err
 	}
 	if err != nil {
 		// A create past the provider's quota fails here, and says so (ADR
@@ -1252,19 +1263,28 @@ func (r *MachineSandboxRuntime) createOptions(name string, size MachineSize) eng
 	return opts
 }
 
-// fenced refuses a machine found by name whose egress its driver does not
-// report as the runtime's fence: one made before the fence, or by hand,
-// would let its sandbox reach around the pool's proxy (ADR 26-10-29-481 §4).
-// A machine the runtime makes is fenced by its create, which reads the fence
-// back before it returns. An archil machine with its data disk mounted also
-// reaches the two hosts Archil adds for the mount, which its driver leaves out
-// of the fence it reports; discobox cannot take them away, so they are
-// accepted (ADR 26-11-28-634 §1).
-func (r *MachineSandboxRuntime) fenced(inst machine.Instance) error {
+// fenceExisting checks the driver-reported fence before using a machine found
+// by name. Only a closed fence to a recorded former endpoint of this pool
+// can be moved to its current endpoint.
+func (r *MachineSandboxRuntime) fenceExisting(ctx context.Context, inst machine.Instance) (machine.Instance, error) {
 	if r.egress == nil || sameEgress(inst.Egress, r.egress) {
-		return nil
+		return inst, nil
 	}
-	return fmt.Errorf("sandbox machine %s is not fenced to its pool as this pool fences its sandboxes; delete the sandbox's machine so it is made again", inst.Name)
+	for _, host := range r.previousEdgeHosts {
+		if inst.Egress == nil || len(inst.Egress.Allow) != 1 || !sameEgress(inst.Egress, &machine.Egress{Allow: []string{host}, CloseDNS: true}) {
+			continue
+		}
+		applied, err := r.engine.Driver.SetEgress(ctx, inst, r.egress)
+		if err != nil {
+			return inst, fmt.Errorf("update sandbox machine %s's fence: %w", inst.Name, err)
+		}
+		if !sameEgress(applied, r.egress) {
+			return inst, fmt.Errorf("sandbox machine %s's fence did not match the pool after update", inst.Name)
+		}
+		inst.Egress = applied
+		return inst, nil
+	}
+	return inst, fmt.Errorf("sandbox machine %s is not fenced to a known endpoint of its pool", inst.Name)
 }
 
 // sameEgress reports whether a machine's fence, as its driver reports it, is
@@ -1553,6 +1573,9 @@ func (r *MachineSandboxRuntime) renderBootstrap(ctx context.Context, sandboxID s
 	version, err := r.sandboxConfigFor(ctx, sandboxID)
 	if err != nil {
 		return nil, sandboxConfigRecord{}, "", err
+	}
+	if len(r.previousEdgeHosts) != 0 {
+		record.Bootstrap.Runtime.Provider.Pool = &r.poolEndpoints
 	}
 	data, err := marshalSandboxDocument(record.Bootstrap, version.APIVersion)
 	if err != nil {

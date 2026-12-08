@@ -557,6 +557,13 @@ and reports nothing, as the engine's in-place apply does; nor does a pass
 that finds the machine running and its box current. `hostAgent` reports
 nothing yet (#64).
 
+The runtime record retains the edge hostnames each pool has used, sourced
+from its driver's peer URL and saved before provisioning. Replacing the host
+preserves that history and passes the former hostnames to the replacement
+agent. Edge host replacement stops the pool's box machines in place and
+reports a pool restart before the replacement agent can accept placement.
+See [ADR 26-12-08-202](../../../docs/adr/26-12-08-202-pool-edge-replacement-preserves-box-machines.md).
+
 ## How a Pool's Machine Authenticates
 
 A pool's engine authenticates in the first of these ways its driver offers

@@ -128,6 +128,7 @@ func newMachineSandboxRuntime(root layout.Root, bootstrap Bootstrap, hop poolHop
 		HoldToPool:            true,
 		Network:               bootstrap.MachineNetwork,
 		Egress:                hop.egress,
+		PreviousEdgeHosts:     bootstrap.PreviousEdgeHosts,
 		SandboxIdleTimeout:    idleTimeout,
 		PoolEndpoints:         hop.endpoints,
 		PoolEdge:              edge,

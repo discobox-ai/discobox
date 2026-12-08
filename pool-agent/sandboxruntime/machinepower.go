@@ -409,6 +409,14 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	if !ok {
 		return ErrNoContainer
 	}
+	inst, err := r.instance(ctx, sandboxID)
+	if err != nil {
+		return err
+	}
+	inst, err = r.fenceExisting(ctx, inst)
+	if err != nil {
+		return err
+	}
 	// One the pool froze that runs again was thawed outside it, and is owed
 	// its after-thaw steps; one stopped since is no longer frozen. One still
 	// frozen is resumed below, as one its provider paused is.
@@ -513,10 +521,6 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 		// The stop cleared the freeze on disk (stopMachine); this copy is
 		// written again below (upgradeMachine), and must not put it back.
 		record.Frozen = false
-	}
-	inst, err := r.instance(ctx, sandboxID)
-	if err != nil {
-		return err
 	}
 	r.publishSandboxState(ctx, sandboxID, StateStarting)
 	r.endpoints.Delete(sandboxID)
