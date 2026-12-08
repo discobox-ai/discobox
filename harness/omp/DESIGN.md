@@ -93,5 +93,14 @@ way when its port is taken on the user's machine.
   `--allow-home` only keeps omp where Discobox started it, since started in
   `$HOME` it otherwise moves itself to a temporary directory. A launch prompt follows `--` as one
   argument: omp sends each positional argument as its own message and reads
-  an `@`-led one as a file. Resume is `--continue`, which opens a new session
-  when there is none.
+  an `@`-led one as a file.
+- **A resume continues only a session there is.** `--continue` with none for
+  this directory opens an empty one and the prompt is lost, so the launcher
+  continues only when a session file under omp's sessions root
+  (`PI_CODING_AGENT_DIR/sessions`, else `$XDG_DATA_HOME/omp/sessions` once
+  that `omp/` exists, else `~/.omp/agent/sessions`) is one `--continue` would
+  take: a header naming this directory and no other client, and a title, a
+  reply, or a prompt with text. omp writes a header-only file for `/new` and
+  before a first prompt is answered, which it passes over. Otherwise the
+  launcher starts fresh with the prompt. It matches by header, not by the
+  bucket's name, which omp has changed across releases (omp 19.4.9).

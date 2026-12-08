@@ -190,6 +190,8 @@ func TestLaunchJoinsThePromptWords(t *testing.T) {
 		{"a resume replaces the prompt", []string{harness.ResumeFlag, "fix", "the", "failing", "tests"}, []string{"--continue"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// A session to continue, so a resume is one.
+			writeSession(t, withAgentDir(t), "--workspace-project--", launchDir(t))
 			got := launchertest.RunLauncher(t, "omp", nil, tc.args)
 			if want := append(slices.Clone(policy), tc.want...); !slices.Equal(got, want) {
 				t.Fatalf("omp argv = %#v, want %#v", got, want)
@@ -296,5 +298,146 @@ func TestPIProxyFollowsHTTPSProxy(t *testing.T) {
 		if !strings.Contains(readFile(t, script), ". /etc/profile.d/omp-proxy.sh") {
 			t.Errorf("%s does not set PI_PROXY", script)
 		}
+	}
+}
+
+// launchDir is the directory the launcher runs in, the package's, as omp sees
+// it: with any symlink resolved, the way the process's cwd is.
+func launchDir(t *testing.T) string {
+	t.Helper()
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cwd, err = filepath.EvalSymlinks(cwd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cwd
+}
+
+// withAgentDir gives the launcher an empty omp agent directory of the test's
+// own, so the caller's own (a box's real ~/.omp/agent) never decides a result.
+func withAgentDir(t *testing.T) string {
+	t.Helper()
+	agentDir := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", agentDir)
+	t.Setenv("XDG_DATA_HOME", "")
+	return agentDir
+}
+
+// writeSession records an omp session that ran in cwd under agentDir, in the
+// sessions/ directory bucket, as omp does once a prompt has been answered: a
+// .jsonl file that opens with a title record, then the session header naming
+// its cwd, then the prompt and its reply. The bucket's name is omp's to choose
+// and has changed across releases, so the launcher must not depend on it.
+func writeSession(t *testing.T, agentDir, bucket, cwd string) {
+	t.Helper()
+	writeRecords(t, agentDir, bucket,
+		map[string]any{"type": "title", "v": 1, "title": "ok", "pad": strings.Repeat(" ", 160)},
+		sessionHeader(cwd),
+		map[string]any{"type": "message", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": "say hello"}}}},
+		map[string]any{"type": "message", "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "text", "text": "ok"}}}},
+	)
+}
+
+// sessionHeader is the session header omp writes for a session that ran in
+// cwd.
+func sessionHeader(cwd string) map[string]any {
+	return map[string]any{"type": "session", "version": 3, "id": "01a255c1-d83d-74ec-bc2b-53e9ad7ce87d", "cwd": cwd}
+}
+
+// writeRecords writes a session file of records, one per line, into the
+// sessions/ directory bucket under agentDir.
+func writeRecords(t *testing.T, agentDir, bucket string, records ...map[string]any) {
+	t.Helper()
+	dir := filepath.Join(agentDir, "sessions", bucket)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var content []byte
+	for _, record := range records {
+		line, err := json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content = append(append(content, line...), '\n')
+	}
+	if err := os.WriteFile(filepath.Join(dir, "2026-12-08T13-04-56-893Z_01a255c1-d83d-74ec-bc2b-53e9ad7ce87d.jsonl"), content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestLaunchResumeWithNoSessionSendsThePrompt covers a relaunch of a primary
+// whose harness never began a session (its first launch stopped at sign-in):
+// there is nothing to resume, so the prompt that trails the relaunch (ADR 0086
+// §4) is the only copy of what the sandbox was asked to do, and the launcher
+// must start the fresh session with it rather than drop it. `omp --continue`
+// with no session opens an empty one (omp 19.4.9), so nothing fails to tell
+// the launcher.
+func TestLaunchResumeWithNoSessionSendsThePrompt(t *testing.T) {
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	got := launchertest.RunLauncher(t, "omp", nil, []string{harness.ResumeFlag, "fix", "the", "failing", "tests"})
+	if !slices.Contains(got, "fix the failing tests") {
+		t.Fatalf("omp ran with %q, want the prompt %q: with no session to resume it is dropped", got, "fix the failing tests")
+	}
+}
+
+// TestLaunchResumeContinuesOnlyThisDirectorysSession: `--continue` takes a
+// session of this directory only, so one another directory recorded is no
+// session to continue here, and the resume starts fresh with the prompt.
+func TestLaunchResumeContinuesOnlyThisDirectorysSession(t *testing.T) {
+	other := filepath.Join(launchDir(t), "sub")
+	writeSession(t, withAgentDir(t), "--workspace-other--", other)
+	got := launchertest.RunLauncher(t, "omp", nil, []string{harness.ResumeFlag, "fix", "the", "tests"})
+	if want := []string{"--auto-approve", "--allow-home", "--", "fix the tests"}; !slices.Equal(got, want) {
+		t.Fatalf("omp argv = %#v, want a fresh start given the prompt %#v", got, want)
+	}
+}
+
+// TestLaunchResumeContinuesOnlyASessionOmpWouldResume: omp writes a
+// header-only file for `/new` and before a first prompt is answered, and
+// `--continue` passes over it, as it does a session another client started
+// (its header names an `origin`): neither is a session to continue, and the
+// resume starts fresh with the prompt. A prompt that was written but not
+// answered is one to continue: it already holds the prompt (omp 19.4.9).
+func TestLaunchResumeContinuesOnlyASessionOmpWouldResume(t *testing.T) {
+	foreign := sessionHeader(launchDir(t))
+	foreign["origin"] = "chrome"
+	prompt := map[string]any{"type": "message", "message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": "say hello"}}}}
+	fresh := []string{"--auto-approve", "--allow-home", "--", "fix the tests"}
+	continued := []string{"--auto-approve", "--allow-home", "--continue"}
+	for _, tc := range []struct {
+		name    string
+		records []map[string]any
+		want    []string
+	}{
+		{"a header alone", []map[string]any{sessionHeader(launchDir(t))}, fresh},
+		{"an empty title and no message", []map[string]any{{"type": "title", "v": 1, "title": "  "}, sessionHeader(launchDir(t))}, fresh},
+		{"another client's session", []map[string]any{foreign, prompt}, fresh},
+		{"a prompt not yet answered", []map[string]any{sessionHeader(launchDir(t)), prompt}, continued},
+		{"a title alone", []map[string]any{{"type": "title", "v": 1, "title": "Fix the tests"}, sessionHeader(launchDir(t))}, continued},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeRecords(t, withAgentDir(t), "--workspace-project--", tc.records...)
+			got := launchertest.RunLauncher(t, "omp", nil, []string{harness.ResumeFlag, "fix", "the", "tests"})
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("omp argv = %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestLaunchResumeFindsSessionsUnderXDGData: with XDG_DATA_HOME's omp/
+// directory made, omp keeps its sessions there rather than under ~/.omp.
+func TestLaunchResumeFindsSessionsUnderXDGData(t *testing.T) {
+	data := t.TempDir()
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	t.Setenv("XDG_DATA_HOME", data)
+	writeSession(t, filepath.Join(data, "omp"), "-project", launchDir(t))
+	got := launchertest.RunLauncher(t, "omp", nil, []string{harness.ResumeFlag, "fix", "the", "tests"})
+	if want := []string{"--auto-approve", "--allow-home", "--continue"}; !slices.Equal(got, want) {
+		t.Fatalf("omp argv = %#v, want %#v", got, want)
 	}
 }

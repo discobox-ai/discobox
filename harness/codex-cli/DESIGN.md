@@ -130,5 +130,11 @@ machine.
   sign-in), a death by signal, and any other status (a usage error, a missing
   binary) are left alone. Rollouts are compared by name and size, not by time,
   so no clock has to agree with another.
-- Resume is `resume --last`, which starts a new session when there is none
-  (Codex 0.172.0).
+- **A resume resumes only a session there is.** `resume --last` with none
+  for this directory opens an empty one and the prompt is lost, and a primary
+  relaunched before anyone sent a message has none. So the launcher resumes
+  only when a rollout's `session_meta` names this directory as its cwd and an
+  interactive source (`cli`, `vscode`, or none): Codex writes the rollout with
+  the first message, and `--last` takes no other directory's, nor a
+  `codex exec`, MCP or subagent session. Otherwise it starts fresh with the
+  prompt (Codex 0.174.0).

@@ -292,8 +292,8 @@ coding harnesses; shell carries no capture implementation.
   its credentials store and reads the launch plugin's handoff).
 - **The prompt trails every launch**, relaunch included (ADR 0086 §4). A
   wrapper resuming a session ignores it — each included launcher replaces it
-  with its own resume flag, except where one finding nothing to resume starts
-  a fresh session with it (each harness's `DESIGN.md` says which) — but
+  with its own resume flag, except that one finding nothing to resume starts
+  a fresh session with it (each harness's `DESIGN.md` says how it looks) — but
   because the command is *typed* (ADR 0027),
   a sandbox whose first launch failed still shows what it was asked to do, as
   an editable command line.

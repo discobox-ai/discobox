@@ -3,6 +3,7 @@ package copilot
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -93,6 +94,10 @@ func TestLaunchJoinsThePromptWords(t *testing.T) {
 		{"a resume replaces the prompt", []string{harness.ResumeFlag, "fix", "the", "failing", "tests"}, []string{"--allow-all", "--continue"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// A session to continue, so a resume is one.
+			copilotHome := t.TempDir()
+			writeSession(t, copilotHome, "e2aca710-8bd3-4192-8d93-254ff9e57b55", true)
+			t.Setenv("COPILOT_HOME", copilotHome)
 			got := launchertest.RunLauncher(t, "copilot", nil, tc.args)
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("copilot argv = %#v, want %#v", got, tc.want)
@@ -268,4 +273,56 @@ func readHooks(t *testing.T) hooksConfig {
 		t.Fatal(err)
 	}
 	return config
+}
+
+// writeSession records a Copilot session under copilotHome as Copilot does:
+// session-state/<id>/ with its workspace.yaml when it starts, and its
+// events.jsonl only once it holds a message.
+func writeSession(t *testing.T, copilotHome, id string, messaged bool) {
+	t.Helper()
+	dir := filepath.Join(copilotHome, "session-state", id)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "workspace.yaml"), []byte("id: "+id+"\ncwd: /workspace/other\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if messaged {
+		if err := os.WriteFile(filepath.Join(dir, "events.jsonl"), []byte(`{"type":"session.start"}`+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestLaunchResumeWithNoSessionSendsThePrompt covers a relaunch of a primary
+// whose harness never began a session (its first launch stopped at sign-in):
+// there is nothing to resume, so the prompt that trails the relaunch (ADR 0086
+// §4) is the only copy of what the sandbox was asked to do, and the launcher
+// must start the fresh session with it rather than drop it. `copilot
+// --continue` with no session opens an empty one (Copilot 1.0.122), so nothing
+// fails to tell the launcher.
+func TestLaunchResumeWithNoSessionSendsThePrompt(t *testing.T) {
+	t.Setenv("COPILOT_HOME", "")
+	got := launchertest.RunLauncher(t, "copilot", nil, []string{harness.ResumeFlag, "fix", "the", "failing", "tests"})
+	if !slices.Contains(got, "--interactive=fix the failing tests") {
+		t.Fatalf("copilot ran with %q, want the prompt %q: with no session to resume it is dropped", got, "--interactive=fix the failing tests")
+	}
+}
+
+// TestLaunchResumeContinuesOnlyASessionWithAMessage: Copilot leaves a session
+// directory behind for a launch that sent nothing, and `--continue` passes
+// over it, so it is no session to continue. One that holds a message is, from
+// whichever directory it ran in.
+func TestLaunchResumeContinuesOnlyASessionWithAMessage(t *testing.T) {
+	copilotHome := t.TempDir()
+	writeSession(t, copilotHome, "fbcd79e6-e213-4066-b453-c6e05627c771", false)
+	t.Setenv("COPILOT_HOME", copilotHome)
+	resume := []string{harness.ResumeFlag, "fix", "the", "tests"}
+	if got, want := launchertest.RunLauncher(t, "copilot", nil, resume), []string{"--allow-all", "--interactive=fix the tests"}; !slices.Equal(got, want) {
+		t.Fatalf("with only an empty session copilot argv = %#v, want %#v", got, want)
+	}
+	writeSession(t, copilotHome, "e2aca710-8bd3-4192-8d93-254ff9e57b55", true)
+	if got, want := launchertest.RunLauncher(t, "copilot", nil, resume), []string{"--allow-all", "--continue"}; !slices.Equal(got, want) {
+		t.Fatalf("with a session that holds a message copilot argv = %#v, want %#v", got, want)
+	}
 }

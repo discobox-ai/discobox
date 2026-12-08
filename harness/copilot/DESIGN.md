@@ -76,5 +76,9 @@ Requests" is the least-privilege alternative.
   interactive launch stops on a folder-trust dialog that `--allow-all` does
   not skip — and the launcher passes `--allow-all`, since the variable alone
   leaves an interactive session on manual approval. A launch prompt goes to
-  `--interactive=`, whose `=` keeps a prompt starting with a dash a prompt;
-  resume is `--continue`, which opens a new session when there is none.
+  `--interactive=`, whose `=` keeps a prompt starting with a dash a prompt.
+- **A resume continues only a session there is.** `--continue` with none
+  opens an empty one and the prompt is lost. It resumes the newest
+  `session-state/<id>/` holding an `events.jsonl`, which Copilot writes with
+  the first message, from any directory, so the launcher continues only when
+  one exists and otherwise starts fresh with the prompt (Copilot 1.0.122).
