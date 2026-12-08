@@ -105,7 +105,8 @@ type MachineSandboxRuntimeConfig struct {
 	// address it dials in place of the edge's name and the pool listener's
 	// credential (ADR 26-11-16-619 §§2–3). Nil for a pool its sandboxes reach
 	// directly.
-	PoolEdge func() *sandboxconfig.RuntimeEdge
+	PoolEdge  func() *sandboxconfig.RuntimeEdge
+	BuildEdge *engine.Engine
 	// IdentityKey is the pool's identity key, which signs the runtime-config
 	// documents the pool delivers its sandboxes (ADR 26-10-08-127 §3).
 	IdentityKey ed25519.PrivateKey
@@ -127,11 +128,12 @@ type MachineSandboxRuntimeConfig struct {
 // MachineSandboxRuntime runs a pool's sandboxes as disco-vm machines.
 type MachineSandboxRuntime struct {
 	sandboxCore
-	engine  *engine.Engine
-	base    string
-	bare    bool
-	network string
-	egress  *machine.Egress
+	engine    *engine.Engine
+	buildEdge *engine.Engine
+	base      string
+	bare      bool
+	network   string
+	egress    *machine.Egress
 	// observed is each sandbox's power state as the runtime last saw it,
 	// which answers what the driver cannot say for now (an unreachable
 	// service).
@@ -207,11 +209,12 @@ func NewMachineSandboxRuntime(cfg MachineSandboxRuntimeConfig) (*MachineSandboxR
 			agentLayers:           cfg.AgentLayers,
 			audit:                 cfg.Audit,
 		},
-		engine:  cfg.Engine,
-		base:    strings.TrimSpace(cfg.Base),
-		bare:    bare,
-		network: network,
-		egress:  cfg.Egress,
+		buildEdge: cfg.BuildEdge,
+		engine:    cfg.Engine,
+		base:      strings.TrimSpace(cfg.Base),
+		bare:      bare,
+		network:   network,
+		egress:    cfg.Egress,
 	}
 	r.boxes = r
 	return r, nil
@@ -2093,13 +2096,13 @@ func (r *MachineSandboxRuntime) SandboxDialer(ctx context.Context, sandboxID str
 // A lifecycle change drops this cache entry. Lookups still in flight may
 // finish against it without publishing an endpoint for the next boot.
 type machineEndpointCache struct {
-	endpoint atomic.Pointer[machine.Endpoint]
+	endpoint atomic.Pointer[machine.Reach]
 	lookup   singleflight.Group
 }
 
 // agentEndpoint returns the pool URL of a running sandbox machine and any
 // edge credential, refreshing it in the 30 seconds before it expires.
-func (r *MachineSandboxRuntime) agentEndpoint(ctx context.Context, sandboxID string, cache *machineEndpointCache) (*machine.Endpoint, error) {
+func (r *MachineSandboxRuntime) agentEndpoint(ctx context.Context, sandboxID string, cache *machineEndpointCache) (*machine.Reach, error) {
 	if endpoint := cache.endpoint.Load(); endpoint != nil &&
 		(endpoint.Credential == nil || time.Until(endpoint.Credential.Expires) > 30*time.Second) {
 		return endpoint, nil
@@ -2138,14 +2141,14 @@ func (r *MachineSandboxRuntime) agentEndpoint(ctx context.Context, sandboxID str
 		if result.Err != nil {
 			return nil, result.Err
 		}
-		endpoint, _ := result.Val.(*machine.Endpoint)
+		endpoint, _ := result.Val.(*machine.Reach)
 		return endpoint, nil
 	}
 }
 
 // urlDialer opens a connection to a machine's pool URL. The dial negotiates
 // TLS at an HTTPS endpoint, and the transport speaks HTTP/1.1 over it.
-func urlDialer(endpoint machine.Endpoint) (*Dialer, error) {
+func urlDialer(endpoint machine.Reach) (*Dialer, error) {
 	u, err := url.Parse(endpoint.URL)
 	if err != nil {
 		return nil, err

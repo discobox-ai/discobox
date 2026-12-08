@@ -157,7 +157,7 @@ func (h *poolMachine) ensureSandboxEdge(ctx context.Context, pool *model.Pool, i
 
 // heldCredential refuses an endpoint on a credentialed driver that came
 // without a credential a request can carry, or with one already expired.
-func heldCredential(endpoint machine.Endpoint, now time.Time) error {
+func heldCredential(endpoint machine.Reach, now time.Time) error {
 	credential := endpoint.Credential
 	switch {
 	case credential == nil:
@@ -188,7 +188,7 @@ type serviceKey struct {
 
 type heldEndpoint struct {
 	mu       sync.Mutex
-	endpoint machine.Endpoint
+	endpoint machine.Reach
 	asked    time.Time
 	// client reaches the endpoint with its credential: one per credential,
 	// so every lease of the pool's agent shares its connections.
@@ -221,7 +221,7 @@ var edgeRefusalRefreshAfter = time.Minute
 // one asked for anew. A driver whose URLs need no credential is asked every
 // time, as its lookup mints nothing and a local driver's URLs move with a
 // start; its client is the default.
-func (c *serviceEndpoints) endpoint(ctx context.Context, e *engine.Engine, inst engine.Instance, scope machine.URLScope) (machine.Endpoint, *http.Client, error) {
+func (c *serviceEndpoints) endpoint(ctx context.Context, e *engine.Engine, inst engine.Instance, scope machine.URLScope) (machine.Reach, *http.Client, error) {
 	if !e.Driver.Capabilities().URLs.Credential {
 		endpoint, err := e.URL(ctx, inst, scope)
 		return endpoint, http.DefaultClient, err
@@ -250,10 +250,10 @@ func (c *serviceEndpoints) endpoint(ctx context.Context, e *engine.Engine, inst 
 	}
 	endpoint, err := e.URL(ctx, inst, scope)
 	if err != nil {
-		return machine.Endpoint{}, nil, err
+		return machine.Reach{}, nil, err
 	}
 	if err := heldCredential(endpoint, now); err != nil {
-		return machine.Endpoint{}, nil, fmt.Errorf("machine %s's %s URL: %w", inst.Name, scope, err)
+		return machine.Reach{}, nil, fmt.Errorf("machine %s's %s URL: %w", inst.Name, scope, err)
 	}
 	if held.client != nil {
 		// The renewed credential's client replaces it: connections already
@@ -264,7 +264,7 @@ func (c *serviceEndpoints) endpoint(ctx context.Context, e *engine.Engine, inst 
 	flag := &atomic.Bool{}
 	client, err := edgeHTTPClient(defaultTransport(), endpoint, flag, &held.agentMarks)
 	if err != nil {
-		return machine.Endpoint{}, nil, fmt.Errorf("machine %s's %s URL: %w", inst.Name, scope, err)
+		return machine.Reach{}, nil, fmt.Errorf("machine %s's %s URL: %w", inst.Name, scope, err)
 	}
 	if held.client == nil || refused {
 		held.fresh = now
@@ -329,7 +329,7 @@ func (c *serviceEndpoints) forget(instanceID string) {
 // The credential is sent only to the endpoint's own scheme and host: a
 // redirect, which the client follows, or any request the transport carries
 // elsewhere, goes without it. refused and agentMarks are edgeCredential's.
-func edgeHTTPClient(base *http.Transport, endpoint machine.Endpoint, refused, agentMarks *atomic.Bool) (*http.Client, error) {
+func edgeHTTPClient(base *http.Transport, endpoint machine.Reach, refused, agentMarks *atomic.Bool) (*http.Client, error) {
 	u, err := url.Parse(endpoint.URL)
 	if err != nil || u.Host == "" {
 		return nil, errors.New("the driver gave a URL with no host to send its credential to")

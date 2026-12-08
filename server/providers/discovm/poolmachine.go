@@ -805,6 +805,9 @@ func (h *poolMachine) placement(ctx context.Context, pool *model.Pool, inst engi
 	bootstrap.Runtime = poolagent.RuntimeMachine
 	bootstrap.Driver = h.engine.Driver.Name()
 	bootstrap.MachinePool = scope
+	if h.engine.Driver.Capabilities().URLs.Credential {
+		bootstrap.MachineHost = &machine.PoolHost{Pool: inst.Pool, Name: inst.Name}
+	}
 	bootstrap.MachineBase = h.base
 	// The provider's driver configuration, without its secret, so the
 	// pool's engine calls the same endpoints and region as the provider's

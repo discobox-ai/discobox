@@ -1,10 +1,16 @@
 package sandboxruntime
 
 import (
+	"context"
+	"errors"
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 	workerclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
+	"github.com/discobox-ai/vm/pkg/engine"
+	"github.com/discobox-ai/vm/pkg/machine"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -140,5 +146,64 @@ func TestWarmBuildServesOnlyDeliveredMembersAndFallsBackToPlan(t *testing.T) {
 	}
 	if len(report.Held) != 1 || len(report.Warm.Held) != 0 || len(report.Warm.Failed) != 1 {
 		t.Fatalf("fallback report: plan %+v, warm %+v", report.Held, report.Warm)
+	}
+}
+
+type warmEdgeDriver struct {
+	machine.Driver
+	reach      machine.Reach
+	revoked    []string
+	failRevoke bool
+}
+
+func (d *warmEdgeDriver) Reach(context.Context, machine.Instance) (machine.Reach, error) {
+	return d.reach, nil
+}
+
+func (d *warmEdgeDriver) RevokeCredential(_ context.Context, id string) error {
+	if d.failRevoke {
+		return errors.New("edge unavailable")
+	}
+	d.revoked = append(d.revoked, id)
+	return nil
+}
+
+func TestWarmEdgeRetiresOnlyTheBuildCredential(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	r := f.runtime
+	r.poolEndpoints.Proxy = "wss://pool.example.org/tunnel/proxy"
+	r.poolEdge = func() *sandboxconfig.RuntimeEdge { t.Fatal("warm imaging read the shared edge credential"); return nil }
+	driver := &warmEdgeDriver{Driver: r.engine.Driver, reach: machine.Reach{URL: "https://pool.example.org", Address: "192.0.2.1", Credential: &machine.Credential{
+		ID: "edge:build-id", Header: "X-Edge-Token", Token: "build-token", Expires: time.Now().Add(time.Hour),
+	}}}
+	engine, err := engine.Open(driver, r.engine.Pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.buildEdge = engine
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	const id = "snapshot_warm-test"
+	edge, err := r.issueWarmEdge(ctx, id, machine.Instance{Pool: r.engine.Pool})
+	if err != nil || edge.Token != "build-token" {
+		t.Fatalf("warm edge: %v", err)
+	}
+	data, err := os.ReadFile(r.warmEdgePath(id))
+	if err != nil || string(data) != `"edge:build-id"` {
+		t.Fatalf("only the revocation handle should be saved: %v", err)
+	}
+	driver.failRevoke = true
+	if err := r.revokeWarmEdge(ctx, id); err == nil {
+		t.Fatal("failed revocation accepted")
+	}
+	driver.failRevoke = false
+	if err := r.sweepWarmEdges(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(driver.revoked, []string{"edge:build-id"}) {
+		t.Fatalf("revocations = %v", driver.revoked)
+	}
+	if _, err := os.Stat(r.warmEdgePath(id)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("revoked handle still retained: %v", err)
 	}
 }

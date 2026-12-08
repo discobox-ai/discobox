@@ -548,15 +548,14 @@ func (r *sandboxCore) snapshotsDir() string {
 // and its proxy material and egress policy — and returns its plan document,
 // and the agent to place beside it. What it laid goes with
 // removeSnapshotBuildMaterial, once the build's box is gone.
-func (r *sandboxCore) prepareSnapshotBuild(ctx context.Context, plan snapshotPlan, id string, warm *agentlayer.WarmSnapshotPlan) ([]byte, agentlayer.Agent, error) {
+func (r *sandboxCore) prepareSnapshotBuild(ctx context.Context, plan snapshotPlan, id string, warm *agentlayer.WarmSnapshotPlan, edge *sandboxconfig.RuntimeEdge) ([]byte, agentlayer.Agent, error) {
 	// Behind an edge, the edge as it is now: the address the build's bridges
 	// dial, so they resolve nothing their fence closes, and the credential
 	// the edge takes (ADR 26-11-16-619 §3). A build's plan is delivered once
 	// and never renewed, so one the pool cannot complete yet is refused
 	// rather than started to reach nothing — nor with a credential that may
 	// expire before it ends: refused, it is a failed build, built again later.
-	var edge *sandboxconfig.RuntimeEdge
-	if r.poolEdge != nil {
+	if warm == nil && r.poolEdge != nil {
 		edge = r.poolEdge()
 		switch {
 		case edge.Address == "":
