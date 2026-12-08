@@ -9,7 +9,7 @@ flowchart LR
     api[API intent] --> dirty[(dirty set)]
     watcher[watcher / drift event] --> dirty
     timer["MarkDirtyAt (at T)"] --> dirty
-    scan[periodic scan] --> dirty
+    scan["periodic scan (drift)"] --> dirty
     dirty --> runner["runner (claim + lease)"]
     runner --> reconciler["Reconciler.Reconcile(id)"]
     reconciler -- "failure: re-mark with backoff" --> dirty
@@ -76,7 +76,7 @@ beside an engine marks through the engine, so it is woken.
   `not_before` outright — pull-forward would let one stale past value pin the
   row as permanently claimable.
 - `MarkDirtyDrift` is for observers ("the world may have moved"), not new
-  intent. It differs only on a failing row (`attempts > 0`): it does not pull
+  intent: watchers, and the engine's own periodic scan. It differs only on a failing row (`attempts > 0`): it does not pull
   `not_before` forward, so watchers of a broken resource cannot cancel its
   backoff and turn it into a hot retry loop. It still pulls an armed
   `RequeueAt` timer forward. Intent marks (`MarkDirty`, `MarkDirtyTx`) always
@@ -190,7 +190,13 @@ type Scanner interface {
 ```
 
 The engine calls it every `ScanInterval` and marks the returned ids with
-`MarkDirty`. The canonical implementation is one query, e.g.
+`MarkDirtyDrift`: a scan is an observation, not intent, so it never cuts a
+failure backoff. A failing row is never a lost edge — it is still dirty and is
+claimed when its backoff ends — and the intent behind a scanned resource
+(a generation bump, a deletion) was marked when it was written. Without this,
+a scanner that keeps returning a failing resource (every pool, a sandbox
+meant to be deleted) would retry it every `ScanInterval`, never reaching
+`BackoffMax`. The canonical implementation is one query, e.g.
 `SELECT id FROM sandboxes WHERE generation > observed_generation`. This is the
 level-triggered safety net: a lost edge (crashed watcher, missed notify, driver
 that forgot to reschedule) heals on the next scan instead of stranding the

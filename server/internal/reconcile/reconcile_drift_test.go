@@ -2,6 +2,7 @@ package reconcile
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -95,4 +96,47 @@ func readRow(t *testing.T, db *gorm.DB, id string) dirtyRow {
 		t.Fatalf("read row: %v", err)
 	}
 	return row
+}
+
+type alwaysScanningReconciler struct {
+	fakeReconciler
+	scans atomic.Int32
+	ids   []string
+}
+
+func (s *alwaysScanningReconciler) ScanDirty(context.Context) ([]string, error) {
+	s.scans.Add(1)
+	return s.ids, nil
+}
+
+// The periodic scan is an observation, not intent: a scanner that keeps
+// returning a failing resource (every pool, a sandbox meant to be deleted)
+// must not cut the backoff that resource is waiting out.
+func TestScanDoesNotCancelAFailureBackoff(t *testing.T) {
+	db := testDB(t)
+	e, err := New(db, Options{
+		SingleNode:   true,
+		PollInterval: 20 * time.Millisecond,
+		ScanInterval: 50 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	backoff := time.Now().Add(time.Hour)
+	seedFailedRow(t, db, "pool", "p-1", backoff)
+	r := &alwaysScanningReconciler{ids: []string{"p-1"}}
+	if err := e.Register("pool", r); err != nil {
+		t.Fatal(err)
+	}
+	start(t, e)
+
+	waitFor(t, "several scans", func() bool { return r.scans.Load() >= 3 })
+	time.Sleep(100 * time.Millisecond) // let the claim loop poll after the last mark
+
+	if runs := r.runs.Load(); runs != 0 {
+		t.Fatalf("runs = %d, want 0: the scan cut a backoff due at %v", runs, backoff)
+	}
+	if row := readRow(t, db, "p-1"); !row.NotBefore.Equal(backoff) {
+		t.Fatalf("not_before = %v, want the backoff at %v left alone", row.NotBefore, backoff)
+	}
 }
