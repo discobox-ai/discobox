@@ -16,9 +16,6 @@ import (
 // ErrUnsupported is a platform with no desktop notification backend: Windows.
 var ErrUnsupported = errors.New("desktop notifications are not supported on this platform")
 
-// appName is what the notification says it is from.
-const appName = "discobox"
-
 // timeout bounds one notification: a desktop that does not answer in this
 // long is one the caller falls back from rather than waits on.
 const timeout = 5 * time.Second

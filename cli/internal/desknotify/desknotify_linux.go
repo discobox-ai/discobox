@@ -9,6 +9,7 @@ import (
 )
 
 const (
+	appName           = "discobox"
 	notificationsName = "org.freedesktop.Notifications"
 	notificationsPath = dbus.ObjectPath("/org/freedesktop/Notifications")
 )
