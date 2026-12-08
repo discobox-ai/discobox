@@ -342,6 +342,9 @@ flowchart TD
   lacks it. Any run but a pull request or a branch push turns Depot Cache off
   (a tag's release, a dispatched one), since a pull request can write what it
   would read.
+  The `rex` job (`ci:rex`) alone runs on a GitHub-hosted runner, which has no
+  Depot Cache: it runs rex's unpinned installer as root, and root on a Depot
+  runner can write the cache other jobs trust.
   golangci-lint's analysis cache is Depot Cache too, through the
   `GOLANGCI_LINT_CACHEPROG` Depot's Linux runner sets. Nothing else is cached:
   modules come from the module proxy each run, on demand as the target loads

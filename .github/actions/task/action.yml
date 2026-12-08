@@ -76,6 +76,7 @@ runs:
         SHARED: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/')) }}
         FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        HOSTED: ${{ runner.environment == 'github-hosted' }}
       run: |
         if [ "$RUNNER_OS" != Linux ]; then go=go; else go='nix develop -c go'; fi
         if [ "$SHARED" != true ]; then
@@ -105,6 +106,8 @@ runs:
           else
             echo "golangci-lint's cache is local to this job."
           fi
+        elif [ "$HOSTED" = true ]; then
+          echo "A GitHub-hosted runner has no Depot Cache, so Go builds from a cold cache. A job runs on one to keep away from that cache."
         elif [ "$FORK" = true ]; then
           echo "A pull request from the fork $HEAD_REPO: Depot gives a fork's run no cache, so Go builds from a cold cache. That is expected, not a runner fault."
         else
