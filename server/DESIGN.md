@@ -566,7 +566,10 @@ keyring's `server` scope beside the pool-agent issuer key (ADR 26-11-24-664),
 so it is backed up and moved with the database, not the data directory.
 `configureIroh` loads or creates it on every start, once the database and
 keyring are open, binding nothing; a key file an earlier release left in the
-data directory is imported once, keeping the peer ID, and removed. Only the
+data directory is imported once, keeping the peer ID, and removed. A file
+that cannot be removed (a read-only mount) is logged as an error on every start
+and does not stop the server: the row is the identity, and the file is checked
+against it each time. Only the
 iroh endpoint — the native library, the UDP socket, the relay, admission — is
 set up when a listen endpoint names one, and it binds then, after every other
 listener: the others bind before the database opens and answer with the
