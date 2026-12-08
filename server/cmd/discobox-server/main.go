@@ -45,8 +45,8 @@ func main() {
 		return
 	}
 
-	// And whether the server this configuration describes is ready, for a
-	// container runtime's health check (server/Dockerfile): the image has no
+	// And whether the server this configuration describes has started and is
+	// serving, for a container runtime's health check (server/Dockerfile): the image has no
 	// HTTP client to ask /healthz with. It reads the configuration and starts
 	// nothing.
 	if len(os.Args) == 2 && os.Args[1] == "health" {
