@@ -47,6 +47,8 @@
   `discobox-docker-image-watch` (local sandbox base image, and agent, pool,
   platform and harness bundle, rebuild watcher), `discobox-dev-lock` (one `task dev` loop per checkout),
   `discobox-dev-server` (the `task dev` run step that keeps the server's output in its log),
+  `discobox-dev-ha` (`task dev:ha`'s HA manager: PostgreSQL, two or three servers
+  behind the local socket, and their rolling restart on a rebuild),
   `discobox-gzip` (portable file compression for the build),
   `discobox-server-manifest` (the server manifest a release CLI is linked with),
   `discobox-installers` (stamps the install scripts a release uploads with that
@@ -129,6 +131,11 @@ reported failure names code you have already fixed, run
 `go tool task rerun-hooks` and check again. The hooks are this repository's;
 what runs them is the `discobox-hooks` tool from `discobox-ai/hooks`,
 declared in the root `go.mod`.
+
+`go tool task dev:ha` runs two or three servers on one PostgreSQL (in Docker)
+behind the local socket, and restarts them one at a time on a rebuild, so the
+API stays up through it; see `server/DESIGN.md` "Several Servers on One
+Database".
 
 `go tool task dev:pprof` profiles the running dev server (`DISCOBOX_PPROF_LISTEN=off
 go tool task dev` turns its listener off); see `server/DESIGN.md` "Runtime
