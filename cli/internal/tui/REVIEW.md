@@ -506,9 +506,8 @@
   card that decides what it receives.
 
 - **A credential's own routes taken from a request are the exact hosts its
-  open routes name, never a blocked one and never a pattern**
-  (`newCredentialHosts`, ADR 26-11-11-857). A box can add `* =blocked`, or a
-  harmless-looking `GET *.com/favicon.ico`, to a narrow ask; stored from every
+  allow routes name. Exclude host patterns.**
+  (`newCredentialHosts`, ADR 26-11-11-857). A box can add a harmless-looking `GET *.com/favicon.ico`, to a narrow ask; stored from every
   host it named, the typed-in token had no ceiling of its own, or nearly none.
 
 - Returning from the route editor restores the same approval card and

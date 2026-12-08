@@ -28,8 +28,8 @@ func TestSecretRoutesFlagsReplaceOrClear(t *testing.T) {
 	}
 	routes, ok, err := secretRoutesFlags(newFlags(
 		"--route", "GitHubCopilot.com,*.GitHubCopilot.com",
-		"--route", "githubcopilot.com/mcp/=blocked",
-		"--route", "github.com = blocked ",
+		"--route", "githubcopilot.com/mcp/",
+		"--route", "github.com ",
 		"--route", "GET,HEAD api.github.com/repos/*/*/pulls/**,/user",
 		"--route", "api.github.com/graphql graphql=mutation:createPullRequest,addComment"), io.Discard)
 	if !ok || err != nil || len(routes) != 5 {
@@ -39,8 +39,8 @@ func TestSecretRoutesFlagsReplaceOrClear(t *testing.T) {
 	// fields, never a second route.
 	for i, want := range []secretroute.Route{
 		{Hosts: []string{"*.githubcopilot.com", "githubcopilot.com"}},
-		{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp"}, Blocked: true},
-		{Hosts: []string{"github.com"}, Blocked: true},
+		{Hosts: []string{"githubcopilot.com"}, Paths: []string{"/mcp"}},
+		{Hosts: []string{"github.com"}},
 		{Hosts: []string{"api.github.com"}, Methods: []string{"GET", "HEAD"}, Paths: []string{"/repos/*/*/pulls/**", "/user"}},
 		{Hosts: []string{"api.github.com"}, Paths: []string{"/graphql"}, GraphQL: &secretroute.GraphQL{Operations: []string{"mutation"}, Fields: []string{"addComment", "createPullRequest"}}},
 	} {
@@ -64,7 +64,7 @@ func TestSecretRoutesFlagsReplaceOrClear(t *testing.T) {
 	if refused := runCLIRefused(t, "http://127.0.0.1:1", "secret", "update", "github", "--clear-route=false", "--route", "github.com"); strings.Contains(refused, "cannot be used together") {
 		t.Fatalf("--clear-route=false with --route = %q, want it let through", refused)
 	}
-	for _, bad := range []string{"=blocked", "/mcp", "github.com/a//b", "github.com/a b", "github.com=read-only queries", "api.github.com graphql", "api.github.com/a/**/b", "api.*.github.com"} {
+	for _, bad := range []string{"=blocked", "github.com=blocked", "/mcp", "github.com/a//b", "github.com/a b", "github.com=read-only queries", "api.github.com graphql", "api.github.com/a/**/b", "api.*.github.com"} {
 		if _, _, err := secretRoutesFlags(newFlags("--route", bad), io.Discard); err == nil {
 			t.Fatalf("--route %q succeeded, want it refused", bad)
 		}

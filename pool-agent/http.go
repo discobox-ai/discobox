@@ -134,27 +134,35 @@ func (c *HTTPClient) UpdatePoolStatus(ctx context.Context, req StatusRequest) er
 	if err != nil {
 		return fmt.Errorf("create pool assertion: %w", err)
 	}
-	body, err := json.Marshal(req)
-	if err != nil {
-		return err
-	}
 	statusPath := strings.ReplaceAll(c.statusPath, "{poolId}", url.PathEscape(poolID))
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+statusPath, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Authorization", "Bearer "+token)
-	resp, err := c.client.Do(httpReq)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+	for {
+		body, err := json.Marshal(req)
+		if err != nil {
+			return err
+		}
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+statusPath, bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		httpReq.Header.Set("Authorization", "Bearer "+token)
+		resp, err := c.client.Do(httpReq)
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			_ = resp.Body.Close()
+			return nil
+		}
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("pool status update failed: status %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest || !req.SentinelStrictMethods {
+			return fmt.Errorf("pool status update failed: status %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		}
+		// A control plane from before this declaration rejects the unknown field.
+		// Its refusal made no status change. Retry with the older report shape.
+		req.SentinelStrictMethods = false
 	}
-	return nil
 }
 
 // MintSandboxAgentStatusTokens fetches short-lived sandbox-agent tokens for

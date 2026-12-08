@@ -2,7 +2,7 @@ package model
 
 // RestrictRoutes adds an independent policy list, preserving all prior
 // restrictions, including empty lists (deny everywhere). Normalization makes
-// retries idempotent. Flattening these lists would lose blocked carve-outs.
+// retries idempotent. Flattening the lists would turn their intersection into a union.
 func (s *Secret) RestrictRoutes(routes []SecretRoute) (bool, error) {
 	next, err := NormalizeRoutes(routes)
 	if err != nil {

@@ -877,6 +877,8 @@ type Pool struct {
 	// has not declared it is sent grants without them: its decoder refuses a
 	// field it does not know.
 	SentinelGrantMarks bool `gorm:"column:sentinel_grant_marks;not null;default:false" json:"-"`
+	// SentinelStrictMethods reports support for readable POST overrides.
+	SentinelStrictMethods bool `gorm:"column:sentinel_strict_methods;not null;default:false" json:"-"`
 	// WakeStarts is whether the pool's agent takes a scheduled wake's start
 	// with the wake's time (wakeAt) and tells the sandbox it boots or thaws
 	// which wake the start was for (ADR 26-12-05-903 §1), declared on every

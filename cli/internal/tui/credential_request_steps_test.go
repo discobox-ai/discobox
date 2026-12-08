@@ -1011,7 +1011,7 @@ func TestANewCredentialIsHeldToTheOpenHostsAndNeverAnywhere(t *testing.T) {
 	t.Parallel()
 	req := waitingRequest()
 	req.Use.Routes = append(req.Use.Routes,
-		secretroute.Route{Hosts: []string{"evil.example"}, Blocked: true},
+		secretroute.Route{Hosts: []string{}},
 		secretroute.Route{Hosts: []string{"*"}},
 		secretroute.Route{Hosts: []string{"*.com"}, Methods: []string{"GET"}, Paths: []string{"/favicon.ico"}})
 	if got := strings.Join(newCredentialHosts(req), ","); got != "api.github.com" {
@@ -1373,7 +1373,7 @@ func TestNewCredentialBlocksApprovalWithPlacementGaps(t *testing.T) {
 	t.Parallel()
 	for _, spec := range []string{
 		"POST api.github.com,*.github.com/chat body=/token",
-		"POST api.github.com/chat/** body=/token\nPOST api.github.com/chat/private body=/token=blocked",
+		"POST api.github.com/chat/** body=/token\nPOST outside.example/chat/private body=/different",
 		"POST outside.example/chat body=/token",
 	} {
 		t.Run(spec, func(t *testing.T) {

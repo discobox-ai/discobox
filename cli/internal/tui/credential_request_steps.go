@@ -23,7 +23,7 @@ var gitHubHosts = []string{"github.com", "api.github.com"}
 // github.com token answers the whole of it. A pattern is not a GitHub host:
 // it can match others.
 func asksOnlyGitHub(req CredentialRequest) bool {
-	hosts := secretroute.OpenRouteHosts(req.routes())
+	hosts := secretroute.RouteHosts(req.routes())
 	return len(hosts) > 0 && !slices.ContainsFunc(hosts, func(h string) bool {
 		return !slices.Contains(gitHubHosts, strings.ToLower(h))
 	})
@@ -509,7 +509,7 @@ func singleHTTPRoute(routes []secretroute.Route) string {
 		return ""
 	}
 	r := routes[0]
-	if r.Blocked || r.GraphQL != nil || r.MCP != nil || r.Body != nil || r.WebSocket != nil ||
+	if r.GraphQL != nil || r.MCP != nil || r.Body != nil || r.WebSocket != nil ||
 		len(r.Hosts) != 1 || len(r.Methods) != 1 || len(r.Paths) != 1 {
 		return ""
 	}
@@ -537,7 +537,7 @@ type partChoice struct {
 func choiceSection(label string, part *RequestPart, choice partChoice, ans requestAnswer) section {
 	switch choice.scope {
 	case "hosts":
-		sec := approvalRouteSection(label+" · any path on its hosts", &RequestPart{Routes: []secretroute.Route{{Hosts: secretroute.OpenRouteHosts(part.Routes)}}})
+		sec := approvalRouteSection(label+" · any path on its hosts", &RequestPart{Routes: []secretroute.Route{{Hosts: secretroute.RouteHosts(part.Routes)}}})
 		sec.labelTone = toneAccent
 		return sec
 	case "anywhere":
@@ -663,7 +663,7 @@ func (m *Model) partsAnswered(req CredentialRequest, ans requestAnswer) tea.Cmd 
 func projectPlacementRoutes(routes []secretroute.Route, hosts []string) (saved, missing []secretroute.Route) {
 	var placements []secretroute.Route
 	for _, route := range routes {
-		if route.Blocked || (route.Body == nil && route.WebSocket == nil) {
+		if route.Body == nil && route.WebSocket == nil {
 			continue
 		}
 		placements = append(placements, route)
@@ -954,7 +954,7 @@ func approvedRoutes(req CredentialRequest, ans requestAnswer) []secretroute.Rout
 func partRoutes(part *RequestPart, c partChoice) []secretroute.Route {
 	switch c.scope {
 	case "hosts":
-		return []secretroute.Route{{Hosts: secretroute.OpenRouteHosts(part.Routes)}}
+		return []secretroute.Route{{Hosts: secretroute.RouteHosts(part.Routes)}}
 	case "anywhere":
 		return nil
 	case "edited":
@@ -1018,7 +1018,7 @@ func gaps(s Secret, routes []secretroute.Route) []secretroute.Route {
 	var out []secretroute.Route
 	lists := append([][]secretroute.Route{s.Routes}, s.RouteConstraints...)
 	for _, r := range uniqueRoutes(routes) {
-		if r.Blocked {
+		if len(r.Hosts) == 0 {
 			continue
 		}
 		covered := true
@@ -1065,7 +1065,7 @@ func routePieces(r secretroute.Route) []secretroute.Route {
 func routesSection(label string, routes []secretroute.Route) section {
 	var hosts []string
 	for _, r := range routes {
-		if r.Blocked || !r.HostWide() {
+		if !r.HostWide() {
 			return approvalRouteSection(label, &RequestPart{Routes: routes})
 		}
 		hosts = append(hosts, r.Hosts...)
@@ -1094,7 +1094,7 @@ func uniqueRoutes(routes []secretroute.Route) []secretroute.Route {
 // with nothing here to tell a public suffix from a company's. None is no new
 // credential.
 func newCredentialHosts(req CredentialRequest) []string {
-	return slices.DeleteFunc(secretroute.OpenRouteHosts(req.routes()), func(h string) bool { return strings.Contains(h, "*") })
+	return slices.DeleteFunc(secretroute.RouteHosts(req.routes()), func(h string) bool { return strings.Contains(h, "*") })
 }
 
 // credentialSentence is the request in one sentence: which box, which

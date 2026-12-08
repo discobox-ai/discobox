@@ -117,7 +117,7 @@ func (r Role) Notes() []string {
 // summarized: they take away, and the full list says what.
 func Summary(routes []secretroute.Route) string {
 	var hosts, methods, paths, graphql, mcp, places, messages []string
-	anyMethod, anyPath, blocked := false, false, 0
+	anyMethod, anyPath := false, false
 	add := func(list *[]string, values ...string) {
 		for _, value := range values {
 			if !slices.Contains(*list, value) {
@@ -126,8 +126,7 @@ func Summary(routes []secretroute.Route) string {
 		}
 	}
 	for _, route := range routes {
-		if route.Blocked {
-			blocked++
+		if len(route.Hosts) == 0 {
 			continue
 		}
 		add(&hosts, route.Hosts...)
@@ -167,9 +166,6 @@ func Summary(routes []secretroute.Route) string {
 		}
 	}
 	if len(hosts) == 0 {
-		if blocked > 0 {
-			return fmt.Sprintf("nothing open; %d blocked", blocked)
-		}
 		return "nothing"
 	}
 	methodText := strings.Join(methods, ",")
@@ -198,9 +194,6 @@ func Summary(routes []secretroute.Route) string {
 	}
 	if len(messages) > 0 {
 		parts = append(parts, "WebSocket messages: "+strings.Join(messages, "; "))
-	}
-	if blocked > 0 {
-		parts = append(parts, fmt.Sprintf("%d blocked", blocked))
 	}
 	return strings.Join(parts, " · ")
 }

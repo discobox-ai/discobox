@@ -621,20 +621,11 @@ handoff replaces it with the accepted sentinel (ADR 26-10-26-573 §4).
 **A secret may declare routes** (`Secret.Routes`,
 [ADR 26-10-02-924](../docs/adr/26-10-02-924-a-secret-may-carry-routes-and-every-request-it-is-sent-in-must-fall-on-one.md)):
 where the harness itself sends the credential, the image's alone. Each route
-is a `secretroute.Route` (ADR 26-10-27-880 §4) — host patterns (a host covers
-itself alone; `*.h` the hosts beneath it), and optionally methods, path globs
-and a GraphQL or MCP block — and whether it is blocked; one declared in the
-shape before host patterns reads as it was meant (`harnesscapture.Route`,
-through `secretroute.FromLegacy`) until its image is rebuilt. A save writes
-the routes onto the secret it creates. Policy changes append independently
-enforced restrictions for owned secrets (ADR 26-11-04-772). An image declaring different ones
-re-syncs them, while a secret a person bound is theirs to route. Every
-request carrying the secret's sentinel must fall on an open one and on no
-blocked one: a blocked route refuses whatever else the list allows, and
-anything no route covers is refused (ADR 26-11-23-665). Name the harness's own
-endpoints as open routes, and leave out what reaches what the account owns
-rather than what the harness needs; an open route inside a block reopens
-nothing. A route a judge used to read is a blocked one (ADR 26-10-27-880).
+uses the shared [credential route model](../pkg/secretroute/DESIGN.md).
+A save writes routes onto the secret it creates. Policy changes add
+independent restrictions for owned secrets. A manually bound secret
+keeps its owner-approved routes. Name the harness endpoints and scopes
+it needs for each credential it captures.
 
 **A secret may declare a `rejectionScope`** (`harness.RejectionRule`: a host,
 and path prefixes on a segment boundary), naming the requests that answer for

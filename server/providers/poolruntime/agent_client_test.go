@@ -385,7 +385,7 @@ func TestPoolCreateRequestCarriesBodyPlacesOnlyToAnAgentThatTakesThem(t *testing
 			t.Fatalf("grants %v: ONLY = %+v, want one empty list, sent nowhere", holdsGrants, got)
 		}
 	}
-	current := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{bodyPlaces: true}, false, false)
+	current := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{bodyPlaces: true, strictMethods: true}, false, false)
 	grants, _ := current.SentinelGrants.Get()
 	sent := grants["SENT"][0].Lists[0]
 	if len(sent) != 2 || !sent[1].Body.IsSet() || sent[1].Body.Value.Places[0] != "/api_key" {
@@ -402,11 +402,9 @@ func TestPoolCreateRequestCarriesWebSocketPlacesOnlyToAnAgentThatTakesThem(t *te
 	ws := secretroute.Route{Hosts: []string{"gateway.discord.gg"}, WebSocket: &secretroute.WebSocket{Places: []secretroute.MessagePlace{
 		{At: "/d/token", When: map[string]json.RawMessage{"op": json.RawMessage("2")}},
 	}}}
-	blocked := ws
-	blocked.Blocked = true
 	opts := sandbox.CreateOptions{
 		Sentinels:      []string{"SENT"},
-		SentinelGrants: map[string][]secretroute.Grant{"SENT": {{Lists: [][]secretroute.Route{{headers, ws, blocked}}}}},
+		SentinelGrants: map[string][]secretroute.Grant{"SENT": {{Lists: [][]secretroute.Route{{headers, ws}}}}},
 	}
 	old := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{bodyPlaces: true}, false, false)
 	grants, _ := old.SentinelGrants.Get()
@@ -416,7 +414,7 @@ func TestPoolCreateRequestCarriesWebSocketPlacesOnlyToAnAgentThatTakesThem(t *te
 	current := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{bodyPlaces: true, webSocket: true}, false, false)
 	grants, _ = current.SentinelGrants.Get()
 	sent := grants["SENT"][0].Lists[0]
-	if len(sent) != 3 || !sent[1].Websocket.IsSet() {
+	if len(sent) != 2 || !sent[1].Websocket.IsSet() {
 		t.Fatalf("SENT = %+v, want every route, the message place carried", sent)
 	}
 	place := sent[1].Websocket.Value.Places[0]
@@ -432,7 +430,7 @@ func TestPoolCreateRequestCarriesWebSocketPlacesOnlyToAnAgentThatTakesThem(t *te
 func TestPoolCreateRequestCarriesFormPlacesOnlyToAnAgentThatTakesThem(t *testing.T) {
 	headers := secretroute.Route{Hosts: []string{"api.x.test"}}
 	mixed := secretroute.Route{Hosts: []string{"api.x.test"}, Body: &secretroute.Body{Places: []string{"/api_key", "form:client_secret"}}}
-	form := secretroute.Route{Hosts: []string{"api.x.test"}, Body: &secretroute.Body{Places: []string{"form:client_secret"}}, Blocked: true}
+	form := secretroute.Route{Hosts: []string{"api.x.test"}, Body: &secretroute.Body{Places: []string{"form:client_secret"}}}
 	opts := sandbox.CreateOptions{
 		Sentinels:      []string{"SENT"},
 		SentinelGrants: map[string][]secretroute.Grant{"SENT": {{Lists: [][]secretroute.Route{{headers, mixed, form}}}}},
@@ -448,7 +446,7 @@ func TestPoolCreateRequestCarriesFormPlacesOnlyToAnAgentThatTakesThem(t *testing
 	current := poolCreateRequestFromOptions("sandbox-1", opts, true, true, sentinelShape{bodyPlaces: true, formPlaces: true, webSocket: true}, false, false)
 	grants, _ = current.SentinelGrants.Get()
 	sent := grants["SENT"][0].Lists[0]
-	if len(sent) != 3 || !slices.Equal(sent[1].Body.Value.Places, mixed.Body.Places) || !sent[2].Blocked.Or(false) {
+	if len(sent) != 3 || !slices.Equal(sent[1].Body.Value.Places, mixed.Body.Places) || !sent[2].Body.IsSet() {
 		t.Fatalf("SENT = %+v, want every route, the form places carried", sent)
 	}
 }
@@ -534,5 +532,21 @@ func TestPoolCreateRequestCarriesGrantMarksOnlyToAnAgentThatTakesThem(t *testing
 	}
 	if grant := grants["GONE"][0]; grant.Binding.IsSet() || grant.Revision.IsSet() {
 		t.Fatalf("GONE = %+v, want no mark on a grant no binding stands for", grant)
+	}
+}
+
+func TestPoolRouteListsPreserveRefusalAndFenceStrictPOST(t *testing.T) {
+	lists := [][]secretroute.Route{
+		secretroute.RefusingList(),
+		{{Hosts: []string{"example.test"}, Methods: []string{"GET", "POST"}}},
+		{{Hosts: []string{"example.test"}, Methods: []string{"POST"}}},
+	}
+	old := poolRouteLists(lists, sentinelShape{})
+	if len(old) != 3 || len(old[0]) != 0 || len(old[2]) != 0 || len(old[1]) != 1 || !slices.Equal(old[1][0].Methods, []string{"GET"}) {
+		t.Fatalf("legacy delivery widened a list: %+v", old)
+	}
+	current := poolRouteLists(lists, sentinelShape{strictMethods: true})
+	if len(current) != 3 || len(current[0]) != 0 || len(current[1]) != 1 || len(current[2]) != 1 || !slices.Equal(current[1][0].Methods, []string{"GET", "POST"}) {
+		t.Fatalf("current delivery changed the required lists: %+v", current)
 	}
 }

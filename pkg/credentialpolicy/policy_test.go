@@ -127,13 +127,13 @@ func TestPolicyReferenceArgumentScope(t *testing.T) {
 }
 
 func TestMergedPoliciesKeepBlockedAndProtocolRoutes(t *testing.T) {
-	one := policyFile(t, `{"version":1,"routes":[{"hosts":["example.com"],"paths":["/**"]},{"hosts":["example.com"],"paths":["/private/**"],"blocked":true}]}`)
+	one := policyFile(t, `{"version":1,"routes":[{"hosts":["example.com"],"paths":["/**"]},{"hosts":["example.com"],"paths":["/private/**"]}]}`)
 	two := policyFile(t, `{"version":1,"routes":[{"hosts":["graphql.example.com"],"graphql":{"operations":["query"],"fields":["issues"]}},{"hosts":["mcp.example.com"],"mcp":{"tools":["file_issue"]}}]}`)
 	routes, err := (References{{Path: one}, {Path: two}}).Resolve()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(routes) != 4 || !routes[1].Blocked || routes[2].GraphQL == nil || routes[3].MCP == nil {
+	if len(routes) != 4 || routes[2].GraphQL == nil || routes[3].MCP == nil {
 		t.Fatalf("routes=%+v", routes)
 	}
 }

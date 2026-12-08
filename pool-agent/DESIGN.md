@@ -3283,9 +3283,8 @@ flowchart LR
   its segment, and with each segment's `;` parameters removed as a servlet
   container does) must fall on an open route whose hosts, methods (every one the
   request names, overrides included), paths and GraphQL or MCP block all
-  match, and no blocked route may match it (ADR 26-11-23-665). A list never unblocks what another blocks, a grant is decided whole
-  and never merged with another, so a blocked route refuses only within its
-  own grant, `*` covers every host (ADR 26-10-27-939), and a sentinel with no
+  match (ADR 26-12-08-015). Each grant is evaluated independently, and
+  `*` covers every host. A sentinel with no
   grants is sent nowhere. A sentinel the proxy found at body places
   (`AuthorizeRequest.Places`, #1012) is held to each place as well as to its
   headers, in one grant (`secretroute.Request.At`). `BodyPlaces` answers which
@@ -3310,30 +3309,18 @@ flowchart LR
   (`secretroute.WebSocketCandidate`). A body route's form places
   (`form:NAME`, #1577) go the same way once more: the agent declares
   `sentinelFormPlaces`, and a control plane sends an agent that did not each
-  body route without them. They stay in `bodyRoutes` on disk: an agent from
-  before them fails to normalize a route naming one, which leaves an open
-  one out and makes a blocked one's list refuse everything, never wider.
-- **Routes are written normalized** (`UpsertSandboxSentinels`,
-  `secretroute.Normalize`). One that does not normalize — the control plane
-  validates every route, so only a pool of another version meets one — fails
-  closed: an open one is left out, and a blocked one, or a list left with
-  none, makes the list a blocked `*` alone, which refuses everything.
-- **SecretsFile is versioned** (`secretsDoc.Version`, 4 since a sentinel is
-  held to grants; 3 when routes took ADR 26-10-27-880 §4's shape), and
-  `readSecretsDoc` reads each version as its writer meant it: before 4 a
-  sentinel's route lists are one grant with no expiry. Before 3 a route was one host covering the hosts beneath
-  it and one path prefix, read through `secretroute.FromLegacyList` (§8),
-  as the control plane reads its own stored routes: a route `FromLegacy`
-  refuses — a path holding `*`, literal then and a glob now, or `=` — fails
-  closed. An open one is left out; a blocked one blocks its path cut back
-  before the segment no route can say, which refuses at least what it did; and a blocked one on a host that does not read, or a
-  list left with no routes, makes the list a blocked `*` alone
-  (`RefusingList`). Each route not converted exactly is logged. A file with no version also has one route list a sentinel, a route
-  stored with a judge's use as blocked, and a sentinel it held to no route as
-  held to any host — what that pool enforced — until the control plane pushes
-  the sentinel's lists. A blocked route is what a route a judge used to read
-  became, so removing the judge sent nothing on it unjudged
-  ([ADR 26-10-27-880](../docs/adr/26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md)).
+  body route without them.
+- **Routes are written normalized** (`UpsertSandboxSentinels`).
+  An invalid route makes its required list refuse every request.
+- **SecretsFile is versioned.** Before version 4, a sentinel's route lists
+  become one grant with no expiry. The reader converts host-and-prefix
+  policies with the same rules as the control plane. Any retired block or
+  judge makes its whole required list refuse. The active agent rewrites the
+  snapshot under its ownership. Version 5 puts method-scoped POST routes
+  under `strictMethodRoutes`, which older readers skip while preserving
+  the required lists. The control plane filters POST from method constraints
+  for agents without the `sentinelStrictMethods` declaration.
+
   A refusal says which, and the proxy records it as `route: <reason>`.
 - **Removing a sandbox SecretsFile no longer holds writes nothing.** Every
   update reads, edits and writes it whole under one lock (`updateSecretsDoc`),

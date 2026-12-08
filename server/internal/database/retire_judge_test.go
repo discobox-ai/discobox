@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"log"
 	"path/filepath"
 	"reflect"
@@ -168,12 +169,7 @@ func TestMigrateRetiresTheCredentialJudge(t *testing.T) {
 		if err := write.First(&secret, "id = ?", "sec-gh").Error; err != nil {
 			t.Fatalf("run %d: read secret: %v", run, err)
 		}
-		wantRoutes := []model.SecretRoute{
-			upgraded("githubcopilot.com", "", false),
-			upgraded("githubcopilot.com", "/mcp", true),
-			// A use ID with no use was never judged, and stays open.
-			upgraded("github.com", "", false),
-		}
+		wantRoutes := secretroute.RefusingList()
 		if !reflect.DeepEqual(secret.Routes, wantRoutes) {
 			t.Fatalf("run %d: routes = %+v, want %+v", run, secret.Routes, wantRoutes)
 		}
@@ -181,7 +177,7 @@ func TestMigrateRetiresTheCredentialJudge(t *testing.T) {
 		if err := write.First(&config, "id = ?", "hc-1").Error; err != nil {
 			t.Fatalf("run %d: read harness config: %v", run, err)
 		}
-		if got := config.Secrets[0].Routes; len(got) != 2 || got[0].Blocked || !got[1].Blocked {
+		if got := config.Secrets[0].Routes; !reflect.DeepEqual(got, secretroute.RefusingList()) {
 			t.Fatalf("run %d: harness routes = %+v, want the judged one blocked", run, got)
 		}
 

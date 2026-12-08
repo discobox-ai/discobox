@@ -188,7 +188,7 @@ func TestMigrateRetiresSecretGrants(t *testing.T) {
 			"sec_none": {upgraded("*", "", false)},
 			// Narrowed to the host, never widened: the route above it is
 			// brought down to it, the one beside it goes.
-			"sec_both": {upgraded("api.gitlab.com", "/api", false), upgraded("api.gitlab.com", "/v4", true)},
+			"sec_both": secretroute.RefusingList(),
 		} {
 			if got := secrets[id].Routes; !reflect.DeepEqual(got, want) {
 				t.Fatalf("run %d: %s routes = %+v, want %+v", run, id, got, want)
@@ -415,11 +415,11 @@ func TestMigrateNarrowingNeverUnblocks(t *testing.T) {
 	if err := write.First(&secret, "id = ?", "sec_x").Error; err != nil {
 		t.Fatal(err)
 	}
-	want := []model.SecretRoute{upgraded("a.b.com", "/x/y", false), upgraded("a.b.com", "/x", true), upgraded("a.b.com", "/z", false)}
+	want := secretroute.RefusingList()
 	if !reflect.DeepEqual(secret.Routes, want) {
 		t.Fatalf("routes = %+v, want %+v", secret.Routes, want)
 	}
-	for url, allowed := range map[string]bool{"https://a.b.com/x/y": false, "https://a.b.com/z": true} {
+	for url, allowed := range map[string]bool{"https://a.b.com/x/y": false, "https://a.b.com/z": false} {
 		if got, reason := secretroute.Decide([][]secretroute.Route{secret.Routes}, secretroute.Request{Method: "GET", Host: "a.b.com", URL: url}); got != allowed {
 			t.Fatalf("%s: allowed = %v (%s), want %v: the block on /x must still refuse /x/y", url, got, reason, allowed)
 		}
@@ -428,7 +428,7 @@ func TestMigrateNarrowingNeverUnblocks(t *testing.T) {
 	if err := write.First(&kept, "id = ?", "sec_kept").Error; err != nil {
 		t.Fatal(err)
 	}
-	if want := []model.SecretRoute{upgraded("api.x.example", "", false), upgraded("api.x.example", "/admin", true)}; !reflect.DeepEqual(kept.Routes, want) {
+	if want := secretroute.RefusingList(); !reflect.DeepEqual(kept.Routes, want) {
 		t.Fatalf("routes = %+v, want %+v: the block still answers for /admin, and /foo stays allowed", kept.Routes, want)
 	}
 }

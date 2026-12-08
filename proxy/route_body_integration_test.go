@@ -393,7 +393,7 @@ func TestHTTPProxyHoldsAMethodOverrideToItsRoutes(t *testing.T) {
 	const sentinel = "sk-SENTINELVALUE000000000000000000000000000"
 	const realValue = "sk-REALSECRETVALUE0000000000000000000000000"
 	var lists []secretroute.Route
-	for _, text := range []string{"api.x.test/**", "DELETE api.x.test/repos/a=blocked"} {
+	for _, text := range []string{"POST api.x.test/repos/a"} {
 		route, err := secretroute.Parse(text)
 		if err != nil {
 			t.Fatal(err)
@@ -412,6 +412,7 @@ func TestHTTPProxyHoldsAMethodOverrideToItsRoutes(t *testing.T) {
 			t.Fatal(err)
 		}
 		req.Header.Set("Authorization", "Bearer "+sentinel)
+		req.Header.Set("Content-Type", "application/json")
 		if override != "" {
 			req.Header.Set("X-HTTP-Method-Override", override)
 		}

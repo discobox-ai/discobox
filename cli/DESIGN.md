@@ -1644,7 +1644,7 @@ One spelling per meaning across the tree ([ADR 26-10-23-600](../docs/adr/26-10-2
   `@ROUTE,…` stays a list, being one argument, so each route in it is
   hosts-only.
 - **A route is typed one way** (ADR 26-10-27-880 §4):
-  `[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked]`, read
+  `[METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]`, read
   by `secretroute.Parse` and printed by `secretroute.Format`, so a route reads
   back as it was typed. A host is exact; `*.h` is the hosts beneath h and `*`
   any host (ADR 26-10-27-939). A comma belongs to the route — between its
@@ -1655,7 +1655,7 @@ One spelling per meaning across the tree ([ADR 26-10-23-600](../docs/adr/26-10-2
   `secretroute.Route` meet in one place, `internal/apiroute`; the console
   holds `secretroute.Route` itself. `--bind`'s and `--delegate`'s
   `@ROUTE,…` (and `--from-json`'s `routes`) are hosts-only — a host,
-  `*.suffix` or `*`, optionally `=blocked` — and a richer route is refused
+  `*.suffix` or `*` — and a richer route is refused
   there with `secret bind --route` named. `-s KEY@HOST`'s host is exact.
   A `--route` naming a method the HTTP Method Registry does not is sent as
   typed, with a `warning:` line on stderr (`routeFlagValues`,

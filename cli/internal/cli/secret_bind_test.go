@@ -294,10 +294,10 @@ func TestApproveTakesOneRoutePerFlag(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	if _, err := runBindCommand(t, server, "request", "approve", "sreq_1", "--route", "api.github.com", "--route", "github.com/repos=blocked"); err != nil {
+	if _, err := runBindCommand(t, server, "request", "approve", "sreq_1", "--route", "api.github.com", "--route", "github.com/repos"); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
-	want := []any{map[string]any{"hosts": []any{"api.github.com"}}, map[string]any{"hosts": []any{"github.com"}, "paths": []any{"/repos"}, "blocked": true}}
+	want := []any{map[string]any{"hosts": []any{"api.github.com"}}, map[string]any{"hosts": []any{"github.com"}, "paths": []any{"/repos"}}}
 	if !reflect.DeepEqual(usePart(approved)["routes"], want) {
 		t.Fatalf("routes = %#v, want %#v", usePart(approved)["routes"], want)
 	}

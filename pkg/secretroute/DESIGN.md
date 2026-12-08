@@ -1,52 +1,37 @@
 # Deciding a list
 
-A list allows a request when some open route matches it and no blocked route
-does (deny-overrides, ADR 26-11-23-665): `decideList` looks for an open
-candidate, then for a blocked one, at every reading of the path. Routes do not
-rank; order changes only which route a refusal names. `HostAllowed` is the
-same rule for a host alone: an open route covers it and no host-wide block
-does. With a block only ever subtracting, a list reads as what its open
-routes name, less what any block names.
+A required list grants a request when at least one route covers each reading
+of the path and each credential placement. Specificity selects refusal
+diagnostics. `HostAllowed` checks whether each list covers a host.
+
+A constrained route requires every effective method, GraphQL operation and
+root field, or MCP call to be known and covered. Method-scoped POST routes
+refuse unreadable or multipart bodies that may carry a method override.
+
+A stored empty host set (`{"hosts":[]}`, typed as `[]`) matches nowhere.
+It preserves a required refusal in a nonempty binding list through older
+storage readers, which interpret a missing list as inheritance. The pool
+receives that refusal as an empty required list. Persisted lists carrying a
+true retired marker or judge reference convert as a whole.
 
 # Route containment
 
 `ProveContained` is the bounded write-time proof for sandbox handoffs
-(ADR 26-11-04-389). Runtime `Decide` intersection remains mandatory.
+(ADR 26-11-04-389). Runtime intersection remains mandatory. Each grant
+route must fit a single parent route, using host, method, path, protocol
+and placement containment. A route with an empty host set contributes no
+authority. A limit equal to the secret needs no additional proof.
 
-Normalize, sort and deduplicate each list. Identical normalized lists are equal,
-including blocked routes, unreadable bodies and method overrides.
-A limit identical to the secret adds no restriction to the proposed grant.
-Otherwise every open grant route must fit one open parent route and the parent
-must contain no blocks. Hosts use exact/suffix/any containment, methods set
-containment, paths segment-glob containment, and protocol names prefix containment.
-Open matching requires every method, operation or tool to fit, so these
-restrictions preserve the matcher's unknown-body refusals. A body block must
-be on both sides or neither, and every place the grant names must be one the
-parent names: a body route grants places and no header use, so neither kind
-of route contains the other. Grant-side blocks
-can only remove requests. Changed parent lists containing blocks fail closed;
-no sampling or independent comparison of negative routes is used.
-
-Each list accepts the credential-request bounds (512 routes and 256 KiB of
-formatted text), with at most 16384 input patterns. Normalization deduplicates
-shared policy routes before proof work is budgeted. Identical lists need no
-pairwise search; otherwise the product of the two lists' work weights
-is bounded to 67108864. Each weight counts routes, patterns and pattern bytes,
-so it bounds route-pair traversal, string comparisons and repeated path splitting while allowing a role from a multi-policy delegation. Unsupported proofs return an explicit
-refusal requesting provably narrower routes or a person's grant. Omitted binding
-lists inherit and are handled by the caller's effective-parent binding.
+The prover normalizes, sorts and deduplicates before comparing lists.
+Input route, byte and pattern limits and the weighted comparison budget
+bound the proof. Omitted binding limits inherit the secret.
 
 # WebSocket message places
 
 A `websocket` block (ADR 26-11-06-442) grants places in the client's JSON text
 messages on the connection a route's request upgrades: an exact RFC 6901
-pointer, and optional top-level conditions compared as exact scalars. It is
-the one block whose absence grants nothing: an open route without one,
-`*` included, is no message candidate. `Request.Message` carries a parsed
-message and `At` its pointers; candidates are a WebSocket route whose place
-allows the pointer in that message, or a blocked route without a protocol
-block. Open and blocked candidates decide as for every use: some open one,
-and no blocked one.
+pointer, and optional top-level conditions compared as exact scalars. `Request.Message` carries a parsed message and `At` its pointers.
+A route grants a message placement through a matching WebSocket block.
 
 `ParseMessage` reads one strict JSON object (`ParseDocument` any value, which
 the proxy reads body places in too): no duplicate members, no
@@ -74,7 +59,7 @@ naming a message place no list could allow.
 message places: each place an open body route of the grant names must be named by an
 open body route of the list on an overlapping host and method, since `*`
 grants no body place. It answers only for what is certainly disjoint (hosts,
-methods); paths and blocks stay `Decide`'s. Callers run it against every list
+methods). `Decide` checks paths and protocol readouts. Callers run it against every list
 the grant will be held to.
 
 # Form places
@@ -93,8 +78,7 @@ A pointer holding `,form:` was valid before form places and is refused since,
 with no upgrade step: it names a member whose name holds `,form:`, which no
 API a body route was written for takes. A stored one stops normalizing and
 fails closed — the control plane refuses the write that would carry it, and
-the pool leaves an open one out and refuses a blocked one's list — never
-reading as a form place.
+the pool refuses its required list.
 
 # Any path
 

@@ -235,6 +235,9 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 	defer func() { _ = active.Release() }()
+	if err := proxyagent.UpgradeStoredPolicies(root, bootstrap.ProjectID, bootstrap.PoolID); err != nil {
+		return fmt.Errorf("upgrade stored proxy policies: %w", err)
+	}
 	// The agent's own profiling listener, on a pool that asked for one (ADR
 	// 26-11-24-418 §2), held by the active agent alone: its address and token
 	// file are fixed, so an agent taking over binds them only once this one
@@ -566,29 +569,30 @@ func startStatusReporter(ctx context.Context, logger *slog.Logger, root layout.R
 			cpus, memory = availableCPUVCPUs(), availableMemoryBytes()
 		}
 		return client.UpdatePoolStatus(ctx, StatusRequest{
-			ControlPlaneURL:      bootstrap.ControlPlaneURL,
-			ProjectID:            bootstrap.ProjectID,
-			PoolID:               bootstrap.PoolID,
-			PrivateKey:           identity.PrivateKey,
-			Platform:             bootstrap.HostedPlatform(),
-			ImageKind:            status.imageKind,
-			SentinelGrants:       true,
-			SentinelGenerations:  true,
-			SentinelBodyPlaces:   true,
-			SourceDefaultBranch:  true,
-			PoolSyncListAge:      true,
-			SentinelWebSocket:    true,
-			SentinelFormPlaces:   true,
-			SecretMetadata:       true,
-			WakeStarts:           true,
-			SentinelGrantMarks:   true,
-			FirstReport:          first,
-			Ready:                true,
-			Schedulable:          status.schedulable && len(poolhealth.Unhealthy(healthConditions)) == 0,
-			Degraded:             !hostCondition.Healthy(),
-			HealthConditions:     healthConditions,
-			AvailableCPUVCPUs:    cpus,
-			AvailableMemoryBytes: memory,
+			ControlPlaneURL:       bootstrap.ControlPlaneURL,
+			ProjectID:             bootstrap.ProjectID,
+			PoolID:                bootstrap.PoolID,
+			PrivateKey:            identity.PrivateKey,
+			Platform:              bootstrap.HostedPlatform(),
+			ImageKind:             status.imageKind,
+			SentinelGrants:        true,
+			SentinelGenerations:   true,
+			SentinelBodyPlaces:    true,
+			SourceDefaultBranch:   true,
+			PoolSyncListAge:       true,
+			SentinelWebSocket:     true,
+			SentinelFormPlaces:    true,
+			SentinelStrictMethods: true,
+			SecretMetadata:        true,
+			WakeStarts:            true,
+			SentinelGrantMarks:    true,
+			FirstReport:           first,
+			Ready:                 true,
+			Schedulable:           status.schedulable && len(poolhealth.Unhealthy(healthConditions)) == 0,
+			Degraded:              !hostCondition.Healthy(),
+			HealthConditions:      healthConditions,
+			AvailableCPUVCPUs:     cpus,
+			AvailableMemoryBytes:  memory,
 			// The space an unprivileged writer can still use, for display:
 			// nothing places against it (ADR 0029 §2), and the disk check
 			// above reads its own measurement. What the pool holds, broken

@@ -24,14 +24,7 @@ import (
 // is past the capture limit, unreadable, in another encoding, or the request
 // upgrades the connection. A nil Body is "no body available".
 //
-// An open method route may ignore a POST body's `_method` only when the body
-// is unreadable, never when it is unparsable: when it is JSON and Body
-// returns false (or is nil), or multipart, which is not parsed. Such a body
-// is caught only by a blocked method route. That is the price of not
-// refusing large JSON POSTs, such as LLM requests, and uploads under open
-// method routes. A URL-encoded or untyped body Body cannot return, and any
-// body read that does not parse or is ambiguous, refuses an open method
-// route too.
+// Method-scoped routes require a readable body whenever it may carry an override.
 //
 // Header is read for the methods a request names besides its request line
 // (methodOverrideHeaders) and for the Content-Type that says whether its body
@@ -154,64 +147,9 @@ func withoutPathParams(p string) string {
 	return strings.Join(segments, "/")
 }
 
-// Decide says whether a request may carry a secret, held to every route list
-// it is under — the secret's, the binding's when it has any, and each
-// parent's (ADR 26-10-27-880 §4) — and why not when it may not. Each list is
-// read on its own, for every reading of the path (RequestPaths): its
-// candidates are the routes whose hosts, methods, paths and protocol block
-// all match, and it allows a request only when an open route is a candidate
-// and no blocked route is (ADR 26-11-23-665): a block refuses every request
-// it matches, whatever else the list allows, and routes never rank against
-// one another. A list with no routes allows nothing, and so does no list at
-// all: a credential is sent where its routes say, and only there.
-//
-// A protocol block reads the body, and a body it cannot read is never what an
-// open route allows and always what a blocked route might refuse: an open
-// route's block matches only when every operation or call in the body
-// matches it, and a blocked route's block matches when any one does, or when
-// the body cannot be read or parsed. A carve-out therefore cannot be stepped
-// around by batching, compressing or truncating what it refuses.
-//
-// Methods are read the same way, with one exception. A request names the
-// method on its request line, every method its override headers and its
-// URL's `_method` name, and, on a POST only, every `_method` its body carries
-// (a URL-encoded form, a body with no Content-Type, or a JSON object), each
-// value read counting even from a body that does not parse. An open route
-// with methods matches only when it lists every one and nothing is unknown;
-// a blocked route with methods when it lists any one, or anything is
-// unknown. The exception is unreadable, never unparsable: an open route
-// ignores a JSON body Body could not return, and a multipart one, since
-// refusing them would refuse every large JSON POST and upload, so a
-// `_method` hidden there is caught only by a blocked method route. A form or
-// untyped body that cannot be read is small or a bypass, and a body read
-// that does not parse or is ambiguous — invalid JSON or UTF-8, a duplicate or
-// case-variant JSON `_method`, a non-string one, a form pair that does not
-// parse — is unknown to every route.
-//
-// Where the credential is carried is decided too (Request.At): every use,
-// its headers and each body place, must be allowed by every list. A route
-// with a body block is a candidate only for the places it names, an open
-// route without one only for the headers, and a blocked route without one
-// for any use, so a body place is held to the same carve-outs as a header.
-// No route grants a body place it does not name.
-//
-// A credential in a WebSocket message (Request.Message) is decided the same
-// way, at each place it stands in the message: a route with a WebSocket
-// block is a candidate only where one of its places names that pointer and
-// the message holds the place's conditions, an open route without one never
-// (`*` included), and a blocked route without a protocol block always, as a
-// carve-out on the upgrade's host, path and methods. A body route is no
-// candidate for a message, nor a WebSocket route for anything else.
-//
-// A refusal's reason says what refused, in a short sentence that never
-// carries the body beyond an operation type, a root field, a tool or method
-// name, each escaped when it is not plain: "route X refuses WHAT" for a
-// blocked route, naming the override that named the method or the body it
-// could not read; when no open route is a candidate, the most specific open route
-// that failed only on its methods or protocol block, as "route X does not
-// allow WHAT" or "route X needs the body, which could not be read (...)";
-// and "this credential has no route to METHOD host/path" when none came
-// that close.
+// Decide requires a positive match in every list, for every reading of the
+// path and every credential placement. Constrained routes require readable
+// effective methods, GraphQL operations and MCP calls.
 func Decide(lists [][]Route, req Request) (allowed bool, reason string) {
 	if len(lists) == 0 {
 		return false, "this credential has no routes"
@@ -237,12 +175,8 @@ func Decide(lists [][]Route, req Request) (allowed bool, reason string) {
 	return true, ""
 }
 
-// decideList decides one list for one use of the credential, at every
-// reading of the request's path: some open route must be a candidate and no
-// blocked route may be (ADR 26-11-23-665 §1). Routes do not rank; order
-// changes only which route a refusal names. When no open route is a
-// candidate, the closest open route that failed only on its methods or
-// protocol block is named, by how specifically it matched.
+// decideList requires a match at every reading of the path. Specificity
+// only selects the closest route to report when none matches.
 func (m *matcher) decideList(routes []Route, at string) (allowed bool, reason string) {
 	for _, requestPath := range RequestPaths(m.req.URL) {
 		where := m.describe(requestPath)
@@ -254,9 +188,6 @@ func (m *matcher) decideList(routes []Route, at string) (allowed bool, reason st
 		}
 		open, nearBest, nearReason := false, rank{}, ""
 		for _, route := range routes {
-			if route.Blocked {
-				continue
-			}
 			specificity, ok, near, why := m.route(route, requestPath, at)
 			if ok {
 				open = true
@@ -272,28 +203,12 @@ func (m *matcher) decideList(routes []Route, at string) (allowed bool, reason st
 			}
 			return false, fmt.Sprintf("this credential has no route to %s", where)
 		}
-		for _, route := range routes {
-			if !route.Blocked {
-				continue
-			}
-			if _, ok, _, what := m.route(route, requestPath, at); ok {
-				if what == "" {
-					what = where
-				}
-				return false, fmt.Sprintf("route %s refuses %s", Format(route), what)
-			}
-		}
 	}
 	return true, ""
 }
 
-// HostAllowed reports whether some request to host could carry a secret held
-// to lists: in every list, an open route covers the host and no host-wide
-// block does. A host-wide block — blocked, with no methods, no paths and no
-// protocol block — matches every request to its hosts, so a host it covers
-// is refused here as Decide would refuse every request there (ADR
-// 26-11-23-665 §4). It is the check a value is handed out by, which knows the
-// host and nothing else of the request; the request itself is held to Decide.
+// HostAllowed checks whether all required lists cover the host. Decide
+// checks the remaining route constraints before the value can be sent.
 func HostAllowed(lists [][]Route, host string) bool {
 	if len(lists) == 0 {
 		return false
@@ -307,20 +222,11 @@ func HostAllowed(lists [][]Route, host string) bool {
 	return true
 }
 
-// hostOpen reports whether one list leaves some request to host open: an open
-// route covers it and no host-wide block covers it.
 func hostOpen(routes []Route, host string) bool {
-	open := false
-	for _, route := range routes {
-		if _, ok := hostScore(route.Hosts, host); !ok {
-			continue
-		}
-		if route.Blocked && route.HostWide() {
-			return false
-		}
-		open = open || !route.Blocked
-	}
-	return open
+	return slices.ContainsFunc(routes, func(route Route) bool {
+		_, ok := hostScore(route.Hosts, host)
+		return ok
+	})
 }
 
 // rank is how specifically a route answers for a request: its host first,
@@ -450,7 +356,7 @@ func splitPath(p string) []string {
 // pathMatches reports whether a pattern's segments match a request path's,
 // whole: `*` is exactly one segment, a trailing `**` zero or more, and any
 // other segment is literal. Case is ignored, so a server that does not mind
-// case cannot be reached around a blocked path by changing it.
+// case cannot be reached around a constrained path by changing it.
 func pathMatches(pattern, request []string) bool {
 	for i, segment := range pattern {
 		if segment == "**" {
@@ -551,43 +457,9 @@ func overrideMethods(value string) []string {
 	return out
 }
 
-// methodsMatch reports whether the request matches a route's methods. For an
-// open route, every method the request names is one of them; for a blocked
-// route, any one is, or what the request names is unknown. The body is read
-// (readBodyMethods) only when the request line, headers and URL have not
-// decided it. An open route may ignore a body only when it is unreadable,
-// never when it is unparsable (bodyUnreadable): a JSON body Body could not
-// return, or a multipart one. A blocked route matches either.
-//
-// The reason says what decided it: for an open route that does not match,
-// why not, after "route X"; for a blocked route that matches, what it
-// refuses, or "" when the request line's method did.
-func (m *matcher) methodsMatch(methods []string, blocked bool) (bool, string) {
+// methodsMatch requires every effective method to be known and allowed.
+func (m *matcher) methodsMatch(methods []string) (bool, string) {
 	in := func(method string) bool { return slices.Contains(methods, method) }
-	if blocked {
-		if m.methodsUnknown {
-			return true, "a request whose query string does not parse"
-		}
-		if i := slices.IndexFunc(m.methods, func(n namedMethod) bool { return in(n.method) }); i >= 0 {
-			if m.methods[i].by == "" {
-				return true, ""
-			}
-			return true, m.methods[i].named()
-		}
-		bodyMethods, state := m.readBodyMethods()
-		if i := slices.IndexFunc(bodyMethods, in); i >= 0 {
-			return true, namedMethod{bodyMethods[i], bodyMethodParam}.named()
-		}
-		switch {
-		case state == bodyUnreadable && m.hasContentType("multipart/"):
-			return true, "a multipart POST, whose _method is not read"
-		case state != bodyKnown && m.bodyNotRead:
-			return true, "a POST whose body could not be read for its _method"
-		case state != bodyKnown:
-			return true, "a POST whose body's _method could not be parsed: " + m.bodyUnparsed
-		}
-		return false, ""
-	}
 	if m.methodsUnknown {
 		return false, "cannot read the request's query string for its _method"
 	}
@@ -598,14 +470,11 @@ func (m *matcher) methodsMatch(methods []string, blocked bool) (bool, string) {
 	if i := slices.IndexFunc(bodyMethods, func(method string) bool { return !in(method) }); i >= 0 {
 		return false, "does not allow " + namedMethod{bodyMethods[i], bodyMethodParam}.named()
 	}
-	switch state {
-	case bodyKnown:
+	if state == bodyKnown {
 		return true, ""
-	case bodyUnreadable:
-		// A body _method the proxy could not read is caught only by a
-		// blocked method route: refusing it here would refuse every large
-		// JSON POST and every upload.
-		return true, ""
+	}
+	if state == bodyUnreadable && m.hasContentType("multipart/") {
+		return false, "cannot read a multipart body's _method"
 	}
 	if m.bodyNotRead {
 		return false, unreadableBody
@@ -619,14 +488,9 @@ type bodyState int
 const (
 	// bodyKnown: the body carries no _method, or the ones read.
 	bodyKnown bodyState = iota
-	// bodyUnreadable: a JSON body Body could not return, or a multipart
-	// body, which is not parsed. An open route ignores it, a blocked one
-	// matches it.
+	// bodyUnreadable: the body could not be read for an override.
 	bodyUnreadable
-	// bodyUnknown: a form or untyped body Body could not return, or a body
-	// read that does not parse or is ambiguous. Every route treats it as
-	// naming a method it does not list: an open one refuses, a blocked one
-	// matches.
+	// bodyUnknown: the body was read but its override could not be established.
 	bodyUnknown
 )
 
@@ -665,12 +529,6 @@ func (m *matcher) bodyMethodOverrides() ([]string, bodyState) {
 	body, ok := m.readBody()
 	if !ok {
 		m.bodyNotRead = true
-		// A form is small, and an unreadable one (chunked, past the limit)
-		// is the cheapest way around an open POST route on a Rack app; only
-		// JSON, which large API requests are, may go unread.
-		if form {
-			return nil, bodyUnknown
-		}
 		return nil, bodyUnreadable
 	}
 	var methods []string
@@ -788,25 +646,7 @@ func (m *matcher) hasContentType(mediaType string) bool {
 	})
 }
 
-// route reports whether a route is a candidate for the request at one reading
-// of its path, and how specifically it answers for it. The body is read last,
-// only for a route whose hosts and paths match and whose methods, when it has
-// any, are not decided without it. near is a route whose hosts and paths
-// match and that fails on its methods or protocol block; reason is why, after
-// "route X". For a blocked candidate, reason is what it refuses, or "" for
-// the request as described.
-//
-// at is the use being decided (Request.At). A route with a body block is a
-// candidate only for a body place it names; an open route without one only
-// for the headers. A blocked route without one is a candidate for either: a
-// carve-out refuses a credential wherever in the request it is carried.
-//
-// For a credential in a WebSocket message (Request.Message), at is its
-// pointer in the message: a route with a WebSocket block is a candidate only
-// where a place of it allows the credential (MessagePlace.allows), an open
-// route without one never, a body route never, and a blocked route without
-// one as for any other use. A WebSocket route is no candidate for a use that
-// is not in a message.
+// route matches one reading of the path and one credential placement.
 func (m *matcher) route(route Route, requestPath, at string) (r rank, candidate, near bool, reason string) {
 	host, ok := hostScore(route.Hosts, m.host)
 	if !ok {
@@ -825,7 +665,7 @@ func (m *matcher) route(route Route, requestPath, at string) (r rank, candidate,
 			}
 		case route.Body != nil:
 			return r, false, false, ""
-		case !route.Blocked:
+		default:
 			return r, false, true, "names no message place, so does not allow the credential at " + Safe(at) + " in a WebSocket message"
 		}
 		return m.routeRequest(route, r)
@@ -837,7 +677,7 @@ func (m *matcher) route(route Route, requestPath, at string) (r rank, candidate,
 		return r, false, false, ""
 	case route.Body != nil && !slices.Contains(route.Body.Places, at):
 		return r, false, true, "does not name the body place " + Safe(at)
-	case route.Body == nil && at != InHeaders && !route.Blocked:
+	case route.Body == nil && at != InHeaders:
 		return r, false, true, "names no body place, so does not allow the credential at " + Safe(at) + " in the body"
 	}
 	return m.routeRequest(route, r)
@@ -846,33 +686,25 @@ func (m *matcher) route(route Route, requestPath, at string) (r rank, candidate,
 // routeRequest is route's match of what a route says of the request itself,
 // its methods and protocol block, once its hosts, paths and use matched.
 func (m *matcher) routeRequest(route Route, r rank) (rank, bool, bool, string) {
-	reason := ""
 	if len(route.Methods) > 0 {
-		ok, why := m.methodsMatch(route.Methods, route.Blocked)
+		ok, why := m.methodsMatch(route.Methods)
 		if !ok {
 			return r, false, true, why
 		}
-		reason = why
 	}
 	if route.GraphQL != nil {
-		ok, why := m.graphQL(route.GraphQL, route.Blocked)
+		ok, why := m.graphQL(route.GraphQL)
 		if !ok {
 			return r, false, true, why
-		}
-		if reason == "" {
-			reason = why
 		}
 	}
 	if route.MCP != nil {
-		ok, why := m.mcp(route.MCP, route.Blocked)
+		ok, why := m.mcp(route.MCP)
 		if !ok {
 			return r, false, true, why
 		}
-		if reason == "" {
-			reason = why
-		}
 	}
-	return r, true, false, reason
+	return r, true, false, ""
 }
 
 // readBody calls the request's Body once, and is false for a nil one.

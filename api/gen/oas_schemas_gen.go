@@ -1774,9 +1774,9 @@ type CreateSandboxCredentialRequestBody struct {
 	// a route to that exact host and no host beneath it.
 	Hosts []string `json:"hosts"`
 	// Routes the use part will send the credential on, each in the typed form `[METHODS ]HOSTS[PATHS][
-	// graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked]` (ADR 26-10-27-880 §4),
-	// such as `GET api.github.com/repos/o/r/**` or `api.github.com/graphql graphql=query`. A route that
-	// does not parse refuses the request.
+	// graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]` (ADR 26-10-27-880 §4), such as `GET
+	// api.github.com/repos/o/r/**` or `api.github.com/graphql graphql=query`. A route that does not
+	// parse refuses the request.
 	Routes []string `json:"routes"`
 	// Credential policy files naming the use part's routes (ADR 26-11-02-022 §2), exclusive with hosts
 	// and routes. The server resolves each document; a request over its limits, or with a document that
@@ -2703,9 +2703,9 @@ type CreateSecretBody struct {
 	// How long a value is good for after it is written, in seconds; 0 never goes stale. Token secrets
 	// only.
 	TtlSeconds OptInt64 `json:"ttlSeconds"`
-	// Where the credential may be sent, whoever holds it (ADR 26-10-02-924). Every request it is sent in
-	// must fall on an open one and on no blocked one, since a blocked route refuses every request it
-	// matches. `*` covers any host (ADR 26-10-27-939). Omitted or empty sends it nowhere.
+	// Where the credential may be sent, whoever holds it (ADR 26-10-02-924). Every request carrying the
+	// credential must match a route in each required list. `*` covers any host (ADR 26-10-27-939).
+	// Omitted or empty sends it nowhere.
 	Routes OptNilSecretRouteInputArray `json:"routes"`
 	// When this value goes stale, for a value that knows its own lifetime; overrides ttlSeconds for this
 	// value only. Token secrets only, and only with a value.
@@ -5853,37 +5853,22 @@ func (s *HarnessCaptureProviderTypeRoutes) init() HarnessCaptureProviderTypeRout
 	return m
 }
 
-// A route a harness's captured secret is bound with, in SecretRoute's shape.
+// A credential route grants requests that match its hosts and every constraint.
 // Ref: #/components/schemas/HarnessCaptureRoute
 type HarnessCaptureRoute struct {
-	// Refuse every request this route matches, whatever else the list allows.
-	Blocked OptBool               `json:"blocked"`
 	Graphql OptSecretRouteGraphQL `json:"graphql"`
 	// Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but
 	// not suffix itself, or `*` alone for any host (ADR 26-10-27-939). A :port is dropped, so a host is
-	// every port of it. A host covers no host beneath it; `*.h` says that.
+	// every port of it. An empty host list matches nowhere.
 	Hosts []string          `json:"hosts"`
 	Mcp   OptSecretRouteMCP `json:"mcp"`
-	// HTTP methods the route covers, upper case; empty is any method. A request names its request line's
-	// method and every method it overrides it with: the X-HTTP-Method-Override, X-HTTP-Method and
-	// X-Method-Override headers, and _method in its URL, plus, on a POST only, _method in a URL-encoded
-	// form body, a body with no Content-Type (read as a form), or the top level of a JSON object body.
-	// An open route matches only when every one is among methods; of a POST body it ignores only a JSON
-	// body it could not read at all (too large, of undeclared length, in an unknown encoding) and a
-	// multipart body, and refuses a form or untyped body it could not read and any body it read but
-	// could not parse unambiguously. A blocked route matches when any one is among methods, or when a
-	// POST body that may name one cannot be read or parsed. So a _method hidden in an unreadable JSON or
-	// multipart POST is caught only by a blocked method route.
+	// HTTP methods the route covers. Every effective method, including applicable overrides, must be
+	// known and listed. An empty method list allows any method.
 	Methods []string `json:"methods"`
 	// Path patterns, each matched against the whole request path one segment at a time: `*` is exactly
 	// one segment, `**` as the last segment is zero or more, anything else is literal, compared ignoring
 	// case (so /repos/acme/** also allows /Repos/ACME/...). Empty is any path.
 	Paths []string `json:"paths"`
-}
-
-// GetBlocked returns the value of Blocked.
-func (s *HarnessCaptureRoute) GetBlocked() OptBool {
-	return s.Blocked
 }
 
 // GetGraphql returns the value of Graphql.
@@ -5909,11 +5894,6 @@ func (s *HarnessCaptureRoute) GetMethods() []string {
 // GetPaths returns the value of Paths.
 func (s *HarnessCaptureRoute) GetPaths() []string {
 	return s.Paths
-}
-
-// SetBlocked sets the value of Blocked.
-func (s *HarnessCaptureRoute) SetBlocked(val OptBool) {
-	s.Blocked = val
 }
 
 // SetGraphql sets the value of Graphql.
@@ -37993,42 +37973,24 @@ func (s *SecretRequestStatus) UnmarshalText(data []byte) error {
 	}
 }
 
-// Where a secret may be sent (ADR 26-10-27-880 §4). A request falls on the route when its host,
-// method, path and protocol block all match; a list allows only what an open route matches, and a
-// blocked route refuses every request it matches, whatever else the list allows.
+// A credential route grants requests that match its hosts and every constraint.
 // Ref: #/components/schemas/SecretRoute
 type SecretRoute struct {
-	// Refuse every request this route matches, whatever else the list allows. A route a judge used to
-	// read became one, so removing the judge widened nothing (ADR 26-10-27-880).
-	Blocked OptBool               `json:"blocked"`
 	Body    OptSecretRouteBody    `json:"body"`
 	Graphql OptSecretRouteGraphQL `json:"graphql"`
 	// Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but
 	// not suffix itself, or `*` alone for any host (ADR 26-10-27-939). A :port is dropped, so a host is
-	// every port of it. A host covers no host beneath it; `*.h` says that.
+	// every port of it. An empty host list matches nowhere.
 	Hosts []string          `json:"hosts"`
 	Mcp   OptSecretRouteMCP `json:"mcp"`
-	// HTTP methods the route covers, upper case; empty is any method. A request names its request line's
-	// method and every method it overrides it with: the X-HTTP-Method-Override, X-HTTP-Method and
-	// X-Method-Override headers, and _method in its URL, plus, on a POST only, _method in a URL-encoded
-	// form body, a body with no Content-Type (read as a form), or the top level of a JSON object body.
-	// An open route matches only when every one is among methods; of a POST body it ignores only a JSON
-	// body it could not read at all (too large, of undeclared length, in an unknown encoding) and a
-	// multipart body, and refuses a form or untyped body it could not read and any body it read but
-	// could not parse unambiguously. A blocked route matches when any one is among methods, or when a
-	// POST body that may name one cannot be read or parsed. So a _method hidden in an unreadable JSON or
-	// multipart POST is caught only by a blocked method route.
+	// HTTP methods the route covers. Every effective method, including applicable overrides, must be
+	// known and listed. An empty method list allows any method.
 	Methods []string `json:"methods"`
 	// Path patterns, each matched against the whole request path one segment at a time: `*` is exactly
 	// one segment, `**` as the last segment is zero or more, anything else is literal, compared ignoring
 	// case (so /repos/acme/** also allows /Repos/ACME/...). Empty is any path.
 	Paths     []string                `json:"paths"`
 	Websocket OptSecretRouteWebSocket `json:"websocket"`
-}
-
-// GetBlocked returns the value of Blocked.
-func (s *SecretRoute) GetBlocked() OptBool {
-	return s.Blocked
 }
 
 // GetBody returns the value of Body.
@@ -38064,11 +38026,6 @@ func (s *SecretRoute) GetPaths() []string {
 // GetWebsocket returns the value of Websocket.
 func (s *SecretRoute) GetWebsocket() OptSecretRouteWebSocket {
 	return s.Websocket
-}
-
-// SetBlocked sets the value of Blocked.
-func (s *SecretRoute) SetBlocked(val OptBool) {
-	s.Blocked = val
 }
 
 // SetBody sets the value of Body.
@@ -38110,16 +38067,14 @@ func (s *SecretRoute) SetWebsocket(val OptSecretRouteWebSocket) {
 // the whole of the JSON string at a JSON pointer, or the whole decoded value of a URL-encoded form
 // field, at one of places, and nowhere else in the request. A route with a body block allows the
 // credential at the places it names and nowhere else, not in the headers or query; a route without
-// one allows it in the headers or query and at no body place. A blocked body route refuses the
-// credential at its places; a blocked route without a body block refuses it in the body as well. The
-// proxy reads the body only for a request a route names places for: for JSON pointers when its
-// Content-Type says JSON (/json or +json), for form fields when every Content-Type it carries is
-// application/x-www-form-urlencoded; any other body is sent unread, with nothing in it swapped. A
-// body it cannot read for them is refused, unsent: too large, of undeclared length, holding the
-// credential under a Content-Encoding, not JSON with each member named once, or a form naming a
-// field a place names twice, in any case, or holding a pair that does not decode or holds a ;. The
-// request is recorded as sent, with the placeholder, and the answer to it is recorded without its
-// body.
+// one allows it in the headers or query and at no body place. The proxy reads the body only for a
+// request a route names places for: for JSON pointers when its Content-Type says JSON (/json or
+// +json), for form fields when every Content-Type it carries is application/x-www-form-urlencoded;
+// any other body is sent unread, with nothing in it swapped. A body it cannot read for them is
+// refused, unsent: too large, of undeclared length, holding the credential under a Content-Encoding,
+// not JSON with each member named once, or a form naming a field a place names twice, in any case,
+// or holding a pair that does not decode or holds a ;. The request is recorded as sent, with the
+// placeholder, and the answer to it is recorded without its body.
 // Ref: #/components/schemas/SecretRouteBody
 type SecretRouteBody struct {
 	// Where in the body the credential may be, at least one: JSON pointers (RFC 6901) into a JSON body,
@@ -38141,14 +38096,10 @@ func (s *SecretRouteBody) SetPlaces(val []string) {
 
 // Narrows a route to GraphQL requests by their parsed documents (ADR 26-10-27-880 §4): the body's,
 // a JSON object {query, ...} or a batch of them, and any query in the URL's query string;
-// operationName is never read, and root fragment spreads are expanded. Matching is asymmetric, so a
-// carve-out cannot be stepped around. An open route matches only when every operation is readable
-// and matches, its type among operations and every root field among fields; a persisted query with
-// no document, or a body past the capture limit, unparsable, in an encoding the proxy cannot decode,
-// or on an upgraded connection, does not match. A blocked route matches when any one operation
-// matches, its type among operations and any root field among fields, or when the documents cannot
-// be read for any of those reasons: a blocked GraphQL route refuses every request on its hosts and
-// paths whose body cannot be read.
+// operationName is never read, and root fragment spreads are expanded. A route matches only when
+// every operation is readable and matches, its type among operations and every root field among
+// fields; a persisted query with no document, or a body past the capture limit, unparsable, in an
+// encoding the proxy cannot decode, or on an upgraded connection, does not match.
 // Ref: #/components/schemas/SecretRouteGraphQL
 type SecretRouteGraphQL struct {
 	// Root field names every operation's root fields must be among, aliases resolved and root fragment
@@ -38226,43 +38177,24 @@ func (s *SecretRouteGraphQLOperationsItem) UnmarshalText(data []byte) error {
 	}
 }
 
-// Where a secret may be sent, as written (ADR 26-10-27-880 §4). A request falls on the route when
-// its host, method, path and protocol block all match; a list allows only what an open route matches,
-//
-//	and a blocked route refuses every request it matches, whatever else the list allows.
-//
+// A credential route grants requests that match its hosts and every constraint.
 // Ref: #/components/schemas/SecretRouteInput
 type SecretRouteInput struct {
-	// Refuse every request this route matches, whatever else the list allows.
-	Blocked OptBool               `json:"blocked"`
 	Body    OptSecretRouteBody    `json:"body"`
 	Graphql OptSecretRouteGraphQL `json:"graphql"`
 	// Hosts the route covers, each an exact name, `*.suffix` for every name strictly beneath suffix but
 	// not suffix itself, or `*` alone for any host (ADR 26-10-27-939). A :port is dropped, so a host is
-	// every port of it. A host covers no host beneath it; `*.h` says that.
+	// every port of it. An empty host list matches nowhere.
 	Hosts []string          `json:"hosts"`
 	Mcp   OptSecretRouteMCP `json:"mcp"`
-	// HTTP methods the route covers, upper case; empty is any method. A request names its request line's
-	// method and every method it overrides it with: the X-HTTP-Method-Override, X-HTTP-Method and
-	// X-Method-Override headers, and _method in its URL, plus, on a POST only, _method in a URL-encoded
-	// form body, a body with no Content-Type (read as a form), or the top level of a JSON object body.
-	// An open route matches only when every one is among methods; of a POST body it ignores only a JSON
-	// body it could not read at all (too large, of undeclared length, in an unknown encoding) and a
-	// multipart body, and refuses a form or untyped body it could not read and any body it read but
-	// could not parse unambiguously. A blocked route matches when any one is among methods, or when a
-	// POST body that may name one cannot be read or parsed. So a _method hidden in an unreadable JSON or
-	// multipart POST is caught only by a blocked method route.
+	// HTTP methods the route covers. Every effective method, including applicable overrides, must be
+	// known and listed. An empty method list allows any method.
 	Methods []string `json:"methods"`
 	// Path patterns, each matched against the whole request path one segment at a time: `*` is exactly
 	// one segment, `**` as the last segment is zero or more, anything else is literal, compared ignoring
 	// case (so /repos/acme/** also allows /Repos/ACME/...). Empty is any path.
 	Paths     []string                `json:"paths"`
 	Websocket OptSecretRouteWebSocket `json:"websocket"`
-}
-
-// GetBlocked returns the value of Blocked.
-func (s *SecretRouteInput) GetBlocked() OptBool {
-	return s.Blocked
 }
 
 // GetBody returns the value of Body.
@@ -38298,11 +38230,6 @@ func (s *SecretRouteInput) GetPaths() []string {
 // GetWebsocket returns the value of Websocket.
 func (s *SecretRouteInput) GetWebsocket() OptSecretRouteWebSocket {
 	return s.Websocket
-}
-
-// SetBlocked sets the value of Blocked.
-func (s *SecretRouteInput) SetBlocked(val OptBool) {
-	s.Blocked = val
 }
 
 // SetBody sets the value of Body.
@@ -38341,15 +38268,12 @@ func (s *SecretRouteInput) SetWebsocket(val OptSecretRouteWebSocket) {
 }
 
 // Narrows a route to MCP JSON-RPC requests (ADR 26-10-27-880 §4): the body, one JSON-RPC 2.0
-// message or a batch of them. Matching is asymmetric, so a carve-out cannot be stepped around. An
-// open route matches only when every message is readable and is a tools/call whose params.name is
-// among tools, a protocol method (initialize, ping, tools/list, notifications/*), or a response to a
-// request of the server's; a GET that opens the server's stream or a DELETE that ends the session,
-// each with an empty body, matches too, since neither calls a tool. Any other method, or a body past
-// the capture limit, unparsable, in an encoding the proxy cannot decode, or on an upgraded
-// connection, does not match. A blocked route matches when any one message is a tools/call of a tool
-// among tools, or when the body cannot be read for any of those reasons: a blocked MCP route refuses
-// every request on its hosts and paths whose body cannot be read.
+// message or a batch of them. A route matches only when every message is readable and is a
+// tools/call whose params.name is among tools, a protocol method (initialize, ping, tools/list,
+// notifications/*), or a response to a request of the server's; a GET that opens the server's stream
+// or a DELETE that ends the session, each with an empty body, matches too, since neither calls a
+// tool. Any other method, or a body past the capture limit, unparsable, in an encoding the proxy
+// cannot decode, or on an upgraded connection, does not match.
 // Ref: #/components/schemas/SecretRouteMCP
 type SecretRouteMCP struct {
 	// Tool names a tools/call may name; a name may end in one `*`. Empty is any tool.
@@ -38419,10 +38343,9 @@ func (s *SecretRouteMessagePlaceWhen) init() SecretRouteMessagePlaceWhen {
 // JSON string at one of places, and nowhere else. A route with a WebSocket block allows the
 // credential at the places it names and nowhere else, not in the handshake's headers, query or body;
 // a route without one, any host included, allows it in no message. Hosts, methods and paths match
-// the upgrade request. A blocked WebSocket route refuses the credential at its places. Only a client
-// message that is exactly one JSON object, valid UTF-8 with each member named once, is read for
-// places; a credential anywhere else in a message, in another kind of message, or past 64 KiB closes
-// the connection without sending it.
+// the upgrade request. Only a client message that is exactly one JSON object, valid UTF-8 with each
+// member named once, is read for places; a credential anywhere else in a message, in another kind of
+// message, or past 64 KiB closes the connection without sending it.
 // Ref: #/components/schemas/SecretRouteWebSocket
 type SecretRouteWebSocket struct {
 	// Where in a message the credential may be. At least one.
@@ -39478,6 +39401,8 @@ type UpdatePoolStatusBody struct {
 	// places it names. Declared on every report; an agent from before message places sends none, and is
 	// sent no route with a WebSocket block.
 	SentinelWebSocket OptBool `json:"sentinelWebSocket"`
+	// The pool proxy requires readable overrides for method-scoped POST routes.
+	SentinelStrictMethods OptBool `json:"sentinelStrictMethods"`
 	// The agent takes a sentinel route's body places that name a form field (form:NAME), and its proxy
 	// swaps a sentinel at the URL-encoded form fields they name. Declared on every report; an agent from
 	// before form places sends none, and is sent its body routes without them.
@@ -39579,6 +39504,11 @@ func (s *UpdatePoolStatusBody) GetSentinelBodyPlaces() OptBool {
 // GetSentinelWebSocket returns the value of SentinelWebSocket.
 func (s *UpdatePoolStatusBody) GetSentinelWebSocket() OptBool {
 	return s.SentinelWebSocket
+}
+
+// GetSentinelStrictMethods returns the value of SentinelStrictMethods.
+func (s *UpdatePoolStatusBody) GetSentinelStrictMethods() OptBool {
+	return s.SentinelStrictMethods
 }
 
 // GetSentinelFormPlaces returns the value of SentinelFormPlaces.
@@ -39689,6 +39619,11 @@ func (s *UpdatePoolStatusBody) SetSentinelBodyPlaces(val OptBool) {
 // SetSentinelWebSocket sets the value of SentinelWebSocket.
 func (s *UpdatePoolStatusBody) SetSentinelWebSocket(val OptBool) {
 	s.SentinelWebSocket = val
+}
+
+// SetSentinelStrictMethods sets the value of SentinelStrictMethods.
+func (s *UpdatePoolStatusBody) SetSentinelStrictMethods(val OptBool) {
+	s.SentinelStrictMethods = val
 }
 
 // SetSentinelFormPlaces sets the value of SentinelFormPlaces.
@@ -40216,12 +40151,11 @@ type UpdateSecretBody struct {
 	// How long a value is good for after it is written, in seconds; 0 never goes stale. Token secrets
 	// only.
 	TtlSeconds OptInt64 `json:"ttlSeconds"`
-	// Where the credential may be sent, whoever holds it (ADR 26-10-02-924). Every request it is sent in
-	// must fall on an open one and on no blocked one, since a blocked route refuses every request it
-	// matches. Set replaces them; an empty array removes them, and the credential is then sent nowhere.
-	// A set that leaves a body place a standing binding names allowed by no route, where the routes it
-	// replaces allowed it, is refused (409) naming each such binding, since that binding would never be
-	// sent the credential.
+	// Where the credential may be sent, whoever holds it (ADR 26-10-02-924). Every request carrying the
+	// credential must match a route in each required list. Set replaces them; an empty array removes
+	// them, and the credential is then sent nowhere. A set that leaves a body place a standing binding
+	// names allowed by no route, where the routes it replaces allowed it, is refused (409) naming each
+	// such binding, since that binding would never be sent the credential.
 	Routes OptNilSecretRouteInputArray `json:"routes"`
 	// When this value goes stale, for a value that knows its own lifetime; overrides ttlSeconds for this
 	// value only. Token secrets only, and only with a value.

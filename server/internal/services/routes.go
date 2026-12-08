@@ -18,7 +18,7 @@ import (
 func SecretRoutesToModel(in []serverapi.SecretRouteInput) []model.SecretRoute {
 	out := make([]model.SecretRoute, 0, len(in))
 	for _, route := range in {
-		next := model.SecretRoute{Hosts: route.Hosts, Methods: route.Methods, Paths: route.Paths, Blocked: route.Blocked.Or(false)}
+		next := model.SecretRoute{Hosts: route.Hosts, Methods: route.Methods, Paths: route.Paths}
 		if block, ok := route.Graphql.Get(); ok {
 			next.GraphQL = &secretroute.GraphQL{Fields: block.Fields}
 			for _, operation := range block.Operations {
@@ -63,9 +63,7 @@ func SecretRoutesFromModel(in []model.SecretRoute) []serverapi.SecretRoute {
 		if route.WebSocket != nil {
 			api.Websocket = serverapi.NewOptSecretRouteWebSocket(webSocketFromModel(route.WebSocket))
 		}
-		if route.Blocked {
-			api.Blocked = serverapi.NewOptBool(true)
-		}
+
 		out = append(out, api)
 	}
 	return out

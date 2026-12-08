@@ -88,15 +88,16 @@ type poolAgentClient struct {
 // know, and no form place it has not, since it holds a route naming one as a
 // route it cannot read.
 type sentinelShape struct {
-	bodyPlaces bool
-	formPlaces bool
-	webSocket  bool
-	grantMarks bool
+	bodyPlaces    bool
+	formPlaces    bool
+	strictMethods bool
+	webSocket     bool
+	grantMarks    bool
 }
 
 // sentinelShapeOf is what a pool's agent last declared it takes.
 func sentinelShapeOf(pool *model.Pool) sentinelShape {
-	return sentinelShape{bodyPlaces: pool.SentinelBodyPlaces, formPlaces: pool.SentinelFormPlaces, webSocket: pool.SentinelWebSocket, grantMarks: pool.SentinelGrantMarks}
+	return sentinelShape{bodyPlaces: pool.SentinelBodyPlaces, formPlaces: pool.SentinelFormPlaces, strictMethods: pool.SentinelStrictMethods, webSocket: pool.SentinelWebSocket, grantMarks: pool.SentinelGrantMarks}
 }
 
 // newPoolAgentClient is a client of one pool's agent over lease, speaking
@@ -1606,8 +1607,14 @@ func poolRouteLists(lists [][]secretroute.Route, takes sentinelShape) [][]poolcl
 	for _, routes := range lists {
 		list := make([]poolclient.SentinelRoute, 0, len(routes))
 		for _, route := range routes {
-			if route.Body != nil && !takes.bodyPlaces || route.WebSocket != nil && !takes.webSocket {
+			if len(route.Hosts) == 0 || route.Body != nil && !takes.bodyPlaces || route.WebSocket != nil && !takes.webSocket {
 				continue
+			}
+			if !takes.strictMethods && slices.Contains(route.Methods, http.MethodPost) {
+				route.Methods = slices.DeleteFunc(slices.Clone(route.Methods), func(method string) bool { return method == http.MethodPost })
+				if len(route.Methods) == 0 {
+					continue
+				}
 			}
 			if route.Body != nil && !takes.formPlaces {
 				places := slices.DeleteFunc(slices.Clone(route.Body.Places), func(place string) bool {
@@ -1636,9 +1643,7 @@ func poolRouteLists(lists [][]secretroute.Route, takes sentinelShape) [][]poolcl
 			if route.WebSocket != nil {
 				item.Websocket = poolclient.NewOptSentinelRouteWebSocket(poolSentinelWebSocket(route.WebSocket))
 			}
-			if route.Blocked {
-				item.Blocked = poolclient.NewOptBool(true)
-			}
+
 			list = append(list, item)
 		}
 		poolLists = append(poolLists, list)

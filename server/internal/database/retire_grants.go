@@ -205,6 +205,11 @@ func moveSecretHostsToRoutes(db *gorm.DB) error {
 // had both — one above the host is narrowed to it, one beside it went nowhere
 // and goes; `*` when it had neither. changed reports whether routes moved.
 func routesFromHost(host string, routes []legacyRoute) ([]legacyRoute, bool) {
+	// Preserve active blocks for the allow-only migration, even when the
+	// legacy host limited their reach.
+	if slices.ContainsFunc(routes, func(route legacyRoute) bool { return route.Blocked }) {
+		return routes, false
+	}
 	switch {
 	case host == "" && len(routes) == 0:
 		return []legacyRoute{{Host: secretroute.AnyHost}}, true

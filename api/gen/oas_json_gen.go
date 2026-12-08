@@ -10411,12 +10411,6 @@ func (s *HarnessCaptureRoute) Encode(e *jx.Encoder) {
 // encodeFields encodes fields.
 func (s *HarnessCaptureRoute) encodeFields(e *jx.Encoder) {
 	{
-		if s.Blocked.Set {
-			e.FieldStart("blocked")
-			s.Blocked.Encode(e)
-		}
-	}
-	{
 		if s.Graphql.Set {
 			e.FieldStart("graphql")
 			s.Graphql.Encode(e)
@@ -10458,13 +10452,12 @@ func (s *HarnessCaptureRoute) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfHarnessCaptureRoute = [6]string{
-	0: "blocked",
-	1: "graphql",
-	2: "hosts",
-	3: "mcp",
-	4: "methods",
-	5: "paths",
+var jsonFieldsNameOfHarnessCaptureRoute = [5]string{
+	0: "graphql",
+	1: "hosts",
+	2: "mcp",
+	3: "methods",
+	4: "paths",
 }
 
 // Decode decodes HarnessCaptureRoute from json.
@@ -10476,16 +10469,6 @@ func (s *HarnessCaptureRoute) Decode(d *jx.Decoder) error {
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
-		case "blocked":
-			if err := func() error {
-				s.Blocked.Reset()
-				if err := s.Blocked.Decode(d); err != nil {
-					return err
-				}
-				return nil
-			}(); err != nil {
-				return errors.Wrap(err, "decode field \"blocked\"")
-			}
 		case "graphql":
 			if err := func() error {
 				s.Graphql.Reset()
@@ -10497,7 +10480,7 @@ func (s *HarnessCaptureRoute) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"graphql\"")
 			}
 		case "hosts":
-			requiredBitSet[0] |= 1 << 2
+			requiredBitSet[0] |= 1 << 1
 			if err := func() error {
 				s.Hosts = make([]string, 0)
 				if err := d.Arr(func(d *jx.Decoder) error {
@@ -10574,7 +10557,7 @@ func (s *HarnessCaptureRoute) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [1]uint8{
-		0b00000100,
+		0b00000010,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -63218,12 +63201,6 @@ func (s *SecretRoute) Encode(e *jx.Encoder) {
 // encodeFields encodes fields.
 func (s *SecretRoute) encodeFields(e *jx.Encoder) {
 	{
-		if s.Blocked.Set {
-			e.FieldStart("blocked")
-			s.Blocked.Encode(e)
-		}
-	}
-	{
 		if s.Body.Set {
 			e.FieldStart("body")
 			s.Body.Encode(e)
@@ -63277,15 +63254,14 @@ func (s *SecretRoute) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSecretRoute = [8]string{
-	0: "blocked",
-	1: "body",
-	2: "graphql",
-	3: "hosts",
-	4: "mcp",
-	5: "methods",
-	6: "paths",
-	7: "websocket",
+var jsonFieldsNameOfSecretRoute = [7]string{
+	0: "body",
+	1: "graphql",
+	2: "hosts",
+	3: "mcp",
+	4: "methods",
+	5: "paths",
+	6: "websocket",
 }
 
 // Decode decodes SecretRoute from json.
@@ -63297,16 +63273,6 @@ func (s *SecretRoute) Decode(d *jx.Decoder) error {
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
-		case "blocked":
-			if err := func() error {
-				s.Blocked.Reset()
-				if err := s.Blocked.Decode(d); err != nil {
-					return err
-				}
-				return nil
-			}(); err != nil {
-				return errors.Wrap(err, "decode field \"blocked\"")
-			}
 		case "body":
 			if err := func() error {
 				s.Body.Reset()
@@ -63328,7 +63294,7 @@ func (s *SecretRoute) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"graphql\"")
 			}
 		case "hosts":
-			requiredBitSet[0] |= 1 << 3
+			requiredBitSet[0] |= 1 << 2
 			if err := func() error {
 				s.Hosts = make([]string, 0)
 				if err := d.Arr(func(d *jx.Decoder) error {
@@ -63415,7 +63381,7 @@ func (s *SecretRoute) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [1]uint8{
-		0b00001000,
+		0b00000100,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -63725,12 +63691,6 @@ func (s *SecretRouteInput) Encode(e *jx.Encoder) {
 // encodeFields encodes fields.
 func (s *SecretRouteInput) encodeFields(e *jx.Encoder) {
 	{
-		if s.Blocked.Set {
-			e.FieldStart("blocked")
-			s.Blocked.Encode(e)
-		}
-	}
-	{
 		if s.Body.Set {
 			e.FieldStart("body")
 			s.Body.Encode(e)
@@ -63784,15 +63744,14 @@ func (s *SecretRouteInput) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSecretRouteInput = [8]string{
-	0: "blocked",
-	1: "body",
-	2: "graphql",
-	3: "hosts",
-	4: "mcp",
-	5: "methods",
-	6: "paths",
-	7: "websocket",
+var jsonFieldsNameOfSecretRouteInput = [7]string{
+	0: "body",
+	1: "graphql",
+	2: "hosts",
+	3: "mcp",
+	4: "methods",
+	5: "paths",
+	6: "websocket",
 }
 
 // Decode decodes SecretRouteInput from json.
@@ -63804,16 +63763,6 @@ func (s *SecretRouteInput) Decode(d *jx.Decoder) error {
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
-		case "blocked":
-			if err := func() error {
-				s.Blocked.Reset()
-				if err := s.Blocked.Decode(d); err != nil {
-					return err
-				}
-				return nil
-			}(); err != nil {
-				return errors.Wrap(err, "decode field \"blocked\"")
-			}
 		case "body":
 			if err := func() error {
 				s.Body.Reset()
@@ -63835,7 +63784,7 @@ func (s *SecretRouteInput) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"graphql\"")
 			}
 		case "hosts":
-			requiredBitSet[0] |= 1 << 3
+			requiredBitSet[0] |= 1 << 2
 			if err := func() error {
 				s.Hosts = make([]string, 0)
 				if err := d.Arr(func(d *jx.Decoder) error {
@@ -63922,7 +63871,7 @@ func (s *SecretRouteInput) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [1]uint8{
-		0b00001000,
+		0b00000100,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -66307,6 +66256,12 @@ func (s *UpdatePoolStatusBody) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.SentinelStrictMethods.Set {
+			e.FieldStart("sentinelStrictMethods")
+			s.SentinelStrictMethods.Encode(e)
+		}
+	}
+	{
 		if s.SentinelFormPlaces.Set {
 			e.FieldStart("sentinelFormPlaces")
 			s.SentinelFormPlaces.Encode(e)
@@ -66356,7 +66311,7 @@ func (s *UpdatePoolStatusBody) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfUpdatePoolStatusBody = [22]string{
+var jsonFieldsNameOfUpdatePoolStatusBody = [23]string{
 	0:  "$schema",
 	1:  "availableCpuVcpus",
 	2:  "availableMemoryBytes",
@@ -66371,14 +66326,15 @@ var jsonFieldsNameOfUpdatePoolStatusBody = [22]string{
 	11: "healthConditions",
 	12: "sentinelBodyPlaces",
 	13: "sentinelWebSocket",
-	14: "sentinelFormPlaces",
-	15: "secretMetadata",
-	16: "wakeStarts",
-	17: "sentinelGenerations",
-	18: "sentinelGrantMarks",
-	19: "sentinelGrants",
-	20: "sourceDefaultBranch",
-	21: "poolSyncListAge",
+	14: "sentinelStrictMethods",
+	15: "sentinelFormPlaces",
+	16: "secretMetadata",
+	17: "wakeStarts",
+	18: "sentinelGenerations",
+	19: "sentinelGrantMarks",
+	20: "sentinelGrants",
+	21: "sourceDefaultBranch",
+	22: "poolSyncListAge",
 }
 
 // Decode decodes UpdatePoolStatusBody from json.
@@ -66549,6 +66505,16 @@ func (s *UpdatePoolStatusBody) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"sentinelWebSocket\"")
+			}
+		case "sentinelStrictMethods":
+			if err := func() error {
+				s.SentinelStrictMethods.Reset()
+				if err := s.SentinelStrictMethods.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"sentinelStrictMethods\"")
 			}
 		case "sentinelFormPlaces":
 			if err := func() error {

@@ -742,12 +742,9 @@ func describeSecret(secret Secret, now time.Time) []section {
 		if i > 0 {
 			label = "or route"
 		}
-		open := route
-		open.Blocked = false
-		where := secretroute.Format(open)
-		value, tone := where+" · allowed", toneDim
-		if route.Blocked {
-			value, tone = where+" · blocked", toneAccent
+		value, tone := secretroute.Format(route), toneDim
+		if len(route.Hosts) == 0 {
+			value, tone = "nowhere", toneAlert
 		}
 		credential.fields = append(credential.fields, field{label: label, value: value, tone: tone})
 		if warning := secretroute.MethodWarning(route); warning != "" {
@@ -1288,7 +1285,7 @@ func secretRouteRows(section string, routes []secretroute.Route) []formRow {
 		}
 		row := textRow(secretRouteKey+strconv.Itoa(i), label, "e.g. GET api.github.com/repos/*/*/pulls/**", value)
 		row.section = section
-		row.hint = secretroute.Syntax + " · a host is exact, *.h is beneath h, * for any host · =blocked refuses · with none it is sent nowhere"
+		row.hint = secretroute.Syntax + " · a host is exact, *.h is beneath h, * for any host · with none it is sent nowhere"
 		row.note = routeNote
 		if i == len(routes) && i > 0 {
 			row.input.Placeholder = "another route (optional)"

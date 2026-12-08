@@ -388,6 +388,7 @@ func (s *Store) UpdatePoolStatus(ctx context.Context, poolID string, hosts platf
 		stored.SentinelWebSocket = takes.WebSocket
 		stored.SentinelFormPlaces = takes.FormPlaces
 		stored.SentinelGrantMarks = takes.GrantMarks
+		stored.SentinelStrictMethods = takes.StrictMethods
 		stored.SourceDefaultBranch = takes.SourceDefaultBranch
 		stored.PoolSyncListAge = takes.PoolSyncListAge
 		stored.SecretMetadata = takes.SecretMetadata
@@ -440,7 +441,8 @@ type AgentDeclarations struct {
 	FormPlaces bool
 	// GrantMarks: it takes each grant's binding and revision, and reports a
 	// grant delivered only once its proxy holds it (ADR 26-12-04-514 §2).
-	GrantMarks bool
+	GrantMarks    bool
+	StrictMethods bool
 	// SourceDefaultBranch: it takes a git source's defaultBranch (#245). It
 	// is read when a sandbox is created, so a change of it resends nothing.
 	SourceDefaultBranch bool
@@ -465,6 +467,7 @@ func (d AgentDeclarations) sentinelShapeChanged(stored *model.Pool) bool {
 	return stored.SentinelGrants != d.Grants || stored.SentinelGenerations != d.Generations ||
 		stored.SentinelBodyPlaces != d.BodyPlaces || stored.SentinelWebSocket != d.WebSocket ||
 		stored.SentinelFormPlaces != d.FormPlaces || stored.SentinelGrantMarks != d.GrantMarks ||
+		stored.SentinelStrictMethods != d.StrictMethods ||
 		stored.SecretMetadata != d.SecretMetadata
 }
 

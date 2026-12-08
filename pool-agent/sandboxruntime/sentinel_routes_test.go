@@ -23,7 +23,7 @@ func TestProxySentinelRoutesAreOneGrantKeepingEachList(t *testing.T) {
 			{{Hosts: []string{"*"}}},
 			{
 				{Hosts: []string{"api.github.com"}, Paths: []string{"/repos/acme/**"}},
-				{Hosts: []string{"api.github.com"}, Paths: []string{"/repos/acme/admin/**"}, Blocked: poolagentapi.NewOptBool(true)},
+				{Hosts: []string{"api.github.com"}, Paths: []string{"/repos/acme/admin/**"}},
 			},
 		},
 	}
@@ -32,7 +32,7 @@ func TestProxySentinelRoutesAreOneGrantKeepingEachList(t *testing.T) {
 			{{Hosts: []string{secretroute.AnyHost}}},
 			{
 				{Hosts: []string{"api.github.com"}, Paths: []string{"/repos/acme/**"}},
-				{Hosts: []string{"api.github.com"}, Paths: []string{"/repos/acme/admin/**"}, Blocked: true},
+				{Hosts: []string{"api.github.com"}, Paths: []string{"/repos/acme/admin/**"}},
 			},
 		}}},
 	}
@@ -75,14 +75,12 @@ func TestSentinelRouteKeepsEveryPart(t *testing.T) {
 			Operations: []poolagentapi.SentinelRouteGraphQLOperationsItem{poolagentapi.SentinelRouteGraphQLOperationsItemQuery},
 			Fields:     []string{"repository", "viewer*"},
 		}),
-		Blocked: poolagentapi.NewOptBool(true),
 	}
 	want := secretroute.Route{
 		Hosts:   []string{"api.github.com", "*.github.com"},
 		Methods: []string{"POST"},
 		Paths:   []string{"/graphql"},
 		GraphQL: &secretroute.GraphQL{Operations: []string{"query"}, Fields: []string{"repository", "viewer*"}},
-		Blocked: true,
 	}
 	if got := sentinelRoute(in); !reflect.DeepEqual(got, want) {
 		t.Fatalf("sentinelRoute = %+v, want %+v", got, want)
