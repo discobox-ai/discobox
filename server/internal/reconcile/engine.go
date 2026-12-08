@@ -530,7 +530,7 @@ func (e *Engine) scanLoop(resourceType string, scanner Scanner) {
 				continue
 			}
 			for _, id := range ids {
-				if err := e.MarkDirty(e.ctx, resourceType, id); err != nil && e.ctx.Err() == nil {
+				if err := e.MarkDirtyDrift(e.ctx, resourceType, id); err != nil && e.ctx.Err() == nil {
 					e.log.Warn("scan mark failed", "type", resourceType, "id", id, "err", err)
 				}
 			}
