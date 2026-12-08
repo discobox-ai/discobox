@@ -27,8 +27,8 @@ const (
 	StateProvisioning State = "provisioning"
 	StateReady        State = "ready"
 	StateFailed       State = "failed"
-	// StateOff is a feature the project opted out of; it is never the
-	// document's own state.
+	// StateOff is a feature the project opted out of, or one that is off
+	// until asked for and was not; it is never the document's own state.
 	StateOff State = "off"
 )
 

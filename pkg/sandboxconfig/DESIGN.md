@@ -35,7 +35,8 @@ control plane's resolved harness config.
   may name, held by the server on add and by every client before Git runs on
   one, ADR 26-10-14-894), the create-time `Features` (the repository's
   features as its client read them from `.discobox/settings.json`, which the
-  box's provisioning turns off by name; ADR 26-10-16-423 §4), the create-time
+  box's provisioning turns off, or on, by name; ADR 26-10-16-423 §4), the
+  create-time
   `Description`, `Tags` and `MetaName` (only a seed for the
   sandbox's meta file, ADR 0136, ADR 26-11-16-207), and per-sandbox env/files. `Env`
   includes pool-agent's proxy-trust env, and `ProxyEnvs` names those keys for
@@ -107,7 +108,8 @@ through the sandbox agent, which answers it the project layer alone — so one
 fetch of a remote primary source reads all of it, and a key one reader owns
 never changes what another decides. `features` rides the create request into
 the runtime layer and `sandbox.json` (`Config.Features`), single-writer, where
-the box's provisioning turns each one off.
+the box's provisioning turns each one off, or on for one that is off until
+asked for.
 
 - `ReadSettings` is the one place the file is found, for every reader: it
   takes a read function (the client's disk, a commit on a remote, an

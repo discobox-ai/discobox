@@ -15,8 +15,12 @@ import (
 // LogDir holds each feature's log at boot.
 const LogDir = "/var/log/discobox/provision"
 
-// optedOutReason is why a feature the project turned off is off.
-const optedOutReason = "turned off in " + sandboxconfig.SettingsFile
+// optedOutReason is why a feature the project turned off is off, and
+// notOptedInReason why one that waits to be asked for is.
+const (
+	optedOutReason   = "turned off in " + sandboxconfig.SettingsFile
+	notOptedInReason = "off unless " + sandboxconfig.SettingsFile + " turns it on"
+)
 
 // BootPlan is what a box provisions at boot: the features of its bundle
 // trees, in the order its pins name them, and the options the bootstrap's
@@ -35,6 +39,12 @@ func BootPlan(trees []string, features map[string]sandboxconfig.Feature) ([]prov
 	loaded, err := provisionspec.Load(trees...)
 	if err != nil {
 		return nil, opts, fmt.Errorf("load bundle trees: %w", err)
+	}
+	for _, feature := range loaded {
+		// One the settings name is on or, above, off as they say.
+		if _, named := features[feature.Name]; feature.Spec.OptIn && !named {
+			opts.Off[feature.Name] = notOptedInReason
+		}
 	}
 	return loaded, opts, nil
 }

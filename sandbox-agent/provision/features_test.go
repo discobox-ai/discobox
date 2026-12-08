@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/provisionspec"
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 )
 
 const head = "apiVersion: discobox.ai/provision/v1\n"
@@ -645,5 +647,32 @@ func TestTheNodeFeatureAdoptsTheBaseImagesNodeAndInstallsWhereThereIsNone(t *tes
 				t.Errorf("node = %+v, want ready and %s", node, how)
 			}
 		})
+	}
+}
+
+// A feature that waits to be asked for is off in a box whose settings do not
+// name it, and one they name is on or off as they say.
+func TestAnOptInFeatureIsOffUntilAskedFor(t *testing.T) {
+	b := newBox(t)
+	b.feature("rex", map[string]string{provisionspec.FileName: asyncHead + "optIn: true\nsnapshot: false\nsteps: []\n"})
+	b.feature("go", map[string]string{provisionspec.FileName: asyncHead + "steps: []\n"})
+	for name, test := range map[string]struct {
+		features map[string]sandboxconfig.Feature
+		off      map[string]string
+	}{
+		"not named": {off: map[string]string{"rex": notOptedInReason}},
+		"turned on": {features: map[string]sandboxconfig.Feature{"rex": {Enabled: true}}, off: map[string]string{}},
+		"turned off": {
+			features: map[string]sandboxconfig.Feature{"rex": {Enabled: false}},
+			off:      map[string]string{"rex": optedOutReason},
+		},
+	} {
+		_, opts, err := BootPlan([]string{b.tree}, test.features)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !maps.Equal(opts.Off, test.off) {
+			t.Errorf("%s: off = %v, want %v", name, opts.Off, test.off)
+		}
 	}
 }
