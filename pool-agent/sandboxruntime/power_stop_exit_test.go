@@ -134,9 +134,9 @@ func TestStopAbandonedByItsCallerReportsNothingMore(t *testing.T) {
 func TestStopOfAContainerThatNeverExitsReportsItRunning(t *testing.T) {
 	runtime, _ := slowExitDocker(t, 0, -1)
 	states := recordStates(runtime)
-	wait := sandboxStopExitWait
-	sandboxStopExitWait = 300 * time.Millisecond
-	t.Cleanup(func() { sandboxStopExitWait = wait })
+	wait := containerStopExitWait
+	containerStopExitWait = 300 * time.Millisecond
+	t.Cleanup(func() { containerStopExitWait = wait })
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
