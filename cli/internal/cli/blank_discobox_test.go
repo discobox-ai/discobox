@@ -69,6 +69,8 @@ func TestABlankDiscoboxIsRefused(t *testing.T) {
 			// Optional [DISCOBOX], given.
 			{"attach", blank},
 			{"push", blank},
+			{"push", blank, "--skills", ".", "--skills-source", "local"},
+			{"push", blank, "--source", "primary", "--reset"},
 			{"pull", blank},
 			{"proxy", blank},
 			{"exec", blank, "--", "true"},
