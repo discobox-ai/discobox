@@ -27,30 +27,43 @@ const (
 	FencedAtEdge Fencing = "edge"
 )
 
+// unfencedEdge names the drivers taken at their provider's edge without the
+// two guarantees every other driver there gives: a machine that holds
+// nothing of the provider's account, and no resolver answering its guest.
+//
+// DRAFT WORKAROUND (daytona), and only daytona: it is BareNever (its guest
+// always holds DAYTONA_SANDBOX_ID and Daytona's daemon), and its resolver
+// answers allowed names, so it has no close-dns. Named here so the
+// exception is this one driver's and no other driver, archil included, is
+// held to less; the supported route is ADR 26-12-01-532's members, with
+// discobox ADR 26-11-24-077.
+var unfencedEdge = map[string]bool{"daytona": true}
+
 // PoolFencing is how a driver whose capabilities are caps fences a pool's
 // sandboxes, or why it carries no pool: what it lacks for each way. A driver
 // that does both is taken on its networks. A held driver's way, a sandbox
 // with no network device and the server's peer forward (963 §5), is not
 // asked here: no pool reaches one yet.
 func PoolFencing(driver string, caps machine.Capabilities) (Fencing, error) {
-	// Every way fences a machine's egress to a list: the host its hop is
-	// reached at. The network way also strips the account from the machine
-	// (DRAFT WORKAROUND below: the edge way no longer does).
+	if unfencedEdge[driver] && !caps.Networks && slices.Contains(caps.Egress, machine.EgressAllow) && caps.URLs.Credential {
+		return FencedAtEdge, nil
+	}
+	// Every way strips the account from the machine, and fences its egress
+	// to a list: the host its hop is reached at.
 	var both []error
+	if !caps.Bare.Strips() {
+		both = append(both, errors.New("cannot make a sandbox's machine hold nothing of its provider's account"))
+	}
 	if !slices.Contains(caps.Egress, machine.EgressAllow) {
 		both = append(both, errors.New("cannot fence a sandbox's machine's egress to its pool"))
 	}
-	if len(both) == 0 && caps.Networks && caps.Bare.Strips() {
+	if len(both) == 0 && caps.Networks {
 		return FencedOnNetwork, nil
 	}
-	// DRAFT WORKAROUND (daytona): the edge way no longer needs Bare.Strips()
-	// or close-dns, so a driver that has neither (daytona: BareNever, its
-	// guest always holds DAYTONA_SANDBOX_ID and Daytona's daemon; its
-	// resolver answers allowed names) still carries a pool. Its sandboxes'
-	// machines then hold something of the account and can resolve names.
-	// Done only to run daytona end to end in a dev instance; the real route
-	// is ADR 26-12-01-532's members (discobox ADR 26-11-24-077).
 	var edge []error
+	if !slices.Contains(caps.Egress, machine.EgressCloseDNS) {
+		edge = append(edge, errors.New("no resolver closed to its guest"))
+	}
 	if !caps.URLs.Credential {
 		edge = append(edge, errors.New("no URL that answers only a credential its provider checks"))
 	}
