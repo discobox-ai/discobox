@@ -101,10 +101,10 @@ Monitor(
   (`-v`, `-E 'a|b'`) it holds the last line it read from a pipe until more
   input comes, `--line-buffered` or not. A quick test with another pattern
   can pass, so don't filter through that function at all. If you must
-  filter, call GNU grep past it: `discobox-monitor pop --follow | command
-  grep --line-buffered -v …`. `type grep` shows whether a name is a shell
-  function. Any other stage must write each line at once too: `sed -u`,
-  `jq --unbuffered`.
+  filter, call the system grep past it: `discobox-monitor pop --follow |
+  command grep --line-buffered -v …`. `type grep` shows whether a name is a
+  shell function. Any other stage must write each line at once too: `sed
+  -u`, `jq --unbuffered`.
 - To stop being woken, stop the Monitor tool. Disable the instance only
   when nothing should watch it any longer.
 
