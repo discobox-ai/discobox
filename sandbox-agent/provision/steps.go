@@ -45,13 +45,17 @@ func (r *Runner) applyFile(feature provisionspec.Feature, step *provisionspec.Fi
 // restartRunning restarts each of units that is running, on a booted box,
 // so it runs on what steps just placed for it: a running unit read its
 // drop-ins and files as it started. One not running is left to read them
-// when it starts. Unless the box is Booted, nothing runs to be restarted.
+// when it starts. systemd is reloaded first, since what was placed may be a
+// unit's own file, which a restart would otherwise not read. Unless the box is Booted, nothing runs to be restarted.
 // They go in one call, so systemd orders them by their dependencies —
 // containerd before the dockerd that needs it — and each restarts once
 // however many steps configured it.
 func (r *Runner) restartRunning(ctx context.Context, out io.Writer, units ...string) error {
 	if len(units) == 0 || !r.Booted {
 		return nil
+	}
+	if err := r.systemctl(ctx, out, "daemon-reload"); err != nil {
+		return err
 	}
 	return r.systemctl(ctx, out, append([]string{"try-restart"}, units...)...)
 }

@@ -35,7 +35,8 @@ beside itself, so the digest covers them), each selected by `os`, `arch` and os-
 `ID`/`ID_LIKE`. On a booted box (`Runner.Booted`, systemd running: a box's
 boot and a snapshot's, never an image's build) an enabled unit is started, and
 a unit a step places a drop-in for, or a file names in `restart`, is restarted
-if it is running (`systemctl try-restart`), once, after the feature's steps,
+if it is running (`daemon-reload`, then `systemctl try-restart`), once, after
+the feature's steps,
 all in one call so systemd orders them (`Step.Restarts`): it read them as it started, and the
 box may have started it before the feature was provisioned — containerd and a
 socket-activated dockerd are up before the `docker` feature lays their drop-ins
