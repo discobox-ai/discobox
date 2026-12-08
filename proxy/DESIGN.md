@@ -1141,7 +1141,13 @@ port. An IP literal is matched against IP and CIDR entries only, never a
 domain, so a client that resolves names itself is held to the IPs it was
 allowed. A zoned IPv6 literal (`fe80::1%eth0`) is an IP literal, matched with
 its zone dropped: no entry names a link, so an IP entry covers its address on
-every link. It also owns the merge rule and the coverage check the control plane
+every link. Both a destination and an address entry are read as
+`hostscope.Normalize` reads a host: a numeric IPv4 spelling (`16909060`,
+`1.2.772`) or a NAT64 address (`64:ff9b::102:304`) is the IPv4 address, so
+`*`, which names hosts, does not admit one. A CIDR is read as written, so an
+IPv6 CIDR (`64:ff9b::/96`, `::/0`) admits no NAT64 destination: read as the
+IPv4 range it embeds, it would admit what NAT64 never routes (RFC 6052 keeps
+non-global IPv4 out of the prefix). It also owns the merge rule and the coverage check the control plane
 refuses a wider child with, so validation, merging, and enforcement cannot
 read an entry three ways.
 

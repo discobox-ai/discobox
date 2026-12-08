@@ -187,37 +187,60 @@ func refuseMappedIPv4(entry string, ip net.IP) error {
 // Matcher answers whether a destination is in an allow list.
 type Matcher struct {
 	domains []string
-	ips     []matchedIP
-	cidrs   []matchedCIDR
+	ips     []matchedPrefix
+	cidrs   []matchedPrefix
 }
 
-type matchedIP struct {
-	entry string
-	ip    net.IP
-}
-
-type matchedCIDR struct {
-	entry string
-	cidr  *net.IPNet
+type matchedPrefix struct {
+	entry  string
+	prefix netip.Prefix
 }
 
 // NewMatcher compiles allow entries. An entry that is not valid matches
-// nothing; entries are validated where they are written.
+// nothing; entries are validated where they are written. An IP or CIDR entry
+// is read as entryPrefix reads it, the one reading the coverage check shares.
 func NewMatcher(allow []string) Matcher {
 	var m Matcher
 	for _, entry := range Normalize(allow) {
 		if ValidateEntry(entry) != nil {
 			continue
 		}
-		if ip := net.ParseIP(entry); ip != nil {
-			m.ips = append(m.ips, matchedIP{entry: entry, ip: ip})
-		} else if _, cidr, err := net.ParseCIDR(entry); err == nil {
-			m.cidrs = append(m.cidrs, matchedCIDR{entry: entry, cidr: cidr})
+		if prefix, ok := entryPrefix(entry); ok && strings.Contains(entry, "/") {
+			m.cidrs = append(m.cidrs, matchedPrefix{entry: entry, prefix: prefix})
+		} else if ok {
+			m.ips = append(m.ips, matchedPrefix{entry: entry, prefix: prefix})
 		} else if !strings.Contains(entry, "/") {
 			m.domains = append(m.domains, entry)
 		}
 	}
 	return m
+}
+
+// entryPrefix reads a valid entry as the addresses it names, and whether it
+// names addresses rather than hosts. An address is read as a destination is
+// (hostscope.Normalize), so both sides of a match are in one form: an entry
+// in a spelling Normalize reads as an IPv4 address (16909060, 1.2.772, or
+// the NAT64 address 64:ff9b::102:304) is that address, which it names alone.
+// A CIDR is read as written. A destination in NAT64's well-known prefix is
+// matched as the IPv4 address it embeds, so an IPv6 CIDR admits none of
+// them, 64:ff9b::/96 and ::/0 included: reading a NAT64 CIDR as the IPv4
+// range it embeds would admit what NAT64 never routes (RFC 6052 §3.1 keeps
+// non-global IPv4 out of the prefix), the link-local metadata address and
+// private ranges among them, so the range is written as IPv4 (#2021).
+func entryPrefix(entry string) (netip.Prefix, bool) {
+	if strings.Contains(entry, "/") {
+		prefix, err := netip.ParsePrefix(entry)
+		if err != nil {
+			return netip.Prefix{}, false
+		}
+		return prefix.Masked(), true
+	}
+	addr, err := netip.ParseAddr(hostscope.Normalize(entry))
+	if err != nil {
+		return netip.Prefix{}, false
+	}
+	addr = addr.WithZone("")
+	return netip.PrefixFrom(addr, addr.BitLen()), true
 }
 
 // Allows reports whether host, with or without a port, is allowed. An IP
@@ -239,7 +262,7 @@ func (m Matcher) Match(host string) (string, bool) {
 	// it names, which net.ParseIP refuses and would leave to the domain
 	// entries, where "*" admits it.
 	if addr, err := netip.ParseAddr(host); err == nil {
-		return m.matchIP(net.IP(addr.AsSlice()))
+		return m.matchIP(addr.WithZone(""))
 	}
 	for _, pattern := range m.domains {
 		if matchDomain(pattern, host) {
@@ -267,19 +290,9 @@ func matchDomain(pattern, host string) bool {
 	return false
 }
 
-func (m Matcher) allowsIP(ip net.IP) bool {
-	_, ok := m.matchIP(ip)
-	return ok
-}
-
-func (m Matcher) matchIP(ip net.IP) (string, bool) {
-	for _, allowed := range m.ips {
-		if allowed.ip.Equal(ip) {
-			return allowed.entry, true
-		}
-	}
-	for _, allowed := range m.cidrs {
-		if allowed.cidr.Contains(ip) {
+func (m Matcher) matchIP(addr netip.Addr) (string, bool) {
+	for _, allowed := range slices.Concat(m.ips, m.cidrs) {
+		if allowed.prefix.Contains(addr) {
 			return allowed.entry, true
 		}
 	}
@@ -325,24 +338,17 @@ func CoversEntries(outer, child []string) bool {
 }
 
 // entryCovers reports whether every destination entry matches, outer matches.
-// It follows Matcher exactly: an IP or CIDR entry is covered only by an IP or
-// CIDR, never by a domain pattern — "*" included, since "*" matches no IP
-// literal.
+// It follows Matcher exactly, reading both entries as it does (entryPrefix):
+// an entry that names addresses is covered only by one whose addresses hold
+// all of them, never by a domain pattern — "*" included, since "*" matches
+// no IP literal, and 16909060 is 1.2.3.4.
 func entryCovers(outer, entry string) bool {
 	if outer == entry {
 		return true
 	}
-	if ip := net.ParseIP(entry); ip != nil {
-		return NewMatcher([]string{outer}).allowsIP(ip)
-	}
-	if _, inner, err := net.ParseCIDR(entry); err == nil {
-		_, cidr, err := net.ParseCIDR(outer)
-		if err != nil {
-			return false
-		}
-		innerOnes, _ := inner.Mask.Size()
-		outerOnes, _ := cidr.Mask.Size()
-		return outerOnes <= innerOnes && cidr.Contains(inner.IP)
+	if inner, ok := entryPrefix(entry); ok {
+		prefix, ok := entryPrefix(outer)
+		return ok && prefix.Bits() <= inner.Bits() && prefix.Contains(inner.Addr())
 	}
 	switch {
 	case outer == "*":
