@@ -331,13 +331,18 @@ a read that failed on such a container. A read can fail every time on a
 container whose layer did go (a daemon restart registers it again with none;
 #1886): something that must succeed before a removal can then never succeed.
 
-## A sandbox's container is stopped through `stopContainer`
+## A container is stopped through `stopWaitingOutExit`
 
-Stop a sandbox's container only through `stopContainer`, never a bare
-`ContainerStop`. Why: Docker fails a stop whose kill's exit event is late (a box
-running nested compose, #1709) though the container exits moments later, and a
-bare stop returns that failure with `stopping` already published.
-`stopContainer` waits the exit out and reports what Docker then shows.
+In `sandboxruntime`, stop a sandbox's container only through `stopContainer`,
+and any other container it stops (a snapshot build's) through
+`stopWaitingOutExit`, never a bare `ContainerStop`. (`provisioner`'s
+`ContainerGuest.Shutdown` is a bare stop the agent never calls: a container
+guest's taker stops it, never the guest itself.) Why: Docker fails a stop whose kill's exit event
+is late (a box running nested compose, #1709; a build doing so, #1716) though
+the container exits moments later, and a bare stop returns that failure: a
+sandbox's with `stopping` already published, a build's as its failure.
+`stopWaitingOutExit` waits the exit out; `stopContainer` also reports what
+Docker then shows.
 
 ## A sandbox's proxy record
 

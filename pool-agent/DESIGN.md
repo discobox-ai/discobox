@@ -812,7 +812,7 @@ would stand until the next complete sync (#1870).
 
 Docker fails a stop whose kill's exit event is late, as for a box running nested
 containers, so a stop waits, bounded, for the container to exit and counts the
-exit as success. One still running fails, and publishes the state Docker reports
+exit as success (`stopWaitingOutExit`, which a snapshot build's stop shares). One still running fails, and publishes the state Docker reports
 rather than leave `stopping` behind.
 
 The channel deliberately has no `failed` — an exited container looks the same
@@ -2503,7 +2503,11 @@ flowchart LR
   command refuses to seal a box with any feature not done or failed (as
   `discobox-provision wait` reads it), so no snapshot is committed that is
   not provisioned whole. The guest never powers itself off: the taker stops
-  the box in order and commits it.
+  the box in order and commits it. The command has sealed the box before it
+  returns, so one that overruns its grace and is killed is committed as it
+  stands. A Docker build's container is stopped as a sandbox's is, waiting
+  out an exit Docker gave up on (a build running nested containers); one
+  still running fails the build, committing nothing.
 - **The key** (`snapshotPlan`) is everything the snapshot holds depends on
   and nothing of the sandbox: the base (a Docker pool's sandbox base image
   ID; a machine pool's driver and the base its configuration names), the
