@@ -207,7 +207,7 @@ func TestARestartOntoAPlacementThatFindsTheRootLostRecordsIt(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_42")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_42"), false); err != nil {
 		t.Fatal(err)
 	}
 	f.driver.takeEvents("sbx-42")
@@ -242,7 +242,7 @@ func TestARepairOfALostRootReportsItLostAndNeverAdvisesAnotherRepair(t *testing.
 		t.Fatal(err)
 	}
 	requireRootLost(t, r, "sbx_46", false)
-	_, err := r.CreateSandbox(ctx, machineCreate("sbx_46"))
+	_, err := r.CreateSandbox(ctx, machineCreate("sbx_46"), false)
 	requireRootLostError(t, err, "sbx_46")
 	requireRootLost(t, r, "sbx_46", true)
 
@@ -250,7 +250,7 @@ func TestARepairOfALostRootReportsItLostAndNeverAdvisesAnotherRepair(t *testing.
 		t.Fatal(err)
 	}
 	f.driver.initMissing.Store(false)
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_46")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_46"), false); err != nil {
 		t.Fatalf("the repair of a root that is back: %v", err)
 	}
 	requireRootLost(t, r, "sbx_46", false)

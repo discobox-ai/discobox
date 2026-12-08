@@ -23,7 +23,7 @@ func (f *fenceRuntime) FenceDestinations(context.Context, *workerapimodel.PoolSa
 	return f.fenceErr
 }
 
-func (f *fenceRuntime) CreateSandbox(context.Context, *workerapimodel.PoolSandboxCreateRequest) (*sandboxruntime.Sandbox, error) {
+func (f *fenceRuntime) CreateSandbox(context.Context, *workerapimodel.PoolSandboxCreateRequest, bool) (*sandboxruntime.Sandbox, error) {
 	f.calls = append(f.calls, "create")
 	return nil, errors.New("stop here")
 }

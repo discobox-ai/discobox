@@ -146,7 +146,7 @@ func TestMachineSandboxLifecycle(t *testing.T) {
 
 	// Create: a machine named by the sandbox's ID, booted from the driver's
 	// base, provisioned and delivered its document.
-	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_1"))
+	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_1"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestAMachinesFirstPlacementIsAppliedInPlace(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_9")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_9"), false); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := f.driver.takeEvents("sbx-9"), []string{"boot", "stop agent", "apply in place"}; !slices.Equal(got, want) {
@@ -317,7 +317,7 @@ func TestARunningMachineMovedOntoANewAgentIsNotRestarted(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_m")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_m"), false); err != nil {
 		t.Fatal(err)
 	}
 	f.driver.takeEvents("sbx-m")
@@ -362,7 +362,7 @@ func TestAMovedPlacementStopsTheAgentOnTheDiskBeforeItCopies(t *testing.T) {
 			f := newMachineFixture(t, nil)
 			ctx := context.Background()
 			r := f.runtime
-			if _, err := r.CreateSandbox(ctx, machineCreate("sbx_r")); err != nil {
+			if _, err := r.CreateSandbox(ctx, machineCreate("sbx_r"), false); err != nil {
 				t.Fatal(err)
 			}
 			f.driver.takeEvents("sbx-r")
@@ -403,7 +403,7 @@ func TestAnApplyInPlaceCutShortIsFinishedByTheNextStart(t *testing.T) {
 	ctx := context.Background()
 	r := f.runtime
 	f.driver.inPlaceFailures.Store(1)
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_c")); err == nil || !strings.Contains(err.Error(), "cut short") {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_c"), false); err == nil || !strings.Contains(err.Error(), "cut short") {
 		t.Fatalf("create = %v, want the apply's failure", err)
 	}
 	if got, want := f.driver.takeEvents("sbx-c"), []string{"boot", "stop agent", "apply in place"}; !slices.Equal(got, want) {
@@ -435,7 +435,7 @@ func TestAMachinePlacedAnAgentThatCannotMountInPlaceIsRestartedOntoIt(t *testing
 	ctx := context.Background()
 	r := f.runtime
 	f.driver.cannotMountInPlace = true
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_o")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_o"), false); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := f.driver.takeEvents("sbx-o"), []string{"boot", "stop agent", "boot"}; !slices.Equal(got, want) {
@@ -467,7 +467,7 @@ func TestAMachineForcedOffOntoANewAgentLayerIsNotRecordedAsPlacedOnIt(t *testing
 	// Only a machine whose agent cannot wire it in place is restarted
 	// onto a placement (ADR 26-11-23-458 §6).
 	f.driver.cannotMountInPlace = true
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_6")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_6"), false); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.StopSandbox(ctx, "sbx_6", nil); err != nil {
@@ -536,7 +536,7 @@ func TestAForcedFirstPlacementIsRecordedThoughItsAgentNamesNoLayer(t *testing.T)
 	f.driver.cannotMountInPlace = true
 	f.driver.shutdownRefused.Store(true)
 	f.agents.unnamed = true
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_8")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_8"), false); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := f.driver.takeEvents("sbx-8"), []string{"boot", "stop agent", "boot"}; !slices.Equal(got, want) {
@@ -563,7 +563,7 @@ func TestMachineCreateFindsALostCreatesMachineByName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sb, err := f.runtime.CreateSandbox(ctx, machineCreate("sbx_2"))
+	sb, err := f.runtime.CreateSandbox(ctx, machineCreate("sbx_2"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -595,7 +595,7 @@ func TestMachineCreateMakesAgainWhatACreateCutShortLeft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_2"))
+	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_2"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -630,7 +630,7 @@ func TestMachineStartMakesAgainWhatACreateCutShortLeft(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_3")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_3"), false); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.StopSandbox(ctx, "sbx_3", nil); err != nil {
@@ -696,7 +696,7 @@ func TestMachineCreateRetriedOverACutShortRemakeMakesItAgain(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_4")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_4"), false); err != nil {
 		t.Fatal(err)
 	}
 	e := &engine.Engine{Driver: f.owner, Pool: machineTestPool}
@@ -721,7 +721,7 @@ func TestMachineCreateRetriedOverACutShortRemakeMakesItAgain(t *testing.T) {
 	// The pool agent that died kept nothing of the first create.
 	r.dropKept("sbx_4")
 
-	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_4"))
+	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_4"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -749,7 +749,7 @@ func TestAnUnreadableCreateMarkRemovesNoMachine(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_5")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_5"), false); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.StopSandbox(ctx, "sbx_5", nil); err != nil {
@@ -849,7 +849,7 @@ func TestARemakeCutShortBeforeItsRecordKeepsTheMark(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_6")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_6"), false); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.StopSandbox(ctx, "sbx_6", nil); err != nil {
@@ -880,7 +880,7 @@ func TestEnsureRunningDoesNotAnswerAMarkedSandboxRunning(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_7")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_7"), false); err != nil {
 		t.Fatal(err)
 	}
 	if status, ok := r.lastObserved("sbx_7"); !ok || status != StatusRunning {
@@ -901,7 +901,7 @@ func TestACreateAnsweredTheNameIsTakenTakesNothingOver(t *testing.T) {
 	ctx := context.Background()
 	r := f.runtime
 	f.driver.takenDuringCreate.Store(1)
-	_, err := r.CreateSandbox(ctx, machineCreate("sbx_8"))
+	_, err := r.CreateSandbox(ctx, machineCreate("sbx_8"), false)
 	if !errors.Is(err, machine.ErrExists) {
 		t.Fatalf("create = %v, want it failed on the name taken", err)
 	}
@@ -911,7 +911,7 @@ func TestACreateAnsweredTheNameIsTakenTakesNothingOver(t *testing.T) {
 	if begun, err := r.createBegun("sbx_8"); err != nil || !begun {
 		t.Fatalf("create mark = %v, %v; want it standing", begun, err)
 	}
-	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_8"))
+	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_8"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -952,7 +952,7 @@ func TestAStaleCreateMarkKeepsTheMachineTheRecordNames(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_10"))
+	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_10"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -980,7 +980,7 @@ func TestMachineSpecChangeRebuildsInPlace(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	first, err := r.CreateSandbox(ctx, machineCreate("sbx_3"))
+	first, err := r.CreateSandbox(ctx, machineCreate("sbx_3"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -999,7 +999,7 @@ func TestMachineSpecChangeRebuildsInPlace(t *testing.T) {
 	req := machineCreate("sbx_3")
 	req.Config.SpecFingerprint = workerclient.NewOptString("spec-2")
 	req.Config.Description = workerclient.NewOptString("moved")
-	second, err := r.CreateSandbox(ctx, req)
+	second, err := r.CreateSandbox(ctx, req, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1062,7 +1062,7 @@ func TestAMachineCreateNotAskedToStartMakesItStopped(t *testing.T) {
 	r := f.runtime
 	req := machineCreate("sbx_s")
 	req.Config.Start = workerclient.NewOptBool(false)
-	sb, err := r.CreateSandbox(ctx, req)
+	sb, err := r.CreateSandbox(ctx, req, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1092,7 +1092,7 @@ func TestAMachineMadeRunningWhoseCreateFailsIsStopped(t *testing.T) {
 	// read after it, for the bootstrap, fails.
 	f.driver.listenRefused.Store(true)
 	f.driver.listenAllowed.Store(1)
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_f")); err == nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_f"), false); err == nil {
 		t.Fatal("a create whose machine's service address cannot be read succeeded")
 	}
 	if got := f.driver.createdStarted.Load(); got != 1 {
@@ -1110,7 +1110,7 @@ func TestAMachineMadeRunningWhoseCreateFailsIsStopped(t *testing.T) {
 	}
 	f.driver.takeEvents("sbx-f")
 	f.driver.listenRefused.Store(false)
-	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_f"))
+	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_f"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1133,7 +1133,7 @@ func TestAMachineMadeRunningWhoseCallerGoesMidBootKeepsBooting(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, err := r.CreateSandbox(ctx, machineCreate("sbx_g"))
+		_, err := r.CreateSandbox(ctx, machineCreate("sbx_g"), false)
 		done <- err
 	}()
 	select {
@@ -1178,7 +1178,7 @@ func TestMachineWithoutADataVolumeIsRebuiltInPlace(t *testing.T) {
 	if _, err := e.Create(ctx, engine.CreateOptions{Name: "sbx-10"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_10")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_10"), false); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := f.owner.Instance(ctx, "sbx-10")
@@ -1194,7 +1194,7 @@ func TestMachineWithoutADataVolumeIsRebuiltInPlace(t *testing.T) {
 	}
 	req := machineCreate("sbx_10")
 	req.Config.SpecFingerprint = workerclient.NewOptString("spec-2")
-	if _, err := r.CreateSandbox(ctx, req); err != nil {
+	if _, err := r.CreateSandbox(ctx, req, false); err != nil {
 		t.Fatal(err)
 	}
 	if guest, err = r.engine.Guest(ctx, inst); err != nil {
@@ -1215,7 +1215,7 @@ func TestMachineRecordAskingANewRootIsRebuiltInPlace(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_14")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_14"), false); err != nil {
 		t.Fatal(err)
 	}
 	path := r.machineRecordPath("sbx_14")
@@ -1251,7 +1251,7 @@ func TestMachineRecordAskingANewRootIsRebuiltInPlace(t *testing.T) {
 	}
 	req := machineCreate("sbx_14")
 	req.Config.SpecFingerprint = workerclient.NewOptString("spec-2")
-	sb, err := r.CreateSandbox(ctx, req)
+	sb, err := r.CreateSandbox(ctx, req, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1278,7 +1278,7 @@ func TestMachineArchiveKeepsTheMachine(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	first, err := r.CreateSandbox(ctx, machineCreate("sbx_4"))
+	first, err := r.CreateSandbox(ctx, machineCreate("sbx_4"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1295,7 +1295,7 @@ func TestMachineArchiveKeepsTheMachine(t *testing.T) {
 	if state := r.engine.State(ctx, inst); state != engine.Stopped {
 		t.Fatalf("archived machine is %s, want stopped", state)
 	}
-	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_4"))
+	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_4"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1312,7 +1312,7 @@ func TestMachineArchiveWithoutItsTreeStopsTheMachine(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_6")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_6"), false); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.RemoveAll(r.sandboxRoot("sbx_6")); err != nil {
@@ -1342,7 +1342,7 @@ func TestMachineArchiveWithoutItsTreeStopsTheMachine(t *testing.T) {
 func TestMachineSandboxWhoseBaseHasNoSystemd(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	f.driver.noSystemd = true
-	_, err := f.runtime.CreateSandbox(context.Background(), machineCreate("sbx_1"))
+	_, err := f.runtime.CreateSandbox(context.Background(), machineCreate("sbx_1"), false)
 	if !errors.Is(err, provisioner.ErrNoSystemd) || !strings.Contains(err.Error(), provisioner.SystemdPath) {
 		t.Fatalf("a base without systemd = %v, want it refused naming %s", err, provisioner.SystemdPath)
 	}
@@ -1360,7 +1360,7 @@ func TestMachineCreateRetriedAfterItsFirstStartStalledStartsTheMachine(t *testin
 	ctx := context.Background()
 	r := f.runtime
 	f.driver.systemdCheckLost.Store(true)
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_1")); !errors.Is(PowerOutcome(err), ErrStalled) {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_1"), false); !errors.Is(PowerOutcome(err), ErrStalled) {
 		t.Fatalf("a create whose start lost the guest = %v, want it stalled", err)
 	}
 	if sb, err := r.GetSandbox(ctx, "sbx_1"); err != nil || sb.Status != StatusStopped {
@@ -1369,7 +1369,7 @@ func TestMachineCreateRetriedAfterItsFirstStartStalledStartsTheMachine(t *testin
 	f.driver.takeEvents("sbx-1")
 	f.driver.systemdCheckLost.Store(false)
 
-	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_1"))
+	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_1"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1391,7 +1391,7 @@ func TestMachineCreateRetriedAfterAStopStartsTheMachine(t *testing.T) {
 	ctx := context.Background()
 	r := f.runtime
 	f.driver.systemdCheckLost.Store(true)
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_1")); !errors.Is(PowerOutcome(err), ErrStalled) {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_1"), false); !errors.Is(PowerOutcome(err), ErrStalled) {
 		t.Fatalf("a create whose start lost the guest = %v, want it stalled", err)
 	}
 	f.driver.systemdCheckLost.Store(false)
@@ -1403,7 +1403,7 @@ func TestMachineCreateRetriedAfterAStopStartsTheMachine(t *testing.T) {
 	}
 	f.driver.takeEvents("sbx-1")
 
-	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_1"))
+	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_1"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1422,14 +1422,14 @@ func TestMachineCreateLeavesAMachineThatRanStopped(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_1")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_1"), false); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.StopSandbox(ctx, "sbx_1", nil); err != nil {
 		t.Fatal(err)
 	}
 	f.driver.takeEvents("sbx-1")
-	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_1"))
+	sb, err := r.CreateSandbox(ctx, machineCreate("sbx_1"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1463,7 +1463,7 @@ func TestMachineCreateLeavesAMachineThatRanStopped(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.driver.takeEvents("sbx-1")
-	if sb, err = r.CreateSandbox(ctx, machineCreate("sbx_1")); err != nil {
+	if sb, err = r.CreateSandbox(ctx, machineCreate("sbx_1"), false); err != nil {
 		t.Fatal(err)
 	}
 	if sb.Status != StatusStopped {
@@ -1476,7 +1476,7 @@ func TestMachineCreateLeavesAMachineThatRanStopped(t *testing.T) {
 func TestMachineRefusesWhatItCannotDo(t *testing.T) {
 	f := newMachineFixture(t, json.RawMessage(`{"noPause":true}`))
 	ctx := context.Background()
-	if _, err := f.runtime.CreateSandbox(ctx, machineCreate("sbx_5")); err != nil {
+	if _, err := f.runtime.CreateSandbox(ctx, machineCreate("sbx_5"), false); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.runtime.SuspendSandbox(ctx, "sbx_5", nil); !errors.Is(err, ErrUnsupported) {
@@ -2597,7 +2597,7 @@ func (a *fakeMachineAgent) authorized(r *http.Request, scope string) bool {
 func TestMachineOrphansAreRemovedAfterRetention(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
-	if _, err := f.runtime.CreateSandbox(ctx, machineCreate("sbx_kept")); err != nil {
+	if _, err := f.runtime.CreateSandbox(ctx, machineCreate("sbx_kept"), false); err != nil {
 		t.Fatal(err)
 	}
 	e := &engine.Engine{Driver: f.owner, Pool: machineTestPool}
@@ -2650,7 +2650,7 @@ func TestMachineStartThatFailsStopsTheMachine(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	f.runtime.agentLayers = &fakeAgentLayers{digest: "sha256:" + strings.Repeat("c", 64), layer: []byte("not a layer")}
-	if _, err := f.runtime.CreateSandbox(ctx, machineCreate("sbx_6")); err == nil {
+	if _, err := f.runtime.CreateSandbox(ctx, machineCreate("sbx_6"), false); err == nil {
 		t.Fatal("create with an agent layer that does not read succeeded")
 	}
 	inst, err := f.owner.Instance(ctx, "sbx-6")
@@ -2669,7 +2669,7 @@ func TestMachineRunningWithoutItsPlacementIsPlacedAgain(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_7")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_7"), false); err != nil {
 		t.Fatal(err)
 	}
 	// The agent this pool started is gone, and so is its record of placing
@@ -2820,7 +2820,7 @@ func TestARunningMachineIsReachedAsItWasMade(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_1")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_1"), false); err != nil {
 		t.Fatal(err)
 	}
 	if serves, err := r.agentServesTLS("sbx_1"); err != nil || serves {
@@ -2880,7 +2880,7 @@ func TestAPlacementAfterAForcedRestartIsRecordedOnceItsAgentAnswers(t *testing.T
 	r := f.runtime
 	f.driver.cannotMountInPlace = true
 	f.driver.shutdownRefused.Store(true)
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_9")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_9"), false); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := f.driver.takeEvents("sbx-9"), []string{"boot", "stop agent", "boot"}; !slices.Equal(got, want) {
@@ -3024,7 +3024,7 @@ func TestAPausedMachineIsNoSleepAndIsResumed(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	first, err := r.CreateSandbox(ctx, machineCreate("sbx_9"))
+	first, err := r.CreateSandbox(ctx, machineCreate("sbx_9"), false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3082,7 +3082,7 @@ func TestTheStatePollDoesNotStartAStoppedMachine(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_10")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_10"), false); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.StopSandbox(ctx, "sbx_10", nil); err != nil {
@@ -3107,7 +3107,7 @@ func TestARefusedResumeIsNoStopAndIsBackedOff(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_12")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_12"), false); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := f.owner.Instance(ctx, "sbx-12")
@@ -3162,7 +3162,7 @@ func TestABoxesFirstDocumentCarriesItsSignIns(t *testing.T) {
 			req.SecretMetadata = workerclient.NewOptNilPoolSandboxCreateRequestSecretMetadata(workerclient.PoolSandboxCreateRequestSecretMetadata{
 				"OAUTH_TOKEN": {SignIn: workerclient.NewOptSecretSignIn(workerclient.SecretSignIn{Provider: "vendor", Type: "oauth"})},
 			})
-			if _, err := f.runtime.CreateSandbox(context.Background(), req); err != nil {
+			if _, err := f.runtime.CreateSandbox(context.Background(), req, false); err != nil {
 				t.Fatal(err)
 			}
 			agent := f.agents.get(t, "sbx_s")
@@ -3189,7 +3189,7 @@ func TestAMachinePlacedBeforeSaveBackRemovalKeepsItsSandboxJSON(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_1")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_1"), false); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := f.owner.Instance(ctx, "sbx-1")

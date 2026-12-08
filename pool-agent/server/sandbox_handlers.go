@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"slices"
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/callbudget"
@@ -85,10 +84,7 @@ func (s *sandboxService) PoolCreateSandbox(ctx context.Context, req *workerapimo
 		return s.pullSources(ctx, &converted)
 	})
 	claims, _ := SignedTokenClaimsFromContext(ctx)
-	if slices.Contains(claims.Scopes, sourcecache.WarmCreateScope) {
-		ctx = sandboxruntime.WithWarmCreate(ctx)
-	}
-	sb, err := s.runtime.CreateSandbox(ctx, &converted)
+	sb, err := s.runtime.CreateSandbox(ctx, &converted, claims.HasScope(ScopeWarmCreate))
 	err = sandboxruntime.PowerOutcome(err)
 	var deliveries map[string]sourcecache.Delivery
 	if sb != nil {

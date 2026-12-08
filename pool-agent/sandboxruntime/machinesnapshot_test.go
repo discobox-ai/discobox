@@ -92,7 +92,7 @@ func TestAMachinePoolMakesTheNextSandboxFromItsPlansSnapshot(t *testing.T) {
 	r := f.runtime
 	first := machineSnapshotCreate("sbx_1")
 	key := machineSnapshotKey(t, f, first)
-	if _, err := r.CreateSandbox(ctx, first); err != nil {
+	if _, err := r.CreateSandbox(ctx, first, false); err != nil {
 		t.Fatal(err)
 	}
 	if record, _, _ := r.readMachineRecord("sbx_1"); record.Snapshot != "" {
@@ -127,7 +127,7 @@ func TestAMachinePoolMakesTheNextSandboxFromItsPlansSnapshot(t *testing.T) {
 		t.Error("a build that succeeded is recorded as failed")
 	}
 
-	if _, err := r.CreateSandbox(ctx, machineSnapshotCreate("sbx_2")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineSnapshotCreate("sbx_2"), false); err != nil {
 		t.Fatal(err)
 	}
 	second, _, err := r.readMachineRecord("sbx_2")
@@ -183,7 +183,7 @@ func TestACreatesRunningReportSaysWhatTheBoxStartedFrom(t *testing.T) {
 	r := f.runtime
 	first := machineSnapshotCreate("sbx_1")
 	key := machineSnapshotKey(t, f, first)
-	if _, err := r.CreateSandbox(ctx, first); err != nil {
+	if _, err := r.CreateSandbox(ctx, first, false); err != nil {
 		t.Fatal(err)
 	}
 	waitForSnapshotBuilds(t, r)
@@ -200,7 +200,7 @@ func TestACreatesRunningReportSaysWhatTheBoxStartedFrom(t *testing.T) {
 		}
 		return nil
 	})
-	if _, err := r.CreateSandbox(ctx, machineSnapshotCreate("sbx_2")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineSnapshotCreate("sbx_2"), false); err != nil {
 		t.Fatal(err)
 	}
 	if record, _, err := r.readMachineRecord("sbx_2"); err != nil || record.Snapshot != key {
@@ -224,11 +224,11 @@ func TestAMachinesPowerReportsSayWhatItStartedFrom(t *testing.T) {
 	r := f.runtime
 	first := machineSnapshotCreate("sbx_1")
 	key := machineSnapshotKey(t, f, first)
-	if _, err := r.CreateSandbox(ctx, first); err != nil {
+	if _, err := r.CreateSandbox(ctx, first, false); err != nil {
 		t.Fatal(err)
 	}
 	waitForSnapshotBuilds(t, r)
-	if _, err := r.CreateSandbox(ctx, machineSnapshotCreate("sbx_2")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineSnapshotCreate("sbx_2"), false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -280,7 +280,7 @@ func TestAMachinePoolOnADriverThatDoesNotCommitBuildsNoSnapshot(t *testing.T) {
 		t.Fatal("the fake driver reports Commit with it turned off")
 	}
 	for _, id := range []string{"sbx_1", "sbx_2"} {
-		if _, err := r.CreateSandbox(ctx, machineSnapshotCreate(id)); err != nil {
+		if _, err := r.CreateSandbox(ctx, machineSnapshotCreate(id), false); err != nil {
 			t.Fatal(err)
 		}
 		if building := r.buildingSnapshots(); len(building) != 0 {
@@ -308,7 +308,7 @@ func TestAFailedMachineSnapshotBuildLeavesNothing(t *testing.T) {
 	r := f.runtime
 	req := machineSnapshotCreate("sbx_1")
 	key := machineSnapshotKey(t, f, req)
-	if _, err := r.CreateSandbox(ctx, req); err != nil {
+	if _, err := r.CreateSandbox(ctx, req, false); err != nil {
 		t.Fatal(err)
 	}
 	waitForSnapshotBuilds(t, r)
@@ -325,7 +325,7 @@ func TestAFailedMachineSnapshotBuildLeavesNothing(t *testing.T) {
 	if !r.snapshotFailedRecently(key, time.Now()) {
 		t.Fatal("a failed build was not recorded as failed")
 	}
-	if _, err := r.CreateSandbox(ctx, machineSnapshotCreate("sbx_2")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineSnapshotCreate("sbx_2"), false); err != nil {
 		t.Fatal(err)
 	}
 	if building := r.buildingSnapshots(); len(building) != 0 {
@@ -349,7 +349,7 @@ func TestTheMachineSnapshotSweepKeepsOnlyRecordedSnapshots(t *testing.T) {
 	if _, err := r.engine.Create(ctx, engine.CreateOptions{Name: name}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.CreateSandbox(ctx, req); err != nil {
+	if _, err := r.CreateSandbox(ctx, req, false); err != nil {
 		t.Fatal(err)
 	}
 	waitForSnapshotBuilds(t, r)
@@ -419,7 +419,7 @@ func TestASandboxWhoseSnapshotNeverComesUpIsMadeFresh(t *testing.T) {
 	r := f.runtime
 	first := machineSnapshotCreate("sbx_1")
 	key := machineSnapshotKey(t, f, first)
-	if _, err := r.CreateSandbox(ctx, first); err != nil {
+	if _, err := r.CreateSandbox(ctx, first, false); err != nil {
 		t.Fatal(err)
 	}
 	waitForSnapshotBuilds(t, r)
@@ -443,7 +443,7 @@ func TestASandboxWhoseSnapshotNeverComesUpIsMadeFresh(t *testing.T) {
 		}
 		return nil
 	})
-	sb, err := r.CreateSandbox(ctx, machineSnapshotCreate("sbx_2"))
+	sb, err := r.CreateSandbox(ctx, machineSnapshotCreate("sbx_2"), false)
 	if err != nil {
 		t.Fatalf("a create whose snapshot never came up: %v", err)
 	}
@@ -490,7 +490,7 @@ func TestAMachinePoolsCacheClearDropsItsSnapshots(t *testing.T) {
 	r := f.runtime
 	req := machineSnapshotCreate("sbx_1")
 	key := machineSnapshotKey(t, f, req)
-	if _, err := r.CreateSandbox(ctx, req); err != nil {
+	if _, err := r.CreateSandbox(ctx, req, false); err != nil {
 		t.Fatal(err)
 	}
 	waitForSnapshotBuilds(t, r)
@@ -531,7 +531,7 @@ func TestABuildLeavesASnapshotACreateHolds(t *testing.T) {
 	r := f.runtime
 	req := machineSnapshotCreate("sbx_1")
 	key := machineSnapshotKey(t, f, req)
-	if _, err := r.CreateSandbox(ctx, req); err != nil {
+	if _, err := r.CreateSandbox(ctx, req, false); err != nil {
 		t.Fatal(err)
 	}
 	waitForSnapshotBuilds(t, r)
@@ -581,13 +581,13 @@ func TestAMachineStartedBeforeIsNeverMadeAgainFresh(t *testing.T) {
 	r := f.runtime
 	first := machineSnapshotCreate("sbx_1")
 	key := machineSnapshotKey(t, f, first)
-	if _, err := r.CreateSandbox(ctx, first); err != nil {
+	if _, err := r.CreateSandbox(ctx, first, false); err != nil {
 		t.Fatal(err)
 	}
 	waitForSnapshotBuilds(t, r)
 	made := machineSnapshotCreate("sbx_2")
 	made.Config.Start = workerclient.NewOptBool(false)
-	if _, err := r.CreateSandbox(ctx, made); err != nil {
+	if _, err := r.CreateSandbox(ctx, made, false); err != nil {
 		t.Fatal(err)
 	}
 	record, _, err := r.readMachineRecord("sbx_2")
@@ -732,7 +732,7 @@ func snapshotMachineWithFiles(t *testing.T, f *machineFixture, sandboxID string)
 	r := f.runtime
 	req := machineSnapshotCreate(sandboxID)
 	key := machineSnapshotKey(t, f, req)
-	if _, err := r.CreateSandbox(ctx, req); err != nil {
+	if _, err := r.CreateSandbox(ctx, req, false); err != nil {
 		t.Fatal(err)
 	}
 	waitForSnapshotBuilds(t, r)

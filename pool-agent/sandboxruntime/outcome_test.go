@@ -78,7 +78,7 @@ func TestPowerOutcomeClassifiesAtTheSource(t *testing.T) {
 func TestAMachineStopItsDriverFailedIsStalled(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
-	if _, err := f.runtime.CreateSandbox(ctx, machineCreate("sbx_1")); err != nil {
+	if _, err := f.runtime.CreateSandbox(ctx, machineCreate("sbx_1"), false); err != nil {
 		t.Fatal(err)
 	}
 	f.driver.shutdownRefused.Store(true)
@@ -111,7 +111,7 @@ func TestARestartOntoAPlacementWhoseStopFailedIsStalled(t *testing.T) {
 	f.driver.cannotMountInPlace = true
 	f.driver.shutdownRefused.Store(true)
 	f.driver.killRefused.Store(true)
-	_, err := f.runtime.CreateSandbox(context.Background(), machineCreate("sbx_9"))
+	_, err := f.runtime.CreateSandbox(context.Background(), machineCreate("sbx_9"), false)
 	if err == nil || !strings.Contains(err.Error(), "restart sandbox sbx_9's machine") {
 		t.Fatalf("CreateSandbox = %v, want the restart's stop failure", err)
 	}

@@ -744,7 +744,7 @@ func (r *MachineSandboxRuntime) readSandbox(ctx context.Context, sandboxID strin
 // with, places a new bootstrap in the same machine and restarts it, keeping
 // its disk (rebuildInPlace). A create that finds the machine as it is settles
 // it and starts it when asked, as a container's does.
-func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, error) {
+func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest, member bool) (*Sandbox, error) {
 	sandboxID := ""
 	if req != nil {
 		sandboxID = strings.TrimSpace(req.SandboxId)
@@ -794,14 +794,14 @@ func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerap
 			return err == nil
 		},
 		body: func(ctx context.Context) (*Sandbox, error) {
-			return withSourcePull(ctx, func(ctx context.Context) (*Sandbox, error) { return r.createAccepted(ctx, sandboxID, req) })
+			return withSourcePull(ctx, func(ctx context.Context) (*Sandbox, error) { return r.createAccepted(ctx, sandboxID, req, member) })
 		},
 	})
 }
 
 // createAccepted is a create from the point it was accepted, run on the
 // agent's own context with the sandbox's power lock held.
-func (r *MachineSandboxRuntime) createAccepted(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest) (result *Sandbox, resultErr error) {
+func (r *MachineSandboxRuntime) createAccepted(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, member bool) (result *Sandbox, resultErr error) {
 	// Before anything reads the machine by its name (GetSandbox, below).
 	if err := r.settleCutShortCreate(ctx, sandboxID); err != nil {
 		return nil, err
@@ -852,7 +852,7 @@ func (r *MachineSandboxRuntime) createAccepted(ctx context.Context, sandboxID st
 	// once on the project layer recorded so far, and once more when settling
 	// reads a different one from the sandbox's primary source.
 	for builds := 0; ; builds++ {
-		sb, rebuild, err := r.buildMachine(ctx, sandboxID, req, existing)
+		sb, rebuild, err := r.buildMachine(ctx, sandboxID, req, existing, member)
 		if err != nil || !rebuild {
 			return sb, err
 		}
@@ -971,7 +971,7 @@ func (r *MachineSandboxRuntime) awaitRestrictedSnapshot(ctx context.Context, san
 // bootstrap, the same disk, and a restart if it ran (rebuildInPlace). It
 // reports a rebuild when the project layer settling read is not the one the
 // bootstrap was made with.
-func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, existing *Sandbox) (_ *Sandbox, _ bool, resultErr error) {
+func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, existing *Sandbox, member bool) (_ *Sandbox, _ bool, resultErr error) {
 	normalizeSandboxConfig(r.paths, &req.Config)
 	project, err := r.readProjectLayerRecord(sandboxID)
 	if err != nil {
@@ -1003,7 +1003,7 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 	// cached warm image may start is made stopped, as its first start
 	// replaces its root.
 	startsNew := existing == nil && req.Config.Start.Or(true)
-	warm := r.warmIntent(ctx, req)
+	warm := r.warmIntent(req, member)
 	madeRunning := startsNew && !r.cachedWarmOptIn(ctx, warm)
 	// A machine made running is booting from its create until its start
 	// takes it over, as a start's is from before engine.Start ("Running is

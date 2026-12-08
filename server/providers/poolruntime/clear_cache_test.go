@@ -33,7 +33,7 @@ func newClearCacheRuntimeProvider(t *testing.T, scopes ...string) *testRuntimePr
 func TestPoolProviderClearCacheStopsRunningSandboxesThroughTheAgent(t *testing.T) {
 	runtimeProvider := newClearCacheRuntimeProvider(t, poolagentserver.ScopePoolCacheClear)
 	for _, id := range []string{"sandbox-2", "sandbox-1"} {
-		if _, err := runtimeProvider.runtime.CreateSandbox(context.Background(), &workerapimodel.PoolSandboxCreateRequest{SandboxId: id}); err != nil {
+		if _, err := runtimeProvider.runtime.CreateSandbox(context.Background(), &workerapimodel.PoolSandboxCreateRequest{SandboxId: id}, false); err != nil {
 			t.Fatal(err)
 		}
 	}

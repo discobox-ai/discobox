@@ -49,7 +49,7 @@ func newOriginRoute(t *testing.T) *originRoute {
 	for _, id := range []string{"sandbox-1", "sandbox-2"} {
 		if _, err := runtime.CreateSandbox(t.Context(), &workerapimodel.PoolSandboxCreateRequest{
 			SandboxId: id,
-		}); err != nil {
+		}, false); err != nil {
 			t.Fatalf("create %s: %v", id, err)
 		}
 	}

@@ -86,7 +86,7 @@ func TestARunningBuildReportsItsBoxAndProgressAndAFailureKeepsItsLogs(t *testing
 	r := f.runtime
 	req := machineSnapshotCreate("sbx_1")
 	key := machineSnapshotKey(t, f, req)
-	if _, err := r.CreateSandbox(ctx, req); err != nil {
+	if _, err := r.CreateSandbox(ctx, req, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -175,7 +175,7 @@ func TestATimedOutBuildKeepsItsLogs(t *testing.T) {
 	r := f.runtime
 	req := machineSnapshotCreate("sbx_1")
 	key := machineSnapshotKey(t, f, req)
-	if _, err := r.CreateSandbox(ctx, req); err != nil {
+	if _, err := r.CreateSandbox(ctx, req, false); err != nil {
 		t.Fatal(err)
 	}
 	awaitSnapshotProgress(t, r)
@@ -200,7 +200,7 @@ func TestABuildAnAdminOpenedIsNotCommitted(t *testing.T) {
 	r := f.runtime
 	req := machineSnapshotCreate("sbx_1")
 	key := machineSnapshotKey(t, f, req)
-	if _, err := r.CreateSandbox(ctx, req); err != nil {
+	if _, err := r.CreateSandbox(ctx, req, false); err != nil {
 		t.Fatal(err)
 	}
 	awaitSnapshotProgress(t, r)
@@ -237,7 +237,7 @@ func TestABuildAnAdminOpenedIsNotCommitted(t *testing.T) {
 	f.agents.mu.Lock()
 	f.agents.snapshotRun = ""
 	f.agents.mu.Unlock()
-	if _, err := r.CreateSandbox(ctx, machineSnapshotCreate("sbx_2")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineSnapshotCreate("sbx_2"), false); err != nil {
 		t.Fatal(err)
 	}
 	waitForSnapshotBuilds(t, r)
@@ -330,7 +330,7 @@ func TestABuildAnAdminOpenedThatFailsRecordsNothing(t *testing.T) {
 	r := f.runtime
 	req := machineSnapshotCreate("sbx_1")
 	key := machineSnapshotKey(t, f, req)
-	if _, err := r.CreateSandbox(ctx, req); err != nil {
+	if _, err := r.CreateSandbox(ctx, req, false); err != nil {
 		t.Fatal(err)
 	}
 	awaitSnapshotProgress(t, r)
