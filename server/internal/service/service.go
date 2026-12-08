@@ -199,7 +199,7 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 	sandboxService.SetReleaseBundles(assetService)
 	poolControlPlane.SetPoolBoxes(assetService)
 	assetService.OnReleaseMoved(func(ctx context.Context) {
-		reconcileEveryPool(ctx, store, poolControlPlane, "a release bundle moved")
+		reconcileEveryPool(ctx, store, poolControlPlane.SchedulePoolReconciliation, "a release bundle moved")
 		if err := sandboxService.UpgradeReleaseSandboxes(ctx); err != nil {
 			slog.WarnContext(ctx, "a release bundle moved but the sandbox upgrade sweep failed", "error", err)
 		}
@@ -291,8 +291,11 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 	// Every pool reconciles once in this run, so a restart with no release
 	// move settles its pools without waiting for the drift scan, and the
-	// upgrade watch has a reconcile from this run to go on.
-	reconcileEveryPool(ctx, s.store, s.poolControlPlane, "the server started")
+	// upgrade watch has a reconcile from this run to go on. The mark is
+	// eligible at once even for a pool backing off from a failure the last
+	// run recorded, so health has this run's error for it within seconds
+	// (ADR 26-12-08-903).
+	reconcileEveryPool(ctx, s.store, s.poolControlPlane.SchedulePoolStartupPass, "the server started")
 	s.assets.Start(ctx)
 	s.StartPinningUndelivered(ctx)
 	if err := s.EnsureExistingSandboxProviderInstances(ctx); err != nil {
@@ -379,11 +382,13 @@ func (s *Service) PoolsUpgrading(ctx context.Context) services.PoolUpgrades {
 // Assets is the asset API's service, which only a pool reaches.
 func (s *Service) Assets() *assets.Service { return s.assets }
 
-// reconcileEveryPool marks every pool for a reconcile, which provisions a
-// pool's box again in place when its bundles moved (ADR 26-10-24-953 §5).
+// reconcileEveryPool marks every pool for a reconcile with mark, which
+// provisions a pool's box again in place when its bundles moved (ADR
+// 26-10-24-953 §5). A server start marks so as to cut a failure backoff; a
+// moved bundle marks as drift, which does not (ADR 26-12-08-903 §3).
 // why says what asked for it, in the warnings when a pool is not marked; the
 // drift scan marks it later in any case.
-func reconcileEveryPool(ctx context.Context, store *store.Store, pools *pools.ControlPlane, why string) {
+func reconcileEveryPool(ctx context.Context, store *store.Store, mark func(ctx context.Context, projectID, poolID string) error, why string) {
 	projects, err := store.ListProjects(ctx)
 	if err != nil {
 		slog.WarnContext(ctx, why+" but pools were not reconciled", "error", err)
@@ -396,7 +401,7 @@ func reconcileEveryPool(ctx context.Context, store *store.Store, pools *pools.Co
 			continue
 		}
 		for _, pool := range listed {
-			if err := pools.SchedulePoolReconciliation(ctx, pool.ProjectID, pool.ID); err != nil {
+			if err := mark(ctx, pool.ProjectID, pool.ID); err != nil {
 				slog.WarnContext(ctx, why+" but a pool was not reconciled", "poolId", pool.ID, "error", err)
 			}
 		}

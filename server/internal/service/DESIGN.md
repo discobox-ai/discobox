@@ -118,6 +118,9 @@ reconcilers the service needs. `NewApp` then applies the setters, calls
    variable. Then it starts the engine, whose reconciles resolve
    providers, and marks every pool for a reconcile, so each settles once in
    this run whether or not the release moved; the upgrade watch goes on it.
+   The mark (`SchedulePoolStartupPass`) cuts a failure backoff carried over
+   from the last run, keeping the failure count (ADR 26-12-08-903); the
+   release-move mark of every pool stays drift.
 4. Starts the pool bootstrap-token cleanup owned by `pools.ControlPlane`, and
    the asset service (`assets.Service.Start`): its hourly removal by
    reference, and resolving the release's bundle references.

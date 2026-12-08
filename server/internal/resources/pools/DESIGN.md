@@ -168,7 +168,9 @@ flowchart LR
   (`PoolBox`, through `PoolBoxes`, the assets service), agent token minting,
   the schedulable-pool
   placement gate, drift marks (`SchedulePoolReconciliation`, via
-  `MarkDirtyDrift`, so it never shortens a failure backoff), intent
+  `MarkDirtyDrift`, so it never shortens a failure backoff), the server
+  start's mark (`SchedulePoolStartupPass`, via `MarkDirty`: once a run it
+  cuts a backoff the last run left, keeping `attempts`; ADR 26-12-08-903), intent
   (`SubmitPoolDelete`, and `SchedulePoolRepair`: generation bump + mark, so
   schedulers can tell a pending retry from a settled failure;
   `MarkPoolTx`, a mark in the caller's transaction for a write that changes
@@ -268,7 +270,12 @@ held-back upgrade from a stuck one. A box whose last handover's new agent
 never took over is no drain: discovm returns `sandbox.ErrPoolTakeOverStalled`
 under `ErrPoolConfigApply`, a recorded failure that replaces nothing. At startup, after `BeginPoolHealthChecks`, it
 fixes the pools to wait on: every present pool already registered, each
-pending until a pass reads it. Startup then marks every pool for a reconcile.
+pending until a pass reads it. Startup then marks every pool for a reconcile,
+eligible at once even when its row is backing off from a failure the last run
+recorded, so a failing pool's error reaches health within seconds. Only that
+one pass: it keeps `attempts`, so a pool that fails it again waits its full
+backoff (up to `reconcile.DefaultBackoffMax`), which the drift scan does not
+cut.
 A watched pool is upgraded once `ReconciledAt` is at or after its
 `HealthCheckStartedAt`, with no `ErrorMessage` and its generation observed;
 its provider did not keep the previous box in that pass; and its agent has
