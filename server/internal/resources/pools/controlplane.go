@@ -170,6 +170,25 @@ func (s *ControlPlane) SchedulePoolReconciliation(ctx context.Context, projectID
 	return s.engine.MarkDirtyDrift(ctx, PoolResourceType, PoolDirtyID(projectID, poolID))
 }
 
+// SchedulePoolStartupPass marks the pool for its first reconcile of this
+// server run, eligible now even when the pool is backing off from a failure
+// the last run recorded (ADR 26-12-08-903 §1).
+//
+// A server start is not new intent, but neither is it an observer reacting to
+// a failing pool: it comes once per run, so it cannot become the retry loop
+// SchedulePoolReconciliation guards against, and without it a pool that was
+// failing when the server stopped waits out the old backoff before this run
+// has any evidence of it to report. It keeps the failure count and moves no
+// generation, so a pass that fails again backs off from where it had got to
+// (§2). The attempt pacing a never-registered pool records on its own row is
+// not the engine's backoff and still holds.
+func (s *ControlPlane) SchedulePoolStartupPass(ctx context.Context, projectID, poolID string) error {
+	if s.engine == nil {
+		return errors.New("reconcile engine is required")
+	}
+	return s.engine.MarkDirty(ctx, PoolResourceType, PoolDirtyID(projectID, poolID))
+}
+
 // MarkPoolTx marks the pool dirty with intent, in the caller's transaction:
 // a write that changes what the pool should be (its own settings, or its
 // provider instance's credential or endpoint). Unlike
