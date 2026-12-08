@@ -119,4 +119,4 @@ tool github.com/ogen-go/ogen/cmd/ogen
 // of it (elazarl/goproxy#805 covers only the MITM half of the first).
 replace github.com/elazarl/goproxy => github.com/discobox-ai/goproxy v0.0.0-20261206022955-f2a9558190a7
 
-replace github.com/discobox-ai/vm => github.com/tensorgrove/discobox-ai-vm v0.0.0-20261208030930-0869f2a074bc
+replace github.com/discobox-ai/vm => github.com/tensorgrove/discobox-ai-vm v0.0.0-20261208035526-a3a0cca3e7a0
