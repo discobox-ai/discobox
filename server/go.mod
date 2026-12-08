@@ -471,4 +471,4 @@ replace github.com/elazarl/goproxy => github.com/discobox-ai/goproxy v0.0.0-2026
 
 replace github.com/charmbracelet/ultraviolet => github.com/discobox-ai/ultraviolet v0.0.0-20260926043624-eff2d8acf8a4
 
-replace github.com/discobox-ai/vm => github.com/tensorgrove/discobox-ai-vm v0.0.0-20261208063847-aa176b119ee8
+replace github.com/discobox-ai/vm => github.com/tensorgrove/discobox-ai-vm v0.0.0-20261208092604-4f7a75f0cb57
