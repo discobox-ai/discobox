@@ -67,7 +67,7 @@
   Desktop forwards `host.docker.internal` to the host's `127.0.0.1`, and the
   pool proxy refuses only destinations that resolve to loopback, so a Docker
   Desktop pool's sandbox reaches the host's loopback ports through it
-  (`hostGatewayURL` relies on the same forwarding). The pprof listener's first
+  (a Docker provider's `controlPlaneUrl` through `host.docker.internal`, which `controlPlaneURLUsesHostGateway` maps, relies on the same forwarding). The pprof listener's first
   draft trusted loopback alone, which handed a sandbox the server's command
   line, every goroutine's stack, and profiles and traces long enough to stall
   it.

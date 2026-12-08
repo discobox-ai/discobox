@@ -216,6 +216,14 @@
   `Engine.RemovePoolRuntime`, never a bare `ContainerRemove`: an older pool's
   legacy volume is *named*, which `RemoveVolumes` leaves, and the console and
   network go with it (#32, missed on both paths).
+- Do not bind a host path into a pool container for transport to the control
+  plane; it goes over the control-plane channel. A pool container binds from
+  the host only its state trees, the Docker socket it drives, the
+  `docker.socket` mask and the operator's `hostMounts` (ADR 26-12-02-625 §2).
+  Why: the server socket's directory, bound so the agent could dial it, is in
+  the user's tmpfs runtime directory; after a WSL restart Docker Desktop's
+  helper recreated the missing bind source as an empty root-owned directory,
+  and the CLI could no longer take its launch lock there (#1544).
 - Do not mount a named volume into the pool container. No daemon runs in it: the
   agent drives the hosting daemon through the bound socket, and pool state
   belongs in a `layout` tree, where `RemovePool` and the reapers can find it.
