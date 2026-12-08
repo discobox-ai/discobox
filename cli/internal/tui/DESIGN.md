@@ -1273,12 +1273,16 @@ somebody who already knows there are pools, as `discobox admin pool get` is.
 - **pool snapshots** lists every pool of the configured server, oldest first:
   its summary as the command prints it (`2 held, 1 building, 0 failed`), then a
   block per held snapshot, build (`building` once it has the lock, `queued`
-  before that) and failed plan. Each block gives the short key, when, the
+  before that) and failed plan, then, on a machine pool that reports them, a
+  block per held, building and failed repository warm image (`warm` and its
+  short key; the remote and commit, target and account, and the plan
+  snapshot it was built over). Each block gives the short key, when, the
   detail, the plan, and a failed build's error in full. A pool whose agent did
   not report its snapshots says "not reported", which is not "none".
 - **started from** (targeted, any state) says whether the box started from a
-  snapshot, and which one (short key, and its plan when its pool still lists
-  it), or from the base. An agent that never said reads "not reported", never
+  warm image (short key and commit, and its remote, target, account and plan
+  snapshot when its pool still lists it), a snapshot (short key, and its plan
+  when its pool still lists it), or the base. An agent that never said reads "not reported", never
   the base. The box's pool's snapshots follow, so the card shows the next box
   of a plan waiting on a build, or starting from it.
 - **One reader.** `DataSource.PoolSnapshots` and `StartedFrom` return the text,
