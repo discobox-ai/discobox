@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"github.com/discobox-ai/discobox/pkg/layout"
 	"math/big"
 	"net"
 	"net/netip"
@@ -529,4 +530,18 @@ func (b *CertificateBundle) ConstrainedMITMCA(hosts []string) (*x509.Certificate
 		return nil, fmt.Errorf("restate the MITM CA for %v: %w", hosts, err)
 	}
 	return x509.ParseCertificate(der)
+}
+
+// clientActive checks disposable warm-build identities even after TLS has
+// authenticated the certificate. The pool retires the identity by removing
+// its certificate before removing its egress policy.
+func (b *CertificateBundle) clientActive(id string) bool {
+	if !layout.IsWarmBuildID(id) {
+		return true
+	}
+	if filepath.Base(id) != id || strings.ContainsAny(id, "/\\") {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(b.Dir, "clients", id, "client.crt"))
+	return err == nil
 }

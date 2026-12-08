@@ -507,3 +507,6 @@ func (m HostMapping) HostRoot() string {
 	}
 	return m.hostRoot
 }
+
+// IsWarmBuildID identifies a build with a disposable proxy identity.
+func IsWarmBuildID(id string) bool { return strings.HasPrefix(id, SnapshotIDPrefix+"warm-") }

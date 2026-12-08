@@ -14665,6 +14665,52 @@ func (o OptPoolTotalUsage) Or(d PoolTotalUsage) PoolTotalUsage {
 	return d
 }
 
+// NewOptPoolWarmSnapshots returns new OptPoolWarmSnapshots with value set to v.
+func NewOptPoolWarmSnapshots(v PoolWarmSnapshots) OptPoolWarmSnapshots {
+	return OptPoolWarmSnapshots{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPoolWarmSnapshots is optional PoolWarmSnapshots.
+type OptPoolWarmSnapshots struct {
+	Value PoolWarmSnapshots
+	Set   bool
+}
+
+// IsSet returns true if OptPoolWarmSnapshots was set.
+func (o OptPoolWarmSnapshots) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPoolWarmSnapshots) Reset() {
+	var v PoolWarmSnapshots
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPoolWarmSnapshots) SetTo(v PoolWarmSnapshots) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPoolWarmSnapshots) Get() (v PoolWarmSnapshots, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPoolWarmSnapshots) Or(d PoolWarmSnapshots) PoolWarmSnapshots {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptProjectSandboxUpgradePolicy returns new OptProjectSandboxUpgradePolicy with value set to v.
 func NewOptProjectSandboxUpgradePolicy(v ProjectSandboxUpgradePolicy) OptProjectSandboxUpgradePolicy {
 	return OptProjectSandboxUpgradePolicy{
@@ -21987,6 +22033,10 @@ type PoolSandboxStartedFrom struct {
 	// Why it was not made from its plan's snapshot, when from is base and the sandbox's own egress
 	// restricts it. Absent otherwise.
 	Reason OptString `json:"reason"`
+	// The key of the warm image, when from is warm.
+	Warm OptString `json:"warm"`
+	// The repository commit warmed in the image, when from is warm.
+	Commit OptString `json:"commit"`
 }
 
 // GetFrom returns the value of From.
@@ -22004,6 +22054,16 @@ func (s *PoolSandboxStartedFrom) GetReason() OptString {
 	return s.Reason
 }
 
+// GetWarm returns the value of Warm.
+func (s *PoolSandboxStartedFrom) GetWarm() OptString {
+	return s.Warm
+}
+
+// GetCommit returns the value of Commit.
+func (s *PoolSandboxStartedFrom) GetCommit() OptString {
+	return s.Commit
+}
+
 // SetFrom sets the value of From.
 func (s *PoolSandboxStartedFrom) SetFrom(val PoolSandboxStartedFromFrom) {
 	s.From = val
@@ -22019,9 +22079,20 @@ func (s *PoolSandboxStartedFrom) SetReason(val OptString) {
 	s.Reason = val
 }
 
+// SetWarm sets the value of Warm.
+func (s *PoolSandboxStartedFrom) SetWarm(val OptString) {
+	s.Warm = val
+}
+
+// SetCommit sets the value of Commit.
+func (s *PoolSandboxStartedFrom) SetCommit(val OptString) {
+	s.Commit = val
+}
+
 type PoolSandboxStartedFromFrom string
 
 const (
+	PoolSandboxStartedFromFromWarm     PoolSandboxStartedFromFrom = "warm"
 	PoolSandboxStartedFromFromSnapshot PoolSandboxStartedFromFrom = "snapshot"
 	PoolSandboxStartedFromFromBase     PoolSandboxStartedFromFrom = "base"
 )
@@ -22029,6 +22100,7 @@ const (
 // AllValues returns all PoolSandboxStartedFromFrom values.
 func (PoolSandboxStartedFromFrom) AllValues() []PoolSandboxStartedFromFrom {
 	return []PoolSandboxStartedFromFrom{
+		PoolSandboxStartedFromFromWarm,
 		PoolSandboxStartedFromFromSnapshot,
 		PoolSandboxStartedFromFromBase,
 	}
@@ -22037,6 +22109,8 @@ func (PoolSandboxStartedFromFrom) AllValues() []PoolSandboxStartedFromFrom {
 // MarshalText implements encoding.TextMarshaler.
 func (s PoolSandboxStartedFromFrom) MarshalText() ([]byte, error) {
 	switch s {
+	case PoolSandboxStartedFromFromWarm:
+		return []byte(s), nil
 	case PoolSandboxStartedFromFromSnapshot:
 		return []byte(s), nil
 	case PoolSandboxStartedFromFromBase:
@@ -22049,6 +22123,9 @@ func (s PoolSandboxStartedFromFrom) MarshalText() ([]byte, error) {
 // UnmarshalText implements encoding.TextUnmarshaler.
 func (s *PoolSandboxStartedFromFrom) UnmarshalText(data []byte) error {
 	switch PoolSandboxStartedFromFrom(data) {
+	case PoolSandboxStartedFromFromWarm:
+		*s = PoolSandboxStartedFromFromWarm
+		return nil
 	case PoolSandboxStartedFromFromSnapshot:
 		*s = PoolSandboxStartedFromFromSnapshot
 		return nil
@@ -22632,6 +22709,7 @@ type PoolSnapshots struct {
 	// The plans whose last build failed recently. A new box of such a plan provisions from scratch, and
 	// no build of it is asked for until retryAfter.
 	Failed          []PoolSnapshotFailure `json:"failed"`
+	Warm            OptPoolWarmSnapshots  `json:"warm"`
 	AdditionalProps PoolSnapshotsAdditional
 }
 
@@ -22648,6 +22726,11 @@ func (s *PoolSnapshots) GetBuilding() []PoolSnapshotBuild {
 // GetFailed returns the value of Failed.
 func (s *PoolSnapshots) GetFailed() []PoolSnapshotFailure {
 	return s.Failed
+}
+
+// GetWarm returns the value of Warm.
+func (s *PoolSnapshots) GetWarm() OptPoolWarmSnapshots {
+	return s.Warm
 }
 
 // GetAdditionalProps returns the value of AdditionalProps.
@@ -22668,6 +22751,11 @@ func (s *PoolSnapshots) SetBuilding(val []PoolSnapshotBuild) {
 // SetFailed sets the value of Failed.
 func (s *PoolSnapshots) SetFailed(val []PoolSnapshotFailure) {
 	s.Failed = val
+}
+
+// SetWarm sets the value of Warm.
+func (s *PoolSnapshots) SetWarm(val OptPoolWarmSnapshots) {
+	s.Warm = val
 }
 
 // SetAdditionalProps sets the value of AdditionalProps.
@@ -23150,6 +23238,345 @@ func (s *PoolTotalUsage) SetAdditionalProps(val PoolTotalUsageAdditional) {
 type PoolTotalUsageAdditional map[string]jx.Raw
 
 func (s *PoolTotalUsageAdditional) init() PoolTotalUsageAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
+
+// Ref: #/components/schemas/PoolWarmSnapshot
+type PoolWarmSnapshot struct {
+	Key string `json:"key"`
+	// Key of the plan snapshot used for the build.
+	Snapshot string `json:"snapshot"`
+	Remote   string `json:"remote"`
+	Target   string `json:"target"`
+	// Name of the account whose caches the build warmed.
+	Account         string    `json:"account"`
+	Commit          string    `json:"commit"`
+	BuiltAt         time.Time `json:"builtAt"`
+	LastUsedAt      time.Time `json:"lastUsedAt"`
+	Boxes           int64     `json:"boxes"`
+	AdditionalProps PoolWarmSnapshotAdditional
+}
+
+// GetKey returns the value of Key.
+func (s *PoolWarmSnapshot) GetKey() string {
+	return s.Key
+}
+
+// GetSnapshot returns the value of Snapshot.
+func (s *PoolWarmSnapshot) GetSnapshot() string {
+	return s.Snapshot
+}
+
+// GetRemote returns the value of Remote.
+func (s *PoolWarmSnapshot) GetRemote() string {
+	return s.Remote
+}
+
+// GetTarget returns the value of Target.
+func (s *PoolWarmSnapshot) GetTarget() string {
+	return s.Target
+}
+
+// GetAccount returns the value of Account.
+func (s *PoolWarmSnapshot) GetAccount() string {
+	return s.Account
+}
+
+// GetCommit returns the value of Commit.
+func (s *PoolWarmSnapshot) GetCommit() string {
+	return s.Commit
+}
+
+// GetBuiltAt returns the value of BuiltAt.
+func (s *PoolWarmSnapshot) GetBuiltAt() time.Time {
+	return s.BuiltAt
+}
+
+// GetLastUsedAt returns the value of LastUsedAt.
+func (s *PoolWarmSnapshot) GetLastUsedAt() time.Time {
+	return s.LastUsedAt
+}
+
+// GetBoxes returns the value of Boxes.
+func (s *PoolWarmSnapshot) GetBoxes() int64 {
+	return s.Boxes
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *PoolWarmSnapshot) GetAdditionalProps() PoolWarmSnapshotAdditional {
+	return s.AdditionalProps
+}
+
+// SetKey sets the value of Key.
+func (s *PoolWarmSnapshot) SetKey(val string) {
+	s.Key = val
+}
+
+// SetSnapshot sets the value of Snapshot.
+func (s *PoolWarmSnapshot) SetSnapshot(val string) {
+	s.Snapshot = val
+}
+
+// SetRemote sets the value of Remote.
+func (s *PoolWarmSnapshot) SetRemote(val string) {
+	s.Remote = val
+}
+
+// SetTarget sets the value of Target.
+func (s *PoolWarmSnapshot) SetTarget(val string) {
+	s.Target = val
+}
+
+// SetAccount sets the value of Account.
+func (s *PoolWarmSnapshot) SetAccount(val string) {
+	s.Account = val
+}
+
+// SetCommit sets the value of Commit.
+func (s *PoolWarmSnapshot) SetCommit(val string) {
+	s.Commit = val
+}
+
+// SetBuiltAt sets the value of BuiltAt.
+func (s *PoolWarmSnapshot) SetBuiltAt(val time.Time) {
+	s.BuiltAt = val
+}
+
+// SetLastUsedAt sets the value of LastUsedAt.
+func (s *PoolWarmSnapshot) SetLastUsedAt(val time.Time) {
+	s.LastUsedAt = val
+}
+
+// SetBoxes sets the value of Boxes.
+func (s *PoolWarmSnapshot) SetBoxes(val int64) {
+	s.Boxes = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *PoolWarmSnapshot) SetAdditionalProps(val PoolWarmSnapshotAdditional) {
+	s.AdditionalProps = val
+}
+
+type PoolWarmSnapshotAdditional map[string]jx.Raw
+
+func (s *PoolWarmSnapshotAdditional) init() PoolWarmSnapshotAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
+
+// Ref: #/components/schemas/PoolWarmSnapshotBuild
+type PoolWarmSnapshotBuild struct {
+	Key             string      `json:"key"`
+	Commit          string      `json:"commit"`
+	RequestedAt     time.Time   `json:"requestedAt"`
+	StartedAt       OptDateTime `json:"startedAt"`
+	AdditionalProps PoolWarmSnapshotBuildAdditional
+}
+
+// GetKey returns the value of Key.
+func (s *PoolWarmSnapshotBuild) GetKey() string {
+	return s.Key
+}
+
+// GetCommit returns the value of Commit.
+func (s *PoolWarmSnapshotBuild) GetCommit() string {
+	return s.Commit
+}
+
+// GetRequestedAt returns the value of RequestedAt.
+func (s *PoolWarmSnapshotBuild) GetRequestedAt() time.Time {
+	return s.RequestedAt
+}
+
+// GetStartedAt returns the value of StartedAt.
+func (s *PoolWarmSnapshotBuild) GetStartedAt() OptDateTime {
+	return s.StartedAt
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *PoolWarmSnapshotBuild) GetAdditionalProps() PoolWarmSnapshotBuildAdditional {
+	return s.AdditionalProps
+}
+
+// SetKey sets the value of Key.
+func (s *PoolWarmSnapshotBuild) SetKey(val string) {
+	s.Key = val
+}
+
+// SetCommit sets the value of Commit.
+func (s *PoolWarmSnapshotBuild) SetCommit(val string) {
+	s.Commit = val
+}
+
+// SetRequestedAt sets the value of RequestedAt.
+func (s *PoolWarmSnapshotBuild) SetRequestedAt(val time.Time) {
+	s.RequestedAt = val
+}
+
+// SetStartedAt sets the value of StartedAt.
+func (s *PoolWarmSnapshotBuild) SetStartedAt(val OptDateTime) {
+	s.StartedAt = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *PoolWarmSnapshotBuild) SetAdditionalProps(val PoolWarmSnapshotBuildAdditional) {
+	s.AdditionalProps = val
+}
+
+type PoolWarmSnapshotBuildAdditional map[string]jx.Raw
+
+func (s *PoolWarmSnapshotBuildAdditional) init() PoolWarmSnapshotBuildAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
+
+// Ref: #/components/schemas/PoolWarmSnapshotFailure
+type PoolWarmSnapshotFailure struct {
+	Key        string    `json:"key"`
+	Commit     string    `json:"commit"`
+	FailedAt   time.Time `json:"failedAt"`
+	RetryAfter time.Time `json:"retryAfter"`
+	// Bounded build error, which can end with output from the warm script.
+	Error           string `json:"error"`
+	AdditionalProps PoolWarmSnapshotFailureAdditional
+}
+
+// GetKey returns the value of Key.
+func (s *PoolWarmSnapshotFailure) GetKey() string {
+	return s.Key
+}
+
+// GetCommit returns the value of Commit.
+func (s *PoolWarmSnapshotFailure) GetCommit() string {
+	return s.Commit
+}
+
+// GetFailedAt returns the value of FailedAt.
+func (s *PoolWarmSnapshotFailure) GetFailedAt() time.Time {
+	return s.FailedAt
+}
+
+// GetRetryAfter returns the value of RetryAfter.
+func (s *PoolWarmSnapshotFailure) GetRetryAfter() time.Time {
+	return s.RetryAfter
+}
+
+// GetError returns the value of Error.
+func (s *PoolWarmSnapshotFailure) GetError() string {
+	return s.Error
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *PoolWarmSnapshotFailure) GetAdditionalProps() PoolWarmSnapshotFailureAdditional {
+	return s.AdditionalProps
+}
+
+// SetKey sets the value of Key.
+func (s *PoolWarmSnapshotFailure) SetKey(val string) {
+	s.Key = val
+}
+
+// SetCommit sets the value of Commit.
+func (s *PoolWarmSnapshotFailure) SetCommit(val string) {
+	s.Commit = val
+}
+
+// SetFailedAt sets the value of FailedAt.
+func (s *PoolWarmSnapshotFailure) SetFailedAt(val time.Time) {
+	s.FailedAt = val
+}
+
+// SetRetryAfter sets the value of RetryAfter.
+func (s *PoolWarmSnapshotFailure) SetRetryAfter(val time.Time) {
+	s.RetryAfter = val
+}
+
+// SetError sets the value of Error.
+func (s *PoolWarmSnapshotFailure) SetError(val string) {
+	s.Error = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *PoolWarmSnapshotFailure) SetAdditionalProps(val PoolWarmSnapshotFailureAdditional) {
+	s.AdditionalProps = val
+}
+
+type PoolWarmSnapshotFailureAdditional map[string]jx.Raw
+
+func (s *PoolWarmSnapshotFailureAdditional) init() PoolWarmSnapshotFailureAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
+
+// Repository warm images held, building, and recently failed on this machine pool.
+// Ref: #/components/schemas/PoolWarmSnapshots
+type PoolWarmSnapshots struct {
+	Held            []PoolWarmSnapshot        `json:"held"`
+	Building        []PoolWarmSnapshotBuild   `json:"building"`
+	Failed          []PoolWarmSnapshotFailure `json:"failed"`
+	AdditionalProps PoolWarmSnapshotsAdditional
+}
+
+// GetHeld returns the value of Held.
+func (s *PoolWarmSnapshots) GetHeld() []PoolWarmSnapshot {
+	return s.Held
+}
+
+// GetBuilding returns the value of Building.
+func (s *PoolWarmSnapshots) GetBuilding() []PoolWarmSnapshotBuild {
+	return s.Building
+}
+
+// GetFailed returns the value of Failed.
+func (s *PoolWarmSnapshots) GetFailed() []PoolWarmSnapshotFailure {
+	return s.Failed
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *PoolWarmSnapshots) GetAdditionalProps() PoolWarmSnapshotsAdditional {
+	return s.AdditionalProps
+}
+
+// SetHeld sets the value of Held.
+func (s *PoolWarmSnapshots) SetHeld(val []PoolWarmSnapshot) {
+	s.Held = val
+}
+
+// SetBuilding sets the value of Building.
+func (s *PoolWarmSnapshots) SetBuilding(val []PoolWarmSnapshotBuild) {
+	s.Building = val
+}
+
+// SetFailed sets the value of Failed.
+func (s *PoolWarmSnapshots) SetFailed(val []PoolWarmSnapshotFailure) {
+	s.Failed = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *PoolWarmSnapshots) SetAdditionalProps(val PoolWarmSnapshotsAdditional) {
+	s.AdditionalProps = val
+}
+
+type PoolWarmSnapshotsAdditional map[string]jx.Raw
+
+func (s *PoolWarmSnapshotsAdditional) init() PoolWarmSnapshotsAdditional {
 	m := *s
 	if m == nil {
 		m = map[string]jx.Raw{}
@@ -33927,8 +34354,8 @@ func (*SandboxSourceResetStatus) getSandboxSourceResetRes()  {}
 func (*SandboxSourceResetStatus) postSandboxSourceResetRes() {}
 
 // What the sandbox's current container or machine was made from, as its pool
-// recorded when it made it: one of the pool's snapshots, named by the key its
-// pool's resources.snapshots.held lists it under, or the sandbox base image,
+// recorded when it made it: a repository warm image, one of the pool's plan
+// snapshots, or the sandbox base image,
 // provisioned from scratch. A restart keeps it; a box made again reports what
 // the new one was made from. Absent while the pool has not said, as for a box
 // made before pools recorded it. It is never what the box says about itself.
@@ -33942,6 +34369,10 @@ type SandboxStartedFrom struct {
 	// features were then provisioned in place under that restriction and may have failed.
 	// Absent for every other sandbox.
 	Reason OptString `json:"reason"`
+	// The key of the warm image, when from is warm.
+	Warm OptString `json:"warm"`
+	// The repository commit warmed in the image, when from is warm.
+	Commit OptString `json:"commit"`
 }
 
 // GetFrom returns the value of From.
@@ -33959,6 +34390,16 @@ func (s *SandboxStartedFrom) GetReason() OptString {
 	return s.Reason
 }
 
+// GetWarm returns the value of Warm.
+func (s *SandboxStartedFrom) GetWarm() OptString {
+	return s.Warm
+}
+
+// GetCommit returns the value of Commit.
+func (s *SandboxStartedFrom) GetCommit() OptString {
+	return s.Commit
+}
+
 // SetFrom sets the value of From.
 func (s *SandboxStartedFrom) SetFrom(val SandboxStartedFromFrom) {
 	s.From = val
@@ -33974,9 +34415,20 @@ func (s *SandboxStartedFrom) SetReason(val OptString) {
 	s.Reason = val
 }
 
+// SetWarm sets the value of Warm.
+func (s *SandboxStartedFrom) SetWarm(val OptString) {
+	s.Warm = val
+}
+
+// SetCommit sets the value of Commit.
+func (s *SandboxStartedFrom) SetCommit(val OptString) {
+	s.Commit = val
+}
+
 type SandboxStartedFromFrom string
 
 const (
+	SandboxStartedFromFromWarm     SandboxStartedFromFrom = "warm"
 	SandboxStartedFromFromSnapshot SandboxStartedFromFrom = "snapshot"
 	SandboxStartedFromFromBase     SandboxStartedFromFrom = "base"
 )
@@ -33984,6 +34436,7 @@ const (
 // AllValues returns all SandboxStartedFromFrom values.
 func (SandboxStartedFromFrom) AllValues() []SandboxStartedFromFrom {
 	return []SandboxStartedFromFrom{
+		SandboxStartedFromFromWarm,
 		SandboxStartedFromFromSnapshot,
 		SandboxStartedFromFromBase,
 	}
@@ -33992,6 +34445,8 @@ func (SandboxStartedFromFrom) AllValues() []SandboxStartedFromFrom {
 // MarshalText implements encoding.TextMarshaler.
 func (s SandboxStartedFromFrom) MarshalText() ([]byte, error) {
 	switch s {
+	case SandboxStartedFromFromWarm:
+		return []byte(s), nil
 	case SandboxStartedFromFromSnapshot:
 		return []byte(s), nil
 	case SandboxStartedFromFromBase:
@@ -34004,6 +34459,9 @@ func (s SandboxStartedFromFrom) MarshalText() ([]byte, error) {
 // UnmarshalText implements encoding.TextUnmarshaler.
 func (s *SandboxStartedFromFrom) UnmarshalText(data []byte) error {
 	switch SandboxStartedFromFrom(data) {
+	case SandboxStartedFromFromWarm:
+		*s = SandboxStartedFromFromWarm
+		return nil
 	case SandboxStartedFromFromSnapshot:
 		*s = SandboxStartedFromFromSnapshot
 		return nil

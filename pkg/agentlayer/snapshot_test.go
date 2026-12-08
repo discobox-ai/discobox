@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+	"github.com/discobox-ai/discobox/pkg/sandboxuser"
 )
 
 // A snapshot plan is anonymous: one naming a credentials endpoint, secrets
@@ -24,6 +25,7 @@ func TestASnapshotPlanIsRefusedAnythingOfASandbox(t *testing.T) {
 		"a credentials endpoint": func(p *SnapshotPlan) { p.Pool.Credentials = "discobox-pool-proxy:17090" },
 		"a builder endpoint":     func(p *SnapshotPlan) { p.Pool.BuildKit = "https://discobox-pool-proxy:17081" },
 		"secrets":                func(p *SnapshotPlan) { p.RuntimeConfig.SecretEnv = map[string]string{"TOKEN": "sentinel"} },
+		"raw secrets":            func(p *SnapshotPlan) { p.RuntimeConfig.RawSecrets = map[string]string{"TOKEN": "env"} },
 		"sources":                func(p *SnapshotPlan) { p.RuntimeConfig.Sources = []sandboxconfig.RuntimeSource{{Slug: "x"}} },
 		"no proxy material":      func(p *SnapshotPlan) { p.RuntimeConfig.Proxy = nil },
 		"no identity":            func(p *SnapshotPlan) { p.ID = "" },
@@ -33,6 +35,43 @@ func TestASnapshotPlanIsRefusedAnythingOfASandbox(t *testing.T) {
 		if err := plan.Validate(); err == nil || !strings.Contains(err.Error(), "snapshot plan") {
 			t.Errorf("%s: %v, want refused", name, err)
 		}
+	}
+}
+
+func TestSnapshotWarmPlanRequiresAccountAndPinnedSource(t *testing.T) {
+	plan := SnapshotPlan{
+		ID: "snap_test", ProjectID: "proj_1", PoolID: "pool_1",
+		Pool:          sandboxconfig.PoolEndpoints{Proxy: "discobox-pool-proxy:17080"},
+		RuntimeConfig: sandboxconfig.RuntimeConfig{Revision: 1, Proxy: &sandboxconfig.RuntimeProxy{}},
+		Warm: &WarmSnapshotPlan{
+			Account: sandboxuser.User{
+				Name: "builder", UID: sandboxuser.ID(1000), GID: sandboxuser.ID(1000), HomeDirectory: "/home/builder",
+			},
+			Target: "/workspace/widget", Commit: strings.Repeat("a", 40), OriginToken: "build-token",
+		},
+	}
+	if err := plan.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*WarmSnapshotPlan)
+	}{
+		{name: "no account id", change: func(w *WarmSnapshotPlan) { w.Account.UID = nil }},
+		{name: "moving ref", change: func(w *WarmSnapshotPlan) { w.Commit = "refs/heads/main" }},
+		{name: "no fetch token", change: func(w *WarmSnapshotPlan) { w.OriginToken = "" }},
+		{name: "unclean path", change: func(w *WarmSnapshotPlan) { w.Target = "/workspace/widget/.." }},
+		{name: "overlapping home", change: func(w *WarmSnapshotPlan) { w.Account.HomeDirectory = "/workspace" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			warm := *plan.Warm
+			tc.change(&warm)
+			invalid := plan
+			invalid.Warm = &warm
+			if err := invalid.Validate(); err == nil {
+				t.Error("invalid warm plan passed validation")
+			}
+		})
 	}
 }
 

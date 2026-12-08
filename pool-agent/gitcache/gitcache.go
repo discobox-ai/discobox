@@ -14,6 +14,8 @@
 //     tags as a project member last delivered them. They keep a remote's
 //     history after its last sandbox is gone, and are what a client fetches
 //     before it fetches the remote.
+//   - refs/cache/HEAD — the remote's default tip from a project member's
+//     delivery or an anonymous pull.
 //
 // Everything else is unreachable, and Sweep prunes it.
 package gitcache
@@ -40,6 +42,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
 	"github.com/discobox-ai/discobox/pkg/gitbackend"
+	"github.com/discobox-ai/discobox/pkg/sourcecache"
 	"github.com/discobox-ai/discobox/pool-agent/childproc"
 )
 
@@ -49,6 +52,9 @@ const (
 	RemoteRefPrefix = "refs/cache/"
 	remoteHeads     = RemoteRefPrefix + "heads/"
 	remoteTags      = RemoteRefPrefix + "tags/"
+	// The default tip is a peer of heads/, so a branch such as HEAD/tools
+	// can still be recorded independently of the default tip.
+	remoteHead = RemoteRefPrefix + "HEAD"
 
 	// namespacesDir, inside a cache, holds one file per namespace, named for
 	// it and holding its sandbox's id. It is the index Sweep reads: listing a
@@ -91,6 +97,8 @@ type Store struct {
 	// (lockForSweep), each with when it was first left, which SweepIfDue
 	// retries until each is swept: guarded by mu.
 	skipped map[string]time.Time
+	warmMu  sync.RWMutex
+	warm    map[string]warmPin
 }
 
 // cacheLocks are what one cache is held by, in process: only one pool agent
@@ -658,7 +666,8 @@ func remoteView(ctx context.Context, path, namespace string) (RemoteView, error)
 	// Tags too: a delivery from a checkout with no remote-tracking branch
 	// still says which tags there are, and a later push never carries one.
 	out, err := git(ctx, path, nil, nil, "for-each-ref", "--format=%(objectname) %(refname)",
-		namespaceRef(namespace, "refs/remotes/origin/"), namespaceRef(namespace, "refs/tags/"))
+		namespaceRef(namespace, "refs/remotes/origin/"), namespaceRef(namespace, "refs/tags/"),
+		namespaceRef(namespace, sourcecache.DefaultHeadRef))
 	if err != nil {
 		return "", fmt.Errorf("read the remote's branches and tags in git cache namespace %s: %w", namespace, err)
 	}
@@ -764,11 +773,12 @@ func isUsage(err error) bool {
 func recordRemote(ctx context.Context, path, namespace string) error {
 	prefix := "refs/namespaces/" + namespace + "/"
 	out, err := git(ctx, path, nil, nil, "for-each-ref", "--format=%(objectname) %(refname)",
-		prefix+"refs/remotes/origin/", prefix+"refs/tags/")
+		prefix+"refs/remotes/origin/", prefix+"refs/tags/", prefix+sourcecache.DefaultHeadRef)
 	if err != nil {
 		return fmt.Errorf("read delivered remote refs: %w", err)
 	}
 	heads := map[string]string{}
+	var head string
 	var updates bytes.Buffer
 	for _, line := range strings.Split(out, "\n") {
 		object, ref, ok := strings.Cut(line, " ")
@@ -776,7 +786,11 @@ func recordRemote(ctx context.Context, path, namespace string) error {
 			continue
 		}
 		ref = strings.TrimPrefix(ref, prefix)
-		if branch, ok := strings.CutPrefix(ref, "refs/remotes/origin/"); ok && branch != "HEAD" {
+		if ref == sourcecache.DefaultHeadRef {
+			head = object
+		} else if ref == "refs/remotes/origin/HEAD" {
+			continue
+		} else if branch, ok := strings.CutPrefix(ref, "refs/remotes/origin/"); ok {
 			heads[remoteHeads+branch] = object
 		} else if tag, ok := strings.CutPrefix(ref, "refs/tags/"); ok {
 			fmt.Fprintf(&updates, "update %s%s %s\n", remoteTags, tag, object)
@@ -805,6 +819,11 @@ func recordRemote(ctx context.Context, path, namespace string) error {
 		for ref, object := range heads {
 			fmt.Fprintf(&updates, "update %s %s\n", ref, object)
 		}
+	}
+	if head != "" {
+		fmt.Fprintf(&updates, "update %s %s\n", remoteHead, head)
+	} else if len(heads) > 0 {
+		fmt.Fprintf(&updates, "delete %s\n", remoteHead)
 	}
 	if updates.Len() == 0 {
 		return nil
@@ -969,6 +988,11 @@ func packImported(ctx context.Context, path, objects string, tips []byte) error 
 // git runs git in dir — a cache, or nowhere — in the environment every git
 // beside a backend runs in, and returns what it printed.
 func git(ctx context.Context, dir string, stdin []byte, env []string, args ...string) (string, error) {
+	out, err := gitOutput(ctx, dir, stdin, env, args...)
+	return strings.TrimSpace(string(out)), err
+}
+
+func gitOutput(ctx context.Context, dir string, stdin []byte, env []string, args ...string) ([]byte, error) {
 	//nolint:gosec // The executable is fixed; refs and object ids are validated, paths are this pool's own.
 	cmd := exec.CommandContext(ctx, "git", args...)
 	stopGently(cmd)
@@ -982,7 +1006,7 @@ func git(ctx context.Context, dir string, stdin []byte, env []string, args ...st
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := childproc.Run(cmd); err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
 	}
-	return strings.TrimSpace(stdout.String()), nil
+	return stdout.Bytes(), nil
 }

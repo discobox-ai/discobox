@@ -1720,7 +1720,7 @@ func TestMachineRuntimeFencesASandboxAtTheEdge(t *testing.T) {
 	if opts := r.createOptions("sbx-1", MachineSize{}); len(opts.Networks) != 0 || opts.Bare || opts.Egress != fence {
 		t.Fatalf("an edge sandbox's create = %+v, want no network, nothing stripped and the pool's fence", opts)
 	}
-	inst, _, _, err := r.ensureInstance(ctx, "sbx_edge", nil, false)
+	inst, _, _, err := r.ensureInstance(ctx, "sbx_edge", nil, false, "")
 	if err != nil {
 		t.Fatalf("ensure a machine at the edge: %v", err)
 	}
@@ -1730,7 +1730,7 @@ func TestMachineRuntimeFencesASandboxAtTheEdge(t *testing.T) {
 	if _, err := driver.Create(ctx, machine.InstanceSpec{Name: "sbx-dns", Egress: &machine.Egress{Allow: fence.Allow}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := r.ensureInstance(ctx, "sbx_dns", nil, false); err == nil || !strings.Contains(err.Error(), "not fenced") {
+	if _, _, _, err := r.ensureInstance(ctx, "sbx_dns", nil, false, ""); err == nil || !strings.Contains(err.Error(), "not fenced") {
 		t.Fatalf("ensure a machine made with DNS open = %v, want it refused", err)
 	}
 }
@@ -2052,6 +2052,9 @@ func (m *agentMachine) bootAgent(ctx context.Context) error {
 // and bootstrap are placed, and fails where they are not.
 func (m *agentMachine) agentCheck() string {
 	check := `root="$DISCO_VM_GUEST_ROOT"; test -x "$root` + agentlayer.AgentPath + `" && test -f "$root/etc/discobox/sandbox.json" && cat "$root/etc/discobox/sandbox.json"`
+	if m.driver.agents.warmedBroken {
+		check = `if test -e "$DISCO_VM_GUEST_ROOT/warmed"; then exit 0; fi; ` + check
+	}
 	if m.driver.agents.sealedNeverAnswers() {
 		// An agent that never comes up in a box made from a snapshot: it
 		// starts, and nothing answers.
@@ -2082,8 +2085,13 @@ func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machi
 		m.driver.record(m.inst.Name, "apply in an init gap")
 		return nil, fmt.Errorf("nsenter: reassociate to namespaces failed: No such process: %w", machine.ErrGuestNotRunning)
 	}
-	if slices.Equal(req.Argv, snapshotCommand) {
-		return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"sh", "-c", m.driver.agents.snapshotScript()}})
+	warm := slices.Equal(req.Argv, []string{agentlayer.AgentPath, agentlayer.SnapshotCommand, "--warm"})
+	if warm || slices.Equal(req.Argv, snapshotCommand) {
+		script := m.driver.agents.snapshotScript()
+		if warm {
+			script += ` && case "$plan" in *'"warm"'*) touch "$root/warmed";; *) exit 17;; esac`
+		}
+		return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"sh", "-c", script}})
 	}
 	if slices.Equal(req.Argv, provisioner.SystemdCheck) {
 		// A fake guest's command runs on the host, whose systemd is not the
@@ -2314,7 +2322,7 @@ type fakeMachineAgents struct {
 	// snapshotFails makes the snapshot command fail, saying why on stderr;
 	// sealedBroken makes an agent never come up in a box made from a
 	// snapshot.
-	snapshotFails, sealedBroken bool
+	snapshotFails, sealedBroken, warmedBroken bool
 	// unnamed has every agent name no layer on /healthz, as one older than
 	// agentlayer.Health's layer does.
 	unnamed bool
@@ -2771,21 +2779,21 @@ func TestMachineCreateFencesTheMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	inst, _, _, err := r.ensureInstance(ctx, "sbx_fenced", nil, false)
+	inst, _, _, err := r.ensureInstance(ctx, "sbx_fenced", nil, false, "")
 	if err != nil {
 		t.Fatalf("ensure a fenced machine: %v", err)
 	}
 	if got := driver.fences[inst.Name]; got == nil || len(got.Allow) != 0 {
 		t.Fatalf("the machine was made with fence %+v, want one that reaches nothing beyond its network", got)
 	}
-	if _, _, _, err := r.ensureInstance(ctx, "sbx_fenced", nil, false); err != nil {
+	if _, _, _, err := r.ensureInstance(ctx, "sbx_fenced", nil, false, ""); err != nil {
 		t.Fatalf("find the fenced machine again: %v", err)
 	}
 
 	if _, err := e.Create(ctx, engine.CreateOptions{Name: "sbx-open"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, _, err := r.ensureInstance(ctx, "sbx_open", nil, false); err == nil || !strings.Contains(err.Error(), "not fenced") {
+	if _, _, _, err := r.ensureInstance(ctx, "sbx_open", nil, false, ""); err == nil || !strings.Contains(err.Error(), "not fenced") {
 		t.Fatalf("ensure a machine made without the fence = %v, want it refused", err)
 	}
 }

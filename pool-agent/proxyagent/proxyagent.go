@@ -755,7 +755,11 @@ func EnsureSandboxMaterial(root layout.Root, projectID, poolID, sandboxID string
 	if err != nil {
 		return nil, err
 	}
-	material, err := proxy.EnsureClientCertificate(bundle, sandboxID, PoolProxyURL, "", clientCertValidity, clientCertRenewBefore)
+	validity, renewBefore := clientCertValidity, clientCertRenewBefore
+	if layout.IsWarmBuildID(sandboxID) {
+		validity, renewBefore = time.Hour, 0
+	}
+	material, err := proxy.EnsureClientCertificate(bundle, sandboxID, PoolProxyURL, "", validity, renewBefore)
 	if err != nil {
 		return nil, fmt.Errorf("ensure sandbox proxy certificate: %w", err)
 	}

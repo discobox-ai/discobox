@@ -68,6 +68,27 @@ func TestWritePoolShowsItsSnapshots(t *testing.T) {
 	}
 }
 
+func TestWritePoolShowsWarmImages(t *testing.T) {
+	const report = `{"held":[],"building":[],"failed":[],"warm":{` +
+		`"held":[{"key":"warm-key","snapshot":"plan-key","commit":"aabb","remote":"example.org/widget","target":"/workspace/widget","account":"builder","builtAt":"2026-08-27T11:00:00Z","lastUsedAt":"2026-08-27T11:10:00Z","boxes":3}],` +
+		`"building":[{"key":"other-key","commit":"ccdd","requestedAt":"2026-08-27T11:30:00Z"}],` +
+		`"failed":[{"key":"failed-key","commit":"eeff","failedAt":"2026-08-27T11:20:00Z","retryAfter":"2026-08-27T12:20:00Z","error":"script exited with status 2"}]}}`
+	app := &App{output: "table"}
+	cmd := &cobra.Command{}
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	if err := app.writePool(cmd, poolWithSnapshots(report)); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"warm images 1 held, 1 building, 1 failed", "warm warm-key", "snapshot plan-key",
+		"example.org/widget at aabb, /workspace/widget as builder, 3 boxes", "warm other-key", "commit ccdd",
+		"warm failed-key", "script exited with status 2"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("pool output lacks %q:\n%s", want, &out)
+		}
+	}
+}
+
 // A pool whose agent did not report its snapshots says so, which is not the
 // same as a pool that holds none.
 func TestWritePoolTellsNoSnapshotsFromNotReported(t *testing.T) {
@@ -95,9 +116,10 @@ func TestWriteSandboxShowsWhatItStartedFrom(t *testing.T) {
 	for name, tc := range map[string]struct {
 		startedFrom, want string
 	}{
-		"a snapshot": {`,"startedFrom":{"from":"snapshot","snapshot":"3f2a91c0e4d1aaaaaaaa"}`, "snapshot 3f2a91c0e4d1"},
-		"the base":   {`,"startedFrom":{"from":"base"}`, "base"},
-		"unknown":    {"", "-"},
+		"a snapshot":   {`,"startedFrom":{"from":"snapshot","snapshot":"3f2a91c0e4d1aaaaaaaa"}`, "snapshot 3f2a91c0e4d1"},
+		"the base":     {`,"startedFrom":{"from":"base"}`, "base"},
+		"a warm image": {`,"startedFrom":{"from":"warm","warm":"warm-key","commit":"abcd"}`, "warm warm-key at abcd"},
+		"unknown":      {"", "-"},
 	} {
 		raw := strings.Replace(sandboxRuntime("sandbox-1", "one", ""), `"observedGeneration":1`, `"observedGeneration":1`+tc.startedFrom, 1)
 		var sandbox apimodel.Sandbox

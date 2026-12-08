@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"sync"
 	"time"
 
@@ -83,6 +84,10 @@ func (s *sandboxService) PoolCreateSandbox(ctx context.Context, req *workerapimo
 	var pull sync.WaitGroup
 	pull.Add(1)
 	go func() { defer pull.Done(); deliveries, pullErr = s.pullSources(ctx, &converted) }()
+	claims, _ := SignedTokenClaimsFromContext(ctx)
+	if slices.Contains(claims.Scopes, sourcecache.WarmCreateScope) {
+		ctx = sandboxruntime.WithWarmCreate(ctx)
+	}
 	sb, err := s.runtime.CreateSandbox(ctx, &converted)
 	pull.Wait()
 	if err == nil {

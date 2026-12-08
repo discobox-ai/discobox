@@ -40,6 +40,7 @@ import (
 // stops it and commits it.
 func runSnapshot(args []string) int {
 	flags := flag.NewFlagSet("discobox-sandbox-agent snapshot", flag.ContinueOnError)
+	warm := flags.Bool("warm", false, "run the warm imaging pass")
 	if err := flags.Parse(args); err != nil || flags.NArg() != 0 {
 		return 2
 	}
@@ -50,9 +51,12 @@ func runSnapshot(args []string) int {
 		fmt.Fprintln(os.Stderr, "discobox-sandbox-agent snapshot:", err)
 		return 1
 	case entered != nil:
+		if *warm {
+			entered.Args = append(entered.Args, "--warm")
+		}
 		return runEntered(entered)
 	}
-	if err := takeSnapshot(ctx, os.Stdin); err != nil {
+	if err := takeSnapshot(ctx, os.Stdin, *warm); err != nil {
 		fmt.Fprintln(os.Stderr, "discobox-sandbox-agent snapshot:", err)
 		return 1
 	}
@@ -134,7 +138,7 @@ func runEntered(cmd *exec.Cmd) int {
 const snapshotPlanLimit = 1 << 20
 
 // takeSnapshot provisions the box from the plan on planInput.
-func takeSnapshot(ctx context.Context, planInput io.Reader) error {
+func takeSnapshot(ctx context.Context, planInput io.Reader, warm bool) error {
 	data, err := io.ReadAll(io.LimitReader(planInput, snapshotPlanLimit+1))
 	if err != nil {
 		return fmt.Errorf("read the snapshot plan: %w", err)
@@ -145,6 +149,9 @@ func takeSnapshot(ctx context.Context, planInput io.Reader) error {
 	plan, err := agentlayer.ParseSnapshotPlan(data)
 	if err != nil {
 		return err
+	}
+	if (plan.Warm != nil) != warm {
+		return errors.New("snapshot command and plan disagree about warm imaging")
 	}
 	// The plan's proxy material is laid under SnapshotDir: never onto the
 	// disk the snapshot keeps.
@@ -201,6 +208,11 @@ func takeSnapshot(ctx context.Context, planInput io.Reader) error {
 	// `discobox-provision wait` reads it, and none failed.
 	if err := requireProvisioned(provisionspec.StatusPath); err != nil {
 		return err
+	}
+	if plan.Warm != nil {
+		if err := warmSnapshot(ctx, plan); err != nil {
+			return err
+		}
 	}
 	if err := cleanMachine(ctx, filepath.Join(layout.ProxyDir, "mitm-ca.crt")); err != nil {
 		return err

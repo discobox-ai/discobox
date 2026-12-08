@@ -788,6 +788,8 @@ func (r *SandboxReconciler) createOptionsFromSandbox(ctx context.Context, sb *mo
 		},
 	}
 	opts.Delivery = sandboxDelivery(sb)
+	opts.WarmSource = sb.CreatedBySandboxID == nil && sb.CreatedByUserID != ""
+
 	opts.PoolID = sb.PoolID
 	opts.Platform = sb.Platform
 	opts.Name = sb.Name

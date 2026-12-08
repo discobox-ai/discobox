@@ -354,6 +354,9 @@ func (h *httpProxy) setupHandlers() {
 			req = proxyCtx.Req
 		}
 		client := h.clientIdentity(req)
+		if !h.certs.clientActive(client.ID) {
+			return h.rejectConnect, host
+		}
 		flt := h.policy()
 		if proxyCtx != nil {
 			proxyCtx.UserData = &connectTunnel{authority: host}
@@ -401,6 +404,9 @@ func (h *httpProxy) setupHandlers() {
 
 	h.proxy.OnRequest().DoFunc(func(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Request, *http.Response) {
 		client := h.clientIdentity(req)
+		if !h.certs.clientActive(client.ID) {
+			return req, goproxy.NewResponse(req, goproxy.ContentTypeText, http.StatusForbidden, "proxy client identity is no longer active")
+		}
 		traceCtx, span := proxyTracer().Start(req.Context(), "proxy.http.request", trace.WithSpanKind(trace.SpanKindServer),
 			trace.WithAttributes(append(clientAttrs(client),
 				attribute.String("http.request.method", req.Method),

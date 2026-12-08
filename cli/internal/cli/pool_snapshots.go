@@ -34,10 +34,15 @@ func poolSnapshotsSummary(pool apimodel.Pool) (string, *apimodel.PoolSnapshots) 
 	if !ok {
 		return "not reported", nil
 	}
-	if len(snapshots.Held)+len(snapshots.Building)+len(snapshots.Failed) == 0 {
+	warm, reportsWarm := snapshots.Warm.Get()
+	if len(snapshots.Held)+len(snapshots.Building)+len(snapshots.Failed)+len(warm.Held)+len(warm.Building)+len(warm.Failed) == 0 {
 		return "none", &snapshots
 	}
-	return fmt.Sprintf("%d held, %d building, %d failed", len(snapshots.Held), len(snapshots.Building), len(snapshots.Failed)), &snapshots
+	summary := fmt.Sprintf("%d held, %d building, %d failed", len(snapshots.Held), len(snapshots.Building), len(snapshots.Failed))
+	if reportsWarm {
+		summary += fmt.Sprintf(" · warm images %d held, %d building, %d failed", len(warm.Held), len(warm.Building), len(warm.Failed))
+	}
+	return summary, &snapshots
 }
 
 // snapshotRow is one snapshot, build or failed plan as a person reads it:
@@ -82,6 +87,30 @@ func poolSnapshotRows(snapshots apimodel.PoolSnapshots, now time.Time) []snapsho
 		rows = append(rows, snapshotRow{key: shortSnapshotKey(failed.Key), state: "failed", when: "failed " + formatRelativeTime(now, failed.FailedAt),
 			plan: formatSnapshotPlan(plan, failed.Plan.Set), detail: "retry after " + formatRelativeTime(now, failed.RetryAfter),
 			reason: reason, hasReason: hasReason})
+	}
+	if warm, ok := snapshots.Warm.Get(); ok {
+		for _, held := range warm.Held {
+			rows = append(rows, snapshotRow{
+				key: "warm " + shortSnapshotKey(held.Key), state: "held", when: "built " + formatRelativeTime(now, held.BuiltAt),
+				plan: "snapshot " + shortSnapshotKey(held.Snapshot),
+				detail: fmt.Sprintf("%s at %s, %s as %s, %s, last used %s", held.Remote, shortSnapshotKey(held.Commit),
+					held.Target, held.Account, pluralCount(held.Boxes, "box", "boxes"), formatRelativeTime(now, held.LastUsedAt)),
+			})
+		}
+		for _, build := range warm.Building {
+			state, when := "queued", "asked "+formatRelativeTime(now, build.RequestedAt)
+			if started, ok := build.StartedAt.Get(); ok {
+				state, when = "building", "started "+formatRelativeTime(now, started)
+			}
+			rows = append(rows, snapshotRow{key: "warm " + shortSnapshotKey(build.Key), state: state, when: when, detail: "commit " + shortSnapshotKey(build.Commit)})
+		}
+		for _, failed := range warm.Failed {
+			rows = append(rows, snapshotRow{
+				key: "warm " + shortSnapshotKey(failed.Key), state: "failed", when: "failed " + formatRelativeTime(now, failed.FailedAt),
+				detail: "commit " + shortSnapshotKey(failed.Commit) + ", retry after " + formatRelativeTime(now, failed.RetryAfter),
+				reason: failed.Error, hasReason: true,
+			})
+		}
 	}
 	return rows
 }
@@ -145,6 +174,8 @@ func formatSandboxStartedFrom(sandbox apimodel.Sandbox) string {
 	switch {
 	case !ok:
 		return "-"
+	case from.From == "warm":
+		return "warm " + shortSnapshotKey(from.Warm.Or("")) + " at " + shortSnapshotKey(from.Commit.Or(""))
 	case from.From == "snapshot":
 		return "snapshot " + shortSnapshotKey(from.Snapshot.Or(""))
 	default:

@@ -2344,3 +2344,49 @@ func TestHTTPProxyAnswersADeniedConnectWithTheReason(t *testing.T) {
 		t.Fatalf("CONNECT response = %d %q, want 403 saying the host is denied", resp.StatusCode, body)
 	}
 }
+
+func TestRetiredWarmBuildCertificateCannotUseTheProxy(t *testing.T) {
+	ctx := t.Context()
+	const id = "snapshot_warm-test"
+	dir := t.TempDir()
+	prepared, err := PrepareCertificates(PrepareOptions{Dir: filepath.Join(dir, "certs"), ServerHosts: []string{"127.0.0.1"}, ClientIDs: []string{id}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := NewServer(ctx, Config{ListenAddress: "127.0.0.1:0", AllowLoopbackDestinations: true, CertDir: prepared.Bundle.Dir, DatabaseDSN: filepath.Join(dir, "audit.db")}, prepared.Bundle, stubResolver{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- server.ListenAndServe() }()
+	t.Cleanup(closeProxyServer(t, server, done))
+	client := mtlsHTTPClient(t, waitForAddr(t, server).String(), prepared.Clients[id])
+	origin := newOrigin(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	defer origin.Close()
+	resp, err := client.Get(origin.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("active build: HTTP %d", resp.StatusCode)
+	}
+	if err := os.Remove(prepared.Clients[id].ClientCertPath); err != nil {
+		t.Fatal(err)
+	}
+	resp, err = client.Get(origin.URL)
+	if err == nil {
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("retired build on open connection: HTTP %d", resp.StatusCode)
+		}
+	}
+	client.CloseIdleConnections()
+	resp, err = client.Get(origin.URL)
+	if err == nil {
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("retired build used a new proxy connection: HTTP %d", resp.StatusCode)
+		}
+	}
+}

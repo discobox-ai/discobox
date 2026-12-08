@@ -232,8 +232,11 @@ func TestTheRecordOfARemoteFollowsWhatWasLastDelivered(t *testing.T) {
 	path := use(t, s, "github.com/acme/widget")
 	w := newWork(t)
 	tip := w.commit("a")
-	if out, err := w.push(s, path, "sbx-one", "widget", "", tip+":refs/heads/main", tip+":refs/remotes/origin/main", tip+":refs/remotes/origin/release", tip+":refs/remotes/origin/HEAD"); err != nil {
+	if out, err := w.push(s, path, "sbx-one", "widget", "", tip+":refs/heads/main", tip+":refs/remotes/origin/main", tip+":refs/remotes/origin/release", tip+":refs/discobox/default-head"); err != nil {
 		t.Fatalf("push: %v\n%s", err, out)
+	}
+	if got := resolve(t.Context(), path, remoteHead); got != tip {
+		t.Fatalf("recorded remote HEAD = %q, want %s", got, tip)
 	}
 	if out, err := w.push(s, path, "sbx-two", "widget", "", tip+":refs/heads/main", tip+":refs/remotes/origin/main", tip+":refs/remotes/origin/release/1.0"); err != nil {
 		t.Fatalf("a delivery after the remote renamed a branch beneath itself: %v\n%s", err, out)

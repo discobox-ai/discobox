@@ -678,7 +678,7 @@ func (p *Provider) createOnPool(ctx context.Context, ref sandbox.SandboxRef, sta
 	for {
 		// One lease per attempt: the call it is made for consumes it.
 		lease, err := p.awaitPoolAgentClient(waitCtx, pool, budget, func(ctx context.Context, pool *model.Pool) (*transport.HTTPClientLease, error) {
-			return p.acquireCreateClient(ctx, pool, ref)
+			return p.acquireCreateClient(ctx, pool, ref, opts.WarmSource)
 		})
 		if err != nil {
 			if lost != nil && ctx.Err() == nil && errors.Is(context.Cause(waitCtx), errPoolWaitExpired) {
@@ -1670,14 +1670,19 @@ func (p *Provider) RefreshSource(ctx context.Context, ref sandbox.SandboxRef, re
 
 // acquireCreateClient proves compatibility on a stream that cannot reconnect
 // underneath the create. The bootstrap path deliberately uses ordinary leases.
-func (p *Provider) acquireCreateClient(ctx context.Context, pool *model.Pool, ref sandbox.SandboxRef) (*transport.HTTPClientLease, error) {
+func (p *Provider) acquireCreateClient(ctx context.Context, pool *model.Pool, ref sandbox.SandboxRef, warm bool) (*transport.HTTPClientLease, error) {
 	lease, err := p.runtimeProvider.AcquirePoolAgentClient(ctx, pool)
 	if err != nil {
 		return nil, err
 	}
 	token, err := lease.AuthorizationToken(ctx)
-	if err == nil && token == "" {
-		token, err = p.manager.CreateAgentToken(ctx, poolagentauth.TokenClaims{ProjectID: pool.ProjectID, PoolID: pool.ID, SandboxID: ref.SandboxID, Scopes: []string{poolagentauth.ScopeSandboxWrite}})
+	if err == nil && (token == "" || warm) {
+		scopes := []string{poolagentauth.ScopeSandboxWrite}
+		if warm {
+			scopes = append(scopes, sourcecache.WarmCreateScope)
+			lease.AuthTokenProvider = nil
+		}
+		token, err = p.manager.CreateAgentToken(ctx, poolagentauth.TokenClaims{ProjectID: pool.ProjectID, PoolID: pool.ID, SandboxID: ref.SandboxID, Scopes: scopes})
 	}
 	if err != nil {
 		lease.Release()
@@ -1714,7 +1719,7 @@ func (p *Provider) CheckCreateCompatibility(ctx context.Context, ref sandbox.San
 	if err != nil {
 		return err
 	}
-	lease, err := p.acquireCreateClient(ctx, pool, ref)
+	lease, err := p.acquireCreateClient(ctx, pool, ref, false)
 	if err == nil {
 		lease.Release()
 		return nil

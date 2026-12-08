@@ -729,7 +729,7 @@ from is the runtime's — Docker events and container listings below, a
 hypervisor for a host-VM runtime — and nothing above the interface knows.
 
 A state observation may carry what the sandbox's current container or
-machine was made from (`startedFrom`: a snapshot by key, or the base), read
+machine was made from (`startedFrom`: a warm image by key and commit, a plan snapshot by key, or the base), read
 where the observation is ([Reporting](#reporting)). One that did not read it
 leaves it out, and the control plane keeps what it last heard.
 
@@ -2040,6 +2040,12 @@ results; failed pulls leave delivery to a client. A credential can be lent for
 one synchronous generated `sources/{slug}/pull` request, with no credential helper, SSH agent,
 redirect, persistence, or logging of the credential. Pulls share the cache's
 sweep hold with pushes, and use temporary refs distinct from every namespace.
+The cache records the remote's default tip at `refs/cache/HEAD` from a
+project member's delivery or a full anonymous fetch. A client delivers this
+tip separately from the remote's branches, as `refs/discobox/default-head`.
+Sandbox-principal pushes leave the shared default tip alone. A full pull
+with a project member's lent credential can also record the tip, allowing
+a later warm build to pin the cached commit without contacting the remote.
 Git normally hides an auth-challenged 403's headers. Curl's redacted,
 header-only trace is consumed through an anonymous pipe to classify that result;
 only a challenge bit survives, never trace text on disk or in errors.
@@ -2822,7 +2828,7 @@ The pool reports its snapshots read-only ([ADR 26-11-17-316](../docs/adr/26-11-1
   machine done record's `plan`, the failure record's. One written before it
   is reported by its key alone.
 - **What each box started from** rides its state observation as
-  `startedFrom`: a machine's from its record's `Snapshot`; a Docker
+  `startedFrom`: a machine's from its record's warm image or plan snapshot fields; a Docker
   container's from the `discobox.started_from` label set at its create
   (`base`, or `snapshot:<key>`), which every event and every sync reads off
   the container. A box made from the base though its own egress restricts it
@@ -2888,6 +2894,39 @@ provisions from scratch, and nothing below exists. `machinesnapshot.go`.
   placement included. `machine.json` records the snapshot a machine was made
   from (`snapshot`); the sandbox's tree marks that its agent has answered
   (`snapshot-proven`, written by the wait that sees the answer).
+
+### Repository warm images
+
+A commit-capable machine pool can build a second image from a published plan
+snapshot. The pool inspects the cached remote default tip for an executable
+`.discobox/warm` and reads the source declarations at the same commit.
+Repositories declaring additional sources use their plan snapshot path.
+The key covers the plan snapshot, normalized remote, checkout target and
+account. Requests without a complete account use the plan snapshot because
+the guest must resolve the missing account fields.
+
+The control plane marks project-member creates on their signed create
+stream. A machine awaiting delivery can be staged cold. Before its first
+boot the pool checks Git reachability in the delivered namespace and can
+replace the staged machine from a held warm image. The pending replacement
+is durable before the pool removes the staged machine. An image whose
+first boot fails is dropped and backed off independently of its plan
+snapshot. That start retries from the plan snapshot if available.
+
+Warm VM names carry a UTC build timestamp with a lowercase `z`, as VM
+names accept lowercase characters. Plan and warm builds share a queue. A warm build pins
+the cached commit in a build-specific fetch-only namespace and revokes
+access after cloning. The checkout is on tmpfs. After the script runs,
+the guest stops the build's processes and leaves its warmed cache paths
+on the root disk. The pool retires the build's scoped proxy certificate
+before it publishes the image. Commit preserves no attached volumes.
+
+Creates can keep using an authorized image while building a replacement.
+A moved tip is eligible for refresh after one hour, any tip after a day,
+and an image stops serving after seven days. The periodic sweep refreshes
+recently used records and reclaims abandoned machines and records.
+The resource report lists held, building and failed warm images, and
+sandbox observations name the warm key and commit in `startedFrom`.
 
 ## Sandbox DNS
 

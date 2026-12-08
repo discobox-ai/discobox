@@ -299,6 +299,12 @@ func (s *Server) Serve(tcp net.Listener) error {
 		ClientCAs:    s.certs.ClientCAPool,
 		ClientAuth:   tls.RequireAndVerifyClientCert,
 		MinVersion:   tls.VersionTLS12,
+		VerifyConnection: func(state tls.ConnectionState) error {
+			if len(state.PeerCertificates) == 0 || !s.certs.clientActive(state.PeerCertificates[0].Subject.CommonName) {
+				return errors.New("proxy client identity is no longer active")
+			}
+			return nil
+		},
 	})
 	s.connMu.Lock()
 	select {

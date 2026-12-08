@@ -224,6 +224,7 @@ type CreateOptions struct {
 	HarnessChangeID string
 
 	PullSources bool
+	WarmSource  bool
 	// SpecFingerprint is the digest of the sandbox's manifest — without the
 	// platform pin for a sandbox delivered its platform
 	// (SandboxManifest.DeliveredFingerprint). The

@@ -1124,6 +1124,8 @@ func sandboxStartedFrom(from *sandboxruntime.StartedFrom) *SandboxStartedFrom {
 	switch {
 	case from == nil:
 		return nil
+	case from.Warm != "":
+		return &SandboxStartedFrom{From: "warm", Warm: from.Warm, Commit: from.Commit}
 	case from.Snapshot == "":
 		return &SandboxStartedFrom{From: "base", Reason: from.Reason}
 	default:

@@ -1848,10 +1848,91 @@ components:
                     items:
                         $ref: '#/components/schemas/PoolSnapshotFailure'
                     type: array
+                warm:
+                    $ref: '#/components/schemas/PoolWarmSnapshots'
             required:
                 - held
                 - building
                 - failed
+            type: object
+        PoolWarmSnapshots:
+            additionalProperties: true
+            description: Repository warm images held, building, and recently failed on this machine pool.
+            properties:
+                held:
+                    items:
+                        $ref: '#/components/schemas/PoolWarmSnapshot'
+                    type: array
+                building:
+                    items:
+                        $ref: '#/components/schemas/PoolWarmSnapshotBuild'
+                    type: array
+                failed:
+                    items:
+                        $ref: '#/components/schemas/PoolWarmSnapshotFailure'
+                    type: array
+            required: [held, building, failed]
+            type: object
+        PoolWarmSnapshot:
+            additionalProperties: true
+            properties:
+                key:
+                    type: string
+                snapshot:
+                    description: Key of the plan snapshot used for the build.
+                    type: string
+                remote:
+                    type: string
+                target:
+                    type: string
+                account:
+                    description: Name of the account whose caches the build warmed.
+                    type: string
+                commit:
+                    type: string
+                builtAt:
+                    format: date-time
+                    type: string
+                lastUsedAt:
+                    format: date-time
+                    type: string
+                boxes:
+                    format: int64
+                    type: integer
+            required: [key, snapshot, remote, target, account, commit, builtAt, lastUsedAt, boxes]
+            type: object
+        PoolWarmSnapshotBuild:
+            additionalProperties: true
+            properties:
+                key:
+                    type: string
+                commit:
+                    type: string
+                requestedAt:
+                    format: date-time
+                    type: string
+                startedAt:
+                    format: date-time
+                    type: string
+            required: [key, commit, requestedAt]
+            type: object
+        PoolWarmSnapshotFailure:
+            additionalProperties: true
+            properties:
+                key:
+                    type: string
+                commit:
+                    type: string
+                failedAt:
+                    format: date-time
+                    type: string
+                retryAfter:
+                    format: date-time
+                    type: string
+                error:
+                    description: Bounded build error, which can end with output from the warm script.
+                    type: string
+            required: [key, commit, failedAt, retryAfter, error]
             type: object
         PoolSnapshotPlan:
             additionalProperties: true
@@ -6005,14 +6086,15 @@ components:
             additionalProperties: false
             description: |-
                 What the sandbox's current container or machine was made from, as its pool
-                recorded when it made it: one of the pool's snapshots, named by the key its
-                pool's resources.snapshots.held lists it under, or the sandbox base image,
+                recorded when it made it: a repository warm image, one of the pool's plan
+                snapshots, or the sandbox base image,
                 provisioned from scratch. A restart keeps it; a box made again reports what
                 the new one was made from. Absent while the pool has not said, as for a box
                 made before pools recorded it. It is never what the box says about itself.
             properties:
                 from:
                     enum:
+                        - warm
                         - snapshot
                         - base
                     type: string
@@ -6025,6 +6107,12 @@ components:
                         sandbox's own egress restricts it, so its features were to come from one. Its
                         features were then provisioned in place under that restriction and may have failed.
                         Absent for every other sandbox.
+                    type: string
+                warm:
+                    description: The key of the warm image, when from is warm.
+                    type: string
+                commit:
+                    description: The repository commit warmed in the image, when from is warm.
                     type: string
             required:
                 - from
@@ -8175,6 +8263,7 @@ components:
             properties:
                 from:
                     enum:
+                        - warm
                         - snapshot
                         - base
                     type: string
@@ -8183,6 +8272,12 @@ components:
                     type: string
                 reason:
                     description: Why it was not made from its plan's snapshot, when from is base and the sandbox's own egress restricts it. Absent otherwise.
+                    type: string
+                warm:
+                    description: The key of the warm image, when from is warm.
+                    type: string
+                commit:
+                    description: The repository commit warmed in the image, when from is warm.
                     type: string
             required:
                 - from
