@@ -222,7 +222,11 @@ flowchart LR
   (`loading_pool_image`), and a sandbox finds it there.
   The provider calls the reconciler's `begin` callback before replacing a runtime,
   which records `registering` and closes placement even if old heartbeats still
-  report ready. There is no background image reconciler or staging condition.
+  report ready. A pass whose box moved nothing because its last handover still
+  drains (`sandbox.ErrPoolSlotDraining`) reopens it (`reopenUnmoved`): the
+  agent that was serving still serves, so a registered pool left `registering`,
+  by this pass or one stopped mid-move, is put back to the state its agent's
+  reports give it (`deriveServingState`, the settle's own derivation). There is no background image reconciler or staging condition.
 
 ## Health is independent of runtime reconciliation
 
