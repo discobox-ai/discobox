@@ -6,8 +6,11 @@
   configure scripts and data migrations wrote into `configured_files` and
   `save_back` (Codex trust stanzas, `{{ .secrets.X }}` fields). That is why
   `legacyCodexTrust` holds suffixes no image ever shipped; never drop one.
-  One unrecognized template fails the whole migration (#553: only the v0.19
-  rc Claude Code seed was listed, so every v0.18 install refused to start).
+  An unrecognized template becomes literal text in the server's migration
+  (`UpgradeLegacyJSONLeniently`, ADR 26-12-08-708), so a missed shipped
+  template now breaks that harness's boxes quietly instead of every start
+  (#553: only the v0.19 rc Claude Code seed was listed, so every v0.18 install
+  refused to start).
   `testdata/shipped-templates.json` holds the images' templates, from the tags.
 
 - Anything added to `Definition` reaches the pool: the server converts a

@@ -343,8 +343,11 @@ Harness file upgrades convert only known shipped trust suffixes and exact legacy
 credential references, without executing templates (`migrateHarnessFileBindings`).
 The migration updates registered/configured files, save-back metadata and receipt
 baselines in one transaction, preserving modification times and credential
-bindings. Unknown executable content leaves the stored documents intact and
-fails migration explicitly.
+bindings. A file holding a template it cannot convert keeps its text verbatim
+as literal settings, which is how the model already reads it, and is logged once
+with where to rewrite it (`admin harness edit` for a saved file, its bundle and
+`admin harness refresh` for a bundle's); the migration and the server go
+on ([ADR 26-12-08-708](../../../docs/adr/26-12-08-708-a-harness-template-the-upgrade-cannot-convert-is-kept-and-logged-and-the-server-starts.md)).
 
 Literal settings and explicit credential references follow [ADR 26-10-30-457](../../../docs/adr/26-10-30-457-harness-settings-are-literal-and-credentials-use-json-bindings.md).
 
