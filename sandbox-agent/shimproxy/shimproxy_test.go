@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -291,7 +292,7 @@ const testKeepalivePause = 8 * time.Second
 // websocketAttach serves one websocket attach, with the test keepalive, of a shim
 // that runs shim once the attach is upgraded, and dials it. proxyErr has the
 // attach's result once it ends.
-func websocketAttach(t *testing.T, shim func(*net.UnixConn, *bufio.Reader)) (ws *websocket.Conn, proxyErr <-chan error) {
+func websocketAttach(t *testing.T, opts *websocket.DialOptions, shim func(*net.UnixConn, *bufio.Reader)) (ws *websocket.Conn, proxyErr <-chan error) {
 	t.Helper()
 	requireUnixHalfClose(t)
 	socketPath := filepath.Join(shorttmp.Dir(t), "shim.sock")
@@ -322,7 +323,7 @@ func websocketAttach(t *testing.T, shim func(*net.UnixConn, *bufio.Reader)) (ws 
 	}))
 	t.Cleanup(server.Close)
 
-	ws, response, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	ws, response, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(server.URL, "http"), opts)
 	if response != nil && response.Body != nil {
 		_ = response.Body.Close()
 	}
@@ -340,7 +341,7 @@ func websocketAttach(t *testing.T, shim func(*net.UnixConn, *bufio.Reader)) (ws 
 // end the attach because the ping went unanswered (#1408).
 func TestAttachWebSocketHoldsAPausedClient(t *testing.T) {
 	const outputSize = 8 << 20
-	ws, _ := websocketAttach(t, func(conn *net.UnixConn, _ *bufio.Reader) {
+	ws, _ := websocketAttach(t, nil, func(conn *net.UnixConn, _ *bufio.Reader) {
 		_, _ = conn.Write(bytes.Repeat([]byte("x"), outputSize))
 		_, _ = io.WriteString(conn, "END")
 		_ = conn.CloseWrite()
@@ -378,7 +379,13 @@ func pingClient(t *testing.T, ws *websocket.Conn, d time.Duration) {
 // dead client.
 func TestAttachWebSocketHoldsAnInputBackedUpBehindTheShim(t *testing.T) {
 	const inputSize = 8 << 20
-	ws, _ := websocketAttach(t, func(conn *net.UnixConn, reader *bufio.Reader) {
+	var writing atomic.Bool
+	opts := &websocket.DialOptions{
+		// An automatic pong would wait behind the blocked input write and
+		// close the test client on its own control-frame deadline.
+		OnPingReceived: func(context.Context, []byte) bool { return !writing.Load() },
+	}
+	ws, _ := websocketAttach(t, opts, func(conn *net.UnixConn, reader *bufio.Reader) {
 		// The command reads no input until the pause is over.
 		time.Sleep(testKeepalivePause)
 		n, _ := io.Copy(io.Discard, io.LimitReader(reader, inputSize))
@@ -388,7 +395,11 @@ func TestAttachWebSocketHoldsAnInputBackedUpBehindTheShim(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	client := websocket.NetConn(ctx, ws, websocket.MessageBinary)
-	go func() { _, _ = client.Write(bytes.Repeat([]byte("i"), inputSize)) }()
+	writing.Store(true)
+	go func() {
+		defer writing.Store(false)
+		_, _ = client.Write(bytes.Repeat([]byte("i"), inputSize))
+	}()
 
 	output, err := io.ReadAll(client)
 	if want := fmt.Sprintf("read %d", inputSize); string(output) != want {
@@ -401,7 +412,7 @@ func TestAttachWebSocketHoldsAnInputBackedUpBehindTheShim(t *testing.T) {
 // keepalive, which ends the attach and closes the shim's end.
 func TestAttachWebSocketEndsAnIdleAttachWhoseClientIsGone(t *testing.T) {
 	shimEOF := make(chan struct{})
-	_, proxyErr := websocketAttach(t, func(_ *net.UnixConn, reader *bufio.Reader) {
+	_, proxyErr := websocketAttach(t, nil, func(_ *net.UnixConn, reader *bufio.Reader) {
 		// A command that is running and quiet; the attach is idle until the
 		// agent hangs up.
 		_, _ = io.Copy(io.Discard, reader)
@@ -432,7 +443,7 @@ func TestAttachWebSocketEndsAnIdleAttachWhoseClientIsGone(t *testing.T) {
 // shim sends after.
 func TestAttachWebSocketDeliversOutputAfterTheShimStopsTakingInput(t *testing.T) {
 	inputRefused := make(chan struct{})
-	ws, _ := websocketAttach(t, func(conn *net.UnixConn, _ *bufio.Reader) {
+	ws, _ := websocketAttach(t, nil, func(conn *net.UnixConn, _ *bufio.Reader) {
 		_ = conn.CloseRead()
 		<-inputRefused
 		_, _ = io.WriteString(conn, "END")
