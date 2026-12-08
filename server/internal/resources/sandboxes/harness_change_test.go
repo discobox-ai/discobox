@@ -202,7 +202,7 @@ func TestHarnessChangeKeepsTheSkillsOutOfItsProposalAndOnTheSandbox(t *testing.T
 	manager.SetDefault("docker")
 	svc.sandboxProviders = manager
 
-	loaded, err := st.GetSandbox(context.Background(), sb.ProjectID, sb.ID)
+	loaded, err := st.GetSandbox(context.Background(), sb.ProjectID, sb.ID, store.WithSandboxSkills())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,14 +221,16 @@ func TestHarnessChangeKeepsTheSkillsOutOfItsProposalAndOnTheSandbox(t *testing.T
 	if updated.HarnessConfigID == nil || *updated.HarnessConfigID != target.ID || updated.PendingHarnessChange != nil {
 		t.Fatalf("change did not apply: %+v", updated)
 	}
-	if !reflect.DeepEqual(updated.Skills, skills) {
-		t.Fatalf("skills after the change = %#v, want %#v", updated.Skills, skills)
+	if updated.Skills != nil || !reflect.DeepEqual(updated.SkillNames, []string{"a"}) {
+		t.Fatalf("update response skills = %#v, names = %v; want names only", updated.Skills, updated.SkillNames)
 	}
-	stored, err := st.GetSandbox(context.Background(), sb.ProjectID, sb.ID)
+	stored, err := st.GetSandbox(context.Background(), sb.ProjectID, sb.ID, store.WithSandboxSkills())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(stored.Skills, skills) || stored.Fingerprint() != updated.Fingerprint() {
-		t.Fatalf("stored skills %#v, fingerprint %s; want %#v, %s", stored.Skills, stored.Fingerprint(), skills, updated.Fingerprint())
+	want := updated.SandboxManifest
+	want.Skills = skills
+	if !reflect.DeepEqual(stored.Skills, skills) || stored.Fingerprint() != want.Fingerprint() {
+		t.Fatalf("stored skills %#v, fingerprint %s; want %#v, %s", stored.Skills, stored.Fingerprint(), skills, want.Fingerprint())
 	}
 }

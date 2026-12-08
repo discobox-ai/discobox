@@ -248,7 +248,7 @@ func (resolvingSecretService) ResolveSandboxSecret(context.Context, string, stri
 		Status:      model.SecretRequestStatusApproved,
 		Value:       &model.SecretValue{Token: "real-token"},
 		SecretID:    "sec_1",
-		ReportScope: []model.HarnessSecretRejectionRule{{Host: "api.example.com", Paths: []string{"/v1/messages"}}},
+		ReportScope: []model.HarnessSecretRejectionRule{{Host: "api.example.com", Paths: []string{"/v1/messages"}, Statuses: []int{403}}},
 	}, nil
 }
 
@@ -272,8 +272,9 @@ func TestResolveSandboxSecretNamesTheSecret(t *testing.T) {
 	}
 	// And the requests that answer for it, which the proxy holds its reports
 	// to (ADR 26-10-13-595).
-	if len(body.ReportScope) != 1 || body.ReportScope[0].Host != "api.example.com" || !slices.Equal(body.ReportScope[0].Paths, []string{"/v1/messages"}) {
-		t.Fatalf("report scope = %+v, want api.example.com /v1/messages", body.ReportScope)
+	// with the statuses besides 401 that refuse it there (ADR 26-12-01-379).
+	if len(body.ReportScope) != 1 || body.ReportScope[0].Host != "api.example.com" || !slices.Equal(body.ReportScope[0].Paths, []string{"/v1/messages"}) || !slices.Equal(body.ReportScope[0].Statuses, []int{403}) {
+		t.Fatalf("report scope = %+v, want api.example.com /v1/messages refused by 403", body.ReportScope)
 	}
 }
 

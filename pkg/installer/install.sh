@@ -633,7 +633,8 @@ prepare_bootstrap() {
 	else
 		install_root=${HOME:?}/.local/share/discobox
 	fi
-	mkdir -p "$install_root" || die "cannot create $install_root"
+	# Apply the write restrictions checked below when creating missing directories.
+	(umask go-w && mkdir -p "$install_root") || die "cannot create $install_root"
 	[ ! -L "$install_root" ] || die "$install_root is a symlink"
 	install_root=$(cd -P "$install_root" && pwd -P) || die "cannot resolve install directory"
 	check_dir=$install_root

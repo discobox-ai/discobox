@@ -1,11 +1,20 @@
 # 26-12-02-231 — Health carries the last error of each pool it waits on
 
-- **Status**: Proposed (would supersede [26-11-14-624](26-11-14-624-after-an-upgrade-the-server-is-not-ready-until-its-pools-are.md)
+- **Status**: Accepted (supersedes [26-11-14-624](26-11-14-624-after-an-upgrade-the-server-is-not-ready-until-its-pools-are.md)
   §2's "counts the pools and never names them" and its rejected alternative
-  "Name the pools, and why each waits, in the health answer": `/healthz` would
-  also carry, for each waited-on pool that has one, its name and its last
-  error; the states, their codes, the count and the five-minute bound stay)
+  "Name the pools, and why each waits, in the health answer": `/healthz` also
+  carries, for each waited-on pool that has one, its name and its last error;
+  the states, their codes, the count and the five-minute bound stay)
 - **Date**: 2026-12-02
+  Accepted by the owner by merging #1951, 2026-12-07.
+  Amended in its implementation's PR, 2026-12-07, before anything shipped
+  against it: §1's last error also takes the error a pool's latest reconcile
+  pass ended with when its provider did not answer, and the earlier run's
+  `errorMessage` no longer counts. Running the issue's case showed that a
+  provider that does not answer fails the pass before the pool's row is
+  written, so it records no `errorMessage` (Context). No other kind of pass
+  error is carried, so what health exposes stays what was accepted
+  (Consequences).
 - **Issue**: [#1822](https://github.com/discobox-ai/discobox/issues/1822); split from [#1797](https://github.com/discobox-ai/discobox/issues/1797)
 - **Relates to**: [26-11-15-294](26-11-15-294-a-report-after-the-reconcile-started-the-pools-agent-is-the-new-agents.md),
   [26-11-22-507](26-11-22-507-a-disabled-provider-takes-no-new-pools-and-its-existing-pools-keep-working.md)
@@ -19,12 +28,17 @@ points at `discobox admin server logs`. The cause, `dial unix
 /var/run/docker.sock: connect: no such file or directory`, is only in that
 log. The user waiting cannot act on a count.
 
-The server already knows the cause at the moment it answers. A failed reconcile
-records the pool's `ErrorMessage` and settles
+The server already knows the cause at the moment it answers. A reconcile that
+fails in the provider's work records the pool's `ErrorMessage` and settles
 (`server/internal/resources/pools/reconciler.go`, `failReconcile`), and the
 upgrade watch turns it into what the pool waits on, `its reconcile failed:
 <first line>` (`server/internal/resources/pools/upgrade.go`,
-`upgradeWaitingOn`). That reason reaches the log and stops there: ADR
+`upgradeWaitingOn`). A pass whose provider cannot be built, as a Docker
+provider whose daemon does not answer, fails earlier, before it writes the
+row (`PoolReconciler.resolve`): the engine logs it and retries,
+and the pool's row and the watch see a pool still waiting for its reconcile.
+This is the issue's own case, found when it was run. Either way the reason
+reaches the log and stops there: ADR
 26-11-14-624 §2 keeps `/healthz` to a count, because it answers anyone, before
 authentication, on every listener, and a pool's error belongs to its project.
 
@@ -44,8 +58,17 @@ error. `pool` is the pool's name; `error` is its last error.
 
 A pool's last error is, in this order:
 
-1. its recorded `errorMessage`: a failed reconcile, or an offline verdict;
-2. failing that, why its provider kept the box it last provisioned
+1. the error its latest reconcile pass in this server run ended with, when
+   that error is its provider not answering (`sandbox.ErrProviderNotReachable`,
+   the Docker daemon above). The server keeps it in memory beside what else
+   the watch knows of the run; a pass that ends any other way clears it.
+   No other error a pass returns is carried: one returned before the row
+   can be the store's, or a provider build's, made with the provider's
+   secrets in hand, which no API gave out before;
+2. failing that, its recorded `errorMessage` (a failed reconcile, or an
+   offline verdict), once a reconcile of it has settled in this run: before
+   that, the row's error is an earlier run's, whose cause may be gone;
+3. failing that, why its provider kept the box it last provisioned
    (`sandbox.ReportBoxKept`), while that keep is the latest settle.
 
 A pool waiting on something that is not an error, such as its reconcile, its
@@ -81,6 +104,17 @@ The log still names every waited-on pool and what it waits on, errors or not.
 - **The CLI lists pools through the pool API.** No server change, but it lists
   per project, cannot tell which pools the upgrade waits on, and needs the
   same credentials.
+- **Record a pass that fails before the row as the pool's `errorMessage`.**
+  `failReconcile` marks the generation observed and settles the pass, which
+  is what tells a scheduler a failure is settled rather than retried, and an
+  unreachable provider is retried. Keeping it in the watch, which already
+  keeps a kept box and a drain in memory for the run, changes nothing the
+  rest of the server reads.
+- **Carry every error a pass returns.** It would cover any failure before
+  the row, but it would hand an unauthenticated caller the store's errors
+  and those of building a provider with its secrets filled in, which only
+  the server's log held. An unanswering provider is the case this decision
+  is for, and its error is of the kind the Consequences accept.
 - **Errors without pool names.** Once two pools fail, a list of errors does
   not say which pool to fix, and an error usually names its provider anyway.
 - **What every waited-on pool waits on, error or not.** "Waiting for its
@@ -102,7 +136,9 @@ operator asks to keep provider errors off an unauthenticated port.
 
 Anyone who can reach a server's port can read, while its pools upgrade or after
 the wait ran out with some still stuck, the names of those pools and the first
-line of their provider errors: host paths, daemon sockets, provider endpoints.
+line of their provider errors: host paths, daemon sockets, provider endpoints,
+and a provider's own words when it does not answer. Nothing a pass returns
+before the row reaches health unless its provider did not answer.
 A server reached only through its owner's socket exposes nothing new. An
 operator who exposes a TCP listener exposes this too.
 

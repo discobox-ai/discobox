@@ -11,7 +11,7 @@ components:
                     description: The binding that applies
                     type: string
                 notApplied:
-                    description: Why this addition does not apply, when it does not; it stands, and applies again should that change within its lifetime
+                    description: 'Why this binding does not apply, when it does not: an addition beside a variable another secret or a raw value delivers stands, and applies again should that change within its lifetime; a use in a variable the discobox runs on, such as PATH or HOME, never applies, though what the binding delegates still does'
                     type: string
                 delegate:
                     description: The target may give it to the discoboxes it leads
@@ -1414,10 +1414,10 @@ components:
                     description: The point the wait counts from - the resumeAfter a previous wait or input answered with, passed back as given, so nothing recorded between two calls is missed. Only hooks and program reports after it count, and quiet is counted from no earlier than it. Absent, and without fromLastInput, the start of the wait. Refused beside fromLastInput.
                     type: string
                 fromLastInput:
-                    description: Count from the last input this route's input operation wrote to the terminal - not what an attach carries, which includes what a person's own terminal sends unasked - so a wait on what the input caused misses nothing however late it is made (ADR 26-11-04-204 §4). A terminal never sent input counts from the start of the wait. Refused beside after.
+                    description: Count from the last input this route's input operation wrote to the terminal - not what an attach carries, which includes what a person's own terminal sends unasked - so a wait on what the input caused misses nothing however late it is made (ADR 26-11-04-204 §4). A terminal never sent input counts from the start of its current run, whose launch carried its first input. Refused beside after.
                     type: boolean
                 quietSeconds:
-                    description: Neither output nor input for this many seconds, counted from no earlier than the point the wait counts from.
+                    description: Neither output nor input for this many seconds, counted from no earlier than the point the wait counts from. Quiet cannot end the wait while the effective program status is working or blocked.
                     format: int64
                     minimum: 1
                     type: integer
@@ -2400,11 +2400,12 @@ components:
                     description: The sandbox that created this one, when a sandbox did. It never changes.
                     type: string
                 powerDownReason:
-                    description: Why the sandbox is down, when it powered itself down - idle for its pool's idle timeout, sleep at an agent's request, or exit when its primary terminal's shell exited. Present only while runtimeState is stopping, stopped or suspended, and absent when it was stopped or suspended by an instruction, or went down any other way.
+                    description: Why the sandbox is down, when it powered itself down - idle for its pool's idle timeout, sleep at an agent's request, exit when its primary terminal's shell exited, or blocked when it was idle for its pool's idle timeout while waiting on a person. Present only while runtimeState is stopping, stopped or suspended, and absent when it was stopped or suspended by an instruction, or went down any other way.
                     enum:
                         - idle
                         - sleep
                         - exit
+                        - blocked
                     type: string
                 approvals:
                     description: The requests this sandbox filed that wait on a person - credential, trust, refresh, adoption and API access requests, as the approval inbox lists them - sorted by ID. Each names its request and kind only; read the rest from the inbox. Absent when none waits. A new request and an answered one are each an event.
@@ -2419,6 +2420,8 @@ components:
                 harnessChanges:
                     $ref: '#/components/schemas/SandboxEventHarnessChanges'
                     description: The harness change the sandbox offers to save. Present only while runtimeState is running. It says a candidate is offered, not that it differs from the stored harness config; reading the sandbox's harness changes says that.
+                poolRestart:
+                    $ref: '#/components/schemas/SandboxPoolRestart'
             required:
                 - projectId
                 - sandboxId
@@ -3670,11 +3673,18 @@ components:
                 schedulable:
                     description: Whether the pool accepts new sandboxes
                     type: boolean
+                healthConditions:
+                    description: What the pool's agent checked of its own host as of its last report, one condition per check, each with its own status and message. The agent derives schedulable from them. A create on a ready pool that is not schedulable fails at once with the messages of the conditions that are not ok. Shown only while the pool is ready and in service; absent from an agent that reports none.
+                    items:
+                        $ref: '#/components/schemas/PoolHealthCondition'
+                    type: array
                 degraded:
                     description: Whether the pool should be used only as fallback capacity
                     type: boolean
                 hostCredential:
                     $ref: '#/components/schemas/PoolHostCredential'
+                lastRestart:
+                    $ref: '#/components/schemas/PoolRestart'
                 provisionProgress:
                     $ref: '#/components/schemas/PoolProvisionProgress'
                 provisionProgressAt:
@@ -3694,7 +3704,7 @@ components:
                     format: int64
                     type: integer
                 conditions:
-                    description: 'Agent-reported condition details, for display. One is read: host, which says whether the pool''s host can write its own disk, {status: ready} or {status: failed, reason, since}; a failure that lasts has the pool restarted.'
+                    description: 'Agent-reported diagnostic details, including the sandboxEdge credential verdict. What the agent checked of its own host is healthConditions.'
                 resources:
                     additionalProperties: true
                     description: |
@@ -5375,6 +5385,11 @@ components:
                     items:
                         type: string
                     type: array
+                statuses:
+                    description: HTTP statuses besides 401 that mean the upstream refused the credential on a request this rule covers. A 401 always does and is never listed. Empty is a 401 alone.
+                    items:
+                        type: integer
+                    type: array
             required:
                 - host
             type: object
@@ -5391,10 +5406,14 @@ components:
                         Why it powered down. idle: it reported itself idle for its pool's idle timeout. A changing screen,
                         an attached client, or a keepalive lease taken inside it is activity.
                         sleep: an agent in it asked it to sleep. exit: its primary terminal's shell exited.
+                        blocked: it was idle for its pool's idle timeout while waiting on a person - its program
+                        reported blocked, or a wait for a credential or trust request's answer was in flight in it.
+                        It is frozen where its pool can, and answering the request starts it again.
                     enum:
                         - idle
                         - sleep
                         - exit
+                        - blocked
                     type: string
                 at:
                     description: When the control plane powered it down.
@@ -5403,6 +5422,51 @@ components:
             required:
                 - reason
                 - at
+            type: object
+        SandboxPoolRestart:
+            additionalProperties: false
+            description: |-
+                A restart of the sandbox's pool's host that stopped it: the pool's VM stopped
+                answering, or was gone, and was replaced, losing every process in the sandbox.
+                Nothing starts it again; it starts as any stopped sandbox does, when something
+                uses it. Replaced by the pool's next restart, and cleared once the sandbox is
+                observed running again. Present only while the sandbox is stopping, stopped or
+                suspended. It changes no state: the sandbox reads stopped because its container is.
+            properties:
+                at:
+                    description: When the restart began.
+                    format: date-time
+                    type: string
+                reason:
+                    description: What the pool's provider found wrong with its host, in its own fixed words.
+                    type: string
+            required:
+                - at
+                - reason
+            type: object
+        PoolRestart:
+            additionalProperties: true
+            description: |-
+                The last restart of a pool's host that stopped the discoboxes it runs: when, why,
+                and which discoboxes it stopped. Kept until the next such restart; a pool that
+                came back reads active with it set.
+            properties:
+                at:
+                    description: When the restart began.
+                    format: date-time
+                    type: string
+                reason:
+                    description: Why the pool's host was restarted, as the server observed it.
+                    type: string
+                sandboxIds:
+                    description: The discoboxes that were starting, running, stopping or suspended when it began, which it stopped.
+                    items:
+                        type: string
+                    type: array
+            required:
+                - at
+                - reason
+                - sandboxIds
             type: object
         SandboxAutomaticRepair:
             additionalProperties: false
@@ -5663,6 +5727,8 @@ components:
                     "$ref": "#/components/schemas/SandboxAutomaticRepair"
                 powerDown:
                     "$ref": "#/components/schemas/SandboxPowerDown"
+                poolRestart:
+                    "$ref": "#/components/schemas/SandboxPoolRestart"
             required:
                 - desiredState
                 - state
@@ -7186,6 +7252,12 @@ components:
                     type: boolean
                 schedulable:
                     type: boolean
+                healthConditions:
+                    description: "What the agent checked of its own host, one condition per check: disk (nearly full, a hold) and host (cannot write its disk, a failure the server repairs). The agent derives schedulable from them. An agent from before health conditions sends none."
+                    items:
+                        $ref: '#/components/schemas/PoolHealthCondition'
+                    maxItems: 16
+                    type: array
                 sentinelBodyPlaces:
                     description: "The agent takes a sentinel route's body block, and its proxy swaps a sentinel at the body places it names. Declared on every report; an agent from before body places sends none, and is sent no route with a body block."
                     type: boolean
@@ -7402,6 +7474,30 @@ components:
                 machineToken:
                     description: The host also carries a credential its driver gives every machine that is not isolated (boxd's in-VM token, which acts on the org as the provider's user). discobox sets no expiry on it and never renews or revokes it.
                     type: boolean
+            type: object
+        PoolHealthCondition:
+            additionalProperties: false
+            description: One thing a pool's agent checked of its own host, as of one status report.
+            properties:
+                type:
+                    description: "What was checked: disk, the free space on the disk the pool's data is on, which holds the pool unschedulable while nearly full; or host, whether the host can write its disk, which fails the pool and has it repaired."
+                    maxLength: 64
+                    type: string
+                status:
+                    description: "ok; unknown, when it could not be measured, which does not keep the pool from scheduling; low, for a nearly full disk; or failed, for a host that cannot write."
+                    maxLength: 32
+                    type: string
+                message:
+                    description: What is wrong, in words for a person. Set on a condition that is not ok.
+                    maxLength: 1000
+                    type: string
+                since:
+                    description: When the condition entered its status, as the agent saw it.
+                    format: date-time
+                    type: string
+            required:
+                - type
+                - status
             type: object
         PoolProvisionProgress:
             additionalProperties: false

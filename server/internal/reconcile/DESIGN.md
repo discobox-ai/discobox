@@ -213,15 +213,19 @@ resource forever.
     passes at once (a restart onto a new release) also hold up their boxes.
   - `sandboxSentinels` and `sandboxProxyPolicy` are per box, but a create
     carries the sentinels and the policy itself; these re-deliver after a
-    change, or to a pool that lost its record. A slot is one box's delivery,
-    so one pool that hangs on four of its boxes' deliveries holds every slot
-    and delays re-delivery for every box on the server. The pool provider
-    bounds each delivery to an agent (5 minutes,
-    [ADR 26-12-05-248](../../../docs/adr/26-12-05-248-updates-and-power-calls-to-a-pool-agent-are-bounded-as-teardowns-are.md)),
-    so that delay is one deadline per attempt, not until the
-    server restarts.
-  - `harnessConfig` delivers save-back acknowledgments; `sandboxEventPrune`,
+    change, or to a pool that lost its record. Each uses
+    `WithPartitionKey` to limit a pool to two of the four local slots
+    ([ADR 26-12-07-180](../../../docs/adr/26-12-07-180-limit-sandbox-delivery-reconcile-slots-per-pool.md)).
+    The pool provider also bounds each delivery to an agent to 5 minutes
+    ([ADR 26-12-05-248](../../../docs/adr/26-12-05-248-updates-and-power-calls-to-a-pool-agent-are-bounded-as-teardowns-are.md)).
+  - `harnessConfig` delivers save-back acknowledgments. `sandboxEventPrune`,
     `secretBindingExpiry` and `secretRejectionExpiry` are a single row each.
+- **Per-partition**: A registration can give the engine a SQL expression
+  deriving the partition key from a dirty row. A nonempty key can use at
+  most half the type's local slots, rounded down. The claim query excludes
+  saturated keys before limiting its ordered candidates. The admitted key
+  stays with the in-flight row until execution finishes. Null and empty
+  keys use the per-type limit alone.
 - **Cross-node**: the same resource cannot run twice (claim is atomic); total
   throughput scales with node count.
 

@@ -30,6 +30,12 @@ const (
 // still waiting on: the same ceiling an explicit start waits on its pool.
 const PoolUpgradeWait = 5 * time.Minute
 
+// LockWait is the longest a starting server waits for another to release its
+// data directory before it refuses to start: a holder finishing its startup, or
+// draining after it was asked to shut down. A server that launched it reports
+// the wait, and its launcher's patience is this and a margin.
+const LockWait = 5 * time.Minute
+
 // Status is what the server reports about itself.
 //
 // It is served from the moment the listener binds rather than only once the
@@ -49,14 +55,39 @@ type Status struct {
 	// its agent: present while upgrading pools, and on a ready server whose
 	// wait for them ran out. A ready server with none has settled.
 	//
-	// A count and never the pools: this endpoint answers anyone, before any
-	// authentication, and which pools a server runs and why one is failing
-	// are the projects' own. The server's log names them.
-	PoolsUpgrading int    `json:"poolsUpgrading,omitempty"`
-	Version        string `json:"version,omitempty"`
+	// It counts every such pool; PoolErrors names those with an error.
+	PoolsUpgrading int `json:"poolsUpgrading,omitempty"`
+	// PoolErrors is, for each pool counted in PoolsUpgrading that has one,
+	// its name and its last error (ADR 26-12-02-231): present beside the
+	// count, sorted by pool name, at most MaxPoolErrors of them. A pool
+	// waiting on something that is not an error (its reconcile in this run,
+	// its agent's report, a drain) is counted and not listed.
+	//
+	// This endpoint answers anyone, before authentication, so whoever can
+	// reach the port reads these. The server's log names every pool and what
+	// it waits on.
+	PoolErrors []PoolError `json:"poolErrors,omitempty"`
+	Version    string      `json:"version,omitempty"`
 	// UptimeSeconds is how long this process has been running.
 	UptimeSeconds float64 `json:"uptimeSeconds"`
 }
+
+// PoolError is one upgrading pool's last error.
+type PoolError struct {
+	// Pool is the pool's name.
+	Pool string `json:"pool"`
+	// Error is the first line of the error the pool's latest reconcile pass
+	// ended with when its provider did not answer, of its recorded error, or
+	// of why its provider kept the box it last provisioned: at most
+	// MaxPoolErrorBytes, the "…" that marks a cut included.
+	Error string `json:"error"`
+}
+
+// MaxPoolErrors is how many pools Status.PoolErrors lists at most.
+const MaxPoolErrors = 5
+
+// MaxPoolErrorBytes bounds one PoolError.Error.
+const MaxPoolErrorBytes = 200
 
 // Starting reports whether this status describes a server that has not
 // finished starting.

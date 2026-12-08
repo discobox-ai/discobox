@@ -38,11 +38,7 @@ type LocalDriver struct {
 
 // NewLocalDriver creates a local Docker driver and verifies API connectivity.
 func NewLocalDriver(ctx context.Context, host string, agentPort int) (*LocalDriver, error) {
-	opts := []client.Opt{client.FromEnv}
-	if host != "" {
-		opts = append(opts, client.WithHost(host))
-	}
-	cli, err := client.New(opts...)
+	cli, err := daemonClient(host)
 	if err != nil {
 		return nil, err
 	}
@@ -52,6 +48,24 @@ func NewLocalDriver(ctx context.Context, host string, agentPort int) (*LocalDriv
 		return nil, err
 	}
 	return driver, nil
+}
+
+func daemonClient(host string) (*client.Client, error) {
+	opts := []client.Opt{client.FromEnv}
+	if host != "" {
+		opts = append(opts, client.WithHost(host))
+	}
+	return client.New(opts...)
+}
+
+// DaemonHost resolves the provider's Docker endpoint without contacting it.
+func DaemonHost(host string) (string, error) {
+	cli, err := daemonClient(host)
+	if err != nil {
+		return "", err
+	}
+	defer cli.Close()
+	return cli.DaemonHost(), nil
 }
 
 // CheckHost verifies that the default Docker endpoint answers without

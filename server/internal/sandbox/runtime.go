@@ -593,6 +593,18 @@ type PoolProfile struct {
 	ContentType string
 }
 
+// HostStopped is how a pool repair says it stopped the host the pool's boxes
+// run in, which loses every process in them: for a pool VM, that it stopped
+// the VM to replace it (ADR 26-12-02-200 §1). The provider calls it once,
+// as soon as the host is stopped and before it starts a new one, so the
+// repair is recorded before the new host's agent can report a box; whatever
+// the repair then does, the boxes were stopped. cause is the provider's one
+// line on why. Every box the repair stopped is sent it
+// (model.SandboxPoolRestart), and a box may read every other box of its
+// project, so it is fixed words of the provider's own, never an error's
+// text: that is pool error text a box is not sent.
+type HostStopped func(ctx context.Context, cause string)
+
 // PoolRuntime is the provider surface for a pool's own runtime host: the pool
 // is its own runtime host, so these converge and operate one container/VM/pod.
 // The caller owns pool lifecycle persistence and job semantics. RepairPool is
@@ -602,7 +614,9 @@ type PoolProfile struct {
 // must call it before preloading images or launching a new agent.
 type PoolRuntime interface {
 	ReconcilePool(ctx context.Context, manager PoolManager, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, begin func(context.Context) error) error
-	RepairPool(ctx context.Context, manager PoolManager, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, reason string, begin func(context.Context) error) error
+	// RepairPool calls hostStopped when it stops the host the pool's boxes
+	// run in (HostStopped).
+	RepairPool(ctx context.Context, manager PoolManager, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, reason string, begin func(context.Context) error, hostStopped HostStopped) error
 	RemovePool(ctx context.Context, manager PoolManager, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool) error
 	// ClearCache stops every running sandbox on the pool and empties the pool's
 	// caches, returning the sandboxes it stopped. The pool agent does the work
@@ -783,6 +797,10 @@ const (
 	// PowerDownExit is a sandbox whose primary terminal's shell exited: the
 	// person has left it, so it is always stopped (ADR 26-11-16-372 §2).
 	PowerDownExit PowerDownReason = model.SandboxPowerDownExit
+	// PowerDownBlocked is a sandbox idle for its timeout while waiting on a
+	// person: frozen where the runtime can, as for sleep, stopped otherwise,
+	// and woken when the person answers (ADR 26-12-02-054 §§3–4).
+	PowerDownBlocked PowerDownReason = model.SandboxPowerDownBlocked
 )
 
 // Wake is when a sandbox asked to be started again, and the file that asked;

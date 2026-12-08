@@ -113,7 +113,10 @@ func (h *handler) WaitSandboxExec(ctx context.Context, req *sandboxapi.SandboxEx
 	case fromLastInput:
 		// The shim stamps each write the input route makes, and not an
 		// attach's frames, which carry what a person's terminal sends unasked
-		// (ADR 26-11-04-204 §4). One never sent to counts from now.
+		// (ADR 26-11-04-204 §4). One never sent to counts from the start of
+		// its current run, whose launch carried its first input: a harness
+		// that ended before the wait was made, and said so, is not missed
+		// (ADR 26-12-01-895 §3).
 		screen, err := h.execs.Screen(ctx, execID, 0)
 		if programExited(err) {
 			return h.waitResult(ctx, execID, shimruntime.WaitExit, nil, since), nil
@@ -123,6 +126,8 @@ func (h *handler) WaitSandboxExec(ctx context.Context, req *sandboxapi.SandboxEx
 		}
 		if screen.SentAt != nil {
 			since = *screen.SentAt
+		} else if exec, ok := h.execs.Get(execID); ok && exec.StartedAt != nil {
+			since = *exec.StartedAt
 		}
 	}
 

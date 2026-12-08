@@ -26,6 +26,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/discobox-ai/discobox/cli/internal/attention"
 	"github.com/discobox-ai/discobox/cli/internal/clipimage"
 	"github.com/discobox-ai/discobox/cli/internal/clipwatch"
 	"github.com/discobox-ai/discobox/cli/internal/keys"
@@ -198,6 +199,12 @@ type Model struct {
 	// dismissed is the bands somebody has dismissed, per discobox, each with
 	// the occurrence it was dismissed on. See banner.go.
 	dismissed map[dismissal][]string
+
+	// attention is what each listed discobox was last seen waiting on, and
+	// attentionReads which of the reads that say so have landed: the bell
+	// rings for what is new once all have. See bell.go.
+	attention      attention.Seen
+	attentionReads attentionRead
 
 	// harnesses is the project's harnesses: the screen that manages them, and
 	// the listing the run options' harness choices are built from. It is read
@@ -1218,7 +1225,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		m.layout()
 		// Last, once the screen the listing leaves up is settled: the
 		// explainer waits for a screen with nothing else in front of it.
-		return tea.Batch(again, m.reportUnreachable(msg.listing.Unreachable, msg.listing.Newer), m.explainHarnessChangesIfOwed())
+		return tea.Batch(again, m.reportUnreachable(msg.listing.Unreachable, msg.listing.Newer), m.explainHarnessChangesIfOwed(), m.ringForAttention(attentionListing))
 
 	case bindingHistoryMsg:
 		return m.bindingHistoryLoaded(msg)
@@ -1244,7 +1251,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 			return again
 		}
 		m.setCredentialRequests(msg.requests)
-		return tea.Batch(again, m.renewBySession(msg.requests))
+		return tea.Batch(again, m.renewBySession(msg.requests), m.ringForAttention(attentionRequests))
 
 	case secretRejectionsLoadedMsg:
 		// Nothing asks for this read but the beat, so a landed one is simply
@@ -1258,7 +1265,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 			return nil
 		}
 		m.setSecretRejections(msg.rejections)
-		return nil
+		return m.ringForAttention(attentionRefusals)
 
 	case openRejectedMsg:
 		return m.openRejectedRemedy(m.currentBox())

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/discobox-ai/discobox/cli/internal/attention"
 	"github.com/discobox-ai/discobox/cli/internal/requestrole"
 	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
@@ -399,11 +400,12 @@ type Sandbox struct {
 	// HarnessConfigPending reports a captured local settings or credential change.
 	HarnessConfigPending bool
 
-	// PowerDown says why a stopped or paused discobox is down, when it powered
-	// itself down ("stopped while idle"):
-	// what the row says under the cursor in place of its name. Empty for one a
+	// Down says why a stopped or paused discobox is down, when the server
+	// says: it powered itself down ("stopped while idle"), or a restart of its
+	// pool's VM stopped it. It is what the row says under the cursor in place
+	// of its name, and changes nothing else on the row. Empty for one a
 	// person stopped, or that went down any other way.
-	PowerDown string
+	Down string
 	// HarnessConfigCandidate is that change's candidate ID, as the box reports
 	// it: what names the occurrence the harness-changes band is about, so
 	// dismissing it holds only until the box captures a different change.
@@ -616,12 +618,15 @@ type SecretRejection struct {
 
 // occurrence names this refusal among others: the credential, where it was
 // refused, and when that was first seen — a refusal cleared and seen again is
-// a new one. It is what a dismissal of the band remembers.
+// a new one. It is what a dismissal of the band remembers, and what the bell
+// and `discobox notify` tell apart (attention.RefusalName).
 func (r SecretRejection) occurrence() string {
-	return r.SecretID + "\x00" + r.Host + "\x00" + r.FirstSeen.UTC().Format(time.RFC3339Nano)
+	return attention.RefusalName(r.SecretID, r.Host, r.FirstSeen)
 }
 
-// harnessOwned reports whether configuring a harness again is the remedy.
+// harnessOwned reports whether the refused credential is a harness's shared
+// login, replaced by signing in again in a box and saving the change rather
+// than from the band (ADR 26-12-01-379 §5).
 func (r SecretRejection) harnessOwned() bool { return r.HarnessConfigID != "" }
 
 // name is what to call the refused credential on one line: the variable it
@@ -635,6 +640,13 @@ func (r SecretRejection) name() string {
 		return r.SecretName
 	}
 	return r.SecretID
+}
+
+// Notice is the refusal on one line: the credential, by the name the band
+// gives it, and the host that refused it. `discobox notify` says it
+// (ADR 26-12-02-939 §2).
+func (r SecretRejection) Notice() string {
+	return "credential " + r.name() + " refused by " + r.Host
 }
 
 // Pool is one of the project's pools, as the run options' Pool row offers it.

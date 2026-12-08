@@ -586,32 +586,39 @@ func TestAReplacedValueAnsweredLateIsNotCached(t *testing.T) {
 }
 
 // A swap names the generation of each value it substituted, which a report
-// about the request carries, and which sentinels a harness declared the
-// request answers for.
-func TestApplyNamesGenerationsAndDeclaredSentinels(t *testing.T) {
+// about the request carries, and the statuses besides 401 a harness declared
+// refuse a sentinel on this request (ADR 26-12-01-379 §2).
+func TestApplyNamesGenerationsAndRefusingStatuses(t *testing.T) {
 	resolver := &fakeResolver{fn: func(req ResolveRequest) (ResolveResult, error) {
 		result := ResolveResult{Value: "REAL-" + req.Sentinel, ExpiresAt: time.Now().Add(time.Hour), Generation: "gen-" + req.Sentinel}
-		if req.Sentinel == "SCOPED" {
+		switch req.Sentinel {
+		case "SCOPED":
+			result.ReportScope = ReportScope{
+				{Host: "api.example.com", Paths: []string{"/v1/messages"}, Statuses: []int{403}},
+				{Host: "example.com", Paths: []string{"/v1"}, Statuses: []int{403, 402}},
+			}
+		case "UNDECLARED":
 			result.ReportScope = ReportScope{{Host: "api.example.com", Paths: []string{"/v1/messages"}}}
 		}
 		return result, nil
 	}}
-	sw := New(resolver, Config{Sentinels: map[string][]string{"sandbox-1": {"SCOPED", "OPEN"}}})
+	sw := New(resolver, Config{Sentinels: map[string][]string{"sandbox-1": {"SCOPED", "UNDECLARED", "OPEN"}}})
 	req := newRequest(t, http.MethodPost, "https://api.example.com/v1/messages")
 	req.Header.Set("Authorization", "Bearer SCOPED")
 	req.Header.Set("X-Other", "OPEN")
+	req.Header.Set("X-Third", "UNDECLARED")
 	res := sw.Apply(context.Background(), req, "sandbox-1", BodyUses{})
-	if want := map[string]string{"SCOPED": "gen-SCOPED", "OPEN": "gen-OPEN"}; !maps.Equal(res.Generations, want) {
+	if want := map[string]string{"SCOPED": "gen-SCOPED", "OPEN": "gen-OPEN", "UNDECLARED": "gen-UNDECLARED"}; !maps.Equal(res.Generations, want) {
 		t.Fatalf("Generations = %v, want %v", res.Generations, want)
 	}
-	if !slices.Equal(res.Declared, []string{"SCOPED"}) {
-		t.Fatalf("Declared = %v, want only the sentinel whose scope names this request", res.Declared)
+	if want := map[string][]int{"SCOPED": {402, 403}}; !maps.EqualFunc(res.Refusing, want, slices.Equal) {
+		t.Fatalf("Refusing = %v, want %v: every covering rule's statuses, once, and none for a rule that declares none", res.Refusing, want)
 	}
 
 	elsewhere := newRequest(t, http.MethodGet, "https://api.example.com/api/oauth/profile")
 	elsewhere.Header.Set("Authorization", "Bearer SCOPED")
-	if res := sw.Apply(context.Background(), elsewhere, "sandbox-1", BodyUses{}); len(res.Declared) != 0 {
-		t.Fatalf("Declared = %v, want none outside the scope", res.Declared)
+	if res := sw.Apply(context.Background(), elsewhere, "sandbox-1", BodyUses{}); len(res.Refusing) != 0 {
+		t.Fatalf("Refusing = %v, want none outside the scope", res.Refusing)
 	}
 }
 

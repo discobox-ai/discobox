@@ -255,6 +255,16 @@
   readiness stall clock once. A silent bounded apply can outlast its old clock
   without changing display telemetry; registration need not report ready yet.
 
+- Every write that answers a request a sandbox made marks that sandbox's
+  power reconcile in the answer's own transaction (`MarkRequestAnsweredTx`,
+  or `SecretHolders.MarkRequestAnsweredTx` from the secrets service): a
+  credential or trust approve or deny, an adoption or API-access decision,
+  and any answer path added later. Why: a box idle while waiting on a person
+  is powered down `blocked`, and the reconcile that mark runs is the only
+  thing that wakes it on the answer (ADR 26-12-02-054 §4). An answer that
+  skips the mark leaves the box down with its request answered, and a mark
+  made after the commit is lost to a crash between the two.
+
 ## The account a create defaults
 
 - **Whether a create's user names anything is `sandboxuser.Named`'s answer,

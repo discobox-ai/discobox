@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 )
 
 // A write that hangs is a failed host once the check's bound passes, and the
@@ -31,9 +33,9 @@ func TestHostCheckBoundsAWriteThatHangs(t *testing.T) {
 		}
 	})
 
-	condition, failed := check.condition(time.Now())
-	if !failed || !strings.Contains(condition["reason"].(string), "did not finish") {
-		t.Fatalf("condition = %#v, failed %t; want a failed host whose write did not finish", condition, failed)
+	condition := check.condition(time.Now())
+	if condition.Status != poolhealth.StatusFailed || !strings.Contains(condition.Message, "did not finish") {
+		t.Fatalf("condition = %#v, want a failed host whose write did not finish", condition)
 	}
 	check.mu.Lock()
 	running := check.running
@@ -41,8 +43,8 @@ func TestHostCheckBoundsAWriteThatHangs(t *testing.T) {
 	if running == nil {
 		t.Fatal("no check is running, want the hung one still in flight")
 	}
-	if _, failed := check.condition(time.Now()); !failed {
-		t.Fatal("the second report reads ready while the first check still hangs")
+	if condition := check.condition(time.Now()); condition.Healthy() {
+		t.Fatal("the second report reads ok while the first check still hangs")
 	}
 	check.mu.Lock()
 	same := check.running == running

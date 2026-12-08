@@ -4351,11 +4351,13 @@ Examples:
 Delete Discobox data and managed shell installs from this machine.
 
 That is the CLI's state (this machine's identity and SSH keys), the servers and
-images it downloaded, the local server's database, pool disks, configuration,
-cache and logs, the local agent skill in your home directory, the Include lines
-it added to ~/.ssh/config, and what the install scripts leave beside the command
-(the binary an upgrade replaced, an interrupted install's copy). A local server
-that is running is asked to stop first.
+images it downloaded, the local server's database, configuration, cache and logs,
+locally stored VM disks, the local agent skill in your home directory, the
+Include lines it added to ~/.ssh/config, and what the install scripts leave
+beside the command (the binary an upgrade replaced, an interrupted install's
+copy). A running local server is asked to stop first. The staged server then
+removes the Docker pools recorded in the database being deleted, including
+their boxes, networks, volumes and state. Docker images and remote pools are kept.
 
 Everything that would be deleted is listed first, and nothing is deleted until
 you answer yes. For a versioned shell install, this includes the installed
@@ -4365,10 +4367,11 @@ of the command the way they were installed (for example, brew uninstall discobox
 What this cannot see is left: directories a server.yaml or a
 .discobox-server.env relocates, disk directories set in a provider's own
 configuration, the files DISCOBOX_CONFIG_FILE and DISCOBOX_CLIENT_CONFIG_FILE
-name, and the containers, volumes and images a Docker provider created. A
-directory an environment variable names is deleted only when its name says it
-is Discobox's. The lock file beside ~/.ssh/config (.discobox-ssh-config.lock)
-and the host and CLI install lock files are left for other Discobox processes to use.
+name, and Docker pool resources when the available server cannot identify
+them or the plan keeps their database. A directory an environment variable
+names is deleted only when its name says it is Discobox's. The lock file beside
+~/.ssh/config (.discobox-ssh-config.lock) and the host and CLI install lock files
+are left for other Discobox processes to use.
 
 Close editors and discobox windows first: anything that starts a server again
 while this runs recreates what it deletes.
@@ -4865,8 +4868,9 @@ primary terminal's window title, so a new title is a line too.
 A discobox that powered itself down says why after its power, in the server's
 words as power= is: why=idle when it was idle for its pool's idle timeout,
 why=sleep when an agent in it went to sleep, why=exit when its primary
-terminal's shell exited. A discobox stopped by a person, or one that went
-down any other way, a crash among them, has none.
+terminal's shell exited. One a restart of its pool's VM stopped says
+why=pool-restart until it runs again. A discobox stopped by a person, or one
+that went down any other way, a crash among them, has none.
 
 A line is also printed when what the console would show a band for changes:
 approvals=N is how many requests the discobox filed wait on a person
@@ -5005,9 +5009,13 @@ listed, with STATE "error".
 
 STATE says why a discobox that powered itself down is down: "stopped (idle)"
 is one that was idle for its pool's idle timeout, "paused (asleep)" or
-"stopped (asleep)" one an agent in it put to sleep, and "stopped (shell
-exited)" one whose primary terminal's shell exited. A plain "stopped" was
-stopped by a person, or went down any other way, a crash among them.
+"stopped (asleep)" one an agent in it put to sleep, "stopped (shell
+exited)" one whose primary terminal's shell exited, and "paused (waiting on
+you)" or "stopped (waiting on you)" one that was idle for its pool's idle
+timeout while waiting on a person, which answering its request starts again.
+A plain "stopped" was stopped by a person or went down another way, such
+as a crash. One stopped by a restart of its pool's VM says when and why in
+ERROR until it runs again.
 
 A discobox is idle while nothing is using it: its screen not changing, no
 client attached, and no keepalive lease taken inside it ("discobox-power
@@ -5073,6 +5081,51 @@ Examples:
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --source | string |  | Only list the discoboxes whose SOURCE column is exactly this; - for the ones with no source |
 | --tag | stringArray | [] | Only list discoboxes with this tag: KEY, or KEY=VALUE for that value; repeat to require several |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+
+## discobox notify
+
+~~~~text
+Raise a desktop notification each time a discobox starts waiting on you: it
+files a request for a credential, a host's certificate or anything else you
+approve, or an upstream refuses a credential it uses. The notification names
+the discobox and what it waits on, with the reason its agent gave. Each is also
+printed as a line here.
+
+It follows every server "discobox ls" lists, until it is interrupted. It never
+starts a server: one that is not answering is waited for. What is already
+waiting when it starts is announced once, and nothing is announced twice.
+
+Notifications go to the desktop's notification service on Linux
+(freedesktop, on the session D-Bus) and to Notification Center on macOS. Where
+none can be raised, Windows included, the terminal bell rings instead; with
+--bell it rings as well.
+
+One runs per user. To have it always running, start it with your desktop
+session: an autostart entry, a systemd user unit or a launchd agent running
+"discobox notify".
+~~~~
+
+```text
+discobox notify [flags]
+```
+
+Examples:
+
+```text
+  discobox notify
+  discobox notify --bell
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --bell | bool | false | Ring the terminal bell for every notification, as well as raising it on the desktop Value when passed without an argument: true. |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for notify Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
 ## discobox pause
@@ -5943,7 +5996,7 @@ Examples:
 
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
-| --as | string |  | The environment variable to deliver it in (default the secret's name upper-snaked) |
+| --as | string |  | The environment variable to deliver it in (default the secret's name upper-snaked); never one the discobox runs on, such as PATH, HOME or LD_PRELOAD |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --delegate | bool | false | Let the discobox give the secret to the discoboxes it leads; a person's to set Value when passed without an argument: true. |
@@ -7243,28 +7296,34 @@ UNTIL is one of:
   blocked[:KIND]   the agent is waiting on a person (KIND: permission, question,
                    auth, or needs-input or blocked for a discobox tagged so
                    whose agent ended its turn)
-  finished         the agent ended its turn
-  idle[=DURATION]  no output or input for DURATION (default 5s)
+  done             the agent reports a completed result
+  error            the agent reports a failure
+  idle[=DURATION]  the agent reports idle, or the terminal is quiet for
+                   DURATION (default 5s) while the agent's current state
+                   is neither working nor blocked
   exit             the terminal's program exited
   HOOK             a hook the discobox's harness publishes, such as Stop or
                    Notification; a word a letter or two from one of the
                    words above is refused as a typo
-  hook:NAME        any hook, unchecked: one named like a word above, or one
+  hook:NAME        any hook, unchecked: one named like a word above or finished, or one
                    something other than the harness publishes
 
-blocked and finished are what the agent reports of itself, and a discobox
-tagged needs-input or blocked whose agent ended its turn is also blocked, with
-that tag as its kind; a harness that reports nothing is waited on by a HOOK,
-idle or exit. Repeat --until to wait for whichever comes first. A terminal
-whose program has exited ends any wait with exit. By default only what
-happens after the last input sent to the terminal counts, so "send" then
-"wait" never misses the answer.
+A discobox tagged needs-input or blocked whose agent ended its turn is
+blocked with that tag as its kind. A harness that reports no agent state
+can be waited on by a HOOK, idle or exit. An error the agent reports, or its
+harness ending with a failure, ends a wait on an agent state. Wait prints
+"error" and exits 1 with what the agent said. Repeat --until to wait
+for whichever comes first. A terminal whose program has exited ends any wait
+with exit. By default only what happens after the last input sent to the
+terminal counts, so "send" then "wait" never misses the answer.
 Without --for, wait has no time limit; with it, wait exits 124 when DURATION
 passes, and --for 0s checks once. It prints what held, or timeout, then the
 point a later --after resumes from.
 
 A discobox still starting is waited on until it runs, within --for, and one
 whose start fails ends the wait with why. wait never starts a stopped one.
+A pool that cannot be reached for a while, as while its VM is restarted, is
+waited out within --for; if the restart stops the discobox, wait says so.
 ~~~~
 
 ```text
@@ -7275,7 +7334,7 @@ Examples:
 
 ```text
   discobox send mybox 'run the tests again' && discobox send-key mybox Enter
-  discobox wait mybox --until finished --until blocked
+  discobox wait mybox --until done --until idle --until error --until blocked
   discobox wait mybox --until idle=10s --for 5m || echo timed out
   discobox send-key mybox C-c
 ```

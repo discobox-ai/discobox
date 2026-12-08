@@ -57,6 +57,8 @@ func TestSameStateComparesEveryFieldButAt(t *testing.T) {
 				value.Set(reflect.ValueOf(&message))
 			case *model.SandboxEventProgram:
 				value.Set(reflect.ValueOf(&model.SandboxEventProgram{State: "working", App: "a"}))
+			case *model.SandboxPoolRestart:
+				value.Set(reflect.ValueOf(&model.SandboxPoolRestart{At: time.Unix(3, 0), Reason: "the pool's VM was gone"}))
 			case *model.SandboxEventHarnessChanges:
 				value.Set(reflect.ValueOf(&model.SandboxEventHarnessChanges{CandidateID: "c", State: "pending"}))
 			default:
@@ -76,6 +78,30 @@ func TestSameStateComparesEveryFieldButAt(t *testing.T) {
 		}
 		if base.SameState(changed) {
 			t.Errorf("a change to %s alone is not a change of state", field.Name)
+		}
+	}
+}
+
+// A sandbox's pool restart is reported only while it explains why the
+// sandbox is down: not while a use starts it again, nor once it is archived
+// (ADR 26-12-02-200 §3).
+func TestCurrentPoolRestartIsReportedOnlyWhileTheSandboxIsDown(t *testing.T) {
+	restart := &model.SandboxPoolRestart{At: time.Unix(3, 0), Reason: "the pool's VM was gone"}
+	for _, tc := range []struct {
+		desired, runtime string
+		want             bool
+	}{
+		{model.DesiredStatePresent, model.SandboxRuntimeStateStopped, true},
+		{model.DesiredStatePresent, model.SandboxRuntimeStateSuspended, true},
+		{model.DesiredStatePresent, model.SandboxRuntimeStateStopping, true},
+		{model.DesiredStatePresent, model.SandboxRuntimeStateStarting, false},
+		{model.DesiredStatePresent, model.SandboxRuntimeStateRunning, false},
+		{model.DesiredStateArchived, model.SandboxRuntimeStateStopped, false},
+	} {
+		sb := model.Sandbox{PoolRestart: restart, RuntimeState: tc.runtime}
+		sb.DesiredState = tc.desired
+		if got := sb.CurrentPoolRestart() != nil; got != tc.want {
+			t.Errorf("%s/%s reports the restart: %t, want %t", tc.desired, tc.runtime, got, tc.want)
 		}
 	}
 }

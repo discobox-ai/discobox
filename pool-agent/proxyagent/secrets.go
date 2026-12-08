@@ -671,6 +671,10 @@ type resolveResponseBody struct {
 type reportRuleBody struct {
 	Host  string   `json:"host"`
 	Paths []string `json:"paths,omitempty"`
+	// Statuses are those besides 401 that refuse the credential on a request
+	// the rule covers (ADR 26-12-01-379 §1). Absent from a control plane
+	// that predates them, which leaves a 401 alone.
+	Statuses []int `json:"statuses,omitempty"`
 }
 
 // rejectionRequestBody reports what an upstream made of a credential this pool
@@ -735,7 +739,7 @@ func (r *secretResolver) Resolve(ctx context.Context, req proxy.SecretResolveReq
 	}
 	result := proxy.SecretResolveResult{Value: out.Value, SecretID: out.SecretID, Generation: out.ValueGeneration}
 	for _, rule := range out.ReportScope {
-		result.ReportScope = append(result.ReportScope, proxy.SecretReportRule{Host: rule.Host, Paths: rule.Paths})
+		result.ReportScope = append(result.ReportScope, proxy.SecretReportRule{Host: rule.Host, Paths: rule.Paths, Statuses: rule.Statuses})
 	}
 	if out.ExpiresAt != nil {
 		result.ExpiresAt = *out.ExpiresAt

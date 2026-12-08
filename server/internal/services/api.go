@@ -11,6 +11,7 @@ import (
 	apimodel "github.com/discobox-ai/discobox/api/model"
 	"github.com/discobox-ai/discobox/pkg/auditid"
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
+	"github.com/discobox-ai/discobox/pkg/health"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 	"github.com/discobox-ai/discobox/proxy/gateway"
@@ -801,8 +802,9 @@ type Services struct {
 }
 
 // PoolUpgradeService counts the pools registered before this server started
-// that it has not yet brought onto its agent. Which they are is logged, not
-// answered: the count is all the unauthenticated health endpoint gives.
+// that it has not yet brought onto its agent, and gives the last error of
+// those that have one, which the unauthenticated health endpoint carries
+// (ADR 26-12-02-231). What every pool waits on is logged, not answered.
 type PoolUpgradeService interface {
 	PoolsUpgrading(ctx context.Context) PoolUpgrades
 }
@@ -813,6 +815,10 @@ type PoolUpgradeService interface {
 type PoolUpgrades struct {
 	Upgrading int
 	Draining  int
+	// Errors is, for the pools counted that have one, each one's name and
+	// last error, sorted by name. Health carries the first
+	// health.MaxPoolErrors.
+	Errors []health.PoolError
 }
 
 // AssetService serves bundles to a pool by blob (ADR 26-10-16-423 §13): only

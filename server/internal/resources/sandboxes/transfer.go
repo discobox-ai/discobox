@@ -37,7 +37,7 @@ import (
 // Stopping it first is the caller's decision and not something taken on their
 // behalf here.
 func (s *Service) ExportSandbox(ctx context.Context, projectID, sandboxID string) (io.ReadCloser, error) {
-	sb, err := s.store.GetSandbox(ctx, projectID, sandboxID)
+	sb, err := s.store.GetSandbox(ctx, projectID, sandboxID, store.WithSandboxSkills())
 	if err != nil {
 		return nil, apperrors.NotFound(err, "sandbox not found")
 	}
@@ -522,6 +522,10 @@ func (s *Service) importSecretBindings(ctx context.Context, projectID string, sb
 			if env != "" {
 				warnings = append(warnings, fmt.Sprintf("%q is no environment variable name; the discobox starts without it", env))
 			}
+			continue
+		}
+		if err := services.RefuseRuntimeEnvVar(env); err != nil {
+			warnings = append(warnings, err.Error()+"; the discobox starts without it")
 			continue
 		}
 		if _, dup := seen[env]; dup {

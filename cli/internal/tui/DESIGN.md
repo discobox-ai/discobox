@@ -733,6 +733,17 @@ so `discobox events` and anything watching it see a band come up without a
 console. The console itself still polls the inbox, the refusals and each
 box's harness changes; any rule for what raises a band changes on both sides.
 
+**The bell** (`bell.go`,
+[ADR 26-12-02-939](../../../docs/adr/26-12-02-939-discobox-notify-tells-the-host-when-a-box-waits-on-a-person.md)
+§4): a request or refusal new on a box the workspace is not showing rings
+the terminal bell, once per read however many boxes it found. What is new is
+`attention.Seen`, the rule `discobox notify` keeps: an occurrence never seen
+on that box. Nothing seen is forgotten while the window is open, so a beat
+where a server's inbox or listing did not answer rings nothing when it
+answers again. Nothing rings until the listing, the inbox and
+the refusals have each landed once: the window's first frame already shows
+what it opened on. A harness change rings nothing.
+
 **The refusal outranks the request** — which is the opposite of what it looks
 like it should be, since a request is a person being waited on right now. The
 two are usually the same event: the agent takes the 401, concludes it needs a
@@ -786,9 +797,10 @@ inside a discobox can work out: from in there, a credential the upstream refuses
 looks exactly like Discobox failing to deliver one. Its call is the remedy, where
 there is one. A harness's shared login has none this window can start (ADR
 26-12-01-379 §5): its band is a warning with no call and is inert, the
-palette's remedy command is off with the reason, the refusal's own key opens
-nothing and says why on the status line, and the key the band names is the
-dismiss. Any other secret's value is
+palette's remedy command is off with the reason, and the band names
+the dismiss key. The band and the refusal key advise signing in again in
+a new trusted discobox. A box can provoke the refusal and read a login typed there.
+The band drops this advice whole at narrow widths. Any other secret's value is
 replaced out here, from the same card the secrets screen opens, and its call
 says *on this machine*. A refusal stays up over the harness-changes band
 (`bannerWanted`): the refusal is the control plane's record and a pending
@@ -3729,6 +3741,7 @@ the newest one where the busy line goes.
 | `readline.go` | the composer's emacs mode: the word keys, the kill ring, undo, transpose words |
 | `pane.go` | one terminal pane: its keys, messages, chrome and cursor |
 | `banner.go` | the workspace's attention band: which one is up, where it landed, and what a press on it does |
+| `bell.go` | the bell for a box the workspace is not showing: an occurrence never seen on that box, and the baseline the first reads set |
 | `credentials.go` | the credential inbox: the marks, the band's sentence, the raw request, and an answer's outcome |
 | `credential_approval.go` | single credential approval card, with inline decisions, lifetime, route scopes and binding preview |
 | `credential_request_steps.go` | credential value entry, route editing, placement consent and sending the decision |

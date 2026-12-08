@@ -2,7 +2,8 @@
 
 - **Status**: Accepted with #1963 (amends [26-10-09-395](26-10-09-395-a-sandbox-may-be-created-with-skills.md)
   §2: where the server keeps a sandbox's skills, not what they are or how they
-  reach the sandbox)
+  reach the sandbox; §1’s automatic skill-body reads superseded by
+  [26-12-07-386](26-12-07-386-sandbox-skill-bodies-are-loaded-on-request.md))
 - **Date**: 2026-12-02
 - **Issue**: [#1955](https://github.com/discobox-ai/discobox/issues/1955)
 - **Relates to**: [26-10-09-395](26-10-09-395-a-sandbox-may-be-created-with-skills.md)

@@ -64,6 +64,17 @@ func HarnessConfigFilesToModel(files []apimodel.HarnessConfigFile) []model.Harne
 // harness setting is delivered in may be called, wherever one is named.
 var EnvVarNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// RefuseRuntimeEnvVar is why no credential is delivered in name, when it is a
+// variable the discobox runs on (sandboxconfig.RuntimeEnvVar), or nil. Every
+// write that names a credential's variable holds it beside EnvVarNamePattern
+// (#1545).
+func RefuseRuntimeEnvVar(name string) error {
+	if !sandboxconfig.RuntimeEnvVar(name) {
+		return nil
+	}
+	return fmt.Errorf("%s is a variable the discobox runs on (as PATH, HOME, SHELL, USER, LANG, LD_* and the proxy variables are), and a credential in it would break every program the discobox starts; name another variable", name)
+}
+
 // SandboxUserFields is the sandbox user as the model stores it. Every field is
 // optional and stays nil when the request omitted it: the control plane cannot
 // resolve a sandbox's names or ids, so it records intent verbatim and the
@@ -274,193 +285,70 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, basis SandboxUpgr
 	if sandbox == nil {
 		return serverapi.Sandbox{}, nil
 	}
-	config := map[string]any{"name": sandbox.Name}
-	if sandbox.Image != "" {
-		config["image"] = sandbox.Image
+	config, err := sandboxConfigToAPI(sandbox)
+	if err != nil {
+		return serverapi.Sandbox{}, err
 	}
-	if sandbox.ImageDigest != "" {
-		config["imageDigest"] = sandbox.ImageDigest
+	runtime, err := sandboxRuntimeToAPI(sandbox, basis)
+	if err != nil {
+		return serverapi.Sandbox{}, err
 	}
-	if harness := sandbox.HarnessPin(); harness.Digest != "" {
-		config["bundle"] = harness.Reference
-		config["bundleDigest"] = harness.Digest
-	}
-	if sandbox.HarnessManifestDigest != "" {
-		config["harnessManifestDigest"] = sandbox.HarnessManifestDigest
-	}
-	if platform := sandbox.PlatformPin(); platform.Digest != "" {
-		config["platformBundle"] = platform.Reference
-		config["platformBundleDigest"] = platform.Digest
-	}
-	if sandbox.HarnessConfigID != nil {
-		config["harnessConfigId"] = *sandbox.HarnessConfigID
-	}
-	if sandbox.Model != nil {
-		config["model"] = *sandbox.Model
-	}
-	if sandbox.ModelServiceTier != nil {
-		config["modelServiceTier"] = *sandbox.ModelServiceTier
-	}
-	if sandbox.ModelReasoningLevel != nil {
-		config["modelReasoningLevel"] = *sandbox.ModelReasoningLevel
-	}
-	if sandbox.Env != nil {
-		config["env"] = sandbox.Env
-	}
-	if len(sandbox.Prompt) > 0 {
-		config["prompt"] = sandbox.Prompt
-	}
-	if sandbox.Source != nil {
-		config["source"] = sandbox.Source
-	}
-	if sandbox.SourceCodeReferences != nil {
-		config["sourceCodeReferences"] = sandbox.SourceCodeReferences
-	}
-	if user := SandboxUserFromModel(sandbox); user != nil {
-		config["user"] = user
-	}
-	if git := SandboxGitFromModel(sandbox); git != nil {
-		config["git"] = git
-	}
-	// The names, never the content: a listing would otherwise carry every
-	// skill of every sandbox in it (ADR 26-10-09-395 §2).
-	if len(sandbox.SkillNames) > 0 {
-		config["skillNames"] = sandbox.SkillNames
-	}
-	if len(sandbox.SkillsSources) > 0 {
-		config["skillsSources"] = sandbox.SkillsSources
-	}
-	if len(sandbox.Features) > 0 {
-		config["features"] = sandbox.Features
-	}
-	// The size it was made at; none is omitted.
-	if sandbox.CPUVCPUs > 0 {
-		config["cpuVcpus"] = sandbox.CPUVCPUs
-	}
-	if sandbox.MemoryBytes > 0 {
-		config["memoryBytes"] = sandbox.MemoryBytes
-	}
-	runtime := map[string]any{
-		"desiredState":       sandbox.DesiredState,
-		"displayState":       sandbox.DisplayState(),
-		"generation":         sandbox.Generation,
-		"observedGeneration": sandbox.ObservedGeneration,
-		"state":              sandbox.State,
-		"stateChangedAt":     sandbox.StateChangedAt,
-	}
-	// Omitted rather than sent empty: empty means no agent has reported on this
-	// sandbox yet, and an empty string is not a member of the runtimeState enum
-	// (ADR 0034 §2).
-	if sandbox.RuntimeState != "" {
-		runtime["runtimeState"] = sandbox.RuntimeState
-	}
-	if sandbox.RuntimeStateChangedAt != nil {
-		runtime["runtimeStateChangedAt"] = *sandbox.RuntimeStateChangedAt
-	}
-	if sandbox.ErrorMessage != nil {
-		runtime["errorMessage"] = *sandbox.ErrorMessage
-		if sandbox.ErrorReason != "" {
-			runtime["errorReason"] = sandbox.ErrorReason
-		}
-	}
-	// Only while it is being deleted, which nothing takes back (ADR
-	// 26-12-05-146 §1): the row goes once a removal succeeds.
-	if sandbox.DesiredState == model.DesiredStateDeleted && sandbox.DeleteError != nil {
-		runtime["deleteError"] = *sandbox.DeleteError
-		if sandbox.DeleteErrorAt != nil {
-			runtime["deleteErrorAt"] = *sandbox.DeleteErrorAt
-		}
-	}
-	if sandbox.LastActiveAt != nil {
-		runtime["lastActiveAt"] = *sandbox.LastActiveAt
-	}
-	if sandbox.StateReportedAt != nil {
-		runtime["stateReportedAt"] = *sandbox.StateReportedAt
-	}
-	if len(sandbox.SourceDeliveries) > 0 {
-		runtime["sourceDeliveries"] = sandbox.SourceDeliveries
-	}
-	if sandbox.SourceDeliveredAt != nil {
-		runtime["sourceDeliveredAt"] = *sandbox.SourceDeliveredAt
-	}
-	if upgrade := SandboxUpgrade(sandbox, basis); upgrade != nil {
-		runtime["upgrade"] = upgrade
-	}
-	if sandbox.AutomaticRepair != nil {
-		runtime["automaticRepair"] = sandbox.AutomaticRepair
-	}
-	if powerDown := sandbox.CurrentPowerDown(); powerDown != nil {
-		runtime["powerDown"] = powerDown
-	}
-	if len(sandbox.AgentStatus) > 0 {
-		status := sandbox.AgentStatus
-		if sandbox.HarnessChangeID != "" && sandbox.HarnessConfigID != nil {
-			var err error
-			status, err = sandboxAgentStatusCurrentHarness(status, *sandbox.HarnessConfigID)
-			if err != nil {
-				return serverapi.Sandbox{}, err
-			}
-		}
-		runtime["agentStatus"] = status
-	}
-	if sandbox.AgentStatusObservedAt != nil {
-		runtime["agentStatusObservedAt"] = *sandbox.AgentStatusObservedAt
-	}
-	if len(sandbox.Resources) > 0 {
-		runtime["resources"] = sandbox.Resources
-	}
-	if sandbox.ResourcesObservedAt != nil {
-		runtime["resourcesObservedAt"] = *sandbox.ResourcesObservedAt
-	}
-	if len(sandbox.ProvisionProgress) > 0 {
-		runtime["provisionProgress"] = sandbox.ProvisionProgress
-	}
-	if sandbox.ProvisionProgressAt != nil {
-		runtime["provisionProgressAt"] = *sandbox.ProvisionProgressAt
-	}
-	if len(sandbox.StartedFrom) > 0 {
-		runtime["startedFrom"] = sandbox.StartedFrom
-	}
-	fields := map[string]any{
-		"id":              sandbox.ID,
-		"projectId":       sandbox.ProjectID,
-		"createdByUserId": sandbox.CreatedByUserID,
-		"displayName":     sandbox.DisplayName(),
-		"createdAt":       sandbox.CreatedAt,
-		"updatedAt":       sandbox.UpdatedAt,
-		"config":          config,
-		"runtime":         runtime,
+	result := serverapi.Sandbox{
+		ID:              sandbox.ID,
+		ProjectId:       sandbox.ProjectID,
+		CreatedByUserId: sandbox.CreatedByUserID,
+		DisplayName:     sandbox.DisplayName(),
+		CreatedAt:       sandbox.CreatedAt,
+		UpdatedAt:       sandbox.UpdatedAt,
+		Config:          config,
+		Runtime:         runtime,
 	}
 	if sandbox.Origin != nil {
-		fields["origin"] = sandbox.Origin
+		converted, err := Convert[serverapi.OptOrigin](sandbox.Origin)
+		if err != nil {
+			return serverapi.Sandbox{}, fmt.Errorf("sandbox origin: %w", err)
+		}
+		result.Origin = converted
 	}
 	if sandbox.OriginKey != nil {
-		fields["originKey"] = *sandbox.OriginKey
+		result.OriginKey = serverapi.NewOptString(*sandbox.OriginKey)
 	}
 	if sandbox.PoolID != "" {
-		fields["poolId"] = sandbox.PoolID
+		result.PoolId = serverapi.NewOptString(sandbox.PoolID)
 	}
 	if !sandbox.Platform.IsZero() {
-		fields["platform"] = sandbox.Platform.String()
+		result.Platform = serverapi.NewOptString(sandbox.Platform.String())
 	}
 	if sandbox.CreatedBy != nil {
-		fields["createdBy"] = sandbox.CreatedBy
+		converted, err := Convert[serverapi.OptUser](sandbox.CreatedBy)
+		if err != nil {
+			return serverapi.Sandbox{}, fmt.Errorf("sandbox createdBy: %w", err)
+		}
+		result.CreatedBy = converted
 	}
 	if sandbox.ParentSandboxID != nil {
-		fields["parentSandboxId"] = *sandbox.ParentSandboxID
+		result.ParentSandboxId = serverapi.NewOptString(*sandbox.ParentSandboxID)
 	}
 	if sandbox.CreatedBySandboxID != nil {
-		fields["createdBySandboxId"] = *sandbox.CreatedBySandboxID
+		result.CreatedBySandboxId = serverapi.NewOptString(*sandbox.CreatedBySandboxID)
 	}
 	// The discobox's own egress level (ADR 26-10-01-032), not its effective
 	// policy: what a person set here, and what `box update` keeps when it is
 	// given only one of its two flags.
-	fields["egress"] = sandbox.Egress
+	converted, err := Convert[serverapi.OptEgressPolicy](sandbox.Egress)
+	if err != nil {
+		return serverapi.Sandbox{}, fmt.Errorf("sandbox egress: %w", err)
+	}
+	result.Egress = converted
 	if sandbox.DiscoboxAPI {
-		fields["discoboxApi"] = true
+		result.DiscoboxApi = serverapi.NewOptBool(true)
 	}
 	if sandbox.HarnessConfig != nil {
-		fields["harnessConfig"] = sandbox.HarnessConfig
+		converted, err := Convert[serverapi.OptHarnessConfig](sandbox.HarnessConfig)
+		if err != nil {
+			return serverapi.Sandbox{}, fmt.Errorf("sandbox harnessConfig: %w", err)
+		}
+		result.HarnessConfig = converted
 	}
 	// The copy of what the sandbox holds (ADR 0136). Before it has reported,
 	// that is the description it was created with and nothing else;
@@ -469,23 +357,20 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, basis SandboxUpgr
 	// tags are there always, empty or not: the schema no longer requires
 	// them, but a client generated from before it stopped does, and would
 	// fail to read every sandbox that has none.
-	meta := map[string]any{"tags": sandbox.Tags}
-	if sandbox.Tags == nil {
-		meta["tags"] = map[string]string{}
+	tags := sandbox.Tags
+	if tags == nil {
+		tags = map[string]string{}
 	}
+	meta := serverapi.SandboxMeta{Tags: serverapi.NewOptSandboxMetaTags(tags)}
 	if name := sandbox.GivenName(); name != "" {
-		meta["name"] = name
+		meta.Name = serverapi.NewOptString(name)
 	}
 	if sandbox.Description != nil && *sandbox.Description != "" {
-		meta["description"] = *sandbox.Description
+		meta.Description = serverapi.NewOptString(*sandbox.Description)
 	}
-	fields["meta"] = meta
+	result.Meta = serverapi.NewOptSandboxMeta(meta)
 	if sandbox.MetaObservedAt != nil {
-		fields["metaObservedAt"] = *sandbox.MetaObservedAt
-	}
-	result, err := Convert[serverapi.Sandbox](fields)
-	if err != nil {
-		return result, err
+		result.MetaObservedAt = serverapi.NewOptDateTime(*sandbox.MetaObservedAt)
 	}
 	if sandbox.Pool != nil {
 		pool, err := PoolToAPI(ctx, sandbox.Pool)
@@ -495,6 +380,206 @@ func SandboxToAPI(ctx context.Context, sandbox *model.Sandbox, basis SandboxUpgr
 		result.Pool = serverapi.NewOptPool(pool)
 	}
 	return result, nil
+}
+
+func sandboxConfigToAPI(sandbox *model.Sandbox) (serverapi.SandboxConfig, error) {
+	config := serverapi.SandboxConfig{Name: sandbox.Name}
+	if sandbox.Image != "" {
+		config.Image = serverapi.NewOptString(sandbox.Image)
+	}
+	if sandbox.ImageDigest != "" {
+		config.ImageDigest = serverapi.NewOptString(sandbox.ImageDigest)
+	}
+	if harness := sandbox.HarnessPin(); harness.Digest != "" {
+		config.Bundle = serverapi.NewOptString(harness.Reference)
+		config.BundleDigest = serverapi.NewOptString(harness.Digest)
+	}
+	if sandbox.HarnessManifestDigest != "" {
+		config.HarnessManifestDigest = serverapi.NewOptString(sandbox.HarnessManifestDigest)
+	}
+	if platform := sandbox.PlatformPin(); platform.Digest != "" {
+		config.PlatformBundle = serverapi.NewOptString(platform.Reference)
+		config.PlatformBundleDigest = serverapi.NewOptString(platform.Digest)
+	}
+	if sandbox.HarnessConfigID != nil {
+		config.HarnessConfigId = serverapi.NewOptString(*sandbox.HarnessConfigID)
+	}
+	if sandbox.Model != nil {
+		config.Model = serverapi.NewOptString(*sandbox.Model)
+	}
+	if sandbox.ModelServiceTier != nil {
+		config.ModelServiceTier = serverapi.NewOptString(*sandbox.ModelServiceTier)
+	}
+	if sandbox.ModelReasoningLevel != nil {
+		config.ModelReasoningLevel = serverapi.NewOptString(*sandbox.ModelReasoningLevel)
+	}
+	if sandbox.Env != nil {
+		config.Env = serverapi.NewOptSandboxConfigEnv(sandbox.Env)
+	}
+	if len(sandbox.Prompt) > 0 {
+		config.Prompt = sandbox.Prompt
+	}
+	if sandbox.Source != nil {
+		converted, err := Convert[serverapi.OptGitSource](sandbox.Source)
+		if err != nil {
+			return serverapi.SandboxConfig{}, fmt.Errorf("sandbox source: %w", err)
+		}
+		config.Source = converted
+	}
+	if sandbox.SourceCodeReferences != nil {
+		converted, err := Convert[serverapi.OptSandboxConfigSourceCodeReferences](sandbox.SourceCodeReferences)
+		if err != nil {
+			return serverapi.SandboxConfig{}, fmt.Errorf("sandbox sourceCodeReferences: %w", err)
+		}
+		config.SourceCodeReferences = converted
+	}
+	if user := SandboxUserFromModel(sandbox); user != nil {
+		config.User = serverapi.NewOptSandboxUser(*user)
+	}
+	if git := SandboxGitFromModel(sandbox); git != nil {
+		config.Git = serverapi.NewOptSandboxGitIdentity(*git)
+	}
+	// The names, never the content: a listing would otherwise carry every
+	// skill of every sandbox in it (ADR 26-10-09-395 §2).
+	if len(sandbox.SkillNames) > 0 {
+		config.SkillNames = sandbox.SkillNames
+	}
+	if len(sandbox.SkillsSources) > 0 {
+		config.SkillsSources = make([]serverapi.SandboxSkillsSource, len(sandbox.SkillsSources))
+		for i, source := range sandbox.SkillsSources {
+			config.SkillsSources[i] = serverapi.SandboxSkillsSource{Source: source.Source, Directory: source.Directory}
+		}
+	}
+	if len(sandbox.Features) > 0 {
+		features := make(serverapi.SandboxConfigFeatures, len(sandbox.Features))
+		for name, feature := range sandbox.Features {
+			features[name] = serverapi.SandboxFeature(feature)
+		}
+		config.Features = serverapi.NewOptSandboxConfigFeatures(features)
+	}
+	// The size it was made at; none is omitted.
+	if sandbox.CPUVCPUs > 0 {
+		config.CpuVcpus = serverapi.NewOptFloat64(sandbox.CPUVCPUs)
+	}
+	if sandbox.MemoryBytes > 0 {
+		config.MemoryBytes = serverapi.NewOptInt64(sandbox.MemoryBytes)
+	}
+	return config, nil
+}
+
+func sandboxRuntimeToAPI(sandbox *model.Sandbox, basis SandboxUpgradeBasis) (serverapi.SandboxRuntime, error) {
+	runtime := serverapi.SandboxRuntime{
+		DesiredState:       serverapi.SandboxRuntimeDesiredState(sandbox.DesiredState),
+		DisplayState:       serverapi.NewOptSandboxRuntimeDisplayState(serverapi.SandboxRuntimeDisplayState(sandbox.DisplayState())),
+		Generation:         sandbox.Generation,
+		ObservedGeneration: sandbox.ObservedGeneration,
+		State:              serverapi.SandboxRuntimeState(sandbox.State),
+		StateChangedAt:     serverapi.NewOptDateTime(sandbox.StateChangedAt),
+	}
+	// Omitted rather than sent empty: empty means no agent has reported on this
+	// sandbox yet, and an empty string is not a member of the runtimeState enum
+	// (ADR 0034 §2).
+	if sandbox.RuntimeState != "" {
+		runtime.RuntimeState = serverapi.NewOptSandboxRuntimeRuntimeState(serverapi.SandboxRuntimeRuntimeState(sandbox.RuntimeState))
+	}
+	if sandbox.RuntimeStateChangedAt != nil {
+		runtime.RuntimeStateChangedAt = serverapi.NewOptDateTime(*sandbox.RuntimeStateChangedAt)
+	}
+	if sandbox.ErrorMessage != nil {
+		runtime.ErrorMessage = serverapi.NewOptString(*sandbox.ErrorMessage)
+		if sandbox.ErrorReason != "" {
+			runtime.ErrorReason = serverapi.NewOptSandboxRuntimeErrorReason(serverapi.SandboxRuntimeErrorReason(sandbox.ErrorReason))
+		}
+	}
+	// Only while it is being deleted, which nothing takes back (ADR
+	// 26-12-05-146 §1): the row goes once a removal succeeds.
+	if sandbox.DesiredState == model.DesiredStateDeleted && sandbox.DeleteError != nil {
+		runtime.DeleteError = serverapi.NewOptString(*sandbox.DeleteError)
+		if sandbox.DeleteErrorAt != nil {
+			runtime.DeleteErrorAt = serverapi.NewOptDateTime(*sandbox.DeleteErrorAt)
+		}
+	}
+	if sandbox.LastActiveAt != nil {
+		runtime.LastActiveAt = serverapi.NewOptDateTime(*sandbox.LastActiveAt)
+	}
+	if sandbox.StateReportedAt != nil {
+		runtime.StateReportedAt = serverapi.NewOptDateTime(*sandbox.StateReportedAt)
+	}
+	if len(sandbox.SourceDeliveries) > 0 {
+		converted, err := Convert[serverapi.OptSandboxRuntimeSourceDeliveries](sandbox.SourceDeliveries)
+		if err != nil {
+			return serverapi.SandboxRuntime{}, fmt.Errorf("sandbox sourceDeliveries: %w", err)
+		}
+		runtime.SourceDeliveries = converted
+	}
+	if sandbox.SourceDeliveredAt != nil {
+		runtime.SourceDeliveredAt = serverapi.NewOptDateTime(*sandbox.SourceDeliveredAt)
+	}
+	if upgrade := SandboxUpgrade(sandbox, basis); upgrade != nil {
+		converted, err := Convert[serverapi.OptSandboxUpgrade](upgrade)
+		if err != nil {
+			return serverapi.SandboxRuntime{}, fmt.Errorf("sandbox upgrade: %w", err)
+		}
+		runtime.Upgrade = converted
+	}
+	if sandbox.AutomaticRepair != nil {
+		converted, err := Convert[serverapi.OptSandboxAutomaticRepair](sandbox.AutomaticRepair)
+		if err != nil {
+			return serverapi.SandboxRuntime{}, fmt.Errorf("sandbox automaticRepair: %w", err)
+		}
+		runtime.AutomaticRepair = converted
+	}
+	if powerDown := sandbox.CurrentPowerDown(); powerDown != nil {
+		converted, err := Convert[serverapi.OptSandboxPowerDown](powerDown)
+		if err != nil {
+			return serverapi.SandboxRuntime{}, fmt.Errorf("sandbox powerDown: %w", err)
+		}
+		runtime.PowerDown = converted
+	}
+	if restart := sandbox.CurrentPoolRestart(); restart != nil {
+		runtime.PoolRestart = serverapi.NewOptSandboxPoolRestart(serverapi.SandboxPoolRestart{
+			At:     restart.At,
+			Reason: restart.Reason,
+		})
+	}
+	if len(sandbox.AgentStatus) > 0 {
+		status := sandbox.AgentStatus
+		if sandbox.HarnessChangeID != "" && sandbox.HarnessConfigID != nil {
+			var err error
+			status, err = sandboxAgentStatusCurrentHarness(status, *sandbox.HarnessConfigID)
+			if err != nil {
+				return serverapi.SandboxRuntime{}, err
+			}
+		}
+		if err := json.Unmarshal(status, &runtime.AgentStatus); err != nil {
+			return serverapi.SandboxRuntime{}, fmt.Errorf("sandbox agentStatus: %w", err)
+		}
+	}
+	if sandbox.AgentStatusObservedAt != nil {
+		runtime.AgentStatusObservedAt = serverapi.NewOptDateTime(*sandbox.AgentStatusObservedAt)
+	}
+	if len(sandbox.Resources) > 0 {
+		if err := json.Unmarshal(sandbox.Resources, &runtime.Resources); err != nil {
+			return serverapi.SandboxRuntime{}, fmt.Errorf("sandbox resources: %w", err)
+		}
+	}
+	if sandbox.ResourcesObservedAt != nil {
+		runtime.ResourcesObservedAt = serverapi.NewOptDateTime(*sandbox.ResourcesObservedAt)
+	}
+	if len(sandbox.ProvisionProgress) > 0 {
+		if err := json.Unmarshal(sandbox.ProvisionProgress, &runtime.ProvisionProgress); err != nil {
+			return serverapi.SandboxRuntime{}, fmt.Errorf("sandbox provisionProgress: %w", err)
+		}
+	}
+	if sandbox.ProvisionProgressAt != nil {
+		runtime.ProvisionProgressAt = serverapi.NewOptDateTime(*sandbox.ProvisionProgressAt)
+	}
+	if len(sandbox.StartedFrom) > 0 {
+		if err := json.Unmarshal(sandbox.StartedFrom, &runtime.StartedFrom); err != nil {
+			return serverapi.SandboxRuntime{}, fmt.Errorf("sandbox startedFrom: %w", err)
+		}
+	}
+	return runtime, nil
 }
 
 // HarnessPins is what a harness config pins a sandbox to (ADR 26-10-16-423

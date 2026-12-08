@@ -521,6 +521,27 @@ func TestShellVerificationDoesNotContactTheServer(t *testing.T) {
 	}
 }
 
+func TestShellInstallsWithGroupWritableUmask(t *testing.T) {
+	requireShell(t)
+	if os.Geteuid() == 0 {
+		t.Skip("the default user install requires a non-root user")
+	}
+	const tag = "v1.2.1-main.42.gbbbbbbb"
+	s := newServer(t, ladder)
+	home := t.TempDir()
+	script := s.script(t, tag, ShellName)
+	//nolint:gosec // Runs the test-stamped installer with a shell-local umask.
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", `umask 0002; exec sh "$1"`, "sh", script)
+	cmd.Env = append(append(clean(), s.env()...), "HOME="+home)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("install with umask 0002: %v\n%s", err, out)
+	}
+	if got := installedVersion(t, filepath.Join(home, ".local", "share", "discobox", "bin")); got != tag {
+		t.Fatalf("installed %q, want %q", got, tag)
+	}
+}
+
 func TestShellChannelsAndVersions(t *testing.T) {
 	requireShell(t)
 	s := newServer(t, ladder)

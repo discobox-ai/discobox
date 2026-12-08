@@ -176,16 +176,20 @@ func (d *apiDataSource) rejectionsHere(ctx context.Context) ([]tui.SecretRejecti
 	rejections := body.GetSecretRejections()
 	out := make([]tui.SecretRejection, 0, len(rejections))
 	for _, r := range rejections {
+		// The host is the one a discobox's request went to, and the names
+		// are whoever made the secret and the harness: the window and
+		// `discobox notify` draw them as given, so they arrive escaped
+		// (cli/REVIEW.md).
 		out = append(out, tui.SecretRejection{
 			SecretID:          r.SecretId,
-			SecretName:        strings.TrimSpace(r.SecretName.Or("")),
+			SecretName:        terminalSafe(strings.TrimSpace(r.SecretName.Or(""))),
 			SecretType:        string(r.SecretType.Or("")),
-			Host:              strings.TrimSpace(r.Host),
+			Host:              terminalSafe(strings.TrimSpace(r.Host)),
 			Reason:            string(r.Reason),
-			EnvName:           strings.TrimSpace(r.EnvName.Or("")),
+			EnvName:           terminalSafe(strings.TrimSpace(r.EnvName.Or(""))),
 			SandboxID:         strings.TrimSpace(r.SandboxId.Or("")),
 			HarnessConfigID:   strings.TrimSpace(r.HarnessConfigId.Or("")),
-			HarnessConfigName: strings.TrimSpace(r.HarnessConfigName.Or("")),
+			HarnessConfigName: terminalSafe(strings.TrimSpace(r.HarnessConfigName.Or(""))),
 			FirstSeen:         r.FirstSeenAt,
 			LastSeen:          r.LastSeenAt,
 		})

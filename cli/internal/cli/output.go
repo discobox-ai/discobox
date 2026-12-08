@@ -25,6 +25,7 @@ import (
 	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 	"github.com/discobox-ai/discobox/cli/internal/tui"
 	"github.com/discobox-ai/discobox/pkg/agentcreds"
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 )
@@ -53,11 +54,12 @@ func (a *App) writeSandbox(cmd *cobra.Command, sandbox *apimodel.Sandbox) error 
 		return writeTerminalSafeJSON(cmd.OutOrStdout(), sandbox)
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tNAME\tSTATE\tHARNESS\tGIT\tCHANGES\tSTARTED FROM\tERROR\tUPDATED")
-	fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+	fmt.Fprintln(tw, "ID\tNAME\tSTATE\tAGENT\tHARNESS\tGIT\tCHANGES\tSTARTED FROM\tERROR\tUPDATED")
+	fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 		sandbox.ID,
 		truncateTableValue(sandbox.DisplayName, sandboxNameColumnWidth),
 		sandboxDisplayState(*sandbox),
+		programStatusColumn(*sandbox),
 		sandboxHarness(*sandbox),
 		sandboxGitColumn(*sandbox),
 		sandboxGitStatus(*sandbox).changes(sandboxSpawnCommit(*sandbox)),
@@ -268,7 +270,17 @@ func sandboxSource(sandbox apimodel.Sandbox) string {
 	return "-"
 }
 
-// sandboxMessage is what a listing says beside a sandbox's state: the error it
+// sandboxMessage is what a listing says beside a sandbox's state: what its
+// reconcile says (sandboxReconcileMessage) and, when that says nothing, the
+// pool restart that stopped it (ADR 26-12-02-200 §5).
+func sandboxMessage(sandbox apimodel.Sandbox) string {
+	if message := sandboxReconcileMessage(sandbox); message != "" {
+		return message
+	}
+	return poolRestartSentence(sandbox)
+}
+
+// sandboxReconcileMessage is the error a sandbox
 // settled on, or, while a repair nobody typed is running, what set it off and
 // the failure it answers — recording the repair cleared that error from the
 // row, and `repairing` alone does not say why (ADR 26-10-12-711 §8).
@@ -280,7 +292,7 @@ func sandboxSource(sandbox apimodel.Sandbox) string {
 // Either message can carry the box's own words (a provisioning's stderr, a
 // file its tree would not let the pool remove), so both are escaped for the
 // terminal every caller prints them to.
-func sandboxMessage(sandbox apimodel.Sandbox) string {
+func sandboxReconcileMessage(sandbox apimodel.Sandbox) string {
 	if message, ok := sandbox.Runtime.ErrorMessage.Get(); ok && strings.TrimSpace(message) != "" {
 		return terminalSafeMultiline(message)
 	}
@@ -288,6 +300,52 @@ func sandboxMessage(sandbox apimodel.Sandbox) string {
 		return terminalSafeMultiline(message)
 	}
 	return sandboxcreate.AutomaticRepairCause(&sandbox)
+}
+
+// poolRestartSentence says that a restart of the discobox's pool's host
+// stopped it, when, and why, while its record says so (ADR 26-12-02-200 §5):
+// "stopped: its pool's VM was restarted at Dec 2 14:03: <reason>", or ""
+// when none did. The server clears the record once the discobox runs again.
+func poolRestartSentence(sandbox apimodel.Sandbox) string {
+	if cause := poolRestartCause(sandbox); cause != "" {
+		return "stopped: " + cause
+	}
+	return ""
+}
+
+// poolRestartCause is the restart of the discobox's pool's host that stopped
+// it, in words that follow "stopped: ": when, and why. It says what the
+// server observed, and guesses at no cause the server did not see.
+func poolRestartCause(sandbox apimodel.Sandbox) string {
+	restart, ok := sandbox.Runtime.PoolRestart.Get()
+	if !ok {
+		return ""
+	}
+	cause := "its pool's VM was restarted at " + formatClockTime(restart.At)
+	if reason := sandboxcreate.OneLine(restart.Reason); reason != "" {
+		cause += ": " + reason
+	}
+	return cause
+}
+
+// formatClockTime is a moment on this machine's clock, to the minute, for a
+// sentence that says when something happened: "Dec 2 14:03".
+func formatClockTime(at time.Time) string {
+	return at.Local().Format("Jan 2 15:04")
+}
+
+// downSentence is why a stopped or paused discobox is down, for the console's
+// row under the cursor: the power-down it asked for itself, or the pool
+// restart that stopped it, whichever came last. "" when it is neither.
+func downSentence(sandbox apimodel.Sandbox) string {
+	restart, restarted := sandbox.Runtime.PoolRestart.Get()
+	if !restarted {
+		return powerDownSentence(sandbox)
+	}
+	if powerDown, ok := sandbox.Runtime.PowerDown.Get(); ok && powerDown.At.After(restart.At) {
+		return powerDownSentence(sandbox)
+	}
+	return poolRestartSentence(sandbox)
 }
 
 // sandboxDisplayState is a sandbox's displayState in the CLI's words, for a
@@ -328,6 +386,8 @@ func powerDownSentence(sandbox apimodel.Sandbox) string {
 		return "put to sleep"
 	case "exit":
 		return "stopped: shell exited"
+	case "blocked":
+		return "down: waiting on you"
 	}
 	return ""
 }
@@ -342,6 +402,8 @@ func powerDownWord[S ~string](reason S) string {
 		return "asleep"
 	case "exit":
 		return "shell exited"
+	case "blocked":
+		return "waiting on you"
 	}
 	return ""
 }
@@ -522,8 +584,14 @@ func (a *App) writePool(cmd *cobra.Command, pool *apimodel.Pool) error {
 	if credential, ok := pool.HostCredential.Get(); ok {
 		fmt.Fprintf(tw, "HOST CREDENTIAL\t%s\n", formatPoolHostCredential(credential, time.Now()))
 	}
+	if restart, ok := pool.LastRestart.Get(); ok {
+		fmt.Fprintf(tw, "LAST RESTART\t%s\n", truncateTableValue(formatPoolRestart(restart, time.Now()), 160))
+	}
 	fmt.Fprintf(tw, "UPDATED\t%s\n", formatTime(pool.UpdatedAt))
-	if message := poolMessage(*pool); message != "" {
+	for _, condition := range poolUnhealthyConditions(*pool) {
+		fmt.Fprintf(tw, "CONDITION\t%s\n", truncateTableValue(formatPoolHealthCondition(condition), 120))
+	}
+	if message := poolStateMessage(*pool); message != "" {
 		fmt.Fprintf(tw, "MESSAGE\t%s\n", truncateTableValue(message, 120))
 	}
 	summary, snapshots := poolSnapshotsSummary(*pool)
@@ -613,6 +681,16 @@ func formatPoolHostCredential(credential apimodel.PoolHostCredential, now time.T
 	return strings.Join(parts, "; and ")
 }
 
+// formatPoolRestart is the last restart of a pool's host that stopped its
+// discoboxes (ADR 26-12-02-200 §5): when, why, and how many it stopped.
+func formatPoolRestart(restart apimodel.PoolRestart, now time.Time) string {
+	text := formatClockTime(restart.At) + " (" + formatRelativeTime(now, restart.At) + ")"
+	if reason := sandboxcreate.OneLine(restart.Reason); reason != "" {
+		text += ": " + reason
+	}
+	return text + "; it stopped " + pluralCount(int64(len(restart.SandboxIds)), "discobox", "discoboxes")
+}
+
 // formatPoolCPU renders a pool's CPU size, where zero means it is left to the
 // provider and the host.
 func formatPoolCPU(value float64) string {
@@ -688,10 +766,24 @@ func formatPoolCapacity(pool apimodel.Pool) string {
 
 // poolMessage surfaces the most relevant human-readable detail on the pool.
 //
-// It is only ever the error: a status message would be narration of an
-// operation in flight, and operations are not a thing the control plane
-// records (ADR 0017 §2).
+// It is the error, or a condition the pool is held in: not yet up, or its
+// agent taking no new boxes for a reason it gives, such as a nearly full disk. A status message
+// would be narration of an operation in flight, and operations are not a thing
+// the control plane records (ADR 0017 §2).
 func poolMessage(pool apimodel.Pool) string {
+	if message := poolStateMessage(pool); message != "" {
+		return message
+	}
+	if unhealthy := poolUnhealthyConditions(pool); len(unhealthy) > 0 {
+		c := unhealthy[0]
+		return terminalSafe(poolhealth.Text(c.Type, c.Status, c.Message.Or("")))
+	}
+	return ""
+}
+
+// poolStateMessage is the pool's own error, or that it is not up yet: what
+// poolMessage says before any health condition its agent reports.
+func poolStateMessage(pool apimodel.Pool) string {
 	if message, ok := pool.ErrorMessage.Get(); ok && strings.TrimSpace(message) != "" {
 		return message
 	}
@@ -702,6 +794,33 @@ func poolMessage(pool apimodel.Pool) string {
 		return string(sandboxcreate.StepWaitingForPool)
 	}
 	return ""
+}
+
+// poolUnhealthyConditions is the health conditions the pool's agent reports
+// that keep it from taking boxes (ADR 26-11-26-003): each says its own
+// message. Ok and unmeasured ones are left out.
+func poolUnhealthyConditions(pool apimodel.Pool) []apimodel.PoolHealthCondition {
+	var out []apimodel.PoolHealthCondition
+	for _, c := range pool.HealthConditions {
+		if !poolhealth.HealthyStatus(c.Status) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// formatPoolHealthCondition is one condition as `pool get` prints it: its
+// type and status, since when, and its message. The agent's words are
+// printed as text, never as terminal control.
+func formatPoolHealthCondition(c apimodel.PoolHealthCondition) string {
+	head := terminalSafe(c.Type + " " + c.Status)
+	if since, ok := c.Since.Get(); ok {
+		head += " since " + formatTime(since)
+	}
+	if message := c.Message.Or(""); message != "" {
+		return head + ": " + terminalSafe(message)
+	}
+	return head
 }
 
 func (a *App) writeSecret(cmd *cobra.Command, secret *apimodel.Secret) error {

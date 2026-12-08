@@ -24,6 +24,19 @@
   the settle. Never count an unmarked report from after the start: the old
   agent's heartbeat can land between the record and the restart
   (ADR 26-11-15-602 §3).
+- A pass that fails before it writes the pool's row (`resolve`: a provider
+  that cannot be built, as a Docker daemon that is off) records no
+  `ErrorMessage`, settles nothing and is only logged and retried. Anything
+  that says why a pool is failing reads that too: the upgrade watch hears
+  every pass's error from `Reconcile` (`passEnded`). Health once read only
+  the row and showed nothing in the very case it was built for
+  (ADR 26-12-02-231).
+- Never let a pass's raw error reach health beyond
+  `sandbox.ErrProviderNotReachable`. `passEnded` keeps only that kind: an
+  error returned before the row can be the store's, or a provider build's
+  made with the instance's secrets filled in, and `/healthz` answers
+  anyone. Widening it widens what an unauthenticated caller reads, and is
+  the ADR's to decide.
 - Do not pace anything that spans clean passes with the engine's failure
   count: a pass that settles without error resets it. Bootstrap attempts keep
   their own count (`PoolBootstrap.Failed`).
@@ -48,3 +61,8 @@
   cleared by the pass that ends it, not only by progress: a pass can get
   past a wait and report no evidence, and an expiry would then blame the
   wait it got past.
+- Text copied from a pool onto its boxes (a `PoolRestart` reason) reaches
+  every box with the API enabled, whoever made it. Copy only fixed provider
+  words (the cause a provider passes `sandbox.HostStopped`), never an error, a pool's message or
+  anything else that could carry another box's or the host's details; the
+  pool's own record may say more (ADR 26-12-02-200 §3).

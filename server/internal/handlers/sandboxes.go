@@ -27,13 +27,7 @@ func (h *Handler) ListSandboxes(ctx context.Context, params serverapi.ListSandbo
 	if err != nil {
 		return nil, err
 	}
-	body, err := services.Convert[apimodel.ListSandboxesBody](struct {
-		Sandboxes any `json:"sandboxes"`
-	}{Sandboxes: converted})
-	if err != nil {
-		return nil, err
-	}
-	return &body, nil
+	return &apimodel.ListSandboxesBody{Sandboxes: converted}, nil
 }
 
 func (h *Handler) CreateSandbox(ctx context.Context, req *apimodel.CreateSandboxBody, params serverapi.CreateSandboxParams) (serverapi.CreateSandboxRes, error) {

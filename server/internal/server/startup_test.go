@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -169,10 +170,13 @@ func TestStartupEventAliasesUseLegacyJSON(t *testing.T) {
 
 // fakePoolUpgrades counts what its test sets: n upgrading, draining of them
 // waiting on a drain.
-type fakePoolUpgrades struct{ n, draining int }
+type fakePoolUpgrades struct {
+	n, draining int
+	errors      []health.PoolError
+}
 
 func (f *fakePoolUpgrades) PoolsUpgrading(context.Context) services.PoolUpgrades {
-	return services.PoolUpgrades{Upgrading: f.n, Draining: f.draining}
+	return services.PoolUpgrades{Upgrading: f.n, Draining: f.draining, Errors: f.errors}
 }
 
 func readHealth(t *testing.T, handler http.Handler) (int, health.Status, string) {
@@ -256,5 +260,39 @@ func TestHealthSaysAPoolWaitsOnADrain(t *testing.T) {
 		!strings.Contains(status.Warnings[0], "1 pool not upgraded after 5m0s") ||
 		!strings.Contains(status.Warnings[1], "1 pool waiting for the last handover to drain") {
 		t.Fatalf("warnings = %q, want one stuck and one draining", status.Warnings)
+	}
+}
+
+// A pool whose upgrade failed is named beside its last error, while health
+// waits on it and once the wait ran out; a pool still on its way is only
+// counted, and no more than health.MaxPoolErrors are named.
+func TestHealthCarriesTheLastErrorOfEachFailingPool(t *testing.T) {
+	failing := []health.PoolError{
+		{Pool: "a", Error: "one"}, {Pool: "b", Error: "two"}, {Pool: "c", Error: "three"},
+		{Pool: "d", Error: "four"}, {Pool: "docker", Error: "dial unix /var/run/docker.sock: connect: no such file or directory"},
+		{Pool: "f", Error: "six"},
+	}
+	pools := &fakePoolUpgrades{n: 7, errors: failing}
+	h := newStartupHandler("starting services")
+	h.setReady(http.NotFoundHandler(), pools)
+
+	code, status, _ := readHealth(t, h)
+	if code != http.StatusServiceUnavailable || status.PoolsUpgrading != 7 || !slices.Equal(status.PoolErrors, failing[:health.MaxPoolErrors]) {
+		t.Fatalf("health = %d %+v, want 503 counting 7 and naming the first %d failing", code, status, health.MaxPoolErrors)
+	}
+
+	h.mu.Lock()
+	h.readyAt = time.Now().Add(-health.PoolUpgradeWait - time.Second)
+	h.mu.Unlock()
+	pools.n, pools.errors = 1, failing[4:5]
+	code, status, _ = readHealth(t, h)
+	if code != http.StatusOK || !slices.Equal(status.PoolErrors, failing[4:5]) {
+		t.Fatalf("health = %d %+v, want ready still naming the failing pool", code, status)
+	}
+
+	pools.n, pools.errors = 0, nil
+	code, _, body := readHealth(t, h)
+	if code != http.StatusOK || strings.Contains(body, "poolErrors") {
+		t.Fatalf("health = %d %s, want settled with no pool errors", code, body)
 	}
 }

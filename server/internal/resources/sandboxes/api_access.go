@@ -5,10 +5,13 @@ import (
 	"net/http"
 	"strings"
 
+	"gorm.io/gorm"
+
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/services"
+	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
 func (s *Service) CreateAPIAccessRequest(ctx context.Context, projectID string, input services.CreateAPIAccessRequestBody) (*model.APIAccessRequest, error) {
@@ -49,7 +52,15 @@ func (s *Service) ApproveAPIAccessRequest(ctx context.Context, projectID, reques
 	if !ok || principal.Type != auth.PrincipalTypeUser {
 		return nil, apperrors.NewStatusError(http.StatusForbidden, "only a person may answer API access requests")
 	}
-	result, err := s.store.ApproveAPIAccessRequest(ctx, projectID, requestID, principal.UserID)
+	var result *model.APIAccessRequest
+	err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		var err error
+		result, err = txStore.ApproveAPIAccessRequest(ctx, projectID, requestID, principal.UserID)
+		if err != nil {
+			return err
+		}
+		return s.MarkRequestAnsweredTx(ctx, txStore, txDB, projectID, result.RequesterSandboxID)
+	})
 	return result, apperrors.NotFound(err, "API access request not found")
 }
 
@@ -64,6 +75,14 @@ func (s *Service) DenyAPIAccessRequest(ctx context.Context, projectID, requestID
 	if err != nil {
 		return nil, err
 	}
-	result, err := s.store.DenyAPIAccessRequest(ctx, projectID, requestID, principal.UserID, message)
+	var result *model.APIAccessRequest
+	err = s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		var err error
+		result, err = txStore.DenyAPIAccessRequest(ctx, projectID, requestID, principal.UserID, message)
+		if err != nil {
+			return err
+		}
+		return s.MarkRequestAnsweredTx(ctx, txStore, txDB, projectID, result.RequesterSandboxID)
+	})
 	return result, apperrors.NotFound(err, "API access request not found")
 }

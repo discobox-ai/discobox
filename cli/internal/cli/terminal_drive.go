@@ -15,6 +15,7 @@ import (
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
+	"github.com/discobox-ai/discobox/cli/internal/sandboxcreate"
 	"github.com/discobox-ai/discobox/pkg/execstream/client"
 	"github.com/discobox-ai/discobox/pkg/programstatus"
 )
@@ -213,7 +214,7 @@ says so on stderr too.`,
 			if scrollback > 0 {
 				params.Scrollback = apiclientgen.NewOptInt64(scrollback)
 			}
-			screen, status, refused := refusal[apimodel.SandboxExecScreen](api.GetSandboxExecScreen(cmd.Context(), params))
+			screen, status, _, refused := refusal[apimodel.SandboxExecScreen](api.GetSandboxExecScreen(cmd.Context(), params))
 			if refused != nil {
 				if status == 0 {
 					return refused
@@ -260,7 +261,7 @@ var blockedKinds = []string{
 	string(programstatus.NeedsInput), string(programstatus.TaggedBlocked),
 }
 
-// parseWaitUntil reads each --until: blocked[:KIND], finished, idle[=DURATION],
+// parseWaitUntil reads each --until: blocked[:KIND], done, error, idle[=DURATION],
 // exit, or a hook by name, hook:NAME for one named like a keyword or one the
 // box's harness does not publish (ADR 26-11-04-204 §3, ADR 26-12-01-879 §3).
 // A word that looks like a misspelled keyword is refused rather than waited
@@ -268,7 +269,7 @@ var blockedKinds = []string{
 func parseWaitUntil(values []string) (waitUntil, error) {
 	var until waitUntil
 	if len(values) == 0 {
-		return until, fmt.Errorf("nothing to wait for: give --until blocked, finished, idle, exit, or a hook")
+		return until, fmt.Errorf("nothing to wait for: give --until blocked, done, error, idle, exit, or a hook")
 	}
 	for _, value := range values {
 		switch {
@@ -284,15 +285,17 @@ func parseWaitUntil(values []string) (waitUntil, error) {
 				Kind:  apiclientgen.NewOptSandboxExecWaitProgramStateKind(apiclientgen.SandboxExecWaitProgramStateKind(kind)),
 			})
 		case value == "finished":
-			// No longer working, by whichever word the harness uses for it.
-			for _, state := range []apiclientgen.SandboxExecWaitProgramStateState{
-				apiclientgen.SandboxExecWaitProgramStateStateIdle,
-				apiclientgen.SandboxExecWaitProgramStateStateDone,
-				apiclientgen.SandboxExecWaitProgramStateStateError,
-			} {
-				until.program = append(until.program, apimodel.SandboxExecWaitProgramState{State: state})
-			}
+			return until, fmt.Errorf("--until finished was removed; use --until done --until idle --until error (hook:finished for a hook of that name)")
+		case value == "done" || value == "error":
+			until.program = append(until.program, apimodel.SandboxExecWaitProgramState{
+				State: apiclientgen.SandboxExecWaitProgramStateState(value),
+			})
 		case value == "idle" || strings.HasPrefix(value, "idle="):
+			if until.quiet == 0 {
+				until.program = append(until.program, apimodel.SandboxExecWaitProgramState{
+					State: apiclientgen.SandboxExecWaitProgramStateStateIdle,
+				})
+			}
 			quiet := defaultIdle
 			if text, ok := strings.CutPrefix(value, "idle="); ok {
 				parsed, err := time.ParseDuration(text)
@@ -320,11 +323,17 @@ func parseWaitUntil(values []string) (waitUntil, error) {
 			until.bare = append(until.bare, value)
 		}
 	}
+	// An agent failure ends any wait on an agent state (ADR 26-12-01-895 §3).
+	if len(until.program) > 0 && !slices.ContainsFunc(until.program, func(state apimodel.SandboxExecWaitProgramState) bool {
+		return state.State == apiclientgen.SandboxExecWaitProgramStateStateError
+	}) {
+		until.program = append(until.program, apimodel.SandboxExecWaitProgramState{State: apiclientgen.SandboxExecWaitProgramStateStateError})
+	}
 	return until, nil
 }
 
 // waitKeywords are the --until words that are not hook names.
-var waitKeywords = []string{"blocked", "finished", "idle", "exit"}
+var waitKeywords = []string{"blocked", "done", "error", "idle", "exit"}
 
 // nearWaitKeyword reports the --until a hook-name word is most likely a
 // misspelling of. The word, or its part before a ":" or "=" (blocked:KIND,
@@ -392,37 +401,43 @@ func (a *App) newWaitCommand() *cobra.Command {
 	var limit time.Duration
 	cmd := &cobra.Command{
 		Use:   "wait DISCOBOX",
-		Short: "Wait until a discobox is blocked, finished, idle, or exits",
+		Short: "Wait for an agent state, a hook, or terminal exit",
 		Long: `Wait until something happens in a discobox's terminal, and say what.
 
 UNTIL is one of:
   blocked[:KIND]   the agent is waiting on a person (KIND: permission, question,
                    auth, or needs-input or blocked for a discobox tagged so
                    whose agent ended its turn)
-  finished         the agent ended its turn
-  idle[=DURATION]  no output or input for DURATION (default 5s)
+  done             the agent reports a completed result
+  error            the agent reports a failure
+  idle[=DURATION]  the agent reports idle, or the terminal is quiet for
+                   DURATION (default 5s) while the agent's current state
+                   is neither working nor blocked
   exit             the terminal's program exited
   HOOK             a hook the discobox's harness publishes, such as Stop or
                    Notification; a word a letter or two from one of the
                    words above is refused as a typo
-  hook:NAME        any hook, unchecked: one named like a word above, or one
+  hook:NAME        any hook, unchecked: one named like a word above or finished, or one
                    something other than the harness publishes
 
-blocked and finished are what the agent reports of itself, and a discobox
-tagged needs-input or blocked whose agent ended its turn is also blocked, with
-that tag as its kind; a harness that reports nothing is waited on by a HOOK,
-idle or exit. Repeat --until to wait for whichever comes first. A terminal
-whose program has exited ends any wait with exit. By default only what
-happens after the last input sent to the terminal counts, so "send" then
-"wait" never misses the answer.
+A discobox tagged needs-input or blocked whose agent ended its turn is
+blocked with that tag as its kind. A harness that reports no agent state
+can be waited on by a HOOK, idle or exit. An error the agent reports, or its
+harness ending with a failure, ends a wait on an agent state. Wait prints
+"error" and exits 1 with what the agent said. Repeat --until to wait
+for whichever comes first. A terminal whose program has exited ends any wait
+with exit. By default only what happens after the last input sent to the
+terminal counts, so "send" then "wait" never misses the answer.
 Without --for, wait has no time limit; with it, wait exits 124 when DURATION
 passes, and --for 0s checks once. It prints what held, or timeout, then the
 point a later --after resumes from.
 
 A discobox still starting is waited on until it runs, within --for, and one
-whose start fails ends the wait with why. wait never starts a stopped one.`,
+whose start fails ends the wait with why. wait never starts a stopped one.
+A pool that cannot be reached for a while, as while its VM is restarted, is
+waited out within --for; if the restart stops the discobox, wait says so.`,
 		Example: `  discobox send mybox 'run the tests again' && discobox send-key mybox Enter
-  discobox wait mybox --until finished --until blocked
+  discobox wait mybox --until done --until idle --until error --until blocked
   discobox wait mybox --until idle=10s --for 5m || echo timed out
   discobox send-key mybox C-c`,
 		Args:              cobra.ExactArgs(1),
@@ -463,7 +478,7 @@ whose start fails ends the wait with why. wait never starts a stopped one.`,
 			if result.Reason == apiclientgen.SandboxExecWaitResultReasonTimeout {
 				return client.ExitError{Code: 124}
 			}
-			return nil
+			return waitError(result)
 		},
 	}
 	a.terminalFlag(cmd, &terminal)
@@ -507,7 +522,7 @@ func checkHarnessHooks(ctx context.Context, api *apiclientgen.Client, projectID,
 		}
 		harnessName := cmp.Or(config.Name, config.Slug)
 		if len(declared) == 0 {
-			return fmt.Errorf("--until %s: this discobox's harness, %s, publishes no hooks; wait on finished, blocked, idle or exit, or write hook:%s for a hook something else in the discobox publishes",
+			return fmt.Errorf("--until %s: this discobox's harness, %s, publishes no hooks; wait on done, error, blocked, idle or exit, or write hook:%s for a hook something else in the discobox publishes",
 				terminalSafe(hook), terminalSafe(harnessName), terminalSafe(hook))
 		}
 		names := make([]string, 0, len(declared))
@@ -542,6 +557,10 @@ func (a *App) waitTerminal(ctx context.Context, stderr io.Writer, api *apiclient
 		body.Until.FromLastInput = apiclientgen.NewOptBool(true)
 	}
 	var notUpSince time.Time
+	// outage is the pool not being reached, which a wait rides out
+	// (ADR 26-12-02-200 §6): zero while the pool answers, and otherwise the
+	// pause before the next call.
+	var outage time.Duration
 	for {
 		timeout := maxTerminalWait
 		if !deadline.IsZero() {
@@ -550,17 +569,47 @@ func (a *App) waitTerminal(ctx context.Context, stderr io.Writer, api *apiclient
 			timeout = min(timeout, max(time.Second, left))
 		}
 		body.TimeoutSeconds = int64(timeout / time.Second)
-		result, status, refused := refusal[apimodel.SandboxExecWaitResult](api.WaitSandboxExec(ctx, body, params))
+		result, status, unreached, refused := refusal[apimodel.SandboxExecWaitResult](api.WaitSandboxExec(ctx, body, params))
 		if refused != nil {
 			if status == 0 {
 				return nil, refused
 			}
-			started, err := a.awaitTerminalBox(ctx, stderr, api, params, deadline, refused)
+			started, poolDown, err := a.awaitTerminalBox(ctx, stderr, api, params, deadline, refused)
 			if err != nil {
 				return nil, err
 			}
 			if started {
 				notUpSince = time.Time{} // a new start: its terminal gets its own grace
+				continue
+			}
+			// The discobox reads running and its pool cannot be reached: the
+			// pool is being restarted, or a hop on the way to it dropped.
+			// The wait is made again until the pool answers, the discobox
+			// reads otherwise, or --for runs out. It has no bound of its own:
+			// a broken pool host is restarted only after minutes of silence,
+			// and a wait without --for waits without limit already. Either
+			// the refusal says the pool was not reached, or the discobox's
+			// pool reads not ready: then the server refuses with a 409 of its
+			// own, whose words depend on which of its checks found it down.
+			if unreached || (poolDown && poolDownRefusal(status)) {
+				if outage == 0 {
+					fmt.Fprintln(stderr, "the discobox's pool could not be reached; waiting")
+					outage = poolOutageRetryFirst
+				}
+				if !deadline.IsZero() {
+					left := time.Until(deadline)
+					if left <= 0 {
+						fmt.Fprintf(stderr, "the pool of discobox %s still could not be reached\n", params.SandboxId)
+						return nil, client.ExitError{Code: 124}
+					}
+					outage = min(outage, left)
+				}
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(outage):
+				}
+				outage = min(outage*2, poolOutageRetryMax)
 				continue
 			}
 			// The discobox runs. Its agent starts the primary terminal once
@@ -583,6 +632,7 @@ func (a *App) waitTerminal(ctx context.Context, stderr io.Writer, api *apiclient
 			}
 			continue
 		}
+		outage = 0
 		if result.Reason != apiclientgen.SandboxExecWaitResultReasonTimeout {
 			return result, nil
 		}
@@ -599,21 +649,64 @@ func (a *App) waitTerminal(ctx context.Context, stderr io.Writer, api *apiclient
 // or plain text from a hop on the way — the pool's 404 for a box it has not
 // made is plain, and the transport hands that back as an error, escaped here
 // since anything on the way may have written it. Status 0 is no answer at all,
-// the transport's own failure.
-func refusal[T any](res any, err error) (*T, int, error) {
+// the transport's own failure. The boolean reports that the pool was not reached.
+func refusal[T any](res any, err error) (*T, int, bool, error) {
 	if err != nil {
 		var plain *plainStatusError
 		if errors.As(err, &plain) {
-			return nil, plain.code, errors.New(terminalSafe(plain.Error()))
+			return nil, plain.code, poolNotReached(plain.code, true, ""), errors.New(terminalSafe(plain.Error()))
 		}
-		return nil, 0, err
+		return nil, 0, false, err
 	}
 	answer, err := expectResponse[T](res)
 	if problem, ok := res.(*apiclientgen.ErrorResponseStatusCode); ok {
-		return nil, problem.StatusCode, err
+		return nil, problem.StatusCode, poolNotReached(problem.StatusCode, false, problem.Response.Error), err
 	}
-	return answer, 0, err
+	return answer, 0, false, err
 }
+
+// The pause between waits made again while a discobox's pool cannot be
+// reached: a second at first, doubling to five (ADR 26-12-02-200 §6).
+const (
+	poolOutageRetryFirst = time.Second
+	poolOutageRetryMax   = 5 * time.Second
+)
+
+// poolNotReached reports whether a refused terminal wait is the discobox's
+// pool not being reached rather than an answer about the terminal: the
+// server's 409 while its pool's agent is not there to ask (which comes while
+// the pool still reads ready, its last heartbeat fresh), the server's 502 for
+// a pool it cannot reach, or a 502, 503 or 504 from a hop on the way, which
+// answers in plain text, as the pool agent still starting does. The status
+// alone does not say so: the terminal's agent answers a lasting failure with
+// a 502 or 503 of its own, as the API's JSON error, and calling that again
+// would never end.
+func poolNotReached(status int, plain bool, message string) bool {
+	if status == http.StatusConflict {
+		return !plain && sandboxcreate.PoolNotReachable(message)
+	}
+	switch status {
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+	default:
+		return false
+	}
+	return plain || (status == http.StatusBadGateway && strings.HasPrefix(message, poolNotReachedRefusal))
+}
+
+// poolDownRefusal reports whether a refusal is one a discobox whose pool reads
+// not ready is answered with: the server's 409 for a pool that is not up, or
+// the pool not reached on the way.
+func poolDownRefusal(status int) bool {
+	switch status {
+	case http.StatusConflict, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
+
+// poolNotReachedRefusal begins the server's answer to a call into a discobox
+// whose pool it cannot reach.
+const poolNotReachedRefusal = "the discobox's pool could not be reached"
 
 // terminalStartGrace is how long wait keeps calling a primary terminal its
 // agent says is not up yet, on a discobox that runs.
@@ -640,33 +733,42 @@ func primaryTerminalNotUp(status int, params apiclientgen.WaitSandboxExecParams)
 // within the deadline, and started is true: make the wait again. One that
 // fails says why; one in any other state that is not running says that state,
 // and is not started, since wait only observes. A running discobox, or one
-// that cannot be read, returns neither: the box is not why.
-func (a *App) awaitTerminalBox(ctx context.Context, stderr io.Writer, api *apiclientgen.Client, params apiclientgen.WaitSandboxExecParams, deadline time.Time, refused error) (started bool, err error) {
+// that cannot be read, returns neither: the box is not why. poolDown is a
+// running discobox whose pool reads not ready, which the server refuses
+// calls into until its pool is back (ADR 26-12-02-200 §6).
+func (a *App) awaitTerminalBox(ctx context.Context, stderr io.Writer, api *apiclientgen.Client, params apiclientgen.WaitSandboxExecParams, deadline time.Time, refused error) (started, poolDown bool, err error) {
 	if ctx.Err() != nil {
-		return false, refused
+		return false, false, refused
 	}
 	sandbox, state, err := refusedTerminalBox(ctx, api, params.ProjectId, params.SandboxId, refused)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	switch state {
 	case "running", "":
-		return false, nil
+		pool, ok := sandbox.Pool.Get()
+		return false, ok && !pool.Ready, nil
 	case "starting", "repairing":
 	default:
-		return false, fmt.Errorf("discobox %s is %s; wait does not start it", params.SandboxId, stateWord(state))
+		refusal := fmt.Sprintf("discobox %s is %s; wait does not start it", params.SandboxId, stateWord(state))
+		// Why it stopped, when a restart of its pool's host did it
+		// (ADR 26-12-02-200 §5).
+		if cause := poolRestartCause(*sandbox); cause != "" {
+			refusal += " (" + cause + ")"
+		}
+		return false, false, errors.New(refusal)
 	}
 	var limit time.Duration
 	if !deadline.IsZero() {
 		if limit = time.Until(deadline); limit <= 0 {
-			return false, stillStarting(stderr, sandbox)
+			return false, false, stillStarting(stderr, sandbox)
 		}
 	}
 	waited, err := a.waitForSandboxCtx(ctx, api, params.ProjectId, params.SandboxId, limit)
 	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-		return false, stillStarting(stderr, cmp.Or(waited, sandbox))
+		return false, false, stillStarting(stderr, cmp.Or(waited, sandbox))
 	}
-	return err == nil, err
+	return err == nil, false, err
 }
 
 // refusedTerminalBox reads the discobox behind a refused terminal route, for
@@ -726,13 +828,11 @@ func waitAnswer(result *apimodel.SandboxExecWaitResult) string {
 		held = "hook:" + terminalSafe(hook.CanonicalEvent.Or(hook.Event)) + " " + terminalSafe(hook.ID)
 	case apiclientgen.SandboxExecWaitResultReasonProgram:
 		status, _ := result.ProgramStatus.Get()
+		held = terminalSafe(string(status.State))
 		if status.State == apiclientgen.SandboxAgentProgramStatusStateBlocked {
-			held = "blocked"
 			if kind, ok := status.Kind.Get(); ok {
-				held += ":" + string(kind)
+				held += ":" + terminalSafe(string(kind))
 			}
-		} else {
-			held = "finished"
 		}
 	case apiclientgen.SandboxExecWaitResultReasonQuiet:
 		held = "idle"
@@ -740,4 +840,18 @@ func waitAnswer(result *apimodel.SandboxExecWaitResult) string {
 		held = string(result.Reason)
 	}
 	return held + " " + terminalSafe(result.ResumeAfter)
+}
+
+// waitError is how a wait that held on the agent's error fails: exit 1, with
+// what the agent said, such as how its harness ended (ADR 26-12-01-895 §3).
+// Any other wait that held succeeds.
+func waitError(result *apimodel.SandboxExecWaitResult) error {
+	status, ok := result.ProgramStatus.Get()
+	if result.Reason != apiclientgen.SandboxExecWaitResultReasonProgram || !ok || status.State != apiclientgen.SandboxAgentProgramStatusStateError {
+		return nil
+	}
+	if msg := terminalSafe(programstatus.Displayable(status.Msg.Or(""), programstatus.MaxMsg)); msg != "" {
+		return fmt.Errorf("the agent reported an error: %s", msg)
+	}
+	return errors.New("the agent reported an error")
 }

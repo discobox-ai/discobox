@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -510,5 +511,71 @@ func TestProbeTellsABusySocketFromAnEmptyOne(t *testing.T) {
 	_, err = probeEndpoint(context.Background(), opts)
 	if err == nil || errors.Is(err, errProbeUnanswered) || !isProbeConnectionError(err) {
 		t.Fatalf("probe of a stale socket = %v, want no server", err)
+	}
+}
+
+// A launched server that cannot listen yet because another server still holds
+// the data directory — one just told to shut down, stopping its pools — says
+// so through its wait record. That is a live server with a reason, not one
+// that never came up: the launcher shows the wait and sits it out past the
+// start timeout until the server listens (#1884).
+func TestEnsureRunningWaitsOutAServerWaitingForTheDataDirectory(t *testing.T) {
+	socket := testSocketPath(t)
+	endpointURL := "unix://" + socket
+	t.Setenv("PATH", t.TempDir()) // the direct launch, as above
+	const phase = "waiting for another discobox-server (pid 4321) to finish stopping"
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel() // and with it the stand-in server below
+	const startTimeout = 300 * time.Millisecond
+	opts := LaunchOptions{
+		Endpoint: endpointURL,
+		LogPath:  filepath.Join(t.TempDir(), "server.log"),
+		// Stands in for a server waiting on the lock: it reports the wait, and
+		// stays alive while it waits.
+		Command:       staticCommand("/bin/sh", "-c", `printf '%s' '`+phase+`' > "$`+StartupWaitFileEnv+`"; exec /bin/sleep 30`),
+		StartTimeout:  startTimeout,
+		ReadyTimeout:  10 * time.Second,
+		ProbeInterval: 20 * time.Millisecond,
+		ProbeTimeout:  100 * time.Millisecond,
+	}
+	var phases []string
+	opts.OnProgress = func(s health.Status) {
+		if s.Starting() {
+			phases = append(phases, s.Phase)
+		}
+	}
+	// The lock comes free well past the start timeout, and the server binds.
+	go func() {
+		time.Sleep(6 * startTimeout)
+		listener, _, cleanup, err := Listen(endpointURL)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		t.Cleanup(cleanup)
+		server := &http.Server{
+			ReadHeaderTimeout: 5 * time.Second,
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				writeStatus(t, w, health.Status{Status: health.StatusReady})
+			}),
+		}
+		t.Cleanup(func() { _ = server.Close() })
+		go func() { _ = server.Serve(listener) }()
+	}()
+
+	started, err := EnsureRunning(ctx, opts)
+	if err != nil {
+		t.Fatalf("a server waiting for the data directory was given up on: %v", err)
+	}
+	if !started {
+		t.Fatal("EnsureRunning did not report the launch")
+	}
+	if !slices.Contains(phases, phase) {
+		t.Fatalf("phases = %q, want the server's wait shown", phases)
+	}
+	files, err := filepath.Glob(filepath.Join(filepath.Dir(opts.LogPath), ".server-start-wait-*"))
+	if err != nil || len(files) != 0 {
+		t.Fatalf("wait record leaked: %v %v", files, err)
 	}
 }

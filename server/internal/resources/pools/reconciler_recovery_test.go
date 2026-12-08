@@ -246,7 +246,7 @@ func TestStaleHeartbeatReadsOffline(t *testing.T) {
 
 	// The agent comes back: a heartbeat refreshes LastSeenAt, and the
 	// reconcile it triggers proves recovery.
-	if _, _, err := appStore.UpdatePoolStatus(ctx, pool.ID, platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, false, 1, 1<<30, 1<<30, nil); err != nil {
+	if _, _, err := appStore.UpdatePoolStatus(ctx, pool.ID, platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1<<30, 1<<30, nil); err != nil {
 		t.Fatalf("heartbeat: %v", err)
 	}
 	if _, err := reconciler.Reconcile(ctx, PoolDirtyID(pool.ProjectID, pool.ID)); err != nil {
@@ -386,7 +386,7 @@ func (p *hostComingUpProvider) ReconcilePool(context.Context, sandbox.PoolManage
 	return fmt.Errorf("%w: container abc health check is starting", sandbox.ErrPoolNotReachable)
 }
 
-func (p *hostComingUpProvider) RepairPool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool, string, func(context.Context) error) error {
+func (p *hostComingUpProvider) RepairPool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool, string, func(context.Context) error, sandbox.HostStopped) error {
 	p.repairs++
 	return nil
 }
@@ -397,7 +397,7 @@ func (stubPoolProvider) ReconcilePool(context.Context, sandbox.PoolManager, *mod
 	return nil
 }
 
-func (stubPoolProvider) RepairPool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool, string, func(context.Context) error) error {
+func (stubPoolProvider) RepairPool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool, string, func(context.Context) error, sandbox.HostStopped) error {
 	return nil
 }
 
@@ -552,7 +552,7 @@ func TestReplacementClosesPlacementBeforePreload(t *testing.T) {
 			return err
 		}
 		// An old ready heartbeat can arrive while the image load is in flight.
-		if _, _, err := appStore.UpdatePoolStatus(ctx, pool.ID, platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, false, 0, 0, 0, nil); err != nil {
+		if _, _, err := appStore.UpdatePoolStatus(ctx, pool.ID, platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 0, 0, 0, nil); err != nil {
 			return err
 		}
 		if _, err := appStore.SchedulablePoolForSandbox(ctx, sb); !errors.Is(err, store.ErrNotFound) {
@@ -744,7 +744,7 @@ func (p *supersededAtBeginProvider) ReconcilePool(ctx context.Context, _ sandbox
 	return err
 }
 
-func (p *supersededAtBeginProvider) RepairPool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool, string, func(context.Context) error) error {
+func (p *supersededAtBeginProvider) RepairPool(context.Context, sandbox.PoolManager, *model.Project, *model.SandboxProviderInstance, *model.Pool, string, func(context.Context) error, sandbox.HostStopped) error {
 	p.repairs++
 	return nil
 }

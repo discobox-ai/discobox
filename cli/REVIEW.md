@@ -79,6 +79,13 @@
   `writeJSON` while the new table escaped every cell. Grep for every writer
   of the resource and send each through `terminalSafe` or
   `writeTerminalSafeJSON`.
+- **A field added to a wire contract reopens every CLI report that embeds
+  it.** Server text added to `health.Status` (a pool's error) reaches the
+  diagnosis steps and `admin server status`; its table escaped the new
+  detail while `-o json` still went through plain `writeJSON`. Follow the
+  field to every report that carries it, and write each report's JSON
+  through `writeTerminalSafeJSON`. This is the third time one form was
+  escaped while the other reached the screen.
 - **A writer of a resource includes what is derived from it.** A short ID
   resolved against a listing is the listed ID, so the line that confirms it
   (`terminal rm`'s "deleted terminal"), an ambiguous-match error listing the
@@ -568,3 +575,20 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   plain text, which the transport returns as an error (`plainStatusError`),
   not a response: tests serve it that way, and serve the 409 after
   `running` rather than accepting the call the moment the box reads running.
+- **`wait` rides out a pool it cannot reach, and only that.** It retries,
+  1 s backing off to 5 s within `--for`, on a hop that never reached the
+  pool (`poolNotReached`: a plain-text 502/503/504, the server's JSON 502
+  "the discobox's pool could not be reached", or its 409 "sandbox pool is
+  not reachable", which comes while the pool still reads ready), and on a 409/502/503/504 while
+  the box reads running on a pool that is not ready (`awaitTerminalBox`'s
+  `poolDown`). Never retry the agent's own JSON 502/503 from a ready pool:
+  it answered, and its answer is the result (ADR 26-12-02-200 §6). A box
+  that reads stopped is refused at once, whatever its pool reads: a pool
+  reads `registering` for every agent replacement, not only a restart that
+  stopped boxes, and a restart is recorded before its new agent can report
+  a box stopped.
+- **Text a box wrote is never where a program reads its options.** Passing
+  it as an argument rather than splicing it into a script is not enough: a
+  box's title starting with `-` is an option to `osascript` (`-e` runs it as
+  a statement, on the user's machine). Put it after `--`, or behind a fixed
+  first argument (`desknotify`'s `osascriptArgs`).

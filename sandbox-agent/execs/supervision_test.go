@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/sandbox-agent/primaryrun"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimproxy"
 	"github.com/discobox-ai/discobox/sandbox-agent/shimruntime"
 )
@@ -29,7 +30,8 @@ import (
 // start a shim by running the agent's own executable with "exec-shim", and
 // under `go test` that executable is this binary — so the contract below runs
 // real shims, in processes of their own, exactly as a sandbox does. It is also
-// the program the repaint test runs on a PTY: see runSizeRecorder.
+// the program the repaint test runs on a PTY: see runSizeRecorder; and the
+// primary runner a harness terminal's shell runs its harness under.
 func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == UnixDialCommand {
 		if err := RunUnixDialHelper(os.Args[2]); err != nil {
@@ -43,6 +45,9 @@ func TestMain(m *testing.M) {
 	}
 	if len(os.Args) == 3 && os.Args[1] == sizeRecorderCommand {
 		os.Exit(runSizeRecorder(os.Args[2]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == primaryRunCommand {
+		os.Exit(primaryrun.Run(os.Args[2:]))
 	}
 	os.Exit(m.Run())
 }

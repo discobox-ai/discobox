@@ -23,6 +23,7 @@ import (
 	"github.com/discobox-ai/discobox/internal/originkey"
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/pkg/platform"
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
@@ -485,6 +486,10 @@ type HarnessConfigSecret struct {
 type HarnessSecretRejectionRule struct {
 	Host  string   `json:"host" doc:"Host that answers for the credential, with the hosts beneath it"`
 	Paths []string `json:"paths,omitempty" doc:"Path prefixes on a segment boundary; empty is every path on the host"`
+	// Statuses are those besides 401 that refuse the credential on a request
+	// the rule covers (ADR 26-12-01-379 §1). A config stored before them reads
+	// as a 401 alone, which is also what its image declared then.
+	Statuses []int `json:"statuses,omitempty" doc:"Statuses besides 401 that mean the upstream refused the credential on a request this rule covers; empty is a 401 alone"`
 }
 
 // GitSource describes a Git source to materialize into a sandbox.
@@ -856,16 +861,25 @@ type Pool struct {
 	// without them: it would hold a route naming one as one it cannot read,
 	// dropping it or, blocked, refusing the list it is in, and it swaps
 	// nothing in a form, so leaving form places out only narrows.
-	SentinelFormPlaces    bool    `gorm:"column:sentinel_form_places;not null;default:false" json:"-"`
-	PublicKey             string  `gorm:"column:public_key;type:text" json:"publicKey,omitempty" doc:"Pool agent public key"`
-	KeyType               string  `gorm:"column:key_type;type:text;default:'ed25519'" json:"keyType,omitempty" doc:"Pool agent key type"`
-	Ready                 bool    `gorm:"column:ready;not null;default:false" json:"ready" doc:"Whether the pool host is alive and healthy"`
-	Schedulable           bool    `gorm:"column:schedulable;not null;default:false" json:"schedulable" doc:"Whether the pool accepts new sandboxes"`
-	Degraded              bool    `gorm:"column:degraded;not null;default:false" json:"degraded" doc:"Whether the pool should be used only as fallback capacity"`
-	AvailableCPUVCPUs     float64 `gorm:"column:available_cpu_vcpus;not null;default:0" json:"availableCpuVcpus" doc:"Agent-reported available CPU capacity in vCPUs"`
-	AvailableMemoryBytes  int64   `gorm:"column:available_memory_bytes;not null;default:0" json:"availableMemoryBytes" doc:"Agent-reported available memory capacity in bytes"`
-	AvailableStorageBytes int64   `gorm:"column:available_storage_bytes;not null;default:0" json:"availableStorageBytes" doc:"Agent-reported available storage capacity in bytes"`
-	Conditions            RawJSON `gorm:"column:conditions;type:text" json:"conditions,omitempty" doc:"Agent-reported condition details, for display. One is read: host, which says whether the pool's host can write its own disk, {status: ready} or {status: failed, reason, since}; a failure that lasts has the pool restarted"`
+	SentinelFormPlaces bool   `gorm:"column:sentinel_form_places;not null;default:false" json:"-"`
+	PublicKey          string `gorm:"column:public_key;type:text" json:"publicKey,omitempty" doc:"Pool agent public key"`
+	KeyType            string `gorm:"column:key_type;type:text;default:'ed25519'" json:"keyType,omitempty" doc:"Pool agent key type"`
+	Ready              bool   `gorm:"column:ready;not null;default:false" json:"ready" doc:"Whether the pool host is alive and healthy"`
+	Schedulable        bool   `gorm:"column:schedulable;not null;default:false" json:"schedulable" doc:"Whether the pool accepts new sandboxes"`
+	// HealthConditions is what the agent checked of its own host as of its
+	// last report, one typed condition per check (ADR 26-11-26-003): `disk`
+	// (a hold) and `host` (a failure the reconciler repairs, ADR
+	// 26-12-01-798 §5). The agent derives Schedulable from them; the server
+	// never does. Each heartbeat rewrites them. Stored ones outlive an agent
+	// that stops reporting, so they are read only on a ready pool in
+	// service: placement's heldUnschedulable, and services.PoolToAPI, which
+	// masks them as it masks Schedulable. The repair reads HostFailure.
+	HealthConditions      []poolhealth.Condition `gorm:"column:health_conditions;type:text;serializer:json" json:"healthConditions,omitempty" doc:"What the pool's agent checked of its own host as of its last report"`
+	Degraded              bool                   `gorm:"column:degraded;not null;default:false" json:"degraded" doc:"Whether the pool should be used only as fallback capacity"`
+	AvailableCPUVCPUs     float64                `gorm:"column:available_cpu_vcpus;not null;default:0" json:"availableCpuVcpus" doc:"Agent-reported available CPU capacity in vCPUs"`
+	AvailableMemoryBytes  int64                  `gorm:"column:available_memory_bytes;not null;default:0" json:"availableMemoryBytes" doc:"Agent-reported available memory capacity in bytes"`
+	AvailableStorageBytes int64                  `gorm:"column:available_storage_bytes;not null;default:0" json:"availableStorageBytes" doc:"Agent-reported available storage capacity in bytes"`
+	Conditions            RawJSON                `gorm:"column:conditions;type:text" json:"conditions,omitempty" doc:"Agent-reported diagnostic details, including the sandboxEdge credential verdict. What the agent checked of its host is healthConditions"`
 	// ProvisionProgress is what the provider driver is doing to bring this host
 	// up, for a client whose sandbox is waiting for a pool to take it. Unlike
 	// Conditions it is not agent-reported: the phases it names — fetching a VM
@@ -893,7 +907,12 @@ type Pool struct {
 	// its provider writes with its record of the machine (ADR 26-11-23-445
 	// §8), so a size asked since shows as waiting rather than in force. Nil
 	// is no machine of its own, or one made at its driver's default.
-	PoolMachineSize   *PoolMachineSize `gorm:"column:pool_machine_size;type:text;serializer:json" json:"poolMachineSize,omitempty" doc:"The size the pool's own machine was made at. Absent where it has none, or one made at the provider's default."`
+	PoolMachineSize *PoolMachineSize `gorm:"column:pool_machine_size;type:text;serializer:json" json:"poolMachineSize,omitempty" doc:"The size the pool's own machine was made at. Absent where it has none, or one made at the provider's default."`
+	// LastRestart is the last repair that stopped the host the pool's boxes
+	// run in (ADR 26-12-02-200 §2), written by the pool reconciler through
+	// Store.RecordPoolRestart alone. The next such repair replaces it and
+	// nothing else clears it: it is history, not the pool's state.
+	LastRestart       *PoolRestart `gorm:"column:last_restart;type:text;serializer:json" json:"lastRestart,omitempty" doc:"The last restart of the pool's host that stopped its boxes. Kept until the next one."`
 	ResourceLifecycle `gorm:"embedded"`
 	RegisteredAt      *time.Time `gorm:"column:registered_at" json:"registeredAt,omitempty" doc:"Registration timestamp" format:"date-time"`
 	LastSeenAt        *time.Time `gorm:"column:last_seen_at;index" json:"lastSeenAt,omitempty" doc:"Last heartbeat timestamp" format:"date-time"`
@@ -923,6 +942,29 @@ type Pool struct {
 }
 
 func (Pool) TableName() string { return "pools" }
+
+// PoolRestart is a repair that stopped the host a pool's boxes run in
+// (ADR 26-12-02-200 §2): when it began, why, and the boxes it stopped.
+type PoolRestart struct {
+	At time.Time `json:"at" doc:"When the restart began" format:"date-time"`
+	// Reason is the reconciler's reason for repairing, then the provider's
+	// cause for stopping the host.
+	Reason string `json:"reason" doc:"Why the pool's host was restarted"`
+	// SandboxIDs are the pool's boxes that read starting, running, stopping
+	// or suspended when it began.
+	SandboxIDs []string `json:"sandboxIds" doc:"The discoboxes the restart stopped"`
+}
+
+// SandboxPoolRestart is a pool restart that stopped this sandbox
+// (ADR 26-12-02-200 §3, as amended): the pool's record's at, and as reason
+// only the provider's cause (sandbox.HostStopped). The pool's reason
+// carries the reconciler's, which is pool error text, and a sandbox's record
+// reaches every box of its project that may call the API, through its read
+// and the event stream, where pool errors are not sent (ADR 26-11-23-743 §2).
+type SandboxPoolRestart struct {
+	At     time.Time `json:"at" format:"date-time"`
+	Reason string    `json:"reason"`
+}
 
 func (p *Pool) BeforeCreate(_ *gorm.DB) error {
 	if p.ID == "" {
@@ -1281,11 +1323,9 @@ type Sandbox struct {
 	SandboxManifest `gorm:"embedded"`
 	// SkillNames are the names of the manifest's Skills, written when the
 	// row is inserted and never after (skills are fixed at create).
-	// Listings read these instead of the skills, which they leave unloaded:
-	// up to a megabyte a sandbox is too much to hydrate for a name
-	// (ADR 26-10-09-395 §2). A read of one sandbox loads its SandboxSkills
-	// row only when these name any. Outside the manifest, so no fingerprint
-	// moves.
+	// Ordinary reads expose the names without the bodies. A manifest read
+	// that requests skill bodies loads the SandboxSkills row when these
+	// name any. Outside the manifest, so the names do not affect its fingerprint.
 	SkillNames        []string `gorm:"column:skill_names;type:text;serializer:json" json:"skillNames,omitempty" doc:"Names of the skills the sandbox was created with"`
 	ResourceLifecycle `gorm:"embedded"`
 	// Egress is the discobox's own level of its egress policy
@@ -1350,6 +1390,12 @@ type Sandbox struct {
 	// the row goes once a removal succeeds.
 	DeleteError   *string    `gorm:"column:delete_error;type:text" json:"-"`
 	DeleteErrorAt *time.Time `gorm:"column:delete_error_at" json:"-"`
+	// PoolRestart is the pool restart that stopped this sandbox, when one did
+	// (ADR 26-12-02-200 §3). Store.RecordPoolRestart writes it, the next
+	// restart replaces it, and the first state report after it that observes
+	// the sandbox running clears it. It is a record, not a state: the
+	// sandbox is stopped because its container is.
+	PoolRestart *SandboxPoolRestart `gorm:"column:pool_restart;type:text;serializer:json" json:"-"`
 	// AutomaticRepair is the last repair nobody typed: the one recorded when an
 	// action found this sandbox failed with no container (ADR 26-10-12-711).
 	// Its generation is what bounds automatic repair to one. A sandbox that
@@ -1465,13 +1511,16 @@ const (
 	SandboxPowerDownIdle  = "idle"
 	SandboxPowerDownSleep = "sleep"
 	SandboxPowerDownExit  = "exit"
+	// SandboxPowerDownBlocked is idle while waiting on a person
+	// (ADR 26-12-02-054).
+	SandboxPowerDownBlocked = "blocked"
 )
 
 // SandboxPowerDown is a power-down the sandbox asked for and the runtime
 // confirmed: idle for its pool's idle timeout, asleep at an agent's request,
-// or its primary terminal's shell exited.
+// its primary terminal's shell exited, or idle while waiting on a person.
 type SandboxPowerDown struct {
-	Reason string    `json:"reason" enum:"idle,sleep,exit"`
+	Reason string    `json:"reason" enum:"idle,sleep,exit,blocked"`
 	At     time.Time `json:"at"`
 }
 
@@ -1486,6 +1535,23 @@ func (s *Sandbox) CurrentPowerDown() *SandboxPowerDown {
 	switch s.RuntimeState {
 	case SandboxRuntimeStateStopping, SandboxRuntimeStateStopped, SandboxRuntimeStateSuspended:
 		return s.PowerDown
+	}
+	return nil
+}
+
+// CurrentPoolRestart is the pool restart the sandbox is down from: its
+// recorded one while it is present and stopping, stopped or suspended, and
+// nil otherwise (ADR 26-12-02-200 §3). The record says why the sandbox
+// stopped, so it is not reported of one a use is starting again, nor of one
+// archived since, whose pool no longer reports on it; the record itself stays
+// until a report observes the sandbox running.
+func (s *Sandbox) CurrentPoolRestart() *SandboxPoolRestart {
+	if s.PoolRestart == nil || s.DesiredState != DesiredStatePresent {
+		return nil
+	}
+	switch s.RuntimeState {
+	case SandboxRuntimeStateStopping, SandboxRuntimeStateStopped, SandboxRuntimeStateSuspended:
+		return s.PoolRestart
 	}
 	return nil
 }

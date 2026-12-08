@@ -72,7 +72,12 @@ flowchart TD
 for pool-backed provider instances. It owns sandbox placement gating (the
 sandbox's pool must have fresh health and be schedulable — there is no candidate search
 and no capacity check; sandboxes share their pool's CPU, memory, and storage
-with no per-sandbox reservation, docs/adr/0029 §2), capacity waits,
+with no per-sandbox reservation, docs/adr/0029 §2), capacity waits — except
+on a ready pool in service that its agent reports unschedulable with health
+conditions that aren't ok (`Pool.HealthConditions`: a nearly full disk, a
+host that can't write), where a create fails at once with their messages
+(`sandbox.PoolUnschedulable`, ADR 26-11-26-003 §4), since no wait frees a
+disk and a host's repair outlasts the wait —
 the pool's maker (`PoolMaker`: its bootstrap, what its box is placed with,
 its enrollment, and `RecordHost`, which saves the provider's record of the
 pool's host on the pool's row mid-pass, for what the host's agent asks for
@@ -617,6 +622,11 @@ reconciler keeps the row and retries until the daemon is back (ADR
 reporting something a retry can fix, and that error keeps driving the
 reconcile.
 
+The local Docker provider also uses `RemovePool` for
+[offline uninstall](../DESIGN.md#offline-uninstall-teardown). Its engine
+runs without the drift watchers, and the confirmed uninstall authorizes
+removal of the pool and its boxes while the serving process is down.
+
 A pool container that is stopped but has not drifted (same image and
 labels) is started in place, not rebuilt
 ([ADR 26-11-17-503](../../docs/adr/26-11-17-503-a-stopped-pool-container-that-has-not-drifted-is-started-in-place.md)):
@@ -648,6 +658,14 @@ would ever restart it. It is confined to VMs hosted here (`vz`, `libkrun`,
 A VM reached over a network can go silent because of the network, and a restart
 would kill a healthy pool on every retry without fixing it; the local Docker
 driver has no VM to restart at all.
+
+`RepairPool` calls its `sandbox.HostStopped` once the engine has stopped the
+VM to replace it, before `EnsureVM` starts a new one, with why (the VM was
+gone, was not running, or its Docker daemon did not answer). The pool
+reconciler records the restart there, on the pool and the boxes it stopped
+(`server/internal/resources/pools/DESIGN.md`), so it is in place before the
+new VM's agent can report a box. disco-vm repairs only the pool's own
+machine, whose boxes are machines of their own, so it never calls it.
 
 The control plane launches and provisions the pool's container over the VM's
 Docker daemon on every backend; the bootstrap is placed in the pool's box by

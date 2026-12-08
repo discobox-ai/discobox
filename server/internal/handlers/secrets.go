@@ -198,7 +198,7 @@ func (h *Handler) ResolveSandboxSecret(ctx context.Context, req *apimodel.Resolv
 		resp.SetSecretId(serverapi.NewOptString(resolution.SecretID))
 		resp.SetValueGeneration(serverapi.NewOptString(resolution.ValueGeneration))
 		for _, rule := range resolution.ReportScope {
-			resp.ReportScope = append(resp.ReportScope, apimodel.SecretReportRule{Host: rule.Host, Paths: rule.Paths})
+			resp.ReportScope = append(resp.ReportScope, apimodel.SecretReportRule{Host: rule.Host, Paths: rule.Paths, Statuses: rule.Statuses})
 		}
 	}
 	return &resp, nil

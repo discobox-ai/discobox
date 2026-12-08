@@ -75,12 +75,13 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   transaction's `sandboxEventBatch` (`sandboxChanged`, `sandboxDeleted`):
   `CreateSandbox`, `UpdateSandbox`, `ApplySandboxStateReports` (every row it
   writes), `UpdateSandboxAgentStatus`, `UpdateSandboxMeta`, `DeleteSandbox`,
-  and the `power_down` writers (`CancelSandboxWakeTx`,
+  the `power_down` writers (`CancelSandboxWakeTx`,
   `CompleteSandboxSuspendTx`, `RecordSandboxPowerDownIfEpoch`; see the wake
-  columns under Field Ownership).
+  columns under Field Ownership), and `RecordPoolRestart`, the
+  `pool_restart` writer.
   One called outside a transaction opens one (`inSandboxTx`). A new writer of
   `desired_state`, `state`, `runtime_state`, `agent_status`, `tags`,
-  `meta_name` or `power_down` must do the same. An event's `name` is
+  `meta_name`, `power_down` or `pool_restart` must do the same. An event's `name` is
   `Sandbox.ListedName` of the row (its meta name, else its primary terminal's
   window title, else its handle; [ADR 26-12-01-572](../../../docs/adr/26-12-01-572-an-event-names-a-box-as-its-listing-does.md)),
   and its `handle` the `name` column, so a rename or a retitle that changes
@@ -92,7 +93,9 @@ are rows the store writes in the transaction of the change (`sandbox_events.go`)
   appearance, replacement and clearing produce updates with otherwise identical
   state. Absence clears the previous snapshot's message. `powerDownReason` is
   `Sandbox.CurrentPowerDown`: the recorded power-down, only while the sandbox
-  is present and stopping, stopped or suspended. Startup backfill appends
+  is present and stopping, stopped or suspended. `poolRestart` is
+  `Sandbox.CurrentPoolRestart`: the recorded pool restart, only while the
+  sandbox is present and stopping, stopped or suspended. Startup backfill appends
   current snapshots where old JSON lacks the recorded message, retaining history
   and sequence numbers.
 - An event also carries what raises a console band on the sandbox
@@ -195,12 +198,17 @@ save silently replays a stale value.
   of `sandboxes` (ADR 26-12-02-624 §1): SQLite rewrites a whole record that
   changes size, overflow pages included, and a sandbox's row is written many
   times a minute. `CreateSandbox` inserts the row in its transaction, only for
-  a sandbox with skills, and `DeleteSandbox` deletes it in its own. Every read
-  of one sandbox (`GetSandbox`, `GetSandboxByID`, `GetSandboxByName`,
-  `FindSandboxByIDPrefix`) calls `loadSandboxSkills`, which reads the row only
-  when `skill_names` names any; a listing never does, and answers with the
-  names. A new read of one sandbox loads them the same way, since the
-  fingerprint the reconciler compares a container against includes them.
+  a sandbox with skills, and `DeleteSandbox` deletes it in its own. Sandbox
+  reads return `skill_names`. Reconciliation and export request the bodies
+  with `GetSandbox(..., WithSandboxSkills())`; the store queries
+  `sandbox_skills` only when that option is set and the sandbox has names.
+  The reconciler includes the bodies in the delivered spec and its fingerprint.
+- State report transactions lock rows in sandbox ID order and read only the
+  state, watermark and power-down fields they need. Deltas select the reported
+  IDs in the authenticated pool. Complete reports also inspect omitted rows
+  to detect missing runtimes and clear archived observations. Progress,
+  resource accounting and the last known started-from value stay in place
+  unless their owning report supplies a new value.
 - The egress level of a sandbox, a project, and a harness config
   (`egressColumn`, ADR 26-10-01-032) is written by create and by its own
   setter alone — `SetSandboxEgress`, `SetProjectEgress`,
@@ -225,6 +233,14 @@ save silently replays a stale value.
   its desired state is `deleted`, and `UpdateSandbox` omits it
   (`sandboxDeleteErrorColumns`): the reconcile that failed holds a copy read
   before it wrote.
+- A sandbox's `pool_restart`, the pool restart that stopped it
+  ([ADR 26-12-02-200](../../../docs/adr/26-12-02-200-a-pool-restart-that-stops-boxes-is-recorded-and-each-box-says-why-it-stopped.md)
+  §3), is written by `RecordPoolRestart` alone, with the pool's
+  `last_restart`, so `UpdateSandbox` omits it (`sandboxPoolRestartColumn`).
+  `ApplySandboxStateReports` clears it on a report that observes the box
+  `running` and is a transition or was made at or after the restart began:
+  the restart is recorded when the repair returns, which can be after the
+  new agent already reported the box running again.
 - A sandbox's `event_seq` is written by the event recorder alone, and
   `UpdateSandbox` omits it (`sandboxEventSeqColumn`): a row saved back from a
   copy read before an event would point it at an older one.
@@ -235,7 +251,9 @@ save silently replays a stale value.
   key alone; `RecordPoolHost`, the provider's runtime state, host
   credential and pool machine size alone, while its reconcile still runs, with no generation
   guard, so new intent is written without them:
-  `UpdatePoolIntentWithGeneration`), the agent (`UpdatePoolStatus`) and the reconciler; see
+  `UpdatePoolIntentWithGeneration`), the agent (`UpdatePoolStatus`), the reconciler, and
+  `RecordPoolRestart` (`last_restart` alone, which `UpdatePoolWithGeneration` and the intent
+  writer leave out); see
   [`resources/pools/DESIGN.md`](../resources/pools/DESIGN.md).
 
 When a new field gains a second writer, narrow the write rather than relying on
@@ -342,6 +360,7 @@ Keep files split by resource area:
 | `projects.go`, `users.go` | Projects, members, per-user defaults, users, project user keys. |
 | `harness_configs.go` | Harness configs. |
 | `sandboxes.go` | Sandbox desired-state persistence, reconcile scans, archive expiry, agent-status/resource telemetry. |
+| `sandbox_blocked_wake.go` | Whether any request a sandbox made was answered since a time, across the four request tables, for the power reconcile's wake of a sandbox down for `blocked` (ADR 26-12-02-054 §4). A trust request is dated by its `updated_at`: only the writes that settle one set it. |
 | `sandbox_state_reports.go` | Pool-agent state and provisioning-progress reports (the observed columns' only writer), what each box was made from (`started_from`) among them. |
 | `sandbox_events.go` | Sandbox events: the per-transaction batch and its recording, the stream's reads, retention, which gives SQLite's freed pages back after it removes anything (`IncrementalVacuum`, ADR 26-12-02-624 §3), and the backfill `database.Migrate` runs. |
 | `providers.go` | Provider instance persistence. |

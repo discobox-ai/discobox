@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -36,6 +37,7 @@ type SandboxStateReport struct {
 // that is merely stopped both read `stopped`, but only the first needs its
 // container rebuilt.
 type SandboxObservation struct {
+	// Sandbox carries the identity and state fields used by observation consumers.
 	Sandbox        model.Sandbox
 	RuntimeMissing bool
 }
@@ -93,7 +95,7 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 			unread[sandboxID] = struct{}{}
 		}
 
-		hosted, err := txStore.listSandboxesForPool(ctx, tx, pool.ProjectID, batch.PoolID)
+		hosted, err := listSandboxesForStateReport(ctx, tx, pool.ProjectID, batch, reported)
 		if err != nil {
 			return err
 		}
@@ -153,14 +155,16 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 			}
 			previous := sandbox.RuntimeState
 			sandbox.SetRuntimeState(report.State)
-			if report.StartedFrom != nil {
-				sandbox.StartedFrom = report.StartedFrom
-			}
+
 			reportedAt := batch.ReportedAt
 			sandbox.StateReportedAt = &reportedAt
 			sandbox.StateReportBoot = batch.BootID
 			sandbox.StateReportSeq = batch.Sequence
-			columns := observedSandboxColumns
+			columns := []string{"runtime_state", "runtime_state_changed_at", "state_reported_at", "state_report_boot", "state_report_seq"}
+			if report.StartedFrom != nil {
+				sandbox.StartedFrom = report.StartedFrom
+				columns = append(columns, "started_from")
+			}
 			// A sandbox seen coming up again is no longer down from the
 			// power-down it asked for: cleared on the transition alone, since
 			// the power-down is recorded while the row still reads running,
@@ -168,7 +172,11 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 			if sandbox.PowerDown != nil && previous != sandbox.RuntimeState &&
 				(sandbox.RuntimeState == model.SandboxRuntimeStateStarting || sandbox.RuntimeState == model.SandboxRuntimeStateRunning) {
 				sandbox.PowerDown = nil
-				columns = append(slices.Clip(columns), "power_down")
+				columns = append(columns, "power_down")
+			}
+			if poolRestartOver(sandbox, previous, batch.ReportedAt) {
+				sandbox.PoolRestart = nil
+				columns = append(slices.Clip(columns), sandboxPoolRestartColumn)
 			}
 			if err := tx.Model(&model.Sandbox{}).
 				Where("id = ?", sandbox.ID).
@@ -195,6 +203,21 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 	return changed, nil
 }
 
+// poolRestartOver reports whether a state report ends the pool restart a
+// sandbox records (ADR 26-12-02-200 §3): it observes the sandbox running, and
+// was made after the restart began. The restart is recorded when the repair
+// returns, which can be after the new agent has already reported the sandbox
+// running again, so a report from after it is what counts, not only a
+// transition. A transition to running counts too, since nothing comes up
+// from a restart that has not happened, and it does not depend on the pool
+// host's clock agreeing with the server's.
+func poolRestartOver(sandbox *model.Sandbox, previous string, reportedAt time.Time) bool {
+	if sandbox.PoolRestart == nil || sandbox.RuntimeState != model.SandboxRuntimeStateRunning {
+		return false
+	}
+	return previous != sandbox.RuntimeState || !reportedAt.Before(sandbox.PoolRestart.At)
+}
+
 // acceptSandboxStateReport rejects a report older than the one already
 // recorded, so a delayed transition delta cannot overwrite a newer complete
 // sync (ADR 0017 §10).
@@ -212,7 +235,7 @@ func acceptSandboxStateReport(sandbox *model.Sandbox, batch SandboxStateReportBa
 	return !batch.ReportedAt.Before(*sandbox.StateReportedAt)
 }
 
-// listSandboxesForPool reads the pool's sandboxes for a state report, locked.
+// listSandboxesForStateReport locks the pool rows a batch can act on.
 //
 // What the batch decides from these rows has to be what it writes over: the
 // report watermark it accepts a report against (acceptSandboxStateReport) and
@@ -226,14 +249,29 @@ func acceptSandboxStateReport(sandbox *model.Sandbox, batch SandboxStateReportBa
 // so two batches take them in the same order, and before the event counter,
 // which every transaction takes last (sandbox_events.go). SQLite has one
 // writer and takes no row lock.
-func (s *Store) listSandboxesForPool(ctx context.Context, tx *gorm.DB, projectID, poolID string) ([]model.Sandbox, error) {
-	var sandboxes []model.Sandbox
-	err := tx.WithContext(ctx).
+func listSandboxesForStateReport(ctx context.Context, tx *gorm.DB, projectID string, batch SandboxStateReportBatch, reported map[string]SandboxStateReport) ([]model.Sandbox, error) {
+	query := tx.WithContext(ctx).
 		Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("project_id = ? AND pool_id = ?", projectID, poolID).
-		Order("id").
-		Find(&sandboxes).Error
-	return sandboxes, err
+		Select("id", "project_id", "desired_state", "state", "runtime_state", "runtime_state_changed_at",
+			"state_reported_at", "state_report_boot", "state_report_seq", "power_down", sandboxPoolRestartColumn).
+		Where("project_id = ? AND pool_id = ?", projectID, batch.PoolID).
+		Order("id")
+	var sandboxes []model.Sandbox
+	if batch.Complete {
+		err := query.Find(&sandboxes).Error
+		return sandboxes, err
+	}
+	// Lock delta rows in ID order even across chunks. Chunking keeps large
+	// reports below the databases' bind parameter limits.
+	ids := slices.Sorted(maps.Keys(reported))
+	for chunk := range slices.Chunk(ids, 500) {
+		var rows []model.Sandbox
+		if err := query.Session(&gorm.Session{}).Where("id IN ?", chunk).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		sandboxes = append(sandboxes, rows...)
+	}
+	return sandboxes, nil
 }
 
 // SandboxProgressReport is one report of provisioning progress on one sandbox.
@@ -259,7 +297,7 @@ func (s *Store) ApplySandboxProgressReports(ctx context.Context, poolID string, 
 		return nil
 	}
 	// Written in sandbox ID order, the order a state report locks a pool's
-	// sandboxes in (listSandboxesForPool): two transactions that lock several
+	// sandboxes in (listSandboxesForStateReport): two transactions that lock several
 	// of one pool's rows in different orders deadlock, and Postgres fails one.
 	ordered := slices.SortedFunc(slices.Values(reports), func(a, b SandboxProgressReport) int {
 		return strings.Compare(a.SandboxID, b.SandboxID)

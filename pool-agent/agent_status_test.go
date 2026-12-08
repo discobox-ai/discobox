@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/pkg/platform"
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 )
 
@@ -82,7 +84,7 @@ func TestStatusReporterKeepsReporting(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), time.Millisecond); err != nil {
+	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), filesystemUsage, time.Millisecond); err != nil {
 		t.Fatalf("start status reporter: %v", err)
 	}
 
@@ -110,7 +112,7 @@ func TestStatusReporterMarksOnlyItsFirstReport(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), time.Millisecond); err != nil {
+	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), filesystemUsage, time.Millisecond); err != nil {
 		t.Fatalf("start status reporter: %v", err)
 	}
 
@@ -133,7 +135,7 @@ func TestStatusReporterFailsBootOnFirstReportError(t *testing.T) {
 	client.setErr(errors.New("control plane rejected status"))
 	bootstrap, identity, logger := testReporterArgs()
 
-	err := startStatusReporter(t.Context(), logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), time.Millisecond)
+	err := startStatusReporter(t.Context(), logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), filesystemUsage, time.Millisecond)
 	if err == nil {
 		t.Fatal("start status reporter succeeded, want the boot report's error")
 	}
@@ -150,7 +152,7 @@ func TestStatusReporterRetriesAfterFailedReport(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), time.Millisecond); err != nil {
+	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), filesystemUsage, time.Millisecond); err != nil {
 		t.Fatalf("start status reporter: %v", err)
 	}
 
@@ -169,7 +171,7 @@ func TestStatusReporterStopsOnContextCancel(t *testing.T) {
 	bootstrap, identity, logger := testReporterArgs()
 
 	ctx, cancel := context.WithCancel(t.Context())
-	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), time.Millisecond); err != nil {
+	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), filesystemUsage, time.Millisecond); err != nil {
 		t.Fatalf("start status reporter: %v", err)
 	}
 	client.waitForCalls(t, 2)
@@ -199,7 +201,7 @@ func TestStatusReporterReportsAMachinePoolsDriver(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, status, time.Millisecond); err != nil {
+	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, status, filesystemUsage, time.Millisecond); err != nil {
 		t.Fatalf("start status reporter: %v", err)
 	}
 	client.waitForCalls(t, 1)
@@ -259,6 +261,167 @@ func TestBootstrapHostedMaxMachinesIsTheSandboxOSs(t *testing.T) {
 	}
 }
 
+// fakeDisk is a pool disk a test fills and frees between status reports.
+type fakeDisk struct {
+	mu    sync.Mutex
+	usage FilesystemUsage
+}
+
+func (d *fakeDisk) set(free int64) {
+	d.mu.Lock()
+	d.usage.FreeBytes = free
+	d.mu.Unlock()
+}
+
+func (d *fakeDisk) measure(string) (FilesystemUsage, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.usage, true
+}
+
+// waitForReport blocks until a report after the first `after` satisfies match,
+// and returns it.
+func (c *recordingStatusClient) waitForReport(t *testing.T, after int, match func(StatusRequest) bool) StatusRequest {
+	t.Helper()
+	deadline := time.After(5 * time.Second)
+	for {
+		c.mu.Lock()
+		for _, call := range c.calls[min(after, len(c.calls)):] {
+			if match(call) {
+				c.mu.Unlock()
+				return call
+			}
+		}
+		c.mu.Unlock()
+		select {
+		case <-c.changed:
+		case <-deadline:
+			t.Fatalf("no status report after the first %d matched", after)
+		}
+	}
+}
+
+func healthOf(t *testing.T, call StatusRequest, kind string) poolhealth.Condition {
+	t.Helper()
+	c, ok := poolhealth.Find(call.HealthConditions, kind)
+	if !ok {
+		t.Fatalf("health conditions = %#v, want a %s condition", call.HealthConditions, kind)
+	}
+	return c
+}
+
+// A pool whose disk is nearly full stops taking new boxes and says why in
+// its own `disk` health condition, and takes them again once space is freed
+// (#1098, ADR 26-11-26-003). It is a hold, not a failure: the pool stays ready
+// and is not degraded, so the boxes already on it can still be reached, and
+// they are how its space gets freed.
+func TestStatusReporterReportsANearlyFullDiskUnschedulable(t *testing.T) {
+	client := newRecordingStatusClient()
+	bootstrap, identity, logger := testReporterArgs()
+	const total = 98 << 30 // the threshold is 4.9 GiB: 5% is under 5 GiB
+	disk := &fakeDisk{usage: FilesystemUsage{TotalBytes: total, FreeBytes: 40 << 30}}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), disk.measure, time.Millisecond); err != nil {
+		t.Fatalf("start status reporter: %v", err)
+	}
+	client.waitForCalls(t, 1)
+	client.mu.Lock()
+	first := client.calls[0]
+	client.mu.Unlock()
+	if !first.Ready || !first.Schedulable || first.Degraded {
+		t.Fatalf("report with 40 GiB free = ready %t schedulable %t degraded %t, want a pool that schedules", first.Ready, first.Schedulable, first.Degraded)
+	}
+	if c := healthOf(t, first, poolhealth.TypeDisk); c.Status != poolhealth.StatusOK || c.Message != "" {
+		t.Fatalf("disk condition = %#v, want ok with no message", c)
+	}
+	conditions, _ := first.Conditions.(map[string]any)
+	if figures, _ := conditions["disk"].(map[string]any); figures["thresholdBytes"] != int64(total/100*5) {
+		t.Fatalf("disk figures = %#v, want a threshold of 5%% of the disk", conditions["disk"])
+	}
+
+	disk.set(140 << 20)
+	low := client.waitForReport(t, client.count(), func(call StatusRequest) bool { return !call.Schedulable })
+	if !low.Ready || low.Degraded {
+		t.Fatalf("pool with a nearly full disk = ready %t degraded %t, want ready and not degraded: it is held, not failed", low.Ready, low.Degraded)
+	}
+	if low.AvailableStorageBytes != 140<<20 {
+		t.Fatalf("available storage = %d, want the 140 MiB free", low.AvailableStorageBytes)
+	}
+	const message = "the pool's disk is nearly full: 140.0 MiB free of 98.0 GiB, under the 4.9 GiB threshold; it takes no new boxes until space is freed"
+	held := healthOf(t, low, poolhealth.TypeDisk)
+	if held.Status != poolhealth.StatusLow || held.Message != message || held.Since == nil {
+		t.Fatalf("disk condition = %#v, want low with %q and since", held, message)
+	}
+	if host := healthOf(t, low, poolhealth.TypeHost); host.Status != poolhealth.StatusOK {
+		t.Fatalf("host condition = %#v, want the host ok: a full disk is not a failed host", host)
+	}
+	later := client.waitForReport(t, client.count(), func(StatusRequest) bool { return true })
+	if c := healthOf(t, later, poolhealth.TypeDisk); c.Since == nil || !c.Since.Equal(*held.Since) {
+		t.Fatalf("disk since on a later report = %v, want it kept from when it went low, %v", c.Since, held.Since)
+	}
+
+	disk.set(20 << 30)
+	back := client.waitForReport(t, client.count(), func(call StatusRequest) bool { return call.Schedulable })
+	if c := healthOf(t, back, poolhealth.TypeDisk); !back.Ready || c.Status != poolhealth.StatusOK || c.Message != "" {
+		t.Fatalf("report after space was freed = ready %t, disk %#v, want ready and ok with no message", back.Ready, c)
+	}
+}
+
+// A machine pool's own disk is checked the same way (ADR 26-11-26-003 §5):
+// it holds the Git cache, origins and box records a create needs. Its boxes
+// are on the driver, so the message names the pool machine's disk and does
+// not send anyone into a box to free it.
+func TestStatusReporterHoldsAMachinePoolWithANearlyFullDisk(t *testing.T) {
+	client := newRecordingStatusClient()
+	bootstrap, identity, logger := testReporterArgs()
+	bootstrap.Runtime, bootstrap.Driver = RuntimeMachine, "boxd"
+	status := machinePoolStatus("boxd", machine.Capabilities{Bare: machine.BareStrip, Networks: true, Egress: []machine.EgressFence{machine.EgressAllow}}, sandboxruntime.FencedOnNetwork, hopDirect, 0)
+	disk := &fakeDisk{usage: FilesystemUsage{TotalBytes: 20 << 30, FreeBytes: 512 << 20}}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, status, disk.measure, time.Millisecond); err != nil {
+		t.Fatalf("start status reporter: %v", err)
+	}
+	client.waitForCalls(t, 1)
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	call := client.calls[0]
+	if !call.Ready || call.Schedulable {
+		t.Fatalf("machine pool with 512 MiB of 20 GiB free = ready %t schedulable %t, want ready and unschedulable", call.Ready, call.Schedulable)
+	}
+	if c := healthOf(t, call, poolhealth.TypeDisk); !strings.HasPrefix(c.Message, "the pool machine's own disk (its Git cache, origins and box records) is nearly full: 512.0 MiB free of 20.0 GiB") {
+		t.Fatalf("disk message = %q, want one naming the pool machine's own disk", c.Message)
+	}
+}
+
+// The threshold is the smaller of 5 GiB and 5% of the disk, so a small disk
+// is not called full while most of it is free, and a large one is not left
+// placing boxes until a few hundred megabytes remain.
+func TestLowDiskThreshold(t *testing.T) {
+	for _, tc := range []struct {
+		total, free int64
+		low         bool
+	}{
+		{total: 1 << 40, free: 5 << 30, low: false},      // 5 GiB floor binds on 1 TiB
+		{total: 1 << 40, free: 5<<30 - 1, low: true},     // just under it
+		{total: 20 << 30, free: 1 << 30, low: false},     // 5% of 20 GiB is 1 GiB
+		{total: 20 << 30, free: 1<<30 - 4096, low: true}, // just under it
+		{total: 98 << 30, free: 140 << 20, low: true},    // #1094's pool
+		{total: 0, free: 0, low: false},                  // a filesystem reporting nothing
+	} {
+		condition, _ := diskCondition(FilesystemUsage{TotalBytes: tc.total, FreeBytes: tc.free}, true, true)
+		if low := condition.Status == poolhealth.StatusLow; low != tc.low {
+			t.Errorf("disk of %d with %d free: %#v, want low %t", tc.total, tc.free, condition, tc.low)
+		}
+	}
+	if condition, figures := diskCondition(FilesystemUsage{}, false, true); condition.Status != poolhealth.StatusUnknown || !condition.Healthy() || figures != nil {
+		t.Errorf("unmeasured disk = %#v, figures %#v, want unknown, healthy and no figures", condition, figures)
+	}
+}
+
 // A pool whose sandboxes are handed an edge credential reports what its last
 // probe made of it, as the sandboxEdge condition, and no condition before
 // there is a verdict (ADR 26-12-01-339 §4).
@@ -270,7 +433,7 @@ func TestStatusReporterCarriesTheSandboxEdgeVerdict(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, status, time.Millisecond); err != nil {
+	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, status, filesystemUsage, time.Millisecond); err != nil {
 		t.Fatalf("start status reporter: %v", err)
 	}
 	client.waitForCalls(t, 1)

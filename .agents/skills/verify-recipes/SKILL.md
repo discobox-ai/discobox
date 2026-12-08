@@ -1,6 +1,6 @@
 ---
 name: verify-recipes
-description: This repository's recipes for verifying a change at runtime inside a discobox — a CLI or console (TUI) change against the running `task dev` loop (opening the console in an isolated tmux, signalling it, forcing a real out-of-memory kill), the nested-Docker runc wrapper (runcca / the sandbox agent's `runc` personality) via docker run and kind, the pool proxy (`proxy/`) by driving traffic from a box of the dev pool, a pool behind a TLS-terminating edge (`wss` tunnels), the sandbox's DNS stub and nested-Docker name resolution, the runtime-config intake the pool delivers to its sandboxes, a pool route such as the asset API called as the dev pool (minting its assertion), a box's fetches from `assets.discobox.internal` (the pool's bundle cache), feature provisioning (bundle trees, provision.json, placeholders) in a dev box, a Docker pool's box (provisioning, enrollment, an in-place re-apply) and the server's release manifest export, a pool build (`docker build` in a box through the shared builder, its registry at `registry.discobox.internal`, a build through a tunnel), the files API (a box's `.../files/*` routes, curled through the dev server, and the CLI's uses of it), what a box's program reports over OSC 7501 (driving a primary terminal headless, real Claude Code in a dev box, a fake OSC-aware outer terminal for the console), the sandbox event stream (`discobox events` and its SSE route: resume, reset, a forced prune), the pool VM guest itself booted under QEMU with vhost-vsock (its units, `discobox-vsock-guest`, its Docker over VSOCK), and a change to a skill (`.agents/skills`, or one from the discobox-ai/skills skills source) via a headless agent in an isolated HOME. The generic `verify` skill (from the discobox-ai/skills skills source) reads it first and records what it learns here; Claude Code's built-in `/verify` does not know this name. Use when verifying a change to the discobox console, its terminal guard, anything reached from bare `./build/discobox`, the runc wrapper, the pool proxy, the DNS stub, the runtime-config intake, a pool route, a pool's box or its bundle, or a skill.
+description: This repository's recipes for verifying a change at runtime inside a discobox — a CLI or console (TUI) change against the running `task dev` loop (opening the console in an isolated tmux, signalling it, forcing a real out-of-memory kill), the nested-Docker runc wrapper (runcca / the sandbox agent's `runc` personality) via docker run and kind, the pool proxy (`proxy/`) by driving traffic from a box of the dev pool, a pool behind a TLS-terminating edge (`wss` tunnels), the sandbox's DNS stub and nested-Docker name resolution, the runtime-config intake the pool delivers to its sandboxes, a pool route such as the asset API called as the dev pool (minting its assertion), a box's fetches from `assets.discobox.internal` (the pool's bundle cache), feature provisioning (bundle trees, provision.json, placeholders) in a dev box, a Docker pool's box (provisioning, enrollment, an in-place re-apply) and the server's release manifest export, a pool build (`docker build` in a box through the shared builder, its registry at `registry.discobox.internal`, a build through a tunnel), the files API (a box's `.../files/*` routes, curled through the dev server, and the CLI's uses of it), what a box's program reports over OSC 7501 (driving a primary terminal headless, real Claude Code in a dev box, a fake OSC-aware outer terminal for the console), the sandbox event stream (`discobox events` and its SSE route: resume, reset, a forced prune), `discobox notify` and the console's bell (a stand-in API and session D-Bus, no box needed), the pool VM guest itself booted under QEMU with vhost-vsock (its units, `discobox-vsock-guest`, its Docker over VSOCK), and a change to a skill (`.agents/skills`, or one from the discobox-ai/skills skills source) via a headless agent in an isolated HOME. The generic `verify` skill (from the discobox-ai/skills skills source) reads it first and records what it learns here; Claude Code's built-in `/verify` does not know this name. Use when verifying a change to the discobox console, its terminal guard, anything reached from bare `./build/discobox`, the runc wrapper, the pool proxy, the DNS stub, the runtime-config intake, a pool route, a pool's box or its bundle, or a skill.
 ---
 
 # Verifying the console
@@ -122,7 +122,7 @@ lags it by the 15s poll). `d cp` scripts into `/tmp`.
   `~/.claude.json` in, accept the trust dialog (`Down Enter`), and run with
   `--permission-mode default` to get a permission prompt. Leave it with
   `/exit` Enter: two `C-c` sent a second apart did not exit it, and the next
-  `send` became a prompt it acted on. `d wait <id> --until finished --until
+  `send` became a prompt it acted on. `d wait <id> --until done --until idle --until error --until
   blocked` returns on its turn's end or its prompt.
 - The console speaks OSC 7501 only to a terminal that answers its probe, and
   tmux does not. Run it under a Python `pty.fork()` stand-in that answers
@@ -147,6 +147,36 @@ and `admin box purge` (it takes `</dev/null`, no `--yes`).
   then watch `select * from sandbox_event_log` for `pruned_through`.
 - An edit rebuilds and restarts the server under a running `d events`: it
   should reconnect and print nothing twice.
+
+# Verifying `discobox notify` and the console's bell (ADR 26-12-02-939)
+
+Both need a box that files a request. With the dev loop up: `d run -d -H
+shell --no-source -p x`, `d rename` it (so the notification's name is shown
+to be the listed one, not the handle), then `d exec <box> --
+discobox-access request -name N -env-var V -hosts H -justification '...'`
+for each request; `d rm` and `admin box purge` deny them afterwards. For
+the paths one box cannot reach (a refusal on several boxes, a server
+restart, a reset), drive the real binaries against a stand-in API instead:
+a small Python `ThreadingHTTPServer`
+that answers `/projects`, `/projects/<p>`, `.../sandboxes` (and
+`.../sandboxes/<id>` for the listed name), `.../approval-requests`,
+`.../secret-rejections` from a JSON file, and `.../events` by tailing a file
+of SSE blocks you append to (strip an `/api` prefix: the stream is read at
+`/api/projects/<p>/events`, the generated client at `/projects/...`).
+
+- **The desktop:** `dbus-daemon --session --address=unix:path=/tmp/vbus.sock
+  --fork --print-pid`, then a 20-line godbus program that exports
+  `Notify(s u s s s as a{sv} i)` on `/org/freedesktop/Notifications`, owns
+  the name and prints each call: that is the notification as sent. Kill it
+  to see the bell fallback. Kill the daemon by its pid afterwards.
+- **Run it isolated:** `XDG_CONFIG_HOME`/`XDG_STATE_HOME` of your own, or it
+  follows every server in your `servers.json` and takes your real
+  `notify.lock`. `--server http://127.0.0.1:<port> --project <p> notify`.
+- **The bell** is not in a `tmux capture-pane`: send stderr to a file and
+  count `\a`. For the console, run it under `script -q -f -c '...' FILE`
+  and count `\a` bytes; a ring is a lone BEL between frames, not an OSC
+  terminator. The console rings nothing until its first listing, inbox and
+  refusals reads land, and polls every few seconds: wait ~10s per step.
 
 # Verifying the runc wrapper (runcca, the agent's `runc` personality)
 
@@ -1336,6 +1366,29 @@ confirming sleep and invoking local power-off. Remove the rule if the box is
 kept; archive the test box when finished. This is a real shutdown, without a
 stubbed PowerOff callback. Its 30-second local evaluation cadence can make
 power-off later than the 15-second grace or two-minute ceiling.
+
+## Without a box (an archil box: no containers)
+
+The idle policy and the credentials relay run outside a sandbox. In a scratch
+copy of the working tree (never the checkout), a `sandbox-agent/cmd/<probe>`
+main can serve a fake pool over mTLS on a unix socket (the certificate setup of
+`TestRelayDialsUnixURLWithMTLS`), put `credentials.New(bridge.json, waits)`
+behind `credentials.Serve` on a loopback port, and build `autostop.New` with
+those `Waits`, a 3s `IdleTimeout` and temp dirs, printing `Evaluate` each
+second. Drive it with the real client: `DISCOBOX_CREDENTIALS_URL=http://127.0.0.1:<port>
+discobox-access request ... --wait`, built with `CGO_ENABLED=0 go build
+./access/cmd/discobox-access`. Start the client a few seconds after the probe,
+or it races the listener (`connection refused`).
+
+The CLI's rendering of a power-down: a stub API (`python3 -I`) answering
+`GET /projects/default/sandboxes` with `{"sandboxes":[…]}` and `/healthz`;
+`./build/discobox --server http://127.0.0.1:<port> ls`. Each sandbox needs the
+schema's required `id`, `projectId`, `createdByUserId`, `displayName`,
+`config.name`, `createdAt`, `updatedAt` and `runtime`, whose own required
+fields are `desiredState` (`present`), `state` (`ready`), `generation` and
+`observedGeneration`. The power-down is `runtime.powerDown` (`{"reason":
+"blocked","at":…}`), and the CLI says it only beside a `displayState` of
+`stopping`, `stopped` or `suspended`; set `runtimeState` to match.
 
 # Verifying the files API (`sandbox-agent/files`, `.../files/*`)
 

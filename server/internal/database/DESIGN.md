@@ -64,6 +64,11 @@ after opening, so a replacement connection would not be.
 queue on SQLite's one write connection (the store's encryption keys): the read
 pool, unless it is a Postgres replica, which may lag, and then the write pool.
 
+Offline uninstall resolves the configured SQLite file and opens a
+read-only connection without migrations or write-pool initialization. Its
+inventory reads the primary file in one transaction, even when the server is
+running and writing to the WAL.
+
 ## Migration Scope
 
 `DB.Migrate(ctx)` is the only migration entry point and migrates every
@@ -183,6 +188,9 @@ by what it is looking for and is idempotent:
    and adoption requests of a sandbox that is archived, being deleted or gone
    (`denyOrphanedSandboxRequests`), re-keying every sandbox
    origin to where its source came from (`rekeySandboxOrigins`, ADR 0111 §4),
+   marking the sentinel delivery of every present sandbox still holding a row
+   in a variable it runs on, so the binding that no longer applies stops
+   being delivered without a restart (`markRuntimeEnvHolders`, #1545),
    then a `sandbox.updated` event for every sandbox that has none or
    whose latest event differs from the store's projection
    (`store.BackfillSandboxEvents`, ADR 26-10-29-316, 26-11-01-560 §2), so the

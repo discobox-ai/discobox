@@ -101,7 +101,7 @@ func transferFixture(t *testing.T) (context.Context, *Service, *store.Store, *tr
 	}
 	// Declared as a Linux pool's agent declares it on its first report: a
 	// create naming no user waits for it (ADR 26-11-19-859).
-	if _, _, err := appStore.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, false, 1, 1, 1, nil); err != nil {
+	if _, _, err := appStore.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
 		t.Fatalf("declare pool platform: %v", err)
 	}
 	provider := &treeProvider{recordingProvider: &recordingProvider{}}
@@ -327,6 +327,8 @@ func TestImportBindsSecretsByNameAndWarnsAboutTheRest(t *testing.T) {
 		m.Sandbox.Secrets = []sandboxexport.SecretBinding{
 			{Env: "GITHUB_TOKEN", Secret: "github"},
 			{Env: "OPENAI_API_KEY", Secret: "openai"},
+			// Exported by a server that did not refuse it (#1545).
+			{Env: "PATH", Secret: "github"},
 		}
 	}, nil)
 
@@ -346,8 +348,8 @@ func TestImportBindsSecretsByNameAndWarnsAboutTheRest(t *testing.T) {
 	}
 	// The one that could not be matched is reported rather than silently
 	// dropped, and does not fail the import.
-	if len(result.Warnings) != 1 || !strings.Contains(result.Warnings[0], "openai") {
-		t.Fatalf("warnings = %v, want one naming the missing secret", result.Warnings)
+	if len(result.Warnings) != 2 || !strings.Contains(result.Warnings[0], "openai") || !strings.Contains(result.Warnings[1], "PATH is a variable the discobox runs on") {
+		t.Fatalf("warnings = %v, want one naming the missing secret and one the variable the discobox runs on", result.Warnings)
 	}
 }
 
@@ -697,7 +699,7 @@ func TestImportRefusesAnotherPlatform(t *testing.T) {
 	configuredHarness(t, st, "codex", "Codex")
 	// The pool's agent says it hosts another platform than the archive's.
 	riscv := platform.Platform{OS: "linux", Arch: "riscv64"}
-	if _, _, err := st.UpdatePoolStatus(ctx, "pool-1", riscv, platform.OCI, store.AgentDeclarations{}, true, true, false, 1, 1, 1, nil); err != nil {
+	if _, _, err := st.UpdatePoolStatus(ctx, "pool-1", riscv, platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
 		t.Fatal(err)
 	}
 	archive := exportArchive(t, func(m *sandboxexport.Manifest) { m.Sandbox.Platform = platform.Pool() }, nil)
@@ -713,7 +715,7 @@ func TestImportRefusesAnotherPlatform(t *testing.T) {
 		t.Error("the tree was uploaded before the platform was refused")
 	}
 
-	if _, _, err := st.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, false, 1, 1, 1, nil); err != nil {
+	if _, _, err := st.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
 		t.Fatal(err)
 	}
 	result, err := svc.ImportSandbox(ctx, "project-1", bytes.NewReader(archive), services.SandboxImportOptions{})
@@ -761,7 +763,7 @@ func TestExportTakesThePoolsPlatformForASandboxWithNone(t *testing.T) {
 	ctx, svc, st, provider := transferFixture(t)
 	config := configuredHarness(t, st, "codex", "Codex")
 	riscv := platform.Platform{OS: "linux", Arch: "riscv64"}
-	if _, _, err := st.UpdatePoolStatus(ctx, "pool-1", riscv, platform.OCI, store.AgentDeclarations{}, true, true, false, 1, 1, 1, nil); err != nil {
+	if _, _, err := st.UpdatePoolStatus(ctx, "pool-1", riscv, platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
 		t.Fatal(err)
 	}
 	sb := &model.Sandbox{
@@ -794,7 +796,7 @@ func TestImportOfAnArchiveFromBeforePlatformsGuessesNone(t *testing.T) {
 	ctx, svc, st, _ := transferFixture(t)
 	configuredHarness(t, st, "codex", "Codex")
 	riscv := platform.Platform{OS: "linux", Arch: "riscv64"}
-	if _, _, err := st.UpdatePoolStatus(ctx, "pool-1", riscv, platform.OCI, store.AgentDeclarations{}, true, true, false, 1, 1, 1, nil); err != nil {
+	if _, _, err := st.UpdatePoolStatus(ctx, "pool-1", riscv, platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
 		t.Fatal(err)
 	}
 	archive := exportArchive(t, nil, map[string]string{"data/x": "x"})
@@ -832,7 +834,7 @@ func TestImportWaitsOnAPoolThatHasNotDeclaredYet(t *testing.T) {
 func TestImportRefusesAPoolOfAnotherImageKind(t *testing.T) {
 	ctx, svc, st, provider := transferFixture(t)
 	configuredHarness(t, st, "codex", "Codex")
-	if _, _, err := st.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.VM("boxd"), store.AgentDeclarations{}, true, true, false, 1, 1, 1, nil); err != nil {
+	if _, _, err := st.UpdatePoolStatus(ctx, "pool-1", platform.Pool(), platform.VM("boxd"), store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
 		t.Fatal(err)
 	}
 	archive := exportArchive(t, func(m *sandboxexport.Manifest) { m.Sandbox.Platform = platform.Pool() }, map[string]string{"data/x": "x"})

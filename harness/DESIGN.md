@@ -261,13 +261,16 @@ coding harnesses; shell carries no capture implementation.
   execs nothing, so a harness installing no agent lands the user at a prompt
   rather than at a `command not found`; a harness bundle's feature overwrites
   it. See ADR 0086 §3 and ADR 26-10-16-423 §4.
-- **A primary source can gate launch on Linux.** The terminal layer's
-  platform-owned `discobox-primary-run` runs the source's
-  `.discobox/scripts/pre-harness` before the resolved command, including
-  overrides and resume commands. Failure leaves the login shell for recovery;
-  auxiliary terminals bypass it. Harness bundles keep their existing launcher
-  contract. See [the sandbox launch gate](../sandbox-agent/DESIGN.md#primary-source-launch-gate)
-  and ADR 26-11-05-719.
+- **On Linux a primary harness runs under the platform's runner.** The
+  terminal layer's platform-owned `discobox-primary-run` runs the source's
+  `.discobox/scripts/pre-harness`, if any, then the resolved command as its
+  child, including overrides and resume commands, and reports how it ended
+  over OSC 7501 (`done` for a zero exit, `error` otherwise), so a launcher
+  that fails before its agent reports anything is still seen to have ended.
+  A failed hook leaves the login shell for recovery; auxiliary terminals
+  bypass it. Harness bundles keep their existing launcher contract. See
+  [the sandbox launch gate](../sandbox-agent/DESIGN.md#primary-source-launch-gate),
+  ADR 26-11-05-719 and ADR 26-12-01-895.
 - **A wrapper joins its prompt words back into one prompt.** The command is
   *typed* (ADR 0027), so the login shell splits it before the wrapper runs:
   `discobox run . fix the failing tests` reaches `discobox-harness-run` as four
@@ -620,6 +623,11 @@ the credential; only what an upstream makes of one of them draws or clears
 the refused credential's band. A harness whose API answers the same
 everywhere declares none
 ([ADR 26-10-13-595](../docs/adr/26-10-13-595-a-harness-names-the-requests-whose-refusal-means-its-login-is-dead.md)).
+A rule may also list `statuses`: the `4xx` statuses besides `401` that mean
+its upstream refused the credential, which the proxy then retries and reports
+as a `401`. A `401` is always one and is never listed, and `407`, `429` and a
+duplicate are refused
+([ADR 26-12-01-379](../docs/adr/26-12-01-379-a-harness-declares-the-statuses-that-refuse-its-login-and-the-proxy-reports-them.md)).
 Each harness's `DESIGN.md` names its scope, if it has one.
 
 A browser sign-in's callback reaches a box through the console's workspace

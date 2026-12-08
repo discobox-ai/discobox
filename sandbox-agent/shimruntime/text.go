@@ -279,7 +279,8 @@ type AwaitResult struct {
 //
 // Every report arrives as output, which wakes this: Observe signals under the
 // lock it feeds the emulator under, so the status read after the wake has the
-// report in it.
+// report in it. A foreground job can leave without writing anything, so a
+// suppressed quiet wait also checks periodically for that job to leave.
 func (r *Runtime) Await(ctx context.Context, w Await) AwaitResult {
 	since := w.Since
 	if since.IsZero() {
@@ -298,10 +299,17 @@ func (r *Runtime) Await(ctx context.Context, w Await) AwaitResult {
 			}
 		}
 		var held *programstatus.Status
-		if len(w.Program) > 0 && r.screen != nil {
+		quiet := w.Quiet
+		if (quiet > 0 || len(w.Program) > 0) && r.screen != nil {
 			r.runScreenLocked(func(screen *screenBuffer) {
 				status, ok := screen.programStatusNow()
-				if !ok || !status.ReportedAt.After(since) {
+				if !ok {
+					return
+				}
+				if status.State == programstatus.Working || status.State == programstatus.Blocked {
+					quiet = 0
+				}
+				if !status.ReportedAt.After(since) {
 					return
 				}
 				for _, match := range w.Program {
@@ -312,6 +320,7 @@ func (r *Runtime) Await(ctx context.Context, w Await) AwaitResult {
 				}
 			})
 		}
+		remaining := time.Until(last.Add(quiet))
 		r.mu.Unlock()
 		if held != nil {
 			return AwaitResult{Reason: WaitProgram, Program: held}
@@ -325,8 +334,9 @@ func (r *Runtime) Await(ctx context.Context, w Await) AwaitResult {
 		var timer *time.Timer
 		var quietTimer <-chan time.Time
 		if w.Quiet > 0 {
-			remaining := time.Until(last.Add(w.Quiet))
-			if remaining <= 0 {
+			if quiet == 0 {
+				remaining = time.Second
+			} else if remaining <= 0 {
 				return AwaitResult{Reason: WaitQuiet}
 			}
 			timer = time.NewTimer(remaining)
@@ -339,7 +349,7 @@ func (r *Runtime) Await(ctx context.Context, w Await) AwaitResult {
 		case <-ctx.Done():
 			reason = WaitTimeout
 		case <-quietTimer:
-			reason = WaitQuiet
+			// Recheck the latest output and report under the lock.
 		case <-signal:
 		}
 		if timer != nil {

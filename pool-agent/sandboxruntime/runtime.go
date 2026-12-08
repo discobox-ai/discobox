@@ -146,15 +146,27 @@ var (
 
 // PowerDownReason is why the control plane is powering a sandbox down: it
 // reported itself idle, it asked to sleep (ADR 26-10-16-337 §5), or its
-// primary terminal's shell exited (ADR 26-11-16-372 §2). Only sleep may
-// freeze; every other reason stops.
+// primary terminal's shell exited (ADR 26-11-16-372 §2), or it was idle while
+// waiting on a person (ADR 26-12-02-054). Only sleep and blocked may freeze
+// (Freezes); every other reason stops.
 type PowerDownReason string
 
 const (
 	PowerDownIdle  PowerDownReason = "idle"
 	PowerDownSleep PowerDownReason = "sleep"
 	PowerDownExit  PowerDownReason = "exit"
+	// PowerDownBlocked is idle while waiting on a person: frozen where the
+	// runtime can, as a sleep is, so the wait carries on when the answer
+	// thaws it (ADR 26-12-02-054 §3).
+	PowerDownBlocked PowerDownReason = "blocked"
 )
+
+// Freezes reports whether a runtime that can freeze freezes for the reason
+// rather than stopping: a sleep keeps what the agent asked to keep, and a
+// blocked sandbox keeps the wait the answer comes back to.
+func (r PowerDownReason) Freezes() bool {
+	return r == PowerDownSleep || r == PowerDownBlocked
+}
 
 // Wake is a sandbox's earliest pending wake, as its confirmation of a
 // power-down carried it; zero when it has none.
@@ -3532,7 +3544,7 @@ func (r *MemorySandboxRuntime) SuspendSandbox(ctx context.Context, sandboxID str
 }
 
 // PowerDownSandbox powers down a running memory sandbox: there is no agent to
-// confirm with, so it confirms itself, and has no wake. A sleep suspends it,
+// confirm with, so it confirms itself, and has no wake. A sleep or blocked suspends it,
 // as the Docker runtime's does; an idle stops it.
 func (r *MemorySandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID string, reason PowerDownReason) (Wake, error) {
 	r.mu.Lock()
@@ -3545,7 +3557,7 @@ func (r *MemorySandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID s
 	if !running {
 		return Wake{}, ErrPowerDownRefused
 	}
-	if reason == PowerDownSleep {
+	if reason.Freezes() {
 		return Wake{}, r.SuspendSandbox(ctx, sandboxID, nil)
 	}
 	return Wake{}, r.StopSandbox(ctx, sandboxID, nil)

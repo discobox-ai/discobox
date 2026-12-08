@@ -60,6 +60,12 @@ flowchart LR
   and the others stack on it. One beside a variable another secret delivers,
   or one whose binding hands over the value itself, which nothing stacks on,
   does not apply but stands (`EffectiveBindings.Unapplied`, listed with why).
+  So does a use, plain or added, in a variable the discobox runs on, stored
+  before such a variable was refused: it is never delivered, and a sentinel
+  row still held for one resolves nothing (`standingBinding`). Upgrading
+  marks the sentinel delivery of every present discobox holding such a row
+  (`database.markRuntimeEnvHolders`), so the row goes without a restart. A
+  delegation it carries still applies.
   A sentinel is then held to a grant for each, any one of which may allow a
   request (`store.SentinelGrants`, `secretroute.DecideGrants`): one binding's
   blocked routes never cut into another's, and an addition lapsing takes only
@@ -80,7 +86,11 @@ flowchart LR
   endpoint, under one live delegation; it cannot inspect or take over other
   bindings (ADR 26-11-04-389).
 - **Shaped for what it does** (`checkBindingShape`): a use names a variable
-  matching `services.EnvVarNamePattern`, a delegation alone names none, and an
+  matching `services.EnvVarNamePattern` and not one the discobox runs on
+  (`services.RefuseRuntimeEnvVar` over `sandboxconfig.RuntimeEnvVar`: `PATH`,
+  `HOME`, `LD_*`, the proxy variables and the like, #1545; a discobox's ask,
+  an inline create secret, an import and a harness's declared secret hold
+  it too), a delegation alone names none, and an
   addition is a use alone, on a sandbox, by sentinel, with or without expiry, however
   it is written. One plain use binding per target and variable, any number of
   additions beside it, one delegate binding per target and secret — unique
@@ -610,7 +620,8 @@ A route's host is a pattern read by [`secretroute`](../../../../pkg/secretroute)
 (ADR 26-10-27-880 §4, ADR 26-10-27-939): an exact name covers itself alone,
 `*.suffix` the hosts strictly beneath the suffix, and `*` everything. Hosts are
 stored lowercased with no port and no trailing dot (`hostscope.Normalize`), the
-form the proxy reports, so `h.` is matched as h. A route stored before patterns, whose host covered the hosts beneath
+form the proxy reports, so `h.` is matched as h, and an IP literal in its
+canonical form, so `::ffff:192.0.2.1` is matched as 192.0.2.1. A route stored before patterns, whose host covered the hosts beneath
 it, was converted by the upgrade without widening (`database`'s
 `upgradeRouteShapes`).
 
@@ -714,7 +725,10 @@ every path that would have to clear a stored copy belongs to the secret.
 A resolve answers with the rejection scope the sandbox's harness config
 declares for the variable the sentinel is bound to (`reportScope`,
 `SandboxSecretResolution.ReportScope`), and the pool's proxy reports nothing
-about a request outside it. It is read from the config on every resolve, never
+about a request outside it. Each rule carries the statuses besides 401 that its
+harness declared refuse the credential there (ADR 26-12-01-379), which the
+proxy reports as it does a 401 and which are judged as one: the report carries
+no status. It is read from the config on every resolve, never
 kept on the assignment or the secret, so a stored login gains a scope when its
 harness bundle does. Nothing here filters a report: one that arrives is judged
 as above.

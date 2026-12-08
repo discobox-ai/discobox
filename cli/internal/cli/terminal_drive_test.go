@@ -133,8 +133,6 @@ func TestCapturePrintsEveryRowUnlessTrimmed(t *testing.T) {
 func TestParseWaitUntilRefusesAMisspelledKeyword(t *testing.T) {
 	for _, tc := range []struct{ value, want string }{
 		{"exited", "exit"},
-		{"finishd", "finished"},
-		{"finishedd", "finished"},
 		{"blokced", "blocked"},
 		{"idel", "idle"},
 		{"idel=10s", "idle=10s"},
@@ -326,12 +324,13 @@ func TestParseWaitUntil(t *testing.T) {
 		exit    bool
 		err     string
 	}{
-		{untils: []string{"finished"}, program: `[{"state":"idle"},{"state":"done"},{"state":"error"}]`},
-		{untils: []string{"blocked", "blocked:question"}, program: `[{"state":"blocked"},{"state":"blocked","kind":"question"}]`},
-		{untils: []string{"blocked:needs-input", "blocked:blocked"}, program: `[{"state":"blocked","kind":"needs-input"},{"state":"blocked","kind":"blocked"}]`},
-		{untils: []string{"idle"}, quiet: "5s"},
-		{untils: []string{"idle=10s", "idle=3s"}, quiet: "3s"},
+		{untils: []string{"done", "error"}, program: `[{"state":"done"},{"state":"error"}]`},
+		{untils: []string{"blocked", "blocked:question"}, program: `[{"state":"blocked"},{"state":"blocked","kind":"question"},{"state":"error"}]`},
+		{untils: []string{"blocked:needs-input", "blocked:blocked"}, program: `[{"state":"blocked","kind":"needs-input"},{"state":"blocked","kind":"blocked"},{"state":"error"}]`},
+		{untils: []string{"idle"}, program: `[{"state":"idle"},{"state":"error"}]`, quiet: "5s"},
+		{untils: []string{"idle=10s", "idle=3s"}, program: `[{"state":"idle"},{"state":"error"}]`, quiet: "3s"},
 		{untils: []string{"exit", "Stop", "hook:idle", "session.idle"}, hooks: `["Stop","idle","session.idle"]`, bare: `["Stop","session.idle"]`, exit: true},
+		{untils: []string{"finished"}, err: "was removed"},
 		{untils: nil, err: "nothing to wait for"},
 		{untils: []string{"blocked:questoin"}, err: "a blocked kind is permission, question, auth, needs-input, blocked"},
 		{untils: []string{"idle=1.5s"}, err: "whole number of seconds"},
@@ -376,12 +375,12 @@ func TestWaitCountsFromTheLastInputAndCallsAgainUntilSomethingHolds(t *testing.T
 	sandboxID := testSandboxID(t)
 	calls, out, _, err := runDriveCommand(t, []string{
 		`{"reason":"timeout","resumeAfter":"2026-11-04T00:00:01.5Z"}`,
-		`{"reason":"program","programStatus":{"state":"idle","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"2026-11-04T00:01:30.25Z"}`,
-	}, "wait", sandboxID, "--until", "finished", "--until", "blocked")
+		`{"reason":"program","programStatus":{"state":"done","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"2026-11-04T00:01:30.25Z"}`,
+	}, "wait", sandboxID, "--until", "done", "--until", "blocked")
 	if err != nil {
 		t.Fatalf("wait: %v", err)
 	}
-	if out != "finished 2026-11-04T00:01:30.25Z\n" {
+	if out != "done 2026-11-04T00:01:30.25Z\n" {
 		t.Fatalf("wait printed %q, want what held and the resume point", out)
 	}
 	if len(calls) != 2 {
@@ -397,7 +396,7 @@ func TestWaitCountsFromTheLastInputAndCallsAgainUntilSomethingHolds(t *testing.T
 	if until := second["until"].(map[string]any); until["after"] != "2026-11-04T00:00:01.5Z" || until["fromLastInput"] != nil {
 		t.Fatalf("second wait = %s, want it resuming where the first left off", jsonOf(t, second))
 	}
-	if states := jsonOf(t, first["until"].(map[string]any)["programStates"]); states != `[{"state":"idle"},{"state":"done"},{"state":"error"},{"state":"blocked"}]` {
+	if states := jsonOf(t, first["until"].(map[string]any)["programStates"]); states != `[{"state":"done"},{"state":"blocked"},{"state":"error"}]` {
 		t.Fatalf("program states = %s", states)
 	}
 }
@@ -409,12 +408,13 @@ func TestWaitAnswersInTheWordsItWasAsked(t *testing.T) {
 	for _, tc := range []struct{ reply, want string }{
 		{`{"reason":"program","programStatus":{"state":"blocked","kind":"question","reportedAt":"2026-11-04T00:00:02Z"},"resumeAfter":"P"}`, "blocked:question P\n"},
 		{`{"reason":"program","programStatus":{"state":"blocked","reportedAt":"2026-11-04T00:00:02Z"},"resumeAfter":"P"}`, "blocked P\n"},
+		{`{"reason":"program","programStatus":{"state":"idle","reportedAt":"2026-11-04T00:00:02Z"},"resumeAfter":"P"}`, "idle P\n"},
 		{`{"reason":"quiet","resumeAfter":"P"}`, "idle P\n"},
 		{`{"reason":"exit","resumeAfter":"P"}`, "exit P\n"},
 		{`{"reason":"hook","hook":{"id":"evt_2","terminalId":"exec_1","provider":"opencode","event":"session.idle","canonicalEvent":"Stop","payload":{},"createdAt":"2026-11-04T00:00:02Z"},"resumeAfter":"P"}`, "hook:Stop evt_2 P\n"},
 		{`{"reason":"hook","hook":{"id":"evt_3","terminalId":"exec_1","provider":"x","event":"odd\u001b[2J","payload":{},"createdAt":"2026-11-04T00:00:02Z"},"resumeAfter":"P"}`, "hook:odd\\x1b[2J evt_3 P\n"},
 	} {
-		calls, out, _, err := runDriveCommand(t, []string{tc.reply}, "wait", sandboxID, "--until", "blocked", "--until", "idle", "--until", "exit", "--until", "hook:Stop", "--after", "2026-11-04T00:00:01Z")
+		calls, out, _, err := runDriveCommand(t, []string{tc.reply}, "wait", sandboxID, "--until", "blocked", "--until", "idle", "--until", "error", "--until", "exit", "--until", "hook:Stop", "--after", "2026-11-04T00:00:01Z")
 		if err != nil {
 			t.Fatalf("wait: %v", err)
 		}
@@ -427,11 +427,32 @@ func TestWaitAnswersInTheWordsItWasAsked(t *testing.T) {
 	}
 }
 
+// An error the agent reports ends a wait on an agent state, says
+// error, and exits 1 with what the agent said: here the primary runner's word
+// that the harness exited at start (#1889).
+func TestWaitEndsOnTheAgentsErrorAndExits1(t *testing.T) {
+	sandboxID := testSandboxID(t)
+	for _, until := range []string{"done", "blocked", "idle", "error"} {
+		calls, out, _, err := runDriveCommand(t, []string{
+			`{"reason":"program","programStatus":{"state":"error","app":"discobox","msg":"the harness exited with status 1\u001b[2J","reportedAt":"2026-11-04T00:00:02Z"},"resumeAfter":"P"}`,
+		}, "wait", sandboxID, "--until", until)
+		if err == nil || err.Error() != "the agent reported an error: the harness exited with status 1[2J" {
+			t.Fatalf("wait --until %s: err = %v, want the agent's error, made displayable", until, err)
+		}
+		if out != "error P\n" {
+			t.Fatalf("wait --until %s printed %q, want error and the resume point", until, out)
+		}
+		if states := jsonOf(t, calls[0].body["until"].(map[string]any)["programStates"]); !strings.Contains(states, `{"state":"error"}`) {
+			t.Fatalf("wait --until %s asked for %s, want the agent's error among them", until, states)
+		}
+	}
+}
+
 // --for gives up when it has passed, says timeout, and exits 124. A call never
 // asks for more than what is left of it.
 func TestWaitForGivesUpAndExits124(t *testing.T) {
 	sandboxID := testSandboxID(t)
-	calls, out, _, err := runDriveCommand(t, []string{`{"reason":"timeout","resumeAfter":"2026-11-04T00:00:01Z"}`}, "wait", sandboxID, "--until", "finished", "--for", "1s")
+	calls, out, _, err := runDriveCommand(t, []string{`{"reason":"timeout","resumeAfter":"2026-11-04T00:00:01Z"}`}, "wait", sandboxID, "--until", "done", "--for", "1s")
 	var exit client.ExitError
 	if !errors.As(err, &exit) || exit.Code != 124 {
 		t.Fatalf("wait --for 1s: err = %v, want exit 124", err)
@@ -525,7 +546,7 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 					_, _ = w.Write([]byte("sandbox not found\n"))
 					return
 				}
-				_, _ = w.Write([]byte(`{"reason":"program","programStatus":{"state":"idle","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"P"}`))
+				_, _ = w.Write([]byte(`{"reason":"program","programStatus":{"state":"done","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"P"}`))
 			default:
 				w.WriteHeader(http.StatusNotFound)
 				_, _ = w.Write([]byte(`{"error":"unexpected ` + r.Method + ` ` + r.URL.Path + `"}`))
@@ -550,11 +571,11 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 			return sandboxJSON("ready", "running", "")
 		})
 		defer server.Close()
-		out, _, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "30s")
+		out, _, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s")
 		if err != nil {
 			t.Fatalf("wait on a starting discobox: %v, want it to wait for the start", err)
 		}
-		if out != "finished P\n" {
+		if out != "done P\n" {
 			t.Fatalf("wait printed %q, want the agent's state once started", out)
 		}
 		if *waits != 2 {
@@ -570,7 +591,7 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 			return sandboxJSON("failed", "error", "feature node: install failed")
 		})
 		defer server.Close()
-		_, _, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "30s")
+		_, _, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s")
 		if err == nil || !strings.Contains(err.Error(), "feature node: install failed") {
 			t.Fatalf("wait on a discobox that fails to start: err = %v, want the start's failure", err)
 		}
@@ -579,7 +600,7 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 	t.Run("stopped", func(t *testing.T) {
 		server, waits := serve(func(int) string { return sandboxJSON("ready", "stopped", "") })
 		defer server.Close()
-		_, _, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "30s")
+		_, _, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s")
 		if err == nil || !strings.Contains(err.Error(), "is stopped") || strings.Contains(err.Error(), "not found") {
 			t.Fatalf("wait on a stopped discobox: err = %v, want it to say the box is stopped", err)
 		}
@@ -591,7 +612,7 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 	t.Run("still starting when --for passes", func(t *testing.T) {
 		server, _ := serve(func(int) string { return sandboxJSON("pending", "starting", "") })
 		defer server.Close()
-		out, errOut, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "1s")
+		out, errOut, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "1s")
 		var exit client.ExitError
 		if !errors.As(err, &exit) || exit.Code != 124 {
 			t.Fatalf("wait --for 1s on a box that does not start: err = %v, want exit 124", err)
@@ -606,7 +627,7 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 			return sandboxJSON("ready", "error", "", `,"agentStatus":{"provision":{"ready":false,"error":"feature node: install failed"}}`)
 		})
 		defer server.Close()
-		_, _, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "30s")
+		_, _, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s")
 		if err == nil || !strings.Contains(err.Error(), "discobox preparation failed: feature node: install failed") {
 			t.Fatalf("wait on a discobox whose provisioning failed: err = %v, want the agent's reason", err)
 		}
@@ -615,7 +636,7 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 	t.Run("a failure the box wrote is escaped", func(t *testing.T) {
 		server, _ := serve(func(int) string { return sandboxJSON("failed", "error", "install failed\n\u001b]52;c;cHduZWQ=\u0007") })
 		defer server.Close()
-		_, _, err := run(server.URL, "wait", sandboxID, "--until", "finished")
+		_, _, err := run(server.URL, "wait", sandboxID, "--until", "done")
 		if err == nil || strings.ContainsAny(err.Error(), "\x1b\x07") || !strings.Contains(err.Error(), "install failed\n") {
 			t.Fatalf("wait on a discobox that failed: err = %q, want its reason with the escape sequence escaped and its lines kept", err)
 		}
@@ -646,15 +667,15 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 				}
 				return
 			}
-			_, _ = w.Write([]byte(`{"reason":"program","programStatus":{"state":"idle","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"P"}`))
+			_, _ = w.Write([]byte(`{"reason":"program","programStatus":{"state":"done","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"P"}`))
 		})), waits
 	}
 
 	t.Run("running, with its terminal not up yet", func(t *testing.T) {
 		server, waits := primaryNotUp(2, false)
 		defer server.Close()
-		out, _, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "30s")
-		if err != nil || out != "finished P\n" || *waits != 3 {
+		out, _, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s")
+		if err != nil || out != "done P\n" || *waits != 3 {
 			t.Fatalf("wait while the terminal comes up: out %q, err %v, %d calls; want it to wait the terminal out", out, err, *waits)
 		}
 	})
@@ -662,7 +683,7 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 	t.Run("running, with its terminal never up", func(t *testing.T) {
 		server, _ := primaryNotUp(-1, false)
 		defer server.Close()
-		_, _, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "2s")
+		_, _, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "2s")
 		if err == nil || !strings.Contains(err.Error(), "primary terminal is not available") {
 			t.Fatalf("wait on a terminal that never comes up: err = %v, want the refusal once --for passes", err)
 		}
@@ -674,8 +695,8 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 	t.Run("restarted, with its previous terminal listed", func(t *testing.T) {
 		server, waits := primaryNotUp(2, true)
 		defer server.Close()
-		out, _, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "30s")
-		if err != nil || out != "finished P\n" || *waits != 3 {
+		out, _, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s")
+		if err != nil || out != "done P\n" || *waits != 3 {
 			t.Fatalf("wait on a restarted box: out %q, err %v, %d calls; want it to wait for the new terminal", out, err, *waits)
 		}
 	})
@@ -683,7 +704,7 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 	t.Run("running, with its terminal ended", func(t *testing.T) {
 		server, waits := primaryNotUp(-1, true)
 		defer server.Close()
-		_, _, err := run(server.URL, "wait", sandboxID, "--until", "finished", "--for", "2s")
+		_, _, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "2s")
 		if err == nil || !strings.Contains(err.Error(), "has ended") || *waits < 2 {
 			t.Fatalf("wait on a terminal that ended: err = %v after %d calls, want the refusal once --for passes", err, *waits)
 		}
@@ -702,7 +723,7 @@ func TestWaitOnAStartingDiscoboxWaitsForItToStart(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":"exec not found"}`))
 		}))
 		defer server.Close()
-		_, _, err := run(server.URL, "wait", sandboxID, "--until", "finished")
+		_, _, err := run(server.URL, "wait", sandboxID, "--until", "done")
 		if err == nil || !strings.Contains(err.Error(), "exec not found") || gets != 1 {
 			t.Fatalf("wait refused on a running discobox: err = %v after %d reads, want the refusal after one", err, gets)
 		}
@@ -777,4 +798,236 @@ func TestWaitRefusesAHookTheHarnessDoesNotPublish(t *testing.T) {
 	if len(calls) != 1 || !strings.HasSuffix(calls[0].path, "/execs/primary/wait") {
 		t.Fatalf("requests = %+v, want the wait alone", calls)
 	}
+}
+
+// wait rides out a pool that cannot be reached for a moment, as an attach does:
+// while a pool's VM is replaced the discobox still reads running and the
+// terminal's wait answers 502, and the wait is called again rather than
+// exiting with the outage.
+func TestWaitRidesOutAPoolThatCannotBeReachedForAMoment(t *testing.T) {
+	sandboxID := testSandboxID(t)
+	var mu sync.Mutex
+	waits := 0
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/sandboxes/"+sandboxID):
+			_, _ = w.Write([]byte(`{"id":"` + sandboxID + `","displayName":"box","projectId":"project-1","createdByUserId":"user-1","config":{"name":"box","image":""},` +
+				`"runtime":{"state":"ready","runtimeState":"running","displayState":"running","desiredState":"present","generation":1,"observedGeneration":1},` +
+				`"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`))
+		case strings.HasSuffix(r.URL.Path, "/execs/primary/wait"):
+			waits++
+			if waits == 1 {
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = w.Write([]byte(`{"error":"the discobox's pool could not be reached; try again once it is connected"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"reason":"program","programStatus":{"state":"done","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"P"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"unexpected ` + r.Method + ` ` + r.URL.Path + `"}`))
+		}
+	}))
+	defer server.Close()
+	out := new(strings.Builder)
+	cmd := NewRootCommand()
+	cmd.SetOut(out)
+	cmd.SetErr(new(strings.Builder))
+	cmd.SetArgs([]string{"--server", server.URL, "--project", "project-1", "wait", sandboxID, "--until", "done", "--for", "30s"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("wait through a pool outage: %v, want it to call the terminal again", err)
+	}
+	if out.String() != "done P\n" {
+		t.Fatalf("wait printed %q, want the agent's state once the pool answers", out.String())
+	}
+}
+
+// A pool outage that outlasts --for ends the wait as any wait that ran out
+// does, exit 124; one during which the box comes to read stopped, because a
+// restart of its pool's VM stopped it, ends the wait saying so; and a 502 or
+// 503 the terminal's agent answers itself is no outage, and is answered at
+// once (ADR 26-12-02-200 §§5–6).
+func TestWaitOnAPoolOutage(t *testing.T) {
+	sandboxID := testSandboxID(t)
+	sandboxJSON := func(display, extra string) string {
+		return `{"id":"` + sandboxID + `","displayName":"box","projectId":"project-1","createdByUserId":"user-1","config":{"name":"box","image":""},` +
+			`"runtime":{"state":"ready","runtimeState":"` + display + `","displayState":"` + display + `","desiredState":"present","generation":1,"observedGeneration":1` + extra + `},` +
+			`"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`
+	}
+	// serve answers the box's read with box(gets) and every terminal wait with
+	// the refusal.
+	serve := func(box func(gets int) string, status int, contentType, refusal string) (*httptest.Server, *int) {
+		var mu sync.Mutex
+		gets, waits := 0, new(int)
+		return httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/sandboxes/"+sandboxID) {
+				gets++
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(box(gets)))
+				return
+			}
+			*waits++
+			w.Header().Set("Content-Type", contentType)
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(refusal))
+		})), waits
+	}
+	run := func(serverURL string, args ...string) (string, string, error) {
+		out, errOut := new(strings.Builder), new(strings.Builder)
+		cmd := NewRootCommand()
+		cmd.SetOut(out)
+		cmd.SetErr(errOut)
+		cmd.SetArgs(append([]string{"--server", serverURL, "--project", "project-1"}, args...))
+		err := cmd.Execute()
+		return out.String(), errOut.String(), err
+	}
+	const unreached = `{"error":"the discobox's pool could not be reached; try again once it is connected"}`
+
+	t.Run("outlasts --for", func(t *testing.T) {
+		server, waits := serve(func(int) string { return sandboxJSON("running", "") }, http.StatusBadGateway, "application/json", unreached)
+		defer server.Close()
+		out, errOut, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "2s")
+		var exit client.ExitError
+		if !errors.As(err, &exit) || exit.Code != 124 {
+			t.Fatalf("wait --for 2s through an outage: err = %v, want exit 124", err)
+		}
+		if out != "" || strings.Count(errOut, "could not be reached; waiting") != 1 || !strings.Contains(errOut, "still could not be reached") {
+			t.Fatalf("wait printed %q and %q, want the outage said once, then that it lasted", out, errOut)
+		}
+		if *waits < 2 {
+			t.Fatalf("wait called the terminal %d times, want it called again", *waits)
+		}
+	})
+
+	t.Run("a hop's plain 503", func(t *testing.T) {
+		server, waits := serve(func(int) string { return sandboxJSON("running", "") }, http.StatusServiceUnavailable, "text/plain; charset=utf-8", "the pool agent is starting\n")
+		defer server.Close()
+		_, _, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "2s")
+		var exit client.ExitError
+		if !errors.As(err, &exit) || exit.Code != 124 || *waits < 2 {
+			t.Fatalf("wait through a hop's 503: err = %v after %d calls, want it called again until --for", err, *waits)
+		}
+	})
+
+	t.Run("the box is stopped by its pool's restart", func(t *testing.T) {
+		restarted := `,"poolRestart":{"at":"2026-12-02T05:00:00Z","reason":"pool agent has not reported since 2026-12-02T04:55:00Z; the pool's VM did not answer: its Docker daemon did not answer within 15s"}`
+		server, _ := serve(func(gets int) string {
+			if gets < 3 {
+				return sandboxJSON("running", "")
+			}
+			return sandboxJSON("stopped", restarted)
+		}, http.StatusBadGateway, "application/json", unreached)
+		defer server.Close()
+		_, _, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s")
+		if err == nil || !strings.Contains(err.Error(), "is stopped; wait does not start it (its pool's VM was restarted at ") ||
+			!strings.Contains(err.Error(), "its Docker daemon did not answer within 15s)") {
+			t.Fatalf("wait on a box its pool's restart stopped: err = %v, want the restart said", err)
+		}
+	})
+
+	// A box that reads stopped is refused at once, even while its pool reads
+	// registering: that is every agent replacement, and a restart that
+	// stopped the box is recorded before its new agent can report it.
+	t.Run("a stopped box on a registering pool", func(t *testing.T) {
+		box := sandboxJSON("stopped", "")
+		box = box[:len(box)-1] + `,"pool":{"id":"pool-1","projectId":"project-1","name":"local","providerInstanceId":"provider-1","cpuVcpus":0,"memoryBytes":0,"storageBytes":0,` +
+			`"ready":false,"schedulable":false,"degraded":false,"availableCpuVcpus":0,"availableMemoryBytes":0,"availableStorageBytes":0,` +
+			`"desiredState":"present","state":"registering","generation":1,"observedGeneration":1,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}}`
+		server, waits := serve(func(int) string { return box }, http.StatusConflict, "application/json", `{"error":"cannot wait sandbox: it is not running"}`)
+		defer server.Close()
+		_, errOut, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s")
+		if err == nil || !strings.Contains(err.Error(), "is stopped; wait does not start it") || *waits != 1 || strings.Contains(errOut, "waiting") {
+			t.Fatalf("wait on a stopped box: err %v, %d calls, stderr %q; want it refused at once", err, *waits, errOut)
+		}
+	})
+
+	// Once the pool's agent has been silent a while, or its repair has begun,
+	// the server refuses a call into the box with a 409 of its own, and the
+	// box's pool reads not ready: that is ridden out too, until the pool is
+	// back.
+	t.Run("the server's 409 while its pool is not ready", func(t *testing.T) {
+		var mu sync.Mutex
+		waits := 0
+		poolJSON := func(ready bool) string {
+			r := "false"
+			if ready {
+				r = "true"
+			}
+			return `,"pool":{"id":"pool-1","projectId":"project-1","name":"local","providerInstanceId":"provider-1","cpuVcpus":0,"memoryBytes":0,"storageBytes":0,` +
+				`"ready":` + r + `,"schedulable":` + r + `,"degraded":false,"availableCpuVcpus":0,"availableMemoryBytes":0,"availableStorageBytes":0,` +
+				`"desiredState":"present","state":"registering","generation":1,"observedGeneration":1,"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`
+		}
+		server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/sandboxes/"+sandboxID) {
+				box := sandboxJSON("running", "")
+				_, _ = w.Write([]byte(box[:len(box)-1] + poolJSON(waits >= 3) + "}"))
+				return
+			}
+			waits++
+			if waits < 3 {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"error":"sandbox pool is not reachable: pool=pool-1 state=registering ready=false"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"reason":"program","programStatus":{"state":"done","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"P"}`))
+		}))
+		defer server.Close()
+		out, errOut, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s", "--terminal", "t-2")
+		if err != nil || out != "done P\n" || !strings.Contains(errOut, "could not be reached; waiting") {
+			t.Fatalf("wait through the server's 409: out %q, stderr %q, err %v; want it waited out", out, errOut, err)
+		}
+	})
+
+	// The pool's host is being replaced while its last heartbeat is still
+	// fresh: the pool reads ready, and the server's driver refuses with the
+	// same words as the gate.
+	t.Run("the server's 409 while its pool still reads ready", func(t *testing.T) {
+		calls := 0
+		var mu sync.Mutex
+		server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			defer mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/sandboxes/"+sandboxID) {
+				_, _ = w.Write([]byte(sandboxJSON("running", "")))
+				return
+			}
+			if calls++; calls < 3 {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"error":"sandbox pool is not reachable: pool \"pool-1\": pool agent is not reachable: pool pool-1 has no host running"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"reason":"program","programStatus":{"state":"done","reportedAt":"2026-11-04T00:01:30Z"},"resumeAfter":"P"}`))
+		}))
+		defer server.Close()
+		out, errOut, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s", "--terminal", "t-2")
+		if err != nil || out != "done P\n" || strings.Count(errOut, "could not be reached; waiting") != 1 {
+			t.Fatalf("wait through the driver's 409: out %q, stderr %q, err %v; want it waited out", out, errOut, err)
+		}
+	})
+
+	t.Run("another 409 on a pool that reads ready", func(t *testing.T) {
+		server, waits := serve(func(int) string { return sandboxJSON("running", "") }, http.StatusConflict, "application/json", `{"error":"terminal t-2 not found"}`)
+		defer server.Close()
+		_, errOut, err := run(server.URL, "wait", sandboxID, "--until", "done", "--for", "30s", "--terminal", "t-2")
+		if err == nil || *waits != 1 || strings.Contains(errOut, "waiting") {
+			t.Fatalf("wait on a 409 that is an answer: err %v, %d calls, stderr %q; want it refused at once", err, *waits, errOut)
+		}
+	})
+
+	t.Run("the agent's own 503", func(t *testing.T) {
+		server, waits := serve(func(int) string { return sandboxJSON("running", "") }, http.StatusServiceUnavailable, "application/json", `{"error":"this sandbox agent keeps no harness hook record"}`)
+		defer server.Close()
+		_, errOut, err := run(server.URL, "wait", sandboxID, "--until", "hook:Stop", "--for", "30s")
+		if err == nil || !strings.Contains(err.Error(), "keeps no harness hook record") || *waits != 1 || strings.Contains(errOut, "waiting") {
+			t.Fatalf("wait refused by the agent: err = %v after %d calls (%q), want the refusal at once", err, *waits, errOut)
+		}
+	})
 }

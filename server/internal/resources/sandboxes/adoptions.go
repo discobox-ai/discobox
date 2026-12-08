@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strings"
 
+	"gorm.io/gorm"
+
 	"github.com/discobox-ai/discobox/proxy/egress"
 
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
@@ -68,7 +70,15 @@ func (s *Service) ApproveAdoptionRequest(ctx context.Context, projectID, request
 	if !ok || principal.Type != auth.PrincipalTypeUser {
 		return nil, apperrors.NewStatusError(http.StatusForbidden, "only a person may answer adoption requests")
 	}
-	result, err := s.store.ApproveAdoptionRequest(ctx, projectID, requestID, principal.UserID)
+	var result *model.AdoptionRequest
+	err := s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		var err error
+		result, err = txStore.ApproveAdoptionRequest(ctx, projectID, requestID, principal.UserID)
+		if err != nil {
+			return err
+		}
+		return s.MarkRequestAnsweredTx(ctx, txStore, txDB, projectID, result.RequesterSandboxID)
+	})
 	return result, apperrors.NotFound(err, "adoption request not found")
 }
 
@@ -83,7 +93,15 @@ func (s *Service) DenyAdoptionRequest(ctx context.Context, projectID, requestID,
 	if err != nil {
 		return nil, err
 	}
-	result, err := s.store.DenyAdoptionRequest(ctx, projectID, requestID, principal.UserID, message)
+	var result *model.AdoptionRequest
+	err = s.store.Transaction(ctx, func(txStore *store.Store, txDB *gorm.DB) error {
+		var err error
+		result, err = txStore.DenyAdoptionRequest(ctx, projectID, requestID, principal.UserID, message)
+		if err != nil {
+			return err
+		}
+		return s.MarkRequestAnsweredTx(ctx, txStore, txDB, projectID, result.RequesterSandboxID)
+	})
 	return result, apperrors.NotFound(err, "adoption request not found")
 }
 

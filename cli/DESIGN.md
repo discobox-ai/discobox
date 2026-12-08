@@ -32,6 +32,8 @@ transport helpers where OpenAPI does not model the stream.
 | `internal/github` | Reading a GitHub issue or pull request as its page shows it — the issue, its sub-issues, its whole timeline, and for a pull request (an issue to this API, so the same read) its branches, reviewers, review threads and checks (`pull.go`) — commenting on one, closing or reopening it, and merging a pull request (by one of the ways its repository allows, naming the head commit that was read), over the REST API as the person at this machine (`GH_TOKEN`, `GITHUB_TOKEN`, then `gh auth token`; anonymous with none). A re-read of an issue nothing has happened to is one request — its `updated_at`, trusted for ten minutes with a token, since a reaction does not move it — and with no token an issue is read at most every five minutes (`AnonymousRefresh`): GitHub allows 60 anonymous requests an hour. An open pull request's checks are the exception: a check finishing moves no `updated_at`, so with a token they are read again on every re-read that is otherwise answered from the last one, and so is whether it can merge (`mergeable_state`), which moves with the base branch. With no token neither is: the re-read stays one request, and GitHub answers "unknown" to a reader it does not know, so a full read does not wait for that answer either. The checks are also not the pull request — a token that may not read them leaves the page without them, a failed read of them leaves the ones known, and a list that is not whole says so (`ChecksPartial`). A read the person asked for (`full`) is always a full one. It also owns which command is this machine's gh login (`LoginCommand`, `LoggedIn`): the credential dialog offers it for a GitHub request, and a credential stored from it keeps that command as what renews it (`tui_credentials.go`). The console's issue tab is its one reader of GitHub; the data source (`tui_issue.go`) turns its answers into the console's own types, making every string safe to draw on the way, since anyone who can comment on an issue writes them: names, paths, branches and diffs with `terminalSafe`, and what is written to be read (titles, bodies, commit messages) with `pageSafe`, which drops a page's invisible break hints and keeps the joiners an emoji sequence is made with. A pull request's files changed are not read from GitHub at all: they are discobox-review run in the discobox (`PullReview`, in `tui_terminal.go`), between the two commits the tab read. |
 | `internal/hostskill` | The embedded skill for the agent on the user's machine, and the audience marker shared by its installer and sandbox creation. See [Host agent skill](#host-agent-skill). |
 | `internal/clientconfig` | `client.yaml`, this client's own configuration file: its settings, loading, the in-place edit of `run.skills` that `discobox admin skills` makes (ADR 26-10-14-894 §3), and the generated reference and schema (ADR 26-10-09-389). See [Client Configuration](#client-configuration-adr-26-10-09-389). |
+| `internal/attention` | The one rule for when a discobox has started waiting on its person (ADR 26-12-02-939 §1): an approval request ID or a refusal (`RefusalName`) the consumer has never seen on that box (nothing is forgotten while the box exists, so a short read makes nothing new again). Shared by `discobox notify` and the console's bell so the two announce the same things. |
+| `internal/desknotify` | Raising one desktop notification: freedesktop's `Notify` on the session D-Bus (Linux), Notification Center through `osascript` (macOS). Windows has none yet (ADR 26-12-02-939 §3); a caller falls back to the terminal bell. |
 | `internal/keys` | The leader: its default, its `DISCOBOX_LEADER` override, normalization, and the bytes a raw stream matches it as. Owned here because the console's panes and a plain attach must reserve the same key. |
 
 ## UI Dependency Direction
@@ -546,16 +548,26 @@ run's staged copy), and this user's Discobox files in the temporary directory
   when it is local, are probed, and each one that answers is asked to shut
   down. Not answering is not stopped: a server closes its listeners, then
   drains providers and closes its database, and releases `<data>/server.lock`
-  last. That lock is waited for before anything is deleted, and a lock still
-  held at the deadline ends the uninstall with nothing deleted.
+  last. Uninstall waits for that lock before Docker teardown or file removal.
+  A lock still held at the deadline ends the uninstall before either step.
 - **A server can come back.** An editor's ProxyCommand or an open console can
   autolaunch one mid-run, and nothing prevents that. The endpoints are probed
   again afterwards, and a server that answers fails the command.
-- **Not seen, not deleted:** directories a `server.yaml` or
-  `.discobox-server.env` relocates, provider-configured disk directories, the
-  files `DISCOBOX_CONFIG_FILE` and `DISCOBOX_CLIENT_CONFIG_FILE` name (the
-  user's own, anywhere), and Docker's
-  containers, volumes and images. The help says so.
+- **Docker pools use offline teardown.** Before confirmation the CLI asks
+  the staged server for its pool inventory and lists the Docker pools and
+  their recorded box counts. The CLI probes the binary's capability through
+  its version command so that older binaries never interpret the probe as a
+  request to start. After shutdown and before file removal, the CLI submits
+  the confirmed plan to the same binary, which rechecks it under the server
+  lock. A failed removal keeps the database for retry. See the server's
+  [offline teardown](../server/DESIGN.md#offline-uninstall-teardown).
+- **Resources kept.** The plan names remote pools and keeps Docker images.
+  Docker pools are kept when the database survives the uninstall, the
+  inventory is unavailable, or their daemon does not answer. The command
+  prints how to find and remove the remaining Docker resources. Directories
+  relocated by server configuration, provider-configured disk directories,
+  and files named by `DISCOBOX_CONFIG_FILE` and
+  `DISCOBOX_CLIENT_CONFIG_FILE` remain outside file discovery.
 - On the local side, uninstall removes Includes whose generated files are being
   removed or are already gone. From WSL it also removes the distribution's
   Includes in the Windows SSH config, identified by the generated file's
@@ -1077,8 +1089,16 @@ that never answers has died and is given `StartTimeout`; one that answers
 `starting` is working and is given `ReadyTimeout`; one that answers
 `upgrading_pools` has started and is bringing its pools onto its agent, and is
 given `UpgradeTimeout` from when that is first seen: the server's own bound
-(`health.PoolUpgradeWait`) and a minute (ADR 26-11-14-624). Each new phase is drawn on
-one status line ("Upgrading pools: <n> left" for the second) — rewritten in place and taken back down before the command that
+(`health.PoolUpgradeWait`) and a minute (ADR 26-11-14-624). A server that cannot
+listen yet because another still holds the data directory — most often one
+`admin server shutdown` just stopped, still powering off its pools — writes
+what it waits on to the launch's wait record (`endpoint.StartupWaitFileEnv`);
+that is shown as its phase and is given the server's own bound on that wait
+(`health.LockWait`) and a minute, from when it is first seen, so the server's
+refusal through its error record arrives before the CLI gives up (see [the server singleton](../server/DESIGN.md#single-server-per-data-directory)). Each new phase is drawn on
+one status line ("Upgrading pools: <n> left" for the second, followed by the
+first failing pool's name and error, and how many have one, when health
+carries `poolErrors`) — rewritten in place and taken back down before the command that
 wanted the server writes anything — so the wait says what it is waiting for
 without leaving a phase per line scrolled above unrelated output. The child's output goes to a log file
 (`endpoint.ServerLogPath`), and the last launch's tail is what a failed wait
@@ -1229,9 +1249,19 @@ A box down from a power-down it asked for itself says why beside that state
 (`runtime.powerDown`): `stopped (idle)`, `paused (asleep)`, `stopped (shell
 exited)` in tables, the picker and completion (`sandboxDisplayState`), and a
 sentence in place of the name under the console's cursor
-(`tui.Sandbox.PowerDown`); there a reason this CLI does not know is left
+(`tui.Sandbox.Down`); there a reason this CLI does not know is left
 unsaid. `discobox events` keeps the API's word, `why=idle|sleep|exit` after
 `power=`, as it does for the state.
+
+A box a restart of its pool's VM stopped (`runtime.poolRestart`,
+[ADR 26-12-02-200](../docs/adr/26-12-02-200-a-pool-restart-that-stops-boxes-is-recorded-and-each-box-says-why-it-stopped.md)
+§5) says so until it runs again: `stopped: its pool's VM was restarted at
+<time>: <reason>` in `ERROR` when there is no reconcile failure
+(`sandboxMessage`), and in the same place under the console's cursor, the
+later of it and a power-down (`downSentence`), with no warning on the row.
+`discobox events` prints `why=pool-restart`. `wait` refused because the box
+is not running adds the restart to its refusal. The pool's `lastRestart`
+is `LAST RESTART` in `admin pool get` and a line on the console's pool card.
 
 Which *name* that is, is `nameMatch` (`internal/cli/shell.go`), and `rm` is the
 command that made the distinction necessary. The NAME column is
@@ -1695,7 +1725,10 @@ reason the server's display name is: the payload is whatever the box's agent
 sent. It is none for a discobox that is not running, whose row keeps the last
 status it posted, and a state this client does not know reads as none. The
 program's text is made displayable before it is kept: no control characters,
-bidirectional overrides or invisible formatting.
+bidirectional overrides or invisible formatting. `get` shows AGENT too. On
+Linux a harness that ends is reported by the primary runner (ADR 26-12-01-895):
+`done`, or `error` with a msg naming its status, which the discobox's name
+then carries (ADR 26-10-31-618).
 
 The same status carries the box's provisioning (`runtime.agentStatus.provision`,
 its `provision.json`, ADR 26-10-16-423 §6), read the same way
@@ -1758,6 +1791,37 @@ first each discobox's state now, then each change (`events.go`).
 - The console reads the same stream through the same `readSandboxEvents`, to
   know which box to read again rather than to draw an event (`sandboxFollow`;
   "Many Servers" above).
+
+## Telling the Host (`discobox notify`)
+
+`discobox notify` raises a desktop notification when a discobox starts
+waiting on its person, with no console open
+([ADR 26-12-02-939](../docs/adr/26-12-02-939-discobox-notify-tells-the-host-when-a-box-waits-on-a-person.md);
+`notify.go`).
+
+- It follows the event stream of every server `ls` lists (`servers`), one
+  goroutine each, over the same loop `discobox events` uses
+  (`streamSandboxEvents`). A server down or refusing a connection is waited
+  for, said once; one answering 4xx is no longer followed. It never starts a
+  server (`autoStart` false).
+- Each event's `approvals` and `rejections` go through
+  `attention.Seen`. What is new raises one notification for the box, its
+  lines in the console band's words (`CredentialRequest.Notice`,
+  `SecretRejection.Notice`) from one inbox read and one refusals read
+  through `apiDataSource`, the console's own decoding; a plainer line when a
+  read fails. A refusal on several boxes (a harness's) is announced once.
+  The stream's opening snapshot is not a baseline: what is already waiting
+  is announced once. Harness changes notify nothing.
+- `desknotify` raises it. When that fails the bell rings on stderr (and
+  always, with `--bell`), and the reason is printed when it differs from the
+  last one printed. Every notification is also a line on stdout.
+- A box is named as `ls` names it, its display name from one read of the
+  box when announcing (the event's `name` is the handle); a primary nobody
+  registered by the name it offers, when more than one server is followed.
+  Names are only said: what is remembered is keyed by the server's address,
+  which a name resolving mid-run cannot change.
+- One per user: `notify.lock` in the CLI state directory, the holder's pid
+  named to a second.
 
 ## Sandbox Display Name
 
@@ -2248,12 +2312,15 @@ take `DISCOBOX` first and always — none picks a box — and the terminal by
   `wait` reads the box the same way (`refusedTerminalBox`).
   While an exited terminal lingers, capture prints its final screen with
   `terminalExitedNote` on stderr. The terminal takes no further input.
-- `wait --until` reads `blocked[:KIND]` and `finished` as OSC 7501 states for
-  the route (`finished` is `idle`, `done` or `error`; a KIND is the protocol's
-  three or a waiting tag's, `needs-input` or `blocked`, which the sandbox agent
-  matches), `idle[=D]` as quiet,
-  `exit`, and anything else as a hook (`hook:NAME` past a keyword)
-  (`parseWaitUntil`). A word that looks like a misspelled keyword (it, or its
+- `wait --until` sends `blocked[:KIND]`, `idle`, `done` and `error` as
+  individual OSC 7501 states and prints the state that held. A blocked kind
+  can also be a waiting tag, `needs-input` or `blocked`, matched by the
+  sandbox agent. An agent error ends any wait on a state. `idle[=D]` also
+  requests terminal quiet for D (default 5s), gated by the effective report
+  in the shim. The other conditions are `exit` and named hooks
+  (`hook:NAME` for a reserved word, including the removed `finished`).
+  See [ADR 26-12-07-631](../docs/adr/26-12-07-631-wait-names-the-states-an-agent-reports.md).
+  A word that looks like a misspelled keyword (it, or its
   part before a `:` or `=`, one edit from a keyword or the keyword with up to
   two letters added, ignoring case: `nearWaitKeyword`) is refused with the keyword it suggests, since a hook no
   harness emits would wait out `--for`; a real hook named so is written
@@ -2263,25 +2330,40 @@ take `DISCOBOX` first and always — none picks a box — and the terminal by
   `hook:NAME` and a harness declaring no list are not checked
   ([ADR 26-12-01-879](../docs/adr/26-12-01-879-wait-until-refuses-a-hook-the-boxs-harness-does-not-publish.md)).
   Its first call counts from the terminal's last input
-  (`fromLastInput`) unless `--after` names a point; one that runs out its 60s
+  (`fromLastInput`. A terminal never sent input counts from the start of
+  its run) unless `--after` names a point; one that runs out its 60s
   is made again from the resume point it answered, until something holds or
   `--for` passes (exit 124). A `--for` given is a limit even at `0s`, which
   makes one call at the route's shortest bound (1s) and gives up. Leaving
   `--for` out waits without a limit. A terminal whose program has exited ends
   any wait with exit, whatever `--until` named
   ([sandbox-agent Runtime Rules](../sandbox-agent/DESIGN.md#runtime-rules)).
-  It prints what held as `--until` would write it,
-  then the resume point (`waitAnswer`). The route is an observe, refused
+  It prints what held as `--until` would write it (`error` for an agent's
+  error), then the resume point (`waitAnswer`). An agent's error then exits
+  1 with its message (`waitError`, ADR 26-12-01-895 §3). The route is an observe, refused
   while the box is not running ([ADR 26-10-12-711](../docs/adr/26-10-12-711-using-a-failed-discobox-with-no-container-repairs-it-once.md)
   §1), so a refused call reads the box (`awaitTerminalBox`): `starting` or
   `repairing` is waited out by `waitForSandboxCtx` within `--for` (exit 124,
   and the state on stderr, when it passes) and the call made again; `error`
   ends with `sandboxFailureReason`; any other state not running is named,
-  never started. A refusal is read from either form it comes in — the
+  never started, with the pool restart that stopped it when one did. A
+  refusal is read from either form it comes in — the
   agent's JSON, or a hop's plain text such as the pool's 404, which the
-  transport returns as `plainStatusError` (`refusal`, which `capture`
-  shares). On a running box only a 409 on the primary terminal is called again
-  (`primaryTerminalNotUp`), each second for at most `terminalStartGrace` and
+  transport returns as `plainStatusError` (`refusal`, which `capture` shares). On a running
+  box two refusals are called again. One is the pool not reached
+  ([ADR 26-12-02-200](../docs/adr/26-12-02-200-a-pool-restart-that-stops-boxes-is-recorded-and-each-box-says-why-it-stopped.md)
+  §6): the server's 409 `sandbox pool is not reachable` (its words for a
+  pool whose agent is not there to ask, said while the pool may still read
+  ready), its 502 `the discobox's pool could not be reached`, or a
+  502, 503 or 504 in a hop's plain text (`poolNotReached`); or, while the
+  box reads running on a pool that reads not ready (`awaitTerminalBox`'s
+  `poolDown`), any 409, 502, 503 or 504, which covers the server's 409 once
+  the pool's heartbeat is stale. The agent's own JSON 502 or 503 from a
+  ready pool is lasting and is never called again. It is said once on stderr and called again
+  after 1 s, backing off to 5 s, until it answers, the box reads otherwise,
+  or `--for` passes (exit 124), with no bound of its own: a broken pool
+  host is restarted only after minutes. The other is a 409 on the primary
+  terminal (`primaryTerminalNotUp`), each second for at most `terminalStartGrace` and
   within `--for`. The primary may be starting or may have been lost with an
   earlier boot, so both cases get the same grace. A restarted box still lists
   its last run's primary until it revives it in place. If `--for` passes within
@@ -2302,7 +2384,8 @@ each, under `admin terminal` beside `attach` and `logs` and taking the same
   `input` prints a resume point too. A longer wait is a series of calls, each
   passing the last resume point as `--after`, so nothing between them is
   missed. `--after` is also where `--idle` counts from (ADR 26-11-04-204
-  §4): a terminal already quiet that long since the point answers at once.
+  §4). Quiet can answer at once after that interval if the effective
+  agent status is neither working nor blocked.
 
 Hooks are listed by `admin audit hooks`.
 ## Audit Reads (`discobox admin audit`)

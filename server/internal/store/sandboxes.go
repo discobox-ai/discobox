@@ -24,6 +24,7 @@ type SandboxGetOption func(*sandboxGetOptions)
 type sandboxGetOptions struct {
 	generation *int64
 	primary    bool
+	skills     bool
 	// bindingsDeleted is told, in DeleteSandbox's transaction, the bindings
 	// the delete took with it.
 	bindingsDeleted BindingsDeletedFunc
@@ -39,6 +40,12 @@ func WithGeneration(generation int64) SandboxGetOption {
 // A replica may still carry a superseded wake epoch after a newer instruction.
 func SandboxFromPrimary() SandboxGetOption {
 	return func(opts *sandboxGetOptions) { opts.primary = true }
+}
+
+// WithSandboxSkills loads the create-time skill bodies, for callers that
+// deliver, export or fingerprint the manifest.
+func WithSandboxSkills() SandboxGetOption {
+	return func(opts *sandboxGetOptions) { opts.skills = true }
 }
 
 // OnBindingsDeleted has DeleteSandbox hand fn, in its transaction, the
@@ -335,12 +342,8 @@ func (s *Store) CreateSandbox(ctx context.Context, sandbox *model.Sandbox) error
 	})
 }
 
-// loadSandboxSkills fills in the skills a sandbox was created with, from
-// their own row (ADR 26-12-02-624 §1). Every read of one sandbox calls it, and
-// no listing does: up to a megabyte a sandbox is too much to read for rows
-// that only need their state, so a listing answers with SkillNames. Those
-// names are written with the skills, so a sandbox that names none has no row,
-// and is not asked for one.
+// loadSandboxSkills reads the create-time bodies only for an opted-in read.
+// Skill names are written with the bodies, so an empty list needs no query.
 func loadSandboxSkills(db *gorm.DB, sandbox *model.Sandbox) (*model.Sandbox, error) {
 	if len(sandbox.SkillNames) == 0 {
 		return sandbox, nil
@@ -371,6 +374,18 @@ func isSandboxNameViolation(err error) bool {
 		strings.Contains(text, `unique constraint "idx_sandbox_project_name"`)
 }
 
+// SandboxDeliveryPoolKey reads the immutable assignment for a delivery's
+// project/sandbox dirty ID. Use the sandbox primary key for the lookup.
+func SandboxDeliveryPoolKey(db *gorm.DB) clause.Expression {
+	slash := "instr(reconcile_dirty.resource_id, '/')"
+	if db.Name() == "postgres" {
+		slash = "strpos(reconcile_dirty.resource_id, '/')"
+	}
+	slash = "NULLIF(" + slash + ", 0)"
+	return clause.Expr{SQL: "SELECT pool_id FROM sandboxes WHERE id = substr(reconcile_dirty.resource_id, " + slash +
+		" + 1) AND project_id = substr(reconcile_dirty.resource_id, 1, " + slash + " - 1)"}
+}
+
 // GetSandboxByID looks a sandbox up by its globally unique ID alone, for
 // callers that have not been told which project it belongs to.
 //
@@ -383,11 +398,7 @@ func (s *Store) GetSandboxByID(ctx context.Context, sandboxID string) (*model.Sa
 	if err != nil {
 		return nil, err
 	}
-	sandbox, err := firstByID[model.Sandbox](read, "id", sandboxID)
-	if err != nil {
-		return nil, err
-	}
-	return loadSandboxSkills(read, sandbox)
+	return firstByID[model.Sandbox](read, "id", sandboxID)
 }
 
 func (s *Store) GetSandbox(ctx context.Context, projectID, sandboxID string, options ...SandboxGetOption) (*model.Sandbox, error) {
@@ -415,21 +426,17 @@ func (s *Store) GetSandbox(ctx context.Context, projectID, sandboxID string, opt
 		Preload("Pool.ProviderInstance").
 		Preload("HarnessConfig", withBoundSecrets).
 		Where("project_id = ?", projectID)
-	if opts.generation != nil {
-		sandbox, err := firstByID[model.Sandbox](query, "id", sandboxID)
-		if err != nil {
-			return nil, err
-		}
-		if sandbox.Generation != *opts.generation {
-			return nil, ErrGenerationConflict
-		}
-		return loadSandboxSkills(read, sandbox)
-	}
 	sandbox, err := firstByID[model.Sandbox](query, "id", sandboxID)
 	if err != nil {
 		return nil, err
 	}
-	return loadSandboxSkills(read, sandbox)
+	if opts.generation != nil && sandbox.Generation != *opts.generation {
+		return nil, ErrGenerationConflict
+	}
+	if opts.skills {
+		return loadSandboxSkills(read, sandbox)
+	}
+	return sandbox, nil
 }
 
 // FindSandboxByIDPrefix resolves a sandbox ID or ID-prefix across all
@@ -447,15 +454,10 @@ func (s *Store) FindSandboxByIDPrefix(ctx context.Context, idOrPrefix string) (*
 		Preload("Pool").
 		Preload("Pool.ProviderInstance").
 		Preload("HarnessConfig", withBoundSecrets)
-	sandbox, err := firstByID[model.Sandbox](query, "id", idOrPrefix)
-	if err != nil {
-		return nil, err
-	}
-	return loadSandboxSkills(read, sandbox)
+	return firstByID[model.Sandbox](query, "id", idOrPrefix)
 }
 
-// observedSandboxColumns are written by ApplySandboxStateReports and by nothing
-// else (ADR 0034 §2).
+// observedSandboxColumns belong to the runtime report paths (ADR 0034 §2).
 //
 // Every other sandbox write omits them. The reason is not tidiness: a caller
 // that loads a sandbox, performs a slow operation, and saves it back would
@@ -491,13 +493,8 @@ var observedSandboxColumns = []string{
 }
 
 // sandboxMetaColumns are the control plane's copy of the sandbox's meta
-// (ADR 0136), written by create and by UpdateSandboxMeta and by nothing else.
-// UpdateSandbox omits them for the reason it omits the observed columns above:
-// a stale load-modify-save must not put back a tag the sandbox has since
-// dropped. They are a list of their own rather than members of that one,
-// because ApplySandboxStateReports writes every observed column back from the
-// row it loaded, and a meta write that committed in between would be undone,
-// its observation time with it.
+// (ADR 0136). UpdateSandbox omits them so a stale save cannot undo a meta
+// report or update.
 var sandboxMetaColumns = []string{
 	"meta_name",
 	"description",
@@ -542,6 +539,11 @@ const sandboxDiscoboxAPIColumn = "discobox_api"
 // beside its own, which AttachSandboxHarnessConfig alone writes.
 const sandboxAttachedHarnessColumn = "attached_harness_config_ids"
 
+// sandboxPoolRestartColumn is the pool restart that stopped the sandbox
+// (ADR 26-12-02-200 §3), which RecordPoolRestart writes and the state reports
+// clear: a whole-row save of a copy read before a restart would drop it.
+const sandboxPoolRestartColumn = "pool_restart"
+
 // sandboxEventSeqColumn is the sandbox's latest event, which the event
 // recorder alone writes (ADR 26-10-29-316 §2): a row saved back from a copy
 // read before an event would point it at an older one.
@@ -553,7 +555,7 @@ const sandboxEventSeqColumn = "event_seq"
 var sandboxDeleteErrorColumns = []string{"delete_error", "delete_error_at"}
 
 // sandboxOmittedColumns is what UpdateSandbox never writes.
-var sandboxOmittedColumns = append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxEventSeqColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create")
+var sandboxOmittedColumns = append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create")
 
 // RecordSandboxDeleteError records why an attempt to remove a sandbox being
 // deleted failed, and when (ADR 26-12-05-146 §1). It is outside the
@@ -1030,7 +1032,7 @@ func (s *Store) GetSandboxByName(ctx context.Context, projectID, name string) (*
 	if len(rows) == 0 {
 		return nil, ErrNotFound
 	}
-	return loadSandboxSkills(read, &rows[0])
+	return &rows[0], nil
 }
 
 // SandboxNameTaken reports whether a sandbox already holds name in the project.

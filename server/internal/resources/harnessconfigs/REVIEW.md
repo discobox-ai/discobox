@@ -29,3 +29,12 @@
   bundle baseline; copying them would leak personal state into another config.
 - A writer that changes a binding on someone else's behalf (`removeStrandedBindingsTx` taking a stranded route) reads that binding with `store.LockSecretBinding` in its transaction and takes only what it means to from the row as it now stands. Why: `UpdateSecretBinding` writes every saved column, so writing back a copy listed earlier would undo a person's concurrent edit (delegate turned off, raw taken away, a shorter expiry), recorded as the harness's change (#1105 review).
 - Look a hook's canonical name up by the provider the harness's wiring publishes as (`harness.ImageHooks.Provider`), never by the manifest's harness ID. Why: they differ (codex's ID is `codex`, its hooks publish as `codex-cli`), and keying by the ID stored every codex event with no canonical name. On a harness that also spells its events differently from Claude Code, that refuses `wait --until Stop` and every other canonical word it does publish (#1912 review).
+- **A field added to a harness secret's declaration is carried at every copy,
+  the equality in `sameSecretDeclarations` included.** A rejection rule is
+  copied field by field from `harness.RejectionRule` to
+  `model.HarnessSecretRejectionRule` (`rejectionScope`), compared there, and
+  copied again into the resolve response, the pool agent's body and the
+  proxy's rule; nothing fails when one copy drops a field. Leaving it out of
+  the equality is the worst of them: a stored built-in at the same bundle
+  digest is never rewritten, and keeps its old declaration for good. Add the
+  field to the seed test that rewrites a built-in whose declarations moved.

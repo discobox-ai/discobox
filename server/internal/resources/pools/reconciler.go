@@ -1,11 +1,13 @@
 package pools
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -182,6 +184,16 @@ func (r *PoolReconciler) Reconcile(ctx context.Context, id string) (reconcile.Re
 	result, err := r.reconcile(ctx, id)
 	if errors.Is(err, reconcile.ErrSuperseded) {
 		return reconcile.Result{}, nil
+	}
+	// The upgrade watch hears how every pass ended, not only those that
+	// settle: a pass that fails before it writes the pool's row (its
+	// provider does not answer, as a Docker daemon that is off) records no
+	// ErrorMessage, and is still why the pool is not upgraded. The watch
+	// keeps only that kind (ADR 26-12-02-231 §1).
+	if r.pools != nil {
+		if _, poolID, splitErr := splitPoolDirtyID(id); splitErr == nil {
+			r.pools.Upgrades().passEnded(poolID, err)
+		}
 	}
 	return result, err
 }
@@ -381,7 +393,7 @@ func (r *PoolReconciler) reconcileActive(ctx context.Context, pool *model.Pool, 
 		repair = "pool agent did not register before timeout"
 	}
 	if repair != "" {
-		if err = runtimeProvider.RepairPool(ctx, r.pools, project, provider, pool, repair, begin); err == nil {
+		if err = r.repairPool(ctx, runtimeProvider, project, provider, pool, repair, begin); err == nil {
 			_, _ = sandbox.ReportBootstrap(ctx, model.BootstrapEvidence{Repaired: true})
 		}
 	} else if err = runtimeProvider.ReconcilePool(ctx, r.pools, project, provider, pool, begin); errors.Is(err, sandbox.ErrPoolSlotDraining) {
@@ -402,7 +414,7 @@ func (r *PoolReconciler) reconcileActive(ctx context.Context, pool *model.Pool, 
 		// evidence against the host, or unable to write its own disk past
 		// it, is restarted (ADR 26-12-01-798 §§1, 5).
 		repair = broken
-		if err = runtimeProvider.RepairPool(ctx, r.pools, project, provider, pool, broken, begin); err != nil {
+		if err = r.repairPool(ctx, runtimeProvider, project, provider, pool, broken, begin); err != nil {
 			err = fmt.Errorf("%s; repair pool: %w", broken, err)
 		}
 	} else if err != nil {
@@ -762,10 +774,45 @@ func (r *PoolReconciler) repairAssignedPool(ctx context.Context, runtimeProvider
 		return cause
 	}
 	reason := cause.Error()
-	if err := runtimeProvider.RepairPool(ctx, r.pools, project, provider, pool, reason, begin); err != nil {
+	if err := r.repairPool(ctx, runtimeProvider, project, provider, pool, reason, begin); err != nil {
 		return fmt.Errorf("%s; repair pool: %w", reason, err)
 	}
 	return nil
+}
+
+// repairPool repairs the pool's runtime and, the moment the repair stops the
+// host its boxes run in, records the restart on the pool and on each box it
+// stopped (ADR 26-12-02-200 §§2–3), whatever the repair then does. The boxes
+// it stopped are the ones the rows say were up when it began: read before the
+// repair, since the new host's agent reports them stopped, or a use starts
+// one again, as soon as it is up.
+//
+// A record that cannot be written is logged and does not fail the pass: the
+// repair it describes has happened either way, and failing would repair the
+// pool again.
+func (r *PoolReconciler) repairPool(ctx context.Context, runtimeProvider sandbox.PoolRuntime, project *model.Project, provider *model.SandboxProviderInstance, pool *model.Pool, reason string, begin func(context.Context) error) error {
+	at := time.Now().UTC()
+	up, listErr := r.store.ListSandboxIDsUpOnPool(ctx, pool.ProjectID, pool.ID)
+	// Recorded as the host stops, before a new host's agent can report a box
+	// stopped, so a box never reads stopped by the restart without saying so.
+	hostStopped := func(ctx context.Context, cause string) {
+		if listErr != nil {
+			slog.WarnContext(ctx, "pool restart recorded without the boxes it stopped", "pool_id", pool.ID, "error", listErr)
+		}
+		restart := model.PoolRestart{
+			At:         at,
+			Reason:     strings.Join(slices.DeleteFunc([]string{firstLine(reason), firstLine(cause)}, func(part string) bool { return part == "" }), "; "),
+			SandboxIDs: append([]string{}, up...),
+		}
+		// A box is told the provider's cause alone: the reconciler's reason
+		// is pool error text, which a box is not sent (sandbox.HostStopped).
+		box := model.SandboxPoolRestart{At: at, Reason: cmp.Or(firstLine(cause), "the pool's host was restarted")}
+		// A pass that runs out of time still records what its repair did.
+		if err := r.store.RecordPoolRestart(context.WithoutCancel(ctx), pool.ID, restart, box); err != nil {
+			slog.ErrorContext(ctx, "record pool restart", "pool_id", pool.ID, "error", err)
+		}
+	}
+	return runtimeProvider.RepairPool(ctx, r.pools, project, provider, pool, reason, begin, hostStopped)
 }
 
 func (r *PoolReconciler) resolve(ctx context.Context, pool *model.Pool) (*model.Project, *model.SandboxProviderInstance, sandbox.PoolRuntime, error) {

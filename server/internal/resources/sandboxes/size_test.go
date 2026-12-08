@@ -45,7 +45,7 @@ func sizedPool(ctx context.Context, t *testing.T, svc *Service, providerType str
 	}
 	// Declared as a Linux pool's agent declares it on its first report: a
 	// create naming no user waits for it (ADR 26-11-19-859).
-	if _, _, err := svc.store.UpdatePoolStatus(ctx, poolID, platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, false, 1, 1, 1, nil); err != nil {
+	if _, _, err := svc.store.UpdatePoolStatus(ctx, poolID, platform.Pool(), platform.OCI, store.AgentDeclarations{}, true, true, nil, false, 1, 1, 1, nil); err != nil {
 		t.Fatal(err)
 	}
 	return poolID

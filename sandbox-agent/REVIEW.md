@@ -370,6 +370,15 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   included. That coincidence is what the rules must not rely on, so
   reproducing it hides the bug.
 
+## Testing a terminal wait
+
+- **A test of what `discobox wait` sees goes through the wait route with the
+  point the CLI sends** (`fromLastInput`, `TestWaitFromLastInputFindsAHarnessThatEndedBeforeIt`
+  in `server/terminal_io_test.go`), not only through the shim with a `Since`
+  set before the exec started. The route chooses the point; a shim test that
+  picks an earlier one passes while the CLI's wait, counting from later, holds
+  forever on a report made before it (#1889).
+
 ## Testing a resumable attach
 
 - **A test that waits on `Delivery.Positions` keeps the attach drained the
@@ -584,7 +593,10 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   user writes, at every boot and onto a fresh root too, and `moveIn` renames
   what a path held into a directory there. The autostop wake hand-over
   (`TakeDueWakes`, `Resumed`) renames, as root, out of `~/.discobox/wake/`
-  and its `.next/` into `.done/`, every one a path the user can make a link.
+  and its `.next/` into `.done/`, and a blocked power-down's note
+  (`writeBlockedNote`) makes the wake directory and writes into `.next/` as
+  root (through an `os.Root`, which still follows a link planted at the wake
+  directory itself), every one a path the user can make a link.
   That crosses nothing
   only because boot gives the sandbox user passwordless sudo. A change that
   offers a box without it must make all of them refuse links race-free first

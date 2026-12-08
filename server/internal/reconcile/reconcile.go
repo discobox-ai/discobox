@@ -200,6 +200,15 @@ func WithConcurrency(n int) RegisterOption {
 	}
 }
 
+// WithPartitionKey limits each nonempty partition to half the type's slots on
+// this node. key returns a SQL expression evaluated against reconcile_dirty
+// when selecting claims. A null or empty key uses only the per-type limit.
+func WithPartitionKey(key func(*gorm.DB) clause.Expression) RegisterOption {
+	return func(r *registration) {
+		r.partitionKey = key
+	}
+}
+
 // dirtyRow is one entry in the dirty set: this resource may need attention.
 // Primary-key upsert makes marking coalescing by construction.
 type dirtyRow struct {
@@ -214,6 +223,7 @@ type dirtyRow struct {
 	MarkedAt     time.Time
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+	PartitionKey string `gorm:"->;-:migration"` // selected at claim time only
 }
 
 func (dirtyRow) TableName() string { return "reconcile_dirty" }

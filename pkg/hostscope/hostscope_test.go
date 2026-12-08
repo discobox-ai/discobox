@@ -146,6 +146,27 @@ func TestNormalize(t *testing.T) {
 		"[::1]":               "::1",
 		"[FE80::1]":           "fe80::1",
 		"[not-an-ip]":         "[not-an-ip]",
+		// Every spelling of one IP address is that address.
+		"::ffff:192.0.2.1":           "192.0.2.1",
+		"[::ffff:192.0.2.1]":         "192.0.2.1",
+		"[::ffff:c000:201]:443":      "192.0.2.1",
+		"[0:0:0:0:0:ffff:192.0.2.1]": "192.0.2.1",
+		"[::FFFF:C000:0201]":         "192.0.2.1",
+		"192.0.2.1.":                 "192.0.2.1",
+		"[2001:DB8:0:0:0:0:0:1]":     "2001:db8::1",
+		// A zone names the link of a link-scoped address, so it stays there:
+		// fe80::1 on another link is another machine. Anywhere else the
+		// kernel ignores it, so it goes.
+		"[2001:db8::1%eth0]:443":  "2001:db8::1",
+		"[ff02::1%eth0]":          "ff02::1%eth0",
+		"[ff01::1%eth0]":          "ff01::1%eth0",
+		"[ff05::1%eth0]":          "ff05::1",
+		"[fe80::1%eth0]:443":      "fe80::1%eth0",
+		"[FE80:0::1%eth0]":        "fe80::1%eth0",
+		"fe80::1%eth0":            "fe80::1%eth0",
+		"[::ffff:192.0.2.1%eth0]": "192.0.2.1",
+		"::192.0.2.1":             "::c000:201",
+		"0192.0.2.1":              "0192.0.2.1",
 		// Only a dot that ends a name goes; nothing else is rewritten.
 		".":    ".",
 		"..":   "..",

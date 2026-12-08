@@ -1,9 +1,21 @@
 # 26-12-02-200 — A pool restart that stops boxes is recorded, and each box says why it stopped
 
-- **Status**: Proposed (would amend [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
+- **Status**: Accepted (§3 amended before implementation landed: a box's
+  `reason` is the provider's own fixed words for what it found, not the
+  pool's whole reason, since every box with the API enabled reads it and the
+  pool's reason can carry an error's text; and the record is served only
+  while the box is stopping, stopped or suspended, so a box a use started
+  before the record was written never reads as stopped by it; and §1
+  amended likewise, taking the hook its Open for implementation offered: a
+  provider says it stopped the host by calling `sandbox.HostStopped`, which
+  `RepairPool` is given, as soon as the host is stopped, not in a value it
+  returns, so the restart is recorded before the new host's agent can report
+  a box stopped. Amends [26-10-29-316](26-10-29-316-sandbox-state-changes-are-a-resumable-event-stream.md)
   §1, the event data gaining `poolRestart`; keeps [0017](0017-resource-state-is-desired-and-observed-with-no-operations.md)
   §13 as it stands)
 - **Date**: 2026-12-02
+
+  Accepted by the owner by merging #1942, 2026-12-02.
 - **Issue**: [#1713](https://github.com/discobox-ai/discobox/issues/1713)
 - **Relates to**: [0017](0017-resource-state-is-desired-and-observed-with-no-operations.md)
   §§9 and 13 (no desired power state; a recovered box stays stopped until

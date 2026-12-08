@@ -31,6 +31,7 @@ func TestTheStateSaysWhyADiscoboxPoweredItselfDown(t *testing.T) {
 		{apiclientgen.SandboxRuntimeDisplayStateStopped, apiclientgen.SandboxPowerDownReasonIdle, "stopped (idle)"},
 		{apiclientgen.SandboxRuntimeDisplayStateSuspended, apiclientgen.SandboxPowerDownReasonSleep, "paused (asleep)"},
 		{apiclientgen.SandboxRuntimeDisplayStateStopping, apiclientgen.SandboxPowerDownReasonExit, "stopping (shell exited)"},
+		{apiclientgen.SandboxRuntimeDisplayStateSuspended, apiclientgen.SandboxPowerDownReasonBlocked, "paused (waiting on you)"},
 		// A reason a newer server knows and this CLI does not is left unsaid.
 		{apiclientgen.SandboxRuntimeDisplayStateStopped, "hibernate", "stopped"},
 		// A power-down is never said of a box that is up again.
@@ -71,7 +72,7 @@ func TestAnEventSaysWhyADiscoboxPoweredItselfDown(t *testing.T) {
 // The console's row carries why the box powered itself down.
 func TestTheConsoleRowCarriesWhyADiscoboxPoweredItselfDown(t *testing.T) {
 	row := toTUISandbox(poweredDownSandbox(apiclientgen.SandboxRuntimeDisplayStateStopped, apiclientgen.SandboxPowerDownReasonIdle), "")
-	if row.State != tui.StateStopped || !strings.Contains(row.PowerDown, "idle") {
-		t.Fatalf("row = %s %q, want stopped and why", row.State, row.PowerDown)
+	if row.State != tui.StateStopped || !strings.Contains(row.Down, "idle") {
+		t.Fatalf("row = %s %q, want stopped and why", row.State, row.Down)
 	}
 }

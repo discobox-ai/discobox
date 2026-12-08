@@ -161,10 +161,10 @@ disk (`hostcheck.go`,
 in the project's data tree, because a filesystem whose journal aborted still
 reads as mounted `rw`. The check is bounded (10 s) and never runs twice at
 once. A full disk doesn't count as a failure. A host that fails the check
-reports `degraded`, not `schedulable`, and the condition
-`host: {status: failed, reason, since}`. Otherwise it reports
-`host: {status: ready}`. The agent stays `ready`, because it still answers,
-and the server repairs a host whose failure lasts. Every report also declares the one
+reports `degraded`, not `schedulable`, and the health condition `host`
+`failed`, with its message and since; otherwise `host` `ok`. The agent stays
+`ready`, because it still answers, and the server repairs a host whose
+failure lasts. Every report also declares the one
 platform the pool hosts (`Bootstrap.HostedPlatform`, ADR 0145 §1): the OS
 the pool names for its sandboxes, which its provider writes into the bootstrap
 (`sandboxOs`), on the agent's own architecture, which on every driver is its
@@ -199,6 +199,31 @@ working root it writes into the manifest — is judged by its `sandboxpath`
 rules (ADR 0145 §6), never as a host path. Richer pressure/condition details can be sent as an opaque
 JSON blob for display. Repeating the report is what restores readiness the
 control plane cleared after a failed reconcile.
+
+**Health conditions are typed, and schedulable is derived from them here**
+([ADR 26-11-26-003](../docs/adr/26-11-26-003-a-pool-whose-disk-is-nearly-full-takes-no-new-sandboxes-and-says-why.md)).
+Each report carries `healthConditions`: one `pkg/poolhealth.Condition` per
+check, each with its own `status`, `message` and `since`
+(`healthconditions.go` keeps since across reports and logs a change once).
+The agent reports `schedulable` only while every condition is ok or
+unmeasured; the server never derives it. They are two kinds of state:
+
+- `disk` (`diskpressure.go`) is a **hold**. Each report reads `statfs` on the
+  project's data tree (the same figure as `availableStorageBytes`) and calls
+  the disk `low` when what an unprivileged writer can still use is under
+  `min(5 GiB, 5% of the filesystem)`. The pool is unschedulable, not
+  degraded, until a report finds space again. A machine pool's boxes are on
+  its driver, so its disk is the pool machine's own (Git cache, origins,
+  box records), and its message says so. An unmeasured disk is `unknown`
+  and holds nothing. The byte figures ride the display `conditions.disk`.
+- `host` (`hostcheck.go`) is a **failure**: the host can't write its disk.
+  The pool is unschedulable and degraded, and the server repairs it.
+
+The pool stays `ready` either way: the server refuses every request into the
+boxes of a pool that isn't ready, and on a Docker pool those boxes are where
+a disk's space is freed. A create on the pool fails at once with the
+messages of the conditions that aren't ok. The server still compares no
+request against free space (ADR 0029 §2).
 
 ## Child Processes
 
@@ -814,14 +839,16 @@ ten concurrent requests produce one start.
 `power-down` is the fourth, and the one that is conditional
 ([ADR 26-10-16-337](../docs/adr/26-10-16-337-a-discobox-asks-to-sleep-and-names-when-to-wake.md)
 §5): the control plane sends it when a sandbox reported itself idle, asked
-to sleep, or reported its primary terminal's shell exited
-([ADR 26-11-16-372](../docs/adr/26-11-16-372-a-sandbox-powers-down-when-its-primary-terminals-shell-exits.md)), and under the same mutex the runtime asks the sandbox to confirm the
+to sleep, reported its primary terminal's shell exited
+([ADR 26-11-16-372](../docs/adr/26-11-16-372-a-sandbox-powers-down-when-its-primary-terminals-shell-exits.md)),
+or reported itself idle while waiting on a person (`blocked`,
+[ADR 26-12-02-054](../docs/adr/26-12-02-054-a-box-idle-while-waiting-on-a-person-powers-down-as-blocked-and-the-answer-wakes-it.md)), and under the same mutex the runtime asks the sandbox to confirm the
 reason, fresh — `POST .../autostop/confirm`, with a token the pool signs for the
 pool-only `autostop-confirm` scope alone (the scope that also signs the thaw's
 `autostop/resumed`, below). A sandbox that is not running, or
 does not confirm, is refused with a typed 409 (`sandbox-power-down-refused`)
-and nothing changes; a confirmed idle or exit is stopped, a confirmed sleep is frozen
-(stopped if the freeze fails), and the answer carries the wake the sandbox's
+and nothing changes; a confirmed idle or exit is stopped, a confirmed sleep or blocked is frozen
+(`PowerDownReason.Freezes`; stopped if the freeze fails), and the answer carries the wake the sandbox's
 confirmation named.
 
 **Suspended is a frozen container**
@@ -1428,9 +1455,9 @@ flowchart LR
   ([ADR 26-11-21-395](../docs/adr/26-11-21-395-a-machine-pool-freezes-a-sleeping-sandbox-where-its-driver-can-and-stops-it-where-it-cannot.md)),
   as a container is paused: on a driver that reports `Capabilities.Pause`
   (disco-vm ADR 26-11-21-438: boxd, archil, vz, hcs, disco-vm's docker,
-  fake), a confirmed sleep and a `suspend` call `engine.Pause`
-  (`freezeLocked`). A sleep stops where the driver cannot or the freeze
-  fails; a suspend is refused there (`ErrUnsupported`, 501) or returns the
+  fake), a confirmed sleep or blocked and a `suspend` call `engine.Pause`
+  (`freezeLocked`). A sleep or blocked stops where the driver cannot or the
+  freeze fails; a suspend is refused there (`ErrUnsupported`, 501) or returns the
   failure, never a stop. libkrun reports no pause, so a sleep there stays a
   stop.
   - **The pool records its freeze** (`machineRecord.Frozen`), written under
@@ -2921,7 +2948,8 @@ flowchart LR
   credential broker answers the sandbox "unavailable" for the same two cases
   ([ADR 26-11-17-078](../docs/adr/26-11-17-078-a-control-plane-401-is-about-the-pool-and-is-transient.md)).
 - The same resolver reports back what an upstream made of a credential it
-  handed over: a `401` the proxy's retry could not save, and the clearance when
+  handed over: a `401`, or a status the harness declared refuses its login
+  there, that the proxy's retry could not save, and the clearance when
   one starts working again
   ([ADR 0132](../docs/adr/0132-a-credential-rejected-after-its-retry-is-recorded-against-its-secret.md)).
   A rejection names the sentinel and goes to

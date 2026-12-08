@@ -37,10 +37,9 @@ import (
 
 // Run loads configuration, initializes storage and services, and starts the HTTP server.
 func Run(ctx context.Context) error {
-	endpoint.LoadServerEnvFile()
-	cfg, err := config.Load()
+	cfg, err := loadConfig()
 	if err != nil {
-		return fmt.Errorf("load config: %w", err)
+		return err
 	}
 	reportConfigFile(cfg)
 	// The platform's own pool backend is the default on the host it belongs to,
@@ -64,22 +63,14 @@ func Run(ctx context.Context) error {
 	// incumbent to shut down. This is deferred first so it releases last: the
 	// listener cleanup below must have removed the socket before the next
 	// server takes the lock and binds it.
-	releaseSingleton, err := acquireSingleton(ctx, cfg.DataDir, cfg.Listen)
+	singleton, err := acquireSingleton(ctx, cfg.DataDir, cfg.Listen, func(phase string) {
+		writeLauncherRecord(endpoint.StartupWaitFileEnv, phase)
+	})
 	if err != nil {
-		if path := os.Getenv(endpoint.StartupErrorFileEnv); path != "" {
-			// Atomic replacement prevents the launcher reading a partial diagnostic.
-			if f, writeErr := os.CreateTemp(filepath.Dir(path), ".server-start-error-*"); writeErr == nil {
-				_, writeErr = f.WriteString(err.Error())
-				closeErr := f.Close()
-				if writeErr == nil && closeErr == nil {
-					_ = os.Rename(f.Name(), path)
-				}
-				_ = os.Remove(f.Name())
-			}
-		}
+		writeLauncherRecord(endpoint.StartupErrorFileEnv, err.Error())
 		return err
 	}
-	defer releaseSingleton()
+	defer singleton.release()
 	// After the lock, so an incumbent on this data directory has let go of the
 	// same address; before the slow work, so startup itself can be profiled.
 	_, stopPprof, err := pprofserve.Start(ctx, pprofserve.Config{
@@ -145,10 +136,18 @@ func Run(ctx context.Context) error {
 		BaseContext: baseContext,
 		ConnContext: connContext,
 	}
+	// stopServing is every way the HTTP server is stopped on purpose. It says
+	// so in the holder record before the listeners close: from then on a
+	// server starting against this data directory cannot reach this one, and
+	// must wait for it rather than refuse it as unreachable.
+	stopServing := func(ctx context.Context) error {
+		singleton.markStopping()
+		return httpServer.Shutdown(ctx)
+	}
 	// Gracefully shut down on context cancellation (SIGINT/SIGTERM) so the
 	// listeners are released promptly instead of dying with the process. Armed
 	// before the slow work below, so an interrupt during startup is honored.
-	go shutdownOnCancel(ctx, httpServer) //nolint:gosec // G118: intentional detached context for post-cancellation drain.
+	go shutdownOnCancel(ctx, stopServing) //nolint:gosec // G118: intentional detached context for post-cancellation drain.
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- serveAll(httpServer, listeners) }()
 
@@ -280,11 +279,14 @@ func Run(ctx context.Context) error {
 		return err
 	}
 
-	router.Post("/shutdown", shutdownRoute(httpServer.Shutdown))
+	router.Post("/shutdown", shutdownRoute(stopServing))
 	// Runs however serve returns, not only on cancellation, so a listener error
 	// tears the backends down too. The HTTP server has already stopped
 	// accepting by then, so nothing new arrives mid-teardown.
 	defer func() {
+		// Serve can also return on a listener error, with nothing having
+		// marked the stop yet.
+		singleton.markStopping()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if err := shutdownApp(shutdownCtx); err != nil {
@@ -309,6 +311,30 @@ func Run(ctx context.Context) error {
 		log.Printf("api docs available at %s/docs", listener.display)
 	}
 	return <-serveErr
+}
+
+// writeLauncherRecord atomically replaces the per-launch file the environment
+// variable env names, if the CLI that launched this server set it, with text.
+// Atomic so the launcher never reads a partial record. The launcher creates the
+// file before the launch and removes it when it is done waiting, so a file
+// that is gone is not recreated: nobody would read it, or remove it.
+func writeLauncherRecord(env, text string) {
+	path := os.Getenv(env)
+	if path == "" {
+		return
+	}
+	if _, err := os.Stat(path); err != nil {
+		return
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".server-launch-record-*")
+	if err != nil {
+		return
+	}
+	defer os.Remove(f.Name())
+	_, writeErr := f.WriteString(text)
+	if closeErr := f.Close(); writeErr == nil && closeErr == nil {
+		_ = os.Rename(f.Name(), path)
+	}
 }
 
 type serverListener struct {
@@ -481,4 +507,13 @@ func connContext(ctx context.Context, conn net.Conn) context.Context {
 		return auth.WithCarrierPool(ctx, conn.PoolID)
 	}
 	return ctx
+}
+
+func loadConfig() (*config.Config, error) {
+	endpoint.LoadServerEnvFile()
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, fmt.Errorf("load config: %w", err)
+	}
+	return cfg, nil
 }

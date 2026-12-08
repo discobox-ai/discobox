@@ -64,7 +64,7 @@ func TestLeaseRenewalCoversOnlyRowsInFlight(t *testing.T) {
 			t.Fatalf("insert %s: %v", id, err)
 		}
 	}
-	e.running["sandbox"] = map[string]struct{}{"running": {}}
+	e.running["sandbox"] = map[string]string{"running": ""}
 
 	e.renewLeases()
 
