@@ -595,7 +595,8 @@ func freeSecretName(secrets []Secret, name string) string {
 
 // secretsForRequest orders the secrets by how likely each is to be the answer:
 // the one named what the request asked for first, then the rest as listed.
-// Order is the whole of the opinion here — every one of them can be chosen.
+// Order only: which of them the approval card offers is cannotAnswer's and
+// heldElsewhere's to say.
 func secretsForRequest(secrets []Secret, req CredentialRequest) []Secret {
 	out := append([]Secret(nil), secrets...)
 	sort.SliceStable(out, func(i, j int) bool {

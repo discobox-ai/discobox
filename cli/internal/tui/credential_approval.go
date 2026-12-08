@@ -60,12 +60,26 @@ func (m *Model) credentialApproval(req CredentialRequest, secrets []Secret, held
 	if holder.SecretID != "" && !slices.ContainsFunc(ordered, func(s Secret) bool { return s.ID == holder.SecretID }) {
 		ordered = append([]Secret{heldSecret(secrets, holder)}, ordered...)
 	}
+	// A variable held by a secret takes only that secret, which a new one
+	// never is.
+	newAllowed := req.Use == nil || !pinned
+	// F4 shows the header's server, which need not be the request's.
+	otherServer := ""
+	if server := m.session.serverName(req.Server); server != m.configServer() {
+		otherServer = server
+	}
+	// The saved secret named what was asked for, when it is not on the
+	// picker.
+	var left *Secret
+	leftElsewhere := false
 	for _, secret := range ordered {
 		readable := slices.ContainsFunc(secrets, func(s Secret) bool { return s.ID == secret.ID })
-		if cannotAnswer(secret, req, holder, readable) != "" {
-			continue
-		}
-		if heldElsewhere(req, held, secret.ID) {
+		why := cannotAnswer(secret, req, holder, readable)
+		elsewhere := heldElsewhere(req, held, secret.ID)
+		if why != "" || elsewhere {
+			if secret.Name == req.Name {
+				left, leftElsewhere = &secret, elsewhere
+			}
 			continue
 		}
 		ans := requestAnswer{credential: secret.Name, secret: secret, credentialRoutes: secret.Routes, maxTTL: secret.MaxTTL, held: held, holderID: holder.SecretID}
@@ -84,6 +98,18 @@ func (m *Model) credentialApproval(req CredentialRequest, secrets []Secret, held
 		credentials = append(credentials, choice{key: secret.ID, label: secret.Name})
 	}
 	noneFits := len(credentials) == 0
+	var leftOff []section
+	switch {
+	case left == nil:
+	case leftElsewhere:
+		holding := heldSecret(secrets, holder)
+		known := slices.ContainsFunc(secrets, func(s Secret) bool { return s.ID == holding.ID })
+		leftOff = heldElsewhereSections(*left, req, holding, cannotAnswer(holding, req, holder, known) == "")
+	default:
+		// A new credential is held to exact hosts, and a request naming none
+		// takes none (enterNewCredential).
+		leftOff = uncoveredSections(*left, req, otherServer, !noneFits, newAllowed && len(newCredentialHosts(req)) > 0)
+	}
 	if noneFits {
 		credentials = append(credentials, choice{label: "No compatible saved credential"})
 	}
@@ -121,9 +147,6 @@ func (m *Model) credentialApproval(req CredentialRequest, secrets []Secret, held
 			return ok && f.chosen("use-decision") == PartApprove && ans.canAdd() && ans.replaceUnavailable() == ""
 		}
 	}
-	// A variable held by a secret takes only that secret, which a new one
-	// never is.
-	newAllowed := req.Use == nil || !pinned
 	// enterNew opens the new-credential card; ghLogin fills it in with this
 	// machine's gh login. Either way what comes back is the one new answer.
 	enterNew := func(command []string) func() tea.Cmd {
@@ -265,6 +288,9 @@ func (m *Model) credentialApproval(req CredentialRequest, secrets []Secret, held
 		if req.Server != "" {
 			d.sections = append(d.sections, section{fields: []field{{label: "Server", value: req.Server, tone: toneAccent}}})
 		}
+		// First, so it is on screen without scrolling: the picker under it
+		// otherwise reads as if what it offers were what was asked for.
+		d.sections = append(d.sections, leftOff...)
 		for _, item := range parts {
 			if item.part == nil {
 				continue

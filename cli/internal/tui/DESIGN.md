@@ -611,8 +611,13 @@ flowchart LR
 
 - **Credential and lifetime.** The credential picker lists compatible saved
   credentials. Each route list must cover the request (`uncovered`,
-  `secretroute.ProveContained`). A variable delivered by the box's own
-  binding lists its current credential first, even if the console can only
+  `secretroute.ProveContained`). When the saved credential named what was
+  asked for is left off, the card says so first, above the routes: what is
+  asked beyond it (`uncoveredSections`), or which credential the variable is
+  held by, and whether that one can answer (`heldElsewhereSections`).
+  Widening it on F4 (on the request's server) is left to the person, and not
+  offered when a harness's route constraints are in the way. A variable
+  delivered by the box's own binding lists its current credential first, even if the console can only
   name it from the held grant; another one rebinds it (below). Lifetime
   defaults to the requested duration or one hour. Presets and Custom edit it in place. A lifetime above the
   selected credential's limit disables Accept and explains the limit.
