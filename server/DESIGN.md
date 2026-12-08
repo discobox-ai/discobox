@@ -1297,3 +1297,35 @@ explicitly empty value as an override (`envEmpty:"set"` in the configuration
 contract). Pool-ID overrides select whole objects; API intent takes precedence.
 Only initial default-pool creation in a recognized enclosing Discobox can seed
 an explicit logical-forwarder override. Removing it never redetects nesting.
+
+## Server container
+
+`server/Dockerfile` packages the Linux control plane for amd64 and arm64 using
+`release:server`, the same linker flags, runtime pins and embedded guest relay
+as the downloadable server. The runtime is the repository's Ubuntu pin, for the
+glibc iroh's embedded library loads, with no packages installed: the CA bundle
+is copied from the build stage. It runs as UID/GID 10001. Its health check is
+`discobox-server health`, which reads the configuration and passes only when
+`/healthz` on the first listener that is not iroh (the internal Unix socket)
+answers ready, because the image has no HTTP client. The binary is PID 1 and
+receives SIGTERM directly.
+
+`container/server.yaml` selects authenticated iroh, a fixed UDP bind, PostgreSQL,
+GCP KMS, and `installDefaultProvider: false`. That setting skips platform
+prerequisites and default provider/pool creation, while retaining user,
+project, harness and gateway initialization. It neither deletes existing records nor changes their
+defaults. It is not a driver allowlist; remote providers are configured normally.
+Do not enable local drivers in this image: it has no Docker socket or hypervisor.
+
+`container/compose.yaml` publishes only UDP and requires external PostgreSQL,
+GCP KMS and a read-only bootstrap peer file. Data and cache are writable volumes;
+runtime sockets use tmpfs. The database and KMS key own durable identity; the
+allowlist is operator-owned. Run one active server per database: the local
+singleton lock and reconciliation mode do not coordinate replicas.
+
+Release and main-build workflows publish the server image through
+`release:images`. The server image is in main-build pruning inventory, never
+in the runtime manifest a server stages for its sandboxes. The provider-neutral
+`test:server-container` exercises the real image with disposable PostgreSQL,
+encryption and direct UDP. `test:server-container:kms` uses an explicitly
+supplied dedicated database and KMS key.

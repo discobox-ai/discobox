@@ -20,7 +20,8 @@
 // that no longer have a release (PACKAGES_TOKEN, packages write on the
 // owner's discobox-* packages). The images are those -release-manifest, the
 // release.json of the build being published, names under the owner's ghcr
-// namespace at that build's version.
+// namespace at that build's version, and discobox-server, which that build
+// pushed too.
 package main
 
 import (
@@ -116,9 +117,10 @@ func run(ctx context.Context, args []string) error {
 }
 
 // releaseImages names the ghcr packages the release m pushed under owner: each
-// image and bundle it pins at its own version in ghcr.io/<owner>. What it pins
-// by digest (the VM guest and kernel) is released on its own line, and never
-// carries a main build's tag.
+// image and bundle it pins at its own version in ghcr.io/<owner>, and the
+// server image, which release:images pushes with every release but nothing
+// pins. What it pins by digest (the VM guest and kernel) is released on its
+// own line, and never carries a main build's tag.
 func releaseImages(m releasemanifest.Manifest, owner string) ([]string, error) {
 	prefix, suffix := "ghcr.io/"+owner+"/", ":"+m.Version
 	var names []string
@@ -135,8 +137,11 @@ func releaseImages(m releasemanifest.Manifest, owner string) ([]string, error) {
 	if len(names) == 0 {
 		return nil, fmt.Errorf("the release manifest names no image under ghcr.io/%s at %s", owner, m.Version)
 	}
+	// The server image ships with the release but is not a sandbox runtime
+	// dependency: including it in that manifest would make servers pull themselves.
+	names = append(names, "discobox-server")
 	slices.Sort(names)
-	return names, nil
+	return slices.Compact(names), nil
 }
 
 // mainVersion is the version of a main build of rev in the checkout at dir.

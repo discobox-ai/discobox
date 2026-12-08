@@ -1,0 +1,12 @@
+# Optional ADC file. Omit this overlay to use the host's metadata credentials.
+services:
+  server:
+    environment:
+      GOOGLE_APPLICATION_CREDENTIALS: /var/run/google/adc.json
+    volumes:
+      - type: bind
+        source: ${DISCOBOX_ADC_FILE:?Set the absolute path to the ADC file}
+        target: /var/run/google/adc.json
+        read_only: true
+        bind:
+          create_host_path: false
