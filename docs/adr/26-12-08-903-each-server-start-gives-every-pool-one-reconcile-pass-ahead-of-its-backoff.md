@@ -1,6 +1,6 @@
 # 26-12-08-903 — Each server start gives every pool one reconcile pass ahead of its backoff
 
-- **Status**: Proposed (would narrow
+- **Status**: Accepted (narrows
   [26-11-14-624](26-11-14-624-after-an-upgrade-the-server-is-not-ready-until-its-pools-are.md)'s
   Consequences, where a plain restart can wait on a failure backoff carried
   over from the last run: it no longer does, and the decision stands; and
@@ -11,6 +11,7 @@
   [26-12-02-231](26-12-02-231-health-carries-the-last-error-of-each-pool-it-waits-on.md)
   stands whole)
 - **Date**: 2026-12-08
+  Accepted by the owner by merging #2191, 2026-12-08.
 - **Issue**: [#2151](https://github.com/discobox-ai/discobox/issues/2151); found while working on [#1822](https://github.com/discobox-ai/discobox/issues/1822)
 
 ## Context
