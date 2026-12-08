@@ -13407,6 +13407,52 @@ func (o OptPool) Or(d Pool) Pool {
 	return d
 }
 
+// NewOptPoolApplyFailure returns new OptPoolApplyFailure with value set to v.
+func NewOptPoolApplyFailure(v PoolApplyFailure) OptPoolApplyFailure {
+	return OptPoolApplyFailure{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPoolApplyFailure is optional PoolApplyFailure.
+type OptPoolApplyFailure struct {
+	Value PoolApplyFailure
+	Set   bool
+}
+
+// IsSet returns true if OptPoolApplyFailure was set.
+func (o OptPoolApplyFailure) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPoolApplyFailure) Reset() {
+	var v PoolApplyFailure
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPoolApplyFailure) SetTo(v PoolApplyFailure) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPoolApplyFailure) Get() (v PoolApplyFailure, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPoolApplyFailure) Or(d PoolApplyFailure) PoolApplyFailure {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptPoolHealth returns new OptPoolHealth with value set to v.
 func NewOptPoolHealth(v PoolHealth) OptPoolHealth {
 	return OptPoolHealth{
@@ -18639,6 +18685,7 @@ type Pool struct {
 	Degraded          bool                     `json:"degraded"`
 	HostCredential    OptPoolHostCredential    `json:"hostCredential"`
 	LastRestart       OptPoolRestart           `json:"lastRestart"`
+	ApplyFailure      OptPoolApplyFailure      `json:"applyFailure"`
 	ProvisionProgress OptPoolProvisionProgress `json:"provisionProgress"`
 	// When provisionProgress was observed.
 	ProvisionProgressAt OptDateTime `json:"provisionProgressAt"`
@@ -18832,6 +18879,11 @@ func (s *Pool) GetHostCredential() OptPoolHostCredential {
 // GetLastRestart returns the value of LastRestart.
 func (s *Pool) GetLastRestart() OptPoolRestart {
 	return s.LastRestart
+}
+
+// GetApplyFailure returns the value of ApplyFailure.
+func (s *Pool) GetApplyFailure() OptPoolApplyFailure {
+	return s.ApplyFailure
 }
 
 // GetProvisionProgress returns the value of ProvisionProgress.
@@ -19079,6 +19131,11 @@ func (s *Pool) SetLastRestart(val OptPoolRestart) {
 	s.LastRestart = val
 }
 
+// SetApplyFailure sets the value of ApplyFailure.
+func (s *Pool) SetApplyFailure(val OptPoolApplyFailure) {
+	s.ApplyFailure = val
+}
+
 // SetProvisionProgress sets the value of ProvisionProgress.
 func (s *Pool) SetProvisionProgress(val OptPoolProvisionProgress) {
 	s.ProvisionProgress = val
@@ -19184,6 +19241,98 @@ func (*Pool) getPoolRes()          {}
 func (*Pool) reconcilePoolRes()    {}
 func (*Pool) updatePoolRes()       {}
 func (*Pool) updatePoolStatusRes() {}
+
+// An update of the pool's box in place that has failed on every reconcile since it
+// began: its moved bundles, or its settings, did not apply. The pool keeps running
+// what it last provisioned, and stays in placement; the next reconcile tries again.
+// Absent once one applies. A failure the pool's host caused (hostSince) has the pool
+// repaired.
+// Ref: #/components/schemas/PoolApplyFailure
+type PoolApplyFailure struct {
+	// When the first reconcile of the run failed.
+	Since time.Time `json:"since"`
+	// How many reconciles in a row failed.
+	Failures int `json:"failures"`
+	// Why the latest reconcile failed, as the server observed it.
+	Reason string `json:"reason"`
+	// While the latest failure is the pool host's own (a filesystem in its box refused the
+	// box's own files), since when the failures have been. Such a pool is repaired.
+	HostSince OptDateTime `json:"hostSince"`
+	// When the pool was last repaired while this failure stood.
+	RepairedAt      OptDateTime `json:"repairedAt"`
+	AdditionalProps PoolApplyFailureAdditional
+}
+
+// GetSince returns the value of Since.
+func (s *PoolApplyFailure) GetSince() time.Time {
+	return s.Since
+}
+
+// GetFailures returns the value of Failures.
+func (s *PoolApplyFailure) GetFailures() int {
+	return s.Failures
+}
+
+// GetReason returns the value of Reason.
+func (s *PoolApplyFailure) GetReason() string {
+	return s.Reason
+}
+
+// GetHostSince returns the value of HostSince.
+func (s *PoolApplyFailure) GetHostSince() OptDateTime {
+	return s.HostSince
+}
+
+// GetRepairedAt returns the value of RepairedAt.
+func (s *PoolApplyFailure) GetRepairedAt() OptDateTime {
+	return s.RepairedAt
+}
+
+// GetAdditionalProps returns the value of AdditionalProps.
+func (s *PoolApplyFailure) GetAdditionalProps() PoolApplyFailureAdditional {
+	return s.AdditionalProps
+}
+
+// SetSince sets the value of Since.
+func (s *PoolApplyFailure) SetSince(val time.Time) {
+	s.Since = val
+}
+
+// SetFailures sets the value of Failures.
+func (s *PoolApplyFailure) SetFailures(val int) {
+	s.Failures = val
+}
+
+// SetReason sets the value of Reason.
+func (s *PoolApplyFailure) SetReason(val string) {
+	s.Reason = val
+}
+
+// SetHostSince sets the value of HostSince.
+func (s *PoolApplyFailure) SetHostSince(val OptDateTime) {
+	s.HostSince = val
+}
+
+// SetRepairedAt sets the value of RepairedAt.
+func (s *PoolApplyFailure) SetRepairedAt(val OptDateTime) {
+	s.RepairedAt = val
+}
+
+// SetAdditionalProps sets the value of AdditionalProps.
+func (s *PoolApplyFailure) SetAdditionalProps(val PoolApplyFailureAdditional) {
+	s.AdditionalProps = val
+}
+
+type PoolApplyFailureAdditional map[string]jx.Raw
+
+func (s *PoolApplyFailureAdditional) init() PoolApplyFailureAdditional {
+	m := *s
+	if m == nil {
+		m = map[string]jx.Raw{}
+		*s = m
+	}
+	return m
+}
 
 // What the pool's own services cost: the pool agent, the shared BuildKit
 // builder, the pool registry and the proxy, measured from the pool container's

@@ -306,6 +306,25 @@ it says so with `sandbox.ReportBoxKept`; the reconciler hands that to the
 watch with the settle's time, and a later settle supersedes it. These records
 are in memory only, as the run they describe is.
 
+## A kept box is counted on the pool
+
+The pool's `ApplyFailure` is the run of passes that kept its box
+([ADR 26-12-08-241](../../../../docs/adr/26-12-08-241-a-pool-whose-in-place-apply-keeps-failing-is-recorded-and-one-failing-on-its-host-is-repaired.md)):
+since when, how many, the latest reason (bounded), since when its latest
+stretch of failures has been the host's (`HostSince`,
+`sandbox.ErrPoolHostFilesystem`; nil while the latest is not), and the last
+repair while it stood. The reconciler writes it with whatever write its pass ends with
+(`keptBoxFailure`): a pass that kept the box adds to it, settled or failed;
+a settle that kept nothing clears it, and so does a settle whose repair
+provisioned the box anew; a failed pass that kept nothing leaves it.
+
+It is never the pool's `ErrorMessage`, which says a reconcile failed and is
+read so (the upgrade watch, a create's expired wait): a pass that kept the
+box settled. The pool stays `active` and in placement: it runs what it last
+provisioned, and only its agent says whether it takes sandboxes. Clients
+show the record itself. One that is the host's is a host failure, and is
+repaired (below).
+
 A pool deleted, or on a removed provider instance or one whose type this
 server cannot build (`convergedProvider`, which the reconciler decides the
 same by), drops out. One on a disabled instance is still waited on.
@@ -476,6 +495,7 @@ field its owner saves by more than one path names each:
 | `ProvisionProgress`, `ProvisionProgressAt` | provider driver | `ControlPlane.ReportPoolProvisionProgress` |
 | `State`, `ErrorMessage`, `ObservedGeneration`, `ReconciledAt` | reconciler | `PoolReconciler`, and nothing else |
 | `RuntimeState`, `HostCredential`, `PoolMachineSize` | runtime provider, within its reconcile pass | the provider sets them on the pool (`HostCredential` when it places a credential of its own on the pool's host: a disco-vm driver's key or sentinel; `PoolMachineSize` when it makes or adopts a disco-vm pool machine); `PoolReconciler` persists them as the pass settles, and `ControlPlane.RecordPoolHost` mid-pass, ungated by generation, where the host's agent may ask for what they name before then (a placed key), the pass may end waiting on a machine it just made, or a repair's count must outlive a pass that dies part way (a disco-vm repair, ADR 26-12-01-848 §1) |
+| `ApplyFailure` | reconciler | `PoolReconciler`, with the write its pass ends with (`UpdatePoolWithGeneration`, which the intent writer leaves out); a repair stamps `RepairedAt` before `begin` (ADR 26-12-08-241) |
 | `LastRestart`, and each stopped box's `PoolRestart` | reconciler, after a repair that stopped the boxes | `Store.RecordPoolRestart`, a narrow write; `UpdatePoolWithGeneration` and the intent writer leave the column out, and a box's record is cleared only by the state report that sees it running (ADR 26-12-02-200 §§2–3) |
 
 Health answers "can this host take work right now"; `State`/`ErrorMessage` are
@@ -563,6 +583,16 @@ There are two cases:
   A `disk` condition that is `low` is a hold, not a failure, and is never
   repaired: a restart frees no space. Such a pool already takes no new sandbox,
   since it reports itself unschedulable.
+- **Its apply says so.** With no such condition, `Pool.HostFailure` is the
+  pool's `ApplyFailure` with a `HostSince`: its filesystem refused the box's
+  own tree on every apply since then
+  ([ADR 26-12-08-241](../../../../docs/adr/26-12-08-241-a-pool-whose-in-place-apply-keeps-failing-is-recorded-and-one-failing-on-its-host-is-repaired.md)
+  §§3–4). It is the server's own evidence, for an agent too old to check its
+  host, which the read-only root keeps from being upgraded. Its bound runs
+  from the later of its `HostSince` and its `RepairedAt`, and
+  `HealthCheckStartedAt`, never the run's `Since` (a run that failed
+  otherwise first has not failed on the host as long) nor `StateChangedAt`: every failed apply closes
+  and reopens placement, which moves it.
 
 A plain `ErrPoolNotReachable` (a provider that doesn't answer, a container
 still coming up, a machine this pass started that is still booting) is

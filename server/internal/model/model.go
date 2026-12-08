@@ -926,7 +926,12 @@ type Pool struct {
 	// run in (ADR 26-12-02-200 §2), written by the pool reconciler through
 	// Store.RecordPoolRestart alone. The next such repair replaces it and
 	// nothing else clears it: it is history, not the pool's state.
-	LastRestart       *PoolRestart `gorm:"column:last_restart;type:text;serializer:json" json:"lastRestart,omitempty" doc:"The last restart of the pool's host that stopped its boxes. Kept until the next one."`
+	LastRestart *PoolRestart `gorm:"column:last_restart;type:text;serializer:json" json:"lastRestart,omitempty" doc:"The last restart of the pool's host that stopped its boxes. Kept until the next one."`
+	// ApplyFailure is the run of reconcile passes that kept the pool's box
+	// as it was because what moved in it did not apply (ADR 26-12-08-241
+	// §1), written by the pool reconciler alone, with the write its pass
+	// ends with. A pass that settles without keeping the box clears it.
+	ApplyFailure      *PoolApplyFailure `gorm:"column:apply_failure;type:text;serializer:json" json:"applyFailure,omitempty" doc:"The in-place update of the pool's box that has failed on every reconcile since it began: the pool keeps running what it last provisioned. Absent once one applies."`
 	ResourceLifecycle `gorm:"embedded"`
 	RegisteredAt      *time.Time `gorm:"column:registered_at" json:"registeredAt,omitempty" doc:"Registration timestamp" format:"date-time"`
 	LastSeenAt        *time.Time `gorm:"column:last_seen_at;index" json:"lastSeenAt,omitempty" doc:"Last heartbeat timestamp" format:"date-time"`
@@ -968,6 +973,35 @@ type PoolRestart struct {
 	// or suspended when it began.
 	SandboxIDs []string `json:"sandboxIds" doc:"The discoboxes the restart stopped"`
 }
+
+// PoolApplyFailure is a run of reconcile passes that each kept the pool's
+// box as it was, because what moved in it (its bundles, its placement, its
+// builder's routing) did not apply (ADR 26-12-08-241 §1).
+type PoolApplyFailure struct {
+	// Since is when the first pass of the run kept the box.
+	Since time.Time `json:"since" doc:"When the first reconcile that kept the pool's box began failing" format:"date-time"`
+	// Failures is how many passes in a row kept it.
+	Failures int `json:"failures" doc:"How many reconciles in a row kept the pool's box"`
+	// Reason is the latest pass's, as its provider reported it, bounded
+	// (PoolApplyFailureReasonMax).
+	Reason string `json:"reason" doc:"Why the latest reconcile kept the pool's box"`
+	// HostSince is, while the latest pass's failure is the host's own (its
+	// filesystem refused the box's own tree, sandbox.ErrPoolHostFilesystem),
+	// when the passes began failing so: the first of the run's latest
+	// stretch of such passes. Nil while the latest is not the host's. A
+	// host failure (Pool.HostFailure) is measured from it, never from Since:
+	// a run that failed otherwise for a day and then on the host has not
+	// failed on the host for a day (ADR 26-12-08-241 §4).
+	HostSince *time.Time `json:"hostSince,omitempty" doc:"While the latest failure is the pool host's own (a filesystem in its box refused the box's own files), since when the failures have been. Such a pool is repaired."`
+	// RepairedAt is when the reconciler last repaired the pool while the
+	// run stood. A host failure's repair bound runs from it, so repairs over
+	// one come no closer than the bound (§4).
+	RepairedAt *time.Time `json:"repairedAt,omitempty" doc:"When the pool was last repaired while this failure stood" format:"date-time"`
+}
+
+// PoolApplyFailureReasonMax bounds a PoolApplyFailure's reason, in bytes: a
+// failed apply's error carries the tail of what its command wrote.
+const PoolApplyFailureReasonMax = 2000
 
 // SandboxPoolRestart is a pool restart that stopped this sandbox
 // (ADR 26-12-02-200 §3, as amended): the pool's record's at, and as reason

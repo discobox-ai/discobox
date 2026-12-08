@@ -3723,6 +3723,8 @@ components:
                     $ref: '#/components/schemas/PoolHostCredential'
                 lastRestart:
                     $ref: '#/components/schemas/PoolRestart'
+                applyFailure:
+                    $ref: '#/components/schemas/PoolApplyFailure'
                 provisionProgress:
                     $ref: '#/components/schemas/PoolProvisionProgress'
                 provisionProgressAt:
@@ -5489,6 +5491,40 @@ components:
                     type: string
             required:
                 - at
+                - reason
+            type: object
+        PoolApplyFailure:
+            additionalProperties: true
+            description: |-
+                An update of the pool's box in place that has failed on every reconcile since it
+                began: its moved bundles, or its settings, did not apply. The pool keeps running
+                what it last provisioned, and stays in placement; the next reconcile tries again.
+                Absent once one applies. A failure the pool's host caused (hostSince) has the pool
+                repaired.
+            properties:
+                since:
+                    description: When the first reconcile of the run failed.
+                    format: date-time
+                    type: string
+                failures:
+                    description: How many reconciles in a row failed.
+                    type: integer
+                reason:
+                    description: Why the latest reconcile failed, as the server observed it.
+                    type: string
+                hostSince:
+                    description: |-
+                        While the latest failure is the pool host's own (a filesystem in its box refused the
+                        box's own files), since when the failures have been. Such a pool is repaired.
+                    format: date-time
+                    type: string
+                repairedAt:
+                    description: When the pool was last repaired while this failure stood.
+                    format: date-time
+                    type: string
+            required:
+                - since
+                - failures
                 - reason
             type: object
         PoolRestart:

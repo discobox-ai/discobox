@@ -108,6 +108,7 @@ type ObservedCertificate = apigen.ObservedCertificate
 type Origin = apigen.Origin
 type Peer = apigen.Peer
 type Pool = apigen.Pool
+type PoolApplyFailure = apigen.PoolApplyFailure
 type PoolCPUUsage = apigen.PoolCPUUsage
 type PoolFilesystemUsage = apigen.PoolFilesystemUsage
 type PoolHealthCondition = apigen.PoolHealthCondition
