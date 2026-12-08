@@ -893,7 +893,14 @@ effort to reconcile it back to health instead of abandoning it.
   context — the only way the server learns the pool still runs its previous
   agent, which its health waits on after an upgrade (ADR 26-11-14-624 §1).
   It is a report, not an error, because an error is a pool failure: it ends
-  every start waiting on the pool and repairs a pool with sandboxes.
+  every start waiting on the pool and repairs a pool with sandboxes. The
+  reconciler counts the reports on the pool (`Pool.ApplyFailure`). A failure
+  to place the box's own tree on a filesystem that refuses it (EROFS, EIO;
+  `provisioner.PlaceError`) is the host's: `poolruntime` marks it
+  `sandbox.ErrPoolHostFilesystem`, and the reconciler repairs such a pool.
+  A step's output saying the same is never marked: the step may have made
+  that mount read-only itself
+  ([ADR 26-12-08-241](../../docs/adr/26-12-08-241-a-pool-whose-in-place-apply-keeps-failing-is-recorded-and-one-failing-on-its-host-is-repaired.md)).
 - Every place a provider makes or starts a pool's box, or may restart the
   agent in a running one, reports when with `sandbox.ReportAgentStarted`, as
   soon as it does, so the upgrade watch counts the new agent's first report:
