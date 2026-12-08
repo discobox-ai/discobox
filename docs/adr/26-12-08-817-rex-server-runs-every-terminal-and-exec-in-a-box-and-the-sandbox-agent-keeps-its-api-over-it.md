@@ -1,6 +1,6 @@
 # 26-12-08-817 — rex-server runs every terminal and exec in a box, and the sandbox agent keeps its API over it
 
-- **Status**: Proposed. When accepted, it supersedes the owner's decision on
+- **Status**: Accepted. It supersedes the owner's decision on
   [#2114](https://github.com/discobox-ai/discobox/issues/2114) to implement the
   Rex protocol in Discobox for a box's terminals (§9). Once §11's last phase
   lands, it also supersedes
@@ -8,6 +8,8 @@
   §4's supervision seam (`execs.UnitManager`, systemd or the agent's own
   `Supervisor`, each running `exec-shim`).
 - **Date**: 2026-12-08
+
+  Accepted by the owner by merging #2227, 2026-12-08
 - **Issue**: [#2217](https://github.com/discobox-ai/discobox/issues/2217)
 - **Relates to**:
   [0024](0024-ssh-is-a-control-plane-ingress-onto-execs.md) (SSH onto execs);
