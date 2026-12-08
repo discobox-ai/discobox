@@ -241,7 +241,9 @@ func TestTheRecordOfARemoteFollowsWhatWasLastDelivered(t *testing.T) {
 	if out, err := w.push(s, path, "sbx-two", "widget", "", tip+":refs/heads/main", tip+":refs/remotes/origin/main", tip+":refs/remotes/origin/release/1.0"); err != nil {
 		t.Fatalf("a delivery after the remote renamed a branch beneath itself: %v\n%s", err, out)
 	}
-	if got := refs(t, path, RemoteRefPrefix); !slices.Equal(got, []string{"refs/cache/heads/main", "refs/cache/heads/release/1.0"}) {
+	// A delivery that names no default head (a CLI from before it was
+	// delivered) leaves the recorded one standing.
+	if got := refs(t, path, RemoteRefPrefix); !slices.Equal(got, []string{"refs/cache/HEAD", "refs/cache/heads/main", "refs/cache/heads/release/1.0"}) {
 		t.Fatalf("remote refs = %v", got)
 	}
 	// A later push into an older sandbox's namespace moves its branch and
@@ -251,7 +253,7 @@ func TestTheRecordOfARemoteFollowsWhatWasLastDelivered(t *testing.T) {
 	if out, err := w.push(s, path, "sbx-one", "widget", "", next+":refs/heads/main"); err != nil {
 		t.Fatalf("push: %v\n%s", err, out)
 	}
-	if got := refs(t, path, RemoteRefPrefix); !slices.Equal(got, []string{"refs/cache/heads/main", "refs/cache/heads/release/1.0"}) {
+	if got := refs(t, path, RemoteRefPrefix); !slices.Equal(got, []string{"refs/cache/HEAD", "refs/cache/heads/main", "refs/cache/heads/release/1.0"}) {
 		t.Fatalf("remote refs after a push into an older namespace = %v", got)
 	}
 	// A delivery that brings only a tag still records the tag.
