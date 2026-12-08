@@ -8,6 +8,43 @@
 // the agent's unit, which reads them.
 package bundle
 
+import (
+	"fmt"
+	"strings"
+
+	"github.com/discobox-ai/vm/pkg/machine"
+)
+
+// MachineHost names a machine pool's own machine: the disco-vm pool its
+// provider made it in, and its name there. A driver whose URLs answer a
+// credential mints a warm build's listener credential for it (ADR
+// 26-11-23-564 §7).
+type MachineHost struct {
+	Pool string `json:"pool"`
+	Name string `json:"name"`
+}
+
+// String is POOL/NAME.
+func (h MachineHost) String() string { return h.Pool + "/" + h.Name }
+
+// ParseMachineHost reads POOL/NAME, checking both.
+func ParseMachineHost(s string) (MachineHost, error) {
+	pool, name, ok := strings.Cut(s, "/")
+	if !ok {
+		return MachineHost{}, fmt.Errorf("a pool's own machine %q is not POOL/NAME", s)
+	}
+	h := MachineHost{Pool: pool, Name: name}
+	return h, h.Validate()
+}
+
+// Validate checks the machine's pool and name.
+func (h MachineHost) Validate() error {
+	if err := machine.ValidatePool(h.Pool); err != nil {
+		return err
+	}
+	return machine.ValidateName(h.Name)
+}
+
 const (
 	// BootstrapFile is the pool's poolagent.Bootstrap as JSON, root's alone,
 	// which the agent's unit names to it (poolagent.EnvBootstrapFile).

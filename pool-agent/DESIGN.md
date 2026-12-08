@@ -3290,6 +3290,13 @@ access after cloning. The checkout is on tmpfs. After the script runs,
 the guest stops the build's processes and leaves its warmed cache paths
 on the root disk. The pool retires the build's scoped proxy certificate
 before it publishes the image. Commit preserves no attached volumes.
+On a credentialed edge the machine provider names the pool's own machine
+in the bootstrap. A warm build gets a listener credential of its own: the
+pool opens its driver in that machine's disco-vm pool and asks for the
+machine's pool URL, which mints one (`sandboxruntime.WarmEdge`). The pool saves only its revocation handle before
+giving the credential to the guest, and retires it before publication.
+Failed and interrupted builds leave their handles for the imaging sweep.
+Ordinary sandbox connections keep their existing listener credentials.
 
 Creates can keep using an authorized image while building a replacement.
 A moved tip is eligible for refresh after one hour, any tip after a day,

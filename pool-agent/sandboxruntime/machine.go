@@ -108,6 +108,9 @@ type MachineSandboxRuntimeConfig struct {
 	// credential (ADR 26-11-16-619 §§2–3). Nil for a pool its sandboxes reach
 	// directly.
 	PoolEdge func() *sandboxconfig.RuntimeEdge
+	// WarmEdge mints and revokes each warm build's own listener credential,
+	// on a pool behind an edge that answers one; nil where it is not.
+	WarmEdge *WarmEdge
 	// IdentityKey is the pool's identity key, which signs the runtime-config
 	// documents the pool delivers its sandboxes (ADR 26-10-08-127 §3).
 	IdentityKey ed25519.PrivateKey
@@ -129,11 +132,12 @@ type MachineSandboxRuntimeConfig struct {
 // MachineSandboxRuntime runs a pool's sandboxes as disco-vm machines.
 type MachineSandboxRuntime struct {
 	sandboxCore
-	engine  *engine.Engine
-	base    string
-	bare    bool
-	network string
-	egress  *machine.Egress
+	engine   *engine.Engine
+	warmEdge *WarmEdge
+	base     string
+	bare     bool
+	network  string
+	egress   *machine.Egress
 	// observed is each sandbox's power state as the runtime last saw it,
 	// which answers what the driver cannot say for now (an unreachable
 	// service).
@@ -209,11 +213,12 @@ func NewMachineSandboxRuntime(cfg MachineSandboxRuntimeConfig) (*MachineSandboxR
 			agentLayers:           cfg.AgentLayers,
 			audit:                 cfg.Audit,
 		},
-		engine:  cfg.Engine,
-		base:    strings.TrimSpace(cfg.Base),
-		bare:    bare,
-		network: network,
-		egress:  cfg.Egress,
+		warmEdge: cfg.WarmEdge,
+		engine:   cfg.Engine,
+		base:     strings.TrimSpace(cfg.Base),
+		bare:     bare,
+		network:  network,
+		egress:   cfg.Egress,
 	}
 	r.boxes = r
 	return r, nil

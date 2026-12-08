@@ -300,9 +300,10 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 	// it, and every report says whether it keeps its refs packed.
 	gitCache := gitcache.New(root.PoolGitCache(bootstrap.ProjectID, bootstrap.PoolID))
 	var machines *engine.Engine
+	var warmEdge *sandboxruntime.WarmEdge
 	var sandboxEdge *poolEdge
 	if runtimeKind == RuntimeMachine {
-		if machines, err = openMachineEngine(root, bootstrap, poolbundle.ProvisioningKeyFile, sentinel); err != nil {
+		if machines, err = openMachineEngine(root, bootstrap, poolbundle.ProvisioningKeyFile, sentinel, nil); err != nil {
 			return err
 		}
 		// Refused before the first report: a pool whose sandboxes could
@@ -319,6 +320,13 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 		status = machinePoolStatus(bootstrap.Driver, capabilities, fencing, hop.form, bootstrap.HostedMaxMachines())
 		if sandboxEdge = sandboxPoolEdge(hop, capabilities); sandboxEdge != nil {
 			status.sandboxEdge = sandboxEdge
+			if bootstrap.MachineHost != nil {
+				hostEngine, err := openMachineEngine(root, bootstrap, poolbundle.ProvisioningKeyFile, sentinel, bootstrap.MachineHost)
+				if err != nil {
+					return err
+				}
+				warmEdge = &sandboxruntime.WarmEdge{Engine: hostEngine, Host: bootstrap.MachineHost.Name, Address: sandboxEdge.resolve}
+			}
 			go sandboxEdge.watch(loops)
 		}
 	}
@@ -378,7 +386,7 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 	}
 	var runtime sandboxruntime.Runtime
 	if machines != nil {
-		if runtime, err = newMachineSandboxRuntime(root, bootstrap, hop, machines, sandboxEdge, identity.PrivateKey, assets, client, audit, gitCache); err != nil {
+		if runtime, err = newMachineSandboxRuntime(root, bootstrap, hop, machines, warmEdge, sandboxEdge, identity.PrivateKey, assets, client, audit, gitCache); err != nil {
 			return err
 		}
 	} else {
