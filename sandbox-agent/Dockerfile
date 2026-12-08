@@ -337,8 +337,10 @@ COPY --link --from=sandbox-agent-builder --chmod=0755 /out/discobox-review /feat
 COPY --link --from=discobox-cli-builder --chmod=0755 /out/discobox /features/discobox-cli/discobox
 
 # Linux's entry: every feature, the desktop and nested Docker included, which
-# are Linux container mechanisms (ADR 0145 §7).
+# are Linux container mechanisms (ADR 0145 §7), and rex-server, which darwin
+# has none of yet (ADR 26-12-08-817 §8).
 FROM platform-features AS platform-linux
+COPY --link sandbox-agent/features/rex /features/rex
 COPY --link sandbox-agent/features/desktop /features/desktop
 # The mark and wordmark the viewer's page is drawn with, from the
 # repository's own brand directory rather than a copy in this module: it is

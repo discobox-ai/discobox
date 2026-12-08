@@ -20,7 +20,7 @@ import (
 // holds finds what it requires in it, and that every COPY is --link, so an
 // edit to one feature moves one layer. Linux's holds every feature; darwin's
 // every one but the desktop and nested Docker, which a macOS sandbox lacks
-// (ADR 0145 §7).
+// (ADR 0145 §7), and rex, which has no server for it yet (ADR 26-12-08-817 §8).
 func TestThePlatformBundleCarriesATreeThatLoads(t *testing.T) {
 	const repo = "../.."
 	data, err := os.ReadFile(filepath.Join(repo, "sandbox-agent", "Dockerfile"))
@@ -35,9 +35,9 @@ func TestThePlatformBundleCarriesATreeThatLoads(t *testing.T) {
 	// Core, and every feature ADR 26-10-16-423 §4 names the platform's.
 	platformFeatures := []string{
 		provisionspec.Core, "node", "docker", "browser", "desktop", "nix", "brew", "go", "python", "rust",
-		"bun", "mise", "build", "cli", "shells-editors", "direnv", "review", "discobox-cli",
+		"bun", "mise", "build", "cli", "shells-editors", "direnv", "review", "discobox-cli", "rex",
 	}
-	absent := map[string][]string{"linux": nil, "darwin": {"desktop", "docker"}}
+	absent := map[string][]string{"linux": nil, "darwin": {"desktop", "docker", "rex"}}
 	entries, err := os.ReadDir(filepath.Join(repo, "sandbox-agent", "features"))
 	if err != nil {
 		t.Fatal(err)
