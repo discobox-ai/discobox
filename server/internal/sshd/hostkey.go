@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,8 +49,9 @@ type hostKeyState struct {
 // LoadOrCreateHostKey returns the server's SSH host key from its server_state
 // row, creating the row once if there is none: from
 // <dataDir>/ssh_host_ed25519_key when an earlier release left one, which is
-// then deleted, and otherwise from a new key. A key stored unsealed is sealed
-// again once keyring is set. keyring nil stores it unsealed.
+// then deleted (a failed delete is logged, not fatal), and otherwise from a
+// new key. A key stored unsealed is sealed again once keyring is set. keyring
+// nil stores it unsealed.
 func LoadOrCreateHostKey(ctx context.Context, states HostKeyStore, keyring *encryption.Keyring, dataDir string) (ssh.Signer, error) {
 	if dataDir == "" {
 		return nil, errors.New("data directory is required for the SSH host key")
@@ -82,8 +84,14 @@ func LoadOrCreateHostKey(ctx context.Context, states HostKeyStore, keyring *encr
 		if got, want := ssh.FingerprintSHA256(legacy.PublicKey()), ssh.FingerprintSHA256(signer.PublicKey()); got != want {
 			return nil, fmt.Errorf("%s holds SSH host key %s, but the database holds %s: the data directory and the database are not the same server's; remove the file to keep the database's key", legacyPath, got, want)
 		}
+		// A file that cannot be removed (a read-only data directory or bind
+		// mount) does not stop the start: the row is the identity now, and
+		// the file is an import ADR 26-12-01-961 §4 has not finished, so
+		// every start lands here again, checks it against the row, and tries
+		// the delete again.
 		if err := os.Remove(legacyPath); err != nil && !os.IsNotExist(err) {
-			return nil, fmt.Errorf("remove %s after importing it into the database: %w", legacyPath, err)
+			slog.Error("could not remove the SSH host key file after importing it into the database; it is an unsealed copy of the key: delete it",
+				"path", legacyPath, "error", err)
 		}
 	}
 	return signer, nil

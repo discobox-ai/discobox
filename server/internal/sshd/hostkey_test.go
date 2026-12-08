@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -238,5 +239,36 @@ func TestLoadOrCreateHostKeyRaceUsesTheWinnersKey(t *testing.T) {
 func TestLoadOrCreateHostKeyRequiresDataDir(t *testing.T) {
 	if _, err := LoadOrCreateHostKey(context.Background(), newRouteTestStore(t), nil, ""); err == nil {
 		t.Fatalf("expected an error for an empty data directory")
+	}
+}
+
+// A key file that cannot be removed once its key is in the database (a
+// read-only data directory or bind mount) is logged, and the server starts
+// with the database's key; the next start checks it against the row again.
+func TestLoadOrCreateHostKeyStartsWhenTheImportedFileCannotBeRemoved(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a read-only directory attribute does not stop a delete on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root removes files from a read-only directory")
+	}
+	states, dir := newRouteTestStore(t), t.TempDir()
+	legacy := writeLegacyHostKey(t, dir)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+
+	for start := range 2 {
+		signer, err := LoadOrCreateHostKey(context.Background(), states, nil, dir)
+		if err != nil {
+			t.Fatalf("start %d: LoadOrCreateHostKey: %v", start, err)
+		}
+		if !sameKey(legacy, signer) {
+			t.Fatalf("start %d: the key is not the file's", start)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, legacyHostKeyFileName)); err != nil {
+		t.Fatalf("the file is gone: %v", err)
 	}
 }

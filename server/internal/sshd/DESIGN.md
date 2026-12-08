@@ -245,7 +245,10 @@ its place.
   interrupted in between finds the same key in both and finishes. A file
   holding another key than the row's refuses startup, naming both
   fingerprints, because the data directory and the database are then not one
-  server's. A file that is not an ed25519 key refuses startup too.
+  server's. A file that is not an ed25519 key refuses startup too. A file
+  that cannot be deleted (a read-only data directory or bind mount) is logged
+  as an error, since it is an unsealed copy the operator should delete, and
+  the server starts; every later start checks it against the row again.
 - **Read before the router exists.** `internal/server`'s `NewApp` reads it
   after `PrepareEncryption` and the issuer key's reseal, and before it builds
   the router, through the write handle, which sees every committed write even
