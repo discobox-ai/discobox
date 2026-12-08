@@ -1,6 +1,6 @@
 # 26-12-08-708 — A harness template the upgrade cannot convert is kept and logged, and the server starts
 
-- **Status**: Proposed (supersedes 26-10-30-457 §5 only for the server's
+- **Status**: Accepted with #2228 (supersedes [26-10-30-457](26-10-30-457-harness-settings-are-literal-and-credentials-use-json-bindings.md) §5 only for the server's
   database migration's refusal of an unknown executable template)
 - **Date**: 2026-12-08
 
