@@ -527,3 +527,9 @@ Global review expectations:
   Writing the record through a planted link truncates the file it leads to;
   believing a planted record names a pid the planter picked for the user to
   kill.
+- A development service a `task` target starts on the host (a database, a
+  registry) is reachable from the boxes of the dev pool: a port on loopback
+  is `host.docker.internal` to a Docker Desktop box, and a container on the
+  default bridge is reachable from every other one. Give it a credential made
+  on its first start and kept 0600 under `.tmp`, never a fixed one, as
+  `discobox-dev-ha`'s PostgreSQL does.

@@ -1,0 +1,182 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+
+	"github.com/discobox-ai/discobox/pkg/health"
+)
+
+// shortDir is a directory short enough to hold a unix socket on macOS.
+func shortDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "dha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+// backend serves name on a socket, as one server.
+func backend(t *testing.T, index int, name string) *server {
+	t.Helper()
+	s := newServer(index, shortDir(t))
+	var listen net.ListenConfig
+	listener, err := listen.Listen(context.Background(), "unix", s.socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, name)
+	}), ReadHeaderTimeout: time.Second}
+	go func() { _ = srv.Serve(listener) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return s
+}
+
+func get(t *testing.T, client *http.Client) string {
+	t.Helper()
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://discobox/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+// The front hands a connection only to a server that answers ready, and one
+// taken out of rotation for a restart gets none.
+func TestTheFrontReachesOnlyReadyServers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("dev:ha runs on Linux and macOS")
+	}
+	a, b := backend(t, 1, "a"), backend(t, 2, "b")
+	m := &manager{servers: []*server{a, b}}
+	front := filepath.Join(shortDir(t), "front.sock")
+	listener, err := listenFront(context.Background(), front)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go m.serveFront(ctx, listener)
+	client := unixClient(front)
+
+	a.ready.Store(true)
+	for range 4 {
+		if got := get(t, client); got != "a" {
+			t.Fatalf("got %q from the front with only a ready", got)
+		}
+	}
+	b.ready.Store(true)
+	seen := map[string]bool{}
+	for range 4 {
+		seen[get(t, client)] = true
+	}
+	if !seen["a"] || !seen["b"] {
+		t.Fatalf("the front used %v of two ready servers", seen)
+	}
+	a.ready.Store(false)
+	for range 4 {
+		if got := get(t, client); got != "b" {
+			t.Fatalf("got %q from a server out of rotation", got)
+		}
+	}
+
+	// With none ready, a connection waits for one rather than failing.
+	b.ready.Store(false)
+	answered := make(chan string, 1)
+	go func() { answered <- get(t, client) }()
+	select {
+	case got := <-answered:
+		t.Fatalf("got %q with no server ready", got)
+	case <-time.After(500 * time.Millisecond):
+	}
+	a.ready.Store(true)
+	select {
+	case got := <-answered:
+		if got != "a" {
+			t.Fatalf("the waiting connection reached %q, want a", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the waiting connection never reached the server that came back")
+	}
+}
+
+func TestListenFrontRefusesASocketAServerAnswersOn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("dev:ha runs on Linux and macOS")
+	}
+	s := backend(t, 1, "a")
+	if _, err := listenFront(context.Background(), s.socket); err == nil {
+		t.Fatal("the front took a socket a server is listening on")
+	}
+}
+
+func TestPrefixWriterPrefixesEachLine(t *testing.T) {
+	var out bytes.Buffer
+	w := &prefixWriter{prefix: "[server-1] ", w: &out}
+	_, _ = w.Write([]byte("one\ntw"))
+	_, _ = w.Write([]byte("o\n"))
+	if got, want := out.String(), "[server-1] one\n[server-1] two\n"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+// A server waiting on its pools' upgrade is serving, and is routed to: its
+// pools reach it only through the front, so holding it out of rotation
+// until they report would wait forever.
+func TestAServerUpgradingItsPoolsIsServing(t *testing.T) {
+	for _, c := range []struct {
+		code   int
+		status string
+		want   bool
+	}{
+		{http.StatusOK, health.StatusReady, true},
+		{http.StatusServiceUnavailable, health.StatusUpgradingPools, true},
+		{http.StatusServiceUnavailable, health.StatusStarting, false},
+		{http.StatusInternalServerError, "", false},
+	} {
+		if got := serving(c.code, c.status); got != c.want {
+			t.Errorf("serving(%d, %q) = %v, want %v", c.code, c.status, got, c.want)
+		}
+	}
+}
+
+// A crash restart that waited out its backoff starts nothing once another
+// process was started for the server, or it is being stopped: two processes
+// on one data directory would displace each other.
+func TestACrashRestartStartsNothingOnceTheServerWasStartedAgain(t *testing.T) {
+	m := &manager{opts: options{binary: "/nonexistent", wrapper: "/nonexistent"}}
+	s := newServer(1, shortDir(t))
+	s.gen = 2
+	if retry, err := m.startCrashed(context.Background(), s, 1); retry || err != nil {
+		t.Fatalf("a crash restart of generation 1 with generation 2 running: retry %v, %v", retry, err)
+	}
+	s.gen, s.stopping = 1, true
+	if retry, err := m.startCrashed(context.Background(), s, 1); retry || err != nil {
+		t.Fatalf("a crash restart of a server being stopped: retry %v, %v", retry, err)
+	}
+	s.stopping = false
+	if retry, err := m.startCrashed(context.Background(), s, 1); !retry || err == nil {
+		t.Fatalf("a crash restart of the crashed process did not try to start it: retry %v, %v", retry, err)
+	}
+}

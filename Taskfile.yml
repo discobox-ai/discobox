@@ -707,6 +707,36 @@ tasks:
       - dev:server
       - dev:docker-image-watch
 
+  dev:ha:
+    desc: "Run 2-3 servers on one PostgreSQL behind the local socket, restarting them one at a time on a rebuild (`-- -servers 3`)"
+    # A unix socket in front, a process group per server, and PostgreSQL in
+    # Docker: Linux and macOS.
+    platforms: [linux, darwin]
+    deps:
+      - dev:ha:servers
+      - dev:docker-image-watch
+
+  dev:ha:servers:
+    internal: true
+    deps:
+      # Embedded at compile time, as for dev:server.
+      - build:cp-relay
+    # What every server shares, as dev:server sets it and for the same
+    # reasons (see there); the manager sets what is each server's own (its
+    # directories, socket and database) and inherits these.
+    env:
+      DISCOBOX_ENV_FILE: .env
+      DISCOBOX_ARCHIVE_RETENTION: '{{.DISCOBOX_ARCHIVE_RETENTION | default "15m"}}'
+      DISCOBOX_DEFAULT_POOL_PROFILING: '{{.DISCOBOX_DEFAULT_POOL_PROFILING | default "true"}}'
+    cmds:
+      - touch .env
+      # Through discobox-dev-lock under dev:server's name: the HA manager
+      # serves the socket `task dev`'s server listens on, so the two loops
+      # exclude each other. The build loop only builds (.wnb.ha.yaml); the
+      # manager runs PostgreSQL and the servers, and restarts them one at a
+      # time when the build replaces the binary (internal/cmd/discobox-dev-ha).
+      - go run ./internal/cmd/discobox-dev-lock server sh -c 'go tool watchnbuild -config .wnb.ha.yaml & build=$!; trap "kill $build 2>/dev/null" EXIT; go run ./internal/cmd/discobox-dev-ha {{.CLI_ARGS}}'
+
   dev:nested-claude-auth:
     desc: "Inside a discobox, give the running dev server's claude-code harness this sandbox's own Claude Code login (`-- --test` proves it works after)"
     cmds:
