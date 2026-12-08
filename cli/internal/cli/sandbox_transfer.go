@@ -77,7 +77,7 @@ writes it to stdout.`,
 		Example: `  discobox admin box export my-box
   discobox admin box export my-box ~/backups/my-box.dbox --stop
   discobox admin box export my-box - | gzip > my-box.dbox.gz`,
-		Args: requiredDiscobox(cobra.RangeArgs(1, 2)),
+		Args: cobra.RangeArgs(1, 2),
 		ValidArgsFunction: func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 			if len(args) > 0 {
 				return nil, cobra.ShellCompDirectiveDefault
@@ -188,7 +188,7 @@ far side are the same as for "export" and "import"; see those.
 		Example: `  discobox admin box transfer my-box --to lab
   discobox admin box transfer my-box --to lab --keep
   discobox admin box transfer my-box --to lab --name my-box-2 --pool big-pool`,
-		Args:              requiredDiscobox(cobra.ExactArgs(1)),
+		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			target, err := a.transferTarget(to)

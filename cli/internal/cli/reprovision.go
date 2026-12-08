@@ -46,7 +46,7 @@ provisions it anyway.
 It exits non-zero when a feature it ran failed again, naming each with its
 error and its log in the discobox. Unlike "discobox admin box repair", nothing
 is rebuilt. Inside a discobox, "discobox-provision retry" does the same.`,
-		Args:              requiredDiscobox(cobra.ExactArgs(1)),
+		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx := cmd.Context()

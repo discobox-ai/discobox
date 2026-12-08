@@ -163,17 +163,20 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   name to the server as an ID; the other raw `admin box` forms and `admin
   harness changes` refused a name as no such short ID until they called
   `selectSandbox` too.
-- **A blank DISCOBOX reaches the picker.** `selectSandbox` takes `""` as no
-  argument and picks, and with one discobox listed the pick needs no answer,
-  so a script's unset `"$BOX"` acts on whatever box is there; `cobra.ExactArgs`
-  accepts `""`. The `admin box` and `admin harness` forms refuse it with
-  `requiredDiscobox` around their `Args`, since `resolveSandboxID`, which they
-  called before, refused it too. Every other `selectSandbox` caller does not
-  refuse it yet (#1674, which moves the rule into `selectSandbox`): among
-  them the destructive `admin service stop|restart` and `admin terminal rm`,
-  and `admin terminal`, `admin exec logs`, `admin audit get`, `adopt` and
-  `release`. A command moved off `resolveSandboxID` keeps the refusal only
-  by adding `requiredDiscobox`.
+- **A blank DISCOBOX is refused by `selectSandbox` itself.** A given
+  argument always goes to `selectSandbox`, which refuses `""` and whitespace
+  ("DISCOBOX is blank"); no argument at all goes to `pickSandbox`, reached
+  only through `selectOptionalSandbox` (a `[DISCOBOX]` form's positionals)
+  or a line that records whether it named one (`targetCommandLine.targeted`,
+  `pullLine.targeted`). Never turn "none given" into `""` and pass it to
+  `selectSandbox`, nor test `!= ""` to decide whether one was given: with one
+  discobox listed the pick needs no answer, so a script's unset `"$BOX"`
+  would act on whatever box is there (`cobra.ExactArgs` accepts `""`).
+  The same holds where "none" means a wider default rather than a pick:
+  `resolveBindingTarget` takes the `[DISCOBOX]` positional as a slice, so a
+  blank one beside `--project-wide` is two targets, not a project-wide
+  binding, and `admin pool console` reads `targeted`, so a blank pool is
+  refused rather than taken for the default pool.
 - **A listed name never beats an ID-shaped reference.** The box writes its
   listed name (its meta name, its terminal's title), so a box named `01hq`
   would take what was meant for the discobox whose ID begins that way: `push` the user's source, `exec` their keystrokes.

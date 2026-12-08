@@ -39,7 +39,7 @@ are recorded.
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			a, projectID, resolvedSandboxID, client, err := a.selectSandbox(cmd, discoboxArg(args))
+			a, projectID, resolvedSandboxID, client, err := a.selectOptionalSandbox(cmd, args)
 			if err != nil {
 				return err
 			}
@@ -104,7 +104,7 @@ last --limit oldest first and keep printing events as they are recorded.
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			a, projectID, resolvedSandboxID, client, err := a.selectSandbox(cmd, discoboxArg(args))
+			a, projectID, resolvedSandboxID, client, err := a.selectOptionalSandbox(cmd, args)
 			if err != nil {
 				return err
 			}

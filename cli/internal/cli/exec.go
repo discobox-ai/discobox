@@ -106,10 +106,13 @@ so, and one more quits exec and leaves the command where it is.`,
 	return cmd
 }
 
-// targetCommandLine names a target, empty for default selection, and its command.
+// targetCommandLine names a target and its command. targeted is whether the
+// line gave one at all: a target given blank is still given, and names
+// nothing, where none given is default selection.
 type targetCommandLine struct {
-	target  string
-	command []string
+	target   string
+	targeted bool
+	command  []string
 	// dashed is whether the line had its --, which is what a hint about where
 	// a command goes needs to know.
 	dashed bool
@@ -131,7 +134,7 @@ func splitTargetCommand(cmd *cobra.Command, args []string) (targetCommandLine, e
 		line.command, line.dashed = args[1:], true
 		return line, nil
 	}
-	line.target, line.command = args[0], args[1:]
+	line.target, line.targeted, line.command = args[0], true, args[1:]
 	if cmd.Flags().ArgsLenAtDash() == 1 {
 		line.dashed = true
 	} else if len(line.command) > 0 && line.command[0] == "--" {
@@ -149,8 +152,12 @@ func (a *App) selectDiscoboxCommand(cmd *cobra.Command, args []string) (app *App
 	if err != nil {
 		return nil, "", "", nil, nil, err
 	}
-	app, projectID, sandboxID, client, err = a.selectSandbox(cmd, line.target)
-	if err != nil && line.target != "" && !line.dashed {
+	if line.targeted {
+		app, projectID, sandboxID, client, err = a.selectSandbox(cmd, line.target)
+	} else {
+		app, projectID, sandboxID, client, err = a.pickSandbox(cmd)
+	}
+	if err != nil && strings.TrimSpace(line.target) != "" && !line.dashed {
 		return nil, "", "", nil, nil, fmt.Errorf("%w\na command goes after --: %s -- %s", err, cmd.CommandPath(), line.target)
 	}
 	return app, projectID, sandboxID, client, line.command, err

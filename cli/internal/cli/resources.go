@@ -128,7 +128,7 @@ There is no cache figure here. The cache is one tree shared by every discobox
 in the pool, so it is accounted once against the pool; see
 ` + "`discobox admin pool resources`" + `.`,
 		Example:           `  discobox admin box resources sbx_01hq`,
-		Args:              requiredDiscobox(cobra.ExactArgs(1)),
+		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			a, projectID, sandboxID, client, err := a.selectSandbox(cmd, args[0])
