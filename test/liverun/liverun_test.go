@@ -263,7 +263,7 @@ func liveRun(t *testing.T, setup func(stub string)) run {
 	cmd := exec.CommandContext(t.Context(), "bash", args...) //nolint:gosec // G204: the repository's own script, with the test's own arguments
 	cmd.Env = append(os.Environ(),
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"STUB="+stub, "BOXD_API_KEY="+key, "ARCHIL_API_KEY=fixture-archil-key", "DISCOBOX=", "DISCO_VM=")
+		"STUB="+stub, "BOXD_API_KEY="+key, "ARCHIL_API_KEY=fixture-archil-key", "DAYTONA_API_KEY=fixture-daytona-key", "DISCOBOX=", "DISCO_VM=")
 	out, err := cmd.CombinedOutput()
 	r := run{stub: stub, out: string(out)}
 	if exitErr := (*exec.ExitError)(nil); errors.As(err, &exitErr) {
@@ -554,6 +554,74 @@ func TestLiveRunRejectsUnrestrictedHarnessCredential(t *testing.T) {
 	})
 	if r.exit == 0 || !strings.Contains(r.report, "no bound Anthropic credential limited to the harness's hosts") {
 		t.Fatalf("run did not reject an unrestricted credential:\n%s", r.report)
+	}
+}
+
+// With --harness-check no, a run with no harness credential reads no
+// binding and asks the harness nothing: those steps are SKIP, the rest run,
+// on-demand egress included, and the run passes.
+func TestLiveRunWithoutHarnessCheck(t *testing.T) {
+	r := liveRun(t, func(stub string) {
+		write(t, filepath.Join(stub, "args"), "--harness-check no", 0o644)
+		write(t, filepath.Join(stub, "harness-binding"), `{"boundSecrets":[]}`+"\n", 0o644)
+	})
+	if r.exit != 0 {
+		t.Fatalf("exit %d, want 0:\n%s\n%s", r.exit, r.report, r.out)
+	}
+	for _, step := range []string{"preflight-harness-credential", "harness", "on-demand-harness"} {
+		if !strings.Contains(r.report, "| SKIP | "+step+" |") {
+			t.Errorf("report has no SKIP %s row:\n%s", step, r.report)
+		}
+	}
+	for _, step := range []string{"on-demand-egress", "egress-allowed", "sentinels", "snapshot-start", "left-provider-scope"} {
+		if !strings.Contains(r.report, "| PASS | "+step+" |") {
+			t.Errorf("report has no passing %s row:\n%s", step, r.report)
+		}
+	}
+	if strings.Contains(r.report, "| PASS | harness |") || strings.Contains(r.report, "| PASS | on-demand-harness |") {
+		t.Fatalf("a harness that was not asked passed:\n%s", r.report)
+	}
+	if !strings.Contains(r.report, "- Harness check: no") || !strings.Contains(r.report, "Every check that ran passed, and nothing is left.") {
+		t.Fatalf("report does not say what was not run:\n%s", r.report)
+	}
+	for _, call := range []string{"secret bound", "claude -p"} {
+		if i := indexOf(r.calls, call); i >= 0 {
+			t.Fatalf("%q was called with --harness-check no: %s", call, r.calls[i])
+		}
+	}
+}
+
+func TestLiveRunRefusesUnknownHarnessCheck(t *testing.T) {
+	r := liveRun(t, func(stub string) {
+		write(t, filepath.Join(stub, "args"), "--harness-check maybe", 0o644)
+	})
+	if r.exit != 2 || !strings.Contains(r.out, "--harness-check takes yes or no") {
+		t.Fatalf("expected --harness-check maybe to be refused, exit %d:\n%s", r.exit, r.out)
+	}
+}
+
+// A daytona run makes its provider on the daytona type in its region, and
+// does not pass a region placement a Daytona listing cannot show.
+func TestLiveRunDaytona(t *testing.T) {
+	r := liveRun(t, func(stub string) {
+		write(t, filepath.Join(stub, "args"), "--driver daytona", 0o644)
+	})
+	if r.exit != 0 {
+		t.Fatalf("exit %d, want 0:\n%s\n%s", r.exit, r.report, r.out)
+	}
+	assertCall(t, r, "admin provider create --type daytona")
+	config, err := os.ReadFile(filepath.Join(r.stub, "provider.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(config), `"region": "us-east"`) || !strings.Contains(string(config), "fixture-daytona-key") {
+		t.Fatalf("provider config %s does not carry the key and region us-east", config)
+	}
+	if !strings.Contains(r.report, "| SKIP | region |") {
+		t.Fatalf("daytona run does not skip the region placement:\n%s", r.report)
+	}
+	if strings.Contains(r.report, "closed-proxy") || strings.Contains(r.report, "pool-credential") {
+		t.Fatalf("daytona run made a boxd-only check:\n%s", r.report)
 	}
 }
 

@@ -91,6 +91,10 @@ them). Everything below that depends on #1006 waits for those too.
   - **Q1.** B6 ran the initial live validation once. R5 uses dedicated test
     keys in fresh, pinned validation boxes for interval and release checks.
     See [the live validation decision](../adr/26-11-18-174-live-provider-checks-run-on-an-interval-and-at-release-in-a-box-the-manager-launches-with-test-keys.md).
+    Changed by the owner on Dec 8, 2026: interval checks are a daily GitHub
+    Actions workflow with the keys as repository secrets
+    ([26-12-08-246](../adr/26-12-08-246-interval-live-provider-runs-are-a-daily-github-actions-workflow-with-keys-as-repository-secrets.md));
+    release checks stay as above.
   - **Q2.** `deliverProviderKey` is dropped, and the key goes through the
     pool proxy's body swap (#1012). Issued boxd keys are no longer the path,
     and the previous B10 is gone.
@@ -162,8 +166,10 @@ and **the manager holds them** in its credential store, never in its agent's
 context. The manager is itself an agent that reads issue comments, worker
 reports and reviews, which anyone can write.
 
-For repeat runs under R5, the manager binds a dedicated provider test key
-and a dedicated harness test key to a fresh validation box. The box runs a
+For release runs under R5, the manager binds a dedicated provider test key
+and a dedicated harness test key to a fresh validation box. Interval runs
+are the daily Live providers workflow instead, with the keys as repository
+secrets (ADR 26-12-08-246). The box runs a
 reviewed commit from `main` or a release tag, and the validation agent drives
 the checked-in procedure. Raw bindings are limited to the hosts that need
 each key. The box can build the pinned revision and report to GitHub with

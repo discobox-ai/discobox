@@ -14,14 +14,15 @@
 #
 # Usage: scripts/live-run.sh --driver DRIVER [flags] [discobox flags...]
 #
-#   --driver DRIVER     boxd or archil (required)
+#   --driver DRIVER     boxd, archil or daytona (required)
 #   --egress-narrowed yes|no
 #                       whether this box's egress was narrowed to the plan's
 #                       hosts before the key came in; the report says which
 #                       (required, except on a dry run)
 #   --region REGION    the region to exercise: on boxd fra or nyc (default:
 #                       fra), on archil aws-us-east-1, aws-us-west-2 or
-#                       aws-eu-west-1 (default: aws-us-east-1)
+#                       aws-eu-west-1 (default: aws-us-east-1), on daytona
+#                       any Daytona region (default: us-east)
 #   --harness SLUG      the harness the discobox runs (default: claude-code;
 #                       a fresh server's project has no default harness)
 #   --allow HOST        the one host the discobox's own egress allows, which
@@ -34,6 +35,10 @@
 #                       take (default: 20m)
 #   --harness-timeout DUR
 #                       how long the harness may take to answer (default: 15m)
+#   --harness-check yes|no
+#                       whether the run checks the harness's credential
+#                       binding and asks the harness a prompt (default: yes);
+#                       with no, both are SKIP rows, which do not fail the run
 #   --egress-timeout DUR
 #                       how long the discobox's narrowed egress may take to
 #                       reach its proxy before it is judged (default: 5m)
@@ -51,11 +56,15 @@
 #   go tool task live-run DRIVER=boxd -- --egress-narrowed yes
 #   go tool task live-run DRIVER=boxd DRY_RUN=1
 #
-# Scheduled and release validation runs use a fresh box on a reviewed,
-# pinned commit. The manager binds dedicated test keys to their own hosts.
+# Scheduled runs are the daily Live providers workflow
+# (.github/workflows/live-providers.yml, scripts/live-run-ci.sh), which runs
+# main's head with the keys from repository secrets (ADR 26-12-08-246).
+# Release validation runs use a fresh box on the release's commit, with the
+# keys the manager binds to their own hosts (ADR 26-11-18-174).
 # The provider key is supplied in the variable disco-vm reads for the
-# driver (BOXD_API_KEY or ARCHIL_API_KEY). Prepare the harness credential
-# as a project secret on the run's server before calling this script.
+# driver (BOXD_API_KEY, ARCHIL_API_KEY or DAYTONA_API_KEY). Prepare the
+# harness credential as a project secret on the run's server before calling
+# this script, or pass --harness-check no.
 #
 # Pass the box's own server with --server unix:///path/to/socket or set
 # DISCOBOX_SERVER to that socket URL. The script requires a Unix socket. The provider config is read from a private
@@ -86,6 +95,7 @@ allow_host=example.com
 unlisted_host=example.net
 pool_timeout=20m
 harness_timeout=15m
+harness_check=yes
 egress_timeout=5m
 attach_for=10s
 on_demand=yes
@@ -115,6 +125,8 @@ while [ "$#" -gt 0 ]; do
 	--pool-timeout=*) pool_timeout=${1#*=}; shift ;;
 	--harness-timeout) need "$@"; harness_timeout=$2; shift 2 ;;
 	--harness-timeout=*) harness_timeout=${1#*=}; shift ;;
+	--harness-check) need "$@"; harness_check=$2; shift 2 ;;
+	--harness-check=*) harness_check=${1#*=}; shift ;;
 	--egress-timeout) need "$@"; egress_timeout=$2; shift 2 ;;
 	--egress-timeout=*) egress_timeout=${1#*=}; shift ;;
 	--on-demand) need "$@"; on_demand=$2; shift 2 ;;
@@ -130,8 +142,8 @@ while [ "$#" -gt 0 ]; do
 done
 
 # The variable is disco-vm's own name for the driver's key, so the binding
-# serves the provider's config and disco-vm's listing alike. Both drivers
-# require a region, in the provider's config and in disco-vm's environment.
+# serves the provider's config and disco-vm's listing alike. Every driver
+# requires a region, in the provider's config and in disco-vm's environment.
 case $driver in
 boxd)
 	key_var=BOXD_API_KEY
@@ -152,8 +164,15 @@ archil)
 	aws-us-east-1|aws-us-west-2|aws-eu-west-1) ;;
 	*) echo "--region takes aws-us-east-1, aws-us-west-2 or aws-eu-west-1 on archil" >&2; exit 2 ;;
 	esac ;;
-'') echo "--driver is required: boxd or archil" >&2; exit 2 ;;
-*) echo "--driver $driver: the live run takes boxd or archil" >&2; exit 2 ;;
+daytona)
+	key_var=DAYTONA_API_KEY
+	region=${region:-us-east}
+	# A Daytona project's sandboxes are listed in every region (disco-vm
+	# pkg/machine/daytona/config.go), so a listing names no region and no
+	# other region is read.
+	other_region= ;;
+'') echo "--driver is required: boxd, archil or daytona" >&2; exit 2 ;;
+*) echo "--driver $driver: the live run takes boxd, archil or daytona" >&2; exit 2 ;;
 esac
 case $narrowed in
 yes|no) ;;
@@ -161,6 +180,7 @@ yes|no) ;;
 *) echo "--egress-narrowed takes yes or no" >&2; exit 2 ;;
 esac
 case $on_demand in yes|no) ;; *) echo "--on-demand takes yes or no" >&2; exit 2 ;; esac
+case $harness_check in yes|no) ;; *) echo "--harness-check takes yes or no" >&2; exit 2 ;; esac
 case $allow_host in "$unlisted_host") echo "--allow and --unlisted name the same host" >&2; exit 2 ;; esac
 
 # seconds turns 90s, 20m or 1h into seconds.
@@ -240,6 +260,9 @@ fail() { record FAIL "$1" "$2"; }
 # check is an answer the script cannot judge, or a probe that could not be
 # made, which a person reads in the evidence. It does not pass.
 check() { record CHECK "$1" "$2"; }
+# skip is a step the run was told not to make, or cannot make on this driver.
+# Nothing was observed, so it does not pass, and it does not fail the run.
+skip() { record SKIP "$1" "$2"; }
 note() { printf '      %s\n' "$(clean "$*")" >&2; }
 # field JSON FILTER is FILTER's answer on JSON, or nothing when JSON is not.
 field() { printf '%s' "$1" | jq -r "$2" 2>/dev/null || true; }
@@ -282,7 +305,7 @@ dcout() {
 }
 # dvm STATUS CANNED SCOPE ... calls disco-vm in a scope of the driver: the
 # pool's (its sandboxes' machines) or the provider's (the pool's machine).
-dvm() { local status=$1 canned=$2 scope=$3; shift 3; BOXD_REGION=$region ARCHIL_REGION=$region ext "$status" "$canned" "$discovm" --driver "$driver" --pool "$scope" "$@"; }
+dvm() { local status=$1 canned=$2 scope=$3; shift 3; BOXD_REGION=$region ARCHIL_REGION=$region DAYTONA_REGION=$region ext "$status" "$canned" "$discovm" --driver "$driver" --pool "$scope" "$@"; }
 # pause SECONDS waits between polls; a dry run does not.
 pause() { [ "$dry" = 1 ] || sleep "$1"; }
 
@@ -508,12 +531,14 @@ finish() {
 	trap - EXIT INT TERM
 	cleanup
 	failed=$(awk -F'\t' '$1 == "FAIL" || $1 == "CHECK"' "$results" | wc -l | tr -d ' ')
+	skipped=$(awk -F'\t' '$1 == "SKIP"' "$results" | wc -l | tr -d ' ')
 	{
 		echo "# Live run: $driver"
 		echo
 		if [ "$dry" = 1 ]; then echo "**Dry run**: nothing was called; every answer is a stand-in."; echo; fi
 		echo "- Revision: $revision"
 		echo "- This box's egress narrowed before the key came in: $narrowed"
+		echo "- Harness check: $harness_check"
 		echo "- Started: $started; ended: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 		echo "- Provider: \`${provider_id:-none}\`, pool: \`${pool_id:-none}\`, discobox: \`${box_id:-none}\` (named \`$name\`)"
 		if [ "$on_demand" = yes ]; then
@@ -528,6 +553,8 @@ finish() {
 		echo
 		if [ "$failed" = 0 ] && [ "$code" = 0 ] && [ "$dry" = 1 ]; then
 			echo "**The dry run went through every step**; nothing was observed."
+		elif [ "$failed" = 0 ] && [ "$code" = 0 ] && [ "$skipped" != 0 ]; then
+			echo "**Every check that ran passed, and nothing is left.** $skipped step(s) were not run (SKIP)."
 		elif [ "$failed" = 0 ] && [ "$code" = 0 ]; then
 			echo "**Every check passed, and nothing is left.**"
 		else
@@ -587,7 +614,9 @@ if [ -n "$harness" ]; then
 		exit 1
 	fi
 fi
-if [ "$harness" = claude-code ]; then
+if [ "$harness" = claude-code ] && [ "$harness_check" = no ]; then
+	skip preflight-harness-credential "--harness-check no: the run's server's Claude Code credential binding was not checked"
+elif [ "$harness" = claude-code ]; then
 	if ! dcout out 0 '{"boundSecrets":[{"use":true,"envVar":"ANTHROPIC_API_KEY","routes":[[{"hosts":["api.anthropic.com"]}]]}]}' -o json secret bound --harness "$harness" ||
 		! printf '%s' "$out" | jq -e '
 		[.boundSecrets[]? | select(.use and (.notApplied == null) and (.envVar == "ANTHROPIC_API_KEY" or .envVar == "CLAUDE_CODE_OAUTH_TOKEN"))]
@@ -623,6 +652,10 @@ harness_answered=
 ask_harness() {
 	local step=$1 id=$2 asked=$SECONDS rc=0 answer
 	harness_answered=
+	if [ "$harness_check" = no ]; then
+		skip "$step" "--harness-check no: the harness was not asked"
+		return
+	fi
 	if [ "$harness" = claude-code ]; then
 		answer=$(ext 0 "$want" timeout -k 5s "$harness_timeout" "$discobox" ${dc_flags[@]+"${dc_flags[@]}"} exec "$id" -- claude -p "$prompt" </dev/null 2>"$work/$step.err") || rc=$?
 		if [ "$rc" = 0 ] && printf '%s\n' "$answer" | grep -Fxq "$want"; then
@@ -822,9 +855,13 @@ on_demand_step() {
 
 	ask_harness on-demand-harness "$od_box_id"
 	# A harness that did not answer is failed already, and the egress after it
-	# would time nothing it could be measured against.
-	if [ -z "$harness_answered" ]; then return 0; fi
-	od_timings="$od_timings, harness answered $((SECONDS - requested))s"
+	# would time nothing it could be measured against. One that was not asked
+	# (--harness-check no) leaves the egress to be timed from the provisioning.
+	if [ -n "$harness_answered" ]; then
+		od_timings="$od_timings, harness answered $((SECONDS - requested))s"
+	elif [ "$harness_check" = yes ]; then
+		return 0
+	fi
 
 	# Its egress, open, goes through the pool's proxy: the allowed host, asked
 	# for and judged as the warm discobox's is (allowed_proxy). It is asked
@@ -1308,6 +1345,8 @@ dry-id $machine - linux running now" "$machine_scope" ls -a); then
 		fail region "could not list the sandbox scope in $region"
 	elif ! names "$listed" | grep -Fxq "$machine"; then
 		fail region "$machine was not listed in $region"
+	elif [ "$driver" = daytona ]; then
+		skip region "$machine is listed, but a Daytona listing covers every region, so where it was made was not read"
 	elif [ -z "$other_region" ]; then
 		pass region "$machine is listed in $region; no other region is read, since the $driver key reaches its own region alone"
 	elif ! listed=$(region=$other_region dvm 0 'ID NAME FROM OS STATE CREATED' "$machine_scope" ls -a); then
