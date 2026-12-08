@@ -932,6 +932,11 @@ steps:
 	if last := b.tools[len(b.tools)-1]; !strings.Contains(last, "try-restart") {
 		t.Errorf("the restart was not last: %v", b.tools)
 	}
+	// A file step may have placed a unit's own file, which a restart reads
+	// only once systemd is reloaded.
+	if before := b.tools[len(b.tools)-2]; !strings.HasSuffix(before, " daemon-reload") {
+		t.Errorf("systemd was not reloaded before the restart: %v", b.tools)
+	}
 	// Applied already: nothing is restarted again.
 	b.mustApply()
 	if slices.ContainsFunc(b.tools, func(tool string) bool { return strings.Contains(tool, "try-restart") }) {
