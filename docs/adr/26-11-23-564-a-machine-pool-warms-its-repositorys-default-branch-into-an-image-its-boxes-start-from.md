@@ -4,7 +4,7 @@
 - **Date**: 2026-11-23
 - **Builds on**:
   [26-11-03-986](26-11-03-986-a-machine-pool-snapshots-a-plan-by-committing-a-vm-it-provisioned-and-shut-down.md),
-  whose imaging exec, done record, fixed names, sweep and fallback this reuses
+  whose imaging exec, done record, sweep and fallback this reuses
   for a second, source-aware layer;
   [26-11-17-316](26-11-17-316-a-pool-reports-its-snapshots-and-each-box-what-it-started-from.md),
   whose report and `startedFrom` this extends.
@@ -90,6 +90,24 @@ Only the box's primary source is warmed, and only when it is delivered
 through the pool's Git cache (a remote the cache is keyed by). A box with no
 source, or a directory source with no remote, has nothing to warm from.
 
+Before selecting or building a warm image, read the source declarations at
+the exact candidate default-branch tip with `pkg/sandboxconfig.ReadSettings`
+and a pool-owned reader for Git cache blobs. This parses declarations. The
+client still resolves their checkout paths and refs. A non-empty `sources` key, legacy source declarations, or an
+unreadable or invalid declaration makes the repository ineligible for
+warming until declared dependencies are supported. Creates keep using the
+normal plan snapshot path. Source declarations are resolved by the client at
+create time, and a background build has neither the client's local
+checkouts nor its remote credentials.
+
+Only project-member creates can request or use a warm image, and only when
+their authorized source delivery covers the warmed commit. A matching remote
+and account do not confer access. Sandbox-principal creates keep their
+per-caller source isolation under ADR 26-10-23-948 §6 and always use the
+normal plan snapshot path. Background refreshes build only from the trusted
+default ref (§3) for a previously used key and confer no access to the
+resulting image.
+
 ### 3. The commit warmed is the cache's record of the remote's default branch
 
 The pool warms the commit its cache records for the remote's default
@@ -127,20 +145,22 @@ That is the price of a home that is the person's own.
 
 ### 5. A warm image is a committed VM, published by a done record
 
-A warm image reuses ADR 26-11-03-986 §4's discipline, with one change: its
-name is per commit as well as per key, so a stale image keeps serving while
-its successor builds.
+A warm image reuses ADR 26-11-03-986 §4's discipline with a distinct name for
+each build, so the current image keeps serving during a refresh of the same
+commit as well as a rebuild at a new commit.
 
-- **The name** is `warm-<24 hex digits>`: the first 24 hex digits of the
-  digest of the warm key and the commit. One name per (key, commit) keeps
-  recovery as "build again". A key's successive commits never collide.
+- **The name** is `warm-<UTC build start YYYYMMDDtHHMMSSZ>-<24 hex digits>`.
+  The digest suffix includes the warm key, commit and a unique build ID.
+  The timestamp shows the image's approximate age if its JSON record is
+  lost. It is for inspection. The done record still controls selection,
+  expiry and the orphan sweep.
 - **The done record** is `warm-records/<warm key>.json` in the pool's tree,
   written by a synced rename. It names the published VM, its instance ID,
   its commit, `built`, `lastUsed` and the plan, remote, target and account
   it was built for. A create uses the VM only if the record exists and the
   VM of that name has that ID.
 - **A build** of (key, commit) runs:
-  1. destroy any VM of the build's name and confirm it is gone;
+  1. allocate the new build's name and reserve it against the orphan sweep;
   2. create it `From` the plan's published snapshot (§7), isolated and fenced
      as a snapshot build is, and start it;
   3. place the agent and run the imaging exec with a warm section (§7);
@@ -150,8 +170,9 @@ its successor builds.
      already moved, then the VM; a VM a create holds, or hcs's `ErrInUse`, is
      left for the sweep).
 
-  A failure stops at its step and destroys the build's VM. The old record,
-  and the image it names, stand.
+  Before publication, a failure destroys the build's VM and leaves the old
+  record and image in place. After publication, a failure dropping the old
+  VM leaves the replacement published. The sweep retries the old VM.
 - **The sweep** (ADR 26-11-03-986 §5's, on the same pass) destroys every
   `warm-` VM that no record names and no build under way holds. The orphan
   reaper keeps to `sbx-`, the snapshot sweep to `snap-`, this to `warm-`.
@@ -160,18 +181,19 @@ its successor builds.
 
 ### 6. A warm image is used while it is young enough, and rebuilt behind the create that finds it stale
 
-At create, with a primary source the pool can warm (§2), the pool reads its
-cache's default-branch tip and looks up the warm key's record:
+At create, apply §2 to the candidate default-branch tip before selecting or
+scheduling a warm image. If the repository is ineligible, use the normal
+plan snapshot path and skip warming. Otherwise apply the first matching row:
 
 | What the record says | The box is made `From` | And the pool |
 | --- | --- | --- |
-| No record | the plan's snapshot, or the base | asks for a warm build, if the tip holds `.discobox/warm` |
-| Built at the tip | the warm image | nothing |
-| Built at another commit, under `warmRefreshAfter` (1 h) old | the warm image | nothing yet |
-| Built at another commit, `warmRefreshAfter` old or more | the warm image | asks for a rebuild at the tip |
-| Any commit, `warmMaxAge` (24 h) old or more | the warm image, if under `warmExpireAfter` (7 d) | asks for a rebuild at the tip |
-| `warmExpireAfter` old or more | the plan's snapshot, or the base | asks for a rebuild at the tip |
 | The tip holds no `.discobox/warm` | the plan's snapshot, or the base | drops the warm image |
+| No record | the plan's snapshot, or the base | asks for a warm build |
+| `warmExpireAfter` (7 d) old or more | the plan's snapshot, or the base | asks for a rebuild at the tip |
+| The caller's delivery does not cover the recorded commit | the plan's snapshot, or the base | applies the age thresholds below to decide whether to rebuild |
+| Any commit, `warmMaxAge` (24 h) old or more | the warm image | asks for a rebuild at the tip |
+| Built at another commit, `warmRefreshAfter` (1 h) old or more | the warm image | asks for a rebuild at the tip |
+| Otherwise | the warm image | nothing yet |
 
 A box made from a stale warm image is not wrong. It clones its own source at
 the commit it asked for, as any box does (`pool-agent/DESIGN.md`, Sources).
@@ -187,8 +209,10 @@ pool's and are not configured per project.
 
 The same periodic pass that sweeps (§5) also asks for a rebuild of any warm
 image used within `warmRefreshAfter` whose record is stale by the table
-above. The first create after a merge then finds the image current, without
-waiting on a create to notice. A warm image nobody has used recently is
+above, after checking the candidate tip for the script and source declarations
+as on create. The pool can refresh once a member delivery or anonymous pull
+updates the cached tip. A later create can use the replacement once it is
+published and the caller is authorized for its commit. A warm image nobody has used recently is
 never rebuilt on a timer. It ages out by reclaim.
 
 Builds follow the snapshot's limits: one at a time per pool (they share the
@@ -210,8 +234,11 @@ section:
 - the account to create and run as (name, uid, gid, home);
 - the source: its target, the commit, and an origin at
   `git.discobox.internal` with a token for the build's identity alone,
-  `origin:fetch`, for a namespace the pool pins at the commit for this
-  build (`refs/namespaces/<build ID>-warm`) and removes after it;
+  with short-lived `origin:fetch` authorization bound to the exact namespace
+  the pool pins at the commit (`refs/namespaces/<build ID>-warm`). The pool
+  revokes the authorization and drops the pin after the clone, before the
+  script runs, and also on any earlier failure. The hard expiry covers an
+  interrupted build without relying on guest cleanup;
 - nothing else: no secret, gateway, sentinel or credentials endpoint, as for
   a snapshot build. `Validate` keeps refusing every one of them, and accepts
   this one source.
@@ -285,8 +312,8 @@ control plane still decides nothing from either (26-11-17-316 §6).
   work.
 - **A fixed name per key, as a snapshot has.** A rebuild would destroy the
   published image first (ADR 26-11-03-986 §4 step 2), leaving every create
-  during the build to start cold. A name per (key, commit) keeps recovery
-  deterministic and the old image serving.
+  during the build to start cold. A name per build keeps the old image
+  serving even during a same-commit refresh.
 - **Build from the base and provision the plan in the warm build.** It
   repeats minutes of provisioning on every refresh, and makes a second path
   to a provisioned box that could disagree with the snapshot's.
