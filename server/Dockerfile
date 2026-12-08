@@ -143,13 +143,18 @@ COPY termpane ./termpane
 RUN --mount=type=cache,target=/go/pkg/mod,sharing=locked \
     --mount=type=cache,target=/root/.cache/go-build,sharing=locked \
     RELEASE_TAG=$DISCOBOX_VERSION go tool task release:server TARGET_OS=$TARGETOS TARGET_ARCH=$TARGETARCH REGISTRY=$DISCOBOX_REGISTRY \
-    && cp build/release/bin/discobox-server-$TARGETOS-$TARGETARCH /out-server
+    && cp build/release/bin/discobox-server-$TARGETOS-$TARGETARCH /out-server \
+    && cp /etc/ssl/certs/ca-certificates.crt /out-ca-certificates.crt
 
 FROM ${UBUNTU_IMAGE} AS runtime
 # No apt here. The server needs only glibc, which the base image has, and CA
 # certificates, whose bundle is the same file on every architecture and is
-# copied from the builder. The health check is the server's own.
-COPY --from=go /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+# copied from the builder. The health check is the server's own; it passes
+# while the server upgrades its pools, which can outlast the start period.
+# The bundle comes out of the build step beside the binary, not from the go
+# stage directly: on Docker's own BuildKit (the docker driver) a COPY from the
+# cached --platform=$BUILDPLATFORM go stage fails its checksum with "not found".
+COPY --from=build /out-ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 RUN groupadd --gid 10001 discobox \
     && useradd --uid 10001 --gid 10001 --home-dir /home/discobox --create-home discobox \
     && mkdir -p /var/lib/discobox /var/cache/discobox /run/discobox \
