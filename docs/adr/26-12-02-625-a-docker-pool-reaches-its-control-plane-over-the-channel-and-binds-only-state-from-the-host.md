@@ -1,7 +1,8 @@
 # 26-12-02-625 — A Docker pool reaches its control plane over the channel, and binds only state from the host
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-02
+  Accepted by the owner by merging #1938, 2026-12-08
 - **Issue**: [#1544](https://github.com/discobox-ai/discobox/issues/1544)
 - **Amends**: [26-10-30-875](26-10-30-875-a-remote-pool-reaches-its-control-plane-over-a-channel-the-server-opens.md)
   §3's "a local Docker pool over the server's mounted socket" and §4's "Local
