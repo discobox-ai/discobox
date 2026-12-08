@@ -74,8 +74,8 @@ features after an earlier one's, and what blocks is each feature's own
 `async`. A step that lays a binary the build made links it from the tree
 rather than copying it, so a new agent is a new file and no step applied
 again. A box with no trees has no features: `provision.json` lists none, and
-its tools are its image's. Opt-outs are the bootstrap's `features`
-(`sandbox.json`), which the client read from the repository's
+its tools are its image's. What is turned off, or on, is the bootstrap's
+`features` (`sandbox.json`), which the client read from the repository's
 `.discobox/settings.json`.
 
 Core's steps never lay the agent's own units: they boot a box before any
@@ -101,7 +101,9 @@ flowchart TD
   requires, is refused when turned off, naming both — unless its `adopt`
   check passes.
   Core (`provisionspec.Core`) is never off: the server refuses it in a
-  create's `features`, and a run refuses it outright.
+  create's `features`, and a run refuses it outright. A feature whose
+  `provision.yaml` says `optIn` (only an `async` one with `snapshot: false`
+  may) is off unless the box's `features` turn it on (`BootPlan`).
 - **Adopted.** `adopt` is checked by the agent, not a script: each command on
   `SystemPath`, run by every user, never in a home directory, never the
   agent's own personality or a placeholder; the version floor; the writable

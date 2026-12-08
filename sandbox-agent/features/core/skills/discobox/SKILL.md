@@ -84,9 +84,10 @@ jq '.features | map_values({state, how, step, progress, log, reason, error})' /r
   failed again.
 - A command of a feature still installing is a placeholder: run it and it says
   so on stderr, waits, then runs the real one. You need not wait first.
-- **`off` was the project's choice**, in its `.discobox/settings.json`
-  `features`. Do not install that tool by hand to get around it; say it is
-  off, and let the user turn it on.
+- **`off` is not yours to change.** Either the project turned it off in its
+  `.discobox/settings.json` `features`, or it is one that stays off until
+  that file turns it on; the feature's reason says which. Do not install that
+  tool by hand to get around it; say it is off, and let the user turn it on.
 - A tool the file does not list came with the box's image, and is there.
 
 ## What you cannot reach

@@ -51,6 +51,10 @@ type Spec struct {
 	// that one says. The platform's optional features are async; a harness's
 	// are not.
 	Async bool `yaml:"async,omitempty"`
+	// OptIn leaves the feature off unless the box's settings turn it on, so
+	// only an async feature may say it. A snapshot is shared by boxes that
+	// did and did not turn it on, so it also says `snapshot: false`.
+	OptIn bool `yaml:"optIn,omitempty"`
 	// Adopt is what makes a copy the box already has usable, so the feature
 	// adopts it instead of installing its own (§4). Unset, the feature is
 	// always installed.
@@ -516,6 +520,12 @@ func Parse(data []byte) (Spec, error) {
 func (s Spec) Validate() error {
 	if s.APIVersion != APIVersion {
 		return fmt.Errorf("apiVersion %q is not %s", s.APIVersion, APIVersion)
+	}
+	if s.OptIn && !s.Async {
+		return errors.New("optIn: only an async feature can be left off")
+	}
+	if s.OptIn && (s.Snapshot == nil || *s.Snapshot) {
+		return errors.New("optIn: a feature that can be left off says snapshot: false")
 	}
 	for _, name := range s.Requires {
 		if !namePattern.MatchString(name) {

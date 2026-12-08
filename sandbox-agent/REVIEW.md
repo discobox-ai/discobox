@@ -59,6 +59,13 @@
   way out until the next boot. A drop-in restarts its own unit; a plain
   `file` step (`daemon.json`) has to say which units read it.
 
+- **A feature that `enabled: true` changes stays out of every snapshot.** A
+  snapshot is keyed by what a plan turns off, not by what it turns on, so a
+  create that asked for the feature and one that did not share one, and `off`
+  uninstalls nothing: the second box would run what the first asked for.
+  `optIn` is refused without `snapshot: false`; keep that, or put the names
+  turned on into `snapshotPlan.Key`.
+
 - **A step that must be each box's own says `snapshot: false`.** A snapshot
   is shared by every box of its plan (ADR 26-10-16-423 §8), so a step that
   writes something keyed to one machine — a host key, an ID, a generated

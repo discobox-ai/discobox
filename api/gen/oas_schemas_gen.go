@@ -26642,8 +26642,9 @@ type SandboxCreateConfig struct {
 	// least once.
 	SkillsSources []SandboxSkillsSource `json:"skillsSources"`
 	// The repository's features by name, from its .discobox/settings.json. The sandbox provisions every
-	// feature but those whose enabled is false; a feature the harness requires cannot be turned off
-	// unless the box already has a usable one. Fixed at create.
+	// feature but those whose enabled is false, except that rex is provisioned only when named with
+	// enabled true; a feature the harness requires cannot be turned off unless the box already has a
+	// usable one. Fixed at create.
 	Features OptSandboxCreateConfigFeatures `json:"features"`
 	// The sandbox's first name, the one a listing shows it by, checked as a meta change's name is. It is
 	// recorded with the sandbox from its creation and seeds the meta file inside it before its harness
@@ -26896,8 +26897,9 @@ func (s *SandboxCreateConfigEnv) init() SandboxCreateConfigEnv {
 }
 
 // The repository's features by name, from its .discobox/settings.json. The sandbox provisions every
-// feature but those whose enabled is false; a feature the harness requires cannot be turned off
-// unless the box already has a usable one. Fixed at create.
+// feature but those whose enabled is false, except that rex is provisioned only when named with
+// enabled true; a feature the harness requires cannot be turned off unless the box already has a
+// usable one. Fixed at create.
 type SandboxCreateConfigFeatures map[string]SandboxFeature
 
 func (s *SandboxCreateConfigFeatures) init() SandboxCreateConfigFeatures {
