@@ -820,10 +820,12 @@ func recordRemote(ctx context.Context, path, namespace string) error {
 			fmt.Fprintf(&updates, "update %s %s\n", ref, object)
 		}
 	}
+	// Only a delivery that names the remote's HEAD moves the record of it.
+	// One that does not (a CLI from before it was delivered, a checkout with
+	// no origin/HEAD) says nothing about it, so what was recorded stands; a
+	// pull, which asks the remote itself, is what clears it.
 	if head != "" {
 		fmt.Fprintf(&updates, "update %s %s\n", remoteHead, head)
-	} else if len(heads) > 0 {
-		fmt.Fprintf(&updates, "delete %s\n", remoteHead)
 	}
 	if updates.Len() == 0 {
 		return nil
