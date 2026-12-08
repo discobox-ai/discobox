@@ -6,9 +6,12 @@ candidate save and default reset, and sandbox-requested adoption with person
 approval/denial and release. Missing prerequisites and failed cases fail the
 job; there are no opt-in gates or skipped cases. It needs a Docker daemon.
 
-With a box running, the runner also stops the control plane for a full pool
-heartbeat interval and starts it on the same database. It requires the pool to
-report fresh ready health within 120 seconds, after the server's own health
+With a box running, the runner also stops the control plane until the pool has
+failed a heartbeat, waiting up to 90 seconds: a beat with no control-plane
+channel fails only at its 15-second report timeout, so the first failed one
+comes up to about 45 seconds after the stop. It then starts the control plane
+on the same database. It requires the pool to report fresh ready health within
+120 seconds, after the server's own health
 has settled (ready, no pool still upgrading), whose wait it prints as its own
 `TIME` line, with the same agent invocation
 and terminal, and checks service and exec access. The following terminal flow
