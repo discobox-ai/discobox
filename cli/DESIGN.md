@@ -1262,6 +1262,10 @@ later of it and a power-down (`downSentence`), with no warning on the row.
 `discobox events` prints `why=pool-restart`. `wait` refused because the box
 is not running adds the restart to its refusal. The pool's `lastRestart`
 is `LAST RESTART` in `admin pool get` and a line on the console's pool card.
+A pool's `applyFailure`, its box keeping what it last provisioned because
+what moved did not apply (ADR 26-12-08-241), is `APPLY FAILING` there and
+`Apply failing` on the card, and the pool's message in `admin pool ls` when
+no error or wait comes first.
 
 Which *name* that is, is `nameMatch` (`internal/cli/shell.go`), and `rm` is the
 command that made the distinction necessary. The NAME column is
