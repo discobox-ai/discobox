@@ -12,7 +12,6 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
-	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -216,39 +215,11 @@ func (a *App) streamSnapshotBuildLogs(ctx context.Context, projectID, poolID, ke
 	defer resp.Body.Close()
 	// What the build's steps wrote is the build's: shown escaped, as its
 	// progress is.
-	_, err = io.Copy(&terminalSafeWriter{w: stdout}, resp.Body)
+	err = copyTerminalSafe(stdout, resp.Body)
 	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return fmt.Errorf("read the snapshot build's logs: %w", err)
 	}
 	return nil
-}
-
-// terminalSafeWriter writes what is written to it escaped for the terminal,
-// line breaks and tabs kept, as it comes: a download's progress redrawn on a
-// carriage return shows as it is written, and nothing is held but a rune cut
-// in two by a read.
-type terminalSafeWriter struct {
-	w       io.Writer
-	partial []byte
-}
-
-func (t *terminalSafeWriter) Write(p []byte) (int, error) {
-	data := append(t.partial, p...)
-	end := len(data)
-	// Hold back a rune still arriving, at most utf8.UTFMax-1 bytes of it.
-	for i := 1; i < utf8.UTFMax && i <= len(data); i++ {
-		if r := data[len(data)-i]; utf8.RuneStart(r) {
-			if !utf8.FullRune(data[len(data)-i:]) {
-				end = len(data) - i
-			}
-			break
-		}
-	}
-	t.partial = append([]byte(nil), data[end:]...)
-	if _, err := io.WriteString(t.w, terminalSafeMultiline(string(data[:end]))); err != nil {
-		return 0, err
-	}
-	return len(p), nil
 }
 
 // poolSnapshotBuild is one build as `admin box ls --snapshot-builds` lists

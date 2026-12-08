@@ -162,7 +162,7 @@ func TestSnapshotBuildProgressSaysWhatIsUnderWay(t *testing.T) {
 // arrives.
 func TestTerminalSafeWriterShowsTextAsItComes(t *testing.T) {
 	var out bytes.Buffer
-	w := &terminalSafeWriter{w: &out}
+	w := &terminalSafeWriter{dst: &out, keep: isLayoutRune}
 	_, _ = w.Write([]byte(" 10%\r 20%"))
 	if out.String() != ` 10%\r 20%` {
 		t.Fatalf("a redrawn line showed %q, want it at once", out.String())
