@@ -990,33 +990,42 @@ facts about a pool the caller never asked about.
 
 ## Control Plane Reachability
 
-A pool agent reaches the control plane over a URL it dials; on a remote
-provider with no `controlPlaneUrl` that URL is a socket the agent serves
-itself, over a channel the server opens to it (below). The transport comes
-from what the server is actually listening on, because HTTP is opt-in (see
+A pool agent reaches the control plane over a URL it dials; on a Docker or
+remote provider with no `controlPlaneUrl` that URL is a socket the agent serves
+itself, over a channel the server opens to it (below), so the server needs no
+address its pools can reach and no TCP port (HTTP is opt-in, see
 [server](../DESIGN.md#listen-endpoints)):
 
 | Backend | Agent reaches the control plane by |
 | --- | --- |
 | `libkrun` | VSOCK to the host CID |
 | `vz` | VSOCK to the host CID, accepted by the driver's own listener |
-| `wslc` | `unix://` socket served by the in-guest relay |
-| `docker`, local daemon | `unix://` the control plane's own socket, bind-mounted into the pool container at the same path (`Config.RelaySocketDir`) |
-| `docker`, remote daemon | the configured HTTP listener, rewritten to the container-resolvable host-gateway address |
+| `wslc` | `unix://` socket served by the in-guest relay, bound into the pool container from the guest (`Config.RelaySocketDir`) |
+| `docker` | `controlPlaneUrl` when one is configured; otherwise `unix://` the agent's own socket, over the [control-plane channel](#the-control-plane-channel) |
 | `vm` on a remote driver (boxd) | `controlPlaneUrl` when one is configured; otherwise `unix://` the agent's own socket, over the [control-plane channel](#the-control-plane-channel) |
 
-The Docker provider prefers the socket whenever its daemon is local, which is
-what lets a default install open no TCP port at all. A remote daemon cannot see
-that socket, so it needs an HTTP listener; when none is configured, provider
-instantiation fails with that as the message rather than producing a pool that
-starts and never registers.
+A Docker pool container binds from the host only its state trees, the Docker
+socket it drives, the `/dev/null` mask over `docker.socket` and the operator's
+`hostMounts`
+([ADR 26-12-02-625](../../docs/adr/26-12-02-625-a-docker-pool-reaches-its-control-plane-over-the-channel-and-binds-only-state-from-the-host.md)).
+A new bind of any other host path needs a reason of that kind; transport is
+never one.
+
+The Docker provider's channel is dialed on the same agent lease as every other
+call to the pool, the port its container publishes on `127.0.0.1`. That needs
+no address the pool can reach and nothing the server listens on, whatever the
+daemon, but it does need that port reachable from the server, as every
+server-to-agent call already does: a daemon on another machine, reached over
+`ssh://` or `tcp://`, runs pools the server cannot call either way.
 
 ### The Control-Plane Channel
 
 [ADR 26-10-30-875](../../docs/adr/26-10-30-875-a-remote-pool-reaches-its-control-plane-over-a-channel-the-server-opens.md):
-a remote provider whose `controlPlaneUrl` is empty is built with the server's
-carrier hub (`poolruntime.ControlPlaneStreams`), so the server needs no address
-its pools can reach.
+a Docker or remote provider whose `controlPlaneUrl` is empty is built with the
+server's carrier hub (`poolruntime.ControlPlaneStreams`), so the server needs no
+address its pools can reach. A local Docker daemon's pool is dialed on the
+agent port its container publishes on `127.0.0.1`, the same lease every other
+call uses.
 
 ```mermaid
 sequenceDiagram
@@ -1067,8 +1076,10 @@ sequenceDiagram
   ([auth](../internal/auth/DESIGN.md#authentication)).
 - **The bootstrap** says `controlPlaneChannel` and names the agent's socket
   (`poolagent.ControlPlaneChannelURL`) as its control-plane URL; providers
-  fill in their own URL only when the maker left it empty. Local providers
-  pass no hub and never use it.
+  fill in their own URL only when the maker left it empty. The VM backends
+  (`libkrun`, `vz`, `wslc`) pass no hub to `poolruntime.New` and hold no
+  channel; `vz` and `wslc` hand the hub to their drivers only for the
+  connections their guests dial inward.
 
 The pool end is [`pool-agent/cpchannel`](../../pool-agent/DESIGN.md#startup-flow).
 

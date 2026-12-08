@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/providers/dockerworker"
 	"github.com/discobox-ai/discobox/server/providers/poolruntime"
 )
@@ -37,78 +38,32 @@ func TestDefinitionIncludesWorkerConfig(t *testing.T) {
 	}
 }
 
-const (
-	testLocalDaemon  = "unix:///var/run/docker.sock"
-	testRemoteDaemon = "tcp://docker.example:2376"
-	testUnixListen   = "unix:///run/user/1000/discobox/server.sock"
-	testHTTPListen   = "http://0.0.0.0:9090"
-)
-
-func engineConfigFor(t *testing.T, cfg Config, listen []string, daemonHost string) dockerworker.Config {
+func engineConfigFor(t *testing.T, cfg Config) dockerworker.Config {
 	t.Helper()
-	engineCfg, err := engineConfig(cfg, listen, daemonHost, dockerworker.ServerDefaults{})
-	if err != nil {
-		t.Fatalf("engineConfig() error = %v", err)
-	}
-	return engineCfg
+	return engineConfig(cfg, dockerworker.ServerDefaults{})
 }
 
-// A local daemon reaches the control plane over the socket it is already
-// listening on, so no HTTP listener is needed for a Docker pool to register.
-func TestEngineConfigUsesControlPlaneSocketForLocalDaemon(t *testing.T) {
-	cfg := engineConfigFor(t, Config{}, []string{testUnixListen}, testLocalDaemon)
+// A pool with no controlPlaneUrl reaches its control plane over the channel
+// the server holds to it (ADR 26-12-02-625 §1): the engine is given no URL, so
+// the pool's bootstrap names the agent's own socket, and nothing from the host
+// is bound for the transport (§2). A bind of the server socket's directory is
+// what left a root-owned runtime directory behind after a WSL restart (#1544).
+func TestEngineConfigWithoutControlPlaneURLBindsNothingForTransport(t *testing.T) {
+	cfg := engineConfigFor(t, Config{})
 
-	if cfg.ControlPlaneURL != "unix:///run/user/1000/discobox/server.sock" {
-		t.Fatalf("control plane url = %q, want the control plane socket", cfg.ControlPlaneURL)
-	}
-	if cfg.RelaySocketDir != "/run/user/1000/discobox" {
-		t.Fatalf("relay socket dir = %q, want the socket's directory bound into the pool", cfg.RelaySocketDir)
-	}
-	if len(cfg.ExtraHosts) != 0 {
-		t.Fatalf("extra hosts = %#v, want none for a socket transport", cfg.ExtraHosts)
-	}
-}
-
-// The socket is preferred even when HTTP is also listening: it is the direct
-// path and needs no gateway alias.
-func TestEngineConfigPrefersSocketOverHTTPForLocalDaemon(t *testing.T) {
-	cfg := engineConfigFor(t, Config{}, []string{testUnixListen, testHTTPListen}, testLocalDaemon)
-
-	if !strings.HasPrefix(cfg.ControlPlaneURL, "unix://") {
-		t.Fatalf("control plane url = %q, want the socket transport", cfg.ControlPlaneURL)
-	}
-}
-
-// A remote daemon cannot see the socket, so it takes the HTTP listener, mapped
-// to the address a container resolves.
-func TestEngineConfigUsesHTTPListenerForRemoteDaemon(t *testing.T) {
-	cfg := engineConfigFor(t, Config{}, []string{testUnixListen, testHTTPListen}, testRemoteDaemon)
-
-	if cfg.ControlPlaneURL != "http://host.docker.internal:9090" {
-		t.Fatalf("control plane url = %q", cfg.ControlPlaneURL)
+	if cfg.ControlPlaneURL != "" {
+		t.Fatalf("control plane url = %q, want none: the pool is reached over the channel", cfg.ControlPlaneURL)
 	}
 	if cfg.RelaySocketDir != "" {
-		t.Fatalf("relay socket dir = %q, want none for an HTTP transport", cfg.RelaySocketDir)
+		t.Fatalf("relay socket dir = %q, want no host directory bound for the control plane", cfg.RelaySocketDir)
 	}
-	if len(cfg.ExtraHosts) != 1 || cfg.ExtraHosts[0] != "host.docker.internal:host-gateway" {
-		t.Fatalf("extra hosts = %#v, want host gateway mapping", cfg.ExtraHosts)
-	}
-}
-
-// A pool that could never register is a configuration error worth naming, not a
-// silently broken pool.
-func TestEngineConfigFailsWhenNoEndpointIsReachable(t *testing.T) {
-	_, err := engineConfig(Config{}, []string{testUnixListen}, testRemoteDaemon, dockerworker.ServerDefaults{})
-	if err == nil {
-		t.Fatal("engineConfig() succeeded with no endpoint the daemon can reach")
-	}
-	if !strings.Contains(err.Error(), "DISCOBOX_SERVER_LISTEN") {
-		t.Fatalf("error = %v, want it to name how to configure a reachable endpoint", err)
+	if len(cfg.ExtraHosts) != 0 {
+		t.Fatalf("extra hosts = %#v, want none without a configured URL", cfg.ExtraHosts)
 	}
 }
 
 func TestEngineConfigPreservesConfiguredControlPlaneURL(t *testing.T) {
-	cfg := engineConfigFor(t, Config{ControlPlaneURL: "http://control.example"}, []string{testUnixListen}, testLocalDaemon)
+	cfg := engineConfigFor(t, Config{ControlPlaneURL: "http://control.example"})
 
 	if cfg.ControlPlaneURL != "http://control.example" {
 		t.Fatalf("control plane url = %q", cfg.ControlPlaneURL)
@@ -121,8 +76,17 @@ func TestEngineConfigPreservesConfiguredControlPlaneURL(t *testing.T) {
 	}
 }
 
+// A configured URL through the Docker host gateway needs the alias mapped.
+func TestEngineConfigMapsHostGatewayForAConfiguredGatewayURL(t *testing.T) {
+	cfg := engineConfigFor(t, Config{ControlPlaneURL: "http://host.docker.internal:9090"})
+
+	if len(cfg.ExtraHosts) != 1 || cfg.ExtraHosts[0] != "host.docker.internal:host-gateway" {
+		t.Fatalf("extra hosts = %#v, want host gateway mapping", cfg.ExtraHosts)
+	}
+}
+
 func TestEngineConfigDoesNotPublishAgentPortPublicly(t *testing.T) {
-	cfg := engineConfigFor(t, Config{}, []string{testUnixListen}, testLocalDaemon)
+	cfg := engineConfigFor(t, Config{})
 	if cfg.PublicAgentPort {
 		t.Fatalf("public harness port = true, want loopback publishing for local workers")
 	}
@@ -184,7 +148,7 @@ func TestProviderConfigFieldsAffectWorkerConfigRevision(t *testing.T) {
 
 func configRevisionFor(t *testing.T, cfg Config) string {
 	t.Helper()
-	engine, err := dockerworker.New(engineConfigFor(t, cfg, []string{testUnixListen}, testLocalDaemon), &LocalDriver{})
+	engine, err := dockerworker.New(engineConfigFor(t, cfg), &LocalDriver{})
 	if err != nil {
 		t.Fatalf("new engine: %v", err)
 	}
@@ -216,4 +180,14 @@ func configJSONFields(t *testing.T, typ reflect.Type) []string {
 		fields = append(fields, name)
 	}
 	return fields
+}
+
+// A provider with no controlPlaneUrl is reached over the server's channel, so
+// a server that cannot hold one names the setting rather than making pools
+// that never register.
+func TestFactoryWithoutHubOrControlPlaneURLNamesTheSetting(t *testing.T) {
+	_, err := FactoryWithPoolManager(nil, nil, nil, dockerworker.ServerDefaults{})(t.Context(), &model.SandboxProviderInstance{Config: []byte(`{}`)})
+	if err == nil || !strings.Contains(err.Error(), "controlPlaneUrl") {
+		t.Fatalf("factory error = %v, want it to name controlPlaneUrl", err)
+	}
 }

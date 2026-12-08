@@ -86,8 +86,8 @@ type Options struct {
 	// each its pool's: for backends that cannot be dialed inward, and remote
 	// pools reached over a control-plane channel (ADR 26-10-30-875).
 	ControlPlaneStreams *carrierhub.Hub
-	// ListenEndpoints are the endpoints the server listens on; providers that
-	// dial the control plane inward derive their address from them. Empty means
+	// ListenEndpoints are the endpoints the server listens on; the default
+	// libkrun pool is seeded with the server's socket from them. Empty means
 	// the local IPC endpoint an unconfigured server binds, which is the same
 	// rule config applies.
 	ListenEndpoints []string
@@ -132,7 +132,6 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 	providerregistry.RegisterBuiltInSandboxProviderFactories(manager, poolControlPlane, providerregistry.FactoryOptions{
 		DevelopmentImageSync: options.DevelopmentImageSync,
 		ControlPlaneStreams:  options.ControlPlaneStreams,
-		ListenEndpoints:      options.ListenEndpoints,
 		ServerDefaults:       options.ServerDefaults,
 		WSLCCommand:          options.WSLCCommand,
 	})

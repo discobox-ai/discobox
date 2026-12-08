@@ -125,8 +125,12 @@ type Config struct {
 	//
 	// It is bound at the same path rather than under the host-mount root
 	// because the agent only dials it; there is no daemon-side path to
-	// translate. Empty for backends whose agent dials the control plane
-	// directly.
+	// translate. Only wslc sets it, for the relay it runs inside its own
+	// guest. A pool on a Docker daemon of the user's own machine never binds a
+	// host directory for transport: one in the user's runtime directory is
+	// recreated root-owned by Docker Desktop after a WSL restart, and such a
+	// pool reaches its control plane over the channel instead (ADR
+	// 26-12-02-625 §2).
 	RelaySocketDir string
 	// DedicatedDaemon says the Docker daemon hosting each pool is that pool's
 	// own, in its own VM, with its data on the same disk as the pool's state:
