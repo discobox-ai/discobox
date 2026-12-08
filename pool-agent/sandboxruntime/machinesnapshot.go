@@ -20,6 +20,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
 	"github.com/discobox-ai/discobox/pkg/layout"
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 )
 
 // On a machine pool a snapshot is a committed disco-vm VM, and only where the
@@ -311,6 +312,9 @@ func (r *MachineSandboxRuntime) buildMachineImage(ctx context.Context, plan snap
 	made, published := false, false
 	defer func() {
 		detached := context.WithoutCancel(ctx)
+		if warm != nil {
+			err = errors.Join(err, r.revokeWarmEdge(detached, id))
+		}
 		if made && !published {
 			if destroyErr := r.destroyMachine(detached, name); destroyErr != nil {
 				// Its proxy record stays while the VM may run: the sweep
@@ -321,10 +325,6 @@ func (r *MachineSandboxRuntime) buildMachineImage(ctx context.Context, plan snap
 		}
 		err = errors.Join(err, r.removeSnapshotBuildMaterial(id))
 	}()
-	data, agent, err := r.prepareSnapshotBuild(ctx, plan, id, warm)
-	if err != nil {
-		return err
-	}
 	var size MachineSize
 	if plan.Size != nil {
 		size = *plan.Size
@@ -342,6 +342,17 @@ func (r *MachineSandboxRuntime) buildMachineImage(ctx context.Context, plan snap
 		return fmt.Errorf("create the build's machine: %w", err)
 	}
 	made = true
+	var edge *sandboxconfig.RuntimeEdge
+	if warm != nil {
+		edge, err = r.issueWarmEdge(ctx, id, inst)
+		if err != nil {
+			return err
+		}
+	}
+	data, agent, err := r.prepareSnapshotBuild(ctx, plan, id, warm, edge)
+	if err != nil {
+		return err
+	}
 	guest, err := r.engine.Guest(ctx, inst)
 	if err != nil {
 		return err
@@ -361,6 +372,9 @@ func (r *MachineSandboxRuntime) buildMachineImage(ctx context.Context, plan snap
 		return fmt.Errorf("the build's machine is %s after its stop", state)
 	}
 	if warm != nil {
+		if err := r.revokeWarmEdge(ctx, id); err != nil {
+			return err
+		}
 		if err := r.removeSnapshotBuildMaterial(id); err != nil {
 			return err
 		}
@@ -410,6 +424,9 @@ func (r *MachineSandboxRuntime) sweepSnapshots(ctx context.Context, logger *slog
 	if err != nil {
 		logger.Warn("list the pool's machines for its snapshots", "error", err)
 		return
+	}
+	if err := r.sweepWarmEdges(ctx); err != nil {
+		logger.Warn("revoke abandoned warm-build edge credentials", "error", err)
 	}
 	if err := r.sweepWarm(ctx, instances, now); err != nil {
 		logger.Warn("sweep warm images", "error", err)
@@ -541,7 +558,7 @@ func (r *MachineSandboxRuntime) clearSnapshots(ctx context.Context) error {
 	// dropped, so none publishes after the clear.
 	release := r.holdSnapshotClear()
 	defer release()
-	errs := []error{r.clearWarm(ctx), r.forgetSnapshotHistory()}
+	errs := []error{r.sweepWarmEdges(ctx), r.clearWarm(ctx), r.forgetSnapshotHistory()}
 	records, err := r.snapshotRecords()
 	if err != nil {
 		return errors.Join(append(errs, err)...)

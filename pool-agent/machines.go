@@ -30,13 +30,14 @@ import (
 // maker placed, read again on every call: a key, or a sentinel for one, which
 // the pool's proxy swaps (Bootstrap.KeySentinel), through sentinel, which is
 // nil for a key.
-func openMachineEngine(root layout.Root, bootstrap Bootstrap, keyFile string, sentinel *proxyagent.EngineSentinel) (*engine.Engine, error) {
+func openMachineEngine(root layout.Root, bootstrap Bootstrap, keyFile string, sentinel *proxyagent.EngineSentinel, host *machine.PoolHost) (*engine.Engine, error) {
 	auth, inMachine, err := inMachineAuth(bootstrap)
 	if err != nil {
 		return nil, err
 	}
 	config := machine.Config{
 		Pool:         bootstrap.MachinePool,
+		Host:         host,
 		Base:         bootstrap.MachineBase,
 		Dir:          root.PoolMachines(bootstrap.ProjectID, bootstrap.PoolID),
 		Keys:         provisioningKeys(keyFile, bootstrap.Driver),
@@ -104,7 +105,7 @@ func provisioningKeys(path, driver string) machine.KeySource {
 //
 // poolEdge is the edge its sandboxes are handed (sandboxPoolEdge), nil where
 // they dial theirs by name.
-func newMachineSandboxRuntime(root layout.Root, bootstrap Bootstrap, hop poolHop, e *engine.Engine, poolEdge *poolEdge, identityKey ed25519.PrivateKey, assets *assetcache.Cache, client *HTTPClient, audit sandboxruntime.AuditPurger, gitCache *gitcache.Store) (*sandboxruntime.MachineSandboxRuntime, error) {
+func newMachineSandboxRuntime(root layout.Root, bootstrap Bootstrap, hop poolHop, e *engine.Engine, buildEdge *engine.Engine, poolEdge *poolEdge, identityKey ed25519.PrivateKey, assets *assetcache.Cache, client *HTTPClient, audit sandboxruntime.AuditPurger, gitCache *gitcache.Store) (*sandboxruntime.MachineSandboxRuntime, error) {
 	idleTimeout, err := sandboxruntime.ConfiguredSandboxIdleTimeout()
 	if err != nil {
 		return nil, err
@@ -135,6 +136,7 @@ func newMachineSandboxRuntime(root layout.Root, bootstrap Bootstrap, hop poolHop
 		SandboxIdleTimeout:    idleTimeout,
 		PoolEndpoints:         hop.endpoints,
 		PoolEdge:              edge,
+		BuildEdge:             buildEdge,
 		AgentTLS:              hop.agentTLS,
 		IdentityKey:           identityKey,
 		Platform:              bootstrap.HostedPlatform(),

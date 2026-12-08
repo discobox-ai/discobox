@@ -159,7 +159,7 @@ func (r *DockerSandboxRuntime) buildSnapshot(ctx context.Context, plan snapshotP
 	if _, err := r.client.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !cerrdefs.IsNotFound(err) {
 		return fmt.Errorf("remove an earlier build container: %w", err)
 	}
-	data, agent, err := r.prepareSnapshotBuild(ctx, plan, plan.buildID(), nil)
+	data, agent, err := r.prepareSnapshotBuild(ctx, plan, plan.buildID(), nil, nil)
 	if err != nil {
 		return err
 	}

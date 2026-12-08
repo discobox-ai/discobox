@@ -676,7 +676,7 @@ func TestEdgeClientClosesItsIdleConnections(t *testing.T) {
 
 func mustEdgeClient(t *testing.T, base *http.Transport, url string, credential machine.Credential) *http.Client {
 	t.Helper()
-	client, err := edgeHTTPClient(base, machine.Endpoint{URL: url, Credential: &credential}, nil, nil)
+	client, err := edgeHTTPClient(base, machine.Reach{URL: url, Credential: &credential}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

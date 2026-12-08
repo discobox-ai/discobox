@@ -99,7 +99,7 @@ func (r *MachineSandboxRuntime) warmIntent(ctx context.Context, req *workerapimo
 
 // cachedWarmOptIn keeps the make-running fast path for ordinary creates.
 func (r *MachineSandboxRuntime) cachedWarmOptIn(ctx context.Context, intent *warmIntent) bool {
-	if intent == nil || r.poolEdge != nil {
+	if intent == nil {
 		return false
 	}
 	path, release, err := r.gitCache.Use(ctx, intent.Plan.Remote)
@@ -235,8 +235,6 @@ func (r *MachineSandboxRuntime) requestWarm(plan warmPlan, commit string) {
 	})
 }
 
-var errWarmEdge = errors.New("warm imaging requires a direct pool connection")
-
 var errNoWarmBase = errors.New("no published plan snapshot for warming")
 
 func (r *MachineSandboxRuntime) recordWarmFailure(key, commit string, err error) {
@@ -253,9 +251,6 @@ func (r *MachineSandboxRuntime) recordWarmFailure(key, commit string, err error)
 }
 
 func (r *MachineSandboxRuntime) buildWarm(ctx context.Context, p warmPlan, key, commit string) (result error) {
-	if r.poolEdge != nil {
-		return errWarmEdge
-	}
 	plan := p.Snapshot
 	base := plan.Key()
 	hold := r.holdSnapshot(base)

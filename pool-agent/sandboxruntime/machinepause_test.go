@@ -255,7 +255,7 @@ func TestMachinePausedSinceThePollIsResumedAfterADialFails(t *testing.T) {
 	address := closed.Addr().String()
 	_ = closed.Close()
 	cache := &machineEndpointCache{}
-	cache.endpoint.Store(&machine.Endpoint{URL: "http://" + address})
+	cache.endpoint.Store(&machine.Reach{URL: "http://" + address})
 	r.endpoints.Store("sbx_t", cache)
 	dial := mustDialer(t, r, "sbx_t")
 	if _, err := sandboxAgentHealth(ctx, dial); err == nil {

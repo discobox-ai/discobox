@@ -520,7 +520,7 @@ func TestASnapshotBuildReachesItsPoolByTheSandboxesHop(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		data, _, err := r.prepareSnapshotBuild(context.Background(), plan, plan.buildID(), nil)
+		data, _, err := r.prepareSnapshotBuild(context.Background(), plan, plan.buildID(), nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -557,7 +557,7 @@ func TestASnapshotBuildBehindAnEdgeCarriesThePoolsEdge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, _, err := r.prepareSnapshotBuild(context.Background(), plan, plan.buildID(), nil)
+	data, _, err := r.prepareSnapshotBuild(context.Background(), plan, plan.buildID(), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -599,7 +599,7 @@ func TestASnapshotBuildBehindAnEdgeWithoutItsAddressOrCredentialIsRefused(t *tes
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := r.prepareSnapshotBuild(context.Background(), plan, plan.buildID(), nil); err == nil {
+		if _, _, err := r.prepareSnapshotBuild(context.Background(), plan, plan.buildID(), nil, nil); err == nil {
 			t.Errorf("%s: the build was prepared, want it refused", name)
 		}
 		if err := r.removeSnapshotBuildMaterial(plan.buildID()); err != nil {
