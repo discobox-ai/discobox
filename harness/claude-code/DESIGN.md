@@ -199,11 +199,6 @@ so Claude Code never tries to rotate a sentinel.
   The OAuth route to `mcp-proxy.anthropic.com` remains available when connectors
   are enabled. `~/.claude.json` carries the credential and per-workspace trust
   map and stays local to the box.
-- Both credentials declare `rejectionScope` (see
-  [Credentials](../DESIGN.md#credentials)): `api.anthropic.com`,
-  `/v1/messages`. Anthropic's runner poll refuses a subscription login that
-  works and its event logging accepts anything, so neither is evidence
-  ([ADR 26-10-13-595](../../docs/adr/26-10-13-595-a-harness-names-the-requests-whose-refusal-means-its-login-is-dead.md)).
 - Cleared OAuth tokens in an export represent sign-out (the adapter's
   `credentials.signedOut`) and leave delivery restorable; a remaining refresh token stays
   protected.
