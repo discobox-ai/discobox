@@ -532,6 +532,14 @@
   sends neither scope nor override routes. A scope wider than the request
   requires a deliberate selection, and requested roles only describe the
   original ask.
+- **A picker that leaves off what was asked for says so.** The approval
+  card drops saved credentials that cannot answer; silent about the one the
+  request names, it offered only an unrelated `*`-routed secret, preselected,
+  as if that were the answer.
+- **A consent card never advises raising a credential's ceiling to fit a
+  request.** The routes are the asking box's, and a secret's own routes bound
+  every box holding it: say what is asked beyond them, and leave widening to
+  the person's judgement.
 - **A card points back to a choice only when that choice can be taken.**
   The new-credential card's notice of a taken name (`takenNameNotice`)
   offers the secret holding it only when `cannotAnswer` passes it, the test
