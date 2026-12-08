@@ -2361,9 +2361,16 @@ func TestRetiredWarmBuildCertificateCannotUseTheProxy(t *testing.T) {
 	go func() { done <- server.ListenAndServe() }()
 	t.Cleanup(closeProxyServer(t, server, done))
 	client := mtlsHTTPClient(t, waitForAddr(t, server).String(), prepared.Clients[id])
-	origin := newOrigin(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	origin := newOrigin(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	defer origin.Close()
-	resp, err := client.Get(origin.URL)
+	get := func() (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin.URL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client.Do(req)
+	}
+	resp, err := get()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2374,7 +2381,7 @@ func TestRetiredWarmBuildCertificateCannotUseTheProxy(t *testing.T) {
 	if err := os.Remove(prepared.Clients[id].ClientCertPath); err != nil {
 		t.Fatal(err)
 	}
-	resp, err = client.Get(origin.URL)
+	resp, err = get()
 	if err == nil {
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusForbidden {
@@ -2382,7 +2389,7 @@ func TestRetiredWarmBuildCertificateCannotUseTheProxy(t *testing.T) {
 		}
 	}
 	client.CloseIdleConnections()
-	resp, err = client.Get(origin.URL)
+	resp, err = get()
 	if err == nil {
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusForbidden {
