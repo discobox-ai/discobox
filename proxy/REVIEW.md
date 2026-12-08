@@ -392,3 +392,9 @@
   `wg.Wait` races an `Add` at zero. A connection tracked later from inside an
   already-counted goroutine (`Forwarder.trackConn` for the dialed side) needs
   no check: `Close` closing the local side ends that goroutine, which closes it.
+- The bridge's `splice` half-closes the far side only when the client's
+  direction ends at an EOF; when it ends in an error, it closes the far side
+  outright. Why: the far side dialed while `Close` ran is tracked after
+  `Close` closed everything, so the error from the closed local side is all
+  that ends it, and a half-close there leaves a silent pool connection held
+  and `Close` waiting out its bound (#2194's first cut did that).

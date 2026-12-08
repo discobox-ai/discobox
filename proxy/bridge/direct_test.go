@@ -21,7 +21,7 @@ func localForwarder(t *testing.T, subnets ...string) net.Conn {
 	prepared := poolMaterial(t)
 	material := prepared.Clients["sandbox-1"]
 	forwarder, err := bridge.New(context.Background(), bridge.Config{
-		Pool:         dialConfig(material, unixPool(t, prepared.Bundle), poolServerName),
+		Pool:         dialConfig(material, unixPool(t, prepared.Bundle, echoPeer), poolServerName),
 		LocalSubnets: func() []string { return subnets },
 	})
 	if err != nil {

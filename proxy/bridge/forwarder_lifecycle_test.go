@@ -13,7 +13,7 @@ func newLifecycleForwarder(t *testing.T) *bridge.Forwarder {
 	prepared := poolMaterial(t)
 	forwarder, err := bridge.New(context.Background(), bridge.Config{
 		ListenAddress: "127.0.0.1:0",
-		Pool:          dialConfig(prepared.Clients["sandbox-1"], unixPool(t, prepared.Bundle), poolServerName),
+		Pool:          dialConfig(prepared.Clients["sandbox-1"], unixPool(t, prepared.Bundle, echoPeer), poolServerName),
 	})
 	if err != nil {
 		t.Fatalf("bridge.New: %v", err)

@@ -127,6 +127,16 @@ it; a client that carries requests for several hosts over one proxy connection
 Names, SOCKS, and everything else are spliced to the pool unread. The pool's
 build forwarder passes no subnets and decides nothing.
 
+A splice ends the client's direction at its EOF with a half-close toward the
+pool or origin (`CloseWrite`), as the pool proxy's passthrough splice does,
+and with a full close when that direction ends in an error (a reset, the
+bridge closing). A stream carried unread (SOCKS, a CONNECT tunnel, a direct
+connection) that the client half-closes after its request still reads the
+answer; a plain `http://` proxy request does not, since the pool's HTTP
+server takes its client's EOF as the client gone. A client that has gone
+after an EOF is found only when a write to it fails; nothing bounds the wait
+for an answer.
+
 The bridge lives in the dependency-light `proxy/bridge` subpackage so the
 `sandbox-agent` binary (and `pool-agent/buildkitagent`'s per-build forwarder)
 can embed it without pulling in the full pool proxy stack (goproxy, gormdb,
