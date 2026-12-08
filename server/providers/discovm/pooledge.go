@@ -263,7 +263,7 @@ func (c *serviceEndpoints) endpoint(ctx context.Context, e *engine.Engine, inst 
 		held.client.CloseIdleConnections()
 	}
 	flag := &atomic.Bool{}
-	client, err := edgeHTTPClient(defaultTransport(), endpoint, flag, &held.agentMarks)
+	client, err := edgeHTTPClient(defaultTransport(), endpoint, flag, &held.agentMarks, edgeauth.StripsAuthorization(e.Driver.Name()))
 	if err != nil {
 		return machine.Reach{}, nil, fmt.Errorf("machine %s's %s URL: %w", inst.Name, scope, err)
 	}
@@ -330,7 +330,7 @@ func (c *serviceEndpoints) forget(instanceID string) {
 // The credential is sent only to the endpoint's own scheme and host: a
 // redirect, which the client follows, or any request the transport carries
 // elsewhere, goes without it. refused and agentMarks are edgeCredential's.
-func edgeHTTPClient(base *http.Transport, endpoint machine.Reach, refused, agentMarks *atomic.Bool) (*http.Client, error) {
+func edgeHTTPClient(base *http.Transport, endpoint machine.Reach, refused, agentMarks *atomic.Bool, carry bool) (*http.Client, error) {
 	u, err := url.Parse(endpoint.URL)
 	if err != nil || u.Host == "" {
 		return nil, errors.New("the driver gave a URL with no host to send its credential to")
@@ -343,7 +343,7 @@ func edgeHTTPClient(base *http.Transport, endpoint machine.Reach, refused, agent
 	if transport.TLSClientConfig != nil {
 		transport.TLSClientConfig.NextProtos = []string{"http/1.1"}
 	}
-	return &http.Client{Transport: edgeCredential{scheme: u.Scheme, host: u.Host, credential: *endpoint.Credential, next: transport, refused: refused, agentMarks: agentMarks}}, nil
+	return &http.Client{Transport: edgeCredential{scheme: u.Scheme, host: u.Host, credential: *endpoint.Credential, next: transport, refused: refused, agentMarks: agentMarks, carry: carry}}, nil
 }
 
 // defaultTransport is the process's default transport, the one every other
@@ -381,6 +381,9 @@ type edgeCredential struct {
 	// on any response with it. Either may be nil.
 	refused    *atomic.Bool
 	agentMarks *atomic.Bool
+	// carry copies Authorization into edgeauth.Header, on a driver whose
+	// edge strips it (edgeauth.StripsAuthorization).
+	carry bool
 }
 
 // CloseIdleConnections closes the transport's idle connections, which
@@ -398,7 +401,9 @@ func (c edgeCredential) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	req.Header.Set(c.credential.Header, c.credential.Token)
 	// DRAFT WORKAROUND (daytona): its edge strips Authorization.
-	edgeauth.Carry(req.Header)
+	if c.carry {
+		edgeauth.Carry(req.Header)
+	}
 	resp, err := c.next.RoundTrip(req)
 	if err != nil {
 		return resp, err

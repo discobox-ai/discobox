@@ -30,6 +30,7 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
+	"github.com/discobox-ai/discobox/pkg/edgeauth"
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
 	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/pkg/platform"
@@ -1653,7 +1654,7 @@ func (r *MachineSandboxRuntime) SandboxDialer(ctx context.Context, sandboxID str
 		if err != nil {
 			return nil, err
 		}
-		dial, err := urlDialer(*endpoint)
+		dial, err := urlDialer(*endpoint, edgeauth.StripsAuthorization(r.engine.Driver.Name()))
 		if err != nil {
 			return nil, err
 		}
@@ -1740,7 +1741,7 @@ func (r *MachineSandboxRuntime) agentEndpoint(ctx context.Context, sandboxID str
 
 // urlDialer opens a connection to a machine's pool URL. The dial negotiates
 // TLS at an HTTPS endpoint, and the transport speaks HTTP/1.1 over it.
-func urlDialer(endpoint machine.Reach) (*Dialer, error) {
+func urlDialer(endpoint machine.Reach, carry bool) (*Dialer, error) {
 	u, err := url.Parse(endpoint.URL)
 	if err != nil {
 		return nil, err
@@ -1784,6 +1785,7 @@ func urlDialer(endpoint machine.Reach) (*Dialer, error) {
 		},
 		edgeHost:   u.Host,
 		credential: endpoint.Credential,
+		carry:      carry,
 	}, nil
 }
 

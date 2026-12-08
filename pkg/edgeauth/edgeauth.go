@@ -12,6 +12,11 @@ package edgeauth
 
 import "net/http"
 
+// StripsAuthorization is whether the named driver's edge strips a request's
+// Authorization header, so a client sending through it carries the value in
+// Header too. Only daytona's does; no other driver's requests carry a copy.
+func StripsAuthorization(driver string) bool { return driver == "daytona" }
+
 // Header carries a request's Authorization through an edge.
 const Header = "X-Discobox-Authorization"
 

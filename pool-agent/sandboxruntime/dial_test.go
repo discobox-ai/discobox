@@ -143,7 +143,7 @@ func TestCredentialedSandboxAgentThroughEdge(t *testing.T) {
 			Header: header, Token: token, Expires: time.Now().Add(time.Hour),
 		},
 	}
-	dial, err := urlDialer(endpoint)
+	dial, err := urlDialer(endpoint, false)
 	if err != nil {
 		t.Fatal(err)
 	}

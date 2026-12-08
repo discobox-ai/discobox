@@ -677,7 +677,7 @@ func TestEdgeClientClosesItsIdleConnections(t *testing.T) {
 
 func mustEdgeClient(t *testing.T, base *http.Transport, url string, credential machine.Credential) *http.Client {
 	t.Helper()
-	client, err := edgeHTTPClient(base, machine.Reach{URL: url, Credential: &credential}, nil, nil)
+	client, err := edgeHTTPClient(base, machine.Reach{URL: url, Credential: &credential}, nil, nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -738,26 +738,39 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// DRAFT WORKAROUND (daytona): a request through the edge carries its
-// Authorization in edgeauth.Header too, since Daytona's edge strips
-// Authorization.
-func TestEdgeClientCarriesAuthorization(t *testing.T) {
+// DRAFT WORKAROUND (daytona): a request through an edge that strips
+// Authorization (daytona's) carries it in edgeauth.Header too; through any
+// other edge it carries no copy.
+func TestEdgeClientCarriesAuthorizationOnlyWhereStripped(t *testing.T) {
 	got := make(chan http.Header, 1)
 	front := httptest.NewTLSServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { got <- r.Header.Clone() }))
 	t.Cleanup(front.Close)
 	base, _ := front.Client().Transport.(*http.Transport)
-	client := mustEdgeClient(t, base, front.URL, machine.Credential{Header: testEdgeHeader, Token: "t", Expires: time.Now().Add(time.Hour)})
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, front.URL, nil)
-	if err != nil {
-		t.Fatal(err)
+	for _, carry := range []bool{true, false} {
+		credential := machine.Credential{Header: testEdgeHeader, Token: "t", Expires: time.Now().Add(time.Hour)}
+		client, err := edgeHTTPClient(base, machine.Reach{URL: front.URL, Credential: &credential}, nil, nil, carry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, front.URL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer agent-token")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		want := ""
+		if carry {
+			want = "Bearer agent-token"
+		}
+		if h := <-got; h.Get(edgeauth.Header) != want {
+			t.Fatalf("carry %v: %s = %q, want %q", carry, edgeauth.Header, h.Get(edgeauth.Header), want)
+		}
 	}
-	req.Header.Set("Authorization", "Bearer agent-token")
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	if h := <-got; h.Get(edgeauth.Header) != "Bearer agent-token" {
-		t.Fatalf("%s = %q, want the request's Authorization", edgeauth.Header, h.Get(edgeauth.Header))
+	if !edgeauth.StripsAuthorization("daytona") || edgeauth.StripsAuthorization("archil") || edgeauth.StripsAuthorization("boxd") {
+		t.Fatal("only daytona's edge is taken to strip Authorization")
 	}
 }
