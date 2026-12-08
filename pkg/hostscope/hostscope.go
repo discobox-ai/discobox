@@ -14,34 +14,24 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
 
-// Normalize is the one reading of a host string: lowercased, trimmed,
-// without a port or an IPv6 literal's brackets, and without the trailing dot
-// of a fully qualified name. The proxy reports the destination this way, so
-// anything stored differently is a scope that can never match. `h.` is h in
-// DNS and to the proxy's own policy, so a route or scope that read it as
-// another name would be stepped around by a request that spelled it so
-// (#1538).
+// Host is a host string read as far as its spelling goes, and no further:
+// lowercased, trimmed, without a port or an IPv6 literal's brackets, and
+// without the trailing dot of a fully qualified name. It is the host a client
+// named, so it is what a certificate presented to that client names and
+// where a request configured with it is sent. Policy compares Normalize,
+// which also reads an IP literal as its address.
 //
 // Only a dot that ends a name goes: one after a letter, digit, `-` or `_`.
 // Anything else stays as written, so `.` never becomes the empty wildcard and
-// `*.` never becomes `*`.
-//
-// An IP literal is its address, written the one way netip writes it: an
-// IPv4 address in IPv6's mapped form (`::ffff:192.0.2.1`, `::ffff:c000:201`)
-// is the IPv4 address, as the proxy's dialer connects to it, and an IPv6
-// address is written as netip shortens it. A zone stays only on a link-scoped
-// address, the one kind a zone selects among: `fe80::1%eth0` and
-// `fe80::1%eth1` are different machines on different links, so a route to
-// one must not reach the other. On any other address the kernel ignores the
-// zone, so `2001:db8::1%x` is 2001:db8::1 and is read so. A route or scope
-// that read another spelling of one address as another host would be
-// stepped around by a request that wrote it so (#1621).
-func Normalize(host string) string {
+// `*.` never becomes `*`. `h.` is h in DNS, and a dNSName SAN never carries
+// the dot (RFC 5280), so a strict verifier refuses a certificate that does.
+func Host(host string) string {
 	host = strings.ToLower(strings.TrimSpace(host))
 	if trimmed, _, err := net.SplitHostPort(host); err == nil {
 		host = trimmed
@@ -53,14 +43,126 @@ func Normalize(host string) string {
 	if name, ok := strings.CutSuffix(host, "."); ok && name != "" && endsLabel(name) {
 		host = name
 	}
+	return host
+}
+
+// Normalize is the one reading of a host string that policy compares: Host,
+// and an IP literal read as its address. The proxy reports the destination
+// this way, so anything stored differently is a scope that can never match.
+// `h.` is h in DNS and to the proxy's own policy, so a route or scope that
+// read it as another name would be stepped around by a request that spelled
+// it so (#1538).
+//
+// An IP literal is its address, written the one way netip writes it: an
+// IPv4 address in IPv6's mapped form (`::ffff:192.0.2.1`, `::ffff:c000:201`)
+// is the IPv4 address, as the proxy's dialer connects to it, and an IPv6
+// address is written as netip shortens it. A zone stays only on a link-scoped
+// address, the one kind a zone selects among: `fe80::1%eth0` and
+// `fe80::1%eth1` are different machines on different links, so a route to
+// one must not reach the other. On any other address the kernel ignores the
+// zone, so `2001:db8::1%x` is 2001:db8::1 and is read so. A route or scope
+// that read another spelling of one address as another host would be
+// stepped around by a request that wrote it so (#1621).
+//
+// So is an IPv4 address in a spelling netip refuses but inet_aton, and so
+// glibc's getaddrinfo, reads as the address: one 32-bit number, `a.b` or
+// `a.b.c` with the last part filling the remaining bytes, and parts in octal
+// (a leading `0`) or hex (`0x`). Go's resolver refuses them, so the proxy's
+// own dial fails, but an upstream proxy is handed the host as written and
+// may resolve it with getaddrinfo. And an address in NAT64's well-known
+// prefix (`64:ff9b::/96`) is the IPv4 address it embeds, which a NAT64
+// network routes it to; a network-specific prefix cannot be known here, so
+// only the well-known one is read. No DNS name is all-numeric or `0x`
+// labels, so no name is read as an address (#2021).
+//
+// These readings are for comparing alone. What the proxy presents to a
+// client, or dials, is the host as the client or the configuration wrote it
+// (Host): a NAT64 address is reachable only as written on the IPv6-only
+// network it exists for, and a client verifies a certificate against the
+// name it asked for.
+func Normalize(host string) string {
+	host = Host(host)
+	if addr, ok := inetAton(host); ok {
+		return addr.String()
+	}
 	if addr, err := netip.ParseAddr(host); err == nil {
 		addr = addr.Unmap()
 		if !addr.IsLinkLocalUnicast() && !addr.IsLinkLocalMulticast() && !addr.IsInterfaceLocalMulticast() {
 			addr = addr.WithZone("")
 		}
-		return addr.String()
+		// After the zone goes: a prefix contains no zoned address.
+		return unwrapNAT64(addr).String()
 	}
 	return host
+}
+
+// nat64 is NAT64's well-known prefix (RFC 6052), 64:ff9b::/96.
+var nat64 = netip.MustParsePrefix("64:ff9b::/96")
+
+// unwrapNAT64 is the IPv4 address an address in the well-known NAT64 prefix
+// embeds in its last four bytes, and any other address as it is.
+func unwrapNAT64(addr netip.Addr) netip.Addr {
+	if !nat64.Contains(addr) {
+		return addr
+	}
+	b := addr.As16()
+	return netip.AddrFrom4([4]byte(b[12:]))
+}
+
+// inetAton reads host as glibc's inet_aton does, the reading getaddrinfo
+// gives an IPv4 literal: one to four parts split by dots, each a number as C
+// writes one (`0x` hex, a leading `0` octal, decimal otherwise) with at least
+// one digit; every part but the last is one byte, and the last fills the
+// bytes that remain. Anything else, a trailing dot or an empty part
+// included, is not an address.
+func inetAton(host string) (netip.Addr, bool) {
+	parts := strings.Split(host, ".")
+	if len(parts) > 4 {
+		return netip.Addr{}, false
+	}
+	var addr uint32
+	for i, part := range parts {
+		n, ok := atonPart(part)
+		if !ok {
+			return netip.Addr{}, false
+		}
+		if i < len(parts)-1 {
+			if n > 0xff {
+				return netip.Addr{}, false
+			}
+			addr |= uint32(n) << (8 * (3 - i))
+			continue
+		}
+		bits := 8 * (4 - i)
+		if bits < 32 && n >= 1<<bits {
+			return netip.Addr{}, false
+		}
+		addr |= uint32(n)
+	}
+	return netip.AddrFrom4([4]byte{byte(addr >> 24), byte(addr >> 16), byte(addr >> 8), byte(addr)}), true
+}
+
+// atonPart reads one part of an inet_aton address, as strtoul with base 0
+// reads it when it must consume the whole part: `0x` and at least one hex
+// digit, a `0` and octal digits, or decimal digits, at most 32 bits. With
+// its base given, ParseUint takes no sign, prefix or underscore, as strtoul
+// takes none after the prefix.
+func atonPart(part string) (uint64, bool) {
+	base := 10
+	switch {
+	case strings.HasPrefix(part, "0x"):
+		base, part = 16, part[2:]
+	case len(part) > 1 && part[0] == '0':
+		base, part = 8, part[1:]
+	}
+	if part == "" {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(part, base, 32)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
 }
 
 func isAddr(s string) bool {

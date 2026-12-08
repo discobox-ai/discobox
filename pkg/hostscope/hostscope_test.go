@@ -167,6 +167,53 @@ func TestNormalize(t *testing.T) {
 		"[::ffff:192.0.2.1%eth0]": "192.0.2.1",
 		"::192.0.2.1":             "::c000:201",
 		"0192.0.2.1":              "0192.0.2.1",
+		// So is an IPv4 address in any spelling inet_aton, and so
+		// getaddrinfo, reads: one number, short forms, octal and hex parts.
+		"3221225985":         "192.0.2.1",
+		"3221225985.":        "192.0.2.1",
+		"3221225985:443":     "192.0.2.1",
+		"0xC0000201":         "192.0.2.1",
+		"030000001001":       "192.0.2.1",
+		"192.513":            "192.0.2.1",
+		"192.0.513":          "192.0.2.1",
+		"0300.0.02.01":       "192.0.2.1",
+		"0xc0.0.2.1":         "192.0.2.1",
+		"0x00c0.00.0x2.0001": "192.0.2.1",
+		"192.0.2.01":         "192.0.2.1",
+		"0":                  "0.0.0.0",
+		"00":                 "0.0.0.0",
+		"0x0":                "0.0.0.0",
+		"4294967295":         "255.255.255.255",
+		"127.1":              "127.0.0.1",
+		"0x7f000001":         "127.0.0.1",
+		"1.2.3.0xff":         "1.2.3.255",
+		"1.0xffffff":         "1.255.255.255",
+		"1.2.0xffff":         "1.2.255.255",
+		// What inet_aton refuses is not an address, and stays as written.
+		"4294967296":        "4294967296",
+		"0x100000000":       "0x100000000",
+		"1.16777216":        "1.16777216",
+		"1.2.65536":         "1.2.65536",
+		"1.2.3.256":         "1.2.3.256",
+		"256.1":             "256.1",
+		"1.2.3.4.5":         "1.2.3.4.5",
+		"1..2":              "1..2",
+		"08":                "08",
+		"0x":                "0x",
+		"0x.1":              "0x.1",
+		"0xg":               "0xg",
+		"+1":                "+1",
+		"1_000":             "1_000",
+		"1e3":               "1e3",
+		"1.2.3.4a":          "1.2.3.4a",
+		"192.0.2.1.example": "192.0.2.1.example",
+		// An address in NAT64's well-known prefix is the IPv4 address it
+		// embeds; one in any other prefix stays IPv6.
+		"[64:ff9b::c000:201]":     "192.0.2.1",
+		"64:ff9b::192.0.2.1":      "192.0.2.1",
+		"[64:FF9B:0::C000:201%x]": "192.0.2.1",
+		"[64:ff9b:1::c000:201]":   "64:ff9b:1::c000:201",
+		"[2001:db8::c000:201]":    "2001:db8::c000:201",
 		// Only a dot that ends a name goes; nothing else is rewritten.
 		".":    ".",
 		"..":   "..",
@@ -183,6 +230,26 @@ func TestNormalize(t *testing.T) {
 		}
 		if again := hostscope.Normalize(got); again != got {
 			t.Errorf("Normalize(Normalize(%q)) = %q, want it unchanged at %q", in, again, got)
+		}
+	}
+}
+
+// Host reads only the spelling: what a client named, which a certificate
+// presented to it names and a request configured with it is sent to. An
+// address stays as written; Normalize is what reads it as its address.
+func TestHost(t *testing.T) {
+	for in, want := range map[string]string{
+		"API.GitHub.com.:443":         "api.github.com",
+		"[64:FF9B::C000:201]:443":     "64:ff9b::c000:201",
+		"[::ffff:192.0.2.1]":          "::ffff:192.0.2.1",
+		"3221225985.":                 "3221225985",
+		"0xC0.0.2.1:80":               "0xc0.0.2.1",
+		"[fe80::1%eth0]:443":          "fe80::1%eth0",
+		"[2001:DB8:0:0:0:0:0:1%eth0]": "2001:db8:0:0:0:0:0:1%eth0",
+		"*.":                          "*.",
+	} {
+		if got := hostscope.Host(in); got != want {
+			t.Errorf("Host(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

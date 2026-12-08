@@ -293,6 +293,16 @@ func TestMatchReadsAnIPLiteralAsItsAddress(t *testing.T) {
 		"https://[2001:db8::1%25eth0]/v1/x":        "v6",
 		"http://[::ffff:192.0.2.1]:8080/v1/x":      "",
 		"http://[::192.0.2.1]/v1/x":                "",
+		// So are the numeric spellings an upstream proxy's getaddrinfo reads
+		// as the address, and its well-known NAT64 form (#2021).
+		"http://3221225985/v1/x":            "v4",
+		"http://0xc0000201:80/v1/x":         "v4",
+		"http://192.513/v1/x":               "v4",
+		"http://0300.0.02.01/v1/x":          "v4",
+		"http://0xc0.0.2.1/v1/x":            "v4",
+		"http://[64:ff9b::c000:201]/v1/x":   "v4",
+		"http://[64:ff9b::192.0.2.1]/v1/x":  "v4",
+		"http://[64:ff9b:1::c000:201]/v1/x": "",
 	} {
 		u, err := url.Parse(in)
 		if err != nil {
@@ -306,5 +316,26 @@ func TestMatchReadsAnIPLiteralAsItsAddress(t *testing.T) {
 		if got := map[bool]string{true: route.Name, false: ""}[ok]; got != want {
 			t.Errorf("%s matched %q, want %q", in, got, want)
 		}
+	}
+}
+
+// A target is sent where it was configured to go, as written: a NAT64
+// address is reachable only so, on the IPv6-only network it exists for, and
+// is not rewritten to the IPv4 address policy reads it as (#2021).
+func TestTargetIsSentAsWritten(t *testing.T) {
+	route := Normalize(Route{Name: "nat64", Match: "https://api.example.com", Target: "https://[64:FF9B::A00:1]:8443/v1"})
+	if route.Target != "https://[64:ff9b::a00:1]:8443/v1" {
+		t.Fatalf("Normalize target = %q, want https://[64:ff9b::a00:1]:8443/v1", route.Target)
+	}
+	u, err := url.Parse("https://api.example.com/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, out, ok, err := NewTable([]Route{route}).Match(u)
+	if err != nil || !ok {
+		t.Fatalf("Match = %v, %v", ok, err)
+	}
+	if out.Host != "[64:ff9b::a00:1]:8443" {
+		t.Fatalf("forwarded to %q, want [64:ff9b::a00:1]:8443", out.Host)
 	}
 }

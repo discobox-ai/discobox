@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -463,8 +464,10 @@ func (b *CertificateBundle) SignHost(host string) (tls.Certificate, error) {
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		tmpl.IPAddresses = []net.IP{ip}
+	// An IP SAN carries no zone: fe80::1%eth0 is fe80::1 to the client's
+	// verifier, which compares addresses.
+	if addr, err := netip.ParseAddr(host); err == nil {
+		tmpl.IPAddresses = []net.IP{addr.WithZone("").AsSlice()}
 	} else {
 		tmpl.DNSNames = []string{host}
 	}

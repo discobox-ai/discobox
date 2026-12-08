@@ -115,6 +115,59 @@ func TestMatcherReadsEverySpellingOfAnAddress(t *testing.T) {
 	}
 }
 
+// A numeric or short IPv4 spelling (one an upstream proxy's getaddrinfo reads
+// as the address) and a well-known NAT64 address are that IPv4 address: an
+// IP entry allows them, and "*", which names hosts, not addresses, does not
+// (#2021).
+func TestMatcherReadsNumericAndNAT64SpellingsAsTheAddress(t *testing.T) {
+	spellings := []string{"16909060", "0x1020304", "1.131844", "1.2.772", "01.02.03.04", "0x1.2.3.4:443", "[64:ff9b::102:304]", "[64:ff9b::1.2.3.4]:443"}
+	allowed := NewMatcher([]string{"1.2.3.4"})
+	names := NewMatcher([]string{"*"})
+	for _, host := range spellings {
+		if !allowed.Allows(host) {
+			t.Errorf("Allows(%q) under 1.2.3.4 = false, want true", host)
+		}
+		if names.Allows(host) {
+			t.Errorf("Allows(%q) under * = true, want false", host)
+		}
+	}
+}
+
+// An entry is read as a destination is, so both sides of a match are in one
+// form: an entry in a spelling Normalize reads as an IPv4 address is that
+// address. A CIDR is read as written, so a NAT64 CIDR admits no destination,
+// which is matched as its IPv4 address: read as the IPv4 range it embeds it
+// would admit what NAT64 never routes, the metadata address among them
+// (#2021).
+func TestMatcherReadsEntriesAsDestinationsAreRead(t *testing.T) {
+	for _, tc := range []struct {
+		entry   string
+		allows  []string
+		refuses []string
+	}{
+		{"64:ff9b::102:304", []string{"1.2.3.4", "[64:ff9b::102:304]:443", "16909060"}, []string{"1.2.3.5"}},
+		{"16909060", []string{"1.2.3.4", "[64:ff9b::1.2.3.4]"}, []string{"16909061"}},
+		{"1.2.772", []string{"1.2.3.4"}, []string{"1.2.3.5"}},
+		{"64:ff9b::/96", nil, []string{"1.2.3.4", "[64:ff9b::808:808]", "169.254.169.254", "[64:ff9b::a9fe:a9fe]", "10.0.0.1"}},
+		{"64:ff9b::102:300/120", nil, []string{"1.2.3.9", "[64:ff9b::102:3ff]"}},
+		{"::/0", []string{"[2001:db8::1]"}, []string{"[64:ff9b::808:808]", "8.8.8.8"}},
+		{"2001:db8::/32", []string{"[2001:db8::1]"}, []string{"1.2.3.4"}},
+		{"1.2.3.0/24", []string{"1.2.3.9", "[64:ff9b::102:309]", "0x1020309"}, []string{"1.2.4.1"}},
+	} {
+		m := NewMatcher([]string{tc.entry})
+		for _, host := range tc.allows {
+			if got, ok := m.Match(host); !ok || got != tc.entry {
+				t.Errorf("%s: Match(%q) = %q, %v; want it allowed by the entry", tc.entry, host, got, ok)
+			}
+		}
+		for _, host := range tc.refuses {
+			if m.Allows(host) {
+				t.Errorf("%s: Allows(%q) = true, want false", tc.entry, host)
+			}
+		}
+	}
+}
+
 func TestCovers(t *testing.T) {
 	restricted := func(allow ...string) Policy { return Policy{Allow: allow, DenyByDefault: true} }
 	tests := []struct {
@@ -139,6 +192,14 @@ func TestCovers(t *testing.T) {
 		{name: "CIDR does not cover a wider CIDR", outer: restricted("10.1.0.0/16"), child: restricted("10.0.0.0/8"), want: false},
 		{name: "a mapped IPv4 prefix reaches nothing, so cannot widen", outer: restricted("8.0.0.0/8"), child: restricted("::ffff:8.0.0.0/101"), want: true},
 		{name: "domain does not cover an IP", outer: restricted("github.com"), child: restricted("140.82.112.3"), want: false},
+		// An entry is read as the matcher reads it (#2021): a numeric
+		// spelling or a NAT64 address is the IPv4 address it names.
+		{name: "star covers no numeric spelling of an IP", outer: restricted("*"), child: restricted("2852039166"), want: false},
+		{name: "star covers no NAT64 address", outer: restricted("*"), child: restricted("64:ff9b::a9fe:a9fe"), want: false},
+		{name: "an IP covers its numeric spelling", outer: restricted("1.2.3.4"), child: restricted("16909060", "1.2.772"), want: true},
+		{name: "a CIDR covers a NAT64 address inside it", outer: restricted("1.0.0.0/8"), child: restricted("64:ff9b::102:304"), want: true},
+		{name: "a NAT64 address does not cover the IPv4 range around it", outer: restricted("64:ff9b::102:304"), child: restricted("1.2.3.0/24"), want: false},
+		{name: "a NAT64 CIDR is IPv6, so covers no IPv4 address", outer: restricted("64:ff9b::/96"), child: restricted("1.2.3.4"), want: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
