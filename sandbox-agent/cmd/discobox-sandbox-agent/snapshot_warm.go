@@ -23,7 +23,18 @@ func warmSnapshot(ctx context.Context, plan agentlayer.SnapshotPlan) (result err
 	if err := boot.PrepareSnapshotAccount(w.Account); err != nil {
 		return fmt.Errorf("prepare warm account: %w", err)
 	}
-	if err := os.MkdirAll(w.Target, 0o755); err != nil {
+	// The checkout is made on the root disk, where the script's in-tree
+	// output (node_modules, target/, .direnv) has the disk's room rather than
+	// the build's memory, and is removed whole once the script is done
+	// (ADR 26-11-23-564 §7 steps 2 and 5): what the image keeps is what the
+	// script wrote outside it. Every directory made for it goes too.
+	made, err := makeWarmTarget(w.Target, int(*w.Account.UID), int(*w.Account.GID))
+	defer func() {
+		for _, dir := range made {
+			result = errors.Join(result, os.RemoveAll(dir))
+		}
+	}()
+	if err != nil {
 		return err
 	}
 	resolved, err := filepath.EvalSymlinks(w.Target)
@@ -39,15 +50,6 @@ func warmSnapshot(ctx context.Context, plan agentlayer.SnapshotPlan) (result err
 		}
 		return nil
 	}
-	owner := fmt.Sprintf("uid=%d,gid=%d,mode=0700,nosuid,nodev", *w.Account.UID, *w.Account.GID)
-	if err := run(ctx, "mount", "-t", "tmpfs", "-o", owner, "tmpfs", w.Target); err != nil {
-		return err
-	}
-	defer func() {
-		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-		defer cancel()
-		result = errors.Join(result, run(cleanup, "umount", w.Target))
-	}()
 	origin := (&url.URL{Scheme: "https", Host: sourcecache.PoolOriginsHost,
 		Path: "/api/project/" + plan.ProjectID + "/pool/" + plan.PoolID + "/sandboxes/" + plan.ID + "/git-origins/" + agentlayer.WarmSourceSlug + ".git"}).String()
 	//nolint:gosec // The plan validates the user and target; the origin is constructed from the build identity.
@@ -124,4 +126,30 @@ func revokeWarmOrigin(ctx context.Context, origin, token string) error {
 		return fmt.Errorf("revoke the warm source: HTTP %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// makeWarmTarget makes target, owned by the account, and every missing
+// directory above it, and returns the topmost one it made, which removing
+// removes the rest. A target that already exists is refused: the image
+// would otherwise keep whatever was there.
+func makeWarmTarget(target string, uid, gid int) ([]string, error) {
+	if _, err := os.Lstat(target); err == nil {
+		return nil, fmt.Errorf("warm target %s already exists", target)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	top := target
+	for parent := filepath.Dir(top); parent != "/"; parent = filepath.Dir(top) {
+		if _, err := os.Lstat(parent); err == nil {
+			break
+		}
+		top = parent
+	}
+	if err := os.MkdirAll(target, 0o755); err != nil {
+		return []string{top}, err
+	}
+	if err := os.Chown(target, uid, gid); err != nil {
+		return []string{top}, err
+	}
+	return []string{top}, os.Chmod(target, 0o700)
 }
