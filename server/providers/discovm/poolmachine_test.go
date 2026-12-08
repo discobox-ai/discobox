@@ -24,6 +24,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/imagecache"
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	poolagent "github.com/discobox-ai/discobox/pool-agent"
 	"github.com/discobox-ai/discobox/pool-agent/bundle"
 	"github.com/discobox-ai/discobox/pool-agent/provisioner"
@@ -1398,7 +1399,9 @@ func TestFakePoolMachineRepairThatDidNotHoldRecreatesTheMachine(t *testing.T) {
 		{name: "reported its host failed", report: func(pool *model.Pool) {
 			now := time.Now()
 			pool.StatusReportedAt, pool.LastSeenAt, pool.Ready = &now, &now, true
-			pool.Conditions = model.RawJSON(fmt.Sprintf(`{"host":{"status":"failed","reason":"read-only file system","since":%q}}`, now.UTC().Format(time.RFC3339Nano)))
+			pool.HealthConditions = []poolhealth.Condition{
+				{Type: poolhealth.TypeHost, Status: poolhealth.StatusFailed, Message: "read-only file system", Since: &now},
+			}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1511,7 +1514,9 @@ func TestFakePoolMachineRepairThatHeldRestartsAgain(t *testing.T) {
 	}
 	now := time.Now()
 	pool.StatusReportedAt, pool.LastSeenAt, pool.Ready = &now, &now, true
-	pool.Conditions = model.RawJSON(`{"host":{"status":"ready"}}`)
+	pool.HealthConditions = []poolhealth.Condition{
+		{Type: poolhealth.TypeHost, Status: poolhealth.StatusOK},
+	}
 	if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
 		t.Fatalf("EnsurePool() error = %v", err)
 	}
