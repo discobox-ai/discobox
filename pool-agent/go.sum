@@ -162,8 +162,8 @@ github.com/stretchr/testify v1.4.0/go.mod h1:j7eGeouHqKxXV5pUuKE4zz7dFj8WfuZ+81P
 github.com/stretchr/testify v1.7.0/go.mod h1:6Fq8oRcR53rry900zMqJjRRixrwX3KX962/h/Wwjteg=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
-github.com/tensorgrove/discobox-ai-vm v0.0.0-20261208045225-3cf17b22d43e h1:9dyTiPsJ8RTAGyqBfhL5ajbkUBZUsf2s/4JB+lGBrNM=
-github.com/tensorgrove/discobox-ai-vm v0.0.0-20261208045225-3cf17b22d43e/go.mod h1:iVUOlvYMA2MqN5ZdOp7/2yKZ0OCKs+qdgQEUBDe1CDc=
+github.com/tensorgrove/discobox-ai-vm v0.0.0-20261208051958-bba988206838 h1:m9PFjOFKhRoDls9FMOWrNmezkosP+vGGxxZdCntde6o=
+github.com/tensorgrove/discobox-ai-vm v0.0.0-20261208051958-bba988206838/go.mod h1:iVUOlvYMA2MqN5ZdOp7/2yKZ0OCKs+qdgQEUBDe1CDc=
 github.com/things-go/go-socks5 v0.1.1 h1:48hy9cHEXPKeG91G/g4n8zW4uynzPUQy/FkcrJ7r5AY=
 github.com/things-go/go-socks5 v0.1.1/go.mod h1:1YBHVYG7Oli5ae+Pwkp630cPAwY1pjUPmohO1n0Emg0=
 github.com/tonistiigi/fsutil v0.0.0-20250113203817-b14e27f4135a h1:EfGw4G0x/8qXWgtcZ6KVaPS+wpWOQMaypczzP8ojkMY=
