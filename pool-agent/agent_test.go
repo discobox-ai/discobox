@@ -560,7 +560,7 @@ func TestPoolSandboxGitOriginRouteServesTheOriginRepository(t *testing.T) {
 	runtime := poolagent.NewMemorySandboxRuntime()
 	if _, err := runtime.CreateSandbox(ctx, &workerapimodel.PoolSandboxCreateRequest{
 		SandboxId: "sandbox-1",
-	}); err != nil {
+	}, false); err != nil {
 		t.Fatalf("create sandbox: %v", err)
 	}
 
@@ -700,7 +700,7 @@ func TestServeReportsTheStatesItsRuntimeObserves(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	runtime := poolagent.NewMemorySandboxRuntime()
-	if _, err := runtime.CreateSandbox(ctx, &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}); err != nil {
+	if _, err := runtime.CreateSandbox(ctx, &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}, false); err != nil {
 		t.Fatalf("CreateSandbox() error = %v", err)
 	}
 	_, privateKey, err := ed25519.GenerateKey(rand.Reader)

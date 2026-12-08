@@ -100,6 +100,3 @@ func SandboxKey(sandboxID, slug string) string {
 func ForOneSandbox(key string) bool {
 	return strings.HasPrefix(key, sandboxPrefix)
 }
-
-// WarmCreateScope marks a control-plane create authorized for a project member.
-const WarmCreateScope = "snapshot:warm-create"

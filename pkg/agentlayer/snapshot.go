@@ -97,6 +97,27 @@ type WarmSnapshotPlan struct {
 
 const WarmSourceSlug = "warm"
 
+// ValidateWarmPlacement refuses an account or a source target a warm build
+// cannot use: an account with no name, numeric ids or absolute home, a target
+// outside /workspace, or a home and target that overlap. A pool checks it
+// before it asks for a build, so a create it refuses goes the plan
+// snapshot's way instead of failing a build per retry.
+func ValidateWarmPlacement(account sandboxuser.User, target string) error {
+	if account.Name == "" || account.UID == nil || account.GID == nil || !path.IsAbs(account.HomeDirectory) ||
+		account.HomeDirectory == "/" || path.Clean(account.HomeDirectory) != account.HomeDirectory ||
+		*account.UID < 0 || *account.GID < 0 || account.GroupName != "" {
+		return errors.New("snapshot plan: a warm build requires an account name, numeric uid and gid, and an absolute home directory")
+	}
+	if path.Clean(target) != target || (target != "/workspace" && !strings.HasPrefix(target, "/workspace/")) {
+		return errors.New("snapshot plan: a warm build requires a source target in /workspace")
+	}
+	home := account.HomeDirectory
+	if home == target || strings.HasPrefix(home, target+"/") || strings.HasPrefix(target, home+"/") {
+		return errors.New("snapshot plan: the warm source target and account home overlap")
+	}
+	return nil
+}
+
 // Validate checks the build's isolation and the single source a warm plan
 // can name.
 func (p SnapshotPlan) Validate() error {
@@ -123,17 +144,8 @@ func (p SnapshotPlan) Validate() error {
 }
 
 func (w WarmSnapshotPlan) validate() error {
-	if w.Account.Name == "" || w.Account.UID == nil || w.Account.GID == nil || !path.IsAbs(w.Account.HomeDirectory) ||
-		w.Account.HomeDirectory == "/" || path.Clean(w.Account.HomeDirectory) != w.Account.HomeDirectory ||
-		*w.Account.UID < 0 || *w.Account.GID < 0 || w.Account.GroupName != "" {
-		return errors.New("snapshot plan: a warm build requires an account name, numeric uid and gid, and an absolute home directory")
-	}
-	if path.Clean(w.Target) != w.Target || (w.Target != "/workspace" && !strings.HasPrefix(w.Target, "/workspace/")) {
-		return errors.New("snapshot plan: a warm build requires a source target in /workspace")
-	}
-	home := w.Account.HomeDirectory
-	if home == w.Target || strings.HasPrefix(home, w.Target+"/") || strings.HasPrefix(w.Target, home+"/") {
-		return errors.New("snapshot plan: the warm source target and account home overlap")
+	if err := ValidateWarmPlacement(w.Account, w.Target); err != nil {
+		return err
 	}
 	if _, err := hex.DecodeString(w.Commit); err != nil || (len(w.Commit) != 40 && len(w.Commit) != 64) {
 		return errors.New("snapshot plan: a warm build requires a pinned Git commit")

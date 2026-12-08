@@ -322,7 +322,7 @@ func TestSandboxReadsNeverStartAStoppedSandbox(t *testing.T) {
 			}
 			runtime := sandboxruntime.NewMemorySandboxRuntime()
 			ctx := context.Background()
-			if _, err := runtime.CreateSandbox(ctx, &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}); err != nil {
+			if _, err := runtime.CreateSandbox(ctx, &workerapimodel.PoolSandboxCreateRequest{SandboxId: "sandbox-1"}, false); err != nil {
 				t.Fatal(err)
 			}
 			if err := runtime.StopSandbox(ctx, "sandbox-1", &workerapimodel.PoolSandboxOperationRequest{}); err != nil {

@@ -678,7 +678,7 @@ func (p *Provider) createOnPool(ctx context.Context, ref sandbox.SandboxRef, sta
 	for {
 		// One lease per attempt: the call it is made for consumes it.
 		lease, err := p.awaitPoolAgentClient(waitCtx, pool, budget, func(ctx context.Context, pool *model.Pool) (*transport.HTTPClientLease, error) {
-			return p.acquireCreateClient(ctx, pool, ref, opts.WarmSource)
+			return p.acquireCreateClient(ctx, pool, ref, opts.MemberCreate)
 		})
 		if err != nil {
 			if lost != nil && ctx.Err() == nil && errors.Is(context.Cause(waitCtx), errPoolWaitExpired) {
@@ -1679,7 +1679,7 @@ func (p *Provider) acquireCreateClient(ctx context.Context, pool *model.Pool, re
 	if err == nil && (token == "" || warm) {
 		scopes := []string{poolagentauth.ScopeSandboxWrite}
 		if warm {
-			scopes = append(scopes, sourcecache.WarmCreateScope)
+			scopes = append(scopes, poolagentauth.ScopeWarmCreate)
 			lease.AuthTokenProvider = nil
 		}
 		token, err = p.manager.CreateAgentToken(ctx, poolagentauth.TokenClaims{ProjectID: pool.ProjectID, PoolID: pool.ID, SandboxID: ref.SandboxID, Scopes: scopes})

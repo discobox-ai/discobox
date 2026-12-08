@@ -27,50 +27,79 @@ import (
 	"github.com/discobox-ai/vm/pkg/machine"
 )
 
-type warmCreateKey struct{}
+// The warm types below are persisted (warm-records/, warm-failures/ and
+// machine.json), so each field is named on disk by its tag, never by its Go
+// name (pool-agent/REVIEW.md, Records the pool keeps).
 
-// WithWarmCreate marks a create authorized by the control plane as a member
-// create. Older control planes and sandbox-principal creates do not opt in.
-func WithWarmCreate(ctx context.Context) context.Context {
-	return context.WithValue(ctx, warmCreateKey{}, true)
-}
-
+// warmPlan is what a warm build of one key needs: the plan snapshot it
+// starts from, with what that plan delivered and turned off, and the
+// primary source and account the key is made of (ADR 26-11-23-564 §4).
 type warmPlan struct {
-	Snapshot snapshotPlan
-	Delivery assetcache.Delivery
-	Features map[string]sandboxconfig.Feature
-	Remote   string
-	Target   string
-	Account  sandboxuser.User
+	Snapshot snapshotPlan                     `json:"snapshot"`
+	Delivery assetcache.Delivery              `json:"delivery"`
+	Features map[string]sandboxconfig.Feature `json:"features,omitempty"`
+	Remote   string                           `json:"remote"`
+	Target   string                           `json:"target"`
+	Account  sandboxuser.User                 `json:"account"`
 }
 
+// warmIntent is a staged machine's claim to a warm image, kept in its
+// record until its first start replaces it from one or starts it as made.
 type warmIntent struct {
-	Plan warmPlan
-	Slug string
+	Plan warmPlan `json:"plan"`
+	Slug string   `json:"slug"`
 }
 
+// key is the warm key: the digest of the plan snapshot's key, the remote,
+// the target and the account (ADR 26-11-23-564 §4).
 func (p warmPlan) key() string {
 	body, _ := json.Marshal(struct {
-		Snapshot, Remote, Target string
-		Account                  sandboxuser.User
+		Snapshot string           `json:"snapshot"`
+		Remote   string           `json:"remote"`
+		Target   string           `json:"target"`
+		Account  sandboxuser.User `json:"account"`
 	}{p.Snapshot.Key(), p.Remote, p.Target, p.Account})
 	hash := sha256.Sum256(body)
 	return hex.EncodeToString(hash[:])
 }
 
+// warmReplacement is a staged machine's pending replacement, written before
+// the staged machine is removed so a crash finishes it at the next start:
+// Name is the VM to make it From (empty for the driver's base), and the rest
+// is what the box then reports it started from.
 type warmReplacement struct {
-	Name   string
-	Origin StartedFrom
+	Name     string `json:"name,omitempty"`
+	Snapshot string `json:"snapshot,omitempty"`
+	Warm     string `json:"warm,omitempty"`
+	Commit   string `json:"commit,omitempty"`
 }
 
+func (w warmReplacement) origin() StartedFrom {
+	return StartedFrom{Snapshot: w.Snapshot, Warm: w.Warm, Commit: w.Commit}
+}
+
+// warmRecord is a warm key's done record: the published VM, by name and
+// instance ID, and the commit it was warmed at (ADR 26-11-23-564 §5).
 type warmRecord struct {
-	Plan                   warmPlan
-	Name, Instance, Commit string
-	Built, LastUsed        time.Time
+	Plan     warmPlan  `json:"plan"`
+	Name     string    `json:"name"`
+	Instance string    `json:"instance"`
+	Commit   string    `json:"commit"`
+	Built    time.Time `json:"built"`
+	LastUsed time.Time `json:"lastUsed"`
 }
 
-func (r *MachineSandboxRuntime) warmIntent(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) *warmIntent {
-	if req == nil || ctx.Value(warmCreateKey{}) != true || !req.ProvisionEgress.Set || !r.commits() || !req.Config.Source.Set {
+// warmFailure is a warm key's failed build, which holds its retry back until
+// RetryAfter unless the tip has moved (ADR 26-11-23-564 §8).
+type warmFailure struct {
+	Commit     string    `json:"commit"`
+	FailedAt   time.Time `json:"failedAt"`
+	RetryAfter time.Time `json:"retryAfter"`
+	Error      string    `json:"error"`
+}
+
+func (r *MachineSandboxRuntime) warmIntent(req *workerapimodel.PoolSandboxCreateRequest, member bool) *warmIntent {
+	if req == nil || !member || !req.ProvisionEgress.Set || !r.commits() || !req.Config.Source.Set {
 		return nil
 	}
 	source := sandboxSources(r.paths, req)[0]
@@ -86,7 +115,9 @@ func (r *MachineSandboxRuntime) warmIntent(ctx context.Context, req *workerapimo
 	}
 	slices.Sort(account.AdditionalGroups)
 	account.AdditionalGroups = slices.Compact(account.AdditionalGroups)
-	if account.UID == nil || account.GID == nil || account.Name == "" || account.HomeDirectory == "" {
+	// An account the guest would still have to resolve, or a target the
+	// build refuses, is the plan snapshot's: a build per retry would fail.
+	if agentlayer.ValidateWarmPlacement(account, source.target) != nil {
 		return nil
 	}
 	plan, err := r.newSnapshotPlan(r.snapshotBase(), req)
@@ -97,17 +128,14 @@ func (r *MachineSandboxRuntime) warmIntent(ctx context.Context, req *workerapimo
 	return &warmIntent{Plan: warmPlan{Snapshot: plan, Delivery: plan.delivered, Features: plan.features, Remote: remote, Target: source.target, Account: account}, Slug: source.slug}
 }
 
-// cachedWarmOptIn keeps the make-running fast path for ordinary creates.
+// cachedWarmOptIn reports whether a create's repository opts in at the
+// cached tip. Only then is its machine staged stopped for a warm image to
+// replace at its first start; every other create keeps being made running.
 func (r *MachineSandboxRuntime) cachedWarmOptIn(ctx context.Context, intent *warmIntent) bool {
 	if intent == nil {
 		return false
 	}
-	path, release, err := r.gitCache.Use(ctx, intent.Plan.Remote)
-	if err != nil {
-		return false
-	}
-	defer release()
-	_, opted, err := r.warmTip(ctx, path)
+	_, opted, err := r.cachedWarmTip(ctx, intent.Plan.Remote)
 	return err == nil && opted
 }
 
@@ -139,36 +167,48 @@ func writeWarmJSON(path string, value any) error {
 const warmRecords = "warm-records"
 const warmFailures = "warm-failures"
 
+// warmFor applies ADR 26-11-23-564 §6 at a staged machine's first start:
+// it returns the warm image the box may be made from, held against the
+// sweep until the returned release, or none, and asks for a rebuild where
+// the table says to. Only the record's read and stamp hold the records lock:
+// the Git checks, driver lookups and any VM drop run outside it, so one box's
+// first start never waits behind another's.
 func (r *MachineSandboxRuntime) warmFor(ctx context.Context, sandboxID string, intent *warmIntent) (warmRecord, func()) {
+	none := func() (warmRecord, func()) { return warmRecord{}, func() {} }
 	if intent == nil {
-		return warmRecord{}, func() {}
+		return none()
 	}
 	p := intent.Plan
-	r.snapshots.records.Lock()
-	defer r.snapshots.records.Unlock()
+	key := p.key()
 	path, release, err := r.gitCache.Use(ctx, p.Remote)
 	if err != nil {
-		return warmRecord{}, func() {}
+		return none()
 	}
 	defer release()
 	delivered, err := r.gitCache.HasBranches(ctx, path, sandboxID, intent.Slug)
 	if err != nil || !delivered {
-		return warmRecord{}, func() {}
+		return none()
 	}
 	tip, optedIn, err := r.warmTip(ctx, path)
 	if err != nil || tip == "" {
-		return warmRecord{}, func() {}
-	}
-	key := p.key()
-	record, err := readWarmJSON[warmRecord](r.warmPath(warmRecords, key))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return warmRecord{}, func() {}
+		return none()
 	}
 	if !optedIn {
-		if err := r.unpublishWarm(ctx, key, record); err != nil {
+		r.snapshots.records.Lock()
+		record, _ := readWarmJSON[warmRecord](r.warmPath(warmRecords, key))
+		err := r.unpublishWarmRecord(key, record)
+		r.snapshots.records.Unlock()
+		if err == nil {
+			err = r.dropWarmVM(ctx, record.Name)
+		}
+		if err != nil {
 			slog.WarnContext(ctx, "drop warm image", "error", err)
 		}
-		return warmRecord{}, func() {}
+		return none()
+	}
+	record, err := readWarmJSON[warmRecord](r.warmPath(warmRecords, key))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return none()
 	}
 	now := time.Now().UTC()
 	use, rebuild := warmImageAge(now, record.Built, tip, record.Commit)
@@ -183,29 +223,43 @@ func (r *MachineSandboxRuntime) warmFor(ctx context.Context, sandboxID string, i
 		}
 	}
 	if !use || !r.gitCache.DeliveryCovers(ctx, path, sandboxID, intent.Slug, record.Commit) {
-		return warmRecord{}, func() {}
+		return none()
 	}
-	record.LastUsed = now
-	if err := writeWarmJSON(r.warmPath(warmRecords, key), record); err != nil {
+	r.snapshots.records.Lock()
+	defer r.snapshots.records.Unlock()
+	// Read again under the lock: a build or a drop since the read above
+	// leaves this start the plan snapshot, and the next box the new image.
+	current, err := readWarmJSON[warmRecord](r.warmPath(warmRecords, key))
+	if err != nil || current.Name != record.Name || current.Instance != record.Instance {
+		return none()
+	}
+	current.LastUsed = now
+	if err := writeWarmJSON(r.warmPath(warmRecords, key), current); err != nil {
 		slog.WarnContext(ctx, "stamp warm image use", "error", err)
 	}
-	return record, r.holdSnapshot(record.Name)
+	return current, r.holdSnapshot(current.Name)
 }
 
-// Caller holds the records lock. A held image or one with dependent machine
-// copies is left for the orphan sweep.
-func (r *MachineSandboxRuntime) unpublishWarm(ctx context.Context, key string, record warmRecord) error {
+// unpublishWarmRecord removes key's done record, so no create picks its VM
+// again; the caller holds the records lock, and drops the VM after it lets
+// the lock go (dropWarmVM).
+func (r *MachineSandboxRuntime) unpublishWarmRecord(key string, record warmRecord) error {
 	if record.Name == "" {
 		return nil
 	}
 	if err := os.Remove(r.warmPath(warmRecords, key)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("unpublish warm image: %w", err)
 	}
-	return r.dropWarmVM(ctx, record.Name)
+	return nil
 }
 
+// dropWarmVM destroys a warm VM no record names. One a create holds, or one
+// the driver will not drop while copies made from it stand (ErrInUse), is
+// left for the sweep.
 func (r *MachineSandboxRuntime) dropWarmVM(ctx context.Context, name string) error {
-	if r.snapshotInUse(name) {
+	// No record names no VM: a repository that has not opted in usually has
+	// none, and asking the driver for a nameless machine is a remote call.
+	if name == "" || r.snapshotInUse(name) {
 		return nil
 	}
 	if err := r.destroyMachine(ctx, name); err != nil {
@@ -220,7 +274,7 @@ func (r *MachineSandboxRuntime) dropWarmVM(ctx context.Context, name string) err
 func (r *MachineSandboxRuntime) requestWarm(plan warmPlan, commit string) {
 	key := plan.key()
 	r.requestImageBuild(key, snapshotBuild{warmCommit: commit}, func() bool {
-		failure, _ := readWarmJSON[FailedWarmSnapshot](r.warmPath(warmFailures, key))
+		failure, _ := readWarmJSON[warmFailure](r.warmPath(warmFailures, key))
 		return failure.Commit == commit && time.Now().Before(failure.RetryAfter)
 	}, func(ctx context.Context) error {
 		err := r.buildWarm(ctx, plan, key, commit)
@@ -239,12 +293,10 @@ var errNoWarmBase = errors.New("no published plan snapshot for warming")
 
 func (r *MachineSandboxRuntime) recordWarmFailure(key, commit string, err error) {
 	now := time.Now().UTC()
-	failure := FailedWarmSnapshot{Key: key, Commit: commit, FailedAt: now, RetryAfter: now.Add(snapshotRetryAfter), Error: boundText(err.Error(), snapshotErrorLimit)}
-	if errors.Is(err, gitcache.ErrWarmCommitMissing) {
-		// A permanently missing object cannot be repaired by repeating the
-		// imaging operation. A new commit supersedes this failure.
-		failure.RetryAfter = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
-	}
+	// A commit missing from the cache waits like any failure: the retry
+	// fails at the pin, before any VM is made, and a moved tip retries at
+	// once.
+	failure := warmFailure{Commit: commit, FailedAt: now, RetryAfter: now.Add(snapshotRetryAfter), Error: boundText(err.Error(), snapshotErrorLimit)}
 	if writeErr := writeWarmJSON(r.warmPath(warmFailures, key), failure); writeErr != nil {
 		slog.Warn("record warm failure", "key", key, "error", writeErr)
 	}
@@ -309,12 +361,12 @@ func (r *MachineSandboxRuntime) replaceWarmRoot(ctx context.Context, sandboxID s
 }
 
 func (r *MachineSandboxRuntime) finishWarmReplacement(ctx context.Context, sandboxID string, replacement warmReplacement) error {
-	if err := r.remakeMachine(ctx, sandboxID, replacement.Name, replacement.Origin); err != nil {
+	if err := r.remakeMachine(ctx, sandboxID, replacement.Name, replacement.origin()); err != nil {
 		if ctx.Err() != nil || replacement.Name == "" {
 			return err
 		}
-		if replacement.Origin.Warm != "" {
-			return r.remakeFromWarmBase(ctx, sandboxID, replacement.Origin.Snapshot)
+		if replacement.Warm != "" {
+			return r.remakeFromWarmBase(ctx, sandboxID, replacement.Snapshot)
 		}
 		return r.remakeFromWarmBase(ctx, sandboxID, "")
 	}
@@ -333,22 +385,32 @@ func (r *MachineSandboxRuntime) remakeFromWarmBase(ctx context.Context, sandboxI
 		release := r.holdSnapshot(key)
 		defer release()
 		if state, _, err := r.snapshotState(ctx, key); err == nil && state == snapshotPublished {
-			return r.replaceWarmRoot(ctx, sandboxID, record, warmReplacement{Name: snapshotMachineName(key), Origin: StartedFrom{Snapshot: key}})
+			return r.replaceWarmRoot(ctx, sandboxID, record, warmReplacement{Name: snapshotMachineName(key), Snapshot: key})
 		}
 	}
 	return r.replaceWarmRoot(ctx, sandboxID, record, warmReplacement{})
 }
 
+// remakeFromFailedWarm handles a box made from a warm image whose agent
+// never answered on its first start (ADR 26-11-23-564 §8): the image is
+// dropped and backed off, if it is still the one published, and the box is
+// made again from the plan's snapshot, or the base, in the same start.
 func (r *MachineSandboxRuntime) remakeFromFailedWarm(ctx context.Context, sandboxID string, record machineRecord, cause error, wake time.Time) error {
 	r.snapshots.records.Lock()
 	current, err := readWarmJSON[warmRecord](r.warmPath(warmRecords, record.Warm))
-	if err == nil && current.Name == record.WarmMachine {
-		if err := r.unpublishWarm(ctx, record.Warm, current); err != nil {
-			slog.WarnContext(ctx, "drop failed warm image", "error", err)
+	failed := err == nil && current.Name == record.WarmMachine
+	if failed {
+		if err := r.unpublishWarmRecord(record.Warm, current); err != nil {
+			slog.WarnContext(ctx, "unpublish failed warm image", "error", err)
 		}
 		r.recordWarmFailure(record.Warm, record.WarmCommit, cause)
 	}
 	r.snapshots.records.Unlock()
+	if failed {
+		if err := r.dropWarmVM(ctx, current.Name); err != nil {
+			slog.WarnContext(ctx, "drop failed warm image", "error", err)
+		}
+	}
 	if err := r.remakeFromWarmBase(ctx, sandboxID, record.Snapshot); err != nil {
 		return errors.Join(cause, err)
 	}
@@ -386,89 +448,137 @@ func (r *MachineSandboxRuntime) listWarmKeys(dir string) ([]string, error) {
 	return keys, nil
 }
 
+// sweepWarm is the imaging sweep's warm pass (ADR 26-11-23-564 §5–6). It
+// runs under the build lock, so no build is publishing meanwhile. Records are
+// read and unpublished under the records lock; the Git checks, the rebuilds
+// asked for and the VM drops run after it is let go.
 func (r *MachineSandboxRuntime) sweepWarm(ctx context.Context, instances []machine.Instance, now time.Time) error {
-	r.snapshots.records.Lock()
-	defer r.snapshots.records.Unlock()
-	keys, err := r.listWarmKeys(warmRecords)
-	if err != nil {
-		return err
-	}
 	current := make(map[string]string)
 	for _, inst := range instances {
 		if warmMachineName(inst.Name) {
 			current[inst.Name] = inst.ID
 		}
 	}
+	type keyed struct {
+		key    string
+		record warmRecord
+	}
+	var recent []keyed
 	held := make(map[string]bool)
-	for _, key := range keys {
-		record, err := readWarmJSON[warmRecord](r.warmPath(warmRecords, key))
+	err := func() error {
+		r.snapshots.records.Lock()
+		defer r.snapshots.records.Unlock()
+		keys, err := r.listWarmKeys(warmRecords)
 		if err != nil {
 			return err
 		}
-		if current[record.Name] != record.Instance || now.Sub(record.LastUsed) >= snapshotRetention {
-			if err := r.unpublishWarm(ctx, key, record); err != nil {
+		for _, key := range keys {
+			record, err := readWarmJSON[warmRecord](r.warmPath(warmRecords, key))
+			if err != nil {
 				return err
+			}
+			if current[record.Name] != record.Instance || now.Sub(record.LastUsed) >= snapshotRetention {
+				if err := r.unpublishWarmRecord(key, record); err != nil {
+					return err
+				}
+				continue
+			}
+			held[record.Name] = true
+			if now.Sub(record.LastUsed) < warmRefreshAfter {
+				recent = append(recent, keyed{key, record})
+			}
+		}
+		return r.sweepWarmFailures(now)
+	}()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, k := range recent {
+		tip, opted, err := r.cachedWarmTip(ctx, k.record.Plan.Remote)
+		if err != nil || tip == "" {
+			continue
+		}
+		if opted {
+			if _, rebuild := warmImageAge(now, k.record.Built, tip, k.record.Commit); rebuild {
+				r.requestWarm(k.record.Plan, tip)
 			}
 			continue
 		}
-		if now.Sub(record.LastUsed) < warmRefreshAfter {
-			path, release, err := r.gitCache.Use(ctx, record.Plan.Remote)
-			if err == nil {
-				tip, opted, err := r.warmTip(ctx, path)
-				release()
-				if err == nil && tip != "" {
-					if !opted {
-						if err := r.unpublishWarm(ctx, key, record); err != nil {
-							return err
-						}
-						continue
-					}
-					if _, rebuild := warmImageAge(now, record.Built, tip, record.Commit); rebuild {
-						r.requestWarm(record.Plan, tip)
-					}
-				}
+		r.snapshots.records.Lock()
+		if again, err := readWarmJSON[warmRecord](r.warmPath(warmRecords, k.key)); err == nil && again.Name == k.record.Name {
+			if err := r.unpublishWarmRecord(k.key, again); err != nil {
+				errs = append(errs, err)
+			} else {
+				delete(held, again.Name)
 			}
 		}
-		held[record.Name] = true
+		r.snapshots.records.Unlock()
 	}
 	for name := range current {
 		if !held[name] && !r.snapshotInUse(name) {
-			if err := r.dropWarmVM(ctx, name); err != nil {
-				return err
-			}
+			errs = append(errs, r.dropWarmVM(ctx, name))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// sweepWarmFailures removes failure records whose retry time has passed:
+// such a record no longer holds a build back and is no longer reported. The
+// caller holds the records lock.
+func (r *MachineSandboxRuntime) sweepWarmFailures(now time.Time) error {
+	keys, err := r.listWarmKeys(warmFailures)
+	if err != nil {
+		return err
+	}
+	for _, key := range keys {
+		failure, err := readWarmJSON[warmFailure](r.warmPath(warmFailures, key))
+		if err == nil && now.Before(failure.RetryAfter) {
+			continue
+		}
+		if err := os.Remove(r.warmPath(warmFailures, key)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 	}
 	return nil
 }
 
+// cachedWarmTip reads the cached default tip of remote and whether it opts
+// in, holding the cache only for the read.
+func (r *MachineSandboxRuntime) cachedWarmTip(ctx context.Context, remote string) (string, bool, error) {
+	path, release, err := r.gitCache.Use(ctx, remote)
+	if err != nil {
+		return "", false, err
+	}
+	defer release()
+	return r.warmTip(ctx, path)
+}
+
+// clearWarm is a cache clear's warm part: every record and failure goes,
+// then every warm VM a create does not hold.
 func (r *MachineSandboxRuntime) clearWarm(ctx context.Context) error {
-	r.snapshots.records.Lock()
-	defer r.snapshots.records.Unlock()
-	keys, err := r.listWarmKeys(warmRecords)
+	err := func() error {
+		r.snapshots.records.Lock()
+		defer r.snapshots.records.Unlock()
+		if err := os.RemoveAll(filepath.Dir(r.warmPath(warmRecords, ""))); err != nil {
+			return err
+		}
+		return os.RemoveAll(filepath.Dir(r.warmPath(warmFailures, "")))
+	}()
 	if err != nil {
 		return err
-	}
-	for _, key := range keys {
-		record, err := readWarmJSON[warmRecord](r.warmPath(warmRecords, key))
-		if err != nil {
-			return err
-		}
-		if err := r.unpublishWarm(ctx, key, record); err != nil {
-			return err
-		}
 	}
 	instances, err := r.engine.List(ctx)
 	if err != nil {
 		return err
 	}
+	var errs []error
 	for _, inst := range instances {
 		if warmMachineName(inst.Name) {
-			if err := r.dropWarmVM(ctx, inst.Name); err != nil {
-				return err
-			}
+			errs = append(errs, r.dropWarmVM(ctx, inst.Name))
 		}
 	}
-	return os.RemoveAll(filepath.Dir(r.warmPath(warmFailures, "")))
+	return errors.Join(errs...)
 }
 
 func (r *MachineSandboxRuntime) warmReport(boxes map[string]int64, now time.Time) (*WarmSnapshotReport, error) {
@@ -492,7 +602,7 @@ func (r *MachineSandboxRuntime) warmReport(boxes map[string]int64, now time.Time
 		return nil, err
 	}
 	for _, key := range keys {
-		f, err := readWarmJSON[FailedWarmSnapshot](r.warmPath(warmFailures, key))
+		f, err := readWarmJSON[warmFailure](r.warmPath(warmFailures, key))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -500,7 +610,7 @@ func (r *MachineSandboxRuntime) warmReport(boxes map[string]int64, now time.Time
 			return nil, err
 		}
 		if now.Before(f.RetryAfter) {
-			report.Failed = append(report.Failed, f)
+			report.Failed = append(report.Failed, FailedWarmSnapshot{Key: key, Commit: f.Commit, FailedAt: f.FailedAt, RetryAfter: f.RetryAfter, Error: f.Error})
 		}
 	}
 	r.snapshots.mu.Lock()

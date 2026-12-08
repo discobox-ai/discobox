@@ -279,7 +279,11 @@ type Runtime interface {
 	// create (pulling its sources) asks first, so a create that waits costs
 	// nothing each time it is asked again.
 	AwaitSnapshot(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) error
-	CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, error)
+	// CreateSandbox makes the sandbox's container or machine. member is true
+	// only for a create the control plane signed as a project member's: only
+	// such a create may start from a repository warm image (ADR 26-11-23-564
+	// §2). A runtime with no warm images ignores it.
+	CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest, member bool) (*Sandbox, error)
 	UpdateSandbox(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxUpdateRequest) (*Sandbox, error)
 	// ArchiveSandbox drops the sandbox's container and disposable state and
 	// keeps its durable tree, so it can be reinstantiated by a later create
@@ -611,7 +615,7 @@ func (r *DockerSandboxRuntime) AwaitSnapshot(ctx context.Context, req *workerapi
 	return nil
 }
 
-func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (result *Sandbox, resultErr error) {
+func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest, _ bool) (result *Sandbox, resultErr error) {
 	sandboxID := ""
 	if req != nil {
 		sandboxID = strings.TrimSpace(req.SandboxId)
@@ -3420,7 +3424,7 @@ func (r *MemorySandboxRuntime) AwaitSnapshot(context.Context, *workerapimodel.Po
 	return nil
 }
 
-func (r *MemorySandboxRuntime) CreateSandbox(_ context.Context, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, error) {
+func (r *MemorySandboxRuntime) CreateSandbox(_ context.Context, req *workerapimodel.PoolSandboxCreateRequest, _ bool) (*Sandbox, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if req == nil {

@@ -58,6 +58,10 @@ const (
 	// processes through the agent's relay (ADR 26-11-24-418 §3). Nothing
 	// else carries it.
 	ScopePoolPprof = "pool:pprof"
+	// ScopeWarmCreate marks a sandbox create the control plane made for a
+	// project member, never for a sandbox principal: only such a create may
+	// start from a repository warm image (ADR 26-11-23-564 §2).
+	ScopeWarmCreate = "snapshot:warm-create"
 )
 
 type signedTokenClaimsContextKey struct{}

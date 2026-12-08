@@ -79,7 +79,7 @@ func TestMachinePausedByItsProviderIsReportedAndResumedByUse(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_p")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_p"), false); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := f.owner.Instance(ctx, "sbx-p")
@@ -153,7 +153,7 @@ func TestMachinePausedByItsProviderStartsAndStops(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_q")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_q"), false); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := f.owner.Instance(ctx, "sbx-q")
@@ -197,7 +197,7 @@ func TestMachinePausedWithAMovedPlacementIsPlacedInPlace(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_s")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_s"), false); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := f.owner.Instance(ctx, "sbx-s")
@@ -233,7 +233,7 @@ func TestMachinePausedSinceThePollIsResumedAfterADialFails(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_t")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_t"), false); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := f.owner.Instance(ctx, "sbx-t")
@@ -284,7 +284,7 @@ func TestThePollReportsAPauseBeforeItResumesIt(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_u")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_u"), false); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := f.owner.Instance(ctx, "sbx-u")
@@ -363,7 +363,7 @@ func TestAnUnreadableMachineDoesNotWithholdTheCompleteSync(t *testing.T) {
 	ctx := context.Background()
 	r := f.runtime
 	for _, id := range []string{"sbx_v", "sbx_w"} {
-		if _, err := r.CreateSandbox(ctx, machineCreate(id)); err != nil {
+		if _, err := r.CreateSandbox(ctx, machineCreate(id), false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -418,7 +418,7 @@ func TestAnUnreadableMachineIsNotReportedStoppedByADelta(t *testing.T) {
 	f := newMachineFixture(t, nil)
 	ctx := context.Background()
 	r := f.runtime
-	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_v")); err != nil {
+	if _, err := r.CreateSandbox(ctx, machineCreate("sbx_v"), false); err != nil {
 		t.Fatal(err)
 	}
 	requireStatus(t, r, "sbx_v", StatusRunning, "created")

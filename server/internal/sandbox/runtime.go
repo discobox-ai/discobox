@@ -224,7 +224,10 @@ type CreateOptions struct {
 	HarnessChangeID string
 
 	PullSources bool
-	WarmSource  bool
+	// MemberCreate is true for a sandbox a project member created, never one
+	// a sandbox principal did: only its create may start from a repository
+	// warm image (ADR 26-11-23-564 §2).
+	MemberCreate bool
 	// SpecFingerprint is the digest of the sandbox's manifest — without the
 	// platform pin for a sandbox delivered its platform
 	// (SandboxManifest.DeliveredFingerprint). The

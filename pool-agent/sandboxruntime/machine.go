@@ -105,7 +105,11 @@ type MachineSandboxRuntimeConfig struct {
 	// address it dials in place of the edge's name and the pool listener's
 	// credential (ADR 26-11-16-619 §§2–3). Nil for a pool its sandboxes reach
 	// directly.
-	PoolEdge  func() *sandboxconfig.RuntimeEdge
+	PoolEdge func() *sandboxconfig.RuntimeEdge
+	// BuildEdge is the pool's engine opened with its host
+	// (Bootstrap.MachineHost), asked only to mint and revoke a warm build's
+	// own listener credential; it makes no machine. Nil where the pool has
+	// no host, as every pool whose driver mints no credential.
 	BuildEdge *engine.Engine
 	// IdentityKey is the pool's identity key, which signs the runtime-config
 	// documents the pool delivers its sandboxes (ADR 26-10-08-127 §3).
@@ -658,7 +662,7 @@ func (r *MachineSandboxRuntime) readSandboxes(ctx context.Context, firstUnread b
 // with, places a new bootstrap in the same machine and restarts it, keeping
 // its disk (rebuildInPlace). A create that finds the machine as it is settles
 // it and starts it when asked, as a container's does.
-func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (result *Sandbox, resultErr error) {
+func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest, member bool) (result *Sandbox, resultErr error) {
 	sandboxID := ""
 	if req != nil {
 		sandboxID = strings.TrimSpace(req.SandboxId)
@@ -746,7 +750,7 @@ func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerap
 	// once on the project layer recorded so far, and once more when settling
 	// reads a different one from the sandbox's primary source.
 	for builds := 0; ; builds++ {
-		sb, rebuild, err := r.buildMachine(ctx, sandboxID, req, existing)
+		sb, rebuild, err := r.buildMachine(ctx, sandboxID, req, existing, member)
 		if err != nil || !rebuild {
 			return sb, err
 		}
@@ -872,7 +876,7 @@ func (r *MachineSandboxRuntime) awaitRestrictedSnapshot(ctx context.Context, san
 // bootstrap, the same disk, and a restart if it ran (rebuildInPlace). It
 // reports a rebuild when the project layer settling read is not the one the
 // bootstrap was made with.
-func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, existing *Sandbox) (_ *Sandbox, _ bool, resultErr error) {
+func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, existing *Sandbox, member bool) (_ *Sandbox, _ bool, resultErr error) {
 	normalizeSandboxConfig(r.paths, &req.Config)
 	if ownRestricted(req) && existing != nil {
 		// A create of the machine's own spec was let through CreateSandbox's
@@ -912,7 +916,7 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 	// to be given a new root is made stopped, as only a stopped machine is
 	// given one.
 	startsNew := existing == nil && req.Config.Start.Or(true)
-	warm := r.warmIntent(ctx, req)
+	warm := r.warmIntent(req, member)
 	madeRunning := startsNew && !record.NewRoot && !r.cachedWarmOptIn(ctx, warm)
 	// A machine made running is booting from its create until its start
 	// takes it over, as a start's is from before engine.Start ("Running is

@@ -24,7 +24,7 @@ func freezeFixture(t *testing.T, config json.RawMessage, sandboxID string) (*mac
 	t.Helper()
 	f := newMachineFixture(t, config)
 	ctx := context.Background()
-	if _, err := f.runtime.CreateSandbox(ctx, machineCreate(sandboxID)); err != nil {
+	if _, err := f.runtime.CreateSandbox(ctx, machineCreate(sandboxID), false); err != nil {
 		t.Fatal(err)
 	}
 	inst, err := f.owner.Instance(ctx, machineNameFor(t, sandboxID))
