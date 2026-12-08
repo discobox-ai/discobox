@@ -110,8 +110,22 @@ func (s *Service) recordSandboxIntent(ctx context.Context, projectID, sandboxID,
 		if err != nil {
 			return err
 		}
-		if err := s.recordSandboxIntentTx(ctx, txStore, txDB, sandbox, desiredState, supersedeStart, mutate...); err != nil {
+		if err := writeSandboxIntent(ctx, txStore, sandbox, desiredState, mutate...); err != nil {
 			return err
+		}
+		if err := s.engine.MarkDirtyTx(ctx, txDB, SandboxResourceType, SandboxDirtyID(projectID, sandboxID)); err != nil {
+			return err
+		}
+		// An archive or a delete is an outside power instruction too: the
+		// sandbox will not come back on a wake it set before (ADR 26-10-16-337
+		// §6).
+		if desiredState != model.DesiredStatePresent || supersedeStart {
+			if err := txStore.CancelSandboxWakeTx(ctx, txDB, projectID, sandboxID); err != nil {
+				return err
+			}
+			if err := s.engine.MarkDirtyTx(ctx, txDB, SandboxPowerResourceType, SandboxDirtyID(projectID, sandboxID)); err != nil {
+				return err
+			}
 		}
 		recorded, err = txStore.GetSandbox(ctx, projectID, sandboxID)
 		return err
@@ -163,9 +177,9 @@ func (s *Service) scheduleSandboxReconcile(ctx context.Context, projectID, sandb
 	return sandbox, nil
 }
 
-// recordSandboxIntentTx applies intent to the row selected by the caller, so
-// automatic admission can guard the same write on its current runtime state.
-func (s *Service) recordSandboxIntentTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB, sandbox *model.Sandbox, desiredState string, supersedeStart bool, mutate ...func(*model.Sandbox)) error {
+// writeSandboxIntent persists intent on the selected row. A caller outside
+// reconciliation marks the sandbox dirty in the same transaction.
+func writeSandboxIntent(ctx context.Context, txStore *store.Store, sandbox *model.Sandbox, desiredState string, mutate ...func(*model.Sandbox)) error {
 	projectID, sandboxID := sandbox.ProjectID, sandbox.ID
 	// A delete still converging — a purge that failed and retries, or the
 	// retention's — is taken back by nothing but its own completion: any
@@ -200,20 +214,6 @@ func (s *Service) recordSandboxIntentTx(ctx context.Context, txStore *store.Stor
 	}
 	if sandbox.UpgradeGeneration == sandbox.Generation {
 		if err := txStore.RecordSandboxUpgradeProvenance(ctx, projectID, sandboxID, sandbox.Generation); err != nil {
-			return err
-		}
-	}
-	if err := s.engine.MarkDirtyTx(ctx, txDB, SandboxResourceType, SandboxDirtyID(projectID, sandboxID)); err != nil {
-		return err
-	}
-	// An archive or a delete is an outside power instruction too: the
-	// sandbox will not come back on a wake it set before (ADR 26-10-16-337
-	// §6).
-	if desiredState != model.DesiredStatePresent || supersedeStart {
-		if err := txStore.CancelSandboxWakeTx(ctx, txDB, projectID, sandboxID); err != nil {
-			return err
-		}
-		if err := s.engine.MarkDirtyTx(ctx, txDB, SandboxPowerResourceType, SandboxDirtyID(projectID, sandboxID)); err != nil {
 			return err
 		}
 	}

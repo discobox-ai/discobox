@@ -124,13 +124,18 @@ func TestTrafficWakeDefersRepinUntilObservedStop(t *testing.T) {
 			provider := &retryRecordingProvider{}
 			r := &sandboxReconcileJob{SandboxReconciler: svc.NewSandboxReconciler(), service: svc}
 			r.provider = provider
-			if _, err := r.Reconcile(ctx, SandboxDirtyID(sb.ProjectID, sb.ID)); err != nil {
+			if err := svc.engine.Register(SandboxResourceType, r); err != nil {
 				t.Fatal(err)
 			}
-			if provider.creates != 0 {
-				t.Fatal("the admission pass delivered the upgrade")
+			if err := svc.engine.Start(ctx); err != nil {
+				t.Fatal(err)
 			}
-			if _, err := r.Reconcile(ctx, SandboxDirtyID(sb.ProjectID, sb.ID)); err != nil {
+			t.Cleanup(func() { _ = svc.engine.Stop(context.Background()) })
+			waitFor(t, func() bool {
+				current, err := st.GetSandbox(ctx, sb.ProjectID, sb.ID)
+				return err == nil && current.Generation > sb.Generation && current.Converged()
+			})
+			if err := svc.engine.Stop(context.Background()); err != nil {
 				t.Fatal(err)
 			}
 			current, err := st.GetSandbox(ctx, sb.ProjectID, sb.ID)
