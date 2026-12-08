@@ -1,10 +1,11 @@
 # 26-12-08-015 — Credential routes are allow-only
 
-- **Status**: Proposed (supersedes the blocked-route decision in [ADR
+- **Status**: Accepted (supersedes the blocked-route decision in [ADR
   26-11-23-665](26-11-23-665-a-request-needs-an-open-route-and-no-blocked-route.md)
   and the blocked-route representation for retired judge rules in [ADR
   26-10-27-880](26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md) §8)
 - **Date**: 2026-12-08
+- Accepted by the owner by merging #2169, 2026-12-08
 - **Issue**: [#2167](https://github.com/discobox-ai/discobox/issues/2167)
 
 ## Context
