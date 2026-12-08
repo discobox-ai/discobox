@@ -3447,11 +3447,18 @@ loopback, which Go's proxy selection never sends through a proxy.
 alone. The registry answers with relative
 upload locations, since buildkitd and a sandbox reach it at different names.
 
-`buildkitd`'s state root is wiped of its `net` directory on every start
+`buildkitd`'s state root is cleared of dead network namespaces on every start
 (`ExecStartPre`). Netns files are nsfs bind mounts; after a container restart
 the mount is gone but the file remains, and BuildKit reuses it and fails with
 `unknown FS magic ef53` — which surfaces as builds that silently lose their
-network rather than as a startup error.
+network rather than as a startup error. Within a boot the reverse holds: a
+buildkitd that was killed (not stopped) leaves its netns still mounted. Those
+stay for buildkitd, which releases each on start, freeing its CNI address and
+firewall rules; so the step removes only `net/cni/<id>` entries that are not
+mount points. Removing a mounted one fails with `EBUSY` and would keep the
+builder down on every in-boot restart (a new bundle, a changed unit,
+`Restart=` after a crash); unmounting it first would leak what its release
+frees.
 
 ## Sandbox Image Identity
 
