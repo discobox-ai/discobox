@@ -76,7 +76,7 @@ Without POOL the project's default pool is used.`,
 				return err
 			}
 			var poolID string
-			if line.target != "" {
+			if line.targeted {
 				poolID, err = a.resolvePoolID(cmd.Context(), apiClient, projectID, line.target)
 			} else {
 				poolID, err = a.defaultPoolID(cmd.Context(), apiClient, projectID)

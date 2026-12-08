@@ -1866,8 +1866,10 @@ one, which cannot be started to take the write.
 Every command that acts on one discobox takes it as a positional `DISCOBOX`
 and resolves it with `selectSandbox` (`internal/cli/picker.go`): an address,
 or the NAME `discobox ls` prints, an ID or a short ID, on every server
-([Many Servers](#many-servers-adr-0116)). One that names nothing is an error.
-Only zero arguments fall back to a pick, so a `[DISCOBOX]` is optional only
+([Many Servers](#many-servers-adr-0116)). One that names nothing is an error,
+and so is a blank one: `selectSandbox` refuses it rather than take it for none.
+Only zero arguments fall back to a pick (`pickSandbox`, through
+`selectOptionalSandbox`), so a `[DISCOBOX]` is optional only
 where nothing follows it but a `--` (`exec`, `tools`, `admin exec create`) or
 nothing at all (`attach`, `push`, `proxy`, the `ls` of `admin exec`,
 `terminal` and `service`, `audit ls|hooks|execs`); a command with another

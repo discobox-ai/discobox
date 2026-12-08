@@ -76,8 +76,11 @@ rather than its primary one.`,
 // options, the discobox, the branches in it, and the source slug this command
 // takes for itself.
 type pullLine struct {
-	options  []string
-	target   string
+	options []string
+	target  string
+	// targeted is whether the line named a discobox at all: one named
+	// blank is still named, and names nothing.
+	targeted bool
 	branches []string
 	source   string
 }
@@ -109,8 +112,8 @@ var (
 func parsePullArgs(args []string, rootFlag func(name string) bool) (pullLine, error) {
 	var line pullLine
 	positional := func(word string) error {
-		if line.target == "" {
-			line.target = word
+		if !line.targeted {
+			line.target, line.targeted = word, true
 			return nil
 		}
 		if strings.Contains(word, ":") || strings.HasPrefix(word, "+") || word == "" {
@@ -185,7 +188,15 @@ func parsePullArgs(args []string, rootFlag func(name string) bool) (pullLine, er
 // over the box's ssh session, and has git pull merge them here.
 func (a *App) runPull(cmd *cobra.Command, line pullLine) error {
 	ctx := cmd.Context()
-	app, projectID, sandboxID, client, err := a.selectSandbox(cmd, line.target)
+	var app *App
+	var projectID, sandboxID string
+	var client *apiclientgen.Client
+	var err error
+	if line.targeted {
+		app, projectID, sandboxID, client, err = a.selectSandbox(cmd, line.target)
+	} else {
+		app, projectID, sandboxID, client, err = a.pickSandbox(cmd)
+	}
 	if err != nil {
 		return err
 	}

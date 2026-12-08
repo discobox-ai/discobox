@@ -22,20 +22,20 @@ func TestParsePullArgsFindsTheDiscoboxAmongGitPullsOptions(t *testing.T) {
 		want pullLine
 	}{
 		{nil, pullLine{}},
-		{[]string{"mybox"}, pullLine{target: "mybox"}},
-		{[]string{"--rebase", "mybox", "main"}, pullLine{options: []string{"--rebase"}, target: "mybox", branches: []string{"main"}}},
+		{[]string{"mybox"}, pullLine{target: "mybox", targeted: true}},
+		{[]string{"--rebase", "mybox", "main"}, pullLine{options: []string{"--rebase"}, target: "mybox", targeted: true, branches: []string{"main"}}},
 		{[]string{"--ff-only"}, pullLine{options: []string{"--ff-only"}}},
-		{[]string{"-s", "ours", "mybox"}, pullLine{options: []string{"-s", "ours"}, target: "mybox"}},
-		{[]string{"-vs", "ours", "mybox"}, pullLine{options: []string{"-vs", "ours"}, target: "mybox"}},
-		{[]string{"-Xtheirs", "mybox"}, pullLine{options: []string{"-Xtheirs"}, target: "mybox"}},
-		{[]string{"-rmerges", "mybox"}, pullLine{options: []string{"-rmerges"}, target: "mybox"}},
-		{[]string{"-r", "mybox"}, pullLine{options: []string{"-r"}, target: "mybox"}},
-		{[]string{"--depth", "3", "mybox"}, pullLine{options: []string{"--depth", "3"}, target: "mybox"}},
-		{[]string{"--depth=3", "mybox"}, pullLine{options: []string{"--depth=3"}, target: "mybox"}},
-		{[]string{"--no-ff", "--", "-odd-name", "main"}, pullLine{options: []string{"--no-ff"}, target: "-odd-name", branches: []string{"main"}}},
+		{[]string{"-s", "ours", "mybox"}, pullLine{options: []string{"-s", "ours"}, target: "mybox", targeted: true}},
+		{[]string{"-vs", "ours", "mybox"}, pullLine{options: []string{"-vs", "ours"}, target: "mybox", targeted: true}},
+		{[]string{"-Xtheirs", "mybox"}, pullLine{options: []string{"-Xtheirs"}, target: "mybox", targeted: true}},
+		{[]string{"-rmerges", "mybox"}, pullLine{options: []string{"-rmerges"}, target: "mybox", targeted: true}},
+		{[]string{"-r", "mybox"}, pullLine{options: []string{"-r"}, target: "mybox", targeted: true}},
+		{[]string{"--depth", "3", "mybox"}, pullLine{options: []string{"--depth", "3"}, target: "mybox", targeted: true}},
+		{[]string{"--depth=3", "mybox"}, pullLine{options: []string{"--depth=3"}, target: "mybox", targeted: true}},
+		{[]string{"--no-ff", "--", "-odd-name", "main"}, pullLine{options: []string{"--no-ff"}, target: "-odd-name", targeted: true, branches: []string{"main"}}},
 		// git pull reads options among its arguments, and so does this.
-		{[]string{"mybox", "--rebase", "main", "dev"}, pullLine{options: []string{"--rebase"}, target: "mybox", branches: []string{"main", "dev"}}},
-		{[]string{"--source", "docs", "mybox"}, pullLine{source: "docs", target: "mybox"}},
+		{[]string{"mybox", "--rebase", "main", "dev"}, pullLine{options: []string{"--rebase"}, target: "mybox", targeted: true, branches: []string{"main", "dev"}}},
+		{[]string{"--source", "docs", "mybox"}, pullLine{source: "docs", target: "mybox", targeted: true}},
 		{[]string{"--source=docs", "--rebase"}, pullLine{source: "docs", options: []string{"--rebase"}}},
 	} {
 		got, err := parsePullArgs(tc.args, nil)

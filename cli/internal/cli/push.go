@@ -101,15 +101,11 @@ holds.`,
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var sandboxArg string
-			if len(args) > 0 {
-				sandboxArg = args[0]
-			}
 			overrides, err := parseDirOverrides(dirOverrides)
 			if err != nil {
 				return err
 			}
-			return a.runPush(cmd, sandboxArg, sourceSlug, overrides, branch, force)
+			return a.runPush(cmd, args, sourceSlug, overrides, branch, force)
 		},
 	}
 	cmd.Flags().StringVar(&sourceSlug, "source", "", "Push or refresh only the source with this slug, instead of every source on the discobox")
@@ -173,8 +169,8 @@ const (
 	pushStatusRefreshed = "refreshed"
 )
 
-func (a *App) runPush(cmd *cobra.Command, sandboxArg, onlySlug string, dirOverrides map[string]string, branch string, force bool) error {
-	app, projectID, sandboxID, client, err := a.selectSandbox(cmd, sandboxArg)
+func (a *App) runPush(cmd *cobra.Command, args []string, onlySlug string, dirOverrides map[string]string, branch string, force bool) error {
+	app, projectID, sandboxID, client, err := a.selectOptionalSandbox(cmd, args)
 	if err != nil {
 		return err
 	}

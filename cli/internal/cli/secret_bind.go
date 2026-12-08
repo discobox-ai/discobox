@@ -55,11 +55,13 @@ func (f *bindingTargetFlags) add(cmd *cobra.Command, verb string) {
 	cmd.Flags().BoolVar(&f.project, "project-wide", false, "The project to "+verb+": every discobox of it")
 }
 
-// resolve reads the target from the DISCOBOX argument and the flags. none says
-// what to do when neither names one; nil refuses.
-func (a *App) resolveBindingTarget(cmd *cobra.Command, discobox string, flags bindingTargetFlags, none *bindingTarget) (*App, string, *apiclientgen.Client, bindingTarget, error) {
+// resolve reads the target from the [DISCOBOX] positional, none or one, and
+// the flags. none says what to do when neither names one; nil refuses. A
+// DISCOBOX given blank is given, and selectSandbox refuses it: it is never
+// taken for none, which would bind at --harness's or the project's scope.
+func (a *App) resolveBindingTarget(cmd *cobra.Command, discobox []string, flags bindingTargetFlags, none *bindingTarget) (*App, string, *apiclientgen.Client, bindingTarget, error) {
 	named := 0
-	for _, given := range []bool{strings.TrimSpace(discobox) != "", strings.TrimSpace(flags.harness) != "", flags.project} {
+	for _, given := range []bool{len(discobox) > 0, strings.TrimSpace(flags.harness) != "", flags.project} {
 		if given {
 			named++
 		}
@@ -68,12 +70,12 @@ func (a *App) resolveBindingTarget(cmd *cobra.Command, discobox string, flags bi
 		return nil, "", nil, bindingTarget{}, errors.New("name one of a discobox, --harness or --project-wide")
 	}
 	switch {
-	case strings.TrimSpace(discobox) != "":
-		app, projectID, sandboxID, client, err := a.selectSandbox(cmd, discobox)
+	case len(discobox) > 0:
+		app, projectID, sandboxID, client, err := a.selectSandbox(cmd, discobox[0])
 		if err != nil {
 			return nil, "", nil, bindingTarget{}, err
 		}
-		return app, projectID, client, bindingTarget{kind: apiclientgen.CreateSecretBindingBodyTargetKindSandbox, ref: sandboxID, said: discobox}, nil
+		return app, projectID, client, bindingTarget{kind: apiclientgen.CreateSecretBindingBodyTargetKindSandbox, ref: sandboxID, said: discobox[0]}, nil
 	case strings.TrimSpace(flags.harness) != "":
 		projectID, harnessID, client, err := a.harnessRequest(cmd.Context(), flags.harness)
 		if err != nil {
@@ -157,11 +159,7 @@ over its harness config's, and that over the project's.
 			if err != nil {
 				return err
 			}
-			box := ""
-			if len(args) > 1 {
-				box = args[1]
-			}
-			app, projectID, client, t, err := a.resolveBindingTarget(cmd, box, target, nil)
+			app, projectID, client, t, err := a.resolveBindingTarget(cmd, args[1:], target, nil)
 			if err != nil {
 				return err
 			}
@@ -329,11 +327,7 @@ What a discobox handed on under a delegation goes when the delegation does,
 and is named.`,
 		Args: cobra.RangeArgs(1, 2),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			box := ""
-			if len(args) > 1 {
-				box = args[1]
-			}
-			_, projectID, client, t, err := a.resolveBindingTarget(cmd, box, target, nil)
+			_, projectID, client, t, err := a.resolveBindingTarget(cmd, args[1:], target, nil)
 			if err != nil {
 				return err
 			}
@@ -444,11 +438,7 @@ allows it, and each lasts as long as its own row says. One that does not apply
 give on are listed too.`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			box := ""
-			if len(args) > 0 {
-				box = args[0]
-			}
-			app, projectID, client, t, err := a.resolveBindingTarget(cmd, box, target, &bindingTarget{kind: apiclientgen.CreateSecretBindingBodyTargetKindProject, said: "the project"})
+			app, projectID, client, t, err := a.resolveBindingTarget(cmd, args, target, &bindingTarget{kind: apiclientgen.CreateSecretBindingBodyTargetKindProject, said: "the project"})
 			if err != nil {
 				return err
 			}

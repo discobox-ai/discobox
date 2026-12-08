@@ -132,7 +132,7 @@ are missing from the timeline.`,
 			if err != nil {
 				return err
 			}
-			a, projectID, resolvedSandboxID, client, err := a.selectSandbox(cmd, discoboxArg(args))
+			a, projectID, resolvedSandboxID, client, err := a.selectOptionalSandbox(cmd, args)
 			if err != nil {
 				return err
 			}

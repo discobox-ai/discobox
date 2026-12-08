@@ -62,15 +62,13 @@ draw a window on, attach is raw whether or not the flag was given.`,
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var sandboxArg string
 			if len(args) > 0 {
-				sandboxArg = args[0]
-			}
-			if err := a.refuseOwnSandbox(sandboxArg); err != nil {
-				return err
+				if err := a.refuseOwnSandbox(args[0]); err != nil {
+					return err
+				}
 			}
 			// Everything below talks to the server the discobox is on.
-			a, projectID, sandboxID, client, err := a.selectSandbox(cmd, sandboxArg)
+			a, projectID, sandboxID, client, err := a.selectOptionalSandbox(cmd, args)
 			if err != nil {
 				return err
 			}
