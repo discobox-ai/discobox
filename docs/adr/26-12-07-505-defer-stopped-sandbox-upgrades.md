@@ -1,9 +1,10 @@
 # 26-12-07-505 — Defer stopped sandbox upgrades until start
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-07
+- Accepted with [#2156](https://github.com/discobox-ai/discobox/pull/2156)
 - **Issue**: [#2141](https://github.com/discobox-ai/discobox/issues/2141)
-- **Supersedes on acceptance**: [ADR 0082](0082-a-stopped-sandbox-tracks-its-harness-image.md) §1's digest-triggered re-pin for healthy stopped sandboxes.
+- **Supersedes**: [ADR 0082](0082-a-stopped-sandbox-tracks-its-harness-image.md) §1's digest-triggered re-pin for healthy stopped sandboxes.
 
 ## Context
 
