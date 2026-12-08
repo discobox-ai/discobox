@@ -7,6 +7,7 @@
   §1's HTTP upgrade narrowed to a binary WebSocket by
   [26-10-31-152](26-10-31-152-the-control-plane-channel-is-a-websocket.md))
 - **Narrowed by**: [26-11-11-963](26-11-11-963-one-vm-provider-type-every-pool-runs-a-linux-pool-agent-in-a-machine-its-driver-makes.md) — §§1 and 4 widen from a remote driver to every `vm` pool, and §6's server-to-agent hop
+- **Amended by**: [26-12-02-625](26-12-02-625-a-docker-pool-reaches-its-control-plane-over-the-channel-and-binds-only-state-from-the-host.md) — §3's local Docker pool over the server's mounted socket, and §4's local providers unchanged: a Docker pool with no `controlPlaneUrl` uses the channel, whatever its daemon.
 - **Date**: 2026-10-30
 - **Relates to**:
   [0052](0052-iroh-is-an-optional-endpoint-scheme.md) §5 (nothing
