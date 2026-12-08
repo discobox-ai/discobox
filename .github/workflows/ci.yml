@@ -122,6 +122,21 @@ jobs:
         with:
           target: ci:test
 
+  server-container:
+    needs: changes
+    if: *code-check
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [depot-ubuntu-24.04-4, depot-ubuntu-24.04-arm-4]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - uses: ./.github/actions/task
+        with:
+          target: test:server-container
+
   # Every module's tests under the race detector, so a data race fails CI
   # rather than waiting for someone to run -race by hand (#26 and #27 were
   # found that way). Its own job: -race costs several times the plain suite,

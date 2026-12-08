@@ -31,6 +31,7 @@ cd "$workspace"
 # The ordinary build targets publish :local images consumed by the development
 # watcher. A verification build must not move those tags out from under a live
 # server, so the same targets are parameterized onto an isolated test namespace.
+export SERVER_IMAGE="discobox-dockerfile-test:server"
 export BASE_IMAGE="discobox-dockerfile-test:base"
 export POOL_AGENT_IMAGE="discobox-dockerfile-test:pool-agent"
 export PLATFORM_BUNDLE="discobox-dockerfile-test:platform"
@@ -78,6 +79,9 @@ build_dockerfile() {
       ;;
     server/providers/dockerworker/sandbox-image/Dockerfile)
       run_task "$dockerfile" build:sandbox-base-image
+      ;;
+    server/Dockerfile)
+      run_task "$dockerfile" build:server-image
       ;;
     pool-agent/Dockerfile)
       # Its one artifact is the pool bundle.
