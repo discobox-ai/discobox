@@ -3,6 +3,11 @@
 - **Status**: Accepted
 - **Date**: 2026-11-23
 - Accepted by the owner by merging #2178, 2026-12-08
+- Amended in its implementation, before anything shipped against it
+  (`docs/adr/README.md`, item 5): §3 names the ref the tip is recorded in,
+  §5 the image name's case, §6 moves the choice to the box's first start,
+  and §7 gives a build behind a credentialed edge a listener credential of
+  its own. The owner chose that credential on #2184.
 - **Builds on**:
   [26-11-03-986](26-11-03-986-a-machine-pool-snapshots-a-plan-by-committing-a-vm-it-provisioned-and-shut-down.md),
   whose imaging exec, done record, sweep and fallback this reuses
@@ -112,8 +117,12 @@ resulting image.
 ### 3. The commit warmed is the cache's record of the remote's default branch
 
 The pool warms the commit its cache records for the remote's default
-branch: the `HEAD` of `refs/cache/heads`, as a member delivery or an
-anonymous pull last set it. The pool never fetches the remote to learn it,
+branch: `refs/cache/HEAD`, as a member delivery or an anonymous pull last
+set it. No delivery carried the remote's `HEAD` before, so a client's
+delivery now names it as `refs/discobox/default-head`, apart from the
+branches it delivers, and a full pull fetches it. A delivery that does not
+name it (an older client, a checkout with no `origin/HEAD`) leaves the
+record as it was; only a pull, which asks the remote, clears it. The pool never fetches the remote to learn it,
 and never warms a branch or a commit a box asked for.
 
 Only the remote's own history is trusted to say what the warm image holds.
@@ -150,7 +159,8 @@ A warm image reuses ADR 26-11-03-986 §4's discipline with a distinct name for
 each build, so the current image keeps serving during a refresh of the same
 commit as well as a rebuild at a new commit.
 
-- **The name** is `warm-<UTC build start YYYYMMDDtHHMMSSZ>-<24 hex digits>`.
+- **The name** is `warm-<UTC build start yyyymmddthhmmssz>-<24 hex digits>`,
+  lowercase, as a VM's name is.
   The digest suffix includes the warm key, commit and a unique build ID.
   The timestamp shows the image's approximate age if its JSON record is
   lost. It is for inspection. The done record still controls selection,
@@ -182,8 +192,13 @@ commit as well as a rebuild at a new commit.
 
 ### 6. A warm image is used while it is young enough, and rebuilt behind the create that finds it stale
 
-At create, apply §2 to the candidate default-branch tip before selecting or
-scheduling a warm image. If the repository is ineligible, use the normal
+A box's source is delivered after its create, so its delivery cannot be
+checked until then. A member's create whose repository opts in at the
+cached tip is made stopped, with what it would be warmed by recorded beside
+it. At its first start, apply §2 to the candidate default-branch tip before
+selecting or scheduling a warm image; a box replaced from one is removed
+and made again `From` it, the replacement recorded before the removal so a
+crash finishes it. Every other create is made as before. If the repository is ineligible, use the normal
 plan snapshot path and skip warming. Otherwise apply the first matching row:
 
 | What the record says | The box is made `From` | And the pool |
@@ -240,6 +255,13 @@ section:
   revokes the authorization and drops the pin after the clone, before the
   script runs, and also on any earlier failure. The hard expiry covers an
   interrupted build without relying on guest cleanup;
+- behind an edge whose listener checks a credential, a credential minted
+  for this build alone, whose revocation handle the pool keeps before the
+  guest receives it and revokes before the commit (and the sweep after an
+  interrupted build). The pool's shared edge credential, which its
+  sandboxes use, is never a build's: the script can read anything the build
+  holds. The build's proxy identity is retired before the commit too: the
+  proxy refuses a warm build's identity once its certificate is removed;
 - nothing else: no secret, gateway, sentinel or credentials endpoint, as for
   a snapshot build. `Validate` keeps refusing every one of them, and accepts
   this one source.
