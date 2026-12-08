@@ -96,11 +96,15 @@ reconcilers the service needs. `NewApp` then applies the setters, calls
    (`harnessconfigs.Service`, so committed save-back acknowledgments are
    delivered across a restart),
    and `pool` (`pools.ControlPlane.RegisterJobs`).
-2. Invalidates previous pool health with `Store.BeginPoolHealthChecks`. This
-   runs before any worker or HTTP listener can use old readiness; pool
-   identity and lifecycle survive. Then it fixes the pools the server's
-   health waits on (`pools.UpgradeWatch.Begin`, ADR 26-11-14-624): every
-   present pool registered before this start.
+2. On a server that started with no other member live
+   (`cluster.Member.OthersLiveAtJoin`, ADR 26-12-08-417 §4): invalidates
+   previous pool health with `Store.BeginPoolHealthChecks`, before any worker
+   or HTTP listener can use old readiness (pool identity and lifecycle
+   survive), then fixes the pools the server's health waits on
+   (`pools.UpgradeWatch.Begin`, ADR 26-11-14-624): every present pool
+   registered before this start. A server joining running ones does neither:
+   the pools have a control plane, and which server reconciles a pool is the
+   engine's choice, so its health waits on no pool.
 3. Converts every secret of the retired `exchange` type into a token secret
    sent nowhere (`secrets.Service.RetireExchangeSecrets`, ADR 26-11-12-957
    §2): its value is sealed, so this waits for the keyring rather than
@@ -225,8 +229,10 @@ generation. The intent mapping, archive/purge/repair, and power rules are owned 
 it sits at the application boundary. `New` calls
 `server/providers.RegisterBuiltInSandboxProviderFactories` with the provider
 manager, the `pools.ControlPlane`, and the provider-facing `Options`
-(development image sync, control-plane streams, listen endpoints, server
-defaults, wslc command).
+(development image sync, control-plane streams, the control-plane endpoints
+pools are given (`Config.ControlPlaneEndpoints`: `advertise` when set, else the
+listeners), the cluster member that leases pools' channels, server defaults,
+wslc command).
 
 Pool-backed providers reach the control plane only through
 `pools.ControlPlane`, which implements the narrow `sandbox.PoolManager`

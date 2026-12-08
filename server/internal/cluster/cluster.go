@@ -1,0 +1,360 @@
+// Package cluster is what lets two or three servers share one database: each
+// server process is a member, known to the others by a lease it keeps renewed,
+// and a duty only one server may do at a time (a pool's control-plane channel,
+// an OAuth secret's refresh) is a named lease one member holds. See DESIGN.md.
+package cluster
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"github.com/discobox-ai/discobox/pkg/fsdurable"
+)
+
+// DefaultTTL is how long a lease outlives its holder's last renewal. A lease
+// is renewed every third of it, so a holder that dies is replaced within
+// DefaultTTL, and one that misses two renewals in a row keeps its lease.
+const DefaultTTL = 15 * time.Second
+
+// acquirePoll is how often Acquire asks again for a lease another member
+// holds. Short, for a duty a request waits on (a secret's renewal); a duty
+// nothing waits on polls TryAcquire at its own pace.
+const acquirePoll = 500 * time.Millisecond
+
+// memberPrefix names the lease each member keeps while it runs.
+const memberPrefix = "member/"
+
+// idFile is where a server's member id is kept in its data directory.
+const idFile = "server-id"
+
+// leaseRow is one named lease: which member holds it, under which hold, until
+// when.
+type leaseRow struct {
+	Name string `gorm:"primaryKey;size:191"`
+	// Member is the holding member's id: a member that joins again after a
+	// crash clears its earlier run's leases by it.
+	Member string `gorm:"size:128;not null;index"`
+	// Holder is the hold's own token, so a hold released late cannot delete
+	// a newer hold of the same name, by the same member or another.
+	Holder    string    `gorm:"size:191;not null"`
+	ExpiresAt time.Time `gorm:"not null;index"`
+	UpdatedAt time.Time
+}
+
+func (leaseRow) TableName() string { return "server_leases" }
+
+// Migrate creates the lease table. The database upgrade runs it, under the
+// startup lock, so a member always finds it.
+func Migrate(db *gorm.DB) error {
+	return db.AutoMigrate(&leaseRow{})
+}
+
+// Options configure a member.
+type Options struct {
+	// ID is this member's identity, unique among the servers sharing the
+	// database and the same across restarts of one server (DataDirID), so a
+	// server that crashed and comes back is not taken for a peer. Empty
+	// makes a random one, for tests.
+	ID string
+	// SingleNode is a database no other server can share (SQLite): every
+	// lease in it was held by an earlier run of this server, so Join clears
+	// them rather than waiting them out.
+	SingleNode bool
+	// TTL overrides DefaultTTL, for tests.
+	TTL time.Duration
+	// Now overrides the clock, for tests.
+	Now func() time.Time
+}
+
+// Member is this server process among those sharing the database.
+type Member struct {
+	db         *gorm.DB
+	id         string
+	runID      string
+	ttl        time.Duration
+	now        func() time.Time
+	othersLive bool
+
+	// ctx is what every hold renews on: it ends at Leave.
+	ctx    context.Context
+	cancel context.CancelFunc
+	self   *Lease
+}
+
+// DataDirID is the member id of the server whose data directory is dir: made
+// on its first start and kept there. ADR 0019's lock keeps one server per data
+// directory, so when a member with this id joins, any earlier holder of it is
+// a run of the same server that has died.
+func DataDirID(dir string) (string, error) {
+	path := filepath.Join(dir, idFile)
+	if b, err := os.ReadFile(path); err == nil {
+		if id := strings.TrimSpace(string(b)); id != "" {
+			return id, nil
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("read the server id: %w", err)
+	}
+	id := randomID()
+	if err := fsdurable.WriteFile(path, []byte(id+"\n"), 0o600); err != nil {
+		return "", fmt.Errorf("write the server id: %w", err)
+	}
+	return id, nil
+}
+
+// randomID is a member identity: the hostname, so a log line names the host,
+// and a random suffix, so two servers on one host differ.
+func randomID() string {
+	host, _ := os.Hostname()
+	return host + "-" + token(4)
+}
+
+func token(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// Join makes this process a member: it clears what an earlier run of the same
+// member left, records whether another member was live when it joined, and
+// holds its own member lease until Leave.
+func Join(ctx context.Context, db *gorm.DB, opts Options) (*Member, error) {
+	if db == nil {
+		return nil, errors.New("cluster: a database is required")
+	}
+	m := &Member{db: db, id: opts.ID, ttl: opts.TTL, now: opts.Now}
+	if m.id == "" {
+		m.id = randomID()
+	}
+	m.runID = m.id + "-" + token(4)
+	if m.ttl <= 0 {
+		m.ttl = DefaultTTL
+	}
+	if m.now == nil {
+		m.now = time.Now
+	}
+	write := db.WithContext(ctx)
+	stale := write.Where("member = ?", m.id)
+	if opts.SingleNode {
+		stale = write.Where("1 = 1")
+	}
+	// An earlier run of this member died holding these: its duties are free
+	// at once, not when they expire.
+	if err := stale.Delete(&leaseRow{}).Error; err != nil {
+		return nil, fmt.Errorf("clear the leases of an earlier run: %w", err)
+	}
+	// A member that died and never came back left its lease behind: sweep
+	// those, so a lost server costs a row only until the next one joins.
+	if err := write.Where("name LIKE ? AND expires_at < ?", memberPrefix+"%", m.now().UTC()).
+		Delete(&leaseRow{}).Error; err != nil {
+		return nil, fmt.Errorf("sweep the leases of servers that died: %w", err)
+	}
+	live, err := m.LiveMembers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m.othersLive = len(live) > 0
+	m.ctx, m.cancel = context.WithCancel(context.Background())
+	self, held, err := m.TryAcquire(ctx, memberPrefix+m.id)
+	if err != nil {
+		m.cancel()
+		return nil, err
+	}
+	if !held {
+		m.cancel()
+		return nil, fmt.Errorf("cluster: member %s is already live", m.id)
+	}
+	m.self = self
+	return m, nil
+}
+
+// ID is this member's identity, the same across its restarts.
+func (m *Member) ID() string { return m.id }
+
+// RunID is this run's identity: ID and a suffix of its own. Work claimed by
+// run (the reconcile engine's claims) names it, so a run never takes an
+// earlier one's claims for its own.
+func (m *Member) RunID() string { return m.runID }
+
+// TTL is how long a lease outlives its holder's last renewal.
+func (m *Member) TTL() time.Duration { return m.ttl }
+
+// OthersLiveAtJoin reports whether another server was live on the database
+// when this one joined. Startup work that resets what the running servers
+// observe (pool health, the upgrade watch) is done only by a server that
+// starts alone.
+func (m *Member) OthersLiveAtJoin() bool { return m.othersLive }
+
+// LiveMembers lists the other members whose leases have not expired.
+func (m *Member) LiveMembers(ctx context.Context) ([]string, error) {
+	var rows []leaseRow
+	err := m.db.WithContext(ctx).
+		Where("name LIKE ? AND member <> ? AND expires_at >= ?", memberPrefix+"%", m.id, m.now().UTC()).
+		Order("name").Find(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("list live servers: %w", err)
+	}
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, strings.TrimPrefix(row.Name, memberPrefix))
+	}
+	return ids, nil
+}
+
+// Leave releases this member's own lease, so the others see it gone at once
+// rather than at its expiry, and stops renewing every hold it has. Duties
+// release their own holds first, as they stop.
+func (m *Member) Leave() {
+	if m.self != nil {
+		m.self.Release()
+	}
+	m.cancel()
+}
+
+// TryAcquire takes the named lease if nobody holds it, and reports whether it
+// did. ctx bounds the attempt only: a hold is renewed until it is released or
+// the member leaves, and its Lost channel closes when renewal finds another
+// holder, or cannot reach the database before the lease expires. Each hold is
+// its own, so the same member asking twice gets the lease once.
+func (m *Member) TryAcquire(ctx context.Context, name string) (*Lease, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, false, err
+	}
+	if m.ctx.Err() != nil {
+		return nil, false, errors.New("cluster: the member has left")
+	}
+	holder := m.id + "/" + token(8)
+	now := m.now().UTC()
+	write := m.db.WithContext(ctx)
+	if err := write.Clauses(clause.OnConflict{DoNothing: true}).
+		Create(&leaseRow{Name: name, Member: m.id, Holder: holder, ExpiresAt: now.Add(m.ttl), UpdatedAt: now}).Error; err != nil {
+		return nil, false, fmt.Errorf("acquire lease %s: %w", name, err)
+	}
+	res := write.Model(&leaseRow{}).
+		Where("name = ? AND (holder = ? OR expires_at < ?)", name, holder, now).
+		Updates(map[string]any{"member": m.id, "holder": holder, "expires_at": now.Add(m.ttl), "updated_at": now})
+	if res.Error != nil {
+		return nil, false, fmt.Errorf("acquire lease %s: %w", name, res.Error)
+	}
+	if res.RowsAffected != 1 {
+		return nil, false, nil
+	}
+	return m.hold(name, holder, now), true, nil
+}
+
+// Acquire waits until it holds the named lease, or ctx ends.
+func (m *Member) Acquire(ctx context.Context, name string) (*Lease, error) {
+	for {
+		lease, held, err := m.TryAcquire(ctx, name)
+		if err != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if held {
+			return lease, nil
+		}
+		if err != nil {
+			slog.DebugContext(ctx, "lease not acquired; asking again", "lease", name, "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(acquirePoll):
+		}
+	}
+}
+
+// Lease is one hold of a named lease by this member.
+type Lease struct {
+	m      *Member
+	name   string
+	holder string
+
+	lost chan struct{}
+	stop context.CancelFunc
+	done chan struct{}
+	once sync.Once
+}
+
+func (m *Member) hold(name, holder string, renewed time.Time) *Lease {
+	renewCtx, stop := context.WithCancel(m.ctx)
+	l := &Lease{m: m, name: name, holder: holder, lost: make(chan struct{}), stop: stop, done: make(chan struct{})}
+	go l.renew(renewCtx, renewed)
+	return l
+}
+
+// Name is the lease's name.
+func (l *Lease) Name() string { return l.name }
+
+// Lost closes when this member no longer holds the lease: another member
+// took it, or renewal could not reach the database before it expired. A
+// duty stops when it closes. A lease released is not lost.
+func (l *Lease) Lost() <-chan struct{} { return l.lost }
+
+// Release stops renewing the lease and gives it up, unless another holder
+// has it by now. It is safe to call more than once.
+func (l *Lease) Release() {
+	l.once.Do(func() {
+		l.stop()
+		<-l.done
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := l.m.db.WithContext(ctx).Where("name = ? AND holder = ?", l.name, l.holder).Delete(&leaseRow{}).Error; err != nil {
+			slog.WarnContext(ctx, "release lease; it expires on its own", "lease", l.name, "error", err)
+		}
+	})
+}
+
+func (l *Lease) renew(ctx context.Context, renewed time.Time) {
+	defer close(l.done)
+	every := max(l.m.ttl/3, 10*time.Millisecond)
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		now := l.m.now().UTC()
+		// A renewal that has not answered by the time the lease expires
+		// has failed: past then, another member may hold it. A database
+		// that hangs rather than erroring is caught here.
+		attempt, cancel := context.WithDeadline(ctx, time.Now().Add(renewed.Add(l.m.ttl).Sub(now)))
+		res := l.m.db.WithContext(attempt).Model(&leaseRow{}).
+			Where("name = ? AND holder = ?", l.name, l.holder).
+			Updates(map[string]any{"expires_at": now.Add(l.m.ttl), "updated_at": now})
+		cancel()
+		switch {
+		case res.Error != nil && ctx.Err() != nil:
+			return
+		case res.Error != nil:
+			// Still ours until it expires: another member cannot take it
+			// before then, so a database that answers again in time loses
+			// nothing.
+			if l.m.now().UTC().Sub(renewed) < l.m.ttl {
+				slog.WarnContext(ctx, "renew lease", "lease", l.name, "error", res.Error)
+				continue
+			}
+			slog.WarnContext(ctx, "lease expired while its renewal failed", "lease", l.name, "error", res.Error)
+			close(l.lost)
+			return
+		case res.RowsAffected != 1:
+			slog.WarnContext(ctx, "lease taken by another server", "lease", l.name)
+			close(l.lost)
+			return
+		default:
+			renewed = now
+		}
+	}
+}

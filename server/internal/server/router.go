@@ -21,6 +21,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/devimage"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
+	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/config"
 	"github.com/discobox-ai/discobox/server/internal/encryption"
 	"github.com/discobox-ai/discobox/server/internal/handlers"
@@ -109,10 +110,14 @@ type AppOptions struct {
 	ControlPlaneStreams *carrierhub.Hub
 
 	// ListenEndpoints are the endpoints this server is listening on, in
-	// config.Config.Listen form. A pool backend that dials the control plane
-	// inward derives its address from them, so it offers the agent a transport
-	// the server actually answers on rather than assuming one.
+	// config.Config.Listen form: whether it answers on iroh.
 	ListenEndpoints []string
+	// ControlPlaneEndpoints are where this deployment's control plane is
+	// reached (config.Config.ControlPlaneEndpoints). A pool backend that dials
+	// the control plane inward derives its address from them, so it offers
+	// the agent a transport the deployment actually answers on rather than
+	// assuming one, and every server sharing the database offers the same.
+	ControlPlaneEndpoints []string
 
 	// ServerDefaults are the provider settings the server configures rather
 	// than any one provider instance (ADR 0096 §5, configuration file).
@@ -250,10 +255,31 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	if err != nil {
 		return nil, services.Services{}, nil, nil, fmt.Errorf("load SSH host key: %w", err)
 	}
+	// This server among those sharing the database (ADR 26-12-08-417): on
+	// SQLite it is the only one, and every claim and lease left in the
+	// database is an earlier run's; on PostgreSQL others may be running, and
+	// their claims and leases are theirs until they expire.
+	singleNode := writeDB.Name() != "postgres"
+	memberID, err := cluster.DataDirID(opts.DataDir)
+	if err != nil {
+		return nil, services.Services{}, nil, nil, err
+	}
+	member, err := cluster.Join(ctx, writeDB, cluster.Options{ID: memberID, SingleNode: singleNode})
+	if err != nil {
+		return nil, services.Services{}, nil, nil, fmt.Errorf("join the servers sharing the database: %w", err)
+	}
+	joined := false
+	defer func() {
+		if !joined {
+			member.Leave()
+		}
+	}()
+	if member.OthersLiveAtJoin() {
+		log.Printf("joining the other servers running on this database")
+	}
 	reconcileEngine, err := reconcile.New(writeDB, reconcile.Options{
-		// This deployment is single-process; the engine also supports
-		// lease-based multi-node claiming — flip this when scaling out.
-		SingleNode:   true,
+		WorkerID:     member.RunID(),
+		SingleNode:   singleNode,
 		PollInterval: opts.DispatcherPollInterval,
 	})
 	if err != nil {
@@ -299,7 +325,8 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		DevelopmentBundles:                  developmentBundles,
 		Harnesses:                           opts.Harnesses,
 		ControlPlaneStreams:                 controlPlaneStreams,
-		ListenEndpoints:                     opts.ListenEndpoints,
+		ControlPlaneEndpoints:               opts.ControlPlaneEndpoints,
+		Cluster:                             member,
 		ArchiveRetention:                    opts.ArchiveRetention,
 		DefaultPoolProfiling:                opts.DefaultPoolProfiling,
 		ServerPeerID:                        addressPeerID,
@@ -404,7 +431,14 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		return nil, services.Services{}, nil, nil, err
 	}
 	sshd.RegisterConnectRoute(router, sshServer)
-	return router, svc, appStore, appServices.Stop, nil
+	joined = true
+	// The member leaves last, once the services have let go of the leases
+	// they hold, so the others see this server gone when it is.
+	shutdown := func(ctx context.Context) error {
+		defer member.Leave()
+		return appServices.Stop(ctx)
+	}
+	return router, svc, appStore, shutdown, nil
 }
 
 // logEncryption says what PrepareEncryption did, and how values are sealed.

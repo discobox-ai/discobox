@@ -4,6 +4,21 @@
   "additionalProperties": false,
   "description": "Configuration for discobox-server. Every setting may also be set by the environment variable named in its description, which takes precedence over this file.",
   "properties": {
+    "advertise": {
+      "description": "Endpoints this deployment is reached at, when that is not this server's own listen endpoints: the address in front of several servers that share one PostgreSQL database, such as a load balancer or a socket a proxy serves. The default libkrun provider is seeded with the control-plane socket from these instead of from listen, so every server seeds it with the same one and none of them sees its pool as changed. Same forms as listen. The environment variable takes a comma-separated list. Environment: DISCOBOX_SERVER_ADVERTISE (takes precedence over this file).",
+      "examples": [
+        [
+          "http://discobox.internal:18080"
+        ]
+      ],
+      "items": {
+        "type": "string"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
     "agentBundle": {
       "description": "The agent bundle, the sandbox agent alone, which a pool places in every discobox before it starts. Defaults to the one this build ships. Environment: DISCOBOX_AGENT_BUNDLE (takes precedence over this file).",
       "examples": [

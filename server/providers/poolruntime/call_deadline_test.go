@@ -63,7 +63,7 @@ func TestPoolProviderWriteThePoolDoesNotAnswerIsThePoolNotReachable(t *testing.T
 			t.Parallel()
 			runtimeProvider, abandoned := newHangingRuntimeProvider(t, "project-1", "pool-1", tc.route)
 			manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-			provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+			provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 			ref := sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1"}
 			state := poolRuntimeState(t, &sandbox.Sandbox{SandboxID: "sandbox-1", Metadata: map[string]string{"pool_id": "pool-1"}})
 
@@ -93,7 +93,7 @@ func TestPoolProviderWriteThePoolDoesNotAnswerIsThePoolNotReachable(t *testing.T
 func TestPoolProviderUpdateCanceledByItsCallerIsNotTheDeadline(t *testing.T) {
 	runtimeProvider, _ := newHangingRuntimeProvider(t, "project-1", "pool-1", "/sandbox-1")
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	ref := sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1"}
 	state := poolRuntimeState(t, &sandbox.Sandbox{SandboxID: "sandbox-1", Metadata: map[string]string{"pool_id": "pool-1"}})
 
@@ -197,5 +197,5 @@ func newQueuedUpdateProvider(t *testing.T, runtime *queuedUpdateRuntime) *Provid
 	agent := newCreateProtocolTestServer(router)
 	t.Cleanup(agent.Close)
 	runtimeProvider := &testRuntimeProvider{baseURL: agent.URL, client: agent.Client(), token: poolToken, runtime: runtime.MemorySandboxRuntime}
-	return New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: activePool("pool-1"), schedulable: true}, nil)
+	return New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: activePool("pool-1"), schedulable: true}, nil, nil)
 }

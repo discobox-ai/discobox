@@ -43,7 +43,7 @@ func newTreeRuntimeProvider(t *testing.T, sandboxID string, scopes ...string) *t
 func TestExportTreeFallsBackToTheNamedPoolWhenThereIsNoRuntimeState(t *testing.T) {
 	runtimeProvider := newTreeRuntimeProvider(t, "sandbox-1", poolagentserver.ScopeSandboxRead)
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	stream, err := provider.ExportTree(context.Background(),
 		sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1"}, sandbox.Delivery{}, nil)
@@ -61,7 +61,7 @@ func TestExportTreeFallsBackToTheNamedPoolWhenThereIsNoRuntimeState(t *testing.T
 func TestExportTreeWithoutAPoolStillReportsNotFound(t *testing.T) {
 	runtimeProvider := newTreeRuntimeProvider(t, "sandbox-1", poolagentserver.ScopeSandboxRead)
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	if _, err := provider.ExportTree(context.Background(),
 		sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, sandbox.Delivery{}, nil); err == nil {
@@ -136,7 +136,7 @@ func TestExportTreeSendsThePinsToThePool(t *testing.T) {
 	agent := httptest.NewServer(router)
 	t.Cleanup(agent.Close)
 	runtimeProvider := &testRuntimeProvider{baseURL: agent.URL, client: agent.Client(), token: poolToken, runtime: memory}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: activePool("pool-1"), schedulable: true}, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: activePool("pool-1"), schedulable: true}, nil, nil)
 
 	agentDigest, platformDigest, harnessDigest := "sha256:"+strings.Repeat("c", 64), "sha256:"+strings.Repeat("a", 64), "sha256:"+strings.Repeat("b", 64)
 	delivered := sandbox.Delivery{
@@ -177,7 +177,7 @@ func TestImportTreeTakesAPoolOfEitherKind(t *testing.T) {
 		pool.ImageKind = tc.kind
 		manager := &fakePoolManager{pool: pool, schedulable: true}
 		runtime := newTestRuntimeProvider(t, "project-1", "pool-1")
-		provider := New(runtime, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+		provider := New(runtime, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 		landed, err := provider.ImportTree(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, "pool-1", platform.Pool(), strings.NewReader(""))
 		switch {
 		case tc.refused && (err == nil || !strings.Contains(err.Error(), "has not said what it runs")):
@@ -204,7 +204,7 @@ func TestImportTreeOfNoPlatformTakesOnlyALinuxPool(t *testing.T) {
 		pool.Platform = platform.Platform{OS: tc.os, Arch: "arm64"}
 		manager := &fakePoolManager{pool: pool, schedulable: true}
 		runtime := newTestRuntimeProvider(t, "project-1", "pool-1")
-		provider := New(runtime, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+		provider := New(runtime, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 		landed, err := provider.ImportTree(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, "pool-1", platform.Platform{}, strings.NewReader(""))
 		switch {
 		case tc.refused && (err == nil || !strings.Contains(err.Error(), "runs darwin sandboxes")):

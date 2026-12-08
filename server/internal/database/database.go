@@ -16,6 +16,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/harnesscapture"
 	"github.com/discobox-ai/discobox/pkg/hostscope"
 	"github.com/discobox-ai/discobox/pkg/platform"
+	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -196,6 +197,11 @@ func (db *DB) Migrate(ctx context.Context) error {
 	// The engine's dirty set, which a binding written with an expiry marks in
 	// its own transaction (store.recordBindingEventTx).
 	if err := reconcile.Migrate(write); err != nil {
+		return err
+	}
+	// The leases the servers sharing this database hold: each one's own, and
+	// each duty only one of them may do at a time.
+	if err := cluster.Migrate(write); err != nil {
 		return err
 	}
 	if backfillPoolKinds {

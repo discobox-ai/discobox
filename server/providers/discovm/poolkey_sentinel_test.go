@@ -104,7 +104,7 @@ func TestFakePoolMachineHoldsASentinelForTheDriversKey(t *testing.T) {
 	}
 
 	// Through the provider the server's factory wraps the runtime in.
-	provider := poolruntime.New(r, Definition("archil"), nil, nil)
+	provider := poolruntime.New(r, Definition("archil"), nil, nil, nil)
 	value, err := provider.ResolveDriverKey(ctx, nil, pool, key.Secret, archilControlPlane)
 	if err != nil || value != "key-THEPROVIDERSOWN" {
 		t.Fatalf("ResolveDriverKey() = %q, %v; want the provider's key", value, err)
@@ -147,7 +147,7 @@ func TestFakePoolMachineSentinelIsSavedBeforeItsAgentRuns(t *testing.T) {
 	if credential := row.HostCredential; credential == nil || credential.Key != model.PoolHostKeySentinel {
 		t.Fatalf("host credential saved before the agent ran = %+v, want sentinel", credential)
 	}
-	provider := poolruntime.New(r, Definition("archil"), nil, nil)
+	provider := poolruntime.New(r, Definition("archil"), nil, nil, nil)
 	value, err := provider.ResolveDriverKey(ctx, nil, &row, sentinel, archilControlPlane)
 	if err != nil || value != "key-THEPROVIDERSOWN" {
 		t.Fatalf("ResolveDriverKey() by the row before the pass settled = %q, %v; want the provider's key", value, err)

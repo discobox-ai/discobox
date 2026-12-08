@@ -57,7 +57,7 @@ func TestEnqueueProviderPoolsMarksEveryProviderPoolDirty(t *testing.T) {
 	createProviderWithPool(ctx, t, appStore, "provider-2", "pool-3")
 
 	engine := newStartedTestReconcileEngine(ctx, t, db)
-	svc := New(appStore, engine, Options{AssetDir: t.TempDir()})
+	svc := New(appStore, engine, Options{Cluster: joinMember(t, db.Write), AssetDir: t.TempDir()})
 	if err := svc.enqueueProviderPools(ctx, "project-1", "provider-1"); err != nil {
 		t.Fatalf("enqueue provider pools: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestEnsureExistingSandboxProviderInstancesSchedulesPoolReconcile(t *testing
 	createProviderWithPool(ctx, t, appStore, "provider-1", "pool-1")
 
 	engine := newStartedTestReconcileEngine(ctx, t, db)
-	svc := New(appStore, engine, Options{AssetDir: t.TempDir()})
+	svc := New(appStore, engine, Options{Cluster: joinMember(t, db.Write), AssetDir: t.TempDir()})
 	if err := svc.EnsureExistingSandboxProviderInstances(ctx); err != nil {
 		t.Fatalf("ensure existing providers: %v", err)
 	}
@@ -118,7 +118,7 @@ func TestEnsureExistingSandboxProviderInstancesToleratesUnresolvableInstance(t *
 	createProviderWithPool(ctx, t, appStore, "provider-1", "pool-1")
 
 	engine := newStartedTestReconcileEngine(ctx, t, db)
-	svc := New(appStore, engine, Options{AssetDir: t.TempDir()})
+	svc := New(appStore, engine, Options{Cluster: joinMember(t, db.Write), AssetDir: t.TempDir()})
 	svc.SandboxProviderManager().RegisterFactory("fails-to-build", func(context.Context, *model.SandboxProviderInstance) (sandbox.Provider, error) {
 		return nil, errors.New("the service refused the key")
 	})
@@ -152,7 +152,7 @@ func TestEnsureExistingSandboxProviderInstancesResolvesDisabledAndSkipsUnbuildab
 	createProviderWithPool(ctx, t, appStore, "provider-gone", "pool-gone")
 
 	engine := newStartedTestReconcileEngine(ctx, t, db)
-	svc := New(appStore, engine, Options{AssetDir: t.TempDir()})
+	svc := New(appStore, engine, Options{Cluster: joinMember(t, db.Write), AssetDir: t.TempDir()})
 	var built []string
 	svc.SandboxProviderManager().RegisterFactory("counted", func(_ context.Context, instance *model.SandboxProviderInstance) (sandbox.Provider, error) {
 		built = append(built, instance.ID)

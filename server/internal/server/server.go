@@ -23,6 +23,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/pprofserve"
 	"github.com/discobox-ai/discobox/server/internal/auth"
 	"github.com/discobox-ai/discobox/server/internal/auth/discobot"
+	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/config"
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/encryption"
@@ -182,6 +183,22 @@ func Run(ctx context.Context) error {
 		return fmt.Errorf("open database: %w", err)
 	}
 	defer db.Close()
+	// Held until the services have started: what a start writes on the
+	// assumption that nothing else is writing it (the schema upgrade, the
+	// default data, the sweeps that bring stored rows up to this release) is
+	// written by one server sharing the database at a time (ADR 26-12-08-417
+	// §2). Nothing on SQLite, which no other server shares.
+	startup.setPhase("waiting for other servers on the database to finish starting")
+	unlockStartup, err := cluster.LockStartup(ctx, db.Write)
+	if err != nil {
+		return fmt.Errorf("take the startup lock: %w", err)
+	}
+	startupLocked := true
+	defer func() {
+		if startupLocked {
+			unlockStartup()
+		}
+	}()
 	startup.setPhase("migrating the database")
 	if err := db.Migrate(ctx); err != nil {
 		return fmt.Errorf("migrate database: %w", err)
@@ -271,6 +288,7 @@ func Run(ctx context.Context) error {
 		DevelopmentBundleDir:                filepath.Join(cfg.CacheDir, "development-bundles"),
 		Harnesses:                           cfg.Harnesses,
 		ListenEndpoints:                     cfg.Listen,
+		ControlPlaneEndpoints:               cfg.ControlPlaneEndpoints(),
 		ArchiveRetention:                    cfg.ArchiveRetention,
 		InstallDefaultProvider:              cfg.InstallDefaultProvider,
 		DefaultPoolProfiling:                cfg.DefaultPoolProfiling,
@@ -291,6 +309,8 @@ func Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("initialize app: %w", err)
 	}
+	startupLocked = false
+	unlockStartup()
 	// The iroh gate has been answering from authorized_ids alone since the
 	// listener bound; this is the managed layer arriving (ADR 0095 §4, enrolled iroh IDs). Any
 	// peer parked waiting for it is released here. If startup had failed

@@ -504,6 +504,7 @@ var (
 func testServiceOptions(t *testing.T) service.Options {
 	t.Helper()
 	return service.Options{
+		Cluster:   testCluster(t),
 		AssetDir:  t.TempDir(),
 		Harnesses: harnessdefs.References{PlatformBundle: "example.invalid/discobox-platform@" + testPlatformBundleDigest},
 		ServerDefaults: dockerworker.ServerDefaults{

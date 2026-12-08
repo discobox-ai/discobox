@@ -23,7 +23,7 @@ func TestPoolProviderArchiveWithoutProviderStateArchivesOnThePool(t *testing.T) 
 		t.Fatal(err)
 	}
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	ref := sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1"}
 	if _, err := provider.Archive(context.Background(), ref, nil); err != nil {
@@ -42,7 +42,7 @@ func TestPoolProviderArchiveWithoutProviderStateOnAnUnreachablePoolIsNotNotFound
 	runtimeProvider := newTestRuntimeProvider(t, "project-1", "pool-1")
 	runtimeProvider.unreachable = hostDown
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	ref := sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1"}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -59,7 +59,7 @@ func TestPoolProviderArchiveWithoutProviderStateOnAnUnreachablePoolIsNotNotFound
 func TestPoolProviderArchiveWithoutProviderStateLostToTheAgentLeavingIsThePoolNotReachable(t *testing.T) {
 	runtimeProvider, sent := newDroppingRuntimeProvider(t, "project-1", "pool-1", "/archive", 1, nil)
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	ref := sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1"}
 
 	_, err := provider.Archive(context.Background(), ref, nil)

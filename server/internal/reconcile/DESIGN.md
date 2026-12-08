@@ -115,14 +115,18 @@ per-node concurrency:
    is not renewed: it lapses at its lease and the row is claimed again, and the
    failed write is logged.
 
-Worker identity is a per-process id (hostname + random suffix). A dead node's
-rows become claimable when their lease expires — no separate stale-job
-scanner, no orphan state, no leader.
+Worker identity is a per-process id (hostname + random suffix); the server
+passes its cluster member's run id ([cluster](../cluster/DESIGN.md)), so a
+claim names the server run holding it, and a restarted server never renews
+its dead run's claims as its own. A dead node's rows become claimable when their
+lease expires — no separate stale-job scanner, no orphan state, no leader.
 
 **Single-node optimization**: `Options.SingleNode` clears every claim at
 startup, because no other process can hold a valid lease, so rows claimed by a
 crashed previous run are claimable at once instead of after their lease. The
-server sets it (`internal/server/router.go`); nothing else branches on it.
+server sets it on SQLite only (`internal/server/router.go`): on PostgreSQL
+other servers may share the database (ADR 26-12-08-417), and their claims are
+theirs until they lapse. Nothing else branches on it.
 
 ## Completion, failure, re-marks
 

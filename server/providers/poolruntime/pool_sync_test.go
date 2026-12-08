@@ -40,7 +40,7 @@ func TestSyncKnownPoolsAcquiresAClientPerAttempt(t *testing.T) {
 	t.Cleanup(func() { poolSyncRetryBackoff = restore })
 
 	manager := &fakePoolManager{pool: reportedPool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	before := runtimeProvider.acquireCalls.Load()
 	made, err := provider.syncKnownPools(context.Background(), manager,
@@ -74,7 +74,7 @@ func TestSyncKnownPoolsDoesNotScheduleItsOwnPool(t *testing.T) {
 	t.Cleanup(func() { poolSyncRetryBackoff = restore })
 
 	manager := &fakePoolManager{pool: reportedPool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	_, err := provider.syncKnownPools(context.Background(), manager,
 		&model.SandboxProviderInstance{ID: "provider-1", ProjectID: "project-1"},
@@ -112,7 +112,7 @@ func poolSyncLog(t *testing.T, acquireErrs []error, unreachable error) string {
 
 	pool := reportedPool("pool-1")
 	manager := &fakePoolManager{pool: pool, schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	if err := provider.ReconcilePool(context.Background(), manager, &model.Project{ID: "project-1"},
 		&model.SandboxProviderInstance{ID: "provider-1", ProjectID: "project-1"}, pool,
 		func(context.Context) error { return nil }); err != nil {
@@ -167,7 +167,7 @@ func reconcileOnAgent(t *testing.T, pool *model.Pool, agent *httptest.Server, ac
 	})
 
 	manager := &fakePoolManager{pool: pool, schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	err := provider.ReconcilePool(ctx, manager, &model.Project{ID: "project-1"},
@@ -286,7 +286,7 @@ func poolSyncBodies(t *testing.T, declared bool, wait time.Duration) []*int64 {
 	pool := reportedPool("pool-1")
 	pool.PoolSyncListAge = declared
 	manager := &fakePoolManager{pool: pool, schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	if _, err := provider.syncKnownPools(context.Background(), manager,
 		&model.SandboxProviderInstance{ID: "provider-1", ProjectID: "project-1"}, pool); err != nil {
 		t.Fatalf("sync: %v", err)
@@ -385,7 +385,7 @@ func TestSyncKnownPoolsWaitsForANewAgentsFirstReport(t *testing.T) {
 	// The row as the reconcile loaded it: never reported, declaring nothing.
 	loaded := activePool("pool-1")
 	manager := &firstReportManager{fakePoolManager: &fakePoolManager{pool: activePool("pool-1"), schedulable: true}, reads: 2}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	attempts, err := provider.syncKnownPools(context.Background(), manager,
 		&model.SandboxProviderInstance{ID: "provider-1", ProjectID: "project-1"}, loaded)
 	if err != nil {

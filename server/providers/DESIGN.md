@@ -1051,6 +1051,18 @@ daemon, but it does need that port reachable from the server, as every
 server-to-agent call already does: a daemon on another machine, reached over
 `ssh://` or `tcp://`, runs pools the server cannot call either way.
 
+Of several servers sharing one database, only the holder of a pool's
+`pool-channel/<pool>` lease dials its channel, for a Docker pool as for a
+remote `vm` one (ADR 26-12-08-417 §3).
+
+When `advertise` (`DISCOBOX_SERVER_ADVERTISE`) is set, the control plane's
+endpoints are those, not its listeners (`Config.ControlPlaneEndpoints`): a load
+balancer, or the socket `go tool task dev:ha` serves in front of its servers.
+Every server sharing a database then seeds the default provider with the same
+address, so none sees another's pool as changed and replaces it (ADR
+26-12-08-417 §5). Only the default provider derives from these; every
+backend's transport is its own.
+
 ### The Control-Plane Channel
 
 [ADR 26-10-30-875](../../docs/adr/26-10-30-875-a-remote-pool-reaches-its-control-plane-over-a-channel-the-server-opens.md):
@@ -1089,6 +1101,16 @@ sequenceDiagram
   agent that is not ready yet, since the agent is ready only once the channel
   is open; it uses the lease's transport rather than its client, so no client
   timeout cuts it.
+- **Which server holds it.** When several servers share the database
+  ([ADR 26-12-08-417](../../docs/adr/26-12-08-417-several-servers-share-one-postgresql-database-and-lease-what-only-one-may-do.md)
+  §3), only the holder of the cluster lease `pool-channel/<pool>` dials: the
+  agent keeps only its newest channel, so two dialing would replace each
+  other's on every redial. Every server that reconciled the pool asks for the
+  lease every third of its TTL; a holder that loses it closes its channel, and
+  one that stops releases it before `Close` returns, so the next holder dials
+  within a poll. A server that finds the pool's row gone, while waiting or
+  after a dropped channel, stops holding it: only the server whose reconcile
+  removed it is told.
 - **How it crosses a front.** A binary WebSocket, asked for over HTTP/1.1
   ([ADR 26-10-31-152](../../docs/adr/26-10-31-152-the-control-plane-channel-is-a-websocket.md)):
   a hosted edge (boxd's) forwards WebSockets, not an upgrade to a protocol of

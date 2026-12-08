@@ -15,6 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"gorm.io/gorm"
+
+	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -262,7 +265,7 @@ func newInternalFixture(t *testing.T) (*Service, *store.Store) {
 		t.Fatalf("create project: %v", err)
 	}
 	st := store.New(db.Write, db.Read)
-	return NewService(st), st
+	return NewService(st, testMember(t, db.Write)), st
 }
 
 // A renewal its caller abandoned (the box's request canceled, the pool's
@@ -530,4 +533,16 @@ func TestStopWaitsForARenewalInFlightAndStartsNoMore(t *testing.T) {
 	if n := calls.Load(); n != 1 {
 		t.Fatalf("token endpoint calls = %d, want 1", n)
 	}
+}
+
+// testMember is the service's server among those sharing db: alone, as one
+// test's server always is.
+func testMember(t *testing.T, db *gorm.DB) *cluster.Member {
+	t.Helper()
+	member, err := cluster.Join(context.Background(), db, cluster.Options{SingleNode: true})
+	if err != nil {
+		t.Fatalf("join: %v", err)
+	}
+	t.Cleanup(member.Leave)
+	return member
 }

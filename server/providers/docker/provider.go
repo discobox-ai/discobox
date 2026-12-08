@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/discobox-ai/discobox/pkg/controlplane"
+	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/transport/carrierhub"
@@ -58,14 +59,15 @@ func Validate(data json.RawMessage) error {
 
 // FactoryWithPoolManager makes the docker provider's instances. hub is the
 // server's carrier hub, which a pool with no controlPlaneUrl is reached
-// through, whatever its daemon (ADR 26-12-02-625 §1).
-func FactoryWithPoolManager(poolManager poolruntime.PoolManager, imageSync *dockerworker.DevelopmentImageSynchronizer, hub *carrierhub.Hub, serverDefaults dockerworker.ServerDefaults) sandbox.ProviderFactory {
+// through, whatever its daemon (ADR 26-12-02-625 §1). members leases each
+// pool's channel to one of the servers sharing the database.
+func FactoryWithPoolManager(poolManager poolruntime.PoolManager, imageSync *dockerworker.DevelopmentImageSynchronizer, hub *carrierhub.Hub, members *cluster.Member, serverDefaults dockerworker.ServerDefaults) sandbox.ProviderFactory {
 	return func(ctx context.Context, instance *model.SandboxProviderInstance) (sandbox.Provider, error) {
-		return newFromInstance(ctx, instance, poolManager, imageSync, hub, serverDefaults)
+		return newFromInstance(ctx, instance, poolManager, imageSync, hub, members, serverDefaults)
 	}
 }
 
-func newFromInstance(ctx context.Context, instance *model.SandboxProviderInstance, poolManager poolruntime.PoolManager, imageSync *dockerworker.DevelopmentImageSynchronizer, hub *carrierhub.Hub, serverDefaults dockerworker.ServerDefaults) (sandbox.Provider, error) {
+func newFromInstance(ctx context.Context, instance *model.SandboxProviderInstance, poolManager poolruntime.PoolManager, imageSync *dockerworker.DevelopmentImageSynchronizer, hub *carrierhub.Hub, members *cluster.Member, serverDefaults dockerworker.ServerDefaults) (sandbox.Provider, error) {
 	cfg, err := Decode(instance.Config)
 	if err != nil {
 		return nil, err
@@ -90,7 +92,7 @@ func newFromInstance(ctx context.Context, instance *model.SandboxProviderInstanc
 		_ = engine.Close()
 		return nil, err
 	}
-	return poolruntime.New(engine, Definition(), poolManager, streams), nil
+	return poolruntime.New(engine, Definition(), poolManager, streams, members), nil
 }
 
 // daemonIsLocal reports whether the Docker daemon at daemonHost runs on this

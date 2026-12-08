@@ -23,6 +23,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/auth"
+	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/services"
 	"github.com/discobox-ai/discobox/server/internal/store"
@@ -38,6 +39,10 @@ type Service struct {
 	// renewing collapses concurrent resolves of the same OAuth secret onto a single upstream renewal, so a rotating refresh token is
 	// spent once.
 	renewing singleflight.Group
+	// members extends that to the servers sharing the database: a renewal
+	// runs only while this server holds the secret's renewal lease (ADR
+	// 26-12-08-417 §3).
+	members *cluster.Member
 	// lifeMu guards stopped; work counts the renewals running detached from
 	// the callers that started them, which Stop waits for. See renew.
 	lifeMu  sync.Mutex
@@ -74,8 +79,11 @@ type SecretHolders interface {
 	MarkRequestAnsweredTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB, projectID, sandboxID string) error
 }
 
-func NewService(store *store.Store) *Service {
-	return &Service{store: store}
+func NewService(store *store.Store, members *cluster.Member) *Service {
+	if members == nil {
+		panic("secrets: a cluster member is required")
+	}
+	return &Service{store: store, members: members}
 }
 
 // SetSecretHolders gives the service what marks a secret's holders for

@@ -10,6 +10,9 @@ import (
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/server/internal/auth"
+	"gorm.io/gorm"
+
+	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	resourcesecrets "github.com/discobox-ai/discobox/server/internal/resources/secrets"
@@ -41,7 +44,7 @@ func newTestService(t *testing.T) *resourcesecrets.Service {
 		t.Fatalf("create project: %v", err)
 	}
 
-	return resourcesecrets.NewService(store.New(db.Write, db.Read))
+	return resourcesecrets.NewService(store.New(db.Write, db.Read), testMember(t, db.Write))
 }
 
 func testPrincipalContext() context.Context {
@@ -386,4 +389,16 @@ func TestAccountMetadataIsWithheldFromEveryoneButADirectUser(t *testing.T) {
 			t.Fatalf("%s creating a secret naming an account: err = %v, want 403", name, err)
 		}
 	}
+}
+
+// testMember is the service's server among those sharing db: alone, as one
+// test's server always is.
+func testMember(t *testing.T, db *gorm.DB) *cluster.Member {
+	t.Helper()
+	member, err := cluster.Join(context.Background(), db, cluster.Options{SingleNode: true})
+	if err != nil {
+		t.Fatalf("join: %v", err)
+	}
+	t.Cleanup(member.Leave)
+	return member
 }

@@ -23,7 +23,7 @@ func TestPoolProviderPowerDownWithoutProviderStateAsksThePool(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	ref := sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1"}
 	if _, _, err := provider.PowerDown(context.Background(), ref, nil, sandbox.PowerDownIdle); err != nil {
@@ -42,7 +42,7 @@ func TestPoolProviderStopWithoutProviderStateStopsOnThePool(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	ref := sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1"}
 	if _, err := provider.Stop(context.Background(), ref, nil, time.Second); err != nil {
@@ -59,7 +59,7 @@ func TestPoolProviderStopWithoutProviderStateStopsOnThePool(t *testing.T) {
 func TestPoolProviderPowerWithoutProviderStateOnAPoolThatHoldsNothingIsNotFound(t *testing.T) {
 	runtimeProvider := newClearCacheRuntimeProvider(t, poolagentserver.ScopeSandboxRead, poolagentserver.ScopeSandboxWrite)
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	ref := sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1"}
 
 	if _, _, err := provider.PowerDown(context.Background(), ref, nil, sandbox.PowerDownIdle); !errors.Is(err, sandbox.ErrNotFound) {
@@ -79,7 +79,7 @@ func TestPoolProviderPowerWithoutProviderStateOnAnUnreachablePoolIsNotNotFound(t
 	runtimeProvider := newTestRuntimeProvider(t, "project-1", "pool-1")
 	runtimeProvider.unreachable = hostDown
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	epoch := int64(3)
 	ref := sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1", StartEpoch: &epoch}
 
@@ -102,7 +102,7 @@ func TestPoolProviderUpdateWithoutProviderStateUpdatesOnThePool(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	ref := sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "sandbox-1"}
 	updated, _, err := provider.Update(context.Background(), ref, nil, sandbox.UpdateOptions{SecretEnv: map[string]string{"TOKEN": "x"}})

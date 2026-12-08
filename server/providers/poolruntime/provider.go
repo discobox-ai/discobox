@@ -33,6 +33,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/auditid"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
+	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
@@ -187,8 +188,9 @@ type Provider struct {
 // one, the provider's pools are reached the other way (ADR 26-10-30-875):
 // each one's bootstrap says the control plane opens a channel to it, the
 // provider holds that channel open, and every stream the pool opens on it is
-// pushed to streams as that pool's.
-func New(runtimeProvider RuntimeProvider, definition sandbox.ProviderDefinition, manager PoolManager, streams StreamSink) *Provider {
+// pushed to streams as that pool's. members leases each pool's channel to one
+// of the servers sharing the database, and is required with streams.
+func New(runtimeProvider RuntimeProvider, definition sandbox.ProviderDefinition, manager PoolManager, streams StreamSink, members *cluster.Member) *Provider {
 	p := &Provider{
 		runtimeProvider: runtimeProvider,
 		definition:      definition,
@@ -196,7 +198,7 @@ func New(runtimeProvider RuntimeProvider, definition sandbox.ProviderDefinition,
 		reconcileMarks:  map[string]time.Time{},
 	}
 	if streams != nil {
-		p.channels = newControlPlaneChannels(runtimeProvider, manager, streams)
+		p.channels = newControlPlaneChannels(runtimeProvider, manager, streams, members)
 	}
 	return p
 }

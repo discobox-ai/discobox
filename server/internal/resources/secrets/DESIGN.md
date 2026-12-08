@@ -832,6 +832,15 @@ a `2xx` whose body broke off, did not parse, or carried no access token) is
 `unheardRenewal`: backed off like any refresh without a verdict, and
 logged as possibly having spent the refresh token.
 
+**Several servers refresh once between them** (`renew`, ADR 26-12-08-417 §3).
+Behind the singleflight, the refresh runs under the cluster lease
+`secret-renewal/<secret>`. A server that finds another holding it waits
+(`renewalLeaseWait`, longer than the holder's read, refresh and write), then
+re-reads the secret from the primary (`readForRenewal`) and finds the pair the
+holder stored, spending nothing. The holder presents the refresh token only
+while it still holds the lease (`errRenewalLeaseLost`), and a refresh already
+sent carries on. The backoff after a refresh with no verdict stays per server.
+
 A failed refresh serves the token on hand, and the upstream decides whether it
 still works — except a token already past its stated expiry whose refresh got
 no verdict (unreachable, a timeout, a `429`, a `5xx`, an unparseable answer, or

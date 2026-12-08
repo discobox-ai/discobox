@@ -22,7 +22,7 @@ func TestStartupPoolMarkMakesPreviouslyFailedPoolEligible(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := New(appStore, engine, Options{AssetDir: t.TempDir()})
+	svc := New(appStore, engine, Options{Cluster: joinMember(t, db.Write), AssetDir: t.TempDir()})
 	id := pools.PoolDirtyID("project-1", "pool-1")
 	deadline := time.Now().Add(reconcile.DefaultBackoffMax)
 	if err := engine.MarkDirtyAt(ctx, pools.PoolResourceType, id, deadline); err != nil {
@@ -61,7 +61,7 @@ func TestReleaseMovePoolMarkKeepsFailureBackoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := New(appStore, engine, Options{AssetDir: t.TempDir()})
+	svc := New(appStore, engine, Options{Cluster: joinMember(t, db.Write), AssetDir: t.TempDir()})
 	id := pools.PoolDirtyID("project-1", "pool-1")
 	deadline := time.Now().Add(reconcile.DefaultBackoffMax)
 	if err := engine.MarkDirtyAt(ctx, pools.PoolResourceType, id, deadline); err != nil {
@@ -118,7 +118,7 @@ func TestStartReconcilesPoolBackingOffFromLastRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := New(appStore, engine, Options{AssetDir: t.TempDir()})
+	svc := New(appStore, engine, Options{Cluster: joinMember(t, db.Write), AssetDir: t.TempDir()})
 	if err := svc.Start(ctx); err != nil {
 		t.Fatal(err)
 	}

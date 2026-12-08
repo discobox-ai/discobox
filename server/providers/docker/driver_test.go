@@ -186,7 +186,7 @@ func configJSONFields(t *testing.T, typ reflect.Type) []string {
 // a server that cannot hold one names the setting rather than making pools
 // that never register.
 func TestFactoryWithoutHubOrControlPlaneURLNamesTheSetting(t *testing.T) {
-	_, err := FactoryWithPoolManager(nil, nil, nil, dockerworker.ServerDefaults{})(t.Context(), &model.SandboxProviderInstance{Config: []byte(`{}`)})
+	_, err := FactoryWithPoolManager(nil, nil, nil, nil, dockerworker.ServerDefaults{})(t.Context(), &model.SandboxProviderInstance{Config: []byte(`{}`)})
 	if err == nil || !strings.Contains(err.Error(), "controlPlaneUrl") {
 		t.Fatalf("factory error = %v, want it to name controlPlaneUrl", err)
 	}

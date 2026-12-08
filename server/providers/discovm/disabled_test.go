@@ -86,7 +86,7 @@ func TestFakePoolOnADisabledProviderIsRemovedWithItsDelete(t *testing.T) {
 	manager := sandbox.NewProviderManager(appStore)
 	controlPlane := pools.NewControlPlane(appStore, manager, nil)
 	manager.RegisterFactory("fake", func(context.Context, *model.SandboxProviderInstance) (sandbox.Provider, error) {
-		return resolvedOnly{poolruntime.New(r, Definition("fake"), controlPlane, nil)}, nil
+		return resolvedOnly{poolruntime.New(r, Definition("fake"), controlPlane, nil, nil)}, nil
 	})
 	reconciler := pools.NewPoolReconciler(appStore, manager, controlPlane, nil)
 
