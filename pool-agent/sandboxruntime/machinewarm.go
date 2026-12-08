@@ -53,6 +53,7 @@ type warmIntent struct {
 // key is the warm key: the digest of the plan snapshot's key, the remote,
 // the target and the account (ADR 26-11-23-564 §4).
 func (p warmPlan) key() string {
+	//nolint:errchkjson // Strings and an account of strings and integers; encoding cannot fail.
 	body, _ := json.Marshal(struct {
 		Snapshot string           `json:"snapshot"`
 		Remote   string           `json:"remote"`
