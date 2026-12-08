@@ -553,7 +553,12 @@ Docker then shows.
   sandbox's own egress level, secrets, sentinels, gateways, sources and
   account stay out, and `agentlayer.SnapshotPlan.Validate` refuses a plan
   that carries them. A new input to a build that differs between sandboxes of
-  one plan either goes into the key or stays out of the build.
+  one plan either goes into the key or stays out of the build. A warm build
+  is the one plan that names an account and a source, and passes that test:
+  the account, remote and target are its key, the commit is the cache's
+  record of the remote's default tip, never one a box asked for, and its
+  origin token and edge credential are revoked before its commit (ADR
+  26-11-23-564 §§4, 7).
 - **A build container has no labels of its own.** A container inherits its
   image's labels, so anything put on a build reaches every sandbox started
   from its snapshot. It carries the project and pool labels every container
@@ -570,10 +575,16 @@ Docker then shows.
   reads an identity with no egress entry as unrestricted, and a build
   outlives an agent that restarted under it, so the material reaper skips
   `layout.IsSnapshotID` identities, and a build is removed in one order: its
-  container or VM (gone, or committed, which never runs), then its policy and
-  material, then its tree (`removeSnapshotBuildMaterial`), each only once what goes
+  container or VM (gone, or committed, which never runs), then its material,
+  then its policy, then its tree (`removeSnapshotBuildMaterial`), each only once what goes
   before it is gone — the tree last, since it is what the next sweep finds
-  the build by to try again.
+  the build by to try again. Material goes before policy because the proxy
+  refuses a warm-build identity whose certificate is gone: a warm build's
+  record is removed once its VM is stopped, before the commit, and the
+  refusal, not the VM's absence, is what keeps that identity from egress
+  after (`proxy/DESIGN.md`, Certificate Model). Moving the warm removal
+  after the commit, or the refusal off warm identities, needs the other to
+  move with it.
 - **Nothing a build is given that is secret touches a disk it commits.** On a
   VM the root disk is what `Commit` freezes, and a file written then deleted
   leaves its bytes in free blocks that every copy carries, readable by root in
@@ -583,6 +594,17 @@ Docker then shows.
   `SnapshotDir`, where the proxy material lands, on a tmpfs. Do not place a
   build's secret through `CopyTo`, a tree, or a bind on a VM. Why: the first
   machine build placed the plan as a file and deleted it before the commit.
+- **A warm image is served only to a box whose delivery covers its commit.**
+  The warm build's checkout lies on the disk it commits, and removing it
+  leaves the commit's tree and history in free blocks that root in any box
+  made from the image can read (ADR 26-11-23-564 §7). The bytes cross no
+  boundary only because the build fetches its pinned commit alone and
+  `warmFor` hands the image only to a member create whose delivery already
+  holds that commit (`DeliveryCovers`). So that check keeps the source
+  confidential, not just correct. Do not give a warm image to anything else:
+  another start path, a sibling box's create, another remote or account, or
+  an export of the VM. Do not let the build fetch more than its pinned
+  commit either.
 - **A machine snapshot is the done record's, never disco-vm's.** A `snap-`
   VM is used only when the pool's record names its ID; the record is removed
   before anything is done to the VM and written only after `Commit` returns,
@@ -946,7 +968,12 @@ destroys on one look when no done record names it (ADR 26-11-03-986 §5),
 since it holds no sandbox's work and nothing says how far its build got. Each
 pass keeps to its own exact shape: a sweep that matched a bare prefix would
 take an operator's `snap-foo`, and one that grew a third shape needs its own
-reason here. A sandbox's machine made from a snapshot is made again fresh
+reason here. The third is a warm image's VM, named exactly `warm-`, a UTC
+`yyyymmddthhmmssz` and 24 hex digits (`warmMachineName`), which the imaging
+sweep and a cache clear destroy on one look when no warm record names it and
+no create holds it (ADR 26-11-23-564 §5): it too holds no sandbox's work,
+and the sweep runs under the build lock, so no build is between its create
+and its record. A sandbox's machine made from a snapshot is made again fresh
 only before its agent has ever answered (`snapshot-proven`, written where the
 answer is seen): after that its disk is the sandbox's work. A machine that
 keeps its data on its volume is never destroyed for its snapshot: a root

@@ -166,6 +166,14 @@ Certificate preparation is independent of running the proxy:
 - Pool server certificate: presented by the pool host proxy listener.
 - Client certificates: issued per sandbox/client identity (CN = client ID) and
   delivered in the sandbox's runtime-config document by pool-agent.
+- A warm build's client identity (`layout.IsWarmBuildID`) is retired when
+  its certificate file is: the handshake (`VerifyConnection`) and every
+  request on a connection already open refuse an identity whose
+  `clients/<id>/client.crt` is gone. The pool removes it once the build's
+  VM is stopped, before its commit, so nothing the warm image holds, or a
+  script left behind, uses the identity after. Only warm identities are
+  checked: any other identity lives as long as its certificate's validity,
+  without a file lookup on every request.
 - Server certificates (`EnsureServerCertificate`): the mTLS CA signs one for a
   name the pool dials and verifies, a sandbox's agent by its private name
   (`<sandbox>.sandbox.discobox.internal`, ADR 26-10-29-481 §3), kept under `servers/<name>` and reissued within

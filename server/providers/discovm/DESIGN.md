@@ -364,7 +364,7 @@ command on INT, TERM, HUP or QUIT by closing it, reporting the status a shell
 gives a process killed by that signal (128+n) once the driver's `Close` says
 the kill worked (an error from it ends the session saying the command may
 still be running), and refuses the rest. disco-vm does not yet define what
-that error proves: at its `cbde564` pin archil's kill waits for the API's
+that error proves: at its `055683e` pin archil's kill waits for the API's
 answer, while `Close` on boxd and on the guest agent closes the client's own
 stream and reports nothing of the guest. A command that exited on its own as
 the kill went out keeps its own exit. Local host consoles remain refused.

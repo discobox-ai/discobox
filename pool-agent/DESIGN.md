@@ -1269,6 +1269,20 @@ its key source reads `bundle.ProvisioningKeyFile` (an issued
 nothing more, and nothing of the file reaches an error. It is made with the bootstrap's `DriverConfig`, so it calls the
 provider's endpoints and region. boxd and archil are linked.
 
+A pool whose bootstrap names its `MachineHost` (the pool's own machine, set
+by the server where the driver mints listener credentials: archil) opens a
+second engine, the **build edge**, the same in every way but disco-vm's
+`machine.Config.Host`. It makes nothing: every machine, a warm build's
+included, is made by the first engine, so a sandbox is placed and fenced as
+before. The build edge is asked only `Reach`, which mints a listener
+credential for one warm build's VM, and `RevokeCredential`, which retires
+it by its handle ([Repository warm images](#repository-warm-images)). A
+driver that holds members only takes `Host` at its engine's opening, and
+opening the sandboxes' engine with it would make every sandbox a member,
+which this pool's sandboxes are not (ADR 26-11-16-619). A driver mints that
+credential only for a VM shaped as a member (no ingress URL, no data disk,
+fenced to the host), which a warm build's VM is, and refuses any other.
+
 A driver that declares in-machine auth has endpoints on the machine that mint
 its credential for any process that asks (boxd's metadata adapter,
 `<gateway>:9002`), whether its configuration uses them or not. They are
@@ -1336,7 +1350,10 @@ flowchart LR
     create["CreateSandbox"] --> inst["machine named by the sandbox ID\nfrom its plan's snapshot, or the driver's base\n(isolated, on the pool's network\nor at its edge on none,\nfenced to the pool,\npool URL on, no ingress URL;\nmade running when the create starts it)"]
     inst --> newroot{"machine.json asks\na new root?"}
     newroot -->|yes| upgrade["upgradeMachine:\nengine.Upgrade, keeping\nits data and cache volumes"]
-    newroot -->|no| start["startLocked: engine.Start,\nnone for one made running"]
+    newroot -->|no| warm{"never started, with a\nwarm intent, and a warm\nimage it may use?"}
+    warm -->|yes| replace["record the replacement,\nremove the staged machine,\nremake it From the warm image"]
+    replace --> start
+    warm -->|no| start["startLocked: engine.Start,\nnone for one made running"]
     upgrade --> start
     start --> place{"place: sandbox.json,\nagentlayer.Archive"}
     place -->|"placed as before"| apply["discobox-provision apply:\nnothing to mount"]
@@ -1414,7 +1431,11 @@ flowchart LR
   snapshot is still stopped and started once by its driver to mount its
   disk (disco-vm ADR 26-11-28-860); a fresh boxd machine skips its
   power-off. A create not asked to start, a machine made again
-  (`remakeMachine`), and one still to be given a new root are made stopped. A started create that fails
+  (`remakeMachine`), one still to be given a new root, and a member's create
+  whose repository opts in to a warm image at the cached tip
+  (`cachedWarmOptIn`) are made stopped: the last is staged, and its first
+  start may replace it from a warm image
+  ([Repository warm images](#repository-warm-images)). A started create that fails
   leaves no machine. From the create until its start takes over, the
   sandbox is marked booting, and a create that fails in between stops the
   machine, as a failed start does.
@@ -2698,7 +2719,13 @@ flowchart LR
   it — and the egress
   policy the server sends as `provisionEgress`: every level of ADR
   26-10-01-032 but the sandbox's own. Its `agentlayer.SnapshotPlan` names no
-  account, source, secret, gateway, sentinel or credentials endpoint. It
+  account, source, secret, gateway, sentinel or credentials endpoint. A warm
+  build is the one exception, and only by what its key covers or what is
+  dead before its commit: its plan's `warm` section names the account (in
+  the key), one source pinned at one commit with a fetch-only origin token
+  revoked after the clone, and, behind a credentialed edge, a listener
+  credential minted for it alone
+  ([Repository warm images](#repository-warm-images)). It
   reaches the pool by the sandboxes' hop; behind an edge its proxy carries the
   edge as the pool holds it then (address and credential, ADR 26-11-16-619
   §3), so its bridges resolve nothing their fence closes. The plan is never
@@ -2897,42 +2924,60 @@ provisions from scratch, and nothing below exists. `machinesnapshot.go`.
 
 ### Repository warm images
 
-A commit-capable machine pool can build a second image from a published plan
-snapshot. The pool inspects the cached remote default tip for an executable
-`.discobox/warm` and reads the source declarations at the same commit.
-Repositories declaring additional sources use their plan snapshot path.
-The key covers the plan snapshot, normalized remote, checkout target and
-account. Requests without a complete account use the plan snapshot because
-the guest must resolve the missing account fields.
+ADR [26-11-23-564](../docs/adr/26-11-23-564-a-machine-pool-warms-its-repositorys-default-branch-into-an-image-its-boxes-start-from.md).
+A commit-capable machine pool builds a second image over a published plan
+snapshot for a repository whose cached default tip holds an executable
+`.discobox/warm`. `machinewarm.go`, `warm.go`, `warmedge.go`.
 
-The control plane marks project-member creates on their signed create
-stream. A machine awaiting delivery can be staged cold. Before its first
-boot the pool checks Git reachability in the delivered namespace and can
-replace the staged machine from a held warm image. The pending replacement
-is durable before the pool removes the staged machine. An image whose
-first boot fails is dropped and backed off independently of its plan
-snapshot. That start retries from the plan snapshot if available.
-
-Warm VM names carry a UTC build timestamp with a lowercase `z`, as VM
-names accept lowercase characters. Plan and warm builds share a queue. A warm build pins
-the cached commit in a build-specific fetch-only namespace and revokes
-access after cloning. The checkout is on tmpfs. After the script runs,
-the guest stops the build's processes and leaves its warmed cache paths
-on the root disk. The pool retires the build's scoped proxy certificate
-before it publishes the image. Commit preserves no attached volumes.
-On a credentialed edge the machine provider names the pool host in the
-bootstrap. A warm build gets a listener credential through the driver’s
-member reach operation. The pool saves only its revocation handle before
-giving the credential to the guest, and retires it before publication.
-Failed and interrupted builds leave their handles for the imaging sweep.
-Ordinary sandbox connections keep their existing listener credentials.
-
-Creates can keep using an authorized image while building a replacement.
-A moved tip is eligible for refresh after one hour, any tip after a day,
-and an image stops serving after seven days. The periodic sweep refreshes
-recently used records and reclaims abandoned machines and records.
-The resource report lists held, building and failed warm images, and
-sandbox observations name the warm key and commit in `startedFrom`.
+- **The tip is the cache's.** `refs/cache/HEAD` records the remote's HEAD,
+  as a member delivery names it (`refs/discobox/default-head`) or a full
+  pull fetches it ([Git origins](#git-origins)). The pool reads
+  `.discobox/warm` and the source declarations at that commit from the
+  object store and runs nothing; a repository declaring other sources is
+  not warmed.
+- **The key** is the plan snapshot's key, the normalized remote, the
+  checkout target and the account. A create whose account the guest would
+  still resolve, or whose target is outside `/workspace`, is not warmed
+  (`agentlayer.ValidateWarmPlacement`).
+- **Only a member's create.** The control plane signs a member's create
+  with `snapshot:warm-create`; the handler passes it to `CreateSandbox`.
+- **Chosen at the first start.** A member create whose repository opts in
+  is made stopped, its `warmIntent` in `machine.json`, since its source is
+  delivered after the create. Its first start (`startLocked`, `warmFor`)
+  checks that the box's own delivered namespace reaches the image's commit,
+  records a `warmReplacement` before it removes the staged machine, and
+  makes it again `From` the image; a crash finishes the replacement at the
+  next start. A box whose first boot from the image never answers drops and
+  backs off that image and is made again from the plan's snapshot, which
+  is not blamed. Only the record's read and stamp hold the records lock.
+- **A build** shares the snapshot builds' queue and lock. It is named
+  `warm-<UTC yyyymmddthhmmssz>-<24 hex>` (lowercase, as VM names are),
+  starts `From` the plan's snapshot, and pins the commit in a fetch-only
+  namespace of its own whose origin is revoked after the clone. The guest
+  clones into the target on the root disk, runs the script as the account,
+  stops what it left running and removes the target whole, so the image
+  keeps only what the script wrote outside it. After the stop, the build's
+  proxy material goes before its policy, and the proxy refuses a warm
+  identity whose certificate is gone (`proxy/DESIGN.md`), so nothing the
+  image holds can use it.
+- **Behind a credentialed edge** a build's listener credential is minted for
+  it alone by the build edge ([Machine Sandboxes](#machine-sandboxes)). The
+  pool saves its revocation handle (`warm-edge/`) before the guest receives
+  it, and revokes it before the commit; the imaging sweep revokes any handle
+  a failed or interrupted build left.
+- **Records**, by key, under the pool's data: `warm-records/` (the done
+  record: VM name, instance, commit, built, last used) and `warm-failures/`
+  (a failure holds its commit back for `snapshotRetryAfter`; a moved tip
+  retries at once). Each is a tagged record of its own, apart from the
+  report's types.
+- **Age.** An image is used and rebuilt behind the create when its tip moved
+  an hour or more after it was built, or it is a day old; it stops serving at
+  seven days. The imaging sweep refreshes records used in the last hour,
+  drops records past `snapshotRetention` or whose VM is gone, drops every
+  `warm-` VM no record names and no create holds, and removes failures past
+  their retry time.
+- **Reported** as `warm` beside the plan snapshots, and a box made from one
+  reports `startedFrom` `warm` with its key and commit.
 
 ## Sandbox DNS
 
