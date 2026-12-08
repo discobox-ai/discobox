@@ -3,6 +3,8 @@ package pi
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -174,7 +176,7 @@ func TestLaunchJoinsThePromptWords(t *testing.T) {
 		{"an @ later on is left alone", []string{"explain", "@main.go"}, []string{"--", "explain @main.go"}},
 		{"no prompt passes none", nil, nil},
 		// A resumed session already carries the prompt (ADR 0086 §4).
-		{"a resume replaces the prompt", []string{harness.ResumeFlag, "fix", "the", "failing", "tests"}, []string{"--continue"}},
+
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := harnesstest.RunLauncher(t, "pi", nil, tc.args)
@@ -182,5 +184,106 @@ func TestLaunchJoinsThePromptWords(t *testing.T) {
 				t.Fatalf("pi argv = %#v, want %#v", got, want)
 			}
 		})
+	}
+}
+
+// launchDir is the directory the launcher runs in, the package's, as pi sees
+// it: with any symlink resolved, the way the process's cwd is.
+func launchDir(t *testing.T, box *harnesstest.Box) string {
+	t.Helper()
+	cwd, err := filepath.EvalSymlinks(box.Home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cwd
+}
+
+// withAgentDir gives the launcher an empty pi agent directory of the test's
+// own, and no session directory but pi's default, so the caller's own (a box's
+// real ~/.pi/agent) never decides a result.
+func withAgentDir(t *testing.T, box *harnesstest.Box) string {
+	t.Helper()
+	agentDir := t.TempDir()
+	box.Env("PI_CODING_AGENT_DIR=" + agentDir)
+	box.Env("PI_CODING_AGENT_SESSION_DIR=")
+	return agentDir
+}
+
+// defaultSessionDir is where pi keeps cwd's sessions under agentDir:
+// sessions/--<cwd, its leading separator dropped and every other separator
+// and colon made "-">--.
+func defaultSessionDir(agentDir, cwd string) string {
+	name := regexp.MustCompile(`[/\\:]`).ReplaceAllString(regexp.MustCompile(`^[/\\]`).ReplaceAllString(cwd, ""), "-")
+	return filepath.Join(agentDir, "sessions", "--"+name+"--")
+}
+
+// writeSession records a pi session that ran in cwd, in dir, as pi does once
+// the session holds a message: a .jsonl file whose first line is the session
+// header naming its cwd.
+func writeSession(t *testing.T, dir, cwd string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	header, err := json.Marshal(map[string]any{"type": "session", "version": 3, "id": "01a255bf-f522-75f4-b79d-edc7cbbf60b2", "cwd": cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "2026-12-08T13-02-53-218Z_01a255bf-f522-75f4-b79d-edc7cbbf60b2.jsonl"), append(header, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestLaunchResumeWithNoSessionSendsThePrompt covers a relaunch of a primary
+// whose harness never began a session (its first launch stopped at sign-in):
+// there is nothing to resume, so the prompt that trails the relaunch (ADR 0086
+// §4) is the only copy of what the sandbox was asked to do, and the launcher
+// must start the fresh session with it rather than drop it. `pi --continue`
+// with no session opens an empty one (pi 1.8.0), so nothing fails to tell the
+// launcher.
+func TestLaunchResumeWithNoSessionSendsThePrompt(t *testing.T) {
+	box := harnesstest.Stage(t, ".").Install(t, nil)
+	box.Stub(t, "pi", harnesstest.ArgvStub)
+	box.Env("PI_CODING_AGENT_DIR=")
+	box.Env("PI_CODING_AGENT_SESSION_DIR=")
+	got := box.Argv(t, harness.ResumeFlag, "fix", "the", "failing", "tests")
+	if !slices.Contains(got, "fix the failing tests") {
+		t.Fatalf("pi ran with %q, want the prompt %q: with no session to resume it is dropped", got, "fix the failing tests")
+	}
+}
+
+// TestLaunchResumeContinuesOnlyThisDirectorysSession: `--continue` takes a
+// session of this directory only, from its own directory under sessions/ or,
+// in a session directory the user named, by the cwd its header names. Any
+// other is no session to continue here, and the resume starts fresh with the
+// prompt.
+func TestLaunchResumeContinuesOnlyThisDirectorysSession(t *testing.T) {
+	box := harnesstest.Stage(t, ".").Install(t, nil)
+	box.Stub(t, "pi", harnesstest.ArgvStub)
+	resume := []string{harness.ResumeFlag, "fix", "the", "tests"}
+	fresh := []string{"--approve", "--", "fix the tests"}
+	continued := []string{"--approve", "--continue"}
+	other := filepath.Join(launchDir(t, box), "sub")
+
+	agentDir := withAgentDir(t, box)
+	writeSession(t, defaultSessionDir(agentDir, other), other)
+	if got := box.Argv(t, resume...); !slices.Equal(got, fresh) {
+		t.Fatalf("with another directory's session pi argv = %#v, want %#v", got, fresh)
+	}
+
+	sessionDir := t.TempDir()
+	box.Env("PI_CODING_AGENT_SESSION_DIR=" + sessionDir)
+	// The default directory no longer counts once another is named.
+	writeSession(t, defaultSessionDir(agentDir, launchDir(t, box)), launchDir(t, box))
+	writeSession(t, sessionDir, other)
+	if got := box.Argv(t, resume...); !slices.Equal(got, fresh) {
+		t.Fatalf("with a named session directory holding another directory's session pi argv = %#v, want %#v", got, fresh)
+	}
+	if err := os.Remove(filepath.Join(sessionDir, "2026-12-08T13-02-53-218Z_01a255bf-f522-75f4-b79d-edc7cbbf60b2.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	writeSession(t, sessionDir, launchDir(t, box))
+	if got := box.Argv(t, resume...); !slices.Equal(got, continued) {
+		t.Fatalf("with a named session directory holding this directory's session pi argv = %#v, want %#v", got, continued)
 	}
 }

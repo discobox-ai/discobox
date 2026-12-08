@@ -6,4 +6,4 @@
 set -eu
 # shellcheck source=/dev/null # The runtime's library, installed by the same feature.
 . '/usr/local/libexec/discobox/pi-runtime/launch.sh'
-discobox_harness_run --name 'pi' --executable 'pi' --args '--approve' --resume '--continue' --prompt 'separator' --leading-at 'space' -- "$@"
+discobox_harness_run --name 'pi' --executable 'pi' --args '--approve' --resume '--continue' --prompt 'separator' --resume-check '/usr/local/libexec/discobox/pi-capture' --leading-at 'space' -- "$@"

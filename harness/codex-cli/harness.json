@@ -17,6 +17,7 @@
     "executable": "codex"
   },
   "launch": {
+    "resumeNeedsSession": true,
     "resume": [
       "resume",
       "--last"

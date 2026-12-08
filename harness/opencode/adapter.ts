@@ -413,6 +413,30 @@ function withLaunchPlugin(raw: string | undefined): string {
 }
 
 export default {
+  // opencode keeps sessions in its database, so opencode itself is asked: its
+  // `session list` names the top-level sessions of the current project, newest
+  // first, and is empty exactly when `--continue` finds none (opencode 2.4.6).
+  //
+  // A list that fails, does not finish in 30 seconds, or is not JSON is no
+  // answer, and the resume goes on as asked rather than starting another
+  // session with the prompt: unlike a session file the other launchers find
+  // missing, a failed list says nothing about whether there is a session, and
+  // opencode's database still holds the one there may be.
+  sessions: {
+    has(ctx) {
+      try {
+        const result: unknown = JSON.parse(
+          opencode(ctx, ['session', 'list', '--format', 'json', '--max-count', '1'], '', {
+            timeout: 30000,
+          }),
+        )
+        return !Array.isArray(result) || result.length > 0
+      } catch {
+        return true
+      }
+    },
+  },
+
   credentials: {
     logins: (doc) =>
       doc.map((e: Stored) => ({

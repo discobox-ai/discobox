@@ -100,8 +100,12 @@ way when its port is taken on the user's machine.
   `--allow-home` only keeps omp where Discobox started it, since started in
   `$HOME` it otherwise moves itself to a temporary directory. A launch prompt
   follows `--` as one argument: omp sends each positional argument as its own message and reads
-  an `@`-led one as a file. Resume is `--continue`, which opens a new session
-  when there is none.
+  an `@`-led one as a file. The adapter looks under `PI_CODING_AGENT_DIR/sessions`, then
+  `$XDG_DATA_HOME/omp/sessions` if the `omp` directory exists, then
+  `~/.omp/agent/sessions`. It matches the session header's working directory
+  and skips sessions with a foreign origin. A title, an assistant reply, or a
+  textual user message makes the session eligible for `--continue`. Otherwise
+  the launcher starts fresh with the prompt.
 
 ## Hooks
 

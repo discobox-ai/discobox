@@ -17,7 +17,9 @@ This file is what is particular to this vendor.
 
 - **Launch**: `--standalone --auto` always; the prompt as
   a private file read by the launch plugin; a relaunch is
-  `--continue`, which stays on a new session's home screen when there is none.
+  `--continue` when `opencode session list` finds a session for the project.
+  An empty list starts fresh with the prompt. A failed or invalid list keeps
+  the requested resume.
 - **Environment**: `OPENCODE_DISABLE_AUTOUPDATE` turns the updater off, since
   the agent version store is the version source; `fromSettings` derives
   `OPENCODE_CONFIG_CONTENT` from Discobox's own settings file (web search).

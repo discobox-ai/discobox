@@ -6,4 +6,4 @@
 set -eu
 # shellcheck source=/dev/null # The runtime's library, installed by the same feature.
 . '/usr/local/libexec/discobox/copilot-runtime/launch.sh'
-discobox_harness_run --name 'GitHub Copilot' --executable 'copilot' --args '--allow-all' --resume '--continue' --prompt 'option-joined' --prompt-option '--interactive' -- "$@"
+discobox_harness_run --name 'GitHub Copilot' --executable 'copilot' --args '--allow-all' --resume '--continue' --prompt 'option-joined' --resume-check '/usr/local/libexec/discobox/copilot-capture' --prompt-option '--interactive' -- "$@"

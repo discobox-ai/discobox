@@ -8,6 +8,11 @@
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'
+import { StringDecoder } from 'node:string_decoder'
+
+import os from 'node:os'
+
+import path from 'node:path'
 
 import type { Adapter, Plan, PlanContext, PlanItem, Vendor } from '../runtime/types.ts'
 
@@ -155,6 +160,114 @@ export function planSecrets(exported: Vendor, ctx: PlanContext): Plan {
 const DELIVERED = '.config/discobox/omp-credentials.json'
 
 export default {
+  // omp keeps a session as a *.jsonl file in a directory of the sessions root
+  // named for the cwd. The names have changed across releases and omp moves old
+  // ones forward, so the file is found by its session header instead
+  // (`"type":"session"`, after a title record), which names the cwd it ran in,
+  // and `--continue` takes only this directory's. It also passes over a session
+  // another client started (its header names an `origin`) and one that is
+  // empty: omp writes a header-only file for `/new` and before a first prompt is
+  // answered, and `--continue` takes a session only once it has a title, a
+  // reply, or a user message with text. The root is sessions/ under
+  // PI_CODING_AGENT_DIR when that is set, else $XDG_DATA_HOME/omp/sessions when
+  // that directory's omp/ exists, else ~/.omp/agent/sessions (omp 19.4.9).
+  sessions: {
+    has({ cwd }) {
+      const xdg = process.env.XDG_DATA_HOME
+        ? path.join(process.env.XDG_DATA_HOME, 'omp')
+        : undefined
+      const root = process.env.PI_CODING_AGENT_DIR
+        ? path.join(path.resolve(process.env.PI_CODING_AGENT_DIR), 'sessions')
+        : xdg && fs.existsSync(xdg)
+          ? path.join(xdg, 'sessions')
+          : path.join(os.homedir(), '.omp', 'agent', 'sessions')
+      const hasText = (content: unknown) =>
+        typeof content === 'string'
+          ? content.trim() !== ''
+          : Array.isArray(content) &&
+            content.some((part) => part && typeof part.text === 'string' && part.text.trim() !== '')
+      // Calls visit with each record of file in turn until visit returns a result.
+      function scan(file: string, visit: (record: Vendor) => boolean | undefined) {
+        const fd = fs.openSync(file, 'r')
+        try {
+          const chunk = Buffer.alloc(1 << 20)
+          const decoder = new StringDecoder('utf8')
+          let rest = ''
+          for (;;) {
+            const n = fs.readSync(fd, chunk, 0, chunk.length, null)
+            const lines = (
+              rest + (n === 0 ? decoder.end() : decoder.write(chunk.subarray(0, n)))
+            ).split('\n')
+            rest = n === 0 ? '' : (lines.pop() ?? '')
+            for (const line of lines) {
+              let record
+              try {
+                record = JSON.parse(line)
+              } catch {
+                continue
+              }
+              const result = visit(record)
+              if (result !== undefined) return result
+            }
+            if (n === 0) return undefined
+          }
+        } finally {
+          fs.closeSync(fd)
+        }
+      }
+      // The title record comes before the header, so what the session holds is
+      // noted as it goes and decided once the header has been read.
+      function resumable(file: string) {
+        let header: Vendor
+        let held = false
+        try {
+          return (
+            scan(file, (record) => {
+              if (record.type === 'session' && header === undefined) {
+                header = record
+                if (record.cwd !== cwd || record.origin !== undefined) return false
+              }
+              if (
+                record.type === 'title' &&
+                typeof record.title === 'string' &&
+                record.title.trim() !== ''
+              )
+                held = true
+              const message = record.type === 'message' ? record.message : undefined
+              if (
+                message &&
+                (message.role === 'assistant' ||
+                  (message.role === 'user' && hasText(message.content)))
+              )
+                held = true
+              return header !== undefined && held ? true : undefined
+            }) === true
+          )
+        } catch {
+          return false
+        }
+      }
+      function list(dir: string): fs.Dirent[] {
+        try {
+          return fs.readdirSync(dir, { withFileTypes: true })
+        } catch {
+          return []
+        }
+      }
+      const found = list(root).some(
+        (bucket) =>
+          bucket.isDirectory() &&
+          list(path.join(root, bucket.name)).some(
+            (entry) =>
+              entry.isFile() &&
+              entry.name.endsWith('.jsonl') &&
+              resumable(path.join(root, bucket.name, entry.name)),
+          ),
+      )
+      return found
+    },
+  },
+
   credentials: {
     logins: (doc) =>
       (doc.credentials || []).map((e: Vendor) => ({

@@ -5,9 +5,37 @@
 // keyed by host and login. The saved login is delivered as an environment
 // variable (COPILOT_GITHUB_TOKEN), never a file, so handoff retires the local
 // token rather than replacing it, and nothing is delivered into the document.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
 import type { Adapter, Login, Vendor } from '../runtime/types.ts'
 
 export default {
+  // Copilot keeps a session as session-state/<id>/ under COPILOT_HOME, and
+  // writes its events.jsonl with the first message; a launch that sends none
+  // leaves the directory without it. `--continue` resumes the newest session
+  // that has one, whatever directory it ran in (Copilot 1.0.122).
+  sessions: {
+    has() {
+      const root = path.join(
+        process.env.COPILOT_HOME || path.join(os.homedir(), '.copilot'),
+        'session-state',
+      )
+      try {
+        return fs.readdirSync(root).some((id) => {
+          try {
+            return fs.statSync(path.join(root, id, 'events.jsonl')).isFile()
+          } catch {
+            return false
+          }
+        })
+      } catch {
+        return false
+      }
+    },
+  },
+
   // The saved login is delivered in the environment, so handoff retires the
   // local token (credentials.store.retire) and no document is delivered.
   credentials: {

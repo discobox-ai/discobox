@@ -252,7 +252,7 @@ func TestLaunchJoinsThePromptWords(t *testing.T) {
 		{"a subcommand's name is still the prompt", []string{"resume"}, []string{"--", "resume"}},
 		// A resumed session already carries the prompt (ADR 0086 §4), so the
 		// launcher replaces it rather than sending it a second time.
-		{"a resume replaces the prompt", []string{harness.ResumeFlag, "fix", "the", "failing", "tests"}, []string{"resume", "--last"}},
+
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := codexBox(t, nil).Argv(t, tc.args...)
@@ -317,13 +317,8 @@ fi
 			// A session from an earlier launch is already there, as it is for
 			// a resume.
 			codexHome := t.TempDir()
-			if err := os.MkdirAll(filepath.Join(codexHome, "sessions"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(codexHome, "sessions", "rollout-0.jsonl"), []byte("{}\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
 			box := codexBox(t, nil)
+			writeRollout(t, codexHome, "rollout-0.jsonl", launchDir(t, box))
 			box.Stub(t, "codex", codex)
 			box.Stub(t, "sleep", sleep)
 			box.Env("CODEX_HOME="+codexHome, "CODEX_TEST_FAILS="+strconv.Itoa(tc.fails),
@@ -408,5 +403,110 @@ func TestEveryPublishedEventHasACanonicalNameOrIsKnownNotTo(t *testing.T) {
 		if _, ok := config.Hooks[event]; !ok {
 			t.Errorf("noCanonicalName lists %s, which this image does not publish", event)
 		}
+	}
+}
+
+// launchDir is the directory the launcher runs in, the package's, as Codex
+// sees it: with any symlink resolved, the way the process's cwd is.
+func launchDir(t *testing.T, box *harnesstest.Box) string {
+	t.Helper()
+	cwd, err := filepath.EvalSymlinks(box.Home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cwd
+}
+
+// writeRollout records an interactive Codex session that ran in cwd under
+// codexHome, as the TUI does with a session's first message.
+func writeRollout(t *testing.T, codexHome, name, cwd string) {
+	t.Helper()
+	writeRolloutFrom(t, codexHome, name, cwd, "vscode")
+}
+
+// writeRolloutFrom records a Codex session of source (none when nil) that ran
+// in cwd under codexHome: a rollout under sessions/ whose first line is the
+// session_meta record naming its cwd and source.
+func writeRolloutFrom(t *testing.T, codexHome, name, cwd string, source any) {
+	t.Helper()
+	dir := filepath.Join(codexHome, "sessions", "2026", "12", "08")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	payload := map[string]any{"id": "01a255be-9c33-7db2-b1b7-e8282f199820", "cwd": cwd}
+	if source != nil {
+		payload["source"] = source
+	}
+	meta, err := json.Marshal(map[string]any{"type": "session_meta", "payload": payload})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), append(meta, '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestLaunchResumeWithNoSessionSendsThePrompt covers a relaunch of a primary
+// whose harness never began a session (its first launch stopped at sign-in):
+// there is nothing to resume, so the prompt that trails the relaunch (ADR 0086
+// §4) is the only copy of what the sandbox was asked to do, and the launcher
+// must start the fresh session with it rather than drop it. `codex resume
+// --last` with no session opens an empty one (Codex 0.174.0), so nothing fails
+// to tell the launcher.
+func TestLaunchResumeWithNoSessionSendsThePrompt(t *testing.T) {
+	box := codexBox(t, nil)
+	box.Env("CODEX_HOME=")
+	got := box.Argv(t, harness.ResumeFlag, "fix", "the", "failing", "tests")
+	if want := []string{"--", "fix the failing tests"}; !slices.Equal(got, want) {
+		t.Fatalf("codex ran with %q, want %q: with no session to resume the prompt is dropped", got, want)
+	}
+}
+
+// TestLaunchResumesOnlyThisDirectorysSession: `resume --last` resumes only a
+// rollout whose cwd is this directory, a subdirectory's or another's not, so
+// one recorded anywhere else is no session to resume here, and the resume
+// starts fresh with the prompt.
+func TestLaunchResumesOnlyThisDirectorysSession(t *testing.T) {
+	box := codexBox(t, nil)
+	codexHome := t.TempDir()
+	writeRollout(t, codexHome, "rollout-other.jsonl", filepath.Join(launchDir(t, box), "sub"))
+	writeRollout(t, codexHome, "rollout-parent.jsonl", filepath.Dir(launchDir(t, box)))
+	box.Env("CODEX_HOME=" + codexHome)
+	got := box.Argv(t, harness.ResumeFlag, "fix", "the", "tests")
+	if want := []string{"--", "fix the tests"}; !slices.Equal(got, want) {
+		t.Fatalf("codex ran with %q, want a fresh start given the prompt %q", got, want)
+	}
+}
+
+// TestLaunchResumesOnlyAnInteractiveSession: `resume --last` passes over a
+// session that was not interactive, so a `codex exec` run in the workspace
+// before the primary got a message leaves nothing to resume, and the resume
+// starts fresh with the prompt. One from the TUI, the CLI, or an older Codex
+// that recorded no source is resumed (Codex 0.174.0).
+func TestLaunchResumesOnlyAnInteractiveSession(t *testing.T) {
+	fresh := []string{"--", "fix the tests"}
+	resumed := []string{"resume", "--last"}
+	for _, tc := range []struct {
+		name   string
+		source any
+		want   []string
+	}{
+		{"codex exec", "exec", fresh},
+		{"an MCP client", "mcp", fresh},
+		{"a subagent", map[string]any{"subagent": "review"}, fresh},
+		{"the TUI", "vscode", resumed},
+		{"the CLI", "cli", resumed},
+		{"no source", nil, resumed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			box := codexBox(t, nil)
+			codexHome := t.TempDir()
+			writeRolloutFrom(t, codexHome, "rollout-0.jsonl", launchDir(t, box), tc.source)
+			box.Env("CODEX_HOME=" + codexHome)
+			got := box.Argv(t, harness.ResumeFlag, "fix", "the", "tests")
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("codex argv = %#v, want %#v", got, tc.want)
+			}
+		})
 	}
 }

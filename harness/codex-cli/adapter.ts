@@ -4,6 +4,12 @@
 // Codex keeps one login in .codex/auth.json: an API key (OPENAI_API_KEY) or a
 // ChatGPT sign-in (tokens), never both. Folder trust is its system layer's
 // (/etc/codex/config.toml), so a later direct `codex` start sees it too.
+import fs from 'node:fs'
+
+import os from 'node:os'
+
+import path from 'node:path'
+
 import type {
   Adapter,
   File,
@@ -145,6 +151,65 @@ const document = (e: Pick<Stored, 'provider'>, raw: Vendor): Vendor =>
       }
 
 export default {
+  // Codex records a session as a rollout, sessions/<y>/<m>/<d>/rollout-*.jsonl
+  // under CODEX_HOME, written with its first message. Its first line is the
+  // session_meta record, whose payload names the cwd it ran in and the session's
+  // source. `resume --last` resumes only a rollout whose cwd is exactly this
+  // directory and whose source is interactive: "cli" or "vscode" (the TUI's), or
+  // none, which an older rollout lacks and Codex reads as "vscode". It passes
+  // over `codex exec`'s ("exec"), an MCP client's and a subagent's (Codex
+  // 0.174.0).
+  sessions: {
+    has({ cwd }) {
+      function firstLine(file: string) {
+        const fd = fs.openSync(file, 'r')
+        try {
+          const chunk = Buffer.alloc(65536)
+          const parts: Buffer[] = []
+          for (;;) {
+            const n = fs.readSync(fd, chunk, 0, chunk.length, null)
+            if (n === 0) break
+            const end = chunk.subarray(0, n).indexOf(10)
+            parts.push(Buffer.from(chunk.subarray(0, end < 0 ? n : end)))
+            if (end >= 0) break
+          }
+          return Buffer.concat(parts).toString('utf8')
+        } finally {
+          fs.closeSync(fd)
+        }
+      }
+      function found(dir: string): boolean {
+        let entries
+        try {
+          entries = fs.readdirSync(dir, { withFileTypes: true })
+        } catch {
+          return false
+        }
+        return entries.some((entry) => {
+          const file = path.join(dir, entry.name)
+          if (entry.isDirectory()) return found(file)
+          if (!entry.isFile() || !/^rollout-.*\.jsonl$/.test(entry.name)) return false
+          try {
+            const meta = JSON.parse(firstLine(file))
+            const payload = meta.type === 'session_meta' ? meta.payload : undefined
+            return (
+              payload !== undefined &&
+              payload.cwd === cwd &&
+              (payload.source === undefined ||
+                payload.source === 'cli' ||
+                payload.source === 'vscode')
+            )
+          } catch {
+            return false
+          }
+        })
+      }
+      return found(
+        path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'sessions'),
+      )
+    },
+  },
+
   // One login at a time (credentials.store.single): an API key or a ChatGPT
   // sign-in, never both.
   credentials: {

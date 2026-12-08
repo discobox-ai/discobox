@@ -17,6 +17,7 @@
     "executable": "copilot"
   },
   "launch": {
+    "resumeNeedsSession": true,
     "args": [
       "--allow-all"
     ],

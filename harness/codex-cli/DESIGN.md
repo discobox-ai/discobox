@@ -17,7 +17,8 @@ This file is what is particular to this vendor.
 
 - **Launch**: the prompt after `--` (form `separator`), so one that starts with a
   dash, or names a subcommand, is still the prompt; a relaunch is `resume --last`,
-  which starts a new session when there is none (Codex 0.172.0). `home` is
+  when a rollout has the current cwd and an interactive (or unspecified) source.
+  Otherwise the launcher starts fresh with the prompt. `home` is
   `$CODEX_HOME` or `~/.codex`, and `retry` starts Codex again after status 1
   before a session began (below).
 - **Environment**: `SSH_CONNECTION` defaults to a placeholder at launch, so

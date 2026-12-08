@@ -90,7 +90,8 @@ Requests" is the least-privilege alternative.
   not skip — and the launcher passes `--allow-all`, since the variable alone
   leaves an interactive session on manual approval. A launch prompt goes to
   `--interactive=`, whose `=` keeps a prompt starting with a dash a prompt;
-  resume is `--continue`, which opens a new session when there is none.
+  resume is `--continue` when any session directory under `COPILOT_HOME`
+  contains `events.jsonl`. Otherwise the launcher starts fresh with the prompt.
 - Copilot unpacks itself under `~/.cache/copilot/pkg` on first run (about
   185 MB per version), which the base layer's `%HOME%/.cache` volume already
   makes per-user pool cache.

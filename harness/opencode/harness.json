@@ -15,6 +15,7 @@
     "executable": "opencode"
   },
   "launch": {
+    "resumeNeedsSession": true,
     "args": [
       "--standalone",
       "--auto"

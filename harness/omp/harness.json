@@ -19,6 +19,7 @@
     }
   },
   "launch": {
+    "resumeNeedsSession": true,
     "args": [
       "--auto-approve",
       "--allow-home"

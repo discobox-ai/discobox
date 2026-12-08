@@ -38,14 +38,23 @@ These apply to every harness; a harness's own pitfalls are in its
   harness's settings, start a fresh box, give it no input, and check that
   `admin harness changes` reports `clean`.
 - A launcher's resume must still open a session when there is none to
-  resume, never fail to the login shell. A relaunch reaches a primary whose
-  harness never got a message (a re-attach after a stop, the tour's hand-off);
-  Claude Code's `--continue` exits 1 there (issue #1421), so its declaration
-  sets `launch.resumeNeedsSession` and its adapter's `sessions.has` finds the
-  conversation, and otherwise the launcher starts fresh with the prompt, which
-  was never sent. Check the vendor CLI's no-session behaviour when adding or
-  changing a harness's resume, and record it in that harness's own
-  `harness/<id>/DESIGN.md`, as each built-in's is.
+  resume, with the prompt, never fail to the login shell or drop the prompt. A
+  relaunch reaches a primary whose harness never got a message (a re-attach
+  after a stop, the tour's hand-off). Claude Code's `--continue` exits 1 there
+  (issue #1421), and every other built-in's opens an empty session (issue
+  #1682), so each adapter's `sessions.has` checks the CLI's own session store and otherwise
+  starts fresh with the prompt, which was never sent. Don't rely on the
+  resume's exit status: only Claude Code's fails. Check the vendor CLI's
+  no-session behaviour and where it records a session when adding or changing
+  a harness's resume, and record both in that harness's own
+  `harness/<id>/DESIGN.md`, as each built-in's is. opencode's is the one
+  exception that resumes when it cannot tell: it asks the CLI, and a failed
+  answer says nothing about whether a session exists.
+- A launcher's session check applies every filter the CLI's own resume does,
+  not just whether a file exists: the directory, the session's source, and
+  whether it is empty. A file the resume passes over (a `codex exec` rollout,
+  an omp header-only stub) counted as a session drops the prompt all the
+  same; both were missed once. Probe each filter against the real CLI.
 - A credential file a launcher writes itself (Claude Code's launch preparation for a
   bound `CLAUDE_CODE_OAUTH_TOKEN`, ADR 26-12-03-730) is not a delivered
   document. The agent's restore loop never repairs it, and the installer

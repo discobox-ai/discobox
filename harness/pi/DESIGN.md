@@ -85,8 +85,12 @@ Meta sign in by device code.
   honors `HTTPS_PROXY` for every provider. A launch prompt follows `--` as one
   argument, led by a space when it starts with `@`: pi sends each positional
   argument as its own message, and reads an `@`-led one as a file to attach
-  even after `--`. Resume is `--continue`, which opens a new session when
-  there is none.
+  even after `--`. The adapter checks `PI_CODING_AGENT_SESSION_DIR`, then the
+  `sessionDir` setting in the project over the setting in the agent directory.
+  In either case the session header must name the current directory. Without a
+  configured directory, it checks pi's cwd-derived bucket under `sessions/`
+  in `PI_CODING_AGENT_DIR` or `~/.pi/agent`. A matching session gets
+  `--continue`. Otherwise the launcher starts fresh with the prompt.
 
 ## Hooks
 

@@ -9,4 +9,4 @@ set -eu
 discobox_harness_env_default 'SSH_CONNECTION' '127.0.0.1 0 127.0.0.1 0'
 discobox_harness_memory_bind_mount 'Codex' 'codex' 'CODEX_HOME' '.codex' 'memories'
 discobox_harness_trust_system_layer '/run/lock/discobox-codex-trust.lock' '/usr/local/libexec/discobox/codex-capture'
-discobox_harness_run --name 'Codex' --executable 'codex' --resume 'resume --last' --prompt 'separator' --retry 1 '2 5 10 20' 'CODEX_HOME' '.codex' 'sessions' -- "$@"
+discobox_harness_run --name 'Codex' --executable 'codex' --resume 'resume --last' --prompt 'separator' --resume-check '/usr/local/libexec/discobox/codex-capture' --retry 1 '2 5 10 20' 'CODEX_HOME' '.codex' 'sessions' -- "$@"

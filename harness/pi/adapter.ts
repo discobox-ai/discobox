@@ -5,6 +5,12 @@
 // provider, as an API key or an OAuth login. Background save-back makes each
 // a secret of its own (planSecrets, below).
 
+import fs from 'node:fs'
+
+import os from 'node:os'
+
+import path from 'node:path'
+
 import type { Adapter, Plan, PlanContext, PlanItem, Vendor } from '../runtime/types.ts'
 
 // planSecrets decides each login's secret: kept, when it still holds the
@@ -136,6 +142,68 @@ export function planSecrets(auth: Vendor, ctx: PlanContext): Plan {
 const AUTH = '.pi/agent/auth.json'
 
 export default {
+  // pi writes a session file, *.jsonl, once it holds a message, and its first
+  // line is the session header, naming the cwd it ran in. `--continue` looks in
+  // the session directory PI_CODING_AGENT_SESSION_DIR names, else the
+  // `sessionDir` setting (the project's .pi/settings.json over the agent
+  // directory's settings.json), and takes a session there whose header names
+  // this directory. Without either it looks in sessions/--<this directory, its
+  // leading separator dropped and every other separator and colon made "-">--/
+  // under the agent directory (PI_CODING_AGENT_DIR, else ~/.pi/agent), and takes
+  // any session there (pi 1.8.0).
+  sessions: {
+    has({ cwd }) {
+      const expand = (p: string) =>
+        p === '~' ? os.homedir() : p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p
+      const agentDir = path.resolve(
+        expand(process.env.PI_CODING_AGENT_DIR || path.join(os.homedir(), '.pi', 'agent')),
+      )
+      function setting(file: string) {
+        try {
+          const dir = JSON.parse(fs.readFileSync(file, 'utf8')).sessionDir
+          return typeof dir === 'string' && dir !== '' ? dir : undefined
+        } catch {
+          return undefined
+        }
+      }
+      const configured =
+        process.env.PI_CODING_AGENT_SESSION_DIR ||
+        setting(path.join(cwd, '.pi', 'settings.json')) ||
+        setting(path.join(agentDir, 'settings.json'))
+      const own = path.join(
+        agentDir,
+        'sessions',
+        '--' + cwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-') + '--',
+      )
+      const dir = configured ? path.resolve(expand(configured)) : own
+      // The default directory holds this cwd alone; any other is matched by header.
+      const filter = dir !== own
+      function header(file: string) {
+        try {
+          const fd = fs.openSync(file, 'r')
+          const chunk = Buffer.alloc(65536)
+          const n = fs.readSync(fd, chunk, 0, chunk.length, 0)
+          fs.closeSync(fd)
+          const record = JSON.parse(chunk.subarray(0, n).toString('utf8').split('\n', 1)[0])
+          return record.type === 'session' ? record : undefined
+        } catch {
+          return undefined
+        }
+      }
+      let files: string[]
+      try {
+        files = fs.readdirSync(dir).filter((name) => name.endsWith('.jsonl'))
+      } catch {
+        files = []
+      }
+      const found = files.some((name) => {
+        const record = header(path.join(dir, name))
+        return record !== undefined && (!filter || record.cwd === cwd)
+      })
+      return found
+    },
+  },
+
   credentials: {
     logins: (doc) =>
       Object.entries(doc).map(([provider, value]) => ({

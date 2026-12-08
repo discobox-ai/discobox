@@ -121,7 +121,11 @@ func TestLaunchHandsThePromptToTheLaunchPlugin(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tmp := t.TempDir()
-			got := runWrapper(t, "", launchStub, map[string]string{"TMPDIR": tmp}, tc.args...)
+			files := map[string]string{}
+			if len(tc.args) > 0 && tc.args[0] == harness.ResumeFlag {
+				files[sessionsPath] = oneSession
+			}
+			got := runWrapperIn(t, files, launchStub, map[string]string{"TMPDIR": tmp}, tc.args...)
 			if got != tc.want {
 				t.Fatalf("opencode started with\n%s\nwant\n%s", got, tc.want)
 			}
@@ -140,6 +144,69 @@ func TestLaunchHandsThePromptToTheLaunchPlugin(t *testing.T) {
 	}
 	if entries, err := os.ReadDir(inherited); err != nil || len(entries) != 0 {
 		t.Fatalf("a resume wrote into the launch directory it inherited: %v %v", entries, err)
+	}
+}
+
+// sessionsPath is where the stubbed opencode keeps the sessions its `session
+// list` prints (storeStub), under the home.
+const sessionsPath = ".local/share/opencode/sessions.json"
+
+// oneSession is `opencode session list --format json` naming one session of
+// the current project, as opencode 2.4.6 prints it.
+const oneSession = `[{"id":"ses_daa3c9cc3ffeDu44yY1bJJ68lT","title":"ok","updated":1796735198358,"created":1796735198169,"projectId":"430c64122f96572ac79fc4a5eea81f13fb1c8c70","directory":"/workspace/project"}]`
+
+// TestLaunchResumeWithNoSessionSendsThePrompt covers a relaunch of a primary
+// whose harness never began a session (its first launch stopped at sign-in):
+// there is nothing to resume, so the prompt that trails the relaunch (ADR 0086
+// §4) is the only copy of what the sandbox was asked to do, and the launcher
+// must start the fresh session with it rather than drop it. `opencode
+// --continue` with no session stays on a new session's home screen (opencode
+// 2.4.6), so nothing fails to tell the launcher. The prompt goes the way a
+// first launch's does, to the launch plugin.
+func TestLaunchResumeWithNoSessionSendsThePrompt(t *testing.T) {
+	plugins := `{"plugins":["` + launchPlugin + `"]}`
+	want := "arg=--standalone\narg=--auto\nprompt=fix the failing tests\nlaunch-in-tmp=yes\nconfig=" + plugins + "\ncli=" + plugins
+	for _, tc := range []struct {
+		name     string
+		sessions string
+	}{
+		{"no session list", ""},
+		{"an empty session list", "[]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{}
+			if tc.sessions != "" {
+				files[sessionsPath] = tc.sessions
+			}
+			got := runWrapperIn(t, files, launchStub, map[string]string{"TMPDIR": t.TempDir()},
+				harness.ResumeFlag, "fix", "the", "failing", "tests")
+			if got != want {
+				t.Fatalf("opencode started with\n%s\nwant\n%s\nwith no session to resume the prompt is dropped", got, want)
+			}
+		})
+	}
+}
+
+// TestLaunchResumeWhenTheSessionsCannotBeListed: a `session list` that fails
+// or prints what is not JSON says nothing about whether there is a session, so
+// the resume goes on as asked rather than sending the prompt a second time.
+func TestLaunchResumeWhenTheSessionsCannotBeListed(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		env   map[string]string
+	}{
+		{"the list fails", nil, map[string]string{"STUB_FAIL_SESSIONS": "1"}},
+		{"the list is not JSON", map[string]string{sessionsPath: "no sessions"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := map[string]string{"TMPDIR": t.TempDir()}
+			maps.Copy(env, tc.env)
+			got := runWrapperIn(t, tc.files, launchStub, env, harness.ResumeFlag, "fix", "the", "tests")
+			if want := "arg=--standalone\narg=--auto\narg=--continue\nconfig=\ncli="; got != want {
+				t.Fatalf("opencode started with\n%s\nwant\n%s", got, want)
+			}
+		})
 	}
 }
 
@@ -233,6 +300,12 @@ func TestLaunchAddsToTheInheritedConfigLayers(t *testing.T) {
 // the data directory moves the store with it. Every auth command is logged to
 // $STUB_LOG when it is set.
 const storeStub = `store="${XDG_DATA_HOME:-$HOME/.local/share}/opencode/store.json"
+if [ "${1-}" = session ] && [ "${2-}" = list ]; then
+	[ -z "${STUB_FAIL_SESSIONS-}" ] || { echo 'database is locked' >&2; exit 1; }
+	cat "$(dirname "$store")/sessions.json" 2>/dev/null || echo '[]'
+	exit 0
+fi
+
 if [ "${1-}" = auth ]; then
 	[ -n "${STUB_LOG-}" ] && printf '%s\n' "$*" >>"$STUB_LOG"
 	mkdir -p "$(dirname "$store")"

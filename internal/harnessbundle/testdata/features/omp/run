@@ -8,4 +8,4 @@ set -eu
 . '/usr/local/libexec/discobox/omp-runtime/launch.sh'
 discobox_harness_env_alias 'PI_PROXY' 'HTTPS_PROXY'
 discobox_harness_prepare '/usr/local/libexec/discobox/omp-capture' 'omp'
-discobox_harness_run --name 'omp' --executable 'omp' --args '--auto-approve --allow-home' --resume '--continue' --prompt 'separator' -- "$@"
+discobox_harness_run --name 'omp' --executable 'omp' --args '--auto-approve --allow-home' --resume '--continue' --prompt 'separator' --resume-check '/usr/local/libexec/discobox/omp-capture' -- "$@"
