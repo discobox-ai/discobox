@@ -985,7 +985,3 @@ func (s *routerTestServices) AuthorizePoolSandboxStart(context.Context, string, 
 func (s *routerTestServices) CompletePoolSandboxSuspend(context.Context, string, string, string, int64) error {
 	return nil
 }
-
-func (*routerTestServices) SaveHarnessLogin(context.Context, string, string, serverapi.SaveHarnessLoginBody) (int64, error) {
-	return 0, errors.New("harness login save is unavailable in this fixture")
-}

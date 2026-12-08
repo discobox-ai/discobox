@@ -105,7 +105,7 @@ func refreshOAuthToken(ctx context.Context, val *model.SecretValue) (*model.Secr
 		// refresh token is spent, revoked, or belongs to a session somebody
 		// ended elsewhere. That is a finding about the secret, and the one
 		// refresh failure a person has to act on (ADR 0132 §3).
-		return nil, refusedRenewal{err: fmt.Errorf("%w: %s", errRenewalRefused, upstreamAnswer(resp.Status, body)), status: resp.StatusCode}
+		return nil, newRefusedRenewal(resp.Status, body)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		// A 5xx, a 429, or anything else it chose to say. The endpoint is
@@ -113,7 +113,7 @@ func refreshOAuthToken(ctx context.Context, val *model.SecretValue) (*model.Secr
 		// asked to be left alone is what the backoff waits for.
 		return nil, unansweredRenewal{
 			err:        fmt.Errorf("oauth refresh failed: %s", upstreamAnswer(resp.Status, body)),
-			status:     resp.StatusCode,
+			status:     resp.Status,
 			retryAfter: retryAfter(resp.Header.Get("Retry-After"), time.Now()),
 		}
 	}

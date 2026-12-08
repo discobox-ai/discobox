@@ -477,14 +477,6 @@ func (h *Handler) ListSecretRefreshes(ctx context.Context, params serverapi.List
 	return &body, nil
 }
 
-func (h *Handler) RevealSecret(ctx context.Context, params serverapi.RevealSecretParams) (serverapi.RevealSecretRes, error) {
-	result, err := h.services.Secrets.RevealSecret(ctx, params.ProjectId, params.SecretId)
-	if err != nil {
-		return apiError(err), nil
-	}
-	return &serverapi.SecretRevealHeaders{CacheControl: "no-store", Response: result}, nil
-}
-
 func secretResponse(secret *model.Secret) (apimodel.Secret, error) {
 	result, err := services.Convert[apimodel.Secret](secret)
 	if secret.Account != "" {

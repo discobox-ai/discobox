@@ -581,14 +581,6 @@ type RestartSandboxServiceRes interface {
 	restartSandboxServiceRes()
 }
 
-type RevealSecretRes interface {
-	revealSecretRes()
-}
-
-type SaveHarnessLoginRes interface {
-	saveHarnessLoginRes()
-}
-
 type SaveSandboxHarnessConfigChangesRes interface {
 	saveSandboxHarnessConfigChangesRes()
 }

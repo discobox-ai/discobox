@@ -206,12 +206,7 @@ func (s *Service) CreateSecret(ctx context.Context, projectID string, input serv
 	if err := guardAllowRaw(ctx, allowRaw); err != nil {
 		return nil, err
 	}
-	allowReveal := input.AllowReveal.Or(false)
-	if _, ok := auth.DirectUser(ctx); allowReveal && !ok {
-		return nil, apperrors.NewStatusError(http.StatusForbidden, "direct user authentication required")
-	}
 	sec := &model.Secret{
-		AllowReveal:    allowReveal,
 		Account:        input.Account.Or(""),
 		Plan:           input.Plan.Or(""),
 		ProjectID:      projectID,
@@ -1516,4 +1511,11 @@ func updatedToken(ctx context.Context, txStore *store.Store, sec *model.Secret, 
 func planBinding(binding *model.SecretBinding) bindingplan.Binding {
 	return bindingplan.Binding{ID: binding.ID, Use: binding.Use, Delegate: binding.Delegate, Adds: binding.Adds, EnvName: binding.EnvName, Created: binding.CreatedAt,
 		Parented: binding.ParentID != "", Raw: binding.Raw != ""}
+}
+
+// withholdAccountMetadata limits display fields to directly authenticated users.
+func withholdAccountMetadata(ctx context.Context, secret *model.Secret) {
+	if _, ok := auth.DirectUser(ctx); !ok {
+		secret.Account, secret.Plan = "", ""
+	}
 }

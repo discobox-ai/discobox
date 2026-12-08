@@ -63,21 +63,39 @@ const (
 // left alone, if it did.
 type unansweredRenewal struct {
 	err        error
-	status     int
+	status     string
 	retryAfter time.Duration
 }
 
 func (u unansweredRenewal) Error() string { return u.err.Error() }
 func (u unansweredRenewal) Unwrap() error { return u.err }
 
-// refusedRenewal records the HTTP status of a definitive credential refusal.
+// refusedRenewal is a token endpoint refusing a refresh: its status, and the
+// OAuth error it named (RFC 6749 §5.2) when its body is one. It is
+// errRenewalRefused.
 type refusedRenewal struct {
-	err    error
-	status int
+	err         error
+	status      string
+	code        string
+	description string
 }
 
 func (r refusedRenewal) Error() string { return r.err.Error() }
 func (r refusedRenewal) Unwrap() error { return r.err }
+
+func newRefusedRenewal(status string, body []byte) refusedRenewal {
+	var answer struct {
+		Error            string `json:"error"`
+		ErrorDescription string `json:"error_description"`
+	}
+	_ = json.Unmarshal(body, &answer)
+	return refusedRenewal{
+		err:         fmt.Errorf("%w: %s", errRenewalRefused, upstreamAnswer(status, body)),
+		status:      status,
+		code:        truncated(answer.Error),
+		description: truncated(answer.ErrorDescription),
+	}
+}
 
 // unheardRenewal is a refresh sent whole whose answer was never read, or read
 // and unusable: a timeout, a caller gone, a connection dropped, a 2xx that is
@@ -588,7 +606,7 @@ func logRenewal(ctx context.Context, a renewalAttempt, callerGone bool) {
 			// Granted and not kept: the pair it carried is lost, and the
 			// refresh token the row still holds is spent.
 			level = slog.LevelError
-			attrs = append(attrs, "stored", false, "callerGone", callerGone)
+			attrs = append(attrs, "stored", false, "error", a.storeErr, "callerGone", callerGone)
 		case a.lost:
 			// Another process stored its renewal first, and this pair is
 			// dropped for it: if both spent the same refresh token, the one
@@ -601,22 +619,38 @@ func logRenewal(ctx context.Context, a renewalAttempt, callerGone bool) {
 	case errors.As(a.err, &refused):
 		outcome = renewalOutcomeRefused
 		attrs = append(attrs, "status", refused.status)
+		if refused.code != "" {
+			attrs = append(attrs, "upstreamError", refused.code, "upstreamErrorDescription", refused.description)
+		} else {
+			attrs = append(attrs, "error", withoutURL(a.err))
+		}
 	case errors.As(a.err, &unheard):
 		outcome = renewalOutcomeUnknown
-		attrs = append(attrs, "callerGone", callerGone)
+		attrs = append(attrs, "error", withoutURL(a.err), "callerGone", callerGone)
 	default:
 		outcome = renewalOutcomeNoVerdict
 		var unanswered unansweredRenewal
 		if errors.As(a.err, &unanswered) {
 			attrs = append(attrs, "status", unanswered.status, "retryAfter", unanswered.retryAfter)
 		}
-		attrs = append(attrs, "callerGone", callerGone)
+		attrs = append(attrs, "error", withoutURL(a.err), "callerGone", callerGone)
 	}
 	if a.backoff > 0 {
 		attrs = append(attrs, "backoff", a.backoff)
 	}
 	attrs = append([]any{"outcome", outcome}, attrs...)
 	slog.Log(ctx, level, "OAuth token renewal", attrs...)
+}
+
+// withoutURL is a renewal error for a log line. A request that got no answer
+// fails with a *url.Error, whose message is the whole token URL, query
+// included; tokenHost is what the line says of where it went.
+func withoutURL(err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return fmt.Errorf("%s token endpoint: %w", urlErr.Op, urlErr.Err)
+	}
+	return err
 }
 
 // tokenHost is the host a token URL names, for a log line: the URL itself

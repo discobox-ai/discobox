@@ -464,6 +464,14 @@ func TestCaptureOverASavedLoginMarksItsHolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	owned := stored.ConfiguredSecretIDs[0]
+	secret, err := s.store.GetSecret(ctx, cfg.ProjectID, owned)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret.Account, secret.Plan = "previous-account", "previous-plan"
+	if err := s.store.UpdateSecret(ctx, secret); err != nil {
+		t.Fatal(err)
+	}
 	runtime.marked = nil
 
 	save := func(id, value string) {
@@ -484,6 +492,10 @@ func TestCaptureOverASavedLoginMarksItsHolders(t *testing.T) {
 		}
 	}
 	save("candidate-2", `{"token":"replacing-secret"}`)
+	secret, err = s.store.GetSecret(ctx, cfg.ProjectID, owned)
+	if err != nil || secret.Account != "" || secret.Plan != "" {
+		t.Fatalf("replacing the credential should clear previous login metadata: %v", err)
+	}
 	if len(runtime.marked) != 1 || runtime.marked[0] != owned {
 		t.Fatalf("marked = %v, want the owned secret's holders once", runtime.marked)
 	}

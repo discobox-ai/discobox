@@ -271,3 +271,40 @@ func TestOAuthWithoutRefreshMaterialIsRefused(t *testing.T) {
 		t.Fatalf("error = %v, want it to say what is missing and what to do", err)
 	}
 }
+
+func TestSecretDisplayMetadata(t *testing.T) {
+	ctx := testPrincipalContext()
+	svc := newTestService(t)
+	secret, err := svc.CreateSecret(ctx, "project-1", services.CreateSecretBody{
+		Name:    "harness",
+		Type:    serverapi.CreateSecretBodyTypeToken,
+		Value:   serverapi.SecretValue{Token: serverapi.NewOptString("fixture-token")},
+		Account: serverapi.NewOptString("fixture-account"),
+		Plan:    serverapi.NewOptString("fixture-plan"),
+	})
+	if err != nil || secret.Account != "fixture-account" || secret.Plan != "fixture-plan" {
+		t.Fatalf("create did not return display metadata: %v", err)
+	}
+
+	asserted := auth.WithPrincipal(t.Context(), auth.Principal{
+		Type: auth.PrincipalTypeUser, UserID: "user-1", Issuer: "fixture-issuer",
+	})
+	hidden, err := svc.GetSecret(asserted, "project-1", secret.ID)
+	if err != nil || hidden.Account != "" || hidden.Plan != "" {
+		t.Fatalf("asserted user should receive a redacted secret: %v", err)
+	}
+
+	var clearPlan serverapi.OptNilString
+	clearPlan.SetToNull()
+	updated, err := svc.UpdateSecret(ctx, "project-1", secret.ID, services.UpdateSecretBody{Plan: clearPlan})
+	if err != nil || updated.Account != "fixture-account" || updated.Plan != "" {
+		t.Fatalf("metadata edit should preserve omitted account and clear null plan: %v", err)
+	}
+
+	updated, err = svc.UpdateSecret(ctx, "project-1", secret.ID, services.UpdateSecretBody{
+		Value: serverapi.NewOptSecretValue(serverapi.SecretValue{Token: serverapi.NewOptString("replacement-token")}),
+	})
+	if err != nil || updated.Account != "" || updated.Plan != "" {
+		t.Fatalf("credential replacement should clear omitted metadata: %v", err)
+	}
+}

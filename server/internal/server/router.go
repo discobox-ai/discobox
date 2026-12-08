@@ -172,7 +172,6 @@ func DefaultAppOptions() AppOptions {
 func NewRouter(svc services.Services) (*chi.Mux, error) {
 	router := chi.NewRouter()
 	router.Use(legacyServerRoutes)
-	router.Use(loginRoutes)
 	RegisterHealthRoutes(router)
 	RegisterDocsRoutes(router)
 	registerSandboxGitRoutes(router, svc.Sandboxes)
@@ -347,9 +346,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	}
 	router := chi.NewRouter()
 	router.Use(legacyServerRoutes)
-	router.Use(loginRoutes)
 	router.Use(auth.Authentication(authenticators...))
-	router.Use(recordLoginActor)
 	router.Use(auth.Authorization(
 		// First, so a sandbox is held to its role before any authorizer that
 		// admits every authenticated principal.

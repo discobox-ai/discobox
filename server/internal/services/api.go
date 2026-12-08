@@ -101,7 +101,6 @@ type ProjectService interface {
 
 // HarnessConfigService manages project-scoped harness configurations.
 type HarnessConfigService interface {
-	SaveHarnessLogin(ctx context.Context, projectID, configID string, input serverapi.SaveHarnessLoginBody) (int64, error)
 	GetSandboxHarnessConfigChanges(context.Context, string, string) (harnesscapture.Preview, error)
 	SaveSandboxHarnessConfigChanges(context.Context, string, string, harnesscapture.CandidateRequest) (harnesscapture.SaveResult, error)
 	ReconsiderSandboxHarnessConfigChanges(context.Context, string, string, harnesscapture.Selection) (harnesscapture.Preview, error)
@@ -506,7 +505,6 @@ type JobService interface {
 
 // SecretService manages project-scoped secrets and their request/approval lifecycle.
 type SecretService interface {
-	RevealSecret(ctx context.Context, projectID, secretID string) (serverapi.SecretReveal, error)
 	ListSecrets(ctx context.Context, projectID string) ([]model.Secret, error)
 	CreateSecret(ctx context.Context, projectID string, input CreateSecretBody) (*model.Secret, error)
 	GetSecret(ctx context.Context, projectID, secretID string) (*model.Secret, error)

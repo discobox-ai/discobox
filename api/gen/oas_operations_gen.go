@@ -151,8 +151,6 @@ const (
 	ResolveSandboxSecretOperation                  OperationName = "ResolveSandboxSecret"
 	RestartSandboxOperation                        OperationName = "RestartSandbox"
 	RestartSandboxServiceOperation                 OperationName = "RestartSandboxService"
-	RevealSecretOperation                          OperationName = "RevealSecret"
-	SaveHarnessLoginOperation                      OperationName = "SaveHarnessLogin"
 	SaveSandboxHarnessConfigChangesOperation       OperationName = "SaveSandboxHarnessConfigChanges"
 	SendSandboxExecInputOperation                  OperationName = "SendSandboxExecInput"
 	SetDefaultHarnessConfigOperation               OperationName = "SetDefaultHarnessConfig"

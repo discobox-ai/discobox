@@ -5,26 +5,28 @@ them, the requests that ask a person for one, and how a sandbox comes to hold
 one. It also owns host trust ([below](#host-trust)), the other thing an agent
 asks a person for.
 
-A pool agent's proxy can retrieve cleartext for one of its own sandboxes through `ResolveSandboxSecret`, for one
+Cleartext leaves the control plane through two doors, both called by a pool
+agent's proxy for one of its own sandboxes: `ResolveSandboxSecret`, for one
 sentinel and one destination host that some grant it is held to allows, held
 by the pool until the latest such grant lapses, and `ResolveSandboxRawSecret`, for one raw
 binding's handle and no host ([below](#a-raw-binding-hands-over-the-value)). An
 approved answer names the secret beside its value, which the proxy records on
 the request it swaps the value into
 ([ADR 26-10-01-240](../../../../docs/adr/26-10-01-240-a-swapped-request-records-the-secrets-it-spent.md)).
-A directly authenticated project member can also reveal the current access
-token of a secret created with `allowReveal`. Consent is immutable and defaults
-off. Reveal reuses OAuth renewal and reads the token, expiry, and revision
-from the same persisted snapshot. The route disables caching and logs the
-outcome and actor. Secret lists and reads reserve account and plan display
-metadata for directly authenticated users.
-
-The pools service separately supplies the provider key to its engine
-(`ResolveDriverKey`, [pools](../pools/DESIGN.md)).
+Every other surface here deals in sentinels, bindings and requests. A third
+door is not here: a pool's own engine is handed its provider's key in place
+of a sentinel by the pools service (`ResolveDriverKey`,
+[pools](../pools/DESIGN.md)), since the key is the provider's, not a secret
+of this service's.
 
 Nothing here judges. What a credential may do is static: the route lists its
 binding holds it to, which the pool checks on every request
 ([ADR 26-10-27-880](../../../../docs/adr/26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md)).
+
+Secret inventory exposes account and plan display metadata to directly
+authenticated project users. Metadata is omitted from other audiences.
+Metadata-only edits preserve omitted fields and accept explicit null to clear
+them. Replacing a credential clears omitted display metadata.
 
 ## Bindings authorize
 
@@ -835,8 +837,8 @@ revision and value generation before and after, its duration, and its
   refused. Lost to a renewal another process stored first
   (`WARN`, `stored: false`, `lostToConcurrentRenewal`), the row holds that process's new pair, which
   stands unless the endpoint revoked it for seeing one refresh token twice.
-- `refused` (`WARN`), with the numeric HTTP status. Renewal logs use
-  locally defined outcomes and omit provider response text and raw errors.
+- `refused` (`WARN`), with the status and the endpoint's OAuth `error` and
+  `error_description`.
 - `no-verdict` (`WARN`): a `429`, a `5xx`, or a request that never reached the
   endpoint whole, with the backoff it started.
 - `unknown` (`WARN`): the request reached the endpoint and no usable answer
