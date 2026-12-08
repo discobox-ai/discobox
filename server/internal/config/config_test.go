@@ -557,3 +557,22 @@ func TestLoadPprofTokenFile(t *testing.T) {
 		}
 	}
 }
+
+// Only the default SQLite file is in the data directory, where the key files
+// were; any other DSN, a SQLite file elsewhere included, is not.
+func TestDatabaseInDataDir(t *testing.T) {
+	dataDir := t.TempDir()
+	for _, tc := range []struct {
+		dsn  string
+		want bool
+	}{
+		{defaultDatabaseDSN(dataDir), true},
+		{"sqlite3://" + filepath.Join(t.TempDir(), "discobox.db"), false},
+		{"postgres://discobox@db.internal:5432/discobox", false},
+	} {
+		cfg := Config{DataDir: dataDir, DatabaseDSN: tc.dsn}
+		if got := cfg.DatabaseInDataDir(); got != tc.want {
+			t.Errorf("DatabaseInDataDir() with %s = %v, want %v", tc.dsn, got, tc.want)
+		}
+	}
+}

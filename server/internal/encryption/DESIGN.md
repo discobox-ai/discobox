@@ -27,7 +27,11 @@ flowchart LR
   them at startup: `poolagentauth.Manager.Reseal`, `irohd.LoadOrCreateEndpointKey`,
   and `sshd.LoadOrCreateHostKey`.
 - A nil `Keyring` is a server with no provider: values are stored unsealed,
-  and a sealed one is an error rather than bytes passed through.
+  and a sealed one is an error rather than bytes passed through. With a
+  database other than the default SQLite file in the data directory, startup
+  (`server.logEncryption`) warns that the server's private keys and secrets
+  are unsealed in it: in the data directory they are where the key files
+  were.
 - `Open` reads every form a stored value has: `envelope:v1:`, `discobox:v1:`
   (sealed by a release before data keys with `encryptionKey`, opened with the
   local key or a retired one), and unsealed. `SealForWrite` stores any of
