@@ -24,3 +24,9 @@
   asset service writes its blob store there from work the test did not start
   (the release resolution, a fetch detached from a read), and on Windows a
   blob still being written fails the TempDir's removal (#891).
+- The default provider install (`ensureDefaultSandboxProviderInstalled`) is
+  not only a first-boot step: a server started with `installDefaultProvider`
+  off writes no installed marker, so a later boot installs into a project its
+  users have already set up. What it seeds must not overwrite or collide with
+  their records — a free pool name, and the project's default pool set only
+  when it has none.

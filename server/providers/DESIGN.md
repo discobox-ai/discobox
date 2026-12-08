@@ -1286,7 +1286,11 @@ the platform default provider on Windows (`sandbox.PlatformDefaultProvider`): a
 host without it can run no pool at all, so the server refuses to serve rather
 than letting every sandbox create rediscover it one HRESULT at a time.
 `providers.EnsurePlatformPrerequisites` is the seam — a no-op on Linux and
-macOS, whose backends need nothing installed alongside discobox.
+macOS, whose backends need nothing installed alongside discobox. A server
+with `installDefaultProvider` off does not call it: that setting says the
+server drives remote providers, so a wslc pool it keeps or is given later
+discovers a missing component at its first create, as the check exists to
+prevent.
 
 **Presence is the only thing that refuses a host.** The version is read for the
 log and a program that is found but will not run is logged, not refused: the

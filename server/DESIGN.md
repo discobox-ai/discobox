@@ -792,7 +792,10 @@ keeps a wrong answer cheap: a refusal after the singleton lock would have
 already asked the incumbent server to shut down, costing the user a working
 server rather than only the one that will not start. A server that exits here
 has not bound its listeners, so the CLI reports it from the launch log
-(`endpoint.EnsureRunning`) rather than from a phase.
+(`endpoint.EnsureRunning`) rather than from a phase. A server with
+`installDefaultProvider` off skips it: it is meant to drive remote providers,
+and a pool of the platform's provider that it already has, or is given later,
+meets a missing component at its first create instead.
 
 A server that seeded **no harness** does not hand over at all. Seeding tolerates
 an image it cannot inspect, because the harnesses that did seed still run;

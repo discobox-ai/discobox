@@ -441,3 +441,41 @@ func TestRetiredJudgeKeysAreIgnoredWithAWarning(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallDefaultProviderCanBeTurnedOff(t *testing.T) {
+	clearConfigEnv(t)
+	writeConfigFile(t, `
+installDefaultProvider: false
+`)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v, want installDefaultProvider accepted", err)
+	}
+	if cfg.InstallDefaultProvider {
+		t.Fatal("InstallDefaultProvider = true, want false")
+	}
+}
+
+// A server configured by neither its file nor its environment installs this
+// host's default provider, as every server did before the setting existed;
+// the environment turns it off over a file that turns it on.
+func TestInstallDefaultProviderDefaultsOnAndTheEnvironmentTurnsItOff(t *testing.T) {
+	clearConfigEnv(t)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if !cfg.InstallDefaultProvider {
+		t.Fatal("InstallDefaultProvider = false with nothing configured, want true")
+	}
+
+	writeConfigFile(t, "installDefaultProvider: true\n")
+	t.Setenv("DISCOBOX_INSTALL_DEFAULT_PROVIDER", "false")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if cfg.InstallDefaultProvider {
+		t.Fatal("InstallDefaultProvider = true with DISCOBOX_INSTALL_DEFAULT_PROVIDER=false, want false")
+	}
+}

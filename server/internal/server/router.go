@@ -128,6 +128,12 @@ type AppOptions struct {
 	// package default is the production answer. See config.Config.
 	ArchiveRetention time.Duration
 
+	// InstallDefaultProvider installs this host's default sandbox provider and
+	// a default pool on it, once, on the first start that has it set. Off,
+	// InitializeDefaults installs neither and writes no installed marker. See
+	// config.Config.
+	InstallDefaultProvider bool
+
 	// DefaultPoolProfiling makes the default pool, when it is first seeded,
 	// with profiling on. See config.Config.
 	DefaultPoolProfiling bool
@@ -154,6 +160,7 @@ func DefaultAppOptions() AppOptions {
 		DispatcherPollInterval:              cfg.DispatcherPollInterval,
 		SandboxReconcileJobConcurrency:      cfg.SandboxReconcileJobConcurrency,
 		SandboxPowerReconcileJobConcurrency: cfg.SandboxPowerReconcileJobConcurrency,
+		InstallDefaultProvider:              cfg.InstallDefaultProvider,
 	}
 }
 
@@ -286,7 +293,11 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		AssetDir:                            opts.AssetDir,
 	})
 	appServices.SetWorkerAgentAuthManager(poolAgentAuth)
-	if _, err := appServices.InitializeDefaults(ctx, opts.UserID); err != nil {
+	var defaultsOptions []service.InitializeDefaultsOption
+	if !opts.InstallDefaultProvider {
+		defaultsOptions = append(defaultsOptions, service.WithoutDefaultProviderInstallation())
+	}
+	if _, err := appServices.InitializeDefaults(ctx, opts.UserID, defaultsOptions...); err != nil {
 		return nil, services.Services{}, nil, nil, err
 	}
 	if err := appServices.Start(ctx); err != nil {

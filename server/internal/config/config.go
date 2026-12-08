@@ -73,11 +73,20 @@ type Config struct {
 	// is where the server writes the token every request to it must carry.
 	PprofListen    string `yaml:"pprofListen" env:"DISCOBOX_PPROF_LISTEN" doc:"Loopback host:port to serve Go's pprof profiling endpoints on, under /debug/pprof/: CPU, heap, goroutine and execution trace. They get a listener of their own, which no API transport (local IPC, HTTP, iroh, a pool's connection) reaches. The host must be a loopback address or localhost; a wildcard or any other address is refused. Every request must send the token in pprofTokenFile as its basic-auth password, because loopback alone is reachable from a Docker Desktop pool's sandbox, and a profile shows the server's command line and every goroutine's stack, and a long one stalls it. Empty or off opens none, which is the default." example:"127.0.0.1:18060"`
 	PprofTokenFile string `yaml:"pprofTokenFile" env:"DISCOBOX_PPROF_TOKEN_FILE" doc:"Where the server writes the token its pprofListen endpoints require, new on each start, readable only by the server's user, and removed when it stops. Defaults to <stateDir>/pprof.token." example:"/var/lib/discobox/state/pprof.token"`
+	// InstallDefaultProvider is whether the server installs this host's
+	// default sandbox provider and a default pool on it, once, on its first
+	// start, and checks at every start that the host can run that provider. A
+	// server that drives only remote providers turns it off: no provider, no
+	// pool and no installed marker are written, so turning it back on later
+	// installs them then. It removes nothing already installed, and skipping
+	// the check is unconditional: a platform pool the server keeps is not
+	// checked at startup.
+	InstallDefaultProvider bool `yaml:"installDefaultProvider" env:"DISCOBOX_INSTALL_DEFAULT_PROVIDER" default:"true" doc:"Install this host's default sandbox provider, and a default pool on it, the first time the server starts, and check at every start that this host can run that provider (on Windows, that WSL Containers is installed). Turn it off for a server that drives only remote providers, such as a control plane in a container: it then installs neither, skips the check, and leaves any provider and pool it already has as they are. Turning it back on later installs them on the next start, if they were never installed; that pool becomes the default pool only if there is none, and is named Default, or Default 2 and so on if that name is taken."`
 	// DefaultPoolProfiling makes the default pool, when the server first seeds
 	// it, with profiling on (ADR 26-11-24-418 §3): the dev loop sets it, so
 	// its pool can be profiled with no step of its own. It changes nothing
 	// once the pool exists.
-	DefaultPoolProfiling bool `yaml:"defaultPoolProfiling" env:"DISCOBOX_DEFAULT_POOL_PROFILING" doc:"Make the default pool, when the server first creates it, with profiling on: its agent, proxy and BuildKit mediator each serve Go's pprof profiles on the pool's own loopback, which discobox admin pool pprof fetches. It changes nothing once the pool exists; turn a pool's profiling on or off with discobox admin pool update --profiling."`
+	DefaultPoolProfiling bool `yaml:"defaultPoolProfiling" env:"DISCOBOX_DEFAULT_POOL_PROFILING" doc:"Make the default pool, when the server first creates it, with profiling on: its agent, proxy and BuildKit mediator each serve Go's pprof profiles on the pool's own loopback, which discobox admin pool pprof fetches. It changes nothing once the pool exists, or while installDefaultProvider is off and no default pool is created; turn a pool's profiling on or off with discobox admin pool update --profiling."`
 	// Name is what this server calls itself, and what a client offers as the
 	// name to register it under (ADR 0116 §2). It identifies nothing: two
 	// servers may share one, and nothing but a client's default choice reads it.

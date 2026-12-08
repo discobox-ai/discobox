@@ -54,10 +54,18 @@ func Run(ctx context.Context) error {
 	// would cost the user the working server they had rather than just the one
 	// that will not start. The CLI reports a server that exits this early from
 	// its launch log (endpoint.EnsureRunning).
-	if err := providers.EnsurePlatformPrerequisites(ctx, providers.FactoryOptions{
-		WSLCCommand: cfg.WSLCCommand,
-	}); err != nil {
-		return err
+	//
+	// A server told not to install this host's provider is one that drives
+	// remote providers, such as a control plane in a container, and does not
+	// need the platform's component. It skips the check outright: a pool of
+	// the platform's provider that it already has, or is given later, meets a
+	// missing component at its first create instead.
+	if cfg.InstallDefaultProvider {
+		if err := providers.EnsurePlatformPrerequisites(ctx, providers.FactoryOptions{
+			WSLCCommand: cfg.WSLCCommand,
+		}); err != nil {
+			return err
+		}
 	}
 	// Wait until we are the only server on this data directory, asking any
 	// incumbent to shut down. This is deferred first so it releases last: the
@@ -234,6 +242,7 @@ func Run(ctx context.Context) error {
 		Harnesses:                           cfg.Harnesses,
 		ListenEndpoints:                     cfg.Listen,
 		ArchiveRetention:                    cfg.ArchiveRetention,
+		InstallDefaultProvider:              cfg.InstallDefaultProvider,
 		DefaultPoolProfiling:                cfg.DefaultPoolProfiling,
 		ConfiguredGateways:                  gateways.Configured{Default: defaultGateways, ByProject: projectGateways},
 		PoolOutbound:                        cfg.PoolOutbound,
