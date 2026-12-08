@@ -81,6 +81,18 @@
 # Environment: DISCOBOX_SERVER_LISTEN
 #listen:
 
+# Endpoints this deployment is reached at, when that is not this server's
+# own listen endpoints: the address in front of several servers that
+# share one PostgreSQL database, such as a load balancer or a socket a
+# proxy serves. The default libkrun provider is seeded with the
+# control-plane socket from these instead of from listen, so every server
+# seeds it with the same one and none of them sees its pool as changed.
+# Same forms as listen. The environment variable takes a comma-separated
+# list.
+# Example: advertise: [http://discobox.internal:18080]
+# Environment: DISCOBOX_SERVER_ADVERTISE
+#advertise:
+
 # Loopback host:port to serve Go's pprof profiling endpoints on, under
 # /debug/pprof/: CPU, heap, goroutine and execution trace. They get a
 # listener of their own, which no API transport (local IPC, HTTP, iroh, a

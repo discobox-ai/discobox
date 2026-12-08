@@ -55,7 +55,7 @@ func newResolveFixtureDB(t *testing.T) (*resourcesecrets.Service, *store.Store, 
 	}); err != nil {
 		t.Fatalf("create pool: %v", err)
 	}
-	return resourcesecrets.NewService(st), st, db.Write
+	return resourcesecrets.NewService(st, testMember(t, db.Write)), st, db.Write
 }
 
 func createSandbox(t *testing.T, st *store.Store, sandboxID, poolID string) {

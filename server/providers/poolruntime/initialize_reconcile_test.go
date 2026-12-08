@@ -54,7 +54,7 @@ func TestProviderInitializedInsideAPoolReconcileResolves(t *testing.T) {
 	manager := sandbox.NewProviderManager(noProviderSecrets{})
 	controlPlane := pools.NewControlPlane(appStore, manager, engine)
 	manager.RegisterFactory("test", func(context.Context, *model.SandboxProviderInstance) (sandbox.Provider, error) {
-		return New(&testRuntimeProvider{}, sandbox.ProviderDefinition{}, controlPlane, nil), nil
+		return New(&testRuntimeProvider{}, sandbox.ProviderDefinition{}, controlPlane, nil, nil), nil
 	})
 
 	// A pool reconcile that resolves its provider, as PoolReconciler.resolve

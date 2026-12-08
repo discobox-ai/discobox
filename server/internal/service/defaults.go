@@ -127,7 +127,7 @@ func (s *Service) ensureDefaultSandboxProviderInstalled(ctx context.Context, pro
 		return err
 	}
 
-	defaultProvider, warning, err := defaultSandboxProviderForOS(ctx, projectID, id.NewString(id.PrefixSandboxProvider), s.options.ListenEndpoints)
+	defaultProvider, warning, err := defaultSandboxProviderForOS(ctx, projectID, id.NewString(id.PrefixSandboxProvider), s.options.ControlPlaneEndpoints)
 	if err != nil {
 		return err
 	}

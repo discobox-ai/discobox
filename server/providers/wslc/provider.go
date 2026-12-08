@@ -110,7 +110,7 @@ func newFromInstance(_ context.Context, instance *model.SandboxProviderInstance,
 		_ = driver.Close()
 		return nil, err
 	}
-	return poolruntime.New(engine, Definition(), poolManager, nil), nil
+	return poolruntime.New(engine, Definition(), poolManager, nil, nil), nil
 }
 
 // engineConfig renders the pool engine configuration for one provider instance.

@@ -67,7 +67,7 @@ func TestPoolProviderCreateIsSentAgainWhenThePoolAgentLeavesMidRequest(t *testin
 
 	runtimeProvider, creates := newDroppingRuntimeProvider(t, "project-1", "pool-1", "/sandboxes", 2, nil)
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	runtimeSandbox, _, err := provider.Create(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{
 		PoolID: "pool-1",
@@ -108,7 +108,7 @@ func TestPoolProviderCreateGivesUpOnAPoolAgentThatKeepsLeaving(t *testing.T) {
 				pool.RegisteredAt = &registered
 			}
 			manager := &fakePoolManager{pool: pool, schedulable: true}
-			provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+			provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
@@ -152,7 +152,7 @@ func TestPoolProviderCreateDoesNotRetryAnAnsweredRefusal(t *testing.T) {
 	t.Cleanup(agent.Close)
 	runtimeProvider := &testRuntimeProvider{baseURL: agent.URL, client: agent.Client(), token: "token"}
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	_, _, err := provider.Create(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{PoolID: "pool-1"})
 	if err == nil {
@@ -222,7 +222,7 @@ func TestPoolProviderCreateWaitsOutAnEdgeRefusal(t *testing.T) {
 	runtimeProvider := newTestRuntimeProvider(t, "project-1", "pool-1")
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
 	refusing := &edgeRefusesFirstLease{testRuntimeProvider: runtimeProvider}
-	provider := New(refusing, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(refusing, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	runtimeSandbox, _, err := provider.Create(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{PoolID: "pool-1"})
 	if err != nil {
@@ -270,7 +270,7 @@ func TestPoolProviderCreateReportsWhatEndedTheWaitAfterALostRequest(t *testing.T
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
 	// The pool is deleted while its agent is away: the wait for the host
 	// reads it gone.
-	provider := New(&downAfterFirstAcquire{testRuntimeProvider: runtimeProvider}, sandbox.ProviderDefinition{Name: "test"}, &deletedOnReconcile{fakePoolManager: manager}, nil)
+	provider := New(&downAfterFirstAcquire{testRuntimeProvider: runtimeProvider}, sandbox.ProviderDefinition{Name: "test"}, &deletedOnReconcile{fakePoolManager: manager}, nil, nil)
 
 	_, _, err := provider.Create(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{PoolID: "pool-1"})
 	if !errors.Is(err, apperrors.ErrNotFound) || strings.Contains(err.Error(), "EOF") {
@@ -328,7 +328,7 @@ func TestPoolProviderInstructionLostToTheAgentLeavingIsThePoolNotReachable(t *te
 		t.Run(strings.TrimPrefix(tc.route, "/"), func(t *testing.T) {
 			runtimeProvider, sent := newDroppingRuntimeProvider(t, "project-1", "pool-1", tc.route, 1, nil)
 			manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-			provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+			provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 			state := createdOn(t, provider)
 
 			rotated, err := tc.send(provider, state)
@@ -364,7 +364,7 @@ func TestPoolProviderTeardownLostToTheAgentLeavingIsThePoolNotReachable(t *testi
 		t.Run(tc.name, func(t *testing.T) {
 			runtimeProvider, sent := newDroppingRuntimeProvider(t, "project-1", "pool-1", tc.route, 1, nil)
 			manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-			provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+			provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 			state := createdOn(t, provider)
 
 			kept, err := tc.send(provider, state)
@@ -393,7 +393,7 @@ func TestPoolProviderTeardownLostToTheAgentLeavingIsThePoolNotReachable(t *testi
 func TestPoolProviderInstructionRefusalIsNotThePoolNotReachable(t *testing.T) {
 	runtimeProvider, _ := newDroppingRuntimeProvider(t, "project-1", "pool-1", "/start", 0, nil)
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	state := createdOn(t, provider)
 
 	// The agent holds no such sandbox, and says so.
@@ -431,7 +431,7 @@ func TestPoolProviderCreateReportsPoolWhenRetryIsDroppedPastTheBudget(t *testing
 	t.Cleanup(agent.Close)
 	runtimeProvider := &testRuntimeProvider{baseURL: agent.URL, client: agent.Client()}
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	_, _, err := provider.Create(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{PoolID: "pool-1"})
 	if creates.Load() < 2 {
 		t.Fatalf("creates sent = %d, want at least two", creates.Load())
@@ -450,7 +450,7 @@ func TestLongDispatchedCreateGetsRecoveryFromItsFirstLoss(t *testing.T) {
 	t.Cleanup(func() { poolWaitNow = oldNow; poolCapacityPollInterval = oldPoll })
 	runtimeProvider, creates := newDroppingRuntimeProvider(t, "project-1", "pool-1", "/sandboxes", 1, func() { elapsed.Store(int64(10 * time.Minute)) })
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	result, _, err := provider.Create(ctx, sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{PoolID: "pool-1"})
@@ -474,7 +474,7 @@ func TestPoolProviderCreateIsSentAgainWhenThePoolRecordsARepairFailureMidRequest
 
 	manager := &fakePoolManager{pool: hostingPool("pool-1"), schedulable: true}
 	runtimeProvider, creates := newDroppingRuntimeProvider(t, "project-1", "pool-1", "/sandboxes", 1, recordRepairFailure(manager))
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	runtimeSandbox, _, err := provider.Create(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{
 		PoolID: "pool-1",
@@ -524,7 +524,7 @@ func TestPoolProviderCreateWaitsOutACreatedPoolsRecordedFailure(t *testing.T) {
 
 	manager := &fakePoolManager{pool: hostingPool("pool-1"), schedulable: true}
 	runtimeProvider, creates := newDroppingRuntimeProvider(t, "project-1", "pool-1", "/sandboxes", 3, recordRepairFailure(manager))
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	runtimeSandbox, _, err := provider.Create(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{
 		PoolID: "pool-1",
@@ -556,7 +556,7 @@ func TestPoolProviderCreateOnACreatedPoolThatNeverAnswersSaysWhatItRecorded(t *t
 	runtimeProvider := newTestRuntimeProvider(t, "project-1", "pool-1")
 	runtimeProvider.unreachable = notRunning
 	manager := &fakePoolManager{pool: pool, schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	_, _, err := provider.Create(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{PoolID: "pool-1"})
 	if !errors.Is(err, notRunning) || !strings.Contains(err.Error(), message) {
@@ -607,7 +607,7 @@ func TestPoolProviderCreateResentIsNotCutByTheRecoveryCeiling(t *testing.T) {
 	t.Cleanup(agent.Close)
 	runtimeProvider := &testRuntimeProvider{baseURL: agent.URL, client: agent.Client(), token: poolToken, runtime: runtime}
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 
 	created, state, err := provider.Create(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{PoolID: "pool-1"})
 	if err != nil {

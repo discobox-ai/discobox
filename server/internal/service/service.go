@@ -13,6 +13,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/health"
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
+	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/devbundles"
 	"github.com/discobox-ai/discobox/server/internal/harnessdefs"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
@@ -87,11 +88,15 @@ type Options struct {
 	// each its pool's: for backends that cannot be dialed inward, and remote
 	// pools reached over a control-plane channel (ADR 26-10-30-875).
 	ControlPlaneStreams *carrierhub.Hub
-	// ListenEndpoints are the endpoints the server listens on; the default
-	// libkrun pool is seeded with the server's socket from them. Empty means
-	// the local IPC endpoint an unconfigured server binds, which is the same
-	// rule config applies.
-	ListenEndpoints []string
+	// ControlPlaneEndpoints are where this deployment's control plane is
+	// reached: the server's advertised endpoint, or its own listeners when it
+	// advertises none. The default libkrun pool is seeded with the server's
+	// socket from them. Empty means the local IPC endpoint an unconfigured
+	// server binds, which is the same rule config applies.
+	ControlPlaneEndpoints []string
+	// Cluster is this server among those sharing the database (ADR
+	// 26-12-08-417). Required.
+	Cluster *cluster.Member
 	// ServerDefaults are the provider settings the server configures rather
 	// than any one provider instance: the sandbox base image and bundle
 	// overrides, and the host daemon's image retention window.
@@ -132,8 +137,11 @@ type Options struct {
 }
 
 func New(store *store.Store, engine *reconcile.Engine, options Options) *Service {
-	if len(options.ListenEndpoints) == 0 {
-		options.ListenEndpoints = []string{endpoint.DefaultEndpoint()}
+	if options.Cluster == nil {
+		panic("service: a cluster member is required")
+	}
+	if len(options.ControlPlaneEndpoints) == 0 {
+		options.ControlPlaneEndpoints = []string{endpoint.DefaultEndpoint()}
 	}
 	manager := sandbox.NewProviderManager(store)
 	manager.SetEndpointPolicy(options.ProviderEndpoints)
@@ -142,6 +150,7 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 	providerregistry.RegisterBuiltInSandboxProviderFactories(manager, poolControlPlane, providerregistry.FactoryOptions{
 		DevelopmentImageSync: options.DevelopmentImageSync,
 		ControlPlaneStreams:  options.ControlPlaneStreams,
+		Cluster:              options.Cluster,
 		ServerDefaults:       options.ServerDefaults,
 		WSLCCommand:          options.WSLCCommand,
 	})
@@ -161,7 +170,7 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 	harnessConfigService.SetDirtier(engine)
 	// One service answers both: host trust is the credential broker's act
 	// about a different thing (ADR 0149), and shares its pool-ownership check.
-	secretService := secrets.NewService(store)
+	secretService := secrets.NewService(store, options.Cluster)
 	// A create's bindings are prepared by the credential broker, which holds
 	// a discobox giving them to what it was delegated (ADR 26-10-27-880 §3).
 	sandboxService.SetSecrets(secretService)
@@ -260,14 +269,21 @@ func (s *Service) Start(ctx context.Context) error {
 	if err := s.registerReconcilers(); err != nil {
 		return err
 	}
-	if err := s.store.BeginPoolHealthChecks(ctx); err != nil {
-		return err
-	}
-	// The pools to wait on before the server reports ready (ADR
-	// 26-11-14-624): every one registered before this start, fixed now, after
-	// their health checks began and before anything reconciles one.
-	if err := s.poolControlPlane.Upgrades().Begin(ctx); err != nil {
-		return fmt.Errorf("list the pools to upgrade: %w", err)
+	// A server joining others that are already running leaves the pools'
+	// health as they see it, and waits on no pool upgrade: the pools have a
+	// control plane, which is the running servers, and which of the servers
+	// reconciles a pool is the engine's choice (ADR 26-12-08-417 §4). A
+	// server that starts alone is the whole control plane coming back.
+	if !s.options.Cluster.OthersLiveAtJoin() {
+		if err := s.store.BeginPoolHealthChecks(ctx); err != nil {
+			return err
+		}
+		// The pools to wait on before the server reports ready (ADR
+		// 26-11-14-624): every one registered before this start, fixed now,
+		// after their health checks began and before anything reconciles one.
+		if err := s.poolControlPlane.Upgrades().Begin(ctx); err != nil {
+			return fmt.Errorf("list the pools to upgrade: %w", err)
+		}
 	}
 	// Before anything resolves or mints a sentinel for one: a secret of the
 	// retired exchange type becomes a token secret sent nowhere. It is here

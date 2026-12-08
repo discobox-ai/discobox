@@ -232,9 +232,11 @@ flowchart LR
 
 The API's `health` is derived by `model.Pool.Health` at the point of use:
 `unknown` until a status report arrives in the current server run, `ready` or
-`not_ready` from a fresh report, and `offline` after 90s without one. Startup
+`not_ready` from a fresh report, and `offline` after 90s without one. A server
+starting with no other server live on the database (ADR 26-12-08-417 §4)
 stamps `HealthCheckStartedAt` on every pool before workers start, preserving
-registration, identity, lifecycle, and the previous observations. The startup
+registration, identity, lifecycle, and the previous observations; one joining
+running servers stamps nothing, since their observations still stand. The startup
 stamp gives a pool 90s to report before unknown becomes offline. New pools use
 their creation time for that deadline.
 
@@ -274,12 +276,15 @@ held-back upgrade from a stuck one. A box whose last handover's new agent
 never took over is no drain: discovm returns `sandbox.ErrPoolTakeOverStalled`
 under `ErrPoolConfigApply`, a recorded failure that replaces nothing. At startup, after `BeginPoolHealthChecks`, it
 fixes the pools to wait on: every present pool already registered, each
-pending until a pass reads it. Startup then marks every pool for a reconcile,
-eligible at once even when its row is backing off from a failure the last run
-recorded, so a failing pool's error reaches health within seconds. Only that
-one pass: it keeps `attempts`, so a pool that fails it again waits its full
-backoff (up to `reconcile.DefaultBackoffMax`), which the drift scan does not
-cut.
+pending until a pass reads it. Only a server that starts alone does: one
+joining running servers (ADR 26-12-08-417 §4) watches no pool, since which
+server reconciles a pool is the engine's choice, so a rolling upgrade of
+several servers does not wait for the pools. Startup then marks every pool for
+a reconcile, eligible at once even when its row is backing off from a failure
+the last run recorded, so a failing pool's error reaches health within
+seconds. Only that one pass: it keeps `attempts`, so a pool that fails it again
+waits its full backoff (up to `reconcile.DefaultBackoffMax`), which the drift
+scan does not cut.
 A watched pool is upgraded once `ReconciledAt` is at or after its
 `HealthCheckStartedAt`, with no `ErrorMessage` and its generation observed;
 its provider did not keep the previous box in that pass; and its agent has
@@ -488,7 +493,7 @@ field its owner saves by more than one path names each:
 
 | Fields | Owner | Written by |
 | --- | --- | --- |
-| `HealthCheckStartedAt` | server startup | `Store.BeginPoolHealthChecks`, before workers/listeners |
+| `HealthCheckStartedAt` | the start of a server with no other live | `Store.BeginPoolHealthChecks`, before workers/listeners |
 | `PublicKey`, `KeyType` | pool's maker | `ControlPlane.EnrollPool`, once per box it makes (ADR 26-10-24-953 §4) |
 | `RegisteredAt` | pool agent | its first `UpdatePoolStatus` heartbeat |
 | `Platform`, `ImageKind`, `SentinelGrants`, `SentinelGenerations`, `SentinelBodyPlaces`, `SentinelWebSocket`, `SentinelFormPlaces`, `SentinelGrantMarks`, `SourceDefaultBranch`, `PoolSyncListAge`, `SecretMetadata` | pool agent | every `UpdatePoolStatus` heartbeat |

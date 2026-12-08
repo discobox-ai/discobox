@@ -30,6 +30,16 @@ const tokenRenewSkew = 5 * time.Minute
 // tokenRenewTimeout bounds a single upstream renewal.
 const tokenRenewTimeout = 30 * time.Second
 
+// renewalLeasePrefix names the lease a server holds while it renews a secret,
+// so the servers sharing the database spend a rotating refresh token once
+// between them, as renewing does within one.
+const renewalLeasePrefix = "secret-renewal/"
+
+// renewalLeaseWait bounds the wait for another server's renewal: the most its
+// holder takes (the read before the refresh, the refresh, and the write after),
+// and a little more.
+const renewalLeaseWait = renewStoreTimeout + tokenRenewTimeout + renewStoreTimeout + 5*time.Second
+
 // renewStoreTimeout bounds each of a renewal's store steps: the read before
 // the refresh, and the write of what it renewed after. The write has a bound
 // of its own, so a refresh that took its whole tokenRenewTimeout still has the
@@ -41,6 +51,11 @@ const renewStoreTimeout = 10 * time.Second
 // erroring. Only the refusal says anything about the credential, and only the
 // refusal is worth a person's time (ADR 0132 §3).
 var errRenewalRefused = errors.New("token renewal refused")
+
+// errRenewalLeaseLost marks a renewal not attempted because this server lost
+// the secret's renewal lease while it read the secret: another server may be
+// renewing it.
+var errRenewalLeaseLost = errors.New("token renewal lease lost to another server")
 
 // errRenewalBackingOff marks a renewal not attempted because the last renewal
 // of the same value got no verdict and its backoff has not passed. Like the
@@ -283,7 +298,18 @@ func (s *Service) renew(ctx context.Context, secret *model.Secret, ask renewalAs
 			return nil, errStopped
 		}
 		defer s.work.Done()
-		return s.renewLocked(ctx, secret.ProjectID, secret.ID, ask)
+		// Another server renewing the same secret holds its lease; this one
+		// waits for it, then re-reads, and finds the value it stored.
+		// The wait is bounded; the lease is held, and renewed, until
+		// released.
+		leaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), renewalLeaseWait)
+		lease, err := s.members.Acquire(leaseCtx, renewalLeasePrefix+secret.ID)
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("wait for another server's renewal of the secret: %w", err)
+		}
+		defer lease.Release()
+		return s.renewLocked(ctx, secret.ProjectID, secret.ID, ask, lease.Lost())
 	})
 	select {
 	case <-ctx.Done():
@@ -351,7 +377,12 @@ func (s *Service) Stop(ctx context.Context) error {
 //
 // The caller's context supplies values and its cancellation is used for logs.
 // Each renewal step has its own timeout.
-func (s *Service) renewLocked(caller context.Context, projectID, secretID string, ask renewalAsk) (*model.SecretValue, error) {
+//
+// lost closes when this server no longer holds the secret's renewal lease.
+// The refresh token is presented only while it is held: past that, another
+// server may be presenting it. A refresh already sent carries on, since
+// abandoning it would spend the token without keeping what it returned.
+func (s *Service) renewLocked(caller context.Context, projectID, secretID string, ask renewalAsk, lost <-chan struct{}) (*model.SecretValue, error) {
 	ctx := context.WithoutCancel(caller)
 	secret, val, err := s.readForRenewal(ctx, projectID, secretID, ask.refused)
 	if err != nil {
@@ -373,6 +404,12 @@ func (s *Service) renewLocked(caller context.Context, projectID, secretID string
 		// Not logged: a rate-limited endpoint would otherwise log once per
 		// request from every box. The failure that started it was.
 		return nil, errRenewalBackingOff
+	}
+
+	select {
+	case <-lost:
+		return nil, errRenewalLeaseLost
+	default:
 	}
 
 	attempt := renewalAttempt{secret: *secret, val: val, ask: ask, started: time.Now()}
@@ -444,7 +481,10 @@ func (s *Service) storeRenewal(ctx context.Context, secret *model.Secret, renewe
 func (s *Service) readForRenewal(ctx context.Context, projectID, secretID, refused string) (*model.Secret, *model.SecretValue, error) {
 	ctx, cancel := context.WithTimeout(ctx, renewStoreTimeout)
 	defer cancel()
-	secret, err := s.store.GetSecret(ctx, projectID, secretID)
+	// From the primary: another server may have just stored the renewal
+	// whose lease this one waited for, and a replica behind it would have
+	// this one spend the refresh token it replaced.
+	secret, err := s.store.WithPrimaryRead().GetSecret(ctx, projectID, secretID)
 	if err != nil {
 		return nil, nil, err
 	}

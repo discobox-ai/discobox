@@ -15,7 +15,9 @@ import (
 
 	"github.com/discobox-ai/discobox/pool-agent/cpchannel"
 	"github.com/discobox-ai/discobox/pool-agent/cpmux"
+	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
+	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
@@ -54,24 +56,37 @@ const (
 // provider whose pools do not dial their control plane (ADR 26-10-30-875
 // §1): from before the pool's box is made, so its agent finds one waiting,
 // until the pool is removed or the provider closed.
+//
+// Of the servers sharing the database, the one holding the pool's channel
+// lease dials it; the others wait for the lease (ADR 26-12-08-417 §3). A
+// pool's agent keeps only its newest channel, so two servers dialing would
+// replace each other's every redial.
 type controlPlaneChannels struct {
 	runtime RuntimeProvider
 	manager PoolManager
 	streams StreamSink
+	members *cluster.Member
 
 	ctx    context.Context
 	cancel context.CancelFunc
 
 	mu   sync.Mutex
 	held map[string]context.CancelFunc
+	// loops counts the pools' lease loops, so close returns once each has
+	// let its lease go, and the other servers take the channels at once.
+	loops sync.WaitGroup
 }
 
-func newControlPlaneChannels(runtime RuntimeProvider, manager PoolManager, streams StreamSink) *controlPlaneChannels {
+func newControlPlaneChannels(runtime RuntimeProvider, manager PoolManager, streams StreamSink, members *cluster.Member) *controlPlaneChannels {
+	if members == nil {
+		panic("poolruntime: a provider that holds control-plane channels needs the cluster member that leases them")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &controlPlaneChannels{
 		runtime: runtime,
 		manager: manager,
 		streams: streams,
+		members: members,
 		ctx:     ctx,
 		cancel:  cancel,
 		held:    map[string]context.CancelFunc{},
@@ -87,7 +102,75 @@ func (c *controlPlaneChannels) hold(pool *model.Pool) {
 	}
 	ctx, cancel := context.WithCancel(c.ctx)
 	c.held[pool.ID] = cancel
-	go c.keep(ctx, pool.ProjectID, pool.ID)
+	c.loops.Go(func() { c.lease(ctx, pool.ProjectID, pool.ID) })
+}
+
+// channelLeasePrefix names the lease whose holder dials a pool's channel.
+const channelLeasePrefix = "pool-channel/"
+
+// lease keeps the pool's channel while this server holds its lease, and
+// waits for the lease while another server holds it, until ctx ends or the
+// pool is gone. A lost lease closes the channel: its new holder is dialing one
+// of its own.
+//
+// The wait asks every third of the lease's TTL, not as often as a request
+// waiting on a lease does: nothing waits on it but the pool, which a holder
+// that stopped on purpose released at once and one that died left for a TTL.
+// It is also where a server learns another removed the pool: only the server
+// whose reconcile removed it is told.
+func (c *controlPlaneChannels) lease(ctx context.Context, projectID, poolID string) {
+	poll := c.members.TTL() / 3
+	for ctx.Err() == nil {
+		lease, held, err := c.members.TryAcquire(ctx, channelLeasePrefix+poolID)
+		switch {
+		case held:
+			gone := c.holdLease(ctx, lease, projectID, poolID)
+			lease.Release()
+			if gone {
+				c.forget(ctx, poolID)
+				return
+			}
+			continue
+		case err != nil && ctx.Err() == nil:
+			slog.DebugContext(ctx, "pool control-plane channel lease not acquired; asking again", "pool_id", poolID, "error", err)
+		}
+		if c.gone(ctx, projectID, poolID) {
+			c.forget(ctx, poolID)
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(poll):
+		}
+	}
+}
+
+// holdLease keeps the channel until ctx ends, the lease is lost, or the pool
+// is gone, and reports whether it is gone.
+func (c *controlPlaneChannels) holdLease(ctx context.Context, lease *cluster.Lease, projectID, poolID string) bool {
+	held, release := context.WithCancel(ctx)
+	defer release()
+	go func() {
+		select {
+		case <-lease.Lost():
+			slog.WarnContext(ctx, "another server took the pool's control-plane channel", "pool_id", poolID)
+			release()
+		case <-held.Done():
+		}
+	}()
+	return c.keep(held, projectID, poolID)
+}
+
+// gone reports whether the pool's row is gone: another server removed it.
+func (c *controlPlaneChannels) gone(ctx context.Context, projectID, poolID string) bool {
+	_, err := c.manager.GetPool(ctx, projectID, poolID)
+	return errors.Is(err, apperrors.ErrNotFound)
+}
+
+// forget stops holding a pool that is gone.
+func (c *controlPlaneChannels) forget(ctx context.Context, poolID string) {
+	slog.InfoContext(ctx, "pool removed; no longer holding its control-plane channel", "pool_id", poolID)
+	c.release(poolID)
 }
 
 // release closes pool poolID's channel, and stops redialing it.
@@ -100,17 +183,18 @@ func (c *controlPlaneChannels) release(poolID string) {
 	}
 }
 
-// close releases every channel.
+// close releases every channel, and returns once every lease is let go.
 func (c *controlPlaneChannels) close() {
 	c.cancel()
+	c.loops.Wait()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.held = map[string]context.CancelFunc{}
 }
 
 // keep dials the pool's channel, serves it while it stays open, and dials
-// again when it drops, until ctx ends.
-func (c *controlPlaneChannels) keep(ctx context.Context, projectID, poolID string) {
+// again when it drops, until ctx ends or the pool is gone, which it reports.
+func (c *controlPlaneChannels) keep(ctx context.Context, projectID, poolID string) bool {
 	wait := channelRedial
 	// dropped is when the last settled channel dropped: zero until one has,
 	// so the dials a new pool's boot waits on back off from the first.
@@ -119,7 +203,10 @@ func (c *controlPlaneChannels) keep(ctx context.Context, projectID, poolID strin
 		opened := time.Now()
 		err := c.serve(ctx, projectID, poolID)
 		if ctx.Err() != nil {
-			return
+			return false
+		}
+		if c.gone(ctx, projectID, poolID) {
+			return true
 		}
 		if time.Since(opened) > channelSettled {
 			wait = channelRedial
@@ -136,11 +223,12 @@ func (c *controlPlaneChannels) keep(ctx context.Context, projectID, poolID strin
 		}
 		select {
 		case <-ctx.Done():
-			return
+			return false
 		case <-time.After(wait):
 		}
 		wait = nextChannelRedial(wait, dropped, time.Now())
 	}
+	return false
 }
 
 // nextChannelRedial is the wait before the dial after one that failed after

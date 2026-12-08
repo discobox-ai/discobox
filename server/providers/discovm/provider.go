@@ -29,6 +29,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/wire"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
+	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/transport/carrierhub"
@@ -281,7 +282,7 @@ func validateFor(s settings, local bool) error {
 // as each instance is made: every connection the engine makes to the
 // driver's service is checked against it as it is dialed, the instance's
 // carried endpoints allowed (ADR 26-11-11-080 §§3, 8).
-func FactoryWithPoolManager(name string, poolManager poolruntime.PoolManager, hub *carrierhub.Hub, endpoints func() sandbox.EndpointPolicy) sandbox.ProviderFactory {
+func FactoryWithPoolManager(name string, poolManager poolruntime.PoolManager, hub *carrierhub.Hub, members *cluster.Member, endpoints func() sandbox.EndpointPolicy) sandbox.ProviderFactory {
 	definition := Definition(name)
 	return func(_ context.Context, instance *model.SandboxProviderInstance) (sandbox.Provider, error) {
 		s, err := decode(name, instance.Config)
@@ -298,7 +299,7 @@ func FactoryWithPoolManager(name string, poolManager poolruntime.PoolManager, hu
 				return nil, err
 			}
 		}
-		return poolruntime.New(runtime, definition, poolManager, streams), nil
+		return poolruntime.New(runtime, definition, poolManager, streams, members), nil
 	}
 }
 
@@ -425,13 +426,13 @@ func sizeFields(def machine.Definition, local bool) []sandbox.SizeField {
 // already a provider type panics, as disco-vm's own duplicate registration
 // does: a disco-vm driver added under a taken name fails the build's tests,
 // never a user's server (ADR 26-11-11-080 §1).
-func Register(manager *sandbox.ProviderManager, poolManager poolruntime.PoolManager, hub *carrierhub.Hub) {
+func Register(manager *sandbox.ProviderManager, poolManager poolruntime.PoolManager, hub *carrierhub.Hub, members *cluster.Member) {
 	for _, name := range Types() {
 		if _, taken := manager.GetProviderDefinition(name); taken {
 			panic(fmt.Sprintf("discovm: the disco-vm driver %q is named as a provider type that is already registered: do not link it", name))
 		}
 		manager.RegisterProviderDefinition(name, Definition(name))
-		manager.RegisterFactory(name, FactoryWithPoolManager(name, poolManager, hub, manager.EndpointPolicy))
+		manager.RegisterFactory(name, FactoryWithPoolManager(name, poolManager, hub, members, manager.EndpointPolicy))
 		manager.RegisterProviderConfigValidator(name, Validator(name))
 		manager.RegisterPoolOSValidator(name, PoolOSValidator(name))
 		for _, variable := range environment(name) {

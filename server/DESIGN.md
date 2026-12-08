@@ -952,6 +952,30 @@ running holder (`filelock.ReadHolder`) and that is the record's PID, so a
 record left by a holder killed mid-shutdown is not evidence. `Run` takes the
 lock first and releases it last, after listener and database cleanup. The kernel releases it on process death, including `SIGKILL`.
 
+## Several Servers on One Database
+
+Two or three servers may share one PostgreSQL database (ADR 26-12-08-417).
+Each keeps its own data directory, so the singleton above holds per server
+and nothing changes on SQLite, where one server runs alone. The servers are
+peers: each serves the whole API and reconciles, and the work only one of them
+may do is coordinated in the database
+([cluster](internal/cluster/DESIGN.md)).
+
+| What | How the servers share it |
+| --- | --- |
+| Schema upgrade, default data, startup sweeps | `cluster.LockStartup`: a PostgreSQL advisory lock held from the upgrade until the services have started, so starts run one at a time. |
+| Reconciles | The engine's claim leases; `SingleNode` only on SQLite. |
+| A server's identity | `server-id` in its data directory: a restart is the same member, never its own peer. |
+| A pool's control-plane channel | Dialed by the holder of `pool-channel/<pool>` (`providers/poolruntime`). |
+| An OAuth secret's renewal | Under `secret-renewal/<secret>`, behind the per-process singleflight (`resources/secrets`). |
+| Pool health and the upgrade watch | Reset and watched only by a server that starts with no other member live (`service.Start`). |
+| The default provider's control-plane socket | `advertise` (`DISCOBOX_SERVER_ADVERTISE`) when set (`Config.ControlPlaneEndpoints`), so every server seeds the same one. |
+
+Not shared yet, and so outside what several servers support: iroh (one
+identity, #2232), local-VM providers (#2237). `go tool task dev:ha` runs the
+servers behind the local socket and restarts them one at a time
+(`internal/cmd/discobox-dev-ha` at the repository root).
+
 ## Why the Server Stopped
 
 A server that stops on purpose exits 0, and its teardown logs only `context
@@ -1221,6 +1245,7 @@ and treats a decode failure as "not reported", which the next report heals.
 | `internal/handlers` | Generated OpenAPI handler adapter methods split by resource; transport DTO conversion only. |
 | `internal/service` | Root API service aggregation, default data initialization, service startup, and reconciler registration. |
 | `internal/reconcile` | Level-triggered reconcile engine: dirty set, lease-based claiming, failure backoff, periodic scan. |
+| `internal/cluster` | This server among those sharing the database: its member lease, the leases of duties only one server may do, and the startup lock. |
 | `internal/resources/jobs` | Jobs API: a read and force view over the reconcile engine's dirty set. |
 | `internal/resources/harnessconfigs` | Harness config definition, project-scoped harness config API behavior, built-in seeding, saving a discobox's harness changes, and the reconciler that delivers their acknowledgments. |
 | `internal/resources/projects` | Project create, update, delete, set-default, and copying configuration into a new project. |
@@ -1273,6 +1298,7 @@ and treats a decode failure as "not reported", which the next report heals.
 | --- | --- |
 | `internal/auth` | [`internal/auth/DESIGN.md`](internal/auth/DESIGN.md) |
 | `internal/auth/poolagent` | [`internal/auth/poolagent/DESIGN.md`](internal/auth/poolagent/DESIGN.md) |
+| `internal/cluster` | [`internal/cluster/DESIGN.md`](internal/cluster/DESIGN.md) |
 | `internal/database` | [`internal/database/DESIGN.md`](internal/database/DESIGN.md) |
 | `internal/model` | [`internal/model/DESIGN.md`](internal/model/DESIGN.md) |
 | `internal/reconcile` | [`internal/reconcile/DESIGN.md`](internal/reconcile/DESIGN.md) |

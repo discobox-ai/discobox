@@ -2374,7 +2374,7 @@ func TestFakePoolMachineReportsProvisionProgress(t *testing.T) {
 	project := &model.Project{ID: "project-1"}
 	pool := &model.Pool{ID: "pool-progress", ProjectID: project.ID}
 	t.Cleanup(func() { _ = r.RemovePool(ctx, nil, nil, pool) })
-	provider := poolruntime.New(r, Definition("fake"), manager, nil)
+	provider := poolruntime.New(r, Definition("fake"), manager, nil, nil)
 	instance := fakeInstance(t)
 	reconcile := func() error { return provider.ReconcilePool(ctx, manager, project, instance, pool, nil) }
 	bringUp := []sandbox.PoolProvisionPhase{sandbox.PoolPhaseStartingVM, sandbox.PoolPhaseStartingPoolAgent}

@@ -145,7 +145,7 @@ func TestAProviderHoldsAChannelToItsPoolAndPushesItsStreams(t *testing.T) {
 	pool.PublicKey = base64.StdEncoding.EncodeToString(poolPublic)
 	manager := &fakePoolManager{pool: pool, issuerKey: serverKey}
 	sink := recordingSink{pushed: make(chan string, 1)}
-	provider := New(startingAgentRuntime{channelRuntime{url: agentAPI.URL}}, sandbox.ProviderDefinition{Name: "test"}, manager, sink)
+	provider := New(startingAgentRuntime{channelRuntime{url: agentAPI.URL}}, sandbox.ProviderDefinition{Name: "test"}, manager, sink, testMember(t))
 	t.Cleanup(func() { _ = provider.Close() })
 
 	provider.holdChannel(pool)

@@ -42,7 +42,7 @@ func TestCreateNeverSendsBodyToLegacyAgentWithStaleReadyFlags(t *testing.T) {
 	defer agent.Close()
 	current.baseURL = agent.URL
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(current, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(current, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	_, _, err := provider.Create(ctx, sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{PoolID: "pool-1"})
@@ -85,7 +85,7 @@ func TestCreateDiscoveryFailuresNeverSendCreate(t *testing.T) {
 			defer agent.Close()
 			runtime := &testRuntimeProvider{baseURL: agent.URL, client: agent.Client(), token: "test"}
 			manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-			provider := New(runtime, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+			provider := New(runtime, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
 			defer cancel()
 			_, _, err := provider.Create(ctx, sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{PoolID: "pool-1"})
@@ -116,7 +116,7 @@ func TestFirstDiscoveryFitsPoolCeiling(t *testing.T) {
 	}))
 	defer agent.Close()
 	runtime := &testRuntimeProvider{baseURL: agent.URL, client: agent.Client(), token: "token"}
-	provider := New(runtime, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: activePool("pool-1"), schedulable: true}, nil)
+	provider := New(runtime, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: activePool("pool-1"), schedulable: true}, nil, nil)
 	started := time.Now()
 	_, _, err := provider.Create(t.Context(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{PoolID: "pool-1"})
 	if err == nil || time.Since(started) > time.Second {
@@ -132,7 +132,7 @@ func TestDiscoveryTokenStaysScopedToItsSandbox(t *testing.T) {
 	defer agent.Close()
 	runtime := &testRuntimeProvider{baseURL: agent.URL, client: agent.Client()}
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtime, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtime, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	err := provider.CheckCreateCompatibility(t.Context(), sandbox.SandboxRef{ProjectID: "project-1", PoolID: "pool-1", SandboxID: "only-this-box"})
 	if err != nil {
 		t.Fatal(err)
@@ -145,7 +145,7 @@ func TestDiscoveryTokenStaysScopedToItsSandbox(t *testing.T) {
 func TestCreateAlreadyExistsReadsBackOnBoundStream(t *testing.T) {
 	runtime := newTestRuntimeProvider(t, "project-1", "pool-1")
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtime, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	provider := New(runtime, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 	ref := sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}
 	if _, _, err := provider.Create(t.Context(), ref, nil, sandbox.CreateOptions{PoolID: "pool-1"}); err != nil {
 		t.Fatal(err)
@@ -187,7 +187,7 @@ func TestCreateDiscoveryWaitsForVSOCKRecovery(t *testing.T) {
 			t.Cleanup(transport.CloseIdleConnections)
 			runtime.client = &http.Client{Transport: transport}
 			manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-			provider := New(runtime, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+			provider := New(runtime, sandbox.ProviderDefinition{Name: "test"}, manager, nil, nil)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			created, _, err := provider.Create(ctx, sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{PoolID: "pool-1"})

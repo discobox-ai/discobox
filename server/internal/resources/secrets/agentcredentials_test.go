@@ -622,5 +622,5 @@ func newAgentCredentialService(t *testing.T, dsns ...string) (*resourcesecrets.S
 		t.Fatalf("create sandbox: %v", err)
 	}
 	st := store.New(db.Write, db.Read)
-	return resourcesecrets.NewService(st), st
+	return resourcesecrets.NewService(st, testMember(t, db.Write)), st
 }
