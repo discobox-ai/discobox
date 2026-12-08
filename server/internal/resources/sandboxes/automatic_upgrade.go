@@ -73,7 +73,14 @@ func (s *Service) recordAutomaticRepin(ctx context.Context, observed *model.Sand
 			return errors.New("reconcile engine is required")
 		}
 		sb.PinRefresh = ""
-		return s.recordSandboxIntentTx(ctx, txStore, tx, sb, model.DesiredStatePresent, false, repin.applyUpgrade)
+		if err := writeSandboxIntent(ctx, txStore, sb, model.DesiredStatePresent, repin.applyUpgrade); err != nil {
+			return err
+		}
+		if trigger == automaticRepinStop {
+			// The active sandbox claim retains the work and requeues for delivery.
+			return nil
+		}
+		return s.engine.MarkDirtyTx(ctx, tx, SandboxResourceType, SandboxDirtyID(sb.ProjectID, sb.ID))
 	})
 	return current, err
 }

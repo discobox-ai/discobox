@@ -647,8 +647,9 @@ the ordinary pending-upgrade wait. Starts on
 use and scheduled wakes can use the delivered pins. A state report that takes a healthy sandbox from live to stopped makes an
 upgrade check due, including for boxes that were running during the digest
 sweep. The sandbox reconcile job checks the current state and project policy
-before admitting that intent. The new generation’s mark drives runtime delivery. If another wake has already been observed, it defers until the next
-stop. Both Docker and machine pools use this policy.
+before admitting that intent. It requeues its active claim to deliver the
+new generation. If another wake has already been observed, it defers until
+the next stop. Both Docker and machine pools use this policy.
 
 Failed sandboxes observed stopped or never observed retain the immediate
 retry on a digest change (ADR 0121). A sandbox owed a client push is skipped.

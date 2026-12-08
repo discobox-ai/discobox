@@ -87,9 +87,12 @@ func (r *sandboxReconcileJob) Reconcile(ctx context.Context, id string) (reconci
 	}
 	if automaticRepinStop.eligible(sb) {
 		current, err := r.service.maybeRepinStoppedSandbox(ctx, sb, automaticRepinStop)
-		if err != nil || current.Generation != sb.Generation {
-			// A new intent has its own transactional mark; it drives delivery.
+		if err != nil {
 			return reconcile.Result{}, err
+		}
+		if current.Generation != sb.Generation {
+			// Requeue the active claim for delivery of the newly recorded spec.
+			return reconcile.RequeueAfter(0), nil
 		}
 		sb = current
 	}
