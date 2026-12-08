@@ -115,22 +115,40 @@ func TestDockerIntegrationPoolConsole(t *testing.T) {
 		t.Fatalf("%d console containers left after the command closed", len(left))
 	}
 
-	// With no terminal, Ctrl-C reaches the command as a signal.
-	following, err := engine.OpenConsole(ctx, provider, pool, sandbox.ConsoleOptions{Command: []string{"sleep", "60"}})
+	// With no terminal, Ctrl-C reaches the command as a signal: to its whole
+	// process group, as a terminal's would, so a script waiting on a
+	// pipeline stops too rather than outliving its children. Bash waiting on
+	// a foreground child that ignored nothing carries on past a SIGINT sent
+	// to it alone, and would print "after".
+	for _, command := range [][]string{{"sleep", "60"}, {"bash", "-c", "sleep 60 | cat; echo after"}} {
+		following, err := engine.OpenConsole(ctx, provider, pool, sandbox.ConsoleOptions{Command: command})
+		if err != nil {
+			t.Fatal(err)
+		}
+		go func() { _, _ = io.Copy(io.Discard, following.Stderr()) }()
+		// Signal the command once it is running, not its container's start.
+		time.Sleep(500 * time.Millisecond)
+		if err := following.Signal(ctx, "INT"); err != nil {
+			t.Fatalf("%q: %v", command, err)
+		}
+		output, err := io.ReadAll(following)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if code, err := following.Wait(ctx); err != nil || code != 130 || len(output) != 0 {
+			t.Fatalf("%q: Wait after INT = %d %v, output %q, want 130 and nothing", command, code, err, output)
+		}
+		_ = following.Close()
+	}
+	// A name the protocol does not carry is refused, not passed to the daemon.
+	unknown, err := engine.OpenConsole(ctx, provider, pool, sandbox.ConsoleOptions{Command: []string{"sleep", "60"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	go func() { _, _ = io.Copy(io.Discard, following.Stderr()) }()
-	if err := following.Signal(ctx, "INT"); err != nil {
-		t.Fatal(err)
+	if err := unknown.Signal(ctx, "USR1"); err == nil {
+		t.Fatal("Signal(USR1) = nil, want it refused")
 	}
-	if _, err := io.ReadAll(following); err != nil {
-		t.Fatal(err)
-	}
-	if code, err := following.Wait(ctx); err != nil || code != 130 {
-		t.Fatalf("Wait after INT = %d %v, want 130", code, err)
-	}
-	_ = following.Close()
+	_ = unknown.Close()
 
 	// A host upgraded from a release that kept a persistent console still has
 	// it, and a command whose cleanup never ran leaves its container; pool

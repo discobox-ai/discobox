@@ -785,9 +785,10 @@ type Stream interface {
 	io.ReadWriteCloser
 	Stderr() io.Reader
 	// Signal delivers a signal named as execstream's Signal frame names it
-	// (INT, TERM, HUP, QUIT, TSTP, CONT). With no terminal, a client's Ctrl-C
-	// arrives only this way. A backend that cannot deliver a signal ends the
-	// command on INT, TERM, HUP and QUIT, and refuses the rest.
+	// (INT, TERM, KILL, HUP, QUIT, CONT, TSTP), to the command and what it
+	// started, and refuses any other name. With no terminal, a client's
+	// Ctrl-C arrives only this way. A backend that cannot deliver a signal
+	// ends the command on INT, TERM, HUP and QUIT, and refuses the rest.
 	Signal(ctx context.Context, name string) error
 	CloseWrite() error
 	Wait(ctx context.Context) (int, error)

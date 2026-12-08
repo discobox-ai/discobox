@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -209,11 +210,52 @@ func (c *consoleSession) CloseWrite() error { return c.attached.CloseWrite() }
 
 func (c *consoleSession) Write(p []byte) (int, error) { return c.attached.Conn.Write(p) }
 
-// Signal sends the signal to the command, the container's main process (in
-// the host's PID namespace, so not an init that ignores it).
+// consoleSignals is how a console command carries each signal the attach
+// protocol names (sandbox-agent/procio's posixDeliveries, ADR 0145 §4): sent
+// to the command's process group, so TSTP is carried as STOP, since the
+// kernel discards SIGTSTP sent to that group, which is orphaned (its leader's
+// parent, the runtime's shim, is in another session).
+var consoleSignals = map[string]string{
+	"INT":  "INT",
+	"TERM": "TERM",
+	"KILL": "KILL",
+	"HUP":  "HUP",
+	"QUIT": "QUIT",
+	"CONT": "CONT",
+	"TSTP": "STOP",
+}
+
+// Signal sends the signal to the command's process group, as a terminal's
+// Ctrl-C reaches its foreground group. The runtime starts a container's main
+// process as the leader of a session and process group of its own, so the
+// group is the command and what it started, and nothing else. ContainerKill
+// would reach the leader alone, and a non-interactive bash waiting on a
+// pipeline carries on past a SIGINT its children never saw. The kill runs
+// in the console container, which shares the host's PID namespace and so
+// sees the command's PID as the daemon reports it.
 func (c *consoleSession) Signal(ctx context.Context, name string) error {
-	_, err := c.client.ContainerKill(ctx, c.containerID, client.ContainerKillOptions{Signal: "SIG" + name})
-	return err
+	signal, ok := consoleSignals[name]
+	if !ok {
+		return fmt.Errorf("a pool console's command takes no %s signal", name)
+	}
+	inspect, err := c.client.ContainerInspect(ctx, c.containerID, client.ContainerInspectOptions{})
+	if err != nil {
+		return err
+	}
+	state := inspect.Container.State
+	if state == nil || !state.Running || state.Pid <= 0 {
+		return nil
+	}
+	code, err := ExecExitCode(ctx, c.client, c.containerID, client.ExecCreateOptions{
+		Cmd: []string{"sh", "-c", `kill -s "$0" -- "-$1"`, signal, strconv.Itoa(state.Pid)},
+	})
+	if err != nil {
+		return err
+	}
+	if code != 0 {
+		return fmt.Errorf("signal the pool console's command: kill exited %d", code)
+	}
+	return nil
 }
 
 // Wait reports the command's exit code, once its container stops.

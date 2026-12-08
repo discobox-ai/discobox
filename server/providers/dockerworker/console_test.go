@@ -185,3 +185,15 @@ func TestOpenConsoleRefusesNoCommand(t *testing.T) {
 		t.Fatal("OpenConsole with no command succeeded")
 	}
 }
+
+// A signal the attach protocol does not name is refused before anything asks
+// the daemon, as the sandbox agent and a vm pool refuse it, rather than
+// passed through to whatever the daemon takes.
+func TestConsoleSignalRefusesANameTheProtocolDoesNotCarry(t *testing.T) {
+	session := &consoleSession{}
+	for _, name := range []string{"USR1", "WINCH", "SIGINT", ""} {
+		if err := session.Signal(t.Context(), name); err == nil {
+			t.Errorf("Signal(%q) = nil, want it refused", name)
+		}
+	}
+}
