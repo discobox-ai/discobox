@@ -7,9 +7,81 @@ set -eu
 # The prompt trails a resume too (ADR 0086 §4), so a user whose first launch
 # failed can still see what the sandbox was asked to do. The resumed session
 # already contains it, so `resume --last` replaces it rather than re-sending it.
+#
+# A primary relaunched before its harness got a message (the first launch
+# stopped at sign-in) has no session, and `codex resume --last` then opens a
+# new, empty one, dropping the prompt (issue #1682). So a resume resumes only
+# when Codex would find a session for this directory, and otherwise starts a
+# fresh one with the prompt, which no session means never reached Codex.
+#
+# Codex records a session as a rollout, sessions/<y>/<m>/<d>/rollout-*.jsonl
+# under CODEX_HOME, written with its first message. Its first line is the
+# session_meta record, whose payload names the cwd it ran in and the session's
+# source. `resume --last` resumes only a rollout whose cwd is exactly this
+# directory and whose source is interactive: "cli" or "vscode" (the TUI's), or
+# none, which an older rollout lacks and Codex reads as "vscode". It passes
+# over `codex exec`'s ("exec"), an MCP client's and a subagent's (Codex
+# 0.174.0).
+CODEX_HOME_DIR="${CODEX_HOME:-$HOME/.codex}"
+has_session() {
+	node -e '
+const fs = require("fs");
+const path = require("path");
+const cwd = process.cwd();
+function firstLine(file) {
+	const fd = fs.openSync(file, "r");
+	try {
+		const chunk = Buffer.alloc(65536);
+		const parts = [];
+		for (;;) {
+			const n = fs.readSync(fd, chunk, 0, chunk.length, null);
+			if (n === 0) break;
+			const end = chunk.subarray(0, n).indexOf(10);
+			parts.push(Buffer.from(chunk.subarray(0, end < 0 ? n : end)));
+			if (end >= 0) break;
+		}
+		return Buffer.concat(parts).toString("utf8");
+	} finally {
+		fs.closeSync(fd);
+	}
+}
+function found(dir) {
+	let entries;
+	try {
+		entries = fs.readdirSync(dir, { withFileTypes: true });
+	} catch {
+		return false;
+	}
+	return entries.some((entry) => {
+		const file = path.join(dir, entry.name);
+		if (entry.isDirectory()) return found(file);
+		if (!entry.isFile() || !/^rollout-.*\.jsonl$/.test(entry.name)) return false;
+		try {
+			const meta = JSON.parse(firstLine(file));
+			const payload = meta.type === "session_meta" ? meta.payload : undefined;
+			return (
+				payload !== undefined &&
+				payload.cwd === cwd &&
+				(payload.source === undefined || payload.source === "cli" || payload.source === "vscode")
+			);
+		} catch {
+			return false;
+		}
+	});
+}
+process.exit(found(process.argv[1]) ? 0 : 1);
+' "$CODEX_HOME_DIR/sessions"
+}
+
+resume=
 if [ "${1-}" = "--resume" ]; then
-	set -- resume --last
-else
+	shift
+	if has_session; then
+		resume=1
+		set -- resume --last
+	fi
+fi
+if [ -z "$resume" ]; then
 	# A prompt is one prompt, however many words the shell split it into: the
 	# command is typed, so `discobox run . fix the failing tests` arrives here
 	# as four arguments. Joining everything after the flags back together with
@@ -63,7 +135,6 @@ SHARED_MEMORIES="$USER_DATA/harnesses/codex/memories"
 # Where memories lived before they were keyed by uid. They are carried over
 # only to the uid that owns them, never claimed by another.
 LEGACY_MEMORIES="$SOURCE_DATA/harnesses/codex/memories"
-CODEX_HOME_DIR="${CODEX_HOME:-$HOME/.codex}"
 LOCAL_MEMORIES="$CODEX_HOME_DIR/memories"
 
 # Any step that cannot be taken leaves memories local, and Codex still starts.

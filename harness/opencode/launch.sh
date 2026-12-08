@@ -7,10 +7,37 @@ set -eu
 # The prompt trails a resume too (ADR 0086 §4), so a user whose first launch
 # failed can still see what the sandbox was asked to do. The resumed session
 # already contains it, so `--continue` replaces it rather than re-sending it.
+#
+# A primary relaunched before its harness got a message (the first launch
+# stopped at sign-in) has no session, and `opencode --continue` then stays on
+# a new session's home screen, dropping the prompt (issue #1682). So a resume
+# continues only when opencode would find a session, and otherwise starts a
+# fresh one with the prompt, which no session means never reached opencode.
+#
+# opencode keeps sessions in its database, so opencode itself is asked: its
+# `session list` names the top-level sessions of the current project, newest
+# first, and is empty exactly when `--continue` finds none (opencode 2.4.6).
+#
+# A list that fails, does not finish in 30 seconds, or is not JSON is no
+# answer, and the resume goes on as asked rather than starting another
+# session with the prompt: unlike a session file the other launchers find
+# missing, a failed list says nothing about whether there is a session, and
+# opencode's database still holds the one there may be.
+has_session() {
+	sessions=$(timeout 30 opencode session list --standalone --format json --max-count 1 </dev/null 2>/dev/null) || return 0
+	[ "$(printf '%s' "$sessions" | jq 'length' 2>/dev/null)" != 0 ]
+}
+
 launch=
+resume=
 if [ "${1-}" = "--resume" ]; then
-	set -- --continue
-elif [ "$#" -gt 0 ]; then
+	shift
+	if has_session; then
+		resume=1
+		set -- --continue
+	fi
+fi
+if [ -z "$resume" ] && [ "$#" -gt 0 ]; then
 	# A prompt is one prompt, however many words the shell split it into: the
 	# command is typed, so `discobox run . fix the failing tests` arrives here
 	# as four arguments. Joining everything after the flags back together with

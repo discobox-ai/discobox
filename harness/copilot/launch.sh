@@ -7,10 +7,33 @@ set -eu
 # The prompt trails a resume too (ADR 0086 §4), so a user whose first launch
 # failed can still see what the sandbox was asked to do. The resumed session
 # already contains it, so `--continue` replaces it rather than re-sending it.
-# With no session to continue, Copilot simply opens a new one.
+#
+# A primary relaunched before its harness got a message (the first launch
+# stopped at sign-in) has no session, and `copilot --continue` then opens a
+# new, empty one, dropping the prompt (issue #1682). So a resume continues only
+# when Copilot would find a session, and otherwise starts a fresh one with the
+# prompt, which no session means never reached Copilot.
+#
+# Copilot keeps a session as session-state/<id>/ under COPILOT_HOME, and
+# writes its events.jsonl with the first message; a launch that sends none
+# leaves the directory without it. `--continue` resumes the newest session
+# that has one, whatever directory it ran in (Copilot 1.0.122).
+has_session() {
+	for events in "${COPILOT_HOME:-$HOME/.copilot}"/session-state/*/events.jsonl; do
+		[ -f "$events" ] && return 0
+	done
+	return 1
+}
+
+resume=
 if [ "${1-}" = "--resume" ]; then
-	set -- --continue
-elif [ "$#" -gt 0 ]; then
+	shift
+	if has_session; then
+		resume=1
+		set -- --continue
+	fi
+fi
+if [ -z "$resume" ] && [ "$#" -gt 0 ]; then
 	# A prompt is one prompt, however many words the shell split it into: the
 	# command is typed, so `discobox run . fix the failing tests` arrives here
 	# as four arguments. Joining everything after the flags back together with

@@ -123,8 +123,13 @@ ChatGPT also has a headless sign-in, and the rest connect with a key.
   credentials helper. Without it opencode talks to a per-user background
   service, which outlives the terminal that started it and would run the hook
   plugin in that terminal's environment for every terminal after it.
-- Resume is `--continue`, which stays on a new session's home screen when
-  there is none.
+- **A resume continues only a session there is.** `--continue` with none
+  stays on a new session's home screen and the prompt is lost, so the
+  launcher asks `opencode session list` first and, when it is empty, starts
+  fresh with the prompt through the launch plugin (opencode 2.4.6). A list
+  that fails, times out or is not JSON leaves the resume as asked: it says
+  nothing about whether a session exists, and a fresh start beside one there
+  is would do its work twice.
 - **Credentials are rows in opencode's database**, read and written only
   through `opencode auth export` and `auth import`, opencode's own interchange
   format: `{id, integrationID, label, active, value}`, where `value` is
