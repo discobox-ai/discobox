@@ -1,7 +1,8 @@
 # 26-12-07-683 — Sandbox listings offer an agent status summary
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-12-07
+  Accepted by the owner by merging #2162, 2026-12-08.
 - **Issue**: [#2161](https://github.com/discobox-ai/discobox/issues/2161)
 - **Relates to**: [26-12-02-624](26-12-02-624-a-sandboxs-skills-live-in-their-own-table-and-sqlite-reclaims-freed-pages.md)
   §4 on storage, [26-12-02-358](26-12-02-358-the-sandbox-event-stream-carries-what-raises-a-console-band.md)
