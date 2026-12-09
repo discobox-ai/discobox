@@ -577,6 +577,58 @@ func TestANewSlotThatDoesNotTakeOverLeavesTheOldToDrain(t *testing.T) {
 	}
 }
 
+// DrainingAfterTakeOver names the old slot of a handover whose new slot took
+// over while the old one drains, exactly when an apply that would hand over
+// refuses with ErrSlotDraining; once that slot has exited it names none. A
+// handover whose new slot has not taken over names none either: an apply
+// reports that as a stall, not a drain.
+func TestDrainingAfterTakeOverAgreesWithTheApplysRefusal(t *testing.T) {
+	ctx := context.Background()
+	b := newBox(t, true)
+	b.apply(t)
+	if slot, err := DrainingAfterTakeOver(ctx, b.systemd.systemctl); err != nil || slot != "" {
+		t.Fatalf("one slot serving, nothing draining = %q, %v; want none", slot, err)
+	}
+	b.write(t, b.cfg.Binary, "agent v2")
+	b.apply(t)
+	slot, err := DrainingAfterTakeOver(ctx, b.systemd.systemctl)
+	if err != nil || slot != "a" {
+		t.Fatalf("slot b took over, a drains = %q, %v; want a", slot, err)
+	}
+	b.write(t, b.cfg.Binary, "agent v3")
+	if err := Apply(ctx, b.cfg); !errors.Is(err, ErrSlotDraining) {
+		t.Fatalf("an apply that would hand over while a drains = %v, want ErrSlotDraining", err)
+	}
+	// Slot a exits once what it carries has ended.
+	if _, err := b.systemd.systemctl(ctx, "stop", bundle.AgentUnit("a"), bundle.ProxyUnit("a")); err != nil {
+		t.Fatal(err)
+	}
+	if slot, err := DrainingAfterTakeOver(ctx, b.systemd.systemctl); err != nil || slot != "" {
+		t.Fatalf("the drained slot has exited = %q, %v; want none", slot, err)
+	}
+	// The next handover goes back the other way: a takes over, b drains.
+	b.apply(t)
+	if slot, err := DrainingAfterTakeOver(ctx, b.systemd.systemctl); err != nil || slot != "b" {
+		t.Fatalf("slot a took over, b drains = %q, %v; want b", slot, err)
+	}
+	b.write(t, b.cfg.Binary, "agent v4")
+	if err := Apply(ctx, b.cfg); !errors.Is(err, ErrSlotDraining) {
+		t.Fatalf("an apply that would hand over while b drains = %v, want ErrSlotDraining", err)
+	}
+
+	stalled := newBox(t, true)
+	stalled.cfg.TakeOver = 200 * time.Millisecond
+	stalled.apply(t)
+	stalled.systemd.noTakeOver = true
+	stalled.write(t, stalled.cfg.Binary, "agent v2")
+	if err := Apply(ctx, stalled.cfg); !errors.Is(err, ErrNotTakenOver) {
+		t.Fatalf("a handover whose new slot did not take over = %v, want ErrNotTakenOver", err)
+	}
+	if slot, err := DrainingAfterTakeOver(ctx, stalled.systemd.systemctl); err != nil || slot != "" {
+		t.Fatalf("a stalled takeover, its old slot draining = %q, %v; want none: the apply judges it", slot, err)
+	}
+}
+
 // A handover whose new slot never took over is reported by every apply
 // after it that moves nothing, until that slot says it is active: the pool
 // is not served as it should be, and nothing says so but this.
