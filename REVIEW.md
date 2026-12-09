@@ -152,8 +152,10 @@ Global review expectations:
   pull request's test code runs with that cache's credentials, so it can plant
   compiled packages a release would link. `.github/actions/task` keeps Depot
   Cache only for `pull_request` events and pushes to a branch, by event rather
-  than by ref, since a dispatched release runs off a branch; a release path
-  that skips that action has to turn it off itself.
+  than by ref: `main-build.yml` publishes from a run whose ref is `main`, so a
+  rule by ref would hand it the cache, and choosing by event keeps a trigger
+  added later off it too. A release path that skips that action has to turn
+  it off itself.
 - A CI job that runs code this repository does not pin (a vendor's install
   script, say) runs on a GitHub-hosted runner, never a Depot one copied from
   the job beside it: root there reaches the runner's Depot Cache credential,
@@ -193,7 +195,7 @@ Global review expectations:
   progress. And it has a group of its own, one per release: GitHub keeps one
   pending run per group and a newer run replaces it whatever
   `cancel-in-progress` says. A tag push is grouped by its ref; `release.yml`'s
-  dispatch runs off a branch, so it is grouped by the tag it names.
+  dispatch by the tag it names, which is the ref it must run off.
   `promote.yml` (`release` events) shares one group, which is safe only
   because each run recomputes from the newest blessed release.
   `main-build.yml` shares one group on purpose (ADR 26-11-16-249 §3): a

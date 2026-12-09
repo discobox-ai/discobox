@@ -128,40 +128,25 @@ jobs:
           path: build/release/notes
           if-no-files-found: error
 
-  # Linux also cross-compiles the Windows executables (ADR 0066 §4), and signs
-  # them as it builds them, before any digest is taken (ADR 26-11-24-185). So
-  # this is the one job that holds the Authenticode identity: an OIDC token
-  # that only the windows-signing environment's refs can mint, for an Azure
-  # identity that can sign with one Trusted Signing profile and nothing else.
-  # Without the WINDOWS_SIGNING_* variables, Azure is never asked, and the
-  # build ships the Windows executables unsigned and says so.
+  # Linux also cross-compiles the Windows executables (ADR 0066 §4). Unlike
+  # release.yml's, this job never signs them and never runs where the signing
+  # identity can be minted: no windows-signing environment, no id-token, no
+  # Azure login, and no WINDOWS_SIGNING_* value, set or not, reaches the build.
+  # A main build starts itself whenever CI goes green on main, and only a
+  # release tag, which someone has to push, may sign (ADR 26-12-09-275). The
+  # Taskfile keeps a main build unsigned on its own as well, and says so.
   binaries-linux:
     needs: version
     if: needs.version.outputs.tag != ''
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 45
-    environment: windows-signing
-    permissions:
-      contents: read
-      id-token: write
     env:
       RELEASE_TAG: ${{ needs.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v6.0.2
         with:
           ref: ${{ needs.version.outputs.sha }}
-      - uses: azure/login@v2.3.0
-        if: vars.WINDOWS_SIGNING_ACCOUNT != ''
-        with:
-          client-id: ${{ vars.WINDOWS_SIGNING_CLIENT_ID }}
-          tenant-id: ${{ vars.WINDOWS_SIGNING_TENANT_ID }}
-          subscription-id: ${{ vars.WINDOWS_SIGNING_SUBSCRIPTION_ID }}
       - uses: ./.github/actions/task
-        env:
-          WINDOWS_SIGNING_ENDPOINT: ${{ vars.WINDOWS_SIGNING_ENDPOINT }}
-          WINDOWS_SIGNING_ACCOUNT: ${{ vars.WINDOWS_SIGNING_ACCOUNT }}
-          WINDOWS_SIGNING_PROFILE: ${{ vars.WINDOWS_SIGNING_PROFILE }}
-          WINDOWS_SIGNING_SUBJECT: ${{ vars.WINDOWS_SIGNING_SUBJECT }}
         with:
           target: release:build
       - uses: actions/upload-artifact@v7.0.1

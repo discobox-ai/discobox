@@ -16,8 +16,8 @@ on:
 permissions:
   contents: read
 
-# One group per release tag, a dispatch keyed on the tag it names rather than
-# the branch it runs off: false keeps a newer run from cancelling one in
+# One group per release tag, a dispatch keyed on the tag it names (which is
+# also the ref it must run off, or vm-pins refuses it): false keeps a newer run from cancelling one in
 # progress, but a newer run in the same group still replaces one still
 # pending, so two releases must never share a group.
 concurrency:
@@ -25,7 +25,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # workflow_dispatch runs off a branch, so GITHUB_REF_NAME is not the tag.
+  # A dispatch runs off the tag it names (the vm-pins job refuses any other
+  # ref), so the two agree; the input stays as what the person dispatching
+  # said they meant.
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
@@ -36,14 +38,17 @@ jobs:
     runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 15
     steps:
-      # The attestations publish makes name the ref this run is from, and the
-      # documented check accepts only the release's tag or main: a run
-      # dispatched from any other branch would publish assets nobody can
-      # verify, so it stops here, before anything is built, pushed or
-      # attested (the source ref ADR 26-11-23-787 left to its implementation).
-      - if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+      # A dispatched release runs off its own tag, as a pushed one does: every
+      # job checks out the run's ref, so it builds and pushes the tag's
+      # commit; the attestations publish makes name that tag, which is what
+      # the documented check accepts; and binaries-linux's windows-signing
+      # environment admits only v* tags (ADR 26-12-09-275). Any other ref
+      # stops here, before anything is built, pushed or attested.
+      - if: github.event_name == 'workflow_dispatch' && github.ref != format('refs/tags/{0}', inputs.tag)
+        env:
+          WANT: refs/tags/${{ inputs.tag }}
         run: |
-          echo "::error::a release is dispatched from main, not $GITHUB_REF: its attestations name the ref it ran from"
+          echo "::error::a release is dispatched from its own tag ($WANT), not $GITHUB_REF: dispatch it with --ref set to the tag"
           exit 1
       - uses: actions/checkout@v6.0.2
         with:
