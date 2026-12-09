@@ -419,7 +419,10 @@ func (s *Server) startRetentionSweeper() {
 		handedOver := s.finishHandover()
 		// The usage extractor passes over the same records and trees, so it
 		// starts behind the same gate, and after the handover's purges are
-		// run again, so it does not count what they remove.
+		// run again, so its first pass finds none of what they removed. One
+		// that failed does not hold it back: a purge takes the client's usage
+		// rows too, so what it counts meanwhile goes when that purge is
+		// tried again.
 		s.audit.StartUsage()
 		if !sweeps {
 			return
