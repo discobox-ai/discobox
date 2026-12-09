@@ -499,3 +499,70 @@ func TestDrainFetchesStopsAFetchOnceItsLastPullLeaves(t *testing.T) {
 		t.Errorf("a fetch stopped at the drain recorded the remote at %q", got)
 	}
 }
+
+// A sweep that has skipped a cache for sweepSkipLimit queues for it, but never
+// behind a fetch that outlives its request: it still skips the cache while
+// one runs, and queues once none does.
+func TestAWaitingSweepDoesNotQueueBehindAFetch(t *testing.T) {
+	w := newWork(t)
+	commit := w.commit("one")
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	w.git("clone", "--bare", w.dir, remote)
+	r, store, path := newSlowRemote(t, remote, 2*time.Second)
+	request := sourcecache.PullRequest{Key: sourcecache.RemoteKey(r.url), Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: commit, Branch: "main"}
+	held := func(context.Context) ([]string, error) { return []string{"sbx-a"}, nil }
+	opts := SweepOptions{NamespaceRetention: time.Hour, CacheRetention: time.Hour}
+	logger := slog.New(slog.DiscardHandler)
+
+	cut, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := store.Pull(cut, request, nil); err == nil {
+		t.Fatal("a pull cut while it fetched succeeded")
+	}
+	since := time.Now().Add(-sweepSkipLimit - time.Minute)
+	store.mu.Lock()
+	store.skipped = map[string]time.Time{path: since}
+	store.mu.Unlock()
+	swept := make(chan struct{})
+	go func() {
+		defer close(swept)
+		store.Sweep(t.Context(), held, opts, time.Now(), logger)
+	}()
+	select {
+	case <-swept:
+	case <-time.After(time.Second):
+		t.Fatal("a sweep past sweepSkipLimit queued behind a running fetch")
+	}
+	if got, ok := store.skipped[path]; !ok || !got.Equal(since) {
+		t.Fatalf("the skipped cache's record = %v, %v; want it kept from %v", got, ok, since)
+	}
+	waitForFetches(store, path)
+	store.Sweep(t.Context(), held, opts, time.Now(), logger)
+	if _, ok := store.skipped[path]; ok {
+		t.Error("a waiting sweep did not take the cache once no fetch ran in it")
+	}
+}
+
+// A fetch that starts while a sweep is queued for the cache ends with its
+// pull: the sweep waits on request-bound holds only.
+func TestAFetchBehindAQueuedSweepEndsWithItsPull(t *testing.T) {
+	w := newWork(t)
+	commit := w.commit("one")
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	w.git("clone", "--bare", w.dir, remote)
+	r, store, path := newSlowRemote(t, remote, 3*time.Second)
+	locks := store.lock(path)
+	store.mu.Lock()
+	locks.sweepQueued = true
+	store.mu.Unlock()
+	cut, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := store.Pull(cut, sourcecache.PullRequest{Key: sourcecache.RemoteKey(r.url), Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: commit, Branch: "main"}, nil); err == nil {
+		t.Fatal("a pull cut while it fetched succeeded")
+	}
+	started := time.Now()
+	waitForFetches(store, path)
+	if took := time.Since(started); took > 2*time.Second {
+		t.Errorf("a fetch started behind a queued sweep ran on %v past its pull", took)
+	}
+}

@@ -117,6 +117,10 @@ type cacheLocks struct {
 	flight *fetchFlight
 	// packing is a packRefs running now, guarded by Store.mu.
 	packing bool
+	// sweepQueued is set, under Store.mu, while a sweep waits in line for
+	// use (lockForSweep): a fetch started then ends with its pull, so the
+	// sweep queues behind request-bound holds alone.
+	sweepQueued bool
 }
 
 // namespaceLock is held by a pin's or a pull's read of a namespace's branch
