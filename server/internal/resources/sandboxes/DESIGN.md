@@ -847,8 +847,8 @@ rule `discobox ls` uses (`programstatus.PrimaryPosted`), its `tags`, and
 `createdBySandboxId` and `parentSandboxId`
 ([ADR 26-11-01-560](../../../../docs/adr/26-11-01-560-discobox-box-watches-other-boxes-through-the-sandbox-event-stream.md)
 §2), and `displayState`, the row's display state by the one rule
-(`Sandbox.DisplayState`), so no client combines the axes itself. The name is the configured handle, not the display name, which moves
-with the program's title. A box with the discobox API reads the whole
+(`Sandbox.DisplayState`), so no client combines the axes itself. The name is the listed name, the one `discobox ls` prints, never with the
+activity (see Name and activity below). A box with the discobox API reads the whole
 project's stream, as it lists the project's sandboxes, and narrows it
 itself (§1). What is in it is
 the contract, `SandboxEventData` in `server.yaml`. A new field changes what

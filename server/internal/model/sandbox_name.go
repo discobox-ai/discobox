@@ -23,8 +23,9 @@ func (s *Sandbox) ListedName() string {
 
 // DisplayName is the API's displayName: ListedName followed by Activity
 // while there is one, as "name: msg" (sandboxmeta.Title; ADR 26-10-31-618).
-// It is served for clients from before the name and the activity were
-// separate fields (ADR 26-11-19-075 §5); nothing reads it back as a name.
+// It is kept in the API for readers of that joined form (ADR 26-11-19-075
+// §5). No discobox CLI reads it: one from before the name and the activity
+// were separate fields decodes strictly and refuses those two first.
 func (s *Sandbox) DisplayName() string {
 	title, _ := s.primaryTerminalTitleAndMsg()
 	return sandboxmeta.Title(s.GivenName(), title, s.handleOrID(), s.runningMsg())

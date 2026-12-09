@@ -169,7 +169,7 @@ func Activity(msg string) string {
 // Title is a sandbox's Name followed by its Activity while it has one, as
 // "name: msg" (ADR 26-10-31-618), for a surface that draws the two on one
 // line, such as a window title, and for the API's displayName, kept for
-// clients from before the two were separate fields. The activity only ever
+// readers of that joined form. The activity only ever
 // follows the name, never stands in for it: a harness reports a msg while it
 // works or waits on a person and none while idle, so the box keeps one name
 // throughout and says what it is doing beside it.

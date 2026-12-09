@@ -55,7 +55,7 @@ func TestSandboxToAPIIncludesCalculatedDisplayName(t *testing.T) {
 // A sandbox's name is the session title alone, and what its program is doing
 // is its activity (#1462, ADR 26-11-19-075): Claude Code's "1 shell still
 // running" is its OSC 7501 msg, never part of the name. displayName keeps
-// the joined form for clients from before the two were separate.
+// the joined form for its readers.
 func TestSandboxNameOmitsBackgroundShellStatus(t *testing.T) {
 	sandbox := titledSandbox(`[{"terminalId":"exc_1","primary":true,"title":"Fix the parser: keep all entries","programStatus":{"app":"claude-code","state":"working","msg":"1 shell still running"},"attacherCount":0,"execStatus":"running"}]`)
 	out, err := SandboxToAPI(context.Background(), sandbox, SandboxUpgradeBasis{})
