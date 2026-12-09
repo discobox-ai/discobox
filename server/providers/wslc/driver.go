@@ -380,6 +380,12 @@ func (d *Driver) AcquirePoolAgentClient(_ context.Context, poolID string) (*tran
 	return transport.NewHTTPClientLeaseWithBaseURL(client, "http://pool.local", httpTransport.CloseIdleConnections), nil
 }
 
+// AcquirePoolAgentChannelClient is AcquirePoolAgentClient's lease, which does
+// not wait for the agent to be ready.
+func (d *Driver) AcquirePoolAgentChannelClient(ctx context.Context, poolID string) (*transport.HTTPClientLease, error) {
+	return d.AcquirePoolAgentClient(ctx, poolID)
+}
+
 // PoolLogs reads the guest's own account of itself, by running a log command
 // inside it.
 //

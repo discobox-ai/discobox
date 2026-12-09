@@ -69,7 +69,9 @@
 - Keep Docker out of `poolruntime` and `internal/sandbox`. Container mechanics
   belong in `dockerworker.Engine`; anything backend-specific belongs behind
   `dockerworker.Driver`. A new Docker backend implements only the driver: VM
-  lifecycle, the two connection leases, `PoolLogs`, and `GuestImageBuildSpec`
+  lifecycle, the Docker lease and the two agent leases (the channel's must not
+  wait for the agent to be ready; see the note on it below), `PoolLogs`, and
+  `GuestImageBuildSpec`
   (the last two may return `sandbox.ErrPoolLogsUnsupported` /
   `sandbox.ErrGuestImageBuildUnsupported`).
 - A driver where every pool-agent dial opens a new connection into the guest
@@ -105,6 +107,13 @@
   it. The same sentinel is what lets a caller that can wait (the attach wait,
   ADR 0039 tier 1) wait instead of failing, so do not flatten it into a plain
   error anywhere on the acquire or reconcile path.
+- The control-plane channel's lease (`AcquirePoolAgentChannelClient`) must not
+  wait for the pool's agent to be ready. The agent makes its first report, and
+  answers its healthcheck, only once the server has opened the channel: dialed
+  on the API's lease, which the local Docker driver refuses while the check is
+  starting, the channel opened only after the check had failed, and every new
+  Docker pool container was repaired just as its agent came up (#2265). Every
+  other call keeps the API's lease, which waits.
 - Mark `sandbox.ErrPoolHostUnresponsive` next to `ErrPoolNotReachable` only
   when the provider has just answered that the host is up and the host
   itself doesn't answer. Never mark it for a driver's service that doesn't
@@ -132,8 +141,8 @@
   never `sandbox.ErrNotFound`: the pool row stands and the reconciler brings
   the host back. `ErrNotFound` there reads as the sandbox having no runtime, so
   a start is told to repair it and a delete, archive or policy push skips the
-  pool (#893). `Engine.AcquirePoolAgentClient` maps it for every
-  dockerworker driver; a runtime that does not go through the engine
+  pool (#893). `Engine.AcquirePoolAgentClient` and
+  `Engine.AcquirePoolAgentChannelClient` map it for every dockerworker driver; a runtime that does not go through the engine
   (discovm's missing machine) maps its own.
 - The one place an unreachable pool becomes `ErrNotFound` on purpose is
   `poolruntime.Provider.Remove` of a sandbox with no state

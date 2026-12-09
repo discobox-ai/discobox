@@ -63,6 +63,12 @@ type Driver interface {
 	// AcquirePoolAgentClient returns an HTTP client lease that reaches the
 	// pool-agent API inside the pool-agent container.
 	AcquirePoolAgentClient(ctx context.Context, poolID string) (*transport.HTTPClientLease, error)
+	// AcquirePoolAgentChannelClient returns the lease the control-plane
+	// channel is dialed on, which reaches an agent that is not ready yet
+	// (poolruntime.RuntimeProvider.AcquirePoolAgentChannelClient). A driver
+	// that hands out AcquirePoolAgentClient's lease before its agent is
+	// ready hands out the same one.
+	AcquirePoolAgentChannelClient(ctx context.Context, poolID string) (*transport.HTTPClientLease, error)
 
 	// PoolLogs opens what the backend itself recorded about the pool's host:
 	// the VM's serial console for a driver that boots one, the Docker daemon's

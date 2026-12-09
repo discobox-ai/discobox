@@ -270,6 +270,12 @@ func (r *Runtime) AcquirePoolAgentClient(ctx context.Context, pool *model.Pool) 
 	return r.host.acquireAgentClient(ctx, pool)
 }
 
+// AcquirePoolAgentChannelClient is AcquirePoolAgentClient's lease: a machine's
+// lease never waits for its agent to be ready.
+func (r *Runtime) AcquirePoolAgentChannelClient(ctx context.Context, pool *model.Pool) (*transport.HTTPClientLease, error) {
+	return r.AcquirePoolAgentClient(ctx, pool)
+}
+
 func (r *Runtime) OpenConsole(ctx context.Context, _ *model.SandboxProviderInstance, pool *model.Pool, opts sandbox.ConsoleOptions) (sandbox.Stream, error) {
 	if err := requirePool(pool); err != nil {
 		return nil, err

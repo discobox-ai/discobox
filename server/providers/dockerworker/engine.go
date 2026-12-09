@@ -534,6 +534,23 @@ func (e *Engine) AcquirePoolAgentClient(ctx context.Context, pool *model.Pool) (
 		return nil, errors.New("pool is required")
 	}
 	lease, err := e.driver.AcquirePoolAgentClient(ctx, pool.ID)
+	return hostNotRunning(pool, lease, err)
+}
+
+// AcquirePoolAgentChannelClient reaches the agent of a pool to dial its
+// control-plane channel, ready or not, and answers a host the driver cannot
+// find as AcquirePoolAgentClient does.
+func (e *Engine) AcquirePoolAgentChannelClient(ctx context.Context, pool *model.Pool) (*transport.HTTPClientLease, error) {
+	if pool == nil || strings.TrimSpace(pool.ID) == "" {
+		return nil, errors.New("pool is required")
+	}
+	lease, err := e.driver.AcquirePoolAgentChannelClient(ctx, pool.ID)
+	return hostNotRunning(pool, lease, err)
+}
+
+// hostNotRunning is a driver's acquire of pool's agent, with a host it found
+// none of answered as not reachable (AcquirePoolAgentClient).
+func hostNotRunning(pool *model.Pool, lease *transport.HTTPClientLease, err error) (*transport.HTTPClientLease, error) {
 	if errors.Is(err, sandbox.ErrNotFound) {
 		// The driver's error is kept as text, not wrapped: still matching
 		// ErrNotFound, it would read as the sandbox having no runtime again.
@@ -1729,6 +1746,19 @@ func containerReadyError(inspect container.InspectResponse) error {
 // and a caller that can wait, such as an attach, must wait rather than fail.
 func PoolAgentUnreachable(inspect container.InspectResponse) error {
 	if inspect.State != nil && inspect.State.Running && !containerHealthStarting(inspect) {
+		return nil
+	}
+	return fmt.Errorf("%w: %w", sandbox.ErrPoolNotReachable, containerReadyError(inspect))
+}
+
+// PoolContainerNotRunning is PoolAgentUnreachable without the healthcheck:
+// the verdict for the control-plane channel's lease, which must reach an
+// agent its healthcheck does not pass yet. An agent reached over the channel
+// answers the check only once the channel is open, so a lease that waited for
+// it would never be handed out (#2265). A container that is not running
+// publishes nothing, channel or not.
+func PoolContainerNotRunning(inspect container.InspectResponse) error {
+	if inspect.State != nil && inspect.State.Running {
 		return nil
 	}
 	return fmt.Errorf("%w: %w", sandbox.ErrPoolNotReachable, containerReadyError(inspect))

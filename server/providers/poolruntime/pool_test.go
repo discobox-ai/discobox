@@ -266,6 +266,12 @@ func (p *testRuntimeProvider) AcquirePoolAgentClient(context.Context, *model.Poo
 	}, nil), nil
 }
 
+// AcquirePoolAgentChannelClient is refused: no test builds this runtime's
+// provider with a carrier hub, so nothing dials it a channel.
+func (p *testRuntimeProvider) AcquirePoolAgentChannelClient(context.Context, *model.Pool) (*transport.HTTPClientLease, error) {
+	return nil, errors.New("the test runtime is reached over no control-plane channel")
+}
+
 func TestPoolProviderCreateCallsPoolAgentRuntime(t *testing.T) {
 	runtimeProvider := newTestRuntimeProvider(t, "project-1", "pool-1")
 	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}

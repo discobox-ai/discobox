@@ -35,7 +35,20 @@ func (r channelRuntime) AcquirePoolAgentClient(context.Context, *model.Pool) (*t
 	return transport.NewHTTPClientLeaseWithBaseURL(http.DefaultClient, r.url, nil), nil
 }
 
+func (r channelRuntime) AcquirePoolAgentChannelClient(ctx context.Context, pool *model.Pool) (*transport.HTTPClientLease, error) {
+	return r.AcquirePoolAgentClient(ctx, pool)
+}
+
 func (channelRuntime) Close() error { return nil }
+
+// startingAgentRuntime is a runtime whose pool agent's healthcheck has not
+// passed yet: it refuses the API's lease, as the local Docker driver does,
+// and hands out the channel's.
+type startingAgentRuntime struct{ channelRuntime }
+
+func (startingAgentRuntime) AcquirePoolAgentClient(context.Context, *model.Pool) (*transport.HTTPClientLease, error) {
+	return nil, fmt.Errorf("%w: container abc health check is starting", sandbox.ErrPoolNotReachable)
+}
 
 // recordingSink is the carrier hub: it records whose each stream is, and
 // answers what the pool sent on it.
@@ -90,7 +103,9 @@ func pingSocket(ctx context.Context, socket string) error {
 // A provider whose pools do not dial their control plane holds a channel open
 // to each one it reconciles, and every connection the pool's processes make
 // to the control plane reaches the carrier hub as that pool's (ADR
-// 26-10-30-875 §§1–3).
+// 26-10-30-875 §§1–3). It is dialed on the channel's own lease, which reaches
+// an agent the API's lease is refused for until it is ready: the agent is
+// ready only once the channel is open (#2265).
 func TestAProviderHoldsAChannelToItsPoolAndPushesItsStreams(t *testing.T) {
 	_, serverKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -130,7 +145,7 @@ func TestAProviderHoldsAChannelToItsPoolAndPushesItsStreams(t *testing.T) {
 	pool.PublicKey = base64.StdEncoding.EncodeToString(poolPublic)
 	manager := &fakePoolManager{pool: pool, issuerKey: serverKey}
 	sink := recordingSink{pushed: make(chan string, 1)}
-	provider := New(channelRuntime{url: agentAPI.URL}, sandbox.ProviderDefinition{Name: "test"}, manager, sink)
+	provider := New(startingAgentRuntime{channelRuntime{url: agentAPI.URL}}, sandbox.ProviderDefinition{Name: "test"}, manager, sink)
 	t.Cleanup(func() { _ = provider.Close() })
 
 	provider.holdChannel(pool)
