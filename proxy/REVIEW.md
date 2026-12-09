@@ -77,20 +77,26 @@
   A purge during a handover is run again once the draining proxy has exited
   (`FinishHandover`), never by telling the draining proxy: it is usually the
   older release, which knows of no purge record.
-- `Recorder.insert` is the one place an audit row is written, and
+- `Recorder.insert` is the one place a queued audit row is written, and
   `writeRows` the one place that decides how rows are committed: a batch per
   transaction, the whole batch again when the lock or the commit fails, a row
   at a time only when a row is refused. An operation that must not share a
-  transaction with rows (a purge, a handover's end) is a barrier `run` handles
-  after committing what queued before it. Why: one commit per row let the
-  queue outgrow its writer on a slow disk (#2263), and a busy lock answered a
-  row at a time waits the busy timeout once per row.
+  transaction with rows (a purge, a handover's end, the usage extractor's
+  `usageWrite`, which writes `websocket_responses` and the rollup in its own
+  transaction through `applyUsage`) is a barrier `run` handles after
+  committing what queued before it. Why: one commit per row let the queue
+  outgrow its writer on a slow disk (#2263), and a busy lock answered a row at
+  a time waits the busy timeout once per row.
 - A test that needs the recorder's queue to fill waits until the writer is
   blocked on the held write connection (`stallWriter` in `purge_test.go`),
   never only holds it (`holdWriter`). Why: holding the connection does not
   stop `run` taking queued events into its batch; it blocks only once it
   finds the queue empty, which under `-race` came after most of a test's
   events and left the queue short of full (#2311).
+- Something a new row starts (its usage read) is started only once the row is
+  committed (`offerUsage` after `writeRows`' commit). Why: the extractor reads
+  on its own connection and cannot see an uncommitted row, and a batch that
+  never commits never writes it.
 - State that an operation on the recorder's writer reads (the handover flag,
   `purged`) is changed, once the proxy serves, only on the writer, by a
   request queued like a purge, never from another goroutine. Why: a purge under way read the handover as

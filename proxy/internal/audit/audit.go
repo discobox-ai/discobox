@@ -845,8 +845,11 @@ const writeBatchMax = 256
 // run is the recorder's one writer. It takes everything queued and writes the
 // rows in one transaction per batch, in queue order, so a burst costs one
 // commit, and one wait for the write lock, rather than one per row (#2263). A
-// purge or the end of a handover is a barrier: the rows queued before it are
-// committed first, and it runs before anything queued after it.
+// purge, the end of a handover, or the usage extractor's change (usageWrite)
+// is a barrier: the rows queued before it are committed first, and it runs
+// before anything queued after it. A usage change has its own transaction, so
+// one that fails rolls back no row, and it may add the responses of a
+// connection whose own row was among those committed before it.
 func (r *Recorder) run() {
 	defer r.wg.Done()
 	defer close(r.done)
@@ -1081,8 +1084,9 @@ func (r *Recorder) insert(db *gorm.DB, event any, pending *[]usageJob) error {
 		recordError(span, err)
 		span.End()
 		if err == nil && row.Usage.State == UsageStatePending {
-			// Queued for reading once the batch has committed: a batch
-			// rolled back and tried again writes the row again.
+			// Queued for reading once the row is committed: before that
+			// the extractor, on its own connection, cannot see it, and a
+			// batch that never commits never writes it.
 			*pending = append(*pending, usageJob{exchange: row.ID})
 		}
 	case SOCKSEvent:
