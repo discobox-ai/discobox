@@ -296,3 +296,50 @@ func (c *countedConn) Close() error {
 	c.once.Do(func() { c.l.open.Add(-1) })
 	return c.Conn.Close()
 }
+
+// A pool being removed is not taken over: the server whose reconcile removes
+// it lets its channel lease go, and a server waiting for that lease stops
+// waiting rather than take it and redial a pool mid-teardown.
+func TestAServerWaitingForAChannelDoesNotTakeOneWhosePoolIsBeingRemoved(t *testing.T) {
+	db := leaseDatabase(t)
+	const ttl = 300 * time.Millisecond
+	holder := joinTestMember(t, db, ttl)
+	lease, held, err := holder.TryAcquire(context.Background(), "pool-channel/pool-1")
+	if err != nil || !held {
+		t.Fatalf("acquire: held %v, %v", held, err)
+	}
+	pool := activePool("pool-1")
+	manager := &fakePoolManager{pool: pool}
+	waiter := joinTestMember(t, db, ttl)
+	p := New(channelRuntime{url: "http://127.0.0.1:1"}, sandbox.ProviderDefinition{Name: "test"}, manager, recordingSink{pushed: make(chan string, 4)}, waiter)
+	t.Cleanup(func() { _ = p.Close() })
+	p.holdChannel(pool)
+	waiting := func() bool {
+		p.channels.mu.Lock()
+		defer p.channels.mu.Unlock()
+		_, ok := p.channels.held["pool-1"]
+		return ok
+	}
+
+	// The pool is deleted, and the holder's reconcile removes it: it lets
+	// the channel's lease go as its RemovePool does.
+	manager.mu.Lock()
+	manager.pool.DesiredState = model.DesiredStateDeleted
+	manager.mu.Unlock()
+	lease.Release()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for waiting() {
+		var members []string
+		if err := db.Table("server_leases").Where("name = ?", "pool-channel/pool-1").Pluck("member", &members).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(members) == 1 && members[0] == waiter.ID() {
+			t.Fatal("a server took the channel of a pool being removed")
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a server kept waiting for the channel of a pool being removed")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

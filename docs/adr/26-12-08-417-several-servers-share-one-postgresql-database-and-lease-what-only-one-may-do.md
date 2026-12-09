@@ -74,9 +74,10 @@ dies while starting releases the lock with its connection.
 ### 3. A duty only one server may do is a lease in the database
 
 `server_leases` holds named leases: `name`, `holder`, `expires_at`. A holder
-renews its leases every third of their 15-second TTL. Another server takes a
-lease only once it has expired, with one guarded `UPDATE`, as the engine
-claims a row. A holder whose renewal finds another holder, or that hasn't
+renews its leases every third of their 15-second TTL, and tries a failed
+renewal again every second, so a database out for a few seconds costs no
+lease. Another server takes a lease only once it has expired, in one
+statement whose conflict updates only an expired row. A holder whose renewal finds another holder, or that hasn't
 renewed within two thirds of the TTL, is told it lost the lease and stops the
 duty (`server/internal/cluster`): it gives the lease up a third of a TTL
 before another server may take it.
@@ -98,8 +99,8 @@ before another server may take it.
 - **A pool's control-plane channel** is dialed only by the holder of
   `pool-channel/<pool>`. Every server lists its pools every third of the
   lease's TTL and asks for the lease of each, also every third of its TTL, so when the holder goes, the next takes the channel within a TTL
-  and a poll. A server that finds the pool's row gone stops asking:
-  only the server whose reconcile removed the pool is told.
+  and a poll. A server that finds the pool's row gone or being removed
+  stops asking: only the server whose reconcile removes the pool is told.
 - **An OAuth secret's renewal** runs under `secret-renewal/<secret>`. The
   per-process singleflight stays in front of it. A server that waited re-reads
   the secret from the primary, finds the value the holder stored, and spends
@@ -237,3 +238,5 @@ may install a libkrun one instead, whose VMs stop with that server (§7).
 - #2236: client streams reconnect when their server goes away, and
   `/shutdown` is not reachable through a shared address.
 - #2237: local-VM pools under several servers.
+- #2288: fence a reconcile whose claim is lost, or not renewed for two
+  thirds of its lease, as this ADR's leases are.

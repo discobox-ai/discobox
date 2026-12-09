@@ -157,6 +157,13 @@ const channelLeasePrefix = "pool-channel/"
 func (c *controlPlaneChannels) lease(ctx context.Context, projectID, poolID string) {
 	poll := c.members.TTL() / 3
 	for ctx.Err() == nil {
+		// Asked before each try, not only after one fails: a server whose
+		// reconcile is removing the pool has let its lease go, and taking
+		// it then would redial a pool mid-teardown.
+		if c.gone(ctx, projectID, poolID) {
+			c.forget(ctx, poolID)
+			return
+		}
 		lease, held, err := c.members.TryAcquire(ctx, channelLeasePrefix+poolID)
 		switch {
 		case held:
@@ -169,10 +176,6 @@ func (c *controlPlaneChannels) lease(ctx context.Context, projectID, poolID stri
 			continue
 		case err != nil && ctx.Err() == nil:
 			slog.DebugContext(ctx, "pool control-plane channel lease not acquired; asking again", "pool_id", poolID, "error", err)
-		}
-		if c.gone(ctx, projectID, poolID) {
-			c.forget(ctx, poolID)
-			return
 		}
 		select {
 		case <-ctx.Done():
@@ -189,7 +192,9 @@ func (c *controlPlaneChannels) holdLease(ctx context.Context, lease *cluster.Lea
 	go func() {
 		select {
 		case <-lease.Lost():
-			slog.WarnContext(ctx, "another server took the pool's control-plane channel", "pool_id", poolID)
+			// Taken by another server, or not renewed in time: the cluster
+			// logs which.
+			slog.WarnContext(ctx, "this server no longer holds the pool's control-plane channel lease; closing its channel", "pool_id", poolID)
 			release()
 		case <-held.Done():
 		}
@@ -197,15 +202,21 @@ func (c *controlPlaneChannels) holdLease(ctx context.Context, lease *cluster.Lea
 	return c.keep(held, projectID, poolID)
 }
 
-// gone reports whether the pool's row is gone: another server removed it.
+// gone reports whether the pool is gone or being removed: its row is gone,
+// or it is marked deleted, which the API allows only for a pool with no
+// sandboxes left to need its channel. Only the server whose reconcile
+// removes it is told.
 func (c *controlPlaneChannels) gone(ctx context.Context, projectID, poolID string) bool {
-	_, err := c.manager.GetPool(ctx, projectID, poolID)
-	return errors.Is(err, apperrors.ErrNotFound)
+	pool, err := c.manager.GetPool(ctx, projectID, poolID)
+	if errors.Is(err, apperrors.ErrNotFound) {
+		return true
+	}
+	return err == nil && pool.DesiredState == model.DesiredStateDeleted
 }
 
 // forget stops holding a pool that is gone.
 func (c *controlPlaneChannels) forget(ctx context.Context, poolID string) {
-	slog.InfoContext(ctx, "pool removed; no longer holding its control-plane channel", "pool_id", poolID)
+	slog.InfoContext(ctx, "pool removed or being removed; no longer holding its control-plane channel", "pool_id", poolID)
 	c.release(poolID)
 }
 
@@ -318,6 +329,9 @@ func (c *controlPlaneChannels) dial(ctx context.Context, projectID, poolID strin
 	pool, err := c.manager.GetPool(ctx, projectID, poolID)
 	if err != nil {
 		return nil, err
+	}
+	if pool.DesiredState == model.DesiredStateDeleted {
+		return nil, errors.New("the pool is being removed")
 	}
 	if strings.TrimSpace(pool.PublicKey) == "" {
 		return nil, errors.New("the pool is not enrolled yet")
