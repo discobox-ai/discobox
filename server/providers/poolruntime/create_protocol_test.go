@@ -18,6 +18,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/discobox-ai/discobox/pool-agent/createprotocol"
+	poolagentauth "github.com/discobox-ai/discobox/server/internal/auth/poolagent"
 	"github.com/discobox-ai/discobox/server/internal/sandbox"
 )
 
@@ -198,5 +199,47 @@ func TestCreateDiscoveryWaitsForVSOCKRecovery(t *testing.T) {
 				t.Fatalf("dial attempts=%d pool reconciles=%d", attempts.Load(), manager.scheduledReconciles)
 			}
 		})
+	}
+}
+
+// scopeTokenManager mints tokens that name their scopes, so a pool agent
+// can tell what a request was authorized for.
+type scopeTokenManager struct{ *fakePoolManager }
+
+func (m scopeTokenManager) CreateAgentToken(ctx context.Context, claims poolagentauth.TokenClaims) (string, error) {
+	if _, err := m.fakePoolManager.CreateAgentToken(ctx, claims); err != nil {
+		return "", err
+	}
+	return "scopes=" + strings.Join(claims.Scopes, ","), nil
+}
+
+// A member's create request reaches the pool with the warm-create scope, and
+// no other create's does. The pool client attaches a sandbox:write minter to
+// a lease without one, which once replaced the member's token on the create
+// itself.
+func TestOnlyAMembersCreateCarriesTheWarmScope(t *testing.T) {
+	for _, member := range []bool{true, false} {
+		var createAuth atomic.Value
+		agent := newCreateProtocolTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method == http.MethodPost {
+				createAuth.Store(r.Header.Get("Authorization"))
+			}
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"title":"Bad Request","status":400}`))
+		}))
+		runtime := &testRuntimeProvider{baseURL: agent.URL, client: agent.Client()}
+		manager := scopeTokenManager{&fakePoolManager{pool: activePool("pool-1"), schedulable: true}}
+		provider := New(runtime, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+		ref := sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}
+		_, _, _ = provider.Create(t.Context(), ref, nil, sandbox.CreateOptions{PoolID: "pool-1", MemberCreate: member})
+		agent.Close()
+		auth, _ := createAuth.Load().(string)
+		if auth == "" {
+			t.Fatalf("member=%v: the create request never reached the pool", member)
+		}
+		if strings.Contains(auth, poolagentauth.ScopeWarmCreate) != member {
+			t.Fatalf("member=%v: the create request was sent %q", member, auth)
+		}
 	}
 }

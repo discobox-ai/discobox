@@ -1677,12 +1677,16 @@ func (p *Provider) acquireCreateClient(ctx context.Context, pool *model.Pool, re
 	}
 	token, err := lease.AuthorizationToken(ctx)
 	if err == nil && (token == "" || warm) {
-		scopes := []string{poolagentauth.ScopeSandboxWrite}
+		claims := poolagentauth.TokenClaims{ProjectID: pool.ProjectID, PoolID: pool.ID, SandboxID: ref.SandboxID, Scopes: []string{poolagentauth.ScopeSandboxWrite}}
 		if warm {
-			scopes = append(scopes, poolagentauth.ScopeWarmCreate)
-			lease.AuthTokenProvider = nil
+			// Every request on the bound stream carries the member's scope,
+			// the create's above all. The lease's token provider is what the
+			// pool client sends, and one left unset is filled with a
+			// sandbox:write minter that would drop it.
+			claims.Scopes = append(claims.Scopes, poolagentauth.ScopeWarmCreate)
+			lease.AuthTokenProvider = func(ctx context.Context) (string, error) { return p.manager.CreateAgentToken(ctx, claims) }
 		}
-		token, err = p.manager.CreateAgentToken(ctx, poolagentauth.TokenClaims{ProjectID: pool.ProjectID, PoolID: pool.ID, SandboxID: ref.SandboxID, Scopes: scopes})
+		token, err = p.manager.CreateAgentToken(ctx, claims)
 	}
 	if err != nil {
 		lease.Release()
