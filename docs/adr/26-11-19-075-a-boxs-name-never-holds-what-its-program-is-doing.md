@@ -124,15 +124,23 @@ dialog prefills `name`. The console reads `name` instead of rebuilding it,
 and keeps only the newer-than-the-poll override from the pane's own title
 and stream (618 §1).
 
-### 5. Old clients keep working through a deprecation window
+### 5. Old clients' requests keep working through a deprecation window
 
 The server keeps sending `displayName` (`name: activity`, as now) and
 `config.name` (the handle) beside the new fields. It accepts `config.name`
 on create and update as the handle when `config.handle` is absent, and
 refuses a body that sets both to different values. CLIs generated before
-this change require `displayName` in the schema and send `config.name`,
-so these stay until the oldest CLI the server supports no longer does. The
-event keeps `name` beside `handle` for the same window.
+this change send `config.name`, so it stays accepted until the oldest CLI
+the server supports no longer does. The event keeps `name` beside `handle`
+for the same window.
+
+`displayName` does not keep an older discobox CLI reading sandboxes: response
+decoding is strict (ADR 0118), so a CLI generated before `name` and
+`activity` refuses a sandbox carrying them before it reads `displayName`.
+That break is accepted, as for any response field added under ADR 0118: an
+older CLI is upgraded to read a newer server. `displayName` is kept for
+readers of the joined form that decode leniently, such as scripts. (Amended
+before anything shipped against it, with #2122, by the owner.)
 
 ## Alternatives rejected
 
