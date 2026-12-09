@@ -1431,8 +1431,11 @@ on every row. The rows with the rest are the focus and the boxes a followed
 stream marked since the last whole listing (each read with `GetSandbox`); the
 next whole listing returns them to summaries, except the focus. A move of the
 focus to a summary row reads that box's detail at once (`readFocusDetail`,
-`DataSource.Detail`), not on the next beat: one read per move, an answer for a
-focus since left is dropped, and a failed one leaves the row as listed. The data source keeps everything else from its
+`DataSource.Detail`), not on the next beat: one read per move, at most one
+out at a time (a move cancels the one still out), an answer for a focus since
+left is dropped, and a failed one leaves the row as listed. A listing asked
+for before the focus moved read the box it left, and lands with the new focus
+as a summary row: the focus is then read again (`listLoadedMsg.focus`). The data source keeps everything else from its
 servers' event streams, and says when one moved (`ListingChanged`): the window
 waits on that as a listener (`awaitListingChange`) and reads the listing then,
 through the same one-at-a-time `refresh` the beat uses, so a box starting or

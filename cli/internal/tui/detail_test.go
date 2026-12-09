@@ -1,7 +1,9 @@
 package tui
 
 import (
+	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/discobox-ai/discobox/pkg/programstatus"
@@ -105,5 +107,69 @@ func TestAFailedDetailReadKeepsTheRow(t *testing.T) {
 	send(t, m, keyPress("tab"))
 	if s := m.list.current(); s == nil || !s.Summary || len(m.list.all) != len(testSandboxes()) {
 		t.Fatalf("rows = %d, current = %+v, want every row as listed", len(m.list.all), s)
+	}
+}
+
+// A listing asked for before the cursor moved reads the box the cursor left,
+// and lands with the new focus as a summary row over the detail its own read
+// gave it: the new focus is read again, so it does not go without its detail
+// until the next beat. A listing for the focus itself reads nothing more.
+func TestAListingForAFocusSinceLeftHasTheFocusReadAgain(t *testing.T) {
+	t.Parallel()
+	ds := summarySource()
+	m := newTestModel(t, ds)
+	send(t, m, keyPress("tab"))
+	left := m.listFocus()
+	send(t, m, keyPress("down"))
+	now := m.list.current()
+	if now == nil || now.ID == left.ID || now.Summary {
+		t.Fatalf("focus = %+v, want another box, read in detail", now)
+	}
+	listing, err := ds.List(context.Background(), left)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send(t, m, listLoadedMsg{listing: listing, focus: left})
+	if reads := ds.detailReads(); reads[now.ID] != 2 {
+		t.Fatalf("detail reads = %v, want %s read again", reads, now.ID)
+	}
+	if got := m.list.current(); got == nil || got.ID != now.ID || got.Summary || got.Agent.Msg != "msg of "+now.ID {
+		t.Fatalf("focus = %+v, want its detail back", got)
+	}
+
+	send(t, m, listLoadedMsg{listing: listing, focus: m.listFocus()})
+	if reads := ds.detailReads(); reads[now.ID] != 2 {
+		t.Fatalf("detail reads = %v, want none for a listing that read the focus", reads)
+	}
+}
+
+// A cursor run through the list holds one detail read at a time: each move
+// cancels the read still out for the row it left, and a read that answers
+// after a later one was asked for is not put on any row.
+func TestAMoveCancelsTheDetailReadStillOut(t *testing.T) {
+	t.Parallel()
+	ds := summarySource()
+	m := newTestModel(t, ds)
+	send(t, m, keyPress("tab"))
+	_, first := m.Update(keyPress("down"))
+	passed := m.listFocus()
+	_, second := m.Update(keyPress("up"))
+	landed := m.listFocus()
+	if passed.ID == "" || landed.ID == "" || passed.ID == landed.ID {
+		t.Fatalf("focus went %v then %v, want two boxes", passed, landed)
+	}
+	drain(t, m, first, 0)
+	drain(t, m, second, 0)
+	ds.mu.Lock()
+	cancelled := slices.Clone(ds.cancelledDetails)
+	ds.mu.Unlock()
+	if !slices.Equal(cancelled, []string{passed.ID}) {
+		t.Fatalf("cancelled reads = %v, want the read for %s alone", cancelled, passed.ID)
+	}
+	if got := m.boxByRef(m.boxRef(Sandbox{Server: passed.Server, ID: passed.ID})); !got.Summary {
+		t.Fatalf("%s = %+v, want it left as listed", passed.ID, got)
+	}
+	if got := m.list.current(); got == nil || got.ID != landed.ID || got.Summary {
+		t.Fatalf("focus = %+v, want %s in detail", got, landed.ID)
 	}
 }

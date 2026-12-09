@@ -93,10 +93,15 @@ type Model struct {
 	// nobody is waiting on.
 	// detailFor is the focus the window last read a box's detail for
 	// (readFocusDetail): a move to another box reads that one's, once.
-	detailFor   boxRef
-	listPoll    poll
-	readoutPoll poll
-	inboxPoll   poll
+	// detailSeq numbers those reads, so only the latest one's answer is
+	// taken, and detailCancel ends the one still out when the focus moves
+	// on: at most one is outstanding however fast the cursor goes.
+	detailFor    boxRef
+	detailSeq    int
+	detailCancel context.CancelFunc
+	listPoll     poll
+	readoutPoll  poll
+	inboxPoll    poll
 	// alertPoll is the refused credentials, on its own read for the reason the
 	// readout is: a listing that fails or hangs must not cost the inbox its
 	// beat, and the two answer different questions.
@@ -838,7 +843,7 @@ func (m *Model) refresh() tea.Cmd {
 	return tea.Batch(
 		func() tea.Msg {
 			listing, err := m.ds.List(m.ctx, focus)
-			return listLoadedMsg{listing: listing, err: err}
+			return listLoadedMsg{listing: listing, focus: focus, err: err}
 		},
 		tick(listingSlowAfter, func(time.Time) tea.Msg { return listingSlowMsg{} }),
 	)
@@ -907,11 +912,16 @@ type sessionLoadedMsg struct {
 
 type listLoadedMsg struct {
 	listing Listing
-	err     error
+	// focus is the box the listing read afresh: the focus when it was
+	// asked for, which a cursor move since may have left.
+	focus ListFocus
+	err   error
 }
 
-// detailLoadedMsg is one box's detail, read for the focus it names.
+// detailLoadedMsg is one box's detail, read for the focus it names by the
+// read numbered seq.
 type detailLoadedMsg struct {
+	seq   int
 	ref   boxRef
 	box   Sandbox
 	found bool
@@ -923,7 +933,9 @@ type detailLoadedMsg struct {
 // opening its workspace, shows its ports and program text now rather
 // than on the next beat. The beat goes on reading the focus with the
 // listing (DataSource.List), so this is one read per move, never one per row,
-// and a move back to a row already read in detail reads nothing.
+// and a move back to a row already read in detail reads nothing. A move
+// cancels the read still out for the box it left, so a cursor run down the
+// list holds one read at a time, not one per row it passed.
 func (m *Model) readFocusDetail() tea.Cmd {
 	focus := m.listFocus()
 	ref := boxRef{focus.Server, focus.ID}
@@ -931,22 +943,37 @@ func (m *Model) readFocusDetail() tea.Cmd {
 		return nil
 	}
 	m.detailFor = ref
+	m.detailSeq++
+	if m.detailCancel != nil {
+		m.detailCancel()
+		m.detailCancel = nil
+	}
 	// ref is the row's own key, as the list indexes it; boxByRef takes the
 	// window's, which names a one-server window's rows by its primary.
 	if focus.ID == "" || !m.boxByRef(m.boxRef(Sandbox{Server: focus.Server, ID: focus.ID})).Summary {
 		return nil
 	}
+	ctx, cancel := context.WithCancel(m.ctx)
+	m.detailCancel = cancel
+	seq := m.detailSeq
 	return func() tea.Msg {
-		box, found, err := m.ds.Detail(m.ctx, focus)
-		return detailLoadedMsg{ref: ref, box: box, found: found, err: err}
+		box, found, err := m.ds.Detail(ctx, focus)
+		return detailLoadedMsg{seq: seq, ref: ref, box: box, found: found, err: err}
 	}
 }
 
-// detailLoaded puts a read box's detail on its row, unless the focus has
-// moved on since it was asked for: that box is no longer the one being read,
-// and the next move back reads it again. A read that failed leaves the row
-// as the listing drew it.
+// detailLoaded puts a read box's detail on its row, unless a later read has
+// been asked for since or the focus has moved on: that box is no longer the
+// one being read, and the next move back reads it again. A read that failed
+// leaves the row as the listing drew it.
 func (m *Model) detailLoaded(msg detailLoadedMsg) {
+	if msg.seq != m.detailSeq {
+		return
+	}
+	if m.detailCancel != nil {
+		m.detailCancel()
+		m.detailCancel = nil
+	}
 	focus := m.listFocus()
 	if msg.err != nil || !msg.found || msg.ref != (boxRef{focus.Server, focus.ID}) {
 		return
@@ -1249,6 +1276,14 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		}
 		m.list.settleArchives(asked)
 		m.list.setAll(msg.listing.Sandboxes)
+		// A listing asked for before the cursor moved read the box it left,
+		// and has just put the new focus back as a summary row over the
+		// detail its own read gave it: forget that read, so the focus is
+		// read again (readFocusDetail). A listing for this focus has read it
+		// already, and one that failed to is not asked twice a beat.
+		if focus := m.listFocus(); msg.focus != focus {
+			m.detailFor = boxRef{}
+		}
 		// Before the layout below: a dismissal whose occurrence the listing
 		// shows is over goes, and its band — if it has happened again — is
 		// drawn at the right size.
