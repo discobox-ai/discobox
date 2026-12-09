@@ -397,6 +397,13 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	if err := r.awaitSandboxMachine(ctx, sandboxID); err != nil {
 		return err
 	}
+	// What a create cut short left by the machine's name is not this
+	// sandbox's machine: it is made again before anything reads it (ADR
+	// 26-12-09-772 §3). A sandbox with no record is left with none, and
+	// answers ErrNoContainer below.
+	if err := r.settleCutShortCreate(ctx, sandboxID); err != nil {
+		return err
+	}
 	if err := r.finishSuspend(ctx, sandboxID); err != nil {
 		return err
 	}
