@@ -1,6 +1,7 @@
 # 26-12-07-469 — A running box can have an unreachable agent
 
-- **Status**: Accepted
+- **Status**: Accepted; its unconfirmed idle stop (Decision, second paragraph)
+  is superseded by [26-12-09-943](26-12-09-943-a-box-that-asked-to-power-down-is-put-down-without-its-agent.md)
 - **Date**: 2026-12-07
 - **Amends**: [ADR 0030 §2](0030-pool-agent-polls-and-pushes-sandbox-agent-status.md)
   and [ADR 26-10-16-337 §5](26-10-16-337-a-discobox-asks-to-sleep-and-names-when-to-wake.md)
