@@ -27,9 +27,13 @@ func ProvisionItems(status provisionspec.Status) []string {
 // item, with its state and how it was provisioned, when it started, how long
 // it took or has taken, and its step and progress while it runs, its error
 // once it failed, or why it is off. A discobox with no items is told in a
-// sentence.
+// sentence: one whose provisioning has not started yet, fetching what it
+// provisions, has none to report so far.
 func ProvisionTable(status provisionspec.Status, now time.Time) string {
 	if len(status.Features) == 0 {
+		if !status.State.Done() {
+			return "the discobox has not started provisioning yet\n"
+		}
 		return "the discobox provisions nothing: its tools are its image's\n"
 	}
 	var b strings.Builder
@@ -142,9 +146,9 @@ type ProvisionWait struct {
 	byItem map[string][]provisionspec.LogRecord
 }
 
-// provisionFailureLines is how many of a failed item's lines are told with
+// ProvisionFailureLines is how many of a failed item's lines are told with
 // its error.
-const provisionFailureLines = 10
+const ProvisionFailureLines = 10
 
 // Status takes the document's status, and reports each item readiness waits
 // for that has failed since the last.
@@ -177,7 +181,7 @@ func (w *ProvisionWait) Line(record provisionspec.LogRecord) {
 	if w.byItem == nil {
 		w.byItem = map[string][]provisionspec.LogRecord{}
 	}
-	w.byItem[record.Item] = appendBounded(w.byItem[record.Item], record, provisionFailureLines)
+	w.byItem[record.Item] = appendBounded(w.byItem[record.Item], record, ProvisionFailureLines)
 	w.recent = appendBounded(w.recent, record, max(w.Lines, 1)*4)
 }
 

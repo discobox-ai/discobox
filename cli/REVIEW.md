@@ -117,6 +117,14 @@
 - **The status line owns its rows while it is up.** Anything else written to that
   stream goes through `print`, `note`, or `suspend`; written past it, a line
   comes out with the spinner glued to its front.
+- **A status-line row is never wider than the terminal at the moment it is
+  drawn.** `erase` takes back the rows it drew, so a row that wraps leaves
+  its wrapped part on the screen for good. Measure in cells
+  (`lipgloss.Width`, `ansi.Truncate`), never runes; cut as the row is drawn
+  (`draw`), at the width the terminal has then; and draw no detail rows when
+  the width is unknown. Each of those has been got wrong once: the spinner's
+  width left out, rows cut by runes, rows cut at a width a resize had made
+  stale.
 - **A provisioning wait's rows and its item list write the same box fields
   twice.** `sandboxcreate.ProvisionWait.Rows` and `ProvisionTable` each build
   rows of an item's name, state and step; escape every field in both as the

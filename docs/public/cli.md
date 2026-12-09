@@ -5246,13 +5246,13 @@ took, the step it is on, and why it failed.
 
 With -f, then print the items' log, every item's lines merged in time order,
 and follow it until interrupted. --item reads one item's log (repeat it for
-more), --tail says how many lines come before following (0 for every line
-kept), and --run reads only one provisioning run's lines. --item, --tail or
+more), --tail says how many lines come before following (at most 10000, or
+0 for every line kept), and --run reads only one provisioning run's lines. --item, --tail or
 --run without -f prints those lines and stops.
 
 The discobox keeps each item's current log and the one before it. A URL's
-password, and the values of URL parameters named like a credential, are
-replaced with REDACTED, but a credential printed any other way is shown as it
+password or a token given as its user name, and the values of URL parameters
+named like a credential, are replaced with REDACTED, but a credential printed any other way is shown as it
 was: the log is not safe to share. A discobox that is not running cannot serve
 its log; its last reported items are shown instead.
 ~~~~
