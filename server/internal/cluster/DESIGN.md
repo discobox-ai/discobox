@@ -27,13 +27,15 @@ flowchart LR
   member whose own lease lapses (a database out longer than a hold) takes it
   again, so it never runs unlisted.
 - **Lease.** A named row: `name`, `member`, `holder` (a token per hold),
-  `expires_at`. `TryAcquire` takes it if free or expired (insert-if-absent,
-  then one guarded `UPDATE`, the engine's claim pattern); `Acquire` waits for
+  `expires_at`. `TryAcquire` takes it if free or expired in one statement
+  (an insert whose conflict updates only an expired row); `Acquire` waits for
   it, polling every 500ms. Its context bounds the attempt, not the hold: a
-  hold is renewed every third of the TTL (15s) until `Release` or `Leave`.
-  A hold counts for two thirds of the TTL from the start of its last renewal
-  that succeeded; each renewal is bounded by that, so a database that hangs is
-  a renewal that failed. `Lost` closes when renewal finds another holder, or
+  hold is renewed every third of the TTL (15s) until `Release` or `Leave`,
+  and a renewal that fails is tried again every fifteenth of it (1s), so a
+  database out for a few seconds costs no lease. A hold counts for two
+  thirds of the TTL from the start of its last renewal that succeeded; each
+  renewal is bounded by that, so a database that hangs is a renewal that
+  failed. `Lost` closes when renewal finds another holder, or
   the hold lapses, a third of a TTL before another server may take it, and
   the duty must stop. `Release`
   deletes its own hold only, so another server takes it at once and a late

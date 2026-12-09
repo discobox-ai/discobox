@@ -2,6 +2,7 @@ package cluster_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/database"
@@ -505,4 +507,62 @@ func TestARenewalThatHangsLosesTheLeaseBeforeItExpires(t *testing.T) {
 	case <-time.After(3 * ttl):
 		t.Fatal("a hold whose renewal hung was never told it lost the lease")
 	}
+}
+
+// One renewal that fails, a database blip of a moment, costs no lease: the
+// renewal is tried again before the hold lapses, and the duty goes on.
+func TestOneFailedRenewalKeepsTheLease(t *testing.T) {
+	databases(t, func(t *testing.T, db *gorm.DB) {
+		// Registered before anything renews: gorm's callbacks are not
+		// safe to change while statements run.
+		var armed atomic.Bool
+		var failed atomic.Int32
+		if err := db.Callback().Update().Before("gorm:update").Register("test:fail-one-renewal", func(tx *gorm.DB) {
+			if !armed.Load() || !renewsLease(tx, "duty") {
+				return
+			}
+			if armed.CompareAndSwap(true, false) {
+				failed.Add(1)
+				_ = tx.AddError(errors.New("injected: the database did not answer"))
+			}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		a, b := join(t, db, "a"), join(t, db, "b")
+		lease, held, err := a.TryAcquire(context.Background(), "duty")
+		if err != nil || !held {
+			t.Fatalf("acquire: held %v, %v", held, err)
+		}
+		defer lease.Release()
+		armed.Store(true)
+		time.Sleep(3 * testTTL)
+		if failed.Load() != 1 {
+			t.Fatalf("%d renewals failed, want 1", failed.Load())
+		}
+		select {
+		case <-lease.Lost():
+			t.Fatal("one failed renewal lost the lease")
+		default:
+		}
+		if _, held, _ := b.TryAcquire(context.Background(), "duty"); held {
+			t.Fatal("another member took a lease whose holder missed one renewal")
+		}
+	})
+}
+
+// renewsLease reports whether tx is a renewal of the named lease.
+func renewsLease(tx *gorm.DB, name string) bool {
+	if tx.Statement.Table != "server_leases" {
+		return false
+	}
+	where, ok := tx.Statement.Clauses["WHERE"].Expression.(clause.Where)
+	if !ok {
+		return false
+	}
+	for _, expr := range where.Exprs {
+		if e, ok := expr.(clause.Expr); ok && len(e.Vars) > 0 && e.Vars[0] == name {
+			return true
+		}
+	}
+	return false
 }
