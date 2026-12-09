@@ -1179,7 +1179,8 @@ func isSensitiveHeader(key string) bool {
 	if k == "authorization" || k == "cookie" || k == "set-cookie" || k == "proxy-authorization" {
 		return true
 	}
-	return strings.HasSuffix(k, "-token") ||
+	return strings.HasSuffix(k, "-authorization") ||
+		strings.HasSuffix(k, "-token") ||
 		strings.HasSuffix(k, "-secret") ||
 		strings.HasSuffix(k, "-api-key") ||
 		strings.Contains(k, "credential")

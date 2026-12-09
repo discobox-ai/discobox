@@ -137,13 +137,13 @@ func TestCredentialedSandboxAgentThroughEdge(t *testing.T) {
 	t.Cleanup(edge.Close)
 
 	addr := edge.Listener.Addr().String()
-	endpoint := machine.Endpoint{
+	endpoint := machine.Reach{
 		URL: "https://" + publicHost,
 		Credential: &machine.Credential{
 			Header: header, Token: token, Expires: time.Now().Add(time.Hour),
 		},
 	}
-	dial, err := urlDialer(endpoint)
+	dial, err := urlDialer(endpoint, false)
 	if err != nil {
 		t.Fatal(err)
 	}

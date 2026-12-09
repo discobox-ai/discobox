@@ -103,7 +103,7 @@ func resolvePoolHop(bootstrap Bootstrap) (poolHop, error) {
 // too, so no resolver answers them (ADR 26-11-16-619 §1). Their bridges dial
 // the address the pool resolved its host to instead, which each sandbox's
 // runtime-config document carries (proxy.edge, poolEdge; §3).
-func (h poolHop) fencedBy(driver string, fencing sandboxruntime.Fencing) (poolHop, error) {
+func (h poolHop) fencedBy(driver string, fencing sandboxruntime.Fencing, closesDNS bool) (poolHop, error) {
 	if fencing != sandboxruntime.FencedAtEdge {
 		return h, nil
 	}
@@ -111,7 +111,9 @@ func (h poolHop) fencedBy(driver string, fencing sandboxruntime.Fencing) (poolHo
 		return poolHop{}, fmt.Errorf("the %s driver fences a sandbox's machine at its provider's edge, but the pool's machine is not reached through one (its pool URL is not its ingress URL), so its sandboxes could not reach it", driver)
 	}
 	egress := *h.egress
-	egress.CloseDNS = true
+	// Daytona workaround: DNS is closed only on a driver that can
+	// close it; daytona cannot, so its sandboxes keep a resolver.
+	egress.CloseDNS = closesDNS
 	h.egress = &egress
 	return h, nil
 }

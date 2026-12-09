@@ -27,12 +27,27 @@ const (
 	FencedAtEdge Fencing = "edge"
 )
 
+// unfencedEdge names the drivers taken at their provider's edge without the
+// two guarantees every other driver there gives: a machine that holds
+// nothing of the provider's account, and no resolver answering its guest.
+//
+// Daytona workaround, and only daytona's: it is BareNever (its guest
+// always holds DAYTONA_SANDBOX_ID and Daytona's daemon), and its resolver
+// answers allowed names, so it has no close-dns. Named here so the
+// exception is this one driver's and no other driver, archil included, is
+// held to less; the supported route is ADR 26-12-01-532's members, with
+// discobox ADR 26-11-24-077.
+var unfencedEdge = map[string]bool{"daytona": true}
+
 // PoolFencing is how a driver whose capabilities are caps fences a pool's
 // sandboxes, or why it carries no pool: what it lacks for each way. A driver
 // that does both is taken on its networks. A held driver's way, a sandbox
 // with no network device and the server's peer forward (963 §5), is not
 // asked here: no pool reaches one yet.
 func PoolFencing(driver string, caps machine.Capabilities) (Fencing, error) {
+	if unfencedEdge[driver] && !caps.Networks && slices.Contains(caps.Egress, machine.EgressAllow) && caps.URLs.Credential {
+		return FencedAtEdge, nil
+	}
 	// Every way strips the account from the machine, and fences its egress
 	// to a list: the host its hop is reached at.
 	var both []error

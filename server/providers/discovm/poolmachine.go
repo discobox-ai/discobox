@@ -1132,10 +1132,10 @@ func (h *poolMachine) openConsole(ctx context.Context, pool *model.Pool, opts sa
 		Argv: argv,
 		// A login environment has no TERM: without one, clear, less, top and
 		// vim refuse or degrade.
-		Env:  []string{"TERM=xterm-256color"},
-		TTY:  len(opts.Command) == 0 || opts.TTY,
-		Rows: terminalSize(opts.Rows),
-		Cols: terminalSize(opts.Cols),
+		// disco-vm runs a command with no terminal (ADR 26-12-03-648): the
+		// console is a shell without a pty, so opts.TTY, Rows and Cols are
+		// not passed on.
+		Env: []string{"TERM=xterm-256color"},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("open a shell in pool %s's machine: %w", pool.ID, err)
@@ -1169,13 +1169,6 @@ func (h *poolMachine) openLogs(ctx context.Context, pool *model.Pool, opts sandb
 		return nil, err
 	}
 	return &sandbox.PoolLogStream{Source: h.logSource, ReadCloser: newGuestProcess(process, false)}, nil
-}
-
-func terminalSize(n int) uint16 {
-	if n <= 0 || n > 0xffff {
-		return 0
-	}
-	return uint16(n)
 }
 
 // guestProcess is a process in a machine, read as one stream: a TTY carries
@@ -1230,9 +1223,8 @@ func (p *guestProcess) CloseWrite() error { return p.process.CloseStdin() }
 func (p *guestProcess) Read(b []byte) (int, error)  { return p.reader.Read(b) }
 func (p *guestProcess) Write(b []byte) (int, error) { return p.process.Write(b) }
 
-func (p *guestProcess) Resize(_ context.Context, rows, cols int) error {
-	return p.process.Resize(terminalSize(rows), terminalSize(cols))
-}
+// Resize does nothing: the process has no terminal (ADR 26-12-03-648).
+func (p *guestProcess) Resize(_ context.Context, _, _ int) error { return nil }
 
 func (p *guestProcess) Wait(ctx context.Context) (int, error) {
 	select {
