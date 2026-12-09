@@ -5,7 +5,9 @@
   §1's pool machine running nothing but the agent and its proxy, §2's
   bundle of nothing a machine pool cannot use, and §4's no sandbox build on
   the pool's machine, superseded by
-  [26-10-27-767](26-10-27-767-a-machine-pool-runs-what-every-pool-runs.md))
+  [26-10-27-767](26-10-27-767-a-machine-pool-runs-what-every-pool-runs.md);
+  §3's "a lost create is found by name" narrowed by
+  [26-12-09-772](26-12-09-772-a-machine-create-cut-short-is-made-again-not-taken-over.md))
 - **Superseded in part by**: [26-11-11-963](26-11-11-963-one-vm-provider-type-every-pool-runs-a-linux-pool-agent-in-a-machine-its-driver-makes.md) — every "for a remote driver" and "nothing of a local one", §3's machine seam for a local driver, §4's "No key" reason and §5's "macOS (vz) stays as 106 has it": its pool machine is every `vm` pool's
 - **Superseded in part by**: [26-11-11-080](26-11-11-080-each-disco-vm-driver-is-a-provider-type-of-its-own-name-configured-by-its-own-fields.md) — §4's provider's own key placed on a pool machine (`deliverProviderKey`) and its "the proxy never forwards it": a pool machine authenticates in-machine where its driver gives it a credential (boxd), and otherwise holds a sentinel its proxy swaps at the one place the driver sends its key; the pool records whether its key is issued, in-machine, or a sentinel for the provider's. §3 and §5 narrowed: the bootstrap names the driver's configuration, and the `docker` driver is not linked
 - **Superseded in part by**: [26-11-16-619](26-11-16-619-a-pool-on-a-driver-with-no-networks-fences-each-sandbox-at-the-providers-edge-and-starts-systemd-in-the-guest.md) — §4's "a driver whose machines cannot be made so is not enabled", for a driver that meets 619 §1's third way; and narrows §1's "on boot, systemd starts the agent" where the guest's init is not systemd
