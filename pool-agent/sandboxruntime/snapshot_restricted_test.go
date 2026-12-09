@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -114,9 +115,18 @@ func TestARestrictedCreatesWaitHasACeiling(t *testing.T) {
 		t.Fatalf("first answer = %v, want pending", err)
 	}
 	// The build is queued, not started: the wait counts from the first answer.
-	r.snapshots.mu.Lock()
-	r.snapshots.waiting[key] = snapshotWait{since: time.Now().Add(-snapshotBuildTimeout - time.Second), last: time.Now()}
-	r.snapshots.mu.Unlock()
+	setWait := func(wait snapshotWait) {
+		t.Helper()
+		data, err := json.Marshal(wait)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(r.snapshotWaitPath(key), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now()
+	setWait(snapshotWait{Since: now.Add(-snapshotBuildTimeout - time.Second), Last: now})
 	reason, err := r.awaitSnapshot(plan, build, true)
 	if err != nil || !strings.Contains(reason, "not ready within") {
 		t.Fatalf("past the ceiling = %q, %v; want a start from the base", reason, err)
@@ -128,19 +138,26 @@ func TestARestrictedCreatesWaitHasACeiling(t *testing.T) {
 	}
 	// A wait nobody has asked about for a while is over: the next create's
 	// ceiling starts afresh, whatever the old one was.
-	r.snapshots.mu.Lock()
-	r.snapshots.waiting[key] = snapshotWait{since: time.Now().Add(-3 * snapshotBuildTimeout), last: time.Now().Add(-2 * snapshotWaitStale)}
-	r.snapshots.mu.Unlock()
+	setWait(snapshotWait{Since: now.Add(-3 * snapshotBuildTimeout), Last: now.Add(-2 * snapshotWaitStale)})
 	if _, err := r.awaitSnapshot(plan, build, true); !errors.Is(err, ErrSnapshotPending) {
 		t.Fatalf("after a wait that nobody asked about = %v, want a fresh wait", err)
 	}
 	// A started build counts from its start, whatever the first answer was.
+	setWait(snapshotWait{Since: now.Add(-snapshotBuildTimeout - time.Second), Last: now})
 	r.snapshots.mu.Lock()
-	r.snapshots.waiting[key] = snapshotWait{since: time.Now().Add(-snapshotBuildTimeout - time.Second), last: time.Now()}
 	r.snapshots.active[key].started = time.Now()
 	r.snapshots.mu.Unlock()
 	if _, err := r.awaitSnapshot(plan, build, true); !errors.Is(err, ErrSnapshotPending) {
 		t.Fatalf("a build that just started = %v, want pending", err)
+	}
+	// A pool agent that restarts loses its builds and asks for another, which
+	// does not extend a ceiling the first build's start set: the wait is read
+	// back from the pool's disk, and a later start is no earlier one.
+	setWait(snapshotWait{Since: now.Add(-2 * snapshotBuildTimeout), Started: now.Add(-snapshotBuildTimeout - time.Second), Last: now})
+	restarted := testDockerRuntime(&DockerSandboxRuntime{root: r.root, projectID: "proj_1", poolID: "pool_1"})
+	restarted.snapshots.active = map[string]*snapshotBuild{key: {started: time.Now()}}
+	if reason, err := restarted.awaitSnapshot(plan, build, false); err != nil || !strings.Contains(reason, "not ready within") {
+		t.Fatalf("a new build after an agent restart = %q, %v; want the first build's ceiling to stand", reason, err)
 	}
 }
 
@@ -211,5 +228,74 @@ func TestAMachinePoolThatCannotCommitSaysWhyARestrictedBoxIsFresh(t *testing.T) 
 	}
 	if sb.StartedFrom == nil || sb.StartedFrom.Snapshot != "" || !strings.Contains(sb.StartedFrom.Reason, "cannot be snapshotted") {
 		t.Fatalf("startedFrom = %+v, want the base with the reason", sb.StartedFrom)
+	}
+}
+
+// Unarchiving a restricted box whose plan has no snapshot makes its machine
+// from nothing: it is rebuilt in place, never answered as waiting, which would
+// leave its policy and bootstrap unstaged.
+func TestUnarchivingARestrictedBoxDoesNotWaitForItsSnapshot(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	key := snapshotMachineWithFiles(t, f, "sbx_1")
+	req := restrictedCreate(machineSnapshotCreate("sbx_1"))
+	if err := r.ArchiveSandbox(ctx, "sbx_1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.dropSnapshot(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	sb, err := r.CreateSandbox(ctx, req)
+	if err != nil {
+		t.Fatalf("unarchive with no snapshot of its plan = %v, want the machine rebuilt", err)
+	}
+	if sb.Status != StatusRunning {
+		t.Fatalf("unarchived sandbox is %s, want running", sb.Status)
+	}
+}
+
+// A restricted box's machine that gets a new root waits for its plan's
+// snapshot before anything is staged: the create changes nothing on the pool.
+func TestAWaitingCreateOnAnExistingMachineWritesNothing(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	key := snapshotMachineWithFiles(t, f, "sbx_1")
+	if err := r.StopSandbox(ctx, "sbx_1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.dropSnapshot(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(r.machineRecordPath("sbx_1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := restrictedCreate(machineSnapshotCreate("sbx_1"))
+	req.Config.SpecFingerprint = workerclient.NewOptString("spec-2")
+	req.Config.Start = workerclient.NewOptBool(false)
+	if _, err := r.CreateSandbox(ctx, req); !errors.Is(err, ErrSnapshotPending) {
+		t.Fatalf("a spec change on a restricted machine with no snapshot = %v, want a pending answer", err)
+	}
+	after, err := os.ReadFile(r.machineRecordPath("sbx_1"))
+	if err != nil || string(after) != string(before) {
+		t.Fatalf("the waiting create rewrote the machine record: %v\nbefore %s\nafter  %s", err, before, after)
+	}
+}
+
+// A wait nobody has asked about for a while is reaped by the snapshot sweep;
+// one still being asked about is kept.
+func TestTheSnapshotSweepReapsStaleWaits(t *testing.T) {
+	r := testDockerRuntime(&DockerSandboxRuntime{root: withTestRoot(t), projectID: "proj_1", poolID: "pool_1"})
+	now := time.Now()
+	r.noteSnapshotWait("fresh", now, time.Time{})
+	r.noteSnapshotWait("stale", now.Add(-2*snapshotWaitStale), time.Time{})
+	r.sweepSnapshotFailures(now)
+	if _, err := os.Stat(r.snapshotWaitPath("fresh")); err != nil {
+		t.Errorf("a wait still asked about was reaped: %v", err)
+	}
+	if _, err := os.Stat(r.snapshotWaitPath("stale")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a stale wait was kept: %v", err)
 	}
 }

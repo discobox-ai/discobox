@@ -770,6 +770,31 @@ func (r *MachineSandboxRuntime) pinsMoved(sandboxID, instance string) (bool, err
 	return !ok || placed.Container != instance || !samePins(placed.Pins, pins), nil
 }
 
+// awaitRestrictedSnapshot answers a SnapshotPendingError when this create of
+// a box its own egress restricts will give its machine a root from the plan's
+// snapshot and that snapshot is not built: where it makes a machine, or where
+// it gives the machine it found a new root (remakeOnNewRoot). A machine kept
+// as it is, such as an archived sandbox's, is made from nothing, so nothing
+// waits.
+func (r *MachineSandboxRuntime) awaitRestrictedSnapshot(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, existing *Sandbox) error {
+	inst, err := r.instance(ctx, sandboxID)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		// No machine, whether the sandbox is new or its machine was lost:
+		// ensureInstance makes one from the snapshot.
+	case err != nil || existing == nil:
+		return nil
+	default:
+		record, _, err := r.readMachineRecord(sandboxID)
+		if err != nil || record.NewRoot || !r.keepsDataOnVolume(inst, record) {
+			return err
+		}
+	}
+	_, _, _, release, err := r.snapshotFor(ctx, req)
+	release()
+	return err
+}
+
 // buildMachine makes the sandbox's machine when it has none, records the
 // bootstrap it is placed with, and starts it when the create asks or the
 // machine was running. A machine it finds is made again in place: a new
@@ -778,14 +803,11 @@ func (r *MachineSandboxRuntime) pinsMoved(sandboxID, instance string) (bool, err
 // bootstrap was made with.
 func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, existing *Sandbox) (_ *Sandbox, _ bool, resultErr error) {
 	normalizeSandboxConfig(r.paths, &req.Config)
-	if existing == nil && ownRestricted(req) {
+	if ownRestricted(req) {
 		// A box its own egress restricts waits for its plan's snapshot before
 		// anything is staged, so a waiting create changes nothing and each
-		// retry costs nothing. ensureInstance asks again where it makes the
-		// machine, and finds the same answer.
-		_, _, _, release, err := r.snapshotFor(ctx, req)
-		release()
-		if err != nil {
+		// retry costs nothing.
+		if err := r.awaitRestrictedSnapshot(ctx, sandboxID, req, existing); err != nil {
 			return nil, false, err
 		}
 	}

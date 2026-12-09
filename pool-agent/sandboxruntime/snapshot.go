@@ -73,6 +73,9 @@ const (
 	// an agent that keeps restarting does not keep building (ADR 26-11-03-986
 	// §5).
 	snapshotFailuresName = "snapshot-failures"
+	// snapshotWaitsName is the directory, beside it, that holds each plan's
+	// wait of own-restricted creates, by key (snapshotWait).
+	snapshotWaitsName = "snapshot-waits"
 	// snapshotErrorLimit bounds the error a failure record keeps, which can
 	// end with the build guest's own output (ADR 26-11-17-316 §3).
 	snapshotErrorLimit = 2048
@@ -94,17 +97,17 @@ type snapshotBuilds struct {
 	one sync.Mutex
 	// records serializes writes of the records a snapshot is kept by.
 	records sync.Mutex
-	// waiting is, by key, when an own-restricted create (ownRestricted) was
-	// first told to wait for that plan's snapshot, which is where its wait's
-	// ceiling counts from while no build of the plan has started. It is in
-	// memory with the builds it waits on: a pool agent that restarts has lost
-	// them and starts both again.
-	waiting map[string]snapshotWait
 }
 
-// snapshotWait is the creates waiting for one plan's snapshot: when the first
-// was told to wait, and when one last asked.
-type snapshotWait struct{ since, last time.Time }
+// snapshotWait is the creates waiting for one plan's snapshot, kept in the
+// pool's durable state (snapshotWaitsName) so a pool agent that restarts does
+// not start the ceiling over: when the first was told to wait, when the first
+// build of the wait started (never a later one's), and when one last asked.
+type snapshotWait struct {
+	Since   time.Time `json:"since"`
+	Started time.Time `json:"started,omitzero"`
+	Last    time.Time `json:"last"`
+}
 
 // snapshotWaitStale is how long a plan's wait may go unasked before it is a
 // wait that ended (its box deleted, or its snapshot reclaimed since): the
@@ -500,8 +503,10 @@ func (r *sandboxCore) forgetSnapshotFailure(key string) error {
 }
 
 // sweepSnapshotFailures forgets the failures past snapshotRetryAfter, which
-// hold nothing back any longer.
+// hold nothing back any longer, and the waits of creates nobody has asked
+// about for snapshotWaitStale (a deleted box's, or a plan no longer asked for).
 func (r *sandboxCore) sweepSnapshotFailures(now time.Time) {
+	r.sweepSnapshotWaits(now)
 	dir := filepath.Join(r.root.PoolData(r.projectID, r.poolID), snapshotFailuresName)
 	entries, _ := os.ReadDir(dir)
 	for _, entry := range entries {
@@ -715,30 +720,26 @@ func (r *sandboxCore) awaitSnapshot(plan snapshotPlan, build func(context.Contex
 	}
 	b := &r.snapshots
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.waiting == nil {
-		b.waiting = map[string]snapshotWait{}
+	var active snapshotBuild
+	var building bool
+	if build := b.active[key]; build != nil {
+		active, building = *build, true
 	}
-	wait, ok := b.waiting[key]
-	if !ok || now.Sub(wait.last) > snapshotWaitStale {
-		wait = snapshotWait{since: now}
-	}
-	wait.last = now
-	b.waiting[key] = wait
-	since := wait.since
-	active := b.active[key]
-	if active != nil && !active.started.IsZero() {
-		since = active.started
+	b.mu.Unlock()
+	wait := r.noteSnapshotWait(key, now, active.started)
+	since := wait.Since
+	if !wait.Started.IsZero() {
+		since = wait.Started
 	}
 	if now.Sub(since) >= snapshotBuildTimeout {
-		// The entry stays, so the create's own second look (a machine pool
+		// The record stays, so the create's own second look (a machine pool
 		// decides before it stages and again where it makes the machine)
 		// reaches the same ceiling; it goes stale once nobody asks, or when
 		// the snapshot is found.
 		return restrictedFallback(fmt.Sprintf("the plan's snapshot was not ready within %s", snapshotBuildTimeout)), nil
 	}
 	switch {
-	case active == nil:
+	case !building:
 		return "", &SnapshotPendingError{Reason: "its plan's snapshot is not being built yet"}
 	case active.started.IsZero():
 		return "", &SnapshotPendingError{Reason: "its plan's snapshot waits behind another build"}
@@ -747,9 +748,67 @@ func (r *sandboxCore) awaitSnapshot(plan snapshotPlan, build func(context.Contex
 	}
 }
 
+func (r *sandboxCore) snapshotWaitPath(key string) string {
+	return filepath.Join(r.root.PoolData(r.projectID, r.poolID), snapshotWaitsName, key)
+}
+
+// noteSnapshotWait records that a create asked about the plan keyed key at
+// now, whose build, if one has started, started at started, and returns the
+// wait as it stands. A wait nobody has asked about for snapshotWaitStale is
+// over and starts afresh; one that cannot be written is kept in neither
+// place, which is a wait that starts afresh at the next ask.
+func (r *sandboxCore) noteSnapshotWait(key string, now, started time.Time) snapshotWait {
+	r.snapshots.records.Lock()
+	defer r.snapshots.records.Unlock()
+	path := r.snapshotWaitPath(key)
+	var wait snapshotWait
+	if data, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(data, &wait)
+	}
+	if wait.Since.IsZero() || now.Sub(wait.Last) > snapshotWaitStale {
+		wait = snapshotWait{Since: now}
+	}
+	wait.Last = now
+	if wait.Started.IsZero() && !started.IsZero() {
+		wait.Started = started
+	}
+	data, err := json.Marshal(wait)
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(path), 0o700)
+	}
+	if err == nil {
+		err = fsdurable.WriteFile(path, data, 0o600)
+	}
+	if err != nil {
+		slog.Warn("record a create's wait for a snapshot", "snapshot", key, "error", err)
+	}
+	return wait
+}
+
 // stopAwaitingSnapshot forgets that a create waited for the plan keyed key.
 func (r *sandboxCore) stopAwaitingSnapshot(key string) {
-	r.snapshots.mu.Lock()
-	defer r.snapshots.mu.Unlock()
-	delete(r.snapshots.waiting, key)
+	r.snapshots.records.Lock()
+	defer r.snapshots.records.Unlock()
+	if err := os.Remove(r.snapshotWaitPath(key)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		slog.Warn("forget a create's wait for a snapshot", "snapshot", key, "error", err)
+	}
+}
+
+// sweepSnapshotWaits forgets the waits nobody has asked about for
+// snapshotWaitStale, which are over.
+func (r *sandboxCore) sweepSnapshotWaits(now time.Time) {
+	r.snapshots.records.Lock()
+	defer r.snapshots.records.Unlock()
+	dir := filepath.Join(r.root.PoolData(r.projectID, r.poolID), snapshotWaitsName)
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		if fsdurable.IsStaged(entry.Name()) {
+			continue
+		}
+		var wait snapshotWait
+		if data, err := os.ReadFile(path); err != nil || json.Unmarshal(data, &wait) != nil || now.Sub(wait.Last) > snapshotWaitStale {
+			_ = os.Remove(path)
+		}
+	}
 }

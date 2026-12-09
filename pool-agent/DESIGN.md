@@ -2688,17 +2688,22 @@ flowchart LR
   `reason`, only when the plan's build failed within the retry, the plan
   cannot be made, a machine pool's driver does not commit, or the wait reached
   its ceiling: `snapshotBuildTimeout` after the plan's build started, or
-  after the create first waited when none has. The wait's start is in memory
-  (`snapshotBuilds.waiting`) with the builds it waits on, so a pool agent that
-  restarts starts both again. A wait nobody has asked about for
-  `snapshotWaitStale` is over, so its box's deletion cannot shorten the next
-  one's wait. The 425 is read only by a server that has this change, so the
+  after the create first waited when none has. The wait is kept in the pool's
+  durable state per plan (`snapshot-waits/<key>`: first wait, the first
+  build's start, last ask), so a pool agent that restarts, or a build asked
+  for again, does not start the ceiling over: it counts from the first build's
+  start once one has started (a later build's never replaces it), and from the
+  first wait until then. A wait nobody has asked about for
+  `snapshotWaitStale` is over, so a deleted box cannot shorten the next one's
+  wait; it is removed when the snapshot is found, and the snapshot sweep reaps
+  the ones gone stale. The 425 is read only by a server that has this change, so the
   server upgrades before its pool agents, as it does for
   `ErrPoolAgentUnsupported`; an older server settles it as a failed create.
-  On a machine pool a new machine decides first, before the create stages
-  anything (`buildMachine`), so a waiting create changes nothing. A build's timeout runs from its start, never
-  its request. On a machine pool the same holds for a new root
-  (`remakeOnNewRoot`). In-place provisioning under the box's own level
+  On a machine pool the wait is decided first, before the create stages
+  anything (`awaitRestrictedSnapshot`), where it will make a machine or give
+  the machine it found a new root, so a waiting create changes nothing; a
+  machine kept as it is, an unarchived sandbox's, waits for nothing. A build's
+  timeout runs from its start, never its request. In-place provisioning under the box's own level
   (`snapshot: false` steps, a reprovision, a Docker pin move) is unchanged.
 - **The snapshot** is tagged `discobox-snapshot:<key>` and labelled with the
   base it was built from (`snapshotBaseLabel`), the agent layer it holds
