@@ -1094,8 +1094,15 @@ func settledFailure(pool *model.Pool) error {
 // policy, secret environment, or a harness change's reservation. One the agent
 // takes and does not answer within poolAgentCallDeadline is the pool not being
 // reachable, and its caller retries it (ADR 26-12-05-248).
+//
+// A sandbox with no state naming its pool is updated on the pool the control
+// plane placed it in (agentClientForSandbox), as it is powered down: a create
+// that failed or lost its answer after the agent made the sandbox leaves it
+// running there with no state, and an egress policy, secret or harness change
+// answered not-found from the empty state is settled and never reaches it
+// (#2251). A pool that holds no such sandbox answers not-found itself.
 func (p *Provider) Update(ctx context.Context, ref sandbox.SandboxRef, state []byte, opts sandbox.UpdateOptions) (*sandbox.Sandbox, []byte, error) {
-	client, err := p.agentClientFromState(ctx, ref, state)
+	client, err := p.agentClientForSandbox(ctx, ref, state)
 	if err != nil {
 		return nil, state, err
 	}
@@ -1129,8 +1136,15 @@ func (p *Provider) Suspend(ctx context.Context, ref sandbox.SandboxRef, state []
 // PowerDown asks the sandbox's pool to power it down on its own request. One
 // the agent takes and does not answer within poolAgentCallDeadline is the pool
 // not being reachable, and the power reconciler retries it (ADR 26-12-05-248).
+//
+// A sandbox with no state naming its pool is asked of the pool the control
+// plane placed it in (agentClientForSandbox), as an instruction is (instruct):
+// a create that failed or lost its answer after the agent made the sandbox
+// writes no state, yet the sandbox runs and reports through that pool, and
+// not-found from the empty state settles the power reconcile while it runs for
+// ever (#2251). A pool that holds no such sandbox answers not-found itself.
 func (p *Provider) PowerDown(ctx context.Context, ref sandbox.SandboxRef, state []byte, reason sandbox.PowerDownReason) (sandbox.Wake, []byte, error) {
-	client, err := p.agentClientFromState(ctx, ref, state)
+	client, err := p.agentClientForSandbox(ctx, ref, state)
 	if err != nil {
 		return sandbox.Wake{}, state, err
 	}
@@ -1189,8 +1203,17 @@ func (p *Provider) EnsureRunning(ctx context.Context, ref sandbox.SandboxRef, st
 // one that can start the sandbox, which a machine pool boots under the
 // request, and poolAgentCallDeadline for the rest. call runs under the
 // deadline's context, never the caller's.
+//
+// A sandbox with no state naming its pool is instructed on the pool the
+// control plane placed it in (agentClientForSandbox), which is waited on as
+// one with state is: a create that failed or lost its answer after the agent
+// made the sandbox leaves it running there with no state, and a stop or a
+// start answered not-found from the empty state never reaches it (#2251). A
+// pool that cannot be reached is then that, not not-found, so a wake is kept
+// rather than spent (startNotTaken), and a pool that holds no such sandbox
+// answers not-found itself.
 func (p *Provider) instruct(ctx context.Context, ref sandbox.SandboxRef, state []byte, operation string, deadline time.Duration, call func(context.Context, *poolAgentClient) ([]byte, error)) ([]byte, error) {
-	client, err := p.agentClientFromState(ctx, ref, state)
+	client, err := p.agentClientForSandbox(ctx, ref, state)
 	if err != nil {
 		return state, err
 	}

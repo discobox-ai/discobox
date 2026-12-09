@@ -1057,7 +1057,9 @@ one a discobox created (`CreatedBySandboxID`), restricted or not
   are none, so one removed is taken away. It is separate from the sandbox's own reconcile on
   purpose: it reaches a settled failure, which ensure skips, and an
   unreachable pool is the engine's retry, never a failure recorded on the
-  sandbox. A sandbox never built settles it: its create carries the policy.
+  sandbox. A sandbox its pool does not hold yet settles it: its create
+  carries the policy. One with no runtime state is still asked of its row's
+  pool, which holds it when a create made it but lost its answer.
 - **Delivery slots are shared across pools.** Proxy policy and sentinel
   delivery each cap a pool at two concurrent updates per server node. The
   engine looks up the sandbox's pool assignment when claiming either job,
@@ -1417,7 +1419,9 @@ answers not found, which settles the delivery: the create carries the set.
 A delivery the pool does not take is returned and
 retried with backoff, and shows in the jobs API. It is not a mark on the
 sandbox, because a sandbox reconcile failing on a settled generation records
-the sandbox as failed. A sandbox no pool holds yet is skipped. Every send of a
+the sandbox as failed. A sandbox with no runtime state is still sent to its
+row's pool, since a create whose answer was lost leaves it running there with
+none; one its pool does not hold yet answers not found, as above. Every send of a
 sentinel set — `ensure`'s create, a live push, this delivery — re-reads the
 routes once its pool has answered and marks the delivery again if they moved
 (`markSentinelsIfStale`), so a create that read the routes before a change and

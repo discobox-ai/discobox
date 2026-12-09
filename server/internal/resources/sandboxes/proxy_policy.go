@@ -75,8 +75,8 @@ func (r *sandboxProxyPolicyReconciler) Reconcile(ctx context.Context, id string)
 	}
 	_, _, err = provider.Update(ctx, sandboxRefFromSandbox(sb), sb.ProviderState, UpdateOptions{Egress: &policy, Gateways: gateways})
 	if errors.Is(err, ErrNotFound) {
-		// Never built, so nothing at the pool knows it yet: its create carries
-		// the policy, and marks this again once it has run.
+		// Its pool holds nothing by its id yet: its create carries the
+		// policy, and marks this again once it has run.
 		return reconcile.Result{}, nil
 	}
 	return reconcile.Result{}, err

@@ -144,15 +144,21 @@
   would hold both forever. The pool's reaper collects what it made. A path
   that newly asks a pool on delete must not make the delete depend on that
   pool coming back (#1095).
-- A `poolruntime.Provider` method whose not-found the sandbox reconciler
-  settles on (`Remove`, `Archive`) must not find its pool from provider state
+- A `poolruntime.Provider` method whose not-found a reconciler settles on
+  (`Remove`, `Archive`, `Update`, `PowerDown`, the power instructions behind
+  `instruct`) must not find its pool from provider state
   alone (`agentClientFromState`): a create that failed, went unanswered, or
   was superseded by a newer intent made its container but wrote no state, so
   not-found there settles the row while the container keeps running. Fall back
-  to the row's pool: `agentClientForSandbox`, which waits on it, for `Archive`
-  and any new such method; `placedPoolClient` for `Remove` only, per the note
-  above. This was missed twice, for `Remove` (#1095) and then `Archive`
-  (#1322); check any other method on that path that still reads state alone.
+  to the row's pool: `agentClientForSandbox`, which waits on it, for `Archive`,
+  `Update`, `PowerDown`, `instruct` and any new such method; `placedPoolClient` for
+  `Remove` only, per the note above. This was missed three times, for `Remove`
+  (#1095), `Archive` (#1322) and then the power path (#2251, a box that never
+  powered down); check any other method on that path that still reads state
+  alone. The same mistake can sit in a caller: a reconciler that skips the
+  provider call when the row's runtime state is empty (the sentinel delivery
+  did, #2251) never reaches that container either. A row always names its
+  pool, so call the provider and settle on the pool's own not-found.
 - A `poolruntime` call the agent was not there to answer (`poolAgentUnanswered`:
   refused, reset or closed under it, or refused by its edge) is `sandbox.ErrPoolNotReachable`
   (`poolAgentLostError`) wherever its caller waits or retries, never the bare

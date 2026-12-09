@@ -68,16 +68,15 @@ func (r *SentinelReconciler) Reconcile(ctx context.Context, id string) (reconcil
 	}); err != nil {
 		return reconcile.Result{}, err
 	}
-	// Never placed: no pool holds its sentinels yet, and the create that
-	// places it sends them, then checks what it sent against the routes as
-	// they are by then (markSentinelsIfStale).
-	if len(sb.ProviderState) == 0 {
-		return reconcile.Result{}, nil
-	}
+	// Sent whether or not a create has recorded runtime state: one the pool
+	// carried out but whose answer was lost records none, with the sandbox
+	// running on the row's pool, and skipping it on the empty state left a
+	// rotated or revoked secret never reaching it (#2251).
 	err = r.service.pushSandboxSentinels(ctx, sb)
 	if errors.Is(err, ErrNotFound) {
 		// No container at its pool, so nothing there holds its sentinels: the
-		// create that builds one carries them.
+		// create that builds one carries them, then checks what it sent
+		// against the routes as they are by then (markSentinelsIfStale).
 		return reconcile.Result{}, nil
 	}
 	return reconcile.Result{}, err
