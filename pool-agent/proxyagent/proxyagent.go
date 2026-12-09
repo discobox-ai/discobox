@@ -373,6 +373,7 @@ func RunProxy(ctx context.Context, root layout.Root, logger *slog.Logger) error 
 	policy := newPolicyPublisher(server, cfg, func(err error) {
 		logger.Warn("apply proxy policy", "error", err)
 	})
+	resolver.policy = policy
 	// Before the listener starts: until it is applied, a restricted sandbox's
 	// egress is not filtered at all.
 	if err := policy.loadFile(root.ProxySecretsFile(projectID, poolID), resolver); err != nil {
