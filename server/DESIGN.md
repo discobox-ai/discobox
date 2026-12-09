@@ -969,7 +969,6 @@ may do is coordinated in the database
 | A pool's control-plane channel | Dialed by the holder of `pool-channel/<pool>` (`providers/poolruntime`). |
 | An OAuth secret's renewal | Under `secret-renewal/<secret>`, behind the per-process singleflight (`resources/secrets`). |
 | Pool health and the upgrade watch | Reset and watched only by a server that starts with no other member live (`service.Start`). |
-| The default provider's control-plane socket | `advertise` (`DISCOBOX_SERVER_ADVERTISE`) when set (`Config.ControlPlaneEndpoints`), so every server seeds the same one. |
 
 Not shared yet, and so outside what several servers support: iroh (one
 identity, #2232), local-VM providers (#2237). `go tool task dev:ha` runs the

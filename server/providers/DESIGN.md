@@ -1055,14 +1055,6 @@ Of several servers sharing one database, only the holder of a pool's
 `pool-channel/<pool>` lease dials its channel, for a Docker pool as for a
 remote `vm` one (ADR 26-12-08-417 §3).
 
-When `advertise` (`DISCOBOX_SERVER_ADVERTISE`) is set, the control plane's
-endpoints are those, not its listeners (`Config.ControlPlaneEndpoints`): a load
-balancer, or the socket `go tool task dev:ha` serves in front of its servers.
-Every server sharing a database then seeds the default provider with the same
-address, so none sees another's pool as changed and replaces it (ADR
-26-12-08-417 §5). Only the default provider derives from these; every
-backend's transport is its own.
-
 ### The Control-Plane Channel
 
 [ADR 26-10-30-875](../../docs/adr/26-10-30-875-a-remote-pool-reaches-its-control-plane-over-a-channel-the-server-opens.md):

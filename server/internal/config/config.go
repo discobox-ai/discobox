@@ -69,11 +69,6 @@ type Config struct {
 	// Server settings.
 	Port   int      `yaml:"port" env:"PORT" default:"18080" doc:"TCP port for an http:// listen endpoint that does not name one."`
 	Listen []string `yaml:"listen" env:"DISCOBOX_SERVER_LISTEN" doc:"Endpoints to listen on, from unix:// (npipe:// on Windows), http://<host>:<port> and iroh://. Bare unix://, npipe:// and iroh:// mean this machine's default socket, pipe and iroh identity; an iroh listener logs the discobox:// address clients use. Local IPC is added when none is named, so the CLI can always reach the server. The environment variable takes a comma-separated list." example:"[unix://, iroh://, http://127.0.0.1:18080]"`
-	// Advertise is where this deployment's control plane is reached, when
-	// that is not this server's own listeners: the address in front of the
-	// servers sharing one database (ADR 26-12-08-417 §5). Pools made by any
-	// of them are given it, so each server makes the same pool.
-	Advertise []string `yaml:"advertise" env:"DISCOBOX_SERVER_ADVERTISE" doc:"Endpoints this deployment is reached at, when that is not this server's own listen endpoints: the address in front of several servers that share one PostgreSQL database, such as a load balancer or a socket a proxy serves. The default libkrun provider is seeded with the control-plane socket from these instead of from listen, so every server seeds it with the same one and none of them sees its pool as changed. Same forms as listen. The environment variable takes a comma-separated list." example:"[http://discobox.internal:18080]"`
 	// PprofListen is where Go's pprof endpoints are served: a loopback
 	// host:port on a listener of its own, which no API transport reaches.
 	// Load turns pprofserve.Off into empty, and empty opens nothing. PprofTokenFile
@@ -555,11 +550,6 @@ func (c *Config) validate(configured func(string) bool) error {
 			return fmt.Errorf("listen: %w", err)
 		}
 	}
-	for _, raw := range c.Advertise {
-		if _, err := endpoint.Parse(raw); err != nil {
-			return fmt.Errorf("advertise: %w", err)
-		}
-	}
 	if err := pprofserve.Validate("pprofListen", c.PprofListen); err != nil {
 		return err
 	}
@@ -629,16 +619,6 @@ func (c *Config) validate(configured func(string) bool) error {
 // PprofTokenFileName is pprofTokenFile's name in the state directory when
 // nothing configures it.
 const PprofTokenFileName = "pprof.token"
-
-// ControlPlaneEndpoints are where this deployment's control plane is
-// reached: Advertise when it is set, and the server's own listen endpoints
-// otherwise.
-func (c *Config) ControlPlaneEndpoints() []string {
-	if len(c.Advertise) > 0 {
-		return c.Advertise
-	}
-	return c.Listen
-}
 
 // DatabaseInDataDir reports whether the database is the SQLite file in the
 // data directory, where the server kept its key files before they moved into

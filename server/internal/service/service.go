@@ -88,12 +88,11 @@ type Options struct {
 	// each its pool's: for backends that cannot be dialed inward, and remote
 	// pools reached over a control-plane channel (ADR 26-10-30-875).
 	ControlPlaneStreams *carrierhub.Hub
-	// ControlPlaneEndpoints are where this deployment's control plane is
-	// reached: the server's advertised endpoint, or its own listeners when it
-	// advertises none. The default libkrun pool is seeded with the server's
-	// socket from them. Empty means the local IPC endpoint an unconfigured
-	// server binds, which is the same rule config applies.
-	ControlPlaneEndpoints []string
+	// ListenEndpoints are the endpoints the server listens on; the default
+	// libkrun pool is seeded with the server's socket from them. Empty means
+	// the local IPC endpoint an unconfigured server binds, which is the same
+	// rule config applies.
+	ListenEndpoints []string
 	// Cluster is this server among those sharing the database (ADR
 	// 26-12-08-417). Required.
 	Cluster *cluster.Member
@@ -140,8 +139,8 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 	if options.Cluster == nil {
 		panic("service: a cluster member is required")
 	}
-	if len(options.ControlPlaneEndpoints) == 0 {
-		options.ControlPlaneEndpoints = []string{endpoint.DefaultEndpoint()}
+	if len(options.ListenEndpoints) == 0 {
+		options.ListenEndpoints = []string{endpoint.DefaultEndpoint()}
 	}
 	manager := sandbox.NewProviderManager(store)
 	manager.SetEndpointPolicy(options.ProviderEndpoints)

@@ -110,14 +110,10 @@ type AppOptions struct {
 	ControlPlaneStreams *carrierhub.Hub
 
 	// ListenEndpoints are the endpoints this server is listening on, in
-	// config.Config.Listen form: whether it answers on iroh.
+	// config.Config.Listen form. A pool backend that dials the control plane
+	// inward derives its address from them, so it offers the agent a transport
+	// the server actually answers on rather than assuming one.
 	ListenEndpoints []string
-	// ControlPlaneEndpoints are where this deployment's control plane is
-	// reached (config.Config.ControlPlaneEndpoints). A pool backend that dials
-	// the control plane inward derives its address from them, so it offers
-	// the agent a transport the deployment actually answers on rather than
-	// assuming one, and every server sharing the database offers the same.
-	ControlPlaneEndpoints []string
 
 	// ServerDefaults are the provider settings the server configures rather
 	// than any one provider instance (ADR 0096 §5, configuration file).
@@ -325,7 +321,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		DevelopmentBundles:                  developmentBundles,
 		Harnesses:                           opts.Harnesses,
 		ControlPlaneStreams:                 controlPlaneStreams,
-		ControlPlaneEndpoints:               opts.ControlPlaneEndpoints,
+		ListenEndpoints:                     opts.ListenEndpoints,
 		Cluster:                             member,
 		ArchiveRetention:                    opts.ArchiveRetention,
 		DefaultPoolProfiling:                opts.DefaultPoolProfiling,
