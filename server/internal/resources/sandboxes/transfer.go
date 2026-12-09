@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/pkg/tarsums"
 	"github.com/discobox-ai/discobox/pkg/version"
@@ -263,21 +264,22 @@ func (s *Service) ImportSandbox(ctx context.Context, projectID string, archive i
 	if err != nil {
 		return nil, err
 	}
-	// An archive is a container sandbox's tree: export and import of a machine
-	// sandbox are deferred (ADR 26-10-09-106), so the pool must run OCI images.
-	// A pool whose agent has not said what it runs is still coming up, and the
-	// provider refuses it once it has (poolruntime.Provider.ImportTree).
-	if err := refuseMachinePool(pool); err != nil {
-		return nil, err
-	}
+	// An archive is a container sandbox's tree, and a pool of either kind
+	// takes it: a machine pool places it in the machine its create makes (ADR
+	// 26-12-08-382 §1). A machine still never takes a tree of another
+	// platform, refused below as any pool's is.
 	// A discobox moves between machines, not between platforms (ADR 0145 §8):
 	// its tree belongs to the platform it ran on, so no pool of another one may
-	// take it. An archive from before platforms names none, so there is
-	// nothing to refuse it by; it takes its pool's platform when it is placed.
+	// take it. An archive from before platforms names none: it is a Linux
+	// container's tree, of an architecture it does not record, so a pool of
+	// another OS refuses it, and a Linux pool of any architecture takes it,
+	// giving it its own platform when it is placed.
 	if !spec.Platform.IsZero() {
 		if err := refuseOtherPlatform(spec.Platform, pool); err != nil {
 			return nil, err
 		}
+	} else if !pool.Platform.IsZero() && pool.Platform.OS != platform.Linux {
+		return nil, apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf("pool %q runs %s sandboxes, and an archive that records no platform is a Linux container's", pool.Name, pool.Platform.OS))
 	}
 	// The archive's working directory is checked as a create's is: the
 	// client hands it to host tools, and an archive is no more trusted than a
@@ -565,20 +567,4 @@ func (s *Service) importingUserID(ctx context.Context) string {
 		return userID
 	}
 	return s.defaultUserID
-}
-
-// refuseMachinePool refuses an import onto a pool that runs anything but OCI
-// images: an archive holds a container discobox's tree, and export and import
-// of a machine discobox are deferred (ADR 26-10-09-106). The pool's kind is
-// the reason, never the harness's, which names none (ADR 26-11-01-122). A pool
-// whose agent has not declared what it runs is not refused here.
-func refuseMachinePool(pool *model.Pool) error {
-	if pool.ImageKind.IsZero() {
-		return nil
-	}
-	if err := pool.ImageKind.TakesContainerTree(); err != nil {
-		return apperrors.NewStatusError(http.StatusConflict,
-			fmt.Sprintf("cannot import onto pool %q: %v; an archive holds a container discobox's tree, and a machine discobox is not imported", pool.Name, err))
-	}
-	return nil
 }

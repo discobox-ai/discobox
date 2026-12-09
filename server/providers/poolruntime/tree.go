@@ -43,8 +43,9 @@ func (p *Provider) ExportTree(ctx context.Context, ref sandbox.SandboxRef, deliv
 // is one, else the project's schedulable pool -- and waited for on the same
 // budget, because a restore is the first thing that touches the host and it can
 // arrive while the pool is still coming up. The pool it settles on is returned
-// so the row created afterwards names the pool the data is actually on. Only a
-// pool that runs OCI images takes one.
+// so the row created afterwards names the pool the data is actually on. A pool
+// of either kind takes one: a machine pool stages the container's tree and its
+// create places it in the machine (ADR 26-12-08-382 §1).
 func (p *Provider) ImportTree(ctx context.Context, ref sandbox.SandboxRef, poolID string, sandboxPlatform platform.Platform, tree io.Reader) (string, error) {
 	if p.manager == nil {
 		return "", fmt.Errorf("pool manager is required")
@@ -59,12 +60,16 @@ func (p *Provider) ImportTree(ctx context.Context, ref sandbox.SandboxRef, poolI
 	if err != nil {
 		return "", err
 	}
-	// A tree is a container discobox's: export and import of a machine one
-	// are deferred (ADR 26-10-09-106), so the pool must run OCI images. Import
-	// refuses a pool that already said otherwise; this is the pool that had
-	// not said yet, which a schedulable one has.
-	if err := pool.ImageKind.TakesContainerTree(); err != nil {
-		return "", fmt.Errorf("pool %q cannot take an imported discobox: %w", pool.Name, err)
+	// A schedulable pool has said what it runs. One that has not would be
+	// judged by nothing: a tree goes onto a pool whose kind is known.
+	if pool.ImageKind.IsZero() {
+		return "", fmt.Errorf("pool %q cannot take an imported discobox: it has not said what it runs", pool.Name)
+	}
+	// A tree from before platforms names none, and is a Linux container's:
+	// the server refuses a pool of another OS that had reported one when it
+	// was asked, and this one, which waited for it, refuses it too.
+	if sandboxPlatform.IsZero() && !pool.Platform.IsZero() && pool.Platform.OS != platform.Linux {
+		return "", fmt.Errorf("pool %q runs %s sandboxes, and an archive that records no platform is a Linux container's", pool.Name, pool.Platform.OS)
 	}
 	lease, err := p.awaitPoolAgentClient(ctx, pool, budget, p.runtimeProvider.AcquirePoolAgentClient)
 	if err != nil {

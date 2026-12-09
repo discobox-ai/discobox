@@ -45,11 +45,13 @@ flowchart LR
   not a spec that can drift, and adding it to the manifest would have moved
   every sandbox's fingerprint. The kind is not recorded on the sandbox: it is
   its pool's.
-- Import takes a tree only onto a pool that runs OCI images: an archive holds a
-  container discobox's tree, and machine export and import are deferred (ADR
-  26-10-09-106). The pool's kind is the refusal — `refuseMachinePool` before
-  the tree is read, for a pool that has declared one, and
-  `poolruntime.Provider.ImportTree` once a pool still coming up has.
+- Import takes a tree onto a pool of either kind: an archive holds a
+  container discobox's tree, and a machine pool stages it and places it in the
+  machine its create makes (ADR 26-12-08-382 §§1–2; `pool-agent/DESIGN.md`).
+  Only a pool that has not said what it runs is refused, by
+  `poolruntime.Provider.ImportTree`, which waits for a schedulable one first.
+  Machine export stays deferred, so a box moved onto a machine pool moves no
+  further.
 - The account a create names is checked by the ids its pool's guest gives
   accounts (`sandboxuser.ValidateAccount`, ADR 0141, ADR 26-11-12-060), and,
   before the pool declares a platform, as Linux, unlike a source's placement
@@ -925,14 +927,14 @@ and is answered as a 400 about the archive rather than an error about the pool
 - **A transfer stays on its platform** (ADR 0145 §8). The manifest records the
   sandbox's platform — its pool's, for one not placed since platforms were
   recorded. Import refuses, with 409 and before the upload, a destination pool
-  of another platform — its harness rules none out — or one that runs
-  anything but OCI images (the import-kind bullet above), and passes the
-  platform to
+  of another platform — its harness rules none out, and a darwin or windows
+  machine pool is one — and passes the platform to
   `Provider.ImportTree`, whose placement checks the pool it lands on — waiting
   for one that has not reported yet, and refusing one that never declares a
   platform — before the tree is read. An archive
-  from before platforms names none and is not guessed at: nothing refuses it,
-  and the sandbox it becomes takes its pool's platform when it is placed.
+  from before platforms names none: it is a Linux container's tree, so a pool
+  of another OS refuses it, and the sandbox it becomes takes its Linux pool's
+  platform, of whatever architecture, when it is placed.
 - **`Origin` travels beside the manifest.** It is a fact about the client, not
   the server, and a move does not change which machine's checkout the discobox
   belongs to. Two things need it: `OriginKey` is re-derived from it, which is
@@ -979,7 +981,13 @@ and is answered as a 400 about the archive rather than an error about the pool
 `transfer` is a client-side pipe between two servers' routes, not a
 server-to-server copy; the CLI holds both credentials and the reachability
 (ADR 0123 §6). A completed move archives the source (ADR 0022 §2), so it is
-recoverable and collected by the project's ordinary retention.
+recoverable and collected by the project's ordinary retention. A transfer to
+the server the discobox is on is the same pipe, between two pools of its
+project (ADR 26-12-08-382 §6): it needs `--pool` naming another pool, and
+`--name`, since the archived source keeps its name until purged and the name
+index counts it. The CLI refuses both, and a name the project holds, before it
+stops the discobox. The moved discobox is a new one — a new ID, and no parent
+link, which an archive does not carry — so a parent adopts it again.
 
 ## Created by a discobox
 

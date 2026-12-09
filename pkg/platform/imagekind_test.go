@@ -2,7 +2,6 @@ package platform
 
 import (
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 )
@@ -88,21 +87,5 @@ func TestImageKindJSONScanAndValue(t *testing.T) {
 	}
 	if err := scanned.Scan(nil); err != nil || !scanned.IsZero() {
 		t.Fatalf("Scan(nil) = %+v, %v", scanned, err)
-	}
-}
-
-func TestTakesContainerTreeOnlyOnOCI(t *testing.T) {
-	if err := OCI.TakesContainerTree(); err != nil {
-		t.Fatalf("an OCI pool refused a container's tree: %v", err)
-	}
-	for kind, says := range map[ImageKind]string{
-		VM("boxd"): "the pool runs VM images for the boxd driver",
-		{}:         "the pool runs no declared kind of image",
-	} {
-		err := kind.TakesContainerTree()
-		var notOCI *NotOCIError
-		if !errors.As(err, &notOCI) || !strings.Contains(err.Error(), says) {
-			t.Fatalf("TakesContainerTree(%q) = %v; want a *NotOCIError saying %q", kind, err, says)
-		}
 	}
 }

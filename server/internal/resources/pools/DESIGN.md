@@ -477,11 +477,9 @@ writes in the same way (`PoolReconciler.settle`).
 
 The kind is the pool's alone: a harness names none (ADR 26-11-01-122), so a
 sandbox is whatever kind of box its pool runs, and placement checks no kind.
-The one thing refused for it is an import onto a pool that runs anything but
-OCI images — an archive holds a container's tree — with a
-`*platform.NotOCIError` naming the pool's kind
-(`poolruntime.Provider.ImportTree`, and `sandboxes.refuseMachinePool` before
-the tree is read).
+An import takes a pool of either kind: a machine pool places a container's
+tree in the machine its create makes (ADR 26-12-08-382 §1). Only a pool that
+has declared no kind is refused one (`poolruntime.Provider.ImportTree`).
 
 ## Who owns which status field
 
