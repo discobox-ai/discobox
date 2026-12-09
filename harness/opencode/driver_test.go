@@ -137,8 +137,11 @@ func TestLaunchHandsThePromptToTheLaunchPlugin(t *testing.T) {
 	// inherits still name the outer launch's plugin, which then has no prompt
 	// to take: TestLaunchPluginSubmitsOnceTheModelIsKnown.)
 	inherited := t.TempDir()
-	got := runWrapper(t, "", launchStub,
+	got := runWrapperIn(t, map[string]string{sessionsPath: oneSession}, launchStub,
 		map[string]string{"TMPDIR": t.TempDir(), "DISCOBOX_OPENCODE_LAUNCH": inherited}, harness.ResumeFlag)
+	if !strings.Contains(got, "\narg=--continue\n") {
+		t.Fatalf("a resume with an inherited launch directory did not continue:\n%s", got)
+	}
 	if strings.Contains(got, launchPlugin) {
 		t.Fatalf("a resume with an inherited launch directory named the launch plugin:\n%s", got)
 	}

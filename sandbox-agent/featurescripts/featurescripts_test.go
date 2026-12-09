@@ -481,6 +481,42 @@ func TestHarnessRunDispatchesToTheHarnessNamed(t *testing.T) {
 	}
 }
 
+func TestInstallHarnessRunPreservesBundleLaunchers(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		before string
+		want   string
+	}{
+		{"fresh box", "", "dispatcher"},
+		{"old core default", readFile(t, script(t, "core/legacy-core-harness-run")), "dispatcher"},
+		{"old core dispatcher", "#!/bin/sh\n# Discobox core harness dispatcher.\necho old\n", "dispatcher"},
+		{"legacy built-in", "#!/bin/sh\nprintf 'legacy %s\\n' \"$@\"\n", "legacy --resume\n"},
+		{"third-party", "#!/bin/sh\nprintf 'third-party %s\\n' \"$@\"\n", "third-party --resume\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := newBox(t)
+			target := b.path("/usr/local/bin/discobox-harness-run")
+			if tc.before != "" {
+				write(t, target, tc.before, 0o755)
+			}
+			b.run("core/install-harness-run.sh", nil)
+			want := tc.before
+			if tc.want == "dispatcher" {
+				want = readFile(t, script(t, "core/harness-run"))
+			}
+			if got := readFile(t, target); got != want {
+				t.Fatalf("installed launcher contents = %q, want %q", got, want)
+			}
+			if tc.want != "dispatcher" {
+				got, err := exec.CommandContext(t.Context(), target, "--resume").CombinedOutput()
+				if err != nil || string(got) != tc.want {
+					t.Fatalf("launch after upgrade = %q, %v; want %q", got, err, tc.want)
+				}
+			}
+		})
+	}
+}
+
 func TestLinkCommand(t *testing.T) {
 	t.Run("an empty name is linked", func(t *testing.T) {
 		b := newBox(t)

@@ -1,4 +1,5 @@
 #!/bin/sh
+# Discobox core harness dispatcher.
 # The convention every harness image conforms to (ADR 0086 §3, as ADR
 # 26-12-01-209 §2 amends it): the runtime types `discobox-harness-run
 # [--resume]` into the terminal's login shell, and the image installs its agent

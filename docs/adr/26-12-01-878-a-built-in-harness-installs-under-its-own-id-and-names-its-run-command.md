@@ -51,7 +51,8 @@ Paths a saved configuration or a pinned bundle names do not move: the capture
 command, its label copy, and every policy, hook and home path stay where they
 are (ADR 26-11-06-596 §5). A box upgraded from an earlier bundle keeps that
 bundle's files, as provisioning removes nothing a feature stops installing.
-The next section is what keeps them from mattering.
+A retained legacy launcher can still use those files when the box’s
+snapshotted run command names it.
 
 ### 2. A built-in names its run command, and the base dispatches on the id
 
@@ -69,8 +70,9 @@ any other word before it names a path.
 
 A box's platform bundle comes from the same server release as the built-in
 bundles that server seeds, so a built-in never runs on a core that predates
-the dispatcher. Core lays its file again whenever it is applied, so an earlier
-built-in's launcher left at that path is replaced on the box's next upgrade.
+the dispatcher. On an in-place upgrade core replaces its own no-op or
+dispatcher and preserves a launcher installed by a bundle. Existing boxes
+that still snapshot the unqualified run command keep using that launcher.
 
 ### 3. The version store reads every harness's agent.conf
 
@@ -84,7 +86,8 @@ bundle installed. It reads each agent once, however many files name it.
 A third-party bundle may keep installing its launcher at
 `/usr/local/bin/discobox-harness-run` and its agent at `agent.conf`, and its
 label may keep declaring no run command: the convention of ADR 0086 §3 still
-holds for it. Such a bundle takes the dispatcher's path, so it cannot share a
+holds for it. Core preserves that launcher on an in-place upgrade. Such a
+bundle takes the dispatcher's path, so it cannot share a
 box with a built-in that relies on the dispatcher. It can adopt the same shape
 whenever it likes; nothing here requires it to.
 
@@ -115,5 +118,6 @@ the bundles ready for it.
   the published label that its golden test holds.
 - Each built-in carries its own copy of the runtime. A box with two built-ins
   of different releases runs each with the runtime it was built with.
-- The launcher's drift check goes away: core no longer overwrites a built-in's
-  launcher, because they no longer share a path.
+- Core preserves pre-existing bundle launchers at the legacy path. New
+  built-in launchers use distinct paths and need no drift check for core
+  overwrites.

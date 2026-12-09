@@ -141,8 +141,9 @@ names, which stay where they were: `<id>-capture`, `<id>-image.json`, every
 policy and hook path, and every home path and credential document shape.
 New beside them are `<id>-harness.json` and `<id>-adapter.mjs`. Its label
 names its run command, `discobox-harness-run <id>` (relaunch: `... --resume`),
-the platform's dispatcher, which runs the installed `<id>-run`; core lays the
-dispatcher again whenever it is applied, so no harness installs that path.
+the platform's dispatcher, which runs the installed `<id>-run`; core installs the
+dispatcher on fresh boxes and upgrades its own copy in place. It preserves
+legacy and third-party launchers for boxes whose run command still names them.
 `TestNoTwoBuiltInsInstallOnePath` holds every built-in to it. A box
 provisioned before stays holding the files its earlier bundle installed that
 this one does not (`harness-capture/`, `harness-runtime/`, `agent.conf`,

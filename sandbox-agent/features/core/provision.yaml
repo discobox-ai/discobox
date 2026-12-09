@@ -39,13 +39,10 @@ steps:
   - name: profile
     file: {path: /etc/profile.d/sandbox-dev-tools.sh, source: profile.d/sandbox-dev-tools.sh}
 
-  # The harness-run convention's command (ADR 0086 §3): the dispatcher a
-  # built-in's run command names, `discobox-harness-run <id>`, which runs
-  # that harness's own launcher, and otherwise a shell for a box with none
-  # (ADR 26-12-01-878 §2). Laid again whenever core is applied, so an earlier
-  # bundle's launcher left here is replaced.
+  # Upgrade core's dispatcher while preserving launchers owned by bundles.
   - name: harness-run
-    file: {path: /usr/local/bin/discobox-harness-run, source: harness-run, mode: "0755"}
+    run: install-harness-run.sh
+    inputs: [harness-run, legacy-core-harness-run]
   # How a harness's wrapper reads the box's prompt from the file the agent
   # writes, and the one limit on handing it to the CLI as an argument
   # (ADR 26-12-01-209 §3).

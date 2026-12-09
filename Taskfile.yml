@@ -616,7 +616,7 @@ tasks:
       # The inventory is the harness package's (harness/builtin.go), in the
       # order the server seeds it.
       HARNESSES:
-        sh: go run ./internal/cmd/discobox-harness-bundle list | cut -d' ' -f1
+        sh: go run ./internal/cmd/discobox-harness-bundle list
     cmds:
       - for: { var: HARNESSES }
         task: build:harness-bundle
@@ -2550,7 +2550,7 @@ tasks:
     desc: Build and push the multi-arch server, sandbox base image, the pool, agent and platform bundles, and the harness bundles for RELEASE_TAG
     vars:
       HARNESSES:
-        sh: go run ./internal/cmd/discobox-harness-bundle list | cut -d' ' -f1
+        sh: go run ./internal/cmd/discobox-harness-bundle list
     cmds:
       - task: release:image
         vars:

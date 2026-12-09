@@ -10,7 +10,7 @@
 //	discobox-harness-bundle check
 //	    Validate every built-in's declaration and stage each in memory.
 //	discobox-harness-bundle list
-//	    Print each built-in's id and directory, in seeding order.
+//	    Print each built-in's id, in seeding order.
 //	discobox-harness-bundle resolve HARNESS
 //	    Print HARNESS's id and directory, named by either.
 package main
@@ -90,8 +90,11 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
+		if len(builtins) == 0 {
+			return errors.New("no built-in harnesses to bundle")
+		}
 		for _, d := range builtins {
-			fmt.Printf("%s %s\n", d.ID, d.Directory)
+			fmt.Println(d.ID)
 		}
 		return nil
 	}
