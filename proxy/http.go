@@ -1025,26 +1025,33 @@ func contentEncoded(header http.Header) bool {
 	})
 }
 
-// refuseRoute answers a request its credentials' routes refuse, with a 403,
-// recorded once as blocked, and never sends it.
+// refuseRoute answers a request its credentials' routes refuse
+// (refusalResponse), recorded once as blocked with the status it was
+// answered with, and never sends it.
 func (h *httpProxy) refuseRoute(req *http.Request, meta *requestMeta, client clientIdentity, preURL string, preSwapHeader http.Header, reason string) *http.Response {
-	status := http.StatusForbidden
+	resp := refusalResponse(req, "blocked by proxy: "+reason)
 	meta.answered = true
-	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", status))
+	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
 	h.recordRefusal(req, meta, client, refusalRecord{
 		url:    preURL,
 		header: preSwapHeader,
 		reason: "route: " + reason,
-		status: status,
+		status: resp.StatusCode,
 	})
-	return refusalResponse(req, status, "blocked by proxy: "+reason)
+	return resp
 }
 
-// refusalResponse is the answer to a request its credentials' routes refuse:
-// a JSON object whose message is the refusal, the shape API clients read an
-// error's text from (gh prints message; #1746). A plain-text body is shown by
-// none of them, and the sandbox's program is almost always an API client.
-func refusalResponse(req *http.Request, status int, message string) *http.Response {
+// refusalResponse is the answer to a request its credentials' routes refuse,
+// in the form its client shows an error's text from. A git smart-HTTP request
+// is answered in git's own (gitRefusal): git shows no JSON body, and no body
+// at all of a failed RPC. Anything else gets a 403 whose JSON object's message
+// is the refusal, the shape API clients read an error's text from (gh prints
+// message; #1746). A plain-text body is shown by none of them, and the
+// sandbox's program is almost always an API client.
+func refusalResponse(req *http.Request, message string) *http.Response {
+	if resp := gitRefusal(req, message); resp != nil {
+		return resp
+	}
 	var body bytes.Buffer
 	encoder := json.NewEncoder(&body)
 	// A reason quotes paths and names with <, > and &; escaped they would be
@@ -1054,7 +1061,7 @@ func refusalResponse(req *http.Request, status int, message string) *http.Respon
 	_ = encoder.Encode(struct {
 		Message string `json:"message"`
 	}{message})
-	return goproxy.NewResponse(req, "application/json", status, body.String())
+	return goproxy.NewResponse(req, "application/json", http.StatusForbidden, body.String())
 }
 
 // authorizeSwap asks whether a request may carry the credentials its sentinels

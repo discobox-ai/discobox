@@ -149,11 +149,11 @@ func (h *httpProxy) watchRaw(req *http.Request, meta *requestMeta, client client
 	if ok {
 		return nil
 	}
-	status := http.StatusForbidden
+	resp := refusalResponse(req, "blocked by proxy: "+reason)
 	meta.answered = true
-	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", status))
-	h.recordRefusal(req, meta, client, refusalRecord{url: url, header: req.Header, reason: reason, status: status})
-	return refusalResponse(req, status, "blocked by proxy: "+reason)
+	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
+	h.recordRefusal(req, meta, client, refusalRecord{url: url, header: req.Header, reason: reason, status: resp.StatusCode})
+	return resp
 }
 
 // judgeRaw holds a request to the routes of every raw binding found in it,

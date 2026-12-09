@@ -1,9 +1,12 @@
 # Proxy Review Notes
 
 - Every refusal of a request by a credential's routes answers through
-  `refusalResponse` (JSON `message`), never a plain-text body: `gh` and other
-  API clients show a text body as nothing. The raw-secret refusal was missed
-  once when the sentinel one was converted (#1746).
+  `refusalResponse` (JSON `message`, git's own form to git), never a
+  plain-text body of its own: `gh` and other API clients show a text body as
+  nothing, and git shows neither. The raw-secret refusal was missed once
+  when the sentinel one was converted (#1746). An answered refusal records
+  the status its response carries, never a constant 403: a git RPC's
+  refusal is a 200.
 - An audit schema change stays writable by the previous release's proxy:
   add a column nullable or with a default, and drop a column only through
   `retiredColumns`, never in a migration of its own. Why: both proxies of a
