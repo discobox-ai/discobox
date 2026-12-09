@@ -356,12 +356,10 @@ func (m *Member) hold(name, holder string, renewed time.Time) *Lease {
 	return l
 }
 
-// Name is the lease's name.
-func (l *Lease) Name() string { return l.name }
-
 // Lost closes when this member no longer holds the lease: another member
-// took it, or renewal could not reach the database before it expired. A
-// duty stops when it closes. A lease released is not lost.
+// took it, or no renewal succeeded within two thirds of the TTL, a third of
+// it before another member may take it. A duty stops when it closes. A lease
+// released is not lost.
 func (l *Lease) Lost() <-chan struct{} { return l.lost }
 
 // Release stops renewing the lease and gives it up, unless another holder
