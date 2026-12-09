@@ -122,6 +122,12 @@ stops when its reconciler next checks its context, so the guarantee is only
 as tight as the reconcilers' attention to it (bounded provider calls, no
 work started after `ctx` ends).
 
+Leases are written from each node's own clock, so no overlap holds only
+while two nodes' clocks differ by less than a third of the lease minus the
+time a canceled run takes to stop (10s in all at the default lease), and no
+node is suspended or frozen mid-run. That is an operating requirement of a
+multi-node deployment.
+
 - **Lapsed**: a claim counts as held until a third of the lease before the
   lease it last wrote expires (two thirds of the lease from the renewal's
   start). One renewal statement covers every row in flight; an attempt that
@@ -135,11 +141,13 @@ work started after `ctx` ends).
   A claim is lost only past the lapse's margin (clocks further apart than a
   third of the lease, or a claim cleared outright), so the two runs can
   overlap by up to a renewal interval: the backstop, not the common path.
-- A fenced run **settles nothing**, whatever it returns: it releases the claim
-  if still held, leaving `attempts`, `last_error` and `not_before` as they
-  were, so the row runs again. Every settle (success delete, requeue, failure
-  release) is also guarded by `claimed_by = me`, so a run never settles a row
-  another node holds.
+- A fenced run is **released as a failure**, whatever it returns (cut short,
+  its success says nothing): `attempts++`, `last_error` names the fence, and
+  `not_before` backs off, so a node that keeps losing its hold neither
+  hot-loops the row nor hides it from the jobs view. Every settle (success
+  delete, requeue, failure release) is guarded by `claimed_by = me`, so a run
+  never settles a row another node holds; a lost claim's release writes
+  nothing.
 - A row stays **in flight until its settle is written**, and this node never
   claims a row in flight (step 1): `claimed_by` names the node, not the claim,
   so a settle landing after this node claimed the row again would clear that
@@ -156,7 +164,11 @@ startup, because no other process can hold a valid lease, so rows claimed by a
 crashed previous run are claimable at once instead of after their lease. The
 server sets it on SQLite only (`internal/server/router.go`): on PostgreSQL
 other servers may share the database (ADR 26-12-08-417), and their claims are
-theirs until they lapse. Nothing else branches on it.
+theirs until they lapse. It also turns off the lapse and the renewal attempt's
+bound: with no other process to fence against, a renewal stalled behind a long
+write (SQLite has one write connection) waits rather than canceling every run.
+Lost-claim detection, `notInFlight` and the `claimed_by` guards stay in both
+modes. Nothing else branches on it.
 
 ## Completion, failure, re-marks
 
@@ -171,13 +183,14 @@ stateDiagram-v2
     Claimed --> Dirty: success ∧ seq bumped mid-run (re-run)
     Claimed --> Dirty: failure (attempts++, not_before = now + backoff)
     Claimed --> Dirty: lease expired (node died, any node may claim)
-    Claimed --> Dirty: fenced (claim lost or lapsed; run canceled, nothing settled)
+    Claimed --> Dirty: fenced (claim lost or lapsed; run canceled, released as a failure)
     Dirty --> Dirty: re-mark (seq++, coalesced into same row)
 ```
 
 - **Success** → `DELETE WHERE key AND seq = <claimed seq> AND claimed_by = me`.
   If the delete hits 0 rows, the resource was re-marked mid-run (or the claim
-  was lost); the claim is released if still held and the row stays dirty, so the reconciler runs again and observes the newer state.
+  was lost); the claim is released if still held and the row stays dirty,
+  so the reconciler runs again and observes the newer state.
   This is the entire supersede story — no generation-assert pre-checks, no
   successor-cancellation rules.
 - **Success + `RequeueAt`** → the row is kept and `not_before` is **assigned**
@@ -269,8 +282,9 @@ resource forever.
   keys use the per-type limit alone.
 - **Cross-node**: one claim per resource (claim is atomic), and a run is
   canceled before its lapsed claim can be taken, so a reconciler that honors
-  its context never overlaps another node's run of the same resource (see
-  Fencing); total throughput scales with node count.
+  its context does not overlap another node's run of the same resource while
+  the clocks and freezes stay within the lapse's margin (see Fencing); total
+  throughput scales with node count.
 
 ## Options
 

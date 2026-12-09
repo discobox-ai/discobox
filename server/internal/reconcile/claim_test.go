@@ -3,6 +3,7 @@ package reconcile
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -261,14 +262,15 @@ func TestClaimSkipsARowInFlightHere(t *testing.T) {
 // blip costs no run.
 func TestARenewalBlipDoesNotCancelTheRun(t *testing.T) {
 	db := testDB(t)
-	e, err := New(db, Options{SingleNode: true, PollInterval: 20 * time.Millisecond, Lease: 1500 * time.Millisecond, BackoffBase: 50 * time.Millisecond})
+	e, err := New(db, Options{PollInterval: 20 * time.Millisecond, Lease: 1500 * time.Millisecond, BackoffBase: 50 * time.Millisecond})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
 	started := make(chan struct{})
+	var once sync.Once
 	var canceled atomic.Bool
 	if err := e.Register("sandbox", &fakeReconciler{onRun: func(ctx context.Context, _ string) Result {
-		close(started)
+		once.Do(func() { close(started) })
 		select {
 		case <-ctx.Done():
 			canceled.Store(true)
@@ -326,5 +328,59 @@ func TestRenewalLeavesASettlingClaimAlone(t *testing.T) {
 	}
 	if canceled.Load() {
 		t.Fatal("a settling claim was fenced")
+	}
+}
+
+// A single node has no other worker to fence against: a renewal stalled past
+// the hold (a long write holding SQLite's one write connection) waits, and
+// cancels nothing.
+func TestSingleNodeRenewalStalledPastTheHoldCancelsNothing(t *testing.T) {
+	db := testDB(t)
+	e, err := New(db, Options{SingleNode: true, PollInterval: 20 * time.Millisecond, Lease: 600 * time.Millisecond, BackoffBase: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	started := make(chan struct{})
+	var once sync.Once
+	var canceled atomic.Bool
+	if err := e.Register("sandbox", &fakeReconciler{onRun: func(ctx context.Context, _ string) Result {
+		once.Do(func() { close(started) })
+		select {
+		case <-ctx.Done():
+			canceled.Store(true)
+		case <-time.After(1500 * time.Millisecond):
+		}
+		return Result{}
+	}}); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	// Every renewal stalls for longer than the whole lease, as one behind a
+	// long write would.
+	var stalled atomic.Int32
+	var armed atomic.Bool
+	if err := db.Callback().Update().Before("gorm:update").Register("test:stall", func(tx *gorm.DB) {
+		if m, ok := tx.Statement.Dest.(map[string]any); ok && len(m) == 1 && armed.Load() {
+			if _, renewal := m["lease_expires"]; renewal {
+				stalled.Add(1)
+				time.Sleep(time.Second)
+			}
+		}
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Update().Remove("test:stall") })
+
+	start(t, e)
+	if err := e.MarkDirty(context.Background(), "sandbox", "sbx_1"); err != nil {
+		t.Fatalf("mark: %v", err)
+	}
+	<-started
+	armed.Store(true)
+	waitFor(t, "the run to finish", func() bool { return rowCount(t, db) == 0 })
+	if stalled.Load() == 0 {
+		t.Fatal("no renewal stalled")
+	}
+	if canceled.Load() {
+		t.Fatal("a stalled renewal canceled the run on a single node")
 	}
 }
