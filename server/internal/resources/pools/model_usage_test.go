@@ -3,6 +3,7 @@ package pools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -234,5 +235,103 @@ func TestAStoredUsageOfAnOlderShapeStillServes(t *testing.T) {
 	}
 	if _, ok := got.Usage.Get(); ok {
 		t.Fatalf("an unreadable usage document was served")
+	}
+}
+
+// A report that empties a sandbox's only series, with no task, clears the
+// usage it held: the box no longer shows tokens its proxy no longer counts.
+func TestReportedModelUsageClearsWhenItsSeriesEmpties(t *testing.T) {
+	svc, _ := newAgentServiceTestFixture(t)
+	at := time.Now().UTC().Truncate(time.Second)
+	reportUsage(t, svc, "pool-a", at, usageEntry("sandbox-a", "series-1", serverapi.ModelTokenCounts{Model: "m", Requests: 1, InputTokens: 3}))
+	if _, sandbox := sandboxUsage(t, svc, "sandbox-a"); len(sandbox.ModelUsage) == 0 {
+		t.Fatal("no usage after the first report")
+	}
+	reportUsage(t, svc, "pool-a", at.Add(30*time.Second), usageEntry("sandbox-a", "series-1"))
+	if _, sandbox := sandboxUsage(t, svc, "sandbox-a"); len(sandbox.ModelUsage) != 0 {
+		t.Fatalf("usage after its only series emptied = %s, want none", sandbox.ModelUsage)
+	}
+}
+
+// A report that arrives after its sandbox's delete has committed writes
+// nothing: the delete took the usage rows, and none come back under a sandbox
+// that is gone. This is the sequential case; a report racing the delete is
+// store's TestModelUsageReportRacingTheSandboxsDeleteWritesNoRows, on Postgres.
+func TestReportedModelUsageAfterTheSandboxsDeleteWritesNoRows(t *testing.T) {
+	svc, _ := newAgentServiceTestFixture(t)
+	ctx := context.Background()
+	if err := svc.store.DeleteSandbox(ctx, "project-1", "sandbox-a"); err != nil {
+		t.Fatalf("delete sandbox: %v", err)
+	}
+	err := svc.store.RecordSandboxModelUsage(ctx, "project-1", "pool-a", "sandbox-a", store.SandboxModelUsageReport{
+		SeriesID: "series-1", Models: []modelusage.ModelCounts{{Model: "m", Requests: 1}}, ReportedAt: time.Now().UTC(),
+	})
+	if err == nil || !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("record after delete = %v, want ErrNotFound", err)
+	}
+	var left int64
+	if err := svc.store.Transaction(ctx, func(_ *store.Store, tx *gorm.DB) error {
+		return tx.Model(&model.SandboxModelUsage{}).Count(&left).Error
+	}); err != nil || left != 0 {
+		t.Fatalf("model usage rows after a report of a deleted sandbox = %d, %v", left, err)
+	}
+}
+
+// A usage write that fails does not fail the report: that sandbox's
+// resources, and every later sandbox's, are still stored.
+func TestAFailedModelUsageWriteKeepsTheReportsResources(t *testing.T) {
+	svc, _ := newAgentServiceTestFixture(t)
+	ctx := context.Background()
+	if err := svc.store.CreateSandbox(ctx, &model.Sandbox{
+		ID: "sandbox-c", ProjectID: "project-1", PoolID: "pool-a", CreatedByUserID: "user-1", Name: "sandbox-c",
+	}); err != nil {
+		t.Fatalf("create sandbox-c: %v", err)
+	}
+	// Without its table every usage write fails.
+	if err := svc.store.Transaction(ctx, func(_ *store.Store, tx *gorm.DB) error {
+		return tx.Migrator().DropTable(&model.SandboxModelUsage{})
+	}); err != nil {
+		t.Fatalf("drop the usage table: %v", err)
+	}
+	reportUsage(t, svc, "pool-a", time.Now().UTC(),
+		usageEntry("sandbox-a", "series-1", serverapi.ModelTokenCounts{Model: "m", Requests: 1, InputTokens: 3}),
+		serverapi.SandboxResourceConsumption{SandboxId: "sandbox-c"})
+	for _, id := range []string{"sandbox-a", "sandbox-c"} {
+		if _, sandbox := sandboxUsage(t, svc, id); len(sandbox.Resources) == 0 {
+			t.Fatalf("%s resources not stored after a failed usage write", id)
+		}
+	}
+}
+
+// A plan observation dated well ahead of the server's clock is skipped: a
+// pool sends its last observation again on every report, so one kept (or
+// taken as now) would win over every other pool's until its time came.
+func TestAPlanObservedFarInTheFutureIsSkipped(t *testing.T) {
+	svc, _ := newAgentServiceTestFixture(t)
+	ctx := context.Background()
+	if err := svc.store.CreateSecret(ctx, &model.Secret{ID: "secret-1", ProjectID: "project-1", Name: "claude", Type: model.SecretTypeOAuth}); err != nil {
+		t.Fatalf("create secret: %v", err)
+	}
+	record := func(observed time.Time, utilization float64) {
+		t.Helper()
+		if err := svc.store.RecordSecretPlan(ctx, "project-1", modelusage.Plan{SecretID: "secret-1", ObservedAt: observed, Windows: []modelusage.PlanWindow{{Name: "5h", Utilization: utilization}}}); err != nil {
+			t.Fatalf("record plan: %v", err)
+		}
+	}
+	fast := time.Now().UTC().Add(time.Hour)
+	record(fast, 0.9)
+	if plan, err := svc.store.SecretPlan(ctx, "project-1", "secret-1"); err != nil || plan != nil {
+		t.Fatalf("plan = %+v, %v; want the future observation skipped", plan, err)
+	}
+	record(time.Now().UTC(), 0.2)
+	// The fast pool's next report sends the same observation again.
+	record(fast, 0.9)
+	if plan, _ := svc.store.SecretPlan(ctx, "project-1", "secret-1"); plan == nil || plan.Windows[0].Utilization != 0.2 {
+		t.Fatalf("plan = %+v, want the honest observation's 0.2 kept", plan)
+	}
+	// A clock a few seconds ahead is drift, and is kept.
+	record(time.Now().UTC().Add(5*time.Second), 0.3)
+	if plan, _ := svc.store.SecretPlan(ctx, "project-1", "secret-1"); plan == nil || plan.Windows[0].Utilization != 0.3 {
+		t.Fatalf("plan = %+v, want the slightly-ahead observation's 0.3", plan)
 	}
 }

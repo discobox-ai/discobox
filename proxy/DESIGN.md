@@ -492,10 +492,17 @@ flowchart LR
   record whose spool is gone keeps what it had, or becomes `unavailable`.
 - **Plans.** A response's `anthropic-ratelimit-unified-*` headers are kept per
   secret it spent and client (`plan_observations`), newest first, swept with
-  the rows.
+  the rows. A utilization that is no finite, non-negative fraction is no
+  reading and is skipped, and windows that cannot be kept are dropped rather
+  than the response's tokens they share a write with.
 - **Reads.** `GET /usage` on the control API answers a client's series, totals
-  per model, plan windows, and with `task_since` the sums of its records at or
-  after that time and where they begin within retention.
+  per model, plan windows, and with `task_since` the sums of its records from
+  where the task begins within retention: that time, or the retention's edge
+  once it has passed it, so a record the sweep has yet to reach is not counted
+  under a start that leaves it out.
+- **Failures.** A usage read that fails is recorded on a span
+  (`proxy.audit.usage.read`) and the row stays pending for the next pass; a
+  response that cannot be parsed is marked read, `none`, with the reason.
 - **Start and stop.** The extractor passes over the records and trees every
   proxy on the database shares, so it starts behind `RecordingConfig.SweepGate`
   with the sweeper (`StartUsage`), and stops at `Drain` (`StopUsage`).

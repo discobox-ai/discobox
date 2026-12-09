@@ -491,9 +491,13 @@ func (s *Service) ReportPoolResources(ctx context.Context, poolID string, input 
 		// The model tokens are not resources: they are summed over the
 		// sandbox's series into a record of their own, which outlives any
 		// one pool's report (ADR 26-12-01-953 §5).
+		// A usage write that fails (a lock timeout, say) is logged and
+		// skipped like a sandbox that cannot be read: it must not discard
+		// this sandbox's resources, or any later sandbox's in the report.
 		if usage, ok := entry.Models.Get(); ok {
 			if err := s.recordModelUsage(ctx, pool.ProjectID, poolID, sandboxID, usage, reportedAt); err != nil {
-				return err
+				slog.WarnContext(ctx, "pool resource report: storing a sandbox's model usage or plan windows failed; its resources are stored regardless",
+					"poolId", poolID, "sandboxId", sandboxID, "error", err)
 			}
 			entry.Models.Reset()
 		}
@@ -556,12 +560,15 @@ func (s *Service) recordModelUsage(ctx context.Context, projectID, poolID, sandb
 		}
 		return err
 	}
+	var errs []error
 	for _, plan := range plans {
+		// Each secret's windows are their own write: one that fails leaves
+		// the others, and the usage already stored, as they are.
 		if err := s.store.RecordSecretPlan(ctx, projectID, plan); err != nil {
-			return err
+			errs = append(errs, fmt.Errorf("plan windows of secret %s: %w", plan.SecretID, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func modelCounts(models []serverapi.ModelTokenCounts) []modelusage.ModelCounts {
