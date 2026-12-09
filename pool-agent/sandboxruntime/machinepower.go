@@ -677,6 +677,12 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 			return err
 		}
 	}
+	// Its agent answered on an imported tree placed in it, so the machine
+	// holds the box now. Not the start's to fail: the staged copy stays, and
+	// the next start settles it.
+	if err := r.settleImportedTree(sandboxID, inst.ID); err != nil {
+		slog.WarnContext(ctx, "settle a sandbox's imported tree placed in its machine", "sandboxId", sandboxID, "error", err)
+	}
 	if thawed && !moved {
 		// A restarted agent hands over nothing within a boot (its handover
 		// marker is this boot's); the thaw's news does. Detached, and not the

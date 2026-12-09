@@ -86,6 +86,29 @@ the first create.
   move. #1630 did this on purpose: a directory with a space had been placed at
   the working root, and the owner chose to let such sandboxes move.
 
+## A restored tree is never a link where the pool opens it
+
+`readTree` writes through an `os.Root`, but the pool opens a restored tree's
+subtrees, `sources/<slug>` and `origins/<slug>.git` by their host paths
+afterwards: a machine's placement reads `data` and `sources` back as root, a
+container binds them, the Git route serves an origin. So the restore takes
+only a directory there (`openedByPath`). An archive's bare `data -> /` once
+passed it, and the placement would have copied the pool host into the box.
+A new path the pool opens in a tree by name is a directory the restore
+refuses as anything else, never one it trusts.
+
+## A guest's copy owns what it unpacks by root
+
+`machine.Guest.CopyTo` owns everything it unpacks by the guest's
+administrator, whatever ids the tar states, and the fake guest in the tests
+keeps neither, so no unit test sees ownership. `provisioner.Place` gives each
+entry owned by anyone else its uid:gid back, as it gives directories their
+modes back, so every tree goes into a machine through it. A first imported
+tree was placed so that, on a real guest, its box's home and checkout were
+root's and its account could not write them, and every test passed. A tree
+placed for an account is checked on a real guest (disco-vm's docker driver),
+not the fake.
+
 ## Nothing is written into a sandbox after create
 
 The pool's writes into a sandbox's config volume are the bootstrap, before
@@ -622,7 +645,10 @@ Docker then shows.
   move, since the older agent, still on the disk, answers over a lost new
   layer. An agent that names none is taken at its answer only where the
   instance held no other layer. The pool runs nothing in a guest to flush
-  it. A running machine's placement left unrecorded reads as a start that
+  a layer. An imported tree has no agent to name it, and the pool removes
+  its own copy once any agent answers (`settleImportedTree`), so
+  `placeImportedTree` syncs the guest after the copy, before apply can
+  restart it. A running machine's placement left unrecorded reads as a start that
   did not finish (`answersRunning`) and restarts the machine on its next
   request, so leave one unrecorded only where the record could be false —
   a layer the agent does not name, or a read that failed — never as a
@@ -728,7 +754,17 @@ rule set per restart.
   older than this code, so a fix there never reaches the boxes already
   affected. Why: `/opt` left `0700` on a relaunched archil box put every
   platform tool out of the sandbox user's reach until someone chmodded it
-  by hand (#1990).
+  by hand (#1990). The restore reads its directories on its standard input,
+  one run per mode, never as arguments: a placed tree can be a whole imported
+  workspace, whose directories pass the guest's limit on a command's
+  arguments, and the script stays linear in them. The owners it gives back
+  are read the same way, one run per owner, from a file the scan keeps in
+  the spool its caller names on the pool's disk, never `/tmp`, which on a
+  pool machine is memory: in an imported workspace an owner's paths are
+  nearly every file. A tree may state at most `MaxTreeOwners`, since each
+  is a file the one shared pool agent holds open. A caller placing an
+  account's tree names a spool; one that passes none is refused any owner
+  but root, never given `/tmp`.
 - **disco-vm and discobox each have an ADR 26-11-23-458**, about different
   things: disco-vm's lets a create leave its VM running, discobox's
   provisions a machine in place. Cite disco-vm's as "disco-vm ADR

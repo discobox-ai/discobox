@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"slices"
@@ -334,7 +335,7 @@ func TestPlaceRestoresTheModesItsDirectoriesState(t *testing.T) {
 		if err := tw.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if err := Place(ctx, g, "/", &buf); err != nil {
+		if err := Place(ctx, g, "/", &buf, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -395,32 +396,74 @@ func TestPlaceRestoresOnlyTheTreesDirectories(t *testing.T) {
 	_ = tw.Close()
 	size := buf.Len()
 	g := &copyGuest{exitGuest: exitGuest{}}
-	if err := Place(context.Background(), g, "/", &buf); err != nil {
+	if err := Place(context.Background(), g, "/", &buf, t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
-	if len(g.argv) != 1 {
-		t.Fatalf("ran %v, want the restore once", g.argv)
+	// One restore for each mode the tree states, in the order it first
+	// states it, its directories on the restore's standard input.
+	wantModes := []string{"u+rx,g+rx,o+rx", "u+rx,g+rx", "u+rx"}
+	wantPaths := []string{"./etc\x00", "./etc/discobox/tls\x00", "./etc/secret\x00"}
+	if len(g.argv) != len(wantModes) {
+		t.Fatalf("ran %v, want a restore for each of %q", g.argv, wantModes)
 	}
-	want := []string{"u+rx,g+rx,o+rx", "etc", "u+rx,g+rx", "etc/discobox/tls", "u+rx", "etc/secret"}
-	if got := g.argv[0][4:]; !slices.Equal(got, want) {
-		t.Fatalf("restore arguments = %q, want %q", got, want)
+	for i, argv := range g.argv {
+		if want := []string{"/bin/sh", "-c", RestoreDirModes, "sh", wantModes[i]}; !slices.Equal(argv, want) {
+			t.Errorf("restore %d = %q, want %q", i, argv, want)
+		}
+		if got := g.stdin(i); got != wantPaths[i] {
+			t.Errorf("restore %d read %q, want %q", i, got, wantPaths[i])
+		}
 	}
 	if g.copied != size {
 		t.Fatalf("copied %d bytes of %d", g.copied, size)
 	}
 
 	failing := &copyGuest{fail: errors.New("copy cut short")}
-	if err := Place(context.Background(), failing, "/", tree(t, map[string]string{}, "opt/")); err == nil || len(failing.argv) != 0 {
+	if err := Place(context.Background(), failing, "/", tree(t, map[string]string{}, "opt/"), ""); err == nil || len(failing.argv) != 0 {
 		t.Fatalf("a failed copy: %v, ran %v; want its error and no restore", err, failing.argv)
 	}
 }
 
 // copyGuest reads a copy whole, or fails it at once, and runs every command
-// as exitGuest does.
+// as exitGuest does, keeping what each read on its standard input.
 type copyGuest struct {
 	exitGuest
 	copied int
 	fail   error
+	stdins []*stdinProcess
+}
+
+func (g *copyGuest) Exec(ctx context.Context, req machine.ExecRequest) (machine.Process, error) {
+	process, err := g.exitGuest.Exec(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	p := &stdinProcess{Process: process, closed: make(chan struct{})}
+	g.stdins = append(g.stdins, p)
+	return p, nil
+}
+
+// stdin is what the i'th command read on its standard input.
+func (g *copyGuest) stdin(i int) string { return g.stdins[i].stdin.String() }
+
+// stdinProcess keeps what is written to its process's standard input, and
+// ends only once that is closed, as a process reading it to its end does.
+type stdinProcess struct {
+	machine.Process
+	stdin  strings.Builder
+	closed chan struct{}
+}
+
+func (p *stdinProcess) Write(b []byte) (int, error) { return p.stdin.Write(b) }
+
+func (p *stdinProcess) CloseStdin() error {
+	close(p.closed)
+	return nil
+}
+
+func (p *stdinProcess) Wait(stdout, stderr io.Writer) (int, error) {
+	<-p.closed
+	return p.Process.Wait(stdout, stderr)
 }
 
 func (g *copyGuest) CopyTo(_ context.Context, _ string, r io.Reader) error {
@@ -430,4 +473,141 @@ func (g *copyGuest) CopyTo(_ context.Context, _ string, r io.Reader) error {
 	n, err := io.Copy(io.Discard, r)
 	g.copied += int(n)
 	return err
+}
+
+// A tree whose directories, named together, pass the guest's limit on a
+// command's arguments -- an imported workspace's -- is placed and its modes
+// restored: the restore reads them on its standard input. Named as arguments,
+// the restore could not even be run.
+func TestPlaceRestoresATreeOfMoreDirectoriesThanArgumentsHold(t *testing.T) {
+	g := fakeMachine(t)
+	ctx := context.Background()
+	// Linux holds at most 2 MiB of a command's arguments by default; these
+	// names are over 3 MiB.
+	const dirs = 24000
+	segment := strings.Repeat("d", 120)
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	write := func(h *tar.Header) {
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(&tar.Header{Name: "work/", Typeflag: tar.TypeDir, Mode: 0o755})
+	for i := range dirs {
+		write(&tar.Header{Name: fmt.Sprintf("work/%s-%05d/", segment, i), Typeflag: tar.TypeDir, Mode: 0o755})
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := Place(ctx, g, "/", bytes.NewReader(buf.Bytes()), ""); err != nil {
+		t.Fatal(err)
+	}
+	last := fmt.Sprintf("/work/%s-%05d", segment, dirs-1)
+	var stderr bytes.Buffer
+	chmod := []string{"sh", "-c", "chmod 700 ./" + last}
+	if code, err := machine.Run(ctx, g, machine.ExecRequest{Argv: chmod, Dir: "/"}, nil, io.Discard, &stderr); err != nil || code != 0 {
+		t.Fatalf("chmod: %d, %v: %s", code, err, &stderr)
+	}
+	if err := Place(ctx, g, "/", bytes.NewReader(buf.Bytes()), ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, mode := readGuestDirMode(t, g, last); mode&0o777 != 0o755 {
+		t.Fatalf("%s: mode %o, want 0755 restored", last, mode&0o777)
+	}
+}
+
+// The guest's copy owns what it unpacks by root: Place gives each entry
+// owned by anyone else its uid:gid back, one run for each owner in the order
+// the tree first states it, its paths on the run's standard input, before
+// the modes. Root's entries need none.
+func TestPlaceGivesEachEntryItsOwnerBack(t *testing.T) {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for _, h := range []*tar.Header{
+		{Name: "home/", Typeflag: tar.TypeDir, Mode: 0o755},
+		{Name: "home/dev/", Typeflag: tar.TypeDir, Mode: 0o700, Uid: 1000, Gid: 1000},
+		{Name: "home/dev/-notes", Typeflag: tar.TypeReg, Mode: 0o644, Uid: 1000, Gid: 1000},
+		{Name: "home/dev/link", Typeflag: tar.TypeSymlink, Linkname: "/etc", Uid: 1000, Gid: 1000},
+		{Name: "home/dev/shared", Typeflag: tar.TypeReg, Mode: 0o644, Uid: 1000, Gid: 50},
+		{Name: "../escape", Typeflag: tar.TypeReg, Mode: 0o644, Uid: 1000, Gid: 1000},
+	} {
+		if err := tw.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = tw.Close()
+	g := &copyGuest{exitGuest: exitGuest{}}
+	spool := t.TempDir()
+	if err := Place(context.Background(), g, "/", &buf, spool); err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := os.ReadDir(spool); len(left) != 0 {
+		t.Errorf("the spool kept %v, want the owners' paths removed", left)
+	}
+	want := []struct {
+		argv  []string
+		stdin string
+	}{
+		{[]string{"/bin/sh", "-c", RestoreOwners, "sh", "1000:1000"}, "./home/dev\x00./home/dev/-notes\x00./home/dev/link\x00"},
+		{[]string{"/bin/sh", "-c", RestoreOwners, "sh", "1000:50"}, "./home/dev/shared\x00"},
+		{[]string{"/bin/sh", "-c", RestoreDirModes, "sh", "u+rx,g+rx,o+rx"}, "./home\x00"},
+		{[]string{"/bin/sh", "-c", RestoreDirModes, "sh", "u+rx"}, "./home/dev\x00"},
+	}
+	if len(g.argv) != len(want) {
+		t.Fatalf("ran %q, want %d runs", g.argv, len(want))
+	}
+	for i, w := range want {
+		if !slices.Equal(g.argv[i], w.argv) {
+			t.Errorf("run %d = %q, want %q", i, g.argv[i], w.argv)
+		}
+		if got := g.stdin(i); got != w.stdin {
+			t.Errorf("run %d read %q, want %q", i, got, w.stdin)
+		}
+	}
+}
+
+// Each owner is a file the pool agent holds open and a run in the guest, so a
+// tree that states more than MaxTreeOwners is refused, before anything is
+// given an owner, and keeps nothing in the spool.
+func TestPlaceRefusesATreeOfMoreOwnersThanItKeeps(t *testing.T) {
+	for _, owners := range []int{MaxTreeOwners, MaxTreeOwners + 1} {
+		var buf bytes.Buffer
+		tw := tar.NewWriter(&buf)
+		for i := range owners {
+			if err := tw.WriteHeader(&tar.Header{Name: fmt.Sprintf("f%d", i), Typeflag: tar.TypeReg, Mode: 0o644, Uid: 1000 + i, Gid: 1000}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_ = tw.Close()
+		g := &copyGuest{exitGuest: exitGuest{}}
+		spool := t.TempDir()
+		err := Place(context.Background(), g, "/", &buf, spool)
+		if left, _ := os.ReadDir(spool); len(left) != 0 {
+			t.Errorf("%d owners: the spool kept %d files", owners, len(left))
+		}
+		if owners <= MaxTreeOwners {
+			if err != nil || len(g.argv) != owners {
+				t.Errorf("%d owners: %v, ran %d; want each given back", owners, err, len(g.argv))
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "owners other than root") || len(g.argv) != 0 {
+			t.Errorf("%d owners: %v, ran %d; want the tree refused and nothing run", owners, err, len(g.argv))
+		}
+	}
+}
+
+// With no spool, Place keeps no owner's paths anywhere: a tree that states an
+// owner other than root is refused, never spooled to the system's temporary
+// directory, which on a pool machine is memory.
+func TestPlaceWithNoSpoolRefusesATreeOfAnotherOwner(t *testing.T) {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	_ = tw.WriteHeader(&tar.Header{Name: "home/dev/", Typeflag: tar.TypeDir, Mode: 0o755, Uid: 1000, Gid: 1000})
+	_ = tw.Close()
+	g := &copyGuest{exitGuest: exitGuest{}}
+	if err := Place(context.Background(), g, "/", &buf, ""); err == nil || !strings.Contains(err.Error(), "no spool") || len(g.argv) != 0 {
+		t.Fatalf("err = %v, ran %v; want the tree refused and nothing run", err, g.argv)
+	}
 }

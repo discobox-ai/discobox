@@ -424,15 +424,21 @@ func (b *tailBuffer) message() string {
 }
 
 // ImportTree restores a durable tree for a sandbox this pool does not yet hold.
+// It is both runtimes' one restore.
 //
-// It writes the tree and nothing else: no container, no proxy material, no
-// marker. What it leaves behind is exactly the shape an archived sandbox has,
-// which is what lets the ordinary create that follows adopt it (ADR 0123 §3).
+// It writes the tree and nothing else: no container or machine, no proxy
+// material, no marker. On a container pool what it leaves behind is exactly
+// the shape an archived sandbox has, which is what lets the ordinary create
+// that follows adopt it (ADR 0123 §3). On a machine pool `origins` is where
+// the pool serves a machine's origins from already, and `data` and `sources`
+// are staged: they belong inside a machine, which the create makes, and its
+// first placement in an instance copies them in (placeImportedTree, ADR
+// 26-12-08-382 §2).
 //
 // A restore that fails part way removes what it wrote. Half a tree is worse
 // than none: it would be adopted by a create just as readily as a whole one,
 // and the sandbox would come up with a workspace missing files nobody can name.
-func (r *DockerSandboxRuntime) ImportTree(ctx context.Context, sandboxID string, tree io.Reader) (err error) {
+func (r *sandboxCore) ImportTree(ctx context.Context, sandboxID string, tree io.Reader) (err error) {
 	unlock, err := r.lockPower(ctx, sandboxID, "tree import")
 	if err != nil {
 		return err
@@ -508,6 +514,9 @@ func readTree(ctx context.Context, r io.Reader, rootPath string) error {
 		if err != nil {
 			return err
 		}
+		if header.Typeflag != tar.TypeDir && openedByPath(name) {
+			return fmt.Errorf("archive entry %q must be a directory", header.Name)
+		}
 		if err := readTreeEntry(reader, header, root, name); err != nil {
 			return err
 		}
@@ -526,6 +535,19 @@ func readTree(ctx context.Context, r io.Reader, rootPath string) error {
 		}
 	}
 	return nil
+}
+
+// openedByPath reports whether name, a tree entry's clean name, is one the
+// pool opens by its path on the host, outside the os.Root a restore writes
+// through: a subtree itself, a source's checkout a container binds and a
+// machine's placement reads (sources/<slug>), and an origin the Git route
+// serves (origins/<slug>.git). Each must be a directory, never a link the
+// restore wrote: the pool is root on its host, and would follow it out of
+// the tree. Anything below them is read through the sandbox, or archived as
+// what it is, and may be a link.
+func openedByPath(name string) bool {
+	top, rest, _ := strings.Cut(name, "/")
+	return rest == "" || (top != sandboxtree.Data && !strings.Contains(rest, "/"))
 }
 
 func readTreeEntry(reader io.Reader, header *tar.Header, root *os.Root, name string) error {

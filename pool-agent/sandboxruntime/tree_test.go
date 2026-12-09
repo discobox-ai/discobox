@@ -441,6 +441,57 @@ func TestImportTreeRefusesEntriesOutsideTheSubtrees(t *testing.T) {
 	}
 }
 
+// The pool opens a subtree, a source's checkout and an origin by its path on
+// the host, outside the os.Root the restore writes through: a placement reads
+// `data` and `sources/<slug>` back as root, a container binds them, and the
+// Git route serves an origin. So the restore takes only a directory there; a
+// link the archive wrote would be followed out of the tree. Below them a link
+// is the sandbox's own, and is kept.
+func TestImportTreeTakesOnlyADirectoryWhereThePoolOpensAPath(t *testing.T) {
+	requirePOSIXHost(t)
+	for _, name := range []string{"data", "sources", "origins", "sources/repo", "origins/repo.git"} {
+		for _, header := range []*tar.Header{
+			{Name: name, Typeflag: tar.TypeSymlink, Linkname: "/", Mode: 0o777},
+			{Name: name, Typeflag: tar.TypeReg, Mode: 0o644},
+		} {
+			var buf bytes.Buffer
+			writer := tarsums.NewWriter(&buf)
+			if err := writer.WriteHeader(header); err != nil {
+				t.Fatal(err)
+			}
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+			runtime, _ := treeFixture(t)
+			if err := runtime.ImportTree(t.Context(), "sbx-linked", &buf); err == nil {
+				t.Errorf("a %c entry at %q was accepted", header.Typeflag, name)
+			}
+		}
+	}
+
+	var buf bytes.Buffer
+	writer := tarsums.NewWriter(&buf)
+	for _, header := range []*tar.Header{
+		{Name: "data/.bashrc", Typeflag: tar.TypeSymlink, Linkname: "/etc/skel/.bashrc", Mode: 0o777, Uid: os.Getuid(), Gid: os.Getgid()},
+		{Name: "sources/repo/", Typeflag: tar.TypeDir, Mode: 0o755, Uid: os.Getuid(), Gid: os.Getgid()},
+		{Name: "sources/repo/current", Typeflag: tar.TypeSymlink, Linkname: "/", Mode: 0o777, Uid: os.Getuid(), Gid: os.Getgid()},
+	} {
+		if err := writer.WriteHeader(header); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	runtime, _ := treeFixture(t)
+	if err := runtime.ImportTree(t.Context(), "sbx-kept", &buf); err != nil {
+		t.Fatalf("a link below the pool's paths was refused: %v", err)
+	}
+	if target, err := os.Readlink(filepath.Join(runtime.sandboxRoot("sbx-kept"), "data", ".bashrc")); err != nil || target != "/etc/skel/.bashrc" {
+		t.Fatalf("data/.bashrc = %q, %v; want the sandbox's link kept", target, err)
+	}
+}
+
 func TestImportTreeRemovesAPartialRestore(t *testing.T) {
 	requirePOSIXHost(t)
 	// Owned by whoever runs the test, so the restore gets as far as the end of

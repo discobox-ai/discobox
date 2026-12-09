@@ -7,11 +7,13 @@ package provisioner
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -82,7 +84,7 @@ func Provision(ctx context.Context, guest machine.Guest, plan Plan) (Result, err
 	case plan.Command.TTY:
 		return Result{}, errors.New("provision a machine: the command cannot run on a TTY")
 	}
-	if err := Place(ctx, guest, plan.Dir, plan.Tree); err != nil {
+	if err := Place(ctx, guest, plan.Dir, plan.Tree, ""); err != nil {
 		return Result{}, err
 	}
 	return Run(ctx, guest, plan.Command, plan.Stdin)
@@ -103,8 +105,21 @@ func (e *PlaceError) Error() string {
 func (e *PlaceError) Unwrap() error { return e.Err }
 
 // Place copies tree, a tar stream, into the machine at dir with the guest's
-// copy, then gives each directory the tree names that is already in the
-// machine back the read and search bits its entry states.
+// copy, then gives each entry the owner its header states, and each directory
+// the tree names that is already in the machine back the read and search bits
+// its entry states.
+//
+// The guest's copy owns everything it unpacks by root (machine.Guest's
+// CopyTo), whatever ids the tar states, so an entry owned by anyone else is
+// given its uid:gid back (RestoreOwners): a tree placed for an account, such as
+// an imported box's home, is the account's again. A chown clears a file's
+// setuid and setgid bits, which such an entry does not get back. Each owner's
+// paths are kept in a file in spool, a directory on the pool's own disk, as
+// the copy reads them: in a workspace they are nearly every file, and a pool
+// machine's /tmp is memory. A tree that states no owner but root keeps none,
+// and may pass "", which refuses a tree that states another. A tree that states more than MaxTreeOwners is refused: each
+// is a file held open, in the one agent the pool's every sandbox shares, and a
+// run in the guest.
 //
 // A copy is root's tar with --no-overwrite-dir (disco-vm's archil and boxd
 // guests), and GNU tar run by root sets each directory it names that is
@@ -115,51 +130,106 @@ func (e *PlaceError) Unwrap() error { return e.Err }
 // what its maker meant everyone to have, so the next placement puts them back
 // whatever an earlier one left. Nothing is taken away, and a directory whose
 // entry states none for others stays as the machine has it.
-func Place(ctx context.Context, guest machine.Guest, dir string, tree io.Reader) error {
-	scan := scanDirs(tree)
+func Place(ctx context.Context, guest machine.Guest, dir string, tree io.Reader, spool string) error {
+	scan := scanDirs(tree, spool)
+	defer scan.close()
 	err := guest.CopyTo(ctx, dir, scan.tree)
-	dirs := scan.finish()
+	byMode, modes := scan.finish()
 	if err != nil {
 		return &PlaceError{Dir: dir, Err: err}
 	}
-	if len(dirs) == 0 {
-		return nil
+	if scan.spoolErr != nil {
+		return fmt.Errorf("place the tree in %s: keep its owners: %w", dir, scan.spoolErr)
 	}
-	argv := append([]string{"/bin/sh", "-c", RestoreDirModes, "sh"}, dirs...)
-	var stderr tailBuffer
-	code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: argv, Dir: dir}, nil, io.Discard, &stderr)
-	switch {
-	case err != nil:
-		return &PlaceError{Dir: dir, Err: fmt.Errorf("restore the modes of the directories placed: %w", err)}
-	case code != 0:
-		return &PlaceError{Dir: dir, Err: fmt.Errorf("restore the modes of the directories placed: exit %d: %s", code, bytes.TrimSpace(stderr.Bytes()))}
+	// Owners before modes: a chown leaves a directory's mode alone. One run
+	// for each owner, its paths on standard input from the file the scan kept
+	// them in, never in memory: in an imported workspace they are nearly
+	// every file.
+	for _, owner := range scan.owners {
+		paths := scan.byOwner[owner].file
+		if _, err := paths.Seek(0, io.SeekStart); err != nil {
+			return &PlaceError{Dir: dir, Err: fmt.Errorf("give the tree its owners: %w", err)}
+		}
+		argv := []string{"/bin/sh", "-c", RestoreOwners, "sh", owner}
+		var stderr tailBuffer
+		code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: argv, Dir: dir}, paths, io.Discard, &stderr)
+		switch {
+		case err != nil:
+			return &PlaceError{Dir: dir, Err: fmt.Errorf("give the tree its owners: %w", err)}
+		case code != 0:
+			return &PlaceError{Dir: dir, Err: fmt.Errorf("give the tree its owner %s: exit %d: %s", owner, code, bytes.TrimSpace(stderr.Bytes()))}
+		}
+	}
+	// One run for each mode the tree's directories state, their paths on its
+	// standard input: a tree is a workspace as often as an agent layer, and
+	// its directories, as arguments, would pass the guest's limit on them.
+	for _, mode := range modes {
+		argv := []string{"/bin/sh", "-c", RestoreDirModes, "sh", mode}
+		var stderr tailBuffer
+		code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: argv, Dir: dir}, bytes.NewReader(byMode[mode]), io.Discard, &stderr)
+		switch {
+		case err != nil:
+			return &PlaceError{Dir: dir, Err: fmt.Errorf("restore the modes of the directories placed: %w", err)}
+		case code != 0:
+			return &PlaceError{Dir: dir, Err: fmt.Errorf("restore the modes of the directories placed: exit %d: %s", code, bytes.TrimSpace(stderr.Bytes()))}
+		}
 	}
 	return nil
 }
 
-// RestoreDirModes is the script Place runs after a copy, as root. It takes
-// pairs of a chmod mode and a path relative to its directory, and adds the
-// mode to each path that is a directory, never following a link. A path the tree named but the copy did not reach is not
-// there, and is skipped.
-const RestoreDirModes = `while [ $# -ge 2 ]; do
-	if [ -d "./$2" ] && [ ! -h "./$2" ]; then chmod "$1" "./$2" || exit; fi
-	shift 2
-done`
+// RestoreDirModes is the script Place runs after a copy, as root, once for
+// each mode. It takes a chmod mode, and reads from its standard input the
+// paths, relative to its directory and each ending in a NUL, to add it to:
+// to each that is a directory, never following a link. A path the tree named
+// but the copy did not reach is not there, and is skipped. Both xargs run as
+// many paths at once as the guest's limit on arguments allows, and nothing
+// in it takes longer for more paths than their number.
+const RestoreDirModes = `xargs -0 -r sh -c 'for p; do if [ -d "$p" ] && [ ! -h "$p" ]; then printf "%s\\0" "$p"; fi; done' sh |
+	xargs -0 -r chmod "$1" --`
 
-// dirScan reads the directories a tar stream names as it is copied.
+// RestoreOwners is the script Place runs after a copy, as root, once for
+// each owner other than root the tree's entries state. It takes the owner,
+// uid:gid, and reads from its standard input the paths, relative to its
+// directory and each ending in a NUL, to give it to, never following a link.
+const RestoreOwners = `xargs -0 -r chown -h "$1" --`
+
+// MaxTreeOwners is how many owners other than root a placed tree may state.
+// A box's tree states its account's, and a few a tool it ran left.
+const MaxTreeOwners = 64
+
+// ownerPaths is one owner's paths, kept in a file in Place's spool.
+type ownerPaths struct {
+	file *os.File
+	w    *bufio.Writer
+}
+
+// dirScan reads the directories and owners a tar stream names as it is copied.
 type dirScan struct {
 	tree io.Reader
 	w    *io.PipeWriter
 	done chan struct{}
-	// dirs is RestoreDirModes's arguments: a mode and a path for each.
-	dirs []string
+	// byMode is RestoreDirModes's input for each chmod mode: the paths of the
+	// directories whose entries state it, each "./" and its name, ending in a
+	// NUL. modes is those modes, in the order the tree first states each.
+	byMode map[string][]byte
+	modes  []string
+	// byOwner is RestoreOwners's input for each owner other than root, uid:gid,
+	// in the same form, kept in a file on the pool, since an owner's paths can
+	// be a whole workspace's; owners is those owners, in the order the tree
+	// first states each. spoolErr is why a path could not be kept, which
+	// fails the placement.
+	spool    string
+	byOwner  map[string]*ownerPaths
+	owners   []string
+	spoolErr error
 }
 
 // scanDirs passes tree through, reading its headers beside the copy: a tree
-// can be large (an agent layer), so it is never held whole.
-func scanDirs(tree io.Reader) *dirScan {
+// can be large (an agent layer, an imported workspace), so it is never held
+// whole.
+func scanDirs(tree io.Reader, spool string) *dirScan {
 	r, w := io.Pipe()
-	s := &dirScan{tree: io.TeeReader(tree, w), w: w, done: make(chan struct{})}
+	s := &dirScan{tree: io.TeeReader(tree, w), w: w, done: make(chan struct{}), byMode: map[string][]byte{}, spool: spool, byOwner: map[string]*ownerPaths{}}
 	go func() {
 		defer close(s.done)
 		tr := tar.NewReader(r)
@@ -168,15 +238,25 @@ func scanDirs(tree io.Reader) *dirScan {
 			if err != nil {
 				break
 			}
+			name := path.Clean(header.Name)
+			if name == "." || path.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../") {
+				continue
+			}
+			if (header.Uid != 0 || header.Gid != 0) && s.spoolErr == nil {
+				s.spoolErr = s.keepOwner(fmt.Sprintf("%d:%d", header.Uid, header.Gid), name)
+			}
 			if header.Typeflag != tar.TypeDir {
 				continue
 			}
-			name := path.Clean(header.Name)
 			mode := readSearchBits(header.Mode)
-			if mode == "" || name == "." || path.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../") {
+			if mode == "" {
 				continue
 			}
-			s.dirs = append(s.dirs, mode, name)
+			if _, ok := s.byMode[mode]; !ok {
+				s.modes = append(s.modes, mode)
+			}
+			// "./" so a name that begins with a dash is never an option.
+			s.byMode[mode] = append(append(s.byMode[mode], "./"+name...), 0)
 		}
 		// What the copy reads past the tar's end, or after a header the
 		// reader refused, is drained, so the copy never waits on the scan.
@@ -185,11 +265,50 @@ func scanDirs(tree io.Reader) *dirScan {
 	return s
 }
 
-// finish ends the scan once the copy is done, and returns what it read.
-func (s *dirScan) finish() []string {
+// keepOwner adds name to owner's paths.
+func (s *dirScan) keepOwner(owner, name string) error {
+	paths, ok := s.byOwner[owner]
+	if !ok {
+		if s.spool == "" {
+			// Never the system's temporary directory, which on a pool
+			// machine is memory.
+			return fmt.Errorf("the tree states an owner other than root, %s, and was given no spool to keep its paths in", owner)
+		}
+		if len(s.owners) == MaxTreeOwners {
+			return fmt.Errorf("the tree states more than %d owners other than root", MaxTreeOwners)
+		}
+		file, err := os.CreateTemp(s.spool, ".place-owner-*")
+		if err != nil {
+			return err
+		}
+		paths = &ownerPaths{file: file, w: bufio.NewWriter(file)}
+		s.byOwner[owner] = paths
+		s.owners = append(s.owners, owner)
+	}
+	// "./" so a name that begins with a dash is never an option.
+	_, err := paths.w.WriteString("./" + name + "\x00")
+	return err
+}
+
+// close removes the files the scan kept owners' paths in.
+func (s *dirScan) close() {
+	for _, paths := range s.byOwner {
+		_ = paths.file.Close()
+		_ = os.Remove(paths.file.Name())
+	}
+}
+
+// finish ends the scan once the copy is done, and returns what it read,
+// with each owner's paths flushed to its file.
+func (s *dirScan) finish() (map[string][]byte, []string) {
 	_ = s.w.Close()
 	<-s.done
-	return s.dirs
+	for _, owner := range s.owners {
+		if err := s.byOwner[owner].w.Flush(); err != nil && s.spoolErr == nil {
+			s.spoolErr = err
+		}
+	}
+	return s.byMode, s.modes
 }
 
 // readSearchBits is the chmod mode that adds mode's read and search bits,

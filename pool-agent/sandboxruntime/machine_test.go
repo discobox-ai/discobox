@@ -1875,6 +1875,9 @@ type agentDriver struct {
 	// it is forced off, and loses what forcedOff undoes in its guest: what
 	// was copied in and never reached its disk.
 	forcedOff func(ctx context.Context, guest machine.Machine) error
+	// applying, when set, is called with the machine as each apply begins,
+	// before the wiring it stands for: what it reads is what apply found.
+	applying func(guest machine.Machine)
 }
 
 // Create asked to start (spec.Start) makes the machine and starts it as this
@@ -2097,6 +2100,15 @@ func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machi
 		m.driver.agents.stop(m.inst.Name)
 		return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"true"}})
 	}
+	if len(req.Argv) == 5 && req.Argv[2] == provisioner.RestoreOwners {
+		// The guest's chown, as root: the test's own ids are the host's to
+		// give back, so the host runs it, and the owner is recorded.
+		m.driver.record(m.inst.Name, "own "+req.Argv[4])
+	}
+	if slices.Equal(req.Argv, guestSync) {
+		m.driver.record(m.inst.Name, "sync")
+		return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"true"}})
+	}
 	if slices.Equal(req.Argv, mountsInPlaceCommand) {
 		if m.driver.cannotMountInPlace {
 			return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"sh", "-c", "exit 2"}})
@@ -2105,6 +2117,9 @@ func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machi
 	}
 	// Apply on a placement that moved restarts the agent onto it: the fake
 	// agent started below replaces the one running.
+	if m.driver.applying != nil && (slices.Equal(req.Argv, applyCommand) || slices.Equal(req.Argv, applyInPlaceCommand)) {
+		m.driver.applying(m.Machine)
+	}
 	switch {
 	case slices.Equal(req.Argv, applyCommand):
 		m.driver.setPathStopped(m.inst.Name, false)

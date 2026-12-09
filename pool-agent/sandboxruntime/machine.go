@@ -300,6 +300,13 @@ type machineRecord struct {
 	Frozen bool `json:"frozen,omitempty"`
 	// GuestRepairNeeded records a classified init failure until archive or repair.
 	GuestRepairNeeded bool `json:"guestRepairNeeded,omitempty"`
+	// TreePlaced is the instance an imported tree's staged `data` and
+	// `sources` were placed in (placeImportedTree), written once that
+	// instance's agent has answered on them, and only then are they removed
+	// from the pool (settleImportedTree). Until then every first placement
+	// in an instance places them, so a create that fails, or a machine made
+	// again, before it is written still gets them (ADR 26-12-08-382 §2).
+	TreePlaced string `json:"treePlaced,omitempty"`
 }
 
 // snapshotProvenName marks, in a sandbox's tree, that the agent of its
@@ -1697,7 +1704,16 @@ func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string,
 			return false, nil, fmt.Errorf("stop the agent on sandbox %s's machine before placing: %w", sandboxID, err)
 		}
 	}
-	if err := provisioner.Place(ctx, guest, "/", bootstrapTree(bootstrap, keypair)); err != nil {
+	// An imported tree goes in at the first placement in an instance, with
+	// its agent stopped and before apply wires the data root it lands on
+	// (ADR 26-12-08-382 §2). The placement after a restart is no first: the
+	// one before the restart placed it.
+	if !had && !restarted {
+		if err := r.placeImportedTree(ctx, sandboxID, inst, guest, record); err != nil {
+			return false, nil, err
+		}
+	}
+	if err := provisioner.Place(ctx, guest, "/", bootstrapTree(bootstrap, keypair), ""); err != nil {
 		return false, nil, fmt.Errorf("place sandbox %s's bootstrap: %w", sandboxID, err)
 	}
 	if err := r.recordSandboxConfig(sandboxID, version); err != nil {
@@ -1713,7 +1729,7 @@ func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string,
 	var result provisioner.Result
 	switch {
 	case moved || restarted:
-		if err := provisioner.Place(ctx, guest, "/", reader); err != nil {
+		if err := provisioner.Place(ctx, guest, "/", reader, ""); err != nil {
 			return false, nil, fmt.Errorf("place sandbox %s's agent: %w", sandboxID, err)
 		}
 		if restarted {
@@ -2326,14 +2342,11 @@ func (r *MachineSandboxRuntime) destroyMachine(ctx context.Context, name string)
 }
 
 // ExportTree is refused: a machine's tree is its disk, which this pool does
-// not read out.
+// not read out (deferred, ADR 26-12-08-382 §7). Its import is sandboxCore's,
+// shared with a container pool: a container's tree, staged until the create
+// places it (placeImportedTree).
 func (r *MachineSandboxRuntime) ExportTree(context.Context, string, assetcache.Delivery) (io.ReadCloser, error) {
 	return nil, fmt.Errorf("%w: a machine sandbox's tree is its machine's disk, which a machine pool does not export yet", ErrUnsupported)
-}
-
-// ImportTree is refused, as its export is.
-func (r *MachineSandboxRuntime) ImportTree(context.Context, string, io.Reader) error {
-	return fmt.Errorf("%w: a machine pool does not import a sandbox's tree yet", ErrUnsupported)
 }
 
 // SyncKnownPools reaps nothing: a machine pool shares no host with another
