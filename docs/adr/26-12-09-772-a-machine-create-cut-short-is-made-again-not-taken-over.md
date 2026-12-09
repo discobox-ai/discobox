@@ -7,7 +7,7 @@
   §3's "a lost create is found by name": a machine found by name is taken
   over only when no create of it is marked begun; the rest of both stands)
 - **Date**: 2026-12-09
-  Accepted with #PR.
+  Accepted with #2294.
 - **Issue**: [#2285](https://github.com/discobox-ai/discobox/issues/2285); found while working on [#2184](https://github.com/discobox-ai/discobox/issues/2184)
 
 ## Context
