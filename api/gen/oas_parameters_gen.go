@@ -22054,9 +22054,10 @@ type StreamSandboxProvisionLogsParams struct {
 	// Sandbox resource ID.
 	SandboxId string
 	// An item to read, the name of a feature the sandbox provisions. Repeat it to read several. None
-	// reads every item.
+	// reads every item, and when following, each item the sandbox comes to provision.
 	Item []string `json:",omitempty"`
-	// How many lines to send from the end of what is selected, before following. 0 sends every line kept.
+	// How many lines to send from the end of what is selected, before following, at most 10000. 0 sends
+	// every line kept.
 	Tail OptInt `json:",omitempty,omitzero"`
 	// Only the lines of this provisioning run. Without it, every run the sandbox kept.
 	Run OptInt `json:",omitempty,omitzero"`
@@ -22296,8 +22297,8 @@ func decodeStreamSandboxProvisionLogsParams(args [2]string, argsEscaped bool, r 
 						if err := (validate.Int{
 							MinSet:        true,
 							Min:           0,
-							MaxSet:        false,
-							Max:           0,
+							MaxSet:        true,
+							Max:           10000,
 							MinExclusive:  false,
 							MaxExclusive:  false,
 							MultipleOfSet: false,

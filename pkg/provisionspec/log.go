@@ -28,6 +28,11 @@ type LogRecord struct {
 	Text   string    `json:"text"`
 }
 
+// MaxLogTail is the most lines the provisioning log stream sends before
+// following: a tail is held in the agent's memory until it is sent. Every
+// line, tail 0, is streamed instead.
+const MaxLogTail = 10000
+
 // The events of the provisioning log stream (ADR 26-11-25-752 §4): the
 // document's status, first and on each change, and the log's lines.
 const (
