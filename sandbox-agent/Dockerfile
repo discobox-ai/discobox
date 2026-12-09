@@ -269,6 +269,7 @@ COPY pkg/sse ./pkg/sse
 COPY pkg/tarlinks ./pkg/tarlinks
 COPY pkg/tarsums ./pkg/tarsums
 COPY pkg/teardown ./pkg/teardown
+COPY pkg/migratedatabase ./pkg/migratedatabase
 COPY pkg/tools ./pkg/tools
 COPY pkg/version ./pkg/version
 COPY pkg/wsrecord ./pkg/wsrecord

@@ -3577,6 +3577,63 @@ discobox admin server manifest [flags]
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
+## discobox admin server migrate-database
+
+~~~~text
+Copy the local server's SQLite database into an empty PostgreSQL database,
+once, so the server can run on PostgreSQL with everything it had.
+
+Stop the server first ("discobox admin server shutdown --wait"): the command
+refuses while one runs on the data directory, and no server starts while it
+copies. It reads the server's configuration as the server does (--config-file
+or DISCOBOX_CONFIG_FILE), and runs the server this build resolves.
+
+The SQLite file is never written. A snapshot of it is brought to this
+release's schema by the server's own migrations, so a database any release
+wrote can be moved. Then, in one PostgreSQL transaction, the schema is made,
+every table is copied in foreign-key order with its rows as stored (IDs,
+timestamps to the microsecond, event sequences, and sealed values byte for
+byte), each table's row count is compared, and every sealed value is opened
+with the configured encryption provider. Nothing is committed unless all of
+that succeeds, so a failure leaves the target as it was.
+
+A target that holds any table is refused; --replace drops every table in its
+schema first.
+
+At the end the command prints each table's row count in both databases and
+the databaseDsn and databaseDriver settings to switch the server to
+PostgreSQL. Keep the encryption settings as they are. The SQLite file stays
+where it is as the way back: remove the two settings to run on it again,
+without what was written to PostgreSQL since.
+
+The DSN's password may be left out of --to and given as PGPASSWORD instead,
+which other users of the machine cannot read from the process list.
+~~~~
+
+```text
+discobox admin server migrate-database --to postgres://... [flags]
+```
+
+Examples:
+
+```text
+  discobox admin server shutdown --wait
+  PGPASSWORD=... discobox admin server migrate-database --to 'postgres://discobox@db.internal:5432/discobox?sslmode=require'
+```
+
+| Flag | Type | Default | Description |
+| --- | --- | --- | --- |
+| --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
+| --config-file | string |  | Configuration file the server reads; empty reads none (also DISCOBOX_CONFIG_FILE) |
+| --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
+| --help, -h | bool | false | help for migrate-database Value when passed without an argument: true. |
+| --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
+| --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
+| --replace | bool | false | Drop every table the target's schema holds before copying Value when passed without an argument: true. |
+| --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
+| --to | string |  | The PostgreSQL database to copy into, as a postgres:// DSN |
+| --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+
 ## discobox admin server shutdown
 
 ~~~~text

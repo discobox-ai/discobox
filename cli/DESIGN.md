@@ -843,6 +843,13 @@ The CLI does not contain the control plane. `discobox admin server` resolves a
 its exit status; the autolaunch starts the same binary in the background
 (ADR 0099). The CLI never re-invokes itself to get a server.
 
+`discobox admin server migrate-database` resolves the same binary and runs
+its offline `migrate-database` subcommand in the foreground, the target DSN
+in the environment rather than the child's arguments. It asks the binary's
+`--version --capabilities` first, as uninstall does for teardown, because a
+server from before the subcommand would start serving instead
+([server design](../server/DESIGN.md#offline-database-migration)).
+
 Resolution (`serverResolver`, `server_resolve.go`) is, in order:
 
 1. `--binary` or `DISCOBOX_SERVER_BINARY`, made absolute and used as it is —

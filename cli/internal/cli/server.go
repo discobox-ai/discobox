@@ -84,6 +84,7 @@ the file belongs, listing every setting.`,
 	cmd.AddCommand(a.newServerStageCommand())
 	cmd.AddCommand(a.newServerManifestCommand())
 	cmd.AddCommand(a.newServerShutdownCommand())
+	cmd.AddCommand(a.newServerMigrateDatabaseCommand())
 	cmd.AddCommand(a.newServerLogsCommand())
 	cmd.AddCommand(a.newStatusCommand())
 	a.addPlatformServerCommands(cmd)
@@ -96,16 +97,16 @@ the file belongs, listing every setting.`,
 const serverStopGrace = 30 * time.Second
 
 // runServerProcess runs the server in the foreground, as the thing this command
-// stands in for, with env added to this process's environment.
+// stands in for, with args and with env added to this process's environment.
 //
 // No signal handling for the terminal's own interrupt: the child is in this
 // process's group, so Ctrl-C reaches it directly, and forwarding one would
 // deliver it twice. Nothing else ends it from here: no caller cancels a CLI
 // command's context, so the kill CommandContext would make on one never
 // happens.
-func runServerProcess(cmd *cobra.Command, path string, env []string) error {
+func runServerProcess(cmd *cobra.Command, path string, env []string, args ...string) error {
 	//nolint:gosec // The path is the resolved server binary; see serverResolver.
-	server := exec.CommandContext(cmd.Context(), path)
+	server := exec.CommandContext(cmd.Context(), path, args...)
 	server.Stdin = cmd.InOrStdin()
 	server.Stdout = cmd.OutOrStdout()
 	server.Stderr = cmd.ErrOrStderr()
