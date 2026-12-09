@@ -9,8 +9,8 @@
 //     its own under -dir, and listens only on a socket there.
 //   - The manager listens on the local socket the CLI dials (the one `task
 //     dev` serves), and hands each connection to a server whose /healthz says
-//     ready. Every server advertises that socket, so a Docker pool any of them
-//     makes reaches the control plane through it, whichever server is up.
+//     ready. A Docker pool reaches the control plane over the channel the
+//     holder of its lease dials, whichever server is up.
 //   - A server that is being restarted is taken out of rotation first;
 //     connections it already holds end with it, as they do with any server
 //     restart. The next one restarts only once it answers ready again.
@@ -87,19 +87,25 @@ func main() {
 	flag.StringVar(&opts.dir, "dir", ".tmp/dev-ha", "where each server's directories are kept")
 	flag.StringVar(&opts.binary, "binary", "build/discobox-server", "the server binary the build writes")
 	flag.StringVar(&opts.wrapper, "wrapper", "build/discobox-dev-server", "the run step that keeps each server's output in its log")
-	flag.StringVar(&opts.front, "front", endpoint.DefaultEndpoint(), "the endpoint clients and pools reach the servers at")
+	flag.StringVar(&opts.front, "front", endpoint.DefaultEndpoint(), "the endpoint clients reach the servers at")
 	flag.IntVar(&opts.postgresPort, "postgres-port", 15432, "the loopback port PostgreSQL is published on")
 	flag.StringVar(&opts.container, "postgres-container", "discobox-dev-ha-postgres", "the PostgreSQL container's name")
 	flag.StringVar(&opts.image, "postgres-image", "postgres:17-alpine", "the PostgreSQL image")
 	flag.Parse()
-	if runtime.GOOS == "windows" {
-		log.Fatal("discobox-dev-ha: dev:ha runs on Linux and macOS; on Windows use `go tool task dev`")
+	// The servers share a Docker default pool. A Mac's default is a vz VM, and
+	// Windows's a WSL one, whose machines belong to the one server that made
+	// them: outside what several servers support (#2237).
+	if runtime.GOOS != "linux" {
+		log.Fatal("discobox-dev-ha: dev:ha runs on Linux, where the servers can share a Docker default pool; use `go tool task dev`")
 	}
 	if opts.servers < 2 || opts.servers > 3 {
 		log.Fatalf("discobox-dev-ha: -servers is %d; run 2 or 3", opts.servers)
 	}
 	log.SetFlags(log.Ltime)
 	log.SetPrefix("[dev:ha] ")
+	if _, err := os.Stat("/dev/kvm"); err == nil {
+		log.Print("this host has /dev/kvm, so the first server may install a libkrun default pool: its VMs belong to that server and stop with it on each restart (#2237). Make a Docker pool the default to keep boxes up through a rolling restart.")
+	}
 	if err := run(opts); err != nil {
 		log.Fatal(err)
 	}
@@ -128,7 +134,7 @@ func run(opts options) error {
 		return err
 	}
 
-	m := &manager{opts: opts, dsn: dsn, frontURL: opts.front}
+	m := &manager{opts: opts, dsn: dsn}
 	for i := range opts.servers {
 		m.servers = append(m.servers, newServer(i+1, filepath.Join(dir, fmt.Sprintf("server-%d", i+1))))
 	}
@@ -252,7 +258,8 @@ func dockerInspect(ctx context.Context, kind, name, format string) (string, bool
 	if err == nil {
 		return strings.TrimSpace(string(out)), true, nil
 	}
-	if strings.Contains(stderr.String(), "No such") {
+	// "No such container", "no such volume": Docker words the two apart.
+	if strings.Contains(strings.ToLower(stderr.String()), "no such") {
 		return "", false, nil
 	}
 	return "", false, fmt.Errorf("docker %s inspect %s: %w: %s", kind, name, err, strings.TrimSpace(stderr.String()))
@@ -348,11 +355,10 @@ func listenFront(ctx context.Context, path string) (net.Listener, error) {
 }
 
 type manager struct {
-	opts     options
-	dsn      string
-	frontURL string
-	servers  []*server
-	next     atomic.Uint64
+	opts    options
+	dsn     string
+	servers []*server
+	next    atomic.Uint64
 }
 
 // server is one discobox-server the manager runs.
@@ -404,7 +410,6 @@ func (m *manager) start(ctx context.Context, s *server) error {
 		"DISCOBOX_STATE_DIR="+filepath.Join(s.dir, "state"),
 		"DISCOBOX_ASSET_DIR="+filepath.Join(s.dir, "assets"),
 		"DISCOBOX_SERVER_LISTEN=unix://"+s.socket,
-		"DISCOBOX_SERVER_ADVERTISE="+m.frontURL,
 		"DISCOBOX_PPROF_LISTEN=off",
 	)
 	prefix := "[" + s.name() + "] "

@@ -737,9 +737,9 @@ tasks:
 
   dev:ha:
     desc: "Run 2-3 servers on one PostgreSQL behind the local socket, restarting them one at a time on a rebuild (`-- -servers 3`)"
-    # A unix socket in front, a process group per server, and PostgreSQL in
-    # Docker: Linux and macOS.
-    platforms: [linux, darwin]
+    # A unix socket in front, a process group per server, PostgreSQL in
+    # Docker, and a Docker default pool the servers share: Linux.
+    platforms: [linux]
     deps:
       - dev:ha:servers
       - dev:docker-image-watch

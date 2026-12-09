@@ -65,7 +65,7 @@ func get(t *testing.T, client *http.Client) string {
 // taken out of rotation for a restart gets none.
 func TestTheFrontReachesOnlyReadyServers(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("dev:ha runs on Linux and macOS")
+		t.Skip("unix sockets and process groups")
 	}
 	a, b := backend(t, 1, "a"), backend(t, 2, "b")
 	m := &manager{servers: []*server{a, b}}
@@ -123,7 +123,7 @@ func TestTheFrontReachesOnlyReadyServers(t *testing.T) {
 
 func TestListenFrontRefusesASocketAServerAnswersOn(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("dev:ha runs on Linux and macOS")
+		t.Skip("unix sockets and process groups")
 	}
 	s := backend(t, 1, "a")
 	if _, err := listenFront(context.Background(), s.socket); err == nil {
