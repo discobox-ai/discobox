@@ -267,14 +267,14 @@ func (r *sandboxCore) newSnapshotPlan(base string, req *workerapimodel.PoolSandb
 func (r *sandboxCore) requestSnapshot(plan snapshotPlan, build func(context.Context, snapshotPlan, *snapshotBuild) error) {
 	key := plan.Key()
 	active := newSnapshotBuild(plan.name())
-	r.requestImageBuild(key, active, func() bool {
+	r.requestImageBuild("snapshot", key, active, func() bool {
 		return r.snapshotFailedRecently(key, time.Now())
 	}, func(ctx context.Context) error {
 		err := build(ctx, plan, active)
 		// The failure is recorded before the build stops being one, so a
 		// create in between neither builds it again nor finds it failed.
 		r.snapshots.mu.Lock()
-		progress, started := active.progress, active.started
+		progress := active.progress
 		r.snapshots.mu.Unlock()
 		switch {
 		case errors.Is(ctx.Err(), context.Canceled), errors.Is(err, errSnapshotHeld), errors.Is(err, errSnapshotOpened):
@@ -289,7 +289,6 @@ func (r *sandboxCore) requestSnapshot(plan snapshotPlan, build func(context.Cont
 				slog.Warn("record a failed snapshot build", "snapshot", key, "error", recordErr)
 			}
 		default:
-			slog.Info("built a snapshot", "snapshot", key, "took", time.Since(started).Round(time.Second))
 			if err := r.forgetSnapshotFailure(key); err != nil {
 				slog.Warn("forget a snapshot build's failure", "snapshot", key, "error", err)
 			}
@@ -301,8 +300,11 @@ func (r *sandboxCore) requestSnapshot(plan snapshotPlan, build func(context.Cont
 // requestImageBuild admits a plan or warm build, active, to the pool's
 // common imaging queue, unless one of key is being built, a clear is under
 // way, or backedOff reports its last failure too recent. build records its
-// own outcome, before the build stops being one.
-func (r *sandboxCore) requestImageBuild(key string, active *snapshotBuild, backedOff func() bool, build func(context.Context) error) {
+// own outcome, before the build stops being one, and logs its own failure:
+// an error it returns may be a build ended by a clear, a create or a moved
+// tip, none of them a failure. kind names the image ("snapshot", "warm
+// image") in the start and success logs.
+func (r *sandboxCore) requestImageBuild(kind, key string, active *snapshotBuild, backedOff func() bool, build func(context.Context) error) {
 	b := &r.snapshots
 	b.mu.Lock()
 	if b.active == nil {
@@ -325,16 +327,20 @@ func (r *sandboxCore) requestImageBuild(key string, active *snapshotBuild, backe
 		defer active.end()
 		b.one.Lock()
 		defer b.one.Unlock()
+		started := time.Now()
 		b.mu.Lock()
-		active.started = time.Now().UTC()
+		active.started = started.UTC()
 		b.mu.Unlock()
-		slog.Info("building a snapshot", "snapshot", key, "warmCommit", active.warmCommit)
+		slog.Info("building a "+kind, "key", key)
 		buildCtx, stop := context.WithTimeout(ctx, snapshotRunTimeout)
 		defer stop()
-		_ = build(buildCtx)
+		err := build(buildCtx)
 		b.mu.Lock()
 		delete(b.active, key)
 		b.mu.Unlock()
+		if err == nil {
+			slog.Info("built a "+kind, "key", key, "took", time.Since(started).Round(time.Second))
+		}
 	}()
 }
 

@@ -276,7 +276,7 @@ func (r *MachineSandboxRuntime) requestWarm(plan warmPlan, commit string) {
 	key := plan.key()
 	active := newSnapshotBuild(plan.Snapshot.name())
 	active.warmCommit = commit
-	r.requestImageBuild(key, active, func() bool {
+	r.requestImageBuild("warm image", key, active, func() bool {
 		failure, _ := readWarmJSON[warmFailure](r.warmPath(warmFailures, key))
 		return failure.Commit == commit && time.Now().Before(failure.RetryAfter)
 	}, func(ctx context.Context) error {
@@ -287,7 +287,7 @@ func (r *MachineSandboxRuntime) requestWarm(plan warmPlan, commit string) {
 		case errors.Is(ctx.Err(), context.Canceled), errors.Is(err, gitcache.ErrWarmTipMoved), errors.Is(err, errNoWarmBase), errors.Is(err, errSnapshotOpened):
 			slog.Info("a warm build ended with no image; the next create asks again", "key", key, "commit", commit, "reason", err)
 		default:
-			slog.Warn("build a warm image", "key", key, "commit", commit, "error", err)
+			slog.Warn("build a warm image; its boxes start from the plan snapshot", "key", key, "commit", commit, "error", err, "retryAfter", snapshotRetryAfter)
 			r.recordWarmFailure(key, commit, err)
 		}
 		return err
