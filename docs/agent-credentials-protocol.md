@@ -587,7 +587,15 @@ whose agent has not declared the new method matching it sends them with POST
 taken out of every route that names its methods. A running older proxy can
 authorize cached credentials locally until that delivery reaches it.
 
-Roll back using the migrated database and pool snapshots. Keep the updated
-control plane when rolling back a pool, so it sends only constraints that the
-older matcher can enforce. Keep credential delivery stopped if restoring a
-pre-migration backup until its policies have been converted again.
+A pool rolls back onto the migrated database and its own snapshot. Keep the
+updated control plane when rolling back a pool, so it sends only constraints
+that the older matcher can enforce; it sends the rolled-back agent its grants
+again once the agent reports its older declarations. Rolling the control plane
+itself back onto the migrated database is not supported: an older control plane
+sends a converted refusal as a route naming no host, which the pool agent's API
+of every release refuses (a route there names at least one host), so the whole
+delivery to each box holding one fails and its credentials stop updating:
+revocations and rotations of its other bindings never arrive. To go back to an older
+control plane, stop credential delivery and restore the pre-migration backup.
+Keep credential delivery stopped if restoring a pre-migration backup until its
+policies have been converted again.
