@@ -128,6 +128,15 @@
   makes shifts every queue by one. Why: at vm 4035d8f `Engine.State` moved
   from `Attach` to the new `Driver.State`, and two tests failed until
   `State` was wrapped too.
+- When the disco-vm pin moves, check what each linked driver's
+  `machine.Process.Close` error means, until disco-vm defines it (the
+  issue to file on #2068: https://github.com/discobox-ai/discobox/issues/2068#issuecomment-7540032867).
+  At `cbde564` archil's is the kill API's answer, while boxd's and the guest
+  agent's close the client's stream and say nothing of the guest. The
+  console never reports a command as ended (128+n) on the strength of a kill
+  that failed, and once disco-vm defines the contract this check goes.
+  Why: otherwise a root command left running on the pool host is reported as
+  stopped.
 - Map a disco-vm sentinel in `unreachable` only when a call that goes
   through `notReachable` can return it. `machine.ErrUnreachable` is a guest
   operation's, which `engine.Start` retries itself and this package keeps

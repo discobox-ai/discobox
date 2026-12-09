@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -200,6 +201,65 @@ func TestPoolConsoleCommand(t *testing.T) {
 	}
 	if code, err := console.Wait(ctx); err != nil || code != 37 {
 		t.Fatalf("Wait=%d %v", code, err)
+	}
+}
+
+// killableProcess is a machine.Process whose Close is a kill that answers
+// killErr, and that, as archil's client does, ends the process's stream
+// whether the kill worked or not.
+type killableProcess struct {
+	ended   chan struct{}
+	once    sync.Once
+	killErr error
+	// exited is a command that ended on its own just as the kill went out:
+	// Wait reads its exit 0.
+	exited bool
+}
+
+func (p *killableProcess) Write(b []byte) (int, error) { return len(b), nil }
+func (p *killableProcess) CloseStdin() error           { return nil }
+func (p *killableProcess) Wait(io.Writer, io.Writer) (int, error) {
+	<-p.ended
+	if p.exited {
+		return 0, nil
+	}
+	return -1, errors.New("the process's connection closed")
+}
+func (p *killableProcess) Close() error {
+	p.once.Do(func() { close(p.ended) })
+	return p.killErr
+}
+
+// A signal reports the command killed only when the kill worked. One that
+// failed may have left a root command running on the pool host, and says so
+// rather than reporting 130; but a command that exited on its own as the kill
+// went out keeps its own exit, whatever the kill answered.
+func TestGuestProcessSignalReportsAFailedKill(t *testing.T) {
+	failed := errors.New("archil: kill timed out")
+	for name, tc := range map[string]struct {
+		killErr  error
+		exited   bool
+		wantCode int
+		wantErr  error
+	}{
+		"killed":                  {wantCode: 130},
+		"kill failed":             {killErr: failed, wantCode: -1, wantErr: failed},
+		"exited as kill went out": {killErr: failed, exited: true, wantCode: 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newGuestProcess(&killableProcess{ended: make(chan struct{}), killErr: tc.killErr, exited: tc.exited}, true)
+			defer p.Close()
+			if err := p.Signal(t.Context(), "INT"); !errors.Is(err, tc.killErr) {
+				t.Fatalf("Signal() = %v, want %v", err, tc.killErr)
+			}
+			code, err := p.Wait(t.Context())
+			if code != tc.wantCode || !errors.Is(err, tc.wantErr) || (tc.wantErr == nil) != (err == nil) {
+				t.Fatalf("Wait() = %d, %v, want %d, %v", code, err, tc.wantCode, tc.wantErr)
+			}
+			if err != nil && !strings.Contains(err.Error(), "may still be running") {
+				t.Fatalf("Wait() error %q does not say the command may still be running", err)
+			}
+		})
 	}
 }
 

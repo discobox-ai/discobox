@@ -1184,6 +1184,11 @@ type guestProcess struct {
 	closeOne sync.Once
 	// ended is the signal number Signal ended the process with, or zero.
 	ended atomic.Int32
+	// killed is closed once Signal's kill has returned, with its error in
+	// killErr: a kill that failed (archil's is a request that can fail or
+	// time out) may leave the command running.
+	killed  chan struct{}
+	killErr error
 }
 
 // endingSignals are the signals Signal ends a process on, by number: disco-vm's
@@ -1193,7 +1198,7 @@ var endingSignals = map[string]int32{"HUP": 1, "INT": 2, "QUIT": 3, "TERM": 15}
 
 func newGuestProcess(process machine.Process, separate bool) *guestProcess {
 	reader, writer := io.Pipe()
-	p := &guestProcess{process: process, reader: reader, done: make(chan struct{})}
+	p := &guestProcess{process: process, reader: reader, done: make(chan struct{}), killed: make(chan struct{})}
 	var stderrWriter *io.PipeWriter
 	var errOutput io.Writer = writer
 	if separate {
@@ -1203,10 +1208,19 @@ func newGuestProcess(process machine.Process, separate bool) *guestProcess {
 	go func() {
 		defer close(p.done)
 		p.code, p.err = process.Wait(writer, errOutput)
-		if n := p.ended.Load(); n != 0 {
+		if n := p.ended.Load(); n != 0 && p.err != nil {
 			// What Wait reports for a process Close killed is how the
-			// session ended, not how the command did.
-			p.code, p.err = 128+int(n), nil
+			// session ended, not how the command did: it is the signal's
+			// status once the driver's kill says it worked. A failed kill is
+			// said, never reported as the command having ended. A command
+			// that exited on its own as the kill went out keeps the exit
+			// Wait read, whatever the kill answered.
+			<-p.killed
+			if p.killErr == nil {
+				p.code, p.err = 128+int(n), nil
+			} else {
+				p.code, p.err = -1, fmt.Errorf("the command was not killed, and may still be running in the pool's machine: %w", p.killErr)
+			}
 		}
 		if stderrWriter != nil {
 			_ = stderrWriter.CloseWithError(p.err)
@@ -1239,7 +1253,9 @@ func (p *guestProcess) Signal(_ context.Context, name string) error {
 		return fmt.Errorf("a pool machine's command takes no %s signal", name)
 	}
 	if p.ended.CompareAndSwap(0, n) {
-		return p.process.Close()
+		p.killErr = p.process.Close()
+		close(p.killed)
+		return p.killErr
 	}
 	return nil
 }
