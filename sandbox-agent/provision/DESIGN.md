@@ -271,7 +271,9 @@ Each feature writes `/var/log/discobox/provision/<feature>.log`
   agent is the pipe's reader: a daemon still writing to it when the agent
   exits gets SIGPIPE ([REVIEW.md](REVIEW.md)). A partial line (a progress meter's
   `\r`) is written after `partialWait` without more; a line past
-  `maxLogLine` is split. Without a log directory a step's stdout and stderr
+  `maxLogLine` is split (`lineCut`): after a space in its second half if it
+  has one, so a URL keeps to one piece for redaction where it fits, never
+  inside a UTF-8 character. Without a log directory a step's stdout and stderr
   go to the agent's stderr, and its notes nowhere.
 - **Rotated between runs, never in one.** A log past `maxLogSize` (4 MiB), or
   one written before lines were stamped, becomes `<feature>.log.1` as the run
