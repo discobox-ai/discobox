@@ -47,6 +47,17 @@
   home/config ancestors, direct store paths, path aliases and .gitignore negations.
   A retained bare repository carries another directory's original private bytes.
 
+- **A repository this package then walks, restricts, renames or removes is
+  written with auto maintenance off:** `git fetch --no-auto-maintenance`, and
+  `-c maintenance.auto=false` for commit, merge, am, rebase or pull, which
+  reject that flag. Each of them otherwise leaves a detached
+  `git maintenance run --auto` writing into the repository after it returns,
+  so a permission walk meets `objects/maintenance.lock` as it vanishes (#2268),
+  and files appear after the walk with the umask's modes. `-c gc.auto=0` is not
+  enough: it stops maintenance only while gc is its one auto task, and the
+  user's own git config (`maintenance.strategy`, `maintenance.<task>.enabled`)
+  can add others.
+
 - **A remote that refuses the pool is answered by `chooseCredentialDelivery`
   alone.** A create's delivery (`waitForPull`) and a push's refresh
   (`RefreshSource`) both meet `needs_credential`, and both decide lend, local,
