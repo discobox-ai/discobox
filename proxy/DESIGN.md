@@ -261,8 +261,9 @@ The writer commits what is queued in batches (up to `writeBatchMax` rows, one
 transaction each, in queue order), not a row at a time, so a burst costs one
 wait for the database's write lock and one commit. On a pool whose disk or
 other writer makes each commit slow, per-row commits let the queue grow until
-it dropped rows (#2263). A purge or a handover's end is a barrier: what queued
-before it is committed first. A batch that could not take the write lock or
+it dropped rows (#2263). A purge, a handover's end, or the usage extractor's
+change (`usageWrite`) is a barrier: what queued before it is committed
+first. A batch that could not take the write lock or
 commit, another proxy holding it past the busy timeout, is tried again whole a
 bounded number of times, never a row at a time. A row the database refuses
 inside the transaction sends the batch back a row at a time, so that row loses
@@ -480,7 +481,11 @@ flowchart LR
   writes nothing there. Each change is a `usageWrite` the recorder's writer
   applies in one transaction, re-reading what it changes by, so the writer
   stays the only thing in this process that writes the audit database, and a
-  purge queued before a change drops it as it drops a row (`dropPurged`).
+  purge queued before a change drops it as it drops a row (`dropPurged`). A
+  new row's read is queued only once the row is committed (its batch's
+  commit, or its own insert when a batch goes a row at a time): before that
+  the extractor cannot see it, and a batch that never commits never writes
+  it.
 - **The rollup.** `usage_rollups` holds each client's running total per model,
   moved in the transaction that changes a record by exactly the change. The
   age sweep never touches it, so it outlives the rows; a purge takes it.
