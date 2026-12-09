@@ -1287,8 +1287,9 @@ listing has usually stopped printing.
   (`matchSandboxName`) rather than taken over the ID, and so is an ID-shaped
   name while a server is silent. It
   matches the title as the table prints it as well as raw (`sandboxListedAs`):
-  `writeSandboxes` collapses whitespace and cuts past `sandboxNameColumnWidth`,
-  and the cut form is the spelling on the user's screen. The given name alone
+  `writeSandboxes` escapes a rune that is not printable (`terminalSafe`),
+  collapses whitespace and cuts past `sandboxNameColumnWidth`, and the
+  escaped, cut form is the spelling on the user's screen. The given name alone
   matches too, as typed, since the server's name is it normalized. What the
   box's program is doing (`activity`) is never part of the name, so it
   resolves nothing, and a name copied from `ls` keeps resolving while the
