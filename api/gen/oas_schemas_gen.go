@@ -8954,6 +8954,47 @@ func (s *ListSandboxesBody) SetSandboxes(val []Sandbox) {
 
 func (*ListSandboxesBody) listSandboxesRes() {}
 
+type ListSandboxesView string
+
+const (
+	ListSandboxesViewFull    ListSandboxesView = "full"
+	ListSandboxesViewSummary ListSandboxesView = "summary"
+)
+
+// AllValues returns all ListSandboxesView values.
+func (ListSandboxesView) AllValues() []ListSandboxesView {
+	return []ListSandboxesView{
+		ListSandboxesViewFull,
+		ListSandboxesViewSummary,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s ListSandboxesView) MarshalText() ([]byte, error) {
+	switch s {
+	case ListSandboxesViewFull:
+		return []byte(s), nil
+	case ListSandboxesViewSummary:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *ListSandboxesView) UnmarshalText(data []byte) error {
+	switch ListSandboxesView(data) {
+	case ListSandboxesViewFull:
+		*s = ListSandboxesViewFull
+		return nil
+	case ListSandboxesViewSummary:
+		*s = ListSandboxesViewSummary
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
+
 // Ref: #/components/schemas/ListSecretBindingEventsBody
 type ListSecretBindingEventsBody struct {
 	// A URL to the JSON Schema for this object.
@@ -11546,6 +11587,52 @@ func (o OptListHarnessHooksOrder) Get() (v ListHarnessHooksOrder, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptListHarnessHooksOrder) Or(d ListHarnessHooksOrder) ListHarnessHooksOrder {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptListSandboxesView returns new OptListSandboxesView with value set to v.
+func NewOptListSandboxesView(v ListSandboxesView) OptListSandboxesView {
+	return OptListSandboxesView{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptListSandboxesView is optional ListSandboxesView.
+type OptListSandboxesView struct {
+	Value ListSandboxesView
+	Set   bool
+}
+
+// IsSet returns true if OptListSandboxesView was set.
+func (o OptListSandboxesView) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptListSandboxesView) Reset() {
+	var v ListSandboxesView
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptListSandboxesView) SetTo(v ListSandboxesView) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptListSandboxesView) Get() (v ListSandboxesView, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptListSandboxesView) Or(d ListSandboxesView) ListSandboxesView {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -14823,6 +14910,190 @@ func (o OptSandboxAgentStatusEntryStatus) Get() (v SandboxAgentStatusEntryStatus
 
 // Or returns value if set, or given parameter if does not.
 func (o OptSandboxAgentStatusEntryStatus) Or(d SandboxAgentStatusEntryStatus) SandboxAgentStatusEntryStatus {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxAgentSummary returns new OptSandboxAgentSummary with value set to v.
+func NewOptSandboxAgentSummary(v SandboxAgentSummary) OptSandboxAgentSummary {
+	return OptSandboxAgentSummary{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxAgentSummary is optional SandboxAgentSummary.
+type OptSandboxAgentSummary struct {
+	Value SandboxAgentSummary
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxAgentSummary was set.
+func (o OptSandboxAgentSummary) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxAgentSummary) Reset() {
+	var v SandboxAgentSummary
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxAgentSummary) SetTo(v SandboxAgentSummary) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxAgentSummary) Get() (v SandboxAgentSummary, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxAgentSummary) Or(d SandboxAgentSummary) SandboxAgentSummary {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxAgentSummaryDiff returns new OptSandboxAgentSummaryDiff with value set to v.
+func NewOptSandboxAgentSummaryDiff(v SandboxAgentSummaryDiff) OptSandboxAgentSummaryDiff {
+	return OptSandboxAgentSummaryDiff{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxAgentSummaryDiff is optional SandboxAgentSummaryDiff.
+type OptSandboxAgentSummaryDiff struct {
+	Value SandboxAgentSummaryDiff
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxAgentSummaryDiff was set.
+func (o OptSandboxAgentSummaryDiff) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxAgentSummaryDiff) Reset() {
+	var v SandboxAgentSummaryDiff
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxAgentSummaryDiff) SetTo(v SandboxAgentSummaryDiff) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxAgentSummaryDiff) Get() (v SandboxAgentSummaryDiff, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxAgentSummaryDiff) Or(d SandboxAgentSummaryDiff) SandboxAgentSummaryDiff {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxAgentSummaryGit returns new OptSandboxAgentSummaryGit with value set to v.
+func NewOptSandboxAgentSummaryGit(v SandboxAgentSummaryGit) OptSandboxAgentSummaryGit {
+	return OptSandboxAgentSummaryGit{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxAgentSummaryGit is optional SandboxAgentSummaryGit.
+type OptSandboxAgentSummaryGit struct {
+	Value SandboxAgentSummaryGit
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxAgentSummaryGit was set.
+func (o OptSandboxAgentSummaryGit) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxAgentSummaryGit) Reset() {
+	var v SandboxAgentSummaryGit
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxAgentSummaryGit) SetTo(v SandboxAgentSummaryGit) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxAgentSummaryGit) Get() (v SandboxAgentSummaryGit, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxAgentSummaryGit) Or(d SandboxAgentSummaryGit) SandboxAgentSummaryGit {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptSandboxAgentSummaryProgram returns new OptSandboxAgentSummaryProgram with value set to v.
+func NewOptSandboxAgentSummaryProgram(v SandboxAgentSummaryProgram) OptSandboxAgentSummaryProgram {
+	return OptSandboxAgentSummaryProgram{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptSandboxAgentSummaryProgram is optional SandboxAgentSummaryProgram.
+type OptSandboxAgentSummaryProgram struct {
+	Value SandboxAgentSummaryProgram
+	Set   bool
+}
+
+// IsSet returns true if OptSandboxAgentSummaryProgram was set.
+func (o OptSandboxAgentSummaryProgram) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptSandboxAgentSummaryProgram) Reset() {
+	var v SandboxAgentSummaryProgram
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptSandboxAgentSummaryProgram) SetTo(v SandboxAgentSummaryProgram) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptSandboxAgentSummaryProgram) Get() (v SandboxAgentSummaryProgram, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptSandboxAgentSummaryProgram) Or(d SandboxAgentSummaryProgram) SandboxAgentSummaryProgram {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -26311,6 +26582,190 @@ func (s *SandboxAgentStatusToken) SetToken(val string) {
 	s.Token = val
 }
 
+// What a sandbox listing row shows of the sandbox's latest agent report, served by
+// a summary listing in place of agentStatus. Its fields are fixed: a field the agent
+// adds to its report does not appear here. An observation the report does not carry,
+// or carries unreadably, is absent.
+// Ref: #/components/schemas/SandboxAgentSummary
+type SandboxAgentSummary struct {
+	Program OptSandboxAgentSummaryProgram `json:"program"`
+	Git     OptSandboxAgentSummaryGit     `json:"git"`
+	// Whether a running sandbox's provisioning has failed with no retry to come.
+	ProvisionFailed OptBool `json:"provisionFailed"`
+	// The harness config change candidate the sandbox's agent last recorded.
+	HarnessConfigCandidate OptString `json:"harnessConfigCandidate"`
+}
+
+// GetProgram returns the value of Program.
+func (s *SandboxAgentSummary) GetProgram() OptSandboxAgentSummaryProgram {
+	return s.Program
+}
+
+// GetGit returns the value of Git.
+func (s *SandboxAgentSummary) GetGit() OptSandboxAgentSummaryGit {
+	return s.Git
+}
+
+// GetProvisionFailed returns the value of ProvisionFailed.
+func (s *SandboxAgentSummary) GetProvisionFailed() OptBool {
+	return s.ProvisionFailed
+}
+
+// GetHarnessConfigCandidate returns the value of HarnessConfigCandidate.
+func (s *SandboxAgentSummary) GetHarnessConfigCandidate() OptString {
+	return s.HarnessConfigCandidate
+}
+
+// SetProgram sets the value of Program.
+func (s *SandboxAgentSummary) SetProgram(val OptSandboxAgentSummaryProgram) {
+	s.Program = val
+}
+
+// SetGit sets the value of Git.
+func (s *SandboxAgentSummary) SetGit(val OptSandboxAgentSummaryGit) {
+	s.Git = val
+}
+
+// SetProvisionFailed sets the value of ProvisionFailed.
+func (s *SandboxAgentSummary) SetProvisionFailed(val OptBool) {
+	s.ProvisionFailed = val
+}
+
+// SetHarnessConfigCandidate sets the value of HarnessConfigCandidate.
+func (s *SandboxAgentSummary) SetHarnessConfigCandidate(val OptString) {
+	s.HarnessConfigCandidate = val
+}
+
+// The source's changes against the commit the sandbox was created at, absent when
+// that base is unknown. All zero is a known empty diff.
+// Ref: #/components/schemas/SandboxAgentSummaryDiff
+type SandboxAgentSummaryDiff struct {
+	Files   int64 `json:"files"`
+	Added   int64 `json:"added"`
+	Deleted int64 `json:"deleted"`
+}
+
+// GetFiles returns the value of Files.
+func (s *SandboxAgentSummaryDiff) GetFiles() int64 {
+	return s.Files
+}
+
+// GetAdded returns the value of Added.
+func (s *SandboxAgentSummaryDiff) GetAdded() int64 {
+	return s.Added
+}
+
+// GetDeleted returns the value of Deleted.
+func (s *SandboxAgentSummaryDiff) GetDeleted() int64 {
+	return s.Deleted
+}
+
+// SetFiles sets the value of Files.
+func (s *SandboxAgentSummaryDiff) SetFiles(val int64) {
+	s.Files = val
+}
+
+// SetAdded sets the value of Added.
+func (s *SandboxAgentSummaryDiff) SetAdded(val int64) {
+	s.Added = val
+}
+
+// SetDeleted sets the value of Deleted.
+func (s *SandboxAgentSummaryDiff) SetDeleted(val int64) {
+	s.Deleted = val
+}
+
+// The last Git observation of the sandbox's primary source.
+// Ref: #/components/schemas/SandboxAgentSummaryGit
+type SandboxAgentSummaryGit struct {
+	Branch     OptString `json:"branch"`
+	HeadCommit OptString `json:"headCommit"`
+	// Whether the working tree has no uncommitted changes.
+	Clean bool `json:"clean"`
+	// Whether submodules the checkout left uninitialized are missing from the sandbox.
+	SubmodulesMissing OptBool                    `json:"submodulesMissing"`
+	Diff              OptSandboxAgentSummaryDiff `json:"diff"`
+}
+
+// GetBranch returns the value of Branch.
+func (s *SandboxAgentSummaryGit) GetBranch() OptString {
+	return s.Branch
+}
+
+// GetHeadCommit returns the value of HeadCommit.
+func (s *SandboxAgentSummaryGit) GetHeadCommit() OptString {
+	return s.HeadCommit
+}
+
+// GetClean returns the value of Clean.
+func (s *SandboxAgentSummaryGit) GetClean() bool {
+	return s.Clean
+}
+
+// GetSubmodulesMissing returns the value of SubmodulesMissing.
+func (s *SandboxAgentSummaryGit) GetSubmodulesMissing() OptBool {
+	return s.SubmodulesMissing
+}
+
+// GetDiff returns the value of Diff.
+func (s *SandboxAgentSummaryGit) GetDiff() OptSandboxAgentSummaryDiff {
+	return s.Diff
+}
+
+// SetBranch sets the value of Branch.
+func (s *SandboxAgentSummaryGit) SetBranch(val OptString) {
+	s.Branch = val
+}
+
+// SetHeadCommit sets the value of HeadCommit.
+func (s *SandboxAgentSummaryGit) SetHeadCommit(val OptString) {
+	s.HeadCommit = val
+}
+
+// SetClean sets the value of Clean.
+func (s *SandboxAgentSummaryGit) SetClean(val bool) {
+	s.Clean = val
+}
+
+// SetSubmodulesMissing sets the value of SubmodulesMissing.
+func (s *SandboxAgentSummaryGit) SetSubmodulesMissing(val OptBool) {
+	s.SubmodulesMissing = val
+}
+
+// SetDiff sets the value of Diff.
+func (s *SandboxAgentSummaryGit) SetDiff(val OptSandboxAgentSummaryDiff) {
+	s.Diff = val
+}
+
+// What the program in a running sandbox's primary terminal last reported of itself.
+// Ref: #/components/schemas/SandboxAgentSummaryProgram
+type SandboxAgentSummaryProgram struct {
+	// The program's state, such as working, blocked or idle.
+	State string `json:"state"`
+	// What a blocked program is blocked on.
+	Kind OptString `json:"kind"`
+}
+
+// GetState returns the value of State.
+func (s *SandboxAgentSummaryProgram) GetState() string {
+	return s.State
+}
+
+// GetKind returns the value of Kind.
+func (s *SandboxAgentSummaryProgram) GetKind() OptString {
+	return s.Kind
+}
+
+// SetState sets the value of State.
+func (s *SandboxAgentSummaryProgram) SetState(val string) {
+	s.State = val
+}
+
+// SetKind sets the value of Kind.
+func (s *SandboxAgentSummaryProgram) SetKind(val OptString) {
+	s.Kind = val
+}
+
 // What archiving a sandbox answers: how long its project keeps an archived sandbox,
 // and when this one is purged automatically unless it is unarchived first.
 // Ref: #/components/schemas/SandboxArchive
@@ -31118,7 +31573,8 @@ type SandboxRuntime struct {
 	// pool-agent.
 	AgentStatus OptNilSandboxRuntimeAgentStatus `json:"agentStatus"`
 	// When agentStatus was observed by sandbox-agent.
-	AgentStatusObservedAt OptDateTime `json:"agentStatusObservedAt"`
+	AgentStatusObservedAt OptDateTime            `json:"agentStatusObservedAt"`
+	AgentSummary          OptSandboxAgentSummary `json:"agentSummary"`
 	// What this sandbox is consuming, computed by the hosting pool agent (see
 	// SandboxResourceConsumption for the shape). Its cpu.vcpus is comparable
 	// with the other sandboxes in the same pool, which were differenced over
@@ -31208,6 +31664,11 @@ func (s *SandboxRuntime) GetAgentStatus() OptNilSandboxRuntimeAgentStatus {
 // GetAgentStatusObservedAt returns the value of AgentStatusObservedAt.
 func (s *SandboxRuntime) GetAgentStatusObservedAt() OptDateTime {
 	return s.AgentStatusObservedAt
+}
+
+// GetAgentSummary returns the value of AgentSummary.
+func (s *SandboxRuntime) GetAgentSummary() OptSandboxAgentSummary {
+	return s.AgentSummary
 }
 
 // GetResources returns the value of Resources.
@@ -31348,6 +31809,11 @@ func (s *SandboxRuntime) SetAgentStatus(val OptNilSandboxRuntimeAgentStatus) {
 // SetAgentStatusObservedAt sets the value of AgentStatusObservedAt.
 func (s *SandboxRuntime) SetAgentStatusObservedAt(val OptDateTime) {
 	s.AgentStatusObservedAt = val
+}
+
+// SetAgentSummary sets the value of AgentSummary.
+func (s *SandboxRuntime) SetAgentSummary(val OptSandboxAgentSummary) {
+	s.AgentSummary = val
 }
 
 // SetResources sets the value of Resources.
