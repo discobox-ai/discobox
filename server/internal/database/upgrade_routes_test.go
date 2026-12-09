@@ -219,6 +219,11 @@ func TestMigrateUpgradesRouteShapes(t *testing.T) {
 			t.Errorf("log = %q, want it to say %q", said, want)
 		}
 	}
+	// A secret with no harness constraints holds NULL there: read whole
+	// for its routes, its NULL column is nothing to convert.
+	if strings.Contains(said, "cannot be read") {
+		t.Errorf("log = %q, want no row said to be unreadable", said)
+	}
 	if strings.Contains(said, "sec-current") {
 		t.Errorf("log = %q, want nothing said of the routes already in the new shape", said)
 	}
@@ -234,11 +239,10 @@ func TestMigrateUpgradesRouteShapes(t *testing.T) {
 // request asking for such a list is refused, a decided one keeps its answer.
 // The history stays readable through the strict decoder. The conversion runs
 // on every start, reading a table of any size in batches, and leaves a row it
-// cannot read as it is; every sentinel holder on a pool whose agent has not
-// declared strict methods is marked once, so an older agent is sent its
-// grants again without POST.
+// cannot read as it is, logging what each row held; every sentinel holder
+// on a pool whose agent has not declared strict methods is marked once, so
+// an older agent is sent its grants again without POST.
 func TestMigrateRetiresBlockedRoutes(t *testing.T) {
-	ctx := context.Background()
 	db, err := database.New(database.Config{
 		Driver: gormdb.DriverSQLite,
 		DSN:    "sqlite3://" + filepath.Join(t.TempDir(), "discobox.db"),
@@ -247,6 +251,23 @@ func TestMigrateRetiresBlockedRoutes(t *testing.T) {
 		t.Fatalf("open database: %v", err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
+	retiresBlockedRoutes(t, db)
+}
+
+// On PostgreSQL, whose LIKE is case-sensitive and whose keyset paging orders
+// ids by its own collation, the same scan reaches the same rows.
+func TestMigrateRetiresBlockedRoutesOnPostgres(t *testing.T) {
+	db, err := database.New(database.Config{Driver: gormdb.DriverPostgres, DSN: database.PostgresTarget(t)})
+	if err != nil {
+		t.Fatalf("open database: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	retiresBlockedRoutes(t, db)
+}
+
+func retiresBlockedRoutes(t *testing.T, db *database.DB) {
+	t.Helper()
+	ctx := context.Background()
 	if err := db.Migrate(ctx); err != nil {
 		t.Fatalf("initial migrate: %v", err)
 	}
@@ -404,7 +425,8 @@ func TestMigrateRetiresBlockedRoutes(t *testing.T) {
 	}
 
 	// A later start converts a row still holding a retired route, so a
-	// column listed later is reached too, but marks the holders only once.
+	// column listed later is reached too, and logs the text it held; but
+	// marks the holders on pools without strict methods only once.
 	if err := write.Exec(`DELETE FROM reconcile_dirty`).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -433,8 +455,11 @@ func TestMigrateRetiresBlockedRoutes(t *testing.T) {
 	if err := write.Table("secret_binding_events").Where("id = ?", "bev-00001").Pluck("binding", &damaged).Error; err != nil {
 		t.Fatal(err)
 	}
-	if damaged != `{"id":"bind-old","routes":[{"host":42}]}` || !strings.Contains(logged.String(), "the routes of secret_binding_event bev-00001 cannot be read") {
+	if damaged != `{"id":"bind-old","routes":[{"host":42}]}` || !strings.Contains(logged.String(), "the routes of secret_binding_event bev-00001 (binding) cannot be read") {
 		t.Fatalf("damaged row = %s, log = %q; want it left as it is, and said", damaged, logged.String())
+	}
+	if want := `converted the routes of secret_binding_event bev-00000 (binding) to allow-only policy; it was {"id":"bind-old","use":true,"routes":` + blocked + `}`; !strings.Contains(logged.String(), want) {
+		t.Fatalf("log = %q, want it to say %q", logged.String(), want)
 	}
 	if got := marks(); len(got) != 0 {
 		t.Fatalf("second start marked %v, want nothing", got)
