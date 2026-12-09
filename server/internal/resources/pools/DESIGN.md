@@ -468,7 +468,7 @@ field its owner saves by more than one path names each:
 | `Resources`, `ResourcesReportedAt` | pool agent | `ReportPoolResources` |
 | `ProvisionProgress`, `ProvisionProgressAt` | provider driver | `ControlPlane.ReportPoolProvisionProgress` |
 | `State`, `ErrorMessage`, `ObservedGeneration`, `ReconciledAt` | reconciler | `PoolReconciler`, and nothing else |
-| `RuntimeState`, `HostCredential`, `PoolMachineSize` | runtime provider, within its reconcile pass | the provider sets them on the pool (`HostCredential` when it places a credential of its own on the pool's host: a disco-vm driver's key or sentinel; `PoolMachineSize` when it makes or adopts a disco-vm pool machine); `PoolReconciler` persists them as the pass settles, and `ControlPlane.RecordPoolHost` mid-pass, ungated by generation, where the host's agent may ask for what they name before then (a placed key), or the pass may end waiting on a machine it just made |
+| `RuntimeState`, `HostCredential`, `PoolMachineSize` | runtime provider, within its reconcile pass | the provider sets them on the pool (`HostCredential` when it places a credential of its own on the pool's host: a disco-vm driver's key or sentinel; `PoolMachineSize` when it makes or adopts a disco-vm pool machine); `PoolReconciler` persists them as the pass settles, and `ControlPlane.RecordPoolHost` mid-pass, ungated by generation, where the host's agent may ask for what they name before then (a placed key), the pass may end waiting on a machine it just made, or a repair's count must outlive a pass that dies part way (a disco-vm repair, ADR 26-12-01-848 §1) |
 | `LastRestart`, and each stopped box's `PoolRestart` | reconciler, after a repair that stopped the boxes | `Store.RecordPoolRestart`, a narrow write; `UpdatePoolWithGeneration` and the intent writer leave the column out, and a box's record is cleared only by the state report that sees it running (ADR 26-12-02-200 §§2–3) |
 
 Health answers "can this host take work right now"; `State`/`ErrorMessage` are
@@ -569,6 +569,11 @@ restart doesn't mend are at least one bound apart. That is why a settle
 sets the derived state once (`offline` straight away, never `active` and
 then `offline`), and leaves `StateChangedAt` alone while a pool stays
 offline.
+
+What a repair does is the provider's. A Docker pool's replaces its
+container. A disco-vm pool's restarts its machine, and recreates it from its
+base when the last restart didn't hold
+([discovm](../../../providers/discovm/DESIGN.md), ADR 26-12-01-848).
 
 ## A repair that stops the boxes is recorded
 

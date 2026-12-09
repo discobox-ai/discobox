@@ -1104,8 +1104,8 @@ func toTUISandbox(sb apimodel.Sandbox, hostID string) tui.Sandbox {
 		}
 		row.RepositoryKey = sourceref.GitHubKey(row.Repository)
 		if checkout, ok := source.Checkout.Get(); ok {
-			row.Branch = strings.TrimSpace(checkout.RefName.Or(""))
-			row.Commit = shortCommit(strings.TrimSpace(checkout.Commit.Or("")))
+			row.Branch = terminalSafe(strings.TrimSpace(checkout.RefName.Or("")))
+			row.Commit = shortCommit(terminalSafe(strings.TrimSpace(checkout.Commit.Or(""))))
 		}
 		// A snapshot ref is the record of uncommitted work carried in at create,
 		// which is exactly what the starred commit on the row means.

@@ -21,6 +21,9 @@ type sandboxGitState struct {
 	// not the same as a clean one.
 	Known bool
 
+	// Branch and Commit are the box's words, escaped for display
+	// (terminalSafe). A real SHA is printable and passes through unchanged,
+	// so Commit still compares equal to the spawn commit it names.
 	Branch string
 	Commit string // head, full SHA
 	Clean  bool   // no uncommitted changes in the working tree
@@ -91,7 +94,9 @@ func (g sandboxGitState) diffColumn() string {
 // sandboxGitStatus reads the reported git state for the sandbox's primary
 // source. The primary source is what a row is about — a sandbox with several
 // is rare, and a row cannot show a column per source — which is the same call
-// the launcher's diffstat already makes.
+// the launcher's diffstat already makes. The branch and commit are the box's
+// own words, escaped here so every printer of them (the GIT column, the
+// single-box view, the console's row) gets terminal-safe text.
 func sandboxGitStatus(sb apimodel.Sandbox) sandboxGitState {
 	source, ok := sb.Config.Source.Get()
 	if !ok {
@@ -104,8 +109,8 @@ func sandboxGitStatus(sb apimodel.Sandbox) sandboxGitState {
 	}
 	state := sandboxGitState{
 		Known:      true,
-		Branch:     strings.TrimSpace(status.Branch.Or("")),
-		Commit:     strings.TrimSpace(status.HeadCommit.Or("")),
+		Branch:     terminalSafe(strings.TrimSpace(status.Branch.Or(""))),
+		Commit:     terminalSafe(strings.TrimSpace(status.HeadCommit.Or(""))),
 		Clean:      status.Clean,
 		ObservedAt: status.ObservedAt,
 

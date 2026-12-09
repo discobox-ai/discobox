@@ -1,6 +1,8 @@
 # 26-10-30-457 — Harness settings are literal and credentials use JSON bindings
 
-- **Status**: Accepted (supersedes 26-10-26-573 §§1, 4, 6, 7 only for executable credential/config file templates and Codex trust templating; 0059's sandbox credential-file rendering mechanism; 26-10-14-718 §2, 26-10-15-259 §2, and 26-10-15-848 §3 only for templated credential interchange documents)
+- **Status**: Accepted (supersedes 26-10-26-573 §§1, 4, 6, 7 only for executable credential/config file templates and Codex trust templating; 0059's sandbox credential-file rendering mechanism; 26-10-14-718 §2, 26-10-15-259 §2, and 26-10-15-848 §3 only for templated credential interchange documents; §5's
+  refusal of an unknown template in the server's database migration superseded
+  by [26-12-08-708](26-12-08-708-a-harness-template-the-upgrade-cannot-convert-is-kept-and-logged-and-the-server-starts.md))
 - **Date**: 2026-10-30
 
 ## Context

@@ -622,6 +622,43 @@ platform() {
 	fi
 }
 
+# private_group GID succeeds when GID is the installing user's private group,
+# the one Debian, Ubuntu and Fedora create with each user and pair with umask
+# 0002: it has the user's name, lists no other member, and is no other
+# account's primary group. Like the CLI's own check, it reads the local account
+# files rather than getent, which cannot list every member of a group; a group
+# missing there, or files that defer to NIS, are not private.
+private_group() {
+	LC_ALL=C awk -F: -v uid="$installer_uid" -v gid="$1" '
+		/^[+-]/ { bad = 1 }
+		/^#/ || NF < 4 { next }
+		FILENAME == "/etc/passwd" {
+			if ($3 == uid) names[$1] = 1
+			else if ($4 == gid) bad = 1
+			next
+		}
+		$3 == gid {
+			found = 1
+			if (!($1 in names)) bad = 1
+			n = split($4, members, ",")
+			for (i = 1; i <= n; i++) if (members[i] != "" && !(members[i] in names)) bad = 1
+		}
+		END { exit !(found && !bad) }
+	' /etc/passwd /etc/group 2>/dev/null
+}
+
+# posix_acl_fs DIR succeeds when DIR is on a local Linux filesystem whose only
+# ACLs are POSIX ACLs, which ls marks with a +: not NFS or CIFS, whose ACLs it
+# may not show. The CLI's trustedPath allows the same statfs types.
+posix_acl_fs() {
+	[ "$os" = linux ] || return 1
+	case $(stat -f -c %t "$1" 2>/dev/null) in
+		# ext2/3/4, xfs, btrfs, tmpfs, f2fs, zfs, overlay
+		ef53 | 58465342 | 9123683e | 1021994 | f2f52010 | 2fc12fc1 | 794c7630) ;;
+		*) return 1 ;;
+	esac
+}
+
 # The bootstrap must execute on the install filesystem, even if TMPDIR is
 # mounted noexec. Check the resolved root and its ancestors before copying an
 # executable there. Sticky shared ancestors such as /tmp cannot replace an
@@ -640,7 +677,7 @@ prepare_bootstrap() {
 	check_dir=$install_root
 	while :; do
 		# POSIX long listings with numeric IDs print mode, links, uid, gid,
-		# and then size, time and pathname. Only mode and uid are needed.
+		# and then size, time and pathname. Only mode, uid and gid are needed.
 		listing=$(LC_ALL=C ls -ldn "$check_dir") || die "cannot inspect $check_dir"
 		set -f
 		# shellcheck disable=SC2086 # split the fixed fields in the listing
@@ -649,9 +686,22 @@ prepare_bootstrap() {
 		[ "$3" = "$installer_uid" ] || {
 			[ "$3" = 0 ] && [ "$check_dir" != "$install_root" ]
 		} || die "$check_dir is owned by another account"
-		case $1 in
+		mode=$1
+		# Under umask 0002 a user's own directories are group-writable; that
+		# group is no other account when it is the user's private group. A
+		# trailing + marks an ACL, whose mask the group bits then show, and
+		# which can name other accounts; posix_acl_fs makes sure ls would show
+		# one.
+		case $mode in
+			?????w??[!w]? | ?????w??[!w]?[.@])
+				if [ "$3" = "$installer_uid" ] && posix_acl_fs "$check_dir" && private_group "$4"; then
+					mode=${mode%"${mode#?????}"}-${mode#??????}
+				fi
+				;;
+		esac
+		case $mode in
 			?????w* | ????????w*)
-				case $1 in
+				case $mode in
 					?????????t* | ?????????T*)
 						[ "$check_dir" != "$install_root" ] || die "$check_dir is shared"
 						;;

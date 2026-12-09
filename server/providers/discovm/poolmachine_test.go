@@ -24,6 +24,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/imagecache"
+	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	poolagent "github.com/discobox-ai/discobox/pool-agent"
 	"github.com/discobox-ai/discobox/pool-agent/bundle"
 	"github.com/discobox-ai/discobox/pool-agent/provisioner"
@@ -1379,6 +1380,158 @@ func TestFakePoolMachineRepairKeepsTheMachine(t *testing.T) {
 	}
 	if pool.State != model.PoolStateRegistering {
 		t.Fatalf("pool state = %q after repair, want registering", pool.State)
+	}
+}
+
+// A repair whose restarted machine never reported healthy again, or reported
+// its host failed again, is not mended by another restart on the same disk
+// (an archil root whose dm-snapshot is invalid comes back unreadable on every
+// boot): the next repair removes the machine and makes it again from its
+// base, under the pool's name, with a new key, keeping its count of repairs
+// (ADR 26-12-01-848 §§2–3).
+func TestFakePoolMachineRepairThatDidNotHoldRecreatesTheMachine(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// report is what the pool reports between the two repairs.
+		report func(pool *model.Pool)
+	}{
+		{name: "never reported", report: func(*model.Pool) {}},
+		{name: "reported its host failed", report: func(pool *model.Pool) {
+			now := time.Now()
+			pool.StatusReportedAt, pool.LastSeenAt, pool.Ready = &now, &now, true
+			pool.HealthConditions = []poolhealth.Condition{
+				{Type: poolhealth.TypeHost, Status: poolhealth.StatusFailed, Message: "read-only file system", Since: &now},
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, driver := newFakePool(t, "")
+			ctx := context.Background()
+			pool := &model.Pool{ID: "pool-31", ProjectID: "project-1"}
+			t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+			maker := newTestMaker()
+			if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+				t.Fatalf("EnsurePool() error = %v", err)
+			}
+			host := r.host.(*poolMachine)
+			original, err := host.instance(ctx, pool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := recordOf(t, pool).Key.ID
+			seen := time.Now().Add(-time.Hour)
+			pool.LastSeenAt = &seen
+			pool.SetState(model.PoolStateActive)
+			if err := r.RepairPool(ctx, nil, nil, pool, maker, "pool agent has not reported", nil, nil); err != nil {
+				t.Fatalf("first RepairPool() error = %v", err)
+			}
+			if len(driver.created) != 1 || recordOf(t, pool).Key.ID != key {
+				t.Fatalf("first repair: %d creates, key %s (was %s); want a restart on the same disk and key", len(driver.created), recordOf(t, pool).Key.ID, key)
+			}
+			if repair := recordOf(t, pool).Repair; repair == nil || repair.Count != 1 {
+				t.Fatalf("first repair recorded %+v, want a count of 1", repair)
+			}
+			tc.report(pool)
+			// The pool's ordinary pass between the repairs does not take
+			// that for a repair that held.
+			if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+				t.Fatalf("EnsurePool() between repairs error = %v", err)
+			}
+			pool.SetState(model.PoolStateActive)
+			if err := r.RepairPool(ctx, nil, nil, pool, maker, "pool agent has not reported", nil, nil); err != nil {
+				t.Fatalf("second RepairPool() error = %v", err)
+			}
+			after, err := host.instance(ctx, pool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after.ID == original.ID || after.Name != original.Name || len(driver.created) != 2 || r.engine.State(ctx, after) != engine.Running {
+				t.Fatalf("second repair: machine %s -> %s (%s, %s), %d creates; want it made again from its base under the pool's name, running", original.ID, after.ID, after.Name, r.engine.State(ctx, after), len(driver.created))
+			}
+			record := recordOf(t, pool)
+			if record.Key == nil || record.Key.ID == key || slices.Contains(issuedKeys(t, r, pool), key) {
+				t.Fatalf("second repair: key %v (was %s), issued %v; want the old key revoked and a new one issued", record.Key, key, issuedKeys(t, r, pool))
+			}
+			if record.Instance != after.ID || record.Repair == nil || record.Repair.Count != 2 {
+				t.Fatalf("second repair recorded machine %s and repairs %+v, want %s and a count of 2", record.Instance, record.Repair, after.ID)
+			}
+			if pool.State != model.PoolStateRegistering {
+				t.Fatalf("pool state = %q after the recreate, want registering", pool.State)
+			}
+		})
+	}
+}
+
+// A repair that failed before it did anything to the machine (its driver's
+// service did not answer) is not counted: the next repair restarts the
+// machine, which was never restarted, rather than recreating it (ADR
+// 26-12-01-848 §1).
+func TestFakePoolMachineRepairThatDidNothingIsNotCounted(t *testing.T) {
+	r, driver := newFakePool(t, "")
+	ctx := context.Background()
+	pool := &model.Pool{ID: "pool-33", ProjectID: "project-1"}
+	t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+	maker := newTestMaker()
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+		t.Fatalf("EnsurePool() error = %v", err)
+	}
+	key := recordOf(t, pool).Key.ID
+	pool.SetState(model.PoolStateActive)
+	unavailable := status.Error(codes.Unavailable, "the service dropped the call")
+	driver.serviceErrs = []error{unavailable, unavailable}
+	if err := r.RepairPool(ctx, nil, nil, pool, maker, "test", nil, nil); !errors.Is(err, sandbox.ErrPoolNotReachable) {
+		t.Fatalf("RepairPool() with its driver's service down = %v, want it waited on", err)
+	}
+	if repair := recordOf(t, pool).Repair; repair != nil {
+		t.Fatalf("a repair that did nothing recorded %+v, want nothing", repair)
+	}
+	driver.serviceErrs = nil
+	pool.SetState(model.PoolStateActive)
+	if err := r.RepairPool(ctx, nil, nil, pool, maker, "test", nil, nil); err != nil {
+		t.Fatalf("RepairPool() error = %v", err)
+	}
+	if len(driver.created) != 1 || recordOf(t, pool).Key.ID != key {
+		t.Fatalf("the first repair that acted: %d creates, key %s (was %s); want a restart on the same disk and key", len(driver.created), recordOf(t, pool).Key.ID, key)
+	}
+}
+
+// A repair the pool has since reported a working host after held: the next
+// ordinary pass clears its count, and the next repair restarts the machine on
+// its disk again rather than recreating it (ADR 26-12-01-848 §1).
+func TestFakePoolMachineRepairThatHeldRestartsAgain(t *testing.T) {
+	r, driver := newFakePool(t, "")
+	ctx := context.Background()
+	pool := &model.Pool{ID: "pool-32", ProjectID: "project-1"}
+	t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+	maker := newTestMaker()
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+		t.Fatalf("EnsurePool() error = %v", err)
+	}
+	key := recordOf(t, pool).Key.ID
+	pool.SetState(model.PoolStateActive)
+	if err := r.RepairPool(ctx, nil, nil, pool, maker, "test", nil, nil); err != nil {
+		t.Fatalf("first RepairPool() error = %v", err)
+	}
+	now := time.Now()
+	pool.StatusReportedAt, pool.LastSeenAt, pool.Ready = &now, &now, true
+	pool.HealthConditions = []poolhealth.Condition{
+		{Type: poolhealth.TypeHost, Status: poolhealth.StatusOK},
+	}
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+		t.Fatalf("EnsurePool() error = %v", err)
+	}
+	if repair := recordOf(t, pool).Repair; repair != nil {
+		t.Fatalf("a pass after a healthy report kept the repair record %+v, want it cleared", repair)
+	}
+	pool.SetState(model.PoolStateActive)
+	if err := r.RepairPool(ctx, nil, nil, pool, maker, "test", nil, nil); err != nil {
+		t.Fatalf("second RepairPool() error = %v", err)
+	}
+	if len(driver.created) != 1 || recordOf(t, pool).Key.ID != key {
+		t.Fatalf("a repair after one that held: %d creates, key %s (was %s); want a restart on the same disk and key", len(driver.created), recordOf(t, pool).Key.ID, key)
+	}
+	if repair := recordOf(t, pool).Repair; repair == nil || repair.Count != 1 {
+		t.Fatalf("a repair after one that held recorded %+v, want a new count of 1", repair)
 	}
 }
 

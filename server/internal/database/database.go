@@ -729,6 +729,10 @@ func normalizeSecretHosts(db *gorm.DB) error {
 // which means the same. Only a row whose list is still unset is written, so a
 // step interrupted before the drop and run again changes nothing it already
 // moved, and once the column is gone the step does nothing at all.
+//
+// The list column is added here when the table lacks it. No model declares it
+// any more, so AutoMigrate does not add it to a database from before lists, and
+// the steps after this one read it.
 func moveSecretHostsToLists(db *gorm.DB) error {
 	for _, retired := range []struct {
 		model any
@@ -740,6 +744,11 @@ func moveSecretHostsToLists(db *gorm.DB) error {
 		migrator := db.Migrator()
 		if !migrator.HasTable(retired.table) || !migrator.HasColumn(retired.model, "host") {
 			continue
+		}
+		if !migrator.HasColumn(retired.table, "hosts") {
+			if err := db.Exec(fmt.Sprintf("ALTER TABLE %q ADD COLUMN hosts text", retired.table)).Error; err != nil {
+				return fmt.Errorf("add %s.hosts: %w", retired.table, err)
+			}
 		}
 		var rows []struct {
 			ID   string
@@ -811,22 +820,33 @@ func liftConfiguredSecretGrantLimits(db *gorm.DB) error {
 // limit was never chosen, and it is only ever read as that.
 const defaultGrantTTLSecondsBeforeItWasACeiling = 3600
 
-// migrateHarnessFileBindings upgrades durable harness files in place. A
-// transaction preserves every old document if any unsupported template fails.
+// migrateHarnessFileBindings upgrades durable harness files in place (ADR
+// 26-10-30-457 §5), file by file, and never fails the start on one it cannot
+// convert (ADR 26-12-08-708): such a file keeps its content verbatim as
+// literal text, which is what the model already reads it as, and the
+// migration logs it once, with how to rewrite it. A document that is not JSON
+// at all, which no release wrote, is left as it is and logged on every start:
+// nothing here could write in its place what it held.
 func migrateHarnessFileBindings(db *gorm.DB) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		for _, column := range []string{"files", "configured_files", "save_back"} {
 			var rows []struct {
-				ID   string
-				Data string
+				ID, ProjectID, Slug string
+				Data                string
 			}
-			if err := tx.Table("harness_configs").Select("id, " + column + " AS data").Where(column + " IS NOT NULL").Find(&rows).Error; err != nil {
+			if err := tx.Table("harness_configs").Select("id, project_id, slug, " + column + " AS data").Where(column + " IS NOT NULL").Find(&rows).Error; err != nil {
 				return err
 			}
 			for _, row := range rows {
-				next, err := harnesscapture.UpgradeLegacyJSON([]byte(row.Data))
+				next, refused, err := harnesscapture.UpgradeLegacyJSONLeniently([]byte(row.Data))
 				if err != nil {
-					return fmt.Errorf("upgrade harness %s %s: %w", row.ID, column, err)
+					log.Printf("left the %s of harness config %s (%s) of project %s as it is: it cannot be read to upgrade its harness file templates: %v",
+						column, row.ID, row.Slug, row.ProjectID, err)
+					continue
+				}
+				for _, file := range refused {
+					log.Printf("kept %q in the %s of harness config %s (%s) of project %s as literal text: it was a harness file template from before settings were literal that cannot be converted (%v), and its boxes get the template's text until it is rewritten as literal settings, naming a credential as {\"$secret\": \"NAME\"}: %s",
+						file.Path, column, row.ID, row.Slug, row.ProjectID, file.Err, harnessTemplateRemedy(column, row.Slug, file.Path))
 				}
 				if string(next) != row.Data {
 					if err := tx.Table("harness_configs").Where("id = ?", row.ID).UpdateColumn(column, string(next)).Error; err != nil {
@@ -840,9 +860,15 @@ func migrateHarnessFileBindings(db *gorm.DB) error {
 			return err
 		}
 		for _, row := range receipts {
-			next, err := harnesscapture.UpgradeLegacyJSON([]byte(row.Baseline))
+			next, refused, err := harnesscapture.UpgradeLegacyJSONLeniently([]byte(row.Baseline))
 			if err != nil {
-				return err
+				log.Printf("left the capture receipt baseline of sandbox %s on harness config %s of project %s as it is: it cannot be read to upgrade its harness file templates: %v",
+					row.SandboxID, row.HarnessConfigID, row.ProjectID, err)
+				continue
+			}
+			for _, file := range refused {
+				log.Printf("kept %q in the capture receipt baseline of sandbox %s on harness config %s of project %s as literal text: it was a harness file template from before settings were literal that cannot be converted (%v)",
+					file.Path, row.SandboxID, row.HarnessConfigID, row.ProjectID, file.Err)
 			}
 			if string(next) != row.Baseline {
 				if err := tx.Table("harness_capture_receipts").Where("project_id = ? AND sandbox_id = ? AND harness_config_id = ? AND candidate_id = ?", row.ProjectID, row.SandboxID, row.HarnessConfigID, row.CandidateID).UpdateColumn("baseline", string(next)).Error; err != nil {
@@ -852,6 +878,20 @@ func migrateHarnessFileBindings(db *gorm.DB) error {
 		}
 		return nil
 	})
+}
+
+// harnessTemplateRemedy says where a kept file is rewritten. A file saved from
+// discoboxes is edited in place. A bundle's file is fixed in the bundle: an
+// edit of it is the person's override, which a config whose files were never
+// split from its bundle's refuses until a refresh, and the refresh reads a
+// bundle that still declares the template and refuses that.
+func harnessTemplateRemedy(column, slug, path string) string {
+	if column == "configured_files" {
+		// The path is a box's choice, and the line a command a person pastes:
+		// quoted for the shell, not as a Go string.
+		return fmt.Sprintf("discobox admin harness edit %s '%s'", slug, strings.ReplaceAll(path, "'", `'\''`))
+	}
+	return fmt.Sprintf("rebuild its bundle with it so, then discobox admin harness refresh %s", slug)
 }
 
 // migrateLibkrunProviderType preserves provider and pool identities while
