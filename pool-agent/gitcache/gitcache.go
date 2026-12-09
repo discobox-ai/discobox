@@ -35,6 +35,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
@@ -78,6 +80,8 @@ type Store struct {
 
 	mu    sync.Mutex
 	locks map[string]*cacheLocks
+	// packNoExclude is set once git has refused pack-refs --exclude.
+	packNoExclude atomic.Bool
 }
 
 // cacheLocks are what one cache is held by, in process: only one pool agent
@@ -97,6 +101,12 @@ type cacheLocks struct {
 	// namespaces are the namespaces a pin or a pull is reading and writing
 	// now, or waiting to (lockNamespace), guarded by Store.mu.
 	namespaces map[string]*namespaceLock
+	// flight is the anonymous fetch of the cache's remote running now, which
+	// another anonymous pull joins rather than fetching again (fetchRemote),
+	// guarded by Store.mu.
+	flight *fetchFlight
+	// packing is a packRefs running now, guarded by Store.mu.
+	packing bool
 }
 
 // namespaceLock is held by a pin's or a pull's read of a namespace's branch
@@ -653,6 +663,7 @@ func (s *Store) Delivered(ctx context.Context, path, sandboxID, slug string, mem
 	if err := s.EnsureHead(ctx, path, sandboxID, slug, ""); err != nil {
 		return err
 	}
+	defer s.packRefs(ctx, path)
 	if !member {
 		return nil
 	}
@@ -661,6 +672,74 @@ func (s *Store) Delivered(ctx context.Context, path, sandboxID, slug string, mem
 		return err
 	}
 	return s.writeShared(path, nil, func() error { return recordRemote(ctx, path, namespace) })
+}
+
+// packRefs packs the cache's loose refs into packed-refs (#2275). A delivery
+// writes a namespace's refs loose, a few hundred of them, and every git
+// command in the cache reads every loose ref it holds: a cache of many boxes
+// otherwise holds tens of thousands of files, which a networked disk reads
+// slowly, until the daily sweep packs them.
+//
+// It runs under writeShared, as every write packed-refs.lock takes does, and
+// makes one pass. A delivery that lands while one runs does not wait for
+// another: its refs are packed by the next delivery's, or the sweep. Scratch
+// refs are left loose, where git supports it, so that deleting them does not
+// rewrite packed-refs. A pack that fails is left the same way; the refs are
+// written either way.
+//
+// The pack outlives its caller's request, under a bound of its own: it holds
+// packed-refs.lock for as long as it rewrites every ref.
+func (s *Store) packRefs(ctx context.Context, path string) {
+	locks := s.lock(path)
+	s.mu.Lock()
+	if locks.packing {
+		s.mu.Unlock()
+		return
+	}
+	locks.packing = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		locks.packing = false
+		s.mu.Unlock()
+	}()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), packTimeout)
+	defer cancel()
+	_ = s.writeShared(path, nil, func() error {
+		if !s.packNoExclude.Load() {
+			_, err := git(ctx, path, nil, nil, "pack-refs", "--all", "--prune", "--exclude", pullRefPrefix+"*")
+			if !isUsage(err) {
+				return err
+			}
+			// A git before 2.42 has no --exclude; it packs the scratch too.
+			s.packNoExclude.Store(true)
+		}
+		_, err := git(ctx, path, nil, nil, "pack-refs", "--all", "--prune")
+		return err
+	})
+}
+
+// packTimeout bounds one pack of a cache's refs.
+const packTimeout = 5 * time.Minute
+
+// stopGently has cmd, a git in a cache, stopped with SIGTERM when its context
+// ends, and killed only if it is still there gitStopGrace later. Git removes
+// its lock files on SIGTERM; one killed outright leaves them, and a
+// packed-refs.lock left behind fails every later delete and pack in the
+// cache until someone removes it by hand.
+func stopGently(cmd *exec.Cmd) {
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
+	cmd.WaitDelay = gitStopGrace
+}
+
+// gitStopGrace is how long a git asked to stop has before it is killed.
+const gitStopGrace = 30 * time.Second
+
+// isUsage reports whether git refused its arguments, as it does an option
+// it does not know.
+func isUsage(err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == 129
 }
 
 // recordRemote makes the cache's record of its remote what namespace was
@@ -876,6 +955,7 @@ func packImported(ctx context.Context, path, objects string, tips []byte) error 
 func git(ctx context.Context, dir string, stdin []byte, env []string, args ...string) (string, error) {
 	//nolint:gosec // The executable is fixed; refs and object ids are validated, paths are this pool's own.
 	cmd := exec.CommandContext(ctx, "git", args...)
+	stopGently(cmd)
 	cmd.Env = append(gitbackend.BaseEnv(), env...)
 	if dir != "" {
 		cmd.Env = append(cmd.Env, "GIT_DIR="+dir)

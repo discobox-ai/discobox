@@ -175,6 +175,14 @@ reasons.
   the cache exclusively, writes them without it. Git waits on a held ref lock
   for about 100 ms and on `packed-refs.lock` for 1 s, so concurrent
   deliveries of one remote fail with "File exists" otherwise (#1505).
+  `pack-refs` takes that lock too: run it only through `packRefs`, and keep
+  `maintenance.auto=false` on every fetch into a cache, or Git packs the
+  refs itself, outside the lock (#2275). Start every git that writes refs in
+  a cache through `git` or `fetch`, which stop it with SIGTERM when its
+  context ends (`stopGently`) and kill it only after a grace: a git killed
+  outright leaves `packed-refs.lock` behind, and every later delete and pack
+  in the cache fails until someone removes it. With the refs packed, a
+  delete rewrites all of them under that lock.
 - **Read and write a namespace under `lockNamespace`.** A pin's or a
   pull's read of a namespace's branch and its write of the namespace's refs
   run under it: two deliveries into one namespace (a retried or repaired
@@ -193,10 +201,15 @@ reasons.
   with refs and no record is one the sweep cannot attribute, and so never
   removes.
 - **A cache is never shallow.** Pull full history and refuse shallow pushes.
-- **A pull pins only what its remote supplied in that request** (ADR 26-10-23-948).
+- **A pull pins only what its remote supplied**: to its own request, or to an
+  anonymous request it waited on (ADR 26-10-23-948; `fetchFlight`).
   An unadvertised commit must be fetched into an empty repository first:
   fetching its ID into a cache that already holds it can succeed without
   asking the remote for it, leaking another sandbox's private cached object.
+  Never let a credentialed pull lead or join a shared fetch: what a lent
+  credential brought must not be pinned for a pull that lent none. A flight
+  is keyed by the cache, not the URL fetched; that holds only while
+  `remoteURL` refuses a URL that is not the cache key's own.
 - An imported origin (`origins/<slug>.git` out of an archive) is untrusted
   down to its `config`. Never run git in it or fetch from its path: read its
   refs as files and lend its objects as an alternate

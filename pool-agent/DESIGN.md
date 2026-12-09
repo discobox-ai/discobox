@@ -1971,6 +1971,23 @@ status and each step's time, lock waits included (`gitcache` `pullTrace`);
 staging an origin and settling a sandbox's sources are logged with their times
 too. A source slow to reach its sandbox is read from the pool's journal.
 
+Concurrent creates from one remote must not each pay a fetch and a walk of
+every ref in the cache (#2275):
+
+- **One shared fetch.** Anonymous pulls of a cache that arrive while one
+  fetches wait for it and read its scratch refs (`fetchFlight`); one whose
+  commit that fetch did not bring fetches again, shared the same way, and
+  only a commit still missing then is fetched alone. A credentialed
+  pull never shares, either way: it fetches alone and nobody reads its refs.
+  A box that joined is told the shared fetch's progress.
+- **A short walk.** A pull's fetch negotiates from `refs/cache/*` only and
+  hides every namespace and every other pull's scratch from its connectivity
+  check (`fetch.hideRefs`; a git older than 2.41 ignores this and walks them).
+- **Packed refs.** Every delivery packs the cache's loose refs under
+  `writeShared`, after its own scratch is gone and leaving any other scratch
+  loose. A delivery that lands during a pack leaves its refs to the next one.
+  Git's own auto-maintenance stays off, as it would pack outside that lock.
+
 Two callers reach an origin, on different routes:
 
 ```mermaid

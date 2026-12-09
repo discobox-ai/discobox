@@ -63,7 +63,7 @@ func TestPullLogsItsStartAndItsTimedSteps(t *testing.T) {
 		t.Fatalf("end line: %v", finished)
 	}
 	steps, _ := finished["steps"].(map[string]any)
-	for _, step := range []string{"cacheWait", "scratch", "fetch", "recordRemote", "readFetched", "namespaceWait", "writeNamespace", "head", "cleanup"} {
+	for _, step := range []string{"cacheWait", "scratch", "fetch", "recordRemote", "readFetched", "namespaceWait", "writeNamespace", "delivered", "cleanup"} {
 		if _, ok := steps[step]; !ok {
 			t.Errorf("end line has no %s step: %v", step, steps)
 		}
@@ -75,8 +75,8 @@ func TestPullLogsItsStartAndItsTimedSteps(t *testing.T) {
 	}
 	// One branch: the remote's record of it, and the namespace's remote
 	// branch beside the branch created for the checkout.
-	if finished["fetchedRefs"] != float64(1) || finished["namespaceRefs"] != float64(2) {
-		t.Errorf("end line counts: fetchedRefs=%v namespaceRefs=%v", finished["fetchedRefs"], finished["namespaceRefs"])
+	if finished["fetchedRefs"] != float64(1) || finished["namespaceRefs"] != float64(2) || finished["sharedFetch"] != false {
+		t.Errorf("end line counts: fetchedRefs=%v namespaceRefs=%v sharedFetch=%v", finished["fetchedRefs"], finished["namespaceRefs"], finished["sharedFetch"])
 	}
 	if _, ok := finished["fetchError"]; ok {
 		t.Errorf("a fetch that succeeded logged a fetch error: %v", finished)
