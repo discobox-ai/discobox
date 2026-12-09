@@ -516,10 +516,17 @@ func (r *sandboxCore) sweepSnapshotFailures(now time.Time) {
 	}
 }
 
-// forgetSnapshotFailures forgets every plan that failed to build, as a cache
-// clear does: a box that came up wrong from one starts from scratch next.
-func (r *sandboxCore) forgetSnapshotFailures() error {
-	return os.RemoveAll(filepath.Join(r.root.PoolData(r.projectID, r.poolID), snapshotFailuresName))
+// forgetSnapshotHistory forgets every plan that failed to build and every
+// plan's wait, as a cache clear does: a box that came up wrong from a failed
+// plan starts from scratch next, and the build asked for after a clear, which
+// is a new one, gets the whole ceiling rather than what the canceled build
+// had left of it.
+func (r *sandboxCore) forgetSnapshotHistory() error {
+	data := r.root.PoolData(r.projectID, r.poolID)
+	return errors.Join(
+		os.RemoveAll(filepath.Join(data, snapshotFailuresName)),
+		os.RemoveAll(filepath.Join(data, snapshotWaitsName)),
+	)
 }
 
 // snapshotsDir holds each build's tree (layout.Root.PoolSnapshots): its asset

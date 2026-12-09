@@ -4,12 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/moby/moby/client"
+
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
+	"github.com/discobox-ai/discobox/pool-agent/assetcache"
 
 	workerclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
 )
@@ -272,11 +279,31 @@ func TestAWaitingCreateOnAnExistingMachineWritesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	recordBefore, err := assetcache.ReadRecord(r.sandboxRoot("sbx_1"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	req := restrictedCreate(machineSnapshotCreate("sbx_1"))
 	req.Config.SpecFingerprint = workerclient.NewOptString("spec-2")
 	req.Config.Start = workerclient.NewOptBool(false)
+	req.Bundles = workerclient.NewOptNilBundlePinArray([]workerapimodel.BundlePin{{Name: "discobox-platform", Digest: "sha256:" + strings.Repeat("c", 64)}})
+	if delivery(req).Agent == recordBefore.Agent && len(delivery(req).Bundles) == len(recordBefore.Bundles) && delivery(req).Bundles[0] == recordBefore.Bundles[0] {
+		t.Fatal("the test's create pins what the box already is; it proves nothing")
+	}
+	// Asked first, as the handler does before it pulls anything, and by the
+	// create itself: both answer the wait.
+	if err := r.AwaitSnapshot(ctx, req); !errors.Is(err, ErrSnapshotPending) {
+		t.Fatalf("AwaitSnapshot = %v, want a pending answer", err)
+	}
 	if _, err := r.CreateSandbox(ctx, req); !errors.Is(err, ErrSnapshotPending) {
 		t.Fatalf("a spec change on a restricted machine with no snapshot = %v, want a pending answer", err)
+	}
+	// Every start reads its pins from the asset record, so a waiting create
+	// that rewrote it would place the new bundles on the old root.
+	// The build the waits asked for writes into the test's tree: let it end.
+	waitForSnapshotBuilds(t, r)
+	if recordAfter, err := assetcache.ReadRecord(r.sandboxRoot("sbx_1")); err != nil || !slices.Equal(recordAfter.Bundles, recordBefore.Bundles) || recordAfter.Agent != recordBefore.Agent {
+		t.Fatalf("the waiting create rewrote the box's bundle record: %+v, %v; was %+v", recordAfter, err, recordBefore)
 	}
 	after, err := os.ReadFile(r.machineRecordPath("sbx_1"))
 	if err != nil || string(after) != string(before) {
@@ -298,4 +325,117 @@ func TestTheSnapshotSweepReapsStaleWaits(t *testing.T) {
 	if _, err := os.Stat(r.snapshotWaitPath("stale")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a stale wait was kept: %v", err)
 	}
+}
+
+// A replaced container that waits for its plan's snapshot leaves the box as it
+// found it: the container is kept, and so is the bundle record every start
+// reads its pins from.
+func TestAWaitingCreateThatWouldReplaceAContainerKeepsItsBundleRecord(t *testing.T) {
+	state := withTestRoot(t)
+	var mu sync.Mutex
+	var removed []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Api-Version", "1.45")
+		path := r.URL.Path
+		switch {
+		case strings.HasSuffix(path, "/_ping"):
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodGet && strings.HasSuffix(path, "/containers/json"):
+			_, _ = w.Write([]byte(`[{"Id":"ctr_old","Labels":{}}]`))
+		case r.Method == http.MethodGet && strings.HasSuffix(path, "/containers/ctr_old/json"):
+			_, _ = w.Write([]byte(`{"Id":"ctr_old","Image":"sha256:old","State":{"Status":"exited"},"Config":{"Labels":{"` + sandboxLabelSpec + `":"spec-old"}}}`))
+		case strings.Contains(path, "/images/") && strings.HasSuffix(path, "/json") && strings.Contains(path, snapshotRepository):
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"message":"No such image"}`))
+		case strings.Contains(path, "/images/") && strings.HasSuffix(path, "/json"):
+			_, _ = w.Write([]byte(`{"Id":"sha256:base"}`))
+		case r.Method == http.MethodDelete || strings.HasSuffix(path, "/stop"):
+			// The failed build removes what it made; the box's container is
+			// what must stay.
+			if !strings.Contains(path, "discobox-snapshot-") {
+				mu.Lock()
+				removed = append(removed, r.Method+" "+path)
+				mu.Unlock()
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	cli, err := client.New(client.WithHost("tcp://"+strings.TrimPrefix(server.URL, "http://")), client.WithHTTPClient(server.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := testDockerRuntime(&DockerSandboxRuntime{root: state, client: cli, projectID: "proj_1", poolID: "pool_1", sandboxBaseImage: "discobox/sandbox-base:x"})
+
+	old := snapshotCreate("sbx_1", "a")
+	if err := assetcache.WriteRecord(r.sandboxRoot("sbx_1"), delivery(old)); err != nil {
+		t.Fatal(err)
+	}
+	req := restrictedCreate(snapshotCreate("sbx_1", "c"))
+	req.Config.SpecFingerprint = workerclient.NewOptString("spec-new")
+	req.ResolvedHarnessConfig = workerclient.NewOptResolvedHarnessConfig(workerclient.ResolvedHarnessConfig{})
+
+	if err := r.AwaitSnapshot(context.Background(), req); !errors.Is(err, ErrSnapshotPending) {
+		t.Fatalf("AwaitSnapshot = %v, want a pending answer", err)
+	}
+	if _, err := r.CreateSandbox(context.Background(), req); !errors.Is(err, ErrSnapshotPending) {
+		t.Fatalf("CreateSandbox = %v, want a pending answer", err)
+	}
+	waitForSnapshotBuilds(t, r)
+	got, err := assetcache.ReadRecord(r.sandboxRoot("sbx_1"))
+	want := delivery(old)
+	if err != nil || got.Agent != want.Agent || !slices.Equal(got.Bundles, want.Bundles) {
+		t.Fatalf("the waiting create left the bundle record %+v, %v; want %+v", got, err, want)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(removed) != 0 {
+		t.Fatalf("the waiting create tore the container down: %v", removed)
+	}
+}
+
+// A cache clear cancels the build in progress, so the build asked for next is
+// a new one with the whole ceiling, not what the canceled build left of it.
+func TestAClearDuringAWaitGivesTheNextBuildTheFullCeiling(t *testing.T) {
+	r := testDockerRuntime(&DockerSandboxRuntime{root: withTestRoot(t), projectID: "proj_1", poolID: "pool_1"})
+	now := time.Now()
+	r.noteSnapshotWait("plan", now.Add(-40*time.Minute), now.Add(-40*time.Minute))
+	if err := r.forgetSnapshotHistory(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(r.snapshotWaitPath("plan")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a clear kept the plan's wait: %v", err)
+	}
+}
+
+// A create of the spec an existing machine was made from resumes it, so it
+// does not wait for a snapshot nothing would use: only a spec change remakes
+// the machine from one.
+func TestAResumeOfARestrictedMachineDoesNotWaitForItsSnapshot(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	key := snapshotMachineWithFiles(t, f, "sbx_1")
+	if err := r.StopSandbox(ctx, "sbx_1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.dropSnapshot(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	req := restrictedCreate(machineSnapshotCreate("sbx_1"))
+	record, _, err := r.readMachineRecord("sbx_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Config.SpecFingerprint = workerclient.NewOptString(record.SpecFingerprint)
+	if err := r.AwaitSnapshot(ctx, req); err != nil {
+		t.Fatalf("AwaitSnapshot of a create of the machine's own spec = %v, want none", err)
+	}
+	if _, err := r.CreateSandbox(ctx, req); errors.Is(err, ErrSnapshotPending) {
+		t.Fatalf("a resume of a restricted machine waited for a snapshot: %v", err)
+	}
+	waitForSnapshotBuilds(t, r)
 }

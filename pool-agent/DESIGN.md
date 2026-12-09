@@ -2699,10 +2699,17 @@ flowchart LR
   the ones gone stale. The 425 is read only by a server that has this change, so the
   server upgrades before its pool agents, as it does for
   `ErrPoolAgentUnsupported`; an older server settles it as a failed create.
-  On a machine pool the wait is decided first, before the create stages
-  anything (`awaitRestrictedSnapshot`), where it will make a machine or give
-  the machine it found a new root, so a waiting create changes nothing; a
-  machine kept as it is, an unarchived sandbox's, waits for nothing. A build's
+  On a machine pool the wait is decided first, before the create writes
+  anything, its bundle record and archive marker included
+  (`awaitRestrictedSnapshot`), where it will make a machine or give the machine
+  it found a new root; a machine kept as it is, an unarchived sandbox's, waits
+  for nothing, and neither does a create of the spec the machine was made from
+  until it must remake the machine (buildMachine asks again). A Docker pool decides it, for a new container or one whose spec changed, under the sandbox's lock before the
+  record is written, and puts the record back if the decision made where the
+  container is built is a wait after all. Both runtimes answer the wait
+  ahead of the create (`Runtime.AwaitSnapshot`) so the handler pulls no source
+  for a create that will wait. A cache clear forgets every plan's wait with
+  its failures. A build's
   timeout runs from its start, never its request. In-place provisioning under the box's own level
   (`snapshot: false` steps, a reprovision, a Docker pin move) is unchanged.
 - **The snapshot** is tagged `discobox-snapshot:<key>` and labelled with the

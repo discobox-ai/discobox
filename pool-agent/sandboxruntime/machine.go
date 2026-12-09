@@ -661,22 +661,32 @@ func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerap
 			resultErr = r.finishHarnessChange(sandboxID, req.HarnessChangeId.Or(""))
 		}
 	}()
-	if err := assetcache.WriteRecord(r.sandboxRoot(sandboxID), delivery(req)); err != nil {
-		return nil, fmt.Errorf("record sandbox %s's bundles: %w", sandboxID, err)
-	}
 	// A create of an archived sandbox is its unarchive: its machine, which
 	// archiving kept, is made again from this create as a container would be
 	// built, its disk as it stands (ADR 0022 §6).
 	unarchive := r.isArchived(sandboxID)
-	if err := clearSandboxArchiveMarker(r.sandboxRoot(sandboxID)); err != nil {
-		return nil, fmt.Errorf("clear sandbox archive marker: %w", err)
-	}
 	var existing *Sandbox
 	if !unarchive {
 		var err error
 		if existing, err = r.GetSandbox(ctx, sandboxID); err != nil && !errors.Is(err, ErrNotFound) {
 			return nil, err
 		}
+	}
+	// A box its own egress restricts waits for its plan's snapshot before
+	// anything is written, so a waiting create changes nothing: its bundle
+	// record, which every start reads its pins from, and the archive marker
+	// stay as they were, and each retry costs nothing.
+	if ownRestricted(req) {
+		normalizeSandboxConfig(r.paths, &req.Config)
+		if err := r.awaitRestrictedSnapshot(ctx, sandboxID, req, existing, true); err != nil {
+			return nil, err
+		}
+	}
+	if err := assetcache.WriteRecord(r.sandboxRoot(sandboxID), delivery(req)); err != nil {
+		return nil, fmt.Errorf("record sandbox %s's bundles: %w", sandboxID, err)
+	}
+	if err := clearSandboxArchiveMarker(r.sandboxRoot(sandboxID)); err != nil {
+		return nil, fmt.Errorf("clear sandbox archive marker: %w", err)
 	}
 	if existing != nil {
 		record, _, err := r.readMachineRecord(sandboxID)
@@ -770,13 +780,30 @@ func (r *MachineSandboxRuntime) pinsMoved(sandboxID, instance string) (bool, err
 	return !ok || placed.Container != instance || !samePins(placed.Pins, pins), nil
 }
 
+// AwaitSnapshot answers where CreateSandbox would wait (awaitRestrictedSnapshot)
+// and nil where it would not.
+func (r *MachineSandboxRuntime) AwaitSnapshot(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) error {
+	if req == nil || !ownRestricted(req) {
+		return nil
+	}
+	sandboxID := strings.TrimSpace(req.SandboxId)
+	var existing *Sandbox
+	if !r.isArchived(sandboxID) {
+		var err error
+		if existing, err = r.GetSandbox(ctx, sandboxID); err != nil && !errors.Is(err, ErrNotFound) {
+			return nil //nolint:nilerr // the create reports what it cannot read
+		}
+	}
+	return r.awaitRestrictedSnapshot(ctx, sandboxID, req, existing, true)
+}
+
 // awaitRestrictedSnapshot answers a SnapshotPendingError when this create of
 // a box its own egress restricts will give its machine a root from the plan's
 // snapshot and that snapshot is not built: where it makes a machine, or where
 // it gives the machine it found a new root (remakeOnNewRoot). A machine kept
 // as it is, such as an archived sandbox's, is made from nothing, so nothing
 // waits.
-func (r *MachineSandboxRuntime) awaitRestrictedSnapshot(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, existing *Sandbox) error {
+func (r *MachineSandboxRuntime) awaitRestrictedSnapshot(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, existing *Sandbox, early bool) error {
 	inst, err := r.instance(ctx, sandboxID)
 	switch {
 	case errors.Is(err, ErrNotFound):
@@ -788,6 +815,13 @@ func (r *MachineSandboxRuntime) awaitRestrictedSnapshot(ctx context.Context, san
 		record, _, err := r.readMachineRecord(sandboxID)
 		if err != nil || record.NewRoot || !r.keepsDataOnVolume(inst, record) {
 			return err
+		}
+		// A create of the spec the machine was made from resumes it (settles
+		// sources, restarts into moved pins, finishes a lost create) and
+		// remakes it only when that finds it must: that is decided in
+		// buildMachine, which asks again (early is false there).
+		if early && record.SpecFingerprint == strings.TrimSpace(optString(req.Config.SpecFingerprint)) {
+			return nil
 		}
 	}
 	_, _, _, release, err := r.snapshotFor(ctx, req)
@@ -803,11 +837,11 @@ func (r *MachineSandboxRuntime) awaitRestrictedSnapshot(ctx context.Context, san
 // bootstrap was made with.
 func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, existing *Sandbox) (_ *Sandbox, _ bool, resultErr error) {
 	normalizeSandboxConfig(r.paths, &req.Config)
-	if ownRestricted(req) {
-		// A box its own egress restricts waits for its plan's snapshot before
-		// anything is staged, so a waiting create changes nothing and each
-		// retry costs nothing.
-		if err := r.awaitRestrictedSnapshot(ctx, sandboxID, req, existing); err != nil {
+	if ownRestricted(req) && existing != nil {
+		// A create of the machine's own spec was let through CreateSandbox's
+		// early decision; one that must remake the machine in place waits here,
+		// before anything is staged.
+		if err := r.awaitRestrictedSnapshot(ctx, sandboxID, req, existing, false); err != nil {
 			return nil, false, err
 		}
 	}

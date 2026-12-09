@@ -71,6 +71,12 @@ func (s *sandboxService) PoolCreateSandbox(ctx context.Context, req *workerapimo
 	if err != nil {
 		return nil, err
 	}
+	// A create that waits for its plan's snapshot pulls nothing: the control
+	// plane asks again every few seconds, and each ask would fetch every remote
+	// source and overwrite the wait's progress with a fetch's.
+	if err := s.runtime.AwaitSnapshot(ctx, &converted); err != nil {
+		return nil, mapRuntimeError(err)
+	}
 	// Pull beside runtime creation: neither waits for the other's resources.
 	var deliveries map[string]sourcecache.Delivery
 	var pullErr error

@@ -1403,4 +1403,9 @@ tracked in #1699, not a pattern to copy.
   `SnapshotPendingError` before it writes records, publishes phases or stages
   the sandbox (`awaitRestrictedSnapshot`), so a retried create has no side
   effects; and not for a machine kept as it is (an unarchive), which would
-  never be rebuilt.
+  never be rebuilt. The bundle record (`assetcache.WriteRecord`) and the
+  archive marker are writes too: every start reads its pins from the record, so
+  a waiting create that moved it places the new bundles on the old root. Work
+  beside the create (the handler's source pulls) asks `Runtime.AwaitSnapshot`
+  first. A new write at the top of `CreateSandbox` goes after the wait decision
+  or is undone by it.

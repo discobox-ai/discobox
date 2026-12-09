@@ -321,7 +321,7 @@ func (r *DockerSandboxRuntime) removeSnapshotBuild(ctx context.Context, id strin
 // which plans failed to build, as a cache clear does: a box that came up
 // wrong from one starts from scratch next.
 func (r *DockerSandboxRuntime) clearSnapshots(ctx context.Context) error {
-	forgetErr := r.forgetSnapshotFailures()
+	forgetErr := r.forgetSnapshotHistory()
 	images, err := r.poolSnapshotImages(ctx)
 	if err != nil {
 		return errors.Join(forgetErr, err)

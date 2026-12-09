@@ -497,7 +497,7 @@ func (r *MachineSandboxRuntime) clearSnapshots(ctx context.Context) error {
 	// dropped, so none publishes after the clear.
 	release := r.holdSnapshotClear()
 	defer release()
-	errs := []error{r.forgetSnapshotFailures()}
+	errs := []error{r.forgetSnapshotHistory()}
 	records, err := r.snapshotRecords()
 	if err != nil {
 		return errors.Join(append(errs, err)...)
