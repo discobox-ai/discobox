@@ -72,6 +72,8 @@ type controlPlaneChannels struct {
 
 	mu   sync.Mutex
 	held map[string]context.CancelFunc
+	// watching is set once a watch of the provider's pools has started.
+	watching bool
 	// loops counts the pools' lease loops, so close returns once each has
 	// let its lease go, and the other servers take the channels at once.
 	loops sync.WaitGroup
@@ -103,6 +105,40 @@ func (c *controlPlaneChannels) hold(pool *model.Pool) {
 	ctx, cancel := context.WithCancel(c.ctx)
 	c.held[pool.ID] = cancel
 	c.loops.Go(func() { c.lease(ctx, pool.ProjectID, pool.ID) })
+}
+
+// watch holds the channel of every pool of the provider that isn't being
+// deleted, listing them now and every third of a lease's TTL, until the
+// provider closes. Every server holds every pool's channel lease loop, not
+// only the pools its engine reconciled, so when the server dialing one goes,
+// another takes it within a TTL and a poll (ADR 26-12-08-417 §3). Watching an
+// already watched provider does nothing.
+func (c *controlPlaneChannels) watch(projectID, providerID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.watching || c.ctx.Err() != nil {
+		return
+	}
+	c.watching = true
+	c.loops.Go(func() {
+		poll := c.members.TTL() / 3
+		for {
+			pools, err := c.manager.ListPoolsForProviderInstance(c.ctx, projectID, providerID)
+			if err != nil && c.ctx.Err() == nil {
+				slog.WarnContext(c.ctx, "list the provider's pools to hold their control-plane channels", "provider_id", providerID, "error", err)
+			}
+			for i := range pools {
+				if pools[i].DesiredState != model.DesiredStateDeleted {
+					c.hold(&pools[i])
+				}
+			}
+			select {
+			case <-c.ctx.Done():
+				return
+			case <-time.After(poll):
+			}
+		}
+	})
 }
 
 // channelLeasePrefix names the lease whose holder dials a pool's channel.

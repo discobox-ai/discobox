@@ -17,8 +17,9 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/database"
 )
 
-// testTTL keeps the lease tests fast: renewals every 100ms.
-const testTTL = 300 * time.Millisecond
+// testTTL keeps the lease tests fast: renewals every 200ms, a hold lapsing
+// 400ms after its last renewal.
+const testTTL = 600 * time.Millisecond
 
 // databases runs fn against SQLite, and against PostgreSQL when
 // DISCOBOX_TEST_POSTGRES_DSN names one: the servers that share a database
@@ -32,9 +33,35 @@ func databases(t *testing.T, fn func(t *testing.T, db *gorm.DB)) {
 	})
 }
 
+// dsns maps each test database to its DSN, so crashed can open a second
+// handle on it.
+var dsns sync.Map
+
+// crashed joins a member on a handle of its own to db, and returns it with a
+// crash: closing that handle, so the member stops renewing and its rows stay,
+// as a server that died leaves them.
+func crashed(t *testing.T, db *gorm.DB, opts cluster.Options) (*cluster.Member, func()) {
+	t.Helper()
+	dsn, ok := dsns.Load(db)
+	if !ok {
+		t.Fatal("not a test database")
+	}
+	own, err := database.New(database.Config{DSN: dsn.(string)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := cluster.Join(context.Background(), own.Write, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Leave)
+	return m, func() { _ = own.Close() }
+}
+
 func openSQLite(t *testing.T) *gorm.DB {
 	t.Helper()
-	db, err := database.New(database.Config{DSN: "sqlite3://" + filepath.ToSlash(filepath.Join(t.TempDir(), "discobox.db"))})
+	dsn := "sqlite3://" + filepath.ToSlash(filepath.Join(t.TempDir(), "discobox.db"))
+	db, err := database.New(database.Config{DSN: dsn})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +69,7 @@ func openSQLite(t *testing.T) *gorm.DB {
 	if err := cluster.Migrate(db.Write); err != nil {
 		t.Fatal(err)
 	}
+	dsns.Store(db.Write, dsn)
 	return db.Write
 }
 
@@ -67,7 +95,8 @@ func openPostgres(t *testing.T) *gorm.DB {
 	if strings.Contains(dsn, "?") {
 		sep = "&"
 	}
-	db, err := database.New(database.Config{DSN: dsn + sep + "search_path=" + schema})
+	schemaDSN := dsn + sep + "search_path=" + schema
+	db, err := database.New(database.Config{DSN: schemaDSN})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,6 +104,7 @@ func openPostgres(t *testing.T) *gorm.DB {
 	if err := cluster.Migrate(db.Write); err != nil {
 		t.Fatal(err)
 	}
+	dsns.Store(db.Write, schemaDSN)
 	return db.Write
 }
 
@@ -123,19 +153,8 @@ func TestALeftMemberIsNotLive(t *testing.T) {
 
 func TestJoinSweepsTheLeasesOfMembersThatDied(t *testing.T) {
 	databases(t, func(t *testing.T, db *gorm.DB) {
-		start := time.Now()
-		var frozen atomic.Bool
-		// dead's clock stops: its lease expires as a crashed server's does.
-		dead, err := cluster.Join(context.Background(), db, cluster.Options{ID: "dead", TTL: testTTL, Now: func() time.Time {
-			if frozen.Load() {
-				return start
-			}
-			return time.Now()
-		}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		frozen.Store(true)
+		_, crash := crashed(t, db, cluster.Options{ID: "dead", TTL: testTTL})
+		crash()
 		time.Sleep(2 * testTTL)
 		join(t, db, "next")
 		var rows int64
@@ -145,7 +164,6 @@ func TestJoinSweepsTheLeasesOfMembersThatDied(t *testing.T) {
 		if rows != 0 {
 			t.Fatal("a dead member's lease outlived the next join")
 		}
-		dead.Leave()
 	})
 }
 
@@ -354,23 +372,18 @@ func TestALeaseOutlivesTheContextItWasAcquiredUnder(t *testing.T) {
 // earlier run held are free at once.
 func TestAMemberThatRejoinsIsNotItsOwnPeer(t *testing.T) {
 	databases(t, func(t *testing.T, db *gorm.DB) {
-		crashed, err := cluster.Join(context.Background(), db, cluster.Options{ID: "a", TTL: time.Hour})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, held, err := crashed.TryAcquire(context.Background(), "duty"); err != nil || !held {
+		first, crash := crashed(t, db, cluster.Options{ID: "a", TTL: time.Hour})
+		if _, held, err := first.TryAcquire(context.Background(), "duty"); err != nil || !held {
 			t.Fatalf("acquire: held %v, %v", held, err)
 		}
-		// The process died: nothing released its leases.
-		again, err := cluster.Join(context.Background(), db, cluster.Options{ID: "a", TTL: time.Hour})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(again.Leave)
+		// The process died: nothing released its leases, and they have an
+		// hour to run.
+		crash()
+		again := join(t, db, "a")
 		if again.OthersLiveAtJoin() {
 			t.Fatal("a restarted server took its own earlier run for a peer")
 		}
-		if again.RunID() == crashed.RunID() {
+		if again.RunID() == first.RunID() {
 			t.Fatal("two runs of one member share a run id")
 		}
 		lease, held, err := again.TryAcquire(context.Background(), "duty")
@@ -379,6 +392,56 @@ func TestAMemberThatRejoinsIsNotItsOwnPeer(t *testing.T) {
 		}
 		lease.Release()
 	})
+}
+
+// A second server live under the same id (a copied data directory) is
+// refused, not let in to clear the first's leases.
+func TestJoinRefusesASecondLiveServerUnderOneID(t *testing.T) {
+	databases(t, func(t *testing.T, db *gorm.DB) {
+		join(t, db, "a")
+		if twin, err := cluster.Join(context.Background(), db, cluster.Options{ID: "a", TTL: testTTL}); err == nil {
+			twin.Leave()
+			t.Fatal("a second live server joined under the first's id")
+		}
+	})
+}
+
+// A member whose own lease lapsed (the database out for longer than a hold
+// lasts) takes it again, so the servers that join after see it live.
+func TestAMemberTakesItsLeaseAgainAfterLosingIt(t *testing.T) {
+	db := openSQLite(t)
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	join(t, db, "a")
+	holder := func() string {
+		var holders []string
+		if err := db.Table("server_leases").Where("name = ? AND expires_at >= ?", "member/a", time.Now().UTC()).
+			Pluck("holder", &holders).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(holders) == 0 {
+			return ""
+		}
+		return holders[0]
+	}
+	before := holder()
+	// The database hangs past the hold: the lease lapses.
+	tx := db.Begin()
+	time.Sleep(2 * testTTL)
+	tx.Rollback()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if h := holder(); h != "" && h != before {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a member never took its lapsed lease again")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 }
 
 // Each hold is its own: the same member asking twice gets the lease once, and
@@ -407,16 +470,23 @@ func TestAHoldIsItsOwn(t *testing.T) {
 }
 
 // A database that hangs rather than erroring (a partition, a stalled primary)
-// still ends the hold once the lease expires: another member may hold it by
-// then. Here the renewal waits on the one connection a transaction holds.
-func TestARenewalThatHangsLosesTheLeaseAtExpiry(t *testing.T) {
+// ends the hold before the lease expires, so the holder has stopped before
+// another member can take it. Here the renewal waits on the one connection a
+// transaction holds.
+func TestARenewalThatHangsLosesTheLeaseBeforeItExpires(t *testing.T) {
 	db := openSQLite(t)
 	sqlDB, err := db.DB()
 	if err != nil {
 		t.Fatal(err)
 	}
 	sqlDB.SetMaxOpenConns(1)
-	a := join(t, db, "a")
+	const ttl = 1500 * time.Millisecond
+	a, err := cluster.Join(context.Background(), db, cluster.Options{ID: "a", TTL: ttl})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Leave)
+	acquired := time.Now()
 	lease, held, err := a.TryAcquire(context.Background(), "duty")
 	if err != nil || !held {
 		t.Fatalf("acquire: held %v, %v", held, err)
@@ -428,7 +498,10 @@ func TestARenewalThatHangsLosesTheLeaseAtExpiry(t *testing.T) {
 	defer tx.Rollback()
 	select {
 	case <-lease.Lost():
-	case <-time.After(5 * testTTL):
+		if took := time.Since(acquired); took >= ttl {
+			t.Fatalf("a hold whose renewal hung was given up %s after it was taken, not before it expired at %s", took, ttl)
+		}
+	case <-time.After(3 * ttl):
 		t.Fatal("a hold whose renewal hung was never told it lost the lease")
 	}
 }

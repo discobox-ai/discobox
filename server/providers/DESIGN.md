@@ -1105,8 +1105,9 @@ sequenceDiagram
   ([ADR 26-12-08-417](../../docs/adr/26-12-08-417-several-servers-share-one-postgresql-database-and-lease-what-only-one-may-do.md)
   §3), only the holder of the cluster lease `pool-channel/<pool>` dials: the
   agent keeps only its newest channel, so two dialing would replace each
-  other's on every redial. Every server that reconciled the pool asks for the
-  lease every third of its TTL; a holder that loses it closes its channel, and
+  other's on every redial. Every server's provider, from its `Initialize`,
+  lists its pools every third of the lease's TTL and asks for each pool's
+  lease as often; a holder that loses it closes its channel, and
   one that stops releases it before `Close` returns, so the next holder dials
   within a poll. A server that finds the pool's row gone, while waiting or
   after a dropped channel, stops holding it: only the server whose reconcile

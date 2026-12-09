@@ -80,25 +80,29 @@ dies while starting releases the lock with its connection.
 `server_leases` holds named leases: `name`, `holder`, `expires_at`. A holder
 renews its leases every third of their 15-second TTL. Another server takes a
 lease only once it has expired, with one guarded `UPDATE`, as the engine
-claims a row. A holder whose renewal finds another holder, or that can't reach
-the database before the lease expires, is told it lost the lease and stops the
-duty (`server/internal/cluster`).
+claims a row. A holder whose renewal finds another holder, or that hasn't
+renewed within two thirds of the TTL, is told it lost the lease and stops the
+duty (`server/internal/cluster`): it gives the lease up a third of a TTL
+before another server may take it.
 
 - **Each server is a member** that holds `member/<id>` while it runs. The id
   is kept in its data directory, so a server that crashed and restarts is the
   same member: it is not taken for a peer, and the leases its dead run held
-  are cleared when it joins. Its reconcile worker id is that id plus a suffix
+  are cleared when it joins. A join refuses an id whose member lease another
+  server is still renewing (a copied data directory). A member whose own
+  lease lapses takes it again. Its reconcile worker id is that id plus a suffix
   per run, so a run never renews an earlier run's claims. A server that stops
   releases its leases, so the others take its duties at once rather than at
   expiry.
 - **Each hold is its own.** A lease row names its holder by a token per
   hold. A release deletes only that hold, and the same member asking twice
-  gets the lease once. A renewal that hasn't answered when the lease expires
-  has failed, so a database that hangs rather than errors also ends the hold.
+  gets the lease once. A renewal that hasn't answered by the time the hold
+  lapses has failed, so a database that hangs rather than errors also ends
+  the hold.
 - **A pool's control-plane channel** is dialed only by the holder of
-  `pool-channel/<pool>`. Every server that has reconciled the pool asks for the
-  lease every third of its TTL, so when the holder goes, the next takes the
-  channel within a TTL. A server that finds the pool's row gone stops asking:
+  `pool-channel/<pool>`. Every server lists its pools every third of the
+  lease's TTL and asks for the lease of each, also every third of its TTL, so when the holder goes, the next takes the channel within a TTL
+  and a poll. A server that finds the pool's row gone stops asking:
   only the server whose reconcile removed the pool is told.
 - **An OAuth secret's renewal** runs under `secret-renewal/<secret>`. The
   per-process singleflight stays in front of it. A server that waited re-reads
@@ -193,11 +197,12 @@ because the two serve the same socket.
 
 ## Consequences
 
-- A crashed server's duties wait out its leases: up to 15 seconds for a pool's
-  channel, and the engine's 30-second claim lease for a reconcile it was
-  running. A server stopped on purpose releases them at once.
-- Lease expiry uses each server's own clock, as the engine's claims do. The
-  servers' clocks must agree to well within a TTL.
+- A crashed server's duties wait out its leases: up to 20 seconds for a pool's
+  channel (its lease's TTL and a waiter's poll), and the engine's 30-second
+  claim lease for a reconcile it was running. A server stopped on purpose releases them at once.
+- Lease expiry uses each server's own clock, as the engine's claims do. A
+  holder gives a lease up a third of a TTL (5 seconds) before it expires, so
+  the servers' clocks must agree to within that.
 - A mark made on one server is claimed by another at that server's next poll
   (`dispatcherPollInterval`, 1s), not at once (#2233).
 - Per-process work that is merely duplicated stays duplicated: drift scans,
@@ -208,8 +213,9 @@ because the two serve the same socket.
   onto the new release, as a lone server's upgrade does (ADR 26-11-14-624):
   only the first server to start does, and in a rolling upgrade it is never
   alone. A pool still upgrades on its next reconcile by any server.
-- A copied data directory carries its server's id; the copy must delete
-  `server-id` before it joins the same database.
+- A copied data directory carries its server's id. While the original runs,
+  the copy's join is refused and says to delete `server-id`; a copy started
+  while the original is down takes the original's place.
 - Each server keeps its own asset store. A pool fetching a blob from a server
   that hasn't fetched it yet waits for that server to fetch it.
 

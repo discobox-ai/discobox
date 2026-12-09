@@ -22,22 +22,32 @@ flowchart LR
   reset what the running servers observe (pool health, the upgrade watch).
   `RunID` (the id and a per-run suffix) is the reconcile engine's worker id, so
   a run never renews an earlier run's claims as its own. A copied data
-  directory carries its id: delete `server-id` in the copy.
+  directory carries its id: `Join` refuses an id whose member lease another
+  server is still renewing, and says to delete `server-id` in the copy. A
+  member whose own lease lapses (a database out longer than a hold) takes it
+  again, so it never runs unlisted.
 - **Lease.** A named row: `name`, `member`, `holder` (a token per hold),
   `expires_at`. `TryAcquire` takes it if free or expired (insert-if-absent,
   then one guarded `UPDATE`, the engine's claim pattern); `Acquire` waits for
   it, polling every 500ms. Its context bounds the attempt, not the hold: a
   hold is renewed every third of the TTL (15s) until `Release` or `Leave`.
-  Each renewal is bounded by the lease's expiry, so a database that hangs is
+  A hold counts for two thirds of the TTL from the start of its last renewal
+  that succeeded; each renewal is bounded by that, so a database that hangs is
   a renewal that failed. `Lost` closes when renewal finds another holder, or
-  can't reach the database before expiry, and the duty must stop. `Release`
+  the hold lapses, a third of a TTL before another server may take it, and
+  the duty must stop. `Release`
   deletes its own hold only, so another server takes it at once and a late
   release never drops a newer hold.
 - **SingleNode.** On SQLite, `Join` clears every lease: no other process can
   hold one, so they are an earlier run's.
 - **Startup lock.** `LockStartup` holds a PostgreSQL session advisory lock on
   a connection kept for it, from before the upgrade until the services have
-  started. A server dying mid-start releases it with its connection. It is
+  started. A server dying mid-start releases it with its connection; a
+  server waiting for it says so every 10s. It covers every startup write
+  (keyring, defaults, sweeps), on purpose. A session lock needs a session:
+  PgBouncer in transaction mode is not supported. It is
   the one advisory lock: duty leases are rows, which can be listed and do not
   pin pooled connections.
 - **Clocks.** Expiry uses each server's own clock, as the engine's claims do.
+  A holder gives up a lease a third of a TTL (5s) before it expires, so the
+  servers' clocks must agree to within that.
