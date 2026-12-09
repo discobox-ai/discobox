@@ -470,9 +470,9 @@ service owns registration, revalidation and cancellation of transport bodies.
 ## Harness bundle relationships
 
 Harness bundle relationships use nullable indexed `harness_configs.extends_id`.
-Existing rows remain standalone. `ProjectTransaction` takes the project
-row lock before reading parent snapshots, serializing publication, conversion,
-child creation and deletion. Deletion refuses dependent variants before any
+Existing rows remain standalone. `HarnessConfigsTransaction` takes a
+`NO KEY UPDATE` lock on the project row before reading parent snapshots,
+serializing publication, conversion, child creation and deletion. Deletion refuses dependent variants before any
 mutation. Revisions fence concurrent personal edits during snapshot publication.
 
 ## Credential handoff locks

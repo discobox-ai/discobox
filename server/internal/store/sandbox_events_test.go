@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
+	"github.com/discobox-ai/discobox/server/internal/database"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/store"
 )
@@ -1107,7 +1109,7 @@ func TestSandboxEventListingReferences(t *testing.T) {
 func TestSandboxEventSerializesReferenceRenamesAndAssociations(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	s := wakeStores()["postgres"](t)
+	s, admin, schema := newPostgresTestStore(t)
 	const project = "project-1"
 	createTestPool(t, s, project, "pool-1")
 	config := &model.HarnessConfig{ID: "config-1", ProjectID: project, Slug: "shell", Name: "Shell"}
@@ -1167,18 +1169,17 @@ func TestSandboxEventSerializesReferenceRenamesAndAssociations(t *testing.T) {
 	box.PendingHarnessConfigID = nil
 	box.HarnessConfigID = &config.ID
 	// Now let the association win, and start a second rename while it is
-	// still uncommitted. The rename must discover the box after waiting.
-	renameStarted := make(chan struct{})
+	// still uncommitted. The rename waits on the harness row the association
+	// holds, and must discover the box once it commits.
 	if err := s.Transaction(ctx, func(tx *store.Store, _ *gorm.DB) error {
 		if err := tx.UpdateSandbox(ctx, box); err != nil {
 			return err
 		}
 		go func() {
-			close(renameStarted)
 			config.Name = "Renamed again"
 			renamed <- s.UpdateHarnessConfig(ctx, config)
 		}()
-		<-renameStarted
+		waitForLockWaiters(t, ctx, admin, schema, 1, renamed)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -1189,6 +1190,82 @@ func TestSandboxEventSerializesReferenceRenamesAndAssociations(t *testing.T) {
 	events := sandboxEvents(t, s, 0)
 	data := eventData(t, events[len(events)-1])
 	if data.HarnessConfig == nil || data.HarnessConfig.Name != "Renamed again" {
-		t.Fatalf("rename after the association retry recorded a stale reference: %s", events[0].Data)
+		t.Fatalf("rename after the association retry recorded a stale reference: %s", events[len(events)-1].Data)
+	}
+}
+
+// waitForLockWaiters waits until at least n sessions are blocked on a lock
+// while holding a lock on one of schema's tables. It fails the test if done
+// delivers first: what it waited for finished without blocking.
+func waitForLockWaiters(t *testing.T, ctx context.Context, admin *database.DB, schema string, n int64, done <-chan error) {
+	t.Helper()
+	for {
+		var count int64
+		if err := admin.Write.WithContext(ctx).Raw(`SELECT count(*) FROM pg_stat_activity a
+			WHERE a.wait_event_type = 'Lock' AND EXISTS (
+				SELECT 1 FROM pg_locks l
+				JOIN pg_class c ON c.oid = l.relation
+				JOIN pg_namespace n ON n.oid = c.relnamespace
+				WHERE l.pid = a.pid AND l.granted AND n.nspname = ?)`, schema).
+			Scan(&count).Error; err != nil {
+			t.Fatal(err)
+		}
+		if count >= n {
+			return
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("a write finished without waiting on a lock: %v", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+// A pool rename locks the pool row and then its boxes; recording a pool
+// restart writes the same pool and boxes, so it takes the pool row first too.
+// Both wait behind a box lock here, then finish in order once it is released.
+// Taking a box first, the restart deadlocked with the rename (40P01).
+func TestRecordPoolRestartTakesThePoolBeforeItsBoxes(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	s, admin, schema := newPostgresTestStore(t)
+	const project = "project-1"
+	createTestPool(t, s, project, "pool-1")
+	box := &model.Sandbox{ID: "sandbox-1", ProjectID: project, PoolID: "pool-1", CreatedByUserID: "user-1", Name: "alpha"}
+	if err := s.CreateSandbox(ctx, box); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := s.GetPool(ctx, project, "pool-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted, renamed := make(chan error, 1), make(chan error, 1)
+	if err := s.Transaction(ctx, func(_ *store.Store, tx *gorm.DB) error {
+		var ids []string
+		if err := tx.Model(&model.Sandbox{}).Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ?", box.ID).Pluck("id", &ids).Error; err != nil {
+			return err
+		}
+		go func() {
+			restarted <- s.RecordPoolRestart(ctx, pool.ID,
+				model.PoolRestart{SandboxIDs: []string{box.ID}}, model.SandboxPoolRestart{})
+		}()
+		waitForLockWaiters(t, ctx, admin, schema, 1, restarted)
+		go func() {
+			pool.Name = "Renamed"
+			renamed <- s.UpdatePool(ctx, pool)
+		}()
+		waitForLockWaiters(t, ctx, admin, schema, 2, renamed)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-restarted; err != nil {
+		t.Fatalf("record restart: %v", err)
+	}
+	if err := <-renamed; err != nil {
+		t.Fatalf("rename: %v", err)
 	}
 }

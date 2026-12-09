@@ -90,12 +90,11 @@ func (s *Store) HarnessConfigsTransaction(ctx context.Context, projectID string,
 }
 
 func (s *Store) CreateHarnessConfig(ctx context.Context, config *model.HarnessConfig) error {
-	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
-		if err := tx.Create(config).Error; err != nil {
-			return err
-		}
-		return txStore.sandboxReferenceChanged(tx, config.ProjectID, "harness_config_id", config.ID)
-	})
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return err
+	}
+	return write.Create(config).Error
 }
 
 func (s *Store) GetHarnessConfig(ctx context.Context, projectID, configID string) (*model.HarnessConfig, error) {

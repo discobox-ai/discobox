@@ -45,12 +45,11 @@ func (s *Store) ListPoolsForProviderInstance(ctx context.Context, projectID, pro
 }
 
 func (s *Store) CreatePool(ctx context.Context, pool *model.Pool) error {
-	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
-		if err := tx.Create(pool).Error; err != nil {
-			return err
-		}
-		return txStore.sandboxReferenceChanged(tx, pool.ProjectID, "pool_id", pool.ID)
-	})
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return err
+	}
+	return write.Create(pool).Error
 }
 
 func (s *Store) GetPool(ctx context.Context, projectID, poolID string) (*model.Pool, error) {
@@ -101,16 +100,15 @@ func (s *Store) UpdatePool(ctx context.Context, pool *model.Pool) error {
 }
 
 func (s *Store) DeletePool(ctx context.Context, projectID, poolID string) error {
-	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
-		pool, err := firstByID[model.Pool](tx.Where("project_id = ?", projectID), "id", poolID)
-		if err != nil {
-			return err
-		}
-		if err := tx.Delete(pool).Error; err != nil {
-			return err
-		}
-		return txStore.sandboxReferenceChanged(tx, projectID, "pool_id", pool.ID)
-	})
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return err
+	}
+	pool, err := firstByID[model.Pool](write.Where("project_id = ?", projectID), "id", poolID)
+	if err != nil {
+		return err
+	}
+	return write.Delete(pool).Error
 }
 
 func (s *Store) CountSandboxesForPool(ctx context.Context, projectID, poolID string) (int64, error) {
@@ -181,6 +179,14 @@ func (s *Store) RecordPoolRestart(ctx context.Context, poolID string, restart mo
 	}
 	ids := slices.Sorted(slices.Values(restart.SandboxIDs))
 	return s.inSandboxTx(ctx, func(txStore *Store, tx *gorm.DB) error {
+		// The pool row first: a rename (UpdatePool) locks it before its
+		// boxes, so taking a box first could deadlock with one.
+		if err := tx.Model(&model.Pool{}).
+			Where("id = ?", poolID).
+			Select("last_restart").
+			Updates(&model.Pool{LastRestart: &restart}).Error; err != nil {
+			return err
+		}
 		for _, sandboxID := range ids {
 			result := tx.Model(&model.Sandbox{}).
 				Where("id = ? AND pool_id = ?", sandboxID, poolID).
@@ -192,10 +198,7 @@ func (s *Store) RecordPoolRestart(ctx context.Context, poolID string, restart mo
 				txStore.sandboxChanged(sandboxID)
 			}
 		}
-		return tx.Model(&model.Pool{}).
-			Where("id = ?", poolID).
-			Select("last_restart").
-			Updates(&model.Pool{LastRestart: &restart}).Error
+		return nil
 	})
 }
 
