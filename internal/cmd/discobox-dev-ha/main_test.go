@@ -180,3 +180,28 @@ func TestACrashRestartStartsNothingOnceTheServerWasStartedAgain(t *testing.T) {
 		t.Fatalf("a crash restart of the crashed process did not try to start it: retry %v, %v", retry, err)
 	}
 }
+
+// A password is made only with a new volume: PostgreSQL reads it only when it
+// initializes its data, so replacing one kept for an existing volume would
+// lock the manager out of it.
+func TestPostgresPlanMakesAPasswordOnlyWithANewVolume(t *testing.T) {
+	opts := options{container: "pg"}
+	for _, c := range []struct {
+		name                        string
+		container, volume, password bool
+		want                        postgresStep
+		fails                       bool
+	}{
+		{name: "nothing yet", want: postgresCreate},
+		{name: "everything", container: true, volume: true, password: true, want: postgresStart},
+		{name: "container removed, volume kept", volume: true, password: true, want: postgresRun},
+		{name: "volume removed, password kept", password: true, want: postgresRun},
+		{name: "password lost, volume kept", volume: true, fails: true},
+		{name: "password lost, container kept", container: true, volume: true, fails: true},
+	} {
+		step, err := postgresPlan(c.container, c.volume, c.password, opts, "pg.password")
+		if c.fails != (err != nil) || (!c.fails && step != c.want) {
+			t.Errorf("%s: step %v, error %v", c.name, step, err)
+		}
+	}
+}
