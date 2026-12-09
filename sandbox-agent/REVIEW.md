@@ -804,7 +804,10 @@ user waits on every single start.
   runtime records and the monitors' queue each had their own once, and the
   primary's prompt file (`terminal/prompt.go`) was first written without
   one: any file a harness or another process may hold open while the agent
-  replaces it counts, not only the ones that look like records.
+  replaces it counts, not only the ones that look like records. Tests too: a
+  read on a rename's notification can land before `MoveFileEx` lets go of
+  the file, the likely way the capture watch test lost a notification
+  (#2297).
 - **An in-box command that prints text a third party wrote escapes its
   control characters**, as `cli/REVIEW.md` requires of text a discobox wrote.
   A monitor's events carry issue titles, comments and fetched pages verbatim,

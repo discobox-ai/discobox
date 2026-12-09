@@ -10,25 +10,44 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+
+	"github.com/discobox-ai/discobox/sandbox-agent/sharedfile"
 )
 
 func TestCaptureNotificationsFollowAtomicWritesAndDirectoryReplacement(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, "config", "nested", "settings.json")
-	observed := make(chan string, 32)
+	// Wall-clock times, in FSNOTIFY_DEBUG's format, so a failure lines up
+	// with the backend's own trace when that is on.
+	now := func() string { return time.Now().Format("15:04:05.000000000") }
+	type observation struct {
+		content string
+		err     error
+		at      string // when the read finished, in now's format
+	}
+	observed := make(chan observation, 32)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		watchHarnessConfig(ctx, home, []string{"config/nested/settings.json"}, func() {
-			content, _ := os.ReadFile(path)
-			observed <- string(content)
+			// On Windows the rename's notification can come before MoveFileEx
+			// closes the handle it renamed the file with, which holds delete
+			// access, and os.Open does not share delete: a read in that window
+			// fails, and no later notification comes to read again. That is
+			// the likely cause of #2297's lost "third-20", though it needs the
+			// handle held past the debounce (an antivirus scan on close), and
+			// the read's error was not kept to show it: now it is, with when
+			// the read happened. A missing file is an answer: it reads as empty.
+			var content []byte
+			err := sharedfile.Retry(func() (err error) {
+				content, err = os.ReadFile(path)
+				return err
+			}, 0)
+			observed <- observation{string(content), err, now()}
 		}, 20*time.Millisecond, time.Hour)
 	}()
-	// Wall-clock times, in FSNOTIFY_DEBUG's format, so a failure lines up
-	// with the backend's own trace when that is on.
-	now := func() string { return time.Now().Format("15:04:05.000000000") }
 	// Wait on the condition, not a fixed per-step deadline: one Windows CI
 	// run missed a step's 5s (#1810), and 400 iterations on a quiet Windows
 	// machine never did, so how slow a loaded runner can be is not known.
@@ -47,10 +66,10 @@ func TestCaptureNotificationsFollowAtomicWritesAndDirectoryReplacement(t *testin
 		for {
 			select {
 			case got := <-observed:
-				if got == want {
+				if got.content == want {
 					return
 				}
-				seen = append(seen, fmt.Sprintf("%q at %s", got, now()))
+				seen = append(seen, fmt.Sprintf("%q read at %s (err %v)", got.content, got.at, got.err))
 			case <-timeout.C:
 				// Say whether the file was there to be captured (a lost
 				// notification) or never landed (the write itself stalled).
