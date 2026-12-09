@@ -463,3 +463,39 @@ func TestACredentialedFetchStopsWithItsPull(t *testing.T) {
 		t.Errorf("a credentialed fetch stopped with its pull recorded the remote at %q", got)
 	}
 }
+
+// A fetch a pull still waits for runs on into the drain, for that request;
+// once its last pull leaves, the drain stops it rather than letting it run
+// beside the next agent's.
+func TestDrainFetchesStopsAFetchOnceItsLastPullLeaves(t *testing.T) {
+	w := newWork(t)
+	commit := w.commit("one")
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	w.git("clone", "--bare", w.dir, remote)
+	r, store, path := newSlowRemote(t, remote, 3*time.Second)
+	cut, cancel := context.WithCancel(t.Context())
+	pulled := make(chan error, 1)
+	go func() {
+		_, err := store.Pull(cut, sourcecache.PullRequest{Key: sourcecache.RemoteKey(r.url), Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: commit, Branch: "main"}, nil)
+		pulled <- err
+	}()
+	time.Sleep(200 * time.Millisecond)
+	store.DrainFetches()
+	select {
+	case err := <-pulled:
+		t.Fatalf("the drain ended a fetch a pull waited for: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	cancel()
+	if err := <-pulled; err == nil {
+		t.Fatal("a pull cut while it fetched succeeded")
+	}
+	started := time.Now()
+	waitForFetches(store, path)
+	if took := time.Since(started); took > 2*time.Second {
+		t.Errorf("a fetch its last pull left ran on %v into the drain", took)
+	}
+	if got := resolve(t.Context(), path, RemoteRefPrefix+"heads/main"); got != "" {
+		t.Errorf("a fetch stopped at the drain recorded the remote at %q", got)
+	}
+}
