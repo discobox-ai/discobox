@@ -1336,7 +1336,79 @@ func (r *MachineSandboxRuntime) agentListenAddress(ctx context.Context, inst mac
 // have lost what was copied before it, and a record would have every later
 // start skip the layer: that placement is returned, for the caller to record
 // once the agent has answered.
+//
+// A guest whose init is not running when it is reached
+// (machine.ErrGuestNotRunning) is placed again once its init answers, for as
+// long as guestInitWait allows each time: on archil the guest's supervisor
+// runs systemd again within seconds of its ending, which every halt before a
+// stop does, and a placement that reached the guest in that gap ran nothing
+// there (#2276). Only an init that stays gone is recorded as lost
+// (recordGuestInitFailure), which every later start refuses until a repair
+// (ADR 26-12-07-469).
 func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, inst machine.Instance, record machineRecord, after placeAfter) (bool, *placedRecord, error) {
+	for attempt := 1; ; attempt++ {
+		moved, pending, err := r.placeOnce(ctx, sandboxID, inst, record, after)
+		var lost *guestInitLostError
+		if err == nil || !errors.Is(err, machine.ErrGuestNotRunning) || errors.As(err, &lost) {
+			return moved, pending, err
+		}
+		if attempt == guestInitPlacements {
+			return false, nil, r.recordGuestInitFailure(ctx, sandboxID, err)
+		}
+		slog.WarnContext(ctx, "a sandbox machine's guest init was not running as it was placed; waiting for it to run again", "sandboxId", sandboxID, "attempt", attempt, "error", err)
+		if waitErr := r.awaitGuestInit(ctx, inst); waitErr != nil {
+			// A caller gone says nothing of the guest.
+			if ctx.Err() != nil {
+				return false, nil, errors.Join(err, waitErr)
+			}
+			return false, nil, r.recordGuestInitFailure(ctx, sandboxID, errors.Join(err, waitErr))
+		}
+		slog.InfoContext(ctx, "a sandbox machine's guest init runs again; placing it again", "sandboxId", sandboxID)
+	}
+}
+
+// guestInitPlacements is how many times place tries a guest whose init is
+// not running before it records it lost.
+const guestInitPlacements = 3
+
+// guestInitWait bounds each wait for a guest's init to run again: disco-vm's
+// own wait for systemd to be launched at a start (archil launchLimit). A
+// variable so tests can shorten it.
+var guestInitWait = time.Minute
+
+// awaitGuestInit waits, for guestInitWait at most, until a command runs in
+// the machine's guest, asking once a second.
+func (r *MachineSandboxRuntime) awaitGuestInit(ctx context.Context, inst machine.Instance) error {
+	ctx, cancel := context.WithTimeout(ctx, guestInitWait)
+	defer cancel()
+	for {
+		err := guestAnswers(ctx, r.engine, inst)
+		if err == nil {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("the guest's init did not run again within %s (last: %w): %w", guestInitWait, err, ctx.Err())
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+// guestAnswers runs true in the machine's guest.
+func guestAnswers(ctx context.Context, e *engine.Engine, inst machine.Instance) error {
+	guest, err := e.Guest(ctx, inst)
+	if err != nil {
+		return err
+	}
+	code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: []string{"true"}}, nil, io.Discard, io.Discard)
+	if err == nil && code != 0 {
+		err = fmt.Errorf("true exited %d", code)
+	}
+	return err
+}
+
+// placeOnce is one placement, as place describes.
+func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string, inst machine.Instance, record machineRecord, after placeAfter) (bool, *placedRecord, error) {
 	restarted := after != notRestarted
 	pins, ok, err := r.deliveredPins(sandboxID)
 	if err != nil {
@@ -1384,9 +1456,6 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 	had = had && placed.Container == inst.ID
 	guest, err := r.engine.Guest(ctx, inst)
 	if err != nil {
-		if errors.Is(err, machine.ErrGuestNotRunning) {
-			return false, nil, r.recordGuestInitFailure(sandboxID, err)
-		}
 		return false, nil, err
 	}
 	// A machine first placed on is refused when its base carries no systemd,
@@ -1451,8 +1520,10 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 		if tail != "" {
 			err = fmt.Errorf("%w: %s", err, tail)
 		}
-		if errors.Is(err, machine.ErrGuestNotRunning) || strings.Contains(tail, "Failed to connect to system scope bus via local transport: Connection refused") {
-			return false, nil, r.recordGuestInitFailure(sandboxID, err)
+		// A bus refused after apply's own wait for it is an init that runs
+		// and does not answer: lost, not a gap to wait out.
+		if !errors.Is(err, machine.ErrGuestNotRunning) && strings.Contains(tail, "Failed to connect to system scope bus via local transport: Connection refused") {
+			return false, nil, r.recordGuestInitFailure(ctx, sandboxID, err)
 		}
 		return false, nil, fmt.Errorf("provision sandbox %s's machine: %w", sandboxID, err)
 	}
@@ -1471,15 +1542,25 @@ func (r *MachineSandboxRuntime) place(ctx context.Context, sandboxID string, ins
 	return false, nil, r.writePlaced(sandboxID, placement)
 }
 
-// recordGuestInitFailure is called under the sandbox's power lock.
-func (r *MachineSandboxRuntime) recordGuestInitFailure(sandboxID string, cause error) error {
+// recordGuestInitFailure records that the sandbox's guest init is gone, so
+// every start refuses it until a repair, and logs why: the flag alone says
+// nothing of the cause. It is called under the sandbox's power lock.
+func (r *MachineSandboxRuntime) recordGuestInitFailure(ctx context.Context, sandboxID string, cause error) error {
+	slog.ErrorContext(ctx, "a sandbox machine's guest init is unavailable; it needs a repair", "sandboxId", sandboxID, "error", cause)
 	record, ok, err := r.readMachineRecord(sandboxID)
 	if err == nil && ok {
 		record.GuestRepairNeeded = true
 		err = r.writeMachineRecord(sandboxID, record)
 	}
-	return fmt.Errorf("%s: %w", guestRepairMessage(sandboxID), errors.Join(cause, err))
+	return &guestInitLostError{err: fmt.Errorf("%s: %w", guestRepairMessage(sandboxID), errors.Join(cause, err))}
 }
+
+// guestInitLostError is a guest's init recorded lost (recordGuestInitFailure),
+// which place does not try again.
+type guestInitLostError struct{ err error }
+
+func (e *guestInitLostError) Error() string { return e.err.Error() }
+func (e *guestInitLostError) Unwrap() error { return e.err }
 
 func guestRepairMessage(sandboxID string) string {
 	return fmt.Sprintf("sandbox %s's guest init is unavailable. Run discobox admin box repair %s", sandboxID, sandboxID)

@@ -154,8 +154,10 @@ func (r *MachineSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID 
 		slog.Default().Warn("could not freeze a sandbox's machine; stopping it", "sandboxId", sandboxID, "reason", reason, "error", err)
 	}
 	if err := r.stopLocked(ctx, sandboxID); err != nil {
+		slog.Default().Warn("a sandbox's power-down on its own request ended in neither a freeze nor a stop", "sandboxId", sandboxID, "reason", reason, "error", err)
 		return Wake{}, err
 	}
+	slog.Default().Info("stopped sandbox on its own request", "sandboxId", sandboxID, "reason", reason)
 	return wake, nil
 }
 
@@ -392,7 +394,14 @@ func (r *MachineSandboxRuntime) powerTarget(ctx context.Context, sandboxID strin
 // already once what it boots on is placed. The caller holds the sandbox's
 // power lock.
 // wake is the scheduled wake's time, or zero for other starts.
-func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID string, wake time.Time) error {
+func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID string, wake time.Time) (err error) {
+	// Every way a start fails is logged here, its one exit, so a start never
+	// fails unseen (#2276).
+	defer func() {
+		if err != nil {
+			slog.WarnContext(ctx, "a sandbox machine's start failed", "sandboxId", sandboxID, "error", err)
+		}
+	}()
 	r.ObserveAgentReachability(sandboxID, time.Now(), false, false, false)
 	if err := r.awaitSandboxMachine(ctx, sandboxID); err != nil {
 		return err
@@ -420,6 +429,10 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	if record.GuestRepairNeeded {
 		return errors.New(guestRepairMessage(sandboxID))
 	}
+	// What the start finds says what it does: boots a stopped machine,
+	// resumes a paused or frozen one, or places what a running one boots on.
+	// Logged before any of it, so a start that then fails says what it did.
+	slog.InfoContext(ctx, "starting sandbox machine", "sandboxId", sandboxID, "status", sb.Status, "frozen", record.Frozen, "newRoot", record.NewRoot)
 	// One the pool froze that runs again was thawed outside it, and is owed
 	// its after-thaw steps; one stopped since is no longer frozen. One still
 	// frozen is resumed below, as one its provider paused is.

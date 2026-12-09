@@ -202,13 +202,16 @@ func (r *DockerSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID s
 	if reason.Freezes() {
 		err := r.pauseLocked(ctx, sb)
 		if err == nil {
+			slog.Default().Info("froze sandbox on its own request", "sandboxId", sandboxID, "reason", reason)
 			return wake, nil
 		}
 		slog.Default().Warn("could not freeze a sandbox; stopping it", "sandboxId", sandboxID, "reason", reason, "error", err)
 	}
 	if err := r.stopLocked(ctx, sandboxID); err != nil {
+		slog.Default().Warn("a sandbox's power-down on its own request ended in neither a freeze nor a stop", "sandboxId", sandboxID, "reason", reason, "error", err)
 		return Wake{}, err
 	}
+	slog.Default().Info("stopped sandbox on its own request", "sandboxId", sandboxID, "reason", reason)
 	return wake, nil
 }
 
