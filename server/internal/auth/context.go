@@ -176,7 +176,9 @@ func ActorFromContext(ctx context.Context) string {
 	return principal.Actor()
 }
 
-// DirectUser returns the identity authenticated by this server.
+// DirectUser returns the person this server authenticated itself. A pool
+// agent, a sandbox, and a person another service vouches for (Asserted) are
+// not one.
 func DirectUser(ctx context.Context) (Principal, bool) {
 	p, ok := PrincipalFromContext(ctx)
 	return p, ok && p.Type == PrincipalTypeUser && p.UserID != "" && !p.Asserted()

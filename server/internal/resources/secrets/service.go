@@ -206,6 +206,9 @@ func (s *Service) CreateSecret(ctx context.Context, projectID string, input serv
 	if err := guardAllowRaw(ctx, allowRaw); err != nil {
 		return nil, err
 	}
+	if err := guardAccountMetadata(ctx, input.Account.IsSet() || input.Plan.IsSet()); err != nil {
+		return nil, err
+	}
 	sec := &model.Secret{
 		Account:        input.Account.Or(""),
 		Plan:           input.Plan.Or(""),
@@ -308,11 +311,8 @@ func (s *Service) UpdateSecret(ctx context.Context, projectID, secretID string, 
 				return err
 			}
 		}
-		if input.Account.IsSet() || input.Value.IsSet() {
-			sec.Account = input.Account.Or("")
-		}
-		if input.Plan.IsSet() || input.Value.IsSet() {
-			sec.Plan = input.Plan.Or("")
+		if err := guardAccountMetadata(ctx, input.Account.IsSet() || input.Plan.IsSet()); err != nil {
+			return err
 		}
 		if valueVal, ok := input.Value.Get(); ok {
 			if err := checkTokenValue(sec.Type, valueVal); err != nil {
@@ -323,6 +323,22 @@ func (s *Service) UpdateSecret(ctx context.Context, projectID, secretID string, 
 				return apperrors.NewStatusError(http.StatusBadRequest, "invalid secret value")
 			}
 			sec.EncryptedValue = valueBytes
+			// A new credential is not labeled with the old one's account and
+			// plan unless the caller says so (ADR 26-11-19-219 §3); the value
+			// already stored, handed back, is no new credential.
+			_, replaced, err := txStore.SecretValueReplaced(ctx, sec)
+			if err != nil {
+				return err
+			}
+			if replaced {
+				sec.Account, sec.Plan = "", ""
+			}
+		}
+		if input.Account.IsSet() {
+			sec.Account = input.Account.Or("")
+		}
+		if input.Plan.IsSet() {
+			sec.Plan = input.Plan.Or("")
 		}
 		// A replaced value retracts what was recorded about the credential it
 		// replaced (ADR 0132 §4). The store does it, for every writer at once —
@@ -1513,9 +1529,20 @@ func planBinding(binding *model.SecretBinding) bindingplan.Binding {
 		Parented: binding.ParentID != "", Raw: binding.Raw != ""}
 }
 
-// withholdAccountMetadata limits display fields to directly authenticated users.
+// withholdAccountMetadata limits display fields to directly authenticated
+// users. Every create, update and refresh answers through GetSecret, so this
+// holds for their responses too.
 func withholdAccountMetadata(ctx context.Context, secret *model.Secret) {
 	if _, ok := auth.DirectUser(ctx); !ok {
 		secret.Account, secret.Plan = "", ""
 	}
+}
+
+// guardAccountMetadata refuses account and plan from an audience that may not
+// read them back. Replacing a value still clears them, whoever replaces it.
+func guardAccountMetadata(ctx context.Context, set bool) error {
+	if _, ok := auth.DirectUser(ctx); set && !ok {
+		return apperrors.NewStatusError(http.StatusForbidden, "only a person signed in to this server sets a secret's account and plan")
+	}
+	return nil
 }

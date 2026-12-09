@@ -23420,10 +23420,6 @@ func (*ReadSandboxFileOK) readSandboxFileRes() {}
 
 // Ref: #/components/schemas/RefreshSecretBody
 type RefreshSecretBody struct {
-	// Display identifier for the account.
-	Account OptString `json:"account"`
-	// Display name for the account tier.
-	Plan OptString `json:"plan"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// Host ID of the client writing the value, recorded with the answer.
@@ -23442,16 +23438,6 @@ type RefreshSecretBody struct {
 	Value string `json:"value"`
 	// How the value was produced.
 	Via RefreshSecretBodyVia `json:"via"`
-}
-
-// GetAccount returns the value of Account.
-func (s *RefreshSecretBody) GetAccount() OptString {
-	return s.Account
-}
-
-// GetPlan returns the value of Plan.
-func (s *RefreshSecretBody) GetPlan() OptString {
-	return s.Plan
 }
 
 // GetSchema returns the value of Schema.
@@ -23492,16 +23478,6 @@ func (s *RefreshSecretBody) GetValue() string {
 // GetVia returns the value of Via.
 func (s *RefreshSecretBody) GetVia() RefreshSecretBodyVia {
 	return s.Via
-}
-
-// SetAccount sets the value of Account.
-func (s *RefreshSecretBody) SetAccount(val OptString) {
-	s.Account = val
-}
-
-// SetPlan sets the value of Plan.
-func (s *RefreshSecretBody) SetPlan(val OptString) {
-	s.Plan = val
 }
 
 // SetSchema sets the value of Schema.

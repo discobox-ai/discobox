@@ -6766,14 +6766,6 @@ components:
         RefreshSecretBody:
             additionalProperties: false
             properties:
-                account:
-                    description: Display identifier for the account
-                    type: string
-                    maxLength: 256
-                plan:
-                    description: Display name for the account tier
-                    type: string
-                    maxLength: 256
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/RefreshSecretBody.json

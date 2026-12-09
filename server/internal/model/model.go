@@ -2002,8 +2002,11 @@ type Secret struct {
 	// clearing it deletes the raw bindings that stand.
 	AllowRaw bool `gorm:"column:allow_raw;not null;default:false" json:"allowRaw,omitempty" doc:"The value itself may be handed to a discobox by a raw binding a person makes; clearing it deletes those bindings"`
 
-	Account string `gorm:"type:text" json:"-"`
-	Plan    string `gorm:"type:text" json:"-"`
+	// Account and Plan say whose login the credential is and its tier, for a
+	// person to tell credentials apart (ADR 26-11-19-219 §3). Only a person
+	// this server signed in reads or sets them; replacing the value clears them.
+	Account string `gorm:"column:account;type:text;not null;default:''" json:"account,omitempty" doc:"Display identifier for the account the credential belongs to"`
+	Plan    string `gorm:"column:plan;type:text;not null;default:''" json:"plan,omitempty" doc:"Display name for the account's tier"`
 	// ValueUpdatedAt is when the current value was written, set by the store
 	// on create and on every replaced value.
 	ValueUpdatedAt *time.Time `gorm:"column:value_updated_at" json:"valueUpdatedAt,omitempty" doc:"When the current value was written" format:"date-time"`

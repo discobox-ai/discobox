@@ -23,11 +23,6 @@ Nothing here judges. What a credential may do is static: the route lists its
 binding holds it to, which the pool checks on every request
 ([ADR 26-10-27-880](../../../../docs/adr/26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md)).
 
-Secret inventory exposes account and plan display metadata to directly
-authenticated project users. Metadata is omitted from other audiences.
-Metadata-only edits preserve omitted fields and accept explicit null to clear
-them. Replacing a credential clears omitted display metadata.
-
 ## Bindings authorize
 
 A `SecretBinding` is the whole of the permission (ADR 26-10-27-880 §1): a
@@ -497,6 +492,19 @@ decrypted leaves the summary empty rather than failing the read.
 `oauth` means *renews itself*. Creating one without a refresh token and a token
 URL is refused: what has been handed over is a token that will expire and stay
 expired, and the type would promise a refresh nothing can perform.
+
+`account` and `plan` say whose login a credential is and its tier, for a
+person telling credentials apart
+([ADR 26-11-19-219](../../../../docs/adr/26-11-19-219-a-person-can-keep-a-login-in-discobox.md) §3).
+Only a person this server signed in (`auth.DirectUser`) reads or sets them:
+the service withholds them from everyone else, as it does `refreshCommand`
+from a discobox, and refuses them in anyone else's create or update. An
+update that omits one keeps it, and an explicit null clears it. A new
+credential is not labeled with the old one's account: an update's value or a
+harness save-back that replaces the value (`store.SecretValueReplaced`)
+clears both unless the update names them, and one handing back the value
+already stored clears nothing. A refresh renews the login it answers for, so
+it keeps them, as OAuth renewal does.
 
 A `token` secret with an empty (or blank) value is refused at create and at
 update: the value is what the proxy swaps in for the sentinel, and with none

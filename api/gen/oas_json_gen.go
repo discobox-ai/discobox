@@ -35549,18 +35549,6 @@ func (s *RefreshSecretBody) Encode(e *jx.Encoder) {
 // encodeFields encodes fields.
 func (s *RefreshSecretBody) encodeFields(e *jx.Encoder) {
 	{
-		if s.Account.Set {
-			e.FieldStart("account")
-			s.Account.Encode(e)
-		}
-	}
-	{
-		if s.Plan.Set {
-			e.FieldStart("plan")
-			s.Plan.Encode(e)
-		}
-	}
-	{
 		if s.Schema.Set {
 			e.FieldStart("$schema")
 			s.Schema.Encode(e)
@@ -35606,17 +35594,15 @@ func (s *RefreshSecretBody) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfRefreshSecretBody = [10]string{
-	0: "account",
-	1: "plan",
-	2: "$schema",
-	3: "clientHost",
-	4: "command",
-	5: "expiresAt",
-	6: "requestId",
-	7: "session",
-	8: "value",
-	9: "via",
+var jsonFieldsNameOfRefreshSecretBody = [8]string{
+	0: "$schema",
+	1: "clientHost",
+	2: "command",
+	3: "expiresAt",
+	4: "requestId",
+	5: "session",
+	6: "value",
+	7: "via",
 }
 
 // Decode decodes RefreshSecretBody from json.
@@ -35624,30 +35610,10 @@ func (s *RefreshSecretBody) Decode(d *jx.Decoder) error {
 	if s == nil {
 		return errors.New("invalid: unable to decode RefreshSecretBody to nil")
 	}
-	var requiredBitSet [2]uint8
+	var requiredBitSet [1]uint8
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
-		case "account":
-			if err := func() error {
-				s.Account.Reset()
-				if err := s.Account.Decode(d); err != nil {
-					return err
-				}
-				return nil
-			}(); err != nil {
-				return errors.Wrap(err, "decode field \"account\"")
-			}
-		case "plan":
-			if err := func() error {
-				s.Plan.Reset()
-				if err := s.Plan.Decode(d); err != nil {
-					return err
-				}
-				return nil
-			}(); err != nil {
-				return errors.Wrap(err, "decode field \"plan\"")
-			}
 		case "$schema":
 			if err := func() error {
 				s.Schema.Reset()
@@ -35709,7 +35675,7 @@ func (s *RefreshSecretBody) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"session\"")
 			}
 		case "value":
-			requiredBitSet[1] |= 1 << 0
+			requiredBitSet[0] |= 1 << 6
 			if err := func() error {
 				v, err := d.Str()
 				s.Value = string(v)
@@ -35721,7 +35687,7 @@ func (s *RefreshSecretBody) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"value\"")
 			}
 		case "via":
-			requiredBitSet[1] |= 1 << 1
+			requiredBitSet[0] |= 1 << 7
 			if err := func() error {
 				if err := s.Via.Decode(d); err != nil {
 					return err
@@ -35739,9 +35705,8 @@ func (s *RefreshSecretBody) Decode(d *jx.Decoder) error {
 	}
 	// Validate required fields.
 	var failures []validate.FieldError
-	for i, mask := range [2]uint8{
-		0b00000000,
-		0b00000011,
+	for i, mask := range [1]uint8{
+		0b11000000,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.

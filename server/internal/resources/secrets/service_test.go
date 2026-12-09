@@ -293,12 +293,34 @@ func TestSecretDisplayMetadata(t *testing.T) {
 	if err != nil || hidden.Account != "" || hidden.Plan != "" {
 		t.Fatalf("asserted user should receive a redacted secret: %v", err)
 	}
+	sandbox := auth.WithPrincipal(t.Context(), auth.Principal{Type: auth.PrincipalTypeSandbox, SandboxID: "sb-1"})
+	for name, caller := range map[string]context.Context{"asserted user": asserted, "sandbox": sandbox} {
+		_, err := svc.UpdateSecret(caller, "project-1", secret.ID, services.UpdateSecretBody{Account: serverapi.NewOptNilString("someone-else")})
+		if !isStatus(err, http.StatusForbidden) {
+			t.Fatalf("%s setting account: err = %v, want 403", name, err)
+		}
+	}
+
+	renewed, err := svc.RefreshSecret(ctx, "project-1", secret.ID, services.RefreshSecretBody{
+		Value: "renewed-token",
+		Via:   serverapi.RefreshSecretBodyViaEntered,
+	})
+	if err != nil || renewed.Account != "fixture-account" || renewed.Plan != "fixture-plan" {
+		t.Fatalf("renewing the credential should keep its display metadata: %+v, %v", renewed, err)
+	}
 
 	var clearPlan serverapi.OptNilString
 	clearPlan.SetToNull()
 	updated, err := svc.UpdateSecret(ctx, "project-1", secret.ID, services.UpdateSecretBody{Plan: clearPlan})
 	if err != nil || updated.Account != "fixture-account" || updated.Plan != "" {
 		t.Fatalf("metadata edit should preserve omitted account and clear null plan: %v", err)
+	}
+
+	updated, err = svc.UpdateSecret(ctx, "project-1", secret.ID, services.UpdateSecretBody{
+		Value: serverapi.NewOptSecretValue(serverapi.SecretValue{Token: serverapi.NewOptString("renewed-token")}),
+	})
+	if err != nil || updated.Account != "fixture-account" {
+		t.Fatalf("handing back the stored value should keep its metadata: %+v, %v", updated, err)
 	}
 
 	updated, err = svc.UpdateSecret(ctx, "project-1", secret.ID, services.UpdateSecretBody{

@@ -506,8 +506,7 @@ func (SSHConnectAuthorizer) Authorize(r *http.Request) (bool, error) {
 	if r.URL.Path != SSHConnectPath {
 		return false, nil
 	}
-	principal, ok := PrincipalFromContext(r.Context())
-	if !ok || principal.Type != PrincipalTypeUser || principal.UserID == "" || principal.Asserted() {
+	if _, ok := DirectUser(r.Context()); !ok {
 		return false, authorizationError{status: http.StatusForbidden, err: errors.New("SSH is reached by the CLI's own user")}
 	}
 	return true, nil
