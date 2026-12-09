@@ -230,7 +230,15 @@ func TestLaunchImportsTheCredentials(t *testing.T) {
 			writeExecutable(t, launcher, strings.ReplaceAll(readFile(t, "launch.sh"), "/usr/local/libexec/discobox/omp-capture", "true"))
 			cmd := exec.CommandContext(t.Context(), "sh", launcher) //nolint:gosec // The launcher under test.
 			log := filepath.Join(dir, "log")
-			cmd.Env = append(os.Environ(), "HOME="+home, "LOG="+log, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			// The launcher reads the box's prompt, session directory and data
+			// home from the environment; none of the caller's may reach it.
+			cmd.Env = []string{"HOME=" + home, "LOG=" + log, "PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH")}
+			for _, kv := range os.Environ() {
+				if !strings.HasPrefix(kv, "DISCOBOX_") && !strings.HasPrefix(kv, "XDG_") && !strings.HasPrefix(kv, "PI_") &&
+					!strings.HasPrefix(kv, "HOME=") && !strings.HasPrefix(kv, "LOG=") && !strings.HasPrefix(kv, "PATH=") {
+					cmd.Env = append(cmd.Env, kv)
+				}
+			}
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("launch.sh: %v\n%s", err, out)
