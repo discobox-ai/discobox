@@ -815,7 +815,7 @@ type runSource struct {
 // remote source clones, or the client directory a local one was cut from. It
 // is the list the create card offers, read the same way (toTUISandbox).
 func projectSources(ctx context.Context, client *apiclientgen.Client, projectID string) ([]runSource, error) {
-	res, err := client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: projectID})
+	res, err := client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: projectID, View: apiclientgen.NewOptListSandboxesView(apiclientgen.ListSandboxesViewSummary)})
 	if err != nil {
 		return nil, err
 	}

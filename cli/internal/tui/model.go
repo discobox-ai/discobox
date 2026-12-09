@@ -91,6 +91,9 @@ type Model struct {
 	// read earns. The readout is the beat's alone: a skipped one is simply the
 	// next tick's, and re-reading a slow machine back to back would be churn
 	// nobody is waiting on.
+	// detailFor is the focus the window last read a box's detail for
+	// (readFocusDetail): a move to another box reads that one's, once.
+	detailFor   boxRef
 	listPoll    poll
 	readoutPoll poll
 	inboxPoll   poll
@@ -916,6 +919,50 @@ type listLoadedMsg struct {
 	err     error
 }
 
+// detailLoadedMsg is one box's detail, read for the focus it names.
+type detailLoadedMsg struct {
+	ref   boxRef
+	box   Sandbox
+	found bool
+	err   error
+}
+
+// readFocusDetail reads the focus's detail when the focus has moved to a row
+// a summary listing served (ADR 26-12-07-683 §2): selecting a box, or
+// opening its workspace, shows its ports and program text now rather
+// than on the next beat. The beat goes on reading the focus with the
+// listing (DataSource.List), so this is one read per move, never one per row,
+// and a move back to a row already read in detail reads nothing.
+func (m *Model) readFocusDetail() tea.Cmd {
+	focus := m.listFocus()
+	ref := boxRef{focus.Server, focus.ID}
+	if ref == m.detailFor {
+		return nil
+	}
+	m.detailFor = ref
+	// ref is the row's own key, as the list indexes it; boxByRef takes the
+	// window's, which names a one-server window's rows by its primary.
+	if focus.ID == "" || !m.boxByRef(m.boxRef(Sandbox{Server: focus.Server, ID: focus.ID})).Summary {
+		return nil
+	}
+	return func() tea.Msg {
+		box, found, err := m.ds.Detail(m.ctx, focus)
+		return detailLoadedMsg{ref: ref, box: box, found: found, err: err}
+	}
+}
+
+// detailLoaded puts a read box's detail on its row, unless the focus has
+// moved on since it was asked for: that box is no longer the one being read,
+// and the next move back reads it again. A read that failed leaves the row
+// as the listing drew it.
+func (m *Model) detailLoaded(msg detailLoadedMsg) {
+	focus := m.listFocus()
+	if msg.err != nil || !msg.found || msg.ref != (boxRef{focus.Server, focus.ID}) {
+		return
+	}
+	m.list.setDetail(msg.ref, msg.box)
+}
+
 type resourcesLoadedMsg struct {
 	resources Resources
 }
@@ -1080,6 +1127,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// can come and go. See armBannerPulse.
 	if pulse := m.armBannerPulse(); pulse != nil {
 		cmd = tea.Batch(cmd, pulse)
+	}
+	// And for the box the window is looking at: a move to a row the listing
+	// served as a summary reads that box's detail, whichever way it moved.
+	if detail := m.readFocusDetail(); detail != nil {
+		cmd = tea.Batch(cmd, detail)
 	}
 	// And for what the window tells its terminal about the box it is on:
 	// focus and that box's status both move here, whichever way they moved.
@@ -1456,6 +1508,10 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 
 	case renameMsg:
 		return m.rename(msg.box, msg.name)
+
+	case detailLoadedMsg:
+		m.detailLoaded(msg)
+		return nil
 
 	case renameDoneMsg:
 		return m.renameDone(msg)

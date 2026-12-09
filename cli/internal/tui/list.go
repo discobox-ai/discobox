@@ -163,6 +163,14 @@ func (l *sandboxList) setAll(all []Sandbox) {
 	})
 }
 
+// setDetail puts a box's detail (DataSource.Detail) on its row, when the
+// listing still has it.
+func (l *sandboxList) setDetail(ref boxRef, detail Sandbox) {
+	if i, ok := l.index[ref]; ok {
+		l.all[i].mergeDetail(detail)
+	}
+}
+
 // keepingCursor makes a change to the rows and puts the cursor back on the box
 // it was on. The box is read before the change: the rows may be changed in
 // place (markArchiving), and read after, a box that has left the list is one

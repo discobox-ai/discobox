@@ -123,7 +123,7 @@ func (a *App) pickSandbox(cmd *cobra.Command) (app *App, projectID string, sandb
 func (a *App) selectSandboxOnEveryServer(ctx context.Context, set []*server, reference string) (*App, string, string, *apiclientgen.Client, error) {
 	full := allFullSandboxIDs([]string{reference})
 	if !full {
-		listed, unreachable, err := a.listEveryServer(ctx, sandboxFilter{})
+		listed, unreachable, err := a.listEveryServer(ctx, sandboxFilter{view: apiclientgen.ListSandboxesViewSummary})
 		if err != nil {
 			return nil, "", "", nil, err
 		}
@@ -257,7 +257,7 @@ func serverOfSandbox(rows []serverSandbox, id string) *server {
 // sandboxCandidates is the picker's list across every server: what `discobox
 // ls` shows, less the archived discoboxes, which have no runtime to act on.
 func (a *App) sandboxCandidates(ctx context.Context) ([]serverSandbox, []unansweredServer, error) {
-	listed, unreachable, err := a.listEveryServer(ctx, sandboxFilter{})
+	listed, unreachable, err := a.listEveryServer(ctx, sandboxFilter{view: apiclientgen.ListSandboxesViewSummary})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -295,7 +295,7 @@ func serverSandboxPickerItems(rows []serverSandbox, localHostID string, several 
 // explicit resource completion so they can be inspected and unarchived, but
 // they have no runtime and cannot be selected for an operation.
 func (a *App) listProjectSandboxCandidates(ctx context.Context, client *apiclientgen.Client, projectID string) ([]apimodel.Sandbox, error) {
-	sandboxes, err := a.listProjectSandboxes(ctx, client, projectID, sandboxFilter{})
+	sandboxes, err := a.listProjectSandboxes(ctx, client, projectID, sandboxFilter{view: apiclientgen.ListSandboxesViewSummary})
 	if err != nil {
 		return nil, err
 	}

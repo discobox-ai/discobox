@@ -708,6 +708,20 @@ is an error rather than a lost convenience.
     beat read are asked again, and the rest keep their answer while their
     candidate is the same (`refreshHarnessChanges`). The credential inbox and
     the refused credentials are still one project-wide read a beat.
+  - **A whole listing is a summary listing**
+    ([ADR 26-12-07-683](../docs/adr/26-12-07-683-sandbox-listings-offer-an-agent-status-summary.md)).
+    `listSandboxes` asks `view=summary`, whose rows carry
+    `runtime.agentSummary` (program state and kind, Git, a final provisioning
+    failure, the harness candidate) instead of the agent report, and
+    `withFocusDetail` replaces the focus's row with its `GetSandbox`, the one
+    read beside it, polling or seeding a followed copy: the box somebody is
+    reading keeps its ports, program text and provisioning text, and
+    no read fans out across the rows. A row that already carries its report
+    (a server older than the view ignores it) is not read again, and a focus
+    read that fails keeps the summary row. Pickers, name and ID lookups,
+    completion, `ssh-config` and pool resources list with the summary too
+    (`sandboxFilter.view`); `discobox ls` and `admin box ls` list in full,
+    for their tables and JSON.
   - **The primary is a server like the others here**
     ([ADR 0122](../docs/adr/0122-a-window-that-polls-lists-the-servers-that-answer.md),
     which supersedes ADR 0116 §4's "the primary not answering fails the
@@ -1738,7 +1752,8 @@ newer than the poll, repeats the join from the listed tags (see
 `internal/tui/DESIGN.md`), the one place this client makes it. It is read from the agent status the listing already carries
 (`runtime.agentStatus.sessions[].programStatus`) through a local struct, for the
 reason the server's display name is: the payload is whatever the box's agent
-sent. It is none for a discobox that is not running, whose row keeps the last
+sent. A summary row carries only the state and kind (`summaryProgramStatus`,
+held to the states and kinds this client knows), and no text. It is none for a discobox that is not running, whose row keeps the last
 status it posted, and a state this client does not know reads as none. The
 program's text is made displayable before it is kept: no control characters,
 bidirectional overrides or invisible formatting. `get` shows AGENT too. On
@@ -1764,7 +1779,7 @@ count and quoted command (`oom-kills=`, `oom-killed=`).
 
 The same status carries the box's provisioning (`runtime.agentStatus.provision`,
 its `provision.json`, ADR 26-10-16-423 §6), read the same way
-(`sandboxProvisioning`) into one line: the features still provisioning, or the
+(`sandboxProvisioning`; a summary row says only `provisionFailed`) into one line: the features still provisioning, or the
 ones that failed, and nothing once all are ready. A single feature in progress
 also says how far its step has got, rendered as the wait for a box renders it
 ([`sandboxcreate`](internal/sandboxcreate/DESIGN.md), `ProgressText`). When the agent has a retry
@@ -1933,7 +1948,10 @@ positional requires it first (`admin terminal screen DISCOBOX TERMINAL_ID`)
   can be made on which one holds work. The git word is dropped rather than drawn
   as `-` when no agent has reported: a blank cell reads as a column, a dash
   mid-sentence reads as a value. The detail is fuzzy-matched like every other
-  field, so `/dirty` and `/` plus a directory name both filter.
+  field, so `/dirty` and `/` plus a directory name both filter. The picker
+  lists with the summary view: `sandboxGitStatus` reads a row's agent
+  summary, served or derived from a full row (`agentsummary.Of`), so the
+  picker, `discobox ls` and the console give the same CHANGES and DIFF.
 - `pickOne` is resource-independent: callers supply `pickerItem`s, the wording
   for the empty and ambiguous cases, and optionally the wider list `a` offers.
 - `/` opens the same search line the console's F1 help uses; it is absent

@@ -2,17 +2,18 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/agentsummary"
 	"github.com/discobox-ai/discobox/pkg/requestprogress"
 
 	"github.com/spf13/cobra"
@@ -791,11 +792,18 @@ func (d *apiDataSource) listHere(ctx context.Context, focus string) ([]tui.Sandb
 // read from the server just now: nil when all of them were. With no stream
 // to follow that is every time; with one, it is the boxes the stream marked
 // and the focus, or a whole listing when one is due (ADR 26-12-03-793 §2).
+//
+// A whole listing is a summary one, which carries no box's agent report; the
+// focus's detail is read beside it, so the box somebody is reading keeps its
+// title, ports and program text (ADR 26-12-07-683 §2).
 func (d *apiDataSource) readListing(ctx context.Context, focus string) ([]apimodel.Sandbox, map[string]bool, error) {
 	f := d.follow
 	if f == nil {
 		sandboxes, err := d.listSandboxes(ctx)
-		return sandboxes, nil, err
+		if err != nil {
+			return nil, nil, err
+		}
+		return d.withFocusDetail(ctx, sandboxes, focus), nil, nil
 	}
 	whole, ids := f.read(time.Now(), focus)
 	if whole {
@@ -805,6 +813,7 @@ func (d *apiDataSource) readListing(ctx context.Context, focus string) ([]apimod
 			f.failed(true, nil)
 			return nil, nil, err
 		}
+		sandboxes = d.withFocusDetail(ctx, sandboxes, focus)
 		f.listed(sandboxes, at)
 		return sandboxes, nil, nil
 	}
@@ -821,10 +830,34 @@ func (d *apiDataSource) readListing(ctx context.Context, focus string) ([]apimod
 	return f.sandboxes(), read, nil
 }
 
+// withFocusDetail is a whole listing with the focus's row replaced by its
+// detail, read with the single-sandbox GET. One read, of one box, whatever
+// the listing's size: a row nobody has focused keeps its summary. A row that
+// already carries its agent report, from a server older than summary
+// listings, needs no read. A read that fails keeps the summary row, which is
+// still a row to draw, and the next poll asks again.
+func (d *apiDataSource) withFocusDetail(ctx context.Context, sandboxes []apimodel.Sandbox, focus string) []apimodel.Sandbox {
+	if focus == "" {
+		return sandboxes
+	}
+	i := slices.IndexFunc(sandboxes, func(sb apimodel.Sandbox) bool { return sb.ID == focus })
+	if i < 0 || sandboxes[i].Runtime.AgentStatus.IsSet() {
+		return sandboxes
+	}
+	sb, err := d.readSandbox(ctx, focus)
+	if err != nil || sb == nil {
+		return sandboxes
+	}
+	sandboxes[i] = *sb
+	return sandboxes
+}
+
 // listSandboxes is one whole listing of the project, each record taken as the
-// server's confirmation of what it says (CleanupConfirmedSources).
+// server's confirmation of what it says (CleanupConfirmedSources). It is a
+// summary listing: a row's agent report is the focus's to read
+// (withFocusDetail), and a server older than the view serves it anyway.
 func (d *apiDataSource) listSandboxes(ctx context.Context) ([]apimodel.Sandbox, error) {
-	res, err := d.client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: d.projectID})
+	res, err := d.client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: d.projectID, View: apiclientgen.NewOptListSandboxesView(apiclientgen.ListSandboxesViewSummary)})
 	if err != nil {
 		return nil, err
 	}
@@ -839,6 +872,25 @@ func (d *apiDataSource) listSandboxes(ctx context.Context) ([]apimodel.Sandbox, 
 		}
 	}
 	return sandboxes, nil
+}
+
+// Detail is one box read with its whole agent report, from the server the
+// window lists it on, on the listing's leash.
+func (d *apiDataSource) Detail(ctx context.Context, box tui.ListFocus) (tui.Sandbox, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, pollTimeout)
+	defer cancel()
+	source, err := d.on(ctx, box.Server)
+	if err != nil {
+		return tui.Sandbox{}, false, err
+	}
+	sb, err := source.readSandbox(ctx, box.ID)
+	if err != nil || sb == nil {
+		return tui.Sandbox{}, false, err
+	}
+	hostID, _ := hostid.Get()
+	row := toTUISandbox(*sb, hostID)
+	row.Server = box.Server
+	return row, true, nil
 }
 
 // readSandbox is one box as the server has it now, nil when it has it no
@@ -1129,24 +1181,27 @@ func toTUISandbox(sb apimodel.Sandbox, hostID string) tui.Sandbox {
 	// A running box's last out-of-memory kill is drawn as its warning, when
 	// the ERROR column would say it (ADR 26-12-01-242 §4). A stopped box's is
 	// not: its row says why it is down, and a box that cannot start is
-	// offered what it needs, not an old kill as the reason.
+	// offered what it needs, not an old kill as the reason. A summary row
+	// has no provisioning text to defer to and no sessions to find the
+	// primary terminal in, so its warning is the kill in rougher words; the
+	// focus's detail read replaces it (Sandbox.mergeDetail).
 	if text, oomKill := sandboxErrorColumn(sb); oomKill && sb.Runtime.RuntimeState.Or("") == apiclientgen.SandboxRuntimeRuntimeStateRunning {
 		row.Message = text
 	}
-	if status, ok := sb.Runtime.AgentStatus.Get(); ok {
-		var candidate string
-		if json.Unmarshal(status["harnessConfigCandidate"], &candidate) == nil {
-			row.HarnessConfigCandidate = terminalSafe(strings.TrimSpace(candidate))
-		}
+	if summary, ok := agentsummary.Of(sb); ok {
+		row.HarnessConfigCandidate = terminalSafe(summary.HarnessConfigCandidate.Or(""))
 	}
 	row.AgentObservedAt = sb.Runtime.AgentStatusObservedAt.Or(time.Time{})
+	// A summary listing's row carries agentSummary in place of the report
+	// whenever the box has one; any other row is all there is to read.
+	row.Summary = sb.Runtime.AgentSummary.IsSet()
 	if git := sandboxGitStatus(sb); git.Known {
 		row.Git = tui.GitState{
 			Known:   true,
 			Branch:  git.Branch,
 			Commit:  shortCommit(git.Commit),
 			Dirty:   !git.Clean,
-			Partial: git.UninitializedSubmodules > 0,
+			Partial: git.Partial,
 		}
 		if git.DiffKnown {
 			row.Diff = tui.DiffStat{

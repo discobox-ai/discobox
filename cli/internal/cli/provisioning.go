@@ -20,14 +20,18 @@ import (
 // ready, and for a box that reports none.
 //
 // The document is read by sandboxcreate.RecordedProvision. Every string in it
-// was written by the box, and is made displayable here.
+// was written by the box, and is made displayable here. A summary row, which
+// carries no document, has no text and says only whether it failed for good.
 func sandboxProvisioning(sb apimodel.Sandbox) (text string, finalFailure bool) {
 	if state, ok := sb.Runtime.RuntimeState.Get(); !ok || state != apiclientgen.SandboxRuntimeRuntimeStateRunning {
 		return "", false
 	}
 	status, ok := sandboxcreate.RecordedProvision(sb.Runtime)
 	if !ok {
-		return "", false
+		// A summary row says only whether provisioning failed for good
+		// (ADR 26-12-07-683 §1); what failed is the focused box's detail.
+		summary, _ := sb.Runtime.AgentSummary.Get()
+		return "", summary.ProvisionFailed.Or(false)
 	}
 	var provisioning, failed []string
 	for _, name := range slices.Sorted(maps.Keys(status.Features)) {
@@ -58,6 +62,6 @@ func sandboxProvisioning(sb apimodel.Sandbox) (text string, finalFailure bool) {
 	if status.Retry != nil && text != "" {
 		text = "retrying: " + text
 	}
-	finalFailure = status.State == provisionspec.StateFailed && status.Retry == nil
+	finalFailure = status.FailedForGood()
 	return terminalSafe(programstatus.Displayable(text, programstatus.MaxMsg)), finalFailure
 }

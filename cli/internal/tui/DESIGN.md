@@ -1422,7 +1422,17 @@ is that a poll is cheap and may return the same rows twice.
 `List` names the box the window is looking at (`listFocus`: the open
 workspace's box, or else the row under the cursor), which the data source reads
 from its server whatever else it does, so its title, diff stat and ports are
-never older than a beat. The data source keeps everything else from its
+never older than a beat. A whole listing is a summary one
+([ADR 26-12-07-683](../../../docs/adr/26-12-07-683-sandbox-listings-offer-an-agent-status-summary.md)):
+its rows (`Sandbox.Summary`) carry a program's state and kind, Git state, a
+final provisioning failure and the harness candidate, but no ports, program
+text or provisioning text; the name and activity are the server's own fields,
+on every row. The rows with the rest are the focus and the boxes a followed
+stream marked since the last whole listing (each read with `GetSandbox`); the
+next whole listing returns them to summaries, except the focus. A move of the
+focus to a summary row reads that box's detail at once (`readFocusDetail`,
+`DataSource.Detail`), not on the next beat: one read per move, an answer for a
+focus since left is dropped, and a failed one leaves the row as listed. The data source keeps everything else from its
 servers' event streams, and says when one moved (`ListingChanged`): the window
 waits on that as a listener (`awaitListingChange`) and reads the listing then,
 through the same one-at-a-time `refresh` the beat uses, so a box starting or
