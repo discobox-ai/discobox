@@ -330,3 +330,60 @@ func TestSecretDisplayMetadata(t *testing.T) {
 		t.Fatalf("credential replacement should clear omitted metadata: %v", err)
 	}
 }
+
+// Account and plan can be an email or a login: everyone who lists the secret
+// but a person this server signed in gets them blank, and nobody else names
+// them in a create (ADR 26-11-19-219 §3).
+func TestAccountMetadataIsWithheldFromEveryoneButADirectUser(t *testing.T) {
+	ctx := testPrincipalContext()
+	svc, st := newAgentCredentialService(t)
+	secret, err := svc.CreateSecret(ctx, "project-1", services.CreateSecretBody{
+		Name:    "harness-login",
+		Type:    serverapi.CreateSecretBodyTypeToken,
+		Value:   serverapi.SecretValue{Token: serverapi.NewOptString("fixture-token")},
+		Account: serverapi.NewOptString("fixture-account"),
+		Plan:    serverapi.NewOptString("fixture-plan"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Delegated on the project, so the lead lists it too.
+	mustBindAs(t, st, &model.SecretBinding{SecretID: secret.ID, TargetKind: model.SecretBindingTargetProject, TargetID: "project-1", Delegate: true})
+
+	listed := func(caller context.Context) *model.Secret {
+		t.Helper()
+		secrets, err := svc.ListSecrets(caller, "project-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range secrets {
+			if secrets[i].ID == secret.ID {
+				return &secrets[i]
+			}
+		}
+		t.Fatalf("secrets = %+v; want %s listed", secrets, secret.ID)
+		return nil
+	}
+	if mine := listed(ctx); mine.Account != "fixture-account" || mine.Plan != "fixture-plan" {
+		t.Fatalf("the person's listing = %q, %q; want the account and plan", mine.Account, mine.Plan)
+	}
+	asserted := auth.WithPrincipal(context.Background(), auth.Principal{Type: auth.PrincipalTypeUser, UserID: "user-1", Issuer: "fixture-issuer"})
+	pool := auth.WithPrincipal(context.Background(), auth.Principal{Type: auth.PrincipalTypePool, PoolID: testPoolID})
+	for name, caller := range map[string]context.Context{"a discobox": asLead(), "a pool": pool, "an asserted user": asserted} {
+		if got := listed(caller); got.Account != "" || got.Plan != "" {
+			t.Fatalf("%s listed account %q, plan %q; want both withheld", name, got.Account, got.Plan)
+		}
+	}
+
+	for name, caller := range map[string]context.Context{"a discobox": asLead(), "an asserted user": asserted} {
+		_, err := svc.CreateSecret(caller, "project-1", services.CreateSecretBody{
+			Name:    "named-by-" + strings.ReplaceAll(name, " ", "-"),
+			Type:    serverapi.CreateSecretBodyTypeToken,
+			Value:   serverapi.SecretValue{Token: serverapi.NewOptString("fixture-token")},
+			Account: serverapi.NewOptString("someone-else"),
+		})
+		if !isStatus(err, http.StatusForbidden) {
+			t.Fatalf("%s creating a secret naming an account: err = %v, want 403", name, err)
+		}
+	}
+}
