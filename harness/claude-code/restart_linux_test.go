@@ -263,7 +263,7 @@ func TestLaunchKeepsTheTokenFromClaude(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	t.Setenv(programresume.TokenEnv, "dummy-token-replace-me")
 	stub := `printf '%s\n' "${` + programresume.TokenEnv + `-unset}" "$DISCOBOX_CLAUDE_CODE_RESUME_TOKEN_FILE"`
-	out, status := launchertest.Run(t, "claude", map[string]string{"claude": stub}, nil, nil)
+	out, status := launchertest.Run(t, "claude", map[string]string{"claude": stub}, nil, "")
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	if status != 0 || len(lines) != 2 || lines[0] != "unset" {
 		t.Fatalf("claude saw %q (status %d), want no token and the token's file", out, status)

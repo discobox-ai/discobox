@@ -81,7 +81,7 @@ on it, and its prompt was never sent. It never continues the directory's
 newest conversation, which may be another terminal's. A prompt the protocol
 cannot carry (a control character, a newline included, or a report over the
 terminal's 4096 bytes) is not reported; the terminal falls back to
-`--resume '<prompt>'`, and the session claude resumes reports itself.
+`--resume`, and the session claude resumes reports itself.
 Reporting at session start, rather than on the first prompt, is what keeps
 the terminal's record current through `/clear` and a resume. The reported argv is the
 launcher, so a resume still prepares memory and capture state.

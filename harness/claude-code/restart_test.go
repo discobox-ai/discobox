@@ -16,7 +16,7 @@ const sessionID = "11111111-2222-3333-4444-555555555555"
 // conversation (ADR 26-12-04-219).
 func TestLaunchResumeSessionResumesThatSession(t *testing.T) {
 	withConversation(t)
-	got := launchertest.RunLauncher(t, "claude", nil, []string{"--resume-session", sessionID})
+	got := launchertest.RunLauncher(t, "claude", nil, "", "--resume-session", sessionID)
 	if want := []string{"--resume", sessionID}; !slices.Equal(got, want) {
 		t.Fatalf("claude argv = %#v, want %#v", got, want)
 	}
@@ -47,7 +47,7 @@ func TestLaunchResumeSessionWithoutItsConversationStartsFresh(t *testing.T) {
 			} else {
 				t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 			}
-			got := launchertest.RunLauncher(t, "claude", nil, append([]string{"--resume-session"}, tc.args...))
+			got := launchertest.RunLauncher(t, "claude", nil, "", append([]string{"--resume-session"}, tc.args...)...)
 			if !slices.Equal(got, tc.want) {
 				t.Fatalf("claude argv = %#v, want %#v", got, tc.want)
 			}
@@ -62,13 +62,14 @@ func TestLaunchHandsTheHookItsPrompt(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		conversation bool
+		prompt       string
 		args         []string
 		want         string
 	}{
-		{"a first start", false, []string{"fix", "the", "tests"}, "fix the tests"},
-		{"a fresh start from a report", false, []string{"--resume-session", sessionID, "fix the tests"}, "fix the tests"},
-		{"a resumed session", true, []string{"--resume-session", sessionID, "fix the tests"}, "unset"},
-		{"a continued one", true, []string{"--resume", "fix the tests"}, "unset"},
+		{"a first start", false, "fix the tests", nil, "fix the tests"},
+		{"a fresh start from a report", false, "", []string{"--resume-session", sessionID, "fix the tests"}, "fix the tests"},
+		{"a resumed session", true, "", []string{"--resume-session", sessionID, "fix the tests"}, "unset"},
+		{"a continued one", true, "fix the tests", []string{"--resume"}, "unset"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if tc.conversation {
@@ -77,7 +78,7 @@ func TestLaunchHandsTheHookItsPrompt(t *testing.T) {
 				t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 			}
 			t.Setenv("DISCOBOX_CLAUDE_CODE_PROMPT", "inherited")
-			out, status := launchertest.Run(t, "claude", map[string]string{"claude": stub}, nil, tc.args)
+			out, status := launchertest.Run(t, "claude", map[string]string{"claude": stub}, nil, tc.prompt, tc.args...)
 			if got := strings.TrimSuffix(out, "\n"); status != 0 || got != tc.want {
 				t.Fatalf("claude saw prompt %q (status %d), want %q", got, status, tc.want)
 			}
@@ -97,7 +98,7 @@ func TestLaunchResumeSessionLooksOnlyInThisDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("CLAUDE_CONFIG_DIR", config)
-	if got := launchertest.RunLauncher(t, "claude", nil, []string{"--resume-session", sessionID}); got != nil {
+	if got := launchertest.RunLauncher(t, "claude", nil, "", "--resume-session", sessionID); got != nil {
 		t.Fatalf("claude argv = %#v, want a fresh start", got)
 	}
 }
