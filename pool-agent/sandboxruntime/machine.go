@@ -783,7 +783,7 @@ func (r *MachineSandboxRuntime) awaitRestrictedSnapshot(ctx context.Context, san
 		// No machine, whether the sandbox is new or its machine was lost:
 		// ensureInstance makes one from the snapshot.
 	case err != nil || existing == nil:
-		return nil
+		return nil //nolint:nilerr // an unreadable machine, or a kept one, is not a wait; the create reports it
 	default:
 		record, _, err := r.readMachineRecord(sandboxID)
 		if err != nil || record.NewRoot || !r.keepsDataOnVolume(inst, record) {
