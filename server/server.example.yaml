@@ -157,6 +157,9 @@
 
 # Database DSN: postgres:// or postgresql:// for PostgreSQL,
 # sqlite3:///<path> for SQLite. Defaults to a SQLite file under dataDir.
+# To move a SQLite server's data into PostgreSQL, stop the server and run
+# discobox admin server migrate-database --to <DSN>, which prints this
+# setting and leaves the SQLite file as the way back.
 # Example: databaseDsn: postgres://discobox:password@db.internal:5432/discobox?sslmode=require
 # Environment: DATABASE_DSN
 #databaseDsn:

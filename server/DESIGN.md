@@ -1281,6 +1281,25 @@ It reports a daemon that cannot be reached separately from cleanup failures.
 The CLI owns the subsequent file deletion.
 See [ADR 26-12-02-918](../docs/adr/26-12-02-918-uninstall-has-the-staged-server-remove-its-pools-on-a-shared-docker-daemon.md).
 
+## Offline database migration
+
+`discobox-server migrate-database [--replace]`, which
+`discobox admin server migrate-database` runs, copies the configured SQLite
+database into the PostgreSQL database `DISCOBOX_MIGRATE_DATABASE_TO` names
+and prints each table's row counts and the settings that switch the server
+over. It loads the normal configuration, takes the data-directory lock
+without asking an incumbent to stop, and holds it to the end, so it refuses
+a running server and no server starts while it copies. The copy itself is
+`database.MoveToPostgres`
+([database design](internal/database/DESIGN.md#moving-to-postgresql)); the
+check it runs before committing opens every sealed value with the configured
+provider: the store's sealed columns (`store.CheckSealed`) and the server's
+private keys, each by its owner (`irohd.CheckEndpointKey`,
+`sshd.CheckHostKey`, `poolagent.Manager.CheckIssuerKey`), none of which
+writes. It serves nothing and writes nothing to the
+SQLite file, which stays as the rollback. See
+[ADR 26-12-09-704](../docs/adr/26-12-09-704-a-sqlite-server-moves-to-postgresql-by-a-one-time-offline-copy-in-one-transaction.md).
+
 ## First-start provider warnings
 
 Default-provider seeding reports a fallback through `AppOptions.StartupWarning`.
