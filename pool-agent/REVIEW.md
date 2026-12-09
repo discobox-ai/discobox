@@ -1390,3 +1390,13 @@ tracked in #1699, not a pattern to copy.
   holds `layout.PoolLocks`** (the run directory). A process that ran in
   another (a unit with `PrivateTmp=` or a `/run` of its own, a container of
   its own) would hold locks nobody else sees.
+- **In-memory per-plan wait state must not outlive its waiters**
+  (`snapshotBuilds.waiting`). A create's wait ceiling counts from the first
+  time it was told to wait; an entry nobody has asked about for
+  `snapshotWaitStale` is over. Otherwise a box deleted while waiting leaves a
+  stale start that sends the next own-restricted box of the plan straight to
+  provisioning in place, under the egress level it was to be spared.
+- **A wait decision comes before anything is staged.** An own-restricted
+  create answers `SnapshotPendingError` before it writes records, publishes
+  phases or stages the sandbox, so a retried create (every few seconds, up to
+  the ceiling) has no side effects.

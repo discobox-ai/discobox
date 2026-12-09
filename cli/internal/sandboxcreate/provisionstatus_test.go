@@ -51,6 +51,18 @@ func TestProvisionStatusPrefersTheRecordedPhase(t *testing.T) {
 	}
 }
 
+// A box its own egress restricts waits for its pool's snapshot, and says why.
+func TestProvisionStatusSaysWhyItWaitsForASnapshot(t *testing.T) {
+	runtime := recentProgress(apiclientgen.SandboxProvisionPhaseWaitingForSnapshot)
+	progress := runtime.ProvisionProgress.Value
+	progress.Reason = apiclientgen.NewOptString("its plan's snapshot is being built, started 3m0s ago")
+	runtime.ProvisionProgress = apiclientgen.NewOptSandboxProvisionProgress(progress)
+	got := ProvisionStatus(provisioning(runtime))
+	if want := Step("waiting for the pool's snapshot of its features: its plan's snapshot is being built, started 3m0s ago"); got != want {
+		t.Fatalf("status = %q, want %q", got, want)
+	}
+}
+
 // A phase this build has never heard of is still the server's own word for what
 // it is doing, and beats saying nothing. A CLI is routinely older than the
 // control plane it talks to.

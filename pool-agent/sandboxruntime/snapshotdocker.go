@@ -51,6 +51,13 @@ const (
 	// from (startedFromLabel), set at its create. A container made before
 	// it has none, and reports nothing (ADR 26-11-17-316 §5).
 	sandboxLabelStartedFrom = "discobox.started_from"
+	// sandboxLabelStartedReason is, beside a "base" started-from label, why
+	// the box started from the base though its own egress restricts it and its
+	// features were to come from its plan's snapshot (awaitSnapshot).
+	sandboxLabelStartedReason = "discobox.started_from_reason"
+	// startedReasonLimit bounds that reason, which can end with a failed
+	// build's own output.
+	startedReasonLimit = 512
 	// startedFromBase and startedFromSnapshot spell that label's values.
 	startedFromBase     = "base"
 	startedFromSnapshot = "snapshot:"
@@ -77,7 +84,7 @@ func startedFromLabel(snapshot string) string {
 func startedFromLabels(labels map[string]string) *StartedFrom {
 	value := labels[sandboxLabelStartedFrom]
 	if value == startedFromBase {
-		return &StartedFrom{}
+		return &StartedFrom{Reason: labels[sandboxLabelStartedReason]}
 	}
 	if key, ok := strings.CutPrefix(value, startedFromSnapshot); ok && key != "" {
 		return &StartedFrom{Snapshot: key}
@@ -89,28 +96,47 @@ func startedFromLabels(labels map[string]string) *StartedFrom {
 // snapshot of its plan when there is one, with its key, and otherwise the
 // sandbox base image and no key, with the snapshot asked for behind it.
 // baseID is the base's ID.
-func (r *DockerSandboxRuntime) deliveredImage(ctx context.Context, baseID string, req *workerapimodel.PoolSandboxCreateRequest) (image, snapshot string) {
+//
+// A create its own egress alone restricts (ownRestricted) does not start from
+// the base while its plan's build may still finish: it answers a
+// SnapshotPendingError, and the control plane asks again. When it starts from
+// the base after all, reason says why.
+func (r *DockerSandboxRuntime) deliveredImage(ctx context.Context, baseID string, req *workerapimodel.PoolSandboxCreateRequest) (image, snapshot, reason string, err error) {
 	if !req.ProvisionEgress.Set {
 		// A server that sends no build policy gets no snapshot: built
 		// without one, it would run unrestricted.
-		return baseID, ""
+		return baseID, "", "", nil
 	}
+	restricted := ownRestricted(req)
 	plan, err := r.newSnapshotPlan(baseID, req)
 	if err != nil {
 		slog.WarnContext(ctx, "plan a snapshot; starting from the sandbox base image", "error", err)
-		return baseID, ""
+		if restricted {
+			reason = restrictedFallback("the plan could not be made: " + err.Error())
+		}
+		return baseID, "", reason, nil
 	}
 	inspected, err := r.client.ImageInspect(ctx, plan.reference())
 	switch {
 	case err == nil && inspected.Config != nil && inspected.Config.Labels[snapshotBaseLabel] == baseID:
 		slog.InfoContext(ctx, "starting from a snapshot", "snapshot", plan.reference(), "sandboxId", req.SandboxId)
-		return inspected.ID, plan.Key()
+		r.stopAwaitingSnapshot(plan.Key())
+		return inspected.ID, plan.Key(), "", nil
 	case err != nil && !cerrdefs.IsNotFound(err):
+		if restricted {
+			// Waits, and looks again at the next attempt.
+			reason, err := r.awaitSnapshot(plan, r.buildSnapshot, false)
+			return baseID, "", reason, err
+		}
 		slog.WarnContext(ctx, "look up a snapshot; starting from the sandbox base image", "snapshot", plan.reference(), "error", err)
-		return baseID, ""
+		return baseID, "", "", nil
+	}
+	if restricted {
+		reason, err := r.awaitSnapshot(plan, r.buildSnapshot, true)
+		return baseID, "", reason, err
 	}
 	r.requestSnapshot(plan, r.buildSnapshot)
-	return baseID, ""
+	return baseID, "", "", nil
 }
 
 // buildSnapshot starts the base image with plan, runs its provisioning as an

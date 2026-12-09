@@ -588,6 +588,26 @@ func (s *Store) RecordSandboxDeleteError(ctx context.Context, projectID, sandbox
 		UpdateColumns(map[string]any{"delete_error": message, "delete_error_at": at.UTC()}).Error
 }
 
+// RecordSandboxProvisionProgress records the sandbox's provisioning progress,
+// as the hosting pool would report it, for work the control plane itself
+// observes: a create the pool answered as waiting for its plan's snapshot. Like
+// an observation it is outside the generation contract (UpdateSandbox never
+// writes it), and it does not stamp updated_at or record an event.
+//
+// It writes only a sandbox whose desired state is still present at generation,
+// so a reconcile that was superseded or whose sandbox is being archived or
+// deleted does not stamp it.
+func (s *Store) RecordSandboxProvisionProgress(ctx context.Context, projectID, sandboxID string, generation int64, progress model.RawJSON, at time.Time) error {
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return err
+	}
+	at = at.UTC()
+	return write.WithContext(ctx).Model(&model.Sandbox{}).
+		Where("project_id = ? AND id = ? AND desired_state = ? AND generation = ?", projectID, sandboxID, model.DesiredStatePresent, generation).
+		UpdateColumns(map[string]any{"provision_progress": progress, "provision_progress_at": &at}).Error
+}
+
 // CancelSandboxWakeTx is what every power instruction from outside writes: no
 // scheduled start, and a new epoch, whether or not a wake was set — the race
 // it closes is usually one where the power reconcile has not written the wake

@@ -126,13 +126,13 @@ func TestADeliveredCreateStartsFromItsPlansSnapshot(t *testing.T) {
 	}
 
 	r.client = snapshotDaemon(t, plan.reference(), "sha256:base")
-	if got, key := r.deliveredImage(context.Background(), "sha256:base", req); got != "img_snap" || key != plan.Key() {
+	if got, key, _, _ := r.deliveredImage(context.Background(), "sha256:base", req); got != "img_snap" || key != plan.Key() {
 		t.Fatalf("started from %q (snapshot %q), want the plan's snapshot", got, key)
 	}
 	// A create with no build policy, from a server before it, gets none.
 	unpoliced := snapshotCreate("sbx_1", "a")
 	unpoliced.ProvisionEgress = workerclient.OptEgressPolicy{}
-	if got, key := r.deliveredImage(context.Background(), "sha256:base", unpoliced); got != "sha256:base" || key != "" {
+	if got, key, _, _ := r.deliveredImage(context.Background(), "sha256:base", unpoliced); got != "sha256:base" || key != "" {
 		t.Fatalf("a create with no provisionEgress started from %q, want the base image", got)
 	}
 	if len(r.snapshots.active) != 0 {
@@ -141,7 +141,7 @@ func TestADeliveredCreateStartsFromItsPlansSnapshot(t *testing.T) {
 
 	// A snapshot of an older base is no snapshot of this plan's.
 	r.client = snapshotDaemon(t, plan.reference(), "sha256:old")
-	if got, key := r.deliveredImage(context.Background(), "sha256:base", req); got != "sha256:base" || key != "" {
+	if got, key, _, _ := r.deliveredImage(context.Background(), "sha256:base", req); got != "sha256:base" || key != "" {
 		t.Fatalf("started from %q, want the base image", got)
 	}
 	waitForSnapshotBuilds(t, r)
@@ -150,7 +150,7 @@ func TestADeliveredCreateStartsFromItsPlansSnapshot(t *testing.T) {
 	}
 	// Failed within snapshotRetryAfter: the next create starts from the base
 	// and asks for no build.
-	if got, key := r.deliveredImage(context.Background(), "sha256:base", req); got != "sha256:base" || key != "" {
+	if got, key, _, _ := r.deliveredImage(context.Background(), "sha256:base", req); got != "sha256:base" || key != "" {
 		t.Fatalf("started from %q, want the base image", got)
 	}
 	r.snapshots.mu.Lock()

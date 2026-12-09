@@ -62,6 +62,13 @@ func sandboxProvisioning(sb apimodel.Sandbox) (text string, finalFailure bool) {
 	if status.Retry != nil && text != "" {
 		text = "retrying: " + text
 	}
+	// A box its own egress restricts that had to provision in place says why,
+	// beside what failed: its features' downloads ran under that restriction.
+	if reason, ok := sb.Runtime.StartedFrom.Get(); ok && len(failed) > 0 {
+		if why := reason.Reason.Or(""); why != "" {
+			text += " (started from the base: " + why + ")"
+		}
+	}
 	finalFailure = status.FailedForGood()
 	return terminalSafe(programstatus.Displayable(text, programstatus.MaxMsg)), finalFailure
 }

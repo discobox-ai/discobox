@@ -27,6 +27,9 @@ func writeStartedFrom(w io.Writer, sandbox apimodel.Sandbox, pool *apimodel.Pool
 	}
 	fmt.Fprintf(w, "Started from: %s", terminalSafe(started))
 	from, _ := sandbox.Runtime.StartedFrom.Get()
+	if reason := from.Reason.Or(""); reason != "" {
+		fmt.Fprintf(w, "\nWhy:          %s", terminalSafe(reason))
+	}
 	if from.From != "snapshot" {
 		return
 	}

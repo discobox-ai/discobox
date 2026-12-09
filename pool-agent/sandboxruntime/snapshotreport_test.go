@@ -196,7 +196,7 @@ func TestAContainerSaysWhatItWasMadeFrom(t *testing.T) {
 		"from a snapshot": {"k1", &StartedFrom{Snapshot: "k1"}},
 		"from the base":   {"", &StartedFrom{}},
 	} {
-		labels := r.labels("sbx_1", "", "", tc.snapshot)
+		labels := r.labels("sbx_1", "", "", tc.snapshot, "")
 		if got := startedFromLabels(labels); got == nil || *got != *tc.want {
 			t.Errorf("%s: read back %+v, want %+v", name, got, tc.want)
 		}

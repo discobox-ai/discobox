@@ -750,6 +750,25 @@ Observed state arrives on the agent's reporting channel and lands in
   omitted, so it is not "no container", and nothing of it is written (runtime
   state, `startedFrom` and watermark stand; ADR 26-12-05-569 §2).
 
+## A create the pool is not making yet
+
+A pool answers a create `ErrSnapshotPending` when the box's own egress alone
+restricts it and the snapshot of its plan, which holds the features it must
+not provision under that restriction, is not built (ADR 26-11-25-133). It is
+a wait, not a failure: `ensure` records the pool's reason as the sandbox's
+provisioning progress (`waiting_for_snapshot`, `RecordSandboxProvisionProgress`,
+outside the generation contract like any observation), settles nothing, keeps
+the state and the generation unobserved, and requeues the create every
+`snapshotPendingRetry`. The progress stamp restarts an attach's stall budget,
+so the wait is bounded by the pool's ceiling and not by that budget. The
+ceiling lives in the pool agent's memory with the build it waits on: a pool
+agent that restarts starts both again, so a wait can outlast it across
+restarts. The stamp is written only for a sandbox still wanted at the
+generation reconciled, and a pool's own progress report may replace it, as it
+replaces any progress; the next retry stamps it again. This is
+unlike `ErrPoolAgentUnsupported`, which records an error and retries with the
+engine's backoff.
+
 ## Two state fields, one writer each
 
 A sandbox's existence and its power are decided by different components, so

@@ -62,6 +62,10 @@ type FailedSnapshot struct {
 // say of, as a container made before it recorded it.
 type StartedFrom struct {
 	Snapshot string
+	// Reason is, of a box made from the base, why it was not made from its
+	// plan's snapshot, when its own egress restricts it and its features were
+	// to come from one. Empty otherwise.
+	Reason string
 }
 
 // snapshotReport is the part of a report every runtime builds the same way —

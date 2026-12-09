@@ -1113,7 +1113,7 @@ func sandboxStartedFrom(from *sandboxruntime.StartedFrom) *SandboxStartedFrom {
 	case from == nil:
 		return nil
 	case from.Snapshot == "":
-		return &SandboxStartedFrom{From: "base"}
+		return &SandboxStartedFrom{From: "base", Reason: from.Reason}
 	default:
 		return &SandboxStartedFrom{From: "snapshot", Snapshot: from.Snapshot}
 	}

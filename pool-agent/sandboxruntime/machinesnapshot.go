@@ -172,17 +172,32 @@ func (r *MachineSandboxRuntime) snapshotBase() string {
 // removes it while the create reads it. None is a machine made fresh, and
 // asks for the plan's snapshot to be built behind it — unless the driver does
 // not commit, or the server sent no build policy.
-func (r *MachineSandboxRuntime) snapshotFor(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (from, key string, release func()) {
+//
+// A create its own egress alone restricts (ownRestricted) is not made fresh
+// while its plan's build may still finish: it answers a SnapshotPendingError,
+// and the control plane asks again. When it is made fresh after all, reason
+// says why.
+func (r *MachineSandboxRuntime) snapshotFor(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (from, key, reason string, release func(), err error) {
 	release = func() {}
-	if req == nil || !req.ProvisionEgress.Set || !r.commits() {
+	if req == nil || !req.ProvisionEgress.Set {
 		// A server that sends no build policy gets no snapshot: built
 		// without one, it would run unrestricted.
-		return "", "", release
+		return "", "", "", release, nil
+	}
+	restricted := ownRestricted(req)
+	if !r.commits() {
+		if restricted {
+			reason = restrictedFallback("this pool's machines cannot be snapshotted")
+		}
+		return "", "", reason, release, nil
 	}
 	plan, err := r.newSnapshotPlan(r.snapshotBase(), req)
 	if err != nil {
 		slog.WarnContext(ctx, "plan a snapshot; making the sandbox's machine fresh", "error", err)
-		return "", "", release
+		if restricted {
+			reason = restrictedFallback("the plan could not be made: " + err.Error())
+		}
+		return "", "", reason, release, nil
 	}
 	// Keyed by the size the box is made at: a machine made from a snapshot
 	// has the snapshot's size (ADR 26-11-23-445 §5).
@@ -193,11 +208,16 @@ func (r *MachineSandboxRuntime) snapshotFor(ctx context.Context, req *workerapim
 	state, record, err := r.snapshotState(ctx, key)
 	switch {
 	case err != nil:
+		held()
+		if restricted {
+			// Waits, and looks again at the next attempt.
+			reason, err := r.awaitSnapshot(plan, r.buildMachineSnapshot, false)
+			return "", "", reason, release, err
+		}
 		// The record or the driver cannot be read now: fresh, and no build
 		// asked for, since the snapshot may well be there.
 		slog.WarnContext(ctx, "look up a snapshot; making the sandbox's machine fresh", "snapshot", name, "error", err)
-		held()
-		return "", "", release
+		return "", "", "", release, nil
 	case state == snapshotPublished:
 		if now := time.Now().UTC(); now.Sub(record.LastUsed) >= snapshotUseStamp {
 			record.LastUsed = now
@@ -206,11 +226,16 @@ func (r *MachineSandboxRuntime) snapshotFor(ctx context.Context, req *workerapim
 			}
 		}
 		slog.InfoContext(ctx, "making a sandbox machine from a snapshot", "snapshot", name, "sandboxId", req.SandboxId)
-		return name, key, held
+		r.stopAwaitingSnapshot(key)
+		return name, key, "", held, nil
 	}
 	held()
+	if restricted {
+		reason, err := r.awaitSnapshot(plan, r.buildMachineSnapshot, true)
+		return "", "", reason, release, err
+	}
 	r.requestSnapshot(plan, r.buildMachineSnapshot)
-	return "", "", release
+	return "", "", "", release, nil
 }
 
 // snapshotState is what is under a plan's snapshot name now.

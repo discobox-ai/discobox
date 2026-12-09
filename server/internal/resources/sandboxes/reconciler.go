@@ -15,6 +15,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 
+	serverapi "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/pkg/endpoint"
 	"github.com/discobox-ai/discobox/pkg/imagecache"
 	"github.com/discobox-ai/discobox/server/internal/model"
@@ -317,6 +318,9 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 		}
 	}
 	if err := r.createSandbox(ctx, sandbox, firstCreate); err != nil {
+		if pending := (*SnapshotPendingError)(nil); errors.As(err, &pending) {
+			return r.awaitSnapshot(ctx, sandbox, generation, pending.Reason)
+		}
 		if errors.Is(err, ErrPoolAgentUnsupported) {
 			// The pool's agent is older than this server, which is the window
 			// of an upgrade: the server restarts first and the pool's agent is
@@ -567,6 +571,33 @@ func (r *SandboxReconciler) updateAfterCreate(ctx context.Context, sandbox *mode
 		return err
 	}
 	return nil
+}
+
+// snapshotPendingRetry is how often a create the pool answered as waiting for
+// its plan's snapshot is asked again, so a box starts soon after the
+// snapshot is published.
+const snapshotPendingRetry = 10 * time.Second
+
+// awaitSnapshot records that the pool is not making the sandbox until the
+// snapshot of its plan is built, and asks again after snapshotPendingRetry.
+// It is a wait, not a failure: the sandbox keeps its state, its generation
+// stays unobserved and no error is recorded. The progress it stamps is what a
+// client attaching reads (the stall budget of `admin box create --wait`
+// restarts on it), so the wait is the pool's ceiling and not that budget.
+func (r *SandboxReconciler) awaitSnapshot(ctx context.Context, sandbox *model.Sandbox, generation int64, reason string) (reconcile.Result, error) {
+	// A map, not the generated type: an unset optional field of it does not
+	// marshal on its own.
+	progress, err := json.Marshal(map[string]string{
+		"phase":  string(serverapi.SandboxProvisionPhaseWaitingForSnapshot),
+		"reason": reason,
+	})
+	if err != nil {
+		return reconcile.Result{}, err
+	}
+	if err := r.store.RecordSandboxProvisionProgress(ctx, sandbox.ProjectID, sandbox.ID, generation, progress, time.Now()); err != nil {
+		return reconcile.Result{}, err
+	}
+	return reconcile.RequeueAfter(snapshotPendingRetry), nil
 }
 
 func (r *SandboxReconciler) update(ctx context.Context, sandbox *model.Sandbox, generation int64) error {

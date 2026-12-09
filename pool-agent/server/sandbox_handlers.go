@@ -453,10 +453,22 @@ func mapRuntimeError(err error) error {
 	if errors.Is(err, sandboxruntime.ErrImageUnavailable) {
 		return newTypedStatusError(http.StatusUnprocessableEntity, err.Error(), workerapimodel.ErrorTypeSandboxImageUnavailable)
 	}
+	if errors.Is(err, sandboxruntime.ErrSnapshotPending) {
+		return newTypedStatusError(http.StatusTooEarly, pendingReason(err), workerapimodel.ErrorTypeSandboxSnapshotPending)
+	}
 	if errors.Is(err, sandboxruntime.ErrUnsupported) {
 		return newStatusError(http.StatusNotImplemented, err.Error())
 	}
 	return newStatusError(http.StatusInternalServerError, err.Error())
+}
+
+// pendingReason is why a create waits for its plan's snapshot, the text the
+// control plane shows the person waiting.
+func pendingReason(err error) string {
+	if pending := (*sandboxruntime.SnapshotPendingError)(nil); errors.As(err, &pending) {
+		return pending.Reason
+	}
+	return err.Error()
 }
 
 type statusError struct {

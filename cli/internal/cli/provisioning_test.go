@@ -62,3 +62,18 @@ func TestSandboxProvisioningShowsOneFeaturesProgress(t *testing.T) {
 		t.Errorf("two features: %q", got)
 	}
 }
+
+// A box its own egress restricts that provisioned in place says why beside
+// what failed.
+func TestSandboxProvisioningNamesWhyARestrictedBoxStartedFromTheBase(t *testing.T) {
+	sb := provisioningSandbox(apiclientgen.SandboxRuntimeRuntimeStateRunning,
+		`{"state":"failed","ready":true,"features":{"brew":{"state":"failed","error":"blocked host"}}}`)
+	sb.Runtime.StartedFrom = apiclientgen.NewOptSandboxStartedFrom(apiclientgen.SandboxStartedFrom{
+		From:   apiclientgen.SandboxStartedFromFromBase,
+		Reason: apiclientgen.NewOptString("its plan's snapshot failed to build"),
+	})
+	got, _ := sandboxProvisioning(sb)
+	if want := "brew failed to provision: blocked host (started from the base: its plan's snapshot failed to build)"; got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

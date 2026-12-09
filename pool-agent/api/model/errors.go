@@ -79,3 +79,13 @@ const ErrorTypeHarnessChangeRefused = "https://discobox.ai/errors/harness-change
 
 // ErrorTypeSandboxStartNotAuthorized identifies a fenced start refused at execution.
 const ErrorTypeSandboxStartNotAuthorized = "https://discobox.ai/errors/sandbox-start-not-authorized"
+
+// ErrorTypeSandboxSnapshotPending is the RFC 7807 `type` a pool agent sets on
+// the 425 it returns for a create it did not make because the box's own
+// egress restricts it and its plan's snapshot is not built yet. The detail
+// says why it waits. Nothing was changed: the control plane does not settle a
+// failure and asks the create again, on an interval, until the snapshot is
+// published or the pool says the box starts from the base after all. It is
+// deliberately not a 409, which an older control plane reads as "already
+// exists" and settles as a healthy sandbox.
+const ErrorTypeSandboxSnapshotPending = "https://discobox.ai/errors/sandbox-snapshot-pending"

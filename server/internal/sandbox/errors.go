@@ -103,6 +103,14 @@ var (
 	// not an answer about the request.
 	ErrPoolAgentUnsupported = errors.New("the pool agent does not support this operation")
 
+	// ErrSnapshotPending indicates the pool did not make the sandbox because
+	// its own egress restricts it and the snapshot of its plan, which holds
+	// the features it must not provision under that restriction, is not
+	// built yet. It is a wait, not a failure: nothing was changed, and the
+	// create is asked again until the pool has the snapshot or says the
+	// sandbox starts from the base after all. See SnapshotPendingError.
+	ErrSnapshotPending = errors.New("the sandbox is waiting for its pool to build its snapshot")
+
 	// ErrNoSandboxCapacity indicates no provider capacity is available for sandbox placement.
 	ErrNoSandboxCapacity = errors.New("no sandbox capacity")
 
@@ -211,6 +219,21 @@ func (e *ImageUnavailableError) Error() string {
 }
 
 func (e *ImageUnavailableError) Is(target error) bool { return target == ErrImageUnavailable }
+
+// SnapshotPendingError is ErrSnapshotPending with why the pool waits, which is
+// what a person watching the sandbox start reads.
+type SnapshotPendingError struct {
+	Reason string
+}
+
+func (e *SnapshotPendingError) Error() string {
+	if e.Reason == "" {
+		return ErrSnapshotPending.Error()
+	}
+	return ErrSnapshotPending.Error() + ": " + e.Reason
+}
+
+func (e *SnapshotPendingError) Is(target error) bool { return target == ErrSnapshotPending }
 
 // ErrPoolConfigApply is a retryable configuration failure that must not replace a running pool.
 var ErrPoolConfigApply = errors.New("pool configuration apply failed")

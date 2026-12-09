@@ -30468,6 +30468,8 @@ func (s *PoolSandboxProvisionPhase) Decode(d *jx.Decoder) error {
 		*s = PoolSandboxProvisionPhaseStartingContainer
 	case PoolSandboxProvisionPhaseWaitingForAgent:
 		*s = PoolSandboxProvisionPhaseWaitingForAgent
+	case PoolSandboxProvisionPhaseWaitingForSnapshot:
+		*s = PoolSandboxProvisionPhaseWaitingForSnapshot
 	default:
 		*s = PoolSandboxProvisionPhase(v)
 	}
@@ -30688,11 +30690,18 @@ func (s *PoolSandboxStartedFrom) encodeFields(e *jx.Encoder) {
 			s.Snapshot.Encode(e)
 		}
 	}
+	{
+		if s.Reason.Set {
+			e.FieldStart("reason")
+			s.Reason.Encode(e)
+		}
+	}
 }
 
-var jsonFieldsNameOfPoolSandboxStartedFrom = [2]string{
+var jsonFieldsNameOfPoolSandboxStartedFrom = [3]string{
 	0: "from",
 	1: "snapshot",
+	2: "reason",
 }
 
 // Decode decodes PoolSandboxStartedFrom from json.
@@ -30723,6 +30732,16 @@ func (s *PoolSandboxStartedFrom) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"snapshot\"")
+			}
+		case "reason":
+			if err := func() error {
+				s.Reason.Reset()
+				if err := s.Reason.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"reason\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)
@@ -51214,6 +51233,8 @@ func (s *SandboxProvisionPhase) Decode(d *jx.Decoder) error {
 		*s = SandboxProvisionPhaseStartingContainer
 	case SandboxProvisionPhaseWaitingForAgent:
 		*s = SandboxProvisionPhaseWaitingForAgent
+	case SandboxProvisionPhaseWaitingForSnapshot:
+		*s = SandboxProvisionPhaseWaitingForSnapshot
 	default:
 		*s = SandboxProvisionPhase(v)
 	}
@@ -51259,12 +51280,19 @@ func (s *SandboxProvisionProgress) encodeFields(e *jx.Encoder) {
 			s.Clone.Encode(e)
 		}
 	}
+	{
+		if s.Reason.Set {
+			e.FieldStart("reason")
+			s.Reason.Encode(e)
+		}
+	}
 }
 
-var jsonFieldsNameOfSandboxProvisionProgress = [3]string{
+var jsonFieldsNameOfSandboxProvisionProgress = [4]string{
 	0: "phase",
 	1: "pull",
 	2: "clone",
+	3: "reason",
 }
 
 // Decode decodes SandboxProvisionProgress from json.
@@ -51305,6 +51333,16 @@ func (s *SandboxProvisionProgress) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"clone\"")
+			}
+		case "reason":
+			if err := func() error {
+				s.Reason.Reset()
+				if err := s.Reason.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"reason\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)
@@ -54237,11 +54275,18 @@ func (s *SandboxStartedFrom) encodeFields(e *jx.Encoder) {
 			s.Snapshot.Encode(e)
 		}
 	}
+	{
+		if s.Reason.Set {
+			e.FieldStart("reason")
+			s.Reason.Encode(e)
+		}
+	}
 }
 
-var jsonFieldsNameOfSandboxStartedFrom = [2]string{
+var jsonFieldsNameOfSandboxStartedFrom = [3]string{
 	0: "from",
 	1: "snapshot",
+	2: "reason",
 }
 
 // Decode decodes SandboxStartedFrom from json.
@@ -54272,6 +54317,16 @@ func (s *SandboxStartedFrom) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"snapshot\"")
+			}
+		case "reason":
+			if err := func() error {
+				s.Reason.Reset()
+				if err := s.Reason.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"reason\"")
 			}
 		default:
 			return errors.Errorf("unexpected field %q", k)

@@ -21273,6 +21273,7 @@ const (
 	PoolSandboxProvisionPhaseCreatingContainer   PoolSandboxProvisionPhase = "creating_container"
 	PoolSandboxProvisionPhaseStartingContainer   PoolSandboxProvisionPhase = "starting_container"
 	PoolSandboxProvisionPhaseWaitingForAgent     PoolSandboxProvisionPhase = "waiting_for_agent"
+	PoolSandboxProvisionPhaseWaitingForSnapshot  PoolSandboxProvisionPhase = "waiting_for_snapshot"
 )
 
 // AllValues returns all PoolSandboxProvisionPhase values.
@@ -21285,6 +21286,7 @@ func (PoolSandboxProvisionPhase) AllValues() []PoolSandboxProvisionPhase {
 		PoolSandboxProvisionPhaseCreatingContainer,
 		PoolSandboxProvisionPhaseStartingContainer,
 		PoolSandboxProvisionPhaseWaitingForAgent,
+		PoolSandboxProvisionPhaseWaitingForSnapshot,
 	}
 }
 
@@ -21304,6 +21306,8 @@ func (s PoolSandboxProvisionPhase) MarshalText() ([]byte, error) {
 	case PoolSandboxProvisionPhaseStartingContainer:
 		return []byte(s), nil
 	case PoolSandboxProvisionPhaseWaitingForAgent:
+		return []byte(s), nil
+	case PoolSandboxProvisionPhaseWaitingForSnapshot:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -21333,6 +21337,9 @@ func (s *PoolSandboxProvisionPhase) UnmarshalText(data []byte) error {
 		return nil
 	case PoolSandboxProvisionPhaseWaitingForAgent:
 		*s = PoolSandboxProvisionPhaseWaitingForAgent
+		return nil
+	case PoolSandboxProvisionPhaseWaitingForSnapshot:
+		*s = PoolSandboxProvisionPhaseWaitingForSnapshot
 		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
@@ -21428,6 +21435,9 @@ type PoolSandboxStartedFrom struct {
 	From PoolSandboxStartedFromFrom `json:"from"`
 	// The key of the snapshot it was made from, when from is snapshot.
 	Snapshot OptString `json:"snapshot"`
+	// Why it was not made from its plan's snapshot, when from is base and the sandbox's own egress
+	// restricts it. Absent otherwise.
+	Reason OptString `json:"reason"`
 }
 
 // GetFrom returns the value of From.
@@ -21440,6 +21450,11 @@ func (s *PoolSandboxStartedFrom) GetSnapshot() OptString {
 	return s.Snapshot
 }
 
+// GetReason returns the value of Reason.
+func (s *PoolSandboxStartedFrom) GetReason() OptString {
+	return s.Reason
+}
+
 // SetFrom sets the value of From.
 func (s *PoolSandboxStartedFrom) SetFrom(val PoolSandboxStartedFromFrom) {
 	s.From = val
@@ -21448,6 +21463,11 @@ func (s *PoolSandboxStartedFrom) SetFrom(val PoolSandboxStartedFromFrom) {
 // SetSnapshot sets the value of Snapshot.
 func (s *PoolSandboxStartedFrom) SetSnapshot(val OptString) {
 	s.Snapshot = val
+}
+
+// SetReason sets the value of Reason.
+func (s *PoolSandboxStartedFrom) SetReason(val OptString) {
+	s.Reason = val
 }
 
 type PoolSandboxStartedFromFrom string
@@ -31160,7 +31180,10 @@ func (*SandboxProviderInstance) updateSandboxProviderInstanceRes() {}
 // pool fetching a remote into its cache; materializing_source reports the sandbox
 // checking out a source. Both Git phases carry clone progress. waiting_for_agent
 // reports the sandbox coming up: its agent starting, and after its sources are
-// checked out, the sandbox finishing its own provisioning.
+// checked out, the sandbox finishing its own provisioning. waiting_for_snapshot is a
+// sandbox whose own egress restricts it, which is not made until its pool has built
+// its plan's snapshot, so its features are never provisioned under that restriction;
+// reason says why it waits.
 // Ref: #/components/schemas/SandboxProvisionPhase
 type SandboxProvisionPhase string
 
@@ -31172,6 +31195,7 @@ const (
 	SandboxProvisionPhaseCreatingContainer   SandboxProvisionPhase = "creating_container"
 	SandboxProvisionPhaseStartingContainer   SandboxProvisionPhase = "starting_container"
 	SandboxProvisionPhaseWaitingForAgent     SandboxProvisionPhase = "waiting_for_agent"
+	SandboxProvisionPhaseWaitingForSnapshot  SandboxProvisionPhase = "waiting_for_snapshot"
 )
 
 // AllValues returns all SandboxProvisionPhase values.
@@ -31184,6 +31208,7 @@ func (SandboxProvisionPhase) AllValues() []SandboxProvisionPhase {
 		SandboxProvisionPhaseCreatingContainer,
 		SandboxProvisionPhaseStartingContainer,
 		SandboxProvisionPhaseWaitingForAgent,
+		SandboxProvisionPhaseWaitingForSnapshot,
 	}
 }
 
@@ -31203,6 +31228,8 @@ func (s SandboxProvisionPhase) MarshalText() ([]byte, error) {
 	case SandboxProvisionPhaseStartingContainer:
 		return []byte(s), nil
 	case SandboxProvisionPhaseWaitingForAgent:
+		return []byte(s), nil
+	case SandboxProvisionPhaseWaitingForSnapshot:
 		return []byte(s), nil
 	default:
 		return nil, errors.Errorf("invalid value: %q", s)
@@ -31233,6 +31260,9 @@ func (s *SandboxProvisionPhase) UnmarshalText(data []byte) error {
 	case SandboxProvisionPhaseWaitingForAgent:
 		*s = SandboxProvisionPhaseWaitingForAgent
 		return nil
+	case SandboxProvisionPhaseWaitingForSnapshot:
+		*s = SandboxProvisionPhaseWaitingForSnapshot
+		return nil
 	default:
 		return errors.Errorf("invalid value: %q", data)
 	}
@@ -31250,6 +31280,8 @@ type SandboxProvisionProgress struct {
 	Phase SandboxProvisionPhase   `json:"phase"`
 	Pull  OptSandboxPullProgress  `json:"pull"`
 	Clone OptSandboxCloneProgress `json:"clone"`
+	// Why the sandbox waits, for a person to read, when phase is waiting_for_snapshot.
+	Reason OptString `json:"reason"`
 }
 
 // GetPhase returns the value of Phase.
@@ -31267,6 +31299,11 @@ func (s *SandboxProvisionProgress) GetClone() OptSandboxCloneProgress {
 	return s.Clone
 }
 
+// GetReason returns the value of Reason.
+func (s *SandboxProvisionProgress) GetReason() OptString {
+	return s.Reason
+}
+
 // SetPhase sets the value of Phase.
 func (s *SandboxProvisionProgress) SetPhase(val SandboxProvisionPhase) {
 	s.Phase = val
@@ -31280,6 +31317,11 @@ func (s *SandboxProvisionProgress) SetPull(val OptSandboxPullProgress) {
 // SetClone sets the value of Clone.
 func (s *SandboxProvisionProgress) SetClone(val OptSandboxCloneProgress) {
 	s.Clone = val
+}
+
+// SetReason sets the value of Reason.
+func (s *SandboxProvisionProgress) SetReason(val OptString) {
+	s.Reason = val
 }
 
 // An image pull as a status line wants it. Both totals grow while the manifest is
@@ -32903,6 +32945,11 @@ type SandboxStartedFrom struct {
 	From SandboxStartedFromFrom `json:"from"`
 	// The key of the snapshot, when from is snapshot.
 	Snapshot OptString `json:"snapshot"`
+	// Why the sandbox was not made from its plan's snapshot, when from is base and the
+	// sandbox's own egress restricts it, so its features were to come from one. Its
+	// features were then provisioned in place under that restriction and may have failed.
+	// Absent for every other sandbox.
+	Reason OptString `json:"reason"`
 }
 
 // GetFrom returns the value of From.
@@ -32915,6 +32962,11 @@ func (s *SandboxStartedFrom) GetSnapshot() OptString {
 	return s.Snapshot
 }
 
+// GetReason returns the value of Reason.
+func (s *SandboxStartedFrom) GetReason() OptString {
+	return s.Reason
+}
+
 // SetFrom sets the value of From.
 func (s *SandboxStartedFrom) SetFrom(val SandboxStartedFromFrom) {
 	s.From = val
@@ -32923,6 +32975,11 @@ func (s *SandboxStartedFrom) SetFrom(val SandboxStartedFromFrom) {
 // SetSnapshot sets the value of Snapshot.
 func (s *SandboxStartedFrom) SetSnapshot(val OptString) {
 	s.Snapshot = val
+}
+
+// SetReason sets the value of Reason.
+func (s *SandboxStartedFrom) SetReason(val OptString) {
+	s.Reason = val
 }
 
 type SandboxStartedFromFrom string

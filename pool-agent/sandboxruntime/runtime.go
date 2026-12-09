@@ -770,7 +770,10 @@ func (r *DockerSandboxRuntime) buildSandboxContainer(ctx context.Context, sandbo
 		return nil, false, err
 	}
 	// The snapshot of its plan when there is one (ADR 26-10-16-423 §8).
-	imageName, snapshot := r.deliveredImage(ctx, imageName, req)
+	imageName, snapshot, startedReason, err := r.deliveredImage(ctx, imageName, req)
+	if err != nil {
+		return nil, false, err
+	}
 	// What its sandbox.json is written as, settled before the container it
 	// replaces is removed: an agent that reads nothing this pool writes is
 	// refused with the sandbox keeping that container (ADR 26-11-24-519 §2).
@@ -842,7 +845,7 @@ func (r *DockerSandboxRuntime) buildSandboxContainer(ctx context.Context, sandbo
 	cfg := &container.Config{
 		Image:    imageName,
 		Hostname: sandboxconfig.Hostname(sandboxID),
-		Labels:   r.labels(sandboxID, strings.TrimSpace(optString(config.SpecFingerprint)), projectLayerDigest(project.Project), snapshot),
+		Labels:   r.labels(sandboxID, strings.TrimSpace(optString(config.SpecFingerprint)), projectLayerDigest(project.Project), snapshot, startedReason),
 		Env:      envList(envWithSandboxUser(baseEnv, user)),
 		// No WorkingDir. Its PID 1 is systemd, which runs from /, and every
 		// exec is the sandbox agent's own; where the harness starts reaches it
@@ -3154,14 +3157,18 @@ func (r *DockerSandboxRuntime) filters(sandboxID string) client.Filters {
 }
 
 // labels are a sandbox container's: snapshot is the key of the snapshot it is
-// made from, empty for the sandbox base image.
-func (r *DockerSandboxRuntime) labels(sandboxID, specFingerprint, projectLayer, snapshot string) map[string]string {
+// made from, empty for the sandbox base image, and startedReason why a box
+// its own egress restricts started from the base.
+func (r *DockerSandboxRuntime) labels(sandboxID, specFingerprint, projectLayer, snapshot, startedReason string) map[string]string {
 	labels := map[string]string{
 		agentcontainers.LabelManaged: "true",
 		agentcontainers.LabelProject: r.projectID,
 		agentcontainers.LabelPool:    r.poolID,
 		sandboxLabelSandbox:          sandboxID,
 		sandboxLabelStartedFrom:      startedFromLabel(snapshot),
+	}
+	if startedReason != "" {
+		labels[sandboxLabelStartedReason] = boundText(startedReason, startedReasonLimit)
 	}
 	if specFingerprint != "" {
 		labels[sandboxLabelSpec] = specFingerprint
