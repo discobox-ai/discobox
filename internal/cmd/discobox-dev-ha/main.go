@@ -211,23 +211,79 @@ func waitForFile(ctx context.Context, path string) error {
 	return nil
 }
 
+// postgresStep is what ensurePostgres does about the container.
+type postgresStep int
+
+const (
+	// postgresStart starts (or finds running) the container there is.
+	postgresStart postgresStep = iota
+	// postgresRun makes the container, on the password kept for its volume.
+	postgresRun
+	// postgresCreate makes the container and its volume, on a new password.
+	postgresCreate
+)
+
+// postgresPlan decides what ensurePostgres does from what there is: the
+// container, its volume, and the password file. A password is made only with
+// a new volume, since PostgreSQL takes POSTGRES_PASSWORD only when it
+// initializes its data; one already kept is never replaced.
+func postgresPlan(container, volume, password bool, opts options, passwordFile string) (postgresStep, error) {
+	switch {
+	case password && container:
+		return postgresStart, nil
+	case password:
+		return postgresRun, nil
+	case container || volume:
+		return 0, fmt.Errorf("PostgreSQL's data (container or volume %s) exists but its password (%s) does not: remove them to start over (docker rm -f %s; docker volume rm %s)",
+			opts.container, passwordFile, opts.container, opts.container)
+	default:
+		return postgresCreate, nil
+	}
+}
+
+// dockerInspect reports whether the docker object of kind (container,
+// volume) named name exists, and format's value for it. Any failure other than
+// its not existing (the daemon down) is an error, never taken for absence.
+func dockerInspect(ctx context.Context, kind, name, format string) (string, bool, error) {
+	cmd := exec.CommandContext(ctx, "docker", kind, "inspect", "-f", format, name) //nolint:gosec // docker, on the container and volume this command's own flags name.
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err == nil {
+		return strings.TrimSpace(string(out)), true, nil
+	}
+	if strings.Contains(stderr.String(), "No such") {
+		return "", false, nil
+	}
+	return "", false, fmt.Errorf("docker %s inspect %s: %w: %s", kind, name, err, strings.TrimSpace(stderr.String()))
+}
+
 // ensurePostgres starts the PostgreSQL container, making it on the first run,
 // and returns its DSN once it accepts connections.
 //
 // Its port is published on loopback, which a box of a Docker Desktop pool can
 // reach (host.docker.internal), and on Linux the container sits on a bridge
-// other containers share. So its password is random, made with the container
-// and kept in dir (0600): a box that reaches the port still cannot log in.
+// other containers share. So its password is random, made with its volume and
+// kept in dir (0600): a box that reaches the port still cannot log in.
 func ensurePostgres(ctx context.Context, opts options, dir string) (string, error) {
 	passwordFile := filepath.Join(dir, "postgres.password")
-	state, err := exec.CommandContext(ctx, "docker", "inspect", "-f", "{{.State.Running}}", opts.container).Output() //nolint:gosec // docker, on the container and image this command's own flags name.
-	exists := err == nil
-	password, readErr := os.ReadFile(passwordFile)
-	switch {
-	case exists && readErr != nil:
-		return "", fmt.Errorf("PostgreSQL container %s exists but its password (%s) does not: remove the container and its volume to start over (docker rm -f %s && docker volume rm %s)",
-			opts.container, passwordFile, opts.container, opts.container)
-	case !exists:
+	running, container, err := dockerInspect(ctx, "container", opts.container, "{{.State.Running}}")
+	if err != nil {
+		return "", err
+	}
+	_, volume, err := dockerInspect(ctx, "volume", opts.container, "{{.Name}}")
+	if err != nil {
+		return "", err
+	}
+	password, err := os.ReadFile(passwordFile)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	step, err := postgresPlan(container, volume, err == nil, opts, passwordFile)
+	if err != nil {
+		return "", err
+	}
+	if step == postgresCreate {
 		var b [24]byte
 		if _, err := rand.Read(b[:]); err != nil {
 			return "", err
@@ -239,6 +295,9 @@ func ensurePostgres(ctx context.Context, opts options, dir string) (string, erro
 		if err := fsdurable.WriteFile(passwordFile, password, 0o600); err != nil {
 			return "", err
 		}
+	}
+	switch {
+	case step != postgresStart:
 		log.Printf("making PostgreSQL container %s (its data is kept in the volume of the same name)", opts.container)
 		cmd := exec.CommandContext(ctx, "docker", "run", "-d", "--name", opts.container, //nolint:gosec // docker, on the container and image this command's own flags name.
 			"-e", "POSTGRES_USER=discobox", "-e", "POSTGRES_PASSWORD", "-e", "POSTGRES_DB=discobox",
@@ -246,11 +305,11 @@ func ensurePostgres(ctx context.Context, opts options, dir string) (string, erro
 			"-v", opts.container+":/var/lib/postgresql/data",
 			opts.image)
 		// From the environment, not the command line, which any local user can read.
-		cmd.Env = append(os.Environ(), "POSTGRES_PASSWORD="+string(password))
+		cmd.Env = append(os.Environ(), "POSTGRES_PASSWORD="+strings.TrimSpace(string(password)))
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return "", fmt.Errorf("start PostgreSQL: %w: %s", err, strings.TrimSpace(string(out)))
 		}
-	case strings.TrimSpace(string(state)) != "true":
+	case running != "true":
 		if out, err := exec.CommandContext(ctx, "docker", "start", opts.container).CombinedOutput(); err != nil { //nolint:gosec // docker, on the container and image this command's own flags name.
 			return "", fmt.Errorf("start PostgreSQL: %w: %s", err, strings.TrimSpace(string(out)))
 		}
