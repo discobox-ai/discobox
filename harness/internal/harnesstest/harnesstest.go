@@ -294,7 +294,7 @@ func (b *Box) Command(t testing.TB, path string, args ...string) *exec.Cmd {
 		name, _, _ := strings.Cut(kv, "=")
 		if name == "HOME" || name == "PATH" || strings.HasPrefix(name, "OPENCODE_") || strings.HasPrefix(name, "XDG_") ||
 			strings.HasPrefix(name, "DISCOBOX_") || strings.HasPrefix(name, "CODEX_") || name == "SSH_CONNECTION" ||
-			name == "PI_PROXY" || name == "HTTPS_PROXY" || name == "CLAUDE_CONFIG_DIR" {
+			strings.HasPrefix(name, "PI_") || name == "HTTPS_PROXY" || name == "CLAUDE_CONFIG_DIR" {
 			continue
 		}
 		env = append(env, kv)
