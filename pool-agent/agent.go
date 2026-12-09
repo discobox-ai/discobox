@@ -320,12 +320,18 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 		status = machinePoolStatus(bootstrap.Driver, capabilities, fencing, hop.form, bootstrap.HostedMaxMachines())
 		if sandboxEdge = sandboxPoolEdge(hop, capabilities); sandboxEdge != nil {
 			status.sandboxEdge = sandboxEdge
-			if bootstrap.MachineHost != nil {
-				hostEngine, err := openMachineEngine(root, bootstrap, poolbundle.ProvisioningKeyFile, sentinel, bootstrap.MachineHost)
+			// The pool's own machine comes in the agent's environment,
+			// not its bootstrap (poolbundle.MachineHostEnv).
+			if value := os.Getenv(poolbundle.MachineHostEnv); value != "" {
+				host, err := poolbundle.ParseMachineHost(value)
+				if err != nil {
+					return fmt.Errorf("%s: %w", poolbundle.MachineHostEnv, err)
+				}
+				hostEngine, err := openMachineEngine(root, bootstrap, poolbundle.ProvisioningKeyFile, sentinel, &host)
 				if err != nil {
 					return err
 				}
-				warmEdge = &sandboxruntime.WarmEdge{Engine: hostEngine, Host: bootstrap.MachineHost.Name, Address: sandboxEdge.resolve}
+				warmEdge = &sandboxruntime.WarmEdge{Engine: hostEngine, Host: host.Name, Address: sandboxEdge.resolve}
 			}
 			go sandboxEdge.watch(loops)
 		}
