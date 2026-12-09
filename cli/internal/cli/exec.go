@@ -291,8 +291,11 @@ func sandboxesNamed(arg string, sandboxes []apimodel.Sandbox, match nameMatch) [
 // sandboxListedAs reports whether arg is the NAME `discobox ls` prints for
 // sandbox.
 //
-// Two spellings count, because the table does not print the name verbatim: truncateTableValue collapses runs of whitespace and cuts anything
-// past the column width down to a prefix and an ellipsis. An agent's title
+// The table does not print the name verbatim, so its spellings there count
+// too: terminalSafe escapes a rune that is not printable (a no-break space,
+// an icon from a private-use area) as its Go escape, and truncateTableValue
+// collapses runs of whitespace and cuts anything past the column width down
+// to a prefix and an ellipsis. An agent's title
 // commonly runs past it, so matching the raw name alone would mean the one
 // spelling on the user's screen — the one they can select and paste — is the
 // one that does not resolve, which is the failure listedName exists to end.
@@ -309,5 +312,6 @@ func sandboxListedAs(sandbox apimodel.Sandbox, arg string) bool {
 	if meta, ok := sandbox.Meta.Get(); ok && strings.TrimSpace(meta.Name.Or("")) == arg {
 		return true
 	}
-	return truncateTableValue(name, sandboxNameColumnWidth) == arg
+	listed := terminalSafe(name)
+	return listed == arg || truncateTableValue(listed, sandboxNameColumnWidth) == arg
 }

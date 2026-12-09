@@ -632,6 +632,32 @@ func TestMatchSandboxArgMatchesTheNameAsListed(t *testing.T) {
 	}
 }
 
+// A title with a rune `discobox ls` escapes (a no-break space, a Nerd Font
+// icon) is printed escaped, and that escaped spelling, cut to the column or
+// not, is the one the user can copy. It resolves, and so does the raw title.
+func TestMatchSandboxArgMatchesTheEscapedNameAsListed(t *testing.T) {
+	const raw = "build\u00a0\ue0a0 main of the reconciler integration test"
+	escaped := terminalSafe(raw)
+	if want := `build\u00a0\ue0a0 main of the reconciler integration test`; escaped != want {
+		t.Fatalf("terminalSafe(%q) = %q, want %q", raw, escaped, want)
+	}
+	listed := truncateTableValue(escaped, sandboxNameColumnWidth)
+	if listed == escaped {
+		t.Fatalf("fixture title is not long enough to be truncated: %q", listed)
+	}
+	sandboxes := []apimodel.Sandbox{titledSandbox("sbx_h1ssjzhp60emtc2n", "brave-otter", raw)}
+
+	for _, arg := range []string{raw, escaped, listed} {
+		id, ok, err := matchSandboxArg(arg, sandboxes, listedName)
+		if err != nil {
+			t.Fatalf("matchSandboxArg(%q): %v", arg, err)
+		}
+		if !ok || id != "sbx_h1ssjzhp60emtc2n" {
+			t.Fatalf("matchSandboxArg(%q): id=%q ok=%v, want the titled discobox", arg, id, ok)
+		}
+	}
+}
+
 // An empty argument names nothing, even beside a discobox carrying no name of
 // its own.
 func TestMatchSandboxArgEmptyNamesNothing(t *testing.T) {
