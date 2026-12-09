@@ -50,7 +50,8 @@ func TestRetiredRouteMembersMatchNoCurrentDocument(t *testing.T) {
 		}
 		text := strings.ToLower(string(encoded))
 		for _, member := range retiredRouteMembers {
-			if strings.Contains(text, member) {
+			// SQLite's LIKE ignores ASCII case, so match as it does.
+			if strings.Contains(text, strings.ToLower(member)) {
 				t.Errorf("%s %s matches %s, so the scan would read it on every start", name, encoded, member)
 			}
 		}
