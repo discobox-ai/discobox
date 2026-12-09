@@ -2,6 +2,8 @@ package reconcile
 
 import (
 	"context"
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -64,9 +66,11 @@ func TestLeaseRenewalCoversOnlyRowsInFlight(t *testing.T) {
 			t.Fatalf("insert %s: %v", id, err)
 		}
 	}
-	e.running["sandbox"] = map[string]string{"running": ""}
+	e.running["sandbox"] = map[string]*claim{"running": heldClaim(t, func(error) {})}
 
-	e.renewLeases()
+	if !e.renewLeases(time.Second) {
+		t.Fatal("renewal failed")
+	}
 
 	lease := func(id string) time.Time {
 		var row dirtyRow
@@ -80,5 +84,247 @@ func TestLeaseRenewalCoversOnlyRowsInFlight(t *testing.T) {
 	}
 	if got := lease("settle-failed"); !got.Equal(old) {
 		t.Fatalf("lease of a row not in flight = %v, want left at %v", got, old)
+	}
+}
+
+// A worker whose lease renewals fail stops its reconcile before its lease
+// lapses and the row is claimed again: two servers sharing one database, or
+// one server claiming its own lapsed row, must never reconcile one resource
+// twice at once.
+func TestReconcileWhoseRenewalsFailIsCanceledBeforeTheRowIsClaimedAgain(t *testing.T) {
+	db := testDB(t)
+	var runs atomic.Int32
+	firstStarted := make(chan struct{})
+	var firstCanceled, secondStarted atomic.Int64
+	reconciler := &fakeReconciler{onRun: func(ctx context.Context, _ string) Result {
+		if runs.Add(1) > 1 {
+			secondStarted.CompareAndSwap(0, time.Now().UnixNano())
+			return Result{}
+		}
+		close(firstStarted)
+		<-ctx.Done()
+		firstCanceled.Store(time.Now().UnixNano())
+		return Result{}
+	}}
+	engine := func(id string) *Engine {
+		e, err := New(db, Options{WorkerID: id, PollInterval: 20 * time.Millisecond, Lease: 1500 * time.Millisecond, BackoffBase: 50 * time.Millisecond})
+		if err != nil {
+			t.Fatalf("New %s: %v", id, err)
+		}
+		if err := e.Register("sandbox", reconciler); err != nil {
+			t.Fatalf("register %s: %v", id, err)
+		}
+		return e
+	}
+	a, b := engine("a"), engine("b")
+
+	// Every lease renewal fails once armed: the database refuses them, as it
+	// would a server cut off from it.
+	var failRenewals atomic.Bool
+	if err := db.Callback().Update().Before("gorm:update").Register("test:fail-renewals", func(tx *gorm.DB) {
+		if m, ok := tx.Statement.Dest.(map[string]any); ok && len(m) == 1 && failRenewals.Load() {
+			if _, renewal := m["lease_expires"]; renewal {
+				_ = tx.AddError(errors.New("renewal refused"))
+			}
+		}
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Update().Remove("test:fail-renewals") })
+
+	start(t, a)
+	if err := a.MarkDirty(context.Background(), "sandbox", "sbx_1"); err != nil {
+		t.Fatalf("mark: %v", err)
+	}
+	<-firstStarted
+	failRenewals.Store(true)
+	start(t, b)
+
+	waitFor(t, "the row to be claimed again once the first claim lapsed", func() bool { return secondStarted.Load() != 0 })
+	if firstCanceled.Load() == 0 {
+		t.Fatal("the first reconcile, whose renewals failed, was still running when the row was claimed again")
+	}
+	if firstCanceled.Load() > secondStarted.Load() {
+		t.Fatal("the first reconcile was canceled only after the row was claimed again")
+	}
+}
+
+// A reconcile that succeeds after its claim passed to another worker leaves
+// the row to that worker: settling it would delete a row another worker is
+// running, and a mark during that run would make a new row any worker claims.
+func TestCompleteLeavesARowAnotherWorkerClaimed(t *testing.T) {
+	e, db := testEngine(t)
+	e.ctx = context.Background()
+	if err := e.MarkDirty(e.ctx, "sandbox", "sbx_1"); err != nil {
+		t.Fatalf("mark: %v", err)
+	}
+	row, ok := e.claimOne([]string{"sandbox"})
+	if !ok {
+		t.Fatal("claim failed")
+	}
+	// The lease lapsed and another worker claimed the row, its seq unchanged.
+	if err := db.Model(&dirtyRow{}).Where("resource_id = ?", "sbx_1").
+		Updates(map[string]any{"claimed_by": "other", "lease_expires": time.Now().Add(time.Minute)}).Error; err != nil {
+		t.Fatalf("reclaim: %v", err)
+	}
+
+	e.complete(row, Result{})
+
+	var rows []dirtyRow
+	if err := db.Where("resource_id = ?", "sbx_1").Find(&rows).Error; err != nil {
+		t.Fatalf("read row: %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatal("the row another worker holds was deleted by the worker that lost it")
+	}
+	if rows[0].ClaimedBy == nil || *rows[0].ClaimedBy != "other" {
+		t.Fatalf("row claimed by %v, want other", rows[0].ClaimedBy)
+	}
+}
+
+// heldClaim is an in-flight entry for a test that renews by hand: its lapse
+// is far off, and canceling its run calls cancel.
+func heldClaim(t *testing.T, cancel context.CancelCauseFunc) *claim {
+	t.Helper()
+	c := &claim{cancel: cancel, lapse: time.AfterFunc(time.Hour, func() {})}
+	t.Cleanup(func() { c.lapse.Stop() })
+	return c
+}
+
+// A renewal that finds a row in flight here claimed by another worker cancels
+// that run at once, and leaves the runs whose claims it renewed alone.
+func TestRenewalCancelsARunWhoseClaimAnotherWorkerTook(t *testing.T) {
+	e, db := testEngine(t)
+	e.ctx = context.Background()
+	me, other := e.WorkerID(), "other"
+	lease := time.Now().Add(time.Second)
+	for id, by := range map[string]*string{"kept": &me, "taken": &other} {
+		if err := db.Create(&dirtyRow{ResourceType: "sandbox", ResourceID: id, NotBefore: time.Now(), ClaimedBy: by, LeaseExpires: &lease}).Error; err != nil {
+			t.Fatalf("insert %s: %v", id, err)
+		}
+	}
+	var keptCanceled, takenCanceled atomic.Bool
+	e.running["sandbox"] = map[string]*claim{
+		"kept":  heldClaim(t, func(error) { keptCanceled.Store(true) }),
+		"taken": heldClaim(t, func(error) { takenCanceled.Store(true) }),
+	}
+
+	if !e.renewLeases(time.Second) {
+		t.Fatal("renewal failed")
+	}
+
+	if !takenCanceled.Load() {
+		t.Fatal("the run whose claim another worker took was not canceled")
+	}
+	if keptCanceled.Load() {
+		t.Fatal("the run whose claim was renewed was canceled")
+	}
+	var taken dirtyRow
+	if err := db.Where("resource_id = ?", "taken").First(&taken).Error; err != nil {
+		t.Fatalf("read taken: %v", err)
+	}
+	if *taken.ClaimedBy != other || !taken.LeaseExpires.Equal(lease) {
+		t.Fatalf("the row another worker holds was changed: claimed by %s until %v", *taken.ClaimedBy, taken.LeaseExpires)
+	}
+}
+
+// A row this node is running is not claimed by it again, even once its own
+// lease on it has expired: the resource would run twice at once here.
+func TestClaimSkipsARowInFlightHere(t *testing.T) {
+	e, db := testEngine(t)
+	e.ctx = context.Background()
+	me := e.WorkerID()
+	expired := time.Now().Add(-time.Second)
+	if err := db.Create(&dirtyRow{ResourceType: "sandbox", ResourceID: "sbx_1", NotBefore: time.Now().Add(-time.Minute), ClaimedBy: &me, LeaseExpires: &expired}).Error; err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	e.running["sandbox"] = map[string]*claim{"sbx_1": heldClaim(t, func(error) {})}
+
+	if row, ok := e.claimOne([]string{"sandbox"}); ok {
+		t.Fatalf("claimed %s/%s, which is in flight here", row.ResourceType, row.ResourceID)
+	}
+	// A run that has returned stays in flight while its settle is written:
+	// claimed_by names this node, not the claim, so that settle would clear a
+	// claim made of the row meanwhile.
+	e.running["sandbox"]["sbx_1"].settling = true
+	if row, ok := e.claimOne([]string{"sandbox"}); ok {
+		t.Fatalf("claimed %s/%s while its last run's settle was being written", row.ResourceType, row.ResourceID)
+	}
+
+	delete(e.running["sandbox"], "sbx_1")
+	if _, ok := e.claimOne([]string{"sandbox"}); !ok {
+		t.Fatal("the lapsed row was not claimed once it was no longer in flight")
+	}
+}
+
+// A renewal that fails once is tried again well inside the hold: a database
+// blip costs no run.
+func TestARenewalBlipDoesNotCancelTheRun(t *testing.T) {
+	db := testDB(t)
+	e, err := New(db, Options{SingleNode: true, PollInterval: 20 * time.Millisecond, Lease: 1500 * time.Millisecond, BackoffBase: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	started := make(chan struct{})
+	var canceled atomic.Bool
+	if err := e.Register("sandbox", &fakeReconciler{onRun: func(ctx context.Context, _ string) Result {
+		close(started)
+		select {
+		case <-ctx.Done():
+			canceled.Store(true)
+		case <-time.After(2500 * time.Millisecond):
+		}
+		return Result{}
+	}}); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	var refused atomic.Int32
+	var armed atomic.Bool
+	if err := db.Callback().Update().Before("gorm:update").Register("test:blip", func(tx *gorm.DB) {
+		if m, ok := tx.Statement.Dest.(map[string]any); ok && len(m) == 1 && armed.Load() {
+			if _, renewal := m["lease_expires"]; renewal && refused.Add(1) == 1 {
+				_ = tx.AddError(errors.New("renewal refused once"))
+			}
+		}
+	}); err != nil {
+		t.Fatalf("register callback: %v", err)
+	}
+	t.Cleanup(func() { _ = db.Callback().Update().Remove("test:blip") })
+
+	start(t, e)
+	if err := e.MarkDirty(context.Background(), "sandbox", "sbx_1"); err != nil {
+		t.Fatalf("mark: %v", err)
+	}
+	<-started
+	armed.Store(true)
+	waitFor(t, "the run to finish", func() bool { return rowCount(t, db) == 0 })
+	if refused.Load() < 2 {
+		t.Fatalf("%d renewals tried, want the refused one and a retry", refused.Load())
+	}
+	if canceled.Load() {
+		t.Fatal("one refused renewal canceled the run")
+	}
+}
+
+// A claim whose run has returned is left to its settle: renewal neither
+// renews it nor cancels it, whoever holds the row.
+func TestRenewalLeavesASettlingClaimAlone(t *testing.T) {
+	e, db := testEngine(t)
+	e.ctx = context.Background()
+	other := "other"
+	lease := time.Now().Add(time.Second)
+	if err := db.Create(&dirtyRow{ResourceType: "sandbox", ResourceID: "settling", NotBefore: time.Now(), ClaimedBy: &other, LeaseExpires: &lease}).Error; err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	var canceled atomic.Bool
+	c := heldClaim(t, func(error) { canceled.Store(true) })
+	c.settling = true
+	e.running["sandbox"] = map[string]*claim{"settling": c}
+
+	if !e.renewLeases(time.Second) {
+		t.Fatal("renewal failed")
+	}
+	if canceled.Load() {
+		t.Fatal("a settling claim was fenced")
 	}
 }

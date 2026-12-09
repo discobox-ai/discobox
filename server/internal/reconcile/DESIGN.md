@@ -104,16 +104,46 @@ Rows are claimed opportunistically by any node, only for types with free
 per-node concurrency:
 
 1. Select up to 8 candidate rows, oldest `not_before` first: `not_before <= now`
-   and unclaimed **or lease expired**.
+   and unclaimed **or lease expired**, and not in flight on this node (its own
+   lapsed claim is never taken again while its run has not returned).
 2. Atomically claim one: `UPDATE ... SET claimed_by=me, lease_expires=now+lease
    WHERE resource_type=? AND resource_id=? AND seq=? AND not_before <= now AND (claimed_by IS NULL OR lease_expires < ?)`.
    RowsAffected = 1 wins; 0 means another node got it, or a settle armed it
    for the future since the read — try the next.
 3. The runner renews the leases of the rows it is executing, and only those
    (`UPDATE ... WHERE claimed_by=me AND resource_id IN (in flight)`), every
-   third of the lease interval (at least 1s). A claim whose settle write failed
-   is not renewed: it lapses at its lease and the row is claimed again, and the
+   third of the lease interval. A claim whose settle write failed is not
+   renewed: it lapses at its lease and the row is claimed again, and the
    failed write is logged.
+
+**Fencing.** Each run has its own context, canceled (`errFenced`) when its
+claim is no longer provably this node's. Cancellation is cooperative: a run
+stops when its reconciler next checks its context, so the guarantee is only
+as tight as the reconcilers' attention to it (bounded provider calls, no
+work started after `ctx` ends).
+
+- **Lapsed**: a claim counts as held until a third of the lease before the
+  lease it last wrote expires (two thirds of the lease from the renewal's
+  start). One renewal statement covers every row in flight; an attempt that
+  fails, or has not answered in a third of the renewal interval, is retried
+  within a second (a fifth of the interval, at most 1s), so a hold outlasts
+  several attempts. A claim not renewed by its lapse has its run canceled; the
+  remaining third of the lease is what the run has to stop in, and the margin
+  for the servers' clocks, before any other node can claim the row.
+- **Lost**: a renewal that touches fewer rows than are in flight re-reads
+  which are still `claimed_by = me`, and cancels the run of any other at once.
+  A claim is lost only past the lapse's margin (clocks further apart than a
+  third of the lease, or a claim cleared outright), so the two runs can
+  overlap by up to a renewal interval: the backstop, not the common path.
+- A fenced run **settles nothing**, whatever it returns: it releases the claim
+  if still held, leaving `attempts`, `last_error` and `not_before` as they
+  were, so the row runs again. Every settle (success delete, requeue, failure
+  release) is also guarded by `claimed_by = me`, so a run never settles a row
+  another node holds.
+- A row stays **in flight until its settle is written**, and this node never
+  claims a row in flight (step 1): `claimed_by` names the node, not the claim,
+  so a settle landing after this node claimed the row again would clear that
+  newer claim or delete its row.
 
 Worker identity is a per-process id (hostname + random suffix); the server
 passes its cluster member's run id ([cluster](../cluster/DESIGN.md)), so a
@@ -141,12 +171,13 @@ stateDiagram-v2
     Claimed --> Dirty: success ∧ seq bumped mid-run (re-run)
     Claimed --> Dirty: failure (attempts++, not_before = now + backoff)
     Claimed --> Dirty: lease expired (node died, any node may claim)
+    Claimed --> Dirty: fenced (claim lost or lapsed; run canceled, nothing settled)
     Dirty --> Dirty: re-mark (seq++, coalesced into same row)
 ```
 
-- **Success** → `DELETE WHERE key AND seq = <claimed seq>`. If the delete hits
-  0 rows, the resource was re-marked mid-run; the claim is released and the
-  row stays dirty, so the reconciler runs again and observes the newer state.
+- **Success** → `DELETE WHERE key AND seq = <claimed seq> AND claimed_by = me`.
+  If the delete hits 0 rows, the resource was re-marked mid-run (or the claim
+  was lost); the claim is released if still held and the row stays dirty, so the reconciler runs again and observes the newer state.
   This is the entire supersede story — no generation-assert pre-checks, no
   successor-cancellation rules.
 - **Success + `RequeueAt`** → the row is kept and `not_before` is **assigned**
@@ -236,8 +267,10 @@ resource forever.
   saturated keys before limiting its ordered candidates. The admitted key
   stays with the in-flight row until execution finishes. Null and empty
   keys use the per-type limit alone.
-- **Cross-node**: the same resource cannot run twice (claim is atomic); total
-  throughput scales with node count.
+- **Cross-node**: one claim per resource (claim is atomic), and a run is
+  canceled before its lapsed claim can be taken, so a reconciler that honors
+  its context never overlaps another node's run of the same resource (see
+  Fencing); total throughput scales with node count.
 
 ## Options
 
