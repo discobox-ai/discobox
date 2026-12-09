@@ -76,9 +76,13 @@ func (s *sandboxService) sandboxOriginHandler() http.Handler {
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
-			path, release, ok := cache.WarmOrigin(id)
+			path, release, ok, err := cache.WarmOrigin(r.Context(), id)
 			if !ok {
 				http.NotFound(w, r)
+				return
+			}
+			if err != nil {
+				http.Error(w, "could not open warm origin", http.StatusInternalServerError)
 				return
 			}
 			defer release()

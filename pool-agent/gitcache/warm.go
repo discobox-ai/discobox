@@ -22,8 +22,15 @@ var ErrWarmCommitMissing = errors.New("the warm commit is missing from the pool 
 
 // PinWarm pins only a cache's recorded default commit for a build. The
 // namespace is indexed for the ordinary cache sweep if the pool exits
-// before the build releases it. The returned function removes the pin and
-// releases the cache. The origin must already be revoked when it is called.
+// before the build releases it. The returned function removes the pin; the
+// origin must already be revoked when it is called.
+//
+// The cache is held (Use) only while the pin is written, each request the
+// origin serves (WarmOrigin) and the pin's removal, never for the build:
+// a sweep waiting for the cache would otherwise hold every delivery and
+// fetch of the repository behind the whole build. Between them the
+// namespace's marker keeps the pin from the sweep, which removes an unheld
+// namespace only after NamespaceRetention, far past a build's timeout.
 func (s *Store) PinWarm(ctx context.Context, key, buildID, commit string) (path string, release func() error, err error) {
 	slug := agentlayer.WarmSourceSlug
 	namespace := Namespace(buildID, slug)
@@ -34,16 +41,12 @@ func (s *Store) PinWarm(ctx context.Context, key, buildID, commit string) (path 
 	if err != nil {
 		return "", nil, err
 	}
-	pinned := false
-	release = sync.OnceValue(func() error {
-		defer unlock()
+	unpin := func(ctx context.Context) error {
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
-		if !pinned {
-			return nil
-		}
 		return s.writeShared(path, nil, func() error { return removeNamespace(cleanup, path, namespace) })
-	})
+	}
+	pinned := false
 	err = s.writeShared(path, nil, func() error {
 		info, err := git(ctx, path, []byte(commit+"\n"), nil, "cat-file", "--batch-check=%(objecttype)")
 		if err != nil {
@@ -80,26 +83,45 @@ func (s *Store) PinWarm(ctx context.Context, key, buildID, commit string) (path 
 		return s.EnsureHead(ctx, path, buildID, slug, "warm")
 	})
 	if err != nil {
-		return "", nil, errors.Join(err, release())
+		if pinned {
+			err = errors.Join(err, unpin(ctx))
+		}
+		unlock()
+		return "", nil, err
 	}
+	unlock()
+	release = sync.OnceValue(func() error {
+		_, unlock, err := s.Use(context.WithoutCancel(ctx), key)
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		return unpin(ctx)
+	})
 	s.warmMu.Lock()
 	if s.warm == nil {
 		s.warm = make(map[string]warmPin)
 	}
-	s.warm[buildID] = warmPin{path, release}
+	s.warm[buildID] = warmPin{key: key, path: path, release: release}
 	s.warmMu.Unlock()
 	return path, func() error { return s.RevokeWarmOrigin(buildID) }, nil
 }
 
-// WarmOrigin holds the pin against removal while Git serves a request.
-func (s *Store) WarmOrigin(buildID string) (string, func(), bool) {
+// WarmOrigin holds the pin against removal, and the cache (Use), while Git
+// serves a request.
+func (s *Store) WarmOrigin(ctx context.Context, buildID string) (string, func(), bool, error) {
 	s.warmMu.RLock()
 	pin, ok := s.warm[buildID]
 	if !ok {
 		s.warmMu.RUnlock()
-		return "", nil, false
+		return "", nil, false, nil
 	}
-	return pin.path, s.warmMu.RUnlock, true
+	_, unlock, err := s.Use(ctx, pin.key)
+	if err != nil {
+		s.warmMu.RUnlock()
+		return "", nil, true, err
+	}
+	return pin.path, func() { unlock(); s.warmMu.RUnlock() }, true, nil
 }
 
 // RevokeWarmOrigin waits out fetches, then removes the pin. Subsequent
@@ -116,6 +138,7 @@ func (s *Store) RevokeWarmOrigin(buildID string) error {
 }
 
 type warmPin struct {
+	key     string
 	path    string
 	release func() error
 }
