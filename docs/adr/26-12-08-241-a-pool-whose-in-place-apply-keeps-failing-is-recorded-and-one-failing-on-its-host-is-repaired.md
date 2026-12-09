@@ -98,6 +98,16 @@ sandboxes (26-11-26-003).
 The upgrade watch is unchanged: it still holds the pool while its box is
 kept, with the reason (26-12-02-231).
 
+The issue asked for a pool whose apply fails for a reason not its host's to
+be marked degraded after a bound, so it stops looking ready. This decision
+departs from that: such a pool is shown from its first failure, with no
+bound, and its `ready`, `health` and `degraded` are left as its agent
+reports them. Nothing reads `degraded`: not placement, not the CLI, not the
+console. Setting it would change nothing an admin sees. What does make a
+pool look not ready, `ready` and `health`, is what placement reads, so
+lowering them takes the pool out of placement, which this section rejects.
+The record is the pool's own word on it instead.
+
 ### 3. A failure to place the box's own tree on a filesystem that refuses it is the host's
 
 A failure is the host's when the step that failed is placing the box's own
@@ -160,6 +170,11 @@ An `applyFailure` with no `hostSince` repairs nothing (§2).
   surface already shows it, but every reader also takes it to mean the
   reconcile failed (§2), and would say so of a pool whose reconcile
   settled.
+- **Mark the pool degraded past a bound** (the issue's ask). Its
+  `degraded` is the agent's, rewritten on every report, and read by
+  nothing; one derived on the server's read would change nothing an admin
+  sees. Lowering `ready` or `health` instead is taking it out of placement,
+  below.
 - **Take a pool out of placement past a bound.** Every failed upgrade
   would become an outage of the project's pool, for a pool that still runs
   what it ran before the upgrade. Placement reads the agent's word alone
@@ -199,4 +214,5 @@ An `applyFailure` with no `hostSince` repairs nothing (§2).
   its first failure there, whatever agent it runs, and recreated on the next
   repair if the restart did not mend it.
 - A pool whose apply fails for any other reason keeps taking sandboxes,
-  and is never repaired over it.
+  reads ready, and is never repaired or marked degraded over it: it is
+  shown failing, with no bound.
