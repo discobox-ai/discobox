@@ -14,8 +14,9 @@
 //     tags as a project member last delivered them. They keep a remote's
 //     history after its last sandbox is gone, and are what a client fetches
 //     before it fetches the remote.
-//   - refs/cache/HEAD — the remote's default tip from a project member's
-//     delivery or an anonymous pull.
+//   - refs/cache/HEAD — the remote's default tip, as a project member's
+//     delivery, a pull (anonymous or with a member's lent credential) or a
+//     refresh of every branch last saw it.
 //
 // Everything else is unreachable, and Sweep prunes it.
 package gitcache

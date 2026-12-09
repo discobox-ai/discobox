@@ -322,17 +322,26 @@ func needsCredential(challenged bool, err error) bool {
 // recordFetched points the cache's shared record of its remote at what the
 // fetch into prefix brought, as every pull does (ADR 26-10-23-948 §1).
 func (s *Store) recordFetched(ctx context.Context, path, prefix string, recordHead bool, trace *pullTrace) error {
-	fetched, err := git(ctx, path, nil, nil, "for-each-ref", "--format=%(refname) %(objectname)", prefix)
+	// The recorded tip is listed with what was fetched, so a remote without
+	// a HEAD deletes one only when there is one to delete.
+	fetched, err := git(ctx, path, nil, nil, "for-each-ref", "--format=%(refname) %(objectname)", prefix, remoteHead)
 	if err != nil {
 		return err
 	}
 	var remoteUpdates bytes.Buffer
 	var head string
+	var recorded bool
+	fetchedRefs := 0
 	for _, line := range strings.Split(fetched, "\n") {
 		ref, object, ok := strings.Cut(line, " ")
 		if !ok {
 			continue
 		}
+		if ref == remoteHead {
+			recorded = true
+			continue
+		}
+		fetchedRefs++
 		relative := strings.TrimPrefix(ref, prefix)
 		if relative == "head" {
 			head = object
@@ -341,13 +350,14 @@ func (s *Store) recordFetched(ctx context.Context, path, prefix string, recordHe
 		fmt.Fprintf(&remoteUpdates, "update %s %s\n", RemoteRefPrefix+relative, object)
 	}
 	if recordHead {
-		if head == "" {
-			fmt.Fprintf(&remoteUpdates, "delete %s\n", remoteHead)
-		} else {
+		switch {
+		case head != "":
 			fmt.Fprintf(&remoteUpdates, "update %s %s\n", remoteHead, head)
+		case recorded:
+			fmt.Fprintf(&remoteUpdates, "delete %s\n", remoteHead)
 		}
 	}
-	trace.count("fetchedRefs", strings.Count(remoteUpdates.String(), "\n"))
+	trace.count("fetchedRefs", fetchedRefs)
 	if remoteUpdates.Len() == 0 {
 		return nil
 	}
