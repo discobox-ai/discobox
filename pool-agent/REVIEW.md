@@ -969,7 +969,7 @@ since it holds no sandbox's work and nothing says how far its build got. Each
 pass keeps to its own exact shape: a sweep that matched a bare prefix would
 take an operator's `snap-foo`, and one that grew a third shape needs its own
 reason here. The third is a warm image's VM, named exactly `warm-`, a UTC
-`yyyymmddthhmmssz` and 24 hex digits (`warmMachineName`), which the imaging
+`yyyymmddthhmmssz` and 12 hex digits (`warmMachineName`), which the imaging
 sweep and a cache clear destroy on one look when no warm record names it and
 no create holds it (ADR 26-11-23-564 §5): it too holds no sandbox's work,
 and the sweep runs under the build lock, so no build is between its create
@@ -1004,6 +1004,11 @@ but disco-vm's `machine.Instance` does not promise it. Check any driver newly
 linked into the pool agent for it: one that gives a machine made again under
 the same name the same ID has its half-made machines kept as finished, which
 is #2285 again.
+
+Every VM name this runtime makes (`sbx-`, `snap-`, `warm-`) fits 36
+characters. Archil names a VM's sandbox `dvm-<scope>--<name>`, at most 63
+characters, and a pool's scope is `pool-` and 16 characters, so a longer name
+is refused at create. Check a new or changed name's length against it.
 
 ## A driver call that outlives its caller
 

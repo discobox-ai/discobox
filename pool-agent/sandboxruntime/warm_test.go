@@ -280,3 +280,25 @@ func TestDroppingNoWarmImageAsksTheDriverNothing(t *testing.T) {
 		t.Fatalf("driver asked %d times for a nameless machine", driver.lookups)
 	}
 }
+
+// A warm build's VM name fits every driver, Archil's the tightest: its
+// sandbox is dvm-<pool>--<name>, at most 63 characters, under a sandbox
+// machine's pool-<16> scope. The sweep knows it as a warm VM, and nothing of
+// another shape.
+func TestAWarmBuildsNameFitsArchilAndIsKnownByTheSweep(t *testing.T) {
+	name, err := newWarmMachineName(strings.Repeat("k", 64), strings.Repeat("c", 40), time.Date(2026, 12, 9, 6, 42, 3, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sandbox := "dvm-pool-aq7zy0ry5xh7e710--" + name; len(sandbox) > 63 {
+		t.Fatalf("%s makes Archil's sandbox %s, %d characters", name, sandbox, len(sandbox))
+	}
+	if !strings.HasPrefix(name, "warm-20261209t064203z-") || !warmMachineName(name) {
+		t.Fatalf("%s is not known as a warm VM", name)
+	}
+	for _, other := range []string{"warm-20261209t064203z-" + strings.Repeat("a", 24), "warm-foo", "snap-" + strings.Repeat("a", 24)} {
+		if warmMachineName(other) {
+			t.Errorf("%s is taken for a warm VM", other)
+		}
+	}
+}

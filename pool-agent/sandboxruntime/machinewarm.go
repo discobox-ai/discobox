@@ -315,12 +315,10 @@ func (r *MachineSandboxRuntime) buildWarm(ctx context.Context, p warmPlan, key, 
 	if state != snapshotPublished {
 		return errNoWarmBase
 	}
-	var nonce [16]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
+	name, err := newWarmMachineName(key, commit, time.Now())
+	if err != nil {
 		return err
 	}
-	digest := sha256.Sum256(append([]byte(key+commit), nonce[:]...))
-	name := fmt.Sprintf("warm-%s-%x", time.Now().UTC().Format("20060102t150405z"), digest[:12])
 	id := layout.SnapshotIDPrefix + name
 	_, revoke, err := r.gitCache.PinWarm(ctx, p.Remote, id, commit)
 	if err != nil {
@@ -418,8 +416,27 @@ func (r *MachineSandboxRuntime) remakeFromFailedWarm(ctx context.Context, sandbo
 	return r.startLocked(ctx, sandboxID, wake)
 }
 
+// warmMachineDigits is how many hex digits end a warm build's VM name. A VM
+// name has to fit the tightest driver: Archil names a VM's sandbox
+// dvm-<pool>--<name>, at most 63 characters, and a sandbox machine's pool is
+// pool-<16>, which leaves a name 36. Twelve digits make the name 34; the
+// timestamp before them already sets builds a second apart.
+const warmMachineDigits = 12
+
+// newWarmMachineName names a warm build's VM: warm-, the UTC build start, and
+// digits of the warm key, the commit and a random build ID (ADR 26-11-23-564
+// §5).
+func newWarmMachineName(key, commit string, now time.Time) (string, error) {
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		return "", err
+	}
+	digest := sha256.Sum256(append([]byte(key+commit), nonce[:]...))
+	return fmt.Sprintf("warm-%s-%x", now.UTC().Format("20060102t150405z"), digest[:warmMachineDigits/2]), nil
+}
+
 func warmMachineName(name string) bool {
-	if len(name) != len("warm-20060102t150405z-")+24 || !strings.HasPrefix(name, "warm-") || name[21] != '-' {
+	if len(name) != len("warm-20060102t150405z-")+warmMachineDigits || !strings.HasPrefix(name, "warm-") || name[21] != '-' {
 		return false
 	}
 	_, err := time.Parse("20060102t150405z", name[5:21])

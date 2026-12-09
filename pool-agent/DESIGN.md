@@ -2951,7 +2951,8 @@ snapshot for a repository whose cached default tip holds an executable
   backs off that image and is made again from the plan's snapshot, which
   is not blamed. Only the record's read and stamp hold the records lock.
 - **A build** shares the snapshot builds' queue and lock. It is named
-  `warm-<UTC yyyymmddthhmmssz>-<24 hex>` (lowercase, as VM names are),
+  `warm-<UTC yyyymmddthhmmssz>-<12 hex>` (lowercase, as VM names are, and
+  34 characters, inside Archil's 36),
   starts `From` the plan's snapshot, and pins the commit in a fetch-only
   namespace of its own whose origin is revoked after the clone. The guest
   clones into the target on the root disk, runs the script as the account,
