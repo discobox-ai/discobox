@@ -68,6 +68,9 @@ func TestPolicyRejectsInvalidDocuments(t *testing.T) {
 		"undeclared":               strings.Replace(valid, `"hosts":["example.com"]`, `"hosts":["example.com"],"paths":["/${repo}"]`, 1),
 		"host placeholder":         strings.Replace(valid, `example.com`, `${repo}`, 1),
 		"method placeholder":       strings.Replace(valid, `"hosts":["example.com"]`, `"hosts":["example.com"],"methods":["${method}"]`, 1),
+		"retired blocked":          strings.Replace(valid, `"hosts":["example.com"]`, `"hosts":["example.com"],"blocked":true`, 1),
+		"retired blocked false":    strings.Replace(valid, `"hosts":["example.com"]`, `"hosts":["example.com"],"blocked":false`, 1),
+		"retired use":              strings.Replace(valid, `"hosts":["example.com"]`, `"hosts":["example.com"],"use":"reads"`, 1),
 		"protocol unknown":         strings.Replace(valid, `"hosts":["example.com"]`, `"hosts":["example.com"],"mcp":{"tool":[]}`, 1),
 		"parameter type":           `{"version":1,"parameters":{"repo":{"type":"string"}},"routes":[{"hosts":["example.com"]}]}`,
 		"optional without default": `{"version":1,"parameters":{"repo":{"type":"pathSegment","optional":true}},"routes":[{"hosts":["example.com"]}]}`,
@@ -126,7 +129,7 @@ func TestPolicyReferenceArgumentScope(t *testing.T) {
 	}
 }
 
-func TestMergedPoliciesKeepBlockedAndProtocolRoutes(t *testing.T) {
+func TestMergedPoliciesKeepNestedAndProtocolRoutes(t *testing.T) {
 	one := policyFile(t, `{"version":1,"routes":[{"hosts":["example.com"],"paths":["/**"]},{"hosts":["example.com"],"paths":["/private/**"]}]}`)
 	two := policyFile(t, `{"version":1,"routes":[{"hosts":["graphql.example.com"],"graphql":{"operations":["query"],"fields":["issues"]}},{"hosts":["mcp.example.com"],"mcp":{"tools":["file_issue"]}}]}`)
 	routes, err := (References{{Path: one}, {Path: two}}).Resolve()
