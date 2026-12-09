@@ -217,6 +217,9 @@ func (p *Provider) Initialize(ctx context.Context, provider *model.SandboxProvid
 	if err != nil {
 		return err
 	}
+	if p.channels != nil {
+		p.channels.watch(provider.ProjectID, provider.ID)
+	}
 	var errs []error
 	for i := range pools {
 		if err := p.manager.SchedulePoolReconciliation(ctx, provider.ProjectID, pools[i].ID); err != nil && !errors.Is(err, reconcile.ErrSelfMark) {

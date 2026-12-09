@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/discobox-ai/discobox/pool-agent/cpchannel"
 	"github.com/discobox-ai/discobox/server/internal/cluster"
 	"github.com/discobox-ai/discobox/server/internal/database"
+	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 )
 
@@ -51,8 +54,8 @@ func joinTestMember(t *testing.T, db *gorm.DB, ttl time.Duration) *cluster.Membe
 	return member
 }
 
-// Of two servers sharing the database that both reconcile a pool reached over
-// a channel, one dials it; the other dials it once the first lets it go (ADR
+// Of two servers sharing the database, one dials a pool's channel; the other,
+// though it never reconciled the pool, dials it once the first lets it go (ADR
 // 26-12-08-417 §3). Both dialing would have the pool's agent replace one
 // channel with the other on every redial.
 func TestOneOfTheServersSharingADatabaseHoldsAPoolsChannel(t *testing.T) {
@@ -95,8 +98,18 @@ func TestOneOfTheServersSharingADatabaseHoldsAPoolsChannel(t *testing.T) {
 	sinkB := recordingSink{pushed: make(chan string, 4)}
 	memberA := joinTestMember(t, db, ttl)
 	a := New(channelRuntime{url: agentAPI.URL}, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: pool, issuerKey: serverKey}, sinkA, memberA)
-	b := New(channelRuntime{url: agentAPI.URL}, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: pool, issuerKey: serverKey}, sinkB, joinTestMember(t, db, ttl))
+	managerB := &fakePoolManager{issuerKey: serverKey}
+	b := New(channelRuntime{url: agentAPI.URL}, sandbox.ProviderDefinition{Name: "test"}, managerB, sinkB, joinTestMember(t, db, ttl))
 	t.Cleanup(func() { _ = b.Close() })
+	// b starts before the pool is made, and never reconciles it: its
+	// provider's watch alone, finding the pool on a later listing, has it
+	// compete for the channel, so it takes over when a goes.
+	if err := b.Initialize(context.Background(), &model.SandboxProviderInstance{ID: "provider-1", ProjectID: "project-1"}); err != nil {
+		t.Fatal(err)
+	}
+	managerB.mu.Lock()
+	managerB.pool = pool
+	managerB.mu.Unlock()
 
 	a.holdChannel(pool)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -106,7 +119,6 @@ func TestOneOfTheServersSharingADatabaseHoldsAPoolsChannel(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("no server dialed the pool's channel")
 	}
-	b.holdChannel(pool)
 	// Longer than b's redial and than the lease: a second holder would have
 	// dialed by now.
 	select {
@@ -189,4 +201,89 @@ func TestAServerWaitingForAChannelForgetsAPoolAnotherRemoved(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+// A server whose pool-channel lease is taken from it (it could not renew in
+// time, and another server took it over) closes its channel: the new holder
+// dials its own, and the pool's agent keeps only the newest.
+func TestAServerThatLosesAChannelsLeaseClosesTheChannel(t *testing.T) {
+	_, serverKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	poolPublic, poolKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverPublic, _ := serverKey.Public().(ed25519.PublicKey)
+	channel, err := cpchannel.New(slog.New(slog.DiscardHandler), poolKey, serverPublic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	mux.Handle(cpchannel.Path("project-1", "pool-1"), channel)
+	// The channel outlives its request (a WebSocket), so what is open is
+	// counted by its connection, not its handler.
+	agentAPI := httptest.NewUnstartedServer(mux)
+	open := &countingListener{Listener: agentAPI.Listener}
+	agentAPI.Listener = open
+	agentAPI.Start()
+	t.Cleanup(agentAPI.Close)
+	var listen net.ListenConfig
+	listener, err := listen.Listen(context.Background(), "unix", filepath.Join(shortTempDir(t), "cp.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() { _ = channel.Serve(context.Background(), listener) }()
+
+	pool := activePool("pool-1")
+	pool.PublicKey = base64.StdEncoding.EncodeToString(poolPublic)
+	db := leaseDatabase(t)
+	p := New(channelRuntime{url: agentAPI.URL}, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: pool, issuerKey: serverKey}, recordingSink{pushed: make(chan string, 4)}, joinTestMember(t, db, 600*time.Millisecond))
+	t.Cleanup(func() { _ = p.Close() })
+	p.holdChannel(pool)
+	waitFor := func(what string, cond func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); !cond(); time.Sleep(20 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal(what)
+			}
+		}
+	}
+	waitFor("the server never opened the pool's channel", func() bool { return open.open.Load() == 1 })
+
+	// Another server holds the lease now.
+	if err := db.Exec("UPDATE server_leases SET member = ?, holder = ?, expires_at = ? WHERE name = ?",
+		"other", "other/hold", time.Now().UTC().Add(time.Hour), "pool-channel/pool-1").Error; err != nil {
+		t.Fatal(err)
+	}
+	waitFor("a server kept the channel of a pool whose lease another server took", func() bool { return open.open.Load() == 0 })
+}
+
+// countingListener counts the connections accepted through it that are still
+// open.
+type countingListener struct {
+	net.Listener
+	open atomic.Int32
+}
+
+func (l *countingListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	l.open.Add(1)
+	return &countedConn{Conn: conn, l: l}, nil
+}
+
+type countedConn struct {
+	net.Conn
+	l    *countingListener
+	once sync.Once
+}
+
+func (c *countedConn) Close() error {
+	c.once.Do(func() { c.l.open.Add(-1) })
+	return c.Conn.Close()
 }

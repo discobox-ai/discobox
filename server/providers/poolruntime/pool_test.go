@@ -61,6 +61,8 @@ func (m *fakePoolManager) GetPool(context.Context, string, string) (*model.Pool,
 }
 
 func (m *fakePoolManager) ListPoolsForProviderInstance(context.Context, string, string) ([]model.Pool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.pool == nil {
 		return nil, nil
 	}

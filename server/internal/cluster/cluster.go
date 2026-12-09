@@ -25,7 +25,8 @@ import (
 
 // DefaultTTL is how long a lease outlives its holder's last renewal. A lease
 // is renewed every third of it, so a holder that dies is replaced within
-// DefaultTTL, and one that misses two renewals in a row keeps its lease.
+// DefaultTTL. A holder that misses one renewal keeps its lease; one that
+// misses two gives it up a third of it before it expires.
 const DefaultTTL = 15 * time.Second
 
 // acquirePoll is how often Acquire asks again for a lease another member
@@ -90,7 +91,8 @@ type Member struct {
 	// ctx is what every hold renews on: it ends at Leave.
 	ctx    context.Context
 	cancel context.CancelFunc
-	self   *Lease
+	// selfDone closes once the member's own lease is let go at Leave.
+	selfDone chan struct{}
 }
 
 // DataDirID is the member id of the server whose data directory is dir: made
@@ -148,6 +150,8 @@ func Join(ctx context.Context, db *gorm.DB, opts Options) (*Member, error) {
 	stale := write.Where("member = ?", m.id)
 	if opts.SingleNode {
 		stale = write.Where("1 = 1")
+	} else if err := m.refuseLiveTwin(ctx); err != nil {
+		return nil, err
 	}
 	// An earlier run of this member died holding these: its duties are free
 	// at once, not when they expire.
@@ -173,10 +177,71 @@ func Join(ctx context.Context, db *gorm.DB, opts Options) (*Member, error) {
 	}
 	if !held {
 		m.cancel()
-		return nil, fmt.Errorf("cluster: member %s is already live", m.id)
+		return nil, fmt.Errorf("cluster: member %s joined at the same time from elsewhere", m.id)
 	}
-	m.self = self
+	m.selfDone = make(chan struct{})
+	go m.keepSelf(self)
 	return m, nil
+}
+
+// refuseLiveTwin refuses to join while another run under this id is live and
+// renewing: two servers on one data directory's id, which only a copied data
+// directory makes (ADR 0019's lock rules out two on one directory). A row
+// still unexpired but no longer renewed is this server's own run that died:
+// its leases are cleared, not waited out. Telling the two apart takes two
+// renewal intervals (two thirds of a TTL), and only when the row is unexpired:
+// a fast restart after a crash.
+func (m *Member) refuseLiveTwin(ctx context.Context) error {
+	read := func() (*leaseRow, error) {
+		var rows []leaseRow
+		if err := m.db.WithContext(ctx).Where("name = ? AND expires_at >= ?", memberPrefix+m.id, m.now().UTC()).
+			Limit(1).Find(&rows).Error; err != nil {
+			return nil, fmt.Errorf("read this server's member lease: %w", err)
+		}
+		if len(rows) == 0 {
+			return nil, nil
+		}
+		return &rows[0], nil
+	}
+	before, err := read()
+	if err != nil || before == nil {
+		return err
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(2 * m.ttl / 3):
+	}
+	after, err := read()
+	if err != nil || after == nil {
+		return err
+	}
+	if after.Holder != before.Holder || !after.UpdatedAt.Equal(before.UpdatedAt) {
+		return fmt.Errorf("cluster: another server is live under this server's id %s; a copied data directory must delete its %s", m.id, idFile)
+	}
+	return nil
+}
+
+// keepSelf holds the member's own lease until Leave, and takes it again
+// whenever it is lost (the database out for longer than a hold lasts): a
+// member whose lease lapsed is invisible to the servers that join after it,
+// which would take it for gone and reset what it observes.
+func (m *Member) keepSelf(self *Lease) {
+	defer close(m.selfDone)
+	for {
+		select {
+		case <-m.ctx.Done():
+			self.Release()
+			return
+		case <-self.Lost():
+		}
+		slog.WarnContext(m.ctx, "this server's member lease lapsed; taking it again", "member", m.id)
+		next, err := m.Acquire(m.ctx, memberPrefix+m.id)
+		if err != nil {
+			return
+		}
+		self = next
+	}
 }
 
 // ID is this member's identity, the same across its restarts.
@@ -216,10 +281,8 @@ func (m *Member) LiveMembers(ctx context.Context) ([]string, error) {
 // rather than at its expiry, and stops renewing every hold it has. Duties
 // release their own holds first, as they stop.
 func (m *Member) Leave() {
-	if m.self != nil {
-		m.self.Release()
-	}
 	m.cancel()
+	<-m.selfDone
 }
 
 // TryAcquire takes the named lease if nobody holds it, and reports whether it
@@ -318,19 +381,31 @@ func (l *Lease) Release() {
 func (l *Lease) renew(ctx context.Context, renewed time.Time) {
 	defer close(l.done)
 	every := max(l.m.ttl/3, 10*time.Millisecond)
+	// held is how long a hold counts as this member's after the renewal
+	// that wrote its expiry began: a margin short of the TTL, so a holder
+	// that cannot renew stops before another member can take the lease,
+	// with the margin left over for the servers' clocks to disagree by.
+	held := l.m.ttl - l.m.ttl/3
+	until := time.Now().Add(held - l.m.now().Sub(renewed))
+	lapse := time.NewTimer(time.Until(until))
+	defer lapse.Stop()
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-lapse.C:
+			slog.WarnContext(ctx, "lease not renewed in time; giving it up before it expires", "lease", l.name)
+			close(l.lost)
+			return
 		case <-ticker.C:
 		}
+		started := time.Now()
 		now := l.m.now().UTC()
-		// A renewal that has not answered by the time the lease expires
-		// has failed: past then, another member may hold it. A database
-		// that hangs rather than erroring is caught here.
-		attempt, cancel := context.WithDeadline(ctx, time.Now().Add(renewed.Add(l.m.ttl).Sub(now)))
+		// A renewal that has not answered when the hold lapses has failed:
+		// a database that hangs rather than erroring is caught here.
+		attempt, cancel := context.WithDeadline(ctx, until)
 		res := l.m.db.WithContext(attempt).Model(&leaseRow{}).
 			Where("name = ? AND holder = ?", l.name, l.holder).
 			Updates(map[string]any{"expires_at": now.Add(l.m.ttl), "updated_at": now})
@@ -339,22 +414,16 @@ func (l *Lease) renew(ctx context.Context, renewed time.Time) {
 		case res.Error != nil && ctx.Err() != nil:
 			return
 		case res.Error != nil:
-			// Still ours until it expires: another member cannot take it
-			// before then, so a database that answers again in time loses
-			// nothing.
-			if l.m.now().UTC().Sub(renewed) < l.m.ttl {
-				slog.WarnContext(ctx, "renew lease", "lease", l.name, "error", res.Error)
-				continue
-			}
-			slog.WarnContext(ctx, "lease expired while its renewal failed", "lease", l.name, "error", res.Error)
-			close(l.lost)
-			return
+			// Still ours until the hold lapses: the lapse timer ends it
+			// then, unless a later renewal gets through.
+			slog.WarnContext(ctx, "renew lease", "lease", l.name, "error", res.Error)
 		case res.RowsAffected != 1:
 			slog.WarnContext(ctx, "lease taken by another server", "lease", l.name)
 			close(l.lost)
 			return
 		default:
-			renewed = now
+			until = started.Add(held)
+			lapse.Reset(time.Until(until))
 		}
 	}
 }
