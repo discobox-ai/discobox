@@ -578,7 +578,7 @@ flowchart LR
     req["outbound request\nAuthorization: Bearer <sentinel>"] --> scan["match against client's sentinel set"]
     scan -->|no match| fwd["forward unchanged"]
     scan -->|match| authorize["Resolver.Authorize(request as sent, sentinels)"]
-    authorize -->|deny / error| refuse["refused by the proxy (403), audited once as blocked"]
+    authorize -->|deny / error| refuse["refused by the proxy (refusalResponse), audited once as blocked"]
     authorize -->|allow| resolve["Resolver.Resolve(sentinel, host, clientID)\n(cache first)"]
     resolve -->|approved| swap["substitute real value + redact from audit"]
     resolve -->|denied / pending| leave["leave sentinel in place → upstream 401"]
@@ -633,8 +633,8 @@ Key properties:
   already in the cache must not carry a request its routes refuse. What it is
   shown is the request as the sandbox sent it, nothing yet substituted:
   sentinels and never credentials. A request it does not allow, or cannot
-  answer for, is refused by the proxy with a 403, never sent, and audited once
-  as blocked (`route: <reason>`). `Match` reports every sentinel the request
+  answer for, is refused by the proxy (`refusalResponse`: a 403, or git's own
+  form to git), never sent, and audited once as blocked (`route: <reason>`). `Match` reports every sentinel the request
   carries, which is a superset of what `Apply` substitutes — an unresolvable
   one is authorized and then left in place or refused — so nothing is
   substituted without having been authorized, which is the direction that
@@ -740,7 +740,15 @@ Key properties:
   clients such as `gh` print an error from. The sandbox's caller is almost
   always one, and it shows a plain-text body as nothing. It is the answer
   whenever a credential's routes refuse a request, whether it carries a
-  sentinel (`refuseRoute`) or a raw secret (`watchRaw`). The proxy's other
+  sentinel (`refuseRoute`) or a raw secret (`watchRaw`), except to git
+  (`gitRefusal`): git shows no JSON body, and no body at all of a failed
+  RPC, so a git smart-HTTP step is answered in the one form its git prints.
+  The advertisement (`GET .../info/refs?service=`) gets a text/plain 403,
+  printed as `remote: <message>`. `git-upload-pack`'s RPC gets a 200 holding
+  an `ERR` pkt-line, which git dies on as `remote error: <message>`.
+  `git-receive-pack`'s RPC gets a 200 holding a side-band error (band 3),
+  printed as `remote: <message>`. The audit row keeps the status the sandbox
+  received, so a refused RPC's is 200, blocked. The proxy's other
   refusals stay plain text: a host the policy denies, the gate, a pool host,
   a gateway, the 503 of an unresolved credential, and the 502 of an upgrade
   that cannot be inspected (`refuseUpgrade`), which answers a handshake, not
@@ -793,7 +801,7 @@ Key properties:
   - Each `(sentinel, place)` found is authorized beside the header sentinels
     (`AuthorizeRequest.Places`, `secretroute.Request.At`) before anything is
     resolved, and one grant must allow every use of a sentinel.
-  - Refused with a 403 and audited once as blocked, never sent: a JSON body
+  - Refused (`refusalResponse`) and audited once as blocked, never sent: a JSON body
     the places cannot be read in (past `routeBodyLimit`, of undeclared length, in
     an encoding not decoded), one holding a sentinel that the strict reader
     refuses (`ErrBodyNotJSON`: not JSON, a member named twice, an unpaired
@@ -1018,7 +1026,7 @@ flowchart LR
     req["request as the sandbox sent it"] --> scan["RawSet.Find: URL, headers, body"]
     watch --> scan
     scan -->|"found"| authorize["Resolver.Authorize(the binding's sentinel)"]
-    authorize -->|"deny"| refuse["403, audited as raw: <binding>"]
+    authorize -->|"deny"| refuse["refused (refusalResponse), audited as raw: <binding>"]
     authorize -->|"allow"| spend["forwarded, SwappedSecretIDs += secret"]
     watch -->|"Recorder.SetRedactor"| redact["audit rows, body and stream spools redacted"]
 ```
