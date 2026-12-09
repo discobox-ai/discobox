@@ -259,6 +259,15 @@ func proxyRequestLine(line string) bool {
 	return method == http.MethodConnect || strings.Contains(target, "://")
 }
 
+// spliceLinger bounds how long splice keeps reading a client after the remote
+// side has ended.
+const spliceLinger = 5 * time.Second
+
+// spliceDrain is how long splice reads a client once spliceLinger has closed
+// remote under a toRemote blocked writing to it: what the client sent while
+// it waited is still unread, and closing over it would reset the client.
+const spliceDrain = time.Second
+
 // splice copies remote's bytes to local while toRemote sends local's the other
 // way, until both directions have ended.
 //
@@ -270,29 +279,42 @@ func proxyRequestLine(line string) bool {
 // direction, and the caller's deferred untrackConn then closes remote. When
 // the client's direction ends in an error instead (a reset, or Close closing
 // local), the client is known to be gone and remote is closed outright.
+//
+// When remote ends first, local is half-closed in turn, not closed: a socket
+// closed with input unread resets, and a client still sending (a WebSocket
+// the pool proxy refused mid-stream) would lose its send and, on some hosts,
+// what remote sent it. local is then read, still forwarded while remote takes
+// it and discarded after, until the client ends its side or spliceLinger
+// passes; at that bound remote is closed too, so a toRemote blocked writing to
+// a far side that stopped reading returns, and the client is then read for
+// spliceDrain more, so one that has finished its send ends cleanly.
 func splice(local, remote net.Conn, toRemote func() error) {
-	var copyWg sync.WaitGroup
-	copyWg.Add(2)
+	sent := make(chan struct{})
 	go func() {
-		defer copyWg.Done()
+		defer close(sent)
 		if err := toRemote(); err != nil {
 			_ = remote.Close()
 			return
 		}
 		closeWrite(remote)
 	}()
-	go func() {
-		defer copyWg.Done()
-		_, _ = io.Copy(local, remote)
-		_ = local.Close()
-	}()
-	copyWg.Wait()
+	_, _ = io.Copy(local, remote)
+
+	closeWrite(local)
+	_ = local.SetReadDeadline(time.Now().Add(spliceLinger))
+	bound := time.AfterFunc(spliceLinger, func() { _ = remote.Close() })
+	<-sent
+	if !bound.Stop() {
+		_ = local.SetReadDeadline(time.Now().Add(spliceDrain))
+	}
+	_, _ = io.Copy(io.Discard, local)
+	_ = local.Close()
 }
 
 // closeWrite ends the sending direction of conn: a half-close where conn has
-// one (a *tls.Conn to the pool, a *net.TCPConn to a local origin), and a full
-// close where it does not or the half-close fails, so the far side is never
-// left waiting on a direction that has ended.
+// one (a *tls.Conn to the pool, a *net.TCPConn to a local origin or to the
+// client), and a full close where it does not or the half-close fails, so the
+// far side is never left waiting on a direction that has ended.
 func closeWrite(conn net.Conn) {
 	if half, ok := conn.(interface{ CloseWrite() error }); ok && half.CloseWrite() == nil {
 		return

@@ -468,3 +468,13 @@
   test never accepts a reset. Why: a close with bytes unread is a reset, which
   a plain origin reads on every OS and a TLS one reads on Windows in place of
   the close_notify sent before it (#2305).
+- When `splice`'s far side ends first, the client is half-closed and drained,
+  never closed with input unread; when the bound closes the far side under a
+  blocked write, the client still gets its own short drain (`spliceDrain`).
+  Why: a deadline shared by the drain and the bound expired together and reset
+  a client that had finished its send while it waited (#2193's first cut).
+- A test that says a reset client still got its bytes must read them before
+  the reset, concurrently, never after the code under test returns: Linux
+  keeps what a reset connection had received, Windows drops it, and CI runs
+  these tests on Windows. A proxy test has passed only on Linux this way
+  twice (#1872, #2193's first cut).

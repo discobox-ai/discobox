@@ -137,6 +137,12 @@ server takes its client's EOF as the client gone. A client that has gone
 after an EOF is found only when a write to it fails; nothing bounds the wait
 for an answer.
 
+When the pool or origin ends first (the pool proxy refusing a WebSocket
+mid-stream, an origin closing), the client is half-closed in turn rather than
+closed with input unread, which would reset it, and read until it ends its side
+or a few seconds pass, so a client still sending finishes its send and reads
+what it was sent and a clean EOF.
+
 The bridge lives in the dependency-light `proxy/bridge` subpackage so the
 `sandbox-agent` binary (and `pool-agent/buildkitagent`'s per-build forwarder)
 can embed it without pulling in the full pool proxy stack (goproxy, gormdb,
