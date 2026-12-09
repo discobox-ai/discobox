@@ -239,6 +239,7 @@ modules — or Go gives the location meaning (`internal`).
 | [`pkg/serverstage`](pkg/serverstage) | The description of a released server — its assets, where each is published, and what each one's SHA-256 is — and the staging that turns one into verified files on disk, one directory per version, plus the fixed run directory Windows runs a staged server from (ADR 26-11-24-372). In the root module because it is a release-format contract with two ends: the CLI decodes the manifest a release linked into it, and `internal/cmd/discobox-server-manifest` is what encodes one at build time. See [ADR 0099](docs/adr/0099-the-cli-downloads-the-server-it-starts.md). |
 | [`pkg/installer`](pkg/installer) | The install scripts every release uploads — `install.sh` and `install.ps1` — and the stamp that fixes each copy to one release and its binaries' SHA-256s and sizes. In the root module for the reason `serverstage` is: a release-format contract with two ends, written by `internal/cmd/discobox-installers` when a release is published and read by the scripts on a user's machine. See [`pkg/installer/DESIGN.md`](pkg/installer/DESIGN.md) and [ADR 0110](docs/adr/0110-the-install-script-is-a-release-asset-and-a-channel-names-which-one-runs.md). |
 | [`pkg/teardown`](pkg/teardown) | Offline pool inventory and removal results exchanged between uninstall and the staged server. |
+| [`pkg/migratedatabase`](pkg/migratedatabase) | The capability, subcommand and environment variable by which `discobox admin server migrate-database` has the staged server copy its SQLite database into PostgreSQL ([ADR 26-12-09-704](docs/adr/26-12-09-704-a-sqlite-server-moves-to-postgresql-by-a-one-time-offline-copy-in-one-transaction.md)). |
 | [`internal/cliinstall`](internal/cliinstall) | Publishes the versioned Unix CLI and records the files that the installer and CLI uninstall share. See [CLI install manager](internal/cliinstall/DESIGN.md). |
 | [`pkg/imagecache`](pkg/imagecache) | The image store: images kept on this machine as an OCI image layout, and the downloader that fills it, fetching only missing blobs for one platform, resuming a blob whose transfer ended early from the bytes already on disk, and verifying each, and the blob reads and writes a layout of blobs no entry names is filled with. The CLI stages the images its server names into it before starting that server; the server keeps its asset store, which serves bundles to pools, as another, and each pool its pull-through cache of that store, both reading a bundle's manifests and walking what a pin reaches with this package (ADR 26-10-16-423 §13), and hands the CLI's to its providers, which fetch a VM guest through it, and the engine loads a container image from it into a pool's daemon before pulling, in an archive from which both Docker image stores keep the registry digest a sandbox is pinned to. The layout's format is this package's alone. In the root module because the CLI and the server both use it, and stdlib-only so the CLI's module graph gains no registry client. See [ADR 0113](docs/adr/0113-the-cli-stages-the-images-its-server-loads.md). |
 | [`pkg/copyarchive`](pkg/copyarchive/DESIGN.md) | Restricted, rooted streaming copy archives shared by the CLI and default-user files helper. |
@@ -292,7 +293,13 @@ fixtures, bounds, ownership and failure evidence are described in
 [`test/ux-smoke/README.md`](test/ux-smoke/README.md). Portable `ci:test` stays
 independent of Docker. The Linux `test-race` job runs the same suite under the
 race detector (`test:race`), apart from `ci:test` because `-race` multiplies
-its time and needs cgo, which the Windows job does not promise.
+its time and needs cgo, which the Windows job does not promise. The Linux
+`test-postgres` job runs the server's tests that need a real PostgreSQL
+(`test:postgres`, which starts a pinned one in Docker unless
+`DISCOBOX_TEST_POSTGRES_DSN` names one): among them the move of a SQLite
+database into PostgreSQL, which fails when a schema change adds a table or
+column the move cannot carry
+([ADR 26-12-09-704](docs/adr/26-12-09-704-a-sqlite-server-moves-to-postgresql-by-a-one-time-offline-copy-in-one-transaction.md) §7).
 
 Three layers, and the top one holds no logic (ADR 0066):
 

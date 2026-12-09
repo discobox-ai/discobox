@@ -318,6 +318,43 @@ Do not add broad compatibility cleanup to `DB.Migrate` for obsolete tenant
 schemas. GORM `AutoMigrate` is responsible only for creating/updating the
 current schema; it is not a data-preserving tenant-schema converter.
 
+## Moving to PostgreSQL
+
+`MoveToPostgres` copies a stopped server's SQLite file into an empty
+PostgreSQL database, once, for the server's `migrate-database` subcommand
+([ADR 26-12-09-704](../../../docs/adr/26-12-09-704-a-sqlite-server-moves-to-postgresql-by-a-one-time-offline-copy-in-one-transaction.md)).
+The caller holds the data-directory lock.
+
+```mermaid
+flowchart LR
+    file[(SQLite file)] -- "VACUUM INTO, read-only" --> snap[(snapshot)]
+    snap -- Migrate --> snap
+    subgraph tx[one PostgreSQL transaction]
+        prep[refuse or drop tables] --> mig[Migrate] --> trunc[TRUNCATE] --> copy[copy tables in FK order] --> counts[compare counts] --> check[caller's Check]
+    end
+    snap --> copy
+```
+
+- The file is only read. Its snapshot, in a scratch directory in the data
+  directory, is what `Migrate` brings to this release's schema, so a file
+  any release wrote moves.
+- Tables and columns are the databases' own (`sqlite_master`,
+  `pragma_table_info`, `information_schema`), never the models: a model
+  copy writes a default for a zero value, runs hooks, and loses a column no
+  model declares. Values change type only (`toPostgres`); times keep their
+  instant to the microsecond.
+- A table on one side only, or a column only the target has, fails the move.
+  A column only the snapshot has (one an upgrade left: retired, or kept for
+  its history) is added to the target and carried.
+- A sequence a column draws from is advanced past the copied values.
+- Anything failing rolls back the transaction, `Migrate` included, so the
+  target is left as it was.
+
+`TestMoveCarriesEveryTableAndColumn` writes a row with every column set into
+every table, moves it into the PostgreSQL `DISCOBOX_TEST_POSTGRES_DSN` names
+(CI's `task test:postgres`), and compares every value; it is what keeps the
+move working as the schema changes.
+
 ## ID Generation
 
 Generated database row IDs are `<prefix>_<random>`: a short per-resource-type
