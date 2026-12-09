@@ -156,3 +156,17 @@ func TestPlanWindowsAreReadByTheirHeaders(t *testing.T) {
 		t.Fatal("PlanWindows of a response with none is not empty")
 	}
 }
+
+// A utilization that is no finite fraction is no reading: NaN and the
+// infinities cannot be stored, and would cost the response's tokens with them.
+func TestPlanWindowsSkipAUtilizationThatIsNoFraction(t *testing.T) {
+	header := http.Header{}
+	header.Set("Anthropic-Ratelimit-Unified-5h-Utilization", "NaN")
+	header.Set("Anthropic-Ratelimit-Unified-7d-Utilization", "+Inf")
+	header.Set("Anthropic-Ratelimit-Unified-1d-Utilization", "-0.5")
+	header.Set("Anthropic-Ratelimit-Unified-30d-Utilization", "0.25")
+	got := PlanWindows(header)
+	if len(got) != 1 || got[0].Name != "30d" || got[0].Utilization != 0.25 {
+		t.Fatalf("PlanWindows = %+v, want 30d alone", got)
+	}
+}

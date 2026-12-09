@@ -451,7 +451,7 @@ func (r *Recorder) readExchange(ctx context.Context, id auditid.ExchangeID, form
 		if lost && current.counted() {
 			return nil
 		}
-		if err := observePlan(tx, row, windows); err != nil {
+		if err := observePlan(ctx, tx, row, windows); err != nil {
 			return err
 		}
 		if err := tx.Model(&HTTPExchange{}).Where("id = ?", row.ID).Updates(usageUpdates(next)).Error; err != nil {
@@ -682,14 +682,20 @@ func usageUpdates(u Usage) map[string]any {
 
 // observePlan keeps a response's plan windows for each secret it spent, when
 // they are newer than what is kept (§8).
-func observePlan(tx *gorm.DB, row usageRow, windows []modelusage.PlanWindow) error {
+func observePlan(ctx context.Context, tx *gorm.DB, row usageRow, windows []modelusage.PlanWindow) error {
 	secrets := splitList(row.SwappedSecretIDs)
 	if len(secrets) == 0 || len(windows) == 0 {
 		return nil
 	}
 	data, err := json.Marshal(windows)
 	if err != nil {
-		return err
+		// Windows that cannot be kept are dropped, not the response's
+		// tokens: failing here would roll back the token write it shares a
+		// transaction with, and leave the row pending.
+		_, span := tracer().Start(ctx, "proxy.audit.usage.plan")
+		recordError(span, fmt.Errorf("encode the plan windows of exchange %s: %w", row.ID, err))
+		span.End()
+		return nil
 	}
 	for _, secretID := range secrets {
 		if err := tx.Clauses(clause.OnConflict{
@@ -826,6 +832,9 @@ func (r *Recorder) readPending(ctx context.Context) {
 			Select("id, created_at, client_id, method, url, host, status, blocked, upgrade, stream_session_id, stream_format, "+joinColumns(usageColumns())).
 			Where("usage_state = ? AND id > ?", UsageStatePending, after).Order("id ASC").Limit(usageBatch).
 			Find(&rows).Error; err != nil {
+			if ctx.Err() == nil {
+				recordUsageError(ctx, fmt.Errorf("list the records pending a usage read: %w", err))
+			}
 			return
 		}
 		if len(rows) == 0 {
@@ -835,9 +844,20 @@ func (r *Recorder) readPending(ctx context.Context) {
 			after = row.ID
 			// A job still queued for this row reads it too; both reads
 			// land on the same record, and the rollup moves by the change.
-			_ = r.readExchange(ctx, row.ID, row.Usage.Format)
+			if err := r.readExchange(ctx, row.ID, row.Usage.Format); err != nil && ctx.Err() == nil {
+				recordUsageError(ctx, fmt.Errorf("read the usage of exchange %s: %w", row.ID, err))
+			}
 		}
 	}
+}
+
+// recordUsageError reports a usage read that failed, as the writer reports a
+// failed write: on a span of its own. The row stays pending and is read again
+// on the next pass.
+func recordUsageError(ctx context.Context, err error) {
+	_, span := tracer().Start(ctx, "proxy.audit.usage.read")
+	recordError(span, err)
+	span.End()
 }
 
 func joinColumns(columns []string) string {
@@ -954,7 +974,11 @@ func (r *Recorder) taskUsage(db *gorm.DB, clientID string, since, retainedFrom t
 	for _, model := range []any{&HTTPExchange{}, &WebSocketResponse{}} {
 		var sums []sum
 		if err := db.Model(model).Select(selectSums).
-			Where("client_id = ? AND created_at >= ? AND usage_state IN ?", clientID, since, []string{UsageStateRecorded, UsageStateNone}).
+			// From the task's start, not its send: once the retention has
+			// passed the send, records before it are the sweep's to take, and
+			// counting the ones it has not reached yet would count under a
+			// start that leaves them out, and shrink as the sweep goes.
+			Where("client_id = ? AND created_at >= ? AND usage_state IN ?", clientID, task.Start, []string{UsageStateRecorded, UsageStateNone}).
 			Group("usage_model").Find(&sums).Error; err != nil {
 			return task, err
 		}

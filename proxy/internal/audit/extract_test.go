@@ -379,3 +379,36 @@ func frameHead(payload []byte, masked bool) []byte {
 	}
 	return head
 }
+
+// A task's sums start where its reported start does: once the retention has
+// passed the send, a record older than it is not counted, even while the
+// sweep has not taken it yet, so the task does not shrink as the sweep runs.
+func TestATasksSumsStartAtItsStartNotItsSend(t *testing.T) {
+	dir := t.TempDir()
+	r, err := Open(context.Background(), filepath.Join(dir, "audit.db"), 64, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	r.ConfigureBodySpool(filepath.Join(dir, "spool"))
+	r.ConfigureStreamSpool(filepath.Join(dir, "spool"), 64)
+	const retention = 200 * time.Millisecond
+	r.ConfigureRetention(retention)
+	r.StartUsage()
+	r.SetUsageRoutes(map[string][]modelusage.Route{"sbx-1": anthropicRoutes})
+	since := time.Now().UTC().Add(-time.Second)
+	recordModelResponse(t, r, "sbx-1", usageSSE, nil)
+	waitForUsage(t, r, "sbx-1", since, oneModel(1))
+
+	time.Sleep(2 * retention)
+	got, err := r.Usage(context.Background(), "sbx-1", since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Task == nil || !got.Task.Start.After(since) {
+		t.Fatalf("task = %+v, want its start moved to the retention", got.Task)
+	}
+	if len(got.Task.Models) != 0 {
+		t.Fatalf("task = %+v, want nothing from before its start, swept or not", got.Task)
+	}
+}

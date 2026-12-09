@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -30,8 +31,10 @@ func PlanWindows(header http.Header) []modelusage.PlanWindow {
 		if !ok || name == "" {
 			continue
 		}
+		// A utilization is a finite fraction: NaN, an infinity or a negative
+		// figure is no reading, and NaN or an infinity cannot be stored.
 		utilization, err := strconv.ParseFloat(strings.TrimSpace(header.Get(key)), 64)
-		if err != nil {
+		if err != nil || math.IsNaN(utilization) || math.IsInf(utilization, 0) || utilization < 0 {
 			continue
 		}
 		window := modelusage.PlanWindow{Name: name, Utilization: utilization}
