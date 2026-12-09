@@ -4,11 +4,14 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/server/internal/model"
+	"github.com/discobox-ai/discobox/server/internal/store"
 )
 
 // A database is never too old to migrate: each of these is the schema a
@@ -201,5 +204,93 @@ func TestMoveRetiredRequestsAfterAPartialDrop(t *testing.T) {
 	}
 	if got.Routes != routes || got.TTLSeconds != 600 || got.BindingID != "sbn_1" {
 		t.Fatalf("the second run rewrote the request: %+v", got)
+	}
+}
+
+// A database v0.20.0 made, the last release with blocked routes, migrates to
+// allow-only routes (ADR 26-12-08-015): a list holding a blocked route, a
+// rebound event's replaced binding and a pending request asking for one are
+// converted, the history reads through the strict route decoder, the pending
+// request is refused, and the holder on a pool whose agent has not declared
+// strict methods (none had: the column is new) is marked to be sent its
+// grants again.
+func TestMigrateFromTheLastReleaseWithBlockedRoutes(t *testing.T) {
+	ctx := context.Background()
+	db, err := New(Config{DSN: filepath.Join(t.TempDir(), "legacy.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	schema, err := os.ReadFile(filepath.Join("testdata", "releases", "v0.20.0.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Write.Exec(string(schema)).Error; err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	blocked := `[{"hosts":["api.github.com"]},{"hosts":["api.github.com"],"paths":["/admin/**"],"blocked":true}]`
+	binding := `{"id":"bind_gone","projectId":"prj_1","secretId":"sec_1","targetKind":"sandbox","targetId":"sbx_1","use":true,"delegate":false,"envVar":"GH_TOKEN","routes":` + blocked + `}`
+	for _, insert := range []struct {
+		table string
+		row   map[string]any
+	}{
+		{"users", map[string]any{"id": "usr_1", "email": "a@example.com", "provider": "local", "subject": "a"}},
+		{"projects", map[string]any{"id": "prj_1", "owner_user_id": "usr_1", "name": "default"}},
+		{"sandbox_provider_instances", map[string]any{"id": "pi_1", "project_id": "prj_1", "type": "docker", "name": "docker"}},
+		{"pools", map[string]any{"id": "pool_1", "project_id": "prj_1", "name": "default", "provider_instance_id": "pi_1"}},
+		{"sandboxes", map[string]any{"id": "sbx_1", "project_id": "prj_1", "created_by_user_id": "usr_1", "pool_id": "pool_1", "name": "one",
+			"desired_state": "present", "state": "ready", "created_at": now, "updated_at": now}},
+		{"secrets", map[string]any{"id": "sec_1", "project_id": "prj_1", "name": "github", "type": "token", "max_binding_ttl_seconds": 0,
+			"routes": blocked, "created_at": now, "updated_at": now}},
+		{"secret_bindings", map[string]any{"id": "bind_1", "project_id": "prj_1", "secret_id": "sec_1", "target_kind": "sandbox", "target_id": "sbx_1",
+			"use": true, "env_name": "GH_TOKEN", "created_at": now, "updated_at": now}},
+		{"sandbox_secrets", map[string]any{"id": "sbs_1", "project_id": "prj_1", "sandbox_id": "sbx_1", "secret_id": "sec_1", "binding_id": "bind_1",
+			"env_name": "GH_TOKEN", "sentinel": "sentinel-1", "created_at": now}},
+		{"secret_binding_events", map[string]any{"id": "sbe_1", "project_id": "prj_1", "binding_id": "bind_1", "secret_id": "sec_1", "event": "rebound",
+			"actor": "usr_1", "at": now, "binding": `{"id":"bind_1","use":true,"envVar":"GH_TOKEN"}`, "replaced": binding,
+			"replaced_binding_id": "bind_gone", "replaced_secret_id": "sec_1"}},
+		{"secret_requests", map[string]any{"id": "srq_1", "project_id": "prj_1", "requested_by": "agent:sbx_1", "sandbox_id": "sbx_1", "name": "github",
+			"status": "pending", "use_asked": true, "use_routes": blocked, "created_at": now, "updated_at": now}},
+	} {
+		if err := db.Write.Table(insert.table).Create(insert.row).Error; err != nil {
+			t.Fatalf("insert into %s: %v", insert.table, err)
+		}
+	}
+	for pass := range 2 {
+		if err := db.Migrate(ctx); err != nil {
+			t.Fatalf("migrate, start %d: %v", pass+1, err)
+		}
+	}
+
+	refusing := secretroute.RefusingList()
+	var secret model.Secret
+	if err := db.Write.First(&secret, "id = ?", "sec_1").Error; err != nil {
+		t.Fatalf("read secret: %v", err)
+	}
+	if !reflect.DeepEqual(secret.Routes, refusing) {
+		t.Fatalf("secret routes = %+v, want %+v", secret.Routes, refusing)
+	}
+	events, err := store.New(db.Write, db.Read).ListSecretBindingEvents(ctx, "prj_1", store.SecretBindingEventFilter{BindingID: "bind_gone"})
+	if err != nil {
+		t.Fatalf("history of the replaced binding: %v", err)
+	}
+	if len(events) != 1 || events[0].Replaced == nil || !reflect.DeepEqual(events[0].Replaced.Routes, refusing) {
+		t.Fatalf("history = %+v, want the rebound event, its replaced binding refusing", events)
+	}
+	var request model.SecretRequest
+	if err := db.Write.First(&request, "id = ?", "srq_1").Error; err != nil {
+		t.Fatalf("read request: %v", err)
+	}
+	if request.Status != model.SecretRequestStatusDenied || request.Use.Outcome != model.SecretRequestPartDenied {
+		t.Fatalf("request = %s/%s, want it refused", request.Status, request.Use.Outcome)
+	}
+	var marked int64
+	if err := db.Write.Table("reconcile_dirty").Where("resource_type = ? AND resource_id = ?", sentinelsResourceType,
+		sandboxDirtyID(sandboxRef{ProjectID: "prj_1", ID: "sbx_1"})).Count(&marked).Error; err != nil {
+		t.Fatal(err)
+	}
+	if marked != 1 {
+		t.Fatalf("sbx_1's sentinel delivery marked %d times, want once", marked)
 	}
 }

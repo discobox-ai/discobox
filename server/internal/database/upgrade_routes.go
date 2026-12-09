@@ -3,6 +3,7 @@ package database
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -298,6 +299,9 @@ var routeColumns = []routeColumn{
 	{table: "secret_binding_events", column: "binding", path: []string{}},
 	{table: "secret_bindings", column: "receipt", path: []string{"routeLists", "#"}},
 	{table: "secret_binding_events", column: "binding", path: []string{"receipt", "routeLists", "#"}},
+	// A rebound event's snapshot of the binding it replaced.
+	{table: "secret_binding_events", column: "replaced", path: []string{}},
+	{table: "secret_binding_events", column: "replaced", path: []string{"receipt", "routeLists", "#"}},
 	{table: "secret_requests", column: "use_receipt", path: []string{"routeLists", "#"}},
 	{table: "secret_requests", column: "delegate_receipt", path: []string{"routeLists", "#"}},
 	// The credentials a harness image declares, each with its routes.
@@ -308,85 +312,164 @@ var routeColumns = []routeColumn{
 	{table: "harness_configs", column: "save_back", path: []string{"providers", "typeRoutes", "*"}},
 }
 
+// strictMethodsRedeliveredStateKey is the server_state row recording that
+// every sentinel holder on a pool whose agent had not declared strict methods
+// was marked once for allow-only routes (ADR 26-12-08-015): written in the
+// transaction that marks them, so a start that fails before it commits marks
+// them again, and one after never does.
+const strictMethodsRedeliveredStateKey = "sentinel-strict-methods"
+
+// routeScanBatch is how many rows of one column upgradeRouteColumn reads at
+// once, so a large table (binding event history) is never held whole.
+const routeScanBatch = 500
+
 // upgradeRouteShapes converts every stored route of the legacy shape to the
 // shape routes have now (ADR 26-10-27-880 §4, §8), without widening:
 // secretroute.FromLegacy keeps what each covered — a host h becomes h and
 // *.h, a path p becomes p/** — and a route it refuses is dropped when open
 // and kept refusing at least what it did when blocked (upgradeLegacyRoutes).
-// It runs after the grant retirement, which reads the legacy shape, on every
-// start; a row whose routes are all in the new shape is left alone, so after
-// the first run it writes nothing. Each row converts in its own transaction,
-// with the sentinel delivery of the discoboxes holding its routes marked, so
-// their pools are sent the lists in the shape they are now held in.
+// A list holding an active block or a retired judge reference becomes a
+// refusal (ADR 26-12-08-015). It runs after the grant retirement, which reads
+// the legacy shape, on every start, so a column listed in routeColumns later
+// is reached on a database already upgraded; only rows holding a retired
+// member are read (upgradeRouteColumn), and a row whose routes are all in the
+// new shape is left alone, so after the first run it writes nothing. Each
+// row converts in its own transaction, with the sentinel delivery of the
+// discoboxes holding its routes marked, so their pools are sent the lists in
+// the shape they are now held in.
 func upgradeRouteShapes(db *gorm.DB) error {
 	for _, column := range routeColumns {
 		if err := upgradeRouteColumn(db, column); err != nil {
 			return err
 		}
 	}
-	return nil
+	return redeliverToLenientMethodAgents(db)
 }
+
+// redeliverToLenientMethodAgents marks, once, every sentinel holder on a pool
+// whose agent has not declared strict methods, so an agent from before
+// allow-only routes is sent its grants again with POST taken out of every
+// route that names its methods (poolRouteLists): one that kept them would
+// still read an unreadable POST body or a method override as allowed. A
+// database new to this release marks nothing and records that it is done.
+func redeliverToLenientMethodAgents(db *gorm.DB) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		var done model.ServerState
+		err := tx.Where("key = ?", strictMethodsRedeliveredStateKey).First(&done).Error
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		var holders []sandboxRef
+		if err := tx.Table("sandbox_secrets").Select("DISTINCT sandbox_secrets.project_id, sandbox_secrets.sandbox_id AS id").
+			Joins("JOIN sandboxes ON sandboxes.id = sandbox_secrets.sandbox_id").
+			Joins("JOIN pools ON pools.id = sandboxes.pool_id").
+			Where("pools.sentinel_strict_methods = ?", false).
+			Scan(&holders).Error; err != nil {
+			return err
+		}
+		if err := markDirty(tx, sentinelsResourceType, holders); err != nil {
+			return err
+		}
+		return tx.Create(&model.ServerState{Key: strictMethodsRedeliveredStateKey, Value: model.RawJSON(`true`)}).Error
+	})
+}
+
+// retiredRouteMembers are what upgradeRouteColumn looks for in a column, each
+// lower-cased and matched anywhere in its text: only a legacy route has a
+// "host" member, only a retired one "blocked", or a "use" or "useId" naming
+// a judge rule; a list of new ones has none. A judge rule was named by a
+// string, and a binding snapshot's own "use" is a bool, so the patterns take
+// the string's opening quote: every binding event would match otherwise, and
+// be read on every start. Every writer of these columns is encoding/json,
+// which writes no space after the colon. No binding, binding snapshot,
+// receipt or request part written now matches one
+// (TestRetiredRouteMembersMatchNoCurrentDocument); a harness config's own
+// "host" does, so its few rows are read on every start.
+var retiredRouteMembers = []string{`"host"`, `"blocked"`, `"use":"`, `"useid":"`}
 
 func upgradeRouteColumn(db *gorm.DB, column routeColumn) error {
 	migrator := db.Migrator()
 	if !migrator.HasTable(column.table) || !migrator.HasColumn(column.table, column.column) {
 		return nil
 	}
-	// Only a legacy route has a "host" member; a list of new ones has none.
-	var rows []map[string]any
-	if err := db.Table(column.table).Select("id", column.column).Where("LOWER("+column.column+") LIKE ? OR LOWER("+column.column+") LIKE ? OR LOWER("+column.column+") LIKE ? OR LOWER("+column.column+") LIKE ?", `%"host"%`, `%"blocked"%`, `%"use"%`, `%"useid"%`).Order("id").Find(&rows).Error; err != nil {
-		return err
+	clauses := make([]string, len(retiredRouteMembers))
+	args := make([]any, len(retiredRouteMembers))
+	for i, member := range retiredRouteMembers {
+		clauses[i] = "LOWER(" + column.column + ") LIKE ?"
+		args[i] = "%" + member + "%"
 	}
-	for _, row := range rows {
-		id := columnText(row["id"])
-		what := fmt.Sprintf("%s %s", strings.TrimSuffix(column.table, "s"), id)
-		raw := json.RawMessage(columnText(row[column.column]))
-		var next json.RawMessage
-		var changed bool
-		var err error
-		if column.lists {
-			next, changed, err = upgradeRouteLists(what, raw)
-		} else if column.path == nil {
-			next, changed, err = upgradeRouteList(what, raw)
-		} else {
-			next, changed, err = upgradeNestedRoutes(what, raw, column.path...)
-		}
-		if err != nil {
-			return fmt.Errorf("%s %s routes: %w", column.table, id, err)
-		}
-		if !changed {
-			continue
-		}
-		log.Printf("converted the routes of %s to allow-only policy", what)
-		if err := db.Transaction(func(tx *gorm.DB) error {
-			if err := tx.Table(column.table).Where("id = ?", id).UpdateColumn(column.column, string(next)).Error; err != nil {
-				return err
-			}
-			if column.pending && bytes.Contains(next, []byte(`"hosts":[]`)) {
-				if err := tx.Table(column.table).Where("id = ? AND status = ?", id, model.SecretRequestStatusPending).Updates(map[string]any{
-					"status":           model.SecretRequestStatusDenied,
-					"message":          "A requested policy used retired credential routes. Submit a new request with allow-only routes.",
-					"decided_at":       time.Now().UTC(),
-					"decided_by":       model.SecretBindingActorSystem,
-					"use_outcome":      gorm.Expr("CASE WHEN use_asked THEN ? ELSE '' END", model.SecretRequestPartDenied),
-					"delegate_outcome": gorm.Expr("CASE WHEN delegate_asked THEN ? ELSE '' END", model.SecretRequestPartDenied),
-				}).Error; err != nil {
-					return err
-				}
-			}
-			if column.holders == nil {
-				return nil
-			}
-			held, err := column.holders(tx, id)
-			if err != nil {
-				return err
-			}
-			return markDirty(tx, sentinelsResourceType, held)
-		}); err != nil {
+	match := strings.Join(clauses, " OR ")
+	after := ""
+	for {
+		var rows []map[string]any
+		if err := db.Table(column.table).Select("id", column.column).
+			Where("id > ?", after).Where(match, args...).
+			Order("id").Limit(routeScanBatch).Find(&rows).Error; err != nil {
 			return err
 		}
+		for _, row := range rows {
+			if err := upgradeRouteRow(db, column, columnText(row["id"]), json.RawMessage(columnText(row[column.column]))); err != nil {
+				return err
+			}
+		}
+		if len(rows) < routeScanBatch {
+			return nil
+		}
+		after = columnText(rows[len(rows)-1]["id"])
 	}
-	return nil
+}
+
+func upgradeRouteRow(db *gorm.DB, column routeColumn, id string, raw json.RawMessage) error {
+	what := fmt.Sprintf("%s %s", strings.TrimSuffix(column.table, "s"), id)
+	var next json.RawMessage
+	var changed bool
+	var err error
+	if column.lists {
+		next, changed, err = upgradeRouteLists(what, raw)
+	} else if column.path == nil {
+		next, changed, err = upgradeRouteList(what, raw)
+	} else {
+		next, changed, err = upgradeNestedRoutes(what, raw, column.path...)
+	}
+	if err != nil {
+		// Left as it is: the strict route decoder refuses it wherever it is
+		// read, so it grants nothing, and failing the start would serve
+		// nothing that could repair or delete it (REVIEW.md).
+		log.Printf("the routes of %s cannot be read, and are left as they are, granting nothing: %v", what, err)
+		return nil
+	}
+	if !changed {
+		return nil
+	}
+	log.Printf("converted the routes of %s to allow-only policy", what)
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Table(column.table).Where("id = ?", id).UpdateColumn(column.column, string(next)).Error; err != nil {
+			return err
+		}
+		if column.pending && bytes.Contains(next, []byte(`"hosts":[]`)) {
+			if err := tx.Table(column.table).Where("id = ? AND status = ?", id, model.SecretRequestStatusPending).Updates(map[string]any{
+				"status":           model.SecretRequestStatusDenied,
+				"message":          "A requested policy used retired credential routes. Submit a new request with allow-only routes.",
+				"decided_at":       time.Now().UTC(),
+				"decided_by":       model.SecretBindingActorSystem,
+				"use_outcome":      gorm.Expr("CASE WHEN use_asked THEN ? ELSE '' END", model.SecretRequestPartDenied),
+				"delegate_outcome": gorm.Expr("CASE WHEN delegate_asked THEN ? ELSE '' END", model.SecretRequestPartDenied),
+			}).Error; err != nil {
+				return err
+			}
+		}
+		if column.holders == nil {
+			return nil
+		}
+		held, err := column.holders(tx, id)
+		if err != nil {
+			return err
+		}
+		return markDirty(tx, sentinelsResourceType, held)
+	})
 }
 
 // bindingHolders are the discoboxes holding a sentinel a binding delivers, or

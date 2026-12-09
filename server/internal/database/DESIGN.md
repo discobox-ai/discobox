@@ -173,7 +173,15 @@ file template this server does not recognize fails the start
    required refusal when an empty binding list would inherit. False
    markers are stripped and legacy host-and-prefix allow routes converted.
    Each converted row commits with affected sentinel delivery marked.
-   Affected pending requests are refused and can be submitted again.
+   Affected pending requests are refused and can be submitted again. History
+   columns convert too (receipts, binding-event snapshots, a rebound's
+   `replaced` binding), since the strict route decoder refuses a retired
+   field. It runs on every start, so a column listed later is reached on an
+   upgraded database; it reads only rows holding a retired member, in
+   batches, and logs and leaves a row it cannot read. Then, once
+   (`sentinel-strict-methods` in `server_state`), it marks the sentinel
+   delivery of every holder on a pool whose agent has not declared strict
+   methods, so an older agent is sent its grants again without POST.
 
    Then `splitSecretRequestParts` gives every request from before parts the
    one part it asked for (ADR 26-11-02-022 §6): `purpose = 'delegate'` a
