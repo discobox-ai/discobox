@@ -1732,6 +1732,14 @@ func inspectableUpgrade(req *http.Request, protocol string, resp *http.Response)
 }
 
 // refuseUpgrade closes the upstream switch and records the blocked 502.
+//
+// The upstream connection is closed at once, as net/http closes one whose
+// response body is abandoned unread: what the origin sent after its 101 is
+// never forwarded, so it is not drained. A socket closed with bytes unread is
+// reset: a plain origin reads that reset, and a TLS one reads the close_notify
+// sent before it, except on Windows, which drops it for the reset. Unlike the
+// client's side (servedConn.linger), the proxy has sent the origin nothing it
+// still has to read, so the reset loses it nothing.
 func (h *httpProxy) refuseUpgrade(req *http.Request, resp *http.Response, meta *requestMeta, reason string) *http.Response {
 	if resp.Body != nil {
 		_ = resp.Body.Close()

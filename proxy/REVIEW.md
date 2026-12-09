@@ -448,3 +448,12 @@
   `Close` closed everything, so the error from the closed local side is all
   that ends it, and a half-close there leaves a silent pool connection held
   and `Close` waiting out its bound (#2194's first cut did that).
+- A test whose origin reads a refused upgrade's upstream, which the proxy
+  closes at once with the origin's bytes unread (`refuseUpgrade`), accepts a
+  reset there as well as an EOF, matched through `isConnReset`
+  (`syscall.ECONNRESET` never matches on Windows), and still fails on its
+  deadline, which is the proxy never closing. A client connection the proxy
+  took over is different: its close lingers (`servedConn.Close`), so a client
+  test never accepts a reset. Why: a close with bytes unread is a reset, which
+  a plain origin reads on every OS and a TLS one reads on Windows in place of
+  the close_notify sent before it (#2305).

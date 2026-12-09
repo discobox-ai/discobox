@@ -89,8 +89,13 @@ func TestHTTPProxyForwardsNonWebSocketUpgrade(t *testing.T) {
 		// Invalid switches must never expose these bytes to the client.
 		_, _ = io.WriteString(conn, "opaque bytes")
 		if req.URL.Path == "/inspect" {
-			if n, err := rw.Read(make([]byte, 1)); n != 0 || !errors.Is(err, io.EOF) {
-				t.Errorf("refused stream upstream read = %d, %v; want closed connection", n, err)
+			// The proxy closes a refused switch's upstream at once, as an
+			// HTTP client abandons an unread body (refuseUpgrade): the
+			// origin reads an EOF, or a reset when the bytes above were
+			// still unread at the proxy (on Windows, even after the TLS
+			// close_notify). The proxy never closing (the deadline) fails.
+			if n, err := rw.Read(make([]byte, 1)); n != 0 || (!errors.Is(err, io.EOF) && !isConnReset(err)) {
+				t.Errorf("refused stream upstream read = %d, %v; want the connection closed or reset", n, err)
 			}
 		}
 	}
