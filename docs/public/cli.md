@@ -6009,7 +6009,7 @@ Examples:
 | --egress-passthrough | stringSlice | [] | Hosts whose HTTPS CONNECT the discobox passes through unread instead of intercepting (repeatable or comma-separated) |
 | --env, -e | stringArray | [] | Environment variable as KEY=VALUE or KEY from the local environment; repeat for multiple variables. A KEY whose name contains KEY, TOKEN, PASS, or SECRET is treated as a secret; use KEY!=VALUE to force it to be a plain environment variable |
 | --follow-skills | string |  | Publish an initial skills snapshot from DIR or URL[@REF][//PATH] |
-| --follow-skills-source | string | local | Stable identifier for the followed skills source |
+| --follow-skills-source | string | followed | Stable identifier for the followed skills source |
 | --from-json | bool | false | Read the request from stdin as one JSON object instead of from flags, create the discobox without attaching, and print it as JSON Value when passed without an argument: true. |
 | --git-credentials | strategy |  | Git credential &#96;strategy&#96;: ask, lend, or local; overrides git.credentials in client.yaml (default ask) |
 | --harness, -H | string |  | Harness config to run, by slug (e.g. codex), name, or ID; defaults to the project default |
@@ -6907,7 +6907,7 @@ discobox skills follow BOX [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --skills | string |  | Read skills from DIR or URL[@REF][//PATH] |
-| --source | string | local | Stable identifier for this skills source |
+| --source | string | followed | Stable identifier for this skills source |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
 ## discobox skills ls
@@ -6996,7 +6996,7 @@ discobox skills sync BOX [flags]
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --skills | string |  | Read skills from DIR or URL[@REF][//PATH] |
-| --source | string | local | Stable identifier for this skills source |
+| --source | string | followed | Stable identifier for this skills source |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
 
 ## discobox start

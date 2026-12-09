@@ -98,7 +98,11 @@ func (a *App) newManagedSkillMutationCommand(operation api.SandboxSkillMutationO
 	} else {
 		cmd.Short = "Publish skills from a directory or Git repository"
 		cmd.Flags().StringVar(&directory, "skills", "", "Read skills from DIR or URL[@REF][//PATH]")
-		cmd.Flags().StringVar(&source, "source", "local", "Stable identifier for this skills source")
+		defaultSource := "local"
+		if operation == "follow" || operation == "sync" {
+			defaultSource = "followed"
+		}
+		cmd.Flags().StringVar(&source, "source", defaultSource, "Stable identifier for this skills source")
 		if err := cmd.MarkFlagRequired("skills"); err != nil {
 			panic(err)
 		}

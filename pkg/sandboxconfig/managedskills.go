@@ -107,6 +107,9 @@ func (m ManagedSkillSet) Mutate(change SkillMutation) (ManagedSkillSet, error) {
 		clear(next.Versions)
 		clear(next.Sources)
 	case "add":
+		if _, followed := m.Sources[change.Origin.SourceID]; followed {
+			return m, invalidSkillMutation("use sync to publish to a followed skills source")
+		}
 	case "rm":
 		if len(change.Skills) > 0 {
 			return m, invalidSkillMutation("removing a skill takes a name only")
@@ -127,6 +130,9 @@ func (m ManagedSkillSet) Mutate(change SkillMutation) (ManagedSkillSet, error) {
 		}
 		for name, version := range next.Versions {
 			if version.SourceID == change.Origin.SourceID {
+				if _, followed := m.Sources[change.Origin.SourceID]; !followed {
+					return m, invalidSkillMutation("the followed source identifier is already used by published skills")
+				}
 				delete(next.Skills, name)
 				delete(next.Versions, name)
 			}

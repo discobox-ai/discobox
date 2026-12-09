@@ -343,6 +343,10 @@ restoration, as described in [sandbox-agent](../../sandbox-agent/DESIGN.md#machi
 
 ## Managed skills
 
+Followed identifiers belong to their snapshots. Direct adds cannot use a
+followed identifier, and following cannot take over an identifier used by
+direct skills. Sync replaces the entries supplied by the followed identifier.
+
 A managed skills snapshot carries a control-plane revision and complete
 skill contents. It uses the create-time size and path validation. The
 control plane also keeps provenance by name and source associations.

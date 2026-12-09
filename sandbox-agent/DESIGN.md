@@ -1651,6 +1651,17 @@ keeps a transaction journal beside its database and uses it to recover
 interrupted moves before applying a revision. Status reports the applied
 skills revision and the names currently visible in the harness directories.
 
+An agent waiting for the pool’s current document omits its restored runtime
+revision from status until the pool delivers. That prompts redelivery even
+after an in-place restart, and a fresh boot still waits for the pool to
+include publications made while the sandbox was stopped.
+
+A reset with an already locked Git index retries before writing an in-flight
+record. The durable in-flight record marks admission. An uncertain outcome
+after admission requires a new explicit reset, protecting edits made since
+the earlier attempt. Git runs outside the desired-document lock, and status
+reads acknowledgments from the atomically replaced journal.
+
 A work-source reset is independent of initial materialization. The source
 converger fetches the published ref and verifies its exact commit before
 resetting the tracked index and tree as the checkout owner. It records an

@@ -4108,6 +4108,8 @@ packages bounded skill content with provenance, and discards the temporary
 checkout. `skills sync` and `push --skills-source … --skills …` use the
 box's revision before reading the source to prevent an older publication
 from overwriting a concurrent change.
+Following and syncing default to the source identifier `followed`; direct
+publications default to `local`.
 
 Explicit `push --source SLUG --reset` publishes a work commit into the
 source's pool origin and pins its object under a dedicated ref. It compares

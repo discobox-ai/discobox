@@ -81,15 +81,28 @@ func (s *Store) HostedSourceResets(ctx context.Context, poolID, sandboxID string
 }
 
 func (s *Store) ObserveSourceResets(ctx context.Context, projectID, poolID, sandboxID string, revisions map[string]int64) error {
+	if len(revisions) == 0 {
+		return nil
+	}
 	write, err := s.getWrite(ctx)
 	if err != nil {
 		return err
 	}
-	for slug, revision := range revisions {
+	owned := write.Model(&model.Sandbox{}).Select("id").
+		Where("id = ? AND project_id = ? AND pool_id = ?", sandboxID, projectID, poolID)
+	var rows []model.SandboxSourceReset
+	if err := write.Select("slug", "revision", "applied_revision").
+		Where("sandbox_id IN (?) AND applied_revision < revision", owned).Find(&rows).Error; err != nil {
+		return err
+	}
+	for _, row := range rows {
+		revision := revisions[row.Slug]
+		if revision <= row.AppliedRevision || revision > row.Revision {
+			continue
+		}
 		if err := write.Model(&model.SandboxSourceReset{}).
-			Where("sandbox_id = ? AND slug = ? AND applied_revision < ? AND revision >= ?", sandboxID, slug, revision, revision).
-			Where("sandbox_id IN (?)", write.Model(&model.Sandbox{}).Select("id").
-				Where("id = ? AND project_id = ? AND pool_id = ?", sandboxID, projectID, poolID)).
+			Where("sandbox_id = ? AND slug = ? AND applied_revision < ? AND revision >= ?", sandboxID, row.Slug, revision, revision).
+			Where("sandbox_id IN (?)", owned).
 			UpdateColumn("applied_revision", revision).Error; err != nil {
 			return err
 		}

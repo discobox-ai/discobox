@@ -109,6 +109,68 @@ func plainRuntimeConfig(revision int64, secret string) *sandboxconfig.RuntimeCon
 	}
 }
 
+func TestRestartedAgentRequestsRedeliveryBeforeTerminalStart(t *testing.T) {
+	key, sign := sandboxAgentTestSigner(t)
+	cfg := testConfig(t, key)
+	root := t.TempDir()
+	intakeConfig := intake.Config{
+		Layout: intake.Layout{
+			ConfigDir:          filepath.Join(root, "etc"),
+			ProxyDir:           filepath.Join(root, "etc", "proxy"),
+			SecretMetadataPath: filepath.Join(root, "run", "metadata.json"),
+			SecretsPath:        filepath.Join(root, "run", "secrets.json"),
+			StatePath:          filepath.Join(root, "var", "runtime-config.json"),
+			Paths:              sandboxpath.For(platform.Current()),
+		},
+		Owner: intake.Owner{ProjectID: cfg.Identity.ProjectID, SandboxID: cfg.Identity.SandboxID, PoolID: cfg.Identity.PoolID},
+	}
+	in, err := intake.Open(t.Context(), intakeConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.Apply(t.Context(), sandboxconfig.RuntimeConfig{Revision: 1}); err != nil {
+		t.Fatal(err)
+	}
+	cfg.RuntimeConfig, err = intake.Open(t.Context(), intakeConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.AwaitsRuntimeConfig = true
+	runtime, err := newRouterAndManager(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := func() map[string]json.RawMessage {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/projects/project-1/sandboxes/sandbox-1/status", nil)
+		req.Header.Set("Authorization", "Bearer "+sign("project-1", "sandbox-1", "worker-1", ScopeStatusRead))
+		res := httptest.NewRecorder()
+		runtime.router.ServeHTTP(res, req)
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(res.Body.Bytes(), &fields); res.Code != http.StatusOK || err != nil {
+			t.Fatalf("status = %d %s, decode error %v", res.Code, res.Body.String(), err)
+		}
+		return fields
+	}
+	if got := status()["runtimeConfigRevision"]; got != nil {
+		t.Fatalf("restored revision advertised before pool redelivery: %s", got)
+	}
+	pool := sign("project-1", "sandbox-1", "worker-1", ScopeRuntimeConfig)
+	if res := serveRuntimeConfig(t, runtime.router, http.MethodPut, pool, &sandboxconfig.RuntimeConfig{Revision: 1}); res.Code != http.StatusOK {
+		t.Fatalf("redelivery = %d %s", res.Code, res.Body.String())
+	}
+	if got := string(status()["runtimeConfigRevision"]); got != "1" {
+		t.Fatalf("revision after pool redelivery = %q, want 1", got)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	_, want := runtime.execs.Start(ctx, "missing")
+	_, got := runtime.terminals.Start(ctx, "missing")
+	if want == nil || got == nil || got.Error() != want.Error() {
+		t.Fatalf("terminal start = %v, want exec manager's %v after redelivery", got, want)
+	}
+}
+
 func TestRuntimeConfigIsDeliveredAppliedAndReported(t *testing.T) {
 	router, token := runtimeConfigRouter(t)
 	pool := token(ScopeRuntimeConfig)

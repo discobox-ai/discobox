@@ -1122,6 +1122,16 @@ func TestPublishedResetDiscardsTrackedChangesOnlyOnce(t *testing.T) {
 	}
 	doc := document(2, source)
 	doc.SourceResets = map[string]sandboxconfig.SourceReset{"primary": reset}
+	lock := filepath.Join(target, ".git", "index.lock")
+	if err := os.WriteFile(lock, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if state := h.pass(t, doc, "primary"); state.State != StateFailed {
+		t.Fatalf("reset with locked index: %+v", state)
+	}
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
 	if state := h.pass(t, doc, "primary"); state.State != StateMaterialized || state.Commit != second {
 		t.Fatalf("reset: %+v", state)
 	}

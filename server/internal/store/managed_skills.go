@@ -120,6 +120,16 @@ func (s *Store) ObserveSandboxSkills(ctx context.Context, projectID, poolID, san
 	if revision <= 0 {
 		return nil
 	}
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return err
+	}
+	var pending int64
+	if err := write.Model(&model.SandboxManagedSkills{}).
+		Where("sandbox_id = ? AND applied < ? AND desired_revision >= ?", sandboxID, revision, revision).
+		Count(&pending).Error; err != nil || pending == 0 {
+		return err
+	}
 	return s.Transaction(ctx, func(txStore *Store, tx *gorm.DB) error {
 		var sandbox model.Sandbox
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select(sandboxEventColumns).
