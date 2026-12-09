@@ -1983,7 +1983,10 @@ every ref in the cache (#2275):
   is no request's own: it runs to its end under its own bound, so a create
   cut at its deadline and its retry or repair meet one fetch, not one each
   that the next cut kills; the pulls that left keep the cache held until it
-  ends, and it logs its own end. A credentialed fetch ends with its pull.
+  ends, and it logs its own end. Only the fetch other pulls can join runs
+  on so: a credentialed one, or an anonymous pull's own beside a shared one,
+  ends with its pull. The sweep never queues for a cache a fetch runs in
+  (`lockForSweep`): see Sweep.
   A draining agent stops the fetches no request waits for (`DrainFetches`),
   and every fetch left once its requests are served (`StopFetches`), as a
   stopping one does; the sweep removes any scratch an earlier process left.
@@ -2105,6 +2108,13 @@ flowchart TD
 - **Sweep** (`gitcache.Store.SweepIfDue`, from `WatchSandboxVolumes`): due
   24h after the last one began, by a record in the store's root, so a pool
   agent that restarts often still sweeps and never sweeps at each start.
+  A cache in use is not queued for, which would hold back every pull of it
+  behind the sweep: one a fetch runs in is skipped at once, any other after
+  30s of trying (`lockForSweep`). A skipped cache is retried at each of the
+  watcher's ticks, and once it has been skipped for 6h the sweep waits for
+  it; the retentions below run late by at most that, plus the fetch it waits
+  on. The skipped record is in memory: across a restart a skipped cache
+  waits for the next interval's sweep.
   The cache's record of its remote (`refs/cache/heads`) is replaced by each
   member delivery that names the remote's branches, so a branch the remote
   dropped or replaced goes with it.

@@ -219,6 +219,9 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 		if errors.Is(err, http.ErrServerClosed) {
 			return nil
 		}
+		// A listener failed and the agent exits: its fetches are stopped
+		// first, as on any other way out.
+		stopFetches(ctx, logger, cfg)
 		return err
 	}
 }

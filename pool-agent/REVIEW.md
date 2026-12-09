@@ -210,7 +210,17 @@ reasons.
   credential brought must not be pinned for a pull that lent none, and its
   fetch is stopped when its pull leaves.
   A shared fetch outlives the pulls that wait on it; one that leaves keeps
-  its `Use` hold until the fetch ends, or the sweep prunes under it. Work
+  its `Use` hold until the fetch ends, or the sweep prunes under it. The
+  sweep takes the `use` write lock without queueing (`lockForSweep`): a
+  queued writer holds back every later reader of a `sync.RWMutex`, so a
+  sweep queued behind a fetch would stall every pull of the cache for the
+  fetch's whole bound. Its one queued `Lock` is for a cache it has skipped
+  for `sweepSkipLimit`, so that a cache is still swept within a stated
+  bound; that stall is accepted there, and nowhere else. The skipped record
+  is in memory: a restart drops it, and the cache waits for the next daily
+  sweep, which is accepted because a restart also ends the fetches that
+  held it.
+  Only the fetch registered as the cache's flight may outlive its pull. Work
   that outlives its request is the process's to stop: anything new that
   does must be stopped by the agent's drain, as `StopFetches` is, never left
   for the exit to kill. A test that cuts a pull waits for its fetch as the

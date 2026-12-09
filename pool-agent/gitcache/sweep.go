@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
@@ -35,7 +38,9 @@ type SweepOptions struct {
 const sweptFile = ".swept"
 
 // SweepIfDue runs Sweep when none has begun within interval, and records
-// that one has. A store with no record — a new pool's, or one from before
+// that one has. Between sweeps it sweeps again only the caches the last one
+// skipped because they were in use, so a busy cache's sweep is late by the
+// caller's tick, not by an interval. A store with no record — a new pool's, or one from before
 // the record was kept — has it started now, so its first sweep is an interval
 // away rather than at every start.
 func (s *Store) SweepIfDue(ctx context.Context, interval time.Duration, held Held, opts SweepOptions, now time.Time, logger *slog.Logger) {
@@ -55,6 +60,12 @@ func (s *Store) SweepIfDue(ctx context.Context, interval time.Duration, held Hel
 		logger.Warn("read the git cache sweep record", "error", err)
 		return
 	case now.Sub(info.ModTime()) < interval:
+		s.mu.Lock()
+		skipped := slices.Collect(maps.Keys(s.skipped))
+		s.mu.Unlock()
+		if len(skipped) > 0 {
+			s.sweepCaches(ctx, held, skipped, opts, now, logger)
+		}
 		return
 	}
 	if err := os.Chtimes(stamp, now, now); err != nil {
@@ -80,6 +91,18 @@ func (s *Store) Sweep(ctx context.Context, held Held, opts SweepOptions, now tim
 		}
 		return
 	}
+	var paths []string
+	for _, entry := range entries {
+		if !entry.IsDir() || !strings.HasSuffix(entry.Name(), ".git") {
+			continue
+		}
+		paths = append(paths, filepath.Join(s.root, entry.Name()))
+	}
+	s.sweepCaches(ctx, held, paths, opts, now, logger)
+}
+
+// sweepCaches sweeps the caches at paths, and records which it skipped.
+func (s *Store) sweepCaches(ctx context.Context, held Held, paths []string, opts SweepOptions, now time.Time, logger *slog.Logger) {
 	ids, err := held(ctx)
 	if err != nil {
 		// Without the control plane's answer nothing is known to be gone, so
@@ -93,24 +116,45 @@ func (s *Store) Sweep(ctx context.Context, held Held, opts SweepOptions, now tim
 	for _, sandboxID := range ids {
 		heldSet[strings.TrimSpace(sandboxID)] = struct{}{}
 	}
-	for _, entry := range entries {
+	for _, path := range paths {
 		if ctx.Err() != nil {
 			return
 		}
-		if !entry.IsDir() || !strings.HasSuffix(entry.Name(), ".git") {
-			continue
+		s.mu.Lock()
+		since, wasSkipped := s.skipped[path]
+		s.mu.Unlock()
+		// A cache left for sweepSkipLimit is waited for, as any sweep once
+		// was: one that is never idle is still collected.
+		wait := wasSkipped && now.Sub(since) >= sweepSkipLimit
+		swept := true
+		if _, err := os.Stat(filepath.Join(path, keyFile)); err == nil {
+			swept = s.sweepCache(ctx, path, heldSet, heldKnown, wait, opts, now, logger)
 		}
-		path := filepath.Join(s.root, entry.Name())
-		if _, err := os.Stat(filepath.Join(path, keyFile)); err != nil {
-			continue
+		s.mu.Lock()
+		switch {
+		case swept:
+			delete(s.skipped, path)
+		case !wasSkipped:
+			if s.skipped == nil {
+				s.skipped = map[string]time.Time{}
+			}
+			s.skipped[path] = now
 		}
-		s.sweepCache(ctx, path, heldSet, heldKnown, opts, now, logger)
+		s.mu.Unlock()
 	}
 }
 
-func (s *Store) sweepCache(ctx context.Context, path string, held map[string]struct{}, heldKnown bool, opts SweepOptions, now time.Time, logger *slog.Logger) {
+// sweepCache sweeps one cache. It reports false only when it skipped the
+// cache because it was in use.
+func (s *Store) sweepCache(ctx context.Context, path string, held map[string]struct{}, heldKnown, wait bool, opts SweepOptions, now time.Time, logger *slog.Logger) (swept bool) {
 	lock := &s.lock(path).use
-	lock.Lock()
+	if wait {
+		lock.Lock()
+	} else if !s.lockForSweep(ctx, path, lock) {
+		logger.Info("skip sweeping a git cache in use; it is retried on the next tick", "cache", path)
+		return false
+	}
+	swept = true
 	defer lock.Unlock()
 
 	removeScratch(ctx, path, logger)
@@ -183,6 +227,7 @@ func (s *Store) sweepCache(ctx context.Context, path string, held map[string]str
 	if _, err := git(ctx, path, nil, nil, "gc", "--quiet", "--prune=now"); err != nil {
 		logger.Warn("collect git cache", "cache", path, "error", err)
 	}
+	return swept
 }
 
 // expired reports whether a cache with no namespace has outlived its use. A
@@ -269,3 +314,50 @@ func removeScratch(ctx context.Context, path string, logger *slog.Logger) {
 		logger.Info("removed git cache pull scratch an earlier process left", "cache", path, "refs", strings.Count(deletes.String(), "\n"), "dirs", len(dirs))
 	}
 }
+
+// lockForSweep takes the cache's exclusive hold without queueing for it. A
+// writer queued on a sync.RWMutex holds back every reader that comes after
+// it, so a sweep waiting behind a long hold (a fetch a pull gave up on holds
+// the cache until it ends, up to sharedFetchTimeout; fetchFlight) would stall
+// every pull, clone and push of the cache behind it, the retry the fetch
+// exists for among them. It tries for the hold instead: it gives up at once
+// while a fetch runs in the cache, and after sweepLockWait otherwise, and the
+// cache is retried on the caller's next tick (SweepIfDue).
+func (s *Store) lockForSweep(ctx context.Context, path string, lock *sync.RWMutex) bool {
+	deadline := time.Now().Add(sweepLockWait)
+	for {
+		if lock.TryLock() {
+			return true
+		}
+		if s.fetching(path) || time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(sweepLockPoll):
+		}
+	}
+}
+
+// fetching reports whether a fetch is running in the cache at path.
+func (s *Store) fetching(path string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for flight := range s.fetches {
+		if flight.path == path {
+			return true
+		}
+	}
+	return false
+}
+
+// sweepLockWait is how long a sweep tries for a busy cache before leaving it
+// to be retried, and sweepLockPoll how often it tries: short, as the tree
+// reaper's pass waits on it. sweepSkipLimit is how long a cache is left so
+// before a sweep waits for it.
+const (
+	sweepLockWait  = 30 * time.Second
+	sweepLockPoll  = 200 * time.Millisecond
+	sweepSkipLimit = 6 * time.Hour
+)

@@ -88,6 +88,10 @@ type Store struct {
 	fetches  map[*fetchFlight]struct{}
 	draining bool
 	stopped  bool
+	// skipped are the caches a sweep left because they were in use
+	// (lockForSweep), each with when it was first left, which SweepIfDue
+	// retries until each is swept: guarded by mu.
+	skipped map[string]time.Time
 }
 
 // cacheLocks are what one cache is held by, in process: only one pool agent
