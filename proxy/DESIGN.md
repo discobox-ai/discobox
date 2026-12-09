@@ -499,7 +499,11 @@ flowchart LR
 - **Start and stop.** The extractor passes over the records and trees every
   proxy on the database shares, so it starts behind `RecordingConfig.SweepGate`
   with the sweeper (`StartUsage`), and stops at `Drain` (`StopUsage`).
-  Its first pass reads every row still pending.
+  It starts once the handover's purges have been run again
+  (`finishHandover`), so its first pass, which reads every row still
+  pending, finds none of a client they removed. A re-run that fails does not
+  hold it back: what it counts of that client meanwhile goes with the usage
+  tables when the purge is tried again on a later sweep pass.
 
 ## Draining
 
