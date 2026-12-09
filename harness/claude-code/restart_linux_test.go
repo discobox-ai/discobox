@@ -175,35 +175,25 @@ func TestRestartHookReportsTheSession(t *testing.T) {
 	}
 }
 
-// A session claude started on the box's prompt reports the prompt after its
-// id, whole, so a terminal stopped before it was saved still sends it; a
-// session begun by `/clear` or resumed does not. A report that cannot carry
-// the prompt, too long for the terminal or with a control character the
-// protocol refuses, is not made.
-func TestRestartHookReportsThePromptItStartedOn(t *testing.T) {
+// The session claude started on the box's prompt is reported with
+// `--startup`, so a terminal stopped before the prompt was saved sends it from
+// the prompt file; a session begun by `/clear` or resumed is not, and no
+// report carries the prompt itself.
+func TestRestartHookMarksTheStartupSession(t *testing.T) {
 	const token = "dummy-token-replace-me" //nolint:gosec // G101: the spec's test token.
-	prompt := "fix the tests: all of them --now  "
 	for _, tc := range []struct {
-		name, source, prompt string
-		want                 []string
+		name, source, startup string
+		want                  []string
 	}{
-		{"startup", "startup", prompt, []string{"discobox-harness-run", "--resume-session", sessionID, prompt}},
+		{"startup", "startup", "1", []string{"discobox-harness-run", "--resume-session", sessionID, "--startup"}},
 		{"startup with no prompt", "startup", "", []string{"discobox-harness-run", "--resume-session", sessionID}},
-		{"clear", "clear", prompt, []string{"discobox-harness-run", "--resume-session", sessionID}},
-		{"resume", "resume", prompt, []string{"discobox-harness-run", "--resume-session", sessionID}},
-		{"too long", "startup", strings.Repeat("x", programresume.MaxSequence), nil},
-		{"a newline", "startup", "fix the tests\nall of them", nil},
+		{"clear", "clear", "1", []string{"discobox-harness-run", "--resume-session", sessionID}},
+		{"resume", "resume", "1", []string{"discobox-harness-run", "--resume-session", sessionID}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("DISCOBOX_CLAUDE_CODE_PROMPT", tc.prompt)
+			t.Setenv("DISCOBOX_CLAUDE_CODE_STARTUP", tc.startup)
 			input := fmt.Sprintf(`{"session_id":%q,"source":%q}`, sessionID, tc.source)
 			got := reports(t, runHook(t, underClaudesShell, input, token).out, token)
-			if tc.want == nil {
-				if len(got) != 0 {
-					t.Fatalf("reported %+v, want nothing", got)
-				}
-				return
-			}
 			if len(got) != 1 || !slices.Equal(got[0].Argv, tc.want) {
 				t.Fatalf("reported %+v, want argv %q", got, tc.want)
 			}
@@ -260,22 +250,43 @@ func TestRestartHookReportsOnlyTheLaunchersSession(t *testing.T) {
 // file mode means nothing on Windows.
 func TestLaunchKeepsTheTokenFromClaude(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
-	t.Setenv("TMPDIR", t.TempDir())
-	t.Setenv(programresume.TokenEnv, "dummy-token-replace-me")
-	stub := `printf '%s\n' "${` + programresume.TokenEnv + `-unset}" "$DISCOBOX_CLAUDE_CODE_RESUME_TOKEN_FILE"`
-	out, status := launchertest.Run(t, "claude", map[string]string{"claude": stub}, nil, "")
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if status != 0 || len(lines) != 2 || lines[0] != "unset" {
-		t.Fatalf("claude saw %q (status %d), want no token and the token's file", out, status)
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	t.Setenv("DISCOBOX_TERMINAL_ID", "ex_terminal")
+	stub := `printf '%s\n' "${` + programresume.TokenEnv + `-unset}" "${DISCOBOX_CLAUDE_CODE_RESUME_TOKEN_FILE-unset}"`
+	launch := func(token string) []string {
+		t.Helper()
+		t.Setenv(programresume.TokenEnv, token)
+		out, status := launchertest.Run(t, "claude", map[string]string{"claude": stub}, nil, "")
+		lines := strings.Split(strings.TrimSpace(out), "\n")
+		if status != 0 || len(lines) != 2 || lines[0] != "unset" {
+			t.Fatalf("claude saw %q (status %d), want no token and the token's file", out, status)
+		}
+		return lines
 	}
-	info, err := os.Stat(lines[1])
-	if err != nil {
-		t.Fatalf("token file: %v", err)
+	first := launch("dummy-token-replace-me")
+	// A relaunch of the terminal replaces its file rather than adding one.
+	second := launch("another-dummy-token-of-the-next-run")
+	want := filepath.Join(state, "discobox", "claude-code-resume", "ex_terminal")
+	if first[1] != want || second[1] != want {
+		t.Fatalf("token files %q and %q, want both %q", first[1], second[1], want)
 	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("token file mode = %v, want 0600", info.Mode().Perm())
+	entries, err := os.ReadDir(filepath.Dir(want))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("token directory holds %v (%v), want the terminal's one file", entries, err)
 	}
-	if token, _ := os.ReadFile(lines[1]); string(token) != "dummy-token-replace-me" {
-		t.Fatalf("token file holds %q, want the terminal's token", token)
+	for path, mode := range map[string]os.FileMode{want: 0o600, filepath.Dir(want): 0o700} {
+		info, err := os.Stat(path)
+		if err != nil || info.Mode().Perm() != mode {
+			t.Fatalf("%s: %v, %v; want mode %v", path, info, err, mode)
+		}
+	}
+	if token, _ := os.ReadFile(want); string(token) != "another-dummy-token-of-the-next-run" {
+		t.Fatalf("token file holds %q, want the newest run's token", token)
+	}
+	// With no token a file a terminal above named is not passed on.
+	t.Setenv("DISCOBOX_CLAUDE_CODE_RESUME_TOKEN_FILE", want)
+	if got := launch(""); got[1] != "unset" {
+		t.Fatalf("with no token claude was handed %q, want no token file", got[1])
 	}
 }

@@ -71,17 +71,19 @@ the hook reports only when that is its parent or its parent's parent
 hook's parent). A `claude -p` that claude's tools run inherits the variable,
 but its hooks are one shell further down.
 
-A session claude started on the box's prompt reports that prompt after its id:
-the launcher exports it to the hook (`DISCOBOX_CLAUDE_CODE_PROMPT`), and only
-a `startup` session carries it, not one begun by `/clear` or resumed. The
-launcher's `--resume-session <id> [<prompt>]` resumes that session when its
-conversation file exists, and otherwise starts fresh with the prompt it
-carries: a session nobody sent a message has no file, `claude --resume` fails
-on it, and its prompt was never sent. It never continues the directory's
-newest conversation, which may be another terminal's. A prompt the protocol
-cannot carry (a control character, a newline included, or a report over the
-terminal's 4096 bytes) is not reported; the terminal falls back to
-`--resume`, and the session claude resumes reports itself.
+The session claude started on the box's prompt is reported with `--startup`:
+the launcher tells the hook (`DISCOBOX_CLAUDE_CODE_STARTUP`), and only a
+`startup` session carries it, not one begun by `/clear` or resumed. The
+launcher's `--resume-session <id> [--startup]` resumes that session when its
+conversation file exists, and otherwise starts fresh: with the box's prompt
+from `DISCOBOX_PROMPT_FILE` for a `--startup` session, whose prompt was never
+sent, and with none for another. A session nobody sent a message has no
+file, and `claude --resume` fails on it. It never continues the directory's
+newest conversation, which may be another terminal's. The prompt is never in
+the report, so any prompt is carried and none is shown as the restart
+command. The token file is one per terminal, under
+`$XDG_STATE_HOME/discobox/claude-code-resume` (mode 0700), replaced at each
+launch.
 Reporting at session start, rather than on the first prompt, is what keeps
 the terminal's record current through `/clear` and a resume. The reported argv is the
 launcher, so a resume still prepares memory and capture state.

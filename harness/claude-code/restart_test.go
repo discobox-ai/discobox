@@ -23,11 +23,14 @@ func TestLaunchResumeSessionResumesThatSession(t *testing.T) {
 }
 
 // A session nobody sent a message has no conversation, and `claude --resume`
-// fails on it, so the launcher starts fresh, with the prompt the report
-// carries when it carries one: that prompt was never sent. It never continues
-// the directory's newest conversation, which may be another terminal's. A
-// session id that is not one is never looked up as a path.
+// fails on it, so the launcher starts fresh. The session claude started on
+// the box's prompt is reported with `--startup`, and its fresh start sends the
+// prompt from the prompt file, which was never sent, whatever its length or
+// lines; any other starts with none. It never continues the directory's newest
+// conversation, which may be another terminal's. A session id that is not one
+// is never looked up as a path.
 func TestLaunchResumeSessionWithoutItsConversationStartsFresh(t *testing.T) {
+	multiline := "fix the tests:\n\n- all of them\n- now"
 	for _, tc := range []struct {
 		name         string
 		conversation bool
@@ -36,8 +39,8 @@ func TestLaunchResumeSessionWithoutItsConversationStartsFresh(t *testing.T) {
 	}{
 		{"another conversation is not continued", true, []string{"99999999-0000-0000-0000-000000000000"}, nil},
 		{"no conversation starts fresh", false, []string{sessionID}, nil},
-		{"the prompt it carries is sent", false, []string{sessionID, "fix the tests"}, []string{"--", "fix the tests"}},
-		{"a saved session does not send it again", true, []string{sessionID, "fix the tests"}, []string{"--resume", sessionID}},
+		{"the startup session sends the box's prompt", false, []string{sessionID, "--startup"}, []string{"--", multiline}},
+		{"a saved session does not send it again", true, []string{sessionID, "--startup"}, []string{"--resume", sessionID}},
 		{"a path is no session", true, []string{"../" + sessionID}, nil},
 		{"no id is no session", false, []string{""}, nil},
 	} {
@@ -47,18 +50,23 @@ func TestLaunchResumeSessionWithoutItsConversationStartsFresh(t *testing.T) {
 			} else {
 				t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 			}
-			got := launchertest.RunLauncher(t, "claude", nil, "", append([]string{"--resume-session"}, tc.args...)...)
-			if !slices.Equal(got, tc.want) {
-				t.Fatalf("claude argv = %#v, want %#v", got, tc.want)
+			stub := `[ "$#" -eq 0 ] || printf '%s\0' "$@"`
+			out, status := launchertest.Run(t, "claude", map[string]string{"claude": stub}, nil, multiline, append([]string{"--resume-session"}, tc.args...)...)
+			var got []string
+			if out != "" {
+				got = strings.Split(strings.TrimSuffix(out, "\x00"), "\x00")
+			}
+			if status != 0 || !slices.Equal(got, tc.want) {
+				t.Fatalf("claude argv = %#v (status %d), want %#v", got, status, tc.want)
 			}
 		})
 	}
 }
 
-// The launcher hands the hook the prompt it starts claude on, and no prompt
-// to a claude it resumes, whose session already has it.
-func TestLaunchHandsTheHookItsPrompt(t *testing.T) {
-	stub := `printf '%s\n' "${DISCOBOX_CLAUDE_CODE_PROMPT-unset}"`
+// The launcher tells the hook when the session claude starts is on the box's
+// prompt, and not for a claude it resumes, whose session already has it.
+func TestLaunchTellsTheHookOfTheStartupSession(t *testing.T) {
+	stub := `printf '%s\n' "${DISCOBOX_CLAUDE_CODE_STARTUP-unset}"`
 	for _, tc := range []struct {
 		name         string
 		conversation bool
@@ -66,9 +74,11 @@ func TestLaunchHandsTheHookItsPrompt(t *testing.T) {
 		args         []string
 		want         string
 	}{
-		{"a first start", false, "fix the tests", nil, "fix the tests"},
-		{"a fresh start from a report", false, "", []string{"--resume-session", sessionID, "fix the tests"}, "fix the tests"},
-		{"a resumed session", true, "", []string{"--resume-session", sessionID, "fix the tests"}, "unset"},
+		{"a first start", false, "fix the tests", nil, "1"},
+		{"a first start with no prompt", false, "", nil, "unset"},
+		{"a fresh start from a startup report", false, "fix the tests", []string{"--resume-session", sessionID, "--startup"}, "1"},
+		{"a fresh start from another report", false, "fix the tests", []string{"--resume-session", sessionID}, "unset"},
+		{"a resumed session", true, "fix the tests", []string{"--resume-session", sessionID, "--startup"}, "unset"},
 		{"a continued one", true, "fix the tests", []string{"--resume"}, "unset"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -77,10 +87,10 @@ func TestLaunchHandsTheHookItsPrompt(t *testing.T) {
 			} else {
 				t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 			}
-			t.Setenv("DISCOBOX_CLAUDE_CODE_PROMPT", "inherited")
+			t.Setenv("DISCOBOX_CLAUDE_CODE_STARTUP", "inherited")
 			out, status := launchertest.Run(t, "claude", map[string]string{"claude": stub}, nil, tc.prompt, tc.args...)
 			if got := strings.TrimSuffix(out, "\n"); status != 0 || got != tc.want {
-				t.Fatalf("claude saw prompt %q (status %d), want %q", got, status, tc.want)
+				t.Fatalf("claude saw %q (status %d), want %q", got, status, tc.want)
 			}
 		})
 	}

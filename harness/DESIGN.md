@@ -251,7 +251,7 @@ coding harnesses; shell carries no capture implementation.
   layers add feature directories side by side and delete nothing.
 - **The harness command is a convention.** The image installs its agent as
   `/usr/local/bin/discobox-harness-run` (`harness.RunCommand`) and the runtime
-  types `discobox-harness-run [--resume], with nothing after it`, except that a terminal
+  types `discobox-harness-run [--resume]`, with nothing after it, except that a terminal
   started again resumes, in place of `--resume`, the argv its program
   reported over OSC 7577, the Program Resume Protocol, under the harness it
   still runs

@@ -62,24 +62,27 @@ process.exit(found ? 0 : 1);
 ' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" "${1-}"
 }
 
-# `--resume-session <id> [<prompt>]` is the argv this harness reports over
+# `--resume-session <id> [--startup]` is the argv this harness reports over
 # OSC 7577 as what resumes it (ADR 26-12-04-219; claude-code-restart, the
 # SessionStart hook, reports it as each session starts), which the terminal
-# runs in place of `--resume` when it is started again. It resumes
-# that session when it has a conversation. One with none yet (claude stopped
+# runs in place of `--resume` when it is started again. It resumes that
+# session when it has a conversation. One with none yet (claude stopped
 # before a message was saved) makes `claude --resume` fail, so it then starts
-# fresh, with the prompt the report carries: a session claude started with
-# the box's prompt reports that prompt, which it has not been sent while there
-# is no conversation. It never continues the directory's newest conversation
-# instead, which may be another terminal's.
+# fresh. `--startup` marks the session claude started on the box's prompt,
+# which was never sent while there is no conversation: that fresh start takes
+# the prompt from DISCOBOX_PROMPT_FILE, as a first launch does. A session
+# begun by `/clear` or resumed starts fresh with no prompt. It never continues
+# the directory's newest conversation instead, which may be another
+# terminal's.
 resume=
+startup=
 launch=${1-}
 session=${2-}
-reportedPrompt=${3-}
-prompt=
+if [ "$launch" = "--resume-session" ] && [ "${3-}" = "--startup" ]; then
+	startup=1
+fi
 set --
 if [ "$launch" = "--resume-session" ]; then
-	prompt=$reportedPrompt
 	if [ -n "$session" ] && has_conversation "$session"; then
 		resume=1
 		set -- --resume "$session"
@@ -90,17 +93,16 @@ elif [ "$launch" = "--resume" ]; then
 		set -- --continue
 	fi
 fi
-unset DISCOBOX_CLAUDE_CODE_PROMPT
-if [ -z "$resume" ]; then
-	# A reported resume carries its own prompt. Ordinary launches read the
-	# agent's prompt file; the shell passes only the launch flag.
-	if [ "$launch" != "--resume-session" ] && [ -n "${DISCOBOX_PROMPT_FILE-}" ]; then
-		prompt=$(discobox-harness-prompt --message)
-	fi
+# DISCOBOX_CLAUDE_CODE_STARTUP tells the SessionStart hook that the session
+# claude starts now is on the box's prompt, so it reports `--startup`.
+unset DISCOBOX_CLAUDE_CODE_STARTUP
+if [ -z "$resume" ] && { [ "$launch" != "--resume-session" ] || [ -n "$startup" ]; } &&
+	[ -n "${DISCOBOX_PROMPT_FILE-}" ]; then
+	prompt=$(discobox-harness-prompt --message)
 	if [ -n "$prompt" ]; then
 		set -- -- "$prompt"
-		DISCOBOX_CLAUDE_CODE_PROMPT=$prompt
-		export DISCOBOX_CLAUDE_CODE_PROMPT
+		DISCOBOX_CLAUDE_CODE_STARTUP=1
+		export DISCOBOX_CLAUDE_CODE_STARTUP
 	fi
 fi
 
@@ -155,11 +157,19 @@ export DISCOBOX_CLAUDE_CODE_PID
 # The terminal's OSC 7577 token goes to the hook in a file only this user can
 # read, not in claude's environment, where every command claude runs, and so
 # everything those print into the conversation, would carry it. The protocol
-# asks a program to keep the token from the programs it starts.
-if [ -n "${OSC7577_TOKEN-}" ] &&
-	DISCOBOX_CLAUDE_CODE_RESUME_TOKEN_FILE=$(mktemp "${TMPDIR:-/tmp}/discobox-claude-code-resume.XXXXXXXX") &&
-	printf '%s' "$OSC7577_TOKEN" >"$DISCOBOX_CLAUDE_CODE_RESUME_TOKEN_FILE"; then
-	export DISCOBOX_CLAUDE_CODE_RESUME_TOKEN_FILE
+# asks a program to keep the token from the programs it starts. One file per
+# terminal, in a directory of the user's alone, replaced at each launch, so
+# launches leave nothing behind; with no token there is no file to name, and
+# one a terminal above this one named is not passed on.
+unset DISCOBOX_CLAUDE_CODE_RESUME_TOKEN_FILE
+if [ -n "${OSC7577_TOKEN-}" ]; then
+	tokens="${XDG_STATE_HOME:-$HOME/.local/state}/discobox/claude-code-resume"
+	token_file="$tokens/${DISCOBOX_TERMINAL_ID:-terminal}"
+	if mkdir -p "$tokens" && chmod 0700 "$tokens" &&
+		(umask 077 && printf '%s' "$OSC7577_TOKEN" >"$token_file.$$" && mv -f "$token_file.$$" "$token_file"); then
+		DISCOBOX_CLAUDE_CODE_RESUME_TOKEN_FILE=$token_file
+		export DISCOBOX_CLAUDE_CODE_RESUME_TOKEN_FILE
+	fi
 fi
 unset OSC7577_TOKEN
 exec claude "$@"

@@ -64,9 +64,11 @@ These apply to every harness; a harness's own pitfalls are in its
 - Discobox reports a session over OSC 7577, the Program Resume Protocol, for
   Claude Code alone, from its `SessionStart` hook; any other harness's CLI
   emits the protocol itself or is not resumed by session. A report replaces
-  `--resume '<prompt>'`, so the argv it names must carry the prompt a session
-  started on and send it when the session has nothing saved, never continue
-  another session in its place (ADR 26-12-04-219;
+  `--resume`, so the argv it names must mark the session started on the
+  box's prompt and send that prompt, from `DISCOBOX_PROMPT_FILE`, when the
+  session has nothing saved, never continue another session in its place,
+  and never carry the prompt itself, which a multi-line or long prompt
+  cannot be (ADR 26-12-04-219;
   `claude-code/restart.sh`), and the hook signs it with the token from the
   launcher's file, never from claude's environment.
 - A hook that writes to the terminal does not write to `/dev/tty`: a vendor

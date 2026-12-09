@@ -777,7 +777,7 @@ absent.
   the session list holds one entry per terminal identity.
 - A revived terminal whose program reported a resume record over OSC 7577,
   the Program Resume Protocol, resumes that program in place of the harness's
-  relaunch command and the prompt ([ADR 26-12-04-219](../docs/adr/26-12-04-219-a-program-registers-its-restart-command-over-osc-7577.md)),
+  relaunch command, the prompt file still in its environment ([ADR 26-12-04-219](../docs/adr/26-12-04-219-a-program-registers-its-restart-command-over-osc-7577.md)),
   when it was reported under the harness the sandbox runs now: each run
   carries a restart scope (`execs.CreateRequest.RestartScope`, opaque to
   `execs`, the harness id to the terminal layer, in the runtime file for the

@@ -1,8 +1,8 @@
 # 26-12-04-219 — A program registers its restart command over OSC 7577
 
 - **Status**: Accepted with #2080 (narrows [0086](0086-a-harness-image-extends-the-base-and-its-manifest-is-override-only.md)
-  §4, a relaunch carrying the prompt, to a terminal whose program has
-  reported no resume record; keeps [0038](0038-terminal-identity-is-the-exec-id-terminals-revive-in-place.md)
+  §4, a relaunch typing the harness's `--resume`, to a terminal whose
+  program has reported no resume record; keeps [0038](0038-terminal-identity-is-the-exec-id-terminals-revive-in-place.md)
   as it stands)
 - **Date**: 2026-12-04
 - **Issue**: [#2077](https://github.com/discobox-ai/discobox/issues/2077)
@@ -14,15 +14,18 @@
   [26-10-16-424](26-10-16-424-a-terminals-status-is-what-its-program-reports-over-osc-7501.md)
   (a program reports its status over OSC 7501, kept by the shim);
   [26-10-24-650](26-10-24-650-a-stopped-sandbox-can-change-its-harness.md)
-  (a stopped sandbox can change its harness)
+  (a stopped sandbox can change its harness);
+  [26-12-01-209](26-12-01-209-a-harness-reads-its-prompt-from-a-file-the-agent-writes.md)
+  (a harness reads its prompt from a file the agent writes)
 
 ## Context
 
 When a terminal is started again, after it or its box stopped, the sandbox
 agent relaunches it in place (ADR 0038). What it types into the fresh login
-shell is the harness's relaunch command, `discobox-harness-run --resume`
-followed by the box's first prompt (`terminal/service.go`
-`reviveStartupCommand`, ADR 0086 §§3–4). Each harness's launcher turns
+shell is the harness's relaunch command, `discobox-harness-run --resume`,
+with the box's prompt in the file `DISCOBOX_PROMPT_FILE` names
+(`terminal/service.go` `reviveStartupCommand`, ADR 0086 §§3–4, ADR
+26-12-01-209). Each harness's launcher turns
 `--resume` into its own guess. Claude Code's continues the directory's newest
 conversation when one exists (`harness/claude-code/launch.sh`), which is not
 necessarily the one this terminal was running. Nothing lets the program in the
@@ -115,8 +118,10 @@ trail says what was reported, what removed it, and when.
 ### 3. A record wins over `--resume`, once
 
 When `terminal.Service.Revive` relaunches a terminal with a record, it resumes
-the record in place of the harness's relaunch command, with no prompt. With
-none it types `discobox-harness-run --resume '<prompt>'`, as before.
+the record in place of the harness's relaunch command. With none it types
+`discobox-harness-run --resume`, as before, the box's prompt in the file
+`DISCOBOX_PROMPT_FILE` names (ADR 26-12-01-209). That file is in a resumed
+program's environment too, for a program whose record says to send it.
 
 - **No shell text.** The revive types `discobox-resume`, a sandbox agent
   personality, with the record in `DISCOBOX_RESUME`. It chdirs to the
@@ -188,15 +193,16 @@ it, as Rex does:
   hook, as the user, could not open its own claude's terminal. A terminal
   that cannot be given away (no `CAP_CHOWN`, an unmapped uid) is kept and
   logged, and its program started all the same: only the report is lost.
-- A session claude started on the box's prompt reports the prompt after its
-  id, `--resume-session <id> <prompt>`; one begun by `/clear` or resumed
-  reports none. The launcher's `--resume-session` resumes that session with
-  `claude --resume <id>` when its transcript exists, and otherwise starts
-  fresh with the prompt the report carries, which was never sent. It never
-  continues the directory's newest conversation, which may be another
-  terminal's. A prompt the protocol cannot carry (a control character, or a
-  report over the terminal's 4096 bytes) is not reported, and the terminal
-  falls back to `--resume '<prompt>'`.
+- The session claude started on the box's prompt is reported with a marker,
+  `--resume-session <id> --startup`; one begun by `/clear` or resumed is
+  reported without it. The launcher's `--resume-session` resumes that
+  session with `claude --resume <id>` when its transcript exists, and
+  otherwise starts fresh: with the box's prompt from `DISCOBOX_PROMPT_FILE`
+  when the report says `--startup`, since that prompt was never sent, and
+  with none otherwise. It never continues the directory's newest
+  conversation, which may be another terminal's. The prompt itself is never
+  in the report, so a prompt of any length or lines is carried, and it is
+  not shown as the terminal's restart command or logged with it.
 - The reported argv is the launcher, not `claude`, so a resume still prepares
   source-scoped memory and the capture state as every launch does.
 - The hook reports only for the claude the launcher started. The launcher
@@ -226,10 +232,10 @@ no hook for it.
   already does everything a box needs.
 - **Reporting on Claude Code's first prompt (`UserPromptSubmit`)** rather
   than at session start, so a terminal stopped before its first prompt still
-  restarted with `--resume '<prompt>'`. Rex's hook reports at session start,
+  restarted with `--resume` and its prompt. Rex's hook reports at session start,
   and the record would lag `/clear` and resumes by a prompt. A terminal
   stopped before the box's first prompt is saved still sends it: the
-  session reports the prompt it started on (§6).
+  session's report marks it as the one started on the prompt (§6).
 - **Typing the argv into the shell, quoted.** The spec forbids building shell
   text from any part of an element, and a shell function or alias named
   like the program would run in its place.
@@ -252,6 +258,13 @@ no hook for it.
   terminal stopped before its first prompt was saved would lose the prompt,
   and `--continue` resumes the directory's newest conversation, which may be
   another terminal's: the failure this ADR exists to fix.
+- **The prompt itself in the report**, after the session id. The protocol
+  takes no control character in an argv element and the terminal no
+  sequence over 4096 bytes, so a multi-line or long prompt could not be
+  reported at all, and its terminal fell back to `--continue`, the
+  directory's newest conversation. It also showed the prompt as the
+  terminal's restart command. The agent already gives every revive the
+  prompt file.
 - **Leaving the token in claude's environment for the hook.** Every command
   claude runs would inherit it, and anything that prints the environment
   would put it in the conversation.
