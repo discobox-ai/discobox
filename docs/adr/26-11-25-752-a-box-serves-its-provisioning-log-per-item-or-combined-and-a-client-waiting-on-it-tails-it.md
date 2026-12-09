@@ -6,7 +6,8 @@
 - **Date**: 2026-11-25
   Accepted by the owner by merging #1854, 2026-11-29;
   amended in implementation, before anything shipped against it, 2026-12-03
-  (§3's older log's name, §4's status signal)
+  (§3's older log's name, §4's status signal) and 2026-12-09 (§5's
+  redaction of a token as a URL's user name and of fragment parameters)
 - **Issue**: [#1789](https://github.com/discobox-ai/discobox/issues/1789)
 - **Relates to**: [26-11-24-336](26-11-24-336-a-provisioning-step-reports-its-progress-and-the-agent-counts-what-the-box-receives.md)
   (Proposed), a running step's `progress` and the CLI's wait line, which §7
@@ -185,7 +186,10 @@ redacting what looks like a credential in a URL (owner, on #1789):
   their common spellings, such as `access_token` and `X-Amz-Signature`), and
   the password of a URL's user info, are replaced with `REDACTED`. The log
   on the box's disk keeps them, as it does today, for whoever already has a
-  shell there.
+  shell there. (Amended: so are a user name given with no password and 16
+  characters or longer, a token in a password's place such as
+  `https://ghp_…@github.com`, and the same parameters in a URL's fragment,
+  where an OAuth redirect carries `#access_token=…`.)
 - **It is best effort, and says so.** A token in a header a program prints,
   or in a parameter named something else, passes through. The redaction
   narrows what the widened read exposes; it doesn't make the log safe to

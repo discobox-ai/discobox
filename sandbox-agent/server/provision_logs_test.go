@@ -22,6 +22,16 @@ import (
 // temporary root, whose steps print, and is its tracker and log directory.
 func provisionedTracker(t *testing.T) (*provision.Tracker, string) {
 	t.Helper()
+	tracker, logs, provision := provisioning(t)
+	provision()
+	return tracker, logs
+}
+
+// provisioning is a provisioning of two features over a temporary root,
+// whose steps print, not yet run: its tracker, which reports no feature
+// until it runs, its log directory, and what runs it.
+func provisioning(t *testing.T) (*provision.Tracker, string, func()) {
+	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("the runner provisions Linux")
 	}
@@ -54,10 +64,13 @@ func provisionedTracker(t *testing.T) (*provision.Tracker, string) {
 		LogDir:   "/logs",
 		Tracker:  tracker,
 	}
-	if _, err := runner.Provision(context.Background(), features, provision.Options{}); err != nil {
-		t.Fatal(err)
+	run := func() {
+		t.Helper()
+		if _, err := runner.Provision(context.Background(), features, provision.Options{}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	return tracker, filepath.Join(root, "logs")
+	return tracker, filepath.Join(root, "logs"), run
 }
 
 type provisionLogEvent struct {
@@ -169,6 +182,15 @@ func TestProvisionLogsServeStatusThenLines(t *testing.T) {
 		t.Errorf("lines:\n%s\nwant:\n%s", got, want)
 	}
 
+	if resp := serve(token(ScopeExecRead), "?tail=10001"); resp.Code != http.StatusBadRequest {
+		t.Errorf("a tail past the most = %d %s", resp.Code, resp.Body.String())
+	}
+	// An item asked for twice is read once.
+	resp = serve(token(ScopeExecRead), "?item=beta&item=alpha&item=beta&tail=0")
+	if got := len(lineRecords(t, readProvisionLogEvents(t, bufio.NewReader(resp.Body), nil))); got != len(records) {
+		t.Errorf("beta, alpha, beta served %d lines, want %d", got, len(records))
+	}
+
 	resp = serve(token(ScopeExecRead), "?item=beta&tail=0")
 	for _, record := range lineRecords(t, readProvisionLogEvents(t, bufio.NewReader(resp.Body), nil)) {
 		if record.Item != "beta" {
@@ -209,5 +231,54 @@ func TestProvisionLogsFollow(t *testing.T) {
 	later := lineRecords(t, readProvisionLogEvents(t, body, func(events []provisionLogEvent) bool { return len(events) == 1 }))
 	if len(later) != 1 || later[0].Text != "written later" || later[0].Step != "say" {
 		t.Fatalf("followed %+v", later)
+	}
+}
+
+// A follow of every item that starts before the box reports any, as a box
+// fetching its bundles does, reads each feature once the box reports it,
+// and sends the document again each time it changes.
+func TestProvisionLogsFollowItemsThatAppear(t *testing.T) {
+	tracker, logs, provision := provisioning(t)
+	router, token, _ := runtimeConfigRouterWithPoolConfig(t, func(cfg *Config) {
+		cfg.Provision, cfg.ProvisionLogs = tracker, logs
+	})
+	server := httptest.NewServer(router)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/projects/project-1/sandboxes/sandbox-1/provision/logs?follow=true", nil)
+	req.Header.Set("Authorization", "Bearer "+token(ScopeExecRead))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body := bufio.NewReader(resp.Body)
+	first := readProvisionLogEvents(t, body, func(events []provisionLogEvent) bool { return len(events) == 1 })
+	if len(first) != 1 || first[0].event != provisionspec.LogEventStatus || strings.Contains(first[0].data, "alpha") {
+		t.Fatalf("first events %+v, want a status with no features", first)
+	}
+	provision()
+	said := map[string]bool{}
+	var statuses []string
+	readProvisionLogEvents(t, body, func(events []provisionLogEvent) bool {
+		event := events[len(events)-1]
+		if event.event == provisionspec.LogEventStatus {
+			statuses = append(statuses, event.data)
+		}
+		for _, record := range lineRecords(t, events[len(events)-1:]) {
+			said[record.Item+": "+record.Text] = true
+		}
+		last := ""
+		if len(statuses) > 0 {
+			last = statuses[len(statuses)-1]
+		}
+		return said["alpha: alpha says hello"] && said["beta: beta says hello"] && strings.Contains(last, `"ready":true`)
+	})
+	if !said["alpha: alpha says hello"] || !said["beta: beta says hello"] {
+		t.Errorf("followed %v, want both features' lines", said)
+	}
+	if len(statuses) == 0 || !strings.Contains(statuses[len(statuses)-1], `"alpha"`) {
+		t.Errorf("statuses re-sent %v, want the document with its features", statuses)
 	}
 }

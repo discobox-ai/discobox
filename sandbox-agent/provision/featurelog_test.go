@@ -171,7 +171,7 @@ func TestLogReaderMergesTailsAndRedacts(t *testing.T) {
 
 	reader := &LogReader{Dir: dir, Items: []string{"a", "b"}}
 	defer reader.Close()
-	records, err := reader.Read(0)
+	records, err := readRecords(reader, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,16 +187,140 @@ func TestLogReaderMergesTailsAndRedacts(t *testing.T) {
 		t.Errorf("record %+v", records[4])
 	}
 
-	records, _ = reader.Read(2)
+	records, _ = readRecords(reader, 2)
 	if len(records) != 2 || records[0].Text[:3] != "a3b" || records[1].Text != "b3" {
 		t.Errorf("tail 2: %+v", records)
 	}
 
 	run := &LogReader{Dir: dir, Items: []string{"a", "b"}, Run: 1}
 	defer run.Close()
-	records, _ = run.Read(0)
+	records, _ = readRecords(run, 0)
 	if len(records) != 2 || records[0].Text != "a1" || records[1].Text != "b2" {
 		t.Errorf("run 1: %+v", records)
+	}
+}
+
+// readRecords is what the reader's Read sends.
+func readRecords(reader *LogReader, tail int) ([]provisionspec.LogRecord, error) {
+	var records []provisionspec.LogRecord
+	err := reader.Read(tail, func(record provisionspec.LogRecord) error {
+		records = append(records, record)
+		return nil
+	})
+	return records, err
+}
+
+// Every line, tail 0, is merged as it is read, a chunk of each log at a
+// time: lines past the first chunk of each still come in time order.
+func TestLogReaderStreamsEveryLineInOrder(t *testing.T) {
+	dir := t.TempDir()
+	var a, b strings.Builder
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	padding := strings.Repeat("x", 1000)
+	const lines = 300 // a few chunks of each log
+	for i := range lines {
+		fmt.Fprintf(&a, "%s 1 s | a%d %s\n", base.Add(time.Duration(2*i)*time.Millisecond).Format("2006-01-02T15:04:05.000Z"), i, padding)
+		fmt.Fprintf(&b, "%s 1 s | b%d %s\n", base.Add(time.Duration(2*i+1)*time.Millisecond).Format("2006-01-02T15:04:05.000Z"), i, padding)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.log"), []byte(a.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.log"), []byte(b.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reader := &LogReader{Dir: dir, Items: []string{"a", "b"}}
+	defer reader.Close()
+	records, err := readRecords(reader, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 2*lines {
+		t.Fatalf("%d records, want %d", len(records), 2*lines)
+	}
+	for i, record := range records {
+		want := fmt.Sprintf("%s%d ", map[int]string{0: "a", 1: "b"}[i%2], i/2)
+		if !strings.HasPrefix(record.Text, want) {
+			t.Fatalf("record %d is %q, want %q first", i, record.Text[:min(len(record.Text), 12)], want)
+		}
+	}
+	// And the reader is left at the logs' ends.
+	if next, err := reader.Next(); err != nil || len(next) != 0 {
+		t.Errorf("next after every line: %d records, %v", len(next), err)
+	}
+}
+
+// A log that fails to open fails the read, and nothing else: the cleanup of
+// the items not opened yet once panicked, which stops the agent.
+func TestLogReaderReadAllFailsWhenALogWillNotOpen(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a symbolic link to itself needs privileges on Windows")
+	}
+	dir := t.TempDir()
+	// A link to itself: opening it fails, and not as a missing file.
+	if err := os.Symlink("a.log.1", filepath.Join(dir, "a.log.1")); err != nil {
+		t.Fatal(err)
+	}
+	reader := &LogReader{Dir: dir, Items: []string{"a", "b"}}
+	defer reader.Close()
+	if _, err := readRecords(reader, 0); err == nil {
+		t.Fatal("read a log that cannot be opened")
+	}
+}
+
+// One Next reads a bounded piece of a log that grew past it; the next one
+// reads on from there.
+func TestLogReaderNextIsBounded(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.log")
+	reader := &LogReader{Dir: dir, Items: []string{"a"}}
+	defer reader.Close()
+	if _, err := readRecords(reader, 10); err != nil {
+		t.Fatal(err)
+	}
+	line := "2026-01-01T00:00:01.000Z 1 s | " + strings.Repeat("y", 1000) + "\n"
+	total := 3 * maxFollowRead / len(line)
+	if err := os.WriteFile(path, []byte(strings.Repeat(line, total)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	read := 0
+	for polls := 1; read < total; polls++ {
+		records, err := reader.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if size := len(records) * len(line); size > maxFollowRead+readChunk {
+			t.Fatalf("one Next read %d bytes", size)
+		}
+		read += len(records)
+		if polls > 10 {
+			t.Fatalf("read %d of %d lines in %d polls", read, total, polls)
+		}
+	}
+	if read != total {
+		t.Errorf("read %d lines, want %d", read, total)
+	}
+}
+
+// An item added to a follow is read from its log's start, its lines of the
+// run it was added in and after: the run before's, still in the log until
+// the run rotates it, are not.
+func TestLogReaderAddReadsTheRunOn(t *testing.T) {
+	dir := t.TempDir()
+	reader := &LogReader{Dir: dir}
+	defer reader.Close()
+	if _, err := readRecords(reader, 10); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.log"), []byte("2026-01-01T00:00:01.000Z 1 s | old\n2026-01-01T00:00:02.000Z 2 s | new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reader.Add("a", 2)
+	records, err := reader.Next()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || records[0].Item != "a" || records[0].Text != "new" {
+		t.Errorf("added: %+v", records)
 	}
 }
 
@@ -219,7 +343,7 @@ func TestLogReaderFollowsAcrossRotation(t *testing.T) {
 	}
 	reader := &LogReader{Dir: dir, Items: []string{"a"}}
 	defer reader.Close()
-	if records, err := reader.Read(10); err != nil || len(records) != 0 {
+	if records, err := readRecords(reader, 10); err != nil || len(records) != 0 {
 		t.Fatalf("empty: %v %v", records, err)
 	}
 	appendTo("2026-01-01T00:00:01.000Z 1 s | one\n2026-01-01T00:00:01.000Z 1 s | tw")
@@ -340,9 +464,16 @@ func TestRedactLine(t *testing.T) {
 		"GET https://h.example/p?X-Amz-Signature=abc&X-Amz-Date=1 200": "GET https://h.example/p?X-Amz-Signature=REDACTED&X-Amz-Date=1 200",
 		"git clone https://user:secret@github.com/o/r.git":             "git clone https://user:REDACTED@github.com/o/r.git",
 		"https://user@github.com/o/r.git":                              "https://user@github.com/o/r.git",
-		`fetch "https://x/y?github_token=t1&a=b#frag?sig=no"`:          `fetch "https://x/y?github_token=REDACTED&a=b#frag?sig=no"`,
+		`fetch "https://x/y?github_token=t1&a=b#frag?sig=no"`:          `fetch "https://x/y?github_token=REDACTED&a=b#frag?sig=REDACTED"`,
 		"https://x/y?Access_Token=t&KEY=k&keyboard=1&monkey=2":         "https://x/y?Access_Token=REDACTED&KEY=REDACTED&keyboard=1&monkey=2",
 		"https://x/y?X%2DAmz%2DSignature=s":                            "https://x/y?X%2DAmz%2DSignature=REDACTED",
+		"https://ghp_0123456789abcdefghij@github.com/o/r.git":          "https://REDACTED@github.com/o/r.git",
+		"ssh://git@github.com/o/r.git":                                 "ssh://git@github.com/o/r.git",
+		"https://app.example/cb#access_token=t&state=s":                "https://app.example/cb#access_token=REDACTED&state=s",
+		"https://app.example/p#section-2":                              "https://app.example/p#section-2",
+		"https://x/y#a?token=t":                                        "https://x/y#a?token=REDACTED",
+		"https://app/#/cb?code=abc&state=s":                            "https://app/#/cb?code=REDACTED&state=s",
+		"https://h/p?next=/x&token=t#/cb?code=c":                       "https://h/p?next=/x&token=REDACTED#/cb?code=REDACTED",
 	} {
 		if got := RedactLine(line); got != want {
 			t.Errorf("RedactLine(%q) = %q, want %q", line, got, want)
@@ -366,7 +497,7 @@ func TestLogReaderReadsATailFromTheEnd(t *testing.T) {
 	}
 	reader := &LogReader{Dir: dir, Items: []string{"f"}}
 	defer reader.Close()
-	records, err := reader.Read(3)
+	records, err := readRecords(reader, 3)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,7 +513,7 @@ func TestLogReaderReadsATailFromTheEnd(t *testing.T) {
 	}
 	whole := &LogReader{Dir: dir, Items: []string{"f"}}
 	defer whole.Close()
-	all, err := whole.Read(0)
+	all, err := readRecords(whole, 0)
 	if err != nil || len(all) != 2000 {
 		t.Fatalf("every line: %d, %v", len(all), err)
 	}
@@ -470,7 +601,7 @@ func TestLogReaderFindsARunAnywhere(t *testing.T) {
 	}
 	reader := &LogReader{Dir: dir, Items: []string{"f"}, Run: 1}
 	defer reader.Close()
-	records, err := reader.Read(5)
+	records, err := readRecords(reader, 5)
 	if err != nil {
 		t.Fatal(err)
 	}

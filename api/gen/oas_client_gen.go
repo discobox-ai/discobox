@@ -1107,10 +1107,10 @@ type Invoker interface {
 	// event each time the provisioning changes, until the client leaves; it does not end when
 	// provisioning does.
 	// The sandbox keeps each item's current log and the one before it. Before a line leaves the sandbox,
-	// the values of URL query parameters named like a credential (token, sig, signature, key, secret,
-	// password, auth, and their common spellings) and a URL's password are replaced with REDACTED. That
-	// is best effort: a credential printed any other way is served as it was, so the log is not safe to
-	// share.
+	// the values of URL query and fragment parameters named like a credential (token, sig, signature,
+	// key, secret, password, auth, and their common spellings), a URL's password, and a user name long
+	// enough to be a token given in a password's place are replaced with REDACTED. That is best effort:
+	// a credential printed any other way is served as it was, so the log is not safe to share.
 	// It is answered on a running sandbox whether or not it is ready, and conflicts when the sandbox is
 	// not running, which this never starts: starting it would begin a new run. Its last reported
 	// provisioning is in its status.
@@ -20012,10 +20012,10 @@ func (c *Client) sendStreamSandboxExecResources(ctx context.Context, params Stre
 // event each time the provisioning changes, until the client leaves; it does not end when
 // provisioning does.
 // The sandbox keeps each item's current log and the one before it. Before a line leaves the sandbox,
-// the values of URL query parameters named like a credential (token, sig, signature, key, secret,
-// password, auth, and their common spellings) and a URL's password are replaced with REDACTED. That
-// is best effort: a credential printed any other way is served as it was, so the log is not safe to
-// share.
+// the values of URL query and fragment parameters named like a credential (token, sig, signature,
+// key, secret, password, auth, and their common spellings), a URL's password, and a user name long
+// enough to be a token given in a password's place are replaced with REDACTED. That is best effort:
+// a credential printed any other way is served as it was, so the log is not safe to share.
 // It is answered on a running sandbox whether or not it is ready, and conflicts when the sandbox is
 // not running, which this never starts: starting it would begin a new run. Its last reported
 // provisioning is in its status.

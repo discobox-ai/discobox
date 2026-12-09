@@ -23,4 +23,16 @@
   A read of one run's lines (`Run`) is the exception: they can be anywhere in
   the file, so it reads the whole of it, still in chunks, still keeping only
   its tail. A tail's window was once taken before the run filter, and
-  `--run` found nothing of a run the log held.
+  `--run` found nothing of a run the log held. Every line (tail 0) is merged as it is read, never
+  collected first; a tail is capped at `provisionspec.MaxLogTail`; and one
+  follow poll reads a bounded piece of each log. Each was once unbounded.
+- **A change to `RedactLine` keeps redacting every URL shape it did before.**
+  Add the new shapes to `TestRedactLine`'s table beside the old ones, never
+  in place of them. Splitting the fragment off first once stopped a query
+  inside a hash route (`#/cb?code=…`) from being redacted, which the version
+  before had caught.
+- **A goroutine serving a stream has no recover: a panic there stops the
+  agent,** and every terminal and exec it serves with it. Cleanup that walks
+  a slice filled in a loop walks only what was filled (`readAll` appends
+  its sources as it opens them); a `defer` over a pre-sized slice once read
+  a nil entry when an earlier log failed to open.

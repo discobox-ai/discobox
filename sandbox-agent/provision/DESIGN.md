@@ -271,16 +271,22 @@ Each feature writes `/var/log/discobox/provision/<feature>.log`
   agent is the pipe's reader: a daemon still writing to it when the agent
   exits gets SIGPIPE ([REVIEW.md](REVIEW.md)). A partial line (a progress meter's
   `\r`) is written after `partialWait` without more; a line past
-  `maxLogLine` is split. Without a log directory a step writes nowhere.
+  `maxLogLine` is split. Without a log directory a step's stdout and stderr
+  go to the agent's stderr, and its notes nowhere.
 - **Rotated between runs, never in one.** A log past `maxLogSize` (4 MiB), or
   one written before lines were stamped, becomes `<feature>.log.1` as the run
   opens it, replacing the older; a log the run has already written in (its
   last line is the run's) is neither rotated nor marked again.
 - **Read back** by `LogReader` (`logread.go`): the older log then the
   current, each item's last lines, merged in time order (ties by item), its
-  rotation followed by file identity, and only whole lines. It redacts what
-  it serves (`RedactLine`: a URL's credential-like query values and its
-  password), so a reader's copy can differ from the file in the box. The
+  rotation followed by file identity, and only whole lines. Its memory is
+  bounded by the tail (at most `provisionspec.MaxLogTail`) and a chunk per
+  item: every line (tail 0) is merged as it is read, and one follow poll
+  (`Next`) reads at most `maxFollowRead` of each log. `Add` joins an item
+  to a follow, read from its run on. It redacts what it serves
+  (`RedactLine`: a URL's credential-like query and fragment values, its
+  password, and a token given as its user name), so a reader's copy can
+  differ from the file in the box. The
   sandbox agent serves it on `GET …/provision/logs`
   ([sandbox-agent/server](../server)).
 
