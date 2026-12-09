@@ -1017,20 +1017,52 @@ func TestUpgradeStoredPoliciesPreservesRefusalForVersionFourReaders(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The current reader restores strict method routes. The previous reader
-	// only sees the primary grant lists for this header-only policy.
-	var old secretsDoc
+	// The previous reader (version 4) reads only "routes", each route with a
+	// "blocked" member it honors and POST read leniently. Read here in that
+	// shape, not the current decoder's: it must find no block, no POST route,
+	// and the retired list as the refusal an older reader drops to nothing,
+	// which refuses, so it allows nothing the new reader would refuse.
+	var old struct {
+		Routes map[string]map[string][]struct {
+			Lists [][]map[string]json.RawMessage `json:"lists"`
+		} `json:"routes"`
+	}
 	if err := json.Unmarshal(stored, &old); err != nil {
 		t.Fatal(err)
+	}
+	oldGrants := old.Routes["box"]["SENT"]
+	if len(oldGrants) != 2 {
+		t.Fatalf("an older reader sees %d grants, want 2: %s", len(oldGrants), stored)
+	}
+	for _, grant := range oldGrants {
+		for _, list := range grant.Lists {
+			for _, route := range list {
+				if _, ok := route["blocked"]; ok {
+					t.Fatalf("an older reader sees a blocked route: %s", stored)
+				}
+				var methods []string
+				if raw, ok := route["methods"]; ok {
+					if err := json.Unmarshal(raw, &methods); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if slices.Contains(methods, "POST") {
+					t.Fatalf("an older reader sees a POST route it would read leniently: %s", stored)
+				}
+			}
+		}
+	}
+	if got := oldGrants[0].Lists; len(got) != 1 || len(got[0]) != 1 || string(got[0][0]["hosts"]) != "[]" || len(got[0][0]) != 1 {
+		t.Fatalf("an older reader sees the retired list as %s, want [{\"hosts\":[]}]", stored)
+	}
+	if got := oldGrants[1].Lists; len(got) != 1 || len(got[0]) != 0 {
+		t.Fatalf("an older reader sees the POST grant as %s, want an empty list it refuses with", stored)
 	}
 	current, err := readSecretsDoc(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	req := secretroute.Request{Method: "POST", Host: "example.test", URL: "https://example.test/work", Body: func() ([]byte, bool) { return nil, true }}
-	if allowed, _ := secretroute.DecideGrants(old.Routes["box"]["SENT"], time.Now(), req); allowed {
-		t.Fatal("the primary lists authorized a request without strict matching")
-	}
 	grants := current.Routes["box"]["SENT"]
 	if len(grants) != 2 || !reflect.DeepEqual(grants[0].Lists, [][]secretroute.Route{secretroute.RefusingList()}) {
 		t.Fatalf("the upgraded file lost the explicit refusal: %+v", grants)

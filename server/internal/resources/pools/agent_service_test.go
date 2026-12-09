@@ -1065,6 +1065,40 @@ func TestAReportThatAnAgentTakesGrantMarksResendsItsSentinels(t *testing.T) {
 	}
 }
 
+// An agent that now matches methods strictly is recorded as doing so, and sent
+// its sandboxes' sentinels again with the POST routes it was held back from;
+// one rolled back is recorded as not, and sent them again without (ADR
+// 26-12-08-015).
+func TestAReportOfStrictMethodsResendsItsSentinels(t *testing.T) {
+	svc, _ := newAgentServiceTestFixture(t)
+	recorded := svc.sandboxes.(*recordedDelivery)
+	ctx := auth.WithPrincipal(context.Background(), auth.Principal{Type: auth.PrincipalTypePool, PoolID: "pool-a"})
+	report := func(strict bool) {
+		t.Helper()
+		if _, err := svc.UpdatePoolStatus(ctx, "pool-a", services.UpdatePoolStatusBody{
+			Ready: true, Schedulable: true, SentinelGrants: serverapi.NewOptBool(true), SentinelGenerations: serverapi.NewOptBool(true),
+			SentinelBodyPlaces: serverapi.NewOptBool(true), SentinelWebSocket: serverapi.NewOptBool(true), SentinelFormPlaces: serverapi.NewOptBool(true),
+			SentinelGrantMarks: serverapi.NewOptBool(true), SentinelStrictMethods: serverapi.NewOptBool(strict),
+		}); err != nil {
+			t.Fatalf("report: %v", err)
+		}
+		if pool, err := svc.store.GetPoolByID(context.Background(), "pool-a"); err != nil || pool.SentinelStrictMethods != strict {
+			t.Fatalf("pool = %+v, %v; want SentinelStrictMethods %v", pool, err, strict)
+		}
+	}
+	report(false)
+	marked := len(recorded.sentinels)
+	report(true)
+	report(true)
+	if len(recorded.sentinels) != marked+1 {
+		t.Fatalf("marked %v, want pool-a's sentinels once more, when its agent first declared strict methods", recorded.sentinels)
+	}
+	report(false)
+	if len(recorded.sentinels) != marked+2 {
+		t.Fatalf("marked %v, want pool-a's sentinels once more, when its agent was rolled back", recorded.sentinels)
+	}
+}
+
 // A ready report the agent marks as its process's first is told to the
 // upgrade watch, at the time the report was stored with; a heartbeat, and a
 // first report that is not ready, are not (ADR 26-11-15-602 §2).
