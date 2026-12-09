@@ -25,8 +25,10 @@ import (
 
 // DefaultTTL is how long a lease outlives its holder's last renewal. A lease
 // is renewed every third of it, so a holder that dies is replaced within
-// DefaultTTL. A holder that misses one renewal keeps its lease; one that
-// misses two gives it up a third of it before it expires.
+// DefaultTTL. A renewal that fails is tried again every fifteenth of it (1s),
+// so a database that is out for a few seconds costs no lease; a holder that
+// has renewed nothing for two thirds of it gives the lease up, a third of it
+// before it expires.
 const DefaultTTL = 15 * time.Second
 
 // acquirePoll is how often Acquire asks again for a lease another member
@@ -299,14 +301,17 @@ func (m *Member) TryAcquire(ctx context.Context, name string) (*Lease, bool, err
 	}
 	holder := m.id + "/" + token(8)
 	now := m.now().UTC()
-	write := m.db.WithContext(ctx)
-	if err := write.Clauses(clause.OnConflict{DoNothing: true}).
-		Create(&leaseRow{Name: name, Member: m.id, Holder: holder, ExpiresAt: now.Add(m.ttl), UpdatedAt: now}).Error; err != nil {
-		return nil, false, fmt.Errorf("acquire lease %s: %w", name, err)
-	}
-	res := write.Model(&leaseRow{}).
-		Where("name = ? AND (holder = ? OR expires_at < ?)", name, holder, now).
-		Updates(map[string]any{"member": m.id, "holder": holder, "expires_at": now.Add(m.ttl), "updated_at": now})
+	// One statement: inserted if absent, taken over if expired, untouched
+	// otherwise. Two (an insert, then a guarded update) left a row that no
+	// hold renews or releases when the context ended between them, and every
+	// member waited out its TTL.
+	res := m.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "name"}},
+		DoUpdates: clause.AssignmentColumns([]string{"member", "holder", "expires_at", "updated_at"}),
+		Where: clause.Where{Exprs: []clause.Expression{
+			clause.Lt{Column: clause.Column{Table: leaseRow{}.TableName(), Name: "expires_at"}, Value: now},
+		}},
+	}).Create(&leaseRow{Name: name, Member: m.id, Holder: holder, ExpiresAt: now.Add(m.ttl), UpdatedAt: now})
 	if res.Error != nil {
 		return nil, false, fmt.Errorf("acquire lease %s: %w", name, res.Error)
 	}
@@ -379,6 +384,10 @@ func (l *Lease) Release() {
 func (l *Lease) renew(ctx context.Context, renewed time.Time) {
 	defer close(l.done)
 	every := max(l.m.ttl/3, 10*time.Millisecond)
+	// retry is how soon a failed renewal is tried again: a blip of a second
+	// or two must not cost the lease, and a renewal a whole tick later lands
+	// as the hold lapses.
+	retry := max(every/5, 10*time.Millisecond)
 	// held is how long a hold counts as this member's after the renewal
 	// that wrote its expiry began: a margin short of the TTL, so a holder
 	// that cannot renew stops before another member can take the lease,
@@ -413,8 +422,9 @@ func (l *Lease) renew(ctx context.Context, renewed time.Time) {
 			return
 		case res.Error != nil:
 			// Still ours until the hold lapses: the lapse timer ends it
-			// then, unless a later renewal gets through.
-			slog.WarnContext(ctx, "renew lease", "lease", l.name, "error", res.Error)
+			// then, unless a renewal tried again soon gets through.
+			slog.WarnContext(ctx, "renew lease; trying again", "lease", l.name, "error", res.Error, "retry_in", retry)
+			ticker.Reset(retry)
 		case res.RowsAffected != 1:
 			slog.WarnContext(ctx, "lease taken by another server", "lease", l.name)
 			close(l.lost)
@@ -422,6 +432,7 @@ func (l *Lease) renew(ctx context.Context, renewed time.Time) {
 		default:
 			until = started.Add(held)
 			lapse.Reset(time.Until(until))
+			ticker.Reset(every)
 		}
 	}
 }
