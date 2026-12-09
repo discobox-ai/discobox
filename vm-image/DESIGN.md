@@ -37,8 +37,9 @@ predates this directory (`release:check-vm-pins`,
 `internal/cmd/discobox-vm-pins`). It follows each pinned digest to the
 `vm/v*` or `vm-kernel/v*` tag that published it, and fails when that build's
 inputs changed between the tag's commit and the release's: for the guest,
-`vm-image/` but `kernel/`, plus `pkg/vsock` and the vsock guest it compiles in;
-for the kernel, `kernel/`. Notes and tests are not inputs. A pin no tag
+`vm-image/` but `kernel/`, plus `pkg/vsock`, the vsock guest it compiles in and
+the apt setup every Ubuntu stage runs (`scripts/ubuntu-apt`); for the kernel,
+`kernel/` and that apt setup. Notes and tests are not inputs. A pin no tag
 published fails too. The owner can release anyway with a
 `Release-Stale-VM-Pin: <reason>` trailer in the tag's annotation, which the
 release notes record — a path diff cannot tell a comment-only change from a

@@ -20,6 +20,9 @@ on:
   pull_request:
     paths:
       - "vm-image/kernel/**"
+      # The apt setup the build stage runs, as every stage on the Ubuntu pin
+      # does.
+      - "scripts/ubuntu-apt/**"
       - ".github/workflows/vm-kernel.yml"
   # Rebuilt on a cadence, like the guest, to prove the pinned build still
   # builds. The kernel's source is checksum-pinned, so a security fix is a

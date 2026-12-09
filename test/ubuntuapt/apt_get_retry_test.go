@@ -1,4 +1,7 @@
-package dockerworker
+// Package ubuntuapt_test checks apt-get-retry, the retrying apt-get the shared
+// Ubuntu apt setup (scripts/ubuntu-apt) installs in every image on the Ubuntu
+// pin, run with apt-get and apt-helper stubbed.
+package ubuntuapt_test
 
 import (
 	"errors"
@@ -12,41 +15,19 @@ import (
 
 const aptMirrorList = "http://first/ubuntu\tpriority:1\nhttp://down/ubuntu\tpriority:2\nhttp://third/ubuntu\tpriority:3\n"
 
-// aptGetRetryScript returns apt-get-retry as the sandbox base image's mirror
-// setup writes it: the printf arguments ahead of its redirect, one line each.
-// check:ubuntu holds every other Ubuntu stage's copy of the setup to this one.
+// aptGetRetryScript returns apt-get-retry as every stage on the Ubuntu pin
+// installs it: the one file the shared apt setup (scripts/ubuntu-apt/setup)
+// copies into /usr/local/sbin.
 func aptGetRetryScript(t *testing.T) string {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("sandbox-image", "Dockerfile"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "scripts", "ubuntu-apt", "apt-get-retry"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var lines []string
-	in := false
-	for _, line := range strings.Split(string(raw), "\n") {
-		line = strings.TrimSpace(line)
-		switch {
-		case line == "'#!/bin/sh' \\":
-			in = true
-		case strings.HasPrefix(line, "> /usr/local/sbin/apt-get-retry"):
-			if !in {
-				t.Fatal("the sandbox base Dockerfile writes apt-get-retry with no #!/bin/sh line first")
-			}
-			return strings.Join(lines, "\n") + "\n"
-		}
-		if in {
-			line = strings.TrimSuffix(line, " \\")
-			if !strings.HasPrefix(line, "'") || !strings.HasSuffix(line, "'") {
-				t.Fatalf("apt-get-retry line %q is not one single-quoted printf argument", line)
-			}
-			lines = append(lines, strings.Trim(line, "'"))
-		}
-	}
-	t.Fatal("the sandbox base Dockerfile does not write apt-get-retry")
-	return ""
+	return string(raw)
 }
 
-// aptRetryRun runs the sandbox base image's apt-get-retry with apt-get and
+// aptRetryRun runs apt-get-retry with apt-get and
 // apt-helper stubbed. apt-get's attempts exit with statuses in turn (the last
 // one repeating), "sleep" standing for an attempt that stalls; apt-helper
 // serves every mirror but http://down, or none with APT_STUB_ALL_DOWN set in

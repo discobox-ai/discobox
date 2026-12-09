@@ -36,6 +36,9 @@ on:
       - "!vm-image/kernel/**"
       - "pkg/vsock/**"
       - "pool-agent/cmd/discobox-vsock-guest/**"
+      # The apt setup every stage on the Ubuntu pin runs; the guest ships the
+      # mirror list and apt-get-retry it installs.
+      - "scripts/ubuntu-apt/**"
       - ".github/workflows/vm-image.yml"
   # Rebuilt on a cadence even when nothing in this repository changed. apt
   # reads resolute's live pockets, so this installs today's updates and proves

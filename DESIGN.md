@@ -641,9 +641,11 @@ change of its own, made after that release's first point release.
 - **One pin.** Each Dockerfile carries the same three build arguments:
   `UBUNTU_IMAGE`, a dated `ubuntu:resolute-YYYYMMDD[.N]` by digest, and
   `UBUNTU_MIRROR_AMD64` / `UBUNTU_MIRROR_ARM64`, the mirror apt reads first.
-  Every stage built on it writes the same mirror list
-  (`/etc/apt/mirrors/ubuntu.list`, read through apt's `mirror+file:`
-  method) for its architecture, covering `resolute`,
+  Every stage built on it runs the one apt setup, `scripts/ubuntu-apt/setup`,
+  from a bind mount of the repository-root context (every image on the pin
+  builds from that context) before its first apt step, passing it the two
+  mirrors. It writes the mirror list (`/etc/apt/mirrors/ubuntu.list`, read
+  through apt's `mirror+file:` method) for its architecture, covering `resolute`,
   `resolute-updates` and `resolute-security`, components `main` and
   `universe`. Every entry is plain http, since the image has no CA
   certificates until apt installs them; apt verifies every index against
@@ -653,15 +655,16 @@ change of its own, made after that release's first point release.
   `Valid-Until-Max` (a week), so apt refuses one dated before that and a host
   cannot replay an old, validly signed index of them. The release pocket is
   frozen at its release date and carries no fixes, so it stays out of that.
-  A Dockerfile cannot import another, so `scripts/ubuntu-pin.sh` keeps the
-  copies one: `go tool task check:ubuntu` (in `ci:check`) fails on two values,
-  a stage built on any other base, an apt-get before the stage writes the
-  list, the list or an apt source written outside that setup, another release
-  named in a build, a snapshot, an expired or unsigned index allowed, an apt
-  pin or a PPA, a source other than the list and the three third-party
-  repositories (Docker's, GitHub CLI's, and NodeSource's, which the layer that
-  writes it also removes), or a copy of the list's setup that differs from the
-  others, or an `apt-get update` or `install` that does not go through
+  A Dockerfile cannot import another, so the pins are written into each one
+  and `scripts/ubuntu-pin.sh` keeps them one: `go tool task check:ubuntu`
+  (in `ci:check`) fails on two values, a stage built on any other base, an
+  apt-get before the stage runs the setup, the list, Ubuntu's sources or
+  `apt-get-retry` written outside it, another release named in a build, a
+  snapshot, an expired or unsigned index allowed, an apt pin or a PPA, a
+  source other than the list and the three third-party repositories
+  (Docker's, GitHub CLI's, and NodeSource's, which the layer that writes it
+  also removes), a setup that drops `Valid-Until-Max` or names an https
+  mirror, or an `apt-get update` or `install` that does not go through
   `apt-get-retry`.
 - **No snapshot.** A rebuild installs the newest packages in the release's
   pockets, so a security fix, the guest kernel's included, reaches the next
@@ -681,9 +684,10 @@ change of its own, made after that release's first point release.
   apt falls back per file. HTTP requests have a five-second inactivity
   timeout, and apt can retry a failed fetch up to five times. Build steps log
   the configured mirrors before updating indexes.
-- **apt steps retry** (#1753). The setup block also writes
-  `/usr/local/sbin/apt-get-retry`, and every stage's apt step past it runs
-  `apt-get-retry update` and `apt-get-retry install`, never a bare `apt-get`.
+- **apt steps retry** (#1753). The setup also installs
+  `/usr/local/sbin/apt-get-retry` (`scripts/ubuntu-apt/apt-get-retry`), and
+  every stage's apt step past it runs `apt-get-retry update` and
+  `apt-get-retry install`, never a bare `apt-get`.
   Per-file fallback misses two failures: a mirror that is down costs every
   file its timeouts and retries before apt moves on, and a mirror mid-sync
   serves an index that does not match the `InRelease` another host served.

@@ -2,7 +2,7 @@
 #---
 # name: Dockerfile test builds
 # type: file
-# pattern: "{Dockerfile*,**/Dockerfile*}"
+# pattern: "{Dockerfile*,**/Dockerfile*,scripts/ubuntu-apt/**}"
 #---
 
 # Thin trigger. Which image is built how — its context, its build arguments, and

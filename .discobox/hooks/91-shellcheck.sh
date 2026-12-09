@@ -2,7 +2,7 @@
 #---
 # name: ShellCheck
 # type: file
-# pattern: "{**/*.sh,**/*.bash,**/*.bats,.envrc,sandbox-agent/features/**,vm-image/**}"
+# pattern: "{**/*.sh,**/*.bash,**/*.bats,.envrc,sandbox-agent/features/**,vm-image/**,scripts/ubuntu-apt/**}"
 #---
 
 # Thin trigger. Which files are shell scripts lives in scripts/shellcheck.sh,
