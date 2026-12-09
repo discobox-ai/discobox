@@ -77,11 +77,11 @@ type fakeSource struct {
 	changed chan struct{}
 	// detailed is what Detail reads for a box in place of its listed row,
 	// details counts the reads, and detailErr is what they fail with.
-	// cancelledDetails is the boxes whose read was cancelled before it ran.
-	cancelledDetails []string
-	detailed         map[string]Sandbox
-	details          map[string]int
-	detailErr        error
+	// canceledDetails is the boxes whose read was canceled before it ran.
+	canceledDetails []string
+	detailed        map[string]Sandbox
+	details         map[string]int
+	detailErr       error
 
 	createdVariants       []NewHarnessVariant
 	variantErr            error
@@ -582,7 +582,7 @@ func (f *fakeSource) Detail(ctx context.Context, box ListFocus) (Sandbox, bool, 
 	}
 	f.details[box.ID]++
 	if err := ctx.Err(); err != nil {
-		f.cancelledDetails = append(f.cancelledDetails, box.ID)
+		f.canceledDetails = append(f.canceledDetails, box.ID)
 		return Sandbox{}, false, err
 	}
 	if f.detailErr != nil {

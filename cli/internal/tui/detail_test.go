@@ -161,10 +161,10 @@ func TestAMoveCancelsTheDetailReadStillOut(t *testing.T) {
 	drain(t, m, first, 0)
 	drain(t, m, second, 0)
 	ds.mu.Lock()
-	cancelled := slices.Clone(ds.cancelledDetails)
+	canceled := slices.Clone(ds.canceledDetails)
 	ds.mu.Unlock()
-	if !slices.Equal(cancelled, []string{passed.ID}) {
-		t.Fatalf("cancelled reads = %v, want the read for %s alone", cancelled, passed.ID)
+	if !slices.Equal(canceled, []string{passed.ID}) {
+		t.Fatalf("canceled reads = %v, want the read for %s alone", canceled, passed.ID)
 	}
 	if got := m.boxByRef(m.boxRef(Sandbox{Server: passed.Server, ID: passed.ID})); !got.Summary {
 		t.Fatalf("%s = %+v, want it left as listed", passed.ID, got)
