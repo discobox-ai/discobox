@@ -288,7 +288,6 @@ func Run(ctx context.Context) error {
 		DevelopmentBundleDir:                filepath.Join(cfg.CacheDir, "development-bundles"),
 		Harnesses:                           cfg.Harnesses,
 		ListenEndpoints:                     cfg.Listen,
-		ControlPlaneEndpoints:               cfg.ControlPlaneEndpoints(),
 		ArchiveRetention:                    cfg.ArchiveRetention,
 		InstallDefaultProvider:              cfg.InstallDefaultProvider,
 		DefaultPoolProfiling:                cfg.DefaultPoolProfiling,

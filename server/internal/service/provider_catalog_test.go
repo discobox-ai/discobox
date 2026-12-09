@@ -780,7 +780,7 @@ func TestInitializeDefaultsSelectsLinuxProviderAndKeepsIt(t *testing.T) {
 			t.Setenv("DISCOBOX_TEST_LIBKRUN_HOST", tc.host)
 			appStore, projectID := newProviderCatalogTestStore(t)
 			var warnings []string
-			svc := service.New(appStore, nil, service.Options{Cluster: testCluster(t), AssetDir: t.TempDir(), ControlPlaneEndpoints: []string{"http://127.0.0.1:18471", "unix:///tmp/custom-server.sock"}, StartupWarning: func(w string) { warnings = append(warnings, w) }})
+			svc := service.New(appStore, nil, service.Options{Cluster: testCluster(t), AssetDir: t.TempDir(), ListenEndpoints: []string{"http://127.0.0.1:18471", "unix:///tmp/custom-server.sock"}, StartupWarning: func(w string) { warnings = append(warnings, w) }})
 			if _, err := svc.InitializeDefaults(t.Context(), service.DefaultUserID); err != nil {
 				t.Fatal(err)
 			}

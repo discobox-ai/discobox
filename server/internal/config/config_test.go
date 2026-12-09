@@ -220,36 +220,6 @@ func TestLoadServerEndpointListOverride(t *testing.T) {
 	}
 }
 
-// A server behind a shared address gives pools that address, not its own
-// listener, so the servers sharing a database give a pool the same one.
-func TestControlPlaneEndpointsAreTheAdvertisedOnesWhenSet(t *testing.T) {
-	clearConfigEnv(t)
-	t.Setenv("DISCOBOX_SERVER_LISTEN", "unix:///tmp/discobox/server-1.sock")
-
-	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("Load() error = %v", err)
-	}
-	if want := []string{"unix:///tmp/discobox/server-1.sock"}; !reflect.DeepEqual(cfg.ControlPlaneEndpoints(), want) {
-		t.Fatalf("ControlPlaneEndpoints() = %#v without advertise, want the listen endpoints %#v", cfg.ControlPlaneEndpoints(), want)
-	}
-
-	t.Setenv("DISCOBOX_SERVER_ADVERTISE", "unix:///tmp/discobox/front.sock,http://discobox.internal:18080")
-	cfg, err = Load()
-	if err != nil {
-		t.Fatalf("Load() error = %v", err)
-	}
-	want := []string{"unix:///tmp/discobox/front.sock", "http://discobox.internal:18080"}
-	if !reflect.DeepEqual(cfg.ControlPlaneEndpoints(), want) {
-		t.Fatalf("ControlPlaneEndpoints() = %#v, want %#v", cfg.ControlPlaneEndpoints(), want)
-	}
-
-	t.Setenv("DISCOBOX_SERVER_ADVERTISE", "ftp://nowhere")
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "advertise") {
-		t.Fatalf("Load() error = %v, want one naming advertise", err)
-	}
-}
-
 // "unix://,iroh://" is the shape an operator reaches for when they want the
 // endpoint the CLI always uses plus a remote one. The local scheme with no
 // path is that endpoint, so it counts as naming it and nothing is prepended.
@@ -364,7 +334,6 @@ func clearConfigEnv(t *testing.T) {
 		"PORT",
 		"DISCOBOX_SERVER",
 		"DISCOBOX_SERVER_LISTEN",
-		"DISCOBOX_SERVER_ADVERTISE",
 		"DISCOBOX_SERVER_NAME",
 		"DISCOBOX_PPROF_LISTEN",
 		"DISCOBOX_PPROF_TOKEN_FILE",

@@ -44,10 +44,6 @@ What prevents it is state and work that assume one server:
   `health_check_started_at` on every pool, which marks them unknown until they
   report again. It also gates `/healthz` on pools that only its own reconciles
   can clear, which another server may be the one running.
-- **A Docker pool's control-plane address is the server's own listener.** Two
-  servers with different sockets compute different pool configurations and
-  recreate the pool against each other: the failure ADR 0019 was written
-  about.
 
 ADR 0019's file lock keeps one server per data directory. Its Consequences
 say a shared remote database is outside what the lock protects, and that if
@@ -122,14 +118,16 @@ pool is the engine's choice, so one server's `/healthz` can't wait on its own
 reconciles. A server that starts alone is the control plane coming back, and
 does both as before.
 
-### 5. Pools are given the deployment's address, not one server's
+### 5. No pool is given one server's address
 
-A new setting, `advertise` (`DISCOBOX_SERVER_ADVERTISE`), names where the
-deployment is reached when that isn't the server's own listeners: a load
-balancer, or the socket an HA manager serves. A pool backend whose agent
-dials the control plane (Docker), and the default provider, derive their
-address from it when it is set. Every server then gives a pool the same
-address, and none sees another's pool as changed.
+A pool with no `controlPlaneUrl`, a remote VM pool or a Docker pool
+([ADR 26-12-02-625](26-12-02-625-a-docker-pool-reaches-its-control-plane-over-the-channel-and-binds-only-state-from-the-host.md)),
+is reached over the channel its lease holder dials (§3). Its configuration
+names no server's address, so every server computes the same pool, and none
+sees another's as changed. No setting names a shared address for pools. The
+default libkrun provider is seeded once per database, from the listeners of
+the server that seeds it; libkrun is outside what several servers support
+(§7).
 
 ### 6. `go tool task dev:ha` is a manager in front of the servers
 
@@ -145,8 +143,10 @@ address, and none sees another's pool as changed.
   rotation, stops it, starts the new build, and waits for it to answer ready
   before the next.
 
-Every server advertises the front socket. The loop takes `task dev`'s lock,
-because the two serve the same socket.
+Clients reach the servers through the front socket. The loop takes `task
+dev`'s lock, because the two serve the same socket. It runs on Linux, where
+the servers share a Docker default pool; on a host with KVM the first server
+may install a libkrun one instead, whose VMs stop with that server (§7).
 
 ### 7. Which deployments, and what rolling restarts need
 
@@ -190,6 +190,11 @@ because the two serve the same socket.
   singleton lock. Sharing it means unwinding ADR 0019 for no gain. A data
   directory per server costs only that `authorized_ids` and `authorized_keys`
   are per server, which a deployment manages as it does its configuration.
+- **An `advertise` setting naming the deployment's shared address for
+  pools.** Once Docker pools reach the control plane over the channel (ADR
+  26-12-02-625), its only reader would be the default libkrun provider's
+  seed, which is made once per database, for a provider several servers
+  don't support.
 - **`dev:ha` as watchnbuild supervising the manager.** On a rebuild
   watchnbuild stops its run step, which would stop every server at once: the
   opposite of a rolling restart. The manager watches the binary instead, and

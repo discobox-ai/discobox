@@ -229,10 +229,8 @@ generation. The intent mapping, archive/purge/repair, and power rules are owned 
 it sits at the application boundary. `New` calls
 `server/providers.RegisterBuiltInSandboxProviderFactories` with the provider
 manager, the `pools.ControlPlane`, and the provider-facing `Options`
-(development image sync, control-plane streams, the control-plane endpoints
-pools are given (`Config.ControlPlaneEndpoints`: `advertise` when set, else the
-listeners), the cluster member that leases pools' channels, server defaults,
-wslc command).
+(development image sync, control-plane streams, the cluster member that leases
+pools' channels, server defaults, wslc command).
 
 Pool-backed providers reach the control plane only through
 `pools.ControlPlane`, which implements the narrow `sandbox.PoolManager`
