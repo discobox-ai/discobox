@@ -1353,7 +1353,14 @@ flowchart LR
   (status, frozen, new root) before it acts, and a start that fails logs
   why.
 - **One machine per sandbox**, named by its ID in disco-vm's spelling
-  (`sbx_1` → `sbx-1`), so a create that was lost is found by name. How it is
+  (`sbx_1` → `sbx-1`), so a create that was lost is found by name. Not one
+  cut short: before it asks the driver, `ensureInstance` marks the create
+  begun in the sandbox's tree (`machine-create-begun`, durable), and clears
+  the mark only once a create returns the machine. A machine found by name
+  while the mark stands may be half-made (an Archil sandbox has its name
+  before the driver has made it), so each create and start first makes it
+  again (`settleCutShortCreate`), and a create answered `ErrExists` takes
+  nothing over (ADR 26-12-09-772). How it is
   held to the pool is its driver's, by `sandboxruntime.PoolFencing`, the rule
   the server asks too (ADR 26-11-11-963 §5, ADR 26-11-16-619 §1): on a driver
   that fences on networks (boxd) it is placed on `MachineNetwork`; on one

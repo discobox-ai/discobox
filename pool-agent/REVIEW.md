@@ -884,6 +884,15 @@ from the snapshot that never answers is replaced by a fresh root
 (`remakeOnFreshRoot`), since its volume holds the sandbox's work whether or
 not the root ever answered.
 
+A sandbox's machine is removed for a cut-short create only while its
+`machine-create-begun` mark stands (ADR 26-12-09-772), and the mark is cleared
+the moment a create returns the machine, before anything is placed in it. Read
+a mark whose presence removes a machine as an error when it cannot be read,
+never as present: a look that did not answer is not one that saw the mark, and
+reading it as present destroys a sandbox's work on an I/O error. Nothing takes
+over a machine by name while the mark stands, a `machine.ErrExists` answer
+included: a box placed on a marked machine is one the next start destroys.
+
 ## A driver call that outlives its caller
 
 - **A machine's stop or removal goes through `driveDown`**, never a bare
