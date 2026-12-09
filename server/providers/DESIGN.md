@@ -1101,9 +1101,10 @@ sequenceDiagram
   lists its pools every third of the lease's TTL and asks for each pool's
   lease as often; a holder that loses it closes its channel, and
   one that stops releases it before `Close` returns, so the next holder dials
-  within a poll. A server that finds the pool's row gone, while waiting or
-  after a dropped channel, stops holding it: only the server whose reconcile
-  removed it is told.
+  within a poll. A server that finds the pool's row gone or being removed,
+  before each try for the lease or after a dropped channel, stops holding it
+  and dials it no more: only the server whose reconcile removes it is told,
+  and a peer taking the lease it let go would redial a pool mid-teardown.
 - **How it crosses a front.** A binary WebSocket, asked for over HTTP/1.1
   ([ADR 26-10-31-152](../../docs/adr/26-10-31-152-the-control-plane-channel-is-a-websocket.md)):
   a hosted edge (boxd's) forwards WebSockets, not an upgrade to a protocol of
