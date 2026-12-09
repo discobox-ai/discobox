@@ -311,11 +311,16 @@ func (c *framedConn) Read(b []byte) (int, error) {
 	return n, err
 }
 
-// Write accounts for a send whose result raced with yamux's session shutdown.
+// Write reports what reached the connection: the transport keeps a failed
+// write from the session, and a send whose result raced with yamux's session
+// shutdown may still have been made.
 func (c *framedConn) Write(b []byte) (int, error) {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 
+	if err := c.transport.writeErr(); err != nil {
+		return 0, err
+	}
 	before := c.transport.written.Load()
 	n, err := c.stream.Write(b)
 	if errors.Is(err, yamux.ErrConnectionWriteTimeout) {
@@ -323,7 +328,7 @@ func (c *framedConn) Write(b []byte) (int, error) {
 		// writes can include bytes from this call.
 		c.writeTimedOut = true
 	}
-	if err == nil || c.writeTimedOut {
+	if c.writeTimedOut {
 		return n, err
 	}
 
@@ -331,24 +336,66 @@ func (c *framedConn) Write(b []byte) (int, error) {
 		// yamux publishes shutdown before closing the raw connection. Close
 		// joins that shutdown, including the send loop and its final write.
 		_ = c.session.Close()
-		if c.transport.written.Load()-before == uint64(len(b)) {
-			return len(b), nil
-		}
 	}
-	return max(n, int(c.transport.written.Load()-before)), err
+	sent := int(c.transport.written.Load() - before)
+	if sent == len(b) {
+		return len(b), nil
+	}
+	if failed := c.transport.writeErr(); failed != nil {
+		return sent, failed
+	}
+	if err == nil {
+		return n, nil
+	}
+	return max(n, sent), err
 }
 
-// frameTransport counts payload bytes accepted by the underlying connection.
-// yamux v0.1.2's single send loop writes a 12-byte header and, for nonempty
-// data frames, a separate body. Only our one stream sends data.
+// frameTransport is the connection as the session sees it. It counts payload
+// bytes the connection accepted: yamux v0.1.2's single send loop writes a
+// 12-byte header and, for nonempty data frames, a separate body. Only our one
+// stream sends data.
+//
+// It also keeps a failed write from the session. yamux ends the session on any
+// error from its send loop, and ending it closes the connection, discarding
+// whatever the peer sent that the session has not read yet. A peer that wrote
+// its last bytes and hung up fails the next window update this side sends, so
+// its last bytes would be lost. A failed write is recorded instead, every later
+// write is dropped, and the session goes on reading until the connection ends,
+// as a socket that cannot send still delivers what it received.
+// framedConn.Write reports the failure to its caller.
+//
+// This rests on what a stream socket promises: a write fails once the peer
+// has closed or reset the connection, and then its reads end too, after what
+// it had received. The framing has no liveness of its own (no keepalive), as
+// an unframed connection has none: a peer that went without ending its
+// connection is noticed only by whoever holds the connection, if at all.
 type frameTransport struct {
 	net.Conn
 	inBody  bool
 	written atomic.Uint64
+	failed  atomic.Pointer[error]
+}
+
+// writeErr is the error the connection's first failed write returned, or nil.
+func (c *frameTransport) writeErr() error {
+	if err := c.failed.Load(); err != nil {
+		return *err
+	}
+	return nil
 }
 
 func (c *frameTransport) Write(b []byte) (int, error) {
+	if c.failed.Load() != nil {
+		return len(b), nil
+	}
 	n, err := c.Conn.Write(b)
+	if err != nil {
+		if c.inBody {
+			c.written.Add(uint64(n))
+		}
+		c.failed.Store(&err)
+		return len(b), nil
+	}
 	if c.inBody {
 		c.written.Add(uint64(n))
 		c.inBody = false
