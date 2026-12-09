@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,6 +31,11 @@ type slowRemote struct {
 
 func newSlowRemote(t *testing.T, remote string, delay time.Duration) (*slowRemote, *Store, string) {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		// As every pull test here: the pool's HTTPS fetch is never made from
+		// Windows, and there it answers unreachable.
+		t.Skip("pool Git pull over HTTPS runs on a Linux pool only")
+	}
 	r := &slowRemote{delay: delay}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(out http.ResponseWriter, req *http.Request) {
 		if r.password != "" {

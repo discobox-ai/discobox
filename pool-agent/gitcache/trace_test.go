@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -21,6 +22,11 @@ import (
 // pool's journal (#2261). A failed fetch, which the pull answers with a
 // status rather than an error, is logged with why.
 func TestPullLogsItsStartAndItsTimedSteps(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// As every pull test here: the pool's HTTPS fetch is never made from
+		// Windows, and there it answers unreachable.
+		t.Skip("pool Git pull over HTTPS runs on a Linux pool only")
+	}
 	w := newWork(t)
 	commit := w.commit("public")
 	remote := filepath.Join(t.TempDir(), "remote.git")
