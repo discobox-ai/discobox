@@ -207,7 +207,14 @@ reasons.
   fetching its ID into a cache that already holds it can succeed without
   asking the remote for it, leaking another sandbox's private cached object.
   Never let a credentialed pull lead or join a shared fetch: what a lent
-  credential brought must not be pinned for a pull that lent none. A flight
+  credential brought must not be pinned for a pull that lent none, and its
+  fetch is stopped when its pull leaves.
+  A shared fetch outlives the pulls that wait on it; one that leaves keeps
+  its `Use` hold until the fetch ends, or the sweep prunes under it. Work
+  that outlives its request is the process's to stop: anything new that
+  does must be stopped by the agent's drain, as `StopFetches` is, never left
+  for the exit to kill. A test that cuts a pull waits for its fetch as the
+  sweep does (`waitForFetches`) before it returns. A flight
   is keyed by the cache, not the URL fetched; that holds only while
   `remoteURL` refuses a URL that is not the cache key's own.
 - An imported origin (`origins/<slug>.git` out of an archive) is untrusted

@@ -2,7 +2,9 @@ package gitcache
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -873,5 +875,36 @@ func TestANamespaceLockHoldsOnlyItsNamespace(t *testing.T) {
 	defer s.mu.Unlock()
 	if left := len(s.locks[path].namespaces); left != 0 {
 		t.Fatalf("%d namespace locks left behind", left)
+	}
+}
+
+// The sweep removes the pull scratch a process that is gone left behind: a
+// ref there would keep what it reaches through every gc.
+func TestSweepRemovesPullScratchAnEarlierProcessLeft(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.DiscardHandler)
+	s := New(filepath.Join(t.TempDir(), "caches"))
+	path := use(t, s, "github.com/acme/widget")
+	w := newWork(t)
+	kept := w.commit("kept")
+	if out, err := w.push(s, path, "sbx-kept", "widget", "", kept+":refs/heads/main"); err != nil {
+		t.Fatalf("push: %v\n%s", err, out)
+	}
+	if _, err := git(ctx, path, nil, nil, "update-ref", pullRefPrefix+"pull-123/heads/main", kept); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(path, "pull-123"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	held := func(context.Context) ([]string, error) { return []string{"sbx-kept"}, nil }
+	s.Sweep(ctx, held, SweepOptions{NamespaceRetention: time.Hour, CacheRetention: time.Hour}, time.Now(), logger)
+	if refs, err := git(ctx, path, nil, nil, "for-each-ref", "--format=%(refname)", pullRefPrefix); err != nil || refs != "" {
+		t.Errorf("the sweep left pull scratch refs: %q, %v", refs, err)
+	}
+	if _, err := os.Stat(filepath.Join(path, "pull-123")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the sweep left a pull scratch directory: %v", err)
+	}
+	if !hasBranches(t, s, path, "sbx-kept", "widget") {
+		t.Error("the sweep removed a held namespace")
 	}
 }

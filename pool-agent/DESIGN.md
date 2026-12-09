@@ -2000,7 +2000,14 @@ every ref in the cache (#2275):
   commit that fetch did not bring fetches again, shared the same way, and
   only a commit still missing then is fetched alone. A credentialed
   pull never shares, either way: it fetches alone and nobody reads its refs.
-  A box that joined is told the shared fetch's progress.
+  A box that joined is told the shared fetch's progress. An anonymous fetch
+  is no request's own: it runs to its end under its own bound, so a create
+  cut at its deadline and its retry or repair meet one fetch, not one each
+  that the next cut kills; the pulls that left keep the cache held until it
+  ends, and it logs its own end. A credentialed fetch ends with its pull.
+  A draining agent stops the fetches no request waits for (`DrainFetches`),
+  and every fetch left once its requests are served (`StopFetches`), as a
+  stopping one does; the sweep removes any scratch an earlier process left.
 - **A short walk.** A pull's fetch negotiates from `refs/cache/*` only and
   hides every namespace and every other pull's scratch from its connectivity
   check (`fetch.hideRefs`; a git older than 2.41 ignores this and walks them).
@@ -2399,8 +2406,13 @@ restarts its units as it did then (`poolruntime.unitsCommand`).
   within `channelHandOver` (20s). The server then dials again, and
   reaches the new agent, the only one accepting. Until then the new agent and
   proxy reach no control plane: a sentinel the new proxy resolves waits on it. It also waits out the snapshot builds it began
-  (`AwaitBackground`). A draining process exits at `handover.DrainBound`
-  (30 minutes), cutting what is left. `SIGTERM` is still the quick stop.
+  (`AwaitBackground`). Its git cache fetches it does not wait out: one no
+  request waits for is stopped as it stops accepting, one a request still
+  waits for when it is left, and the rest once its requests are served
+  (`DrainFetches`, `StopFetches`; [Git origins](#git-origins)), since the
+  next agent fetches for the creates' retries. A draining process exits at
+  `handover.DrainBound` (30 minutes), cutting what is left. `SIGTERM` is
+  still the quick stop.
 - **No sweep while another drains.** A draining process holds its kind's
   draining mark (`handover.AgentDraining`, `handover.ProxyDraining`) from
   before it stops accepting until it exits; one that cannot take it does not

@@ -82,6 +82,12 @@ type Store struct {
 	locks map[string]*cacheLocks
 	// packNoExclude is set once git has refused pack-refs --exclude.
 	packNoExclude atomic.Bool
+	// fetches are the fetches running now (fetchFlight); draining is set
+	// once DrainFetches has run, and stopped once StopFetches has: all
+	// guarded by mu.
+	fetches  map[*fetchFlight]struct{}
+	draining bool
+	stopped  bool
 }
 
 // cacheLocks are what one cache is held by, in process: only one pool agent

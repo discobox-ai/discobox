@@ -1,7 +1,9 @@
 package gitcache
 
 import (
+	"context"
 	"encoding/pem"
+	"errors"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -228,5 +230,157 @@ func TestACredentialedPullDoesNotShareItsFetch(t *testing.T) {
 	}
 	if err != nil || anonymous.Status != sourcecache.NeedsCredential {
 		t.Fatalf("anonymous pull beside a credentialed one = %+v, %v; want needs_credential, from its own fetch", anonymous, err)
+	}
+}
+
+// A create the server cut while its pull fetched, and the retry that follows
+// it, meet one fetch: the shared fetch runs on past the pull that started it,
+// and the retry joins it rather than starting another that the next cut
+// would kill (#2275).
+func TestASharedFetchOutlivesThePullThatStartedIt(t *testing.T) {
+	w := newWork(t)
+	commit := w.commit("one")
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	w.git("clone", "--bare", w.dir, remote)
+	r, store, path := newSlowRemote(t, remote, 700*time.Millisecond)
+	key := sourcecache.RemoteKey(r.url)
+	request := sourcecache.PullRequest{Key: key, Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: commit, Branch: "main"}
+
+	cut, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := store.Pull(cut, request, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a pull cut while it fetched = %v, want its deadline", err)
+	}
+	logs := captureLogs(t)
+	result, err := store.Pull(t.Context(), request, nil)
+	if err != nil || result.Status != sourcecache.Delivered {
+		t.Fatalf("retry: %+v, %v", result, err)
+	}
+	if got := r.fetches.Load(); got != 1 {
+		t.Errorf("the cut pull and its retry fetched the remote %d times, want once", got)
+	}
+	var retry map[string]any
+	for _, record := range logs.records(t) {
+		if record["msg"] == "git cache pull finished" {
+			retry = record
+		}
+	}
+	if retry["sharedFetch"] != true {
+		t.Errorf("the retry did not join the fetch the cut pull started: %v", retry)
+	}
+	if refs, err := git(t.Context(), path, nil, nil, "for-each-ref", "--format=%(refname)", pullRefPrefix); err != nil || refs != "" {
+		t.Errorf("scratch refs left behind: %q, %v", refs, err)
+	}
+}
+
+// A shared fetch every pull gave up on still ends, filling the cache and its
+// record of the remote, removes its own scratch, and logs its own end: the
+// next pull's fetch is only what moved since.
+func TestASharedFetchNobodyWaitsForStillFillsTheCache(t *testing.T) {
+	w := newWork(t)
+	commit := w.commit("one")
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	w.git("clone", "--bare", w.dir, remote)
+	r, store, path := newSlowRemote(t, remote, 500*time.Millisecond)
+	key := sourcecache.RemoteKey(r.url)
+	// Indexed, not unpacked, as any fetch of a real remote's history is:
+	// git then reports the objects it received.
+	if _, err := git(t.Context(), path, nil, nil, "config", "fetch.unpackLimit", "1"); err != nil {
+		t.Fatal(err)
+	}
+	logs := captureLogs(t)
+
+	cut, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := store.Pull(cut, sourcecache.PullRequest{Key: key, Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: commit, Branch: "main"}, nil); err == nil {
+		t.Fatal("a pull cut while it fetched succeeded")
+	}
+	// The cut pull holds the cache until its fetch ends: the sweep's hold
+	// waits for exactly that.
+	waitForFetches(store, path)
+	if got := resolve(t.Context(), path, RemoteRefPrefix+"heads/main"); got != commit {
+		t.Errorf("the shared fetch recorded the remote's main at %q, want %s", got, commit)
+	}
+	if refs, err := git(t.Context(), path, nil, nil, "for-each-ref", "--format=%(refname)", pullRefPrefix); err != nil || refs != "" {
+		t.Errorf("the shared fetch left its scratch refs: %q, %v", refs, err)
+	}
+	if dirs, _ := filepath.Glob(filepath.Join(path, "pull-*")); len(dirs) != 0 {
+		t.Errorf("the shared fetch left its scratch directories: %v", dirs)
+	}
+	if got := r.fetches.Load(); got != 1 {
+		t.Errorf("the remote was fetched %d times, want once", got)
+	}
+	var fetched map[string]any
+	for _, record := range logs.records(t) {
+		if record["msg"] == "git cache fetch finished" {
+			fetched = record
+		}
+	}
+	steps, _ := fetched["steps"].(map[string]any)
+	if fetched["status"] != "fetched" || fetched["cacheKey"] != key || steps["fetch"] == nil || fetched["fetchedRefs"] == nil || fetched["objectsReceived"] == float64(0) {
+		t.Errorf("a fetch no pull read did not log its own end: %v", fetched)
+	}
+}
+
+// A stopping agent stops the fetches that run past their requests, and they
+// remove their scratch before it exits; a fetch asked after that is refused.
+func TestStopFetchesStopsASharedFetchAndRefusesMore(t *testing.T) {
+	w := newWork(t)
+	commit := w.commit("one")
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	w.git("clone", "--bare", w.dir, remote)
+	r, store, path := newSlowRemote(t, remote, 3*time.Second)
+	request := sourcecache.PullRequest{Key: sourcecache.RemoteKey(r.url), Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: commit, Branch: "main"}
+
+	cut, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := store.Pull(cut, request, nil); err == nil {
+		t.Fatal("a pull cut while it fetched succeeded")
+	}
+	started := time.Now()
+	if err := store.StopFetches(t.Context()); err != nil {
+		t.Fatalf("StopFetches: %v", err)
+	}
+	if took := time.Since(started); took > 2*time.Second {
+		t.Errorf("StopFetches waited %v: it let the fetch run rather than stop it", took)
+	}
+	waitForFetches(store, path)
+	if dirs, _ := filepath.Glob(filepath.Join(path, "pull-*")); len(dirs) != 0 {
+		t.Errorf("a stopped fetch left its scratch directories: %v", dirs)
+	}
+	if _, err := store.Pull(t.Context(), request, nil); !errors.Is(err, ErrStopped) {
+		t.Errorf("a pull after StopFetches = %v, want ErrStopped", err)
+	}
+}
+
+// waitForFetches waits, as the sweep does, until no pull holds the cache at
+// path: a fetch a pull gave up on holds it until the fetch has ended.
+func waitForFetches(store *Store, path string) {
+	lock := &store.lock(path).use
+	lock.Lock()
+	lock.Unlock() //nolint:staticcheck // Taken only to wait for every holder.
+}
+
+// A draining agent stops a shared fetch no pull waits for: nothing can read
+// it, and the next agent fetches for the creates' retries.
+func TestDrainFetchesStopsAFetchNoPullWaitsFor(t *testing.T) {
+	w := newWork(t)
+	commit := w.commit("one")
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	w.git("clone", "--bare", w.dir, remote)
+	r, store, path := newSlowRemote(t, remote, 3*time.Second)
+	cut, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := store.Pull(cut, sourcecache.PullRequest{Key: sourcecache.RemoteKey(r.url), Remote: r.url, SandboxID: "sbx-a", Slug: "primary", Commit: commit, Branch: "main"}, nil); err == nil {
+		t.Fatal("a pull cut while it fetched succeeded")
+	}
+	started := time.Now()
+	store.DrainFetches()
+	waitForFetches(store, path)
+	if took := time.Since(started); took > 2*time.Second {
+		t.Errorf("a fetch no pull waited for ran on %v into the drain", took)
+	}
+	if got := resolve(t.Context(), path, RemoteRefPrefix+"heads/main"); got != "" {
+		t.Errorf("a fetch stopped at the drain recorded the remote at %q", got)
 	}
 }
