@@ -8,7 +8,11 @@ on deletion. The store reads trust from the authoritative database, including
 on authentication, so removing trust takes effect on the next request.
 
 The resource checks an issuer's algorithms and primes its key cache before
-installing it. Rules require a top-level claim beyond the listed standard JWT
+installing or replacing its settings. Updates keep the issuer URL, ID and
+all existing rules. Rules require a top-level claim beyond the listed standard JWT
 claims. The [auth package](../../auth/DESIGN.md) owns verification, matching,
 and authorization. Its in-memory cache holds keys by immutable issuer record
-ID and never caches project mappings.
+ID, checks static JWKS against the current record on each verification, and
+never caches project mappings. Discovery refreshes on an unknown key ID or
+on the first use after five minutes, with the last successfully fetched keys
+retained in memory during outages.

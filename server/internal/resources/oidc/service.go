@@ -34,17 +34,44 @@ func (s *Service) CreateOIDCIssuer(ctx context.Context, input api.CreateOIDCIssu
 		ID: recordID, URL: input.URL, Audience: input.Audience, Algorithms: input.Algorithms,
 		JWKS: input.Jwks.Or(""), Label: input.Label.Or(""),
 	}
-	if err := s.Authenticator.PrimeIssuer(ctx, issuer); err != nil {
+	if input.Jwks.IsSet() && issuer.JWKS == "" {
+		return nil, apperrors.NewStatusError(http.StatusBadRequest, "static OIDC JWKS must not be empty")
+	}
+	publish, err := s.Authenticator.PrepareIssuer(ctx, issuer)
+	if err != nil {
 		return nil, apperrors.NewStatusError(http.StatusBadRequest, err.Error())
 	}
 	if err := s.Store.CreateOIDCIssuer(ctx, issuer); err != nil {
-		s.Authenticator.ForgetIssuer(issuer.ID)
 		if errors.Is(err, gorm.ErrDuplicatedKey) {
 			return nil, apperrors.NewStatusError(http.StatusConflict, "OIDC issuer URL is already trusted")
 		}
 		return nil, err
 	}
+	publish()
 	return issuer, nil
+}
+
+func (s *Service) UpdateOIDCIssuer(ctx context.Context, id string, input api.UpdateOIDCIssuerBody) (*model.OIDCIssuer, error) {
+	issuer, err := s.Store.OIDCIssuerByID(ctx, id)
+	if err != nil {
+		return nil, apperrors.NotFound(err, "OIDC issuer not found")
+	}
+	issuer.Audience = input.Audience
+	issuer.Algorithms = input.Algorithms
+	issuer.JWKS = input.Jwks.Or("")
+	issuer.Label = input.Label.Or("")
+	if input.Jwks.IsSet() && issuer.JWKS == "" {
+		return nil, apperrors.NewStatusError(http.StatusBadRequest, "static OIDC JWKS must not be empty")
+	}
+	publish, err := s.Authenticator.PrepareIssuer(ctx, &issuer)
+	if err != nil {
+		return nil, apperrors.NewStatusError(http.StatusBadRequest, err.Error())
+	}
+	if err := s.Store.UpdateOIDCIssuer(ctx, &issuer); err != nil {
+		return nil, apperrors.NotFound(err, "OIDC issuer not found")
+	}
+	publish()
+	return &issuer, nil
 }
 
 func (s *Service) DeleteOIDCIssuer(ctx context.Context, id string) error {

@@ -303,6 +303,7 @@ type SuspendSandboxBody = apigen.SuspendSandboxBody
 type TrustPin = apigen.TrustPin
 type UnavailableAuditPool = apigen.UnavailableAuditPool
 type UpdateHarnessConfigBody = apigen.UpdateHarnessConfigBody
+type UpdateOIDCIssuerBody = apigen.UpdateOIDCIssuerBody
 type UpdatePoolBody = apigen.UpdatePoolBody
 type UpdatePoolStatusBody = apigen.UpdatePoolStatusBody
 type UpdateProjectBody = apigen.UpdateProjectBody

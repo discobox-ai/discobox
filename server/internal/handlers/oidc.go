@@ -31,6 +31,18 @@ func (h *Handler) CreateOidcIssuer(ctx context.Context, input *api.CreateOIDCIss
 	return &body, nil
 }
 
+func (h *Handler) UpdateOidcIssuer(ctx context.Context, input *api.UpdateOIDCIssuerBody, params api.UpdateOidcIssuerParams) (api.UpdateOidcIssuerRes, error) {
+	row, err := h.services.OIDC.UpdateOIDCIssuer(ctx, params.IssuerId, *input)
+	if err != nil {
+		return apiError(err), nil
+	}
+	body, err := services.Convert[api.OIDCIssuer](row)
+	if err != nil {
+		return nil, err
+	}
+	return &body, nil
+}
+
 func (h *Handler) DeleteOidcIssuer(ctx context.Context, params api.DeleteOidcIssuerParams) (api.DeleteOidcIssuerRes, error) {
 	if err := h.services.OIDC.DeleteOIDCIssuer(ctx, params.IssuerId); err != nil {
 		return apiError(err), nil

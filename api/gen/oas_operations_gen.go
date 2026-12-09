@@ -182,6 +182,7 @@ const (
 	UnsetDefaultHarnessConfigOperation             OperationName = "UnsetDefaultHarnessConfig"
 	UnsetDefaultPoolOperation                      OperationName = "UnsetDefaultPool"
 	UpdateHarnessConfigOperation                   OperationName = "UpdateHarnessConfig"
+	UpdateOidcIssuerOperation                      OperationName = "UpdateOidcIssuer"
 	UpdatePoolOperation                            OperationName = "UpdatePool"
 	UpdatePoolStatusOperation                      OperationName = "UpdatePoolStatus"
 	UpdateProjectOperation                         OperationName = "UpdateProject"

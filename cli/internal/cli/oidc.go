@@ -91,7 +91,7 @@ func (a *App) newOIDCIssuerCommand() *cobra.Command {
 		},
 	}
 	a.addQuietFlag(list)
-	cmd.AddCommand(add, list, &cobra.Command{
+	cmd.AddCommand(add, list, a.newOIDCIssuerUpdateCommand(), &cobra.Command{
 		Use: "rm ID", Aliases: []string{"remove", "delete"}, Args: cobra.ExactArgs(1), Short: "Remove an OIDC issuer",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			client, err := a.apiClient()
@@ -105,6 +105,48 @@ func (a *App) newOIDCIssuerCommand() *cobra.Command {
 			return expectNoContent[api.DeleteOidcIssuerNoContent](result)
 		},
 	})
+	return cmd
+}
+
+func (a *App) newOIDCIssuerUpdateCommand() *cobra.Command {
+	var input api.UpdateOIDCIssuerBody
+	var jwksFile, label string
+	cmd := &cobra.Command{
+		Use: "update ID", Args: cobra.ExactArgs(1),
+		Short: "Replace an OIDC issuer's trust settings and keep its rules",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			input.Label = api.NewOptString(label)
+			if jwksFile != "" {
+				data, err := os.ReadFile(jwksFile)
+				if err != nil {
+					return fmt.Errorf("read JWKS file: %w", err)
+				}
+				input.Jwks = api.NewOptString(string(data))
+			}
+			client, err := a.apiClient()
+			if err != nil {
+				return err
+			}
+			result, err := client.UpdateOidcIssuer(cmd.Context(), &input, api.UpdateOidcIssuerParams{IssuerId: args[0]})
+			if err != nil {
+				return err
+			}
+			item, err := expectResponse[api.OIDCIssuer](result)
+			if err != nil {
+				return err
+			}
+			if a.output == "json" {
+				return writeJSON(cmd.OutOrStdout(), item)
+			}
+			_, err = fmt.Fprintln(cmd.OutOrStdout(), item.ID)
+			return err
+		},
+	}
+	cmd.Flags().StringVar(&input.Audience, "audience", "", "Required audience")
+	cmd.Flags().StringSliceVar(&input.Algorithms, "algorithm", nil, "Allowed signing algorithms (default RS256,ES256)")
+	cmd.Flags().StringVar(&jwksFile, "jwks-file", "", "Use a static public JWKS from this file (omit to use discovery)")
+	cmd.Flags().StringVar(&label, "label", "", "Optional label")
+	_ = cmd.MarkFlagRequired("audience")
 	return cmd
 }
 

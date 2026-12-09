@@ -46,3 +46,20 @@ func TestAPITokenFileIsReadForEachRequest(t *testing.T) {
 		t.Fatal("a missing configured token file must fail the request")
 	}
 }
+
+func TestExplicitTokenOverridesEnvironmentTokenFile(t *testing.T) {
+	t.Setenv("DISCOBOX_TOKEN_FILE", filepath.Join(t.TempDir(), "missing"))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("Authorization"); got != "Bearer explicit" {
+			t.Errorf("authorization = %q", got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"items":[]}`))
+	}))
+	defer server.Close()
+	cmd := NewRootCommand()
+	cmd.SetArgs([]string{"--server", server.URL, "--token", "explicit", "admin", "oidc", "issuer", "ls"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+}

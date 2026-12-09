@@ -3626,6 +3626,7 @@ func (*ErrorModelStatusCode) unarchiveSandboxRes()                      {}
 func (*ErrorModelStatusCode) unsetDefaultHarnessConfigRes()             {}
 func (*ErrorModelStatusCode) unsetDefaultPoolRes()                      {}
 func (*ErrorModelStatusCode) updateHarnessConfigRes()                   {}
+func (*ErrorModelStatusCode) updateOidcIssuerRes()                      {}
 func (*ErrorModelStatusCode) updatePoolRes()                            {}
 func (*ErrorModelStatusCode) updatePoolStatusRes()                      {}
 func (*ErrorModelStatusCode) updateProjectRes()                         {}
@@ -9767,6 +9768,7 @@ func (s *OIDCIssuer) SetLabel(val OptString) {
 }
 
 func (*OIDCIssuer) createOidcIssuerRes() {}
+func (*OIDCIssuer) updateOidcIssuerRes() {}
 
 // Ref: #/components/schemas/OIDCRule
 type OIDCRule struct {
@@ -39508,6 +39510,54 @@ func (s *UpdateHarnessConfigBody) SetBundle(val OptString) {
 // SetName sets the value of Name.
 func (s *UpdateHarnessConfigBody) SetName(val OptString) {
 	s.Name = val
+}
+
+// Ref: #/components/schemas/UpdateOIDCIssuerBody
+type UpdateOIDCIssuerBody struct {
+	Audience   string    `json:"audience"`
+	Algorithms []string  `json:"algorithms"`
+	Jwks       OptString `json:"jwks"`
+	Label      OptString `json:"label"`
+}
+
+// GetAudience returns the value of Audience.
+func (s *UpdateOIDCIssuerBody) GetAudience() string {
+	return s.Audience
+}
+
+// GetAlgorithms returns the value of Algorithms.
+func (s *UpdateOIDCIssuerBody) GetAlgorithms() []string {
+	return s.Algorithms
+}
+
+// GetJwks returns the value of Jwks.
+func (s *UpdateOIDCIssuerBody) GetJwks() OptString {
+	return s.Jwks
+}
+
+// GetLabel returns the value of Label.
+func (s *UpdateOIDCIssuerBody) GetLabel() OptString {
+	return s.Label
+}
+
+// SetAudience sets the value of Audience.
+func (s *UpdateOIDCIssuerBody) SetAudience(val string) {
+	s.Audience = val
+}
+
+// SetAlgorithms sets the value of Algorithms.
+func (s *UpdateOIDCIssuerBody) SetAlgorithms(val []string) {
+	s.Algorithms = val
+}
+
+// SetJwks sets the value of Jwks.
+func (s *UpdateOIDCIssuerBody) SetJwks(val OptString) {
+	s.Jwks = val
+}
+
+// SetLabel sets the value of Label.
+func (s *UpdateOIDCIssuerBody) SetLabel(val OptString) {
+	s.Label = val
 }
 
 // Ref: #/components/schemas/UpdatePoolBody

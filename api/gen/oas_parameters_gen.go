@@ -24007,6 +24007,71 @@ func decodeUpdateHarnessConfigParams(args [2]string, argsEscaped bool, r *http.R
 	return params, nil
 }
 
+// UpdateOidcIssuerParams is parameters of update-oidc-issuer operation.
+type UpdateOidcIssuerParams struct {
+	IssuerId string
+}
+
+func unpackUpdateOidcIssuerParams(packed middleware.Parameters) (params UpdateOidcIssuerParams) {
+	{
+		key := middleware.ParameterKey{
+			Name: "issuerId",
+			In:   "path",
+		}
+		params.IssuerId = packed[key].(string)
+	}
+	return params
+}
+
+func decodeUpdateOidcIssuerParams(args [1]string, argsEscaped bool, r *http.Request) (params UpdateOidcIssuerParams, _ error) {
+	// Decode path: issuerId.
+	if err := func() error {
+		param := args[0]
+		if argsEscaped {
+			unescaped, err := url.PathUnescape(args[0])
+			if err != nil {
+				return errors.Wrap(err, "unescape path")
+			}
+			param = unescaped
+		}
+		if len(param) > 0 {
+			d := uri.NewPathDecoder(uri.PathDecoderConfig{
+				Param:   "issuerId",
+				Value:   param,
+				Style:   uri.PathStyleSimple,
+				Explode: false,
+			})
+
+			if err := func() error {
+				val, err := d.DecodeValue()
+				if err != nil {
+					return err
+				}
+
+				c, err := conv.ToString(val)
+				if err != nil {
+					return err
+				}
+
+				params.IssuerId = c
+				return nil
+			}(); err != nil {
+				return err
+			}
+		} else {
+			return validate.ErrFieldRequired
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "issuerId",
+			In:   "path",
+			Err:  err,
+		}
+	}
+	return params, nil
+}
+
 // UpdatePoolParams is parameters of update-pool operation.
 type UpdatePoolParams struct {
 	// Project ID.

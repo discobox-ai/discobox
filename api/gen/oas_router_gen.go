@@ -14,6 +14,9 @@ var (
 	rn45AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
+	rn67AllowedHeaders = map[string]string{
+		"PUT": "Content-Type",
+	}
 	rn47AllowedHeaders = map[string]string{
 		"POST": "Content-Type",
 	}
@@ -333,10 +336,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 								s.handleDeleteOidcIssuerRequest([1]string{
 									args[0],
 								}, elemIsEscaped, w, r)
+							case "PUT":
+								s.handleUpdateOidcIssuerRequest([1]string{
+									args[0],
+								}, elemIsEscaped, w, r)
 							default:
 								s.notAllowed(w, r, notAllowedParams{
-									allowedMethods: "DELETE",
-									allowedHeaders: nil,
+									allowedMethods: "DELETE,PUT",
+									allowedHeaders: rn67AllowedHeaders,
 									acceptPost:     "",
 									acceptPatch:    "",
 								})
@@ -5796,6 +5803,15 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 								r.name = DeleteOidcIssuerOperation
 								r.summary = "Remove an OIDCIssuer"
 								r.operationID = "delete-oidc-issuer"
+								r.operationGroup = ""
+								r.pathPattern = "/oidc-issuers/{issuerId}"
+								r.args = args
+								r.count = 1
+								return r, true
+							case "PUT":
+								r.name = UpdateOidcIssuerOperation
+								r.summary = "Replace trust settings for an existing OIDC issuer"
+								r.operationID = "update-oidc-issuer"
 								r.operationGroup = ""
 								r.pathPattern = "/oidc-issuers/{issuerId}"
 								r.args = args

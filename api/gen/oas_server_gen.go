@@ -1199,6 +1199,12 @@ type Handler interface {
 	//
 	// PATCH /projects/{projectId}/harness-configs/{harnessConfigId}
 	UpdateHarnessConfig(ctx context.Context, req *UpdateHarnessConfigBody, params UpdateHarnessConfigParams) (UpdateHarnessConfigRes, error)
+	// UpdateOidcIssuer implements update-oidc-issuer operation.
+	//
+	// Replace trust settings for an existing OIDC issuer.
+	//
+	// PUT /oidc-issuers/{issuerId}
+	UpdateOidcIssuer(ctx context.Context, req *UpdateOIDCIssuerBody, params UpdateOidcIssuerParams) (UpdateOidcIssuerRes, error)
 	// UpdatePool implements update-pool operation.
 	//
 	// Update a pool.

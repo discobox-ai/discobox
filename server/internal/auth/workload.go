@@ -56,7 +56,6 @@ var workloadRole = []struct {
 	{method: http.MethodPost, path: "sandboxes/*/restart", owned: true},
 	{method: http.MethodPost, path: "sandboxes/*/repair", owned: true},
 	{method: http.MethodPost, path: "sandboxes/*/upgrade", owned: true},
-	{method: http.MethodPost, path: "sandboxes/*/agent/reprovision", owned: true},
 	{method: http.MethodDelete, path: "sandboxes/*", owned: true},
 	{method: http.MethodPatch, path: "sandboxes/*/meta", owned: true},
 	{method: http.MethodGet, path: "sandboxes/*/agent/services", owned: true},
