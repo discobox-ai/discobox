@@ -338,7 +338,7 @@ func PlaceBoxFiles(ctx context.Context, guest machine.Guest, files ...BoxFile) e
 	if err != nil {
 		return err
 	}
-	if err := provisioner.Place(ctx, guest, "/", tree); err != nil {
+	if err := provisioner.Place(ctx, guest, "/", tree, ""); err != nil {
 		if cause := filesystemFailure(err.Error()); cause != "" {
 			return hostFilesystemError{fmt.Errorf("%s: %w", cause, err)}
 		}

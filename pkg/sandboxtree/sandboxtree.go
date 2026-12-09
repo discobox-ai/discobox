@@ -79,13 +79,23 @@ func EntryName(name string, subtrees ...string) (string, error) {
 // One Writer serves a whole archive so that a file linked from two subtrees is
 // still stored once.
 type Writer struct {
-	archive *tarsums.Writer
+	archive Archive
 	links   *tarlinks.Index
 }
 
-// NewWriter writes into archive. Closing archive, which writes its SHA256SUMS,
-// stays the caller's, since the caller may add entries of its own.
-func NewWriter(archive *tarsums.Writer) *Writer {
+// Archive is what a Writer writes into: a tree's own archive, a
+// *tarsums.Writer, or a plain *tar.Writer, for the tree a machine pool places
+// in a machine, which a guest's copy extracts whole and has no SHA256SUMS to
+// read.
+type Archive interface {
+	WriteHeader(header *tar.Header) error
+	io.Writer
+}
+
+// NewWriter writes into archive. Closing archive, which for a *tarsums.Writer
+// writes its SHA256SUMS, stays the caller's, since the caller may add entries
+// of its own.
+func NewWriter(archive Archive) *Writer {
 	return &Writer{archive: archive, links: tarlinks.NewIndex()}
 }
 

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -314,22 +313,27 @@ func (b *booter) wireMachineSources(sources []sandboxconfig.Source, id identity,
 
 // machineSourceDir is where a machine's data volume keeps the source whose
 // target is target: at the target's own path under the volume, as the volume
-// keeps a declared data path (volumeDir).
+// keeps a declared data path (volumeDir), which is where the pool places an
+// imported source's tree too (sandboxconfig.MachineSourceDir).
 func machineSourceDir(target string) string {
-	return path.Join(dataMountPath, strings.TrimPrefix(path.Clean(target), "/"))
+	return path.Join(dataMountPath, sandboxconfig.MachineSourceDir(target))
 }
 
 // sourceRecordPath is where the data root records that a source's target was
 // moved in (moveIn), beside the declared volumes' layouts and apart from
-// them, since a source's target may be a declared path too.
+// them, since a source's target may be a declared path too. The pool writes
+// it for a source whose tree it placed there (sandboxconfig.MachineSourceRecord).
 func sourceRecordPath(target string) string {
-	return path.Join(dataMountPath, layoutsDir, url.PathEscape("source:"+path.Clean(target)))
+	return path.Join(dataMountPath, sandboxconfig.MachineSourceRecord(target))
 }
 
 // moveIn readies a machine's path to be bound from volDir, its directory on the
 // machine's data or cache root, and says how it is mounted. A layout already
 // recorded for it is kept: a data-volume machine wired before ADR 26-11-02-023
-// keeps an overlay it chose then. Otherwise everything the machine already
+// keeps an overlay it chose then, and a container's tree its pool placed on
+// the data root keeps the layouts it recorded, an overlay among them, and the
+// bind the pool records for each source it placed (ADR 26-12-08-382 §3), so
+// what the machine has at such a path is hidden under the tree. Otherwise everything the machine already
 // has at target is moved into volDir, an entry at a time (a rename, or a copy
 // across filesystems that a cut short boot finishes, finishCopy), so a boot
 // cut short leaves the rest for the next one;

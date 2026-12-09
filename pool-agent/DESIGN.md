@@ -1077,6 +1077,10 @@ here, a bootstrap naming this pool's key and proxy.
 - An entry naming anything outside those three subtrees is refused as well, for
   a different job: keeping an archive from carrying a `config/sandbox.json` or a
   `.discobox-archived` over what the create is about to write.
+- The restore is one, `sandboxCore.ImportTree`, for both runtimes. A machine
+  pool takes a container's tree too and stages it (ADR 26-12-08-382; [Machine
+  Sandboxes](#machine-sandboxes), Import); export from a machine pool stays
+  refused.
 - Sockets, fifos and device nodes are skipped: a sandbox's home routinely holds
   the first two and none of them survive the process that made them. Hard links
   are stored once and referenced afterwards, because a pnpm store linked into
@@ -1649,8 +1653,37 @@ flowchart LR
   its own (`cache/clear`, the pool-only `cache-clear` scope), and drops the
   pool's snapshots ([On a machine pool](#on-a-machine-pool)). A stopped
   or frozen sandbox keeps its cache (ADR 26-11-21-395 §5).
-- **Refused**: suspend on a driver that cannot freeze a machine (above),
-  tree export and import, all `sandboxruntime.ErrUnsupported`, answered 501.
+- **Import** of a container's tree ([ADR
+  26-12-08-382](../docs/adr/26-12-08-382-a-container-box-is-imported-onto-a-machine-pool-and-a-same-server-move-is-a-new-box.md))
+  is the shared restore, which stages it under the sandbox's tree: `origins`
+  where the pool serves a machine's origins from already, `data` and `sources`
+  held for the machine its create makes (`machineimport.go`). The create's
+  **first placement in an instance** copies them in through
+  `provisioner.Place`, after `stopPlacedAgent` and before apply, so the wiring
+  runs over a data root that holds the box: `data/<p>` at the data root's
+  `<p>`, records included, and each source the create names at its target's
+  directory there (`sandboxconfig.MachineSourceDir`) with the record that says
+  it was moved in (`sandboxconfig.MachineSourceRecord`), so the wiring binds
+  it rather than moving the machine's target over it. One layout for every
+  driver: archil's `dataDisk` changes only what backs the data root. The tree
+  wins: a source, and a path its tree records as a bind, hides what the
+  machine had there, as a new root's does; one recorded as an overlay keeps
+  the container's upper over the machine's files. The guest's copy owns what
+  it unpacks by root, so each entry is given back its own uid:gid; the copy is
+  then synced to the guest's disk before apply can restart it. The restore
+  takes only a directory at a path the pool opens on its host (a subtree,
+  `sources/<slug>`, `origins/<slug>.git`), and a source under a link in the
+  tree's own `data` is refused, since the guest's copy, as root, would follow
+  it. Ids travel as numbers and nothing is re-owned to another account: the
+  box's account is its spec's on both kinds of box, and an archive that
+  records none runs as the agent's own user, root, on both. The staged copy
+  goes once that instance's agent has answered, recorded in `machine.json`
+  (`treePlaced`); until then a failed create, or a machine made again, places
+  it in the next instance. An import whose create never comes is a tree with
+  no row, which the reaper collects.
+- **Refused**: suspend on a driver that cannot freeze a machine (above), and
+  tree export, both `sandboxruntime.ErrUnsupported`, answered 501: a box
+  imported onto a machine pool moves no further.
 - **The reaper** deletes an unheld sandbox, its machine with its tree, and a
   machine of the pool's disco-vm scope named as a generated sandbox ID's
   (`sbx-` and its whole random part: `id.Canonical`, `id.IsGenerated`) that neither a

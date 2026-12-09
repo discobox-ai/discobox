@@ -1,5 +1,11 @@
 package sandboxconfig
 
+import (
+	"net/url"
+	"path"
+	"strings"
+)
+
 // MachineDataWiredFile is where a machine's sandbox agent records, on the
 // machine's own data volume, that it keeps the sandbox's data there this
 // start: its declared volumes and its sources, wired from the volume. It holds
@@ -44,3 +50,33 @@ func MachineDataWiredLine(sandboxID, token string, workingRoot bool) string {
 // and a line on the volume naming another token names a start that is over.
 // A Linux guest's path.
 const MachineWiredFile = "/run/discobox/machine-wired"
+
+// DataLayoutsDir, at a sandbox's data root, holds the records of how each
+// path mounted from its data and cache roots was mounted, named by the path's
+// escaped target. A container's data root and a machine's have it alike, so a
+// container's tree restored onto a machine carries its records with it.
+const DataLayoutsDir = ".layouts"
+
+// LayoutBind is a layout record's content for a path bound from its
+// directory on the root, as the agent writes it: the one layout a machine's
+// source is ever mounted with.
+const LayoutBind = "bind\n"
+
+// MachineSourceDir is where a machine's data root keeps the source whose
+// target is target, relative to the root: at the target's own path, as the
+// root keeps a declared data path. The agent binds the target from it, and the
+// pool places an imported source's tree there.
+func MachineSourceDir(target string) string {
+	return strings.TrimPrefix(path.Clean("/"+target), "/")
+}
+
+// MachineSourceRecord is the record, relative to a machine's data root, that
+// says the source whose target is target was moved into its directory there
+// (MachineSourceDir) and is bound from it. It sits beside the declared
+// volumes' layouts and apart from them, since a source's target may be a
+// declared path too. With it written, the agent's wiring moves nothing from
+// the machine's target into the directory: the pool writes it for a source it
+// places, so the placed tree is what the target shows.
+func MachineSourceRecord(target string) string {
+	return path.Join(DataLayoutsDir, url.PathEscape("source:"+path.Clean(target)))
+}
