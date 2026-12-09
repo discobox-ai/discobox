@@ -27,15 +27,11 @@ const (
 	// turn.
 	provisionItemKey  = "i"
 	provisioningTitle = "Provisioning"
-	// provisionViewTail is how many of each item's lines the view reads
-	// before following, and keeps of each item however many others wrote
-	// after it, so the item picked still has its own tail;
-	// provisionViewLines how many more it keeps, the newest of any item's;
-	// and provisionViewMost how many it keeps in all, however many items
-	// the discobox names.
+	// provisionViewTail is how many lines the view reads before following:
+	// the newest of every item's, or, once one is picked, of its own, read
+	// again for it; provisionViewLines how many it keeps as it follows.
 	provisionViewTail  = 200
 	provisionViewLines = 2000
-	provisionViewMost  = 20000
 )
 
 // provisionWaitView is what a waiting dialog shows: the busy line's report,
@@ -106,13 +102,23 @@ func nextItem(items []string, item string) string {
 }
 
 // provisionView is a box's provisioning view: a readable card holding its
-// items and the log, followed while it is up.
+// items and the log, followed while it is up. Its stream reads the log of the
+// item picked, or of every item, and is read again when the pick changes, so
+// an item's tail is its own however much the others wrote after it.
 type provisionView struct {
 	box    Sandbox
 	dialog *dialog
+	ds     DataSource
 	ctx    context.Context
 	stop   context.CancelFunc
-	events chan provisionEvent
+	// reading is the stream's, which events come from; stopReading stops
+	// it, when the pick changes.
+	reading     context.Context
+	stopReading context.CancelFunc
+	events      chan provisionEvent
+	// waiting is a stream that has sent nothing yet, whose lines are
+	// still to come rather than none.
+	waiting bool
 
 	status provisionspec.Status
 	read   bool
@@ -130,9 +136,10 @@ type provisionEvent struct {
 	err    error
 }
 
-// provisionViewMsg is what the stream sent since the last.
+// provisionViewMsg is what the stream from sent since the last.
 type provisionViewMsg struct {
 	view   *provisionView
+	from   chan provisionEvent
 	events []provisionEvent
 }
 
@@ -140,7 +147,7 @@ type provisionViewMsg struct {
 // the card is closed or replaced.
 func (m *Model) openProvisioning(box Sandbox) tea.Cmd {
 	ctx, stop := context.WithCancel(m.ctx)
-	v := &provisionView{box: box, ctx: ctx, stop: stop, events: make(chan provisionEvent, 64)}
+	v := &provisionView{box: box, ds: m.ds.ForServer(box.Server), ctx: ctx, stop: stop}
 	d := m.readableDialog(provisioningTitle, "reading the provisioning of "+displayName(box)+"…")
 	d.titleRight = displayName(box)
 	d.onCancel = func() tea.Cmd {
@@ -149,8 +156,9 @@ func (m *Model) openProvisioning(box Sandbox) tea.Cmd {
 	}
 	d.shortcuts = map[string]func() tea.Cmd{provisionItemKey: func() tea.Cmd {
 		v.item = nextItem(sandboxcreate.ProvisionItems(v.status), v.item)
+		read := m.readProvisioning(v)
 		m.drawProvisioning(v, true)
-		return nil
+		return read
 	}}
 	v.dialog = d
 	if m.provisioning != nil {
@@ -158,15 +166,32 @@ func (m *Model) openProvisioning(box Sandbox) tea.Cmd {
 	}
 	m.provisioning = v
 	m.dialog = d
-	ds := m.ds.ForServer(box.Server)
+	return m.readProvisioning(v)
+}
+
+// readProvisioning starts the view's stream of the log of the item picked,
+// or of every item, in place of the one before, whose lines it drops.
+func (m *Model) readProvisioning(v *provisionView) tea.Cmd {
+	if v.stopReading != nil {
+		v.stopReading()
+	}
+	ctx, cancel := context.WithCancel(v.ctx)
+	events := make(chan provisionEvent, 64)
+	v.reading, v.stopReading, v.events = ctx, cancel, events
+	v.lines, v.ended, v.err, v.waiting = nil, false, nil, true
+	var items []string
+	if v.item != "" {
+		items = []string{v.item}
+	}
 	send := func(event provisionEvent) {
 		select {
-		case v.events <- event:
+		case events <- event:
 		case <-ctx.Done():
 		}
 	}
+	box := v.box
 	stream := func() tea.Msg {
-		err := ds.ProvisionLogs(ctx, box.ID, provisionViewTail, true, func(status provisionspec.Status) {
+		err := v.ds.ProvisionLogs(ctx, box.ID, items, provisionViewTail, true, func(status provisionspec.Status) {
 			send(provisionEvent{status: &status})
 		}, func(record provisionspec.LogRecord) {
 			send(provisionEvent{line: &record})
@@ -174,30 +199,30 @@ func (m *Model) openProvisioning(box Sandbox) tea.Cmd {
 		send(provisionEvent{end: true, err: err})
 		return nil
 	}
-	return tea.Batch(listen(stream), m.nextProvisionEvents(v))
+	return tea.Batch(listen(stream), m.nextProvisionEvents(ctx, v, events))
 }
 
 // nextProvisionEvents waits for the stream's next events, taking whatever
 // else has arrived with them, so a tail of hundreds of lines is drawn once.
-func (m *Model) nextProvisionEvents(v *provisionView) tea.Cmd {
+func (m *Model) nextProvisionEvents(ctx context.Context, v *provisionView, from chan provisionEvent) tea.Cmd {
 	return listen(func() tea.Msg {
 		var events []provisionEvent
 		select {
-		case event := <-v.events:
+		case event := <-from:
 			events = append(events, event)
-		case <-v.ctx.Done():
+		case <-ctx.Done():
 			return nil
 		}
 	drain:
-		for len(events) < cap(v.events) {
+		for len(events) < cap(from) {
 			select {
-			case event := <-v.events:
+			case event := <-from:
 				events = append(events, event)
 			default:
 				break drain
 			}
 		}
-		return provisionViewMsg{view: v, events: events}
+		return provisionViewMsg{view: v, from: from, events: events}
 	})
 }
 
@@ -225,10 +250,12 @@ func (m *Model) syncProvisioning() {
 // provisionViewed draws what the stream sent, while the view is the card up.
 func (m *Model) provisionViewed(msg provisionViewMsg) tea.Cmd {
 	v := msg.view
-	if m.provisioning != v {
-		// Its card went, and syncProvisioning stopped it.
+	if m.provisioning != v || msg.from != v.events {
+		// Its card went, and syncProvisioning stopped it; or it is the
+		// stream of the pick before.
 		return nil
 	}
+	v.waiting = false
 	for _, event := range msg.events {
 		switch {
 		case event.status != nil:
@@ -239,45 +266,14 @@ func (m *Model) provisionViewed(msg provisionViewMsg) tea.Cmd {
 			v.ended, v.err = true, event.err
 		}
 	}
-	v.lines = keepProvisionLines(v.lines)
+	if extra := len(v.lines) - provisionViewLines; extra > 0 {
+		v.lines = slices.Delete(v.lines, 0, extra)
+	}
 	m.drawProvisioning(v, false)
 	if v.ended {
 		return nil
 	}
-	return m.nextProvisionEvents(v)
-}
-
-// keepProvisionLines is what the view keeps of lines, in their order: the
-// newest provisionViewTail of each item's, and the newest provisionViewLines
-// of the rest, no more than provisionViewMost in all.
-func keepProvisionLines(lines []provisionspec.LogRecord) []provisionspec.LogRecord {
-	if len(lines) <= provisionViewLines {
-		return lines
-	}
-	keep := make([]bool, len(lines))
-	tails := map[string]int{}
-	rest, kept := provisionViewLines, 0
-	for i := len(lines) - 1; i >= 0 && kept < provisionViewMost; i-- {
-		switch item := lines[i].Item; {
-		case tails[item] < provisionViewTail:
-			tails[item]++
-		case rest > 0:
-			rest--
-		default:
-			continue
-		}
-		keep[i] = true
-		kept++
-	}
-	kept = 0
-	for i, line := range lines {
-		if keep[i] {
-			lines[kept] = line
-			kept++
-		}
-	}
-	clear(lines[kept:])
-	return lines[:kept]
+	return m.nextProvisionEvents(v.reading, v, v.events)
 }
 
 // drawProvisioning writes the view's card. A card read to its end stays at
@@ -325,13 +321,16 @@ func (v *provisionView) text(now time.Time) string {
 		fmt.Fprintf(&b, "%s %s\n", at, sandboxcreate.ProvisionLogText(record, v.item == ""))
 		shown++
 	}
-	if shown == 0 {
+	switch {
+	case shown == 0 && v.waiting:
+		b.WriteString("reading…\n")
+	case shown == 0:
 		b.WriteString("nothing written\n")
 	}
 	if v.ended && v.err != nil {
 		// A box that cannot serve its log has given what it last reported
-		// above, and this says why there are no lines under it.
-		fmt.Fprintf(&b, "\nno log: %s\n", sandboxcreate.OneLine(v.err.Error()))
+		// above, and a stream cut stops following: this says why.
+		fmt.Fprintf(&b, "\nnot following the log: %s\n", sandboxcreate.OneLine(v.err.Error()))
 	}
 	return strings.TrimSuffix(b.String(), "\n")
 }

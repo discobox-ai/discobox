@@ -1,9 +1,10 @@
 package tui
 
 import (
-	"context"
 	"errors"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -127,7 +128,7 @@ func TestProvisioningViewSaysWhyThereIsNoLog(t *testing.T) {
 		d.key(provisioningKey)
 		d.wait("the recorded items and why there is no log", func() bool {
 			v := m.View().Content
-			return strings.Contains(v, "download: EOF") && strings.Contains(v, "no log: discobox sbx_1 is not running")
+			return strings.Contains(v, "download: EOF") && strings.Contains(v, "not following the log: discobox sbx_1 is not running")
 		})
 	})
 }
@@ -173,55 +174,79 @@ func TestOpeningWorkspaceDrawsTheProvisioningRows(t *testing.T) {
 	}
 }
 
-// An item picked keeps the tail it was read with, however many lines the
-// other items wrote after it, and the view keeps no more than its most
-// however many items the discobox names.
-func TestProvisioningViewKeepsEachItemsTail(t *testing.T) {
+// An item picked is read again for its own tail, however many lines the
+// others wrote after it; every item's read keeps the newest of them all.
+func TestProvisioningViewReadsThePickedItemsTail(t *testing.T) {
 	t.Parallel()
-	m := &Model{st: newStyles(true), width: 120, height: 40}
-	features := map[string]provisionspec.FeatureStatus{}
-	var events []provisionEvent
-	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
-	line := func(name string, j int) provisionEvent {
-		record := provisionspec.LogRecord{Item: name, Time: at.Add(time.Duration(len(events)) * time.Millisecond), Text: fmt.Sprintf("%s line %d", name, j)}
-		return provisionEvent{line: &record}
-	}
-	for i := range 20 {
-		name := fmt.Sprintf("item%02d", i)
-		features[name] = provisionspec.FeatureStatus{State: provisionspec.StateReady}
-		for j := range provisionViewTail {
-			events = append(events, line(name, j))
+	synctest.Test(t, func(t *testing.T) {
+		ds := newFakeSource(testSandboxes()...)
+		at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+		ds.provisionStatus = provisionspec.Status{Features: map[string]provisionspec.FeatureStatus{
+			"loud":  {State: provisionspec.StateReady},
+			"quiet": {State: provisionspec.StateReady},
+		}}
+		ds.provisionLog = []provisionspec.LogRecord{{Item: "quiet", Time: at, Text: "quiet says hello"}}
+		for j := range provisionViewTail * 3 {
+			ds.provisionLog = append(ds.provisionLog, provisionspec.LogRecord{Item: "loud", Time: at.Add(time.Duration(j+1) * time.Millisecond), Text: fmt.Sprintf("loud line %d", j)})
 		}
-	}
-	status := provisionspec.Status{Features: features}
-	events = append([]provisionEvent{{status: &status}}, events...)
-	v := &provisionView{box: Sandbox{ID: "sbx_1"}, ctx: context.Background(), stop: func() {}, dialog: textDialog(provisioningTitle, "")}
-	m.provisioning, m.dialog = v, v.dialog
-	m.provisionViewed(provisionViewMsg{view: v, events: events})
-	// One loud item writes more than the view keeps of everyone's.
-	var loud []provisionEvent
-	for j := range provisionViewLines + provisionViewTail*20 {
-		loud = append(loud, line("loud", j))
-	}
-	v.ended = true
-	m.provisionViewed(provisionViewMsg{view: v, events: loud})
-	v.item = "item00"
-	if text := v.text(at); !strings.Contains(text, "item00 line 0") || !strings.Contains(text, fmt.Sprintf("item00 line %d", provisionViewTail-1)) {
-		t.Fatalf("item00's tail was dropped:\n%s", text[:min(len(text), 2000)])
-	}
-	if want := provisionViewTail*21 + provisionViewLines; len(v.lines) != want {
-		t.Fatalf("kept %d lines, want %d", len(v.lines), want)
-	}
+		ds.provisionFollow = make(chan provisionspec.LogRecord)
+		d, m, _ := openWorkspace(t, ds, "enter")
+		d.leader(boxMenuKey)
+		d.key(provisioningKey)
+		v := m.provisioning
+		d.wait("every item's tail", func() bool { return len(v.lines) == provisionViewTail })
+		if slices.ContainsFunc(v.lines, func(r provisionspec.LogRecord) bool { return r.Item == "quiet" }) {
+			t.Fatal("every item's tail holds quiet's line, which loud wrote past")
+		}
 
-	// However many items there are, no more than the most is kept.
-	var many []provisionspec.LogRecord
-	for i := range provisionViewMost/provisionViewTail + 10 {
-		for j := range provisionViewTail {
-			many = append(many, provisionspec.LogRecord{Item: fmt.Sprintf("many%d", i), Text: fmt.Sprint(j)})
+		d.key(provisionItemKey) // loud
+		d.key(provisionItemKey) // quiet
+		d.wait("quiet's own tail", func() bool {
+			return strings.Contains(m.View().Content, "Log of quiet") && len(v.lines) == 1 && v.lines[0].Text == "quiet says hello"
+		})
+		ds.mu.Lock()
+		reads := slices.Clone(ds.provisionReads)
+		ds.mu.Unlock()
+		want := []provisionRead{{tail: provisionViewTail}, {items: []string{"loud"}, tail: provisionViewTail}, {items: []string{"quiet"}, tail: provisionViewTail}}
+		if !reflect.DeepEqual(reads, want) {
+			t.Fatalf("reads %+v, want %+v", reads, want)
 		}
+		ds.provisionFollow <- provisionspec.LogRecord{Item: "quiet", Time: at.Add(time.Hour), Text: "quiet again"}
+		d.wait("quiet's followed line", func() bool { return strings.Contains(m.View().Content, "quiet again") })
+	})
+}
+
+// A follow cut before the card closes says so under the lines it read.
+func TestProvisioningViewSaysTheFollowWasCut(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ds := newFakeSource(testSandboxes()...)
+		ds.provisionStatus = provisionspec.Status{Features: map[string]provisionspec.FeatureStatus{"core": {State: provisionspec.StateProvisioning}}}
+		ds.provisionLog = []provisionspec.LogRecord{{Item: "core", Text: "core says hello"}}
+		ds.provisionFollow = make(chan provisionspec.LogRecord)
+		d, m, _ := openWorkspace(t, ds, "enter")
+		d.leader(boxMenuKey)
+		d.key(provisioningKey)
+		d.wait("the line", func() bool { return strings.Contains(m.View().Content, "core says hello") })
+		close(ds.provisionFollow)
+		v := m.provisioning
+		d.wait("the cut", func() bool {
+			text := v.text(time.Now())
+			return strings.Contains(text, "core says hello") && strings.Contains(text, "not following the log: read the provisioning log: the stream ended")
+		})
+	})
+}
+
+// A pick's stream that has sent nothing yet is read, not empty.
+func TestProvisioningViewSaysItIsReading(t *testing.T) {
+	t.Parallel()
+	v := &provisionView{box: Sandbox{ID: "sbx_1"}, read: true, item: "core", waiting: true,
+		status: provisionspec.Status{Features: map[string]provisionspec.FeatureStatus{"core": {State: provisionspec.StateReady}}}}
+	if text := v.text(time.Now()); !strings.Contains(text, "reading…") || strings.Contains(text, "nothing written") {
+		t.Fatalf("waiting view:\n%s", text)
 	}
-	total, newest := len(many), many[len(many)-1]
-	if kept := keepProvisionLines(many); len(kept) != provisionViewMost || kept[len(kept)-1] != newest {
-		t.Fatalf("kept %d of %d lines, want the newest %d", len(kept), total, provisionViewMost)
+	v.waiting = false
+	if text := v.text(time.Now()); !strings.Contains(text, "nothing written") {
+		t.Fatalf("read view:\n%s", text)
 	}
 }

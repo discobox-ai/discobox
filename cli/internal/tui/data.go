@@ -2261,15 +2261,16 @@ type DataSource interface {
 	// wait is on and the log of those running, as the CLI's wait draws them.
 	WatchProvisioning(ctx context.Context, sandboxID string, report func(string), ui ProvisionWaitUI)
 
-	// ProvisionLogs reads a discobox's provisioning log: onStatus is given its
-	// status first and again whenever it changes, and onLine each line, every
-	// item's merged in time order, tail of each item's before the rest. With
-	// follow it reads on until ctx ends; without, it returns once what was
-	// kept is read. Every string it gives was written by the discobox, as it
+	// ProvisionLogs reads a discobox's provisioning log, of items or, with
+	// none, of every item: onStatus is given its status first and again
+	// whenever it changes, and onLine each line, the items' merged in time
+	// order, the newest tail of them all before the rest. With follow it
+	// reads on until ctx ends, and a stream cut or gone quiet before then is
+	// an error; without, it returns once the tail is read. Every string it gives was written by the discobox, as it
 	// wrote it, by exception to escaping in the mapping (DESIGN.md): drawn
 	// only through sandboxcreate, which escapes it. A discobox that cannot
 	// serve its log gives what it last reported to onStatus and returns why.
-	ProvisionLogs(ctx context.Context, sandboxID string, tail int, follow bool, onStatus func(provisionspec.Status), onLine func(provisionspec.LogRecord)) error
+	ProvisionLogs(ctx context.Context, sandboxID string, items []string, tail int, follow bool, onStatus func(provisionspec.Status), onLine func(provisionspec.LogRecord)) error
 
 	// DeliverSource delivers the source a discobox is still waiting for, when
 	// this machine can, and does nothing otherwise: the delivery `discobox push`

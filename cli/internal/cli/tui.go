@@ -1533,8 +1533,8 @@ func (d *apiDataSource) WatchProvisioning(ctx context.Context, sandboxID string,
 // ProvisionLogs reads a discobox's provisioning log stream, the one
 // `discobox provision` reads. A discobox that cannot serve it, stopped or
 // older, gives what it last reported in its place, and why there is no log.
-func (d *apiDataSource) ProvisionLogs(ctx context.Context, sandboxID string, tail int, follow bool, onStatus func(provisionspec.Status), onLine func(provisionspec.LogRecord)) error {
-	err := d.app.readProvisionLogs(ctx, d.projectID, sandboxID, provisionLogQuery{tail: tail, follow: follow}, func(status provisionspec.Status) error {
+func (d *apiDataSource) ProvisionLogs(ctx context.Context, sandboxID string, items []string, tail int, follow bool, onStatus func(provisionspec.Status), onLine func(provisionspec.LogRecord)) error {
+	err := d.app.readProvisionLogs(ctx, d.projectID, sandboxID, provisionLogQuery{items: items, tail: tail, follow: follow}, func(status provisionspec.Status) error {
 		onStatus(status)
 		return nil
 	}, func(record provisionspec.LogRecord) error {
