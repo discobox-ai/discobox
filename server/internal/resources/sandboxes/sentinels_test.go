@@ -70,9 +70,9 @@ func TestSentinelDeliveryRetriesWithoutFailingTheSandbox(t *testing.T) {
 	}
 }
 
-// Nothing is sent for a sandbox going away, or for one no pool holds yet:
-// the create that places it sends its sentinels and checks them after.
-func TestSentinelDeliverySkipsWhatHasNoPoolToSendTo(t *testing.T) {
+// Nothing is sent for a sandbox going away: an archive removes its sentinels
+// from its pool.
+func TestSentinelDeliverySkipsASandboxGoingAway(t *testing.T) {
 	ctx := context.Background()
 	svc, rec, _ := sentinelFixture(t)
 	r := svc.NewSentinelReconciler()
@@ -90,16 +90,35 @@ func TestSentinelDeliverySkipsWhatHasNoPoolToSendTo(t *testing.T) {
 		t.Fatalf("archived: result = %+v, err = %v, want settled", result, err)
 	}
 
-	sb.DesiredState = model.DesiredStatePresent
+	if len(rec.updated) != 0 {
+		t.Fatalf("updated = %v, want nothing sent", rec.updated)
+	}
+}
+
+// A create the pool carried out but whose answer was lost leaves the row with
+// no runtime state while the sandbox runs on its pool. Its delivery is still
+// sent, to the pool the row names: skipping it on the empty state left a
+// rotated or revoked secret never reaching a running sandbox (#2251).
+func TestSentinelDeliveryWithoutRuntimeStateIsSentToTheRowsPool(t *testing.T) {
+	ctx := context.Background()
+	svc, rec, _ := sentinelFixture(t)
+	sb, err := svc.store.GetSandbox(ctx, "project-1", "sb-1")
+	if err != nil {
+		t.Fatal(err)
+	}
 	sb.ProviderState = nil
 	if err := svc.store.UpdateSandbox(ctx, sb); err != nil {
 		t.Fatal(err)
 	}
-	if result, err := r.Reconcile(ctx, id); err != nil || !result.RequeueAt.IsZero() {
-		t.Fatalf("never placed: result = %+v, err = %v, want settled", result, err)
+
+	if _, err := svc.NewSentinelReconciler().Reconcile(ctx, SandboxDirtyID("project-1", "sb-1")); err != nil {
+		t.Fatalf("Reconcile: %v", err)
 	}
-	if len(rec.updated) != 0 {
-		t.Fatalf("updated = %v, want nothing sent", rec.updated)
+	if len(rec.updated) != 1 || len(rec.updated[0]) != 1 || rec.updated[0][0] != "SENT-1" {
+		t.Fatalf("updated = %v, want the sentinel set sent to the row's pool", rec.updated)
+	}
+	if len(rec.updateRefs) != 1 || rec.updateRefs[0].PoolID != "pool-1" {
+		t.Fatalf("update refs = %+v, want the row's pool named", rec.updateRefs)
 	}
 }
 

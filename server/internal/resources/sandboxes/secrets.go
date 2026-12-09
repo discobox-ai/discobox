@@ -338,7 +338,7 @@ func (s *Service) pushSandboxSentinels(ctx context.Context, sandboxModel *model.
 	if err != nil {
 		return err
 	}
-	if _, _, err := provider.Update(ctx, SandboxRef{ProjectID: sandboxModel.ProjectID, SandboxID: sandboxModel.ID}, sandboxModel.ProviderState, UpdateOptions{Sentinels: sentinels, SentinelGrants: sentinelGrants, SentinelGenerations: sentinelGenerations, RawSecrets: rawSecrets, SecretEnv: secretEnv, SecretMetadata: secretMetadata}); err != nil {
+	if _, _, err := provider.Update(ctx, sandboxRefFromSandbox(sandboxModel), sandboxModel.ProviderState, UpdateOptions{Sentinels: sentinels, SentinelGrants: sentinelGrants, SentinelGenerations: sentinelGenerations, RawSecrets: rawSecrets, SecretEnv: secretEnv, SecretMetadata: secretMetadata}); err != nil {
 		return err
 	}
 	return markSentinelsIfStale(ctx, s.store, s.engine, sandboxModel, sentinelGrants, sentinelGenerations)

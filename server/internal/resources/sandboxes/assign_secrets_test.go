@@ -23,8 +23,10 @@ import (
 // passed to Update.
 type recordingProvider struct {
 	updates []sandbox.UpdateOptions
-	updated [][]string
-	routes  []map[string][]secretroute.Grant
+	// updateRefs records the ref of each update, in order.
+	updateRefs []sandbox.SandboxRef
+	updated    [][]string
+	routes     []map[string][]secretroute.Grant
 	// updateErrs fail the next updates, one each, in order.
 	updateErrs []error
 	// egress records each egress policy pushed, and updateErr is what Update
@@ -54,8 +56,9 @@ func (p *recordingProvider) List(context.Context) ([]*sandbox.Sandbox, error) { 
 func (p *recordingProvider) Create(context.Context, sandbox.SandboxRef, []byte, sandbox.CreateOptions) (*sandbox.Sandbox, []byte, error) {
 	return nil, nil, p.createErr
 }
-func (p *recordingProvider) Update(_ context.Context, _ sandbox.SandboxRef, state []byte, opts sandbox.UpdateOptions) (*sandbox.Sandbox, []byte, error) {
+func (p *recordingProvider) Update(_ context.Context, ref sandbox.SandboxRef, state []byte, opts sandbox.UpdateOptions) (*sandbox.Sandbox, []byte, error) {
 	p.updates = append(p.updates, opts)
+	p.updateRefs = append(p.updateRefs, ref)
 	if len(p.updateErrs) > 0 {
 		err := p.updateErrs[0]
 		p.updateErrs = p.updateErrs[1:]

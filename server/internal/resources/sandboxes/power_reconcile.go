@@ -113,11 +113,13 @@ func (r *sandboxPowerReconciler) Reconcile(ctx context.Context, id string) (reco
 // it attached a client, consumed its request, or is not running — is the
 // instruction having nothing to do. So is ErrNotFound, which says no pool
 // holds anything by the sandbox's id to power down: its pool answered so, or
-// the row is bound to no pool yet. The row's runtime state is not this
-// reconcile's to correct (ADR 0034 §2): the pool's next complete sync omits a
-// sandbox it no longer holds, which marks it stopped and hands it to existence
-// reconciliation. A sandbox whose binding a create has not recorded yet is
-// marked again by the next status it reports.
+// the row is bound to no pool yet. A row with no runtime state is still asked
+// of the pool it was placed in, which is the pool its reports come through
+// when a create made it but never recorded its answer (#2251). The row's
+// runtime state is not this reconcile's to correct (ADR 0034 §2): the pool's
+// next complete sync omits a sandbox it no longer holds, which marks it
+// stopped and hands it to existence reconciliation. A sandbox whose binding a
+// create has not recorded yet is marked again by the next status it reports.
 func (r *sandboxPowerReconciler) powerDown(ctx context.Context, sb *model.Sandbox, reason PowerDownReason) error {
 	provider, err := r.providers.ResolveForSandbox(ctx, sb)
 	if err != nil {
