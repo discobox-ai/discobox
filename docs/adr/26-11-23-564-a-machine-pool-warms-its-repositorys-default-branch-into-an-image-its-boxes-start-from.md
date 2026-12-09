@@ -5,7 +5,8 @@
 - Accepted by the owner by merging #2178, 2026-12-08
 - Amended in its implementation, before anything shipped against it
   (`docs/adr/README.md`, item 5): §3 names the ref the tip is recorded in,
-  §5 the image name's case, §6 moves the choice to the box's first start,
+  §5 the image name's case and length (12 hex digits, so it fits
+  Archil's names), §6 moves the choice to the box's first start,
   and §7 gives a build behind a credentialed edge a listener credential of
   its own. The owner chose that credential on #2184.
 - **Builds on**:
@@ -159,7 +160,7 @@ A warm image reuses ADR 26-11-03-986 §4's discipline with a distinct name for
 each build, so the current image keeps serving during a refresh of the same
 commit as well as a rebuild at a new commit.
 
-- **The name** is `warm-<UTC build start yyyymmddthhmmssz>-<24 hex digits>`,
+- **The name** is `warm-<UTC build start yyyymmddthhmmssz>-<12 hex digits>`,
   lowercase, as a VM's name is.
   The digest suffix includes the warm key, commit and a unique build ID.
   The timestamp shows the image's approximate age if its JSON record is
