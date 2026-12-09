@@ -54,6 +54,12 @@
   after committing what queued before it. Why: one commit per row let the
   queue outgrow its writer on a slow disk (#2263), and a busy lock answered a
   row at a time waits the busy timeout once per row.
+- A test that needs the recorder's queue to fill waits until the writer is
+  blocked on the held write connection (`stallWriter` in `purge_test.go`),
+  never only holds it (`holdWriter`). Why: holding the connection does not
+  stop `run` taking queued events into its batch; it blocks only once it
+  finds the queue empty, which under `-race` came after most of a test's
+  events and left the queue short of full (#2311).
 - State that an operation on the recorder's writer reads (the handover flag,
   `purged`) is changed, once the proxy serves, only on the writer, by a
   request queued like a purge, never from another goroutine. Why: a purge under way read the handover as

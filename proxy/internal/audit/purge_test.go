@@ -267,6 +267,30 @@ func holdWriter(t *testing.T, recorder *Recorder) func() {
 	return release
 }
 
+// stallWriter holds the writer (holdWriter) and returns once the writer is
+// waiting on the held connection with one row in hand, so it takes nothing
+// more from the queue until release. Without the wait the writer keeps
+// gathering what is queued into its batch, and only blocks once it finds the
+// queue empty, which under -race can be after most of a test's events.
+func stallWriter(t *testing.T, recorder *Recorder) func() {
+	t.Helper()
+	sqlDB, err := recorder.db.DB()
+	if err != nil {
+		t.Fatalf("DB() error = %v", err)
+	}
+	release := holdWriter(t, recorder)
+	waits := sqlDB.Stats().WaitCount
+	recorder.RecordHTTP(HTTPEvent{Time: time.Now().UTC(), ClientID: "sbx_stall", Method: http.MethodGet, Host: "example.com"})
+	deadline := time.Now().Add(5 * time.Second)
+	for sqlDB.Stats().WaitCount == waits {
+		if time.Now().After(deadline) {
+			t.Fatal("the writer never waited on the held connection")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return release
+}
+
 // A purge waits behind every event queued before it, and a writer slower than
 // the caller's deadline means the caller gives up before its turn comes. The
 // purge must still be carried out when the writer reaches it: the caller only
@@ -347,9 +371,9 @@ func TestPurgeClientRepeatedAfterItRanAnswersBehindAFullQueue(t *testing.T) {
 	if _, err := recorder.PurgeClient(context.Background(), "sbx_gone"); err != nil {
 		t.Fatalf("PurgeClient() error = %v", err)
 	}
-	release := holdWriter(t, recorder)
-	// More than the writer's one event in hand and the queue's eight.
-	for range 3 * cap(recorder.ch) {
+	release := stallWriter(t, recorder)
+	// More than the queue's eight, behind the writer's one row in hand.
+	for range 2 * cap(recorder.ch) {
 		recorder.RecordHTTP(HTTPEvent{Time: time.Now().UTC(), ClientID: "sbx_busy", Method: http.MethodGet, Host: "example.com"})
 	}
 	if len(recorder.ch) != cap(recorder.ch) {
