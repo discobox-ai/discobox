@@ -107,9 +107,6 @@ func TestOneOfTheServersSharingADatabaseHoldsAPoolsChannel(t *testing.T) {
 	if err := b.Initialize(context.Background(), &model.SandboxProviderInstance{ID: "provider-1", ProjectID: "project-1"}); err != nil {
 		t.Fatal(err)
 	}
-	managerB.mu.Lock()
-	managerB.pool = pool
-	managerB.mu.Unlock()
 
 	a.holdChannel(pool)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -119,6 +116,11 @@ func TestOneOfTheServersSharingADatabaseHoldsAPoolsChannel(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("no server dialed the pool's channel")
 	}
+	// The pool reaches b's listing only once a holds its channel: listed
+	// sooner, b's watch can win the lease a was about to take.
+	managerB.mu.Lock()
+	managerB.pool = pool
+	managerB.mu.Unlock()
 	// Longer than b's redial and than the lease: a second holder would have
 	// dialed by now.
 	select {
@@ -129,8 +131,15 @@ func TestOneOfTheServersSharingADatabaseHoldsAPoolsChannel(t *testing.T) {
 	if err := pingSocket(ctx, socket); err != nil {
 		t.Fatal(err)
 	}
-	if got := <-sinkA.pushed; got != "pool-1 /ping" {
-		t.Fatalf("the holder's hub got %q, want pool-1's stream", got)
+	select {
+	case got := <-sinkA.pushed:
+		if got != "pool-1 /ping" {
+			t.Fatalf("the holder's hub got %q, want pool-1's stream", got)
+		}
+	case got := <-sinkB.pushed:
+		t.Fatalf("the waiting server's hub got %q while the other held the channel", got)
+	case <-ctx.Done():
+		t.Fatal("the pool's stream never reached the holder's hub")
 	}
 
 	// The holder stops (a server shutting down): its lease is let go by
