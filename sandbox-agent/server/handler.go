@@ -695,7 +695,17 @@ func (h *handler) GetSandboxAgentStatus(ctx context.Context, _ sandboxapi.GetSan
 	if h.runtimeConfig != nil {
 		response.ManagedSkillsRevision = sandboxapi.NewOptInt64(h.terminals.ManagedSkillsRevision())
 		response.InstalledSkillNames = h.terminals.InstalledSkillNames()
-		if revision := h.runtimeConfig.Revision(); revision > 0 {
+		revision := h.runtimeConfig.Revision()
+		if h.liveRuntimeConfig != nil {
+			select {
+			case <-h.liveRuntimeConfig:
+			default:
+				// Request redelivery until this process has seen the pool's
+				// intent. Its kept revision could predate a stopped-box update.
+				revision = 0
+			}
+		}
+		if revision > 0 {
 			response.RuntimeConfigRevision = sandboxapi.NewOptInt64(revision)
 		}
 	}

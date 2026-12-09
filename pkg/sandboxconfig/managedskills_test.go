@@ -7,7 +7,7 @@ import (
 )
 
 func TestManagedSkillSyncReplacesItsSourceAtExpectedRevision(t *testing.T) {
-	origin := SkillOrigin{SourceID: "manager", Commit: strings.Repeat("a", 40)}
+	origin := SkillOrigin{SourceID: "followed", Commit: strings.Repeat("a", 40)}
 	start := ManagedSkillSet{}
 	followed, err := start.Mutate(SkillMutation{
 		Operation: "follow", Origin: origin, ExpectedRevision: &start.Revision,
@@ -15,6 +15,11 @@ func TestManagedSkillSyncReplacesItsSourceAtExpectedRevision(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := followed.Mutate(SkillMutation{
+		Operation: "add", Origin: origin, Skills: Skills{"other": {Skill: "local"}},
+	}); !errors.Is(err, ErrInvalidSkillMutation) {
+		t.Fatalf("add to a followed source: %v", err)
 	}
 	added, err := followed.Mutate(SkillMutation{
 		Operation: "add", Origin: SkillOrigin{SourceID: "local"},

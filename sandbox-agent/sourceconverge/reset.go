@@ -45,8 +45,6 @@ func (c *Converger) readAppliedResets() (appliedResets, error) {
 // AppliedResets returns the durable acknowledgements for currently known
 // source resets. A different sandbox's imported state carries no authority.
 func (c *Converger) AppliedResets() map[string]int64 {
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	state, err := c.readAppliedResets()
 	if err != nil {
 		return nil
@@ -94,18 +92,32 @@ func (c *Converger) resetSource(ctx context.Context, repo *repository, pool stri
 	if commit != intent.Commit {
 		return "", errors.New("the reset ref does not contain the published commit")
 	}
-	// Fetch may call back into the credential broker, so only hold the
-	// desired-document lock while checking and applying the local reset.
+	// An index lock already present means Git cannot start this reset.
+	// Leave the journal untouched so normal convergence can retry.
+	index, err := repo.output(ctx, repo.dir, nil, "rev-parse", "--path-format=absolute", "--git-path", "index")
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Lstat(index + ".lock"); err == nil {
+		return "", errors.New("the source Git index is locked")
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+	// Admit this reset under the desired-document lock. The durable
+	// fence is the admission point. This single convergence loop finishes
+	// the admitted reset before processing any newer intent.
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.desired == nil || c.desired.SourceResets[source.Slug] != intent {
+		c.mu.Unlock()
 		return "", nil
 	}
 	if state.InFlight == nil {
 		state.InFlight = make(map[string]int64)
 	}
 	state.InFlight[source.Slug] = intent.Revision
-	if err := c.saveAppliedResets(state); err != nil {
+	err = c.saveAppliedResets(state)
+	c.mu.Unlock()
+	if err != nil {
 		return "", err
 	}
 	if err := repo.run(ctx, nil, "reset", "--hard", commit); err != nil {
