@@ -74,6 +74,9 @@ type handler struct {
 	// provisionLogPoll is how often a followed provisioning log is read
 	// for new lines and the document for a change; zero is a quarter second.
 	provisionLogPoll time.Duration
+	// provisionLogPing is how long a followed provisioning log goes without
+	// a write before it is sent a ping; zero is sse.PingEvery.
+	provisionLogPing time.Duration
 	// files is the files API (ADR 26-10-22-499), nil when its helper cannot
 	// be found.
 	files *files.Service

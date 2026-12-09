@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -280,5 +282,33 @@ func TestProvisionLogsFollowItemsThatAppear(t *testing.T) {
 	}
 	if len(statuses) == 0 || !strings.Contains(statuses[len(statuses)-1], `"alpha"`) {
 		t.Errorf("statuses re-sent %v, want the document with its features", statuses)
+	}
+}
+
+// A followed log nothing is written to is pinged, so a reader that takes a
+// quiet stream as dead (sse.QuietAfter) keeps a live one.
+func TestProvisionLogsPingAQuietFollow(t *testing.T) {
+	h := &handler{provision: provision.NewTracker(""), provisionLogPoll: 5 * time.Millisecond, provisionLogPing: 30 * time.Millisecond}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	pipeReader, pipeWriter := io.Pipe()
+	defer pipeReader.Close()
+	go h.writeProvisionLogs(ctx, pipeWriter, provisionLogFollow{
+		reader: &provision.LogReader{Dir: t.TempDir()},
+		status: h.provision.Status(),
+		follow: true,
+	})
+	body := bufio.NewReader(pipeReader)
+	pings := 0
+	deadline := time.AfterFunc(5*time.Second, func() { _ = pipeReader.CloseWithError(errors.New("no ping in 5s")) })
+	defer deadline.Stop()
+	for pings < 2 {
+		line, err := body.ReadString('\n')
+		if err != nil {
+			t.Fatalf("read the stream: %v (pings %d)", err, pings)
+		}
+		if line == ": ping\n" {
+			pings++
+		}
 	}
 }

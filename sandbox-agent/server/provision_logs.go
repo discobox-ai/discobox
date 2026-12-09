@@ -12,6 +12,7 @@ import (
 
 	sandboxapi "github.com/discobox-ai/discobox/api/sandboxgen"
 	"github.com/discobox-ai/discobox/pkg/provisionspec"
+	"github.com/discobox-ai/discobox/pkg/sse"
 	"github.com/discobox-ai/discobox/sandbox-agent/provision"
 )
 
@@ -103,6 +104,13 @@ func (h *handler) writeProvisionLogs(ctx context.Context, writer *io.PipeWriter,
 	if poll <= 0 {
 		poll = 250 * time.Millisecond
 	}
+	// A log nothing is written to is pinged, as the event stream is: a reader
+	// takes a stream quiet for sse.QuietAfter as dead.
+	ping := h.provisionLogPing
+	if ping <= 0 {
+		ping = sse.PingEvery
+	}
+	wrote := time.Now()
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
 	for {
@@ -134,8 +142,15 @@ func (h *handler) writeProvisionLogs(ctx context.Context, writer *io.PipeWriter,
 			return
 		}
 		err = writeProvisionRecords(writer, records)
+		if len(records) > 0 {
+			wrote = time.Now()
+		}
 		if err == nil && !reflect.DeepEqual(status, sent) {
-			err, sent = writeProvisionStatus(writer, status), status
+			err, sent, wrote = writeProvisionStatus(writer, status), status, time.Now()
+		}
+		if err == nil && time.Since(wrote) >= ping {
+			_, err = io.WriteString(writer, ": ping\n\n")
+			wrote = time.Now()
 		}
 		if err != nil {
 			_ = writer.CloseWithError(err)
