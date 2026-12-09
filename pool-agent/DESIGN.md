@@ -1423,19 +1423,17 @@ its key source reads `bundle.ProvisioningKeyFile` (an issued
 nothing more, and nothing of the file reaches an error. It is made with the bootstrap's `DriverConfig`, so it calls the
 provider's endpoints and region. boxd and archil are linked.
 
-A pool whose bootstrap names its `MachineHost` (the pool's own machine, set
-by the server where the driver mints listener credentials: archil) opens a
-second engine, the **build edge**, the same in every way but disco-vm's
-`machine.Config.Host`. It makes nothing: every machine, a warm build's
-included, is made by the first engine, so a sandbox is placed and fenced as
-before. The build edge is asked only `Reach`, which mints a listener
-credential for one warm build's VM, and `RevokeCredential`, which retires
-it by its handle ([Repository warm images](#repository-warm-images)). A
-driver that holds members only takes `Host` at its engine's opening, and
-opening the sandboxes' engine with it would make every sandbox a member,
-which this pool's sandboxes are not (ADR 26-11-16-619). A driver mints that
-credential only for a VM shaped as a member (no ingress URL, no data disk,
-fenced to the host), which a warm build's VM is, and refuses any other.
+A pool whose environment names its own machine (`DISCOBOX_POOL_MACHINE_HOST`,
+`POOL/NAME`, `bundle.MachineHost`, set by the server where the driver mints
+listener credentials: archil; in the environment, not the bootstrap, which
+an older agent decodes strictly) opens a second engine, `sandboxruntime.WarmEdge`'s,
+the same in every way but opened in that machine's disco-vm pool. It makes
+nothing: every machine, a warm build's included, is made by the first engine,
+so a sandbox is placed and fenced as before. It is asked only for its own
+machine's pool URL, which mints a listener credential with a handle of its
+own for one warm build, and `RevokeCredential`, which retires that one by its
+handle ([Repository warm images](#repository-warm-images)); the sandboxes'
+shared credential, which the server mints the same way, is untouched.
 
 A driver that declares in-machine auth has endpoints on the machine that mint
 its credential for any process that asks (boxd's metadata adapter,
@@ -3313,7 +3311,12 @@ snapshot for a repository whose cached default tip holds an executable
 - **Chosen at the first start.** A member create whose repository opts in
   is made stopped, its `warmIntent` in `machine.json`, since its source is
   delivered after the create. Its first start (`startLocked`, `warmFor`)
+  waits up to `warmDeliveryWait` for that delivery (`awaitWarmDelivery`,
+  holding the cache per look only), since a client delivers alongside the
+  create and the create's own start can come first; one still undelivered
+  starts from the plan's snapshot. It then
   checks that the box's own delivered namespace reaches the image's commit,
+  asks for a build only if it also reaches the tip,
   records a `warmReplacement` before it removes the staged machine, and
   makes it again `From` the image; a crash finishes the replacement at the
   next start. A box whose first boot from the image never answers drops and
