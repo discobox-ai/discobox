@@ -274,7 +274,7 @@ func (r *MachineSandboxRuntime) dropWarmVM(ctx context.Context, name string) err
 
 func (r *MachineSandboxRuntime) requestWarm(plan warmPlan, commit string) {
 	key := plan.key()
-	r.requestImageBuild(key, snapshotBuild{warmCommit: commit}, func() bool {
+	r.requestImageBuild("warm image", key, snapshotBuild{warmCommit: commit}, func() bool {
 		failure, _ := readWarmJSON[warmFailure](r.warmPath(warmFailures, key))
 		return failure.Commit == commit && time.Now().Before(failure.RetryAfter)
 	}, func(ctx context.Context) error {
@@ -284,6 +284,7 @@ func (r *MachineSandboxRuntime) requestWarm(plan warmPlan, commit string) {
 			_ = os.Remove(r.warmPath(warmFailures, key))
 		case errors.Is(ctx.Err(), context.Canceled), errors.Is(err, gitcache.ErrWarmTipMoved), errors.Is(err, errNoWarmBase):
 		default:
+			slog.Warn("build a warm image; its boxes start from the plan snapshot", "key", key, "commit", commit, "error", err, "retryAfter", snapshotRetryAfter)
 			r.recordWarmFailure(key, commit, err)
 		}
 		return err
