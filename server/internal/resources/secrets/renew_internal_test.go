@@ -638,3 +638,47 @@ func TestTwoServersRenewingOneSecretSpendItsRefreshTokenOnce(t *testing.T) {
 		t.Fatalf("the servers got %q, want both the rotated token", tokens)
 	}
 }
+
+// A server whose renewal lease is lost while it reads the secret spends
+// nothing: the server that took the lease renews it, and a second refresh
+// would spend a rotating refresh token twice.
+func TestARenewalWhoseLeaseIsLostSpendsNoRefreshToken(t *testing.T) {
+	ctx := context.Background()
+	svc, st := newInternalFixture(t)
+
+	var minted atomic.Int32
+	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		minted.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token": "rotated", "refresh_token": "refresh-rotated",
+			"expires_in": 3600, "token_type": "Bearer",
+		})
+	}))
+	t.Cleanup(endpoint.Close)
+	//nolint:gosec // Test marshals a secret value before store encryption.
+	value, err := json.Marshal(model.SecretValue{
+		Token: "access", RefreshToken: "refresh", TokenURL: endpoint.URL, ClientID: "client-1",
+		AccessTokenExpiresAt: time.Now().Add(-time.Minute).UnixMilli(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sec := &model.Secret{
+		ProjectID: "project-1", Name: "claude", Type: model.SecretTypeOAuth,
+		Routes:        []model.SecretRoute{{Hosts: []string{"*"}}},
+		MaxBindingTTL: 3600, EncryptedValue: value,
+	}
+	if err := st.CreateSecret(ctx, sec); err != nil {
+		t.Fatalf("create secret: %v", err)
+	}
+
+	lost := make(chan struct{})
+	close(lost)
+	if _, err := svc.renewLocked(ctx, "project-1", sec.ID, renewalAsk{}, lost); !errors.Is(err, errRenewalLeaseLost) {
+		t.Fatalf("renewLocked with its lease lost = %v, want errRenewalLeaseLost", err)
+	}
+	if n := minted.Load(); n != 0 {
+		t.Fatalf("refreshes = %d, want none once the lease is lost", n)
+	}
+}
