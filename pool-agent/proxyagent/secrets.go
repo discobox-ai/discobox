@@ -64,7 +64,8 @@ type secretsDoc struct {
 	// in and the sentinel delivered there: the sandbox's secret environment
 	// less what its harness reads from a file. The credentials broker answers
 	// the protocol's environment read from it, for a process that started
-	// before a grant (agentcreds.PathEnvironment).
+	// before a grant (agentcreds.PathEnvironment), and a route refusal names
+	// its credential by it (secretResolver.credentialReason).
 	Environment map[string]map[string]string `json:"environment,omitempty"`
 	// Raw are, per sandbox, the sentinels of its raw bindings (ADR
 	// 26-10-27-840): never delivered into the sandbox, and never swapped. Each
@@ -586,6 +587,30 @@ type secretResolver struct {
 	// SecretsFile last said (secretsDoc.Routes).
 	routesMu       sync.RWMutex
 	sentinelRoutes map[string]map[string][]secretroute.Grant
+	// policy is the publisher of SecretsFile, set before the proxy serves:
+	// a refusal names its credential from the document it last applied
+	// (credentialReason). Nil names none.
+	policy *policyPublisher
+}
+
+// credentialReason leads a refusal's reason with the variables the refused
+// sentinel is delivered in, as the document the proxy last applied says
+// (secretsDoc.Environment): `discobox-access list` shows each beside its
+// credential's name, which the pool is never told, so whoever reads the
+// refusal can find whose routes to look at. A credential delivered in no
+// variable (one its harness reads from a file) keeps the reason as it is.
+func (r *secretResolver) credentialReason(sandboxID, sentinel, reason string) string {
+	var names []string
+	for variable, delivered := range r.policy.appliedDoc().Environment[sandboxID] {
+		if delivered == sentinel {
+			names = append(names, secretroute.Safe(variable))
+		}
+	}
+	if len(names) == 0 {
+		return reason
+	}
+	slices.Sort(names)
+	return strings.Join(names, ", ") + ": " + reason
 }
 
 func (r *secretResolver) setSentinelRoutes(routes map[string]map[string][]secretroute.Grant) {
@@ -959,6 +984,11 @@ func (r *secretResolver) Authorize(_ context.Context, req proxy.SecretAuthorizeR
 			At:      uses[sentinel],
 			Message: req.Message,
 		}); !allowed {
+			// A message's refusal is a WebSocket close reason, cut at 123
+			// bytes: the variables would push out the route it names.
+			if req.Message == nil {
+				reason = r.credentialReason(req.ClientID, sentinel, reason)
+			}
 			return proxy.SecretVerdict{Reason: reason}, nil
 		}
 	}

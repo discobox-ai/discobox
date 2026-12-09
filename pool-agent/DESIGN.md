@@ -3044,7 +3044,13 @@ flowchart LR
   (see [`proxy/DESIGN.md`](../proxy/DESIGN.md#sentinel-secret-swapping)). The
   answer is the sentinels' grants and nothing else; no control-plane call
   is made. The control plane still hands a value out only for a host some
-  live grant allows in every list (`secretroute.GrantsAllowingHost`).
+  live grant allows in every list (`secretroute.GrantsAllowingHost`). A
+  refusal's reason leads with the variables the refused sentinel is
+  delivered in, read from SecretsFile's `environment` as the proxy last
+  applied it (`credentialReason`). The pool is never told a credential's
+  name; `discobox-access list` shows each variable beside it. One delivered
+  in no variable keeps the bare reason, and so does a WebSocket message's
+  refusal, whose close reason is cut at 123 bytes.
 - **A sentinel is held to grants** (ADR 26-11-03-329 §3): one for the binding
   its row was made for and one for each addition stacking on it, each its
   route lists (ADR 26-10-27-880 §4: its secret's, its binding's when the

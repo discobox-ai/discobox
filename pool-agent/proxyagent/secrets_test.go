@@ -968,3 +968,39 @@ func TestRemoveSandboxPolicyAlreadyGoneWritesNothing(t *testing.T) {
 		t.Fatalf("remove a sandbox with no policy on an unwritable proxy directory: %v", err)
 	}
 }
+
+// A refusal names its credential by the variables it is delivered in, the
+// name the sandbox knows it by, so whoever ran the refused request can find
+// its routes (#2259). A credential delivered in none keeps the reason alone.
+func TestAuthorizeNamesTheRefusedCredentialsVariables(t *testing.T) {
+	r := &secretResolver{policy: &policyPublisher{applied: secretsDoc{Environment: map[string]map[string]string{
+		"sb-1": {"GH_TOKEN": "SENT-GH", "GITHUB_TOKEN": "SENT-GH"},
+		// Another sandbox's variable for the same sentinel is not this one's.
+		"sb-2": {"OTHER": "SENT-HARNESS"},
+	}}}}
+	r.setSentinelRoutes(sandboxGrants(map[string]map[string][][]secretroute.Route{"sb-1": {
+		"SENT-GH":      {parsedRoutes(t, "api.github.com")},
+		"SENT-HARNESS": {parsedRoutes(t, "api.github.com")},
+	}}))
+	const reason = "this credential has no route to GET github.com/o/r/info/refs"
+	for sentinel, want := range map[string]string{
+		"SENT-GH":      "GH_TOKEN, GITHUB_TOKEN: " + reason,
+		"SENT-HARNESS": reason,
+	} {
+		verdict, err := r.Authorize(context.Background(), proxy.SecretAuthorizeRequest{
+			ClientID: "sb-1", Sentinels: []string{sentinel}, Method: http.MethodGet, Host: "github.com", URL: "https://github.com/o/r/info/refs?service=git-upload-pack",
+		})
+		if err != nil || verdict.Allow || verdict.Reason != want {
+			t.Fatalf("%s: verdict = %+v, %v, want refused with %q", sentinel, verdict, err, want)
+		}
+	}
+	// A WebSocket message's refusal is a close reason, cut at 123 bytes:
+	// it keeps the route and names no variable.
+	verdict, err := r.Authorize(context.Background(), proxy.SecretAuthorizeRequest{
+		ClientID: "sb-1", Sentinels: []string{"SENT-GH"}, Method: http.MethodGet, Host: "github.com", URL: "https://github.com/socket",
+		Message: &secretroute.Message{},
+	})
+	if err != nil || verdict.Allow || strings.Contains(verdict.Reason, "GH_TOKEN") {
+		t.Fatalf("message verdict = %+v, %v, want refused naming no variable", verdict, err)
+	}
+}
