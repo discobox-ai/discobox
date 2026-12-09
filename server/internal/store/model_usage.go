@@ -35,19 +35,21 @@ type SandboxModelUsageReport struct {
 // the resource report it is an observation, so it goes through no generation
 // check.
 //
-// It answers ErrNotFound for a sandbox that pool does not host, and checks
-// that in the transaction that writes the rows, so a report racing the
-// sandbox's delete cannot leave rows behind under a sandbox that is gone.
+// It answers ErrNotFound for a sandbox that pool does not host. The sandbox
+// row is locked before any usage row is written, so a report racing the
+// sandbox's delete either finds it gone or is deleted with it, and takes its
+// locks in DeleteSandbox's order (the sandbox, then its usage rows): the two
+// cannot deadlock.
 func (s *Store) RecordSandboxModelUsage(ctx context.Context, projectID, poolID, sandboxID string, report SandboxModelUsageReport) error {
 	reportedAt := report.ReportedAt.UTC()
 	return s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
-		var hosted int64
-		if err := tx.Model(&model.Sandbox{}).
+		var hosted []model.Sandbox
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id", "model_usage").
 			Where("project_id = ? AND id = ? AND pool_id = ?", projectID, sandboxID, poolID).
-			Count(&hosted).Error; err != nil {
+			Limit(1).Find(&hosted).Error; err != nil {
 			return err
 		}
-		if hosted == 0 {
+		if len(hosted) == 0 {
 			return ErrNotFound
 		}
 		seriesID := strings.TrimSpace(report.SeriesID)
@@ -96,9 +98,16 @@ func (s *Store) RecordSandboxModelUsage(ctx context.Context, projectID, poolID, 
 			return err
 		}
 		if len(rows) == 0 && report.Task == nil {
-			// Nothing was ever counted: the usage stays absent, which is
-			// what tells "no count reported" from a count of zero.
-			return nil
+			// Nothing is counted: the usage is absent, which is what tells
+			// "no count reported" from a count of zero. One held from before
+			// (its series emptied when a route was no longer declared) is
+			// cleared, or the box would keep showing tokens it no longer has.
+			if len(hosted[0].ModelUsage) == 0 {
+				return nil
+			}
+			return tx.Model(&model.Sandbox{}).
+				Where("project_id = ? AND id = ?", projectID, sandboxID).
+				UpdateColumn(sandboxModelUsageColumn, nil).Error
 		}
 		// Only the project's own secrets are named: a pool's report is no
 		// say over what the sandbox's usage points at.
@@ -151,6 +160,11 @@ func sumSeries(rows []model.SandboxModelUsage) []modelusage.ModelCounts {
 	return models
 }
 
+// planClockTolerance is how far ahead of the server's clock a pool's plan
+// observation may be dated and still be kept: pools' clocks drift by seconds,
+// not by this.
+const planClockTolerance = time.Minute
+
 // RecordSecretPlan keeps a secret's plan windows when they are newer than the
 // ones held (ADR 26-12-01-953 §8): pools report the same account's windows
 // at their own cadence, and an older one must not replace a newer. A secret
@@ -169,7 +183,16 @@ func (s *Store) RecordSecretPlan(ctx context.Context, projectID string, plan mod
 		if held == 0 {
 			return nil
 		}
-		row := model.SecretPlanObservation{SecretID: secretID, ProjectID: projectID, ObservedAt: plan.ObservedAt.UTC(), Windows: plan.Windows}
+		// A pool's clock decides which observation is newest, and a pool
+		// sends its last one again on every report, so one dated ahead of
+		// the server's clock (beyond planClockTolerance) is skipped: kept,
+		// or taken as now, it would win over every other pool's until that
+		// time came.
+		observedAt := plan.ObservedAt.UTC()
+		if observedAt.After(time.Now().UTC().Add(planClockTolerance)) {
+			return nil
+		}
+		row := model.SecretPlanObservation{SecretID: secretID, ProjectID: projectID, ObservedAt: observedAt, Windows: plan.Windows}
 		return tx.Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "secret_id"}},
 			DoUpdates: clause.AssignmentColumns([]string{"observed_at", "windows"}),

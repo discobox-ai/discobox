@@ -161,8 +161,13 @@ flowchart LR
   total per series and model (`SandboxModelUsage`) and writes the sandbox's
   `model_usage`, every series summed with the reported task, which the API
   serves as `Sandbox.usage`. A report is its series' whole total, so a model
-  it no longer names leaves that series. Each reported plan lands on its
-  secret alone, newest observation winning (`store.RecordSecretPlan`): it is
+  it no longer names leaves that series. A usage or plan write that fails
+  is logged and skipped: it never discards the report's resources, the
+  sandbox's or any later one's. Each reported plan lands on its
+  secret alone, newest observation winning (`store.RecordSecretPlan`), an
+  observation dated more than a minute ahead of the server's clock skipped,
+  since a pool sends its last one again each report and it would otherwise
+  win until that time came: it is
   the account's, never a sandbox's. The sandbox's usage only names those
   secrets (`planSecretIds`, the project's own), so a reader takes the
   account's newest windows from each. A pool
