@@ -23,6 +23,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 
 	"github.com/discobox-ai/vm/pkg/engine"
+	"github.com/discobox-ai/vm/pkg/machine"
 	"github.com/discobox-ai/x/id"
 
 	"github.com/discobox-ai/discobox/pkg/layout"
@@ -311,8 +312,14 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 		status = machinePoolStatus(bootstrap.Driver, capabilities, fencing, hop.form, bootstrap.HostedMaxMachines())
 		if sandboxEdge = sandboxPoolEdge(hop, capabilities); sandboxEdge != nil {
 			status.sandboxEdge = sandboxEdge
-			if bootstrap.MachineHost != nil {
-				if buildEdge, err = openMachineEngine(root, bootstrap, poolbundle.ProvisioningKeyFile, sentinel, bootstrap.MachineHost); err != nil {
+			// The pool's own machine comes in the agent's environment,
+			// not its bootstrap (poolbundle.MachineHostEnv).
+			if value := os.Getenv(poolbundle.MachineHostEnv); value != "" {
+				host, err := machine.ParsePoolHost(value)
+				if err != nil {
+					return fmt.Errorf("%s: %w", poolbundle.MachineHostEnv, err)
+				}
+				if buildEdge, err = openMachineEngine(root, bootstrap, poolbundle.ProvisioningKeyFile, sentinel, &host); err != nil {
 					return err
 				}
 			}

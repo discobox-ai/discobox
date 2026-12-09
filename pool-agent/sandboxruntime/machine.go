@@ -106,8 +106,8 @@ type MachineSandboxRuntimeConfig struct {
 	// credential (ADR 26-11-16-619 §§2–3). Nil for a pool its sandboxes reach
 	// directly.
 	PoolEdge func() *sandboxconfig.RuntimeEdge
-	// BuildEdge is the pool's engine opened with its host
-	// (Bootstrap.MachineHost), asked only to mint and revoke a warm build's
+	// BuildEdge is the pool's engine opened with its host (the agent's
+	// environment, bundle.MachineHostEnv), asked only to mint and revoke a warm build's
 	// own listener credential; it makes no machine. Nil where the pool has
 	// no host, as every pool whose driver mints no credential.
 	BuildEdge *engine.Engine

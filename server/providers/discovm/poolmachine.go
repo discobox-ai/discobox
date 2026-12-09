@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"slices"
 	"strconv"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/discobox-ai/discobox/pkg/imagecache"
 	poolagent "github.com/discobox-ai/discobox/pool-agent"
+	"github.com/discobox-ai/discobox/pool-agent/bundle"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
@@ -805,9 +807,6 @@ func (h *poolMachine) placement(ctx context.Context, pool *model.Pool, inst engi
 	bootstrap.Runtime = poolagent.RuntimeMachine
 	bootstrap.Driver = h.engine.Driver.Name()
 	bootstrap.MachinePool = scope
-	if h.engine.Driver.Capabilities().URLs.Credential {
-		bootstrap.MachineHost = &machine.PoolHost{Pool: inst.Pool, Name: inst.Name}
-	}
 	bootstrap.MachineBase = h.base
 	// The provider's driver configuration, without its secret, so the
 	// pool's engine calls the same endpoints and region as the provider's
@@ -866,7 +865,18 @@ func (h *poolMachine) placement(ctx context.Context, pool *model.Pool, inst engi
 	// this server's engine holds on this host, whose host agent is not
 	// staged (#64).
 	caps := h.engine.Driver.Capabilities()
-	return poolruntime.BoxPlacement{Bootstrap: bootstrap, Box: box, Env: h.policy, Outbound: pool.Outbound, Fence: held(caps), HandOver: !held(caps)}, nil
+	env := h.policy
+	if h.engine.Driver.Capabilities().URLs.Credential {
+		// The pool's own machine, for a warm build's listener credential,
+		// in the agent's environment rather than its bootstrap
+		// (bundle.MachineHostEnv).
+		env = maps.Clone(h.policy)
+		if env == nil {
+			env = map[string]string{}
+		}
+		env[bundle.MachineHostEnv] = machine.PoolHost{Pool: inst.Pool, Name: inst.Name}.String()
+	}
+	return poolruntime.BoxPlacement{Bootstrap: bootstrap, Box: box, Env: env, Outbound: pool.Outbound, Fence: held(caps), HandOver: !held(caps)}, nil
 }
 
 // held reports whether a driver's machines are held by this server's engine

@@ -52,6 +52,8 @@ type poolTestDriver struct {
 	// provisioning key it found beside it.
 	applied []poolagent.Bootstrap
 	keys    []machine.Key
+	// environments is the environment file each apply found beside it.
+	environments []string
 	// restarts is every systemctl command the machines were asked to run.
 	restarts [][]string
 	// unitsApplied counts the pool-agent feature's units step run in the
@@ -484,7 +486,12 @@ func (p *applyCheck) Wait(stdout, stderr io.Writer) (int, error) {
 			return 1, err
 		}
 	}
+	environment, err := readGuestFile(p.machine.Machine, bundle.EnvironmentFile)
+	if err != nil {
+		return 1, err
+	}
 	p.machine.driver.mu.Lock()
+	p.machine.driver.environments = append(p.machine.driver.environments, string(environment))
 	p.machine.driver.applied = append(p.machine.driver.applied, bootstrap)
 	p.machine.driver.keys = append(p.machine.driver.keys, key)
 	p.machine.driver.mu.Unlock()
