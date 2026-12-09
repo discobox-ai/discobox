@@ -323,6 +323,12 @@ sealed by an earlier release; a write seals it again. Deleting secrets
   data keys left on a previous provider or retired key, gives every project
   and the `server` scope its key, and re-seals in batches every value not
   sealed in the current format. A value it cannot open stops the start.
+- `CheckSealed` opens, writing nothing, every value of the columns
+  `PrepareEncryption` covers, and counts those stored sealed apart from those
+  stored in the clear. The move to PostgreSQL runs it on the copy before
+  committing (ADR 26-12-09-704 §4); the server's keys in `server_state` are
+  checked there by their owners. It lists a column's keys before opening any
+  value, since the keyring reads data keys on the same database.
 
 A provider instance's `encrypted_config` is a JSON object of the fields its
 definition types `secret` (ADR 26-10-31-694). The caller puts them there in the
@@ -363,7 +369,7 @@ Keep files split by resource area:
 | File area | Responsibility |
 | --- | --- |
 | `store.go` | `Store`, `New`, `WithKeyring`, handle resolution, error aliases. |
-| `encryption.go`, `encryption_keys.go` | `PrepareEncryption`, the startup rewrap and re-seal; `EncryptionKeys`, the keyring's store of wrapped data keys. |
+| `encryption.go`, `encryption_keys.go` | `PrepareEncryption`, the startup rewrap and re-seal; `CheckSealed`, the read-only check that every sealed value opens; `EncryptionKeys`, the keyring's store of wrapped data keys. |
 | `transactions.go` | `Store.Transaction`. |
 | `id_lookup.go` | `firstByID`: exact or unique-prefix ID lookup. |
 | `projects.go`, `users.go` | Projects, members, per-user defaults, users, project user keys. |

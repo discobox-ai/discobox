@@ -221,6 +221,28 @@ func (m *Manager) IssuerKey(ctx context.Context) (ed25519.PrivateKey, error) {
 	return DecodePrivateKey(string(privateKeyText))
 }
 
+// CheckIssuerKey opens the stored issuer key with the manager's keyring,
+// writing nothing. found is false when there is none, which is made on first
+// use; sealed says whether it is stored sealed. Moving the database to
+// PostgreSQL runs it on the copy (ADR 26-12-09-704 §4).
+func (m *Manager) CheckIssuerKey(ctx context.Context) (found, sealed bool, err error) {
+	issuer, err := m.loadIssuer(ctx)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	privateKeyText, err := m.keyring.Open(ctx, encryption.PoolAgentIssuerKey(StateKey), issuer.EncryptedPrivateKey)
+	if err != nil {
+		return true, false, fmt.Errorf("open the pool-agent issuer key: %w", err)
+	}
+	if _, err := DecodePrivateKey(string(privateKeyText)); err != nil {
+		return true, false, fmt.Errorf("the pool-agent issuer key: %w", err)
+	}
+	return true, encryption.Sealed(issuer.EncryptedPrivateKey) || encryption.Legacy(issuer.EncryptedPrivateKey), nil
+}
+
 func (m *Manager) loadIssuer(ctx context.Context) (issuerState, error) {
 	if m == nil || m.store == nil {
 		return issuerState{}, fmt.Errorf("pool-agent token issuer is not configured")
