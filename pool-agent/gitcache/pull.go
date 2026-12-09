@@ -43,12 +43,25 @@ func (s *Store) Pull(ctx context.Context, request sourcecache.PullRequest, repor
 	if err != nil {
 		return result, err
 	}
-	defer release()
+	// A fetch this pull gave up waiting for may run on (fetchFlight): the
+	// cache stays held until it ends, so the sweep never prunes under it.
+	var left *fetchFlight
+	defer func() {
+		if left == nil {
+			release()
+			return
+		}
+		go func() {
+			<-left.done
+			release()
+		}()
+	}()
 	trace.step("cacheWait")
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	flight, joined, err := s.fetchRemote(ctx, path, u, credential, true, trace, report)
 	if err != nil {
+		left = flight
 		return result, err
 	}
 	trace.shared(joined)
@@ -59,6 +72,7 @@ func (s *Store) Pull(ctx context.Context, request sourcecache.PullRequest, repor
 		// missing after that is fetched alone below.
 		flight.leave()
 		if flight, _, err = s.fetchRemote(ctx, path, u, credential, true, trace, report); err != nil {
+			left = flight
 			return result, err
 		}
 	}

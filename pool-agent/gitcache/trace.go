@@ -77,6 +77,21 @@ func (t *pullTrace) shared(joined bool) {
 	t.counts = append(t.counts, slog.Bool("sharedFetch", joined))
 }
 
+// merge takes the steps, counts and lock waits of a fetch run for this pull
+// (fetchFlight) as its own, its clock going on from now.
+func (t *pullTrace) merge(fetch *pullTrace) {
+	if t == nil || fetch == nil {
+		return
+	}
+	t.steps = append(t.steps, fetch.steps...)
+	t.counts = append(t.counts, fetch.counts...)
+	t.sharedWait += fetch.sharedWait
+	if fetch.fetchError != "" {
+		t.fetchError = fetch.fetchError
+	}
+	t.mark = time.Now()
+}
+
 // waitedShared adds a wait for the cache's shared-write lock.
 func (t *pullTrace) waitedShared(waited time.Duration) {
 	if t == nil {

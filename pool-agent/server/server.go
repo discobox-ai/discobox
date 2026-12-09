@@ -213,6 +213,7 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 		if assetServer != nil {
 			_ = assetServer.Shutdown(shutdownCtx)
 		}
+		stopFetches(ctx, logger, cfg)
 		return ctx.Err()
 	case err := <-errCh:
 		if errors.Is(err, http.ErrServerClosed) {
@@ -235,6 +236,11 @@ func drain(ctx context.Context, logger *slog.Logger, cfg Config, servers ...*htt
 	}
 	if cfg.StoppedAccepting != nil {
 		cfg.StoppedAccepting()
+	}
+	if cfg.Runtime != nil {
+		// Nothing can read a git cache fetch no request waits for any more;
+		// the next agent fetches for the retries (gitcache.Store.DrainFetches).
+		cfg.Runtime.GitCache().DrainFetches()
 	}
 	logger.Info("pool agent draining", "bound", handover.DrainBound)
 	bounded, cancel := context.WithTimeout(ctx, handover.DrainBound)
@@ -263,5 +269,26 @@ func drain(ctx context.Context, logger *slog.Logger, cfg Config, servers ...*htt
 		})
 	}
 	wg.Wait()
+	stopFetches(ctx, logger, cfg)
 	logger.Info("pool agent drained")
 }
+
+// stopFetches stops the git cache fetches no request is waiting on any more,
+// which run past their requests (gitcache.Store.StopFetches), so none is cut
+// by the process's exit with its scratch and lock files left behind. It gets
+// a bound of its own: the drain's may be spent, and a stopped git exits in
+// moments.
+func stopFetches(ctx context.Context, logger *slog.Logger, cfg Config) {
+	if cfg.Runtime == nil {
+		return
+	}
+	bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), fetchStopBound)
+	defer cancel()
+	if err := cfg.Runtime.GitCache().StopFetches(bounded); err != nil {
+		logger.Warn("pool agent exiting with git cache fetches still stopping", "error", err)
+	}
+}
+
+// fetchStopBound is how long an exiting agent waits for its git cache
+// fetches to stop.
+const fetchStopBound = 45 * time.Second

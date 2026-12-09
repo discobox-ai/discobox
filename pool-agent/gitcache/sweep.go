@@ -113,6 +113,7 @@ func (s *Store) sweepCache(ctx context.Context, path string, held map[string]str
 	lock.Lock()
 	defer lock.Unlock()
 
+	removeScratch(ctx, path, logger)
 	namespaces := 0
 	markers, err := os.ReadDir(filepath.Join(path, namespacesDir))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -238,4 +239,33 @@ func removeNamespace(ctx context.Context, path, namespace string) error {
 		return err
 	}
 	return nil
+}
+
+// removeScratch removes the pull scratch (pullScratch) a process that is gone
+// left in the cache at path: its refs, and its directories. None is this
+// process's while the sweep holds the cache, since every fetch running is
+// held by a pull (fetchFlight); and a ref left there keeps what it reaches
+// through every gc.
+func removeScratch(ctx context.Context, path string, logger *slog.Logger) {
+	refs, err := git(ctx, path, nil, nil, "for-each-ref", "--format=%(refname)", pullRefPrefix)
+	if err != nil {
+		logger.Warn("list git cache pull scratch", "cache", path, "error", err)
+		return
+	}
+	var deletes bytes.Buffer
+	for _, ref := range strings.Fields(refs) {
+		fmt.Fprintf(&deletes, "delete %s\n", ref)
+	}
+	if deletes.Len() > 0 {
+		if _, err := git(ctx, path, deletes.Bytes(), nil, "update-ref", "--stdin"); err != nil {
+			logger.Warn("remove git cache pull scratch refs", "cache", path, "error", err)
+		}
+	}
+	dirs, _ := filepath.Glob(filepath.Join(path, "pull-*"))
+	for _, dir := range dirs {
+		_ = os.RemoveAll(dir)
+	}
+	if deletes.Len() > 0 || len(dirs) > 0 {
+		logger.Info("removed git cache pull scratch an earlier process left", "cache", path, "refs", strings.Count(deletes.String(), "\n"), "dirs", len(dirs))
+	}
 }
