@@ -173,36 +173,116 @@ func (unreachableMachineAgent) SandboxDialer(context.Context, string, int) (*Dia
 	return nil, syscall.ECONNREFUSED
 }
 
-func TestMachineIdleStopsOnlyWithCurrentUnreachableEvidence(t *testing.T) {
+// A power-down is carried out without its agent only on the status poll's
+// fresh evidence that the agent has been unreachable for long enough: a brief
+// outage, stale evidence, or evidence from before a power transition is not
+// enough.
+func TestMachinePowerDownWithoutItsAgentNeedsCurrentEvidence(t *testing.T) {
 	const sandboxID = "sbx_22"
 	f, _ := freezeFixture(t, nil, sandboxID)
 	runtime := f.runtime
 	runtime.boxes = unreachableMachineAgent{runtime}
-	now := time.Now()
-	runtime.ObserveAgentReachability(sandboxID, now.Add(-45*time.Second), true, false, false)
-	runtime.ObserveAgentReachability(sandboxID, now.Add(-10*time.Second), false, true, false)
+	runtime.ObserveAgentReachability(sandboxID, time.Now(), AgentAnswered)
+	runtime.ObserveAgentReachability(sandboxID, time.Now().Add(time.Millisecond), AgentNotAnswering)
 	if _, err := runtime.PowerDownSandbox(t.Context(), sandboxID, PowerDownIdle); !errors.Is(err, syscall.ECONNREFUSED) {
 		t.Fatalf("brief outage: %v", err)
 	}
-	runtime.ObserveAgentReachability(sandboxID, now.Add(-5*time.Second), false, true, true)
+	runtime.agentReachability.Store(sandboxID, &agentReachability{at: time.Now().Add(-2 * time.Minute), unreachable: true, answered: true})
 	if _, err := runtime.PowerDownSandbox(t.Context(), sandboxID, PowerDownSleep); !errors.Is(err, syscall.ECONNREFUSED) {
-		t.Fatalf("sleep during outage: %v", err)
+		t.Fatalf("evidence more than a minute old: %v", err)
 	}
-	requireStatus(t, runtime, sandboxID, StatusRunning, "brief outage and sleep")
-
+	runtime.ObserveAgentReachability(sandboxID, time.Now(), AgentUnreachable)
+	time.Sleep(time.Millisecond)
 	runtime.publishSandboxState(t.Context(), sandboxID, StateStarting)
-	runtime.ObserveAgentReachability(sandboxID, time.Now(), false, true, true)
-	if _, err := runtime.PowerDownSandbox(t.Context(), sandboxID, PowerDownIdle); !errors.Is(err, syscall.ECONNREFUSED) {
-		t.Fatalf("previous run's request: %v", err)
+	if _, err := runtime.PowerDownSandbox(t.Context(), sandboxID, PowerDownSleep); !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Fatalf("evidence from before a power transition: %v", err)
 	}
+	requireStatus(t, runtime, sandboxID, StatusRunning, "without current evidence")
+}
 
-	runtime.ObserveAgentReachability(sandboxID, time.Now(), true, false, false)
-	runtime.ObserveAgentReachability(sandboxID, time.Now(), false, true, true)
-	wake, err := runtime.PowerDownSandbox(t.Context(), sandboxID, PowerDownIdle)
-	if err != nil || !wake.Unconfirmed {
-		t.Fatalf("unreachable idle stop: wake=%+v err=%v", wake, err)
+// A run this pool started that has never answered may still be booting, or
+// may not be the run the request came from (a stop and start the control
+// plane missed): its unreachable agent is not enough until it has answered
+// once (ADR 26-12-09-943 §2).
+func TestMachinePowerDownWaitsForARunThisPoolStartedToAnswer(t *testing.T) {
+	const sandboxID = "sbx_22"
+	f, _ := freezeFixture(t, nil, sandboxID)
+	runtime := f.runtime
+	runtime.boxes = unreachableMachineAgent{runtime}
+	runtime.ObserveAgentReachability(sandboxID, time.Now(), AgentRunStarted)
+	runtime.ObserveAgentReachability(sandboxID, time.Now().Add(time.Millisecond), AgentUnreachable)
+	if _, err := runtime.PowerDownSandbox(t.Context(), sandboxID, PowerDownSleep); !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Fatalf("a run that never answered: %v", err)
 	}
-	requireStatus(t, runtime, sandboxID, StatusStopped, "unreachable idle")
+	requireStatus(t, runtime, sandboxID, StatusRunning, "a run that never answered")
+	runtime.ObserveAgentReachability(sandboxID, time.Now().Add(2*time.Millisecond), AgentAnswered)
+	runtime.ObserveAgentReachability(sandboxID, time.Now().Add(3*time.Millisecond), AgentUnreachable)
+	if wake, err := runtime.PowerDownSandbox(t.Context(), sandboxID, PowerDownSleep); err != nil || !wake.Unconfirmed {
+		t.Fatalf("a run that answered, then died: wake=%+v err=%v", wake, err)
+	}
+	requireStatus(t, runtime, sandboxID, StatusStopped, "a run that answered, then died")
+}
+
+// A start that finds the sandbox already running starts no run: a person
+// running start on a box whose agent died, or a wake's start sent to a box
+// that reads running, must not keep it from being put down.
+func TestMachinePowerDownFinishesAfterAStartFoundItRunning(t *testing.T) {
+	const sandboxID = "sbx_22"
+	f, _ := freezeFixture(t, nil, sandboxID)
+	runtime := f.runtime
+	runtime.ObserveAgentReachability(sandboxID, time.Now(), AgentAnswered)
+	if err := runtime.StartSandbox(t.Context(), sandboxID, nil); err != nil {
+		t.Fatalf("start a running sandbox: %v", err)
+	}
+	runtime.boxes = unreachableMachineAgent{runtime}
+	runtime.ObserveAgentReachability(sandboxID, time.Now().Add(time.Millisecond), AgentUnreachable)
+	if wake, err := runtime.PowerDownSandbox(t.Context(), sandboxID, PowerDownSleep); err != nil || !wake.Unconfirmed {
+		t.Fatalf("after a start found it running: wake=%+v err=%v", wake, err)
+	}
+	requireStatus(t, runtime, sandboxID, StatusStopped, "after a start found it running")
+}
+
+// A power-down the box asked for finishes once its agent has been unreachable
+// for long enough, whatever the reason it asked (ADR 26-12-09-943 §1), and is
+// a stop even where the machine could be frozen (§4).
+func TestMachinePowerDownFinishesWithoutItsAgent(t *testing.T) {
+	for _, reason := range []PowerDownReason{PowerDownIdle, PowerDownSleep, PowerDownExit, PowerDownBlocked} {
+		t.Run(string(reason), func(t *testing.T) {
+			const sandboxID = "sbx_22"
+			f, inst := freezeFixture(t, nil, sandboxID)
+			runtime := f.runtime
+			runtime.boxes = unreachableMachineAgent{runtime}
+			// The last good sample, then the agent died.
+			runtime.ObserveAgentReachability(sandboxID, time.Now(), AgentAnswered)
+			runtime.ObserveAgentReachability(sandboxID, time.Now().Add(time.Millisecond), AgentUnreachable)
+			wake, err := runtime.PowerDownSandbox(t.Context(), sandboxID, reason)
+			if err != nil || !wake.Unconfirmed {
+				t.Fatalf("%s with an unreachable agent: wake=%+v err=%v", reason, wake, err)
+			}
+			if state := runtime.engine.State(t.Context(), inst); state == engine.Paused {
+				t.Fatalf("%s: an unconfirmed power-down froze the machine", reason)
+			}
+			requireStatus(t, runtime, sandboxID, StatusStopped, string(reason))
+			requireFrozenRecord(t, runtime, sandboxID, false, string(reason))
+		})
+	}
+}
+
+// A pool agent that restarted after a box's agent died has only failed probes
+// of it, and saw its first state poll report the box as a change. The
+// power-down the control plane holds must still finish.
+func TestMachinePowerDownFinishesWhenPoolNeverReachedTheAgent(t *testing.T) {
+	const sandboxID = "sbx_22"
+	f, _ := freezeFixture(t, nil, sandboxID)
+	runtime := f.runtime
+	runtime.boxes = unreachableMachineAgent{runtime}
+	runtime.agentReachability.Delete(sandboxID)
+	runtime.ObserveAgentReachability(sandboxID, time.Now(), AgentStateObserved)
+	runtime.ObserveAgentReachability(sandboxID, time.Now().Add(time.Millisecond), AgentUnreachable)
+	if _, err := runtime.PowerDownSandbox(t.Context(), sandboxID, PowerDownSleep); err != nil {
+		t.Fatalf("sleep with an agent this pool never reached: %v", err)
+	}
+	requireStatus(t, runtime, sandboxID, StatusStopped, "never reached")
 }
 
 // A suspend freezes a running machine, and again is a no-op. One that fails

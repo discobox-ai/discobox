@@ -552,6 +552,9 @@ observations cannot extend or revive an attempt.
 The pool status channel stores sustained transport errors beside the last
 successful agent payload. An owned running box with that error displays as
 degraded. A successful sample or a power-state transition clears the error.
+A transition out of `running` marks the stored payload as an earlier run's
+(`agent_status_earlier_run`), and the next successful sample clears the mark;
+the power reconcile acts on no power-down a marked payload asks for.
 Reachability writes participate in event projection. An unanswered archive or
 repair teardown records its latest message against the still-pending
 generation. This keeps retry notices out of settled lifecycle failures.

@@ -872,3 +872,141 @@ func TestTheWakeStartNamesItsWake(t *testing.T) {
 		t.Fatalf("the wake's start named %v, want %s", f.provider.startWakes, want)
 	}
 }
+
+// A status sampled before the sandbox last left running is an earlier run's,
+// and asks for no power-down: its pool may carry out what it is sent without
+// the sandbox's confirmation (ADR 26-12-09-943 §3). The next run's own status
+// asks again.
+func TestAStatusFromAnEarlierRunAsksForNoPowerDown(t *testing.T) {
+	f := newPowerFixture(t)
+	f.setRuntime(t, model.SandboxRuntimeStateRunning)
+	f.report(t, map[string]any{"sleep": map[string]any{"requestedAt": f.now, "request": "agent"}})
+	f.provider.refuse = true
+	if _, err := f.reconciler.Reconcile(context.Background(), f.id); err != nil {
+		t.Fatal(err)
+	}
+	f.setRuntime(t, model.SandboxRuntimeStateStopped)
+	f.setRuntime(t, model.SandboxRuntimeStateRunning)
+	if _, err := f.reconciler.Reconcile(context.Background(), f.id); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.provider.powerDowns) != 1 {
+		t.Fatalf("power-downs = %v, want only the first run's", f.provider.powerDowns)
+	}
+	f.report(t, map[string]any{"sleep": map[string]any{"requestedAt": f.now, "request": "agent"}})
+	if _, err := f.reconciler.Reconcile(context.Background(), f.id); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.provider.powerDowns) != 2 || f.provider.powerDowns[1] != sandbox.PowerDownSleep {
+		t.Fatalf("power-downs = %v, want the current run's sleep", f.provider.powerDowns)
+	}
+}
+
+// An archive's sync puts the runtime state down without a stop, and the
+// status it ran with is an earlier run's all the same.
+func TestAStatusIsAnEarlierRunsOnceAnArchiveSyncPutsTheStateDown(t *testing.T) {
+	f := newPowerFixture(t)
+	ctx := context.Background()
+	f.setRuntime(t, model.SandboxRuntimeStateRunning)
+	f.report(t, map[string]any{"idle": true})
+	if err := f.st.Transaction(ctx, func(_ *store.Store, tx *gorm.DB) error {
+		return tx.Model(&model.Sandbox{}).Where("id = ?", f.sandboxID).Update("desired_state", model.DesiredStateArchived).Error
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.seq++
+	if _, err := f.st.ApplySandboxStateReports(ctx, store.SandboxStateReportBatch{
+		PoolID: "pool-t", BootID: "boot-1", Sequence: f.seq, ReportedAt: f.now, Complete: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if sb := f.load(t); sb.RuntimeState != "" || !sb.AgentStatusEarlierRun {
+		t.Fatalf("runtime state %q, earlier run %v; want unobserved, from an earlier run", sb.RuntimeState, sb.AgentStatusEarlierRun)
+	}
+}
+
+// A power-down its pool carried out without the sandbox's confirmation
+// carries no wake. The sandbox's is the earliest of the one the server held
+// and the one its last status advertised (ADR 26-12-09-943 §5).
+func TestAnUnconfirmedPowerDownKeepsTheAdvertisedWake(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		held       time.Duration
+		advertised time.Duration
+		want       time.Duration
+	}{
+		{name: "advertised only", advertised: time.Hour, want: time.Hour},
+		{name: "advertised earlier", held: 2 * time.Hour, advertised: time.Hour, want: time.Hour},
+		{name: "held earlier", held: 30 * time.Minute, advertised: time.Hour, want: 30 * time.Minute},
+		{name: "held only", held: 30 * time.Minute, want: 30 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPowerFixture(t)
+			ctx := context.Background()
+			f.setRuntime(t, model.SandboxRuntimeStateRunning)
+			if tc.held != 0 {
+				held := f.now.Add(tc.held)
+				if _, err := f.st.RecordSandboxPowerDownIfEpoch(ctx, "project-1", f.sandboxID, f.load(t).WakeEpoch, model.SandboxPowerDown{Reason: "idle", At: f.now}, &held); err != nil {
+					t.Fatal(err)
+				}
+			}
+			autostop := map[string]any{"sleep": map[string]any{"requestedAt": f.now, "request": "agent"}}
+			if tc.advertised != 0 {
+				autostop["wakeAt"] = f.now.Add(tc.advertised)
+			}
+			f.report(t, autostop)
+			f.provider.wake = sandbox.Wake{Unconfirmed: true}
+			if _, err := f.reconciler.Reconcile(ctx, f.id); err != nil {
+				t.Fatal(err)
+			}
+			want := f.now.Add(tc.want)
+			sb := f.load(t)
+			if sb.WakeAt == nil || !sb.WakeAt.Equal(want) {
+				t.Fatalf("wake = %v, want %v", sb.WakeAt, want)
+			}
+			if sb.PowerDown == nil || sb.PowerDown.Reason != string(sandbox.PowerDownSleep) {
+				t.Fatalf("power-down = %+v, want sleep", sb.PowerDown)
+			}
+		})
+	}
+}
+
+// While its pool reports the agent unreachable, a sandbox whose stored status
+// asks this run for a power-down has its power reconcile marked again: a
+// request its live agent refused before it died has nothing else to retry it
+// (ADR 26-12-09-943 §1). One whose status is an earlier run's, or asks for
+// nothing, is not.
+func TestAnUnreachableAgentMarksAPowerDownItsStoredStatusAsks(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		status     map[string]any
+		earlierRun bool
+		want       bool
+	}{
+		{name: "sleep asked", status: map[string]any{"sleep": map[string]any{"request": "agent"}}, want: true},
+		{name: "nothing asked", status: map[string]any{"idle": false}},
+		{name: "earlier run", status: map[string]any{"sleep": map[string]any{"request": "agent"}}, earlierRun: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPowerFixture(t)
+			f.setRuntime(t, model.SandboxRuntimeStateRunning)
+			f.report(t, tc.status)
+			sb := f.load(t)
+			sb.AgentStatusEarlierRun = tc.earlierRun
+			if err := f.svc.SandboxAgentUnreachableReported(context.Background(), sb); err != nil {
+				t.Fatal(err)
+			}
+			rows, err := f.svc.engine.ListDirty(context.Background(), SandboxPowerResourceType)
+			if err != nil {
+				t.Fatal(err)
+			}
+			marked := false
+			for _, row := range rows {
+				marked = marked || row.ResourceID == f.id
+			}
+			if marked != tc.want {
+				t.Fatalf("marked = %v, want %v", marked, tc.want)
+			}
+		})
+	}
+}

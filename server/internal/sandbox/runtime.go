@@ -809,7 +809,9 @@ const (
 )
 
 // Wake is when a sandbox asked to be started again, and the file that asked;
-// zero when it asked for nothing.
+// zero when it asked for nothing. Unconfirmed is a power-down its pool carried
+// out without the sandbox's confirmation, its agent unreachable, which carries
+// no wake (ADR 26-12-09-943).
 type Wake struct {
 	At          time.Time
 	Name        string

@@ -141,7 +141,6 @@ func (r *DockerSandboxRuntime) pauseLocked(ctx context.Context, sb *Sandbox) err
 // the status poll converges the document, and a resumed call that fails anyway
 // costs at most the next sleep, undone by the wake it hands back.
 func (r *DockerSandboxRuntime) resumeLocked(ctx context.Context, sb *Sandbox, wake time.Time) error {
-	r.ObserveAgentReachability(sb.SandboxID, time.Now(), false, false, false)
 	if _, err := r.client.ContainerUnpause(ctx, sb.ID, client.ContainerUnpauseOptions{}); err != nil {
 		return fmt.Errorf("resume sandbox %s: %w", sb.SandboxID, err)
 	}
@@ -157,8 +156,11 @@ func (r *DockerSandboxRuntime) resumeLocked(ctx context.Context, sb *Sandbox, wa
 // wake the thaw's start was made for, zero for any other: the agent sets aside
 // every wake due by it too, whatever its own clock says (ADR 26-12-05-903 §2).
 // Both run detached from the caller; see resumeLocked for why, and why
-// neither is the thaw's to fail. The caller holds the sandbox's power lock.
+// neither is the thaw's to fail. The thaw starts a run of this pool's, which
+// must answer before anything is put down unconfirmed (ADR 26-12-09-943 §2).
+// The caller holds the sandbox's power lock.
 func (r *sandboxCore) afterThaw(ctx context.Context, sandboxID string, wake time.Time) {
+	r.ObserveAgentReachability(sandboxID, time.Now(), AgentRunStarted)
 	ctx = context.WithoutCancel(ctx)
 	if err := logRuntimeConfigFailure(ctx, sandboxID, r.deliverRuntimeConfig(ctx, sandboxID, nil)); err != nil {
 		slog.WarnContext(ctx, "deliver runtime config to a resumed sandbox", "sandboxId", sandboxID, "error", err)
@@ -175,6 +177,10 @@ func (r *sandboxCore) afterThaw(ctx context.Context, sandboxID string, wake time
 // confirmed sleep or blocked freezes it (ADR 26-10-16-420 §2, ADR 26-12-02-054
 // §3), and stops it if the freeze fails: the sandbox asked to go down, and a
 // stop is the power-down every runtime has.
+//
+// A power-down carried out unconfirmed, its agent unreachable, stops the
+// sandbox whatever the reason (ADR 26-12-09-943 §4): a thaw would bring back
+// the same guest whose agent does not answer.
 //
 // A sleep whose stop then fails leaves the sandbox up with its request
 // consumed; its idle stop puts it down in time.
@@ -198,8 +204,8 @@ func (r *DockerSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID s
 	if err != nil {
 		return Wake{}, err
 	}
-	slog.Default().Info("powering sandbox down on its own request", "sandboxId", sandboxID, "reason", reason, "wakeAt", wake.At)
-	if reason.Freezes() {
+	slog.Default().Info("powering sandbox down on its own request", "sandboxId", sandboxID, "reason", reason, "unconfirmed", wake.Unconfirmed, "wakeAt", wake.At)
+	if reason.Freezes() && !wake.Unconfirmed {
 		err := r.pauseLocked(ctx, sb)
 		if err == nil {
 			slog.Default().Info("froze sandbox on its own request", "sandboxId", sandboxID, "reason", reason)
@@ -215,60 +221,109 @@ func (r *DockerSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID s
 	return wake, nil
 }
 
-// confirmPowerDown asks the sandbox agent to confirm reason, with a token the
-// pool signs for that alone.
 var errAutostopTransport = errors.New("sandbox autostop transport failed")
 
+// AgentObservation is what one look at a sandbox's agent found, or the
+// power transition that starts its evidence afresh.
+type AgentObservation int
+
+const (
+	// AgentRunStarted is this pool booting (beginBoot) or thawing
+	// (afterThaw) the sandbox, never a start that found it running: the run
+	// it is starting has not answered yet, and nothing it is sent is carried
+	// out unconfirmed until it has (ADR 26-12-09-943 §2). It fences every
+	// earlier probe.
+	AgentRunStarted AgentObservation = iota
+	// AgentStateObserved is a power state seen or published, which may be
+	// no change at all (a pool agent's first state poll sees every sandbox
+	// as one). It fences every earlier probe and says nothing of the run.
+	AgentStateObserved
+	// AgentAnswered is the agent answering, whatever it said.
+	AgentAnswered
+	// AgentNotAnswering is a probe that failed at the transport layer, not
+	// yet for long enough to call the agent unreachable.
+	AgentNotAnswering
+	// AgentUnreachable is a probe that failed at the transport layer with
+	// enough before it to call the agent unreachable (ADR 26-12-07-469).
+	AgentUnreachable
+)
+
+// agentReachability is the evidence about a sandbox's agent: when it was
+// last looked at, whether that found it unreachable, whether this pool
+// started the run it is in, and whether that run has answered since.
 type agentReachability struct {
 	at          time.Time
-	idle        bool
 	unreachable bool
+	runStarted  bool
+	answered    bool
 }
 
-// ObserveAgentReachability keeps local evidence for the idle confirmation
-// fallback. Power transitions and a newer confirmation fence earlier probes.
-func (r *sandboxCore) ObserveAgentReachability(sandboxID string, observedAt time.Time, idle, transportFailure, unreachable bool) {
+// ObserveAgentReachability keeps the evidence an unconfirmed power-down needs
+// (ADR 26-12-09-943 §2). A power transition fences every earlier probe. A
+// failed probe counts with no earlier one: a pool agent that started after
+// the sandbox's agent died has made no other.
+func (r *sandboxCore) ObserveAgentReachability(sandboxID string, observedAt time.Time, observation AgentObservation) {
 	for {
 		value, found := r.agentReachability.Load(sandboxID)
 		previous, _ := value.(*agentReachability)
-		next := &agentReachability{at: observedAt, idle: idle, unreachable: unreachable}
+		if previous == nil {
+			previous = &agentReachability{}
+		} else if !observedAt.After(previous.at) {
+			return
+		}
+		next := &agentReachability{at: observedAt, runStarted: previous.runStarted, answered: previous.answered}
+		switch observation {
+		case AgentRunStarted:
+			next.runStarted, next.answered = true, false
+		case AgentAnswered:
+			next.answered = true
+		case AgentUnreachable:
+			next.unreachable = true
+		}
 		if !found {
-			if transportFailure {
-				return
-			}
 			if _, loaded := r.agentReachability.LoadOrStore(sandboxID, next); !loaded {
 				return
 			}
 			continue
 		}
-		if !observedAt.After(previous.at) {
-			return
-		}
-		if transportFailure {
-			next.idle = previous.idle
-		}
-		if r.agentReachability.CompareAndSwap(sandboxID, previous, next) {
+		if r.agentReachability.CompareAndSwap(sandboxID, value, next) {
 			return
 		}
 	}
 }
 
+// unconfirmedPowerDownAllowed is whether the evidence lets a power-down be
+// carried out without the agent's confirmation (ADR 26-12-09-943 §§1–2): the
+// status poll's latest probe, in the last minute, found the agent
+// unreachable, and the run it is in either answered at some point or was not
+// started by this pool agent. A run this pool started that has never
+// answered may be still booting, or not the run the request came from.
+func (r *sandboxCore) unconfirmedPowerDownAllowed(sandboxID string) bool {
+	value, _ := r.agentReachability.Load(sandboxID)
+	evidence, ok := value.(*agentReachability)
+	if !ok {
+		return false
+	}
+	return evidence.unreachable && time.Since(evidence.at) <= time.Minute && (evidence.answered || !evidence.runStarted)
+}
+
+// confirmPowerDown asks the sandbox agent to confirm reason, with a token the
+// pool signs for that alone. A confirmation that fails at the transport layer
+// where the evidence allows it (unconfirmedPowerDownAllowed) is carried out
+// unconfirmed, whatever the reason (ADR 26-12-09-943 §1): the control plane
+// asks only for what the sandbox's current run requested (§3). A live agent's
+// answer always wins.
 func (r *sandboxCore) confirmPowerDown(ctx context.Context, sandboxID string, reason PowerDownReason) (Wake, error) {
 	status, data, err := r.callAutostop(ctx, sandboxID, "confirm", map[string]string{"reason": string(reason)})
-	if status != 0 || (err != nil && !errors.Is(err, errAutostopTransport)) {
-		r.ObserveAgentReachability(sandboxID, time.Now(), false, false, false)
+	if status != 0 {
+		r.ObserveAgentReachability(sandboxID, time.Now(), AgentAnswered)
 	}
 	if status == http.StatusConflict {
 		return Wake{}, ErrPowerDownRefused
 	}
 	if err != nil {
-		if reason == PowerDownIdle && errors.Is(err, errAutostopTransport) && ctx.Err() == nil {
-			if value, ok := r.agentReachability.Load(sandboxID); ok {
-				evidence, ok := value.(*agentReachability)
-				if ok && evidence.idle && evidence.unreachable && time.Since(evidence.at) <= time.Minute {
-					return Wake{Unconfirmed: true}, nil
-				}
-			}
+		if errors.Is(err, errAutostopTransport) && ctx.Err() == nil && r.unconfirmedPowerDownAllowed(sandboxID) {
+			return Wake{Unconfirmed: true}, nil
 		}
 		return Wake{}, fmt.Errorf("confirm power-down with sandbox %s: %w", sandboxID, err)
 	}
@@ -499,7 +554,6 @@ func (r *DockerSandboxRuntime) powerTarget(ctx context.Context, sandboxID string
 // for, zero for any other, which a thaw or a boot tells the sandbox (ADR
 // 26-12-05-903 §§2–3).
 func (r *DockerSandboxRuntime) startLocked(ctx context.Context, sandboxID string, wake time.Time) error {
-	r.ObserveAgentReachability(sandboxID, time.Now(), false, false, false)
 	if err := r.finishSuspend(ctx, sandboxID); err != nil {
 		return err
 	}
@@ -583,6 +637,10 @@ type sandboxBoot struct {
 // its box gone, or at most until sandboxAgentReadyTimeout. Nothing routes on
 // the mark for a sandbox that is gone.
 func (r *sandboxCore) beginBoot(sandboxID string) *sandboxBoot {
+	// Every path that boots a sandbox comes through here, a create's
+	// included: the run it starts is this pool's, and must answer before
+	// anything is put down unconfirmed (ADR 26-12-09-943 §2).
+	r.ObserveAgentReachability(sandboxID, time.Now(), AgentRunStarted)
 	boot := &sandboxBoot{done: make(chan struct{}), ended: r.background.Begin()}
 	r.bootMu.Lock()
 	if value, ok := r.booting.Load(sandboxID); ok {

@@ -124,7 +124,9 @@ func (r *MachineSandboxRuntime) SuspendSandbox(ctx context.Context, sandboxID st
 // machine where its driver can (ADR 26-11-21-395 §3, ADR 26-12-02-054 §3), and
 // stops it where the driver cannot or the freeze fails, as a container is
 // stopped when its pause fails: the sandbox asked to go down, and a stop is
-// the power-down every runtime has. An idle or an exit stops it.
+// the power-down every runtime has. An idle or an exit stops it, and so does
+// any power-down carried out unconfirmed, its agent unreachable (ADR
+// 26-12-09-943 §4): a thaw would bring back the same guest.
 func (r *MachineSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID string, reason PowerDownReason) (Wake, error) {
 	unlock, err := r.lockPower(ctx, sandboxID, "power-down")
 	if err != nil {
@@ -145,8 +147,8 @@ func (r *MachineSandboxRuntime) PowerDownSandbox(ctx context.Context, sandboxID 
 	if err != nil {
 		return Wake{}, err
 	}
-	slog.Default().Info("powering sandbox down on its own request", "sandboxId", sandboxID, "reason", reason, "wakeAt", wake.At)
-	if reason.Freezes() && r.engine.Driver.Capabilities().Pause {
+	slog.Default().Info("powering sandbox down on its own request", "sandboxId", sandboxID, "reason", reason, "unconfirmed", wake.Unconfirmed, "wakeAt", wake.At)
+	if reason.Freezes() && !wake.Unconfirmed && r.engine.Driver.Capabilities().Pause {
 		err := r.freezeLocked(ctx, sandboxID)
 		if err == nil {
 			return wake, nil
@@ -402,7 +404,6 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 			slog.WarnContext(ctx, "a sandbox machine's start failed", "sandboxId", sandboxID, "error", err)
 		}
 	}()
-	r.ObserveAgentReachability(sandboxID, time.Now(), false, false, false)
 	if err := r.awaitSandboxMachine(ctx, sandboxID); err != nil {
 		return err
 	}
@@ -693,7 +694,6 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 // request with its port token), and it is resumed. The caller holds the
 // sandbox's power lock.
 func (r *MachineSandboxRuntime) resumeLocked(ctx context.Context, sandboxID string, record machineRecord) error {
-	r.ObserveAgentReachability(sandboxID, time.Now(), false, false, false)
 	if err := r.awaitSandboxMachine(ctx, sandboxID); err != nil {
 		return err
 	}

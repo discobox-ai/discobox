@@ -860,12 +860,18 @@ or a stop that did not land, so a power-down never ends unseen (#2276).
 
 The standing status poll sends a separate batch for sustained transport
 failures. This preserves successful reporting during a server rollback. Three failures spanning 30 seconds
-qualify. The last successful sample from the current run must have requested
-idle before a fresh confirmation transport failure permits an ordinary stop.
-The power lock serializes that decision with start and resume, which fence old
-evidence. An HTTP refusal takes precedence. Sleep and exit still require a
-confirmation. The idle fallback tells the server to preserve its stored wake.
-See [ADR 26-12-07-469](../docs/adr/26-12-07-469-a-running-box-can-have-an-unreachable-agent.md).
+qualify, with or without an earlier successful probe, so a pool agent that
+started after the agent died qualifies too; a run this pool agent booted or
+thawed itself (`AgentRunStarted`, recorded in `beginBoot` and `afterThaw`) qualifies only once it has answered. When the poll's latest probe, within
+the last minute, found the agent unreachable and a fresh confirmation fails at the
+transport layer, the runtime carries out the power-down it was sent, whatever
+its reason, unconfirmed: always a stop, never a freeze, since a thaw would
+bring back the same guest. The answer says `unconfirmed` and carries no wake;
+the server takes the wake from its stored status, and sends only what the
+sandbox's current run asked for. The power lock serializes that decision with
+start and resume, which fence old evidence. An HTTP refusal takes precedence.
+See [ADR 26-12-07-469](../docs/adr/26-12-07-469-a-running-box-can-have-an-unreachable-agent.md)
+and [ADR 26-12-09-943](../docs/adr/26-12-09-943-a-box-that-asked-to-power-down-is-put-down-without-its-agent.md).
 
 **Suspended is a frozen container**
 ([ADR 26-10-16-420](../docs/adr/26-10-16-420-a-docker-pool-freezes-a-sleeping-sandbox-and-a-person-can-suspend-one.md)).

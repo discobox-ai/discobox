@@ -314,6 +314,24 @@ context. A caller that goes away mid-thaw must not leave the due wake in place:
 the next sleep's confirmation would return it, and the server would thaw the
 sandbox again at once (ADR 26-10-16-420 §4).
 
+## A power-down without the agent's confirmation
+
+- `AgentRunStarted` is recorded in `beginBoot` and `afterThaw` alone, the
+  two places every boot (a create's included) and every thaw of this pool
+  goes through, and only once a run is really beginning. Don't record it
+  at the top of a start, before the start finds the sandbox running or
+  refuses it. Why: an unconfirmed power-down (`unconfirmedPowerDownAllowed`,
+  ADR 26-12-09-943 §2) waits for a run this pool started to answer once. A
+  start that changed nothing would then disarm it for good on a box whose
+  agent is dead, and a person's `discobox start` on a stuck box, a wake's
+  start, or a start refused for repair are exactly the ones such a box gets
+  (#2254). Made once, in review.
+- Every other transition this pool publishes or observes records
+  `AgentStateObserved`, never `AgentRunStarted`. Why: a pool agent's first
+  state poll sees every box as a change, and a box whose agent died before
+  that restart would never be put down.
+- An unconfirmed power-down always stops, never freezes, in every runtime.
+
 ## What starts a sandbox is not decided here
 
 A sandbox-directed route is wrapped in `onUse` and nothing else. Whether it

@@ -95,7 +95,7 @@ func (p *sandboxAgentStatusPoller) waitOn(ctx context.Context, running []string,
 		if _, changed := p.stateChangedAt[sandboxID]; !keep[sandboxID] && !changed {
 			p.stopWaiterLocked(sandboxID)
 			delete(p.failures, sandboxID)
-			p.clearIdleEvidence(sandboxID)
+			p.fenceEarlierProbes(sandboxID)
 		}
 	}
 }
@@ -117,7 +117,7 @@ func (p *sandboxAgentStatusPoller) sandboxStateChanged(ctx context.Context, sand
 	p.stateChanges++
 	p.stateChangedAt[sandboxID] = p.stateChanges
 	delete(p.failures, sandboxID)
-	p.clearIdleEvidence(sandboxID)
+	p.fenceEarlierProbes(sandboxID)
 	if state == sandboxruntime.StateRunning {
 		p.startWaiterLocked(ctx, sandboxID)
 		return
@@ -125,9 +125,12 @@ func (p *sandboxAgentStatusPoller) sandboxStateChanged(ctx context.Context, sand
 	p.stopWaiterLocked(sandboxID)
 }
 
-func (p *sandboxAgentStatusPoller) clearIdleEvidence(sandboxID string) {
+// fenceEarlierProbes has a probe made before the state change count for
+// nothing: the evidence an unconfirmed power-down needs is about the state
+// the sandbox is in now (ADR 26-12-09-943 §2).
+func (p *sandboxAgentStatusPoller) fenceEarlierProbes(sandboxID string) {
 	if p.runtime != nil {
-		p.runtime.ObserveAgentReachability(sandboxID, time.Now(), false, false, false)
+		p.runtime.ObserveAgentReachability(sandboxID, time.Now(), sandboxruntime.AgentStateObserved)
 	}
 }
 

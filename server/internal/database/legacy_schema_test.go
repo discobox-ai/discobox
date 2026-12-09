@@ -61,9 +61,12 @@ func testMigrateFromRelease(t *testing.T, release string) {
 	insert("projects", map[string]any{"id": "prj_1", "owner_user_id": "usr_1", "name": "default", "slug": "default"})
 	insert("sandbox_provider_instances", map[string]any{"id": "pi_1", "project_id": "prj_1", "type": "docker", "name": "docker"})
 	insert("pools", map[string]any{"id": "pool_1", "project_id": "prj_1", "name": "default", "provider_instance_id": "pi_1"})
-	for id, name := range map[string]string{"sbx_1": "one", "sbx_2": "two"} {
+	// sbx_1 runs and sbx_2 has stopped: only sbx_2's stored agent status is
+	// from a run that has ended.
+	for id, sb := range map[string]struct{ name, runtime string }{"sbx_1": {"one", "running"}, "sbx_2": {"two", "stopped"}} {
 		insert("sandboxes", map[string]any{"id": id, "project_id": "prj_1", "created_by_user_id": "usr_1", "pool_id": "pool_1",
-			"name": name, "desired_state": "present", "state": "ready", "created_at": now, "updated_at": now})
+			"name": sb.name, "desired_state": "present", "state": "ready", "runtime_state": sb.runtime,
+			"agent_status": `{"autostop":{"idle":true}}`, "created_at": now, "updated_at": now})
 	}
 	for id, name := range map[string]string{"sec_use": "github", "sec_judged": "uploads"} {
 		insert("secrets", map[string]any{"id": id, "project_id": "prj_1", "name": name, "type": "token", "host": name + ".example.com",
@@ -104,6 +107,17 @@ func testMigrateFromRelease(t *testing.T, release string) {
 	}
 	if len(sandboxes) != 2 || sandboxes[0].ParentSandboxID != nil || sandboxes[1].ParentSandboxID != nil {
 		t.Fatalf("sandboxes: %+v", sandboxes)
+	}
+	earlierRun := map[string]bool{}
+	var runs []model.Sandbox
+	if err := db.Write.Select("id", "agent_status_earlier_run").Find(&runs).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, sb := range runs {
+		earlierRun[sb.ID] = sb.AgentStatusEarlierRun
+	}
+	if earlierRun["sbx_1"] || !earlierRun["sbx_2"] {
+		t.Fatalf("agent status from an earlier run: %v, want only the stopped sbx_2's", earlierRun)
 	}
 	var secret model.Secret
 	if err := db.Write.First(&secret, "id = ?", "sec_use").Error; err != nil {

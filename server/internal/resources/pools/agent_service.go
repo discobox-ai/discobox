@@ -41,6 +41,10 @@ type SandboxStateReporter interface {
 	// sandbox down when it reports itself idle or asks to sleep
 	// (ADR 26-10-16-337 §5).
 	SandboxAgentStatusReported(ctx context.Context, projectID, sandboxID string, status json.RawMessage) error
+	// SandboxAgentUnreachableReported is told each sandbox the pool reports
+	// its agent unreachable on, as the row stood before the report, for the
+	// power-down the status still stored asks for (ADR 26-12-09-943 §1).
+	SandboxAgentUnreachableReported(ctx context.Context, sb *model.Sandbox) error
 }
 
 // SetSandboxStateReporter wires the sandbox service dependency for
@@ -285,6 +289,11 @@ func (s *Service) ReportSandboxAgentStatus(ctx context.Context, poolID string, p
 			return err
 		}
 		if message != "" {
+			if s.sandboxReporter != nil {
+				if err := s.sandboxReporter.SandboxAgentUnreachableReported(ctx, sandboxModel); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		if meta, ok := reportedMeta(sample); ok {

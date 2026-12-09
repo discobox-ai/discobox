@@ -95,7 +95,9 @@ file template this server does not recognize fails the start
    transaction (`addPoolAgentEndpointTLSSetting`, ADR 26-10-29-481 §3): a pool
    made before agent TLS was the default keeps the plain HTTP its sandboxes
    were made with, and nothing tells it from a pool made since once the
-   column exists.
+   column exists. `sandboxes.agent_status_earlier_run` is added the same way, set on every
+   sandbox not running (`addSandboxAgentStatusEarlierRun`, ADR 26-12-09-943
+   §3): such a sandbox's stored agent status is from a run that has ended.
 2. `AutoMigrate(model.AllModels()...)`.
 3. Post-`AutoMigrate` data migrations, which need the new columns/constraints:
    index widening, value rewrites (secret types and hosts, provider types, the trust stanza in

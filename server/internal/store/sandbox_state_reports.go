@@ -119,12 +119,17 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 			_, held := unread[sandbox.ID]
 			if sandbox.DesiredState == model.DesiredStateArchived {
 				if _, still := reported[sandbox.ID]; batch.Complete && !still && !held && sandbox.RuntimeState != "" && acceptSandboxStateReport(sandbox, batch) {
+					columns := []string{"runtime_state", "runtime_state_changed_at", "agent_unreachable", "agent_probe_at"}
+					if sandbox.RuntimeState == model.SandboxRuntimeStateRunning {
+						sandbox.AgentStatusEarlierRun = true
+						columns = append(columns, "agent_status_earlier_run")
+					}
 					sandbox.SetRuntimeState("")
 					sandbox.AgentUnreachable = nil
 					sandbox.AgentProbeAt = &batch.ReportedAt
 					if err := tx.Model(&model.Sandbox{}).
 						Where("id = ?", sandbox.ID).
-						Select("runtime_state", "runtime_state_changed_at", "agent_unreachable", "agent_probe_at").
+						Select(columns).
 						Updates(sandbox).Error; err != nil {
 						return err
 					}
@@ -177,6 +182,13 @@ func (s *Store) ApplySandboxStateReports(ctx context.Context, batch SandboxState
 				sandbox.AgentUnreachable = nil
 				sandbox.AgentProbeAt = &reportedAt
 				columns = append(columns, "agent_unreachable", "agent_probe_at")
+				// The status sampled while it ran is now an earlier run's: it
+				// asks for no power-down until the next run reports one (ADR
+				// 26-12-09-943 §3).
+				if previous == model.SandboxRuntimeStateRunning {
+					sandbox.AgentStatusEarlierRun = true
+					columns = append(columns, "agent_status_earlier_run")
+				}
 			}
 			// A sandbox seen coming up again is no longer down from the
 			// power-down it asked for: cleared on the transition alone, since
