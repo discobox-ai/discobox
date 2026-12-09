@@ -30,6 +30,28 @@ func (s *Store) OIDCIssuerByURL(ctx context.Context, url string) (model.OIDCIssu
 	return issuer, err
 }
 
+func (s *Store) OIDCIssuerByID(ctx context.Context, id string) (model.OIDCIssuer, error) {
+	read, err := s.getRead(ctx)
+	if err != nil {
+		return model.OIDCIssuer{}, err
+	}
+	var issuer model.OIDCIssuer
+	err = read.Where("id = ?", id).Take(&issuer).Error
+	return issuer, err
+}
+
+func (s *Store) UpdateOIDCIssuer(ctx context.Context, issuer *model.OIDCIssuer) error {
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return err
+	}
+	result := write.Model(issuer).Select("Audience", "Algorithms", "JWKS", "Label").Updates(issuer)
+	if result.Error == nil && result.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return result.Error
+}
+
 func (s *Store) ListOIDCIssuers(ctx context.Context) ([]model.OIDCIssuer, error) {
 	read, err := s.getRead(ctx)
 	if err != nil {

@@ -97,7 +97,9 @@ Current authenticators:
   admission have been handled. It checks the JWT against the configured
   issuer, pinned algorithms, audience, time claims and public keys, then
   resolves the matching rules from the authoritative database. No match or
-  matches across projects are refused. [OIDC trust](../resources/oidc/DESIGN.md)
+  matches across projects are refused. Token verification failures use a generic
+  response, while a verified token matching multiple projects names the matching
+  rules. [OIDC trust](../resources/oidc/DESIGN.md)
   describes the records. A bearer and discobot assertion together are refused
   before authenticators run. Successful workload authentication consumes the
   bearer so downstream proxies cannot forward it.

@@ -104,9 +104,12 @@ creator. Keep an enrolled operator peer for management when turning on
 Discobox verifies the signature, exact issuer, audience and timestamps with
 one minute of clock leeway. Signing algorithms default to RS256 and ES256.
 Discovery keys are fetched when the issuer is added and refreshed on a new
-key ID, at most once every 30 seconds per issuer. A running server can still
-recognize tokens signed by keys it cached before an outage. Static JWKS
-rotation requires removing and re-adding the issuer and recreating its
-rules.
+key ID or after five minutes of use, at most once every 30 seconds per issuer.
+A running server can recognize tokens signed by keys it cached before an
+outage. A server without cached discovery keys needs the issuer to be
+reachable. To rotate static keys while keeping all existing rules, run
+`discobox admin oidc issuer update ID --audience AUDIENCE --jwks-file PATH`.
+Provide the desired algorithms and label again when using custom values.
+Omit `--jwks-file` to switch the issuer to discovery.
 
 [github-claims]: https://docs.github.com/en/actions/reference/security/oidc

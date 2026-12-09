@@ -198,6 +198,13 @@ See "%[1]s run --help" for everything run takes.`, name),
 		SuggestionsMinimumDistance: 2,
 		PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 			app.errOut = cmd.ErrOrStderr()
+			flags := cmd.Root().PersistentFlags()
+			if flags.Changed("token") {
+				if flags.Changed("token-file") {
+					return fmt.Errorf("--token and --token-file cannot be used together")
+				}
+				app.tokenFile = ""
+			}
 			if showVersion && cmd == cmd.Root() {
 				return nil
 			}
@@ -288,7 +295,7 @@ See "%[1]s run --help" for everything run takes.`, name),
 	cmd.PersistentFlags().Lookup("project").DefValue = ""
 	// Not a chdir: nothing about this invocation's working directory changes.
 	cmd.PersistentFlags().StringVar(&app.token, "token", os.Getenv("DISCOBOX_TOKEN"), "bearer `TOKEN` for API requests")
-	cmd.PersistentFlags().StringVar(&app.tokenFile, "token-file", os.Getenv("DISCOBOX_TOKEN_FILE"), "Read the API bearer from this file for each request (overrides --token)")
+	cmd.PersistentFlags().StringVar(&app.tokenFile, "token-file", os.Getenv("DISCOBOX_TOKEN_FILE"), "Read the API bearer from this file for each request (overrides an environment token)")
 	// A default taken from DISCOBOX_TOKEN is a credential, never printed.
 	cmd.PersistentFlags().Lookup("token").DefValue = ""
 	cmd.PersistentFlags().StringVarP(&app.output, "output", "o", "table", "output `FORMAT`: table or json")

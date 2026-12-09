@@ -44,7 +44,7 @@ func TestOIDCWorkloadRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, otherKey, err := ed25519.GenerateKey(rand.Reader)
+	otherPublic, otherKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,10 @@ func TestOIDCWorkloadRoutes(t *testing.T) {
 		sign(private, issuerURL, audience, "wrong-repo", soon, now),
 		sign(private, issuerURL, audience, "123", soon, now.Add(2*time.Minute)),
 	} {
-		do(http.MethodGet, path, token, nil, http.StatusUnauthorized)
+		denied := do(http.MethodGet, path, token, nil, http.StatusUnauthorized)
+		if denied.Body.String() != "invalid OIDC token\n" {
+			t.Fatalf("token rejection revealed details: %q", denied.Body.String())
+		}
 	}
 	do(http.MethodGet, "/oidc-issuers", valid, nil, http.StatusForbidden)
 	do(http.MethodGet, "/projects/another/sandboxes", valid, nil, http.StatusForbidden)
@@ -172,6 +175,27 @@ func TestOIDCWorkloadRoutes(t *testing.T) {
 	router.ServeHTTP(resp, req)
 	if resp.Code != http.StatusUnauthorized {
 		t.Fatalf("carrier bearer = %d", resp.Code)
+	}
+
+	issuerPath := "/oidc-issuers/" + issuer.ID
+	settings := map[string]any{"audience": audience, "algorithms": []string{"RS256"}, "jwks": string(jwks)}
+	do(http.MethodPut, issuerPath, valid, settings, http.StatusForbidden)
+	do(http.MethodPut, issuerPath, "", settings, http.StatusOK)
+	do(http.MethodGet, path, valid, nil, http.StatusUnauthorized)
+	settings["algorithms"] = []string{"EdDSA"}
+	rotatedJWKS, err := json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{{Key: otherPublic, KeyID: "one"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings["jwks"] = string(rotatedJWKS)
+	do(http.MethodPut, issuerPath, "", settings, http.StatusOK)
+	do(http.MethodGet, path, valid, nil, http.StatusUnauthorized)
+	valid = sign(otherKey, issuerURL, audience, "123", soon, now)
+	do(http.MethodGet, path, valid, nil, http.StatusOK)
+	for _, invalidJWKS := range []string{"invalid", ""} {
+		settings["jwks"] = invalidJWKS
+		do(http.MethodPut, issuerPath, "", settings, http.StatusBadRequest)
+		do(http.MethodGet, path, valid, nil, http.StatusOK)
 	}
 
 	do(http.MethodDelete, "/oidc-rules/"+rule.ID, "", nil, http.StatusNoContent)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -41,9 +42,11 @@ type OIDCAuthenticator struct {
 }
 
 type oidcKeys struct {
+	jwks         string // immutable settings for this cache entry
 	mu           sync.Mutex
 	set          jose.JSONWebKeySet
 	refreshAfter time.Time
+	expiresAt    time.Time
 	refreshing   chan struct{}
 }
 
@@ -57,6 +60,14 @@ func hasBearer(r *http.Request) bool {
 	return false
 }
 
+type oidcAmbiguousRulesError struct {
+	rules []string
+}
+
+func (e *oidcAmbiguousRulesError) Error() string {
+	return "OIDC rules match more than one project: " + strings.Join(e.rules, ", ")
+}
+
 func (a *OIDCAuthenticator) Authenticate(r *http.Request) (Principal, bool, error) {
 	if !hasBearer(r) {
 		return Principal{}, false, nil
@@ -66,10 +77,16 @@ func (a *OIDCAuthenticator) Authenticate(r *http.Request) (Principal, bool, erro
 		return Principal{}, false, errors.New("ambiguous workload credentials")
 	}
 	principal, err := a.authenticate(r.Context(), bearerToken(headers[0]))
-	if err == nil {
-		r.Header.Del("Authorization")
+	if err != nil {
+		var ambiguous *oidcAmbiguousRulesError
+		if errors.As(err, &ambiguous) {
+			return Principal{}, false, ambiguous
+		}
+		slog.DebugContext(r.Context(), "OIDC authentication rejected", "error", err)
+		return Principal{}, false, errors.New("invalid OIDC token")
 	}
-	return principal, err == nil, err
+	r.Header.Del("Authorization")
+	return principal, true, nil
 }
 
 func (a *OIDCAuthenticator) authenticate(ctx context.Context, raw string) (Principal, error) {
@@ -114,7 +131,7 @@ func (a *OIDCAuthenticator) authenticate(ctx context.Context, raw string) (Princ
 		return Principal{}, errors.New("OIDC token matches no rule")
 	}
 	if ambiguous {
-		return Principal{}, fmt.Errorf("OIDC rules match more than one project: %s", strings.Join(matched, ", "))
+		return Principal{}, &oidcAmbiguousRulesError{rules: matched}
 	}
 	return Principal{
 		Type: PrincipalTypeWorkload, ProjectID: project, Issuer: issuer.URL,
@@ -140,8 +157,19 @@ func matchesOIDCRule(claims map[string]json.RawMessage, matchers map[string]stri
 }
 
 func (a *OIDCAuthenticator) verify(ctx context.Context, issuer model.OIDCIssuer, token *jwt.JSONWebToken, dest any) error {
-	entry, _ := a.keys.LoadOrStore(issuer.ID, &oidcKeys{})
-	cache := entry.(*oidcKeys) //nolint:errcheck // Only *oidcKeys values are stored in this cache.
+	candidate := &oidcKeys{jwks: issuer.JWKS}
+	var cache *oidcKeys
+	for {
+		entry, _ := a.keys.LoadOrStore(issuer.ID, candidate)
+		cache = entry.(*oidcKeys) //nolint:errcheck // Only *oidcKeys values are stored in this cache.
+		if cache.jwks == issuer.JWKS {
+			break
+		}
+		if a.keys.CompareAndSwap(issuer.ID, cache, candidate) {
+			cache = candidate
+			break
+		}
+	}
 	header := token.Headers[0]
 	keys := cache.forToken(ctx, issuer, header.KeyID)
 	for _, key := range keys {
@@ -154,7 +182,7 @@ func (a *OIDCAuthenticator) verify(ctx context.Context, issuer model.OIDCIssuer,
 	return errors.New("OIDC signature did not verify")
 }
 
-// forToken serves cached keys even while an unknown key triggers discovery.
+// forToken refreshes discovery on a new key ID or stale keys and retains the last good set during outages.
 func (cache *oidcKeys) forToken(ctx context.Context, issuer model.OIDCIssuer, kid string) []jose.JSONWebKey {
 	for {
 		cache.mu.Lock()
@@ -162,7 +190,9 @@ func (cache *oidcKeys) forToken(ctx context.Context, issuer model.OIDCIssuer, ki
 		if kid != "" {
 			keys = cache.set.Key(kid)
 		}
-		if len(keys) > 0 || (issuer.JWKS != "" && len(cache.set.Keys) > 0) || time.Now().Before(cache.refreshAfter) {
+		now := time.Now()
+		if (issuer.JWKS != "" && len(cache.set.Keys) > 0) ||
+			(len(keys) > 0 && now.Before(cache.expiresAt)) || now.Before(cache.refreshAfter) {
 			cache.mu.Unlock()
 			return keys
 		}
@@ -187,6 +217,7 @@ func (cache *oidcKeys) forToken(ctx context.Context, issuer model.OIDCIssuer, ki
 		cache.mu.Lock()
 		if err == nil {
 			cache.set = set
+			cache.expiresAt = time.Now().Add(5 * time.Minute)
 		}
 		cache.refreshAfter = time.Now().Add(30 * time.Second)
 		cache.refreshing = nil
@@ -195,26 +226,27 @@ func (cache *oidcKeys) forToken(ctx context.Context, issuer model.OIDCIssuer, ki
 	}
 }
 
-// PrimeIssuer validates the trust record and fetches its initial keys before
-// the operator can install it. The cache is keyed by immutable record ID.
-func (a *OIDCAuthenticator) PrimeIssuer(ctx context.Context, issuer *model.OIDCIssuer) error {
+// PrepareIssuer validates the trust record and fetches its initial keys. The
+// caller publishes them only after successfully saving the record.
+func (a *OIDCAuthenticator) PrepareIssuer(ctx context.Context, issuer *model.OIDCIssuer) (publish func(), err error) {
 	if !oidcHTTPS(issuer.URL, false) || strings.TrimSpace(issuer.Audience) == "" {
-		return errors.New("OIDC issuer requires an HTTPS URL and a nonempty audience")
+		return nil, errors.New("OIDC issuer requires an HTTPS URL and a nonempty audience")
 	}
 	if len(issuer.Algorithms) == 0 {
 		issuer.Algorithms = []string{"RS256", "ES256"}
 	}
 	for _, alg := range issuer.Algorithms {
 		if !slices.Contains(oidcAlgorithms, jose.SignatureAlgorithm(alg)) {
-			return fmt.Errorf("unsupported OIDC signing algorithm %q", alg)
+			return nil, fmt.Errorf("unsupported OIDC signing algorithm %q", alg)
 		}
 	}
 	keys, err := loadOIDCKeys(ctx, *issuer)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	a.keys.Store(issuer.ID, &oidcKeys{set: keys, refreshAfter: time.Now().Add(30 * time.Second)})
-	return nil
+	id := issuer.ID
+	entry := &oidcKeys{jwks: issuer.JWKS, set: keys, refreshAfter: time.Now().Add(30 * time.Second), expiresAt: time.Now().Add(5 * time.Minute)}
+	return func() { a.keys.Store(id, entry) }, nil
 }
 
 func (a *OIDCAuthenticator) ForgetIssuer(id string) {

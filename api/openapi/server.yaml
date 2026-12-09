@@ -18,6 +18,21 @@ components:
             required:
                 - url
                 - audience
+        UpdateOIDCIssuerBody:
+            type: object
+            properties:
+                audience:
+                    type: string
+                algorithms:
+                    type: array
+                    items:
+                        type: string
+                jwks:
+                    type: string
+                label:
+                    type: string
+            required:
+                - audience
         OIDCIssuer:
             type: object
             properties:
@@ -15443,6 +15458,36 @@ paths:
             tags:
                 - OIDC
     /oidc-issuers/{issuerId}:
+        put:
+            operationId: update-oidc-issuer
+            parameters:
+                - in: path
+                  name: issuerId
+                  required: true
+                  schema:
+                    type: string
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/UpdateOIDCIssuerBody'
+            responses:
+                200:
+                    description: Updated issuer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/OIDCIssuer'
+                default:
+                    description: Error
+                    content:
+                        application/problem+json:
+                            schema:
+                                $ref: '#/components/schemas/ErrorModel'
+            summary: Replace trust settings for an existing OIDC issuer
+            tags:
+                - OIDC
         delete:
             operationId: delete-oidc-issuer
             parameters:

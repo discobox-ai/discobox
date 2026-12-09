@@ -705,6 +705,10 @@ type UpdateHarnessConfigRes interface {
 	updateHarnessConfigRes()
 }
 
+type UpdateOidcIssuerRes interface {
+	updateOidcIssuerRes()
+}
+
 type UpdatePoolRes interface {
 	updatePoolRes()
 }

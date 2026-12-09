@@ -1737,6 +1737,15 @@ func (UnimplementedHandler) UpdateHarnessConfig(ctx context.Context, req *Update
 	return r, ht.ErrNotImplemented
 }
 
+// UpdateOidcIssuer implements update-oidc-issuer operation.
+//
+// Replace trust settings for an existing OIDC issuer.
+//
+// PUT /oidc-issuers/{issuerId}
+func (UnimplementedHandler) UpdateOidcIssuer(ctx context.Context, req *UpdateOIDCIssuerBody, params UpdateOidcIssuerParams) (r UpdateOidcIssuerRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // UpdatePool implements update-pool operation.
 //
 // Update a pool.

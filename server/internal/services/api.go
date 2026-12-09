@@ -704,6 +704,7 @@ type GatewayService interface {
 type OIDCService interface {
 	ListOIDCIssuers(context.Context) ([]model.OIDCIssuer, error)
 	CreateOIDCIssuer(context.Context, apimodel.CreateOIDCIssuerBody) (*model.OIDCIssuer, error)
+	UpdateOIDCIssuer(context.Context, string, apimodel.UpdateOIDCIssuerBody) (*model.OIDCIssuer, error)
 	DeleteOIDCIssuer(context.Context, string) error
 	ListOIDCRules(context.Context) ([]model.OIDCRule, error)
 	CreateOIDCRule(context.Context, apimodel.CreateOIDCRuleBody) (*model.OIDCRule, error)

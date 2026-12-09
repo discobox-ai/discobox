@@ -3,6 +3,7 @@ package auth
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -59,9 +60,11 @@ func TestOIDCDiscoveryRefreshKeepsLastGoodKeys(t *testing.T) {
 
 	authenticator := &OIDCAuthenticator{}
 	issuer := model.OIDCIssuer{ID: "issuer", URL: testServer.URL, Audience: "test", Algorithms: []string{"EdDSA"}}
-	if err := authenticator.PrimeIssuer(t.Context(), &issuer); err != nil {
+	publish, err := authenticator.PrepareIssuer(t.Context(), &issuer)
+	if err != nil {
 		t.Fatal(err)
 	}
+	publish()
 	verify := func(kid string, key ed25519.PrivateKey, want bool) {
 		t.Helper()
 		opts := (&jose.SignerOptions{}).WithHeader("kid", kid)
@@ -96,6 +99,9 @@ func TestOIDCDiscoveryRefreshKeepsLastGoodKeys(t *testing.T) {
 		t.Fatalf("rate-limited lookup fetched keys: %d fetches", got)
 	}
 	clearRateLimit()
+	entry, _ := authenticator.keys.Load(issuer.ID)
+	entry.(*oidcKeys).expiresAt = time.Time{}
+	verify("old", key1, false)
 	verify("new", key2, true)
 	version.Store(2)
 	clearRateLimit()
@@ -104,4 +110,127 @@ func TestOIDCDiscoveryRefreshKeepsLastGoodKeys(t *testing.T) {
 	if got := fetches.Load(); got != 3 {
 		t.Fatalf("fetch count = %d, want 3", got)
 	}
+}
+
+func TestOIDCRejectsInvalidDiscovery(t *testing.T) {
+	for _, field := range []string{"issuer", "jwks_uri"} {
+		t.Run(field, func(t *testing.T) {
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/.well-known/openid-configuration" {
+					t.Error("requested keys from invalid discovery document")
+					http.NotFound(w, r)
+					return
+				}
+				issuer := "https://" + r.Host
+				doc := map[string]string{"issuer": issuer, "jwks_uri": issuer + "/keys"}
+				doc[field] = "http://" + r.Host + "/keys"
+				_ = json.NewEncoder(w).Encode(doc)
+			}))
+			defer server.Close()
+			client := oidcHTTP
+			oidcHTTP = server.Client()
+			defer func() { oidcHTTP = client }()
+			_, err := loadOIDCKeys(t.Context(), model.OIDCIssuer{URL: server.URL})
+			if err == nil || err.Error() != "OIDC discovery issuer or JWKS URL is invalid" {
+				t.Fatalf("discovery error = %v", err)
+			}
+		})
+	}
+}
+
+func TestOIDCRejectsUntrustedTokensAndAmbiguousProjects(t *testing.T) {
+	st := roleStore(t)
+	ctx := t.Context()
+	if err := st.UpsertProject(ctx, &model.Project{ID: "proj-2", OwnerUserID: "user-1", Name: "proj-2"}); err != nil {
+		t.Fatal(err)
+	}
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseKey := jose.JSONWebKey{Key: public, KeyID: "one"}
+	keySet := func(key jose.JSONWebKey) string {
+		t.Helper()
+		raw, err := json.Marshal(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{key}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	issuer := model.OIDCIssuer{ID: "issuer", URL: "https://issuer.example.test", Audience: "test", Algorithms: []string{"EdDSA"}, JWKS: keySet(baseKey)}
+	if err := st.CreateOIDCIssuer(ctx, &issuer); err != nil {
+		t.Fatal(err)
+	}
+	addRule := func(id, project string) {
+		t.Helper()
+		rule := model.OIDCRule{ID: id, ProjectID: project, IssuerID: issuer.ID, Claims: map[string]string{"repo": "123"}}
+		if err := st.CreateOIDCRule(ctx, &rule); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addRule("one", "proj-1")
+	authenticator := &OIDCAuthenticator{Store: st}
+	sign := func(algorithm jose.SignatureAlgorithm, key any, repo any, omit string) string {
+		t.Helper()
+		claims := map[string]any{"iss": issuer.URL, "aud": issuer.Audience, "sub": "workload", "exp": time.Now().Add(time.Hour).Unix(), "repo": repo}
+		delete(claims, omit)
+		if algorithm == "none" {
+			payload, err := json.Marshal(claims)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return "eyJhbGciOiJub25lIn0." + base64.RawURLEncoding.EncodeToString(payload) + "."
+		}
+		signer, err := jose.NewSigner(jose.SigningKey{Algorithm: algorithm, Key: key}, (&jose.SignerOptions{}).WithHeader("kid", "one"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, err := jwt.Signed(signer).Claims(claims).Serialize()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	wantAuth := func(raw string, want bool) {
+		t.Helper()
+		p, err := authenticator.authenticate(ctx, raw)
+		if (err == nil) != want || (want && p.ProjectID != "proj-1") {
+			t.Fatalf("authentication project %q, error %v, want success %v", p.ProjectID, err, want)
+		}
+	}
+	valid := sign(jose.EdDSA, private, "123", "")
+	wantAuth(valid, true)
+	for _, raw := range []string{
+		sign("none", nil, "123", ""),
+		sign(jose.HS256, []byte(public), "123", ""),
+		sign(jose.EdDSA, private, "123", "exp"),
+		sign(jose.EdDSA, private, "123", "sub"),
+		sign(jose.EdDSA, private, 123, ""),
+	} {
+		wantAuth(raw, false)
+	}
+	for _, key := range []jose.JSONWebKey{
+		{Key: public, KeyID: "one", Use: "enc"},
+		{Key: public, KeyID: "one", Algorithm: "RS256"},
+	} {
+		issuer.JWKS = keySet(key)
+		if err := st.UpdateOIDCIssuer(ctx, &issuer); err != nil {
+			t.Fatal(err)
+		}
+		wantAuth(valid, false)
+	}
+	issuer.JWKS = keySet(baseKey)
+	issuer.Algorithms = []string{"RS256"}
+	if err := st.UpdateOIDCIssuer(ctx, &issuer); err != nil {
+		t.Fatal(err)
+	}
+	wantAuth(valid, false)
+	issuer.Algorithms = []string{"EdDSA"}
+	if err := st.UpdateOIDCIssuer(ctx, &issuer); err != nil {
+		t.Fatal(err)
+	}
+	addRule("same-project", "proj-1")
+	wantAuth(valid, true)
+	addRule("conflicting-project", "proj-2")
+	wantAuth(valid, false)
 }

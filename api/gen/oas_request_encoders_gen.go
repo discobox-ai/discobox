@@ -824,6 +824,20 @@ func encodeUpdateHarnessConfigRequest(
 	return nil
 }
 
+func encodeUpdateOidcIssuerRequest(
+	req *UpdateOIDCIssuerBody,
+	r *http.Request,
+) error {
+	const contentType = "application/json"
+	e := new(jx.Encoder)
+	{
+		req.Encode(e)
+	}
+	encoded := e.Bytes()
+	ht.SetBody(r, bytes.NewReader(encoded), contentType)
+	return nil
+}
+
 func encodeUpdatePoolRequest(
 	req *UpdatePoolBody,
 	r *http.Request,
