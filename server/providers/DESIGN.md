@@ -1503,10 +1503,14 @@ address failure, and not a client timeout, under which the agent may still be
 building) is sent again once the host is back; after an edge's refusal, on a
 lease that carries the credential the server asked for on it
 ([discovm](discovm/DESIGN.md)). One deadline, `poolAgentWaitCeiling` from the first request lost,
-bounds the host wait and the start of every further attempt; attempts back off
-to `poolAgentResendMaxInterval`, since most drivers' acquires cannot see an
-agent that is not answering yet. Any answer the agent gives is still the
-create's one verdict.
+bounds the host wait and the start of every further attempt, never an attempt
+in flight: an agent whose channel dropped under the first create is still
+running it, and the attempt sent again waits behind it on the sandbox's lock
+for as long as a machine takes to boot. Cutting it at the deadline recorded the
+create failed while the first finished, leaving a running sandbox with no state
+(#2251). Attempts back off to `poolAgentResendMaxInterval`, since most drivers'
+acquires cannot see an agent that is not answering yet. Any answer the agent
+gives is still the create's one verdict.
 
 A power instruction (start, stop, restart, suspend, ensure-running) is sent
 once. One the agent was not there to answer is reported as

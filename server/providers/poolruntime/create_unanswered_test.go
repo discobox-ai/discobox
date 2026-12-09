@@ -388,9 +388,11 @@ func TestPoolProviderInstructionRefusalIsNotThePoolNotReachable(t *testing.T) {
 	}
 }
 
-// A retry whose request is still in flight when the recovery budget expires
-// must report the same pool-level failure as expiry between attempts.
-func TestPoolProviderCreateReportsPoolWhenRetryExpiresInFlight(t *testing.T) {
+// A retry the agent holds past the recovery budget and then drops is not cut
+// by the budget (TestPoolProviderCreateResentIsNotCutByTheRecoveryCeiling),
+// but once it is dropped no further attempt starts, and the failure reported
+// is the pool's, as for expiry between attempts.
+func TestPoolProviderCreateReportsPoolWhenRetryIsDroppedPastTheBudget(t *testing.T) {
 	oldInterval, oldCeiling := poolCapacityPollInterval, poolAgentWaitCeiling
 	poolCapacityPollInterval = time.Millisecond
 	poolAgentWaitCeiling = 100 * time.Millisecond
@@ -403,7 +405,7 @@ func TestPoolProviderCreateReportsPoolWhenRetryExpiresInFlight(t *testing.T) {
 			return
 		}
 		if creates.Add(1) > 1 {
-			// Hold the retry beyond its context deadline before dropping it.
+			// Hold the retry beyond the budget before dropping it.
 			time.Sleep(200 * time.Millisecond)
 		}
 		conn, _, err := w.(http.Hijacker).Hijack()
@@ -547,5 +549,59 @@ func TestPoolProviderCreateOnACreatedPoolThatNeverAnswersSaysWhatItRecorded(t *t
 	}
 	if runtimeProvider.acquireCalls.Load() < 2 {
 		t.Fatalf("AcquirePoolAgentClient calls = %d, want the wait to keep trying", runtimeProvider.acquireCalls.Load())
+	}
+}
+
+// A create sent again after the first was lost is the agent's from the moment
+// it takes it, and the recovery ceiling does not cut it: an agent whose
+// channel dropped under the first create is still running that create, and
+// the second waits behind it on the sandbox's lock for as long as a machine
+// takes to boot. Cut at the ceiling, the create was recorded failed while the
+// first finished on the pool, leaving a live sandbox the server holds no state
+// for, whose workspace is never delivered and which never powers down (#2251).
+func TestPoolProviderCreateResentIsNotCutByTheRecoveryCeiling(t *testing.T) {
+	oldInterval, oldCeiling := poolCapacityPollInterval, poolAgentWaitCeiling
+	poolCapacityPollInterval = time.Millisecond
+	poolAgentWaitCeiling = 100 * time.Millisecond
+	t.Cleanup(func() { poolCapacityPollInterval, poolAgentWaitCeiling = oldInterval, oldCeiling })
+
+	runtime := sandboxruntime.NewMemorySandboxRuntime()
+	controlPlaneKey, poolToken := newPoolAgentTestAuth(t, "project-1", "pool-1", poolagentserver.ScopeSandboxRead, poolagentserver.ScopeSandboxWrite)
+	router, _ := poolagentserver.NewRouter(poolagentserver.Config{
+		Identity:              poolagentserver.Identity{ProjectID: "project-1", PoolID: "pool-1"},
+		Runtime:               runtime,
+		ControlPlanePublicKey: controlPlaneKey,
+	})
+	var creates atomic.Int32
+	agent := newCreateProtocolTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/sandboxes") {
+			switch creates.Add(1) {
+			case 1:
+				// The channel drops under the first create.
+				if conn, _, err := w.(http.Hijacker).Hijack(); err == nil {
+					_ = conn.Close()
+				}
+				return
+			case 2:
+				// The second waits behind the first, past the ceiling.
+				time.Sleep(3 * poolAgentWaitCeiling)
+			}
+		}
+		router.ServeHTTP(w, r)
+	}))
+	t.Cleanup(agent.Close)
+	runtimeProvider := &testRuntimeProvider{baseURL: agent.URL, client: agent.Client(), token: poolToken, runtime: runtime}
+	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
+	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+
+	created, state, err := provider.Create(context.Background(), sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{PoolID: "pool-1"})
+	if err != nil {
+		t.Fatalf("create resent and answered after the recovery ceiling = %v, want the agent's answer", err)
+	}
+	if created == nil || created.ID != "sandbox-1" || len(state) == 0 {
+		t.Fatalf("create answered %+v with state %q, want sandbox-1 and its state recorded", created, state)
+	}
+	if got := creates.Load(); got != 2 {
+		t.Fatalf("creates sent = %d, want 2", got)
 	}
 }
