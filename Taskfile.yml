@@ -967,6 +967,15 @@ tasks:
       # a failure in one module no longer stops the later ones from running.
       - go test {{.WORKSPACE_PACKAGES}}
 
+  test:postgres:
+    desc: Run the server's tests that need a real PostgreSQL (the move from SQLite, row-lock races); starts a throwaway one in Docker unless DISCOBOX_TEST_POSTGRES_DSN names one
+    cmds:
+      # Silent, because a DSN given on Task's command line can carry a
+      # password. Passed on the command for the reason test:server-container:run
+      # gives: Task does not export a variable given on its command line.
+      - cmd: DISCOBOX_TEST_POSTGRES_DSN={{.DISCOBOX_TEST_POSTGRES_DSN | default "" | shellQuote}} sh scripts/test-postgres.sh
+        silent: true
+
   test:race:
     desc: Run root and nested module tests under the race detector
     # test:all under -race, in one `go test` for the same reason. Its own CI

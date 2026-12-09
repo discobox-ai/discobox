@@ -44,6 +44,7 @@ import (
 // postgresImage is the disposable database fixture: pinned by digest and
 // pulled from a mirror, so neither a new 17.x release nor Docker Hub's
 // anonymous rate limit changes or fails the test.
+// scripts/test-postgres.sh reads this line for test:postgres: keep its form.
 const postgresImage = "public.ecr.aws/docker/library/postgres:17.12@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9"
 
 // docker returns the command's stdout only: every value the test reads from

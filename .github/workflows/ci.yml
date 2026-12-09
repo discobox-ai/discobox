@@ -137,6 +137,21 @@ jobs:
         with:
           target: test:server-container
 
+  # The server's tests that need a real PostgreSQL: the move of a SQLite
+  # database into one (ADR 26-12-09-704 §7), which fails when a schema change
+  # adds a table or column it cannot carry, and the row-lock races. The
+  # target starts its own PostgreSQL in Docker, as it does in a terminal.
+  test-postgres:
+    needs: changes
+    if: *code-check
+    runs-on: depot-ubuntu-24.04-4
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - uses: ./.github/actions/task
+        with:
+          target: test:postgres
+
   # Every module's tests under the race detector, so a data race fails CI
   # rather than waiting for someone to run -race by hand (#26 and #27 were
   # found that way). Its own job: -race costs several times the plain suite,
