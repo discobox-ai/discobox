@@ -17,9 +17,10 @@ import (
 	"github.com/discobox-ai/discobox/server/internal/database"
 )
 
-// testTTL keeps the lease tests fast: renewals every 200ms, a hold lapsing
-// 400ms after its last renewal.
-const testTTL = 600 * time.Millisecond
+// testTTL keeps the lease tests fast: renewals every 400ms, a hold lapsing
+// 800ms after its last renewal. Shorter, a renewal on a PostgreSQL busy with
+// the other packages' tests outlasted the hold.
+const testTTL = 1200 * time.Millisecond
 
 // databases runs fn against SQLite, and against PostgreSQL when
 // DISCOBOX_TEST_POSTGRES_DSN names one: the servers that share a database

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Run the server's tests that need a real PostgreSQL: the move of a SQLite
-# database into one (ADR 26-12-09-704 §7), and the row-lock races.
+# database into one (ADR 26-12-09-704 §7), the row-lock races, and the
+# leases of servers sharing one database (ADR 26-12-08-417).
 #
 # Usage: scripts/test-postgres.sh
 #
@@ -43,6 +44,7 @@ fi
 # The packages whose tests read DISCOBOX_TEST_POSTGRES_DSN. Everywhere else
 # they skip, so ci:test passes no DSN.
 go test -count=1 \
+	./server/internal/cluster \
 	./server/internal/database \
 	./server/internal/store \
 	./server/internal/resources/secrets

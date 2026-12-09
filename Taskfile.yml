@@ -533,34 +533,6 @@ tasks:
       - task: test:server-container:run
         vars: { SERVER_IMAGE: '{{.SERVER_IMAGE}}', SERVER_VERSION: v0.0.0-container-test }
 
-  test:postgres:
-    desc: Run the tests that read DISCOBOX_TEST_POSTGRES_DSN (cluster leases, secrets, store) against a disposable PostgreSQL
-    vars:
-      # The image server/internal/containertest pins, read from it so the
-      # two never drift apart.
-      POSTGRES_IMAGE:
-        sh: sed -n 's/^const postgresImage = "\(.*\)"$/\1/p' server/internal/containertest/container_test.go
-      POSTGRES_CONTAINER: discobox-test-postgres
-    preconditions:
-      - sh: test -n "{{.POSTGRES_IMAGE}}"
-        msg: "server/internal/containertest no longer declares postgresImage, which test:postgres reads its image from"
-    env:
-      # A password per run, never a fixed one: the port is on host loopback,
-      # which a Docker Desktop box can reach (REVIEW.md).
-      POSTGRES_PASSWORD:
-        sh: head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n'
-    cmds:
-      - defer: docker rm -f {{.POSTGRES_CONTAINER}} >/dev/null 2>&1 || true
-      - docker rm -f {{.POSTGRES_CONTAINER}} >/dev/null 2>&1 || true
-      - docker run --detach --name {{.POSTGRES_CONTAINER}} --publish 127.0.0.1::5432 --env POSTGRES_PASSWORD --env POSTGRES_DB=discobox {{.POSTGRES_IMAGE}} >/dev/null
-      # Over TCP, not the socket: while it initializes its data PostgreSQL
-      # listens on its socket alone, then restarts.
-      - for i in $(seq 120); do docker exec {{.POSTGRES_CONTAINER}} pg_isready -h 127.0.0.1 -U postgres -d discobox >/dev/null 2>&1 && exit 0; sleep 1; done; echo "PostgreSQL did not start" >&2; exit 1
-      - cmd: >-
-          cd server &&
-          DISCOBOX_TEST_POSTGRES_DSN="postgres://postgres:$POSTGRES_PASSWORD@$(docker port {{.POSTGRES_CONTAINER}} 5432/tcp | head -n 1)/discobox?sslmode=disable"
-          go test -count=1 ./internal/cluster/... ./internal/resources/secrets/... ./internal/store/...
-
   test:server-container:run:
     desc: Test an already-built server image (SERVER_IMAGE=)
     requires:
@@ -1136,7 +1108,7 @@ tasks:
       - go test {{.WORKSPACE_PACKAGES}}
 
   test:postgres:
-    desc: Run the server's tests that need a real PostgreSQL (the move from SQLite, row-lock races); starts a throwaway one in Docker unless DISCOBOX_TEST_POSTGRES_DSN names one
+    desc: Run the server's tests that need a real PostgreSQL (the move from SQLite, row-lock races, the cluster's leases); starts a throwaway one in Docker unless DISCOBOX_TEST_POSTGRES_DSN names one
     cmds:
       # Silent, because a DSN given on Task's command line can carry a
       # password. Passed on the command for the reason test:server-container:run
