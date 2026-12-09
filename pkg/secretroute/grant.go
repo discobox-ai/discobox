@@ -14,8 +14,8 @@ import (
 // binding's, its parent's — and when the binding stops authorizing. A
 // credential held under several bindings, its plain one and its additions,
 // has a grant for each, and a request passes when some grant passes it.
-// Grants never merge into one list: a blocked route refuses only within its
-// own grant's lists (ADR 26-10-27-880 §4).
+// Grants never merge into one list: each is decided on its own lists, so one
+// grant's narrower list never narrows another's (ADR 26-10-27-880 §4).
 type Grant struct {
 	Lists [][]Route `json:"lists"`
 	// ExpiresAt is when the grant lapses, the earlier of its binding's and

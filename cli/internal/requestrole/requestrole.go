@@ -113,8 +113,7 @@ func (r Role) Notes() []string {
 // methods (or any method), the path patterns with every wildcard marked (or
 // any path), the GraphQL operations and MCP tools, the body places, and the
 // WebSocket message places in plain words. On a REST API the path
-// is the scope, so it is never left out. Blocked routes are counted, not
-// summarized: they take away, and the full list says what.
+// is the scope, so it is never left out.
 func Summary(routes []secretroute.Route) string {
 	var hosts, methods, paths, graphql, mcp, places, messages []string
 	anyMethod, anyPath := false, false

@@ -156,6 +156,26 @@ func TestRouteHelpSaysTheGrammarParseReads(t *testing.T) {
 	if !strings.Contains(string(access), "const routeSyntax = "+strconv.Quote(secretroute.Syntax)) {
 		t.Errorf("access/commands.go's routeSyntax is not secretroute.Syntax, %q: change the copy with it", secretroute.Syntax)
 	}
+	// The in-box skill every discobox reads before it asks for a credential
+	// teaches the same form, and its examples are ones the service accepts.
+	skill, err := os.ReadFile(filepath.Join("..", "..", "..", "access", "skills", "discobox-access", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("read the discobox-access skill: %v", err)
+	}
+	if !slices.Contains(strings.Split(string(skill), "\n"), "  "+secretroute.Syntax) {
+		t.Errorf("the discobox-access skill's route form is not secretroute.Syntax, %q: change it with it", secretroute.Syntax)
+	}
+	for _, example := range []string{"GET api.github.com/repos/acme/web/**", "POST api.github.com/repos/acme/web/pulls"} {
+		if !strings.Contains(string(skill), "`"+example+"`") {
+			t.Errorf("the discobox-access skill lacks the example %q", example)
+		}
+		if _, err := secretroute.Parse(example); err != nil {
+			t.Errorf("the discobox-access skill's example %q does not parse: %v", example, err)
+		}
+	}
+	if strings.Contains(string(skill), "=blocked") {
+		t.Error("the discobox-access skill teaches =blocked, which the service refuses: routes only allow")
+	}
 }
 
 func walkCommands(cmd *cobra.Command, visit func(*cobra.Command)) {
