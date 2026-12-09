@@ -136,6 +136,10 @@ jobs:
       - uses: ./.github/actions/task
         with:
           target: test:server-container
+      # The tests that run against PostgreSQL too (the cluster's leases
+      # above all): this job has Docker, and the plain test job's run of
+      # them is SQLite's alone.
+      - run: nix develop -c go tool task test:postgres
 
   # The server's tests that need a real PostgreSQL: the move of a SQLite
   # database into one (ADR 26-12-09-704 §7), which fails when a schema change
