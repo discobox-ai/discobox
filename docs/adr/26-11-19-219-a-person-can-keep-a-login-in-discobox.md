@@ -99,8 +99,8 @@ credential values.
 Both entry points use the same transaction for the validated save: lock the
 config and affected secrets in the existing order, patch saved files by
 path, update an owned secret in place or create a config-owned secret,
-replace the config's use binding, sync configured routes, and mark affected
-delivery dirty. New owned secrets use the save-back lifetime
+replace the config's use binding, sync configured routes, and mark the config
+and affected delivery dirty. New owned secrets use the save-back lifetime
 with no binding TTL ceiling. Route changes preserve existing denials.
 Replacing a binding to an independently managed secret leaves that secret
 and its other bindings intact. A reset takes back the saved files and owned
