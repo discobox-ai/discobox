@@ -1,6 +1,6 @@
 # 26-12-09-704 — A SQLite server moves to PostgreSQL by a one-time offline copy in one transaction
 
-- **Status**: Accepted with the pull request that implements it
+- **Status**: Accepted with #2262
 - **Date**: 2026-12-09
 
 ## Context
