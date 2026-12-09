@@ -2111,9 +2111,11 @@ flowchart TD
   A cache in use is not queued for, which would hold back every pull of it
   behind the sweep: one a fetch runs in is skipped at once, any other after
   30s of trying (`lockForSweep`). A skipped cache is retried at each of the
-  watcher's ticks, and once it has been skipped for 6h the sweep waits for
-  it; the retentions below run late by at most that, plus the fetch it waits
-  on. The skipped record is in memory: across a restart a skipped cache
+  watcher's ticks, and once it has been skipped for 6h the sweep queues for
+  it at the first tick no fetch runs in it. Queued, it marks the cache, so a
+  fetch started behind it ends with its pull: it waits on request-bound
+  holds only. The retentions below run late by 6h, plus however long the
+  cache's fetches keep running back to back. The skipped record is in memory: across a restart a skipped cache
   waits for the next interval's sweep.
   The cache's record of its remote (`refs/cache/heads`) is replaced by each
   member delivery that names the remote's branches, so a branch the remote

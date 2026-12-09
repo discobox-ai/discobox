@@ -155,7 +155,9 @@ func (s *Store) fetchRemote(ctx context.Context, path string, u *url.URL, creden
 		// pull: one that cannot be joined (a credentialed pull's, or an
 		// anonymous pull's own while another is registered) serves only its
 		// pull, and ends with it.
-		shared := anonymous && locks.flight == nil
+		// A sweep queued for the cache waits on this fetch's pull: the fetch
+		// is then that request's alone (lockForSweep).
+		shared := anonymous && locks.flight == nil && !locks.sweepQueued
 		flight = &fetchFlight{store: s, path: path, done: make(chan struct{}), users: 1, shared: shared}
 		if shared {
 			fetchCtx, flight.stop = context.WithTimeout(context.WithoutCancel(ctx), sharedFetchTimeout)
@@ -181,14 +183,20 @@ func (s *Store) fetchRemote(ctx context.Context, path string, u *url.URL, creden
 			// It ended as the pull gave up: the pull reads it as ended, and
 			// logs it as its own.
 		default:
-			stop()
-			if !joined {
-				s.mu.Lock()
+			s.mu.Lock()
+			ended := flight.ended
+			if !joined && !ended {
 				flight.starterLeft = true
-				s.mu.Unlock()
 			}
-			flight.leave()
-			return flight, false, ctx.Err()
+			s.mu.Unlock()
+			if !ended {
+				stop()
+				flight.leave()
+				return flight, false, ctx.Err()
+			}
+			// It ended since: run has read starterLeft unset, so this
+			// pull reads it, and logs it, as one that waited.
+			<-flight.done
 		}
 	}
 	if joined {
@@ -198,10 +206,14 @@ func (s *Store) fetchRemote(ctx context.Context, path string, u *url.URL, creden
 	}
 	if flight.err != nil {
 		flight.leave()
-		if joined {
+		if joined && ctx.Err() == nil {
 			// The fetch failed on its own account; this pull fetches for
 			// itself rather than inherit that.
 			return s.fetchRemote(ctx, path, u, credential, false, trace, report)
+		}
+		if ctx.Err() != nil {
+			// The pull has gone: nothing is fetched again for it.
+			return nil, false, ctx.Err()
 		}
 		return nil, false, flight.err
 	}
@@ -276,6 +288,10 @@ func (f *fetchFlight) run(ctx context.Context, locks *cacheLocks, path string, u
 	}
 	if err := s.recordFetched(ctx, path, prefix, t); err != nil {
 		f.err = err
+		if ctx.Err() != nil {
+			// Stopped mid-write: git's own error does not say so.
+			f.err = ctx.Err()
+		}
 		return
 	}
 	t.step("recordRemote")

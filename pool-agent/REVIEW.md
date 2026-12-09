@@ -215,8 +215,11 @@ reasons.
   queued writer holds back every later reader of a `sync.RWMutex`, so a
   sweep queued behind a fetch would stall every pull of the cache for the
   fetch's whole bound. Its one queued `Lock` is for a cache it has skipped
-  for `sweepSkipLimit`, so that a cache is still swept within a stated
-  bound; that stall is accepted there, and nowhere else. The skipped record
+  for `sweepSkipLimit`, and even that is taken only when no fetch runs, with
+  `sweepQueued` set in the same `Store.mu` step, so no fetch that starts
+  behind it outlives its pull. Never queue for `use` while a fetch may
+  outlive its request: that is #2275's cut-and-retry loop again. The
+  skipped record
   is in memory: a restart drops it, and the cache waits for the next daily
   sweep, which is accepted because a restart also ends the fetches that
   held it.

@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
@@ -147,15 +146,13 @@ func (s *Store) sweepCaches(ctx context.Context, held Held, paths []string, opts
 // sweepCache sweeps one cache. It reports false only when it skipped the
 // cache because it was in use.
 func (s *Store) sweepCache(ctx context.Context, path string, held map[string]struct{}, heldKnown, wait bool, opts SweepOptions, now time.Time, logger *slog.Logger) (swept bool) {
-	lock := &s.lock(path).use
-	if wait {
-		lock.Lock()
-	} else if !s.lockForSweep(ctx, path, lock) {
+	locks := s.lock(path)
+	if !s.lockForSweep(ctx, path, locks, wait) {
 		logger.Info("skip sweeping a git cache in use; it is retried on the next tick", "cache", path)
 		return false
 	}
 	swept = true
-	defer lock.Unlock()
+	defer locks.use.Unlock()
 
 	removeScratch(ctx, path, logger)
 	namespaces := 0
@@ -320,16 +317,36 @@ func removeScratch(ctx context.Context, path string, logger *slog.Logger) {
 // it, so a sweep waiting behind a long hold (a fetch a pull gave up on holds
 // the cache until it ends, up to sharedFetchTimeout; fetchFlight) would stall
 // every pull, clone and push of the cache behind it, the retry the fetch
-// exists for among them. It tries for the hold instead: it gives up at once
-// while a fetch runs in the cache, and after sweepLockWait otherwise, and the
-// cache is retried on the caller's next tick (SweepIfDue).
-func (s *Store) lockForSweep(ctx context.Context, path string, lock *sync.RWMutex) bool {
+// exists for among them. It gives up at once while a fetch runs in the cache,
+// and the cache is retried on the caller's next tick (SweepIfDue).
+//
+// Otherwise it tries for the hold for sweepLockWait, or, with wait (a cache
+// skipped for sweepSkipLimit), queues for it: a cache never idle is still
+// swept. Queued, it marks the cache (sweepQueued) in the same step that found
+// no fetch running, so a fetch that starts behind it ends with its pull: the
+// sweep waits on request-bound holds only, as it did before fetches outlived
+// their requests.
+func (s *Store) lockForSweep(ctx context.Context, path string, locks *cacheLocks, wait bool) bool {
 	deadline := time.Now().Add(sweepLockWait)
 	for {
-		if lock.TryLock() {
-			return true
+		s.mu.Lock()
+		fetching := s.fetchingLocked(path)
+		if !fetching && wait {
+			locks.sweepQueued = true
 		}
-		if s.fetching(path) || time.Now().After(deadline) {
+		s.mu.Unlock()
+		switch {
+		case fetching:
+			return false
+		case wait:
+			locks.use.Lock()
+			s.mu.Lock()
+			locks.sweepQueued = false
+			s.mu.Unlock()
+			return true
+		case locks.use.TryLock():
+			return true
+		case time.Now().After(deadline):
 			return false
 		}
 		select {
@@ -340,10 +357,9 @@ func (s *Store) lockForSweep(ctx context.Context, path string, lock *sync.RWMute
 	}
 }
 
-// fetching reports whether a fetch is running in the cache at path.
-func (s *Store) fetching(path string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+// fetchingLocked reports whether a fetch is running in the cache at path.
+// The caller holds s.mu.
+func (s *Store) fetchingLocked(path string) bool {
 	for flight := range s.fetches {
 		if flight.path == path {
 			return true
