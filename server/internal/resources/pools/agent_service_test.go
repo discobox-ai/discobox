@@ -273,6 +273,37 @@ func TestReportSandboxAgentStatusWritesOwnedSandbox(t *testing.T) {
 	}
 }
 
+// A pool's report that a running sandbox's agent is unreachable hands the
+// sandboxes service the row as it stood, so the power-down its stored status
+// asks for is tried again (ADR 26-12-09-943 §1). What that asks for is the
+// sandboxes service's to decide.
+func TestAnUnreachableReportHandsOnTheStoredRow(t *testing.T) {
+	svc, _ := newAgentServiceTestFixture(t)
+	reporter := &capturingReporter{}
+	svc.sandboxReporter = reporter
+	ctx := auth.WithPrincipal(context.Background(), auth.Principal{Type: auth.PrincipalTypePool, PoolID: "pool-a"})
+	stored := `{"autostop":{"sleep":{"request":"agent"}}}`
+	if err := svc.store.Transaction(ctx, func(_ *store.Store, tx *gorm.DB) error {
+		return tx.Model(&model.Sandbox{}).Where("id = ?", "sandbox-a").Updates(map[string]any{
+			"runtime_state": model.SandboxRuntimeStateRunning, "agent_status": stored,
+		}).Error
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := svc.ReportSandboxAgentStatus(ctx, "pool-a", time.Now().UTC(), services.ReportSandboxAgentStatusBody{
+		Sandboxes: []serverapi.SandboxAgentStatusEntry{{
+			SandboxId: "sandbox-a", ObservedAt: time.Now().UTC(),
+			Unreachable: serverapi.NewOptString("connection refused"),
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reporter.unreachable) != 1 || reporter.unreachable[0].ID != "sandbox-a" || string(reporter.unreachable[0].AgentStatus) != stored {
+		t.Fatalf("handed on %+v, want sandbox-a's row with its stored status", reporter.unreachable)
+	}
+}
+
 // TestReportSandboxAgentStatusSkipsSandboxOutsidePool confirms a pool cannot
 // write status onto a sandbox it does not host, and that this does not error
 // the whole request (the entry is silently skipped).

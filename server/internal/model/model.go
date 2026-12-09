@@ -1506,6 +1506,11 @@ type Sandbox struct {
 	AgentUnreachable      *string    `gorm:"column:agent_unreachable;type:text" json:"-"`
 	AgentStatus           RawJSON    `gorm:"column:agent_status;type:text" json:"agentStatus,omitempty" doc:"Latest sandbox-agent-reported git/session/connection status, pushed periodically by the hosting pool-agent"`
 	AgentStatusObservedAt *time.Time `gorm:"column:agent_status_observed_at" json:"agentStatusObservedAt,omitempty" doc:"When AgentStatus was observed by sandbox-agent" format:"date-time"`
+	// AgentStatusEarlierRun is that AgentStatus was sampled in an earlier run
+	// of the sandbox: set when it leaves running, cleared by the next status.
+	// A status from an earlier run asks for no power-down, so the control
+	// plane sends only what the current run asked for (ADR 26-12-09-943 §3).
+	AgentStatusEarlierRun bool `gorm:"column:agent_status_earlier_run;not null;default:false" json:"-"`
 	// ProvisionProgress is work underway on a sandbox that has no state
 	// transition to announce it — an image pull, above all (ADR 0039). It is an
 	// observation like the two channels above, reported by the hosting

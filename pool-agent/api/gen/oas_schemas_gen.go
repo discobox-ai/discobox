@@ -7114,7 +7114,8 @@ func (s *PoolSandboxPowerDownRequestReason) UnmarshalText(data []byte) error {
 // it again.
 // Ref: #/components/schemas/PoolSandboxPowerDownResult
 type PoolSandboxPowerDownResult struct {
-	// The pool stopped an idle sandbox whose agent was unreachable. The existing wake is preserved.
+	// The pool stopped the sandbox without its agent's confirmation, because the agent was unreachable.
+	// It carries no wake; the control plane keeps the one it knows from the sandbox's last status.
 	Unconfirmed OptBool `json:"unconfirmed"`
 	// When the sandbox asks to be started again. Absent when it has no pending wake.
 	WakeAt OptDateTime `json:"wakeAt"`

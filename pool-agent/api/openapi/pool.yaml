@@ -1774,7 +1774,7 @@ components:
                 it again.
             properties:
                 unconfirmed:
-                    description: The pool stopped an idle sandbox whose agent was unreachable. The existing wake is preserved.
+                    description: The pool stopped the sandbox without its agent's confirmation, because the agent was unreachable. It carries no wake; the control plane keeps the one it knows from the sandbox's last status.
                     type: boolean
                 wakeAt:
                     description: When the sandbox asks to be started again. Absent when it has no pending wake.

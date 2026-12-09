@@ -246,7 +246,8 @@ a dirty row no other reconcile returns over.
   while waiting on a person,
   [ADR 26-12-02-054](../../../../docs/adr/26-12-02-054-a-box-idle-while-waiting-on-a-person-powers-down-as-blocked-and-the-answer-wakes-it.md)),
   which wins over `idle` — for a sandbox observed
-  running. The stored status
+  running, and only on a status from its current run: one sampled before it
+  last left `running` (`AgentStatusEarlierRun`) asks for nothing. The stored status
   is corroborated at the pool: the runtime asks the sandbox to confirm under
   its power lock, and `ErrPowerDownRefused` is the instruction having nothing
   to do. So is `ErrNotFound`: no pool holds anything by the sandbox's id to
@@ -254,8 +255,14 @@ a dirty row no other reconcile returns over.
   reconcile ends rather than retrying for as long as the stored status reads
   idle. The runtime state is corrected only by the pool's next complete sync,
   which omits a sandbox it does not hold. Exit and idle always stop the sandbox.
-  A sustained transport failure can corroborate an idle request for the same
-  run and complete it while preserving the stored wake. A confirmed sleep or
+  A pool whose status poll has found the agent unreachable for long enough
+  can complete any of the four without a confirmation (`Wake.Unconfirmed`);
+  that is always a stop, and the recorded wake is the earliest of the one
+  held and the stored status's `autostop.wakeAt`. A report that the agent is
+  unreachable marks the reconcile again for what the stored status asks, as a
+  good status does, since a request refused before the agent died has nothing
+  else to retry it
+  ([ADR 26-12-09-943](../../../../docs/adr/26-12-09-943-a-box-that-asked-to-power-down-is-put-down-without-its-agent.md)). A confirmed sleep or
   blocked power-down can freeze the sandbox on a Docker pool or on a machine
   driver that supports freezing
   ([ADR 26-11-21-395](../../../../docs/adr/26-11-21-395-a-machine-pool-freezes-a-sleeping-sandbox-where-its-driver-can-and-stops-it-where-it-cannot.md)).

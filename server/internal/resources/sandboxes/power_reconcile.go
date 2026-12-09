@@ -149,13 +149,23 @@ func (r *sandboxPowerReconciler) powerDown(ctx context.Context, sb *model.Sandbo
 			return err
 		}
 	}
-	slog.Default().Info("sandbox powered down on its own request", "sandboxId", sb.ID, "reason", reason, "wakeAt", wake.At)
+	// A power-down carried out unconfirmed, the sandbox's agent unreachable,
+	// carries no wake: the sandbox's is the earliest of the one already held
+	// and the one its last status advertised (ADR 26-12-09-943 §5).
 	var at *time.Time
 	if wake.Unconfirmed {
 		at = sb.WakeAt
+		if advertised := advertisedWake(sb.AgentStatus); advertised != nil && (at == nil || advertised.Before(*at)) {
+			at = advertised
+		}
 	} else if !wake.At.IsZero() {
 		confirmed := wake.At.UTC()
 		at = &confirmed
+	}
+	if at != nil {
+		slog.Default().Info("sandbox powered down on its own request", "sandboxId", sb.ID, "reason", reason, "unconfirmed", wake.Unconfirmed, "wakeAt", *at)
+	} else {
+		slog.Default().Info("sandbox powered down on its own request", "sandboxId", sb.ID, "reason", reason, "unconfirmed", wake.Unconfirmed)
 	}
 	// Why it went down is recorded with the wake, so a listing and the event
 	// stream can tell this stop from a person's or a crash.
@@ -338,12 +348,29 @@ func (s *Service) MarkPoolDueWakesTx(ctx context.Context, txStore *store.Store, 
 }
 
 // reportedPowerDown is the power-down a running sandbox's last status asked
-// for (powerDownAsked).
+// for (powerDownAsked). A status sampled in an earlier run asks for none (ADR
+// 26-12-09-943 §3): its pool may carry out what it is sent without the
+// sandbox's confirmation, so what it is sent is only what this run asked.
 func reportedPowerDown(sb *model.Sandbox) (PowerDownReason, bool) {
-	if sb.RuntimeState != model.SandboxRuntimeStateRunning {
+	if sb.RuntimeState != model.SandboxRuntimeStateRunning || sb.AgentStatusEarlierRun {
 		return "", false
 	}
 	return powerDownAsked(sb.AgentStatus)
+}
+
+// advertisedWake is the earliest pending wake a sandbox status advertised
+// (autostop.wakeAt), nil when it advertised none.
+func advertisedWake(agentStatus []byte) *time.Time {
+	var status struct {
+		Autostop *struct {
+			WakeAt *time.Time `json:"wakeAt"`
+		} `json:"autostop"`
+	}
+	if json.Unmarshal(agentStatus, &status) != nil || status.Autostop == nil || status.Autostop.WakeAt == nil {
+		return nil
+	}
+	at := status.Autostop.WakeAt.UTC()
+	return &at
 }
 
 // powerDownAsked reads the power-down a sandbox status asks for: exit when its
@@ -391,6 +418,20 @@ func (s *Service) SandboxAgentStatusReported(ctx context.Context, projectID, san
 	// and an intent mark would cancel the backoff of a power-down that keeps
 	// failing and retry it at every poll.
 	return s.engine.MarkDirtyDrift(ctx, SandboxPowerResourceType, SandboxDirtyID(projectID, sandboxID))
+}
+
+// SandboxAgentUnreachableReported marks the sandbox's power reconcile, as
+// drift, while its pool reports the agent unreachable and the status still
+// stored asks for a power-down of this run (reportedPowerDown). A request the
+// live agent refused before it died ended its reconcile with nothing to retry,
+// and no new status will come to mark it; the pool may now carry it out
+// unconfirmed (ADR 26-12-09-943 §1). sb is the row as it stood before the
+// report.
+func (s *Service) SandboxAgentUnreachableReported(ctx context.Context, sb *model.Sandbox) error {
+	if _, ok := reportedPowerDown(sb); !ok || s.engine == nil {
+		return nil
+	}
+	return s.engine.MarkDirtyDrift(ctx, SandboxPowerResourceType, SandboxDirtyID(sb.ProjectID, sb.ID))
 }
 
 // cancelSandboxWake is what every power instruction from outside does to the

@@ -556,8 +556,7 @@ type SandboxAgentStatusEntry struct {
 	Unreachable string          `json:"unreachable,omitempty"`
 	ObservedAt  time.Time       `json:"observedAt"`
 
-	// Idle evidence and resources are consumed locally.
-	idle      bool
+	// Resources are consumed locally.
 	Resources *sandboxapi.SandboxAgentResourceUsage `json:"-"`
 }
 

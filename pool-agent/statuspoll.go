@@ -35,7 +35,8 @@ const (
 // hosted sandbox's sandbox-agent status endpoint and pushes a batch of
 // results to the control plane (ADR 0030). It never affects sandbox
 // lifecycle on its own. Sustained transport failures are reported separately
-// from successful samples and can corroborate an existing idle request.
+// from successful samples, and are the pool's evidence for carrying out a
+// power-down the agent can no longer confirm (ADR 26-12-09-943).
 //
 // It returns the poller so the resource reporter can read the counters it
 // collects, or nil when there is nothing to poll.
@@ -205,7 +206,16 @@ func (p *sandboxAgentStatusPoller) pollAndReport(ctx context.Context, running []
 			}
 			p.mu.Unlock()
 			unreachable := failure.count >= 3 && started.Sub(failure.first) >= sandboxAgentUnreachableGrace
-			p.runtime.ObserveAgentReachability(sandboxID, started, entry.idle, errors.Is(err, errStatusTransport), unreachable)
+			// Only an answer counts as one: an error that is no transport
+			// failure ends the streak without saying the agent answered.
+			observation := sandboxruntime.AgentAnswered
+			switch {
+			case unreachable:
+				observation = sandboxruntime.AgentUnreachable
+			case err != nil:
+				observation = sandboxruntime.AgentNotAnswering
+			}
+			p.runtime.ObserveAgentReachability(sandboxID, started, observation)
 			if err != nil {
 				p.logger.Warn("poll sandbox-agent status", "sandboxId", sandboxID, "error", err)
 				if !unreachable {
@@ -303,11 +313,7 @@ func (p *sandboxAgentStatusPoller) pollOne(ctx context.Context, sandboxID, token
 		Resources             *sandboxapi.SandboxAgentResourceUsage `json:"resources"`
 		RuntimeConfigRevision int64                                 `json:"runtimeConfigRevision"`
 		Autostop              struct {
-			ControlPlanePower bool       `json:"controlPlanePower"`
-			Idle              bool       `json:"idle"`
-			Sleep             *struct{}  `json:"sleep"`
-			PrimaryExitedAt   *time.Time `json:"primaryExitedAt"`
-			WakeAt            *time.Time `json:"wakeAt"`
+			ControlPlanePower bool `json:"controlPlanePower"`
 		} `json:"autostop"`
 		RawSecrets     bool `json:"rawSecrets"`
 		SecretMetadata bool `json:"secretMetadata"`
@@ -337,7 +343,6 @@ func (p *sandboxAgentStatusPoller) pollOne(ctx context.Context, sandboxID, token
 	}
 	return SandboxAgentStatusEntry{
 		SandboxID:  sandboxID,
-		idle:       decoded.Autostop.ControlPlanePower && decoded.Autostop.Idle && decoded.Autostop.Sleep == nil && decoded.Autostop.PrimaryExitedAt == nil && decoded.Autostop.WakeAt == nil,
 		Status:     json.RawMessage(data),
 		ObservedAt: observedAt,
 		Resources:  decoded.Resources,

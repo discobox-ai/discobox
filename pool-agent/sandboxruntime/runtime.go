@@ -169,7 +169,9 @@ func (r PowerDownReason) Freezes() bool {
 }
 
 // Wake is a sandbox's earliest pending wake, as its confirmation of a
-// power-down carried it; zero when it has none.
+// power-down carried it; zero when it has none. Unconfirmed is a power-down
+// carried out without a confirmation, its agent unreachable, which carries no
+// wake (ADR 26-12-09-943).
 type Wake struct {
 	At          time.Time
 	Name        string
@@ -254,7 +256,7 @@ const (
 
 // Runtime performs local sandbox operations for one pool agent.
 type Runtime interface {
-	ObserveAgentReachability(sandboxID string, observedAt time.Time, idle, transportFailure, unreachable bool)
+	ObserveAgentReachability(sandboxID string, observedAt time.Time, observation AgentObservation)
 	PublishSandboxProgress(context.Context, SandboxProgressObservation)
 	// ListSandboxes is every sandbox with a container on this pool, running or
 	// stopped. It is the runtime half of a sandbox, and an archived one has
@@ -3631,7 +3633,7 @@ func (r *MemorySandboxRuntime) AppliedRuntimeConfig(sandboxID string) (int64, bo
 }
 
 // ObserveAgentReachability has no effect in the in-memory runtime.
-func (r *MemorySandboxRuntime) ObserveAgentReachability(string, time.Time, bool, bool, bool) {}
+func (r *MemorySandboxRuntime) ObserveAgentReachability(string, time.Time, AgentObservation) {}
 
 // SandboxDialer reaches nothing: a memory sandbox has nothing in it to dial.
 func (r *MemorySandboxRuntime) SandboxDialer(context.Context, string, int) (*Dialer, error) {

@@ -90,7 +90,7 @@ type SandboxStateBatch struct {
 // event stream.
 func (r *sandboxCore) publishSandboxState(ctx context.Context, sandboxID, state string) {
 	if state != StateStopping {
-		r.ObserveAgentReachability(sandboxID, time.Now(), false, false, false)
+		r.ObserveAgentReachability(sandboxID, time.Now(), AgentStateObserved)
 	}
 	publish, _ := r.statePublisher.Load().(func(context.Context, SandboxStateBatch) error)
 	if publish == nil || sandboxID == "" {
