@@ -52,11 +52,12 @@
   its caller's context: behind a slow writer the caller times out first, and a
   purge skipped for that is skipped again on every retry, so a box never leaves
   `deleting` (#2250). `Recorder.purged` holds only purges the writer finished,
-  because a client in it is what confirms a retry without waiting; a repeat
-  purge is still queued, since an event dropped from a full queue never reaches
-  `dropPurged` and leaves its spool for that purge to take. `FinishHandover`
-  waits for its re-runs instead: a client it runs again is one the writer
-  remembers, and only the re-run removes what the draining proxy wrote.
+  because a client in it is what confirms a retry without waiting. That retry
+  must not block on the writer's queue either (a full queue behind one stuck
+  write is the same livelock): it is offered to the queue without waiting, and
+  a spool it cannot take is the age sweep's. `FinishHandover` waits for its
+  re-runs instead: a client it runs again is one the writer remembers, and
+  only the re-run removes what the draining proxy wrote.
 - Do not sweep the response cache by age. Its entries are content-addressed and
   bounded by the LRU byte ceiling; anything that puts a file in the cache
   directory must be describable by the index, or it leaks past that ceiling.

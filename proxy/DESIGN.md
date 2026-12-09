@@ -1349,10 +1349,13 @@ a client with nothing recorded purges to nothing, so a repeated purge succeeds.
 A purge once queued runs whether or not its caller still waits: behind a slow
 writer the pool agent's request can time out first, and its retry would queue
 behind the same backlog and time out the same way, so a box would never leave
-`deleting`. A purge of a client the writer remembers purging (below) is still
-queued, to take any spool whose row was dropped from a full queue, but is
-answered at once, empty, without waiting its turn, which is what lets that
-retry confirm it.
+`deleting`; and it runs on none of the caller's deadline, since a delete cut
+short is rolled back and the next attempt starts from nothing. A purge of a
+client the writer remembers purging (below) is answered at once, empty,
+waiting neither its turn nor for room in the queue, which is what lets that
+retry confirm it. It is offered to the queue without waiting, to take any spool
+whose row was dropped from a full queue; on a full queue that spool is the age
+sweep's, as every dropped event's is.
 The response cache is not touched. The database is not vacuumed: SQLite reuses
 the pages freed, and the age sweep does not vacuum either.
 
