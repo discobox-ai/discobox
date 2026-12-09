@@ -192,6 +192,11 @@ reasons.
 - **Hold the cache for the whole request.** Everything that reads or writes a
   cache takes it through `gitcache.Store.Use` and releases it when the
   response is finished. A read outside it can meet the sweep's prune.
+  Hold it for a request, never for longer: a sweep waiting for the cache
+  (`Lock`) holds every later `Use` of it behind the holder. A warm build's
+  pin holds it only to write the pin, each origin request (`WarmOrigin`)
+  and the unpin; between them the namespace's marker keeps the pin, since
+  the sweep removes an unheld namespace only after `NamespaceRetention`.
 - **Write shared refs through `writeShared`.** Every write of `refs/cache/*`
   and every ref delete (a delete takes `packed-refs.lock`) in a cache held by
   `Use` goes through `gitcache.Store.writeShared`; only the sweep, holding

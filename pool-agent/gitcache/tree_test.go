@@ -50,6 +50,22 @@ func TestCachedDefaultTipTree(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = unpin() })
+	// A build does not hold the cache: a sweep can take it, and so every
+	// delivery waiting behind a sweep, while the pin stands. A request the
+	// origin serves holds it, as a delivery does.
+	use := &store.lock(path).use
+	if !use.TryLock() {
+		t.Fatal("a warm pin holds the cache for the whole build")
+	}
+	use.Unlock()
+	origin, done, ok, err := store.WarmOrigin(t.Context(), build)
+	if err != nil || !ok || origin != path {
+		t.Fatalf("warm origin = %q, %v, %v; want the cache", origin, ok, err)
+	}
+	if use.TryLock() {
+		t.Fatal("a warm origin request does not hold the cache")
+	}
+	done()
 	if !store.DeliveryCovers(t.Context(), path, build, "warm", tip) || store.DeliveryCovers(t.Context(), path, build, "warm", next) {
 		t.Fatal("warm namespace did not pin only the trusted tip")
 	}
