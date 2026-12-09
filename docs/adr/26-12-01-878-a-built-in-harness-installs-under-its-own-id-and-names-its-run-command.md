@@ -82,7 +82,7 @@ every `<id>-agent.conf` and in the `agent.conf` an earlier or third-party
 bundle installed. It reads each agent once, however many files name it.
 `DISCOBOX_AGENT_CONF` still names exactly one.
 
-### 4. Third-party bundles are unchanged
+### 4. Standalone third-party bundles keep their launcher
 
 A third-party bundle may keep installing its launcher at
 `/usr/local/bin/discobox-harness-run` and its agent at `agent.conf`, and its
@@ -92,7 +92,10 @@ accept positional prompts need to adopt ADR 26-12-01-209 to receive prompts
 from the updated terminal. Such a
 bundle takes the dispatcher's path, so it cannot share a
 box with a built-in that relies on the dispatcher. It can adopt the same shape
-whenever it likes; nothing here requires it to.
+whenever it likes. A third-party bundle coinstalled with a built-in must
+declare its own run command and use a distinct agent executable. The agent
+store deduplicates by executable, so a legacy `agent.conf` cannot override
+a built-in package for the same executable.
 
 ## Alternatives rejected
 

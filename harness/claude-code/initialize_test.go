@@ -81,3 +81,34 @@ func TestInitializationWaitsForCredentialHandoffLock(t *testing.T) {
 		t.Fatal("initialization did not run after handoff released the lock")
 	}
 }
+
+// An in-place upgrade keeps the old launcher but replaces its capture command.
+func TestLegacyLauncherStartsWithTheNewCapture(t *testing.T) {
+	harnesstest.RequireNode(t)
+	if _, err := exec.LookPath("flock"); err != nil {
+		t.Skip("flock unavailable")
+	}
+	box := harnesstest.Stage(t, ".").Install(t, nil)
+	box.Stub(t, "claude", "#!/bin/sh\nprintf 'claude started\\n'\n")
+	legacy, err := os.ReadFile("testdata/legacy-launch.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	launcher := strings.NewReplacer(
+		"/usr/local/libexec/discobox/claude-code-capture", box.Path("/usr/local/libexec/discobox/claude-code-capture"),
+		"/.discobox/data-per-source/primary", filepath.Join(box.Home, "no-source"),
+	).Replace(string(legacy))
+	const legacyPath = "/legacy-harness-run"
+	if err := os.WriteFile(box.Path(legacyPath), []byte(launcher), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := box.Command(t, legacyPath)
+	out, err := cmd.Output()
+	if err != nil || string(out) != "claude started\n" {
+		t.Fatalf("legacy launcher = %q, %v", out, err)
+	}
+	state, err := os.ReadFile(filepath.Join(box.Home, ".claude.json"))
+	if err != nil || !strings.Contains(string(state), "hasCompletedOnboarding") {
+		t.Fatalf("legacy initialization did not configure onboarding: %s, %v", state, err)
+	}
+}

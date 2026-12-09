@@ -456,7 +456,17 @@ func (g *generator) generate() error {
 	g.file("The harness-run convention (ADR 0086 §3), dispatched to by id.", "harness-run", LauncherSource, d.Launcher(), "0755")
 
 	// Capture and the runtime's view of this harness.
-	capture := fmt.Sprintf("%sexec node %s %s \"$(dirname \"$0\")/%s-image.json\" \"$@\"\n", generatedHeader(d, "#"), shellQuote(d.RuntimeDir()+"/main.mjs"), d.ID, d.ID)
+	capture := generatedHeader(d, "#")
+	captureArgs := fmt.Sprintf("%s %s \"$(dirname \"$0\")/%s-image.json\"", shellQuote(d.RuntimeDir()+"/main.mjs"), d.ID, d.ID)
+	if d.ID == "claude-code" {
+		// In-place upgrades can retain a launcher that calls capture init.
+		capture += fmt.Sprintf(`if [ "${1-}" = init ]; then
+    mkdir -p "$HOME/.config/discobox" || exit 1
+    exec flock -x "$HOME/.config/discobox/harness-capture.lock" node %s prepare >/dev/null
+fi
+`, captureArgs)
+	}
+	capture += fmt.Sprintf("exec node %s \"$@\"\n", captureArgs)
 	g.feature("capture.sh", []byte(capture), 0o755)
 	g.file("The capture entry point the manifest's save-back names.", "capture", "capture.sh", d.CaptureCommand(), "0755")
 	g.feature("image.json", label, 0o644)
