@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // A feature's log is stamped line by line (ADR 26-11-25-752 §1): every line
@@ -255,12 +256,19 @@ func (s *stampStream) Write(p []byte) (int, error) {
 		if i < 0 {
 			break
 		}
-		l.writeLocked(s.mark, s.stepLocked(), s.partial[:i])
+		line := s.partial[:i]
+		for len(line) > maxLogLine {
+			cut := lineCut(line)
+			l.writeLocked(s.mark, s.stepLocked(), line[:cut])
+			line = line[cut:]
+		}
+		l.writeLocked(s.mark, s.stepLocked(), line)
 		s.partial = s.partial[i+1:]
 	}
 	for len(s.partial) >= maxLogLine {
-		l.writeLocked(s.mark, s.stepLocked(), s.partial[:maxLogLine])
-		s.partial = s.partial[maxLogLine:]
+		cut := lineCut(s.partial)
+		l.writeLocked(s.mark, s.stepLocked(), s.partial[:cut])
+		s.partial = s.partial[cut:]
 	}
 	if len(s.partial) == 0 {
 		s.partial = nil
@@ -273,6 +281,26 @@ func (s *stampStream) Write(p []byte) (int, error) {
 		s.timer.Reset(partialWait)
 	}
 	return len(p), nil
+}
+
+// lineCut is how much of line is written as one line: all of it up to
+// maxLogLine. Past that it is cut after the last space in its second half,
+// so a URL, whose credentials are redacted a served line at a time, keeps to
+// one piece where it fits in one; failing a space, at maxLogLine, moved back
+// to the start of a UTF-8 character.
+func lineCut(line []byte) int {
+	if len(line) <= maxLogLine {
+		return len(line)
+	}
+	half := maxLogLine / 2
+	if i := bytes.LastIndexByte(line[half:maxLogLine], ' '); i >= 0 {
+		return half + i + 1
+	}
+	cut := maxLogLine
+	for back := 0; back < utf8.UTFMax-1 && cut > 1 && !utf8.RuneStart(line[cut]); back++ {
+		cut--
+	}
+	return cut
 }
 
 // idle writes a partial line nothing more has come for.

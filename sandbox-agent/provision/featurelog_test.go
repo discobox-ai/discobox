@@ -108,6 +108,56 @@ func TestStampStreamWritesPartialLines(t *testing.T) {
 	}
 }
 
+// A line past maxLogLine is split even when its newline comes in the same
+// write, so the reader's bounded window always holds a whole stamped line.
+func TestStampStreamSplitsALongLine(t *testing.T) {
+	restore := maxLogLine
+	maxLogLine = 8
+	t.Cleanup(func() { maxLogLine = restore })
+	path := filepath.Join(t.TempDir(), "f.log")
+	log, err := openFeatureLog(path, 3, "", true, func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 6e6, time.UTC) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	log.setStep("s")
+	fmt.Fprint(log.output().Stdout, "0123456789abcdefXY\nshort\n")
+	if err := log.close(); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	want := "2026-01-02T03:04:05.006Z 3 s | 01234567\n" +
+		"2026-01-02T03:04:05.006Z 3 s | 89abcdef\n" +
+		"2026-01-02T03:04:05.006Z 3 s | XY\n" +
+		"2026-01-02T03:04:05.006Z 3 s | short\n"
+	if got := string(data); got != want {
+		t.Errorf("log:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// A long line is cut after a space where its second half has one, so a URL
+// stays whole for redaction, and never inside a UTF-8 character.
+func TestLineCut(t *testing.T) {
+	restore := maxLogLine
+	maxLogLine = 8
+	t.Cleanup(func() { maxLogLine = restore })
+	for _, tc := range []struct {
+		line string
+		want int
+	}{
+		{"short", 5},
+		{"exactly8", 8},
+		{"see https://u:p@h", 8},  // no space in the second half: at the cut
+		{"get it https://x", 7},   // after the space
+		{"abcdefg\u00e9xyz", 7},   // é starts at 7 and ends past 8: before it
+		{"abcdef\u00e9xyz", 8},    // é is 6–7: whole
+		{"\u20ac\u20ac\u20ac", 6}, // € € €: before the third
+	} {
+		if got := lineCut([]byte(tc.line)); got != tc.want {
+			t.Errorf("lineCut(%q) = %d, want %d", tc.line, got, tc.want)
+		}
+	}
+}
+
 // A log grown past its bound, or one written before lines were stamped, is
 // kept as the older log when the next run starts, and never otherwise.
 func TestFeatureLogRotatesBetweenRuns(t *testing.T) {
