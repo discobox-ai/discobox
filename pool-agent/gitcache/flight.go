@@ -13,7 +13,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 )
 
-// A fetchFlight is one fetch of a cache's remote branches and tags into a
+// A fetchFlight is one fetch of a cache's remote branches, tags and HEAD into a
 // scratch prefix of the cache (#2275). Every anonymous pull of the cache that
 // arrives while one runs waits for it and reads that prefix, rather than
 // running a fetch of its own: concurrent creates from one remote then fetch it
@@ -129,8 +129,8 @@ func (s *Store) StopFetches(ctx context.Context) error {
 	return nil
 }
 
-// fetchRemote fetches u's branches and tags into a scratch prefix of the
-// cache at path, or, for an anonymous pull with share set, joins the fetch
+// fetchRemote fetches u's branches, tags and HEAD into a scratch prefix of
+// the cache at path, or, for an anonymous pull with share set, joins the fetch
 // another anonymous pull of the cache is running now. joined reports which.
 // The caller holds the cache (Use) and calls leave once it has read the
 // prefix.
