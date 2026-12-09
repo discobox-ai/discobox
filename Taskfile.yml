@@ -499,7 +499,7 @@ tasks:
     vars:
       BASE_IMAGE: '{{.BASE_IMAGE | default "discobox-sandbox-base:local"}}'
     cmds:
-      - docker build -f server/providers/dockerworker/sandbox-image/Dockerfile -t {{.BASE_IMAGE}} server/providers/dockerworker/sandbox-image
+      - docker build -f server/providers/dockerworker/sandbox-image/Dockerfile -t {{.BASE_IMAGE}} .
 
   build:server-image:
     desc: Build the control-plane server container for this host
@@ -1191,7 +1191,7 @@ tasks:
         # not to the Dockerfile. Harness bundles share the repository-root
         # context so they can carry their common exporter implementation.
         for entry in \
-          server/providers/dockerworker/sandbox-image/Dockerfile:server/providers/dockerworker/sandbox-image \
+          server/providers/dockerworker/sandbox-image/Dockerfile:. \
           server/Dockerfile:. \
           pool-agent/Dockerfile:. \
           sandbox-agent/Dockerfile:. \
@@ -1206,15 +1206,22 @@ tasks:
           harness/shell/Dockerfile:.; do
           dockerfile="${entry%:*}"
           context="${entry##*:}"
-          # All but the last token of a COPY are sources; --from copies from an
-          # earlier stage rather than the context, so it is not ours to check.
-          # Collected rather than reported inside a pipeline: a `while` fed by
-          # one runs in a subshell, where a non-zero exit goes nowhere.
+          # All but the last token of a COPY are sources, and so is the source
+          # of a RUN's bind mount; --from= / from= reads an earlier stage
+          # rather than the context, so it is not ours to check. Collected
+          # rather than reported inside a pipeline: a `while` fed by one runs
+          # in a subshell, where a non-zero exit goes nowhere.
           for src in $(awk '/^COPY / && !/--from=/ {
                               for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i
+                            }
+                            /--mount=type=bind,/ && !/--mount=type=bind,[^ ]*from=/ {
+                              for (i = 1; i <= NF; i++) if ($i ~ /^--mount=type=bind,/) {
+                                m = split(substr($i, 9), kv, ",")
+                                for (j = 1; j <= m; j++) if (kv[j] ~ /^source=/) print substr(kv[j], 8)
+                              }
                             }' "$dockerfile"); do
             if [ ! -e "$context/$src" ]; then
-              missing="$missing$dockerfile: COPY $src: no such path in build context $context
+              missing="$missing$dockerfile: COPY or bind mount $src: no such path in build context $context
         "
             fi
           done
@@ -1225,14 +1232,17 @@ tasks:
         fi
 
   check:ubuntu:
-    desc: Every Linux stage builds on the one Ubuntu resolute pin and its mirror list, Docker CE and Go are one pinned version each, and every copy of each agrees
+    desc: Every Linux stage builds on the one Ubuntu resolute pin and runs the one apt setup, Docker CE and Go are one pinned version each, and every copy of each agrees
     # A Dockerfile cannot import another, so the resolute image digest and the
-    # mirror for each architecture are written into each one, and so are the
-    # mirror list's setup, Docker CE's version, containerd.io's and Docker's
-    # key fingerprint in each one that installs Docker (the sandbox base and
-    # the pool VM guest), and Go's version and checksums in each one that
-    # installs Go. This is what keeps them one pin each. See "Ubuntu" in
-    # DESIGN.md.
+    # mirror for each architecture are written into each one, and so are
+    # Docker CE's version, containerd.io's and Docker's key fingerprint in each
+    # one that installs Docker (the sandbox base and the pool VM guest), and
+    # Go's version and checksums in each one that installs Go. This is what
+    # keeps them one pin each. The mirror list, Ubuntu's sources and
+    # apt-get-retry are one file, scripts/ubuntu-apt/setup, which every stage
+    # on the pin runs from a bind mount of the repository-root context; this
+    # holds each stage to running it before its first apt step. See "Ubuntu"
+    # in DESIGN.md.
     cmds:
       - scripts/ubuntu-pin.sh check
 
@@ -2528,7 +2538,6 @@ tasks:
         vars:
           IMAGE: sandbox-base
           DOCKERFILE: server/providers/dockerworker/sandbox-image/Dockerfile
-          CONTEXT: server/providers/dockerworker/sandbox-image
       # The pool bundle, a pool's box's one bundle (ADR 26-10-24-953 §2): a
       # multi-architecture index, since it carries the pool agent's binaries.
       # FROM scratch, so it needs no base image.

@@ -477,16 +477,26 @@ Global review expectations:
   itself. Listing them before the output drained left a late joiner with
   neither, and the shim waiting on it for good.
 - `check:ubuntu` (`scripts/ubuntu-pin.sh`) reads Dockerfiles as text, so it
-  holds only what it is taught: the mirror list and Ubuntu's sources are
-  written by the one shared setup block it compares across every copy, and a
-  new way of writing either (another file, a heredoc, a `COPY`) needs the check
-  taught to refuse it in the same change. Its first version accepted a stage
-  that wrote an https list with `Trusted: yes` outside the block, because any
-  mention of the list's path counted as the setup.
-- `apt-get-retry` is written by that shared block and rewrites the mirror
+  holds only what it is taught: the mirror list, Ubuntu's sources and
+  `apt-get-retry` are written by `scripts/ubuntu-apt/setup` alone, which a
+  stage runs by the exact two-line bind-mount `RUN` the check matches, and a
+  new way of writing any of them (a heredoc, a `COPY`, a second script)
+  needs the check taught to refuse it in the same change. Its first version
+  accepted a stage that wrote an https list with `Trusted: yes` outside the
+  setup, because any mention of the list's path counted as the setup. A rule
+  for what apt reads belongs in the setup script's check (`setup_script`) as
+  well as the Dockerfiles', since the setup is no longer in a Dockerfile.
+  Such a check fails closed: it refuses when it finds no file to read or its
+  reader fails, and passes file names NUL-separated, never through a plain
+  `xargs`. `setup_script` once split a name with a space in it, awk stopped
+  before reading anything, and the check passed with every rule switched off.
+- A change to `scripts/ubuntu-apt` changes every image on the Ubuntu pin,
+  the pool VM guest and the libkrun kernel among them: like a change under
+  `vm-image/`, it needs a new `vm/v*` and `vm-kernel/v*` release before the
+  next product release (`release:check-vm-pins` lists it as their input).
+- `apt-get-retry` (`scripts/ubuntu-apt/apt-get-retry`) rewrites the mirror
   list for each attempt, putting it back before it exits; it reorders or
-  leaves out entries and never adds one. Keep it that way, and keep its
-  lines free of single quotes (each is one `printf` argument). A stage's apt
+  leaves out entries and never adds one. Keep it that way. A stage's apt
   step runs `apt-get-retry update` or `install`, never a bare `apt-get`: the
   check refuses one, because a mirror mid-sync or down fails a bare one
   (#1753). An install's retry after a failure other than its download

@@ -60,7 +60,8 @@
   `discobox-adr-index` (the ADR index, printed from `docs/adr`'s files, and the
   check that each ADR has the heading and Status line it reads, a heading ID
   matching its file name and unique, and no dead relative links).
-- `scripts`: shell and Node helpers the Taskfile and hooks run.
+- `scripts`: shell and Node helpers the Taskfile and hooks run, and
+  `scripts/ubuntu-apt`, the apt setup every Ubuntu image stage runs.
 - `.agents/skills` (`.claude/skills` links to it): this repository's own skills
   (`add-harness`, `release`, `verify-recipes`). The shared SDLC skills
   (`commit`, `develop`, `deliver-issue`, `triage-issue`, `orchestrate-issues`,

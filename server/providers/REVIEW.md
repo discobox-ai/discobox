@@ -398,7 +398,8 @@
   `TestTheSandboxBaseShipsTheNodeTheFeatureWouldInstall`. Why: the keyring is
   served beside the packages it signs, and the feature still fetched it
   unchecked after the image's copy was pinned (#1168).
-- A change to the sandbox base image (`dockerworker/sandbox-image`) is also
+- A change to the sandbox base image (`dockerworker/sandbox-image`, or the
+  apt setup it runs, `scripts/ubuntu-apt`) is also
   a change to every archil machine's base, once `oci-base:pin` moves
   `discovm.DefaultOCIBase` to the release that ships it. Check it still boots
   as a VM guest under Archil: systemd started in its own PID and mount

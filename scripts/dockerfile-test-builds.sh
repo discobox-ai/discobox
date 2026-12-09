@@ -5,7 +5,8 @@
 #
 # Called by `go tool task check:dockerfile-builds` and by the Discobot Dockerfile
 # hook. With no arguments every tracked Dockerfile is built; arguments are
-# changed file paths, and anything that is not a Dockerfile is ignored.
+# changed file paths: a Dockerfile, or a file of scripts/ubuntu-apt, which
+# stands for every Dockerfile that runs it; anything else is ignored.
 #
 # Almost every image here already has a build target that knows its context, its
 # build arguments, and what it has to be built after. Those targets are what this
@@ -148,5 +149,12 @@ tag_part() {
 for file in "${files[@]}"; do
   case "$file" in
     *Dockerfile*) build_dockerfile "$file" ;;
+    scripts/ubuntu-apt/*)
+      # The apt setup every stage on the Ubuntu pin runs: a change to it is a
+      # change to every Dockerfile that mounts it.
+      while IFS= read -r dockerfile; do
+        build_dockerfile "$dockerfile"
+      done < <(git grep -l 'source=scripts/ubuntu-apt' -- 'Dockerfile*' '**/Dockerfile*')
+      ;;
   esac
 done
