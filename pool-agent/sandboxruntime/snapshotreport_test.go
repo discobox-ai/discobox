@@ -172,14 +172,14 @@ func TestAFailedPlanIsReportedWithItsReason(t *testing.T) {
 // on a rune boundary.
 func TestASnapshotFailureKeepsABoundedReason(t *testing.T) {
 	long := "its provisioning failed (status 1): " + strings.Repeat("é", snapshotErrorLimit) + " the end"
-	got := boundSnapshotError(long)
+	got := boundText(long, snapshotErrorLimit)
 	if len(got) > snapshotErrorLimit || !utf8.ValidString(got) {
 		t.Fatalf("bounded to %d bytes, valid %v", len(got), utf8.ValidString(got))
 	}
 	if !strings.HasPrefix(got, "its provisioning failed") || !strings.HasSuffix(got, " the end") {
 		t.Errorf("bounded = %q, want its head and its end", got)
 	}
-	if short := "exit status 2"; boundSnapshotError(short) != short {
+	if short := "exit status 2"; boundText(short, snapshotErrorLimit) != short {
 		t.Error("a short reason was changed")
 	}
 }

@@ -1966,6 +1966,11 @@ client-delivered source instead (`origins/{slug}.git`,
 [ADR 0058](../docs/adr/0058-a-push-delivered-source-has-a-pool-side-origin.md)),
 served and pushed into as before.
 
+Every pull and refresh logs a line as it starts and one as it ends, with its
+status and each step's time, lock waits included (`gitcache` `pullTrace`);
+staging an origin and settling a sandbox's sources are logged with their times
+too. A source slow to reach its sandbox is read from the pool's journal.
+
 Two callers reach an origin, on different routes:
 
 ```mermaid

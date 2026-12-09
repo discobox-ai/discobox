@@ -569,6 +569,13 @@ rule set per restart.
   forge controls sideband text; a line without a newline must not grow the
   trusted pool process's memory without limit (`pkg/gitprogress.Writer`).
 
+- Bound every field a sandbox reports before a log line carries it — its
+  words for a state as well as its error text — and an error that carries its
+  answer, and log its report on a change of state, never on a change of its
+  error text. The sandbox controls all of it and can change it on every
+  poll; unbounded, it fills the pool's journal and pushes out the lines worth
+  reading (`boundText`).
+
 - When classifying Git HTTP authentication from a trace, keep the trace on a
   bounded, drained pipe with data disabled and redaction enabled. Never send
   it to stderr or a file: a lent request may carry real credentials.

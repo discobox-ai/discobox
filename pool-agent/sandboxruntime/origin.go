@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
 	"github.com/discobox-ai/discobox/pkg/sandboxuser"
@@ -46,8 +48,22 @@ func gitSourceCacheKey(source workerapimodel.GitSource) string {
 // client pushes into it while the sandbox parks (ADR 0058 §1). Any other is
 // served from this pool's cache, which an import's repositories are read into
 // and which is recorded per source (writeSourceCaches).
-func (r *sandboxCore) prepareSourceOrigins(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest) error {
+//
+// It is logged with how long each step took, so a create slow to stage its
+// sources can be read from the pool's journal (#2261).
+func (r *sandboxCore) prepareSourceOrigins(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest) (err error) {
+	started := time.Now()
 	sources := sandboxSources(r.paths, req)
+	var bareOrigins, adoptImported time.Duration
+	defer func() {
+		attrs := []any{"sandboxId", sandboxID, "sources", len(sources), "took", time.Since(started),
+			slog.Group("steps", "bareOrigins", bareOrigins, "adoptImported", adoptImported)}
+		if err != nil {
+			slog.WarnContext(ctx, "prepare source origins", append(attrs, "error", err)...)
+			return
+		}
+		slog.InfoContext(ctx, "prepared source origins", attrs...)
+	}()
 	user := resolveSandboxUser(r.paths, req)
 	for _, source := range sources {
 		if gitSourceHasOwnOrigin(source.git) {
@@ -56,9 +72,11 @@ func (r *sandboxCore) prepareSourceOrigins(ctx context.Context, sandboxID string
 			}
 		}
 	}
+	bareOrigins = time.Since(started)
 	if err := r.adoptImportedOrigins(ctx, sandboxID, sources); err != nil {
 		return fmt.Errorf("read imported origins: %w", err)
 	}
+	adoptImported = time.Since(started) - bareOrigins
 	if err := r.writeSourceCaches(sandboxID, sources); err != nil {
 		return fmt.Errorf("record source caches: %w", err)
 	}
