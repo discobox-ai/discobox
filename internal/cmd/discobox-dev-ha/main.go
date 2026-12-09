@@ -394,7 +394,7 @@ func (s *server) name() string { return fmt.Sprintf("server-%d", s.index) }
 // stopped is started again with backoff, as watchnbuild's retry does. The
 // caller holds s.startMu.
 func (m *manager) start(ctx context.Context, s *server) error {
-	for _, d := range []string{"data", "state", "assets"} {
+	for _, d := range []string{"data", "state", "assets", "cache"} {
 		if err := os.MkdirAll(filepath.Join(s.dir, d), 0o700); err != nil {
 			return err
 		}
@@ -409,6 +409,9 @@ func (m *manager) start(ctx context.Context, s *server) error {
 		"DISCOBOX_DATA_DIR="+filepath.Join(s.dir, "data"),
 		"DISCOBOX_STATE_DIR="+filepath.Join(s.dir, "state"),
 		"DISCOBOX_ASSET_DIR="+filepath.Join(s.dir, "assets"),
+		// The cache too: its image layout and extracted guest images are
+		// written without a lock another process would honor.
+		"DISCOBOX_CACHE_DIR="+filepath.Join(s.dir, "cache"),
 		"DISCOBOX_SERVER_LISTEN=unix://"+s.socket,
 		"DISCOBOX_PPROF_LISTEN=off",
 	)
@@ -430,10 +433,12 @@ func (m *manager) start(ctx context.Context, s *server) error {
 	go func() {
 		err := cmd.Wait()
 		s.ready.Store(false)
-		close(exited)
+		// Read before exited closes: once it has, stop returns and a
+		// rolling restart's start clears stopping for the next process.
 		s.mu.Lock()
-		stopping := s.stopping
+		stopping := s.stopping || s.gen != gen
 		s.mu.Unlock()
+		close(exited)
 		if stopping || ctx.Err() != nil {
 			return
 		}
