@@ -1179,7 +1179,7 @@ func TestSandboxEventSerializesReferenceRenamesAndAssociations(t *testing.T) {
 			config.Name = "Renamed again"
 			renamed <- s.UpdateHarnessConfig(ctx, config)
 		}()
-		waitForLockWaiters(t, ctx, admin, schema, 1, renamed)
+		waitForLockWaiters(ctx, t, admin, schema, 1, renamed)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -1197,7 +1197,7 @@ func TestSandboxEventSerializesReferenceRenamesAndAssociations(t *testing.T) {
 // waitForLockWaiters waits until at least n sessions are blocked on a lock
 // while holding a lock on one of schema's tables. It fails the test if done
 // delivers first: what it waited for finished without blocking.
-func waitForLockWaiters(t *testing.T, ctx context.Context, admin *database.DB, schema string, n int64, done <-chan error) {
+func waitForLockWaiters(ctx context.Context, t *testing.T, admin *database.DB, schema string, n int64, done <-chan error) {
 	t.Helper()
 	for {
 		var count int64
@@ -1252,12 +1252,12 @@ func TestRecordPoolRestartTakesThePoolBeforeItsBoxes(t *testing.T) {
 			restarted <- s.RecordPoolRestart(ctx, pool.ID,
 				model.PoolRestart{SandboxIDs: []string{box.ID}}, model.SandboxPoolRestart{})
 		}()
-		waitForLockWaiters(t, ctx, admin, schema, 1, restarted)
+		waitForLockWaiters(ctx, t, admin, schema, 1, restarted)
 		go func() {
 			pool.Name = "Renamed"
 			renamed <- s.UpdatePool(ctx, pool)
 		}()
-		waitForLockWaiters(t, ctx, admin, schema, 2, renamed)
+		waitForLockWaiters(ctx, t, admin, schema, 2, renamed)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
