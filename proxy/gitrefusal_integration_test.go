@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -45,6 +46,13 @@ func (r *gitRouteResolver) refusing(refuse func(method, url string) bool) {
 // (#2259): git shows no JSON body, and no body at all of a failed RPC, so
 // each step is answered in the form git reads (gitRefusal).
 func TestHTTPProxyRouteRefusalReachesGit(t *testing.T) {
+	// Git for Windows asks a credential helper for the proxy client
+	// certificate's passphrase, under a cert:// URL with no host, and fails
+	// ("credential missing host field") before it sends a request. What the
+	// proxy answers git does not depend on the OS.
+	if runtime.GOOS == "windows" {
+		t.Skip("git for Windows cannot present the proxy's client certificate without a prompt")
+	}
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("git is not installed")
