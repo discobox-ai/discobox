@@ -159,6 +159,12 @@
   provider call when the row's runtime state is empty (the sentinel delivery
   did, #2251) never reaches that container either. A row always names its
   pool, so call the provider and settle on the pool's own not-found.
+- `createOnPool`'s recovery deadline (`waitCtx`) bounds the host wait and the
+  start of each attempt, never the attempt itself: send `client.Create` under
+  the caller's `ctx`. An attempt the agent took is queued behind the lost one
+  on the sandbox's lock, and cutting it records a create failed that the pool
+  then finishes, a live sandbox with no state (#2251). It was moved onto
+  `waitCtx` once without a stated reason (cd958f252).
 - A `poolruntime` call the agent was not there to answer (`poolAgentUnanswered`:
   refused, reset or closed under it, or refused by its edge) is `sandbox.ErrPoolNotReachable`
   (`poolAgentLostError`) wherever its caller waits or retries, never the bare

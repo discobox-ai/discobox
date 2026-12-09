@@ -680,13 +680,14 @@ func (p *Provider) createOnPool(ctx context.Context, ref sandbox.SandboxRef, sta
 			return nil, state, err
 		}
 		client := newPoolAgentClient(pool, p.manager, lease)
-		runtimeSandbox, created, err := client.Create(waitCtx, ref, state, opts)
-		if lost != nil && ctx.Err() == nil && errors.Is(context.Cause(waitCtx), errPoolWaitExpired) && errors.Is(err, errPoolWaitExpired) {
-			// The recovery budget can expire inside a retry as well as
-			// between attempts. Keep the last unanswered failure as its
-			// explanation, rather than exposing the request's internal URL.
-			return nil, state, poolAgentTransportError("create sandbox on", pool.ID, lost)
-		}
+		// Under the caller's context, not the recovery ceiling: an attempt
+		// the agent has taken is its own until it answers. An agent whose
+		// channel dropped under the first create is still running it, and
+		// this one waits behind it on the sandbox's lock while a machine
+		// boots; cut at the ceiling, the create was recorded failed while
+		// the first finished on the pool, leaving a running sandbox with no
+		// state, its workspace never delivered (#2251).
+		runtimeSandbox, created, err := client.Create(ctx, ref, state, opts)
 		if !poolAgentUnanswered(ctx, err) {
 			return runtimeSandbox, created, err
 		}
