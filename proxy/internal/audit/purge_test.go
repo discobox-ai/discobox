@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/discobox-ai/x/gormdb"
 )
 
 // A purge takes everything one client's audit holds, rows and spools, and
@@ -281,7 +283,10 @@ func TestPurgeClientTheCallerGaveUpOnStillRuns(t *testing.T) {
 		t.Fatalf("PurgeClient() behind a held writer error = %v, want the caller's deadline", err)
 	}
 	release()
-	drainRecorder(t, recorder)
+	// A purge queued after it answers only once the writer has run it.
+	if _, err := recorder.PurgeClient(context.Background(), "sbx_barrier"); err != nil {
+		t.Fatalf("PurgeClient() of the barrier error = %v", err)
+	}
 
 	var gone int64
 	recorder.db.Model(&HTTPExchange{}).Where("client_id = ?", "sbx_gone").Count(&gone)
@@ -318,9 +323,95 @@ func TestPurgeClientRepeatedAfterItRanAnswersBehindAHeldWriter(t *testing.T) {
 		t.Errorf("a repeated PurgeClient() = %+v, want nothing reported", again)
 	}
 	release()
+
+	// The queue empties when the writer takes the purge, before it has run.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, err := os.Stat(filepath.Dir(leftover))
+		if errors.Is(err, fs.ErrNotExist) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the purged client's late spool survived the repeated purge (stat error %v)", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// The retry that confirms a purge the writer has already run does not wait for
+// room in a full queue either: one write stuck past the caller's deadline
+// would otherwise keep a box's deletion from being confirmed, as waiting its
+// turn did.
+func TestPurgeClientRepeatedAfterItRanAnswersBehindAFullQueue(t *testing.T) {
+	recorder, _ := openSweptRecorder(t)
+	if _, err := recorder.PurgeClient(context.Background(), "sbx_gone"); err != nil {
+		t.Fatalf("PurgeClient() error = %v", err)
+	}
+	release := holdWriter(t, recorder)
+	// More than the writer's one event in hand and the queue's eight.
+	for range 3 * cap(recorder.ch) {
+		recorder.RecordHTTP(HTTPEvent{Time: time.Now().UTC(), ClientID: "sbx_busy", Method: http.MethodGet, Host: "example.com"})
+	}
+	if len(recorder.ch) != cap(recorder.ch) {
+		t.Fatalf("queue holds %d of %d, want it full", len(recorder.ch), cap(recorder.ch))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := recorder.PurgeClient(ctx, "sbx_gone"); err != nil {
+		t.Fatalf("a repeated PurgeClient() behind a full queue error = %v, want it answered at once", err)
+	}
+	release()
+}
+
+// A purge that has started is not cut short when its caller's deadline
+// passes: on a slow database the delete outlasts the request, and one
+// interrupted and rolled back each time (SQLITE_INTERRUPT) would start from
+// nothing on every retry and never finish.
+func TestPurgeClientIsNotInterruptedWhenItsCallerGivesUp(t *testing.T) {
+	recorder, dir := openSweptRecorder(t)
+	recorder.RecordHTTP(HTTPEvent{Time: time.Now().UTC(), ClientID: "sbx_gone", Method: http.MethodGet, Host: "example.com"})
 	drainRecorder(t, recorder)
 
-	if _, err := os.Stat(filepath.Dir(leftover)); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("the purged client's late spool survived the repeated purge (stat error %v)", err)
+	// Another connection holds the database's write lock, so the purge's
+	// delete waits on it (within the busy timeout) while its caller gives up.
+	other, err := gormdb.Open(gormdb.Config{DSN: filepath.Join(dir, "audit.db")})
+	if err != nil {
+		t.Fatalf("open a second connection: %v", err)
+	}
+	t.Cleanup(func() { _ = other.Close() })
+	sqlDB, err := other.Write.DB()
+	if err != nil {
+		t.Fatalf("DB() error = %v", err)
+	}
+	lock, err := sqlDB.Conn(context.Background())
+	if err != nil {
+		t.Fatalf("Conn() error = %v", err)
+	}
+	defer func() { _ = lock.Close() }()
+	if _, err := lock.ExecContext(context.Background(), "BEGIN EXCLUSIVE"); err != nil {
+		t.Fatalf("BEGIN EXCLUSIVE: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if _, err := recorder.PurgeClient(ctx, "sbx_gone"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("PurgeClient() waiting on the lock error = %v, want the caller's deadline", err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if _, err := lock.ExecContext(context.Background(), "COMMIT"); err != nil {
+		t.Fatalf("COMMIT: %v", err)
+	}
+	// The writer remembers a purge only once it has succeeded.
+	deadline := time.Now().Add(5 * time.Second)
+	for !recorder.remembersPurge("sbx_gone") {
+		if time.Now().After(deadline) {
+			t.Fatal("the purge its caller gave up on did not complete")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	var gone int64
+	recorder.db.Model(&HTTPExchange{}).Where("client_id = ?", "sbx_gone").Count(&gone)
+	if gone != 0 {
+		t.Errorf("rows of the purged client after its caller gave up mid-delete = %d, want 0", gone)
 	}
 }

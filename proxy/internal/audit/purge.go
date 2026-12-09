@@ -58,13 +58,17 @@ type purgeOutcome struct {
 //
 // A purge waits behind every event queued before it, and a writer slower than
 // the caller's deadline means the caller can give up first. The purge it
-// queued still runs when the writer reaches it. A later purge of a client
-// whose purge has run (one the writer still remembers, purgedClientMemory) is
-// queued as any is, but answered at once, empty, without waiting for its turn:
-// the writer drops every row of that client's that reaches it, and the queued
-// purge removes any spool whose row never did (an event dropped from a full
-// queue). Without both, a caller that retries until a purge is confirmed (a
-// box's deletion) would give up the same way on every attempt.
+// queued still runs when the writer reaches it, and on no deadline of the
+// caller's: a delete cut short by one is rolled back, and every retry would
+// start again from nothing. A later purge of a client whose purge has run (one
+// the writer still remembers, purgedClientMemory) is answered at once, empty,
+// waiting neither for its turn nor for room in the queue: the writer drops
+// every row of that client's that reaches it. It is offered to the queue
+// without waiting, to remove any spool whose row never reached the writer (an
+// event dropped from a full queue); when the queue is full that spool is the
+// age sweep's, as every dropped event's is. Without both, a caller that
+// retries until a purge is confirmed (a box's deletion) would give up the same
+// way on every attempt.
 //
 // The response cache is not touched: its entries are content-addressed and
 // shared by the pool, and the rows that referred to one are deleted with the
@@ -82,7 +86,8 @@ func (r *Recorder) PurgeClient(ctx context.Context, clientID string) (PurgeResul
 
 // queuePurge queues a purge of a valid client and waits for it. With
 // confirmRemembered, a purge of a client the writer remembers purging is
-// answered at once (PurgeClient); without it, the caller waits for its turn,
+// answered at once, waiting neither its turn nor for room in the queue
+// (PurgeClient); without it, the caller waits for its turn,
 // as FinishHandover must: what the draining proxy wrote of a client it runs
 // again goes only once the writer reaches that purge, and every client it
 // runs again is one the writer remembers.
@@ -93,11 +98,14 @@ func (r *Recorder) queuePurge(ctx context.Context, clientID string, confirmRemem
 	r.clientsMu.Unlock()
 
 	request := purgeRequest{ctx: context.WithoutCancel(ctx), clientID: clientID, done: make(chan purgeOutcome, 1)}
+	if confirmRemembered && r.remembersPurge(clientID) {
+		// Offered without waiting for room, to take a spool whose row never
+		// reached the writer; on a full queue that is the age sweep's.
+		r.enqueueOn(r.ch, request)
+		return PurgeResult{}, nil
+	}
 	if err := r.submit(ctx, request); err != nil {
 		return PurgeResult{}, err
-	}
-	if confirmRemembered && r.remembersPurge(clientID) {
-		return PurgeResult{}, nil
 	}
 	select {
 	case outcome := <-request.done:
