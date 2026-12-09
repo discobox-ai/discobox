@@ -226,7 +226,7 @@ func (r *sandboxCore) newSnapshotPlan(base string, req *workerapimodel.PoolSandb
 // unless one is being built or failed within snapshotRetryAfter.
 func (r *sandboxCore) requestSnapshot(plan snapshotPlan, build func(context.Context, snapshotPlan) error) {
 	key, name := plan.Key(), plan.name()
-	r.requestImageBuild(key, snapshotBuild{plan: name}, func() bool {
+	r.requestImageBuild("snapshot", key, snapshotBuild{plan: name}, func() bool {
 		return r.snapshotFailedRecently(key, time.Now())
 	}, func(ctx context.Context) error {
 		err := build(ctx, plan)
@@ -235,6 +235,7 @@ func (r *sandboxCore) requestSnapshot(plan snapshotPlan, build func(context.Cont
 			// Ended by a clear, or by a create holding what it would
 			// replace: the next create asks again.
 		case err != nil:
+			slog.Warn("build a snapshot; its plan provisions from scratch", "snapshot", key, "error", err, "retryAfter", snapshotRetryAfter)
 			if recordErr := r.recordSnapshotFailure(key, time.Now(), err.Error(), &name); recordErr != nil {
 				slog.Warn("record a failed snapshot build", "snapshot", key, "error", recordErr)
 			}
@@ -248,8 +249,11 @@ func (r *sandboxCore) requestSnapshot(plan snapshotPlan, build func(context.Cont
 }
 
 // requestImageBuild admits a plan or warm build to the pool's common imaging
-// queue. The operation records its result before releasing the build lock.
-func (r *sandboxCore) requestImageBuild(key string, active snapshotBuild, backedOff func() bool, build func(context.Context) error) {
+// queue. The operation records its result before releasing the build lock,
+// and logs its own failure: an error it returns may be a build ended by a
+// clear, a create or a moved tip, none of them a failure. kind names the
+// image ("snapshot", "warm image") in the start and success logs.
+func (r *sandboxCore) requestImageBuild(kind, key string, active snapshotBuild, backedOff func() bool, build func(context.Context) error) {
 	b := &r.snapshots
 	b.mu.Lock()
 	if b.clearing > 0 || b.active[key] != nil || backedOff() {
@@ -271,17 +275,20 @@ func (r *sandboxCore) requestImageBuild(key string, active snapshotBuild, backed
 		defer cancel()
 		b.one.Lock()
 		defer b.one.Unlock()
+		started := time.Now()
 		b.mu.Lock()
-		active.started = time.Now().UTC()
+		active.started = started.UTC()
 		b.mu.Unlock()
+		slog.Info("building a "+kind, "key", key)
 		buildCtx, stop := context.WithTimeout(ctx, snapshotBuildTimeout)
 		defer stop()
-		if err := build(buildCtx); err != nil {
-			slog.Warn("build a snapshot image", "key", key, "error", err)
-		}
+		err := build(buildCtx)
 		b.mu.Lock()
 		delete(b.active, key)
 		b.mu.Unlock()
+		if err == nil {
+			slog.Info("built a "+kind, "key", key, "took", time.Since(started).Round(time.Second))
+		}
 	}()
 }
 
