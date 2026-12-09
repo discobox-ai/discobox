@@ -3748,7 +3748,12 @@ What `discobox provision` lists and follows, the console shows in two places
   (`provisionItemKey`) picks whose log they show, every running item's then
   each in turn; the pick is a `provisionPick` the watcher reads before each
   redraw, and is offered only when there is more than one. A blocking item's
-  failure is a warning: the attach reports the failure it ends on.
+  failure is a warning: the attach reports the failure it ends on. Unlike
+  `exec` and `attach` in a terminal, the console reads no failed item's tail
+  after a failed attach: its warning says only which item failed, the
+  attach's own error is shown, and the provisioning view reads that item's
+  log, so a warning a follow still a poll behind drops costs nothing the
+  window cannot show.
 - **The provisioning view**, `p` in a box's menu beside services and
   `provisioning` in the palette: a readable card of the items with their
   times and errors and the log, read with `DataSource.ProvisionLogs` and

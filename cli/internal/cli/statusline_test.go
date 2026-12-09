@@ -2,7 +2,10 @@ package cli
 
 import (
 	"bytes"
+	"strings"
 	"testing"
+
+	"charm.land/lipgloss/v2"
 )
 
 // A pool host's failure is quoted verbatim into the status line, and those
@@ -58,5 +61,39 @@ func TestAStatusLineOffATerminalPrintsARepeatedPhaseOnce(t *testing.T) {
 	line.clear()
 	if got, want := out.String(), "rebuilding sb-1\nwaiting for the pool\nrebuilding sb-1\n"; got != want {
 		t.Fatalf("printed %q, want %q", got, want)
+	}
+}
+
+// A row is cut by the cells it takes, not its runes: wide runes are two
+// cells, and a row cut by runes would wrap and be left behind by erase.
+func TestOneLineCutsByCells(t *testing.T) {
+	for _, width := range []int{4, 9, 20, 41} {
+		for _, text := range []string{strings.Repeat("界", 40), strings.Repeat("ab🎉", 20), strings.Repeat("x", 80)} {
+			got := oneLine(text, width)
+			if cells := lipgloss.Width(got); cells > width-1 {
+				t.Errorf("oneLine(%q, %d) = %q, %d cells", text[:6], width, got, cells)
+			}
+			if !strings.HasSuffix(got, "…") {
+				t.Errorf("oneLine(%q, %d) = %q, want an ellipsis", text[:6], width, got)
+			}
+		}
+	}
+	for _, width := range []int{3, 8, 30} {
+		if got := oneLineKeepingIndent("    "+strings.Repeat("界", 20), width); lipgloss.Width(got) > width-1 {
+			t.Errorf("oneLineKeepingIndent(…, %d) = %q, %d cells", width, got, lipgloss.Width(got))
+		}
+	}
+}
+
+// Once the line is cleared, print writes nothing: a narration winding down
+// must not write into what the caller draws next.
+func TestStatusLinePrintAfterClearIsSilent(t *testing.T) {
+	var out bytes.Buffer
+	line := newStatusLine(&out, colorNever)
+	line.print("before")
+	line.clear()
+	line.print("after")
+	if got := out.String(); got != "before\n" {
+		t.Errorf("wrote %q", got)
 	}
 }

@@ -85,15 +85,19 @@ so, and one more quits exec and leaves the command where it is.`,
 			status := newStatusLine(cmd.ErrOrStderr(), a.color)
 			watching, stopWatching := context.WithCancel(cmd.Context())
 			done := make(chan struct{})
+			var told []string
 			go func() {
 				defer close(done)
-				a.watchProvisioning(watching, projectID, sandboxID, statusLineWait(status))
+				told = a.watchProvisioning(watching, projectID, sandboxID, statusLineWait(status))
 			}()
 			exec, err := a.createSandboxExec(cmd.Context(), projectID, sandboxID, body, true)
 			stopWatching()
 			<-done
 			status.clear()
 			if err != nil {
+				if status.tty {
+					a.tellProvisionFailure(cmd.Context(), cmd.ErrOrStderr(), projectID, sandboxID, told)
+				}
 				return err
 			}
 			if err := a.attachSandboxExec(cmd.Context(), projectID, sandboxID, exec.ID, true, tty, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()); err != nil {

@@ -153,8 +153,13 @@ The provisioning watcher of `run`, `attach`, `exec` and the console
 on provisioning, and on a terminal draws `sandboxcreate.ProvisionWait`'s rows
 under its line (`statusLine.setDetail`, as many as the terminal's height
 allows): the items readiness waits for and the last lines of those running.
-A blocking item's failure is printed with its last lines, in lines that
-stay. Off a terminal the line alone is written, as before.
+Each row is cut to the terminal's cells as it is drawn, and a terminal of
+unknown width gets no rows: a row that wraps cannot be erased. A blocking
+item's failure is printed with its last lines, in lines that stay. Readiness
+fails at once while the follow polls, so `exec` and `attach` join the watch
+before clearing the line, and on an error tell each failed blocking item the
+follow had not (`tellProvisionFailure`, reading that item's tail) ahead of
+the error. Off a terminal the line alone is written, as before.
 
 ## Serving the API to a local program
 

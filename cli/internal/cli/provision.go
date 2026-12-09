@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -143,13 +144,13 @@ took, the step it is on, and why it failed.
 
 With -f, then print the items' log, every item's lines merged in time order,
 and follow it until interrupted. --item reads one item's log (repeat it for
-more), --tail says how many lines come before following (0 for every line
-kept), and --run reads only one provisioning run's lines. --item, --tail or
+more), --tail says how many lines come before following (at most 10000, or
+0 for every line kept), and --run reads only one provisioning run's lines. --item, --tail or
 --run without -f prints those lines and stops.
 
 The discobox keeps each item's current log and the one before it. A URL's
-password, and the values of URL parameters named like a credential, are
-replaced with REDACTED, but a credential printed any other way is shown as it
+password or a token given as its user name, and the values of URL parameters
+named like a credential, are replaced with REDACTED, but a credential printed any other way is shown as it
 was: the log is not safe to share. A discobox that is not running cannot serve
 its log; its last reported items are shown instead.`,
 		Example: `  discobox provision mybox
@@ -162,8 +163,8 @@ its log; its last reported items are shown instead.`,
 			if err != nil {
 				return err
 			}
-			if tail < 0 {
-				return errors.New("--tail cannot be negative")
+			if tail < 0 || tail > provisionspec.MaxLogTail {
+				return fmt.Errorf("--tail must be from 0 to %d", provisionspec.MaxLogTail)
 			}
 			flags := cmd.Flags()
 			lines := follow || flags.Changed("item") || flags.Changed("tail") || flags.Changed("run")
@@ -320,9 +321,9 @@ const provisionWaitRedraw = 200 * time.Millisecond
 // followProvisionWait follows a discobox's provisioning log while a command
 // waits on it, drawing the items readiness waits for and the last lines of
 // their log, until ctx ends or readiness is decided. A blocking item that
-// fails is told, with its last lines, in lines that stay. It reports false
-// when the discobox could not serve the log.
-func (a *App) followProvisionWait(ctx context.Context, projectID, sandboxID string, wait provisionWait) bool {
+// fails is told, with its last lines, in lines that stay; told is those
+// items. It reports served false when the discobox could not serve the log.
+func (a *App) followProvisionWait(ctx context.Context, projectID, sandboxID string, wait provisionWait) (told []string, served bool) {
 	view := &sandboxcreate.ProvisionWait{Lines: provisionWaitLines}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -361,15 +362,16 @@ func (a *App) followProvisionWait(ctx context.Context, projectID, sandboxID stri
 	err := a.readProvisionLogs(ctx, projectID, sandboxID, provisionLogQuery{tail: provisionWaitLines, follow: true}, func(status provisionspec.Status) error {
 		mu.Lock()
 		failed := view.Status(status)
-		var told []string
+		var lines []string
 		for _, name := range failed {
-			told = append(told, view.Failure(name)...)
+			lines = append(lines, view.Failure(name)...)
 		}
 		ready := view.Ready()
 		dirty = true
 		mu.Unlock()
-		if len(told) > 0 && wait.print != nil {
-			wait.print("%s", strings.Join(told, "\n"))
+		if len(lines) > 0 && wait.print != nil {
+			wait.print("%s", strings.Join(lines, "\n"))
+			told = append(told, failed...)
 		}
 		if ready {
 			stop()
@@ -385,5 +387,43 @@ func (a *App) followProvisionWait(ctx context.Context, projectID, sandboxID stri
 	stop()
 	<-drawing
 	wait.detail(nil)
-	return err == nil
+	return told, err == nil
 }
+
+// tellProvisionFailure tells on out, after a wait on a discobox ended in an
+// error, each item readiness waited for that failed, with its error and
+// last lines, but those the wait's follow already told: readiness fails at
+// once, and the follow, a poll behind the log, has usually not seen it yet
+// when the wait returns (ADR 26-11-25-752 §7). A discobox that cannot say,
+// or that failed nothing, is told nothing.
+func (a *App) tellProvisionFailure(ctx context.Context, out io.Writer, projectID, sandboxID string, told []string) {
+	ctx, cancel := context.WithTimeout(ctx, provisionFailureWait)
+	defer cancel()
+	var status provisionspec.Status
+	err := a.readProvisionLogs(ctx, projectID, sandboxID, provisionLogQuery{tail: 1}, func(read provisionspec.Status) error {
+		status = read
+		return errStopReading
+	}, func(provisionspec.LogRecord) error { return errStopReading })
+	if err != nil && !errors.Is(err, errStopReading) {
+		return
+	}
+	for _, name := range sandboxcreate.ProvisionItems(status) {
+		feature := status.Features[name]
+		if feature.Async || feature.State != provisionspec.StateFailed || slices.Contains(told, name) {
+			continue
+		}
+		view := &sandboxcreate.ProvisionWait{}
+		view.Status(status)
+		_ = a.readProvisionLogs(ctx, projectID, sandboxID, provisionLogQuery{items: []string{name}, tail: sandboxcreate.ProvisionFailureLines}, func(provisionspec.Status) error {
+			return nil
+		}, func(record provisionspec.LogRecord) error {
+			view.Line(record)
+			return nil
+		})
+		fmt.Fprintln(out, strings.Join(view.Failure(name), "\n"))
+	}
+}
+
+// provisionFailureWait bounds what telling a failure may add to a command
+// that has already failed.
+const provisionFailureWait = 5 * time.Second

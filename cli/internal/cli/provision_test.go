@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -137,8 +138,12 @@ func TestFollowProvisionWaitDrawsAndTellsAFailure(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if !app.followProvisionWait(ctx, "proj_1", "sbx_1", wait) {
+	told, served := app.followProvisionWait(ctx, "proj_1", "sbx_1", wait)
+	if !served {
 		t.Fatal("the follow failed")
+	}
+	if !slices.Equal(told, []string{"node"}) {
+		t.Errorf("told %q, want node", told)
 	}
 	if ctx.Err() != nil {
 		t.Fatal("the follow did not end when readiness failed")
@@ -222,5 +227,62 @@ func TestProvisionListsWhatAStoppedBoxReported(t *testing.T) {
 	refusal = `{"error":"sandbox pool is not assigned"}`
 	if out := runCLI(t, server.URL, "provision", reprovisionSandboxID); !strings.Contains(out, "discobox "+reprovisionSandboxID+": sandbox pool is not assigned; listed") {
 		t.Errorf("the refusal does not name the box:\n%s", out)
+	}
+}
+
+// A wait that ended in an error tells each blocking item that failed with
+// its error and its own last lines, read then, but not one the follow
+// already told.
+func TestTellProvisionFailureReadsTheFailedItemsTail(t *testing.T) {
+	failed := strings.Replace(provisionTestStatus, `"node":{"state":"provisioning","step":"install"`, `"node":{"state":"failed","error":"exit status 1"`, 1)
+	failed = strings.Replace(failed, `"state":"provisioning","ready":false`, `"state":"failed","ready":false`, 1)
+	var (
+		mu      sync.Mutex
+		queries []string
+	)
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		queries = append(queries, r.URL.RawQuery)
+		mu.Unlock()
+		if r.URL.Query().Get("follow") != "" {
+			t.Errorf("followed: %q", r.URL.RawQuery)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "event: status\ndata: %s\n\n", failed)
+		if r.URL.Query().Get("item") == "node" {
+			fmt.Fprint(w, "event: line\ndata: {\"item\":\"node\",\"stream\":\"stderr\",\"text\":\"npm ERR! nope\"}\n\n")
+		}
+	}))
+	defer server.Close()
+	app := &App{serverURL: server.URL, autoStart: autoStartServerFalse}
+
+	var out bytes.Buffer
+	app.tellProvisionFailure(context.Background(), &out, "proj_1", "sbx_1", nil)
+	if got := out.String(); !strings.Contains(got, "node failed to provision: exit status 1") || !strings.Contains(got, "  npm ERR! nope") {
+		t.Errorf("told %q", got)
+	}
+	mu.Lock()
+	if len(queries) != 2 || !strings.Contains(queries[1], "item=node") || !strings.Contains(queries[1], fmt.Sprintf("tail=%d", sandboxcreate.ProvisionFailureLines)) {
+		t.Errorf("queries %q", queries)
+	}
+	mu.Unlock()
+
+	out.Reset()
+	app.tellProvisionFailure(context.Background(), &out, "proj_1", "sbx_1", []string{"node"})
+	if out.Len() != 0 {
+		t.Errorf("told again what the follow told: %q", out.String())
+	}
+}
+
+// A discobox that has not started provisioning, still fetching what it
+// provisions, is not said to provision nothing.
+func TestProvisionTableBeforeProvisioningStarts(t *testing.T) {
+	pending := provisionspec.Status{State: provisionspec.StatePending, Features: map[string]provisionspec.FeatureStatus{}}
+	if got := sandboxcreate.ProvisionTable(pending, time.Now()); !strings.Contains(got, "not started provisioning") {
+		t.Errorf("pending with no items: %q", got)
+	}
+	none := provisionspec.Status{State: provisionspec.StateReady, Ready: true, Features: map[string]provisionspec.FeatureStatus{}}
+	if got := sandboxcreate.ProvisionTable(none, time.Now()); !strings.Contains(got, "provisions nothing") {
+		t.Errorf("ready with no items: %q", got)
 	}
 }

@@ -371,13 +371,26 @@ func (a *App) attachSandboxTerminal(ctx context.Context, projectID, sandboxID, t
 	// after the primary terminal is launched and installed, so a connection in
 	// hand means the terminal is about to draw. Clearing here also keeps the
 	// status line from ever sharing the screen with it.
+	//
+	// The watch is joined before the line is cleared, so nothing it says
+	// lands after the error or in the session; and a blocking item that
+	// failed is told, with its last lines, ahead of the error.
 	status := newStatusLine(stderr, a.color)
 	watching, stopWatching := context.WithCancel(ctx)
-	go a.watchProvisioning(watching, projectID, sandboxID, statusLineWait(status))
+	watched := make(chan struct{})
+	var told []string
+	go func() {
+		defer close(watched)
+		told = a.watchProvisioning(watching, projectID, sandboxID, statusLineWait(status))
+	}()
 	frames, err := a.openReconnectingSandboxExecAttach(ctx, projectID, sandboxID, terminalID, opts)
 	stopWatching()
+	<-watched
 	status.clear()
 	if err != nil {
+		if status.tty {
+			a.tellProvisionFailure(ctx, stderr, projectID, sandboxID, told)
+		}
 		return a.execAttachError(ctx, projectID, sandboxID, terminalID, err)
 	}
 	defer frames.Close()

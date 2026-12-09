@@ -47,11 +47,11 @@ const provisionPollInterval = 500 * time.Millisecond
 // With wait.detail, once the discobox reports provisioning it is not ready
 // from, the wait also follows its provisioning log and draws it under the
 // line (ADR 26-11-25-752 §7); a discobox that cannot serve it keeps the line
-// alone.
-func (a *App) watchProvisioning(ctx context.Context, projectID, sandboxID string, wait provisionWait) {
+// alone. told is the items whose failure the follow told.
+func (a *App) watchProvisioning(ctx context.Context, projectID, sandboxID string, wait provisionWait) (told []string) {
 	report := wait.line
 	if report == nil {
-		return
+		return nil
 	}
 	var following chan struct{}
 	logs := wait.detail != nil
@@ -98,8 +98,9 @@ func (a *App) watchProvisioning(ctx context.Context, projectID, sandboxID string
 				go func() {
 					defer close(following)
 					// One follow per wait: a discobox that cannot serve its
-					// log is not asked again.
-					a.followProvisionWait(ctx, projectID, sandboxID, wait)
+					// log is not asked again. told is read once following
+					// is closed, by the deferred join above.
+					told, _ = a.followProvisionWait(ctx, projectID, sandboxID, wait)
 				}()
 			}
 		}
