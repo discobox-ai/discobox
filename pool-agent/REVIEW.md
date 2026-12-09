@@ -668,6 +668,15 @@ rule set per restart.
   box's start and restart on a live pool of that driver if it waits for less
   (boxd: done for #1238; archil: done for #1819). Why: the fake driver boots
   instantly, so CI cannot show a step that needs a settled system.
+- **A guest whose init is not running (`machine.ErrGuestNotRunning`) is a
+  gap to wait out, never a loss recorded on first sight.** On archil the
+  guest's supervisor runs systemd again within seconds of its ending, which
+  the halt before every stop and some fresh boots cause; `place` waits for
+  the init and places again, and only an init that stays gone past the wait
+  sets `machineRecord.GuestRepairNeeded`. A new path that reaches a guest
+  and records it lost, or refuses a start, on one `ErrGuestNotRunning` must
+  wait the same way. Why: recording it on first sight left healed guests
+  refused until a manual repair (#2276), the same mistake as #1240's bus.
 
 ## A provider's pause is not a sleep
 

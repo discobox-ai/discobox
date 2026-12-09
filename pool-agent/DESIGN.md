@@ -855,7 +855,8 @@ pool-only `autostop-confirm` scope alone (the scope that also signs the thaw's
 does not confirm, is refused with a typed 409 (`sandbox-power-down-refused`)
 and nothing changes; a confirmed idle or exit is stopped, a confirmed sleep or blocked is frozen
 (`PowerDownReason.Freezes`; stopped if the freeze fails), and the answer carries the wake the sandbox's
-confirmation named.
+confirmation named. How it ended is logged either way: the freeze, the stop,
+or a stop that did not land, so a power-down never ends unseen (#2276).
 
 The standing status poll sends a separate batch for sustained transport
 failures. This preserves successful reporting during a server rollback. Three failures spanning 30 seconds
@@ -1323,6 +1324,20 @@ flowchart LR
     again --> boot
 ```
 
+- **A guest whose init is down for a moment is placed again** (#2276). A
+  placement that reaches a guest whose init is not running
+  (`machine.ErrGuestNotRunning`) ran nothing there. On archil the guest's
+  supervisor runs systemd again within seconds of its ending, which the halt
+  before every stop and some fresh boots cause. So `place` waits, up to a
+  minute each time (`guestInitWait`), for a command to run in the guest, and
+  places again, three times at most. Only an init that stays gone, or a
+  system bus refused after apply's own wait for it, is recorded as lost
+  (`machineRecord.GuestRepairNeeded`, logged with its cause), and every
+  later start refuses the sandbox with the repair it needs
+  ([ADR 26-12-07-469](../docs/adr/26-12-07-469-a-running-box-can-have-an-unreachable-agent.md)).
+  A caller gone during the wait records nothing. A start logs what it finds
+  (status, frozen, new root) before it acts, and a start that fails logs
+  why.
 - **One machine per sandbox**, named by its ID in disco-vm's spelling
   (`sbx_1` → `sbx-1`), so a create that was lost is found by name. How it is
   held to the pool is its driver's, by `sandboxruntime.PoolFencing`, the rule

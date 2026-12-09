@@ -1425,6 +1425,13 @@ type agentDriver struct {
 	// has killed the machine, which then reads stopped.
 	killHangs    chan struct{}
 	killHangsOff chan struct{}
+	// applyGaps is how many applies reach a guest whose init is not running
+	// for a moment, as one archil's supervisor is about to run again: each
+	// fails with machine.ErrGuestNotRunning, and runs nothing.
+	applyGaps atomic.Int32
+	// initGone has every command in a guest fail with
+	// machine.ErrGuestNotRunning, as a guest whose init stays gone does.
+	initGone atomic.Bool
 	// startRefused has every start refused, as a provider that will not
 	// resume a paused machine refuses it.
 	startRefused atomic.Bool
@@ -1661,6 +1668,13 @@ type agentMachine struct {
 }
 
 func (m *agentMachine) Exec(ctx context.Context, req machine.ExecRequest) (machine.Process, error) {
+	if m.driver.initGone.Load() {
+		return nil, fmt.Errorf("systemd is not running in the guest: %w", machine.ErrGuestNotRunning)
+	}
+	if (slices.Equal(req.Argv, applyCommand) || slices.Equal(req.Argv, applyInPlaceCommand)) && m.driver.applyGaps.Add(-1) >= 0 {
+		m.driver.record(m.inst.Name, "apply in an init gap")
+		return nil, fmt.Errorf("nsenter: reassociate to namespaces failed: No such process: %w", machine.ErrGuestNotRunning)
+	}
 	if slices.Equal(req.Argv, snapshotCommand) {
 		return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"sh", "-c", m.driver.agents.snapshotScript()}})
 	}
