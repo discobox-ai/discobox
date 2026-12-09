@@ -536,7 +536,17 @@ driver's machine limit), never against anything the machine reports (551 §1):
   (`sandbox.ErrPoolTakeOverStalled`) is returned under
   `ErrPoolConfigApply`, a recorded failure that keeps the machine. The box's
   record moves only on success, so every pass after either runs the units
-  step again until it takes.
+  step again until it takes. A running machine that hands over is asked
+  first, before `gate` closes placement and before anything is placed,
+  whether the old slot of its last handover still drains while its new slot
+  has taken over (`poolruntime.SlotDraining`, the units step's own verdict,
+  `poolunits.DrainingAfterTakeOver`, over the machine's systemctl); if so
+  the pass returns `sandbox.ErrPoolSlotDraining` at once, so the pool stays
+  in service for the whole drain rather than leaving it for the length of a
+  placement on every pass. Every move waits on it, including the rare one
+  the units step would apply mid-drain (agent, units and bootstrap
+  unchanged), for at most the drain's bound. A new slot that has not said it
+  took over is left to the units step, which judges a stall.
   A created or started machine is reported with `sandbox.ReportAgentStarted`
   as a box start before the machine answers, as the pass that settles is a
   later one (26-11-15-294 §1); a machine the pass did not create, as an

@@ -445,6 +445,18 @@
   still draining, a new agent that never took over) reach the server only
   through that failure; a maker that kept the box over them and settled
   clean read a stalled takeover as success.
+- A maker that asks a pool's box about its slots before an apply asks
+  `poolunits` (`DrainingAfterTakeOver`, through `poolruntime.SlotDraining`),
+  never reads unit states and decides itself. Why: which slot serves, which
+  drains and whether a takeover happened are the units step's judgments; a
+  second copy on the server drifts from it (the first draft of #2266's fix
+  hard-coded the slot pairing and its own reading of `systemctl show`).
+- A maker's pass that returns before `begin`, on an error the reconciler
+  requeues without settling (`sandbox.ErrPoolSlotDraining`), saves the
+  runtime state it changed itself (`maker.RecordHost`). Why: `begin`'s write
+  of the row is what saved it before, and nothing else does; lost, every pass
+  of a drain places a fresh sandbox credential and runs the driver's check
+  again (#2266's probe first dropped them).
 - Every failure of a command run in a pool's box with the outbound
   routing's environment is redacted with it (`pooloutbound.Resolved`): the
   apply's, the units step's (`unitsError`) and the builder restart's
