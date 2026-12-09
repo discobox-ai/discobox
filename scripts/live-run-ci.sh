@@ -2,7 +2,7 @@
 # CI's live run of one remote driver (go tool task ci:live-run DRIVER=...),
 # which the daily Live providers workflow runs (ADR 26-12-08-246).
 #
-# Usage: scripts/live-run-ci.sh DRIVER
+# Usage: scripts/live-run-ci.sh DRIVER [sweep]
 #
 # It skips, and exits 0, when the driver's key variable (BOXD_API_KEY,
 # ARCHIL_API_KEY or DAYTONA_API_KEY) is empty, or when this commit's server
@@ -17,6 +17,12 @@
 # among it), the server's log and the build logs. summary.md there is what
 # the workflow puts in the run's summary: the report, or why it skipped.
 # The exit status is live-run.sh's.
+#
+# With sweep, it removes what is left in the scopes a run recorded
+# (evidence/scopes) and exits non-zero if anything could not be listed or
+# removed. The workflow runs it after a job that failed or was cancelled:
+# a run killed past its limit, or cancelled by hand, gets seconds before its
+# processes are killed, too few for live-run.sh's own cleanup.
 set -euo pipefail
 
 driver=${1:-}
@@ -29,6 +35,45 @@ esac
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 out=$root/build/live-run/$driver
+
+# sweep removes what disco-vm still holds in the recorded scopes: machines
+# (committed ones too), caches, and keys issued for the run's pools (named
+# for the pool's scope, as live-run.sh's leftovers reads them).
+sweep() {
+	local file=$out/evidence/scopes region kind scope out_ names caches keys prefixes='' rc=0 n
+	if [ ! -s "$file" ]; then
+		echo "sweep: no scopes recorded, so the run made nothing on $driver"
+		return 0
+	fi
+	[ -n "${!key_var:-}" ] || { echo "sweep: \$$key_var is not set" >&2; return 1; }
+	[ -x ./build/disco-vm ] || { echo "sweep: ./build/disco-vm was not built" >&2; return 1; }
+	region=$(awk '$1 == "region" { print $2 }' "$file")
+	while read -r kind scope; do [ "$kind" = pool ] && prefixes="$prefixes $scope-"; done <"$file"
+	while read -r kind scope; do
+		[ "$kind" = provider ] || [ "$kind" = pool ] || continue
+		dvm() { BOXD_REGION=$region ARCHIL_REGION=$region DAYTONA_REGION=$region ./build/disco-vm --driver "$driver" --pool "$scope" "$@"; }
+		if out_=$(dvm ls -a 2>&1); then
+			names=$(printf '%s\n' "$out_" | awk 'NR > 1 && $2 != "" { print $2 }')
+			for n in $names; do echo "sweep: removing machine $n in $scope"; dvm rm --force "$n" || rc=1; done
+		else
+			echo "sweep: could not list $scope's machines: $out_" >&2; rc=1
+		fi
+		if out_=$(dvm cache ls --json 2>&1); then
+			caches=$(printf '%s' "$out_" | jq -r '.[]?.key // empty')
+			for n in $caches; do echo "sweep: removing cache $n in $scope"; dvm cache rm "$n" || rc=1; done
+		fi
+		if [ -n "$prefixes" ] && out_=$(dvm key ls --json 2>&1); then
+			keys=$(printf '%s' "$out_" | jq -r --arg p "$prefixes" '($p | split(" ") | map(select(. != ""))) as $ps | .[]? | select(.name as $n | any($ps[]; . as $q | $n | startswith($q))) | .id' 2>/dev/null || true)
+			for n in $keys; do echo "sweep: revoking key $n in $scope"; dvm key revoke "$n" || rc=1; done
+		fi
+	done <"$file"
+	return "$rc"
+}
+if [ "${2:-}" = sweep ]; then
+	sweep
+	exit
+fi
+
 rm -rf "$out"
 mkdir -p "$out"
 summary=$out/summary.md
@@ -39,7 +84,9 @@ skip() {
 	exit 0
 }
 [ -n "${!key_var:-}" ] || skip "\$$key_var is not set, so there is no key for this driver"
-if ! go list -deps ./server/cmd/discobox-server | grep -qx "github.com/discobox-ai/vm/pkg/machine/$driver"; then
+# A go list that fails is the job's failure, not a skip.
+deps=$(go list -deps ./server/cmd/discobox-server) || { echo "go list of discobox-server failed" >&2; exit 1; }
+if ! grep -qx "github.com/discobox-ai/vm/pkg/machine/$driver" <<<"$deps"; then
 	skip "this commit's discobox-server does not link the $driver driver"
 fi
 

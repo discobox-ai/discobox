@@ -30,7 +30,8 @@ an issue.
 ### 1. Interval runs are a scheduled workflow
 
 `.github/workflows/live-providers.yml` runs once a day on a schedule, and
-by hand (`workflow_dispatch`), against the head of `main`. It has one job
+by hand (`workflow_dispatch`), against the head of `main`; a run by hand of
+another branch is skipped, so the keys reach only reviewed code. It has one job
 per driver, each one Taskfile target, `ci:live-run DRIVER=<driver>`
 (`scripts/live-run-ci.sh`), as every CI job is one target (ADR 0066 §1).
 The job builds the commit's server, CLI, disco-vm and bundles, starts its
@@ -62,6 +63,11 @@ this replaces 26-11-18-174 §5's comment on a standing issue per driver.
 
 Each driver's job is in a concurrency group of its own, never cancelled in
 progress, so one key runs one live run at a time (26-11-18-174 §6).
+A run cut short anyway, cancelled by hand or past its step's time limit,
+is killed seconds later, before its own cleanup can remove what it made.
+So the procedure records each scope it makes as it makes it, and a last
+step, run only after a failed or cancelled job, removes what is left in
+those scopes (`scripts/live-run-ci.sh DRIVER sweep`).
 
 ## Consequences
 

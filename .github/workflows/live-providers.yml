@@ -18,13 +18,15 @@ on:
         options: [all, boxd, archil, daytona]
         default: all
   # Never on a pull request: a live run only uses code that has landed
-  # through review (ADR 26-11-18-174 §2).
+  # through review (ADR 26-11-18-174 §2). A run by hand of another branch
+  # is skipped (the job's if), so the keys reach main's code alone.
 
 permissions:
   contents: read
 
 jobs:
   live-run:
+    if: github.ref == 'refs/heads/main'
     strategy:
       fail-fast: false
       matrix:
@@ -33,15 +35,19 @@ jobs:
           && fromJSON('["boxd","archil","daytona"]')
           || fromJSON(format('["{0}"]', inputs.driver)) }}
     # One live run per key at a time (ADR 26-11-18-174 §6): each driver has a
-    # group of its own, and a run in progress is never cancelled, since its
-    # cleanup is what removes what it made on the provider. A newer run waits.
+    # group of its own, and a run in progress is never cancelled by a newer
+    # one, which waits. A run cut short anyway (by hand, or past its step's
+    # limit) gets seconds before it is killed, too few for its own cleanup,
+    # so the sweep step removes what it left.
     concurrency:
       group: live-providers-${{ matrix.driver }}
       cancel-in-progress: false
     runs-on: depot-ubuntu-24.04-4
-    # The builds, then the run's own limits: up to 20m for the pool and for
-    # each box, 15m for the harness, and the cleanup after.
-    timeout-minutes: 150
+    # The live run's step has 150m: the builds, cold on a schedule, then the
+    # run's own waits (20m for each of the two pools and each box, up to 5m
+    # for an egress change, 15m for the harness) and its cleanup. The job's
+    # limit leaves the sweep its time after a step that ran out.
+    timeout-minutes: 175
     steps:
       - uses: actions/checkout@v6.0.2
         with:
@@ -54,8 +60,18 @@ jobs:
           ARCHIL_API_KEY: ${{ matrix.driver == 'archil' && secrets.ARCHIL_API_KEY || '' }}
           DAYTONA_API_KEY: ${{ matrix.driver == 'daytona' && secrets.DAYTONA_API_KEY || '' }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        timeout-minutes: 150
         with:
           target: ci:live-run DRIVER=${{ matrix.driver }}
+      - name: Sweep what a cut-short run left
+        if: failure() || cancelled()
+        timeout-minutes: 20
+        env:
+          BOXD_API_KEY: ${{ matrix.driver == 'boxd' && secrets.BOXD_API_KEY || '' }}
+          ARCHIL_API_KEY: ${{ matrix.driver == 'archil' && secrets.ARCHIL_API_KEY || '' }}
+          DAYTONA_API_KEY: ${{ matrix.driver == 'daytona' && secrets.DAYTONA_API_KEY || '' }}
+          DRIVER: ${{ matrix.driver }}
+        run: scripts/live-run-ci.sh "$DRIVER" sweep
       - name: Summary
         if: always()
         env:

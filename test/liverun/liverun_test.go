@@ -150,12 +150,13 @@ case "$1 ${2:-}" in
 	[ ! -e "$STUB/ls-fails-$scope" ] || { echo 'disco-vm: boxd: exchange API key: 401 Unauthorized: invalid API key' >&2; exit 1; }
 	# A region other than the provider's is another endpoint: archil's refuses
 	# the key (live, 2026-11-22), and boxd's lists none of the provider's
-	# machines.
+	# machines. A daytona driver lists only its own region's sandboxes.
 	if [ "$driver" = archil ] && [ "$ARCHIL_REGION" != "$(cat "$STUB/provider-region")" ]; then
 		echo 'disco-vm: archil: list sandboxes: machine: the key was refused: archil: Unauthorized (401)' >&2; exit 1
 	fi
 	echo 'ID  NAME  FROM  OS  STATE  CREATED'
 	if [ "$driver" = boxd ] && [ "$BOXD_REGION" != "$(cat "$STUB/provider-region")" ]; then exit 0; fi
+	if [ "$driver" = daytona ] && [ "$DAYTONA_REGION" != "$(cat "$STUB/provider-region")" ]; then exit 0; fi
 	if [ "$scope" = pool-t1 ] && [ ! -e "$STUB/pool.deleted" ]; then
 		echo "abc sbx-t1 - linux running 1m"
 	fi
@@ -601,7 +602,7 @@ func TestLiveRunRefusesUnknownHarnessCheck(t *testing.T) {
 }
 
 // A daytona run makes its provider on the daytona type in its region, and
-// does not pass a region placement a Daytona listing cannot show.
+// finds its machine there and not in Daytona's other area.
 func TestLiveRunDaytona(t *testing.T) {
 	r := liveRun(t, func(stub string) {
 		write(t, filepath.Join(stub, "args"), "--driver daytona", 0o644)
@@ -617,8 +618,8 @@ func TestLiveRunDaytona(t *testing.T) {
 	if !strings.Contains(string(config), `"region": "us-east"`) || !strings.Contains(string(config), "fixture-daytona-key") {
 		t.Fatalf("provider config %s does not carry the key and region us-east", config)
 	}
-	if !strings.Contains(r.report, "| SKIP | region |") {
-		t.Fatalf("daytona run does not skip the region placement:\n%s", r.report)
+	if !strings.Contains(r.report, "| PASS | region | ") || !strings.Contains(r.report, "is listed in us-east and absent from eu-central") {
+		t.Fatalf("daytona run does not check the region placement against eu-central:\n%s", r.report)
 	}
 	if strings.Contains(r.report, "closed-proxy") || strings.Contains(r.report, "pool-credential") {
 		t.Fatalf("daytona run made a boxd-only check:\n%s", r.report)

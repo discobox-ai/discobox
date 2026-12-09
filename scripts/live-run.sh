@@ -167,10 +167,15 @@ archil)
 daytona)
 	key_var=DAYTONA_API_KEY
 	region=${region:-us-east}
-	# A Daytona project's sandboxes are listed in every region (disco-vm
-	# pkg/machine/daytona/config.go), so a listing names no region and no
-	# other region is read.
-	other_region= ;;
+	# A daytona driver labels each sandbox with its region and sees only its
+	# own region's (disco-vm pkg/machine/daytona/config.go), so the machine
+	# is looked for in the other of Daytona's two areas too: us-east and
+	# eu-central (GET /regions, 2026-12-09). Another region reads no other.
+	case $region in
+	us-east) other_region=eu-central ;;
+	eu-central) other_region=us-east ;;
+	*) other_region= ;;
+	esac ;;
 '') echo "--driver is required: boxd, archil or daytona" >&2; exit 2 ;;
 *) echo "--driver $driver: the live run takes boxd, archil or daytona" >&2; exit 2 ;;
 esac
@@ -233,6 +238,11 @@ revision=$(revision)
 if [ -z "$evidence" ] && [ "$dry" = 1 ]; then evidence=$work/evidence; fi
 evidence=${evidence:-./live-run-$driver-$nonce}
 mkdir -p "$evidence"
+# scopes names the run's region and each disco-vm scope it makes, a line
+# each, as it makes it, so a run killed before its cleanup can still have
+# what is left in them removed (scripts/live-run-ci.sh DRIVER sweep).
+scopes=$evidence/scopes
+printf 'region %s\n' "$region" >"$scopes"
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 # --- recording ---------------------------------------------------------
@@ -770,6 +780,7 @@ on_demand_step() {
 	fi
 	od_pool_id=$(field "$out" '.id // empty')
 	[ -n "$od_pool_id" ] || { fail on-demand-pool "create printed no id: $out $err"; return; }
+	printf 'pool %s\n' "$(scope "$od_pool_id")" >>"$scopes"
 	# What the pool was when the discobox was asked for: up already, the box
 	# would be the warm path's, and this step would not have run its own.
 	if ! dcout out 0 '{"state":"pending","ready":false,"schedulable":false}' -o json admin pool get "$od_pool_id"; then
@@ -907,6 +918,7 @@ fi
 rm -f "$config"
 provider_id=$(field "$out" '.id // empty')
 [ -n "$provider_id" ] || { fail provider "create printed no id: $out $err"; exit 1; }
+printf 'provider %s\n' "$(scope "$provider_id")" >>"$scopes"
 pass provider "created $provider_id"
 
 # A create checks only the config, so whether the server reaches the
@@ -928,6 +940,7 @@ if ! dcout out 0 '{"id":"pool_dryrun"}' -o json admin pool create "$name" --prov
 fi
 pool_id=$(field "$out" '.id // empty')
 [ -n "$pool_id" ] || { fail pool "create printed no id: $out $err"; exit 1; }
+printf 'pool %s\n' "$(scope "$pool_id")" >>"$scopes"
 # The pool's egress level is left open: it holds its plan's snapshot build
 # (every level but the discobox's own, store.ProvisionEgress), and a box
 # started from the base provisions under every level, so a pool narrowed to
@@ -1345,8 +1358,6 @@ dry-id $machine - linux running now" "$machine_scope" ls -a); then
 		fail region "could not list the sandbox scope in $region"
 	elif ! names "$listed" | grep -Fxq "$machine"; then
 		fail region "$machine was not listed in $region"
-	elif [ "$driver" = daytona ]; then
-		skip region "$machine is listed, but a Daytona listing covers every region, so where it was made was not read"
 	elif [ -z "$other_region" ]; then
 		pass region "$machine is listed in $region; no other region is read, since the $driver key reaches its own region alone"
 	elif ! listed=$(region=$other_region dvm 0 'ID NAME FROM OS STATE CREATED' "$machine_scope" ls -a); then
