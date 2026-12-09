@@ -308,6 +308,21 @@ func Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("initialize app: %w", err)
 	}
+	// Runs however this returns from here, not only on cancellation: a
+	// listener error, or a start refused below (no harness to run), tears the
+	// backends down too and lets go of this server's leases, so the others
+	// do not wait out a TTL for a server that is not running. The HTTP server
+	// has stopped accepting by then, so nothing new arrives mid-teardown.
+	defer func() {
+		// Serve can also return on a listener error, with nothing having
+		// marked the stop yet.
+		singleton.markStopping()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := shutdownApp(shutdownCtx); err != nil {
+			log.Printf("shut down services: %v", err)
+		}
+	}()
 	startupLocked = false
 	unlockStartup()
 	// The iroh gate has been answering from authorized_ids alone since the
@@ -341,19 +356,6 @@ func Run(ctx context.Context) error {
 	}
 
 	router.Post("/shutdown", shutdownRoute(stopServing))
-	// Runs however serve returns, not only on cancellation, so a listener error
-	// tears the backends down too. The HTTP server has already stopped
-	// accepting by then, so nothing new arrives mid-teardown.
-	defer func() {
-		// Serve can also return on a listener error, with nothing having
-		// marked the stop yet.
-		singleton.markStopping()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		if err := shutdownApp(shutdownCtx); err != nil {
-			log.Printf("shut down services: %v", err)
-		}
-	}()
 
 	handler := otelhttp.NewHandler(router, "discobox-server")
 	// From here the endpoints serve the API instead of a startup status. The
