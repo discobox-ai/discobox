@@ -59,7 +59,8 @@ snapshotted run command names it.
 A built-in's label declares `runCommand: ["discobox-harness-run", "<id>"]` and
 `relaunchCommand: ["discobox-harness-run", "<id>", "--resume"]`. The server
 snapshots them onto the harness config as it snapshots any declared override,
-and the terminal types them as it always has, the prompt after them.
+and the terminal types them with the prompt supplied separately by the file
+contract in ADR 26-12-01-209.
 
 The platform's core feature owns `/usr/local/bin/discobox-harness-run`. It was
 a shim that ran nothing; it becomes a dispatcher. Given an id whose
@@ -86,7 +87,9 @@ bundle installed. It reads each agent once, however many files name it.
 A third-party bundle may keep installing its launcher at
 `/usr/local/bin/discobox-harness-run` and its agent at `agent.conf`, and its
 label may keep declaring no run command: the convention of ADR 0086 §3 still
-holds for it. Core preserves that launcher on an in-place upgrade. Such a
+holds for it. Core preserves that launcher on an in-place upgrade. Launchers that only
+accept positional prompts need to adopt ADR 26-12-01-209 to receive prompts
+from the updated terminal. Such a
 bundle takes the dispatcher's path, so it cannot share a
 box with a built-in that relies on the dispatcher. It can adopt the same shape
 whenever it likes; nothing here requires it to.

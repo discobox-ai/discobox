@@ -402,7 +402,7 @@ when its declaration, its assets, the runtime or the generator changes.
   the platform's layer provides. A bundle carrying a whiteout is refused: its
   layers add feature directories side by side and delete nothing.
 - **The harness command is a convention.** The runtime types the harness's
-  run command, then `[--resume] '<prompt>'`. A built-in's label names it,
+  run command followed by an optional `--resume` (ADR 26-12-01-209). A built-in's label names it,
   `discobox-harness-run <id>` (and `... <id> --resume` to relaunch), and the
   platform's core feature owns `/usr/local/bin/discobox-harness-run`
   (`harness.RunCommand`) as the dispatcher: given an installed harness's id
@@ -426,31 +426,15 @@ when its declaration, its assets, the runtime or the generator changes.
   bypass it. Harness bundles keep their existing launcher contract. See
   [the sandbox launch gate](../sandbox-agent/DESIGN.md#primary-source-launch-gate),
   ADR 26-11-05-719 and ADR 26-12-01-895.
-- **A wrapper joins its prompt words back into one prompt.** The command is
-  *typed* (ADR 0027), so the login shell splits it before the wrapper runs:
-  `discobox run . fix the failing tests` reaches `discobox-harness-run` as four
-  arguments, not one. A prompt given as one argument — `discobox run . 'fix the
-  failing tests'`, and everything the console creates — arrives as one, which
-  the same joining leaves alone. Every wrapper joins everything after the flags with
-  single spaces and hands its agent that single string — an agent CLI takes its
-  prompt as one positional, so a wrapper that forwards `"$@"` unchanged asks it
-  to "fix". The prompt is text, never an option: each wrapper hands it where
-  its agent cannot parse it as a flag. A wrapper can pass it after `--`, join
-  it to a flag, or write a private file for a launch plugin as
-  [OpenCode does](opencode/DESIGN.md#launch-prompt). A dash at the start stays
-  part of the prompt. This is the wrapper's half of the convention
-  and part of what a third-party harness bundle signs up for; the runtime types the words as the
-  user's shell split them and does not rejoin them, because what is on screen
-  is an editable command line the user may extend. Each built-in's generated
-  launcher is tested by installing its staged feature and running it under a
-  POSIX shell with a stubbed agent (`internal/harnesstest`).
-- **The prompt trails every launch**, relaunch included (ADR 0086 §4). A
-  wrapper resuming a session ignores it — every included launcher replaces it
-  with its declared resume arguments when the adapter finds a resumable
-  session. When there is none, the launcher passes the prompt to a fresh
-  session (see each harness's resume criteria) — but because the command is *typed* (ADR 0027),
-  a sandbox whose first launch failed still shows what it was asked to do, as
-  an editable command line.
+- **The agent supplies the prompt in a file.** The wrapper reads it with
+  `discobox-harness-prompt --message`, which returns the prompt or a pointer
+  to its file when it exceeds the argument limit (ADR 26-12-01-209 §3).
+  The launcher ignores other command-line words. It passes prompt text after
+  `--`, as an option value, or through a launch plugin as
+  [OpenCode does](opencode/DESIGN.md#launch-prompt). A resume with a session
+  uses the declared resume arguments. When there is no session, the same
+  file supplies the prompt for a fresh launch. Each built-in's generated
+  launcher is tested with a staged feature and a stubbed agent.
 - The resolved manifest is snapshotted onto the harness config at registration
   and re-snapshotted later — by `SeedBuiltIns` whenever a built-in's bundle
   reference, its digest or the manifest composed from it on the platform's

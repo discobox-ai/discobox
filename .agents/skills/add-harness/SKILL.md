@@ -103,6 +103,10 @@ the techniques.
 | Does a provider read anything out of the token itself? | whether a sentinel can stand in for it | a sentinel copies a token's shape, not its contents: pi's ChatGPT provider reads the account from the access token's JWT claims and fails locally on a sentinel, so the export leaves that login out and says why |
 | Is a "refresh" a standard OAuth refresh, or an exchange? | `oauth` vs a sentinel the CLI exchanges itself | pi's Copilot login keeps a GitHub token as `refresh` and swaps it at `copilot_internal/v2/token` for a 30-minute Copilot token. The control plane cannot; read where the exchange sends the token (a header the proxy can swap, or a body it cannot) through a TLS-terminating proxy, and take the in-sandbox exchange to the user |
 
+The shared launcher uses `discobox-harness-prompt --message` to read the
+agent’s `DISCOBOX_PROMPT_FILE` (ADR 26-12-01-209). Only the optional
+`--resume` flag comes from the typed command.
+
 ## 2. Decide
 
 Write these down before writing scripts; most become ADR sections.

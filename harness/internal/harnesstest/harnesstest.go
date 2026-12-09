@@ -222,6 +222,11 @@ func (s *Staged) Install(t testing.TB, paths map[string]string) *Box {
 	// directories and files a launcher makes; a mount it attempts fails, and
 	// the launcher falls back the way it would in a box without the grant.
 	b.Stub(t, "sudo", "#!/bin/sh\n[ \"$1\" = -n ] && shift\nexec \"$@\"\n")
+	promptHelper, err := os.ReadFile(filepath.Join(filepath.Dir(Tree(t)), "sandbox-agent", "features", "core", "harness-prompt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Stub(t, "discobox-harness-prompt", string(promptHelper))
 	b.env = []string{"HOME=" + b.Home, "PATH=" + b.Bin + string(os.PathListSeparator) + os.Getenv("PATH")}
 	return b
 }
@@ -267,6 +272,22 @@ func (b *Box) Command(t testing.TB, path string, args ...string) *exec.Cmd {
 	if err != nil {
 		t.Skipf("no POSIX shell: %v", err)
 	}
+	var promptFile string
+	if path == b.Launcher && len(args) > 0 {
+		promptWords := args
+		if args[0] == harness.ResumeFlag {
+			promptWords = args[1:]
+		}
+		if len(promptWords) > 0 {
+			promptFile = filepath.Join(t.TempDir(), "prompt")
+			if err := os.WriteFile(promptFile, []byte(strings.Join(promptWords, " ")), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			// A different word on the command line proves the launcher reads
+			// the file and ignores anything after its optional resume flag.
+			args = append(slices.Clone(args[:len(args)-len(promptWords)]), "ignored command-line word")
+		}
+	}
 	cmd := exec.CommandContext(t.Context(), shell, append([]string{b.Path(path)}, args...)...) //nolint:gosec // An installed script under test.
 	var env []string
 	for _, kv := range os.Environ() {
@@ -279,6 +300,9 @@ func (b *Box) Command(t testing.TB, path string, args ...string) *exec.Cmd {
 		env = append(env, kv)
 	}
 	cmd.Env = append(env, b.env...)
+	if promptFile != "" {
+		cmd.Env = append(cmd.Env, "DISCOBOX_PROMPT_FILE="+promptFile)
+	}
 	cmd.Dir = b.Home
 	cmd.Stderr = os.Stderr
 	return cmd
@@ -311,8 +335,8 @@ func RunLauncher(t *testing.T, agent string, paths map[string]string, args []str
 }
 
 // ArgvStub prints one argument per line, which is unambiguous for the
-// prompts a launcher test asks about: what it proves is that words the shell
-// split arrive as one argument.
+// prompts a launcher test asks about: what it proves is that prompt-file text
+// arrives as one argument.
 const ArgvStub = "#!/bin/sh\nfor arg in \"$@\"; do printf '%s\\n' \"$arg\"; done\n"
 
 // Argv launches the box with args and returns the lines the agent stub

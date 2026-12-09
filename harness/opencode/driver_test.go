@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -98,8 +99,7 @@ fi
 printf 'config=%s\ncli=%s' "${OPENCODE_CONFIG_CONTENT-}" "${OPENCODE_CLI_CONFIG_CONTENT-}"`
 
 // TestLaunchHandsThePromptToTheLaunchPlugin covers the wrapper's half of the
-// harness-run convention (ADR 0086 §3): the words the shell split are one
-// prompt, which goes to the launch plugin in a file of the launch's own rather
+// harness-run convention (ADR 0086 §3): the prompt file’s message goes to the launch plugin in a file of the launch's own rather
 // than to --prompt, whose TUI submits it before the project's model is known.
 // Every launch is --standalone (ADR 26-10-15-848 §2).
 func TestLaunchHandsThePromptToTheLaunchPlugin(t *testing.T) {
@@ -112,7 +112,7 @@ func TestLaunchHandsThePromptToTheLaunchPlugin(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"split words are one prompt", []string{"fix", "the", "failing", "tests"}, prompted("fix the failing tests")},
+		{"spacing is preserved", []string{"  two  spaces "}, prompted("  two  spaces ")},
 		{"an already quoted prompt is unchanged", []string{"fix the failing tests"}, prompted("fix the failing tests")},
 		{"a dash-led prompt is still the prompt", []string{"-x", "fix", "it"}, prompted("-x fix it")},
 		{"no prompt passes none and no plugin", nil, "arg=--standalone\narg=--auto\nconfig=\ncli="},
@@ -131,6 +131,13 @@ func TestLaunchHandsThePromptToTheLaunchPlugin(t *testing.T) {
 			}
 		})
 	}
+	large := strings.Repeat("x", 100001)
+	gotLarge := runWrapper(t, "", launchStub, map[string]string{"TMPDIR": t.TempDir()}, large)
+	if !strings.Contains(gotLarge, "prompt=Your task is in the file ") ||
+		!strings.Contains(gotLarge, "("+strconv.Itoa(len(large))+" bytes)") || strings.Contains(gotLarge, large) {
+		t.Fatalf("long prompt reached OpenCode as %.400q, want a pointer to its file", gotLarge)
+	}
+
 	// The launcher decides from its own arguments, not from a launch directory
 	// it inherited: a resume started inside a prompted launch's opencode hands
 	// no prompt on, and names no plugin of its own. (The config layers it

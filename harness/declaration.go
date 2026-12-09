@@ -81,8 +81,8 @@ type OSPackages struct {
 }
 
 // Launch is how the harness's launcher, <id>-run, which
-// `discobox-harness-run <id> [--resume] <prompt words>` runs, turns those
-// words into the CLI's argv.
+// `discobox-harness-run <id> [--resume]` invokes, delivers a prompt file
+// or resumes an existing session.
 type Launch struct {
 	None string `json:"none,omitempty"`
 	// Args are always passed, before the prompt or resume arguments.

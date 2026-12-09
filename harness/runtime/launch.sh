@@ -166,9 +166,8 @@ $1
 EOF
 }
 
-# discobox_harness_run [options] -- WORDS... runs the CLI with the
-# harness-run convention's words (ADR 0086 §3): `--resume [prompt...]` on a
-# relaunch, otherwise the prompt.
+# discobox_harness_run [options] -- [--resume] runs the CLI. The agent
+# supplies its prompt through DISCOBOX_PROMPT_FILE (ADR 26-12-01-209).
 #
 #   --name NAME              the harness's name, for messages
 #   --executable COMMAND     the CLI
@@ -215,19 +214,12 @@ discobox_harness_run() {
 		esac
 	done
 
-	# The prompt trails a resume too (ADR 0086 §4), so a user whose first
-	# launch failed can still see what the sandbox was asked to do. The
-	# resumed session already contains it, so the resume arguments replace it
-	# rather than sending it a second time. For a CLI whose resume fails when
-	# there is nothing to resume, a relaunch with no session (one re-attached
-	# before its harness was sent anything) starts fresh with the prompt,
-	# which then never reached the CLI.
-	# A check that cannot answer (the runtime failed to load) is said, and the
-	# launch starts fresh as it does with none: resuming with nothing to resume
-	# leaves the user at the login shell.
+	# Resume only a session that already holds its prompt. Otherwise the
+	# fresh launch still has the file the terminal supplied.
+	launch=${1-}
+	set --
 	resumed=''
-	if [ "${1-}" = "--resume" ]; then
-		shift
+	if [ "$launch" = "--resume" ]; then
 		session=yes
 		if [ -n "$resume_check" ] && ! session=$("$resume_check" session); then
 			printf '%s\n' "discobox: could not tell whether $name has a session to resume; starting a new one" >&2
@@ -241,16 +233,11 @@ discobox_harness_run() {
 			resumed=1
 		fi
 	fi
-	if [ -z "$resumed" ] && [ "$#" -gt 0 ]; then
-		# A prompt is one prompt, however many words the shell split it
-		# into: the command is typed, so `discobox run . fix the failing
-		# tests` arrives here as four arguments, and a CLI reading one
-		# positional would otherwise be asked to "fix".
-		prompt=$1
-		shift
-		for word in "$@"; do
-			prompt="$prompt $word"
-		done
+	prompt=''
+	if [ -z "$resumed" ] && [ -n "${DISCOBOX_PROMPT_FILE-}" ]; then
+		prompt=$(discobox-harness-prompt --message) || return 1
+	fi
+	if [ -n "$prompt" ]; then
 		if [ "$leading_at" = space ]; then
 			case $prompt in
 			@*) prompt=" $prompt" ;;

@@ -42,7 +42,7 @@ steps:
   # Upgrade core's dispatcher while preserving launchers owned by bundles.
   - name: harness-run
     run: install-harness-run.sh
-    inputs: [harness-run, legacy-core-harness-run]
+    inputs: [harness-run, legacy-core-harness-run, prompt-file-core-harness-run]
   # How a harness's wrapper reads the box's prompt from the file the agent
   # writes, and the one limit on handing it to the CLI as an argument
   # (ADR 26-12-01-209 §3).

@@ -3,6 +3,7 @@ package harness_test
 import (
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/discobox-ai/discobox/harness"
@@ -61,5 +62,31 @@ func TestStagingIsDeterministic(t *testing.T) {
 				t.Errorf("%s: %s differs between two stagings", dir, name)
 			}
 		}
+	}
+}
+
+func TestBuiltInLaunchersDeliverPromptFiles(t *testing.T) {
+	harnesstest.RequireNode(t)
+	for _, dir := range harness.BuiltinDirectories() {
+		t.Run(dir, func(t *testing.T) {
+			staged := harnesstest.Stage(t, dir)
+			decl := staged.Declaration()
+			if !decl.Coding() || dir == "opencode" {
+				// OpenCode checks its plugin handoff in driver_test.go.
+				return
+			}
+			box := staged.Install(t, nil)
+			box.Stub(t, decl.Install.Executable, harnesstest.ArgvStub)
+			const short = "  two  spaces "
+			if got := strings.Join(box.Argv(t, short), "\n"); !strings.Contains(got, short) {
+				t.Fatalf("prompt spacing lost in %q", got)
+			}
+			long := strings.Repeat("x", 100001)
+			got := strings.Join(box.Argv(t, long), "\n")
+			if !strings.Contains(got, "Your task is in the file ") ||
+				!strings.Contains(got, "(100001 bytes)") || strings.Contains(got, long) {
+				t.Fatalf("long prompt delivered as %.400q, want a pointer to its file", got)
+			}
+		})
 	}
 }

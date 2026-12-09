@@ -488,6 +488,7 @@ func TestInstallHarnessRunPreservesBundleLaunchers(t *testing.T) {
 		want   string
 	}{
 		{"fresh box", "", "dispatcher"},
+		{"prompt-file core default", readFile(t, script(t, "core/prompt-file-core-harness-run")), "dispatcher"},
 		{"old core default", readFile(t, script(t, "core/legacy-core-harness-run")), "dispatcher"},
 		{"old core dispatcher", "#!/bin/sh\n# Discobox core harness dispatcher.\necho old\n", "dispatcher"},
 		{"legacy built-in", "#!/bin/sh\nprintf 'legacy %s\\n' \"$@\"\n", "legacy --resume\n"},
