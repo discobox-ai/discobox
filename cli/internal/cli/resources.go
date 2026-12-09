@@ -92,7 +92,7 @@ Without POOL the project's default pool is used.`,
 			// Every discobox in the project, filtered to this pool: the pool's
 			// own report names them, but their consumption is recorded on their
 			// own rows.
-			listRes, err := client.ListSandboxes(cmd.Context(), apiclientgen.ListSandboxesParams{ProjectId: projectID})
+			listRes, err := client.ListSandboxes(cmd.Context(), apiclientgen.ListSandboxesParams{ProjectId: projectID, View: apiclientgen.NewOptListSandboxesView(apiclientgen.ListSandboxesViewSummary)})
 			if err != nil {
 				return err
 			}

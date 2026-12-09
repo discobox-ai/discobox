@@ -25,6 +25,11 @@ type sandboxFilter struct {
 	source string
 	// tags are selectors a discobox's recorded tags must all match (ADR 0136).
 	tags []string
+	// view is how much of each discobox's agent report the server serves:
+	// unset is the server's default, the full report, which `discobox ls`
+	// prints. A caller that reads only row fields — a picker, a name lookup —
+	// asks for the summary (ADR 26-12-07-683 §2).
+	view apiclientgen.ListSandboxesView
 }
 
 // newListCommand lists every discobox in the project, on every server, from
@@ -183,6 +188,9 @@ func (a *App) listProjectSandboxes(ctx context.Context, client *apiclientgen.Cli
 		return nil, err
 	}
 	params := apiclientgen.ListSandboxesParams{ProjectId: projectID, Tag: filter.tags, Parent: apiclientgen.NewOptString(filter.parent)}
+	if filter.view != "" {
+		params.View = apiclientgen.NewOptListSandboxesView(filter.view)
+	}
 	bodyRes, err := client.ListSandboxes(ctx, params)
 	if err != nil {
 		return nil, err

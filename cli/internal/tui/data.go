@@ -415,6 +415,13 @@ type Sandbox struct {
 	// dismissing it holds only until the box captures a different change.
 	HarnessConfigCandidate string
 
+	// Summary is a row a summary listing served without the box's agent
+	// report: it carries the program's state and kind, Git, a final
+	// provisioning failure and the candidate, but no title, ports, program
+	// text or provisioning text, which a read of the box (DataSource.Detail)
+	// supplies (ADR 26-12-07-683 §2). Any other row is all there is to read.
+	Summary bool
+
 	// Repaired is the last automatic repair of this box, once it is over. It is
 	// carried because a repair that works clears the failure it answered, and
 	// this is then the only thing saying the box was rebuilt.
@@ -1237,6 +1244,22 @@ type Addresses struct {
 // sandbox resolves it to the current primary session — and relaunches one that
 // has stopped — so the workspace never has to know its concrete id.
 const ExecPrimary = "primary"
+
+// mergeDetail takes onto s what only the box's whole agent report carries,
+// from detail, a read of the same box. The rest of the row stays the
+// listing's: what the window has stamped on it (a pending harness change,
+// an archive in progress) is not the read's to undo.
+func (s *Sandbox) mergeDetail(detail Sandbox) {
+	s.Agent = detail.Agent
+	s.AgentObservedAt = detail.AgentObservedAt
+	// The warning a running box's row draws defers to its provisioning and
+	// names its primary terminal, both of which only the report says.
+	s.Message = detail.Message
+	s.Ports = detail.Ports
+	s.Provisioning, s.ProvisionFailed = detail.Provisioning, detail.ProvisionFailed
+	s.Git, s.Diff = detail.Git, detail.Diff
+	s.Summary = false
+}
 
 // ListFocus names the one box List reads afresh: the box the window is
 // looking at, on the server Sandbox.Server names.
@@ -2216,6 +2239,11 @@ type DataSource interface {
 	// title, its diff stat, its ports — is current for the box on screen
 	// (ADR 26-12-03-793 §2). The zero focus reads none.
 	List(ctx context.Context, focus ListFocus) (Listing, error)
+	// Detail reads one box with its whole agent report, for a row the
+	// listing served as a summary: false when its server has it no longer.
+	// It is read when the focus moves onto such a row (readFocusDetail), so a
+	// row nobody looks at is never read.
+	Detail(ctx context.Context, box ListFocus) (Sandbox, bool, error)
 
 	// ListingChanged is told, without content, each time the listing has
 	// moved since it was last read: a box's event arrived on a server's

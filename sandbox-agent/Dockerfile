@@ -230,6 +230,7 @@ WORKDIR /src
 
 COPY go.mod go.sum ./
 COPY pkg/agentcreds ./pkg/agentcreds
+COPY pkg/agentsummary ./pkg/agentsummary
 COPY api ./api
 COPY pkg/auditid ./pkg/auditid
 COPY pkg/copyarchive ./pkg/copyarchive

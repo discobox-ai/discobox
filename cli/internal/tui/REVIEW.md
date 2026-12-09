@@ -292,6 +292,23 @@
 
 ## The list
 
+- **A row a summary listing served has no ports, program text or
+  provisioning text** (`Sandbox.Summary`, ADR 26-12-07-683). Code that reads
+  `Ports`, `Agent.Msg`/`Title` or `Provisioning` of a box that need not be
+  the focus — a marked row, a dialog's target — reads it empty and falls
+  back silently. Read the box's detail first (`DataSource.Detail`), or say
+  why the fallback is right. The name, given name and activity are the
+  server's own fields and are on every row.
+
+- **A row's key and the window's key differ in a one-server window.** The
+  list indexes rows by their own `Server`, which is `""` there
+  (`sandboxList.index`, `setDetail`), while `boxByRef` and `m.boxRef` name it
+  by the primary (`Session.serverName`). Look a row up through `m.boxRef`; a
+  raw `boxRef{s.Server, s.ID}` handed to `boxByRef` misses and returns a
+  blank box, silently. The focus's detail read did that, and its tests passed
+  only because the fake session named no primary: give a test's session a
+  `PrimaryServer`.
+
 - **A change to the list's rows reads the cursor's box before it changes
   anything** (`sandboxList.keepingCursor`). The cursor is a row number, kept
   on its box by finding the box again after the change; a change made in

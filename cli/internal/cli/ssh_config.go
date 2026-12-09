@@ -274,7 +274,7 @@ func (a *App) buildManagedSSHConfig(ctx context.Context, req managedSSHConfigReq
 	if err != nil {
 		return nil, err
 	}
-	sandboxesRes, err := req.client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: req.projectID})
+	sandboxesRes, err := req.client.ListSandboxes(ctx, apiclientgen.ListSandboxesParams{ProjectId: req.projectID, View: apiclientgen.NewOptListSandboxesView(apiclientgen.ListSandboxesViewSummary)})
 	if err != nil {
 		return nil, err
 	}

@@ -73,6 +73,11 @@ type fakeSource struct {
 	// what ListingChanged hands the window: nil unless a test tells it.
 	focuses []ListFocus
 	changed chan struct{}
+	// detailed is what Detail reads for a box in place of its listed row,
+	// details counts the reads, and detailErr is what they fail with.
+	detailed  map[string]Sandbox
+	details   map[string]int
+	detailErr error
 
 	createdVariants       []NewHarnessVariant
 	variantErr            error
@@ -553,6 +558,36 @@ func (f *fakeSource) List(_ context.Context, focus ListFocus) (Listing, error) {
 }
 
 func (f *fakeSource) ListingChanged() <-chan struct{} { return f.changed }
+
+// Detail is the listed box, read whole; details counts each read by ID.
+func (f *fakeSource) Detail(_ context.Context, box ListFocus) (Sandbox, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.details == nil {
+		f.details = map[string]int{}
+	}
+	f.details[box.ID]++
+	if f.detailErr != nil {
+		return Sandbox{}, false, f.detailErr
+	}
+	for _, s := range f.sandboxes {
+		if s.ID == box.ID {
+			if detail, ok := f.detailed[box.ID]; ok {
+				s = detail
+			}
+			s.Summary = false
+			return s, true, nil
+		}
+	}
+	return Sandbox{}, false, nil
+}
+
+// detailReads is how many times each box's detail has been read.
+func (f *fakeSource) detailReads() map[string]int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return maps.Clone(f.details)
+}
 
 // listFocuses is the focus of every List so far.
 func (f *fakeSource) listFocuses() []ListFocus {

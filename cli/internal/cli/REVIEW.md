@@ -73,8 +73,10 @@
   escaped while another of the same text was not.
 
 - **A read of the agent's git status that fails to decode is silent.**
-  `agentGitSourceStatus` treats it as no report and draws `-`, without the
-  newer-server explanation. So a field or enum value the agent adds blanks
-  every older CLI's git columns; see sandbox-agent/REVIEW.md ("Add a field or
-  enum value to the git status only with its cost named"). Making this read
-  tolerant is what lifts that cost.
+  CLIs before the summary listing decoded it with the strict generated type
+  and drew `-` on a failure, without the newer-server explanation, so a field
+  or enum value the agent adds blanks those CLIs' git columns; see
+  sandbox-agent/REVIEW.md ("Add a field or enum value to the git status only
+  with its cost named"). This client reads it through
+  `pkg/agentsummary` (`sandboxGitStatus`), whose local struct tolerates a new
+  field; keep it that way, and never swap the generated type back in.

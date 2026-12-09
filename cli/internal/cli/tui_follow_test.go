@@ -27,6 +27,14 @@ type followServer struct {
 	dropFirst bool
 	// cursors is the Last-Event-ID of each connection, in order.
 	cursors []string
+	// summary serves a summary listing when one is asked for, as a server
+	// that has the view does; without it the view is ignored, as an older
+	// server ignores it, and every row carries its agent report.
+	summary bool
+	// failReads answers every read of one box with an error.
+	failReads bool
+	// views is the view each whole listing asked for, in order.
+	views []string
 
 	mu       sync.Mutex
 	names    map[string]string
@@ -48,12 +56,18 @@ func newFollowServer(t *testing.T, stream bool, ids ...string) (*followServer, *
 	return f, server
 }
 
-// sandboxJSON is one running box, offering a harness change.
-func (f *followServer) sandboxJSON(id string) string {
+// sandboxJSON is one running box, offering a harness change. A full row
+// carries its agent report and when it was observed; a summary row carries
+// the candidate in its agent summary instead, and no observation time.
+func (f *followServer) sandboxJSON(id string, summary bool) string {
+	agent := `"agentStatus":{"harnessConfigCandidate":"cand"},"agentStatusObservedAt":"2026-01-01T00:00:00Z"`
+	if summary {
+		agent = `"agentSummary":{"harnessConfigCandidate":"cand"}`
+	}
 	return fmt.Sprintf(`{"id":%q,"projectId":"project-1","createdByUserId":"user-1","name":%[2]q,"displayName":%[2]q,`+
 		`"config":{"name":%[1]q,"image":""},"runtime":{"state":"ready","runtimeState":"running","displayState":"running",`+
-		`"desiredState":"present","generation":1,"observedGeneration":1,"agentStatus":{"harnessConfigCandidate":"cand"}},`+
-		`"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`, id, f.names[id])
+		`"desiredState":"present","generation":1,"observedGeneration":1,%[3]s},`+
+		`"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`, id, f.names[id], agent)
 }
 
 func (f *followServer) serve(w http.ResponseWriter, r *http.Request) {
@@ -107,9 +121,11 @@ func (f *followServer) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.lists++
+		view := r.URL.Query().Get("view")
+		f.views = append(f.views, view)
 		rows := make([]string, 0, len(f.order))
 		for _, id := range f.order {
-			rows = append(rows, f.sandboxJSON(id))
+			rows = append(rows, f.sandboxJSON(id, f.summary && view == "summary"))
 		}
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"sandboxes":[%s]}`, strings.Join(rows, ","))
@@ -118,6 +134,12 @@ func (f *followServer) serve(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.reads[id]++
+		if f.failReads {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(http.StatusInternalServerError)
+			fmt.Fprint(w, `{"detail":"unavailable","status":500,"title":"Internal Server Error"}`)
+			return
+		}
 		if _, ok := f.names[id]; !ok {
 			// As the server answers it.
 			w.Header().Set("Content-Type", "application/problem+json")
@@ -126,7 +148,7 @@ func (f *followServer) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, f.sandboxJSON(id))
+		fmt.Fprint(w, f.sandboxJSON(id, false))
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
@@ -273,6 +295,8 @@ func TestConsoleListsEveryBeatWithoutAStream(t *testing.T) {
 		list(t, ds, "sbx_a")
 	}
 	lists, reads, _ := server.counts()
+	// The server ignores the summary view, as one older than it does, so
+	// the focus's row already carries its detail and is not read again.
 	if lists != 3 || len(reads) != 0 {
 		t.Fatalf("lists=%d reads=%v, want a whole listing every beat", lists, reads)
 	}
@@ -407,5 +431,73 @@ func TestFollowAResetAndATouch(t *testing.T) {
 	f.touch("sbx_a")
 	if whole, ids := f.read(time.Now(), ""); whole || !slices.Equal(ids, []string{"sbx_a"}) {
 		t.Fatalf("read after a touch = %v %v, want sbx_a", whole, ids)
+	}
+}
+
+// A server with the summary view is listed with it, and the box in focus is
+// read in detail beside it, once a beat, whatever the listing's size: its
+// row has what only the report holds, and the rows nobody has focused keep
+// what the summary carries (ADR 26-12-07-683 §2).
+func TestConsoleReadsTheFocusBesideASummaryListing(t *testing.T) {
+	server, httpServer := newFollowServer(t, false, "sbx_a", "sbx_b", "sbx_c")
+	server.summary = true
+	ds := followDataSource(t, httpServer.URL)
+	var rows map[string]tui.Sandbox
+	for range 3 {
+		rows = list(t, ds, "sbx_a")
+	}
+	lists, reads, _ := server.counts()
+	if lists != 3 || reads["sbx_a"] != 3 || len(reads) != 1 {
+		t.Fatalf("lists=%d reads=%v, want a listing and a read of the focus every beat", lists, reads)
+	}
+	server.mu.Lock()
+	views := slices.Clone(server.views)
+	server.mu.Unlock()
+	if slices.ContainsFunc(views, func(v string) bool { return v != "summary" }) {
+		t.Fatalf("views = %v, want every listing a summary one", views)
+	}
+	if rows["sbx_a"].Summary || rows["sbx_a"].AgentObservedAt.IsZero() {
+		t.Fatalf("focus row = %+v, want its detail", rows["sbx_a"])
+	}
+	if !rows["sbx_b"].Summary || !rows["sbx_b"].AgentObservedAt.IsZero() || rows["sbx_b"].HarnessConfigCandidate != "cand" {
+		t.Fatalf("unfocused row = %+v, want the summary's candidate and no observation", rows["sbx_b"])
+	}
+
+	// No focus, no read.
+	list(t, ds, "")
+	if _, reads, _ = server.counts(); reads["sbx_a"] != 3 || len(reads) != 1 {
+		t.Fatalf("reads = %v, want no read without a focus", reads)
+	}
+}
+
+// A focus whose read fails keeps its summary row: the listing is still the
+// listing, and the next beat asks again.
+func TestConsoleKeepsTheSummaryRowWhenTheFocusReadFails(t *testing.T) {
+	server, httpServer := newFollowServer(t, false, "sbx_a", "sbx_b")
+	server.summary, server.failReads = true, true
+	ds := followDataSource(t, httpServer.URL)
+	rows := list(t, ds, "sbx_a")
+	if len(rows) != 2 || rows["sbx_a"].HarnessConfigCandidate != "cand" {
+		t.Fatalf("rows = %v, want both rows, the focus's from its summary", rows)
+	}
+	list(t, ds, "sbx_a")
+	if _, reads, _ := server.counts(); reads["sbx_a"] != 2 {
+		t.Fatalf("reads = %v, want the focus asked again", reads)
+	}
+}
+
+// A followed server's whole listing is a summary one too, and the focus is
+// read beside it once: no read fans out across the rows it seeds.
+func TestConsoleSeedsAFollowedListingWithTheFocusAlone(t *testing.T) {
+	server, httpServer := newFollowServer(t, true, "sbx_a", "sbx_b", "sbx_c")
+	server.summary = true
+	ds := followDataSource(t, httpServer.URL)
+	rows := list(t, ds, "sbx_b")
+	lists, reads, _ := server.counts()
+	if lists != 1 || reads["sbx_b"] != 1 || len(reads) != 1 {
+		t.Fatalf("lists=%d reads=%v, want one summary listing and the focus read", lists, reads)
+	}
+	if rows["sbx_b"].Summary || rows["sbx_b"].AgentObservedAt.IsZero() || !rows["sbx_a"].Summary {
+		t.Fatalf("rows = %v, want the focus's detail alone", rows)
 	}
 }
