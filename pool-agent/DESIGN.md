@@ -1269,8 +1269,10 @@ its key source reads `bundle.ProvisioningKeyFile` (an issued
 nothing more, and nothing of the file reaches an error. It is made with the bootstrap's `DriverConfig`, so it calls the
 provider's endpoints and region. boxd and archil are linked.
 
-A pool whose bootstrap names its `MachineHost` (the pool's own machine, set
-by the server where the driver mints listener credentials: archil) opens a
+A pool whose environment names its own machine (`DISCOBOX_POOL_MACHINE_HOST`,
+disco-vm's `POOL/NAME`, set by the server where the driver mints listener
+credentials: archil; in the environment, not the bootstrap, which an older
+agent decodes strictly) opens a
 second engine, the **build edge**, the same in every way but disco-vm's
 `machine.Config.Host`. It makes nothing: every machine, a warm build's
 included, is made by the first engine, so a sandbox is placed and fenced as
@@ -2944,7 +2946,12 @@ snapshot for a repository whose cached default tip holds an executable
 - **Chosen at the first start.** A member create whose repository opts in
   is made stopped, its `warmIntent` in `machine.json`, since its source is
   delivered after the create. Its first start (`startLocked`, `warmFor`)
+  waits up to `warmDeliveryWait` for that delivery (`awaitWarmDelivery`,
+  holding the cache per look only), since a client delivers alongside the
+  create and the create's own start can come first; one still undelivered
+  starts from the plan's snapshot. It then
   checks that the box's own delivered namespace reaches the image's commit,
+  asks for a build only if it also reaches the tip,
   records a `warmReplacement` before it removes the staged machine, and
   makes it again `From` the image; a crash finishes the replacement at the
   next start. A box whose first boot from the image never answers drops and

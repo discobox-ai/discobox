@@ -71,14 +71,19 @@ func TestWarmBuildServesOnlyDeliveredMembersAndFallsBackToPlan(t *testing.T) {
 	defer release()
 	git(t, repo, "push", cache, "HEAD:refs/cache/HEAD")
 
-	makeBox := func(id string, member, deliver bool) *Sandbox {
+	// A box that is never delivered waits this long before its plan start.
+	wait := warmDeliveryWait
+	warmDeliveryWait = 300 * time.Millisecond
+	t.Cleanup(func() { warmDeliveryWait = wait })
+	deliver := func(id string) {
 		t.Helper()
-		if deliver {
-			refs := map[string]string{"refs/heads/main": tip, "refs/remotes/origin/main": tip, sourcecache.DefaultHeadRef: tip}
-			if pin, err := r.gitCache.Pin(ctx, cache, id, "primary", refs, ""); err != nil || len(pin.Missing) != 0 {
-				t.Fatalf("pin %s: %+v, %v", id, pin, err)
-			}
+		refs := map[string]string{"refs/heads/main": tip, "refs/remotes/origin/main": tip, sourcecache.DefaultHeadRef: tip}
+		if pin, err := r.gitCache.Pin(ctx, cache, id, "primary", refs, ""); err != nil || len(pin.Missing) != 0 {
+			t.Fatalf("pin %s: %+v, %v", id, pin, err)
 		}
+	}
+	create := func(id string, member bool) {
+		t.Helper()
 		req := machineSnapshotCreate(id)
 		req.Config.Start = workerclient.NewOptBool(false)
 		req.Config.Source = workerclient.NewOptGitSource(workerclient.GitSource{
@@ -93,6 +98,13 @@ func TestWarmBuildServesOnlyDeliveredMembersAndFallsBackToPlan(t *testing.T) {
 		if _, err := r.CreateSandbox(ctx, req, member); err != nil {
 			t.Fatal(err)
 		}
+	}
+	makeBox := func(id string, member, delivered bool) *Sandbox {
+		t.Helper()
+		if delivered {
+			deliver(id)
+		}
+		create(id, member)
 		if err := r.StartSandbox(ctx, id, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -132,6 +144,21 @@ func TestWarmBuildServesOnlyDeliveredMembersAndFallsBackToPlan(t *testing.T) {
 			t.Fatalf("%s: %+v", tc.id, box.StartedFrom)
 		}
 	}
+	// A client delivers alongside the create, so a member's first start can
+	// come before its delivery: it waits for it, and starts warm.
+	warmDeliveryWait = 10 * time.Second
+	create("sbx_7", true)
+	started := make(chan error, 1)
+	go func() { started <- r.StartSandbox(ctx, "sbx_7", nil) }()
+	time.Sleep(500 * time.Millisecond)
+	deliver("sbx_7")
+	if err := <-started; err != nil {
+		t.Fatal(err)
+	}
+	if late, err := r.GetSandbox(ctx, "sbx_7"); err != nil || late.StartedFrom.Warm == "" {
+		t.Fatalf("a box delivered after its start began: %+v, %v", late, err)
+	}
+	warmDeliveryWait = 300 * time.Millisecond
 	r.agentReadyTimeout = 2 * time.Second
 	f.agents.warmedBroken = true
 	box = makeBox("sbx_6", true, true)

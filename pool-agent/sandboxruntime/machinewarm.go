@@ -168,12 +168,53 @@ func writeWarmJSON(path string, value any) error {
 const warmRecords = "warm-records"
 const warmFailures = "warm-failures"
 
+// warmDeliveryWait bounds how long an opted-in member's first start waits
+// for its own delivery (ADR 26-11-23-564 §6). A client delivers a box's
+// sources alongside its create, so the create's own start can come first;
+// without the wait the box would start from the plan snapshot, and nothing
+// asks again. One whose delivery is later still starts from the plan's
+// snapshot. A variable for tests.
+var warmDeliveryWait = time.Minute
+
+const warmDeliveryPoll = 250 * time.Millisecond
+
+// awaitWarmDelivery reports whether sandboxID's delivery of the intent's
+// source lands within warmDeliveryWait. It holds the cache (Use) for each
+// look only, never across the wait, so a delivery is not held behind a
+// sweep queued for the cache.
+func (r *MachineSandboxRuntime) awaitWarmDelivery(ctx context.Context, sandboxID string, intent *warmIntent) bool {
+	ctx, cancel := context.WithTimeout(ctx, warmDeliveryWait)
+	defer cancel()
+	tick := time.NewTicker(warmDeliveryPoll)
+	defer tick.Stop()
+	for {
+		path, release, err := r.gitCache.Use(ctx, intent.Plan.Remote)
+		if err != nil {
+			return false
+		}
+		delivered, err := r.gitCache.HasBranches(ctx, path, sandboxID, intent.Slug)
+		release()
+		if err != nil {
+			return false
+		}
+		if delivered {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-tick.C:
+		}
+	}
+}
+
 // warmFor applies ADR 26-11-23-564 §6 at a staged machine's first start:
-// it returns the warm image the box may be made from, held against the
-// sweep until the returned release, or none, and asks for a rebuild where
-// the table says to. Only the record's read and stamp hold the records lock:
-// the Git checks, driver lookups and any VM drop run outside it, so one box's
-// first start never waits behind another's.
+// it waits for the box's own delivery (awaitWarmDelivery), then returns the
+// warm image the box may be made from, held against the sweep until the
+// returned release, or none, and asks for a rebuild where the table says to.
+// Only the record's read and stamp hold the records lock: the Git checks,
+// driver lookups and any VM drop run outside it, so one box's first start
+// never waits behind another's.
 func (r *MachineSandboxRuntime) warmFor(ctx context.Context, sandboxID string, intent *warmIntent) (warmRecord, func()) {
 	none := func() (warmRecord, func()) { return warmRecord{}, func() {} }
 	if intent == nil {
@@ -181,15 +222,14 @@ func (r *MachineSandboxRuntime) warmFor(ctx context.Context, sandboxID string, i
 	}
 	p := intent.Plan
 	key := p.key()
+	if !r.awaitWarmDelivery(ctx, sandboxID, intent) {
+		return none()
+	}
 	path, release, err := r.gitCache.Use(ctx, p.Remote)
 	if err != nil {
 		return none()
 	}
 	defer release()
-	delivered, err := r.gitCache.HasBranches(ctx, path, sandboxID, intent.Slug)
-	if err != nil || !delivered {
-		return none()
-	}
 	tip, optedIn, err := r.warmTip(ctx, path)
 	if err != nil || tip == "" {
 		return none()
@@ -248,7 +288,8 @@ func (r *MachineSandboxRuntime) unpublishWarmRecord(key string, record warmRecor
 	if record.Name == "" {
 		return nil
 	}
-	if err := os.Remove(r.warmPath(warmRecords, key)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	// Synced: a record back after a crash would serve a broken image again.
+	if err := fsdurable.Remove(r.warmPath(warmRecords, key)); err != nil {
 		return fmt.Errorf("unpublish warm image: %w", err)
 	}
 	return nil
@@ -332,6 +373,16 @@ func (r *MachineSandboxRuntime) buildWarm(ctx context.Context, p warmPlan, key, 
 	}
 	plan.delivered, plan.features = p.Delivery, p.Features
 	doc := &agentlayer.WarmSnapshotPlan{Account: p.Account, Target: p.Target, Commit: commit, OriginToken: token}
+	// The image this one replaces is dropped once the records lock is let
+	// go: a destroy is a remote call every record stamp would wait on, and
+	// a create that took it under the lock holds it (holdSnapshot), so
+	// dropWarmVM leaves it for the sweep.
+	var replaced string
+	defer func() {
+		if replaced != "" {
+			_ = r.dropWarmVM(ctx, replaced)
+		}
+	}()
 	return r.buildMachineImage(ctx, plan, name, id, snapshotMachineName(base), doc, revoke, func(inst machine.Instance) error {
 		r.snapshots.records.Lock()
 		defer r.snapshots.records.Unlock()
@@ -345,8 +396,8 @@ func (r *MachineSandboxRuntime) buildWarm(ctx context.Context, p warmPlan, key, 
 		if err := writeWarmJSON(path, warmRecord{Plan: p, Name: name, Instance: inst.ID, Commit: commit, Built: now, LastUsed: lastUsed}); err != nil {
 			return err
 		}
-		if old.Name != "" {
-			_ = r.dropWarmVM(ctx, old.Name)
+		if old.Name != name {
+			replaced = old.Name
 		}
 		return nil
 	})
@@ -579,10 +630,17 @@ func (r *MachineSandboxRuntime) clearWarm(ctx context.Context) error {
 	err := func() error {
 		r.snapshots.records.Lock()
 		defer r.snapshots.records.Unlock()
-		if err := os.RemoveAll(filepath.Dir(r.warmPath(warmRecords, ""))); err != nil {
-			return err
+		// Synced, as an unpublish is: records back after a crash would
+		// name images the sweep below has destroyed.
+		for _, dir := range []string{filepath.Dir(r.warmPath(warmRecords, "")), filepath.Dir(r.warmPath(warmFailures, ""))} {
+			if err := os.RemoveAll(dir); err != nil {
+				return err
+			}
+			if err := fsdurable.SyncDir(filepath.Dir(dir)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
 		}
-		return os.RemoveAll(filepath.Dir(r.warmPath(warmFailures, "")))
+		return nil
 	}()
 	if err != nil {
 		return err

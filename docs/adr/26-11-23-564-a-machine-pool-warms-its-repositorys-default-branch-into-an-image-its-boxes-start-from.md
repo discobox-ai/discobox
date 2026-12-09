@@ -6,8 +6,9 @@
 - Amended in its implementation, before anything shipped against it
   (`docs/adr/README.md`, item 5): §3 names the ref the tip is recorded in,
   §5 the image name's case and length (12 hex digits, so it fits
-  Archil's names), §6 moves the choice to the box's first start,
-  and §7 gives a build behind a credentialed edge a listener credential of
+  Archil's names), §6 moves the choice to the box's first start, which
+  waits a bounded time for the box's own delivery, and asks for a build only
+  for a caller whose delivery covers the tip, and §7 gives a build behind a credentialed edge a listener credential of
   its own. The owner chose that credential on #2184.
 - **Builds on**:
   [26-11-03-986](26-11-03-986-a-machine-pool-snapshots-a-plan-by-committing-a-vm-it-provisioned-and-shut-down.md),
@@ -197,10 +198,18 @@ A box's source is delivered after its create, so its delivery cannot be
 checked until then. A member's create whose repository opts in at the
 cached tip is made stopped, with what it would be warmed by recorded beside
 it. At its first start, apply §2 to the candidate default-branch tip before
-selecting or scheduling a warm image; a box replaced from one is removed
+selecting or scheduling a warm image. A client delivers a box's sources
+alongside its create, so that first start can come before the delivery: it
+waits for the box's own delivery up to `warmDeliveryWait` (1 min), and one
+that has not landed by then starts from the plan's snapshot, or the base,
+and asks for nothing. A box replaced from one is removed
 and made again `From` it, the replacement recorded before the removal so a
 crash finishes it. Every other create is made as before. If the repository is ineligible, use the normal
-plan snapshot path and skip warming. Otherwise apply the first matching row:
+plan snapshot path and skip warming. Otherwise apply the first matching row.
+A build or rebuild is asked for only by a caller whose delivery covers the
+tip it would build: the build pins the tip from the cache, and a caller
+behind it leaves the build to the next one that is current, or to the
+periodic pass below.
 
 | What the record says | The box is made `From` | And the pool |
 | --- | --- | --- |
