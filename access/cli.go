@@ -178,9 +178,9 @@ func usage(w io.Writer) {
       WebSocket connection the route's request upgrades, one JSON array of
       {"at": POINTER, "when": {MEMBER: VALUE}}: the credential is sent as the
       whole string at a pointer, in a message whose top-level members hold
-      every condition, and in no other message. =blocked refuses every
-      request the route matches, whatever else the routes allow. For
-      example:
+      every condition, and in no other message. Routes only allow: a request
+      is sent only where one matches it, so to keep a path out, name the
+      paths and methods to allow around it. For example:
 
         --route 'GET api.github.com/repos/acme/web/**'
         --route 'api.github.com/graphql graphql=query'

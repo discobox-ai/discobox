@@ -388,8 +388,8 @@ ADR 26-10-27-939), through `secretroute.Parse`, and shown through
 type of its own. A row that is not a route is refused on the card. A new secret is refused with none — it would be sent
 nowhere — as `discobox secret create` refuses one. Emptying a row drops that
 route, and emptying them all on an edit clears them (ADR 26-10-02-924). The
-detail card lists each route as `allowed` or `blocked`, and says `nowhere` for
-a secret with none (ADR 26-10-27-880). A card's field lists routes one to a
+detail card lists each route, `nowhere` for one naming no host (a refusal),
+and says `nowhere` for a secret with none (ADR 26-10-27-880). A card's field lists routes one to a
 row (`routeRows`); routes said on one line — a list column, the banner — are
 joined by `; `, since a comma is part of a route. A route naming a method the
 HTTP Method Registry does not (`secretroute.MethodWarning`) is kept and warned

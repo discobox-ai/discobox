@@ -137,8 +137,8 @@ is a guard against mistakes, not a boundary.
 --policy FILE supplies reusable routes instead of --route. Repeat it to merge
 policies into one route list; --policy-arg NAME=VALUE applies to the preceding
 file. Arguments and defaults resolve locally and the binding stores concrete
-routes. Editing a file does not change an existing binding. Blocked routes
-participate across the merged list under the usual specificity rules.
+routes. Editing a file does not change an existing binding. Routes only allow:
+a request is sent only where a route of the merged list matches it.
 
 --delegate lets the discobox give the secret, to use, to the discoboxes it
 leads: by answering their requests, binding directly, or when it creates them. With --as as

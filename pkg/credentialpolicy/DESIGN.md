@@ -14,8 +14,9 @@ callers persist the routes it returns. Two callers resolve through it:
 
 - `References` preserves policy order and scopes each argument to the preceding
   file. `Resolve` concatenates the independently resolved route lists. The
-  existing specificity and blocked-route rules apply across that one merged list;
-  secret and parent delegation restrictions remain separate lists.
+  merged list allows a request when any of its routes matches it (routes only
+  allow, ADR 26-12-08-015); secret and parent delegation restrictions remain
+  separate lists.
 - Files are JSON version 1, strictly checked for exact field names, duplicate
   keys, types, nulls, depth, UTF-8, and a size bound before decode. Empty route
   lists fail because an empty binding route list would inherit permissions.

@@ -121,7 +121,7 @@ discobox-access request \
   anywhere else is refused by the egress (§6). A route is
 
   ```
-  [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES][=blocked]
+  [METHODS ]HOSTS[PATHS][ graphql=OPS[:FIELDS]][ mcp=TOOLS][ body=PLACES][ ws=PLACES]
   ```
 
   - `METHODS`: upper-case, joined by commas (`GET`, `GET,HEAD`). Left out,
@@ -172,11 +172,11 @@ discobox-access request \
     there and in no other message. Send each such message as one JSON
     object of at most 64 KiB; the connection is closed (1008) if the value
     appears anywhere else, and no WebSocket compression is negotiated.
-  - `=blocked` at the end refuses every request the route matches,
-    whatever else the routes allow: `api.github.com/repos/*/*/pulls/*/merge=blocked`
-    beside `api.github.com/repos/acme/web/**` refuses every merge. A
-    request is allowed only where an open route matches it, so to open one
-    path inside a block, name the open paths instead.
+  - Routes only allow: a request is sent only where one matches it, and
+    nothing takes a path back out. To keep one out (merging a pull
+    request), name what to allow instead: `GET api.github.com/repos/acme/web/**`
+    and `POST api.github.com/repos/acme/web/pulls`, not
+    `api.github.com/repos/acme/web/**`.
 
   A route that does not parse is refused by the service as `invalid`, with
   the route named. `--hosts
