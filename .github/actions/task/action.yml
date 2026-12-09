@@ -64,9 +64,10 @@ runs:
     # Only for a pull request or a push to a branch. Go trusts whatever the
     # cache returns for a key, and a pull request's code can write that cache,
     # so every other run turns it off for the rest of the job and compiles from
-    # scratch: a tag's release binaries, images, VM guest and kernel, and a
-    # release dispatched by hand, which runs off a branch. Choosing by event,
-    # not by which job publishes, keeps a trigger added later off it too.
+    # scratch: a tag's release binaries, images, VM guest and kernel, whether
+    # the tag was pushed or its release dispatched by hand, and a main build,
+    # whose run's ref is main. Choosing by event, not by ref or by which job
+    # publishes, keeps a trigger added later off it too.
     #
     # golangci-lint reads its own GOLANGCI_LINT_CACHEPROG, which Depot's Linux
     # runner sets too; the step names it when it is there.

@@ -368,6 +368,14 @@ Windows 11 with Smart App Control on will refuse that release. A failed
 `sign:windows` or a `release:verify` "signed by …, not CN=…" is a broken
 release, not a flake.
 
+Only a tag's release signs. A main build (`main-build.yml`) never does: its
+`binaries-linux` has no environment and no `id-token`, and its run carries an
+"Unsigned Windows executable" notice for each file, which is expected and
+needs nothing. A main build whose `release:verify` says a Windows executable
+"carries a signature" was given the signing identity somehow: tell the owner.
+The `windows-signing` environment allows only `v*` tags, so a release is
+always run from its tag, dispatched ones included (below).
+
 ```bash
 gh run list --repo discobox-ai/discobox --workflow release.yml --limit 1
 gh run watch <run-id> --repo discobox-ai/discobox --exit-status
@@ -399,9 +407,15 @@ gh attestation verify /tmp/vX.Y.Z/install.sh --repo discobox-ai/discobox \
   --source-ref refs/tags/vX.Y.Z
 ```
 
-A release re-run with `workflow_dispatch` is dispatched from `main` (the
-run's first job refuses any other branch, before anything is built) and is signed from it, so check that
-one with `--source-ref refs/heads/main`.
+A release re-run with `workflow_dispatch` is dispatched from its own tag,
+`gh workflow run release.yml --repo discobox-ai/discobox --ref vX.Y.Z -f
+tag=vX.Y.Z` (the run's first job refuses any other ref, before anything is
+built). It runs the tag's own workflow, builds the tag's commit, and is
+checked with `--source-ref refs/tags/vX.Y.Z` like the tag's first run. A tag
+cut before that rule refuses a dispatch from itself: re-run its run's failed
+jobs instead. A dispatch signs and republishes whatever its tag names, a
+superseded bad release's tag included, so dispatch only the release you mean
+to put back.
 
 `edge.discobox.ai` serves the newest release's installer, so once the release is up it should name this tag:
 

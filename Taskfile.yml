@@ -265,12 +265,12 @@ tasks:
         codesign --force --sign - --entitlements {{.ENTITLEMENTS}} "{{.SIGN_BINARY}}"
 
   sign:windows:
-    desc: Authenticode-sign the Windows executable SIGN_BINARY with Azure Trusted Signing, for a published build
+    desc: Authenticode-sign the Windows executable SIGN_BINARY with Azure Trusted Signing, for a release
     # ADR 26-11-24-185. Smart App Control, on by default on a new Windows 11,
     # refuses an unsigned executable it has no reputation for, and a release
-    # every few days never earns any. So every Windows executable a published
-    # build ships is signed: the CLI, the server it stages, and the clipboard
-    # helper the Linux CLI runs on the Windows host from WSL.
+    # every few days never earns any. So every Windows executable a release
+    # ships is signed: the CLI, the server it stages, and the clipboard helper
+    # the Linux CLI runs on the Windows host from WSL.
     #
     # Called between a file's link and the first digest anyone takes of it
     # (ADR 0066 §5): the server's goes into the manifest the CLI links, the
@@ -278,11 +278,14 @@ tasks:
     # Linux CLI that embeds it. Signing rewrites the file, so a digest taken
     # earlier would name bytes nobody ships.
     #
-    # An untagged build is never signed and gains no Azure dependency. A
-    # published one with no WINDOWS_SIGNING_* configuration (a fork, or this
-    # repository until the owner's Trusted Signing account exists) ships the
-    # file unsigned and says so; with it, any failure to sign or timestamp
-    # fails the build. The access token comes from the Azure CLI session
+    # An untagged build is never signed and gains no Azure dependency, and
+    # neither is a main build, whatever WINDOWS_SIGNING_* holds: it starts
+    # itself whenever CI goes green on main, and only a release tag, which
+    # someone has to push, may reach the signing identity (ADR 26-12-09-275).
+    # It ships the file unsigned and says so. A release with no
+    # WINDOWS_SIGNING_* configuration (a fork, or this repository until the
+    # owner's Trusted Signing account exists) ships it unsigned with a
+    # warning; with it, any failure to sign or timestamp fails the build. The access token comes from the Azure CLI session
     # azure/login opened, and reaches jsign through its environment rather
     # than its command line.
     #
@@ -304,6 +307,11 @@ tasks:
       - |
         set -eu
         [ -n "{{.PIN_TAG}}" ] && [ -n "{{.PUBLISH_REPO}}" ] || exit 0
+        if [ -n "{{.MAIN_BUILD}}" ]; then
+          echo "::notice title=Unsigned Windows executable::{{.SIGN_BINARY}} is not Authenticode-signed:" \
+            "main builds are unsigned on purpose, and only a release tag signs"
+          exit 0
+        fi
         case "{{.WINDOWS_SIGNING}}" in
           yes) ;;
           partial)
@@ -1883,13 +1891,32 @@ tasks:
         # so the check is not the tool that signed. The root is committed
         # because no Linux CA bundle carries a code-signing root; the signer's
         # chain and the timestamp's both end at it.
-        case "{{.WINDOWS_SIGNING}}" in
-          partial) echo "release:verify: set all of WINDOWS_SIGNING_ENDPOINT, _ACCOUNT, _PROFILE and _SUBJECT, or none of them" >&2; exit 1 ;;
-        esac
+        #
+        # A main build's are unsigned on purpose, whatever WINDOWS_SIGNING_*
+        # holds (ADR 26-12-09-275), so for one the check is the reverse: a
+        # signature on any of them means something gave a main build the
+        # identity only a release tag may reach.
         signed=""
-        if [ -n "{{.PIN_TAG}}" ] && [ -n "{{.PUBLISH_REPO}}" ] && [ "{{.WINDOWS_SIGNING}}" = yes ]; then signed=yes; fi
+        if [ -n "{{.MAIN_BUILD}}" ]; then
+          signed=main
+        else
+          case "{{.WINDOWS_SIGNING}}" in
+            partial) echo "release:verify: set all of WINDOWS_SIGNING_ENDPOINT, _ACCOUNT, _PROFILE and _SUBJECT, or none of them" >&2; exit 1 ;;
+          esac
+          if [ -n "{{.PIN_TAG}}" ] && [ -n "{{.PUBLISH_REPO}}" ] && [ "{{.WINDOWS_SIGNING}}" = yes ]; then signed=yes; fi
+        fi
         verify_signature() {
           [ -n "$signed" ] || return 0
+          if [ "$signed" = main ]; then
+            if ! osslsigncode verify -in "$1" > "$work/signature" 2>&1 &&
+              grep -q '^No signature found' "$work/signature"; then
+              echo "$2: unsigned, as a main build is"
+              return 0
+            fi
+            cat "$work/signature" >&2
+            echo "$2: a main build's Windows executable carries a signature; only a release tag signs" >&2
+            exit 1
+          fi
           root=scripts/microsoft-identity-verification-root-ca-2020.pem
           if ! osslsigncode verify -CAfile "$root" -TSA-CAfile "$root" -in "$1" > "$work/signature" 2>&1; then
             cat "$work/signature" >&2
