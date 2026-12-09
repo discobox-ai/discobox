@@ -587,11 +587,11 @@ func (r *Recorder) RecordSOCKS(event SOCKSEvent) {
 
 // Drops counts the audit events dropped rather than written.
 type Drops struct {
-	// Dropped is HTTP and SOCKS events, dropped because their queue was full
-	// or the recorder closed.
+	// Dropped is HTTP and SOCKS events, dropped because their queue was full,
+	// the recorder closed, or the database would not take their row.
 	Dropped uint64 `json:"dropped"`
-	// DNSDropped is lookups, dropped over a sandbox's budget or a full DNS
-	// queue.
+	// DNSDropped is lookups, dropped over a sandbox's budget, a full DNS
+	// queue, or a row the database would not take.
 	DNSDropped uint64 `json:"dnsDropped"`
 }
 
@@ -778,54 +778,174 @@ func (r *Recorder) enqueueOn(ch chan any, event any) bool {
 	}
 }
 
+// writeBatchMax bounds the rows the writer commits in one transaction. It
+// holds the database's write lock for that long, against another proxy of
+// the same pool during a handover; a few hundred rows is a few milliseconds
+// on any disk, and the queue a batch is taken from is far longer.
+const writeBatchMax = 256
+
+// run is the recorder's one writer. It takes everything queued and writes the
+// rows in one transaction per batch, in queue order, so a burst costs one
+// commit, and one wait for the write lock, rather than one per row (#2263). A
+// purge or the end of a handover is a barrier: the rows queued before it are
+// committed first, and it runs before anything queued after it.
 func (r *Recorder) run() {
 	defer r.wg.Done()
 	defer close(r.done)
 	ch, dns := r.ch, r.dnsCh
+	var rows []any
 	for ch != nil || dns != nil {
-		// HTTP and SOCKS first, whenever there are any: a DNS event is
-		// written only when their queue is empty, so it never waits behind
-		// more than one lookup. A closed queue reads as nil and drops out.
+		event, ok := r.take(&ch, &dns, len(rows) == 0)
+		if !ok {
+			// Nothing more is waiting: commit what has been gathered.
+			rows = r.writeRows(rows)
+			continue
+		}
+		switch e := event.(type) {
+		case purgeRequest:
+			rows = r.writeRows(rows)
+			r.purge(e)
+			continue
+		case handoverEnd:
+			rows = r.writeRows(rows)
+			r.endHandover(e)
+			continue
+		}
+		if r.dropPurged(event) {
+			continue
+		}
+		if rows = append(rows, event); len(rows) >= writeBatchMax {
+			rows = r.writeRows(rows)
+		}
+	}
+	r.writeRows(rows)
+}
+
+// take returns the next queued event: HTTP and SOCKS first, whenever there
+// are any, so a DNS event is taken only when their queue is empty and never
+// waits behind more than one lookup. It waits for one only when wait is set;
+// otherwise it reports false when nothing is queued. A closed queue reads as
+// nil and drops out, and with both closed take reports false.
+func (r *Recorder) take(ch, dns *chan any, wait bool) (any, bool) {
+	for *ch != nil || *dns != nil {
 		select {
-		case event, ok := <-ch:
+		case event, ok := <-*ch:
 			if !ok {
-				ch = nil
+				*ch = nil
 				continue
 			}
-			r.write(event)
-			continue
+			return event, true
 		default:
 		}
-		select {
-		case event, ok := <-ch:
-			if !ok {
-				ch = nil
-				continue
+		if !wait {
+			select {
+			case event, ok := <-*dns:
+				if !ok {
+					*dns = nil
+					continue
+				}
+				return event, true
+			default:
+				return nil, false
 			}
-			r.write(event)
-		case event, ok := <-dns:
-			if !ok {
-				dns = nil
-				continue
-			}
-			r.write(event)
 		}
+		select {
+		case event, ok := <-*ch:
+			if !ok {
+				*ch = nil
+				continue
+			}
+			return event, true
+		case event, ok := <-*dns:
+			if !ok {
+				*dns = nil
+				continue
+			}
+			return event, true
+		}
+	}
+	return nil, false
+}
+
+// writeBatchAttempts bounds how often the writer tries a batch the database
+// would not start or commit: each attempt waits out the database's busy
+// timeout for its write lock, which another proxy of the pool can hold.
+const writeBatchAttempts = 3
+
+// writeRows writes rows, in order, in one transaction, and returns rows
+// emptied for the next batch.
+//
+// A batch that could not take the write lock or commit is tried again whole,
+// up to writeBatchAttempts, so a lock held past the busy timeout costs a few
+// waits per batch, never one per row. A row the database refuses inside the
+// transaction sends the batch back a row at a time, so that row loses only
+// itself. A row never written either way is counted as dropped (Drops).
+func (r *Recorder) writeRows(rows []any) []any {
+	if len(rows) == 0 {
+		return rows
+	}
+	_, span := tracer().Start(context.Background(), "proxy.audit.commit", trace.WithAttributes(attribute.Int("proxy.audit.rows", len(rows))))
+	defer span.End()
+	var err error
+	refused := false
+	for attempt := 1; attempt <= writeBatchAttempts && !refused; attempt++ {
+		err = r.db.Transaction(func(tx *gorm.DB) error {
+			for _, row := range rows {
+				if err := r.insert(tx, row); err != nil {
+					refused = true
+					return err
+				}
+			}
+			return nil
+		})
+		if err == nil {
+			clear(rows)
+			return rows[:0]
+		}
+		span.SetAttributes(attribute.Int("proxy.audit.attempts", attempt))
+	}
+	recordError(span, err)
+	if refused {
+		span.SetAttributes(attribute.Bool("proxy.audit.rows_one_by_one", true))
+		for _, row := range rows {
+			if r.insert(r.db, row) != nil {
+				r.lost(row)
+			}
+		}
+	} else {
+		for _, row := range rows {
+			r.lost(row)
+		}
+	}
+	clear(rows)
+	return rows[:0]
+}
+
+// lost counts a row the database never took as dropped, against the pool and
+// its client, as a full queue's are.
+func (r *Recorder) lost(event any) {
+	switch e := event.(type) {
+	case HTTPEvent:
+		r.dropped.Add(1)
+		r.client(e.ClientID).dropped.Add(1)
+	case SOCKSEvent:
+		r.dropped.Add(1)
+		r.client(e.ClientID).dropped.Add(1)
+	case DNSEvent:
+		r.dnsDropped.Add(1)
+		r.client(e.ClientID).dnsDropped.Add(1)
 	}
 }
 
-func (r *Recorder) write(event any) {
-	if r.dropPurged(event) {
-		return
-	}
+// insert writes one HTTP, SOCKS or DNS row through db: the recorder's write
+// handle, or a batch's transaction on it.
+func (r *Recorder) insert(db *gorm.DB, event any) error {
+	var err error
 	switch e := event.(type) {
-	case purgeRequest:
-		r.purge(e)
-	case handoverEnd:
-		r.endHandover(e)
 	case HTTPEvent:
 		_, span := tracer().Start(eventContext(e), "proxy.audit.write", trace.WithAttributes(attribute.String("proxy.audit.type", "http")))
 		writtenAt := time.Now().UTC()
-		err := r.db.Create(&HTTPExchange{
+		err = db.Create(&HTTPExchange{
 			CreatedAt:           nonZeroTime(e.Time),
 			EnqueuedAt:          nonZeroTime(e.EnqueuedAt),
 			WrittenAt:           writtenAt,
@@ -879,7 +999,7 @@ func (r *Recorder) write(event any) {
 	case SOCKSEvent:
 		_, span := tracer().Start(eventContext(e), "proxy.audit.write", trace.WithAttributes(attribute.String("proxy.audit.type", "socks")))
 		writtenAt := time.Now().UTC()
-		err := r.db.Create(&SOCKSConnect{
+		err = db.Create(&SOCKSConnect{
 			CreatedAt:     nonZeroTime(e.Time),
 			EnqueuedAt:    nonZeroTime(e.EnqueuedAt),
 			WrittenAt:     writtenAt,
@@ -895,7 +1015,7 @@ func (r *Recorder) write(event any) {
 		span.End()
 	case DNSEvent:
 		_, span := tracer().Start(eventContext(e), "proxy.audit.write", trace.WithAttributes(attribute.String("proxy.audit.type", "dns")))
-		err := r.db.Create(&DNSQuery{
+		err = db.Create(&DNSQuery{
 			CreatedAt:      nonZeroTime(e.Time),
 			EnqueuedAt:     nonZeroTime(e.EnqueuedAt),
 			WrittenAt:      time.Now().UTC(),
@@ -913,6 +1033,7 @@ func (r *Recorder) write(event any) {
 		recordError(span, err)
 		span.End()
 	}
+	return err
 }
 
 func tracer() trace.Tracer {

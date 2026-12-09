@@ -187,9 +187,10 @@ func removeSpool(dir, relativePath string) {
 }
 
 // purge is the writer's half of PurgeClient. The DNS rows still queued are
-// written first: the writer takes DNS only when nothing else waits, so one of
-// the client's could otherwise land after its purge.
+// written first, in one batch: the writer takes DNS only when nothing else
+// waits, so one of the client's could otherwise land after its purge.
 func (r *Recorder) purge(request purgeRequest) {
+	var rows []any
 	for pending := len(r.dnsCh); pending > 0; pending-- {
 		select {
 		case event, ok := <-r.dnsCh:
@@ -197,10 +198,17 @@ func (r *Recorder) purge(request purgeRequest) {
 				pending = 0
 				continue
 			}
-			r.write(event)
+			if !r.dropPurged(event) {
+				rows = append(rows, event)
+			}
 		default:
 			pending = 0
 		}
+	}
+	for len(rows) > 0 {
+		n := min(len(rows), writeBatchMax)
+		r.writeRows(rows[:n])
+		rows = rows[n:]
 	}
 	result, err := r.purgeClient(request.ctx, request.clientID)
 	if err == nil {

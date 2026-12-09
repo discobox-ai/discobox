@@ -46,6 +46,14 @@
   A purge during a handover is run again once the draining proxy has exited
   (`FinishHandover`), never by telling the draining proxy: it is usually the
   older release, which knows of no purge record.
+- `Recorder.insert` is the one place an audit row is written, and
+  `writeRows` the one place that decides how rows are committed: a batch per
+  transaction, the whole batch again when the lock or the commit fails, a row
+  at a time only when a row is refused. An operation that must not share a
+  transaction with rows (a purge, a handover's end) is a barrier `run` handles
+  after committing what queued before it. Why: one commit per row let the
+  queue outgrow its writer on a slow disk (#2263), and a busy lock answered a
+  row at a time waits the busy timeout once per row.
 - State that an operation on the recorder's writer reads (the handover flag,
   `purged`) is changed, once the proxy serves, only on the writer, by a
   request queued like a purge, never from another goroutine. Why: a purge under way read the handover as
