@@ -410,7 +410,7 @@ func (r *sandboxCore) recordSnapshotFailure(key string, at time.Time, reason str
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	data, err := json.Marshal(snapshotFailure{FailedAt: at.UTC(), Error: boundSnapshotError(reason), Plan: plan})
+	data, err := json.Marshal(snapshotFailure{FailedAt: at.UTC(), Error: boundText(reason, snapshotErrorLimit), Plan: plan})
 	if err != nil {
 		return err
 	}
@@ -419,24 +419,24 @@ func (r *sandboxCore) recordSnapshotFailure(key string, at time.Time, reason str
 	return fsdurable.WriteFile(path, data, 0o600)
 }
 
-// boundSnapshotError keeps reason within snapshotErrorLimit bytes, cut on a
-// rune boundary: its head says which step failed, and its end what the
-// build's output said, so the middle is what goes.
-func boundSnapshotError(reason string) string {
-	reason = strings.ToValidUTF8(reason, "\uFFFD")
-	if len(reason) <= snapshotErrorLimit {
-		return reason
+// boundText keeps text within limit bytes, cut on a rune boundary, its head
+// and its end kept and the middle elided: a failure's head says which step
+// failed, and its end what the failing command said.
+func boundText(text string, limit int) string {
+	text = strings.ToValidUTF8(text, "\uFFFD")
+	if len(text) <= limit {
+		return text
 	}
 	const elided = " … "
-	half := (snapshotErrorLimit - len(elided)) / 2
-	head, tail := half, len(reason)-half
-	for head > 0 && !utf8.RuneStart(reason[head]) {
+	half := (limit - len(elided)) / 2
+	head, tail := half, len(text)-half
+	for head > 0 && !utf8.RuneStart(text[head]) {
 		head--
 	}
-	for tail < len(reason) && !utf8.RuneStart(reason[tail]) {
+	for tail < len(text) && !utf8.RuneStart(text[tail]) {
 		tail++
 	}
-	return reason[:head] + elided + reason[tail:]
+	return text[:head] + elided + text[tail:]
 }
 
 // snapshotFailuresReport is the plans whose last build failed within

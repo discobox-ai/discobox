@@ -373,6 +373,9 @@ func (r *sandboxCore) pushedSourcesLanded(ctx context.Context, sandboxID string,
 		if key := gitSourceCacheKey(source.git); key != "" {
 			landed, err := r.cachedSourceLanded(ctx, key, sandboxID, source)
 			if err != nil || !landed {
+				if err == nil {
+					slog.InfoContext(ctx, "source not delivered into its origin yet; the sandbox waits for it", "sandboxId", sandboxID, "slug", source.slug, "cacheKey", key)
+				}
 				return false, err
 			}
 			continue
@@ -385,6 +388,7 @@ func (r *sandboxCore) pushedSourcesLanded(ctx context.Context, sandboxID string,
 		if !gitOriginHasRefs(ctx, origin, uid, gid) {
 			// The client has not pushed yet: the sandbox parks until the push
 			// is reported complete and create runs again (ADR 0001 §4).
+			slog.InfoContext(ctx, "source not delivered into its origin yet; the sandbox waits for it", "sandboxId", sandboxID, "slug", source.slug)
 			return false, nil
 		}
 		if err := ensureOriginHead(ctx, origin, source.git, uid, gid); err != nil {
@@ -468,6 +472,7 @@ var ErrSourceStatesUnsupported = errors.New("the sandbox's image predates clonin
 // as the wait began would age out of what a client counts as current long
 // before it ends (#138).
 func (r *sandboxCore) awaitSourcesMaterialized(ctx context.Context, dial *Dialer, sandboxID string, sources []sandboxconfig.RuntimeSource, labels map[string]string) (err error) {
+	start := time.Now()
 	// The record is the last report and is never cleared, so the wait ends
 	// on a bare phase: a CLI that predates clone progress fails to decode a
 	// record carrying it (ADR 0118), and only a create still waiting should.
@@ -479,8 +484,17 @@ func (r *sandboxCore) awaitSourcesMaterialized(ctx context.Context, dial *Dialer
 	// record and refuses one outside its enum. A wait that failed, or ran out
 	// of time, stopped on a source, and its last phase says so.
 	// It is sent however the create's context ended, and bounded on its own so
-	// a control plane that stalls cannot hold the create's result.
+	// a control plane that stalls cannot hold the create's result. How long
+	// the wait took is logged either way, so a create slow to settle is read
+	// from the pool's journal (#2261).
 	defer func() {
+		if err != nil {
+			// The error can carry the sandbox's text: bounded, as every
+			// field it reports is below.
+			slog.WarnContext(ctx, "sandbox did not materialize its sources", "sandboxId", sandboxID, "sources", len(sources), "waited", time.Since(start), "error", boundText(err.Error(), sandboxLogErrorLimit))
+		} else {
+			slog.InfoContext(ctx, "sandbox materialized its sources", "sandboxId", sandboxID, "sources", len(sources), "waited", time.Since(start))
+		}
 		final, cancel := context.WithTimeout(context.WithoutCancel(ctx), sourceFinalPhaseTimeout)
 		defer cancel()
 		phase := PhaseWaitingForAgent
@@ -491,7 +505,6 @@ func (r *sandboxCore) awaitSourcesMaterialized(ctx context.Context, dial *Dialer
 	}()
 	ctx, cancel := context.WithTimeout(ctx, sourceSettleTimeout)
 	defer cancel()
-	start := time.Now()
 	// The first failure seen may be from before this wait woke the agent, so
 	// only a failure reported later counts, and only a run of them.
 	firstSeen := map[string]sourceState{}
@@ -499,13 +512,20 @@ func (r *sandboxCore) awaitSourcesMaterialized(ctx context.Context, dial *Dialer
 	// Why the sandbox last said it could not clone a source yet, for a wait
 	// that ends on its deadline to give.
 	var notReady string
+	// What each source was last logged as: a source is logged each time the
+	// sandbox reports it in a new state, or waiting on something new, not on
+	// every poll and not each time its error text changes. Every field is the
+	// sandbox's own text, so each is bounded before it is logged.
+	logged := map[string]sourceState{}
 	for {
 		states, err := r.readSourceStates(ctx, dial, sandboxID)
 		if errors.Is(err, ErrSourceStatesUnsupported) {
 			return fmt.Errorf("sandbox %s: %w", sandboxID, err)
 		}
 		if err != nil {
-			slog.WarnContext(ctx, "read sandbox source states", "sandboxId", sandboxID, "error", err)
+			// The error can carry the sandbox's own answer: bounded, as
+			// every field it reports is below.
+			slog.WarnContext(ctx, "read sandbox source states", "sandboxId", sandboxID, "error", boundText(err.Error(), sandboxLogErrorLimit))
 		}
 		pending := 0
 		if err == nil {
@@ -517,6 +537,14 @@ func (r *sandboxCore) awaitSourcesMaterialized(ctx context.Context, dial *Dialer
 		}
 		for _, source := range sources {
 			state, ok := states[source.Slug]
+			if last, logs := logged[source.Slug]; ok && (!logs || last.State != state.State || last.WaitingOn != state.WaitingOn) {
+				logged[source.Slug] = state
+				slog.InfoContext(ctx, "sandbox source state", "sandboxId", sandboxID, "slug", source.Slug,
+					"state", boundText(state.State, sandboxLogWordLimit),
+					"waitingOn", boundText(state.WaitingOn, sandboxLogWordLimit),
+					"error", boundText(state.Error, sandboxLogErrorLimit),
+					"waited", time.Since(start))
+			}
 			if ok && state.State == sourceStateMaterialized {
 				continue
 			}
@@ -561,6 +589,15 @@ func (r *sandboxCore) awaitSourcesMaterialized(ctx context.Context, dial *Dialer
 		}
 	}
 }
+
+// sandboxLogErrorLimit and sandboxLogWordLimit bound the text a sandbox
+// reports that a log line carries (boundText): its error, and its words for
+// a source's state and what it waits on. The sandbox controls all of it, and
+// the pool's journal is shared.
+const (
+	sandboxLogErrorLimit = 512
+	sandboxLogWordLimit  = 64
+)
 
 // cloneProgress is what a status line says about a source the sandbox has not
 // materialized: what it is, and how far its clone has got when the sandbox

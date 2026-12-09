@@ -29,9 +29,13 @@ var ErrNotDelivered = errors.New("the source has not been delivered into this po
 // Without a branch it is every branch and tag of the remote, and the
 // namespace's branches the remote no longer has are dropped, as
 // `git fetch --prune` drops them. With one, it is that branch and the tags.
-func (s *Store) Refresh(ctx context.Context, request sourcecache.RefreshRequest, report func(gitprogress.Progress)) (sourcecache.Refresh, error) {
+//
+// Every refresh is logged as a pull is (pullTrace).
+func (s *Store) Refresh(ctx context.Context, request sourcecache.RefreshRequest, report func(gitprogress.Progress)) (result sourcecache.Refresh, err error) {
+	trace := startPullTrace(ctx, "refresh", request.Key, request.SandboxID, request.Slug)
+	defer func() { trace.finish(ctx, result.Status, err) }()
 	u, delivery, ok := remoteURL(request.Key, request.Remote)
-	result := sourcecache.Refresh{Delivery: delivery}
+	result = sourcecache.Refresh{Delivery: delivery}
 	if !ok {
 		return result, nil
 	}
@@ -48,6 +52,7 @@ func (s *Store) Refresh(ctx context.Context, request sourcecache.RefreshRequest,
 		return result, err
 	}
 	defer release()
+	trace.step("cacheWait")
 	// Only a namespace something was delivered into is refreshed: one with
 	// no branch is a source still owed, which a pull delivers.
 	if held, err := firstBranch(ctx, path, namespace); err != nil {
@@ -57,7 +62,7 @@ func (s *Store) Refresh(ctx context.Context, request sourcecache.RefreshRequest,
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	tmp, prefix, done, err := s.pullScratch(ctx, path)
+	tmp, prefix, done, err := s.pullScratch(ctx, path, trace)
 	if err != nil {
 		return result, err
 	}
@@ -70,8 +75,11 @@ func (s *Store) Refresh(ctx context.Context, request sourcecache.RefreshRequest,
 	if branch != "" {
 		heads = "+refs/heads/" + branch + ":" + prefix + "heads/" + branch
 	}
-	challenged, err := fetch(ctx, path, env, report, append(args, heads, "+refs/tags/*:"+prefix+"tags/*")...)
+	trace.step("scratch")
+	challenged, err := fetch(ctx, path, env, trace.progress(report), append(args, heads, "+refs/tags/*:"+prefix+"tags/*")...)
+	trace.step("fetch")
 	if err != nil {
+		trace.fetchFailed(err)
 		switch {
 		case needsCredential(challenged, err):
 			result.Status = sourcecache.NeedsCredential
@@ -80,23 +88,26 @@ func (s *Store) Refresh(ctx context.Context, request sourcecache.RefreshRequest,
 		}
 		return result, nil
 	}
-	if err := s.recordFetched(ctx, path, prefix); err != nil {
+	if err := s.recordFetched(ctx, path, prefix, trace); err != nil {
 		return result, err
 	}
+	trace.step("recordRemote")
 	if err := s.markNamespace(path, namespace, request.SandboxID); err != nil {
 		return result, err
 	}
-	updates, err := s.refreshNamespace(ctx, path, namespace, prefix, branch)
+	updates, err := s.refreshNamespace(ctx, path, namespace, prefix, branch, trace)
+	trace.step("writeNamespace")
 	if err != nil {
 		return result, err
 	}
+	trace.count("movedRefs", len(updates))
 	result.Status, result.Updates = sourcecache.Refreshed, updates
 	return result, nil
 }
 
 // refreshNamespace writes the fetch under prefix into namespace's
 // remote-tracking refs and tags, and returns what moved.
-func (s *Store) refreshNamespace(ctx context.Context, path, namespace, prefix, branch string) ([]sourcecache.RefUpdate, error) {
+func (s *Store) refreshNamespace(ctx context.Context, path, namespace, prefix, branch string, trace *pullTrace) ([]sourcecache.RefUpdate, error) {
 	fetched, err := refsWithin(ctx, path, prefix)
 	if err != nil {
 		return nil, err
@@ -116,7 +127,7 @@ func (s *Store) refreshNamespace(ctx context.Context, path, namespace, prefix, b
 	// naming the value it read: a concurrent refresh, delivery or Sweep
 	// either runs wholly before or after this one, or this one fails rather
 	// than overwrite what it did not see.
-	err = s.writeShared(path, func() error {
+	err = s.writeShared(path, trace, func() error {
 		held, err := refsWithin(ctx, path, nsPrefix+"refs/remotes/origin/", nsPrefix+"refs/tags/")
 		if err != nil {
 			return err

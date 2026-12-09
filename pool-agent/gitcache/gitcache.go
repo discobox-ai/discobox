@@ -35,6 +35,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
 	"github.com/discobox-ai/discobox/pkg/gitbackend"
@@ -173,10 +174,13 @@ func (s *Store) lockNamespace(path, namespace string) (unlock func()) {
 
 // writeShared runs write, which writes refs every user of the cache at path
 // shares, alone among such writes (cacheLocks.shared). The caller holds the
-// cache (Use).
-func (s *Store) writeShared(path string, write func() error) error {
+// cache (Use). How long it waited for the lock is added to trace, a pull's,
+// or nil.
+func (s *Store) writeShared(path string, trace *pullTrace, write func() error) error {
 	lock := s.lock(path)
+	waiting := time.Now()
 	lock.shared.Lock()
+	trace.waitedShared(time.Since(waiting))
 	defer lock.shared.Unlock()
 	return write()
 }
@@ -656,7 +660,7 @@ func (s *Store) Delivered(ctx context.Context, path, sandboxID, slug string, mem
 	if err != nil || after == before {
 		return err
 	}
-	return s.writeShared(path, func() error { return recordRemote(ctx, path, namespace) })
+	return s.writeShared(path, nil, func() error { return recordRemote(ctx, path, namespace) })
 }
 
 // recordRemote makes the cache's record of its remote what namespace was
