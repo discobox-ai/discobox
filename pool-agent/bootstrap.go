@@ -105,8 +105,6 @@ type Bootstrap struct {
 	// sandboxes' machines in: the pool's own, which its provider derives from
 	// the pool (ADR 26-10-23-551 §3).
 	MachinePool string `json:"machinePool,omitempty"`
-	// MachineHost identifies the pool VM for build-specific listener credentials.
-	MachineHost *machine.PoolHost `json:"machineHost,omitempty"`
 	// MachineBase is the driver's base a sandbox's machine is made fresh
 	// from, as the driver's configuration names it (machine.Config.Base);
 	// empty is the driver's default.
@@ -234,7 +232,7 @@ func (b Bootstrap) Validate() error {
 		if b.Driver != "" {
 			return fmt.Errorf("driver %q is for the %s runtime; this pool's is %s", b.Driver, RuntimeMachine, RuntimeDocker)
 		}
-		if b.MachinePool != "" || b.MachineHost != nil || b.MachineBase != "" || len(b.DriverConfig) > 0 || b.KeySentinel || b.MachineNetwork != "" || len(b.MaxMachines) > 0 || b.IngressURL != "" || b.PoolURL != "" {
+		if b.MachinePool != "" || b.MachineBase != "" || len(b.DriverConfig) > 0 || b.KeySentinel || b.MachineNetwork != "" || len(b.MaxMachines) > 0 || b.IngressURL != "" || b.PoolURL != "" {
 			return fmt.Errorf("a machine pool, base, network, key sentinel, machine limit and URLs are for the %s runtime; this pool's is %s", RuntimeMachine, RuntimeDocker)
 		}
 	case RuntimeMachine:
@@ -243,11 +241,6 @@ func (b Bootstrap) Validate() error {
 		}
 		if err := machine.ValidatePool(b.MachinePool); err != nil {
 			return fmt.Errorf("the %s runtime's machine pool: %w", RuntimeMachine, err)
-		}
-		if b.MachineHost != nil {
-			if err := b.MachineHost.Validate(); err != nil {
-				return err
-			}
 		}
 		for os, n := range b.MaxMachines {
 			if n <= 0 {
