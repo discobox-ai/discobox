@@ -581,9 +581,11 @@ proxy on every pool with existing credential holders. Keep delivery
 stopped until each pool is running the upgraded agent and proxy and the
 agent has rewritten its local policy snapshot. Confirm migration before
 restoring traffic, including on pools whose lists already used only allow
-routes. The new method matching applies to those lists too. A running
-older proxy can authorize cached credentials locally while reconciliation
-is pending.
+routes. The new method matching applies to those lists too. The migrated
+control plane sends every credential holder its grants again once; to a pool
+whose agent has not declared the new method matching it sends them with POST
+taken out of every route that names its methods. A running older proxy can
+authorize cached credentials locally until that delivery reaches it.
 
 Roll back using the migrated database and pool snapshots. Keep the updated
 control plane when rolling back a pool, so it sends only constraints that the
