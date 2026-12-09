@@ -1,6 +1,6 @@
 # 26-12-09-943 — A box that asked to power down is put down without its agent
 
-- **Status**: Accepted with #PR (supersedes the unconfirmed idle stop of
+- **Status**: Accepted with #2267 (supersedes the unconfirmed idle stop of
   [26-12-07-469](26-12-07-469-a-running-box-can-have-an-unreachable-agent.md)
   §Decision, second paragraph: "Sleep and exit still require confirmation",
   the pool's own idle sample, the refusal on a sample's pending wake, and the
