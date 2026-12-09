@@ -264,11 +264,23 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	if err != nil {
 		return nil, services.Services{}, nil, nil, fmt.Errorf("join the servers sharing the database: %w", err)
 	}
-	joined := false
+	// A start that fails after this leaves the others' view as it found it:
+	// the services stop first if they started, letting go of their leases,
+	// and the member last.
+	joined, started := false, false
+	var appServices *service.Service
 	defer func() {
-		if !joined {
-			member.Leave()
+		if joined {
+			return
 		}
+		if started {
+			stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			if err := appServices.Stop(stopCtx); err != nil {
+				log.Printf("stop services after a failed start: %v", err)
+			}
+			cancel()
+		}
+		member.Leave()
 	}()
 	if member.OthersLiveAtJoin() {
 		log.Printf("joining the other servers running on this database")
@@ -313,7 +325,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	if opts.IrohAdmission != nil {
 		peerRevoked = opts.IrohAdmission.Recheck
 	}
-	appServices := service.New(appStore, reconcileEngine, service.Options{
+	appServices = service.New(appStore, reconcileEngine, service.Options{
 		StartupWarning:                      opts.StartupWarning,
 		SandboxReconcileJobConcurrency:      opts.SandboxReconcileJobConcurrency,
 		SandboxPowerReconcileJobConcurrency: opts.SandboxPowerReconcileJobConcurrency,
@@ -346,6 +358,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	if err := appServices.Start(ctx); err != nil {
 		return nil, services.Services{}, nil, nil, err
 	}
+	started = true
 	svc := services.Services{
 		SSH:            sshIngress(sshHostKey),
 		ServerPeer:     opts.ServerPeer,
