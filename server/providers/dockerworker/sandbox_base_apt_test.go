@@ -156,8 +156,9 @@ func TestAptGetRetryGivesUpAfterItsAttempts(t *testing.T) {
 }
 
 // An install retries only its download, a stalled attempt cut off at the
-// limit, and then installs once from what was downloaded, with the mirror
-// list as the image keeps it.
+// limit and retried against the indexes it had (a slow mirror is no reason to
+// read another's), and then installs once from what was downloaded, with the
+// mirror list as the image keeps it.
 func TestAptGetRetryRetriesAnInstallsDownloadAndInstallsOnce(t *testing.T) {
 	calls, stderr, err := aptRetryRun(t, []string{"sleep", "0", "0"}, "install", "-y", "jq")
 	if err != nil {
@@ -172,6 +173,58 @@ func TestAptGetRetryRetriesAnInstallsDownloadAndInstallsOnce(t *testing.T) {
 		t.Fatalf("apt-get calls:\n%s\nwant:\n%s", strings.Join(calls, "\n"), strings.Join(want, "\n"))
 	}
 	if !strings.Contains(stderr, "apt-get install took over 2s, attempt 1 of 3") {
+		t.Errorf("stderr does not name the stalled attempt:\n%s", stderr)
+	}
+}
+
+// A mirror staler than the one an earlier step installed from serves indexes
+// the install cannot resolve (dbus-x11 needing an older dbus than the one
+// installed), so an install's retry reads the indexes again, from the mirrors
+// its attempt reads, before it downloads; an update that fails there fails the
+// attempt, and says so.
+func TestAptGetRetryReadsTheIndexesAgainBeforeRetryingAnInstall(t *testing.T) {
+	calls, stderr, err := aptRetryRun(t, []string{"100", "100", "0", "0", "0"}, "install", "-y", "dbus-x11")
+	if err != nil {
+		t.Fatalf("apt-get-retry install: %v\n%s", err, stderr)
+	}
+	want := []string{
+		"install --download-only -y dbus-x11 | http://first/ubuntu http://third/ubuntu",
+		"update --error-on=any | http://third/ubuntu http://first/ubuntu",
+		"update --error-on=any | http://first/ubuntu http://third/ubuntu",
+		"install --download-only -y dbus-x11 | http://first/ubuntu http://third/ubuntu",
+		"install -y dbus-x11 | http://first/ubuntu http://down/ubuntu http://third/ubuntu",
+	}
+	if strings.Join(calls, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("apt-get calls:\n%s\nwant:\n%s", strings.Join(calls, "\n"), strings.Join(want, "\n"))
+	}
+	for _, line := range []string{
+		"apt-get install failed with status 100, attempt 1 of 3",
+		"apt-get update failed with status 100, attempt 2 of 3",
+	} {
+		if !strings.Contains(stderr, line) {
+			t.Errorf("stderr lacks %q:\n%s", line, stderr)
+		}
+	}
+}
+
+// Once an install has read the indexes again, a download that then times out
+// keeps them: the next attempt retries the download alone.
+func TestAptGetRetryKeepsReadIndexesWhenADownloadTimesOut(t *testing.T) {
+	calls, stderr, err := aptRetryRun(t, []string{"100", "0", "sleep", "0", "0"}, "install", "-y", "dbus-x11")
+	if err != nil {
+		t.Fatalf("apt-get-retry install: %v\n%s", err, stderr)
+	}
+	want := []string{
+		"install --download-only -y dbus-x11 | http://first/ubuntu http://third/ubuntu",
+		"update --error-on=any | http://third/ubuntu http://first/ubuntu",
+		"install --download-only -y dbus-x11 | http://third/ubuntu http://first/ubuntu",
+		"install --download-only -y dbus-x11 | http://first/ubuntu http://third/ubuntu",
+		"install -y dbus-x11 | http://first/ubuntu http://down/ubuntu http://third/ubuntu",
+	}
+	if strings.Join(calls, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("apt-get calls:\n%s\nwant:\n%s", strings.Join(calls, "\n"), strings.Join(want, "\n"))
+	}
+	if !strings.Contains(stderr, "apt-get install took over 2s, attempt 2 of 3") {
 		t.Errorf("stderr does not name the stalled attempt:\n%s", stderr)
 	}
 }

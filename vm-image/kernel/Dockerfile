@@ -85,16 +85,29 @@ RUN set -eu \
         '  echo "apt-get-retry: attempt $1 of $attempts reads $(cut -f1 "$list" | paste -sd" " -)" >&2' \
         '}' \
         '# retry ARGS runs apt-get ARGS until it succeeds, at most $attempts times,' \
-        '# each bounded by $limit seconds.' \
+        '# each apt-get bounded by $limit seconds. An install whose last attempt failed' \
+        '# other than by its download timing out reads the indexes again first, from' \
+        '# the mirrors this attempt reads: a mirror staler than the one an earlier step' \
+        '# installed from fails dependency resolution, not a fetch (dbus-x11 needing an' \
+        '# older dbus than the installed). A download that timed out keeps its indexes,' \
+        '# so a slow mirror never trades them for a stale one.' \
         'retry() {' \
         '  n=1' \
+        '  refresh=' \
         '  while :; do' \
         '    order "$n"' \
-        '    timeout --kill-after=10 "$limit" apt-get "$@" && return 0' \
+        '    step=$1' \
+        '    if [ -n "$refresh" ]; then' \
+        '      step=update' \
+        '      timeout --kill-after=10 "$limit" apt-get update --error-on=any && step=$1 && timeout --kill-after=10 "$limit" apt-get "$@" && return 0' \
+        '    else' \
+        '      timeout --kill-after=10 "$limit" apt-get "$@" && return 0' \
+        '    fi' \
         '    status=$?' \
         '    why="failed with status $status"' \
         '    [ "$status" -ne 124 ] || why="took over ${limit}s"' \
-        '    echo "apt-get-retry: apt-get $1 $why, attempt $n of $attempts" >&2' \
+        '    echo "apt-get-retry: apt-get $step $why, attempt $n of $attempts" >&2' \
+        '    if [ "$1" = install ]; then refresh=1; [ "$step $status" != "install 124" ] || refresh=; fi' \
         '    [ "$n" -lt "$attempts" ] || return "$status"' \
         '    sleep $((pause * n))' \
         '    n=$((n + 1))' \

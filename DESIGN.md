@@ -690,19 +690,28 @@ change of its own, made after that release's first point release.
   So each attempt reads only the mirrors that serve the release's `InRelease`
   within five seconds (all of them, should none), and turns them one place
   per earlier attempt, so a retry reads `InRelease` and its indexes from
-  another host. That attempt's `apt-get` is bounded at 150 seconds (and
+  another host. Each `apt-get` an attempt runs is bounded at 150 seconds (and
   killed 10 seconds after), up to three attempts, 10 then 20 seconds apart.
   An update runs with `--error-on=any`, since a plain one exits 0 having
   fetched no index at all. An install retries only its `--download-only`
   half, keeping what an earlier attempt fetched, then installs once from the
-  cache against the list as written, so a timeout never interrupts dpkg. The
+  cache against the list as written, so a timeout never interrupts dpkg.
+  An install resolves against the last update's indexes, so an attempt that
+  follows a failure other than its download timing out first runs its own
+  update, from that attempt's mirrors: a mirror hours behind the one an
+  earlier step installed from serves indexes that cannot resolve (#2269:
+  dbus 4.1 installed from one mirror, then a stale mirror's dbus-x11 needing
+  dbus 4, which apt does not downgrade to), and retrying the download alone
+  repeats that failure. A download that timed out keeps its indexes: the
   sandbox base's largest download, 170 MB, has taken 85 s from a healthy
-  mirror; a slower mirror that hits the bound loses nothing, since the next
-  attempt keeps what it fetched and starts on another mirror. One call whose
-  attempts all fail gives up within 3 × (15 s of probes + 160 s) + 30 s,
-  about nine and a quarter minutes, with every attempt's mirror order and
-  status in the log; a step makes two calls (update, then install), so it
-  can take twice that before it fails.
+  mirror, and a slower mirror that hits the bound loses nothing, since the
+  next attempt keeps what it fetched and the indexes it resolved against,
+  and starts on another mirror. An update call whose attempts all fail gives
+  up within 3 × (15 s of probes + 160 s) + 30 s, about nine and a quarter
+  minutes; an install call, whose later attempts can each run two bounded
+  `apt-get`s, within 175 s + 2 × 335 s + 30 s, about fourteen and a half;
+  every attempt's mirror order and status is in the log. A step makes both
+  calls, so it can take about 24 minutes before it fails.
 - **Bumping the image** is `go tool task ubuntu:bump` (`TAG=` names one;
   by default the newest dated resolute image). It moves only what apt would
   otherwise upgrade on top of. Then rebuild and verify what it moves: the

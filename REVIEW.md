@@ -489,7 +489,12 @@ Global review expectations:
   lines free of single quotes (each is one `printf` argument). A stage's apt
   step runs `apt-get-retry update` or `install`, never a bare `apt-get`: the
   check refuses one, because a mirror mid-sync or down fails a bare one
-  (#1753).
+  (#1753). An install's retry after a failure other than its download
+  timing out reads the indexes again (an update from that attempt's mirrors)
+  before it downloads: an install resolves against the last update's
+  indexes, so retrying the download alone repeats a failure a stale mirror's
+  indexes caused, three times over (#2269). After a download timeout it
+  keeps them, so a slow mirror is never traded for a stale one.
 - `internal/filelock` locks byte 0 and nothing else on Windows, and keeps
   the holder's record past it (`recordOffset`). Every earlier holder locks
   byte 0, so another range stops excluding them, and a Windows range lock
