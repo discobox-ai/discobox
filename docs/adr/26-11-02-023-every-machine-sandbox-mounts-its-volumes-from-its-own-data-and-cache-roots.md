@@ -3,6 +3,7 @@
 - **Status**: Accepted
 - **Superseded in part by**: [26-11-23-993](26-11-23-993-container-runtime-state-is-on-the-boxs-root-never-on-a-declared-volume.md) — §2's binding of a machine's `/var/lib/docker` and `/var/lib/containerd` from its data root: they are no longer declared volumes, and stay on the machine's root
 - **Superseded in part by**: [26-11-23-458](26-11-23-458-a-machine-sandbox-is-provisioned-in-place-and-only-docker-and-containerd-restart-around-its-mounts.md) — §3's restart of a machine onto its first placement, and its rejection of mounting on the running machine: a machine is wired in place while it runs, unless its agent cannot
+- **Superseded in part by**: [26-12-08-382](26-12-08-382-a-container-box-is-imported-onto-a-machine-pool-and-a-same-server-move-is-a-new-box.md) — the deferral of export and import of a machine sandbox, for import alone: a container's tree is imported onto a Linux machine pool; export stays deferred
 - **Date**: 2026-11-02; revised 2026-11-07, before it was accepted, onto the
   data-volume mounting `main` gained meanwhile (acf9ff62)
 - **Amends**:

@@ -1,6 +1,6 @@
 # 26-11-01-122 — A harness is only a bundle, and a sandbox takes its kind and platform from its pool
 
-Status: Proposed
+Status: Proposed (§3 superseded by [26-12-08-382](26-12-08-382-a-container-box-is-imported-onto-a-machine-pool-and-a-same-server-move-is-a-new-box.md): a pool of either kind takes an imported container's tree)
 Date: 2026-11-01
 
 Supersedes, if accepted:

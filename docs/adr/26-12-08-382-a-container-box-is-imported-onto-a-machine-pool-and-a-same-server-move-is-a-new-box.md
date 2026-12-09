@@ -1,6 +1,6 @@
 # 26-12-08-382 — A container box is imported onto a machine pool, and a same-server move is a new box
 
-- **Status**: Proposed (lifts, for import alone, the deferral of "export and
+- **Status**: Accepted (lifts, for import alone, the deferral of "export and
   import of a machine sandbox" in [ADR
   26-10-09-106](26-10-09-106-disco-vm-is-a-pool-runtime-and-the-server-runs-its-machines.md)
   (Deferred) and in [ADR
@@ -10,6 +10,7 @@
   §3; narrows [ADR 0123](0123-a-discobox-is-exported-as-its-spec-and-its-durable-tree.md)
   §6 to allow a transfer between two pools of one server)
 - **Date**: 2026-12-08
+  Accepted by the owner by merging #2190, 2026-12-08
 - **Issue**: [#2165](https://github.com/discobox-ai/discobox/issues/2165)
 
 ## Context
