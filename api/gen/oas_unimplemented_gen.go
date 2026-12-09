@@ -1573,7 +1573,7 @@ func (UnimplementedHandler) StreamSandboxExecResources(ctx context.Context, para
 // sandbox stamped its logs has only item and text. Without follow the stream ends once the lines
 // asked for are sent. With follow it stays open, sending each new line as it is written and a status
 // event each time the provisioning changes, until the client leaves; it does not end when
-// provisioning does.
+// provisioning does. A followed stream with nothing to send sends a comment every 15 seconds.
 // The sandbox keeps each item's current log and the one before it. Before a line leaves the sandbox,
 // the values of URL query and fragment parameters named like a credential (token, sig, signature,
 // key, secret, password, auth, and their common spellings), a URL's password, and a user name long
