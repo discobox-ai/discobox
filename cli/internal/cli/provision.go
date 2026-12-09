@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -46,11 +47,31 @@ type provisionLogsRefused struct {
 
 func (e *provisionLogsRefused) Error() string { return e.message }
 
+// provisionLogsIdle is how long a followed provisioning log may send nothing
+// before it is taken for dead: the agent pings a quiet follow every
+// sse.PingEvery, so a stream quiet for sse.QuietAfter is a connection gone
+// half-open. Nanoseconds, in a variable so a test need not wait it out.
+var provisionLogsIdle atomic.Int64
+
+func init() { provisionLogsIdle.Store(int64(sse.QuietAfter)) }
+
+// errProvisionLogsQuiet is a followed log that went quiet for
+// provisionLogsIdle; errProvisionLogsEnded is one whose stream ended while it
+// was still followed: the discobox stopped, or the connection was cut.
+var (
+	errProvisionLogsQuiet = errors.New("read the provisioning log: the stream went quiet")
+	errProvisionLogsEnded = errors.New("read the provisioning log: the stream ended")
+)
+
 // readProvisionLogs reads a discobox's provisioning log stream: each status
 // event to onStatus and each line to onLine, until the stream ends, ctx
 // does, or either returns an error. Every string in what they are given was
-// written by the discobox.
+// written by the discobox. A follow ends only with ctx: its stream ending,
+// or going quiet, is an error.
 func (a *App) readProvisionLogs(ctx context.Context, projectID, sandboxID string, query provisionLogQuery, onStatus func(provisionspec.Status) error, onLine func(provisionspec.LogRecord) error) error {
+	parent := ctx
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	baseURL, httpClient, err := a.httpClient()
 	if err != nil {
 		return err
@@ -97,33 +118,70 @@ func (a *App) readProvisionLogs(ctx context.Context, projectID, sandboxID string
 		}
 		return &provisionLogsRefused{code: resp.StatusCode, message: terminalSafe(message)}
 	}
-	err = sse.Read(resp.Body, nil, func(_, event, data string) error {
-		switch event {
-		case provisionspec.LogEventStatus:
-			var status provisionspec.Status
-			if err := json.Unmarshal([]byte(data), &status); err != nil {
-				return fmt.Errorf("read the provisioning log: %w", err)
-			}
-			return onStatus(status)
-		case provisionspec.LogEventLine:
-			var record provisionspec.LogRecord
-			if err := json.Unmarshal([]byte(data), &record); err != nil {
-				return fmt.Errorf("read the provisioning log: %w", err)
-			}
-			return onLine(record)
-		case "error":
-			var answer struct {
-				Error string `json:"error"`
-			}
-			_ = json.Unmarshal([]byte(data), &answer)
-			return errors.New("read the provisioning log: " + terminalSafe(answer.Error))
-		}
-		return nil
+	var body io.Reader = resp.Body
+	var idle *idleReader
+	if query.follow {
+		idle = &idleReader{r: resp.Body, idle: time.Duration(provisionLogsIdle.Load())}
+		idle.timer = time.AfterFunc(idle.idle, func() { cancel(errProvisionLogsQuiet) })
+		defer idle.timer.Stop()
+		body = idle
+	}
+	// handlerFailed is a read ended by its handling of an event, which is
+	// returned as it is: any other error is the stream's own.
+	handlerFailed := false
+	err = sse.Read(body, nil, func(_, event, data string) error {
+		err := handleProvisionLogEvent(event, data, onStatus, onLine, idle)
+		handlerFailed = err != nil
+		return err
 	})
-	if ctx.Err() != nil {
+	switch {
+	case parent.Err() != nil:
 		return nil
+	case errors.Is(context.Cause(ctx), errProvisionLogsQuiet):
+		return errProvisionLogsQuiet
+	case err == nil && query.follow:
+		return errProvisionLogsEnded
+	case err != nil && !handlerFailed && query.follow:
+		// The connection broke under the follow: the discobox stopped,
+		// or a hop between went away.
+		return fmt.Errorf("%w (%w)", errProvisionLogsEnded, err)
+	case err != nil && !handlerFailed:
+		return fmt.Errorf("read the provisioning log: %w", err)
 	}
 	return err
+}
+
+// handleProvisionLogEvent hands one of the stream's events to onStatus or
+// onLine, the follow's idle clock stopped while it does.
+func handleProvisionLogEvent(event, data string, onStatus func(provisionspec.Status) error, onLine func(provisionspec.LogRecord) error, idle *idleReader) error {
+	if idle != nil {
+		// A reader slow to take a line (a pager not scrolled) is not
+		// the stream gone quiet: the wait is the stream's only while
+		// nothing is being handled.
+		idle.timer.Stop()
+		defer idle.timer.Reset(idle.idle)
+	}
+	switch event {
+	case provisionspec.LogEventStatus:
+		var status provisionspec.Status
+		if err := json.Unmarshal([]byte(data), &status); err != nil {
+			return fmt.Errorf("read the provisioning log: %w", err)
+		}
+		return onStatus(status)
+	case provisionspec.LogEventLine:
+		var record provisionspec.LogRecord
+		if err := json.Unmarshal([]byte(data), &record); err != nil {
+			return fmt.Errorf("read the provisioning log: %w", err)
+		}
+		return onLine(record)
+	case "error":
+		var answer struct {
+			Error string `json:"error"`
+		}
+		_ = json.Unmarshal([]byte(data), &answer)
+		return errors.New("read the provisioning log: " + terminalSafe(answer.Error))
+	}
+	return nil
 }
 
 // newProvisionCommand implements `discobox provision`: a discobox's

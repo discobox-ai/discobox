@@ -146,7 +146,12 @@ log stream (`.../agent/provision/logs`, server-sent events: a `status`, then
 body ([ADR 26-11-25-752](../../../docs/adr/26-11-25-752-a-box-serves-its-provisioning-log-per-item-or-combined-and-a-client-waiting-on-it-tails-it.md) §7).
 It lists the items, and prints lines when asked for (`-f`, `--item`, `--tail`,
 `--run`), escaped (`sandboxcreate.ProvisionLogText`). A discobox that cannot
-serve it (not running, or older) lists what it last posted and says why.
+serve it (not running, or older) lists what it last posted and says why. A
+follow ends only when its reader stops: the agent pings a quiet one, so a
+stream that ends, or reads nothing for `sse.QuietAfter` (`idleReader`, its
+clock stopped while a line is handled, so a pager not scrolled is not
+quiet), was cut, and is an error (`-f` exits non-zero). Unlike `events` it
+does not reconnect: the log has no cursor to resume from.
 
 The provisioning watcher of `run`, `attach`, `exec` and the console
 (`watchProvisioning`) follows the same stream once the record shows a wait

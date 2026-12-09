@@ -47,8 +47,9 @@ func TestProvisionReadsTheStreamAndPrints(t *testing.T) {
 	cmd.SetContext(context.Background())
 	printer := &provisionPrinter{cmd: cmd, withItem: true}
 	err := app.readProvisionLogs(cmd.Context(), "proj_1", "sbx_1", provisionLogQuery{items: []string{"node", "core"}, tail: 7, run: 2, follow: true}, printer.items, printer.line)
-	if err != nil {
-		t.Fatal(err)
+	// The server ended a follow its reader had not: the stream was cut.
+	if !errors.Is(err, errProvisionLogsEnded) {
+		t.Fatalf("err = %v, want the follow cut", err)
 	}
 	if query != "follow=true&item=node&item=core&run=2&tail=7" {
 		t.Errorf("query %q", query)
@@ -61,6 +62,70 @@ func TestProvisionReadsTheStreamAndPrints(t *testing.T) {
 	}
 	if strings.Contains(printed, "\x1b") {
 		t.Errorf("a raw escape reached the terminal:\n%q", printed)
+	}
+}
+
+// A follow that reads nothing, not even the agent's ping, for
+// provisionLogsIdle is taken for a connection gone half-open; one read to its
+// end without follow is not cut.
+func TestProvisionLogsFollowGoneQuiet(t *testing.T) {
+	idle := provisionLogsIdle.Load()
+	provisionLogsIdle.Store(int64(time.Second))
+	t.Cleanup(func() { provisionLogsIdle.Store(idle) })
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "event: status\ndata: %s\n\n", provisionTestStatus)
+		if r.URL.Query().Get("follow") != "true" {
+			return
+		}
+		// Pings keep it alive, then nothing does.
+		for range 4 {
+			w.(http.Flusher).Flush()
+			time.Sleep(400 * time.Millisecond)
+			fmt.Fprint(w, ": ping\n\n")
+		}
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	app := &App{serverURL: server.URL, autoStart: autoStartServerFalse}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	started := time.Now()
+	err := app.readProvisionLogs(ctx, "proj_1", "sbx_1", provisionLogQuery{follow: true}, func(provisionspec.Status) error { return nil }, func(provisionspec.LogRecord) error { return nil })
+	if !errors.Is(err, errProvisionLogsQuiet) {
+		t.Fatalf("err = %v, want the stream gone quiet", err)
+	}
+	if took := time.Since(started); took < 1600*time.Millisecond {
+		t.Errorf("taken for quiet after %v, while it was pinged", took)
+	}
+	if err := app.readProvisionLogs(ctx, "proj_1", "sbx_1", provisionLogQuery{tail: 1}, func(provisionspec.Status) error { return nil }, func(provisionspec.LogRecord) error { return nil }); err != nil {
+		t.Errorf("a read without follow: %v", err)
+	}
+}
+
+// A reader slow to take a line, a pager not scrolled, is not the stream gone
+// quiet: the follow goes on to the stream's own end.
+func TestProvisionLogsSlowReaderIsNotQuiet(t *testing.T) {
+	idle := provisionLogsIdle.Load()
+	provisionLogsIdle.Store(int64(300 * time.Millisecond))
+	t.Cleanup(func() { provisionLogsIdle.Store(idle) })
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "event: status\ndata: %s\n\n", provisionTestStatus)
+		fmt.Fprint(w, "event: line\ndata: {\"item\":\"core\",\"text\":\"one\"}\n\n")
+		fmt.Fprint(w, "event: line\ndata: {\"item\":\"core\",\"text\":\"two\"}\n\n")
+	}))
+	defer server.Close()
+	app := &App{serverURL: server.URL, autoStart: autoStartServerFalse}
+	var read []string
+	err := app.readProvisionLogs(context.Background(), "proj_1", "sbx_1", provisionLogQuery{follow: true}, func(provisionspec.Status) error { return nil }, func(record provisionspec.LogRecord) error {
+		read = append(read, record.Text)
+		time.Sleep(time.Second)
+		return nil
+	})
+	if !errors.Is(err, errProvisionLogsEnded) || len(read) != 2 {
+		t.Fatalf("err = %v after %v, want both lines and the stream's end", err, read)
 	}
 }
 
@@ -284,5 +349,22 @@ func TestProvisionTableBeforeProvisioningStarts(t *testing.T) {
 	none := provisionspec.Status{State: provisionspec.StateReady, Ready: true, Features: map[string]provisionspec.FeatureStatus{}}
 	if got := sandboxcreate.ProvisionTable(none, time.Now()); !strings.Contains(got, "provisions nothing") {
 		t.Errorf("ready with no items: %q", got)
+	}
+}
+
+// A follow whose connection breaks, the discobox stopped under it, is cut
+// as one whose stream ended, never a bare transport error.
+func TestProvisionLogsFollowBroken(t *testing.T) {
+	server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "event: status\ndata: %s\n\n", provisionTestStatus)
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler)
+	}))
+	defer server.Close()
+	app := &App{serverURL: server.URL, autoStart: autoStartServerFalse}
+	err := app.readProvisionLogs(context.Background(), "proj_1", "sbx_1", provisionLogQuery{follow: true}, func(provisionspec.Status) error { return nil }, func(provisionspec.LogRecord) error { return nil })
+	if !errors.Is(err, errProvisionLogsEnded) {
+		t.Fatalf("err = %v, want the follow cut", err)
 	}
 }

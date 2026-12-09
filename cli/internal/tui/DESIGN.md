@@ -3759,11 +3759,14 @@ What `discobox provision` lists and follows, the console shows in two places
   times and errors and the log, read with `DataSource.ProvisionLogs` and
   followed while the card is up (`provisionViewMsg`, batched so a tail of
   hundreds of lines draws once). A card read to its end stays there as lines
-  arrive; `i` picks an item's log. The stream is cancelled once the card is
-  neither up nor under a card that goes back to it (`syncProvisioning`, after
-  every message): a box done provisioning sends nothing that would end it. A
-  discobox that cannot serve it, stopped or older, shows what it last
-  reported and why there is no log.
+  arrive; `i` picks an item's log, read again for that item alone
+  (`readProvisioning`), so its tail is its own however much the others wrote
+  after it; a stream's events still arriving from the pick before are
+  dropped. The stream is cancelled once the card is neither up nor under a
+  card that goes back to it (`syncProvisioning`, after every message): a box
+  done provisioning sends nothing that would end it. A discobox that cannot
+  serve it, stopped or older, shows what it last reported, and a follow cut
+  or gone quiet keeps its lines; either says why it is not following.
 - **Raw, by exception.** `ProvisionLogs` hands this package the box's
   `provisionspec` values as written, against [REVIEW.md](REVIEW.md)'s rule to
   escape in the mapping: the view filters by item name and recomputes times

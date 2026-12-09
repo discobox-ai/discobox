@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"reflect"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -229,6 +230,8 @@ type fakeSource struct {
 	provisionLog    []provisionspec.LogRecord
 	provisionErr    error
 	provisionFollow chan provisionspec.LogRecord
+	// provisionReads is what each ProvisionLogs call asked for.
+	provisionReads []provisionRead
 
 	// delivered records which discoboxes the window asked to deliver the
 	// source of before attaching, deliverSteps what that delivery reports, and
@@ -645,12 +648,30 @@ func (f *fakeSource) WatchProvisioning(_ context.Context, sandboxID string, repo
 	}
 }
 
-// ProvisionLogs serves the staged status and lines, then what is sent on
-// provisionFollow until ctx ends or it is closed.
-func (f *fakeSource) ProvisionLogs(ctx context.Context, _ string, _ int, follow bool, onStatus func(provisionspec.Status), onLine func(provisionspec.LogRecord)) error {
+// provisionRead is what one ProvisionLogs call asked for.
+type provisionRead struct {
+	items []string
+	tail  int
+}
+
+// ProvisionLogs serves the staged status and lines, of the items asked for
+// and the newest tail of them as the route does, then what is sent on
+// provisionFollow until ctx ends or it is closed, which cuts the follow.
+func (f *fakeSource) ProvisionLogs(ctx context.Context, _ string, items []string, tail int, follow bool, onStatus func(provisionspec.Status), onLine func(provisionspec.LogRecord)) error {
 	f.mu.Lock()
-	status, lines, err, more := f.provisionStatus, f.provisionLog, f.provisionErr, f.provisionFollow
+	status, staged, err, more := f.provisionStatus, f.provisionLog, f.provisionErr, f.provisionFollow
+	f.provisionReads = append(f.provisionReads, provisionRead{items: items, tail: tail})
 	f.mu.Unlock()
+	// As the route serves it: the items asked for, the newest tail of them.
+	var lines []provisionspec.LogRecord
+	for _, line := range staged {
+		if len(items) == 0 || slices.Contains(items, line.Item) {
+			lines = append(lines, line)
+		}
+	}
+	if tail > 0 && len(lines) > tail {
+		lines = lines[len(lines)-tail:]
+	}
 	if err != nil {
 		// What the real one gives of a discobox that cannot serve its log:
 		// what it last reported, staged here as the status.
@@ -672,9 +693,12 @@ func (f *fakeSource) ProvisionLogs(ctx context.Context, _ string, _ int, follow 
 			return nil
 		case line, ok := <-more:
 			if !ok {
-				return nil
+				// A follow whose stream ends before ctx does is cut.
+				return errors.New("read the provisioning log: the stream ended")
 			}
-			onLine(line)
+			if len(items) == 0 || slices.Contains(items, line.Item) {
+				onLine(line)
+			}
 		}
 	}
 }
