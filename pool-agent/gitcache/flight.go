@@ -37,6 +37,8 @@ import (
 // because remoteURL refuses a URL that is not the cache key's own.
 type fetchFlight struct {
 	store *Store
+	// path is the cache the fetch is into.
+	path string
 	// done is closed once the fetch has ended, and the fields below it are
 	// set.
 	done chan struct{}
@@ -149,14 +151,17 @@ func (s *Store) fetchRemote(ctx context.Context, path string, u *url.URL, creden
 		flight, joined = current, true
 		flight.users++
 	} else {
-		flight = &fetchFlight{store: s, done: make(chan struct{}), users: 1, shared: anonymous}
-		if anonymous {
+		// Only the fetch other pulls can find is shared, and outlives its
+		// pull: one that cannot be joined (a credentialed pull's, or an
+		// anonymous pull's own while another is registered) serves only its
+		// pull, and ends with it.
+		shared := anonymous && locks.flight == nil
+		flight = &fetchFlight{store: s, path: path, done: make(chan struct{}), users: 1, shared: shared}
+		if shared {
 			fetchCtx, flight.stop = context.WithTimeout(context.WithoutCancel(ctx), sharedFetchTimeout)
+			locks.flight = flight
 		} else {
 			fetchCtx, flight.stop = context.WithCancel(ctx)
-		}
-		if anonymous && locks.flight == nil {
-			locks.flight = flight
 		}
 		if s.fetches == nil {
 			s.fetches = map[*fetchFlight]struct{}{}
@@ -171,14 +176,20 @@ func (s *Store) fetchRemote(ctx context.Context, path string, u *url.URL, creden
 	select {
 	case <-flight.done:
 	case <-ctx.Done():
-		stop()
-		if !joined {
-			s.mu.Lock()
-			flight.starterLeft = true
-			s.mu.Unlock()
+		select {
+		case <-flight.done:
+			// It ended as the pull gave up: the pull reads it as ended, and
+			// logs it as its own.
+		default:
+			stop()
+			if !joined {
+				s.mu.Lock()
+				flight.starterLeft = true
+				s.mu.Unlock()
+			}
+			flight.leave()
+			return flight, false, ctx.Err()
 		}
-		flight.leave()
-		return flight, false, ctx.Err()
 	}
 	if joined {
 		trace.step("fetchWait")
@@ -226,8 +237,10 @@ func (f *fetchFlight) run(ctx context.Context, locks *cacheLocks, path string, u
 			// from the journal.
 			status := "fetched"
 			switch {
-			case f.err != nil:
+			case errors.Is(f.err, context.Canceled) || errors.Is(f.err, context.DeadlineExceeded):
 				status = "stopped"
+			case f.err != nil:
+				status = "error"
 			case f.fetchErr != nil:
 				status = "failed"
 			}
