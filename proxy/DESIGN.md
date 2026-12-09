@@ -243,6 +243,18 @@ the pool, so `/audit/dropped` answers a `client_id` with that client's own
 counts and a pool-wide reader with the totals; a client's counts and DNS budget
 go with its purge.
 
+The writer commits what is queued in batches (up to `writeBatchMax` rows, one
+transaction each, in queue order), not a row at a time, so a burst costs one
+wait for the database's write lock and one commit. On a pool whose disk or
+other writer makes each commit slow, per-row commits let the queue grow until
+it dropped rows (#2263). A purge or a handover's end is a barrier: what queued
+before it is committed first. A batch that could not take the write lock or
+commit, another proxy holding it past the busy timeout, is tried again whole a
+bounded number of times, never a row at a time. A row the database refuses
+inside the transaction sends the batch back a row at a time, so that row loses
+only itself. A row never written is counted as dropped. Each commit is a
+`proxy.audit.commit` span carrying its row count.
+
 Two processes write one pool's database while a pool hands over to a new
 proxy (ADR 26-11-26-536 §3; [Draining](#draining)): SQLite's write lock and
 `gormdb`'s busy timeout keep their writes in turn, each process the single
