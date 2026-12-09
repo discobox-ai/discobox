@@ -58,9 +58,12 @@ sweep() {
 		else
 			echo "sweep: could not list $scope's machines: $out_" >&2; rc=1
 		fi
-		if out_=$(dvm cache ls --json 2>&1); then
-			caches=$(printf '%s' "$out_" | jq -r '.[]?.key // empty')
+		# An answer jq cannot read is reported, and the other scopes are still
+		# swept (set -e would end the sweep at a failed assignment).
+		if out_=$(dvm cache ls --json 2>&1) && caches=$(printf '%s' "$out_" | jq -r '.[]?.key // empty' 2>/dev/null); then
 			for n in $caches; do echo "sweep: removing cache $n in $scope"; dvm cache rm "$n" || rc=1; done
+		else
+			echo "sweep: could not list $scope's caches: $out_" >&2; rc=1
 		fi
 		if [ -n "$prefixes" ] && out_=$(dvm key ls --json 2>&1); then
 			keys=$(printf '%s' "$out_" | jq -r --arg p "$prefixes" '($p | split(" ") | map(select(. != ""))) as $ps | .[]? | select(.name as $n | any($ps[]; . as $q | $n | startswith($q))) | .id' 2>/dev/null || true)
