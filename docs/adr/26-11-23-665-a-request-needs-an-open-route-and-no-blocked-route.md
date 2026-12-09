@@ -1,7 +1,6 @@
 # 26-11-23-665 — A request needs an open route and no blocked route
 
-- **Status**: Accepted
-- Blocked routes superseded by [26-12-08-015](26-12-08-015-credential-routes-are-allow-only.md).
+- **Status**: Accepted (the blocked route, and "no blocked route", superseded by [26-12-08-015](26-12-08-015-credential-routes-are-allow-only.md): routes are allow-only; "a request needs an open route" stands)
 - **Date**: 2026-11-23
 - Accepted by the owner by merging #1605, 2026-11-25
 - **Issue**: #1583
