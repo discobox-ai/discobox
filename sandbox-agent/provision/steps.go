@@ -432,7 +432,7 @@ func (r *Runner) applyPackages(ctx context.Context, out Output, progress *stepPr
 	if r.packagesSatisfied(ctx, packages) {
 		return nil
 	}
-	env := []string{"DEBIAN_FRONTEND=noninteractive"}
+	env := aptNoninteractive
 	if err := r.recoverApt(ctx, out); err != nil {
 		return err
 	}
@@ -444,11 +444,11 @@ func (r *Runner) applyPackages(ctx context.Context, out Output, progress *stepPr
 		r.aptUpdated = true
 	}
 	progress.report(nil)
-	args := []string{"install", "-y", "--no-install-recommends", "-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"}
+	args := append([]string{"install", "-y", "--no-install-recommends"}, aptKeepConfiguration...)
 	if progressEnv := progress.env(); len(progressEnv) > 0 {
 		// apt's machine-readable progress, on fd 3, appended to the step's
 		// progress file, which reads apt's lines as they are.
-		return r.command(ctx, out, "/", append(env, progressEnv...), "/bin/sh",
+		return r.command(ctx, out, "/", slices.Concat(env, progressEnv), "/bin/sh",
 			append([]string{"-c", aptWithStatus, "sh", "-o", "APT::Status-Fd=3"}, append(args, packages...)...)...)
 	}
 	return r.command(ctx, out, "/", env, "apt-get", append(args, packages...)...)
@@ -507,12 +507,110 @@ func dirExists(path string) bool {
 // the lists and the caches built from them are removed, so the update that
 // follows fetches them whole. The read is apt's own parse, in memory: it
 // writes no cache and takes no lock, so it cannot fail for want of either.
-// Any other failure is left for the step's own apt to report. The caller
+// Any other failure is left for the step's own apt to report. When dpkg
+// cannot finish on its own (a stop mid-unpack left a package half-installed,
+// which only a reinstall repairs), apt repairs it (repairDpkg). The caller
 // holds apt through recovery and the package work that follows.
 func (r *Runner) recoverApt(ctx context.Context, out Output) error {
-	if err := r.command(ctx, out, "/", []string{"DEBIAN_FRONTEND=noninteractive"}, "dpkg", "--force-confdef", "--force-confold", "--configure", "-a"); err != nil {
+	configured := r.configureDpkg(ctx, out)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := r.recoverAptLists(ctx, out); err != nil {
+		return err
+	}
+	if configured == nil {
+		return nil
+	}
+	if err := r.repairDpkg(ctx, out); err != nil {
 		return fmt.Errorf("recover interrupted dpkg: %w", err)
 	}
+	return nil
+}
+
+// aptNoninteractive is the environment of provisioning's dpkg and apt:
+// nobody is there to answer a question.
+var aptNoninteractive = []string{"DEBIAN_FRONTEND=noninteractive"}
+
+// aptKeepConfiguration has the dpkg that apt runs keep a configuration file
+// already at a package's path (applyPackages), as configureDpkg's own dpkg
+// does.
+var aptKeepConfiguration = []string{"-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"}
+
+// configureDpkg finishes the configuration of every package dpkg left
+// unpacked or half-configured, keeping configuration files already there.
+func (r *Runner) configureDpkg(ctx context.Context, out Output) error {
+	return r.command(ctx, out, "/", aptNoninteractive, "dpkg", "--force-confdef", "--force-confold", "--configure", "-a")
+}
+
+// repairDpkg repairs what dpkg --configure -a could not: a package a stop
+// mid-unpack left half-installed, or one dpkg marked as needing reinstalling,
+// leaves the packages depending on it unconfigurable at every run. apt
+// fetches such a package's archive but, asked only to fix what is broken,
+// does not reinstall it, so recovery names each one to reinstall
+// (reinstallRequired), with the lists refreshed for apt to find its archive
+// and apt fixing the dependencies it left broken, but never by removing a
+// package: a repair that would remove one fails instead, as a configure
+// failing for any other reason (a maintainer script that cannot finish)
+// fails the step rather than losing software. What dpkg says after that
+// decides: a failure of the update or of apt is logged and the final
+// configure reports whether anything is left.
+func (r *Runner) repairDpkg(ctx context.Context, out Output) error {
+	fmt.Fprintln(out.Notes, "dpkg cannot finish the interrupted installation; repairing it with apt")
+	if !r.aptUpdated {
+		if err := r.command(ctx, out, "/", aptNoninteractive, "apt-get", "update", "--error-on=any"); err != nil {
+			fmt.Fprintf(out.Notes, "update package lists to repair dpkg: %v\n", err)
+		} else {
+			r.aptUpdated = true
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	args := append([]string{"install", "-y", "--fix-broken", "--no-remove"}, aptKeepConfiguration...)
+	if reinstall := r.reinstallRequired(ctx, out); len(reinstall) > 0 {
+		args = append(append(args, "--reinstall"), reinstall...)
+	}
+	if err := r.command(ctx, out, "/", aptNoninteractive, "apt-get", args...); err != nil {
+		fmt.Fprintf(out.Notes, "repair interrupted installation with apt: %v\n", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return r.configureDpkg(ctx, out)
+}
+
+// reinstallRequired names the packages only a reinstall repairs: those dpkg
+// left half-installed, or flagged as needing reinstalling, that the box
+// wants installed. One a stop cut off mid-removal (selected deinstall or
+// purge) is not brought back. A query that fails names none, leaving apt's
+// fix of broken dependencies alone.
+func (r *Runner) reinstallRequired(ctx context.Context, out Output) []string {
+	var listed bytes.Buffer
+	if err := r.command(ctx, outputTo(&listed), "/", nil, "dpkg-query",
+		"--admindir="+r.path("/var/lib/dpkg"), "--show",
+		"--showformat=${binary:Package}\t${Status}\n"); err != nil {
+		fmt.Fprintf(out.Notes, "list packages to reinstall: %v\n", err)
+		return nil
+	}
+	var reinstall []string
+	for line := range strings.Lines(listed.String()) {
+		name, status, ok := strings.Cut(strings.TrimSpace(line), "\t")
+		// Status is "<want> <error flag> <state>".
+		state := strings.Fields(status)
+		if !ok || name == "" || len(state) != 3 || state[0] != "install" && state[0] != "hold" {
+			continue
+		}
+		if state[1] == "reinstreq" || state[2] == "half-installed" {
+			reinstall = append(reinstall, name)
+		}
+	}
+	return reinstall
+}
+
+// recoverAptLists has apt parse its package lists, and removes them when
+// apt names one of them as what it cannot read (recoverApt).
+func (r *Runner) recoverAptLists(ctx context.Context, out Output) error {
 	var read bytes.Buffer
 	readOut := Output{Stdout: io.MultiWriter(out.Stdout, &read), Stderr: io.MultiWriter(out.Stderr, &read), Notes: out.Notes}
 	if r.command(ctx, readOut, "/", nil, "apt-cache", aptListsRead...) == nil {

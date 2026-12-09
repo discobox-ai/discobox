@@ -57,7 +57,7 @@ func TestAptRecoveryFailureAndRetry(t *testing.T) {
 			b.feature("f", map[string]string{provisionspec.FileName: head + "steps:\n  - name: install\n" + definition, "install.sh": "#!/bin/sh\nexit 0\n"})
 			tracker := b.tracked()
 			broken := true
-			work := 0
+			work, repairs := 0, 0
 			recovery := errors.New("configuration failed")
 			b.runner.Command = func(_ context.Context, _ Output, dir string, env []string, tool string, args ...string) error {
 				if tool == "dpkg-query" {
@@ -72,6 +72,15 @@ func TestAptRecoveryFailureAndRetry(t *testing.T) {
 					}
 					return nil
 				}
+				// Recovery's own apt (its read of the lists, its repair) is
+				// not the step's work.
+				if tool == "apt-cache" {
+					return nil
+				}
+				if tool == "apt-get" && (slices.Contains(args, "update") || slices.Contains(args, "--fix-broken")) {
+					repairs++
+					return nil
+				}
 				work++
 				return nil
 			}
@@ -81,8 +90,8 @@ func TestAptRecoveryFailureAndRetry(t *testing.T) {
 			if _, recorded, err := b.runner.Records.Step("f", "install"); err != nil || recorded {
 				t.Fatalf("failed recovery recorded: %v, %v", recorded, err)
 			}
-			if work != 0 || tracker.Status().Features["f"].State != provisionspec.StateFailed {
-				t.Fatalf("work=%d status=%+v", work, tracker.Status())
+			if work != 0 || repairs == 0 || tracker.Status().Features["f"].State != provisionspec.StateFailed {
+				t.Fatalf("work=%d repairs=%d status=%+v", work, repairs, tracker.Status())
 			}
 			broken = false
 			if _, err := b.apply(); err != nil {
@@ -204,5 +213,73 @@ func TestAptListsKeptUnlessAptNamesOne(t *testing.T) {
 				t.Fatalf("apt-cache %v", probe)
 			}
 		})
+	}
+}
+
+// A stop mid-unpack leaves a package half-installed, which dpkg --configure
+// -a cannot finish and which leaves the packages depending on it
+// unconfigured. apt reinstalls it, and each package dpkg flags as needing
+// reinstalling, from refreshed lists, dpkg configures the
+// rest, and the step's own install goes on, updating the lists only once.
+func TestPackagesRecoverHalfInstalledPackage(t *testing.T) {
+	b := newBox(t)
+	b.feature("f", map[string]string{provisionspec.FileName: head + "steps:\n  - name: packages\n    packages: {debian: [git]}\n"})
+	b.tracked()
+	halfInstalled := true
+	installed := false
+	var calls []string
+	b.runner.Command = func(_ context.Context, out Output, _ string, env []string, tool string, args ...string) error {
+		call := strings.Join(append([]string{tool}, args...), " ")
+		if tool != "dpkg-query" && tool != "apt-cache" {
+			calls = append(calls, call)
+		}
+		switch {
+		case tool == "dpkg-query" && slices.Contains(args, "--showformat=${binary:Package}\t${Status}\n"):
+			// dpkg's state after a stop mid-unpack, with the packages it
+			// left unconfigured, a held package flagged for reinstalling,
+			// and one a stop cut off mid-removal, which stays removed.
+			if halfInstalled {
+				fmt.Fprint(out.Stdout, "gcc-16-x86-64-linux-gnu:amd64\tinstall reinstreq half-installed\ng++-16:amd64\tinstall ok unpacked\nlibfoo:amd64\thold reinstreq installed\nlibgone:amd64\tdeinstall reinstreq half-installed\ngit:amd64\tinstall ok installed\n")
+			}
+		case tool == "dpkg" && slices.Contains(args, "--configure") && slices.Contains(args, "-a"):
+			if halfInstalled {
+				fmt.Fprintln(out.Stderr, "dpkg: error processing package gcc-16 (--configure):\n dependency problems - leaving unconfigured")
+				return errors.New("exit status 1")
+			}
+		case tool == "apt-get" && slices.Contains(args, "--fix-broken"):
+			if !slices.Contains(env, "DEBIAN_FRONTEND=noninteractive") || !slices.Contains(args, "-y") || !slices.Contains(args, "Dpkg::Options::=--force-confold") {
+				t.Errorf("repair is not noninteractive: env=%v args=%v", env, args)
+			}
+			if !slices.Contains(calls, "apt-get update --error-on=any") {
+				t.Error("apt repaired before its lists were refreshed")
+			}
+			halfInstalled = false
+		case tool == "apt-get" && len(args) > 0 && args[0] == "install":
+			if halfInstalled {
+				//nolint:revive // Model dpkg's actual diagnostic.
+				return errors.New("E: dpkg was interrupted, you must manually run 'dpkg --configure -a' to correct the problem.")
+			}
+			installed = true
+		}
+		return nil
+	}
+	if _, err := b.apply(); err != nil {
+		t.Fatalf("provisioning did not recover a half-installed package: %v; calls=%v", err, calls)
+	}
+	if !installed {
+		t.Fatalf("package installation never completed; calls=%v", calls)
+	}
+	want := []string{
+		"dpkg --force-confdef --force-confold --configure -a",
+		"apt-get update --error-on=any",
+		"apt-get install -y --fix-broken --no-remove -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold --reinstall gcc-16-x86-64-linux-gnu:amd64 libfoo:amd64",
+		"dpkg --force-confdef --force-confold --configure -a",
+		"apt-get install -y --no-install-recommends -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold git",
+	}
+	if !slices.Equal(calls, want) {
+		t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(calls, "\n"), strings.Join(want, "\n"))
+	}
+	if log := b.read(LogDir + "/f.log"); !strings.Contains(log, "repairing it with apt") {
+		t.Errorf("the log does not say dpkg was repaired:\n%s", log)
 	}
 }

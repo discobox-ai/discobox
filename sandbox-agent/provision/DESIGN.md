@@ -137,7 +137,16 @@ flowchart TD
   what it cannot read, the lists (all but `lock`) and the binary caches
   built from them are removed for the step's own update to fetch whole (an
   apt-marked script runs its own `apt-get update`, as every bundled one
-  does). Any other failure is the step's own apt's to report.
+  does). Any other failure is the step's own apt's to report. When `configure
+  -a` fails (a stop mid-unpack left a package half-installed or needing
+  reinstalling, which only a reinstall repairs), apt repairs it: the lists are
+  updated once for the run, `apt-get install --fix-broken --no-remove
+  --reinstall` names each package selected `install` or `hold` that
+  dpkg-query shows `half-installed` or `reinstreq` (apt asked only to fix
+  what is broken fetches such a package but does not reinstall it; one cut
+  off mid-removal is not brought back; a repair that would remove a package
+  fails rather than lose it), and a second `configure -a` decides. Only its failure fails the
+  step; the update's or apt's is logged.
   Recovery failure fails the step without recording it. A
   `file` step with `merge: json` takes another across its read and its write,
   so features merging into one file in parallel keep each other's keys.
