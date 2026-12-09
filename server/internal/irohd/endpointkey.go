@@ -121,6 +121,52 @@ func loadEndpointKey(ctx context.Context, st KeyStore, keyring *encryption.Keyri
 		return nil, fmt.Errorf("decode the iroh endpoint key: %w", err)
 	}
 	sealed := state.EncryptedPrivateKey
+	key, err := openEndpointKey(ctx, keyring, state)
+	if err != nil {
+		return nil, err
+	}
+	field := encryption.IrohEndpointKey(EndpointKeyStateKey)
+	if keyring != nil && !encryption.Sealed(sealed) {
+		if state.EncryptedPrivateKey, err = keyring.SealForWrite(ctx, field, sealed); err != nil {
+			return nil, fmt.Errorf("re-seal the iroh endpoint key: %w", err)
+		}
+		if row.Value, err = json.Marshal(state); err != nil {
+			return nil, err
+		}
+		if err := st.UpdateServerState(ctx, row); err != nil {
+			return nil, fmt.Errorf("store the re-sealed iroh endpoint key: %w", err)
+		}
+	}
+	return key, nil
+}
+
+// CheckEndpointKey opens the stored iroh endpoint key with keyring and checks
+// it is the peer it is stored as, writing nothing. found is false when there
+// is none, which a server's start makes or imports; sealed says whether it is
+// stored sealed. Moving the database to PostgreSQL runs it on the copy (ADR
+// 26-12-09-704 §4).
+func CheckEndpointKey(ctx context.Context, st KeyStore, keyring *encryption.Keyring) (found, sealed bool, err error) {
+	row, err := st.GetServerState(ctx, EndpointKeyStateKey)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	var state endpointKeyState
+	if err := json.Unmarshal(row.Value, &state); err != nil {
+		return true, false, fmt.Errorf("decode the iroh endpoint key: %w", err)
+	}
+	if _, err := openEndpointKey(ctx, keyring, state); err != nil {
+		return true, false, err
+	}
+	return true, encryption.Sealed(state.EncryptedPrivateKey) || encryption.Legacy(state.EncryptedPrivateKey), nil
+}
+
+// openEndpointKey opens state's key and checks it is the peer it is stored
+// as.
+func openEndpointKey(ctx context.Context, keyring *encryption.Keyring, state endpointKeyState) (ed25519.PrivateKey, error) {
+	sealed := state.EncryptedPrivateKey
 	if keyring == nil && (encryption.Sealed(sealed) || encryption.Legacy(sealed)) {
 		// Never a new key in its place: that would change the server's
 		// identity without anybody asking.
@@ -141,17 +187,6 @@ func loadEndpointKey(ctx context.Context, st KeyStore, keyring *encryption.Keyri
 	}
 	if id.String() != state.PeerID {
 		return nil, fmt.Errorf("the iroh endpoint key is that of peer %s, but is stored as peer %s", id, state.PeerID)
-	}
-	if keyring != nil && !encryption.Sealed(sealed) {
-		if state.EncryptedPrivateKey, err = keyring.SealForWrite(ctx, field, sealed); err != nil {
-			return nil, fmt.Errorf("re-seal the iroh endpoint key: %w", err)
-		}
-		if row.Value, err = json.Marshal(state); err != nil {
-			return nil, err
-		}
-		if err := st.UpdateServerState(ctx, row); err != nil {
-			return nil, fmt.Errorf("store the re-sealed iroh endpoint key: %w", err)
-		}
 	}
 	return key, nil
 }

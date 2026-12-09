@@ -177,7 +177,38 @@ func openHostKeyState(ctx context.Context, states HostKeyStore, keyring *encrypt
 			return nil, fmt.Errorf("re-seal the SSH host key: %w", err)
 		}
 	}
-	pemBytes, err := keyring.Open(ctx, field, hostKey.SealedPrivateKey)
+	return openHostKey(ctx, keyring, hostKey)
+}
+
+// CheckHostKey opens the stored host key with keyring and checks it against
+// its public half, writing nothing. found is false when there is none, which
+// a server's start makes or imports; sealed says whether it is stored sealed.
+// Moving the database to PostgreSQL runs it on the copy (ADR 26-12-09-704 §4).
+func CheckHostKey(ctx context.Context, states HostKeyStore, keyring *encryption.Keyring) (found, sealed bool, err error) {
+	state, err := states.GetServerState(ctx, HostKeyStateKey)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("read the SSH host key: %w", err)
+	}
+	var hostKey hostKeyState
+	if err := json.Unmarshal(state.Value, &hostKey); err != nil {
+		return true, false, fmt.Errorf("decode the SSH host key: %w", err)
+	}
+	if _, err := openHostKey(ctx, keyring, hostKey); err != nil {
+		return true, false, err
+	}
+	return true, encryption.Sealed(hostKey.SealedPrivateKey) || encryption.Legacy(hostKey.SealedPrivateKey), nil
+}
+
+// openHostKey opens hostKey's private half and checks it against its public
+// half.
+func openHostKey(ctx context.Context, keyring *encryption.Keyring, hostKey hostKeyState) (ssh.Signer, error) {
+	if len(hostKey.SealedPrivateKey) == 0 {
+		return nil, errors.New("the SSH host key in the database is incomplete")
+	}
+	pemBytes, err := keyring.Open(ctx, encryption.SSHHostKey(HostKeyStateKey), hostKey.SealedPrivateKey)
 	if err != nil {
 		return nil, fmt.Errorf("open the SSH host key (is encryption.provider the one it was sealed with?): %w", err)
 	}
