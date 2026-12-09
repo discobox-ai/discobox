@@ -28,7 +28,10 @@ type claim struct {
 	// lapse fires a third of the lease before the lease last written for this
 	// claim expires. Each successful renewal pushes it back; if it fires, the
 	// run is canceled before any other worker can claim the row, with the
-	// third left over for the servers' clocks to disagree by.
+	// third left over for the servers' clocks to disagree by. Nil under
+	// SingleNode: no other process can claim the row, so a stalled renewal
+	// (a long write holding SQLite's one write connection) must not cancel
+	// anything.
 	lapse *time.Timer
 	// settling is set, under Engine.mu, once the run has returned and its
 	// settle is being written: the claim is neither renewed nor fenced any
@@ -38,7 +41,7 @@ type claim struct {
 }
 
 // errFenced is the cause of a run's cancellation when its claim is no longer
-// this node's to act on. A fenced run settles nothing (see execute).
+// this node's to act on. A fenced run is released as a failure (see execute).
 var errFenced = errors.New("reconcile claim no longer held")
 
 type registration struct {
@@ -282,7 +285,9 @@ func (e *Engine) claimAvailable() {
 			e.running[row.ResourceType] = map[string]*claim{}
 		}
 		e.running[row.ResourceType][row.ResourceID] = c
-		c.lapse = time.AfterFunc(e.holdLeft(*row.LeaseExpires), func() { e.lapsed(row.ResourceType, row.ResourceID, c) })
+		if !e.opt.SingleNode {
+			c.lapse = time.AfterFunc(e.holdLeft(*row.LeaseExpires), func() { e.lapsed(row.ResourceType, row.ResourceID, c) })
+		}
 		e.mu.Unlock()
 		e.wg.Add(1)
 		go e.execute(ctx, row, c)
@@ -438,11 +443,12 @@ func rowsOf(ids map[string][]string) clause.Expr {
 // re-marked mid-run), backoff on failure. Panics are failures.
 //
 // ctx is the run's own: it ends when the claim is no longer this node's (see
-// leaseLoop). A run fenced off that way settles nothing, whatever it returns:
-// cut short, its success says nothing about the resource, and its failure
-// nothing worth a backoff. It only lets go of the claim if it is still this
-// worker's, so the row runs again. Every settle is fenced by claimed_by
-// besides, so no run settles a row another worker now holds.
+// leaseLoop). A run fenced off that way is released as a failure, whatever it
+// returns: cut short, its success says nothing about the resource, and the
+// fence is recorded (last_error, attempts, backoff) so a node that keeps
+// losing its hold neither hot-loops the row nor hides it from the jobs view.
+// Every settle is fenced by claimed_by besides, so no run settles a row
+// another worker now holds.
 func (e *Engine) execute(ctx context.Context, row dirtyRow, c *claim) {
 	defer e.wg.Done()
 	defer e.wake() // capacity freed; look for more work
@@ -473,13 +479,15 @@ func (e *Engine) execute(ctx context.Context, row dirtyRow, c *claim) {
 	e.mu.Lock()
 	c.settling = true
 	e.mu.Unlock()
-	c.lapse.Stop()
-	fenced := errors.Is(context.Cause(ctx), errFenced)
+	if c.lapse != nil {
+		c.lapse.Stop()
+	}
+	if cause := context.Cause(ctx); errors.Is(cause, errFenced) {
+		err = cause
+	}
 	c.cancel(nil)
 
 	switch {
-	case fenced:
-		e.unclaim(row)
 	case err != nil:
 		if e.ctx.Err() == nil {
 			e.log.Warn("reconcile failed",
@@ -553,17 +561,6 @@ func (e *Engine) complete(row dirtyRow, result Result) {
 	e.wake()
 }
 
-// unclaim lets go of a fenced run's claim, if it is still this worker's, and
-// leaves the row as it was otherwise: still dirty, its attempts and backoff
-// untouched, for any worker to claim again.
-func (e *Engine) unclaim(row dirtyRow) {
-	if err := e.db.Model(&dirtyRow{}).
-		Where("resource_type = ? AND resource_id = ? AND claimed_by = ?", row.ResourceType, row.ResourceID, e.opt.WorkerID).
-		Updates(map[string]any{"claimed_by": nil, "lease_expires": nil}).Error; err != nil {
-		e.logSettleFailure(row, err)
-	}
-}
-
 // logSettleFailure says why a row this node ran is left claimed: its settle
 // write failed. The claim is no longer renewed (leaseLoop renews only rows in
 // flight), so it lapses at its lease and the row is claimed again.
@@ -604,10 +601,17 @@ func (e *Engine) release(row dirtyRow, cause error) {
 // another worker can claim the row. A renewal that fails, or has not answered
 // within a third of the renewal interval, is tried again within a second, so
 // the hold outlasts several attempts and a database blip costs no run.
+//
+// Under SingleNode there is no other worker to fence against: no lapse, and a
+// renewal waits as long as the database makes it (behind a long write on
+// SQLite's one write connection). A claim found taken still cancels its run.
 func (e *Engine) leaseLoop() {
 	defer e.wg.Done()
 	every := max(e.opt.Lease/3, 10*time.Millisecond)
 	attempt := max(every/3, 10*time.Millisecond)
+	if e.opt.SingleNode {
+		attempt = 0
+	}
 	retry := min(time.Second, max(every/5, 10*time.Millisecond))
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
@@ -629,8 +633,8 @@ func (e *Engine) leaseLoop() {
 // back each renewed claim's lapse, and cancels the run of each claim it finds
 // another worker holding. It reports whether the renewal reached the
 // database; one that did not leaves every lapse where it was, to be tried
-// again soon. timeout bounds the attempt, so a database that hangs rather
-// than erroring is retried too.
+// again soon. timeout, unless zero, bounds the attempt, so a database that
+// hangs rather than erroring is retried too.
 func (e *Engine) renewLeases(timeout time.Duration) bool {
 	e.mu.Lock()
 	inFlight := make(map[string]map[string]*claim, len(e.running))
@@ -670,7 +674,9 @@ func (e *Engine) renewLeases(timeout time.Duration) bool {
 				continue
 			}
 			if held[resourceType][id] {
-				c.lapse.Reset(e.holdLeft(lease))
+				if c.lapse != nil {
+					c.lapse.Reset(e.holdLeft(lease))
+				}
 				continue
 			}
 			if e.ctx.Err() == nil {
@@ -687,9 +693,15 @@ func (e *Engine) renewLeases(timeout time.Duration) bool {
 // returns the rows whose claims it renewed, by type then id. Every claim was
 // renewed when the write touched every row; when it touched fewer, some row
 // has passed to another worker, and a read says which are still this
-// worker's.
+// worker's. A zero timeout leaves the attempt unbounded.
 func (e *Engine) renew(timeout time.Duration, ids map[string][]string, lease time.Time) (map[string]map[string]bool, error) {
-	ctx, cancel := context.WithTimeout(e.ctx, timeout)
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if timeout > 0 {
+		ctx, cancel = context.WithTimeout(e.ctx, timeout)
+	} else {
+		ctx, cancel = context.WithCancel(e.ctx)
+	}
 	defer cancel()
 	mine := func() *gorm.DB {
 		return e.db.WithContext(ctx).Model(&dirtyRow{}).Where("claimed_by = ?", e.opt.WorkerID).Where(rowsOf(ids))

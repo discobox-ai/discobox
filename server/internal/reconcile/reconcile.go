@@ -107,9 +107,13 @@ type Options struct {
 	// random suffix.
 	WorkerID string
 
-	// SingleNode clears every claim at startup. Safe only when no other process
-	// shares the database (e.g. embedded SQLite); it restores instant recovery
-	// of rows claimed by a previous crashed run instead of waiting out leases.
+	// SingleNode clears every claim at startup, restoring instant recovery of
+	// rows claimed by a previous crashed run instead of waiting out leases. It
+	// also turns off the lapse fence: a claim not renewed in time no longer
+	// cancels its run, and a renewal waits as long as the database makes it
+	// (behind a long write on SQLite's one write connection). Safe only when
+	// no other process shares the database (e.g. embedded SQLite): with
+	// another, both would clear live claims and run past lapsed ones.
 	SingleNode bool
 
 	// Lease is how long a claim is valid without renewal. A node that dies
