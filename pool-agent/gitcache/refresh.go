@@ -62,6 +62,14 @@ func (s *Store) Refresh(ctx context.Context, request sourcecache.RefreshRequest,
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	// A refresh that moved the namespace packs the cache's refs once its
+	// scratch is gone, so the pack does not write that into packed-refs.
+	defer func() {
+		if result.Status == sourcecache.Refreshed {
+			s.packRefs(ctx, path)
+			trace.step("packRefs")
+		}
+	}()
 	tmp, prefix, done, err := s.pullScratch(ctx, path, trace)
 	if err != nil {
 		return result, err
@@ -72,6 +80,8 @@ func (s *Store) Refresh(ctx context.Context, request sourcecache.RefreshRequest,
 		return result, err
 	}
 	heads := "+refs/heads/*:" + prefix + "heads/*"
+	// Negotiated from the remote's own refs alone, as a pull is (fetchRemote).
+	args = append(args, "--negotiation-tip="+RemoteRefPrefix+"*")
 	if branch != "" {
 		heads = "+refs/heads/" + branch + ":" + prefix + "heads/" + branch
 	}

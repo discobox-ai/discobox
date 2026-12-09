@@ -68,6 +68,15 @@ func (t *pullTrace) count(name string, n int) {
 	t.counts = append(t.counts, slog.Int(name, n))
 }
 
+// shared records whether the pull read a fetch another pull ran
+// (fetchRemote).
+func (t *pullTrace) shared(joined bool) {
+	if t == nil {
+		return
+	}
+	t.counts = append(t.counts, slog.Bool("sharedFetch", joined))
+}
+
 // waitedShared adds a wait for the cache's shared-write lock.
 func (t *pullTrace) waitedShared(waited time.Duration) {
 	if t == nil {
