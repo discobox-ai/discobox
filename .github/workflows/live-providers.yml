@@ -71,7 +71,8 @@ jobs:
           ARCHIL_API_KEY: ${{ matrix.driver == 'archil' && secrets.ARCHIL_API_KEY || '' }}
           DAYTONA_API_KEY: ${{ matrix.driver == 'daytona' && secrets.DAYTONA_API_KEY || '' }}
           DRIVER: ${{ matrix.driver }}
-        run: scripts/live-run-ci.sh "$DRIVER" sweep
+        # A second target, in the devShell the task action entered (ADR 0066 §2).
+        run: nix develop -c go tool task ci:live-run:sweep DRIVER="$DRIVER"
       - name: Summary
         if: always()
         env:

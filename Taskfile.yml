@@ -1413,6 +1413,14 @@ tasks:
     cmds:
       - scripts/live-run-ci.sh {{.DRIVER | shellQuote}}
 
+  ci:live-run:sweep:
+    desc: "Remove what a cut-short live run left in the scopes it recorded, as the Live providers workflow does after a failed or cancelled job (usage: go tool task ci:live-run:sweep DRIVER=boxd|archil|daytona)"
+    platforms: [linux]
+    requires:
+      vars: [DRIVER]
+    cmds:
+      - scripts/live-run-ci.sh {{.DRIVER | shellQuote}} sweep
+
   ci:test:
     desc: Run every module's tests the way CI does
     # No Docker and no harness bundles: the suite that would need them seeds its
