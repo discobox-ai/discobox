@@ -48,6 +48,9 @@ func (nopDriver) AcquireDockerClient(context.Context, string) (*DockerClientLeas
 func (nopDriver) AcquirePoolAgentClient(context.Context, string) (*transport.HTTPClientLease, error) {
 	return nil, errors.New("no worker agent in unit tests")
 }
+func (nopDriver) AcquirePoolAgentChannelClient(context.Context, string) (*transport.HTTPClientLease, error) {
+	return nil, errors.New("no worker agent in unit tests")
+}
 func (nopDriver) GuestImageBuildSpec() (GuestImageBuildSpec, error) {
 	return GuestImageBuildSpec{}, sandbox.ErrGuestImageBuildUnsupported
 }

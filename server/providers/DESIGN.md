@@ -55,7 +55,7 @@ machines, on disco-vm's own drivers — see
 flowchart TD
     pool["poolruntime.Provider\nimplements sandbox.Provider\nplacement gate · pool-agent API (docker-free)"]
     engine["dockerworker.Engine\nthe Docker poolruntime.RuntimeProvider\npool-agent container, networks, volumes, drift"]
-    driver["dockerworker.Driver\nVM lifecycle · two connection leases ·\nhost log · guest build spec"]
+    driver["dockerworker.Driver\nVM lifecycle · Docker and agent leases ·\nhost log · guest build spec"]
     local["docker.LocalDriver\nVM CRUD no-op · host socket ·\npublished loopback agent port"]
     libkrun["libkrun.Driver (Linux)\nre-executed launcher child ·\nregistry-seeded guest · Unix/VSOCK leases"]
     vz["vz.Driver (macOS)\nVirtualization.framework VM ·\nregistry-seeded guest · VSOCK leases"]
@@ -91,7 +91,8 @@ runtime contract for sandboxes is the pool-agent HTTP API reached through
 
 `poolruntime.RuntimeProvider` is the interface `Close`, `Check`,
 `EnsurePool`, `RepairPool`, `RemovePool`, `AcquirePoolAgentClient`,
-`OpenConsole`, `OpenLogs`, `BuildGuestImage`, and `ResolveDriverKey` (what a
+`AcquirePoolAgentChannelClient` (the lease the control-plane channel is dialed
+on, which does not wait for the agent to be ready), `OpenConsole`, `OpenLogs`, `BuildGuestImage`, and `ResolveDriverKey` (what a
 pool's proxy puts in place of the sentinel its host holds for the
 provider's key; every runtime but a disco-vm pool machine's refuses,
 [discovm](discovm/DESIGN.md)).
@@ -139,6 +140,11 @@ reading the engine:
 - `AcquirePoolAgentClient`: an HTTP lease reaching the pool-agent API — the
   container's published loopback port locally, VSOCK (via a private Unix socket for libkrun, directly
   for `vz`), or the relay-multiplexed session for `wslc`.
+- `AcquirePoolAgentChannelClient`: the lease the control-plane channel is
+  dialed on, which must reach an agent that is not ready yet. A driver whose
+  agent lease waits for nothing more than a listener hands out the same one;
+  the local driver's skips the healthcheck its agent lease waits for
+  ([Pool-agent client leases](#pool-agent-client-leases)).
 - `PoolLogs`: the backend's own record of the host — see
   [Pool Host Logs](#pool-host-logs).
 - `GuestImageBuildSpec`: which Dockerfile builds the guest this driver boots,
@@ -1033,8 +1039,10 @@ socket it drives, the `/dev/null` mask over `docker.socket` and the operator's
 A new bind of any other host path needs a reason of that kind; transport is
 never one.
 
-The Docker provider's channel is dialed on the same agent lease as every other
-call to the pool, the port its container publishes on `127.0.0.1`. That needs
+The Docker provider's channel is dialed on the port the pool's container
+publishes on `127.0.0.1`, as every other call to the pool is, on a lease that
+does not wait for the agent's healthcheck
+([Pool-agent client leases](#pool-agent-client-leases)). That needs
 no address the pool can reach and nothing the server listens on, whatever the
 daemon, but it does need that port reachable from the server, as every
 server-to-agent call already does: a daemon on another machine, reached over
@@ -1073,9 +1081,11 @@ sequenceDiagram
   is redialed every second for 30 seconds before the backoff starts
   (`channelRedialGrace`): such a drop is a hop between the ends that comes
   back within seconds, and doubling from the first failed dial left the pool
-  unreached for twice as long as the hop was down. It dials the agent at the same lease
-  every other call uses (`AcquirePoolAgentClient`), on the lease's transport
-  rather than its client, so no client timeout cuts it.
+  unreached for twice as long as the hop was down. It dials the agent on the
+  runtime's channel lease (`AcquirePoolAgentChannelClient`), which reaches an
+  agent that is not ready yet, since the agent is ready only once the channel
+  is open; it uses the lease's transport rather than its client, so no client
+  timeout cuts it.
 - **How it crosses a front.** A binary WebSocket, asked for over HTTP/1.1
   ([ADR 26-10-31-152](../../docs/adr/26-10-31-152-the-control-plane-channel-is-a-websocket.md)):
   a hosted edge (boxd's) forwards WebSockets, not an upgrade to a protocol of
@@ -1594,7 +1604,8 @@ local driver inspects the container for its port anyway, and refuses one that
 is not running or whose healthcheck is still starting
 (`dockerworker.PoolAgentUnreachable`); that reason is the error when the wait
 runs out. A host the acquire cannot find at all is refused the same way:
-`dockerworker.Engine.AcquirePoolAgentClient` turns a driver's
+`dockerworker.Engine.AcquirePoolAgentClient` (and its channel lease,
+`AcquirePoolAgentChannelClient`) turns a driver's
 `sandbox.ErrNotFound` (no VM, the pool container removed for a replacement)
 into `sandbox.ErrPoolNotReachable`, as discovm does for a pool with no machine,
 and libkrun refuses a running VM that has not bound its agent's socket yet. A
@@ -1621,6 +1632,14 @@ noticed, and a caller polling this acquire — the attach wait, twice a second �
 would otherwise queue a reconcile per pass, each one re-running the host's
 drift checks and re-stamping the progress that the caller's own stall budget
 reads as movement.
+
+The control-plane channel is dialed on a lease of its own
+(`AcquirePoolAgentChannelClient`), which the local driver refuses only for a
+container that is not running (`dockerworker.PoolContainerNotRunning`): an
+agent reached over the channel answers its healthcheck only once the channel
+is open, so a channel that waited for the check opened only after the check
+had failed, and every new pool container was repaired just as its agent came
+up (#2265). Every other call keeps the lease that waits.
 
 Legacy placement and recovery waits allow two minutes without progress,
 including time for a post-restart heartbeat. Advancing display progress renews

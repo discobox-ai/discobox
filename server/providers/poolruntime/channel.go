@@ -210,7 +210,7 @@ func (c *controlPlaneChannels) dial(ctx context.Context, projectID, poolID strin
 	if err != nil {
 		return nil, err
 	}
-	lease, err := c.runtime.AcquirePoolAgentClient(ctx, pool)
+	lease, err := c.runtime.AcquirePoolAgentChannelClient(ctx, pool)
 	if err != nil {
 		return nil, err
 	}

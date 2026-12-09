@@ -138,6 +138,13 @@ type RuntimeProvider interface {
 	// AcquirePoolAgentClient returns an HTTP client lease that reaches the pool
 	// agent API for the pool.
 	AcquirePoolAgentClient(ctx context.Context, pool *model.Pool) (*transport.HTTPClientLease, error)
+	// AcquirePoolAgentChannelClient returns an HTTP client lease the
+	// control-plane channel is dialed on. Unlike AcquirePoolAgentClient it
+	// reaches an agent that is not ready yet: an agent reached over the
+	// channel waits for it before its first report, and serves nothing else
+	// until then, so a lease that waited for it to be ready would never be
+	// handed out (#2265).
+	AcquirePoolAgentChannelClient(ctx context.Context, pool *model.Pool) (*transport.HTTPClientLease, error)
 	// OpenConsole attaches to the pool host's administrative console. It reaches
 	// the host runtime directly, not through the pool agent, so it answers on a
 	// host whose agent is exactly what refuses to come up.
