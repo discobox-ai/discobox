@@ -1,6 +1,12 @@
 # 26-11-24-185 — Every published Windows executable is Authenticode-signed with Azure Trusted Signing, as it is built
 
-- **Status**: Accepted
+- **Status**: Accepted (§3's signing in `main-build.yml` and its environment
+  rule allowing `main`, §4's signing of every main build, §5's check for a
+  main build, the first Consequence's "and main build", and the rejected
+  alternative "Sign tagged releases only" superseded by
+  [26-12-09-275](26-12-09-275-only-a-release-tag-signs-windows-executables-and-main-builds-are-unsigned-on-purpose.md):
+  only a `v*` release tag signs, and main builds are unsigned on purpose; the
+  rest stands)
 - **Date**: 2026-11-24
   Accepted by the owner by merging #1671, 2026-11-25.
 - **Amended**: 2026-11-25, §3, §4 and §5, during implementation and before
