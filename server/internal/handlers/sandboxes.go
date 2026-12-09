@@ -8,6 +8,7 @@ import (
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
 	apimodel "github.com/discobox-ai/discobox/api/model"
+	"github.com/discobox-ai/discobox/pkg/agentsummary"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
@@ -27,7 +28,25 @@ func (h *Handler) ListSandboxes(ctx context.Context, params serverapi.ListSandbo
 	if err != nil {
 		return nil, err
 	}
+	if params.View.Or(serverapi.ListSandboxesViewFull) == serverapi.ListSandboxesViewSummary {
+		for i := range converted {
+			summarizeAgentStatus(&converted[i])
+		}
+	}
 	return &apimodel.ListSandboxesBody{Sandboxes: converted}, nil
+}
+
+// summarizeAgentStatus is a summary listing's row (ADR 26-12-07-683 §1): the
+// agent report and when it was observed are left out, and the observations
+// a row shows of it are served in their place. It summarizes the report as
+// the full view serves it, after the current-harness normalization.
+func summarizeAgentStatus(sb *apimodel.Sandbox) {
+	summary, ok := agentsummary.Derive(*sb)
+	sb.Runtime.AgentStatus.Reset()
+	sb.Runtime.AgentStatusObservedAt.Reset()
+	if ok {
+		sb.Runtime.AgentSummary.SetTo(summary)
+	}
 }
 
 func (h *Handler) CreateSandbox(ctx context.Context, req *apimodel.CreateSandboxBody, params serverapi.CreateSandboxParams) (serverapi.CreateSandboxRes, error) {

@@ -13859,6 +13859,23 @@ func (c *Client) sendListSandboxes(ctx context.Context, params ListSandboxesPara
 			return res, errors.Wrap(err, "encode query")
 		}
 	}
+	{
+		// Encode "view" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "view",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			if val, ok := params.View.Get(); ok {
+				return e.EncodeValue(conv.StringToString(string(val)))
+			}
+			return nil
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
 	u.RawQuery = q.Values().Encode()
 
 	stage = "EncodeRequest"

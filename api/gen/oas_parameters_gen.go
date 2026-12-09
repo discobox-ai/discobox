@@ -14688,6 +14688,12 @@ type ListSandboxesParams struct {
 	Tag []string `json:",omitempty"`
 	// Only list sandboxes led by this sandbox ID.
 	Parent OptString `json:",omitempty,omitzero"`
+	// How much of each sandbox's agent report to serve. full (the default) serves
+	// runtime.agentStatus as the sandbox's agent reported it. summary serves the same
+	// sandboxes, in the same order, with runtime.agentStatus and
+	// runtime.agentStatusObservedAt left out and runtime.agentSummary in their place;
+	// the single-sandbox GET serves the full report.
+	View OptListSandboxesView `json:",omitempty,omitzero"`
 }
 
 func unpackListSandboxesParams(packed middleware.Parameters) (params ListSandboxesParams) {
@@ -14732,6 +14738,15 @@ func unpackListSandboxesParams(packed middleware.Parameters) (params ListSandbox
 		}
 		if v, ok := packed[key]; ok {
 			params.Parent = v.(OptString)
+		}
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "view",
+			In:   "query",
+		}
+		if v, ok := packed[key]; ok {
+			params.View = v.(OptListSandboxesView)
 		}
 	}
 	return params
@@ -14953,6 +14968,67 @@ func decodeListSandboxesParams(args [1]string, argsEscaped bool, r *http.Request
 	}(); err != nil {
 		return params, &ogenerrors.DecodeParamError{
 			Name: "parent",
+			In:   "query",
+			Err:  err,
+		}
+	}
+	// Set default value for query: view.
+	{
+		val := ListSandboxesView("full")
+		params.View.SetTo(val)
+	}
+	// Decode query: view.
+	if err := func() error {
+		cfg := uri.QueryParameterDecodingConfig{
+			Name:    "view",
+			Style:   uri.QueryStyleForm,
+			Explode: true,
+		}
+
+		if err := q.HasParam(cfg); err == nil {
+			if err := q.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotViewVal ListSandboxesView
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotViewVal = ListSandboxesView(c)
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.View.SetTo(paramsDotViewVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+			if err := func() error {
+				if value, ok := params.View.Get(); ok {
+					if err := func() error {
+						if err := value.Validate(); err != nil {
+							return err
+						}
+						return nil
+					}(); err != nil {
+						return err
+					}
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "view",
 			In:   "query",
 			Err:  err,
 		}

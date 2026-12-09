@@ -65,6 +65,14 @@ type Status struct {
 	Retry     *ScheduledRetry          `json:"retry,omitempty"`
 }
 
+// FailedForGood reports whether provisioning failed with no retry to come:
+// the failure a person has to act on, which a failure the agent will retry
+// on its own is not. The console warns of it on a box's row, from a full
+// report and from a summary listing's alike.
+func (s Status) FailedForGood() bool {
+	return s.State == StateFailed && s.Retry == nil
+}
+
 // ScheduledRetry describes the next automatic reprovision attempt.
 type ScheduledRetry struct {
 	Attempt int       `json:"attempt"`

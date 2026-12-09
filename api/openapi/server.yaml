@@ -5647,6 +5647,77 @@ components:
                     type: string
                 path:
                     type: string
+        SandboxAgentSummary:
+            additionalProperties: false
+            description: |-
+                What a sandbox listing row shows of the sandbox's latest agent report, served by
+                a summary listing in place of agentStatus. Its fields are fixed: a field the agent
+                adds to its report does not appear here. An observation the report does not carry,
+                or carries unreadably, is absent.
+            properties:
+                program:
+                    $ref: '#/components/schemas/SandboxAgentSummaryProgram'
+                git:
+                    $ref: '#/components/schemas/SandboxAgentSummaryGit'
+                provisionFailed:
+                    description: Whether a running sandbox's provisioning has failed with no retry to come
+                    type: boolean
+                harnessConfigCandidate:
+                    description: The harness config change candidate the sandbox's agent last recorded
+                    type: string
+            type: object
+        SandboxAgentSummaryProgram:
+            additionalProperties: false
+            description: What the program in a running sandbox's primary terminal last reported of itself
+            properties:
+                state:
+                    description: The program's state, such as working, blocked or idle
+                    type: string
+                kind:
+                    description: What a blocked program is blocked on
+                    type: string
+            required:
+                - state
+            type: object
+        SandboxAgentSummaryGit:
+            additionalProperties: false
+            description: The last Git observation of the sandbox's primary source
+            properties:
+                branch:
+                    type: string
+                headCommit:
+                    type: string
+                clean:
+                    description: Whether the working tree has no uncommitted changes
+                    type: boolean
+                submodulesMissing:
+                    description: Whether submodules the checkout left uninitialized are missing from the sandbox
+                    type: boolean
+                diff:
+                    $ref: '#/components/schemas/SandboxAgentSummaryDiff'
+            required:
+                - clean
+            type: object
+        SandboxAgentSummaryDiff:
+            additionalProperties: false
+            description: |-
+                The source's changes against the commit the sandbox was created at, absent when
+                that base is unknown. All zero is a known empty diff.
+            properties:
+                files:
+                    type: integer
+                    format: int64
+                added:
+                    type: integer
+                    format: int64
+                deleted:
+                    type: integer
+                    format: int64
+            required:
+                - files
+                - added
+                - deleted
+            type: object
         SandboxRuntime:
             additionalProperties: false
             properties:
@@ -5664,6 +5735,8 @@ components:
                     description: When agentStatus was observed by sandbox-agent
                     format: date-time
                     type: string
+                agentSummary:
+                    $ref: '#/components/schemas/SandboxAgentSummary'
                 resources:
                     additionalProperties: true
                     description: |
@@ -11218,6 +11291,21 @@ paths:
                   schema:
                     type: string
                   description: Only list sandboxes led by this sandbox ID
+                - description: |-
+                    How much of each sandbox's agent report to serve. full (the default) serves
+                    runtime.agentStatus as the sandbox's agent reported it. summary serves the same
+                    sandboxes, in the same order, with runtime.agentStatus and
+                    runtime.agentStatusObservedAt left out and runtime.agentSummary in their place;
+                    the single-sandbox GET serves the full report.
+                  in: query
+                  name: view
+                  required: false
+                  schema:
+                    default: full
+                    enum:
+                        - full
+                        - summary
+                    type: string
             responses:
                 200:
                     content:

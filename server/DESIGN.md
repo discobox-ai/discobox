@@ -67,6 +67,15 @@ Composition:
 New endpoints should prefer the contract-first generated path. Keep streaming
 transports hand-wired unless the generator can own them behavior-compatibly.
 
+The project sandbox list serves a `view`
+([ADR 26-12-07-683](../docs/adr/26-12-07-683-sandbox-listings-offer-an-agent-status-summary.md)).
+`full`, the default, is the single-sandbox conversion of every row.
+`summary` converts the same rows, then the handler replaces each row's
+`runtime.agentStatus` and its timestamp with `runtime.agentSummary`
+(`pkg/agentsummary.Derive`, over the report after the current-harness
+normalization), a fixed field set. The server still derives display names and
+states from the stored report; the view changes only what is served.
+
 Explicit start, repair and purge can publish request progress before their
 final JSON response: `requestprogress.Middleware` attaches a phase reporter to
 the generated routes, emitting HTTP 102 with `X-Discobox-Progress`, and repeats

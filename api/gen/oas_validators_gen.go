@@ -3904,6 +3904,17 @@ func (s *ListSandboxesBody) Validate() error {
 	return nil
 }
 
+func (s ListSandboxesView) Validate() error {
+	switch s {
+	case "full":
+		return nil
+	case "summary":
+		return nil
+	default:
+		return errors.Errorf("invalid value: %v", s)
+	}
+}
+
 func (s *ListSecretBindingEventsBody) Validate() error {
 	if s == nil {
 		return validate.ErrNilPointer

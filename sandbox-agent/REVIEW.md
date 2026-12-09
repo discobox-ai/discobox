@@ -984,12 +984,13 @@ user waits on every single start.
   keeps every sandbox up forever.
 - **Add a field or enum value to the git status only with its cost named.**
   `SandboxAgentGitSourceStatus` is strict (`additionalProperties: false`, ADR
-  0118), and the CLI's `agentGitSourceStatus` (`cli/internal/cli/gitstate.go`)
-  treats a decode failure as no report: every older CLI shows that box's git
+  0118), and CLIs from before the summary listing decoded it with that type
+  and treat a failure as no report: every such CLI shows that box's git
   columns as `-`, with no error — `explainUndecodable` never runs, so nobody
   is told to upgrade. Name that skew in the change's ADR or `DESIGN.md` and
-  weigh it, until the CLI's read is tolerant (`uninitializedSubmodules` did,
-  in ADR 26-12-01-215 §6).
+  weigh it while those CLIs are in use (`uninitializedSubmodules` did, in ADR
+  26-12-01-215 §6). The server's summary listing and current CLIs read it
+  through `pkg/agentsummary`, which tolerates a new field.
 - **A status read never takes a git lock.** Every git command `agentstatus`
   runs goes through `gitCommand`, which passes `--no-optional-locks`. The poll
   is SIGKILLed at its deadline, and a killed `git status` leaves
