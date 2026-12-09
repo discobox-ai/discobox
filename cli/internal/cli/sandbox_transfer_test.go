@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	apimodel "github.com/discobox-ai/discobox/api/model"
+	idpkg "github.com/discobox-ai/x/id"
 )
 
 // transferSandboxJSON is one discobox as the API reports it, with the observed power
@@ -360,6 +361,107 @@ func TestTransferKeepLeavesTheSourceInPlace(t *testing.T) {
 	}
 	if sourceDeleted {
 		t.Error("--keep archived the source anyway")
+	}
+}
+
+// A transfer to the server the discobox is on moves it to another of that
+// server's pools, as a new discobox in its own project (ADR 26-12-08-382 §6):
+// only with --pool naming a pool other than its own, and --name naming one
+// its project does not hold, archived discoboxes included, since the archived
+// source keeps its own. Each refusal comes before the discobox is stopped.
+func TestTransferWithinOneServerMovesToAnotherPoolUnderANewName(t *testing.T) {
+	ownPool, otherPool := idpkg.NewString(idpkg.PrefixPool), idpkg.NewString(idpkg.PrefixPool)
+	withPool := func(body, pool string) string {
+		return strings.Replace(body, `"projectId":"project-1"`, `"projectId":"project-1","poolId":"`+pool+`"`, 1)
+	}
+	for _, tc := range []struct {
+		name    string
+		opts    sandboxImportOptions
+		refused string
+	}{
+		{name: "no pool", opts: sandboxImportOptions{name: "my-box-vm"}, refused: "pass --pool"},
+		{name: "its own pool", opts: sandboxImportOptions{poolID: ownPool, name: "my-box-vm"}, refused: "already on that pool"},
+		{name: "no name", opts: sandboxImportOptions{poolID: otherPool}, refused: "pass --name"},
+		{name: "a name an archived box holds", opts: sandboxImportOptions{poolID: otherPool, name: "old-box"}, refused: `"old-box" already exists`},
+		// A pool that is not there is refused before the discobox is stopped,
+		// not by the import once it has been.
+		{name: "a pool that is not there", opts: sandboxImportOptions{poolID: idpkg.NewString(idpkg.PrefixPool), name: "my-box-vm"}, refused: "pool not found"},
+		{name: "another pool, a new name", opts: sandboxImportOptions{poolID: otherPool, name: "my-box-vm"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stopped, archived bool
+			var imported string
+			api := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/export"):
+					w.Header().Set("Content-Type", exportMediaType)
+					_, _ = w.Write([]byte("archive"))
+					return
+				case strings.HasSuffix(r.URL.Path, "/sandboxes/import"):
+					imported = r.URL.Path + "?" + r.URL.RawQuery
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusCreated)
+					_, _ = w.Write([]byte(`{"sandbox":` + withPool(transferSandboxJSON("sbx_moved", "my-box-vm", ""), otherPool) + `}`))
+					return
+				}
+				if pool, ok := strings.CutPrefix(strings.TrimPrefix(r.URL.Path, "/api"), "/projects/project-1/pools/"); ok {
+					if pool != ownPool && pool != otherPool {
+						w.Header().Set("Content-Type", "application/problem+json")
+						w.WriteHeader(http.StatusNotFound)
+						_, _ = w.Write([]byte(`{"status":404,"title":"Not Found","detail":"pool not found"}`))
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"id":"` + pool + `","projectId":"project-1","name":"a pool","providerInstanceId":"provider-1",` +
+						`"cpuVcpus":0,"memoryBytes":0,"storageBytes":0,"health":"ready","ready":true,"schedulable":true,"degraded":false,` +
+						`"availableCpuVcpus":0,"availableMemoryBytes":0,"availableStorageBytes":0,"desiredState":"present","state":"active",` +
+						`"generation":1,"observedGeneration":1,"createdAt":"2026-08-27T12:00:00Z","updatedAt":"2026-08-27T12:00:00Z"}`))
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/stop"):
+					stopped = true
+					w.WriteHeader(http.StatusAccepted)
+					_, _ = w.Write([]byte(withPool(transferSandboxJSON("sbx_1", "my-box", "stopped"), ownPool)))
+				case r.Method == http.MethodDelete:
+					archived = true
+					writeSandboxArchive(w)
+				case strings.HasSuffix(r.URL.Path, "/sandboxes"):
+					_, _ = w.Write([]byte(`{"sandboxes":[` + withPool(transferSandboxJSON("sbx_1", "my-box", "running"), ownPool) + `,` +
+						withPool(transferSandboxJSON("sbx_old", "old-box", ""), ownPool) + `]}`))
+				default:
+					state := "running"
+					if stopped {
+						state = "stopped"
+					}
+					_, _ = w.Write([]byte(withPool(transferSandboxJSON("sbx_1", "my-box", state), ownPool)))
+				}
+			}))
+			defer api.Close()
+
+			app := &App{serverURL: api.URL, autoStart: autoStartServerFalse, projectID: "project-1", output: "table"}
+			target := &server{name: "local", address: api.URL, app: app.forServer(api.URL)}
+			err := app.transferSandbox(newTestCommand(t), "sbx_1", target, tc.opts, false)
+			if tc.refused != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.refused) {
+					t.Fatalf("transfer = %v, want it refused saying %q", err, tc.refused)
+				}
+				if stopped || imported != "" || archived {
+					t.Fatalf("refused, yet stopped %v, imported %q, archived %v", stopped, imported, archived)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("transfer: %v", err)
+			}
+			if want := "/api/projects/project-1/sandboxes/import?name=my-box-vm&pool=" + otherPool; imported != want {
+				t.Errorf("imported %q, want %q: into its own project, on the pool and under the name asked", imported, want)
+			}
+			if !stopped || !archived {
+				t.Errorf("stopped %v, archived %v; want the source stopped and archived, as any move", stopped, archived)
+			}
+		})
 	}
 }
 

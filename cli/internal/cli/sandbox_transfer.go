@@ -168,8 +168,9 @@ func (a *App) newSandboxTransferCommand() *cobra.Command {
 	var keep bool
 	cmd := &cobra.Command{
 		Use:   "transfer DISCOBOX --to SERVER",
-		Short: "Move a discobox to another server",
-		Long: `Move a discobox to another registered server.
+		Short: "Move a discobox to another server, or another pool",
+		Long: `Move a discobox to another registered server, or to another pool of the
+server it is on.
 
 The discobox is stopped, its spec and durable data are streamed straight from
 one server to the other through this command, and the source is archived once
@@ -184,10 +185,16 @@ is collected by the project's ordinary retention once that window passes. Pass
 What travels, what does not, and how the harness and secrets are resolved on the
 far side are the same as for "export" and "import"; see those.
 
+A move to another pool of the same server is the same transfer: --to names
+the server it is on, --pool the pool to move it to, and --name a name for the
+new discobox, since the archived source keeps its own until it is purged. The
+new discobox has a new ID and no parent; a parent adopts it again.
+
 "discobox admin remote" lists the servers --to can name.`,
 		Example: `  discobox admin box transfer my-box --to lab
   discobox admin box transfer my-box --to lab --keep
-  discobox admin box transfer my-box --to lab --name my-box-2 --pool big-pool`,
+  discobox admin box transfer my-box --to lab --name my-box-2 --pool big-pool
+  discobox admin box transfer my-box --to local --pool vm-pool --name my-box-vm`,
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -498,27 +505,49 @@ func (a *App) transferSandbox(cmd *cobra.Command, sandboxArg string, target *ser
 	if err != nil {
 		return err
 	}
-	if a.isSameServer(ctx, target) {
-		return fmt.Errorf("%s is already on %s", sandboxArg, target.name)
+	sameServer := a.isSameServer(ctx, target)
+	if sameServer && opts.poolID == "" {
+		return fmt.Errorf("%s is already on %s; pass --pool to move it to another of its pools", sandboxArg, target.name)
+	}
+
+	// A move within one server stays in the discobox's own project, and is
+	// made as this invocation, with its credentials: the target's app works
+	// in the server's default project, and is given no --token.
+	destination, destinationProject := target.app, projectID
+	if sameServer {
+		destination = a
+	} else if destinationProject, err = target.app.projectIDValue(); err != nil {
+		return err
+	}
+	// Everything that can be refused is, before the discobox is stopped.
+	if opts.poolID != "" {
+		destinationClient, err := destination.apiClient()
+		if err != nil {
+			return err
+		}
+		name := opts.poolID
+		opts.poolID, err = destination.resolvePoolID(ctx, destinationClient, destinationProject, name)
+		if err != nil {
+			return err
+		}
+		// A name nothing in the listing answers is passed on as it is, and
+		// the import would refuse it only once the discobox was stopped.
+		res, err := destinationClient.GetPool(ctx, apiclientgen.GetPoolParams{ProjectId: destinationProject, PoolId: opts.poolID})
+		if err != nil {
+			return err
+		}
+		if _, err := expectResponse[apimodel.Pool](res); err != nil {
+			return fmt.Errorf("--pool %s: %w", name, err)
+		}
+	}
+	if sameServer {
+		if err := a.refuseSameServerTransfer(ctx, client, projectID, sandboxID, sandboxArg, opts); err != nil {
+			return err
+		}
 	}
 	sandbox, err := a.prepareSandboxForExport(ctx, client, projectID, sandboxID, true, stderr)
 	if err != nil {
 		return err
-	}
-
-	destinationProject, err := target.app.projectIDValue()
-	if err != nil {
-		return err
-	}
-	if opts.poolID != "" {
-		targetClient, err := target.app.apiClient()
-		if err != nil {
-			return err
-		}
-		opts.poolID, err = target.app.resolvePoolID(ctx, targetClient, destinationProject, opts.poolID)
-		if err != nil {
-			return err
-		}
 	}
 
 	export, err := a.openSandboxExport(ctx, projectID, sandboxID)
@@ -527,7 +556,7 @@ func (a *App) transferSandbox(cmd *cobra.Command, sandboxArg string, target *ser
 	}
 	defer export.Body.Close()
 	fmt.Fprintf(stderr, "Streaming %s to %s…\n", sandboxLabel(sandbox), target.name)
-	result, err := target.app.importSandbox(ctx, destinationProject, export.Body, opts)
+	result, err := destination.importSandbox(ctx, destinationProject, export.Body, opts)
 	if err != nil {
 		return err
 	}
@@ -545,6 +574,36 @@ func (a *App) transferSandbox(cmd *cobra.Command, sandboxArg string, target *ser
 		fmt.Fprintf(stderr, "Archived %s on %s\n", sandboxLabel(sandbox), a.sourceServerName())
 	}
 	return a.writeSandbox(cmd, result.Sandbox)
+}
+
+// refuseSameServerTransfer refuses a move within one server that is not a
+// move between two of its pools, in the discobox's project, under a new name. The moved discobox is a new
+// one, imported as any other (ADR 26-12-08-382 §6): the source, archived,
+// keeps its name until it is purged, and a name is its project's alone,
+// archived discoboxes' included, so the import needs another, and one the
+// project already holds is refused here rather than after the stop.
+func (a *App) refuseSameServerTransfer(ctx context.Context, client *apiclientgen.Client, projectID, sandboxID, sandboxArg string, opts sandboxImportOptions) error {
+	current, err := getSandbox(ctx, client, projectID, sandboxID)
+	if err != nil {
+		return err
+	}
+	if pool, ok := current.PoolId.Get(); ok && pool == opts.poolID {
+		return fmt.Errorf("%s is already on that pool; --pool names the pool to move it to", sandboxArg)
+	}
+	name := strings.TrimSpace(opts.name)
+	if name == "" {
+		return fmt.Errorf("moving %s to another pool on this server makes a new discobox, and %s keeps its name until it is purged; pass --name for the new one", sandboxArg, sandboxArg)
+	}
+	sandboxes, err := a.listProjectSandboxes(ctx, client, projectID, sandboxFilter{})
+	if err != nil {
+		return err
+	}
+	for _, sandbox := range sandboxes {
+		if strings.TrimSpace(sandbox.Config.Name) == name {
+			return fmt.Errorf("a discobox named %q already exists in this project, archived ones included; pass another --name", name)
+		}
+	}
+	return nil
 }
 
 // archiveTransferredSandbox archives the source. Delete is archive (ADR 0022

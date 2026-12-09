@@ -1267,7 +1267,8 @@ discobox admin box stop DISCOBOX [flags]
 ## discobox admin box transfer
 
 ~~~~text
-Move a discobox to another registered server.
+Move a discobox to another registered server, or to another pool of the
+server it is on.
 
 The discobox is stopped, its spec and durable data are streamed straight from
 one server to the other through this command, and the source is archived once
@@ -1282,6 +1283,11 @@ is collected by the project's ordinary retention once that window passes. Pass
 What travels, what does not, and how the harness and secrets are resolved on the
 far side are the same as for "export" and "import"; see those.
 
+A move to another pool of the same server is the same transfer: --to names
+the server it is on, --pool the pool to move it to, and --name a name for the
+new discobox, since the archived source keeps its own until it is purged. The
+new discobox has a new ID and no parent; a parent adopts it again.
+
 "discobox admin remote" lists the servers --to can name.
 ~~~~
 
@@ -1295,6 +1301,7 @@ Examples:
   discobox admin box transfer my-box --to lab
   discobox admin box transfer my-box --to lab --keep
   discobox admin box transfer my-box --to lab --name my-box-2 --pool big-pool
+  discobox admin box transfer my-box --to local --pool vm-pool --name my-box-vm
 ```
 
 | Flag | Type | Default | Description |
