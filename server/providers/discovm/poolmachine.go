@@ -526,6 +526,7 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 		if rerr := maker.RecordHost(ctx, pool.RuntimeState, pool.HostCredential, pool.PoolMachineSize); rerr != nil {
 			return errors.Join(err, fmt.Errorf("save pool %s's key record: %w", pool.ID, rerr))
 		}
+		saved = slices.Clone(pool.RuntimeState)
 	}
 	if err != nil {
 		return err
@@ -570,6 +571,33 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 		// A pass that applied the in-machine placement and stopped before
 		// its old key was retired retires it now.
 		return h.retireKey(ctx, pool, guest, &record)
+	}
+	// A running box that hands over, while the old slot of its last handover
+	// still drains, is not moved until that slot has exited: its units step
+	// refuses any move that would hand over, which is nearly every move (a
+	// release moves the agent; the bootstrap and environment are what it
+	// starts with), and the agent that serves serves on. Asked first, the
+	// pass refuses before it closes placement or places anything, so the pool
+	// takes sandboxes for the whole drain rather than going out of service on
+	// every pass over it (poolruntime.SlotDraining). A box that cannot be
+	// asked is moved as it would have been, and its units step judges.
+	if provisioned && !force && !made && !started && placement.HandOver {
+		slot, err := poolruntime.SlotDraining(ctx, guest)
+		if err != nil {
+			slog.WarnContext(ctx, "cannot ask the pool's box whether its last handover still drains; moving it, and its units step judges", "pool", pool.ID, "error", err)
+		} else if slot != "" {
+			// This pass ends before begin, whose write of the row would have
+			// saved what it recorded above (the machine limit's check, the
+			// sandboxes' credential placed in the box), and the reconciler
+			// settles nothing over a drain: saved here, or every pass of the
+			// drain checks and places them again.
+			if !bytes.Equal(pool.RuntimeState, saved) {
+				if err := maker.RecordHost(ctx, pool.RuntimeState, pool.HostCredential, pool.PoolMachineSize); err != nil {
+					return fmt.Errorf("save pool %s's runtime record: %w", pool.ID, err)
+				}
+			}
+			return fmt.Errorf("%w: slot %s still drains, and the pool's box moves once it has exited", sandbox.ErrPoolSlotDraining, slot)
+		}
 	}
 	// The apply restarts the agent the moved bundles carry, so placement is
 	// closed first, as it is before any agent is replaced.

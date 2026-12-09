@@ -27,6 +27,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
 	poolagent "github.com/discobox-ai/discobox/pool-agent"
 	"github.com/discobox-ai/discobox/pool-agent/bundle"
+	"github.com/discobox-ai/discobox/pool-agent/handover"
 	"github.com/discobox-ai/discobox/pool-agent/provisioner"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
@@ -58,6 +59,13 @@ type poolTestDriver struct {
 	// moved. handOver is whether the last was asked to hand over.
 	unitsApplied int
 	handOver     bool
+	// slots is what each of the box's slot units says of itself to
+	// `systemctl show`: running, and its status; a unit not in it is not
+	// running. slotProbes counts the times one was asked.
+	slots      map[string]slotUnit
+	slotProbes int
+	// slotProbeFails makes every `systemctl show` in the box fail.
+	slotProbeFails bool
 	// issueErr, when set, is what IssueKey answers.
 	issueErr error
 	// checkErr, when set, is what Check answers: an account the driver
@@ -353,6 +361,12 @@ func (d *poolTestDriver) lastKey(t *testing.T) machine.Key {
 	return d.keys[len(d.keys)-1]
 }
 
+// slotUnit is what one of a pool box's slot units says of itself.
+type slotUnit struct {
+	running bool
+	status  string
+}
+
 // testPoolKey is the public key every test box makes.
 const testPoolKey = "test-pool-public-key"
 
@@ -362,6 +376,25 @@ type poolTestMachine struct {
 }
 
 func (m *poolTestMachine) Exec(ctx context.Context, req machine.ExecRequest) (machine.Process, error) {
+	if len(req.Argv) > 1 && req.Argv[0] == "systemctl" && req.Argv[1] == "show" {
+		// What the box's slots say of themselves: the test's.
+		m.driver.mu.Lock()
+		m.driver.slotProbes++
+		unit := m.driver.slots[req.Argv[len(req.Argv)-1]]
+		fails := m.driver.slotProbeFails
+		m.driver.mu.Unlock()
+		if fails {
+			return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"sh", "-c", "echo 'Failed to connect to bus' >&2; exit 1"}})
+		}
+		shown := unit.status
+		if slices.Contains(req.Argv, "--property=ActiveState") {
+			shown = "inactive"
+			if unit.running {
+				shown = "active"
+			}
+		}
+		return m.Machine.Exec(ctx, machine.ExecRequest{Argv: []string{"sh", "-c", `printf '%s\n' "$0"`, shown}})
+	}
 	if len(req.Argv) > 0 && req.Argv[0] == "systemctl" {
 		// A fake guest's command runs on the host, whose systemd is not the
 		// machine's: what was asked is recorded, and answered.
@@ -1837,6 +1870,104 @@ func TestFakePoolMachineFollowsItsConfiguration(t *testing.T) {
 	}
 	if driver.applies() != 4 || driver.unitsApplied != 4 || len(driver.restarts) != 0 {
 		t.Fatalf("moved bundles: applies %d, units applied %d, restarts %q; want applied once more", driver.applies(), driver.unitsApplied, driver.restarts)
+	}
+}
+
+// A running pool whose box moved while the old slot of its last handover still
+// drains, its new slot having taken over, is refused before placement closes
+// and before anything is placed: its units step would refuse it, and the
+// agent that serves serves on, so the pool stays in service while it waits.
+// Once the drain has ended the move is placed, as it would have been. A
+// handover whose new slot has not taken over is left to the units step.
+func TestFakePoolMachineWaitsOutADrainWithPlacementOpen(t *testing.T) {
+	r, driver := newFakePool(t, "")
+	ctx := context.Background()
+	pool := &model.Pool{ID: "pool-drain", ProjectID: "project-1"}
+	t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+	maker := newTestMaker()
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, nil); err != nil {
+		t.Fatal(err)
+	}
+	if driver.slotProbes != 0 {
+		t.Fatalf("a new machine was asked about its slots %d times, want none: nothing drains in it", driver.slotProbes)
+	}
+	driver.mu.Lock()
+	driver.slots = map[string]slotUnit{
+		bundle.AgentUnit("a"): {true, handover.StatusDraining},
+		bundle.ProxyUnit("a"): {true, handover.StatusDraining},
+		bundle.AgentUnit("b"): {true, handover.StatusActive},
+		bundle.ProxyUnit("b"): {true, handover.StatusActive},
+	}
+	driver.mu.Unlock()
+	begun := 0
+	begin := func(context.Context) error { begun++; return nil }
+
+	// The box is current: nothing moves, and nothing is asked.
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, begin); err != nil {
+		t.Fatal(err)
+	}
+	if driver.slotProbes != 0 || begun != 0 {
+		t.Fatalf("a current box: slot probes %d, begun %d; want neither", driver.slotProbes, begun)
+	}
+
+	maker.digest = "sha256:" + strings.Repeat("5", 64)
+	applies := driver.applies()
+	// The machine limit is due a check on this pass: what the pass records
+	// before it learns of the drain is saved, as begin would have saved it.
+	host := r.host.(*poolMachine)
+	host.limitInterval = 0
+	checkedBefore := recordOf(t, &maker.row).LimitCheckedAt
+	err := r.EnsurePool(ctx, nil, nil, pool, maker, begin)
+	host.limitInterval = machineLimitInterval
+	if !errors.Is(err, sandbox.ErrPoolSlotDraining) {
+		t.Fatalf("moved bundles while slot a drains = %v, want ErrPoolSlotDraining", err)
+	}
+	if begun != 0 || driver.applies() != applies {
+		t.Fatalf("moved bundles while slot a drains: begun %d, applies %d (was %d); want placement left open and nothing placed", begun, driver.applies(), applies)
+	}
+	if checked := recordOf(t, &maker.row).LimitCheckedAt; !checked.After(checkedBefore) {
+		t.Fatalf("the pool's saved limit check = %v (was %v): a pass that waits on a drain lost what it recorded", checked, checkedBefore)
+	}
+
+	// The new slot has not said it took over: the units step judges.
+	driver.mu.Lock()
+	driver.slots[bundle.AgentUnit("b")] = slotUnit{true, handover.StatusStandby}
+	driver.mu.Unlock()
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, begin); err != nil {
+		t.Fatal(err)
+	}
+	if begun != 1 || driver.applies() != applies+1 {
+		t.Fatalf("a takeover not yet said: begun %d, applies %d (was %d); want the move placed and its units step run", begun, driver.applies(), applies)
+	}
+
+	// The drain has ended: the next move is placed as it would have been.
+	driver.mu.Lock()
+	driver.slots = map[string]slotUnit{
+		bundle.AgentUnit("b"): {true, handover.StatusActive},
+		bundle.ProxyUnit("b"): {true, handover.StatusActive},
+	}
+	driver.mu.Unlock()
+	maker.digest = "sha256:" + strings.Repeat("6", 64)
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, begin); err != nil {
+		t.Fatal(err)
+	}
+	if begun != 2 || driver.applies() != applies+2 {
+		t.Fatalf("after the drain: begun %d, applies %d (was %d); want the move placed", begun, driver.applies(), applies)
+	}
+
+	// A box that cannot be asked is moved as before: its units step judges.
+	driver.mu.Lock()
+	driver.slots[bundle.AgentUnit("a")] = slotUnit{true, handover.StatusDraining}
+	driver.slots[bundle.ProxyUnit("a")] = slotUnit{true, handover.StatusDraining}
+	driver.slotProbeFails = true
+	driver.mu.Unlock()
+	probes := driver.slotProbes
+	maker.digest = "sha256:" + strings.Repeat("7", 64)
+	if err := r.EnsurePool(ctx, nil, nil, pool, maker, begin); err != nil {
+		t.Fatal(err)
+	}
+	if driver.slotProbes == probes || begun != 3 || driver.applies() != applies+3 {
+		t.Fatalf("a box that cannot be asked: slot probes %d (was %d), begun %d, applies %d (was %d); want it asked, then the move placed", driver.slotProbes, probes, begun, driver.applies(), applies)
 	}
 }
 

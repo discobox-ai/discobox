@@ -25,6 +25,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/pooloutbound"
 	poolagent "github.com/discobox-ai/discobox/pool-agent"
 	"github.com/discobox-ai/discobox/pool-agent/bundle"
+	"github.com/discobox-ai/discobox/pool-agent/poolunits"
 	"github.com/discobox-ai/discobox/pool-agent/provisioner"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
@@ -366,6 +367,37 @@ func unitsError(outbound pooloutbound.Resolved, result provisioner.Result, err e
 		return fmt.Errorf("%w: %w", sandbox.ErrPoolTakeOverStalled, err)
 	}
 	return err
+}
+
+// slotDrainingTimeout bounds asking a pool's box whether a slot drains: a
+// handful of systemctl calls, which a wedged guest would otherwise hold for as
+// long as the reconcile, whose context never ends (#1101).
+const slotDrainingTimeout = time.Minute
+
+// SlotDraining asks a running pool's box, one that hands over (BoxPlacement.
+// HandOver), for the slot still draining from a handover its new slot has
+// taken over, "" when none is: poolunits.DrainingAfterTakeOver, judged by the
+// units step's own package over the box's systemctl. While one drains, the
+// units step refuses any apply that would hand over or bind the slots'
+// sockets again; a maker that asks first holds every move of the box until
+// that slot has exited, rather than take the pool out of placement to have it
+// refused. That holds back too a move the units step would have applied
+// mid-drain (one that leaves the agent, its units and what it reads at start
+// as they were), for at most the drain's bound (handover.DrainBound).
+func SlotDraining(ctx context.Context, guest machine.Guest) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, slotDrainingTimeout)
+	defer cancel()
+	return poolunits.DrainingAfterTakeOver(ctx, func(ctx context.Context, args ...string) (string, error) {
+		var stdout, stderr bytes.Buffer
+		code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: append([]string{"systemctl"}, args...)}, nil, &stdout, &stderr)
+		if err != nil {
+			return "", err
+		}
+		if code != 0 {
+			return "", fmt.Errorf("systemctl %s exited with status %d: %s", strings.Join(args, " "), code, strings.TrimSpace(stderr.String()))
+		}
+		return stdout.String(), nil
+	})
 }
 
 // HandOverFailure is what a pool's maker returns for a ProvisionBox failure
