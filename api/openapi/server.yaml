@@ -6362,6 +6362,14 @@ components:
         CreateSecretBody:
             additionalProperties: false
             properties:
+                account:
+                    description: Display identifier for the account
+                    type: string
+                    maxLength: 256
+                plan:
+                    description: Display name for the account tier
+                    type: string
+                    maxLength: 256
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/CreateSecretBody.json
@@ -6535,6 +6543,14 @@ components:
         Secret:
             additionalProperties: false
             properties:
+                account:
+                    description: Display identifier for the account
+                    type: string
+                    maxLength: 256
+                plan:
+                    description: Display name for the account tier
+                    type: string
+                    maxLength: 256
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/Secret.json
@@ -7167,6 +7183,16 @@ components:
         UpdateSecretBody:
             additionalProperties: false
             properties:
+                account:
+                    description: Display identifier for the account
+                    type: string
+                    nullable: true
+                    maxLength: 256
+                plan:
+                    description: Display name for the account tier
+                    type: string
+                    nullable: true
+                    maxLength: 256
                 $schema:
                     description: A URL to the JSON Schema for this object.
                     example: https://example.com/schemas/UpdateSecretBody.json

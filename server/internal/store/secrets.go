@@ -292,7 +292,7 @@ func (s *Store) UpdateSecret(ctx context.Context, secret *model.Secret) error {
 	// replaced" has more than one writer — the secrets service, harness
 	// save-back's update-in-place, and whatever is added next — and a rule
 	// enforced in one of them is a rule the others walk around.
-	stored, replacedValue, err := s.secretValueReplaced(ctx, secret)
+	stored, replacedValue, err := s.SecretValueReplaced(ctx, secret)
 	if err != nil {
 		return err
 	}
@@ -373,11 +373,13 @@ func stampedSince(secret, stored *model.Secret) bool {
 	return stored == nil || stored.ValueUpdatedAt == nil || secret.ValueUpdatedAt.After(*stored.ValueUpdatedAt)
 }
 
-// secretValueReplaced reports whether an update carries a different credential
+// SecretValueReplaced reports whether an update carries a different credential
 // than the row already holds, with the stored row when there is one. A secret
 // that does not exist yet, or a write carrying no value at all, replaces
-// nothing.
-func (s *Store) secretValueReplaced(ctx context.Context, secret *model.Secret) (*model.Secret, bool, error) {
+// nothing. A writer that clears what described the old credential (its
+// account and plan, ADR 26-11-19-219 §3) asks this first, so handing back the
+// value already stored clears nothing.
+func (s *Store) SecretValueReplaced(ctx context.Context, secret *model.Secret) (*model.Secret, bool, error) {
 	if len(secret.EncryptedValue) == 0 || secret.ID == "" {
 		return nil, false, nil
 	}

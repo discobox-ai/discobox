@@ -493,6 +493,19 @@ decrypted leaves the summary empty rather than failing the read.
 URL is refused: what has been handed over is a token that will expire and stay
 expired, and the type would promise a refresh nothing can perform.
 
+`account` and `plan` say whose login a credential is and its tier, for a
+person telling credentials apart
+([ADR 26-11-19-219](../../../../docs/adr/26-11-19-219-a-person-can-keep-a-login-in-discobox.md) §3).
+Only a person this server signed in (`auth.DirectUser`) reads or sets them:
+the service withholds them from everyone else, as it does `refreshCommand`
+from a discobox, and refuses them in anyone else's create or update. An
+update that omits one keeps it, and an explicit null clears it. A new
+credential is not labeled with the old one's account: an update's value or a
+harness save-back that replaces the value (`store.SecretValueReplaced`)
+clears both unless the update names them, and one handing back the value
+already stored clears nothing. A refresh renews the login it answers for, so
+it keeps them, as OAuth renewal does.
+
 A `token` secret with an empty (or blank) value is refused at create and at
 update: the value is what the proxy swaps in for the sentinel, and with none
 the resolve stays pending, so every use would send the sentinel itself. Rows

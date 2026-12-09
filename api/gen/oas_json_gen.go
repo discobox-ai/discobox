@@ -5140,6 +5140,18 @@ func (s *CreateSecretBody) Encode(e *jx.Encoder) {
 // encodeFields encodes fields.
 func (s *CreateSecretBody) encodeFields(e *jx.Encoder) {
 	{
+		if s.Account.Set {
+			e.FieldStart("account")
+			s.Account.Encode(e)
+		}
+	}
+	{
+		if s.Plan.Set {
+			e.FieldStart("plan")
+			s.Plan.Encode(e)
+		}
+	}
+	{
 		if s.Schema.Set {
 			e.FieldStart("$schema")
 			s.Schema.Encode(e)
@@ -5201,18 +5213,20 @@ func (s *CreateSecretBody) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfCreateSecretBody = [11]string{
-	0:  "$schema",
-	1:  "allowRaw",
-	2:  "format",
-	3:  "maxBindingTTLSeconds",
-	4:  "refreshCommand",
-	5:  "ttlSeconds",
-	6:  "routes",
-	7:  "valueExpiresAt",
-	8:  "name",
-	9:  "type",
-	10: "value",
+var jsonFieldsNameOfCreateSecretBody = [13]string{
+	0:  "account",
+	1:  "plan",
+	2:  "$schema",
+	3:  "allowRaw",
+	4:  "format",
+	5:  "maxBindingTTLSeconds",
+	6:  "refreshCommand",
+	7:  "ttlSeconds",
+	8:  "routes",
+	9:  "valueExpiresAt",
+	10: "name",
+	11: "type",
+	12: "value",
 }
 
 // Decode decodes CreateSecretBody from json.
@@ -5224,6 +5238,26 @@ func (s *CreateSecretBody) Decode(d *jx.Decoder) error {
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
+		case "account":
+			if err := func() error {
+				s.Account.Reset()
+				if err := s.Account.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"account\"")
+			}
+		case "plan":
+			if err := func() error {
+				s.Plan.Reset()
+				if err := s.Plan.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"plan\"")
+			}
 		case "$schema":
 			if err := func() error {
 				s.Schema.Reset()
@@ -5305,7 +5339,7 @@ func (s *CreateSecretBody) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"valueExpiresAt\"")
 			}
 		case "name":
-			requiredBitSet[1] |= 1 << 0
+			requiredBitSet[1] |= 1 << 2
 			if err := func() error {
 				v, err := d.Str()
 				s.Name = string(v)
@@ -5317,7 +5351,7 @@ func (s *CreateSecretBody) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"name\"")
 			}
 		case "type":
-			requiredBitSet[1] |= 1 << 1
+			requiredBitSet[1] |= 1 << 3
 			if err := func() error {
 				if err := s.Type.Decode(d); err != nil {
 					return err
@@ -5327,7 +5361,7 @@ func (s *CreateSecretBody) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"type\"")
 			}
 		case "value":
-			requiredBitSet[1] |= 1 << 2
+			requiredBitSet[1] |= 1 << 4
 			if err := func() error {
 				if err := s.Value.Decode(d); err != nil {
 					return err
@@ -5347,7 +5381,7 @@ func (s *CreateSecretBody) Decode(d *jx.Decoder) error {
 	var failures []validate.FieldError
 	for i, mask := range [2]uint8{
 		0b00000000,
-		0b00000111,
+		0b00011100,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -21645,6 +21679,57 @@ func (s OptNilSecretRouteInputArray) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *OptNilSecretRouteInputArray) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes string as json.
+func (o OptNilString) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	if o.Null {
+		e.Null()
+		return
+	}
+	e.Str(string(o.Value))
+}
+
+// Decode decodes string from json.
+func (o *OptNilString) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptNilString to nil")
+	}
+	if d.Next() == jx.Null {
+		if err := d.Null(); err != nil {
+			return err
+		}
+
+		var v string
+		o.Value = v
+		o.Set = true
+		o.Null = true
+		return nil
+	}
+	o.Set = true
+	o.Null = false
+	v, err := d.Str()
+	if err != nil {
+		return err
+	}
+	o.Value = string(v)
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptNilString) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptNilString) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }
@@ -55421,6 +55506,18 @@ func (s *Secret) Encode(e *jx.Encoder) {
 // encodeFields encodes fields.
 func (s *Secret) encodeFields(e *jx.Encoder) {
 	{
+		if s.Account.Set {
+			e.FieldStart("account")
+			s.Account.Encode(e)
+		}
+	}
+	{
+		if s.Plan.Set {
+			e.FieldStart("plan")
+			s.Plan.Encode(e)
+		}
+	}
+	{
 		if s.Schema.Set {
 			e.FieldStart("$schema")
 			s.Schema.Encode(e)
@@ -55530,26 +55627,28 @@ func (s *Secret) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSecret = [19]string{
-	0:  "$schema",
-	1:  "allowRaw",
-	2:  "anonymous",
-	3:  "createdAt",
-	4:  "format",
-	5:  "formatSet",
-	6:  "id",
-	7:  "maxBindingTTLSeconds",
-	8:  "oauth",
-	9:  "refreshCommand",
-	10: "staleAt",
-	11: "ttlSeconds",
-	12: "valueUpdatedAt",
-	13: "name",
-	14: "projectId",
-	15: "type",
-	16: "updatedAt",
-	17: "routeConstraints",
-	18: "routes",
+var jsonFieldsNameOfSecret = [21]string{
+	0:  "account",
+	1:  "plan",
+	2:  "$schema",
+	3:  "allowRaw",
+	4:  "anonymous",
+	5:  "createdAt",
+	6:  "format",
+	7:  "formatSet",
+	8:  "id",
+	9:  "maxBindingTTLSeconds",
+	10: "oauth",
+	11: "refreshCommand",
+	12: "staleAt",
+	13: "ttlSeconds",
+	14: "valueUpdatedAt",
+	15: "name",
+	16: "projectId",
+	17: "type",
+	18: "updatedAt",
+	19: "routeConstraints",
+	20: "routes",
 }
 
 // Decode decodes Secret from json.
@@ -55561,6 +55660,26 @@ func (s *Secret) Decode(d *jx.Decoder) error {
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
+		case "account":
+			if err := func() error {
+				s.Account.Reset()
+				if err := s.Account.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"account\"")
+			}
+		case "plan":
+			if err := func() error {
+				s.Plan.Reset()
+				if err := s.Plan.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"plan\"")
+			}
 		case "$schema":
 			if err := func() error {
 				s.Schema.Reset()
@@ -55592,7 +55711,7 @@ func (s *Secret) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"anonymous\"")
 			}
 		case "createdAt":
-			requiredBitSet[0] |= 1 << 3
+			requiredBitSet[0] |= 1 << 5
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.CreatedAt = v
@@ -55624,7 +55743,7 @@ func (s *Secret) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"formatSet\"")
 			}
 		case "id":
-			requiredBitSet[0] |= 1 << 6
+			requiredBitSet[1] |= 1 << 0
 			if err := func() error {
 				v, err := d.Str()
 				s.ID = string(v)
@@ -55636,7 +55755,7 @@ func (s *Secret) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"id\"")
 			}
 		case "maxBindingTTLSeconds":
-			requiredBitSet[0] |= 1 << 7
+			requiredBitSet[1] |= 1 << 1
 			if err := func() error {
 				v, err := d.Int64()
 				s.MaxBindingTTLSeconds = int64(v)
@@ -55698,7 +55817,7 @@ func (s *Secret) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"valueUpdatedAt\"")
 			}
 		case "name":
-			requiredBitSet[1] |= 1 << 5
+			requiredBitSet[1] |= 1 << 7
 			if err := func() error {
 				v, err := d.Str()
 				s.Name = string(v)
@@ -55710,7 +55829,7 @@ func (s *Secret) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"name\"")
 			}
 		case "projectId":
-			requiredBitSet[1] |= 1 << 6
+			requiredBitSet[2] |= 1 << 0
 			if err := func() error {
 				v, err := d.Str()
 				s.ProjectId = string(v)
@@ -55722,7 +55841,7 @@ func (s *Secret) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"projectId\"")
 			}
 		case "type":
-			requiredBitSet[1] |= 1 << 7
+			requiredBitSet[2] |= 1 << 1
 			if err := func() error {
 				if err := s.Type.Decode(d); err != nil {
 					return err
@@ -55732,7 +55851,7 @@ func (s *Secret) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"type\"")
 			}
 		case "updatedAt":
-			requiredBitSet[2] |= 1 << 0
+			requiredBitSet[2] |= 1 << 2
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.UpdatedAt = v
@@ -55788,9 +55907,9 @@ func (s *Secret) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [3]uint8{
-		0b11001000,
-		0b11100000,
-		0b00000001,
+		0b00100000,
+		0b10000011,
+		0b00000111,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -64605,6 +64724,18 @@ func (s *UpdateSecretBody) Encode(e *jx.Encoder) {
 // encodeFields encodes fields.
 func (s *UpdateSecretBody) encodeFields(e *jx.Encoder) {
 	{
+		if s.Account.Set {
+			e.FieldStart("account")
+			s.Account.Encode(e)
+		}
+	}
+	{
+		if s.Plan.Set {
+			e.FieldStart("plan")
+			s.Plan.Encode(e)
+		}
+	}
+	{
 		if s.Schema.Set {
 			e.FieldStart("$schema")
 			s.Schema.Encode(e)
@@ -64666,17 +64797,19 @@ func (s *UpdateSecretBody) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfUpdateSecretBody = [10]string{
-	0: "$schema",
-	1: "allowRaw",
-	2: "format",
-	3: "maxBindingTTLSeconds",
-	4: "refreshCommand",
-	5: "ttlSeconds",
-	6: "routes",
-	7: "valueExpiresAt",
-	8: "name",
-	9: "value",
+var jsonFieldsNameOfUpdateSecretBody = [12]string{
+	0:  "account",
+	1:  "plan",
+	2:  "$schema",
+	3:  "allowRaw",
+	4:  "format",
+	5:  "maxBindingTTLSeconds",
+	6:  "refreshCommand",
+	7:  "ttlSeconds",
+	8:  "routes",
+	9:  "valueExpiresAt",
+	10: "name",
+	11: "value",
 }
 
 // Decode decodes UpdateSecretBody from json.
@@ -64687,6 +64820,26 @@ func (s *UpdateSecretBody) Decode(d *jx.Decoder) error {
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
+		case "account":
+			if err := func() error {
+				s.Account.Reset()
+				if err := s.Account.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"account\"")
+			}
+		case "plan":
+			if err := func() error {
+				s.Plan.Reset()
+				if err := s.Plan.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"plan\"")
+			}
 		case "$schema":
 			if err := func() error {
 				s.Schema.Reset()

@@ -1,7 +1,8 @@
 # 26-11-19-219 — A person can keep a login in Discobox
 
-- **Status**: Proposed
+- **Status**: Accepted
 - **Date**: 2026-11-19
+- Accepted by the owner by merging #1501, 2026-11-20
 - **Issue**: [#1475](https://github.com/discobox-ai/discobox/issues/1475)
 
 ## Context
@@ -123,7 +124,10 @@ revision could restore a token already rotated by Discobox.
 Sandbox capture keeps its candidate receipt, overwrite semantics, origin
 checks, and delivery acknowledgment. The external route has a config
 revision precondition and produces neither a sandbox receipt nor a handoff.
-It uses ordinary reconciliation to reach boxes running the config.
+Saved files are a create-time input. New and rebuilt boxes receive the
+current saved files. Running boxes keep the file templates they started
+with. Ordinary secret reconciliation delivers updated values for bindings
+they already hold. Revisit live file delivery separately if Disco needs it.
 
 ### 3. A secret can name its account and plan
 

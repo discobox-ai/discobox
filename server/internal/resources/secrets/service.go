@@ -130,6 +130,7 @@ func (s *Service) ListSecrets(ctx context.Context, projectID string) ([]model.Se
 		s.describeOAuth(ctx, &secrets[i])
 		describeStaleness(&secrets[i])
 		withholdRenewalFromSandbox(ctx, &secrets[i])
+		withholdAccountMetadata(ctx, &secrets[i])
 	}
 	return secrets, nil
 }
@@ -205,7 +206,12 @@ func (s *Service) CreateSecret(ctx context.Context, projectID string, input serv
 	if err := guardAllowRaw(ctx, allowRaw); err != nil {
 		return nil, err
 	}
+	if err := guardAccountMetadata(ctx, input.Account.IsSet() || input.Plan.IsSet()); err != nil {
+		return nil, err
+	}
 	sec := &model.Secret{
+		Account:        input.Account.Or(""),
+		Plan:           input.Plan.Or(""),
 		ProjectID:      projectID,
 		Name:           name,
 		Type:           secretType,
@@ -241,6 +247,7 @@ func (s *Service) GetSecret(ctx context.Context, projectID, secretID string) (*m
 	s.describeOAuth(ctx, sec)
 	describeStaleness(sec)
 	withholdRenewalFromSandbox(ctx, sec)
+	withholdAccountMetadata(ctx, sec)
 	return sec, nil
 }
 
@@ -304,6 +311,9 @@ func (s *Service) UpdateSecret(ctx context.Context, projectID, secretID string, 
 				return err
 			}
 		}
+		if err := guardAccountMetadata(ctx, input.Account.IsSet() || input.Plan.IsSet()); err != nil {
+			return err
+		}
 		if valueVal, ok := input.Value.Get(); ok {
 			if err := checkTokenValue(sec.Type, valueVal); err != nil {
 				return err
@@ -313,6 +323,22 @@ func (s *Service) UpdateSecret(ctx context.Context, projectID, secretID string, 
 				return apperrors.NewStatusError(http.StatusBadRequest, "invalid secret value")
 			}
 			sec.EncryptedValue = valueBytes
+			// A new credential is not labeled with the old one's account and
+			// plan unless the caller says so (ADR 26-11-19-219 §3); the value
+			// already stored, handed back, is no new credential.
+			_, replaced, err := txStore.SecretValueReplaced(ctx, sec)
+			if err != nil {
+				return err
+			}
+			if replaced {
+				sec.Account, sec.Plan = "", ""
+			}
+		}
+		if input.Account.IsSet() {
+			sec.Account = input.Account.Or("")
+		}
+		if input.Plan.IsSet() {
+			sec.Plan = input.Plan.Or("")
 		}
 		// A replaced value retracts what was recorded about the credential it
 		// replaced (ADR 0132 §4). The store does it, for every writer at once —
@@ -1501,4 +1527,22 @@ func updatedToken(ctx context.Context, txStore *store.Store, sec *model.Secret, 
 func planBinding(binding *model.SecretBinding) bindingplan.Binding {
 	return bindingplan.Binding{ID: binding.ID, Use: binding.Use, Delegate: binding.Delegate, Adds: binding.Adds, EnvName: binding.EnvName, Created: binding.CreatedAt,
 		Parented: binding.ParentID != "", Raw: binding.Raw != ""}
+}
+
+// withholdAccountMetadata limits display fields to directly authenticated
+// users. Every create, update and refresh answers through GetSecret, so this
+// holds for their responses too.
+func withholdAccountMetadata(ctx context.Context, secret *model.Secret) {
+	if _, ok := auth.DirectUser(ctx); !ok {
+		secret.Account, secret.Plan = "", ""
+	}
+}
+
+// guardAccountMetadata refuses account and plan from an audience that may not
+// read them back. Replacing a value still clears them, whoever replaces it.
+func guardAccountMetadata(ctx context.Context, set bool) error {
+	if _, ok := auth.DirectUser(ctx); set && !ok {
+		return apperrors.NewStatusError(http.StatusForbidden, "only a person signed in to this server sets a secret's account and plan")
+	}
+	return nil
 }

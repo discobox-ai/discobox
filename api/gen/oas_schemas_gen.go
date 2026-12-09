@@ -2665,6 +2665,10 @@ func (s *CreateSecretBindingBodyTargetKind) UnmarshalText(data []byte) error {
 
 // Ref: #/components/schemas/CreateSecretBody
 type CreateSecretBody struct {
+	// Display identifier for the account.
+	Account OptString `json:"account"`
+	// Display name for the account tier.
+	Plan OptString `json:"plan"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// Let a person bind the value itself, raw, to a discobox (ADR 26-10-27-840 §1). Off by default.
@@ -2696,6 +2700,16 @@ type CreateSecretBody struct {
 	// Secret type.
 	Type  CreateSecretBodyType `json:"type"`
 	Value SecretValue          `json:"value"`
+}
+
+// GetAccount returns the value of Account.
+func (s *CreateSecretBody) GetAccount() OptString {
+	return s.Account
+}
+
+// GetPlan returns the value of Plan.
+func (s *CreateSecretBody) GetPlan() OptString {
+	return s.Plan
 }
 
 // GetSchema returns the value of Schema.
@@ -2751,6 +2765,16 @@ func (s *CreateSecretBody) GetType() CreateSecretBodyType {
 // GetValue returns the value of Value.
 func (s *CreateSecretBody) GetValue() SecretValue {
 	return s.Value
+}
+
+// SetAccount sets the value of Account.
+func (s *CreateSecretBody) SetAccount(val OptString) {
+	s.Account = val
+}
+
+// SetPlan sets the value of Plan.
+func (s *CreateSecretBody) SetPlan(val OptString) {
+	s.Plan = val
 }
 
 // SetSchema sets the value of Schema.
@@ -13201,6 +13225,69 @@ func (o OptNilSecretRouteInputArray) Get() (v []SecretRouteInput, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptNilSecretRouteInputArray) Or(d []SecretRouteInput) []SecretRouteInput {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptNilString returns new OptNilString with value set to v.
+func NewOptNilString(v string) OptNilString {
+	return OptNilString{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptNilString is optional nullable string.
+type OptNilString struct {
+	Value string
+	Set   bool
+	Null  bool
+}
+
+// IsSet returns true if OptNilString was set.
+func (o OptNilString) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptNilString) Reset() {
+	var v string
+	o.Value = v
+	o.Set = false
+	o.Null = false
+}
+
+// SetTo sets value to v.
+func (o *OptNilString) SetTo(v string) {
+	o.Set = true
+	o.Null = false
+	o.Value = v
+}
+
+// IsNull returns true if value is Null.
+func (o OptNilString) IsNull() bool { return o.Null }
+
+// SetToNull sets value to null.
+func (o *OptNilString) SetToNull() {
+	o.Set = true
+	o.Null = true
+	var v string
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptNilString) Get() (v string, ok bool) {
+	if o.Null {
+		return v, false
+	}
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptNilString) Or(d string) string {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -33357,6 +33444,10 @@ func (s *SandboxUser) SetUID(val OptInt64) {
 
 // Ref: #/components/schemas/Secret
 type Secret struct {
+	// Display identifier for the account.
+	Account OptString `json:"account"`
+	// Display name for the account tier.
+	Plan OptString `json:"plan"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// The value itself may be handed to a discobox by a raw binding a person makes (ADR 26-10-27-840
@@ -33400,6 +33491,16 @@ type Secret struct {
 	// Where the credential may be sent, whoever holds it (ADR 26-10-02-924); every request it is sent in
 	// must fall on one.
 	Routes OptNilSecretRouteArray `json:"routes"`
+}
+
+// GetAccount returns the value of Account.
+func (s *Secret) GetAccount() OptString {
+	return s.Account
+}
+
+// GetPlan returns the value of Plan.
+func (s *Secret) GetPlan() OptString {
+	return s.Plan
 }
 
 // GetSchema returns the value of Schema.
@@ -33495,6 +33596,16 @@ func (s *Secret) GetRouteConstraints() [][]SecretRoute {
 // GetRoutes returns the value of Routes.
 func (s *Secret) GetRoutes() OptNilSecretRouteArray {
 	return s.Routes
+}
+
+// SetAccount sets the value of Account.
+func (s *Secret) SetAccount(val OptString) {
+	s.Account = val
+}
+
+// SetPlan sets the value of Plan.
+func (s *Secret) SetPlan(val OptString) {
+	s.Plan = val
 }
 
 // SetSchema sets the value of Schema.
@@ -38478,6 +38589,10 @@ func (s *UpdateSecretBindingBodyRaw) UnmarshalText(data []byte) error {
 
 // Ref: #/components/schemas/UpdateSecretBody
 type UpdateSecretBody struct {
+	// Display identifier for the account.
+	Account OptNilString `json:"account"`
+	// Display name for the account tier.
+	Plan OptNilString `json:"plan"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// Let a person bind the value itself, raw, to a discobox (ADR 26-10-27-840 §1); false deletes the
@@ -38512,6 +38627,16 @@ type UpdateSecretBody struct {
 	// Secret name.
 	Name  OptString      `json:"name"`
 	Value OptSecretValue `json:"value"`
+}
+
+// GetAccount returns the value of Account.
+func (s *UpdateSecretBody) GetAccount() OptNilString {
+	return s.Account
+}
+
+// GetPlan returns the value of Plan.
+func (s *UpdateSecretBody) GetPlan() OptNilString {
+	return s.Plan
 }
 
 // GetSchema returns the value of Schema.
@@ -38562,6 +38687,16 @@ func (s *UpdateSecretBody) GetName() OptString {
 // GetValue returns the value of Value.
 func (s *UpdateSecretBody) GetValue() OptSecretValue {
 	return s.Value
+}
+
+// SetAccount sets the value of Account.
+func (s *UpdateSecretBody) SetAccount(val OptNilString) {
+	s.Account = val
+}
+
+// SetPlan sets the value of Plan.
+func (s *UpdateSecretBody) SetPlan(val OptNilString) {
+	s.Plan = val
 }
 
 // SetSchema sets the value of Schema.
