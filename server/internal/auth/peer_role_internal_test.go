@@ -65,21 +65,48 @@ var (
 	peerOperator = Principal{Type: PrincipalTypeUser, UserID: "user-default", IrohPeer: "d1-root", Scopes: []string{ScopeAll}}
 )
 
-// The authorization chain the server runs (internal/server's NewApp), so a
-// role's refusals are checked where they would be met, not by one authorizer
-// alone: a route the role does not hold must not reach an authorizer that
-// admits by membership or by being authenticated.
+// The authorization chain the server runs (Authorizers, which the router
+// installs), so a role's refusals are checked where they would be met, not by
+// one authorizer alone: a route the role does not hold must not reach an
+// authorizer that admits by membership or by being authenticated.
 func peerChain(st *store.Store) http.Handler {
-	return Authorization(
-		SandboxRoleAuthorizer{Store: st},
-		PeerRoleAuthorizer{Store: st},
-		ProjectAuthorizer{Store: st},
-		PoolRouteAuthorizer{},
-		SSHConnectAuthorizer{},
-		AuthenticatedAuthorizer{},
-	)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	return chainOf(Authorizers(st)...)
+}
+
+func chainOf(authorizers ...Authorizer) http.Handler {
+	return Authorization(authorizers...)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
+}
+
+// A viewer or member is refused by the authorizers that admit by membership
+// or by being authenticated, not only kept from them by PeerRoleAuthorizer
+// running first: with it missing, a route its role does not hold is still
+// refused, and one it does is not admitted by anything else.
+func TestALimitedPeerIsRefusedWhateverTheChainsOrder(t *testing.T) {
+	st := peerStore(t)
+	withoutRole := chainOf(ProjectAuthorizer{Store: st}, PoolRouteAuthorizer{}, SSHConnectAuthorizer{}, AuthenticatedAuthorizer{})
+	for _, tc := range []struct {
+		name      string
+		principal Principal
+		method    string
+		path      string
+	}{
+		{"viewer lists secrets", peerViewer, http.MethodGet, "/projects/proj-1/secrets"},
+		{"viewer reads its project", peerViewer, http.MethodGet, "/projects/proj-1"},
+		{"member approves a request", peerMember, http.MethodPost, "/projects/proj-1/secret-requests/sreq-1/approve"},
+		{"member creates a provider", peerMember, http.MethodPost, "/projects/proj-1/providers"},
+		{"member reads the server", peerMember, http.MethodGet, "/server"},
+		{"member lists peers", peerMember, http.MethodGet, "/peers"},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		req = req.WithContext(WithPrincipal(req.Context(), tc.principal))
+		rec := httptest.NewRecorder()
+		withoutRole.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s with no PeerRoleAuthorizer = %d, want 403", tc.name, rec.Code)
+		}
+	}
 }
 
 // What each role reaches and is refused (ADR 26-12-09-609 §§3–5). Every

@@ -23,6 +23,26 @@ type Authorizer interface {
 	Authorize(*http.Request) (bool, error)
 }
 
+// Authorizers is the server's authorization chain, in the order it runs: the
+// first to admit a request serves it. Its tests run this list, not a copy, so
+// an order that breaks a role fails them.
+func Authorizers(st *store.Store) []Authorizer {
+	return []Authorizer{
+		// First, so a sandbox is held to its role before any authorizer that
+		// admits every authenticated principal.
+		SandboxRoleAuthorizer{Store: st},
+		// Next, and for the same reason: a viewer or member peer is held to
+		// its role before membership or being authenticated admits it. The
+		// authorizers after it refuse such a peer themselves too, so the
+		// order is not the only thing holding it.
+		PeerRoleAuthorizer{Store: st},
+		ProjectAuthorizer{Store: st},
+		PoolRouteAuthorizer{},
+		SSHConnectAuthorizer{},
+		AuthenticatedAuthorizer{},
+	}
+}
+
 // ProjectAuthorizer authorizes user membership for project-scoped routes and
 // resolves /projects/default for downstream handlers.
 type ProjectAuthorizer struct {
@@ -37,6 +57,12 @@ func (a ProjectAuthorizer) Authorize(r *http.Request) (bool, error) {
 	principal, ok := PrincipalFromContext(r.Context())
 	if !ok || principal.Type != PrincipalTypeUser || principal.UserID == "" {
 		return false, authorizationError{status: http.StatusForbidden, err: errors.New("project access requires a user")}
+	}
+	// A viewer or member is answered by its role's routes alone
+	// (PeerRoleAuthorizer); reaching here means its role does not hold this
+	// route, whatever order the chain runs in.
+	if principal.Limited() {
+		return false, refuseLimitedPeer(principal, r)
 	}
 	// A person discobot vouches for acts in the one project discobot signed,
 	// and "default" means that one. Who is in which project is discobot's to
@@ -545,6 +571,9 @@ func (AuthenticatedAuthorizer) Authorize(r *http.Request) (bool, error) {
 	if principal.Asserted() && !isAssertedAllowedPath(r.URL.Path) {
 		return false, authorizationError{status: http.StatusForbidden, err: errors.New("a discobot assertion does not reach this route")}
 	}
+	if principal.Limited() {
+		return false, refuseLimitedPeer(principal, r)
+	}
 	// A peer enrolled as one project's admin reaches what an asserted person
 	// does, and what the server calls itself, as a viewer in its project does;
 	// less creating a project it could not then reach (ADR 26-12-09-609 §3).
@@ -554,6 +583,12 @@ func (AuthenticatedAuthorizer) Authorize(r *http.Request) (bool, error) {
 		return false, authorizationError{status: http.StatusForbidden, err: fmt.Errorf("a peer enrolled in project %s does not reach this route; it is the whole server's", principal.ProjectID)}
 	}
 	return true, nil
+}
+
+// refuseLimitedPeer is the refusal of a route a viewer's or member's role does
+// not list, as PeerRoleAuthorizer words it.
+func refuseLimitedPeer(principal Principal, r *http.Request) error {
+	return authorizationError{status: http.StatusForbidden, err: fmt.Errorf("a %s peer may not %s %s", principal.Role, r.Method, r.URL.Path)}
 }
 
 type authorizationError struct {

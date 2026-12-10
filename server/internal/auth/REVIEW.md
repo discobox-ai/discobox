@@ -51,7 +51,13 @@
   new route a member should use on its own box goes in that table with
   `own: true`, or the member is refused it; a new secret, approval, provider
   or server route goes nowhere near it. A new field on a sandbox create a
-  member may set goes in `sandboxes/member.go`'s allowlist.
+  member may set, at any depth, goes in `sandboxes/member.go`'s shape
+  (`memberCreate`), or `TestMemberCreateShapeClassifiesEveryField` fails.
+- An authorizer that admits by membership or by being authenticated refuses
+  a `Limited()` principal itself, as `ProjectAuthorizer` and
+  `AuthenticatedAuthorizer` do: being after `PeerRoleAuthorizer` in
+  `Authorizers` is not enough, since a reorder would make every viewer its
+  project's admin.
 - A principal admitted by a route list must also hold the agent scopes those
   routes ask for (`PeerRoleScopes`): the sandboxes service checks them again
   when it acquires the box's client, and an authorizer test that ends in a

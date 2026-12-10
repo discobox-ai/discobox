@@ -153,7 +153,7 @@ func (a PeerRoleAuthorizer) Authorize(r *http.Request) (bool, error) {
 	if !ok || !principal.Limited() {
 		return false, nil
 	}
-	denied := authorizationError{status: http.StatusForbidden, err: fmt.Errorf("a %s peer may not %s %s", principal.Role, r.Method, r.URL.Path)}
+	denied := refuseLimitedPeer(principal, r)
 	projectID, rest, ok := projectRoute(r.URL.Path)
 	if !ok {
 		if r.Method == http.MethodGet && matchesAllowedPath(peerRoleServerPaths, r.URL.Path) {

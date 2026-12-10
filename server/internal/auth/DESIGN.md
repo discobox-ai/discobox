@@ -27,7 +27,9 @@ that serves every listener, in this order:
 - `HoldIrohPeerRequests`, after authentication because it reads the
   principal: a request authenticated as an enrolled iroh peer is served with a
   context the admission gate ends once that peer is revoked
-- `Authorization(SandboxRoleAuthorizer, PeerRoleAuthorizer, ProjectAuthorizer, PoolRouteAuthorizer, SSHConnectAuthorizer, AuthenticatedAuthorizer)`
+- `Authorization(SandboxRoleAuthorizer, PeerRoleAuthorizer, ProjectAuthorizer, PoolRouteAuthorizer, SSHConnectAuthorizer, AuthenticatedAuthorizer)`,
+  the list `Authorizers` returns, so the router and the authorization tests
+  run one chain
 
 Paths matched by `IsPublicPath` bypass both phases: `/healthz`,
 `/openapi.yaml`, `/docs`, `/docs/*`, and `/ssh` (the SSH endpoint discovery
@@ -247,6 +249,8 @@ Current authorizers:
 - `PeerRoleAuthorizer` answers every request a peer enrolled as a viewer or a
   member makes (`Principal.Limited`), and only those, before every authorizer
   that admits by membership or by being authenticated (ADR 26-12-09-609 §3).
+  Those authorizers refuse a viewer or member themselves too, so the chain's
+  order is not all that holds it.
   It allows its role's routes (`peerRole`) in the peer's project, `default`
   meaning it, and of the server only `GET` of the read-only catalogs,
   `/server`, `/server/peer` and `/projects`; everything else is refused,
