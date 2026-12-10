@@ -120,6 +120,11 @@
   and drop counters.
 - Do not mutate `goproxy` package-level CONNECT actions or CA state. Keep MITM
   actions on the proxy instance.
+- Every `goproxy.NewProxyHttpServer`, a test's stand-in upstream included,
+  sets `ConnectDial = nil`. Why: the constructor points it at `HTTPS_PROXY`,
+  ignoring `NO_PROXY`. In a discobox that is the box's egress proxy, which
+  need not reach an origin on the box's own addresses, so a test's CONNECT
+  failed with a 502 (#2341).
 - Redact credential-like headers and every header name a gateway touches.
   Never persist a gateway's header values in audit rows.
 - Keep certificate preparation callable without starting the proxy listener.
