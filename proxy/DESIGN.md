@@ -317,7 +317,14 @@ database's single writer behind them.
 `Server.Close` closes every client connection, then waits (at most 30s in all)
 for each connection's serving goroutine to return and for every body stream
 still to record its row, and only then closes the recorder, so a request in
-flight at shutdown is recorded, not dropped. A connection goproxy hijacks is
+flight at shutdown is recorded, not dropped. The recorder then writes out its
+queue, and waits for upgraded streams' spools still being written, for at most
+`closeFlushBound` (30s) in all; a batch under way past that is interrupted,
+what is left of the queue is counted as dropped, a spool is left as far as it
+was written (as after a crash), and `Close`'s error reports both, which the
+pool agent logs. A proxy closing after its drain shares the
+write lock with the one that took over, and on a slow disk writing a full
+queue held it, in turns with the successor, for hours (#2314). A connection goproxy hijacks is
 served after net/http lets go of it: a MITM'd `CONNECT` on goproxy's own
 goroutine, which closes the connection when its last request is done; a
 passthrough tunnel in the handler, which writes its close row once both its
@@ -580,7 +587,7 @@ database, trees and records; the new proxy's first pass of each waits on
 pass would cut a stream spool it is still writing, and two extractors would
 read the same records. What the draining one's writer still writes pending,
 the new extractor's first pass reads. `Close` afterwards cuts what is
-left and flushes the audit.
+left and flushes the audit, for a bounded time (above).
 
 ## Upgraded Streams
 
@@ -1590,8 +1597,8 @@ So the writer also remembers each purge that succeeded, in memory, for
 that arrive meanwhile, removing any spool one names (`dropPurged`). A purge
 that failed is not remembered, so its retry still finds the rows it left. A
 proxy restart forgets every purge, which costs nothing: the exchanges it would
-have caught end with the old process, whose queue is written before it exits
-(`Recorder.Close`). A row that arrives after a day is written, and the age
+have caught end with the old process, whose queue is written, or past
+`closeFlushBound` dropped, before it exits (`Recorder.Close`). A row that arrives after a day is written, and the age
 sweep takes it within the retention window.
 
 A purge holds across a handover too. While a pool hands over, the control API
