@@ -653,4 +653,12 @@ func TestAPeersApprovalRecordsItsUser(t *testing.T) {
 	if binding.CreatedBy != "peer:pat" {
 		t.Fatalf("binding createdBy = %q, want the peer's user", binding.CreatedBy)
 	}
+	// The binding's history, which the audit routes read, names it too.
+	events, err := st.ListSecretBindingEvents(ctx, "project-1", store.SecretBindingEventFilter{BindingID: binding.ID})
+	if err != nil {
+		t.Fatalf("read binding history: %v", err)
+	}
+	if len(events) == 0 || events[len(events)-1].Event != "created" || events[len(events)-1].Actor != "peer:pat" {
+		t.Fatalf("binding history = %+v, want its creation by the peer's user", events)
+	}
 }
