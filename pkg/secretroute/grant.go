@@ -3,7 +3,6 @@ package secretroute
 import (
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/hostscope"
@@ -44,15 +43,15 @@ func (g Grant) Live(now time.Time) bool {
 // clock, whether or not a delivery has removed it yet. Refused, the reason is
 // the first live grant's, which is the plain binding's when there is one: a
 // request no grant allows is told why the credential's standing access
-// refused it. Req's body is read at most once across every grant.
+// refused it. Req's path is read and its body read at most once across every grant.
 func DecideGrants(grants []Grant, now time.Time, req Request) (allowed bool, reason string) {
-	req.Body = onceBody(req.Body)
+	match := newMatcher(req)
 	first := ""
 	for _, grant := range grants {
 		if !grant.Live(now) {
 			continue
 		}
-		ok, why := Decide(grant.Lists, req)
+		ok, why := match.decide(grant.Lists)
 		if ok {
 			return true, ""
 		}
@@ -79,7 +78,7 @@ func BodyPlaces(grants []Grant, now time.Time, req Request) []string {
 	var out []string
 	host := hostscope.Normalize(req.Host)
 	method := strings.ToUpper(req.Method)
-	paths := RequestPaths(req.URL)
+	paths := readPaths(req.URL)
 	for _, grant := range grants {
 		if !grant.Live(now) {
 			continue
@@ -95,7 +94,7 @@ func BodyPlaces(grants []Grant, now time.Time, req Request) []string {
 				if len(route.Methods) > 0 && !slices.Contains(route.Methods, method) {
 					continue
 				}
-				if !slices.ContainsFunc(paths, func(p string) bool { _, ok := pathScore(route.Paths, p); return ok }) {
+				if !slices.ContainsFunc(paths, func(p pathReading) bool { _, ok := pathScore(route.Paths, p.segments); return ok }) {
 					continue
 				}
 				out = append(out, route.Body.Places...)
@@ -132,21 +131,4 @@ func LatestExpiry(grants []Grant) *time.Time {
 		}
 	}
 	return latest
-}
-
-// onceBody makes body safe to call from each grant's Decide: it is called at
-// most once, and every call after returns what the first did.
-func onceBody(body func() ([]byte, bool)) func() ([]byte, bool) {
-	if body == nil {
-		return nil
-	}
-	var (
-		once sync.Once
-		data []byte
-		ok   bool
-	)
-	return func() ([]byte, bool) {
-		once.Do(func() { data, ok = body() })
-		return data, ok
-	}
 }

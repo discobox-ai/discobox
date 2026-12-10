@@ -274,7 +274,7 @@ func placesOverlap(a, b MessagePlace) bool {
 func WebSocketCandidate(grants []Grant, now time.Time, req Request) bool {
 	host := hostscope.Normalize(req.Host)
 	method := strings.ToUpper(req.Method)
-	paths := RequestPaths(req.URL)
+	paths := readPaths(req.URL)
 	for _, grant := range grants {
 		if !grant.Live(now) {
 			continue
@@ -290,7 +290,7 @@ func WebSocketCandidate(grants []Grant, now time.Time, req Request) bool {
 				if len(route.Methods) > 0 && !slices.Contains(route.Methods, method) {
 					continue
 				}
-				if slices.ContainsFunc(paths, func(p string) bool { _, ok := pathScore(route.Paths, p); return ok }) {
+				if slices.ContainsFunc(paths, func(p pathReading) bool { _, ok := pathScore(route.Paths, p.segments); return ok }) {
 					return true
 				}
 			}

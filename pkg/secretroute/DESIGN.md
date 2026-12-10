@@ -1,7 +1,13 @@
 # Deciding a list
 
 A required list grants a request when at least one route covers each reading
-of the path and each credential placement. Specificity selects refusal
+of the path and each credential placement. The readings (`RequestPaths`) are
+every way an upstream might route the path: decoded or with an encoded `/`
+kept, `;` parameters removed at a `;` as sent or not, and each of those
+through every combination of the further steps servers take, the ones that
+decode (a second decoding, overlong UTF-8 read as ASCII, `\` as a separator)
+before the ones that drop text (`;` parameters, a NUL cut, a segment's
+trailing dots and spaces). Specificity selects refusal
 diagnostics. `HostAllowed` checks whether each list covers a host.
 
 A constrained route requires every effective method, GraphQL operation and

@@ -58,6 +58,26 @@ func TestRequestPathsResolveDotSegments(t *testing.T) {
 		// A "%3B" beside a "%2F" in one segment is decoded in the reading
 		// that keeps the "/" as data, and its parameters removed.
 		"https://x.test/admin%3B%2Fx/who": {"/admin;/x/who", "/admin/x/who", "/admin;%2Fx/who", "/admin/who"},
+		// Upstreams that normalize a path further before routing it: "\" as
+		// a separator (IIS, ASP.NET), a second decoding, overlong UTF-8 for
+		// ASCII (old IIS and Tomcat), a segment's trailing dots and spaces
+		// dropped (Windows), and the path cut at a NUL (C strings).
+		"https://x.test/public/..%5Cadmin":                    {"/public/..\\admin", "/admin"},
+		"https://x.test/public/..\\admin":                     {"/public/..\\admin", "/admin"},
+		"https://x.test/public/%252e%252e/admin":              {"/public/%2e%2e/admin", "/admin"},
+		"https://x.test/public/%c0%ae%c0%ae/admin":            {"/public/\xc0\xae\xc0\xae/admin", "/admin"},
+		"https://x.test/public/%e0%80%ae%e0%80%ae%c0%afadmin": {"/public/\xe0\x80\xae\xe0\x80\xae\xc0\xafadmin", "/admin"},
+		"https://x.test/admin./x":                             {"/admin./x", "/admin/x"},
+		"https://x.test/admin%20/x":                           {"/admin /x", "/admin/x"},
+		"https://x.test/public/..%20/admin":                   {"/public/.. /admin", "/admin"},
+		"https://x.test/public/.../x":                         {"/public/.../x", "/public/x"},
+		"https://x.test/admin%00/x":                           {"/admin\x00/x", "/admin"},
+		// Every combination is read, the steps that drop text after the steps
+		// that decode: decoded twice, then "\" read as a separator, then
+		// trailing dots dropped, as IIS does, and cut at a NUL decoded twice.
+		"https://x.test/public/..%255Cadmin./x": {"/public/..%5Cadmin./x", "/public/..\\admin./x", "/admin./x", "/public/..%5Cadmin/x", "/public/..\\admin/x", "/admin/x"},
+		"https://x.test/admin%2500/x":           {"/admin%00/x", "/admin\x00/x", "/admin"},
+		"https://x.test/admin%253Bx/y":          {"/admin%3Bx/y", "/admin;x/y", "/admin/y"},
 	} {
 		if got := RequestPaths(raw); !slices.Equal(got, want) {
 			t.Fatalf("RequestPaths(%q) = %q, want %q", raw, got, want)
@@ -120,6 +140,37 @@ func TestPathPatterns(t *testing.T) {
 // A list allows a request only when an open route matches it and no blocked
 // route does: a block refuses wherever it matches, however much more
 // specific an open route beside it is (ADR 26-11-23-665 §1).
+// An upstream that normalizes a path further before routing it cannot take a
+// credential out of the open path it was granted for: every reading must be
+// covered.
+func TestDecideHoldsUpstreamNormalizationsToAnOpenPath(t *testing.T) {
+	list := routes(t, "x.test/public/**")
+	for request, want := range map[string]bool{
+		"GET https://x.test/public/a.b%20c":                     true,
+		"GET https://x.test/public/..%5Cadmin":                  false,
+		"GET https://x.test/public/..\\admin":                   false,
+		"GET https://x.test/public/%252e%252e/admin":            false,
+		"GET https://x.test/public/%25252e%25252e/admin":        true,
+		"GET https://x.test/public/%c0%ae%c0%ae/admin":          false,
+		"GET https://x.test/public/%c0%ae%c0%ae%c0%afadmin":     false,
+		"GET https://x.test/public/..%20/admin":                 false,
+		"GET https://x.test/public/..%2e/admin":                 true,
+		"GET https://x.test/public/..%253B/admin":               false,
+		"GET https://x.test/public/x%2500/..%5C..%5Cadmin":      false,
+		"GET https://x.test/public/x%00/..%5C..%5Cadmin":        false,
+		"GET https://x.test/public/%252e%252e%255c..%255cadmin": false,
+	} {
+		method, rawURL, _ := strings.Cut(request, " ")
+		allowed, reason := Decide([][]Route{list}, get(method, rawURL))
+		if allowed != want {
+			t.Fatalf("Decide(%s) = %v (%s), want %v", request, allowed, reason, want)
+		}
+		if !allowed && reason == "" {
+			t.Fatalf("Decide(%s) refused without a reason", request)
+		}
+	}
+}
+
 func TestDecideReasons(t *testing.T) {
 	jsonType := http.Header{"Content-Type": {"application/json"}}
 	withBody := func(req Request, header http.Header, body string, readable bool) Request {
