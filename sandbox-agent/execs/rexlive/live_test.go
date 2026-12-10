@@ -211,7 +211,10 @@ func TestTerminalUnderRex(t *testing.T) {
 	}
 	b.awaitScreen(t, run.ID, "from-startup")
 
-	b.send(t, run.ID, shimruntime.InputPart{Text: "printf '\\033]0;rex title\\007'; echo sum-$((40+2))"}, shimruntime.InputPart{Key: "Enter"})
+	// The title is read while the command still holds the foreground: a login
+	// shell's own prompt may retitle the terminal (Ubuntu's root .bashrc puts
+	// user@host: dir there).
+	b.send(t, run.ID, shimruntime.InputPart{Text: "printf '\\033]0;rex title\\007'; echo sum-$((40+2)); sleep 2; echo slept-$((1+1))"}, shimruntime.InputPart{Key: "Enter"})
 	screen := b.awaitScreen(t, run.ID, "sum-42")
 	if screen.Rows != 24 || screen.Cols != 100 {
 		t.Fatalf("size %dx%d", screen.Rows, screen.Cols)
@@ -226,6 +229,7 @@ func TestTerminalUnderRex(t *testing.T) {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+	b.awaitScreen(t, run.ID, "slept-2")
 	waited, err := b.manager.AwaitTerminal(t.Context(), run.ID, execs.ShimWait{QuietSeconds: 1, TimeoutSeconds: 10})
 	if err != nil || waited.Reason != "quiet" {
 		t.Fatalf("wait: %+v, %v", waited, err)
