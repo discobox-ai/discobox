@@ -124,8 +124,10 @@ To get a credential you were not given, use the **discobox-access** skill.
 to a pool proxy under this box's own mTLS identity. Every request is recorded —
 method, destination, headers, bodies — and retained after the box is deleted.
 
-`403 blocked by proxy` is a policy decision, not a network fault. Do not retry
-it or route around it; report what was blocked.
+A 403 whose message (a JSON body, `{"message": "blocked by proxy: …"}`) starts
+`blocked by proxy` is a policy decision, not a network fault: the message says
+what was refused and why. Do not retry it or route around it; report what was
+blocked.
 
 `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `REQUESTS_CA_BUNDLE` and `PIP_CERT`
 already point at the MITM CA. A TLS verification failure means a tool with its

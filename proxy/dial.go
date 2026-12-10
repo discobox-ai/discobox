@@ -11,7 +11,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/elazarl/goproxy"
 	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/discobox-ai/discobox/proxy/internal/audit"
@@ -99,8 +98,10 @@ func proxyDialAddress(upstream *url.URL) string {
 // req is the request as the sandbox sent it, which is what is recorded;
 // outbound is what was sent on, whose host is the one refused.
 func (h *httpProxy) refuseOwnLoopback(req, outbound *http.Request, meta *requestMeta, cause error) *http.Response {
+	resp := refusalResponse(req, http.StatusForbidden,
+		fmt.Sprintf("blocked by proxy: %s resolves to the pool's own loopback, which no sandbox reaches through its proxy", outbound.Host))
 	meta.answered = true
-	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", http.StatusForbidden))
+	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
 	h.audit.RecordHTTP(audit.HTTPEvent{
 		Context:              meta.ctx,
 		Time:                 time.Now().UTC(),
@@ -110,7 +111,7 @@ func (h *httpProxy) refuseOwnLoopback(req, outbound *http.Request, meta *request
 		Method:               req.Method,
 		URL:                  meta.url(req),
 		Host:                 req.Host,
-		Status:               http.StatusForbidden,
+		Status:               resp.StatusCode,
 		Blocked:              true,
 		BlockedReason:        "destination is the pool's own loopback: " + cause.Error(),
 		AppliedRuleID:        meta.appliedRuleID,
@@ -122,6 +123,5 @@ func (h *httpProxy) refuseOwnLoopback(req, outbound *http.Request, meta *request
 		RequestHeaders:       req.Header,
 	})
 	meta.span.End()
-	return goproxy.NewResponse(req, goproxy.ContentTypeText, http.StatusForbidden,
-		fmt.Sprintf("blocked by proxy: %s resolves to the pool's own loopback, which no sandbox reaches through its proxy\n", outbound.Host))
+	return resp
 }

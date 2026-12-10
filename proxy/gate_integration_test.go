@@ -115,7 +115,7 @@ func TestHTTPProxyGateHostIsAnsweredByTheGateAlone(t *testing.T) {
 	if status, body := call(""); status != http.StatusOK || body != "admitted sandbox-1" {
 		t.Fatalf("admitted call = %d %q, want the gate's answer for sandbox-1", status, body)
 	}
-	if status, body := call("refuse"); status != http.StatusForbidden || body != "blocked by proxy: this pool cannot reach the control plane yet" {
+	if status, body := call("refuse"); status != http.StatusForbidden || body != `{"message":"blocked by proxy: this pool cannot reach the control plane yet"}`+"\n" {
 		t.Fatalf("refused call = %d %q, want a 403 carrying the gate's reason alone", status, body)
 	}
 	if status, body := call("fail"); status != http.StatusBadGateway || !strings.Contains(body, "unreachable") {

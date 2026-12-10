@@ -397,7 +397,14 @@ and that the process started after the build (no `ps` in the image: walk
     at; trust the MITM CA with `--cacert` (curl) or `PERL_LWP_SSL_CA_FILE`
     (LWP, extrepo). An origin on loopback is dialed directly (trust its CA
     through the process's `SSL_CERT_FILE`); anything else chains through the
-    outer proxy, which the proxy picks up from the environment.
+    outer proxy, which the proxy picks up from the environment. To drive it
+    with `gh` or another Go client, put the origin on this box's own IP
+    (`hostname -I`, listed in the allowlist), not loopback: Go never proxies
+    a loopback URL, and this box's `no_proxy` covers 127.0.0.1 for curl
+    (`NO_PROXY= no_proxy=`). The box's IP is in the outer `NO_PROXY`, so the
+    proxy dials it directly; this is how an untrusted origin's 502 is
+    reached, which a dev pool box cannot show (the outer proxy refuses the
+    certificate first, and its own 502 comes back as an exchange).
   - or serve `ControlHandler()` on a port and drive it over mTLS with
     `curl --noproxy '' --proxy https://127.0.0.1:<port> --proxy-cert/--proxy-key/--proxy-cacert`
     (the box's `NO_PROXY` covers 127.0.0.1) — the route for audit, cache, or
@@ -1690,8 +1697,8 @@ a small fake on loopback and watch what the server asks of it.
   reads no key, and `go test ./test/liverun`, which runs it against
   stand-in `discobox`, `disco-vm` and `curl` commands. A stand-in's answer
   is copied from what the real component sends (the proxy answers a denied
-  CONNECT and a denied plain-HTTP request alike with 403 "blocked by proxy:
-  host denied: …", and closes the CONNECT's connection after it), never
+  CONNECT and a denied plain-HTTP request alike with 403 and a JSON body,
+  `{"message":"blocked by proxy: host denied: …"}`, and closes the CONNECT's connection after it), never
   written from what the script expects.
   The run's own server reaches the provider's API through this box's proxy,
   so one started under `env -i` (the isolated server, above) needs this

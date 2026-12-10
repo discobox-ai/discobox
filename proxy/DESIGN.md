@@ -753,24 +753,34 @@ Key properties:
 - **A request the proxy refuses is its own answer** (`requestMeta.answered`):
   it is audited once, as blocked, and the response path neither records it
   again nor reads it as the upstream's word on a credential.
-- **A route refusal is answered in JSON** (`refusalResponse`): a 403 whose
-  body is `{"message": "blocked by proxy: <reason>"}`, the field API
-  clients such as `gh` print an error from. The sandbox's caller is almost
-  always one, and it shows a plain-text body as nothing. It is the answer
-  whenever a credential's routes refuse a request, whether it carries a
-  sentinel (`refuseRoute`) or a raw secret (`watchRaw`), except to git
-  (`gitRefusal`): git shows no JSON body, and no body at all of a failed
-  RPC, so a git smart-HTTP step is answered in the one form its git prints.
-  The advertisement (`GET .../info/refs?service=`) gets a text/plain 403,
-  printed as `remote: <message>`. `git-upload-pack`'s RPC gets a 200 holding
-  an `ERR` pkt-line, which git dies on as `remote error: <message>`.
-  `git-receive-pack`'s RPC gets a 200 holding a side-band error (band 3),
-  printed as `remote: <message>`. The audit row keeps the status the sandbox
-  received, so a refused RPC's is 200, blocked. The proxy's other
-  refusals stay plain text: a host the policy denies, the gate, a pool host,
-  a gateway, the 503 of an unresolved credential, and the 502 of an upgrade
-  that cannot be inspected (`refuseUpgrade`), which answers a handshake, not
-  an API call.
+- **Every answer the proxy writes itself is JSON** (`proxyAnswer`): its
+  body is `{"message": "<text>"}`, the field API clients such as `gh` print
+  an error from. The sandbox's caller is almost always one, and it shows a
+  plain-text body as nothing. That is every route refusal, whether the
+  request carries a sentinel (`refuseRoute`) or a raw secret (`watchRaw`),
+  and every other answer: a host the policy denies (naming the host and
+  why), the gate, a pool host, a gateway, the loopback refusal, an
+  untrusted upstream certificate, the 503 of an unresolved credential, an
+  upstream that did not answer, a misdirected tunnel request, a bad request
+  and an upgrade that cannot be inspected (`refuseUpgrade`). Status and
+  headers are the caller's (`Retry-After`, `UntrustedHostHeader`,
+  `UpstreamProxyHeader`). A refused CONNECT's body is out of reach: the
+  client does not show it.
+- **Git gets git's own form**: git shows no JSON body, and no body at all of
+  a failed RPC, so a git smart-HTTP step is answered in the one form its git
+  prints. The advertisement (`GET .../info/refs?service=`) gets a text/plain
+  body with the answer's status, printed as `remote: <message>`. A 403 to a
+  request the proxy refused and never sent (`refusalResponse`,
+  `gitRPCRefusal`): `git-upload-pack`'s RPC gets a 200 holding an `ERR`
+  pkt-line, which git dies on as `remote error: <message>`, and
+  `git-receive-pack`'s a 200 holding a side-band error (band 3), printed as
+  `remote: <message>`. The audit row keeps the status the sandbox received,
+  so a refused RPC's is 200, blocked. Any other status keeps itself to git's
+  RPC too, answered in JSON: it is part of what the answer says (the
+  unresolved credential's 503 with `Retry-After`, the untrusted upstream's
+  502 with `UntrustedHostHeader`), and an answer to a request that may have
+  gone out (an upstream, gate or pool host that failed, an upgrade refused
+  after its 101) must never read as a 200 in its exchange row.
 - **Scope is headers and query parameter values, always**, plus the **body
   places** a route names (below), the surface a route without `body=` allows
   (`secretroute`); the rest of a body is never scanned or swapped. `Match`

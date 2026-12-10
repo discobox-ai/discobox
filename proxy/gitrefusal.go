@@ -21,16 +21,16 @@ const (
 // length (git's LARGE_PACKET_DATA_MAX).
 const gitPacketDataMax = 65520 - 4
 
-// gitRefusal answers a git smart-HTTP request refused with message in the
+// gitRPCRefusal answers a refused git smart-HTTP RPC with message in the
 // form git prints, or nil for any other request. Git shows neither a JSON
-// body nor, for an RPC, any body of an HTTP error, so a refusal answered as
-// an API client's left whoever ran git a bare 403 (#2259). Each step has the
-// one form its git reads:
+// body nor any body of an RPC's HTTP error, so a refusal answered as an API
+// client's left whoever ran git a bare status (#2259). The advertisement
+// (GET .../info/refs?service=<service>), the first request of every fetch,
+// ls-remote and push, needs no form of its own: proxyAnswer gives it a
+// text/plain body, which git prints line by line as "remote: <message>"
+// above its own "unable to access ...: The requested URL returned error".
+// Each RPC has the one form its git reads:
 //
-//   - The advertisement (GET .../info/refs?service=<service>), the first
-//     request of every fetch, ls-remote and push: a 403 with a text/plain
-//     body, which git prints line by line as "remote: <message>" above its
-//     own "unable to access ...: The requested URL returned error: 403".
 //   - git-upload-pack's RPC (POST .../git-upload-pack), a fetch's after the
 //     advertisement, and every protocol v2 command: an ERR pkt-line, which
 //     git dies on as "fatal: remote error: <message>".
@@ -43,13 +43,11 @@ const gitPacketDataMax = 65520 - 4
 // An RPC's answer has status 200, since git reads no body of any other; its
 // content says it is refused. The audit records that status, the one the
 // sandbox received, beside the refusal's reason.
-func gitRefusal(req *http.Request, message string) *http.Response {
+func gitRPCRefusal(req *http.Request, message string) *http.Response {
 	service, advertisement := gitSmartRequest(req)
 	switch {
-	case service == "":
+	case service == "" || advertisement:
 		return nil
-	case advertisement:
-		return goproxy.NewResponse(req, "text/plain; charset=utf-8", http.StatusForbidden, message+"\n")
 	case service == gitUploadPack:
 		return goproxy.NewResponse(req, "application/x-git-upload-pack-result", http.StatusOK, gitPacketLine("ERR ", message))
 	default:

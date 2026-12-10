@@ -394,9 +394,13 @@ func TestGatewayRefusalWithNothingHeldSaysRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("X-Should-Retry") != "true" || resp.Header.Get("Retry-After") == "" {
 		t.Fatalf("status %d, headers %v", resp.StatusCode, resp.Header)
+	}
+	if message := answerMessage(t, resp.Header.Get("Content-Type"), body); !strings.HasPrefix(message, "blocked by proxy: gateway: ") {
+		t.Fatalf("message = %q, want the gateway's refusal", message)
 	}
 }
 

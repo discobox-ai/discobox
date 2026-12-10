@@ -360,6 +360,9 @@ func TestHTTPProxyAnswers503WhenTheRetryCannotResolve(t *testing.T) {
 	if got := header.Get("Retry-After"); got != "1" {
 		t.Fatalf("Retry-After = %q, want the configured window, 1", got)
 	}
+	if message := answerMessage(t, header.Get("Content-Type"), []byte(body)); !strings.Contains(message, "could not be resolved; retry shortly") {
+		t.Fatalf("message = %q, want it to say the credential could not be resolved", message)
+	}
 	if got := header.Get("X-Should-Retry"); got != "true" {
 		t.Fatalf("X-Should-Retry = %q, want true", got)
 	}

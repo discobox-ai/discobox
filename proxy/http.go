@@ -335,8 +335,8 @@ func (h *httpProxy) setupMITM() {
 // deniedHostResponse is the 403 for a host the client's egress policy
 // denies, over CONNECT or plain HTTP alike, saying why as the audit does.
 func deniedHostResponse(req *http.Request, authority string) *http.Response {
-	return goproxy.NewResponse(req, goproxy.ContentTypeText, http.StatusForbidden,
-		"blocked by proxy: host denied: "+hostscope.Normalize(authority)+" is not allowed by this sandbox's egress policy\n")
+	return refusalResponse(req, http.StatusForbidden,
+		"blocked by proxy: host denied: "+hostscope.Normalize(authority)+" is not allowed by this sandbox's egress policy")
 }
 
 func (h *httpProxy) setupHandlers() {
@@ -421,9 +421,9 @@ func (h *httpProxy) setupHandlers() {
 		// below reads the URL. Such a line names nowhere to send anything.
 		if req.URL == nil {
 			meta.answered = true
-			span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", http.StatusBadRequest))
+			resp := refusalResponse(req, http.StatusBadRequest, "bad request: the request line names no URL")
+			span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
 			span.End()
-			resp := goproxy.NewResponse(req, goproxy.ContentTypeText, http.StatusBadRequest, "bad request: the request line names no URL\n")
 			resp.Close = true
 			return req, resp
 		}
@@ -445,7 +445,9 @@ func (h *httpProxy) setupHandlers() {
 			}
 			if tunnel.misdirected(req) {
 				meta.answered = true
-				span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", http.StatusMisdirectedRequest))
+				resp := refusalResponse(req, http.StatusMisdirectedRequest,
+					fmt.Sprintf("misdirected: this tunnel is to %s; its requests must name that host", tunnel.authority))
+				span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
 				h.audit.RecordHTTP(audit.HTTPEvent{
 					Context:        traceCtx,
 					Time:           time.Now().UTC(),
@@ -455,14 +457,13 @@ func (h *httpProxy) setupHandlers() {
 					Method:         req.Method,
 					URL:            requestURL(req),
 					Host:           req.Host,
-					Status:         http.StatusMisdirectedRequest,
+					Status:         resp.StatusCode,
 					Blocked:        true,
 					BlockedReason:  "host is not the tunnel's",
 					RequestHeaders: req.Header,
 				})
 				span.End()
-				return req, goproxy.NewResponse(req, goproxy.ContentTypeText, http.StatusMisdirectedRequest,
-					fmt.Sprintf("misdirected: this tunnel is to %s; its requests must name that host\n", tunnel.authority))
+				return req, resp
 			}
 		}
 
@@ -479,7 +480,8 @@ func (h *httpProxy) setupHandlers() {
 		// is only how it is forwarded (ADR 26-10-16-470 §3).
 		if !h.policy().AllowHostForClient(req.Host, client.ID) {
 			meta.answered = true
-			span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", http.StatusForbidden))
+			resp := deniedHostResponse(req, req.Host)
+			span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
 			h.audit.RecordHTTP(audit.HTTPEvent{
 				Context:        traceCtx,
 				Time:           time.Now().UTC(),
@@ -489,13 +491,13 @@ func (h *httpProxy) setupHandlers() {
 				Method:         req.Method,
 				URL:            requestURL(req),
 				Host:           req.Host,
-				Status:         http.StatusForbidden,
+				Status:         resp.StatusCode,
 				Blocked:        true,
 				BlockedReason:  "host denied",
 				RequestHeaders: req.Header,
 			})
 			span.End()
-			return req, deniedHostResponse(req, req.Host)
+			return req, resp
 		}
 		// A raw secret is judged on the request as the sandbox sent it, before
 		// a cache may answer it or a gateway forward it (ADR 26-10-27-840).
@@ -885,17 +887,16 @@ func (h *httpProxy) swapSecrets(req *http.Request, meta *requestMeta, client cli
 // reads a 401 as a dead login; a 503 it reads as an outage, and retries.
 func (h *httpProxy) refuseUnresolved(req *http.Request, meta *requestMeta, client clientIdentity, preURL string, errs []string) *http.Response {
 	reason := "credential unavailable: " + strings.Join(errs, "; ")
-	status := http.StatusServiceUnavailable
+	resp := refusalResponse(req, http.StatusServiceUnavailable,
+		"blocked by proxy: the credential this request carries could not be resolved; retry shortly")
 	meta.answered = true
-	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", status))
+	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
 	h.recordRefusal(req, meta, client, refusalRecord{
 		url:    preURL,
 		header: req.Header,
 		reason: reason,
-		status: status,
+		status: resp.StatusCode,
 	})
-	resp := goproxy.NewResponse(req, goproxy.ContentTypeText, status,
-		"blocked by proxy: the credential this request carries could not be resolved; retry shortly\n")
 	// Wait about as long as the proxy itself just waited.
 	retryAfter := int64(math.Ceil(h.swapper.ResolveRetry().Seconds()))
 	resp.Header.Set("Retry-After", strconv.FormatInt(retryAfter, 10))
@@ -920,11 +921,11 @@ func (h *httpProxy) serveGate(req *http.Request, meta *requestMeta, client clien
 		// That is not a refusal, so it is recorded as an ordinary exchange
 		// the upstream failed — a 502, by the response path, like any
 		// other — and never as a request the proxy refused and did not send.
-		return goproxy.NewResponse(req, goproxy.ContentTypeText, http.StatusBadGateway, "discobox API unreachable: "+err.Error())
+		return proxyAnswer(req, http.StatusBadGateway, "discobox API unreachable: "+err.Error())
 	}
-	status := http.StatusForbidden
+	resp := refusalResponse(req, http.StatusForbidden, "blocked by proxy: "+err.Error())
 	meta.answered = true
-	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", status))
+	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
 	h.audit.RecordHTTP(audit.HTTPEvent{
 		Context:        meta.ctx,
 		Time:           time.Now().UTC(),
@@ -934,13 +935,13 @@ func (h *httpProxy) serveGate(req *http.Request, meta *requestMeta, client clien
 		Method:         req.Method,
 		URL:            requestURL(req),
 		Host:           req.Host,
-		Status:         status,
+		Status:         resp.StatusCode,
 		Blocked:        true,
 		BlockedReason:  "gate: " + err.Error(),
 		RequestHeaders: req.Header,
 	})
 	meta.span.End()
-	return goproxy.NewResponse(req, goproxy.ContentTypeText, status, "blocked by proxy: "+err.Error())
+	return resp
 }
 
 // matchBody finds the client's sentinels at the body places its routes name
@@ -1029,7 +1030,7 @@ func contentEncoded(header http.Header) bool {
 // (refusalResponse), recorded once as blocked with the status it was
 // answered with, and never sends it.
 func (h *httpProxy) refuseRoute(req *http.Request, meta *requestMeta, client clientIdentity, preURL string, preSwapHeader http.Header, reason string) *http.Response {
-	resp := refusalResponse(req, "blocked by proxy: "+reason)
+	resp := refusalResponse(req, http.StatusForbidden, "blocked by proxy: "+reason)
 	meta.answered = true
 	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
 	h.recordRefusal(req, meta, client, refusalRecord{
@@ -1041,27 +1042,54 @@ func (h *httpProxy) refuseRoute(req *http.Request, meta *requestMeta, client cli
 	return resp
 }
 
-// refusalResponse is the answer to a request its credentials' routes refuse,
-// in the form its client shows an error's text from. A git smart-HTTP request
-// is answered in git's own (gitRefusal): git shows no JSON body, and no body
-// at all of a failed RPC. Anything else gets a 403 whose JSON object's message
-// is the refusal, the shape API clients read an error's text from (gh prints
-// message; #1746). A plain-text body is shown by none of them, and the
-// sandbox's program is almost always an API client.
-func refusalResponse(req *http.Request, message string) *http.Response {
-	if resp := gitRefusal(req, message); resp != nil {
-		return resp
+// proxyAnswer is every answer the proxy writes itself to an HTTP request, in
+// the form its client shows an error's text from: a JSON object whose message
+// is the text, the shape API clients read an error from (gh prints message;
+// #1746, #1770). A plain-text body is shown by none of them, and the sandbox's
+// program is almost always an API client. Git is the exception: the
+// advertisement of a smart-HTTP fetch or push is
+// answered text/plain, which git prints as "remote: <message>". Callers set
+// their own headers (Retry-After, UntrustedHostHeader, UpstreamProxyHeader) on
+// what it returns.
+//
+// An answer to a request the proxy refused and never sent goes through
+// refusalResponse instead, which also answers a git RPC in git's form.
+func proxyAnswer(req *http.Request, status int, message string) *http.Response {
+	if service, advertisement := gitSmartRequest(req); service != "" && advertisement {
+		return goproxy.NewResponse(req, "text/plain; charset=utf-8", status, message+"\n")
 	}
 	var body bytes.Buffer
 	encoder := json.NewEncoder(&body)
-	// A reason quotes paths and names with <, > and &; escaped they would be
+	// A message quotes paths and names with <, > and &; escaped they would be
 	// unreadable in the raw body a client that does not decode it shows.
 	encoder.SetEscapeHTML(false)
 	//nolint:errchkjson // A struct of one string field; encoding cannot fail.
 	_ = encoder.Encode(struct {
 		Message string `json:"message"`
 	}{message})
-	return goproxy.NewResponse(req, "application/json", http.StatusForbidden, body.String())
+	return goproxy.NewResponse(req, "application/json", status, body.String())
+}
+
+// refusalResponse is the answer to a request the proxy refused and never
+// sent: proxyAnswer's, except that a 403 to a git smart-HTTP RPC is answered
+// in git's own form (gitRPCRefusal), a 200 whose content says it is refused,
+// since git reads no body of any other status. A refusal is recorded with the
+// status its response carries, never the one asked for here.
+//
+// Only a 403 becomes git's form: any other status is part of what the answer
+// says, and stays. The unresolved credential's 503 is the outage a client
+// retries (ADR 26-10-14-482 §2), an untrusted upstream's 502 with
+// UntrustedHostHeader is what discobox-access asks for trust on, and a 421 or
+// 400 is the request's own fault. An answer to a request that may have gone
+// out (an upstream that failed) keeps its status as well, through proxyAnswer,
+// so its audit row never reads as a 200.
+func refusalResponse(req *http.Request, status int, message string) *http.Response {
+	if status == http.StatusForbidden {
+		if resp := gitRPCRefusal(req, message); resp != nil {
+			return resp
+		}
+	}
+	return proxyAnswer(req, status, message)
 }
 
 // authorizeSwap asks whether a request may carry the credentials its sentinels
@@ -1744,9 +1772,8 @@ func (h *httpProxy) refuseUpgrade(req *http.Request, resp *http.Response, meta *
 	if resp.Body != nil {
 		_ = resp.Body.Close()
 	}
-	status := http.StatusBadGateway
-	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", status))
-	refused := goproxy.NewResponse(req, goproxy.ContentTypeText, status, "blocked by proxy: "+reason+"\n")
+	refused := proxyAnswer(req, http.StatusBadGateway, "blocked by proxy: "+reason)
+	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", refused.StatusCode))
 	event := h.auditEvent(req, refused, meta, time.Since(meta.start), false)
 	// goproxy may change the response framing after the audit is queued.
 	event.ResponseHeaders = event.ResponseHeaders.Clone()

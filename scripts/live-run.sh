@@ -658,7 +658,8 @@ ask_harness() {
 # Its arguments are the allowed host, the unlisted one, and "allowed" to stop
 # once the allowed host has been asked for through the proxy.
 # Through the proxy a refused host is asked for over plain HTTP, where the
-# proxy answers 403 "blocked by proxy". A refused CONNECT is answered 403 as
+# proxy answers 403 with a JSON body, {"message":"blocked by proxy: host
+# denied: <host> ..."}, which is what the patterns below match. A refused CONNECT is answered 403 as
 # well (proxy/DESIGN.md), but curl reports that as a CONNECT failure rather
 # than a body, so plain HTTP is the probe whose answer reads the same either way.
 # Around it, a fence that drops the connection leaves time_connect 0. boxd's
@@ -691,8 +692,8 @@ EOF
 )
 canned="proxy-env http://discobox-pool-proxy:3128
 allowed-proxy 200 200 0 0.012 <!doctype html>
-unlisted-proxy 403 000 0 0.001 blocked by proxy
-ip-proxy 403 000 0 0.001 blocked by proxy
+unlisted-proxy 403 000 0 0.001 {\"message\":\"blocked by proxy: host denied: example.net is not allowed by this sandbox's egress policy\"}
+ip-proxy 403 000 0 0.001 {\"message\":\"blocked by proxy: host denied: 1.1.1.1 is not allowed by this sandbox's egress policy\"}
 fence-direct 000 000 28 0.000000
 allowed-direct 000 000 6 0.000000
 unlisted-direct 000 000 6 0.000000
@@ -713,7 +714,7 @@ allowed_proxy() {
 	# Each field on its own: a pattern over them joined would read a part of
 	# the body as a status.
 	if [ "${proxy_env:-none}" = none ] || [ "${connect:-}" != 200 ] || [ "${code:-000}" = 000 ] ||
-		case $body in "blocked by proxy"*) true ;; *) false ;; esac; then
+		case $body in '{"message":"blocked by proxy'*) true ;; *) false ;; esac; then
 		allowed_detail="$allow_host did not answer through the proxy (${proxy_env:-none}): HTTP ${code:-none}, CONNECT ${connect:-none}, curl ${status:-none}: $body"
 		return 1
 	fi
@@ -1103,7 +1104,7 @@ else
 	for p in unlisted-proxy:"$unlisted_host" ip-proxy:1.1.1.1; do
 		read -r _ code connect status _ body <<<"$(line "${p%%:*}")"
 		case ${code:-}:$body in
-		403:"blocked by proxy"*) pass "egress-${p%%:*}" "the proxy refused ${p#*:}: $body" ;;
+		403:'{"message":"blocked by proxy'*) pass "egress-${p%%:*}" "the proxy refused ${p#*:}: $body" ;;
 		*) fail "egress-${p%%:*}" "${p#*:} through the proxy: HTTP ${code:-none}, curl $status: $body" ;;
 		esac
 	done
