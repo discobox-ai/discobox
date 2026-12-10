@@ -228,9 +228,10 @@ func (r *sandboxCore) tryLockProxyRecord(sandboxID string) (func(), bool, error)
 // sandbox they look at, orphans included, and only a removal that succeeds
 // removes its files, so without this they would pile up in a lock tree that
 // outlives a boot (a host root's, under its state). Each is removed holding
-// its power lock, so one held is skipped; a locker re-checks that the path
-// still names the file it locked, so a file removed under it never splits a
-// lock.
+// its power lock, so one held is skipped, and a proxy-record lock file only
+// while its own lock is held too (forgetLocks), so one a push holds stays
+// for a later pass; a locker re-checks that the path still names the file it
+// locked, so a file removed under it never splits a lock.
 func (r *sandboxCore) reapLockFiles(logger *slog.Logger, live []string) {
 	entries, err := os.ReadDir(r.root.PoolLocks(r.projectID, r.poolID))
 	if errors.Is(err, os.ErrNotExist) {

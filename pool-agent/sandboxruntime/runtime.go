@@ -1918,10 +1918,12 @@ func (r *sandboxCore) updateSandboxSecretEnv(ctx context.Context, sandboxID stri
 // environment and metadata records — reaches the sandbox.
 //
 // It steps aside for anything holding the sandbox's power lock rather than
-// waiting on it (ADR 26-12-10-861 §4): a create or start ends in its own
-// delivery, which decides again, a delete or archive in no sandbox, and the
-// status poll's convergence decides again once the lock is free, which
-// delivers what a holder's earlier delivery missed.
+// waiting on it (ADR 26-12-10-861 §4): a power operation, the status poll's
+// own convergence, a reaper, another push's delivery. A create or start ends
+// in its own delivery, which decides again, and a delete or archive in no
+// sandbox. Otherwise the status poll's convergence decides again once the
+// lock is free and delivers what was missed, so the sandbox's document can
+// lag the push by up to one poll.
 func (r *sandboxCore) redeliverRuntimeConfig(ctx context.Context, sandboxID string) error {
 	unlock, locked, err := r.tryLockPower(sandboxID, "runtime-config delivery")
 	if err != nil || !locked {
