@@ -5,8 +5,13 @@
   main build, the first Consequence's "and main build", and the rejected
   alternative "Sign tagged releases only" superseded by
   [26-12-09-275](26-12-09-275-only-a-release-tag-signs-windows-executables-and-main-builds-are-unsigned-on-purpose.md):
-  only a `v*` release tag signs, and main builds are unsigned on purpose; the
-  rest stands)
+  only a `v*` release tag signs, and main builds are unsigned on purpose;
+  §5's subject check for a release with no expected subject configured, and
+  the subject's place in the all-or-nothing signing configuration,
+  superseded by
+  [26-12-10-417](26-12-10-417-the-expected-windows-signer-subject-is-optional-and-warns-until-it-is-set.md):
+  without a subject, a signed release warns with the signer's CN instead of
+  matching it; the rest stands)
 - **Date**: 2026-11-24
   Accepted by the owner by merging #1671, 2026-11-25.
 - **Amended**: 2026-11-25, §3, §4 and §5, during implementation and before
