@@ -2,8 +2,10 @@
 
 - **Status**: Accepted; §6 superseded for the iroh layer by
   [26-12-10-585](26-12-10-585-revoking-a-peer-ends-the-requests-it-holds-open.md)
-  — revoking a peer ends the requests it holds open; the SSH key layer's
-  half of §6 stands
+  — revoking a peer ends the requests it holds open; and for the SSH key
+  layer by
+  [26-12-10-628](26-12-10-628-removing-an-ssh-key-ends-the-connections-it-admitted.md)
+  — removing an SSH key ends the connections it admitted
 - **Date**: 2026-09-04
 - **§4's "`configureIroh` runs before `database.New`" narrowed by**: [26-11-24-664](26-11-24-664-the-iroh-endpoint-key-is-kept-sealed-in-the-database-and-the-iroh-endpoint-binds-once-it-is-read.md) — the iroh endpoint binds after the database and the keyring are open, and still before the store exists, so Admission still learns the store later.
 - **Supersedes**: [ADR 0052](0052-iroh-is-an-optional-endpoint-scheme.md) §5's file-only enrollment
