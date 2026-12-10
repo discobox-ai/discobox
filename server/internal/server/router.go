@@ -278,6 +278,15 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	if config.HasIrohEndpoint(opts.ListenEndpoints) {
 		addressPeerID = opts.ServerPeer.ID
 	}
+	// Built before the services, like the iroh admission gate: the SSH keys
+	// service asks it to re-check, and the SSH server that holds the
+	// connections it ends is built after them. It reads the keys through
+	// currentReadDB, so the re-check a delete asks for sees the delete
+	// (ADR 26-12-10-628 §3).
+	sshGrants := sshd.NewGrants(sshd.GrantsOptions{
+		DataDir: opts.DataDir,
+		Keys:    store.New(writeDB, currentReadDB),
+	})
 	var peerRevoked func()
 	if opts.IrohAdmission != nil {
 		peerRevoked = opts.IrohAdmission.Recheck
@@ -295,6 +304,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		DefaultPoolProfiling:                opts.DefaultPoolProfiling,
 		ServerPeerID:                        addressPeerID,
 		PeerRevoked:                         peerRevoked,
+		SSHKeyRevoked:                       sshGrants.Recheck,
 		ConfiguredGateways:                  opts.ConfiguredGateways,
 		ProviderEndpoints:                   opts.ProviderEndpoints,
 		PoolOutbound:                        opts.PoolOutbound,
@@ -389,7 +399,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	// SSH's only front door, on the same router so SSH is reachable wherever
 	// the API is, which is what both `discobox tools ssh` and a written
 	// ssh_config rely on (ADR 0057).
-	sshServer, err := newSSHServer(opts.DataDir, sshHostKey, svc, appStore)
+	sshServer, err := newSSHServer(opts.DataDir, sshHostKey, svc, appStore, sshGrants)
 	if err != nil {
 		return nil, services.Services{}, nil, nil, err
 	}

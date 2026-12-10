@@ -25,7 +25,9 @@ lifecycle, the lifecycle intent and the reconciler that converges it.
 their own. `peers` does one thing besides: deleting a peer calls the
 `PeerRevoked` hook `NewApp` wires to the iroh admission gate's `Recheck`, so
 what the revoked peer holds open ends at once (see
-[auth](../auth/DESIGN.md)).
+[auth](../auth/DESIGN.md)). `sshkeys` does the same: deleting a key calls the
+`SSHKeyRevoked` hook `NewApp` wires to `sshd.Grants.Recheck`, so the SSH
+connections the key admitted end at once (see [sshd](../sshd/DESIGN.md)).
 
 `gateways` is store-backed CRUD too, with two things the others lack. A put or
 delete marks the proxy policy push of every discobox in the project in its own

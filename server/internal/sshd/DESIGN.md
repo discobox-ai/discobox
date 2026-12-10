@@ -53,6 +53,39 @@ ID, and resolved project/sandbox IDs travel from `publicKeyCallback` to the
 post-handshake connection handler via `ssh.Permissions.Extensions` — the only
 channel `x/crypto/ssh` provides for this.
 
+## Removing a key ends the connections it admitted
+
+`grants.go`'s `Grants` keeps every open connection by the grant that admitted
+it (ADR 26-12-10-628): a file grant by its key's fingerprint, a project grant
+by its project and key ID. `handleConn` registers the connection once the
+handshake succeeds, and `Grants` closes it once that grant is gone, which ends
+every channel on it.
+
+```mermaid
+flowchart LR
+  del["DELETE a project's key<br/>(sshkeys service)"] -- "SSHKeyRevoked → Recheck" --> g[Grants]
+  tick["every 15 s, while a<br/>connection is open"] --> g
+  g -- "fingerprint in authorized_keys?<br/>key ID in the project's keys?" --> ans{answer}
+  ans -- "gone" --> close["close the connection"]
+  ans -- "still there, or<br/>cannot answer" --> keep["keep it"]
+```
+
+- **The admitting grant, not any grant.** A connection the file admitted ends
+  when its line is removed, even if the project still has the key: the
+  principal is fixed for the connection's life, and a file grant's cannot
+  become a project grant's.
+- **At once on an API delete, else within the interval.** The SSH keys
+  service calls `SSHKeyRevoked` (`Grants.Recheck`) after a delete. The
+  interval catches `authorized_keys` edits, a project deleted with its keys,
+  and a connection registered just after a re-check.
+- **A re-check that cannot answer ends nothing**: an unreadable
+  `authorized_keys`, or a store error. The handshake still fails closed.
+- **Built before the services.** `internal/server`'s `NewApp` builds `Grants`
+  before `service.New`, because the SSH keys service that asks it is built
+  before the `Server` that holds the connections. It reads the project layer
+  through the current-read store, so the re-check a delete asks for sees the
+  delete.
+
 ## Username routing
 
 `route.go`'s `ResolveUsername` implements ADR 0024 §1's two forms, in this
@@ -218,8 +251,8 @@ The session runs on a context detached from the request's, but the
 connection ends with the request: the route closes its websocket when the
 request's context ends. That is how revoking the enrolled iroh peer that
 carried a session in ends it (`auth.HoldIrohPeerRequests`, ADR
-26-12-10-585). Removing the SSH key does not end an established session; the
-key is read once, in `PublicKeyCallback`.
+26-12-10-585). Removing the SSH key that admitted it ends it too, by its own
+path (see "Removing a key ends the connections it admitted").
 
 ## Host key discovery
 

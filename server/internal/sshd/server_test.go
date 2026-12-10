@@ -137,6 +137,7 @@ func (f *fakeSandboxService) AssignSandboxHarnessSecrets(context.Context, string
 type testHarness struct {
 	t         *testing.T
 	server    *Server
+	grants    *Grants
 	sandboxes *fakeSandboxService
 	url       string
 	// ends receives, for each connection, what ends the request that
@@ -145,6 +146,13 @@ type testHarness struct {
 }
 
 func newTestHarness(t *testing.T) *testHarness {
+	t.Helper()
+	return newTestHarnessRecheckingEvery(t, 0)
+}
+
+// newTestHarnessRecheckingEvery is newTestHarness with the interval its
+// grants are re-checked on; zero keeps the server's.
+func newTestHarnessRecheckingEvery(t *testing.T, interval time.Duration) *testHarness {
 	t.Helper()
 	dataDir := t.TempDir()
 
@@ -155,12 +163,14 @@ func newTestHarness(t *testing.T) *testHarness {
 	}
 	sandboxes := &fakeSandboxService{acquireErr: errors.New("stub: attach not exercised by this test")}
 
+	grants := NewGrants(GrantsOptions{DataDir: dataDir, Keys: db, RecheckInterval: interval})
 	srv, err := NewServer(Options{
 		HostKey:       hostKey,
 		DataDir:       dataDir,
 		Store:         db,
 		Sandboxes:     sandboxes,
 		DefaultUserID: "user_default",
+		Grants:        grants,
 	})
 	if err != nil {
 		t.Fatalf("new server: %v", err)
@@ -186,7 +196,7 @@ func newTestHarness(t *testing.T) *testHarness {
 	t.Cleanup(httpServer.Close)
 
 	return &testHarness{
-		t: t, server: srv, sandboxes: sandboxes, ends: ends,
+		t: t, server: srv, grants: grants, sandboxes: sandboxes, ends: ends,
 		url: "ws" + strings.TrimPrefix(httpServer.URL, "http") + "/ssh/connect",
 	}
 }
