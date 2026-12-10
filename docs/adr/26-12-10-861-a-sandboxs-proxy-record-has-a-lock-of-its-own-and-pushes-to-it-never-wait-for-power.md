@@ -1,6 +1,6 @@
 # 26-12-10-861 — A sandbox's proxy record has a lock of its own, and pushes to it never wait for power
 
-- **Status**: Accepted with #PR
+- **Status**: Accepted with #2343
 - **Date**: 2026-12-10
 - **Issue**: [#2330](https://github.com/discobox-ai/discobox/issues/2330)
 - **Preserves**: the rule that a push writes nothing for a sandbox with no
