@@ -732,8 +732,12 @@ that cannot answer (an unreadable store) ends nothing. The re-check runs only
 while some peer holds a request open.
 
 The wait exists because the server binds before it initializes: `configureIroh`
-runs once the database is open but before `NewApp` builds the app's store
-(ADR 26-11-24-664 §3), so the gate is built before there is a store to ask and is handed one by `SetStore` when `NewApp` returns. A peer arriving in
+runs once the database is open but before `NewApp` builds the services
+(ADR 26-11-24-664 §3), and the gate is handed its store by `SetStore` when
+`NewApp` returns (ADR 0095 §4). That store is the one the identity is read
+through, on the current-read handle rather than the app store's read pool: a
+replica there could lag behind a revocation and leave the re-check it asks
+for finding the peer still enrolled. A peer arriving in
 that window waits rather than being told it is not enrolled — refusing would be
 a wrong answer that sends an operator to the wrong file. Startup failure closes
 the listener, which cancels the wait and refuses the peers parked on it.

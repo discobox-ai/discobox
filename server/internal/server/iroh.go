@@ -58,9 +58,10 @@ func configureIroh(ctx context.Context, keys irohd.KeyStore, keyring *encryption
 	if err != nil {
 		return nil, endpoint.IrohID{}, nil, err
 	}
-	// Built here and handed its store once NewApp returns: this runs before
-	// the app's store exists, so the managed layer cannot be captured (ADR 0095
-	// §4, enrolled iroh IDs). Both layers are consulted per connection, and
+	// Built here and handed its store once NewApp returns, where ADR 0095 §4
+	// (enrolled iroh IDs) puts the managed layer's arrival; the store it is
+	// handed is the one the server's identity is read through, on the
+	// current-read handle. Both layers are consulted per connection, and
 	// again per request by auth.IrohPeerAuthenticator, rather than cached, so
 	// enrolling or revoking takes effect without a
 	// restart — the contract sshd's authorized_keys has. Revoking also ends

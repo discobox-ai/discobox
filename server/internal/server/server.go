@@ -202,8 +202,14 @@ func Run(ctx context.Context) error {
 	// services are built, so the iroh endpoint is up while they start. Its
 	// reads decide its writes (a missing row is created, a lost create read
 	// back), so they are made where a replica cannot lag behind them.
+	//
+	// The iroh gate reads enrollments through it too, once NewApp returns:
+	// whether a peer is enrolled decides whether it is admitted and whether
+	// what it holds open ends, and the re-check a revocation asks for runs
+	// the moment the delete commits (ADR 26-12-10-585 §2).
 	startup.setPhase("reading the server's identity")
-	irohAdmission, irohPeerID, irohWatch, err := configureIroh(ctx, store.New(db.Write, db.CurrentRead()), keyring, cfg.DataDir, irohEndpoints, cfg.Iroh)
+	currentStore := store.New(db.Write, db.CurrentRead())
+	irohAdmission, irohPeerID, irohWatch, err := configureIroh(ctx, currentStore, keyring, cfg.DataDir, irohEndpoints, cfg.Iroh)
 	if err != nil {
 		return err
 	}
@@ -290,8 +296,11 @@ func Run(ctx context.Context) error {
 	// peer parked waiting for it is released here. If startup had failed
 	// before this line, cleanupListeners would have closed the endpoint and
 	// refused them instead.
+	//
+	// The identity's store, not appStore, whose reads go to the read pool: a
+	// replica there may lag behind a revocation (store/REVIEW.md).
 	if irohAdmission != nil {
-		irohAdmission.SetStore(appStore)
+		irohAdmission.SetStore(currentStore)
 	}
 
 	// A server that seeded no harness has nothing it can run: sandbox create
