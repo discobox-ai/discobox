@@ -61,6 +61,21 @@ func (s *Set) Drop(drop func(state State, group int) bool) {
 	}
 }
 
+// EffectiveIn is Effective for a terminal whose foreground process group is
+// foreground, with the live records of every other group dropped first: a
+// harness is a shell's typed-in job (ADR 0027), so the terminal outliving it
+// is the normal case, and its leaving the foreground — exiting, suspended,
+// killed — is what ends what it said it was doing. A foreground of zero or
+// less is unknown, and drops nothing.
+func (s *Set) EffectiveIn(foreground int) (Status, bool) {
+	if foreground > 0 {
+		s.Drop(func(state State, group int) bool {
+			return Live(state) && group > 0 && group != foreground
+		})
+	}
+	return s.Effective()
+}
+
 // Live reports whether a record in state is one the spec drops when the
 // process that reported it is gone, or a shell prompt begins: `working` and
 // `blocked`, and `idle`, which it may drop. `done` and `error` are results
