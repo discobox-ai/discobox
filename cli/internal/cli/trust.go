@@ -264,7 +264,7 @@ func (a *App) resolveTrustRequestID(ctx context.Context, client *apiclientgen.Cl
 func (a *App) writeTrustRequests(cmd *cobra.Command, requests []apimodel.HostTrustRequest) error {
 	requests = sortedByRecency(requests, func(request apimodel.HostTrustRequest) time.Time {
 		return recencyTime(request.UpdatedAt, request.CreatedAt)
-	}, func(request apimodel.HostTrustRequest) string { return request.ID })
+	})
 	if a.quiet {
 		return writeResourceIDs(cmd.OutOrStdout(), requests, func(request apimodel.HostTrustRequest) string { return request.ID })
 	}

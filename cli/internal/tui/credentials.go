@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -156,8 +155,7 @@ func (m *Model) syncRequestRows() {
 }
 
 // pendingFor is the requests waiting on one discobox, oldest first: the one
-// that has been waiting longest is the one to answer; requests made in the
-// same second keep one order by ID.
+// that has been waiting longest is the one to answer.
 func (m *Model) pendingFor(box Sandbox) []CredentialRequest {
 	out := []CredentialRequest{}
 	for _, req := range m.requests[box.ID] {
@@ -165,9 +163,7 @@ func (m *Model) pendingFor(box Sandbox) []CredentialRequest {
 			out = append(out, req)
 		}
 	}
-	slices.SortFunc(out, func(a, b CredentialRequest) int {
-		return cmp.Or(a.Created.Compare(b.Created), strings.Compare(a.ID, b.ID))
-	})
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Created.Before(out[j].Created) })
 	return out
 }
 

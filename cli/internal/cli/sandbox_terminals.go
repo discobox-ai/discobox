@@ -289,7 +289,7 @@ func (a *App) writeSandboxTerminal(cmd *cobra.Command, terminal *apimodel.Sandbo
 }
 
 func (a *App) writeSandboxTerminals(cmd *cobra.Command, terminals []apimodel.SandboxExec, observedAt time.Time) error {
-	terminals = sortedByRecency(terminals, func(t apimodel.SandboxExec) time.Time { return t.CreatedAt }, func(t apimodel.SandboxExec) string { return t.ID })
+	terminals = sortedByRecency(terminals, func(t apimodel.SandboxExec) time.Time { return t.CreatedAt })
 	if a.quiet {
 		return writeResourceIDs(cmd.OutOrStdout(), terminals, func(t apimodel.SandboxExec) string { return terminalSafe(t.ID) })
 	}
