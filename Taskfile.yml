@@ -1079,9 +1079,11 @@ tasks:
     # job on Linux rather than part of ci:test: -race multiplies the suite's
     # time, and the race detector needs cgo, which the Windows job's plain Go
     # does not promise. Set CGO_ENABLED on the command so an exported 0 cannot
-    # win over it.
+    # win over it. -race slows pool-agent/sandboxruntime to near go test's
+    # default ten-minute per-package timeout (538s on 2026-12-10), so the
+    # timeout is raised rather than having every test it gains trip it.
     cmds:
-      - CGO_ENABLED=1 go test -race {{.WORKSPACE_PACKAGES}}
+      - CGO_ENABLED=1 go test -race -timeout 20m {{.WORKSPACE_PACKAGES}}
 
   build:lint-tool:
     desc: Build the golangci-lint binary the per-module checks share
