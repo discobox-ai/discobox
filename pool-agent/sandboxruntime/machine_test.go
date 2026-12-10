@@ -677,6 +677,76 @@ func TestMachineStartMakesAgainWhatACreateCutShortLeft(t *testing.T) {
 	}
 }
 
+// A create cut short while a warm replacement was pending is finished as that
+// replacement, from the machine it was to start from, by the start that
+// settles it: made again from the driver's base instead, the box would drop
+// the replacement its record holds and start from neither.
+func TestMachineStartFinishesAWarmReplacementACreateCutShort(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	if _, err := r.CreateSandbox(ctx, machineSnapshotCreate("sbx_1"), false); err != nil {
+		t.Fatal(err)
+	}
+	waitForSnapshotBuilds(t, r)
+	if _, err := r.CreateSandbox(ctx, machineSnapshotCreate("sbx_2"), false); err != nil {
+		t.Fatal(err)
+	}
+	record, _, err := r.readMachineRecord("sbx_2")
+	if err != nil || record.Snapshot == "" {
+		t.Fatalf("sbx_2 record = %+v, %v; want one made from the plan snapshot", record, err)
+	}
+	key := record.Snapshot
+	if err := r.StopSandbox(ctx, "sbx_2", nil); err != nil {
+		t.Fatal(err)
+	}
+	e := &engine.Engine{Driver: f.owner, Pool: machineTestPool}
+	old, err := f.owner.Instance(ctx, "sbx-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The replacement is staged, the old machine removed, and the new one's
+	// create cut short, leaving a fresh machine by the name.
+	record.WarmReplacement = &warmReplacement{Name: snapshotMachineName(key), Snapshot: key}
+	record.Snapshot = ""
+	if err := r.writeMachineRecord("sbx_2", record); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Remove(ctx, old, true); err != nil {
+		t.Fatal(err)
+	}
+	f.agents.stop("sbx-2")
+	if err := r.beginCreate("sbx_2"); err != nil {
+		t.Fatal(err)
+	}
+	left, err := e.Create(ctx, engine.CreateOptions{Name: "sbx-2", Start: &engine.StartOptions{Timeout: machineStartTimeout}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.observed.Delete("sbx_2")
+
+	if err := r.StartSandbox(ctx, "sbx_2", nil); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := f.owner.Instance(ctx, "sbx-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.ID == left.ID || inst.From != snapshotMachineName(key) {
+		t.Fatalf("sandbox runs on %+v, want a machine made from the replacement's %s (left %s)", inst, snapshotMachineName(key), left.ID)
+	}
+	record, _, err = r.readMachineRecord("sbx_2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record.WarmReplacement != nil || record.Snapshot != key || record.Instance != inst.ID {
+		t.Fatalf("machine record = replacement %+v, snapshot %q, instance %s; want the replacement finished from %s on %s", record.WarmReplacement, record.Snapshot, record.Instance, key, inst.ID)
+	}
+	if begun, err := r.createBegun("sbx_2"); err != nil || begun {
+		t.Fatal("the create mark outlived the replacement that returned the machine")
+	}
+}
+
 // A create retried over a sandbox whose machine was being made again when
 // its pool agent died — a record standing, the new machine's create cut
 // short — makes the machine again before it reads the sandbox, rather than
