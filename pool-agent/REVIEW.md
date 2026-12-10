@@ -177,12 +177,19 @@ reasons.
   deliveries of one remote fail with "File exists" otherwise (#1505).
   `pack-refs` takes that lock too: run it only through `packRefs`, and keep
   `maintenance.auto=false` on every fetch into a cache, or Git packs the
-  refs itself, outside the lock (#2275). Start every git that writes refs in
-  a cache through `git` or `fetch`, which stop it with SIGTERM when its
-  context ends (`stopGently`) and kill it only after a grace: a git killed
-  outright leaves `packed-refs.lock` behind, and every later delete and pack
-  in the cache fails until someone removes it. With the refs packed, a
-  delete rewrites all of them under that lock.
+  refs itself, outside the lock (#2275). Every git `gitcache` starts in a
+  cache gets `stopGently`, through `git` or `fetch` or by calling it: its
+  own process group, SIGTERM to the group when its context ends, and a kill
+  of the git alone only after a grace. A git killed outright leaves
+  `packed-refs.lock` behind, and every later delete and pack fails until it
+  goes stale (`removeStaleLock`, 15 minutes); a git signalled alone leaves
+  its connectivity walk running (#2359). Never SIGKILL the group, and ask
+  the git whether it is reaped before signalling its group: a gc's
+  pack-refs killed leaves its lock, and a reaped git's group id may be
+  another's. The cache routes'
+  `git http-backend` (`pkg/gitbackend`) is the one exception, killed
+  outright; the sweep removes the ref lock a cut push leaves. With the refs packed, a delete rewrites all of them under that
+  lock.
 - **Stop a git in a cache as its process group.** `stopGently` makes the
   group (`Setpgid`) and sends the SIGTERM to `-pid`; never signal git alone
   (`cmd.Process.Signal`), and never set `cmd.SysProcAttr` after
@@ -190,6 +197,12 @@ reasons.
   the grace's kill. Git stopped alone orphans its transport helper, which
   holds the fetch's stderr and curl-trace pipes open, so the stop waits on
   the remote (#2364).
+- **Remove a lock only by age, and only where nothing of this process can
+  hold it.** `removeStaleLock` runs inside `writeShared`, or in the sweep's
+  exclusive hold. A lock younger than `staleLockAge` may be the agent's that
+  this one took over from. Keep `staleLockAge` above `packTimeout` plus
+  `gitStopGrace`, and never drop a pack's error: `packed` counts it for
+  the `gitCache` health condition.
 - **Read and write a namespace under `lockNamespace`.** A pin's or a
   pull's read of a namespace's branch and its write of the namespace's refs
   run under it: two deliveries into one namespace (a retried or repaired

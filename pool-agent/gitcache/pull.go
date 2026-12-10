@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/url"
 	"os"
 	"os/exec"
@@ -261,10 +262,15 @@ func (s *Store) pullScratch(ctx context.Context, path string, trace *pullTrace) 
 		if deletes.Len() > 0 {
 			// One transaction: a delete takes packed-refs.lock, which every
 			// user of the cache shares.
-			_ = s.writeShared(path, trace, func() error {
+			// One that fails is left to the next pack
+			// (removeFinishedScratch), which finds this pull's directory
+			// gone.
+			if err := s.writeShared(path, trace, func() error {
 				_, err := git(cleanup, path, deletes.Bytes(), nil, "update-ref", "--stdin")
 				return err
-			})
+			}); err != nil {
+				slog.Warn("remove a git cache pull's scratch refs; the next pack of the cache removes them", "cache", path, "prefix", prefix, "error", err)
+			}
 		}
 		_ = os.RemoveAll(tmp)
 		trace.step("cleanup")
