@@ -1,8 +1,9 @@
 package cli
 
 import (
+	"cmp"
 	"context"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -110,6 +111,9 @@ func (d *apiDataSource) projectPools(ctx context.Context) ([]apimodel.Pool, stri
 		return nil, "", err
 	}
 	sorted := append([]apimodel.Pool(nil), body.GetPools()...)
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].CreatedAt.Before(sorted[j].CreatedAt) })
+	// Oldest first, ties by ID, so pools made in the same second keep one order.
+	slices.SortFunc(sorted, func(a, b apimodel.Pool) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
+	})
 	return sorted, defaultID, nil
 }

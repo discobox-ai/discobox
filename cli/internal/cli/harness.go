@@ -1,11 +1,11 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -469,8 +469,11 @@ func (a *App) listHarnessConfigs(ctx context.Context, client *apiclientgen.Clien
 		return nil, err
 	}
 	configs := body.GetHarnessConfigs()
-	// Present harness choices in registration order, with built-ins first.
-	sort.SliceStable(configs, func(i, j int) bool { return configs[i].CreatedAt.Before(configs[j].CreatedAt) })
+	// Present harness choices in registration order, with built-ins first;
+	// configs registered in the same second keep one order by ID.
+	slices.SortFunc(configs, func(a, b apimodel.HarnessConfig) int {
+		return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID, b.ID))
+	})
 	return configs, nil
 }
 

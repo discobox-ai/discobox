@@ -1,5 +1,14 @@
 # cli — review rules
 
+## Ordering
+
+- **Every order the CLI or console computes from API times ends in an ID
+  tie-break**, then the server for a merge of several servers' listings. The
+  API's times are whole seconds, and some listings reach a sort in no fixed
+  order (the console's followed beats come from a map). A sort on time alone,
+  even a stable one, swapped boxes created in the same second between console
+  refreshes. Use `sortedByRecency`, or `cmp.Or` with the ID last.
+
 ## Writing to the screen
 
 - **Work that runs under a full-screen program may not choose a stream.** A

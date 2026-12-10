@@ -501,3 +501,30 @@ func TestConsoleSeedsAFollowedListingWithTheFocusAlone(t *testing.T) {
 		t.Fatalf("rows = %v, want the focus's detail alone", rows)
 	}
 }
+
+// Boxes created in the same second keep one order from beat to beat, whether
+// the beat was a whole listing or read from what the stream keeps.
+func TestConsoleKeepsTheOrderOfBoxesCreatedTogether(t *testing.T) {
+	_, httpServer := newFollowServer(t, true, "sbx_a", "sbx_b", "sbx_c", "sbx_d", "sbx_e")
+	ds := followDataSource(t, httpServer.URL)
+
+	order := func() []string {
+		t.Helper()
+		listing, err := ds.List(context.Background(), tui.ListFocus{})
+		if err != nil {
+			t.Fatalf("List() error = %v", err)
+		}
+		ids := make([]string, 0, len(listing.Sandboxes))
+		for _, row := range listing.Sandboxes {
+			ids = append(ids, row.ID)
+		}
+		return ids
+	}
+	first := order()
+	awaitWake(t, ds)
+	for beat := range 20 {
+		if got := order(); !slices.Equal(got, first) {
+			t.Fatalf("beat %d listed %v, want the first listing's order %v", beat, got, first)
+		}
+	}
+}

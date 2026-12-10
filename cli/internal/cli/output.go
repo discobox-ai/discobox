@@ -2,12 +2,13 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
 	"math"
 	"os"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -89,7 +90,7 @@ func (a *App) writeSandbox(cmd *cobra.Command, sandbox *apimodel.Sandbox) error 
 //
 // DISK is what each holds on its pool's disk (sandboxDiskColumn).
 func (a *App) writeSandboxes(cmd *cobra.Command, sandboxes []apimodel.Sandbox, serverOf map[string]string) error {
-	sandboxes = sortedByRecency(sandboxes, func(sandbox apimodel.Sandbox) time.Time { return sandbox.CreatedAt })
+	sandboxes = sortedByRecency(sandboxes, func(sandbox apimodel.Sandbox) time.Time { return sandbox.CreatedAt }, func(sandbox apimodel.Sandbox) string { return sandbox.ID })
 	if a.quiet {
 		return writeResourceIDs(cmd.OutOrStdout(), sandboxes, func(sandbox apimodel.Sandbox) string { return sandbox.ID })
 	}
@@ -584,7 +585,7 @@ func (a *App) writeProviderCheck(cmd *cobra.Command, check *apimodel.ProviderChe
 func (a *App) writeProviders(cmd *cobra.Command, providers []apimodel.SandboxProviderInstance) error {
 	providers = sortedByRecency(providers, func(provider apimodel.SandboxProviderInstance) time.Time {
 		return recencyTime(provider.UpdatedAt, provider.CreatedAt)
-	})
+	}, func(provider apimodel.SandboxProviderInstance) string { return provider.ID })
 	if a.quiet {
 		return writeResourceIDs(cmd.OutOrStdout(), providers, func(provider apimodel.SandboxProviderInstance) string { return provider.ID })
 	}
@@ -704,7 +705,7 @@ func (a *App) writePool(cmd *cobra.Command, pool *apimodel.Pool) error {
 }
 
 func (a *App) writePools(cmd *cobra.Command, pools []apimodel.Pool, defaultPoolID ...string) error {
-	pools = sortedByRecency(pools, func(pool apimodel.Pool) time.Time { return recencyTime(pool.UpdatedAt, pool.CreatedAt) })
+	pools = sortedByRecency(pools, func(pool apimodel.Pool) time.Time { return recencyTime(pool.UpdatedAt, pool.CreatedAt) }, func(pool apimodel.Pool) string { return pool.ID })
 	if a.quiet {
 		return writeResourceIDs(cmd.OutOrStdout(), pools, func(pool apimodel.Pool) string { return pool.ID })
 	}
@@ -1007,7 +1008,7 @@ func (a *App) writeSecret(cmd *cobra.Command, secret *apimodel.Secret) error {
 }
 
 func (a *App) writeSecrets(cmd *cobra.Command, secrets []apimodel.Secret) error {
-	secrets = sortedByRecency(secrets, func(secret apimodel.Secret) time.Time { return recencyTime(secret.UpdatedAt, secret.CreatedAt) })
+	secrets = sortedByRecency(secrets, func(secret apimodel.Secret) time.Time { return recencyTime(secret.UpdatedAt, secret.CreatedAt) }, func(secret apimodel.Secret) string { return secret.ID })
 	if a.quiet {
 		return writeResourceIDs(cmd.OutOrStdout(), secrets, func(secret apimodel.Secret) string { return secret.ID })
 	}
@@ -1047,7 +1048,7 @@ func (a *App) writeSSHKey(cmd *cobra.Command, key *apimodel.SSHKey) error {
 }
 
 func (a *App) writeSSHKeys(cmd *cobra.Command, keys []apimodel.SSHKey) error {
-	keys = sortedByRecency(keys, func(key apimodel.SSHKey) time.Time { return recencyTime(key.UpdatedAt, key.CreatedAt) })
+	keys = sortedByRecency(keys, func(key apimodel.SSHKey) time.Time { return recencyTime(key.UpdatedAt, key.CreatedAt) }, func(key apimodel.SSHKey) string { return key.ID })
 	if a.quiet {
 		return writeResourceIDs(cmd.OutOrStdout(), keys, func(key apimodel.SSHKey) string { return key.ID })
 	}
@@ -1080,7 +1081,7 @@ func (a *App) writePeer(cmd *cobra.Command, enrolled *apimodel.Peer) error {
 }
 
 func (a *App) writePeers(cmd *cobra.Command, ids []apimodel.Peer) error {
-	ids = sortedByRecency(ids, func(id apimodel.Peer) time.Time { return recencyTime(id.UpdatedAt, id.CreatedAt) })
+	ids = sortedByRecency(ids, func(id apimodel.Peer) time.Time { return recencyTime(id.UpdatedAt, id.CreatedAt) }, func(id apimodel.Peer) string { return id.ID })
 	if a.quiet {
 		return writeResourceIDs(cmd.OutOrStdout(), ids, func(id apimodel.Peer) string { return id.ID })
 	}
@@ -1280,7 +1281,7 @@ func partsText(request apimodel.SecretRequest) string {
 func (a *App) writeSecretRequests(cmd *cobra.Command, requests []apimodel.SecretRequest) error {
 	requests = sortedByRecency(requests, func(request apimodel.SecretRequest) time.Time {
 		return recencyTime(request.UpdatedAt, request.CreatedAt)
-	})
+	}, func(request apimodel.SecretRequest) string { return request.ID })
 	if a.quiet {
 		return writeResourceIDs(cmd.OutOrStdout(), requests, func(request apimodel.SecretRequest) string { return request.ID })
 	}
@@ -1360,7 +1361,7 @@ func formatHarnessFileSource(file harnessFile) string {
 func (a *App) writeHarnesses(cmd *cobra.Command, harnesses []apimodel.HarnessConfig, defaultHarnessConfigID ...string) error {
 	harnesses = sortedByRecency(harnesses, func(harness apimodel.HarnessConfig) time.Time {
 		return recencyTime(harness.UpdatedAt, harness.CreatedAt)
-	})
+	}, func(harness apimodel.HarnessConfig) string { return harness.ID })
 	if a.quiet {
 		return writeResourceIDs(cmd.OutOrStdout(), harnesses, func(harness apimodel.HarnessConfig) string { return harness.ID })
 	}
@@ -1466,7 +1467,7 @@ func formatDefaultMarker(isDefault bool) string {
 }
 
 func (a *App) writeJobs(cmd *cobra.Command, jobs []apimodel.Job) error {
-	jobs = sortedByRecency(jobs, func(job apimodel.Job) time.Time { return recencyTime(job.UpdatedAt, job.CreatedAt) })
+	jobs = sortedByRecency(jobs, func(job apimodel.Job) time.Time { return recencyTime(job.UpdatedAt, job.CreatedAt) }, func(job apimodel.Job) string { return job.ID })
 	if a.quiet {
 		return writeResourceIDs(cmd.OutOrStdout(), jobs, func(job apimodel.Job) string { return job.ID })
 	}
@@ -1512,11 +1513,13 @@ func (a *App) writeJobs(cmd *cobra.Command, jobs []apimodel.Job) error {
 // sortedByRecency orders a listing most-recently-touched first, the default for
 // every CLI listing. recency reports the time a value was last touched; use
 // recencyTime to fall back to the creation time for resources that do not track
-// an update time.
-func sortedByRecency[T any](values []T, recency func(T) time.Time) []T {
+// an update time. Values touched at the same time are ordered by id, so a
+// listing's order does not hang on the order it arrived in: the API's times are
+// whole seconds, and the console builds some beats from a map.
+func sortedByRecency[T any](values []T, recency func(T) time.Time, id func(T) string) []T {
 	out := append([]T(nil), values...)
-	sort.SliceStable(out, func(i, j int) bool {
-		return recency(out[i]).After(recency(out[j]))
+	slices.SortFunc(out, func(a, b T) int {
+		return cmp.Or(recency(b).Compare(recency(a)), strings.Compare(id(a), id(b)))
 	})
 	return out
 }
