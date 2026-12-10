@@ -1,0 +1,75 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M9H5BRWATQRC5H5P21MN9QSM",
+  "session_id": "f179cf8c-51a4-435a-8fdd-48d32a39c738",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-10T23:42:08.469766432Z",
+  "branch": "main",
+  "checkpoints_count": 215,
+  "save_step_count": 10,
+  "files_touched": [
+    ".discobox/settings.json"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "08527f6281fa",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 1970,
+    "cache_creation_tokens": 948309,
+    "cache_read_tokens": 159435985,
+    "output_tokens": 358748,
+    "api_call_count": 769
+  },
+  "redaction": {
+    "replacements": 292,
+    "layers": {
+      "betterleaks": 4,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 288,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "skill_events_version": 1,
+  "skill_events": [
+    {
+      "id": "claude-skill-toolu_01GegQUBMth2EqYa7D9xn8Mv",
+      "event_type": "tool_invocation",
+      "skill": {
+        "name": "loop"
+      },
+      "source": {
+        "agent": "claude-code",
+        "signal": "skill_tool_use",
+        "confidence": "explicit"
+      },
+      "turn_id": "08527f6281fa",
+      "transcript_anchor": {
+        "unit": "line",
+        "start": 46,
+        "end": 47,
+        "entry_ids": [
+          "d0929221-c0d5-44d6-b25d-ad4a3b2d7f34"
+        ],
+        "tool_use_id": "toolu_01GegQUBMth2EqYa7D9xn8Mv"
+      },
+      "native": {
+        "tool_name": "Skill",
+        "tool_use_id": "toolu_01GegQUBMth2EqYa7D9xn8Mv"
+      },
+      "collapse": {
+        "target": "tool_pair",
+        "label": "Skill: loop",
+        "default_collapsed": true
+      }
+    }
+  ],
+  "session_metrics": {
+    "turn_count": 215
+  }
+}
