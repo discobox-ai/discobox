@@ -27,10 +27,13 @@ type revocableEnrollment struct {
 	revoked bool
 }
 
-func (e *revocableEnrollment) PeerExists(_ context.Context, peer endpoint.IrohID) (bool, error) {
+func (e *revocableEnrollment) EnrolledPeer(_ context.Context, peer endpoint.IrohID) (model.Peer, bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return peer == e.peer && !e.revoked, nil
+	if peer != e.peer || e.revoked {
+		return model.Peer{}, false, nil
+	}
+	return model.Peer{ID: peer.Key(), Role: model.PeerRoleAdmin}, true, nil
 }
 
 func (e *revocableEnrollment) revoke() {

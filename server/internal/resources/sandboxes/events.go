@@ -46,7 +46,9 @@ func (s *Service) OpenSandboxEvents(ctx context.Context, projectID string, lastE
 		return nil, apperrors.NotFound(err, "project not found")
 	}
 	stream := &sandboxEventStream{store: s.store, projectID: projectID}
-	if principal, ok := auth.PrincipalFromContext(ctx); !ok || principal.Type == auth.PrincipalTypeSandbox {
+	// A viewer or member peer reaches no secret route, so its stream leaves
+	// them out too (ADR 26-12-09-609 §3).
+	if principal, ok := auth.PrincipalFromContext(ctx); !ok || principal.Type == auth.PrincipalTypeSandbox || principal.Limited() {
 		stream.withholdRejections = true
 	}
 	if lastEventID == nil {

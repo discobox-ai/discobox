@@ -37,7 +37,9 @@ func PoolToAPI(ctx context.Context, pool *model.Pool) (apimodel.Pool, error) {
 	if err != nil {
 		return view, err
 	}
-	if principal, ok := auth.PrincipalFromContext(ctx); ok && principal.Type == auth.PrincipalTypeSandbox {
+	// A viewer or member peer is sent what a discobox is: it places creates,
+	// and the rest is an admin's (ADR 26-12-09-609 §3).
+	if principal, ok := auth.PrincipalFromContext(ctx); ok && (principal.Type == auth.PrincipalTypeSandbox || principal.Limited()) {
 		return sandboxPoolView(view), nil
 	}
 	return view, nil

@@ -1088,11 +1088,27 @@ func (a *App) writePeers(cmd *cobra.Command, ids []apimodel.Peer) error {
 		return writeJSON(cmd.OutOrStdout(), map[string]any{"peers": ids})
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "PEER ID\tNAME\tCREATED")
+	fmt.Fprintln(tw, "PEER ID\tNAME\tUSER\tPROJECT\tROLE\tCREATED")
+	// A server from before roles sends none: every peer it lists is an admin
+	// of the whole server.
 	for _, id := range ids {
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", id.ID, id.Name.Or(""), formatTime(id.CreatedAt))
+		user, project := peerScope(id)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", id.ID, terminalSafe(id.Name.Or("")), user, project, id.Role.Or(apiclientgen.PeerRoleAdmin), formatTime(id.CreatedAt))
 	}
 	return tw.Flush()
+}
+
+// peerScope is how a listing shows who a peer acts as and where: a peer on
+// the whole server acts as the server's default user, in every project.
+func peerScope(peer apimodel.Peer) (user, project string) {
+	user, project = peer.User.Or(""), peer.ProjectId.Or("")
+	if user == "" {
+		user = "(default user)"
+	}
+	if project == "" {
+		project = "(all)"
+	}
+	return terminalSafe(user), terminalSafe(project)
 }
 
 // replacements, when given, are what approving each part would do to what

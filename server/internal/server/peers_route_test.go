@@ -52,7 +52,13 @@ func TestPeerRoutesEnrollListAndRevoke(t *testing.T) {
 		t.Fatalf("GET /peers = %d (%s), want 200", rec.Code, rec.Body.String())
 	}
 
-	rec := do(http.MethodPost, "/peers", `{"peerId":"`+peer.String()+`","name":"laptop"}`)
+	// A client from before roles sends none, and is told what to send rather
+	// than refused by the schema with no word of what roles there are.
+	if rec := do(http.MethodPost, "/peers", `{"peerId":"`+peer.String()+`"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "viewer, member or admin") {
+		t.Fatalf("enrolling with no role = %d (%s), want 400 naming the roles", rec.Code, rec.Body.String())
+	}
+
+	rec := do(http.MethodPost, "/peers", `{"peerId":"`+peer.String()+`","name":"laptop","role":"admin"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("POST /peers = %d (%s), want 200", rec.Code, rec.Body.String())
 	}
@@ -60,10 +66,10 @@ func TestPeerRoutesEnrollListAndRevoke(t *testing.T) {
 	// Enrolling the same identity twice would leave two rows, so revoking the
 	// one an operator can see would look like it worked while the other still
 	// admits the peer.
-	if rec := do(http.MethodPost, "/peers", `{"peerId":"`+peer.Key()+`"}`); rec.Code != http.StatusConflict {
+	if rec := do(http.MethodPost, "/peers", `{"peerId":"`+peer.Key()+`","role":"admin"}`); rec.Code != http.StatusConflict {
 		t.Fatalf("re-enrolling = %d (%s), want 409", rec.Code, rec.Body.String())
 	}
-	if rec := do(http.MethodPost, "/peers", `{"peerId":"not-a-peer"}`); rec.Code != http.StatusBadRequest {
+	if rec := do(http.MethodPost, "/peers", `{"peerId":"not-a-peer","role":"admin"}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("enrolling a non-ID = %d (%s), want 400", rec.Code, rec.Body.String())
 	}
 

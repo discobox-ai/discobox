@@ -100,6 +100,9 @@ type Options struct {
 	// WSLCCommand overrides the WSL Containers program the Windows host is
 	// checked for.
 	WSLCCommand string
+	// DataDir is the server's data directory, where the authorized_ids file
+	// the peers service reads lives.
+	DataDir string
 	// AssetDir is the blob store bundles are served to pools from (ADR
 	// 26-10-16-423 §13). Required.
 	AssetDir string
@@ -232,7 +235,7 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 		SSHKeyService:                  sshkeys.NewService(store, options.SSHKeyRevoked),
 		SkillsSourceService:            skillssources.NewService(store),
 		GatewayService:                 gatewayService,
-		PeerService:                    peers.NewService(store, options.PeerRevoked),
+		PeerService:                    peers.NewService(store, options.DataDir, options.PeerRevoked),
 
 		jobs:            jobsService,
 		providerService: providerService,

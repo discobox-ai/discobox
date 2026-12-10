@@ -310,6 +310,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		PoolOutbound:                        opts.PoolOutbound,
 		ServerDefaults:                      opts.ServerDefaults,
 		WSLCCommand:                         opts.WSLCCommand,
+		DataDir:                             opts.DataDir,
 		AssetDir:                            opts.AssetDir,
 	})
 	appServices.SetWorkerAgentAuthManager(poolAgentAuth)
@@ -369,6 +370,9 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		// First, so a sandbox is held to its role before any authorizer that
 		// admits every authenticated principal.
 		auth.SandboxRoleAuthorizer{Store: appStore},
+		// Next, and for the same reason: a viewer or member peer is held to
+		// its role before membership or being authenticated admits it.
+		auth.PeerRoleAuthorizer{Store: appStore},
 		auth.ProjectAuthorizer{Store: appStore},
 		auth.PoolRouteAuthorizer{},
 		auth.SSHConnectAuthorizer{},

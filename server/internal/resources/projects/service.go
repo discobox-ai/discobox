@@ -74,6 +74,17 @@ func (s *Service) ListProjects(ctx context.Context) ([]model.Project, error) {
 	if principal, ok := auth.PrincipalFromContext(ctx); ok && principal.Asserted() {
 		return s.store.ListProjects(ctx)
 	}
+	// A peer enrolled in a project is in that one (ADR 26-12-09-609 §4).
+	if principal, ok := auth.PrincipalFromContext(ctx); ok && principal.NamedPeer() {
+		project, err := s.store.GetProject(ctx, principal.ProjectID)
+		if errors.Is(err, store.ErrNotFound) {
+			return []model.Project{}, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return []model.Project{*project}, nil
+	}
 	if userID, err := auth.UserID(ctx); err == nil {
 		return s.store.ListProjectsForUser(ctx, userID)
 	}
@@ -236,6 +247,9 @@ func (s *Service) SetDefaultProject(ctx context.Context, projectID string) (*mod
 	// default and leave one nobody can delete.
 	if principal, _ := auth.PrincipalFromContext(ctx); principal.Asserted() {
 		return nil, apperrors.NewStatusError(http.StatusForbidden, "a discobot assertion's default project is the one it names; it is not set here")
+	}
+	if principal, _ := auth.PrincipalFromContext(ctx); principal.NamedPeer() {
+		return nil, apperrors.NewStatusError(http.StatusForbidden, "a peer's default project is the one it is enrolled in; it is not set here")
 	}
 	if _, err := s.store.GetProject(ctx, projectID); err != nil {
 		return nil, apperrors.NotFound(err, "project not found")

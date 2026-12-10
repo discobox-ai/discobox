@@ -8726,7 +8726,7 @@ components:
             type: object
         Peer:
             additionalProperties: false
-            description: A machine permitted to connect to this server. It authenticates as the server's default user and is not scoped to a project.
+            description: A machine permitted to connect to this server, and what it may do there. A peer with a user acts as that user, in its project, with its role; one without a user is an admin of the whole server acting as the server's default user.
             properties:
                 $schema:
                     description: A URL to the JSON Schema for this object.
@@ -8744,9 +8744,22 @@ components:
                 name:
                     description: Optional label for the enrollment
                     type: string
+                projectId:
+                    description: The one project the peer acts in. Absent for an admin of the whole server.
+                    type: string
+                role:
+                    description: What the peer may do. A viewer reads its project's boxes; a member also creates boxes and uses the ones it created; an admin may do everything in its project, or on the whole server when it names no project. Absent is an admin of the whole server, which is every peer a server from before roles lists.
+                    enum:
+                        - viewer
+                        - member
+                        - admin
+                    type: string
                 updatedAt:
                     description: Last update timestamp
                     format: date-time
+                    type: string
+                user:
+                    description: The user the peer acts as, recorded as the creator of what it creates and as who answered what it answers. Peers naming the same user act as one. Absent for a peer acting as the server's default user.
                     type: string
             required:
                 - id
@@ -8767,6 +8780,19 @@ components:
                     type: string
                 name:
                     description: Optional label for the enrollment
+                    type: string
+                projectId:
+                    description: The one project the peer acts in. Required for a viewer or a member; omitted, an admin holds the whole server.
+                    type: string
+                role:
+                    description: What the peer may do, required. A viewer reads its project's boxes; a member also creates boxes and uses the ones it created; an admin may do everything in its project, or on the whole server when it names no project.
+                    enum:
+                        - viewer
+                        - member
+                        - admin
+                    type: string
+                user:
+                    description: The user the peer acts as. Lower-case letters, digits, '.', '_' and '-', at most 63 characters. Required with projectId; omitted with it, an admin acts as the server's default user.
                     type: string
             required:
                 - peerId

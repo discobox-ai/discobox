@@ -237,6 +237,10 @@ func (s *Store) DeleteProject(ctx context.Context, projectID string) error {
 			&model.ProjectGateway{},
 			&model.ProjectMember{},
 			&model.SSHKey{},
+			// A peer enrolled in the project acts in nothing once it is
+			// gone (ADR 26-12-09-609 §1); a peer on the whole server names
+			// no project and stays.
+			&model.Peer{},
 		} {
 			if err := tx.Where("project_id = ?", projectID).Delete(scoped).Error; err != nil {
 				return err

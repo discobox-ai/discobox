@@ -838,7 +838,8 @@ func admissionHint(reason string, local IrohID) string {
 	switch {
 	case strings.Contains(lowered, "not authorized"), strings.Contains(lowered, "not enrolled"):
 		return "This machine is not enrolled on that server. On a machine that already reaches it, run `discobox admin peer add " +
-			local.String() + "`, or add that ID to <data dir>/authorized_ids on the server itself."
+			local.String() + " --role <role>` (viewer, member or admin; a viewer or member also needs --user and --in-project), " +
+			"or add that ID to <data dir>/authorized_ids on the server itself, which admits it as the operator."
 	case strings.Contains(lowered, "not finished starting"):
 		return "The server is still starting; it admits peers once its database is open. Try again in a moment."
 	case strings.Contains(lowered, "shutting down"):

@@ -46,3 +46,18 @@
 - Do not store pool private keys centrally: a workload's key lives with the workload, and only the issuer keys the control plane signs with live with it (`Credential Flows` in `DESIGN.md`).
 - Prefer short-lived, audience- and scope-bound tokens. Token validation checks expiry, audience and scope, resource ownership, and revocation where applicable.
 - Do not issue a credential nothing verifies. A key or token added without its verifier in the same change is a second trust root that nobody checks.
+- A viewer's or member's peer is answered by `PeerRoleAuthorizer`'s route
+  table alone (ADR 26-12-09-609 §3); a route it does not list is refused. A
+  new route a member should use on its own box goes in that table with
+  `own: true`, or the member is refused it; a new secret, approval, provider
+  or server route goes nowhere near it. A new field on a sandbox create a
+  member may set goes in `sandboxes/member.go`'s allowlist.
+- A principal admitted by a route list must also hold the agent scopes those
+  routes ask for (`PeerRoleScopes`): the sandboxes service checks them again
+  when it acquires the box's client, and an authorizer test that ends in a
+  stub handler cannot see that check.
+- An enrollment is read after `authorized_ids` (`irohd.Admission`), and a
+  file peer is the operator whatever its row says. Anything that writes a
+  narrower enrollment must keep refusing a file ID, or the row is listed and
+  never applied. When two trust layers can grant one identity different
+  principals, the one an operator sees must be the one that applies.

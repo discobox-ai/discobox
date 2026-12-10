@@ -134,6 +134,7 @@ erDiagram
 
     PROJECT ||--o{ PROJECT_MEMBER : grants
     PROJECT ||--o{ SANDBOX : contains
+    PROJECT |o--o{ PEER : enrolls
     PROJECT ||--o{ SANDBOX_PROVIDER_INSTANCE : configures
     PROJECT ||--o{ POOL : contains
     PROJECT ||--o{ HARNESS_CONFIG : configures
@@ -182,6 +183,9 @@ erDiagram
     PEER {
         string id
         string name
+        string user_name
+        string project_id
+        string role
     }
 
     SANDBOX {

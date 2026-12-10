@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/endpoint"
+	"github.com/discobox-ai/discobox/server/internal/model"
 )
 
 type fakePeerStore struct {
@@ -15,11 +16,14 @@ type fakePeerStore struct {
 	err      error
 }
 
-func (f fakePeerStore) PeerExists(_ context.Context, peer endpoint.IrohID) (bool, error) {
+func (f fakePeerStore) EnrolledPeer(_ context.Context, peer endpoint.IrohID) (model.Peer, bool, error) {
 	if f.err != nil {
-		return false, f.err
+		return model.Peer{}, false, f.err
 	}
-	return f.enrolled[peer], nil
+	if !f.enrolled[peer] {
+		return model.Peer{}, false, nil
+	}
+	return model.Peer{ID: peer.Key(), User: "alice", ProjectID: "proj_1", Role: model.PeerRoleViewer}, true, nil
 }
 
 func testEndpointID(t *testing.T, first byte) endpoint.IrohID {
@@ -49,6 +53,32 @@ func TestAdmissionAdmitsAnEnrolledID(t *testing.T) {
 
 	if err := admission.Authorize(context.Background(), id); err != nil {
 		t.Fatalf("an enrolled ID was refused: %v", err)
+	}
+}
+
+// What a peer is enrolled as comes from its row; the file grants the
+// operator's own access, whatever a row for the same peer says (ADR
+// 26-12-09-609 §1).
+func TestEnrollmentReadsTheRowAndTheFileIsTheOperators(t *testing.T) {
+	dataDir := t.TempDir()
+	enrolled, filed := testEndpointID(t, 0xb1), testEndpointID(t, 0xb2)
+	writeAuthorizedIDs(t, dataDir, filed.String()+"\n")
+	admission := NewAdmission(dataDir)
+	admission.SetStore(fakePeerStore{enrolled: map[endpoint.IrohID]bool{enrolled: true, filed: true}})
+
+	got, err := admission.Enrollment(context.Background(), enrolled)
+	if err != nil {
+		t.Fatalf("Enrollment(enrolled) error = %v", err)
+	}
+	if got.Role != model.PeerRoleViewer || got.User != "alice" || got.ProjectID != "proj_1" {
+		t.Fatalf("Enrollment(enrolled) = %+v, want the row", got)
+	}
+	got, err = admission.Enrollment(context.Background(), filed)
+	if err != nil {
+		t.Fatalf("Enrollment(filed) error = %v", err)
+	}
+	if got.Role != model.PeerRoleAdmin || got.User != "" || got.ProjectID != "" {
+		t.Fatalf("Enrollment(filed) = %+v, want an admin of the whole server", got)
 	}
 }
 

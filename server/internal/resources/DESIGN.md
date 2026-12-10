@@ -11,7 +11,7 @@ lifecycle, the lifecycle intent and the reconciler that converges it.
 | [assets](assets/DESIGN.md) | The asset API: bundles served to a pool by blob, from one blob store, scoped to what the pool's project pins (ADR 26-10-16-423 §13) | none |
 | [harnessconfigs](harnessconfigs/DESIGN.md) | Project-scoped harness configs, saved harness changes, and reset | `harnessConfig` |
 | [jobs](jobs/DESIGN.md) | Jobs API, a projection of the reconcile engine's dirty set | none |
-| `peers` | Enrolled peers: machines permitted to connect to this server | none |
+| `peers` | Enrolled peers: machines permitted to connect to this server, and the user, project and role each acts as (ADR 26-12-09-609) | none |
 | [pools](pools/DESIGN.md) | `Pool` API (`Service`) and trusted pool intent (`ControlPlane`, the `sandbox.PoolManager` handed to drivers) | `pool` |
 | [projects](projects/DESIGN.md) | Projects and the default-project flag | none |
 | [providers](providers/DESIGN.md) | Provider-instance API and startup reconciliation | none |

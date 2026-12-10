@@ -1211,6 +1211,16 @@ type CreatePeerBody struct {
 	PeerId string `json:"peerId"`
 	// Optional label for the enrollment.
 	Name OptString `json:"name"`
+	// The one project the peer acts in. Required for a viewer or a member; omitted, an admin holds the
+	// whole server.
+	ProjectId OptString `json:"projectId"`
+	// What the peer may do, required. A viewer reads its project's boxes; a member also creates boxes
+	// and uses the ones it created; an admin may do everything in its project, or on the whole server
+	// when it names no project.
+	Role OptCreatePeerBodyRole `json:"role"`
+	// The user the peer acts as. Lower-case letters, digits, '.', '_' and '-', at most 63 characters.
+	// Required with projectId; omitted with it, an admin acts as the server's default user.
+	User OptString `json:"user"`
 }
 
 // GetSchema returns the value of Schema.
@@ -1228,6 +1238,21 @@ func (s *CreatePeerBody) GetName() OptString {
 	return s.Name
 }
 
+// GetProjectId returns the value of ProjectId.
+func (s *CreatePeerBody) GetProjectId() OptString {
+	return s.ProjectId
+}
+
+// GetRole returns the value of Role.
+func (s *CreatePeerBody) GetRole() OptCreatePeerBodyRole {
+	return s.Role
+}
+
+// GetUser returns the value of User.
+func (s *CreatePeerBody) GetUser() OptString {
+	return s.User
+}
+
 // SetSchema sets the value of Schema.
 func (s *CreatePeerBody) SetSchema(val OptURI) {
 	s.Schema = val
@@ -1241,6 +1266,72 @@ func (s *CreatePeerBody) SetPeerId(val string) {
 // SetName sets the value of Name.
 func (s *CreatePeerBody) SetName(val OptString) {
 	s.Name = val
+}
+
+// SetProjectId sets the value of ProjectId.
+func (s *CreatePeerBody) SetProjectId(val OptString) {
+	s.ProjectId = val
+}
+
+// SetRole sets the value of Role.
+func (s *CreatePeerBody) SetRole(val OptCreatePeerBodyRole) {
+	s.Role = val
+}
+
+// SetUser sets the value of User.
+func (s *CreatePeerBody) SetUser(val OptString) {
+	s.User = val
+}
+
+// What the peer may do, required. A viewer reads its project's boxes; a member also creates boxes
+// and uses the ones it created; an admin may do everything in its project, or on the whole server
+// when it names no project.
+type CreatePeerBodyRole string
+
+const (
+	CreatePeerBodyRoleViewer CreatePeerBodyRole = "viewer"
+	CreatePeerBodyRoleMember CreatePeerBodyRole = "member"
+	CreatePeerBodyRoleAdmin  CreatePeerBodyRole = "admin"
+)
+
+// AllValues returns all CreatePeerBodyRole values.
+func (CreatePeerBodyRole) AllValues() []CreatePeerBodyRole {
+	return []CreatePeerBodyRole{
+		CreatePeerBodyRoleViewer,
+		CreatePeerBodyRoleMember,
+		CreatePeerBodyRoleAdmin,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s CreatePeerBodyRole) MarshalText() ([]byte, error) {
+	switch s {
+	case CreatePeerBodyRoleViewer:
+		return []byte(s), nil
+	case CreatePeerBodyRoleMember:
+		return []byte(s), nil
+	case CreatePeerBodyRoleAdmin:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *CreatePeerBodyRole) UnmarshalText(data []byte) error {
+	switch CreatePeerBodyRole(data) {
+	case CreatePeerBodyRoleViewer:
+		*s = CreatePeerBodyRoleViewer
+		return nil
+	case CreatePeerBodyRoleMember:
+		*s = CreatePeerBodyRoleMember
+		return nil
+	case CreatePeerBodyRoleAdmin:
+		*s = CreatePeerBodyRoleAdmin
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
 }
 
 // Ref: #/components/schemas/CreatePoolBody
@@ -9870,6 +9961,52 @@ func (o OptCloneProgressStage) Or(d CloneProgressStage) CloneProgressStage {
 	return d
 }
 
+// NewOptCreatePeerBodyRole returns new OptCreatePeerBodyRole with value set to v.
+func NewOptCreatePeerBodyRole(v CreatePeerBodyRole) OptCreatePeerBodyRole {
+	return OptCreatePeerBodyRole{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptCreatePeerBodyRole is optional CreatePeerBodyRole.
+type OptCreatePeerBodyRole struct {
+	Value CreatePeerBodyRole
+	Set   bool
+}
+
+// IsSet returns true if OptCreatePeerBodyRole was set.
+func (o OptCreatePeerBodyRole) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptCreatePeerBodyRole) Reset() {
+	var v CreatePeerBodyRole
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptCreatePeerBodyRole) SetTo(v CreatePeerBodyRole) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptCreatePeerBodyRole) Get() (v CreatePeerBodyRole, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptCreatePeerBodyRole) Or(d CreatePeerBodyRole) CreatePeerBodyRole {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptCreatePoolBodySandboxOs returns new OptCreatePoolBodySandboxOs with value set to v.
 func NewOptCreatePoolBodySandboxOs(v CreatePoolBodySandboxOs) OptCreatePoolBodySandboxOs {
 	return OptCreatePoolBodySandboxOs{
@@ -13555,6 +13692,52 @@ func (o OptOrigin) Get() (v Origin, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptOrigin) Or(d Origin) Origin {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptPeerRole returns new OptPeerRole with value set to v.
+func NewOptPeerRole(v PeerRole) OptPeerRole {
+	return OptPeerRole{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPeerRole is optional PeerRole.
+type OptPeerRole struct {
+	Value PeerRole
+	Set   bool
+}
+
+// IsSet returns true if OptPeerRole was set.
+func (o OptPeerRole) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPeerRole) Reset() {
+	var v PeerRole
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPeerRole) SetTo(v PeerRole) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPeerRole) Get() (v PeerRole, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPeerRole) Or(d PeerRole) PeerRole {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -19399,8 +19582,9 @@ func (s *Origin) SetUser(val OptString) {
 	s.User = val
 }
 
-// A machine permitted to connect to this server. It authenticates as the server's default user and
-// is not scoped to a project.
+// A machine permitted to connect to this server, and what it may do there. A peer with a user acts
+// as that user, in its project, with its role; one without a user is an admin of the whole server
+// acting as the server's default user.
 // Ref: #/components/schemas/Peer
 type Peer struct {
 	// A URL to the JSON Schema for this object.
@@ -19411,8 +19595,19 @@ type Peer struct {
 	ID string `json:"id"`
 	// Optional label for the enrollment.
 	Name OptString `json:"name"`
+	// The one project the peer acts in. Absent for an admin of the whole server.
+	ProjectId OptString `json:"projectId"`
+	// What the peer may do. A viewer reads its project's boxes; a member also creates boxes and uses the
+	// ones it created; an admin may do everything in its project, or on the whole server when it names
+	// no project. Absent is an admin of the whole server, which is every peer a server from before roles
+	// lists.
+	Role OptPeerRole `json:"role"`
 	// Last update timestamp.
 	UpdatedAt time.Time `json:"updatedAt"`
+	// The user the peer acts as, recorded as the creator of what it creates and as who answered what it
+	// answers. Peers naming the same user act as one. Absent for a peer acting as the server's default
+	// user.
+	User OptString `json:"user"`
 }
 
 // GetSchema returns the value of Schema.
@@ -19435,9 +19630,24 @@ func (s *Peer) GetName() OptString {
 	return s.Name
 }
 
+// GetProjectId returns the value of ProjectId.
+func (s *Peer) GetProjectId() OptString {
+	return s.ProjectId
+}
+
+// GetRole returns the value of Role.
+func (s *Peer) GetRole() OptPeerRole {
+	return s.Role
+}
+
 // GetUpdatedAt returns the value of UpdatedAt.
 func (s *Peer) GetUpdatedAt() time.Time {
 	return s.UpdatedAt
+}
+
+// GetUser returns the value of User.
+func (s *Peer) GetUser() OptString {
+	return s.User
 }
 
 // SetSchema sets the value of Schema.
@@ -19460,12 +19670,79 @@ func (s *Peer) SetName(val OptString) {
 	s.Name = val
 }
 
+// SetProjectId sets the value of ProjectId.
+func (s *Peer) SetProjectId(val OptString) {
+	s.ProjectId = val
+}
+
+// SetRole sets the value of Role.
+func (s *Peer) SetRole(val OptPeerRole) {
+	s.Role = val
+}
+
 // SetUpdatedAt sets the value of UpdatedAt.
 func (s *Peer) SetUpdatedAt(val time.Time) {
 	s.UpdatedAt = val
 }
 
+// SetUser sets the value of User.
+func (s *Peer) SetUser(val OptString) {
+	s.User = val
+}
+
 func (*Peer) createPeerRes() {}
+
+// What the peer may do. A viewer reads its project's boxes; a member also creates boxes and uses the
+// ones it created; an admin may do everything in its project, or on the whole server when it names
+// no project. Absent is an admin of the whole server, which is every peer a server from before roles
+// lists.
+type PeerRole string
+
+const (
+	PeerRoleViewer PeerRole = "viewer"
+	PeerRoleMember PeerRole = "member"
+	PeerRoleAdmin  PeerRole = "admin"
+)
+
+// AllValues returns all PeerRole values.
+func (PeerRole) AllValues() []PeerRole {
+	return []PeerRole{
+		PeerRoleViewer,
+		PeerRoleMember,
+		PeerRoleAdmin,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s PeerRole) MarshalText() ([]byte, error) {
+	switch s {
+	case PeerRoleViewer:
+		return []byte(s), nil
+	case PeerRoleMember:
+		return []byte(s), nil
+	case PeerRoleAdmin:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *PeerRole) UnmarshalText(data []byte) error {
+	switch PeerRole(data) {
+	case PeerRoleViewer:
+		*s = PeerRoleViewer
+		return nil
+	case PeerRoleMember:
+		*s = PeerRoleMember
+		return nil
+	case PeerRoleAdmin:
+		*s = PeerRoleAdmin
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
 
 // Ref: #/components/schemas/Pool
 type Pool struct {

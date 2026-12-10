@@ -77,3 +77,8 @@
   before it unlocks, so a poll in either gap reports an unnamed holder, and a
   record whose pid exited or was reused stops being trusted. A test that
   closed a channel on the phase panicked (#2019).
+- **A diagnosis hint that quotes a CLI command changes with that command.**
+  `admissionHint` tells a user what to run on another machine; when the
+  command it names gains a required flag (`peer add`'s `--role`), or a flag
+  it names is renamed (`--in-project`), the hint must follow, or the advice
+  it gives is refused.

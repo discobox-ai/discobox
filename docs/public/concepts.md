@@ -501,3 +501,47 @@ A box that creates another box fetches locally through its proxy, and cannot
 lend credentials. Use `local` there. The older spelling
 `run --lend-git-credentials` still works. True means `lend`, and false means
 `ask`. It cannot be combined with `--git-credentials`.
+
+## Sharing a server: peers and their roles
+
+A client reaches a server over the network as a *peer*: a machine whose peer
+ID (`discobox admin peer id`) the server has enrolled. An enrollment says what
+the peer may do:
+
+```sh
+discobox admin peer add <peer-id> --role member --user alice --in-project web
+discobox admin peer ls
+```
+
+- A `viewer` lists and reads the project's boxes: their terminals' output,
+  services, logs and files. It creates nothing, types into nothing and sees no
+  secret.
+- A `member` also creates boxes and uses the boxes it created: their
+  terminals, files, power, ports and source delivery. It cannot use another
+  user's box, and it neither binds nor approves secrets. Its boxes get
+  credentials from bindings an admin made on the project or the harness
+  configuration, and an admin answers their requests.
+- An `admin` of a project holds everything in it. An `admin` with no
+  `--in-project` holds the whole server and acts as its default user. Only an
+  admin of the whole server can enroll or revoke peers.
+
+A peer enrolled in a project acts as the user named by `--user`. That user is
+the creator of the boxes it creates and the user recorded as answering the
+requests it answers. Peers that name the same user act as one, so an
+engineer's laptop and desktop share their boxes. `--role` is always required.
+
+To change what a peer may do, remove it and enroll it again:
+
+```sh
+discobox admin peer rm <peer-id>
+discobox admin peer add <peer-id> --role viewer --user bob --in-project web
+```
+
+**Upgrading.** Every peer enrolled before roles existed, and every ID in the
+server's `authorized_ids` file, is an admin of the whole server, as it was.
+Nobody is locked out by the upgrade. `discobox admin peer ls` shows the
+enrolled ones (it does not list the file) as `admin` with user
+`(default user)` and project `(all)`. To give someone less, re-enroll their
+peer as above, from a client that is itself an admin of the whole server. An ID in `authorized_ids` is admitted as an admin of
+the whole server whatever it is enrolled as, so the server refuses to enroll it
+with less: take it out of that file first.

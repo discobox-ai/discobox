@@ -40,6 +40,7 @@ var yamlEnumAliases = map[string]string{
 	"Pool.sandboxOs":                     "PoolManifest.sandboxOs",
 	"CreatePoolBody.sandboxOs":           "PoolManifest.sandboxOs",
 	"CreateSecretBody.type":              "Secret.type",
+	"CreatePeerBody.role":                "Peer.role",
 	"CreateSandboxSecretBindingBody.raw": "SecretBinding.raw",
 	"CreateSecretBindingBody.raw":        "SecretBinding.raw",
 	"SandboxBindingInput.raw":            "SecretBinding.raw",

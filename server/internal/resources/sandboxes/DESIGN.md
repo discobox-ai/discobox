@@ -848,8 +848,9 @@ by the hand-wired `GET /projects/{projectId}/events` (`internal/server`).
 The store writes the events with each change ([`store/DESIGN.md`](../../store/DESIGN.md#sandbox-events));
 this package owns where a client stands in them (`events.go`):
 
-- A sandbox principal's stream leaves `rejections` out of every event: a
-  refusal names a secret and a host, and is a person's to fix. It is deleted
+- A sandbox principal's stream, and a viewer's or member's peer's (ADR
+  26-12-09-609 §3), leaves `rejections` out of every event: a refusal names a
+  secret and a host, and is for someone who holds the secret to fix. It is deleted
   from the stored JSON, so the rest goes as written
   ([ADR 26-12-02-358](../../../../docs/adr/26-12-02-358-the-sandbox-event-stream-carries-what-raises-a-console-band.md) §3).
 - `OpenSandboxEvents` takes the client's cursor. None is a replay of the
@@ -980,6 +981,18 @@ and is answered as a 400 about the archive rather than an error about the pool
 server-to-server copy; the CLI holds both credentials and the reachability
 (ADR 0123 §6). A completed move archives the source (ADR 0022 §2), so it is
 recoverable and collected by the project's ordinary retention.
+
+## Created by a member
+
+A peer enrolled with the `member` role (ADR 26-12-09-609 §3) creates boxes in
+its project as `peer:<user>`, and is held to the floor a workload is: what it
+creates may not carry authority its creator does not hold (`member.go`). The
+create is checked against an allowlist of the fields a member may set, so a
+field added to the create body is refused to members until it is named there;
+egress is not on it. Then a non-empty `secrets` or `bindings`, or
+`discoboxApi` set, is refused. Every refusal is a 403. A secret reaches a
+member's box only through a binding an admin made. The routes a member uses on
+the boxes it created, and only those, are `auth.PeerRoleAuthorizer`'s.
 
 ## Created by a discobox
 
