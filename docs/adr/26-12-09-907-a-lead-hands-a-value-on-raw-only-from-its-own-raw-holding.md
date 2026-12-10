@@ -7,7 +7,7 @@
   §1's "Raw delivery remains person-only on every path" and §4's "Further
   delegation and raw delivery remain person-only" as it reads for raw)
 - **Date**: 2026-12-09
-- Accepted with #PR_NUMBER
+- Accepted with #2328
 - **Issue**: [#2308](https://github.com/discobox-ai/discobox/issues/2308)
 - **Keeps**: 26-10-27-840 §§1, 3–5 (both opt in, the value never on disk, the
   proxy watch, the audit) and §2's "nothing asks for raw"; 26-11-04-389
