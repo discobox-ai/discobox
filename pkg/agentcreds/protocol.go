@@ -10,8 +10,8 @@
 // A granted credential is delivered by the implementation, not through the
 // protocol: Discobox puts a sentinel in the variable the request named, which
 // its egress proxy exchanges for the real value on the hosts the grant covers
-// (ADR 26-10-27-880), or, for a grant a person made raw, the value itself or a
-// file holding it (ADR 26-10-27-840). Nothing here ever carries a value.
+// (ADR 26-10-27-880), or, for a grant made raw, the value itself or a file
+// holding it (ADR 26-10-27-840, 26-12-09-907). Nothing here ever carries a value.
 //
 // See docs/agent-credentials-protocol.md and
 // docs/adr/0031-agent-credentials-are-a-portable-protocol-with-ephemeral-sentinels.md.
@@ -413,8 +413,8 @@ func (s RequestStatus) Complete() bool {
 // a process that started before a grant to take it up — a harness's tool
 // shell inherits the harness's launch environment, never a later one. In
 // Discobox each value is the credential's sentinel, a placeholder only this
-// sandbox's egress exchanges, never the credential itself, or, for one a
-// person handed over raw, the path of the file holding it: in its variable
+// sandbox's egress exchanges, never the credential itself, or, for one
+// handed over raw, the path of the file holding it: in its variable
 // for RawFile, in RawFileVar's for RawEnv.
 type EnvironmentResponse struct {
 	Variables map[string]string `json:"variables"`

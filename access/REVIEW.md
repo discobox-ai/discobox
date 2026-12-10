@@ -3,7 +3,7 @@
 - The CLI never carries, prints or asks for a credential's value, and no
   protocol call it makes returns one. A command that would — a `get`, a
   wrapper that injects a value, a request for one raw — is a new protocol
-  decision, not a flag. A raw value a person handed over (ADR 26-10-27-840)
+  decision, not a flag. A raw value handed over (ADR 26-10-27-840, 26-12-09-907)
   is the sandbox agent's to deliver; the CLI only says one is held (`list`, and a
   granted `request`/`wait`, which says how it was handed over) and where its
   file is (`env`), never what it is.

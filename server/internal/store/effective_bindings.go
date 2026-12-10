@@ -120,6 +120,12 @@ func resolveBindings(bindings []model.SecretBinding, parents map[string]model.Se
 			if !ok || !p.Live(now) {
 				continue
 			}
+			// A raw child stands on its parent passing the value on raw
+			// (ADR 26-12-09-907 §3); one whose parent no longer does
+			// delivers nothing, as one whose parent lapsed.
+			if binding.Raw != "" && !p.PassesOnRaw() {
+				continue
+			}
 			parent = &p
 		}
 		effective := EffectiveBinding{Binding: binding, Parent: parent, Level: at}

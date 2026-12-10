@@ -128,7 +128,11 @@ func (s *Service) rebind(ctx context.Context, txStore *store.Store, want *model.
 			if err := txStore.UpdateSecretBinding(ctx, binding, plain); err != nil {
 				return nil, nil, bindingConflict(err)
 			}
-			touched = append(touched, was, *binding)
+			dropped, err := dropRawChildrenTx(ctx, txStore, binding)
+			if err != nil {
+				return nil, nil, err
+			}
+			touched = append(append(touched, was, *binding), dropped...)
 		case binding.ID == locked.ID:
 			// The replaced binding records no event of its own: the
 			// rebound event names it.

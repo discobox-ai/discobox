@@ -116,7 +116,7 @@ components:
             type: object
         CreateSandboxSecretBindingBody:
             additionalProperties: false
-            description: Grant sentinel use to the discobox addressed by the path, within the calling lead's delegation.
+            description: Grant use to the discobox addressed by the path, within the calling lead's delegation; the value itself only when that delegation is also the lead's own raw use of the secret.
             properties:
                 $schema:
                     description: A URL to the JSON Schema for this object.
@@ -132,7 +132,7 @@ components:
                     pattern: ^[A-Za-z_][A-Za-z0-9_]*$
                     type: string
                 raw:
-                    description: "Reserved for a person; sandbox callers cannot hand the discobox the value itself: env in envVar, or file, the path of a file holding it in envVar. Needs use and a secret that allows raw. Absent is a sentinel."
+                    description: "Hand the discobox the value itself: env in envVar, or file, the path of a file holding it in envVar. Needs use, a secret that allows raw, and a delegation the caller holds that is also its own raw use of the secret. Absent is a sentinel."
                     enum:
                         - env
                         - file
@@ -1136,7 +1136,7 @@ components:
                     pattern: ^[A-Za-z_][A-Za-z0-9_]*$
                     type: string
                 raw:
-                    description: "Hand the new discobox the value itself (ADR 26-10-27-840). Only a person may; a discobox creating a discobox gives sentinels alone."
+                    description: "Hand the new discobox the value itself (ADR 26-10-27-840). A discobox creating a discobox may only from a delegation that is also its own raw use of the secret."
                     enum:
                         - env
                         - file
@@ -2676,6 +2676,10 @@ components:
                     type: string
                 envVar:
                     type: string
+                raw:
+                    description: "The grant handed over the value itself: in envVar (env), or the path of a file holding it there (file). Absent is a sentinel."
+                    type: string
+                    enum: [env, file]
                 parentId:
                     type: string
                 actor:
@@ -4968,7 +4972,7 @@ components:
                     description: The credential, once granted
                     type: string
                 raw:
-                    description: "Once the use part is granted, the person approving handed over the value itself rather than a sentinel (ADR 26-10-27-840): in envVar (env), or the path of a file holding it there (file)."
+                    description: "Once the use part is granted, the approver handed over the value itself rather than a sentinel (ADR 26-10-27-840): in envVar (env), or the path of a file holding it there (file)."
                     enum:
                         - env
                         - file
@@ -6459,7 +6463,7 @@ components:
                     enum: [routes, hosts, anywhere]
                     type: string
                 raw:
-                    description: "Use part only: grant the value itself rather than a sentinel (ADR 26-10-27-840): env in the variable the request named, file the path of a file holding it there. A person's choice alone, and only of a secret that allows raw. Absent grants a sentinel."
+                    description: "Use part only: grant the value itself rather than a sentinel (ADR 26-10-27-840): env in the variable the request named, file the path of a file holding it there. The approver's choice, never the request's, and only of a secret that allows raw; a discobox approving grants it only from a delegation that is also its own raw use of the secret. Absent grants a sentinel."
                     enum:
                         - env
                         - file
@@ -6498,7 +6502,7 @@ components:
                     readOnly: true
                     type: string
                 allowRaw:
-                    description: "Let a person bind the value itself, raw, to a discobox (ADR 26-10-27-840 §1). Off by default."
+                    description: "Let the value itself be bound raw to a discobox, by a person or by a lead from its own raw holding (ADR 26-10-27-840 §1). Off by default."
                     type: boolean
                 format:
                     description: 'Template the sentinels for this secret are minted from: literal text with {charset:length} tokens, such as sk-ant-oat01-{base64url:95}. Charsets are digits, hex, HEX, lower, upper, alnum, base62, base32, base64url, and base64. Omitted or empty reads the shape from the value. A format set here is kept when the value is replaced.'
@@ -6679,7 +6683,7 @@ components:
                     readOnly: true
                     type: string
                 allowRaw:
-                    description: "The value itself may be handed to a discobox by a raw binding a person makes (ADR 26-10-27-840 §1); clearing it deletes those bindings"
+                    description: "The value itself may be handed to a discobox by a raw binding, which a person makes or a lead hands on from its own raw holding (ADR 26-10-27-840 §1); clearing it deletes those bindings"
                     type: boolean
                 anonymous:
                     description: Sandbox-managed secret created from an inline value; referenced only by ID
@@ -7321,7 +7325,7 @@ components:
                     readOnly: true
                     type: string
                 allowRaw:
-                    description: "Let a person bind the value itself, raw, to a discobox (ADR 26-10-27-840 §1); false deletes the raw bindings that stand, absent leaves it as it is."
+                    description: "Let the value itself be bound raw to a discobox, by a person or by a lead from its own raw holding (ADR 26-10-27-840 §1); false deletes the raw bindings that stand, absent leaves it as it is."
                     type: boolean
                 format:
                     description: 'Template the sentinels for this secret are minted from: literal text with {charset:length} tokens, such as sk-ant-oat01-{base64url:95}. Charsets are digits, hex, HEX, lower, upper, alnum, base62, base32, base64url, and base64. A format set here is kept when the value is replaced; an empty string clears it and reads the shape from the value again. A running sandbox keeps the sentinel already in its environment.'
@@ -13868,7 +13872,7 @@ paths:
     /projects/{projectId}/sandboxes/{sandboxId}/secret-bindings:
         post:
             operationId: create-sandbox-secret-binding
-            summary: Grant sentinel use of a secret to a led discobox
+            summary: Grant use of a secret to a led discobox
             tags: [Secrets]
             parameters:
                 - in: path

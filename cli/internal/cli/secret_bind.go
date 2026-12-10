@@ -126,7 +126,9 @@ the secret's limit.
 --raw hands over the value itself rather than a sentinel, for a program that
 signs with it or sends it where an exchange cannot reach: env puts it in the
 variable, file puts there the path of a file under /run/discobox/raw-secrets
-holding it. The secret must allow it (secret update --allow-raw). The value is
+holding it. The secret must allow it (secret update --allow-raw), and a
+discobox binding one it leads hands the value on only from its own raw
+holding: a delegation that also hands it the value itself. The value is
 held in memory, never on a disk, and the pool refuses a request carrying it
 off its routes, except on a host the discobox passes through unread, where it
 is not looked for; and a discobox holding a value can send it anywhere, so that
@@ -200,10 +202,13 @@ over its harness config's, and that over the project's.
 				if t.kind != apiclientgen.CreateSecretBindingBodyTargetKindSandbox {
 					return fmt.Errorf("a discobox binds only to a discobox it leads")
 				}
-				if delegate || raw.set {
-					return fmt.Errorf("a discobox grants sentinel use only")
+				if delegate {
+					return fmt.Errorf("a discobox grants use only; delegating is a person's")
 				}
 				grant := &apimodel.CreateSandboxSecretBindingBody{Secret: body.Secret, EnvVar: body.EnvVar, Use: body.Use, Routes: body.Routes, TtlSeconds: body.TtlSeconds}
+				if raw.set {
+					grant.SetRaw(apiclientgen.NewOptCreateSandboxSecretBindingBodyRaw(apiclientgen.CreateSandboxSecretBindingBodyRaw(raw.value)))
+				}
 				res, err := client.CreateSandboxSecretBinding(cmd.Context(), grant, apiclientgen.CreateSandboxSecretBindingParams{ProjectId: projectID, SandboxId: t.ref})
 				if err != nil {
 					return err
@@ -682,6 +687,9 @@ func (a *App) usesSandboxRole() bool {
 func writeGrantReceipt(w io.Writer, r apimodel.SecretGrantReceipt) error {
 	fmt.Fprintf(w, "Granted %s to %s in %s (binding %s)\n", terminalSafe(r.SecretName), terminalSafe(r.SandboxId), terminalSafe(r.EnvVar), terminalSafe(r.BindingId))
 	fmt.Fprintf(w, "Approved by %s at %s; delegation %s\n", terminalSafe(r.Actor), formatTime(r.At), terminalSafe(r.ParentId))
+	if raw, ok := r.Raw.Get(); ok {
+		fmt.Fprintf(w, "Handed over the value itself (%s)\n", raw)
+	}
 	for _, list := range r.RouteLists {
 		fmt.Fprintf(w, "Within: %s\n", routesText(list))
 	}

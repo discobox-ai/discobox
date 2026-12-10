@@ -24651,6 +24651,39 @@ func (s *OptSecretGrantReceipt) UnmarshalJSON(data []byte) error {
 	return s.Decode(d)
 }
 
+// Encode encodes SecretGrantReceiptRaw as json.
+func (o OptSecretGrantReceiptRaw) Encode(e *jx.Encoder) {
+	if !o.Set {
+		return
+	}
+	e.Str(string(o.Value))
+}
+
+// Decode decodes SecretGrantReceiptRaw from json.
+func (o *OptSecretGrantReceiptRaw) Decode(d *jx.Decoder) error {
+	if o == nil {
+		return errors.New("invalid: unable to decode OptSecretGrantReceiptRaw to nil")
+	}
+	o.Set = true
+	if err := o.Value.Decode(d); err != nil {
+		return err
+	}
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s OptSecretGrantReceiptRaw) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *OptSecretGrantReceiptRaw) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
 // Encode encodes SecretOAuth as json.
 func (o OptSecretOAuth) Encode(e *jx.Encoder) {
 	if !o.Set {
@@ -57467,6 +57500,12 @@ func (s *SecretGrantReceipt) encodeFields(e *jx.Encoder) {
 		e.Str(s.EnvVar)
 	}
 	{
+		if s.Raw.Set {
+			e.FieldStart("raw")
+			s.Raw.Encode(e)
+		}
+	}
+	{
 		e.FieldStart("parentId")
 		e.Str(s.ParentId)
 	}
@@ -57498,18 +57537,19 @@ func (s *SecretGrantReceipt) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSecretGrantReceipt = [11]string{
+var jsonFieldsNameOfSecretGrantReceipt = [12]string{
 	0:  "bindingId",
 	1:  "requestId",
 	2:  "secretId",
 	3:  "secretName",
 	4:  "sandboxId",
 	5:  "envVar",
-	6:  "parentId",
-	7:  "actor",
-	8:  "at",
-	9:  "expiresAt",
-	10: "routeLists",
+	6:  "raw",
+	7:  "parentId",
+	8:  "actor",
+	9:  "at",
+	10: "expiresAt",
+	11: "routeLists",
 }
 
 // Decode decodes SecretGrantReceipt from json.
@@ -57591,8 +57631,18 @@ func (s *SecretGrantReceipt) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"envVar\"")
 			}
+		case "raw":
+			if err := func() error {
+				s.Raw.Reset()
+				if err := s.Raw.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"raw\"")
+			}
 		case "parentId":
-			requiredBitSet[0] |= 1 << 6
+			requiredBitSet[0] |= 1 << 7
 			if err := func() error {
 				v, err := d.Str()
 				s.ParentId = string(v)
@@ -57604,7 +57654,7 @@ func (s *SecretGrantReceipt) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"parentId\"")
 			}
 		case "actor":
-			requiredBitSet[0] |= 1 << 7
+			requiredBitSet[1] |= 1 << 0
 			if err := func() error {
 				v, err := d.Str()
 				s.Actor = string(v)
@@ -57616,7 +57666,7 @@ func (s *SecretGrantReceipt) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"actor\"")
 			}
 		case "at":
-			requiredBitSet[1] |= 1 << 0
+			requiredBitSet[1] |= 1 << 1
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.At = v
@@ -57638,7 +57688,7 @@ func (s *SecretGrantReceipt) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"expiresAt\"")
 			}
 		case "routeLists":
-			requiredBitSet[1] |= 1 << 2
+			requiredBitSet[1] |= 1 << 3
 			if err := func() error {
 				s.RouteLists = make([][]SecretRoute, 0)
 				if err := d.Arr(func(d *jx.Decoder) error {
@@ -57673,8 +57723,8 @@ func (s *SecretGrantReceipt) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [2]uint8{
-		0b11111101,
-		0b00000101,
+		0b10111101,
+		0b00001011,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -57716,6 +57766,46 @@ func (s *SecretGrantReceipt) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements stdjson.Unmarshaler.
 func (s *SecretGrantReceipt) UnmarshalJSON(data []byte) error {
+	d := jx.DecodeBytes(data)
+	return s.Decode(d)
+}
+
+// Encode encodes SecretGrantReceiptRaw as json.
+func (s SecretGrantReceiptRaw) Encode(e *jx.Encoder) {
+	e.Str(string(s))
+}
+
+// Decode decodes SecretGrantReceiptRaw from json.
+func (s *SecretGrantReceiptRaw) Decode(d *jx.Decoder) error {
+	if s == nil {
+		return errors.New("invalid: unable to decode SecretGrantReceiptRaw to nil")
+	}
+	v, err := d.StrBytes()
+	if err != nil {
+		return err
+	}
+	// Try to use constant string.
+	switch SecretGrantReceiptRaw(v) {
+	case SecretGrantReceiptRawEnv:
+		*s = SecretGrantReceiptRawEnv
+	case SecretGrantReceiptRawFile:
+		*s = SecretGrantReceiptRawFile
+	default:
+		*s = SecretGrantReceiptRaw(v)
+	}
+
+	return nil
+}
+
+// MarshalJSON implements stdjson.Marshaler.
+func (s SecretGrantReceiptRaw) MarshalJSON() ([]byte, error) {
+	e := jx.Encoder{}
+	s.Encode(&e)
+	return e.Bytes(), nil
+}
+
+// UnmarshalJSON implements stdjson.Unmarshaler.
+func (s *SecretGrantReceiptRaw) UnmarshalJSON(data []byte) error {
 	d := jx.DecodeBytes(data)
 	return s.Decode(d)
 }

@@ -560,11 +560,11 @@ func (out *emitter) requestStatus(status agentcreds.RequestStatus) int {
 			case credential.Purpose == agentcreds.PurposeDelegate:
 			case part.status.Status == agentcreds.StatusDelivering:
 			case credential.Raw == agentcreds.RawFile:
-				fmt.Fprintf(w, "    (a person handed over the value itself: %[1]s holds the path of a file with it, in a new discobox exec or terminal within seconds; a running harness and the commands it runs take it up with eval \"$(%[2]s env)\". Send it only where it is meant to go)\n", credential.EnvVar, Name)
+				fmt.Fprintf(w, "    (the value itself was handed over: %[1]s holds the path of a file with it, in a new discobox exec or terminal within seconds; a running harness and the commands it runs take it up with eval \"$(%[2]s env)\". Send it only where it is meant to go)\n", credential.EnvVar, Name)
 			case credential.Raw == agentcreds.RawEnv && credential.FileVar != "":
-				fmt.Fprintf(w, "    (a person handed over the value itself: it is in %[1]s only in a new discobox exec or terminal, never in a running harness or the commands it runs. In this session, eval \"$(%[3]s env)\" sets %[2]s to the path of a file holding it, within seconds; read it from there. Send it only where it is meant to go)\n", credential.EnvVar, credential.FileVar, Name)
+				fmt.Fprintf(w, "    (the value itself was handed over: it is in %[1]s only in a new discobox exec or terminal, never in a running harness or the commands it runs. In this session, eval \"$(%[3]s env)\" sets %[2]s to the path of a file holding it, within seconds; read it from there. Send it only where it is meant to go)\n", credential.EnvVar, credential.FileVar, Name)
 			case credential.Raw == agentcreds.RawEnv:
-				fmt.Fprintf(w, "    (a person handed over the value itself: it is in %[1]s only in a new discobox exec or terminal, never in a running harness or the commands it runs, and env names no file for it here. To use it in this session, have the person restart the harness, or bind it to you in a file instead: how a value is handed over is theirs to choose, so say so in a new request's justification. Send it only where it is meant to go)\n", credential.EnvVar)
+				fmt.Fprintf(w, "    (the value itself was handed over: it is in %[1]s only in a new discobox exec or terminal, never in a running harness or the commands it runs, and env names no file for it here. To use it in this session, have whoever granted it restart the harness, or bind it to you in a file instead: how a value is handed over is theirs to choose, so say so in a new request's justification. Send it only where it is meant to go)\n", credential.EnvVar)
 			default:
 				fmt.Fprintf(w, "    (in %[1]s in a new discobox exec or terminal; a running harness and the commands it runs take it up with eval \"$(%[2]s env)\")\n", credential.EnvVar, Name)
 			}

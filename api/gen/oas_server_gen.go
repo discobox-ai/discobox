@@ -170,7 +170,7 @@ type Handler interface {
 	CreateSandboxProviderInstance(ctx context.Context, req *CreateSandboxProviderInstanceBody, params CreateSandboxProviderInstanceParams) (CreateSandboxProviderInstanceRes, error)
 	// CreateSandboxSecretBinding implements create-sandbox-secret-binding operation.
 	//
-	// Grant sentinel use of a secret to a led discobox.
+	// Grant use of a secret to a led discobox.
 	//
 	// POST /projects/{projectId}/sandboxes/{sandboxId}/secret-bindings
 	CreateSandboxSecretBinding(ctx context.Context, req *CreateSandboxSecretBindingBody, params CreateSandboxSecretBindingParams) (CreateSandboxSecretBindingRes, error)

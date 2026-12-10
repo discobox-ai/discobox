@@ -4,7 +4,7 @@
 // sentinel in outbound requests and, when the destination host is authorized,
 // substitutes the real value resolved on demand. The real credential never
 // exists inside the sandbox and is never persisted by the proxy. The one
-// exception is a raw binding's value, which a person handed the sandbox, and
+// exception is a raw binding's value, which was handed to the sandbox, and
 // which this package holds in memory to watch the sandbox's requests for
 // (raw.go).
 package secrets

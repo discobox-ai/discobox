@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// A raw secret is a credential whose value a person handed the sandbox itself
+// A raw secret is a credential whose value was handed to the sandbox itself
 // rather than a sentinel its egress exchanges (ADR 26-10-27-840). Its binding
 // says how the sandbox's programs are given it.
 const (

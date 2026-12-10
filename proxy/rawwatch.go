@@ -15,7 +15,7 @@ import (
 	"github.com/discobox-ai/discobox/proxy/internal/secrets"
 )
 
-// A raw secret is a value a person handed the sandbox itself rather than a
+// A raw secret is a value handed to the sandbox itself rather than a
 // sentinel (ADR 26-10-27-840). The proxy holds the value too, and watches
 // every request the sandbox sends for it, as the sandbox sent it: in the URL,
 // in any header, and in the body. A request carrying it off its binding's

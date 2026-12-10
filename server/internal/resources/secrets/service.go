@@ -894,7 +894,7 @@ func (a *approvalWrite) binding(ctx context.Context, txStore *store.Store, secre
 	if err := guardBindingTTL(secret, ttl); err != nil {
 		return nil, err
 	}
-	if err := checkRawBinding(ctx, binding, secret); err != nil {
+	if err := checkRawBinding(binding, secret); err != nil {
 		return nil, err
 	}
 	if a.approverID == "" {
@@ -1178,7 +1178,9 @@ func (s *Service) ResolveSandboxSecret(ctx context.Context, poolID, sandboxID, s
 // the sandbox, and to watch its requests for. It is the second door cleartext
 // leaves by, and the only one with no host: the value goes to the sandbox
 // itself. It answers only for a row and a binding that are raw, of a secret
-// that still allows raw, from a binding that stands, and records the
+// that still allows raw, from a binding that stands — one handed on, only
+// while its parent still passes the value on raw (ADR 26-12-09-907 §3) —
+// and records the
 // binding's delivered event in the same transaction that reads the row and
 // the binding again: one removed or made a sentinel in between is denied, and
 // the pool drops the value.
@@ -1187,7 +1189,7 @@ func (s *Service) ResolveSandboxRawSecret(ctx context.Context, poolID, sandboxID
 	if err != nil {
 		return nil, err
 	}
-	if !r.ok || r.assignment.Raw == "" || r.binding.Raw != r.assignment.Raw || !r.secret.AllowRaw || r.parent != nil {
+	if !r.ok || r.assignment.Raw == "" || r.binding.Raw != r.assignment.Raw || !r.secret.AllowRaw || (r.parent != nil && !r.parent.PassesOnRaw()) {
 		return deniedResolution(), nil
 	}
 	out, err := s.handOut(ctx, r)
