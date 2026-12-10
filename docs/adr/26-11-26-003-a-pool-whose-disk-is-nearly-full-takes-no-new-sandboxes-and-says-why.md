@@ -6,7 +6,9 @@
   on a sandbox's request or on the pool's reported `available*`, stands.
   Amends [26-12-01-798](26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md)
   §4–5: the host failure is reported as the typed `host` health condition,
-  not `conditions.host`)
+  not `conditions.host`. §3's "every condition is `ok` or `unknown`" amended
+  by [26-12-10-928](26-12-10-928-a-git-cache-that-cannot-pack-recovers-its-stale-lock-and-reports-the-pool-impaired.md):
+  an `impaired` condition does not hold schedulable)
 - **Date**: 2026-11-26; amended 2026-12-02, before it merged, by the owner's
   decision on #1098 that a full disk and a host that can't write are two
   conditions with two messages, and the agent derives schedulable from them
