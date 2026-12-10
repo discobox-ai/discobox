@@ -1,6 +1,6 @@
 # 26-12-10-098 — A credential in its URL is held in memory alone, and never placed
 
-- **Status**: Accepted with #PR (narrows
+- **Status**: Accepted with #2342 (narrows
   [26-11-16-619](26-11-16-619-a-pool-on-a-driver-with-no-networks-fences-each-sandbox-at-the-providers-edge-and-starts-systemd-in-the-guest.md)
   §2: its credential "sent in the header the driver names" is sent there, or
   not at all where the token is in the URL; the rest of §2 stands)
