@@ -44,7 +44,10 @@ pool agent runs on this machine itself — read its log with "discobox admin poo
 logs" instead.
 
 One console container is kept per pool host and reattached, so a capture or a
-trace started in it survives a detach. The shell exits when you type exit, and
+trace started in it survives a detach. In a terminal that resumes programs (OSC
+7577), the shell's console tells it the command that reattaches it, so
+restarting that terminal brings the console back; detaching takes it back. A
+one-off command tells it nothing, since running it again would be another run. The shell exits when you type exit, and
 the next console starts a fresh one.
 
 The command follows POOL; an optional -- separates them explicitly.
@@ -93,7 +96,16 @@ Without POOL the project's default pool is used.`,
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "Opening an admin console on pool %s's host (%s to detach)\n", poolID, a.detachHint())
 			fmt.Fprintln(cmd.ErrOrStderr(), "If the screen stays blank, press Enter to redraw the prompt.")
-			return a.attachPoolConsole(cmd.Context(), projectID, poolID, nil, true, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+			// The shell is kept and reattached, so it can be resumed; a
+			// one-off command cannot, since running it again is another run.
+			resume := a.programResume(cmd.OutOrStdout())
+			resume.report(a.resumeArgv(cmd, projectID, append(commandWords(cmd), poolID)...))
+			err = a.attachPoolConsole(cmd.Context(), projectID, poolID, nil, true, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+			if errors.Is(err, errTerminalDetached) {
+				resume.clear()
+				return nil
+			}
+			return err
 		},
 	}
 	command.Flags().SetInterspersed(false)
@@ -146,9 +158,6 @@ func (a *App) attachPoolConsole(ctx context.Context, projectID, poolID string, a
 		return err
 	}
 	err = session.Run(ctx)
-	if errors.Is(err, errTerminalDetached) {
-		return nil
-	}
 	if errors.Is(err, client.ErrInterrupted) {
 		return interruptedExit()
 	}

@@ -2090,6 +2090,9 @@ streaming a terminal of its own.
 - It stays one command's own until its box menu's **all discoboxes** is
   chosen (`showAllBoxes`), which clears `attach` and makes it the console:
   from there leaving the workspace no longer leaves the window.
+  It then tells its terminal to reopen the console rather than that box, over
+  OSC 7577 (`WithConsoleResume`; the report is the CLI's, `cli/DESIGN.md`
+  "How a Session Comes Back").
 - The composer is unreachable in such a window, so the console's draft is
   neither restored into it nor written over (`restoreDraft`, `draftToSave`).
 

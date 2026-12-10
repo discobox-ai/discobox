@@ -55,7 +55,17 @@ sent to this command are passed on to the program in front on the primary
 terminal, as a local terminal would deliver them: they end that program, not
 the attach, which stays on the terminal's shell until it detaches or its input
 ends. Without a terminal to
-draw a window on, attach is raw whether or not the flag was given.`,
+draw a window on, attach is raw whether or not the flag was given.
+
+In a terminal that resumes programs (OSC 7577), attach tells it the command
+that brings this attach back: the same discobox by its full ID, asked of the
+same primary server by its address and project, window or --raw as now.
+Restarting that terminal then reattaches. Detaching or leaving the window
+takes it back. The command never carries a credential: a resumed attach
+authenticates from its environment as any command does, so an attach given
+--token tells the terminal nothing. A program in the discobox cannot report
+for this terminal through a raw attach: the terminal signs what it takes with
+a token the discobox never sees.`,
 		Example: `  discobox attach
   discobox attach sbx_01hq
   discobox attach --raw sbx_01hq`,
@@ -99,10 +109,11 @@ draw a window on, attach is raw whether or not the flag was given.`,
 				// discobox of its own to push into; see pushable.
 				hostID, _ := hostid.Get()
 				box := toTUISandbox(*sandbox, hostID)
-				return a.runConsole(cmd, "", tui.WithAttach(box))
+				return a.runConsole(cmd, "", a.resumeArgv(cmd, projectID, "attach", sandboxID), tui.WithAttach(box))
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "Attaching to the discobox's primary terminal (%s to detach)\n", a.detachHint())
-			return a.attachSandboxTerminal(cmd.Context(), projectID, sandboxID, primaryExecID, execAttachOptions{detachAtInputEnd: true}, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+			resume := a.resumeArgv(cmd, projectID, "attach", "--raw", sandboxID)
+			return a.attachSandboxTerminal(cmd.Context(), projectID, sandboxID, primaryExecID, execAttachOptions{detachAtInputEnd: true, resume: resume}, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
 	}
 	cmd.Flags().BoolVar(&raw, "raw", false, "Attach this terminal straight to the discobox's primary terminal instead of opening the window on the discobox")

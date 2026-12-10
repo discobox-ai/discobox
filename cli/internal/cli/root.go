@@ -100,6 +100,9 @@ type App struct {
 	// madeFrom is the primary's App this one was made from by forServer, nil
 	// for the primary's own.
 	madeFrom *App
+	// resumeToken is the OSC 7577 token the terminal this process runs in
+	// gave it, empty for none (Execute, programresume.go).
+	resumeToken string
 
 	// autoLaunchOnce guards the one autolaunch attempt this invocation gets.
 	// See ensureLocalServerOnce.

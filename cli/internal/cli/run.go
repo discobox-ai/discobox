@@ -544,7 +544,7 @@ func (a *App) createRunSandbox(cmd *cobra.Command, opts *runCommandOptions, args
 	// returns, and printing is stdout, which the window would be
 	// sitting on.
 	if window {
-		return a.runConsole(cmd, "", tui.WithRun(a.runWindowRequest(opts, prompt), askSource))
+		return a.runConsole(cmd, "", nil, tui.WithRun(a.runWindowRequest(opts, prompt), askSource))
 	}
 	projectID, err := a.projectIDValue()
 	if err != nil {

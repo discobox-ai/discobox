@@ -1738,6 +1738,49 @@ from it can never disagree.
 The sort happens before the output-mode branch, so `-o json` is ordered the same
 as the table: the order is the CLI's answer, not a table-rendering detail.
 
+## How a Session Comes Back
+
+A command that holds a session open tells the terminal it runs in how to
+bring it back, over OSC 7577, the Program Resume Protocol
+(`pkg/programresume`, `internal/cli/programresume.go`). Like OSC 7501, which
+the window speaks for its box (`internal/tui/DESIGN.md`), it goes from the
+program to the terminal it runs in, but it speaks for the CLI itself. A
+terminal that honors it runs the command again when it restarts.
+
+- **What reports.** `attach` (the window, or `--raw`), `admin terminal
+  attach` and `admin terminal create --attach` (as an attach of the terminal
+  made), `console`, and `admin pool console`'s shell. Not `exec`, a pool
+  console's one-off command, `run` or `configure`: running them again is
+  another run, not this one resumed. A window opened on one box that becomes
+  the console (`tui.WithConsoleResume`) reports the console's from then on.
+- **What it says.** The argv names everything, since the protocol carries no
+  environment: the box and terminal by full ID, the primary by address
+  (`--server`) and its project (`--project`, unless the default). A box on a
+  registered server is found as `ls` finds it, by asking every server for the
+  full ID: `--server <registered>` would make that server the resume's
+  primary and send it the primary's `DISCOBOX_TOKEN` (`resumeArgv`). The
+  console's names the server, project and leader only when they were chosen,
+  by flag or environment.
+- **No credential.** The resume authenticates from the terminal's
+  environment, never from the argv: `--token` and `DISCOBOX_TOKEN` stay out.
+  So a command whose token came from `--token` reports nothing, since the
+  environment's token was not given for that server. A token set inline for
+  one command (`DISCOBOX_TOKEN=… discobox attach`) cannot be told from an
+  exported one, and is the same risk the user's own shell carries. A primary
+  address with userinfo, or a query other than an iroh address's `addr`
+  hints, gets no report.
+- **When.** Only to a terminal that set `OSC7577_TOKEN`, and only when stdout
+  is a terminal. `Execute` takes the token onto the App and out of the
+  environment before anything runs, so nothing the CLI starts inherits it.
+- **Clearing.** The detach chord and leaving the window (a quit, a detach,
+  the box archived or deleted from it, an attach that failed) clear it. Input
+  ending, SIGTERM, SIGHUP and a killed window do not: that is the terminal
+  closing, and the record is what it resumes. Nothing else needs a clear: a
+  terminal drops the record itself when its owner exits while it goes on.
+- **A raw attach relays the box's bytes.** A program in the box cannot
+  report for the outer terminal through it: it never sees that terminal's
+  token, and a report without its mac is ignored.
+
 ## What a Discobox's Agent Reports
 
 `discobox ls`'s AGENT column, and the console row's agent glyph, are what the

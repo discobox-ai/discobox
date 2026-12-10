@@ -1072,7 +1072,8 @@ const allBoxesKey = "l"
 //
 // The console's draft was kept out of the composer while the window was one
 // command's own (restoreDraft); it is put back now, or the first save would
-// write the empty composer over it.
+// write the empty composer over it. And the terminal is told to reopen the
+// console from now on (WithConsoleResume).
 func (m *Model) showAllBoxes() tea.Cmd {
 	m.attach, m.oneRun = nil, false
 	m.treeHidden, m.treeExpanded = false, false
@@ -1080,7 +1081,13 @@ func (m *Model) showAllBoxes() tea.Cmd {
 		m.layout()
 	}
 	m.focusTree()
-	return tea.Batch(m.refresh(), m.restoreDraft(m.draft))
+	var resume tea.Cmd
+	if m.consoleResume != nil {
+		if seq := m.consoleResume(); seq != "" {
+			resume = tea.Raw(seq)
+		}
+	}
+	return tea.Batch(m.refresh(), m.restoreDraft(m.draft), resume)
 }
 
 // boxMenuChoiceMsg is one of the workspace's own entries chosen from the box

@@ -20,14 +20,15 @@ import (
 
 // rawAttach is `discobox attach --raw` to a running discobox's primary
 // terminal, with no terminal of its own: stdin is a pipe the test holds open,
-// as `< <(sleep N)` does.
+// as `< <(sleep N)` does. Its output goes to stdout, telling a terminal that
+// resumes programs resume (nil for nothing) when that terminal gave it token.
 type rawAttach struct {
 	stdin     *os.File
 	done      chan error
 	forwarded chan string
 }
 
-func startRawAttach(t *testing.T) *rawAttach {
+func startRawAttach(t *testing.T, stdout io.Writer, resume []string, token string) *rawAttach {
 	t.Helper()
 	const sandboxID = "sbx_9qk5n25t2hh2rv00"
 	execPath := "/api/projects/project-1/sandboxes/" + sandboxID + "/execs/primary"
@@ -75,11 +76,11 @@ func startRawAttach(t *testing.T) *rawAttach {
 	}
 	t.Cleanup(func() { _ = stdinR.Close(); _ = stdinW.Close() })
 	a.stdin = stdinW
-	app := &App{serverURL: server.URL, autoStart: autoStartServerFalse}
+	app := &App{serverURL: server.URL, autoStart: autoStartServerFalse, resumeToken: token}
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	go func() {
-		a.done <- app.attachSandboxTerminal(ctx, "project-1", sandboxID, primaryExecID, execAttachOptions{detachAtInputEnd: true}, stdinR, io.Discard, io.Discard)
+		a.done <- app.attachSandboxTerminal(ctx, "project-1", sandboxID, primaryExecID, execAttachOptions{detachAtInputEnd: true, resume: resume}, stdinR, stdout, io.Discard)
 	}()
 	select {
 	case <-started:
@@ -113,7 +114,7 @@ func TestRawAttachForwardsSIGTERMToTheDiscobox(t *testing.T) {
 	signal.Notify(guard, syscall.SIGTERM)
 	defer signal.Stop(guard)
 
-	a := startRawAttach(t)
+	a := startRawAttach(t, io.Discard, nil, "")
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	deadline := time.After(3 * time.Second)
@@ -145,7 +146,7 @@ wait:
 // A raw attach with no terminal has nothing more to send once its stdin is
 // closed, and ends, sending the discobox nothing.
 func TestRawAttachEndsWhenStdinCloses(t *testing.T) {
-	a := startRawAttach(t)
+	a := startRawAttach(t, io.Discard, nil, "")
 	_ = a.stdin.Close()
 	if err := a.ended(t, "stdin closed"); err != nil {
 		t.Fatalf("attach = %v, want a detach", err)

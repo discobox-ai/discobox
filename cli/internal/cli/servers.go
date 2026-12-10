@@ -455,6 +455,7 @@ func (a *App) forServer(address string) *App {
 		autoStart:     autoStartServerFalse,
 		errOut:        a.errOut,
 		leaderKey:     a.leaderKey,
+		resumeToken:   a.resumeToken,
 
 		sandboxConfigPath: a.sandboxConfigPath,
 	}

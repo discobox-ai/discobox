@@ -387,6 +387,13 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   `DISCOBOX_SERVER` naming another server it sends the primary's bearer token
   there. The ProxyCommand had this right; the host script's environment, which
   started handing `DISCOBOX_SERVER` (ADR 26-11-03-982), first did not.
+- **A command line the CLI writes for later runs with another environment's
+  token, so it names only the primary with `--server`.** A resume command
+  (OSC 7577, `resumeArgv`) runs with whatever `DISCOBOX_TOKEN` the terminal's
+  environment has. `--server <registered>` makes that server the primary and
+  sends it that token; a box there is named by its full ID, which is asked of
+  every server. A command whose token came from `--token` writes none: the
+  environment's token was not given for its server.
 - **What the CLI reads back goes to a script, never to an editor.**
   `DISCOBOX_SERVER` and `DISCOBOX_PROJECT` are `--server` and `--project` to
   every `discobox` run with them, and a `.yaml` host tool is usually an editor

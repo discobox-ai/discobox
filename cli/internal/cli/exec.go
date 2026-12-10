@@ -50,7 +50,12 @@ so piping and redirecting behave like a local command. Signals are forwarded to
 the remote process, and exec exits with its exit code: 127 for a command the
 discobox does not have and 126 for one it cannot execute, as a shell's. If an interrupt stops
 getting through — the discobox or the server has gone quiet — Ctrl-C again says
-so, and one more quits exec and leaves the command where it is.`,
+so, and one more quits exec and leaves the command where it is.
+
+A terminal that resumes programs (OSC 7577) is told nothing: exec starts a new
+command or shell each time, so running it again would be another run rather
+than this one resumed. "discobox attach" and "discobox admin terminal attach"
+are the sessions that come back.`,
 		Example: `  discobox exec
   discobox exec mybox
   discobox exec mybox -- go test ./...

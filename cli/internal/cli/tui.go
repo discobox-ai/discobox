@@ -16,6 +16,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/agentsummary"
 	"github.com/discobox-ai/discobox/pkg/requestprogress"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/cobra"
 
 	apiclientgen "github.com/discobox-ai/discobox/api/gen"
@@ -77,6 +78,11 @@ bundle's defaults. A discobox whose harness changed its settings or signed in
 shows a green band; saving that change shares it with every discobox on the
 harness.
 
+In a terminal that resumes programs (OSC 7577), the console tells it the
+command that opens it again, with the server, project and leader chosen for
+this one and never a credential, so restarting that terminal brings the console back.
+Quitting takes it back.
+
 The window takes the whole terminal while it is up, and puts back what was on
 screen when it exits. Press F1 for the keys, and Ctrl-C to quit once no
 discobox terminal is up.`,
@@ -86,7 +92,7 @@ discobox terminal is up.`,
   DISCOBOX_LEADER=b discobox console`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return a.runConsole(cmd, leaderFlag)
+			return a.runConsole(cmd, leaderFlag, a.consoleResumeArgv(cmd, leaderFlag))
 		},
 	}
 	cmd.Flags().StringVarP(&leaderFlag, "leader", "l", "",
@@ -103,12 +109,19 @@ discobox terminal is up.`,
 // leaderFlag is --leader, empty when it was not given: the environment's leader
 // is already resolved on the App, and only an explicit flag displaces it.
 //
+// resume is the command that opens this window again, told to a terminal
+// that resumes programs (OSC 7577, programresume.go), or nil for a window
+// that is not resumed: `run`'s, which would make another discobox, and
+// `configure`'s. A window opened on one box that becomes the whole console
+// tells the terminal the console's instead. Leaving the window takes it back;
+// a window ended by a signal, or by its terminal going away, leaves it.
+//
 // The window needs a terminal on stdin and stdout. Without one (a script, CI,
 // `ssh host discobox console`) it refuses plainly, before asking the server
 // anything, rather than leaving Bubble Tea to try /dev/tty and fail with its
 // own error. `run` and `attach` check this themselves and fall back to their
 // byte stream, so only `console` and `configure` ever reach this refusal.
-func (a *App) runConsole(cmd *cobra.Command, leaderFlag string, options ...tui.Option) error {
+func (a *App) runConsole(cmd *cobra.Command, leaderFlag string, resumeArgv []string, options ...tui.Option) error {
 	if !canOpenWindow(cmd) {
 		return fmt.Errorf("%s needs a terminal on stdin and stdout", cmd.CommandPath())
 	}
@@ -135,7 +148,12 @@ func (a *App) runConsole(cmd *cobra.Command, leaderFlag string, options ...tui.O
 	// What the command line named, which a folder with no saved filters opens
 	// narrowed to (tui.Session.ServerChosen).
 	ds.serverChosen = cmd.Flags().Changed("server")
-	options = append([]tui.Option{tui.WithLeader(leaderKey)}, options...)
+	resume := a.programResume(cmd.OutOrStdout())
+	consoleArgv := a.consoleResumeArgv(cmd, leaderFlag)
+	options = append([]tui.Option{
+		tui.WithLeader(leaderKey),
+		tui.WithConsoleResume(func() string { return resume.sequence(consoleArgv) }),
+	}, options...)
 
 	// Read the once-per-project harness explainer state before the first listing.
 	project, err := a.getProject(cmd.Context(), client, projectID)
@@ -155,7 +173,13 @@ func (a *App) runConsole(cmd *cobra.Command, leaderFlag string, options ...tui.O
 	// saves the terminal's state as it finds it, and a crash before this
 	// point leaves nothing to put back.
 	guard := startConsoleGuard()
+	terminated, stopWatching := watchTerminate()
+	resume.report(resumeArgv)
 	made, err := tui.Run(cmd.Context(), ds, options...)
+	stopWatching()
+	if !terminated() && !errors.Is(err, tea.ErrProgramKilled) && !errors.Is(err, tea.ErrInterrupted) {
+		resume.clear()
+	}
 	guard.Release()
 	if made != nil {
 		reportRunSandbox(cmd.ErrOrStderr(), made.ID, made.Name)

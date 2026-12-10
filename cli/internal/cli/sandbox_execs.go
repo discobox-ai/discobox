@@ -693,6 +693,10 @@ type execAttachOptions struct {
 	// since its stdin may already have given it the prompt and what is left
 	// to do is watch the harness work on it.
 	detachAtInputEnd bool
+	// resume is the command that attaches this terminal again, told to a
+	// terminal that resumes programs (OSC 7577; see programresume.go), or
+	// nil to tell it nothing.
+	resume []string
 	// event receives transport lifecycle changes.
 	event func(resume.Event)
 	// timing receives transport heartbeat and positioned-action RTT samples from
