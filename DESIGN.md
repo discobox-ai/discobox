@@ -378,9 +378,12 @@ its link and before any digest of it is taken. Only `release.yml`'s
 token for that identity, and the environment allows only `v*` tags, so the
 identity is reached only by someone pushing a release tag. `release:verify`
 checks each signature with osslsigncode against the committed code-signing
-root. A release with no `WINDOWS_SIGNING_*` configuration ships those files
+root. A release with no `AZURE_*` signing configuration ships those files
 unsigned with a warning
 ([ADR 26-11-24-185](docs/adr/26-11-24-185-every-published-windows-executable-is-authenticode-signed-with-azure-trusted-signing-as-it-is-built.md)).
+The signer's subject is checked only once `AZURE_SIGNING_SUBJECT` names it;
+until then each signed file's CN is printed in a warning
+([ADR 26-12-10-417](docs/adr/26-12-10-417-the-expected-windows-signer-subject-is-optional-and-warns-until-it-is-set.md)).
 A main build starts itself whenever CI goes green on `main`, so it never
 signs: its job has no environment and no `id-token`, the Taskfile skips
 signing for a main version whatever the configuration, and `release:verify`

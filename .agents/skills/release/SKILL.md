@@ -360,13 +360,18 @@ and codesigning are native-only), `images` (multi-arch, pushed to ghcr), then
 `binaries-linux` runs in the `windows-signing` environment and signs every
 Windows executable with Azure Trusted Signing before its digest is taken
 (`sign:windows`), and `release:verify` checks each signature. Without the
-`WINDOWS_SIGNING_*` repository variables it ships them unsigned, and the run
+`AZURE_*` signing repository variables (`AZURE_CLIENT_ID`, `AZURE_TENANT_ID`,
+`AZURE_SUBSCRIPTION_ID`, `AZURE_SIGNING_ENDPOINT`, `AZURE_SIGNING_ACCOUNT`,
+`AZURE_SIGNING_PROFILE`) it ships them unsigned, and the run
 carries an "Unsigned Windows executable" warning for each one. That is expected
 until the owner's Trusted Signing account is set up. Once it is, the warning on
 a release means the configuration has gone missing: tell the owner, because
 Windows 11 with Smart App Control on will refuse that release. A failed
 `sign:windows` or a `release:verify` "signed by …, not CN=…" is a broken
-release, not a flake.
+release, not a flake. While `AZURE_SIGNING_SUBJECT` is unset, a signed
+release carries an "Unchecked Windows signer" warning naming the subject it
+was signed by and the value to set: give the owner that value, as printed, to
+set as `AZURE_SIGNING_SUBJECT`, after which `release:verify` checks it.
 
 Only a tag's release signs. A main build (`main-build.yml`) never does: its
 `binaries-linux` has no environment and no `id-token`, and its run carries an
