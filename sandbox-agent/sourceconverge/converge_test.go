@@ -1132,6 +1132,28 @@ func TestPublishedResetDiscardsTrackedChangesOnlyOnce(t *testing.T) {
 	if err := os.Remove(lock); err != nil {
 		t.Fatal(err)
 	}
+	if runtime.GOOS != "windows" {
+		// The wrapper takes the lock after the agent has saved the fence,
+		// then runs real Git so the test exercises its lock diagnostic.
+		git, err := exec.LookPath("git")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tools := t.TempDir()
+		wrapper := "#!/bin/sh\nif [ \"$1\" = reset ] && [ \"$2\" = --hard ]; then : > .git/index.lock; fi\nexec " + ("'" + strings.ReplaceAll(git, "'", "'\"'\"'") + "'") + " \"$@\"\n"
+		if err := os.WriteFile(filepath.Join(tools, "git"), []byte(wrapper), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		path := os.Getenv("PATH")
+		t.Setenv("PATH", tools+string(os.PathListSeparator)+path)
+		if state := h.pass(t, doc, "primary"); state.State != StateFailed {
+			t.Fatalf("reset rejected by Git: %+v", state)
+		}
+		t.Setenv("PATH", path)
+		if err := os.Remove(lock); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if state := h.pass(t, doc, "primary"); state.State != StateMaterialized || state.Commit != second {
 		t.Fatalf("reset: %+v", state)
 	}

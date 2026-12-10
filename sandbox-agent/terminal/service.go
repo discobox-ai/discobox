@@ -143,6 +143,7 @@ type Service struct {
 	skillsMu              sync.Mutex
 	managedSkills         *sandboxconfig.ManagedSkills
 	appliedManagedSkills  atomic.Int64
+	installedSkillNames   atomic.Pointer[[]string]
 	managedSkillsStateDir string
 	managedSkillsOwner    string
 	loadBootSkills        func(context.Context) error

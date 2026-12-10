@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/sandbox-agent/config"
@@ -581,5 +582,32 @@ func TestManagedSkillsRemovalRestoresShadowedEntries(t *testing.T) {
 		if got := s.ManagedSkillsRevision(); got != tc.desired.Revision {
 			t.Fatalf("applied revision = %d, want %d", got, tc.desired.Revision)
 		}
+	}
+}
+
+func TestInstalledSkillNamesDoesNotWaitForPublication(t *testing.T) {
+	home := t.TempDir()
+	s := newSkillsTestService(t, t.TempDir(), home, nil)
+	dir := filepath.Join(home, skillDirectories[0], "example")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, sandboxconfig.SkillFileName), []byte("example"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(s.InstalledSkillNames(), ","); got != "example" {
+		t.Fatalf("initial installed names = %q", got)
+	}
+	s.skillsMu.Lock()
+	defer s.skillsMu.Unlock()
+	names := make(chan []string, 1)
+	go func() { names <- s.InstalledSkillNames() }()
+	select {
+	case got := <-names:
+		if strings.Join(got, ",") != "example" {
+			t.Fatalf("cached installed names = %v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("installed names waited for the skills lock")
 	}
 }
