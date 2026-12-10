@@ -164,19 +164,13 @@ func (s *screenBuffer) dropLive(gone func(group int) bool) {
 	})
 }
 
-// programStatusNow is the record that stands for the terminal, with the live
-// records of a process group no longer in the foreground dropped first: a
-// harness is a shell's typed-in job (ADR 0027), so the exec outliving it is
-// the normal case, and its leaving the foreground — exiting, suspended,
-// killed — is what ends what it said it was doing.
+// programStatusNow is the record that stands for the terminal
+// (programstatus.Set.EffectiveIn its foreground group).
 func (s *screenBuffer) programStatusNow() (programstatus.Status, bool) {
 	if s.status.Len() == 0 {
 		return programstatus.Status{}, false
 	}
-	if fg := s.foregroundGroup(); fg > 0 {
-		s.dropLive(func(group int) bool { return group > 0 && group != fg })
-	}
-	return s.status.Effective()
+	return s.status.EffectiveIn(s.foregroundGroup())
 }
 
 func (s *screenBuffer) write(p []byte) {

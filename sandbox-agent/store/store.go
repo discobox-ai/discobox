@@ -279,9 +279,15 @@ func (s *Store) ObserveExec(ctx context.Context, current execs.Exec) error {
 		return nil
 	}
 	now := time.Now().UTC()
+	runtime := current.Runtime
+	if runtime == "" {
+		runtime = execs.RuntimeShim
+	}
 	next := ExecState{
 		ExecID:     current.ID,
 		Unit:       current.Unit,
+		Runtime:    string(runtime),
+		BlockID:    current.BlockID,
 		Status:     string(current.Status),
 		PID:        current.PID,
 		ExitCode:   current.ExitCode,
@@ -400,6 +406,8 @@ func (s *Store) LoadExecRecords(ctx context.Context) ([]execs.Exec, error) {
 		_ = json.Unmarshal(record.Metadata, &exec.Metadata)
 		if state, ok := byID[record.ExecID]; ok {
 			exec.Unit = state.Unit
+			exec.Runtime = execs.Runtime(state.Runtime)
+			exec.BlockID = state.BlockID
 			exec.Status = execs.Status(state.Status)
 			exec.PID = state.PID
 			exec.ExitCode = state.ExitCode

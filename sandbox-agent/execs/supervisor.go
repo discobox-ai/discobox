@@ -390,6 +390,12 @@ func (s *Supervisor) List(context.Context) ([]UnitStatus, error) {
 	return out, nil
 }
 
+// Adopt is refused: a box without systemd has no rex runs (ADR 26-12-08-817
+// §8), and the Supervisor's units are its own shims.
+func (s *Supervisor) Adopt(context.Context, AdoptRequest) error {
+	return fmt.Errorf("adopt into an exec unit: %w", errors.ErrUnsupported)
+}
+
 // Watch delivers the name of every unit whose shim ended, until ctx does.
 // Every unit already on disk is waited on from here, so a watcher started by
 // an agent that restarted hears about shims the agent before it started. It

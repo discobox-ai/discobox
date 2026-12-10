@@ -115,8 +115,10 @@ type ServiceConfig struct {
 	// waiting for has been there for the whole life of the record.
 	AwaitSources func(context.Context) error
 	// AwaitProvision blocks until what a terminal needs is provisioned —
-	// core, what the harness requires, and every feature's wiring (ADR
-	// 26-10-16-423 §5) — and is why it failed when it did. Unlike
+	// core, what the harness requires, every feature's wiring (ADR
+	// 26-10-16-423 §5), and the rex feature when the box asked for it, so
+	// placement reads its state without waiting (ADR 26-12-08-817) — and
+	// is why it failed when it did. Unlike
 	// AwaitSources it gates every launch, a revive's too: a box provisions
 	// on every boot.
 	AwaitProvision func(context.Context) error
@@ -372,6 +374,7 @@ func (s *Service) Create(ctx context.Context, req CreateRequest) (execs.Exec, er
 		Rows:     req.Rows,
 		Cols:     req.Cols,
 		Metadata: metadata,
+		Terminal: true,
 	}
 	// Every terminal runs as the resolved login shell so its command is the
 	// shell's own foreground job rather than the exec's session leader: a
@@ -565,6 +568,7 @@ func (s *Service) revive(ctx context.Context, id string) (execs.Exec, error) {
 		Env: env,
 		// No user, as for a launch: the default is s.defaultUser.
 		StartupCommand: startup,
+		Terminal:       true,
 	})
 	if err != nil {
 		giveBack()

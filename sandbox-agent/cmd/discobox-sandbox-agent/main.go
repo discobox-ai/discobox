@@ -39,6 +39,7 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/primaryrun"
 	"github.com/discobox-ai/discobox/sandbox-agent/provision"
 	"github.com/discobox-ai/discobox/sandbox-agent/proxyenv"
+	"github.com/discobox-ai/discobox/sandbox-agent/rexexec"
 	"github.com/discobox-ai/discobox/sandbox-agent/server"
 	"github.com/discobox-ai/discobox/sandbox-agent/sourceconverge"
 	"github.com/discobox-ai/discobox/sandbox-agent/sourcesready"
@@ -92,6 +93,12 @@ func run(name string, args []string) int {
 	}
 	if len(args) > 0 && args[0] == "exec-shim" {
 		return runExecShim(args[1:])
+	}
+	// A rex block's program for one exec run (ADR 26-12-08-817 §4).
+	if len(args) == 3 && args[0] == rexexec.LauncherCommand {
+		return execs.RunRexLauncher(args[1], args[2], func(ctx context.Context, path string) (execs.RexLauncherStore, error) {
+			return agentstore.Open(ctx, path)
+		})
 	}
 	// One files API operation, as the user the agent started it as (ADR
 	// 26-10-22-499 §2).

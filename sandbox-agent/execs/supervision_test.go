@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -267,6 +268,55 @@ func testUnitManagerContract(t *testing.T, newUnits func(t *testing.T, runtimeDi
 			if took := time.Since(began); took >= shimStopGrace/2 {
 				t.Fatalf("try %d: stopping a terminal as its shell started took %s; it has to be hung up, not waited out", try, took)
 			}
+		}
+	})
+
+	// A process started outside the manager — a rex run's launcher — is
+	// adopted into a unit the manager then stops like its own, everything in
+	// it included. A manager with no rex runs says so.
+	t.Run("Adopt", func(t *testing.T) {
+		units := newUnits(t, contractRuntimeDir(t))
+		// It ignores the polite signals, so its stop takes the scope's whole
+		// grace and two stops meet on one job.
+		//nolint:gosec // G204: a fixed script this test wrote.
+		cmd := osexec.CommandContext(t.Context(), "/bin/sh", "-c", "trap '' TERM HUP; sleep 600 & wait")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		waited := make(chan struct{})
+		go func() {
+			_ = cmd.Wait()
+			close(waited)
+		}()
+		unit := "discobox-exec-ex_adopt" + strconv.Itoa(os.Getpid())
+		err := units.Adopt(t.Context(), AdoptRequest{ID: "ex_adopt", Unit: unit, PID: cmd.Process.Pid})
+		if errors.Is(err, errors.ErrUnsupported) {
+			t.Skip("this unit manager has no rex runs")
+		}
+		if err != nil {
+			t.Fatalf("adopt: %v", err)
+		}
+		status, err := units.Status(t.Context(), unit+scopeType)
+		if err != nil || !status.Loaded || !status.Active {
+			t.Fatalf("adopted unit: %+v, %v", status, err)
+		}
+		// A run's end and a caller's stop meet on one scope: systemd merges
+		// them into one job, and both stops return when it ends.
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		stopped := make(chan error, 2)
+		for range 2 {
+			go func() { stopped <- units.Stop(ctx, unit+scopeType) }()
+		}
+		for range 2 {
+			if err := <-stopped; err != nil {
+				t.Fatalf("stop: %v", err)
+			}
+		}
+		select {
+		case <-waited:
+		case <-time.After(15 * time.Second):
+			t.Fatal("the adopted process outlived its unit's stop")
 		}
 	})
 

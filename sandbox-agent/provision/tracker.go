@@ -98,6 +98,27 @@ func (t *Tracker) Status() provisionspec.Status {
 	return t.statusLocked()
 }
 
+// Feature is where one feature stands. Without a plan, none made yet or
+// none that could be made (a failed run that never got one), whether the box
+// has the feature is not known, and it reads as pending rather than absent:
+// what decides on a feature at boot (the agent's rex runtime) waits for a
+// plan instead of taking the feature to be missing. ok is false only once a
+// plan is known and does not name the feature, which, unlike AwaitFeatures
+// (where a feature the box does not report is its image's), means the box
+// does not have it: this is for a feature a box asks for, not one an image
+// carries.
+func (t *Tracker) Feature(name string) (provisionspec.FeatureStatus, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if feature, ok := t.status.Features[name]; ok {
+		return feature, true
+	}
+	if len(t.status.Features) == 0 {
+		return provisionspec.FeatureStatus{State: provisionspec.StatePending}, true
+	}
+	return provisionspec.FeatureStatus{}, false
+}
+
 func (t *Tracker) statusLocked() provisionspec.Status {
 	status := t.status
 	status.Features = maps.Clone(t.status.Features)

@@ -33,15 +33,26 @@ type Options struct {
 	// and stderr are merged by the kernel onto the PTY, so Stderr is nil.
 	TTY     bool
 	Winsize *pty.Winsize
+	// Terminal starts the process on a terminal the caller already holds,
+	// as its controlling terminal and the foreground of a session of its
+	// own, instead of on pipes or a new PTY. The caller keeps the terminal:
+	// it is neither read nor closed here, and its output is the terminal's
+	// owner's to read. A rex launcher starts its program on the terminal rex
+	// gave the launcher (ADR 26-12-08-817 §4); the launcher must have given
+	// that terminal up as its own controlling terminal first.
+	Terminal *os.File
 }
 
 // Process is a started process and the descriptors the parent holds for it.
 type Process struct {
-	cmd    *exec.Cmd
-	tty    *os.File
-	stdin  io.WriteCloser
-	stdout *os.File
-	stderr *os.File
+	cmd *exec.Cmd
+	tty *os.File
+	// borrowed marks a tty the caller holds (Options.Terminal): Hangup and
+	// Close leave it open.
+	borrowed bool
+	stdin    io.WriteCloser
+	stdout   *os.File
+	stderr   *os.File
 
 	// handleMu guards handle, which Signal uses while Close may release it.
 	handleMu sync.Mutex
@@ -64,7 +75,10 @@ func Start(opts Options) (*Process, error) {
 	cmd.SysProcAttr = opts.SysProcAttr
 
 	start := startPipes
-	if opts.TTY {
+	switch {
+	case opts.Terminal != nil:
+		start = func(cmd *exec.Cmd) (*Process, error) { return startOnTerminal(cmd, opts.Terminal) }
+	case opts.TTY:
 		start = func(cmd *exec.Cmd) (*Process, error) { return startTTY(cmd, opts.Winsize) }
 	}
 	proc, err := start(cmd)
@@ -192,7 +206,7 @@ func (p *Process) CloseInput() {
 // pending on it returns: the hangup lands with the next output the program
 // writes, or at once when nothing is reading.
 func (p *Process) Hangup() {
-	if p.tty == nil {
+	if p.tty == nil || p.borrowed {
 		return
 	}
 	_ = p.tty.Close()
@@ -206,7 +220,9 @@ func (p *Process) Close() {
 	p.handle = processHandle{}
 	p.handleMu.Unlock()
 	if p.tty != nil {
-		closeAll(p.tty)
+		if !p.borrowed {
+			closeAll(p.tty)
+		}
 		return
 	}
 	if p.stdin != nil {
@@ -223,6 +239,8 @@ type Status struct {
 	// Err is the error Wait reported, if any. A non-zero exit is an error here
 	// as well as a code.
 	Err error
+	// Signal is the signal that killed the process, or 0 when it exited.
+	Signal syscall.Signal
 }
 
 // Wait blocks until the process exits.
@@ -231,6 +249,9 @@ func (p *Process) Wait() Status {
 	status := Status{Err: err}
 	if state := p.cmd.ProcessState; state != nil {
 		status.ExitCode = exitCodeFromState(state)
+		if wait, ok := state.Sys().(syscall.WaitStatus); ok && wait.Signaled() {
+			status.Signal = wait.Signal()
+		}
 	}
 	return status
 }

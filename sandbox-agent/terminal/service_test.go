@@ -89,6 +89,8 @@ func (f *fakeUnits) List(context.Context) ([]execs.UnitStatus, error) { return n
 
 // Watch reports no unit changes: these tests drive the manager directly rather
 // than through the watcher.
+func (f *fakeUnits) Adopt(context.Context, execs.AdoptRequest) error { return nil }
+
 func (f *fakeUnits) Watch(ctx context.Context) (<-chan string, error) {
 	ch := make(chan string)
 	go func() {

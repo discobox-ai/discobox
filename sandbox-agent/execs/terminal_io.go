@@ -16,6 +16,14 @@ import (
 
 // Screen reads an exec's terminal screen as text.
 func (m *Manager) Screen(ctx context.Context, id string, scrollback int) (shimruntime.ScreenText, error) {
+	if exec, ok := m.Get(id); ok && exec.onRex() {
+		ref, err := m.rexTerminal(exec)
+		if err != nil {
+			return shimruntime.ScreenText{}, err
+		}
+		screen, err := m.rex.Screen(ctx, ref, scrollback)
+		return screen, rexTerminalError(err)
+	}
 	socket, err := m.liveSocket(id)
 	if err != nil {
 		return shimruntime.ScreenText{}, err
@@ -25,6 +33,18 @@ func (m *Manager) Screen(ctx context.Context, id string, scrollback int) (shimru
 
 // Input writes input parts to an exec's terminal.
 func (m *Manager) Input(ctx context.Context, id string, parts []shimruntime.InputPart) error {
+	if exec, ok := m.Get(id); ok && exec.onRex() {
+		ref, err := m.rexTerminal(exec)
+		if err != nil {
+			return err
+		}
+		sent, err := m.rex.Input(ctx, ref, parts)
+		if err != nil {
+			return rexTerminalError(err)
+		}
+		m.recordInput(ctx, id, sent)
+		return nil
+	}
 	socket, err := m.liveSocket(id)
 	if err != nil {
 		return err
@@ -36,6 +56,9 @@ func (m *Manager) Input(ctx context.Context, id string, parts []shimruntime.Inpu
 // AwaitTerminal waits in an exec's shim for its terminal to go quiet or its
 // process to exit, bounded by the wait's timeout.
 func (m *Manager) AwaitTerminal(ctx context.Context, id string, wait ShimWait) (ShimWaitResult, error) {
+	if exec, ok := m.Get(id); ok && exec.onRex() {
+		return m.awaitRex(ctx, exec, wait)
+	}
 	socket, err := m.liveSocket(id)
 	if err != nil {
 		return ShimWaitResult{}, err

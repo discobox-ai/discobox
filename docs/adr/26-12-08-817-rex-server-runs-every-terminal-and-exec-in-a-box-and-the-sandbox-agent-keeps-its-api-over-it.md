@@ -19,6 +19,25 @@
   it. The owner decided that rex is not pinned and that a box installs it
   with rex's own installer (§8). The re-check against rex 1.0.1 changed how
   named keys are sent (§5).
+
+  Amended 2026-12-10, with phase 2 (#2221), before anything shipped against
+  it. The launcher's command names the launch socket as well as the exec,
+  and it catches job-control and termination signals rather than ignoring
+  them, because an ignored signal stays ignored in the program it starts
+  (§4). It opens its data connection on a rex client of its own, not on a
+  ticket from the agent's: rex ends a data stream when the client that
+  opened it leaves, and the agent's client leaves with every agent restart
+  (§4). A new terminal run in a box whose `rex` feature is still
+  provisioning waits for it, rather than starting on the shim: the feature
+  is async, so the box's primary would otherwise always start before rex
+  is there. Until phase 3, a terminal run on rex cannot be attached to: the
+  console's terminal pane, which attaches, does not reach it, and it is
+  read, typed into and waited on through the screen, input and wait routes.
+  Keeping terminals a client attaches to on the shim until then was
+  rejected: every terminal is attached to by someone, so phase 2 would then
+  run nothing on rex, and the feature is off unless a box turns it on. An
+  exec with a TTY that is not a terminal (`discobox exec`, an SSH session)
+  is used only by attaching to it, so it stays on the shim until then.
 - **Issue**: [#2217](https://github.com/discobox-ai/discobox/issues/2217)
 - **Relates to**:
   [0024](0024-ssh-is-a-control-plane-ingress-onto-execs.md) (SSH onto execs);
@@ -197,7 +216,7 @@ transcript.
 ### 4. The launcher: scope, identity, environment, transcript, exit
 
 Every block's command is
-`/opt/discobox/current/features/core/discobox-sandbox-agent rex-launch <exec-id>`, with
+`/opt/discobox/current/features/core/discobox-sandbox-agent rex-launch <launch-socket> <exec-id>`, with
 `shell: "none"` and `exit.on_completion: false`. It replaces the shim's role
 as each exec's process and drops its PTY, emulator, stream server and HTTP
 API. The launcher:
@@ -216,12 +235,14 @@ API. The launcher:
    job of ADR 0027. The spec is single-use and never written to disk or argv,
    replacing the runtime record's environment (#1076).
 4. **Starts the program as its child,** in a session of its own and as the
-   terminal's foreground group, and stays its parent. It ignores job-control
-   and termination signals, delivers the agent's signals to the program's
+   terminal's foreground group, and stays its parent. It catches job-control
+   and termination signals, so they do not end it and the program does not
+   inherit them ignored, delivers the agent's signals to the program's
    session as `procio` does, and exits with the program's status. A fatal
    signal is re-raised, so rex's `child_exited` and the agent agree.
 5. **Keeps the transcript.** It holds a data connection to its own block from
-   before the program starts, drops the snapshot and rex's APC messages, and
+   before the program starts, opened on a rex client of its own that it
+   keeps for the run, drops the snapshot and rex's APC messages, and
    writes output with `AsyncLogger` exactly as the shim does (ADR 0028). Like
    the shim, it runs as root, so it opens the agent's database just as the
    shim does now. Input comes from the agent's proxy (§5, §9), which records
