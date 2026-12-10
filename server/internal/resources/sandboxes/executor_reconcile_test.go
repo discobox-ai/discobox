@@ -414,6 +414,91 @@ func TestReconcileCapsARebuildWhosePoolIsComingBack(t *testing.T) {
 	assertSandboxFailed(t, appStore, sb.ProjectID, sb.ID, "pool pool-1 failed: timed out waiting for the pool agent to become ready")
 }
 
+// A create that lands but parks for its client's push ends its pool wait too.
+// Left recorded, the generation's next run — the push's re-run, a lost
+// container rebuilt — met an away pool with a start more than thirty minutes
+// old and settled failed on its first try (#2281).
+func TestReconcileClearsThePoolWaitOfACreateThatParksForItsPush(t *testing.T) {
+	ctx := context.Background()
+	appStore := newExecutorTestStore(t)
+	sb := createSandboxForReconcile(t, appStore, model.ResourceLifecycle{
+		DesiredState: model.DesiredStatePresent, State: model.SandboxStatePending, Generation: 1,
+	})
+	sb.Source = &model.GitSource{Kind: "git", Delivery: model.GitSourceDeliveryPush}
+	if err := appStore.UpdateSandbox(ctx, sb); err != nil {
+		t.Fatal(err)
+	}
+	longAgo := time.Now().Add(-10 * time.Minute)
+	if err := appStore.RecordSandboxPoolWait(ctx, sb, 1, &longAgo); err != nil {
+		t.Fatal(err)
+	}
+	sb, err := appStore.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	back := sandboxes.NewSandboxReconciler(appStore, sandboxes.WithSandboxProvider(&recordingCreateProvider{}))
+	if _, err := back.ReconcileSandbox(ctx, sb); err != nil {
+		t.Fatalf("reconcile once the pool is back: %v", err)
+	}
+	parked, err := appStore.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parked.State != model.SandboxStateAwaitingSource {
+		t.Fatalf("state = %q, want awaiting_source: the push is still owed", parked.State)
+	}
+	if parked.PoolWaitSince != nil {
+		t.Fatalf("wait since %v survived the create that landed and parked", parked.PoolWaitSince)
+	}
+}
+
+// New intent starts a new wait. A start recorded for an earlier generation is
+// not this one's: judged by it, the new create settled failed on its first
+// try against a clock it never ran (#2281).
+func TestReconcileStartsANewPoolWaitForNewIntent(t *testing.T) {
+	ctx := context.Background()
+	appStore := newExecutorTestStore(t)
+	sb := createSandboxForReconcile(t, appStore, model.ResourceLifecycle{
+		DesiredState: model.DesiredStatePresent, State: model.SandboxStatePending, Generation: 1,
+	})
+	longAgo := time.Now().Add(-31 * time.Minute)
+	if err := appStore.RecordSandboxPoolWait(ctx, sb, 1, &longAgo); err != nil {
+		t.Fatal(err)
+	}
+	sb, err := appStore.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sb.PoolWaitSince == nil || sb.PoolWaitGeneration != 1 {
+		t.Fatalf("fixture: wait since %v of generation %d, want generation 1's", sb.PoolWaitSince, sb.PoolWaitGeneration)
+	}
+	sb.Generation = 2
+	if err := appStore.UpdateSandbox(ctx, sb); err != nil {
+		t.Fatal(err)
+	}
+	if sb, err = appStore.GetSandbox(ctx, sb.ProjectID, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	away := &sandboxes.PoolComingBack{PoolID: "pool-1", Err: errors.New("pool pool-1 failed: timed out waiting for the pool agent to become ready")}
+	executor := sandboxes.NewSandboxReconciler(appStore, sandboxes.WithSandboxProvider(failingSandboxProvider{createErr: away}))
+	if _, err := executor.ReconcileSandbox(ctx, sb); !errors.As(err, new(*sandboxes.PoolComingBack)) {
+		t.Fatalf("reconcile = %v, want the pool's absence returned for the engine to retry", err)
+	}
+	waiting, err := appStore.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if waiting.Converged() || waiting.ErrorMessage != nil {
+		t.Fatalf("observed %d of %d, error %v; want generation 2 retried, not settled on generation 1's clock",
+			waiting.ObservedGeneration, waiting.Generation, waiting.ErrorMessage)
+	}
+	if waiting.PoolWaitGeneration != 2 || waiting.PoolWaitSince == nil || time.Since(*waiting.PoolWaitSince) > time.Minute {
+		t.Fatalf("wait since %v of generation %d; want a fresh start for generation 2", waiting.PoolWaitSince, waiting.PoolWaitGeneration)
+	}
+}
+
 // The retry is capped: a create still finding its pool away thirty minutes
 // after it first did is settled failed, with the last attempt's account as its
 // error (#2281).

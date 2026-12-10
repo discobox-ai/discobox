@@ -1129,29 +1129,35 @@ func (s *Service) RepairSandbox(ctx context.Context, projectID, sandboxID string
 
 // waitingOnPool is err, from a reconcile a request ran itself, as the 409 that
 // says what the request asked for (what) is waiting for its pool (poolID), or
-// nil when err is not that. Two conditions are the pool not answering: its
-// agent is away (sandbox.ErrPoolNotReachable: its container paused, replaced
-// or restarting), or older than this server (ErrPoolAgentUnsupported), until
-// the pool's reconcile replaces it. Neither settles the intent: the engine goes
-// on retrying it (teardownNotAnswered, applyHarnessChange), and the caller
-// hears that and why rather than a bare 500 (#2339). The error type is enough
-// because only an unsettled reconcile returns one: a create that met an away
-// pool settles the sandbox failed, with the same error, and reconcileLoaded
+// nil when err is not that. Three conditions are the pool not answering. A
+// create whose pool, one that has served before, is away (PoolComingBack) is
+// not settled: the engine goes on retrying it under its cap (#2281). A
+// teardown or harness change reservation whose pool's agent is away
+// (sandbox.ErrPoolNotReachable: its container paused, replaced or restarting),
+// or older than this server (ErrPoolAgentUnsupported), until the pool's
+// reconcile replaces it, is not settled either: the engine goes on retrying it
+// (teardownNotAnswered, applyHarnessChange). None is a fault of the server's
+// and the work is not over, so the caller hears that and why rather than a
+// bare 500 (#2339). The error type is enough because only an unsettled
+// reconcile returns one: a create that met an away pool that has not served
+// before settles the sandbox failed, with the same error, and reconcileLoaded
 // answers that as converged, so the request reads the failure off the row
 // instead. The pool's error does not always name the pool, so the row's does.
 func waitingOnPool(what, poolID string, err error) error {
 	var waitingFor string
 	switch {
+	case errors.As(err, new(*PoolComingBack)):
+		waitingFor = " to come back and goes on in the background"
 	case errors.Is(err, sandbox.ErrPoolNotReachable):
-		waitingFor = "whose agent cannot be reached, and goes on in the background once it is back"
+		waitingFor = ", whose agent cannot be reached, and goes on in the background once it is back"
 	case errors.Is(err, ErrPoolAgentUnsupported):
-		waitingFor = "whose agent is older than this server, and goes on in the background once the pool's agent is upgraded"
+		waitingFor = ", whose agent is older than this server, and goes on in the background once the pool's agent is upgraded"
 	default:
 		return nil
 	}
 	return apperrors.StatusError{
 		Status:  http.StatusConflict,
-		Message: fmt.Sprintf("%s is waiting for pool %s, %s: %v", what, poolID, waitingFor, err),
+		Message: fmt.Sprintf("%s is waiting for pool %s%s: %v", what, poolID, waitingFor, err),
 		Cause:   err,
 	}
 }

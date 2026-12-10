@@ -121,6 +121,13 @@
   container rebuilt), so a write guarded on `observed_generation <
   generation` matches no row there, says nothing, and restarts the clock on
   every retry: the cap never came (#2281).
+- **A new unsettled outcome reaches every request that runs a reconcile
+  itself.** `RepairSandbox`, a harness change in `UpdateSandbox` and
+  `PurgeSandbox` run the sandbox reconcile in the request and read its error.
+  An error the reconcile now returns unsettled, where it used to settle and
+  return nil, comes back to each of them raw, as a 500. Check each, and answer
+  what goes on in the background as a 409 saying so (`waitingOnPool`). #2281
+  missed the harness change after fixing repair.
 - **A delete never settles, the pool's own refusal included** (ADR 0022 §3).
   It returns every removal failure unsettled and records no failure, so the
   box reads `deleting` while the engine retries; the cause goes to the

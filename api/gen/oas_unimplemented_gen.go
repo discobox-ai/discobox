@@ -1248,7 +1248,9 @@ func (UnimplementedHandler) RemoveSandboxFile(ctx context.Context, req *SandboxF
 // driven in the request; a request that dies leaves the intent recorded and the rebuild converging
 // in the background, stopped, starting on first use. A sandbox still owed its client's source
 // delivery is rebuilt but not started - it is left in awaiting_source, and its delivery starts it.
-// Conflicts if the sandbox is archived or being deleted.
+// Conflicts if the sandbox is archived or being deleted, if the rebuild failed, or if the rebuild is
+// waiting for its pool to come back after a restart or handover, which it goes on doing in the
+// background.
 //
 // POST /projects/{projectId}/sandboxes/{sandboxId}/repair
 func (UnimplementedHandler) RepairSandbox(ctx context.Context, params RepairSandboxParams) (r RepairSandboxRes, _ error) {
