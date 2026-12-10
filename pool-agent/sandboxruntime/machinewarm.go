@@ -178,11 +178,11 @@ var warmDeliveryWait = time.Minute
 
 const warmDeliveryPoll = 250 * time.Millisecond
 
-// awaitWarmDelivery reports whether sandboxID's delivery of the intent's
-// source lands within warmDeliveryWait. It holds the cache (Use) for each
-// look only, never across the wait, so a delivery is not held behind a
-// sweep queued for the cache.
-func (r *MachineSandboxRuntime) awaitWarmDelivery(ctx context.Context, sandboxID string, intent *warmIntent) bool {
+// awaitWarmDelivery waits up to warmDeliveryWait for sandboxID's delivery
+// of the intent's source to land, and returns "" once it has, or why not. It
+// holds the cache (Use) for each look only, never across the wait, so a
+// delivery is not held behind a sweep queued for the cache.
+func (r *MachineSandboxRuntime) awaitWarmDelivery(ctx context.Context, sandboxID string, intent *warmIntent) string {
 	ctx, cancel := context.WithTimeout(ctx, warmDeliveryWait)
 	defer cancel()
 	tick := time.NewTicker(warmDeliveryPoll)
@@ -190,19 +190,25 @@ func (r *MachineSandboxRuntime) awaitWarmDelivery(ctx context.Context, sandboxID
 	for {
 		path, release, err := r.gitCache.Use(ctx, intent.Plan.Remote)
 		if err != nil {
-			return false
+			if ctx.Err() != nil {
+				return "its delivery did not land in time"
+			}
+			return "its source's cache could not be read while waiting for its delivery"
 		}
 		delivered, err := r.gitCache.HasBranches(ctx, path, sandboxID, intent.Slug)
 		release()
 		if err != nil {
-			return false
+			if ctx.Err() != nil {
+				return "its delivery did not land in time"
+			}
+			return "its delivery could not be read"
 		}
 		if delivered {
-			return true
+			return ""
 		}
 		select {
 		case <-ctx.Done():
-			return false
+			return "its delivery did not land in time"
 		case <-tick.C:
 		}
 	}
@@ -211,28 +217,29 @@ func (r *MachineSandboxRuntime) awaitWarmDelivery(ctx context.Context, sandboxID
 // warmFor applies ADR 26-11-23-564 §6 at a staged machine's first start:
 // it waits for the box's own delivery (awaitWarmDelivery), then returns the
 // warm image the box may be made from, held against the sweep until the
-// returned release, or none, and asks for a rebuild where the table says to.
+// returned release, or none with why, and asks for a rebuild where the
+// table says to.
 // Only the record's read and stamp hold the records lock: the Git checks,
 // driver lookups and any VM drop run outside it, so one box's first start
 // never waits behind another's.
-func (r *MachineSandboxRuntime) warmFor(ctx context.Context, sandboxID string, intent *warmIntent) (warmRecord, func()) {
-	none := func() (warmRecord, func()) { return warmRecord{}, func() {} }
+func (r *MachineSandboxRuntime) warmFor(ctx context.Context, sandboxID string, intent *warmIntent) (warmRecord, func(), string) {
+	none := func(why string) (warmRecord, func(), string) { return warmRecord{}, func() {}, why }
 	if intent == nil {
-		return none()
+		return none("not opted in at create")
 	}
 	p := intent.Plan
 	key := p.key()
-	if !r.awaitWarmDelivery(ctx, sandboxID, intent) {
-		return none()
+	if why := r.awaitWarmDelivery(ctx, sandboxID, intent); why != "" {
+		return none(why)
 	}
 	path, release, err := r.gitCache.Use(ctx, p.Remote)
 	if err != nil {
-		return none()
+		return none("its source's cache could not be read")
 	}
 	defer release()
 	tip, optedIn, err := r.warmTip(ctx, path)
 	if err != nil || tip == "" {
-		return none()
+		return none("no default tip is recorded")
 	}
 	if !optedIn {
 		r.snapshots.records.Lock()
@@ -245,11 +252,11 @@ func (r *MachineSandboxRuntime) warmFor(ctx context.Context, sandboxID string, i
 		if err != nil {
 			slog.WarnContext(ctx, "drop warm image", "error", err)
 		}
-		return none()
+		return none("the default tip has no .discobox/warm")
 	}
 	record, err := readWarmJSON[warmRecord](r.warmPath(warmRecords, key))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return none()
+		return none("its warm record could not be read")
 	}
 	now := time.Now().UTC()
 	use, rebuild := warmImageAge(now, record.Built, tip, record.Commit)
@@ -263,8 +270,11 @@ func (r *MachineSandboxRuntime) warmFor(ctx context.Context, sandboxID string, i
 			r.requestWarm(p, tip)
 		}
 	}
-	if !use || !r.gitCache.DeliveryCovers(ctx, path, sandboxID, intent.Slug, record.Commit) {
-		return none()
+	if !use {
+		return none("no warm image is held for it")
+	}
+	if !r.gitCache.DeliveryCovers(ctx, path, sandboxID, intent.Slug, record.Commit) {
+		return none("its delivery does not cover the image's commit")
 	}
 	r.snapshots.records.Lock()
 	defer r.snapshots.records.Unlock()
@@ -272,13 +282,13 @@ func (r *MachineSandboxRuntime) warmFor(ctx context.Context, sandboxID string, i
 	// leaves this start the plan snapshot, and the next box the new image.
 	current, err := readWarmJSON[warmRecord](r.warmPath(warmRecords, key))
 	if err != nil || current.Name != record.Name || current.Instance != record.Instance {
-		return none()
+		return none("the warm image changed while it was chosen")
 	}
 	current.LastUsed = now
 	if err := writeWarmJSON(r.warmPath(warmRecords, key), current); err != nil {
 		slog.WarnContext(ctx, "stamp warm image use", "error", err)
 	}
-	return current, r.holdSnapshot(current.Name)
+	return current, r.holdSnapshot(current.Name), ""
 }
 
 // unpublishWarmRecord removes key's done record, so no create picks its VM
@@ -457,6 +467,7 @@ func (r *MachineSandboxRuntime) remakeFromFailedWarm(ctx context.Context, sandbo
 		r.recordWarmFailure(record.Warm, record.WarmCommit, cause)
 	}
 	r.snapshots.records.Unlock()
+	slog.InfoContext(ctx, "a box made from a warm image never answered; making it again from the plan's snapshot", "sandboxId", sandboxID, "image", record.WarmMachine, "warm", record.Warm, "dropped", failed, "error", cause)
 	if failed {
 		if err := r.dropWarmVM(ctx, current.Name); err != nil {
 			slog.WarnContext(ctx, "drop failed warm image", "error", err)
