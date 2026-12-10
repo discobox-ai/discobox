@@ -899,6 +899,9 @@ func (s *Service) UpdateSandbox(ctx context.Context, projectID, sandboxID string
 	}
 	if change != nil {
 		if _, err := s.NewSandboxReconciler().Reconcile(ctx, SandboxDirtyID(projectID, sandboxID)); err != nil {
+			if waiting := waitingOnPool("harness change", sandbox.PoolID, err); waiting != nil {
+				return nil, waiting
+			}
 			return nil, err
 		}
 		updated, err := s.store.GetSandbox(ctx, projectID, sandboxID)
@@ -1098,6 +1101,9 @@ func (s *Service) RepairSandbox(ctx context.Context, projectID, sandboxID string
 	_, err = s.NewSandboxReconciler().Reconcile(ctx, SandboxDirtyID(projectID, sandboxID))
 	requestprogress.Report(ctx, "")
 	if err != nil {
+		if waiting := waitingOnPool("sandbox repair", sandbox.PoolID, err); waiting != nil {
+			return nil, waiting
+		}
 		return nil, fmt.Errorf("repair sandbox: %w", err)
 	}
 	// Reconcile settles rather than returning an error when it records a
@@ -1119,6 +1125,34 @@ func (s *Service) RepairSandbox(ctx context.Context, projectID, sandboxID string
 		return sandbox, nil
 	}
 	return s.instructSandbox(ctx, projectID, sandboxID, sandboxStart, &admitted.WakeEpoch)
+}
+
+// waitingOnPool is err, from a reconcile a request ran itself, as the 409 that
+// says what the request asked for (what) is waiting for its pool (poolID), or
+// nil when err is not that. A reconcile left unanswered by its pool does not
+// settle: the intent stays recorded and the engine goes on retrying it
+// (teardownNotAnswered, applyHarnessChange). Two conditions are that: the
+// pool's agent is away (sandbox.ErrPoolNotReachable: its container paused,
+// replaced or restarting), or it is older than this server
+// (ErrPoolAgentUnsupported), until the pool's reconcile replaces it. Each is
+// the pool's state, not a fault of the server's, and the work is not over, so
+// the caller hears that and why rather than a bare 500 (#2339). The pool's
+// error does not always name the pool, so the row's does.
+func waitingOnPool(what, poolID string, err error) error {
+	var waitingFor string
+	switch {
+	case errors.Is(err, sandbox.ErrPoolNotReachable):
+		waitingFor = "whose agent cannot be reached, and goes on in the background once it is back"
+	case errors.Is(err, ErrPoolAgentUnsupported):
+		waitingFor = "whose agent is older than this server, and goes on in the background once the pool's agent is upgraded"
+	default:
+		return nil
+	}
+	return apperrors.StatusError{
+		Status:  http.StatusConflict,
+		Message: fmt.Sprintf("%s is waiting for pool %s, %s: %v", what, poolID, waitingFor, err),
+		Cause:   err,
+	}
 }
 
 // powerLock orders admission with retry dispatch and successful suspend. No
