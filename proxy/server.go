@@ -389,53 +389,54 @@ func (s *Server) startRetentionSweeper() {
 	s.wg.Add(1)
 	go func() {
 		defer s.wg.Done()
+		// Everything the sweeper runs stops when the proxy closes or drains,
+		// a pass under way included, between its batches or by interrupting
+		// one: a draining proxy's pass would hold the write lock against the
+		// proxy taking over, and keep this one from exiting (#2314). The
+		// proxy taking over sweeps the same database and trees.
+		ctx, stop := context.WithCancel(contextOrBackground(s.ctx))
+		defer stop()
+		go func() {
+			select {
+			case <-s.closed:
+			case <-s.sweepStop:
+			case <-ctx.Done():
+			}
+			stop()
+		}()
 		if gate := s.cfg.Recording.SweepGate; gate != nil {
-			gated, stop := context.WithCancel(s.ctx)
-			defer stop()
-			go func() {
-				select {
-				case <-s.closed:
-				case <-s.sweepStop:
-				case <-gated.Done():
-				}
-				stop()
-			}()
-			if err := gate(gated); err != nil {
+			if err := gate(ctx); err != nil {
 				// A gate ended by a close or a drain is not an error.
-				if gated.Err() == nil {
-					_, span := proxyTracer().Start(contextOrBackground(s.ctx), "proxy.audit.sweep.gate")
+				if ctx.Err() == nil {
+					_, span := proxyTracer().Start(ctx, "proxy.audit.sweep.gate")
 					recordSpanError(span, err)
 					span.End()
 				}
 				return
 			}
-			s.retireColumns()
+			s.retireColumns(ctx)
 		}
-		handedOver := s.finishHandover()
+		handedOver := s.finishHandover(ctx)
 		if !sweeps {
 			return
 		}
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		var lastBudgetPass time.Time
-		for {
+		for ctx.Err() == nil {
 			// A purge whose run again failed is tried again each pass.
 			if !handedOver {
-				handedOver = s.finishHandover()
+				handedOver = s.finishHandover(ctx)
 			}
 			if retention > 0 {
-				s.sweepAudit(retention)
+				s.sweepAudit(ctx, retention)
 			}
 			if budgeted {
-				s.enforceSpoolBudget()
+				s.enforceSpoolBudget(ctx)
 				lastBudgetPass = time.Now()
 			}
 			select {
-			case <-s.closed:
-				return
-			case <-s.sweepStop:
-				return
-			case <-s.ctx.Done():
+			case <-ctx.Done():
 				return
 			case <-s.audit.OverBudget():
 				// A long upload keeps the total over the budget while it is
@@ -445,19 +446,13 @@ func (s *Server) startRetentionSweeper() {
 				if wait := budgetPassSpacing - time.Since(lastBudgetPass); wait > 0 {
 					timer := time.NewTimer(wait)
 					select {
-					case <-s.closed:
-						timer.Stop()
-						return
-					case <-s.sweepStop:
-						timer.Stop()
-						return
-					case <-s.ctx.Done():
+					case <-ctx.Done():
 						timer.Stop()
 						return
 					case <-timer.C:
 					}
 				}
-				s.enforceSpoolBudget()
+				s.enforceSpoolBudget(ctx)
 				lastBudgetPass = time.Now()
 				continue
 			case <-ticker.C:
@@ -477,8 +472,8 @@ const budgetPassSpacing = 10 * time.Second
 // sweepAudit runs one retention pass and reports it on a span. The proxy has no
 // logger of its own, and this is where the rest of its background work — cache
 // stores, audit writes — already reports.
-func (s *Server) sweepAudit(retention time.Duration) {
-	ctx, span := proxyTracer().Start(contextOrBackground(s.ctx), "proxy.audit.retention.sweep")
+func (s *Server) sweepAudit(ctx context.Context, retention time.Duration) {
+	ctx, span := proxyTracer().Start(ctx, "proxy.audit.retention.sweep")
 	defer span.End()
 	result, err := s.audit.Sweep(ctx, time.Now().UTC().Add(-retention))
 	span.SetAttributes(
@@ -493,8 +488,8 @@ func (s *Server) sweepAudit(retention time.Duration) {
 
 // retireColumns drops the audit columns this schema retired, and reports it
 // on a span.
-func (s *Server) retireColumns() {
-	ctx, span := proxyTracer().Start(contextOrBackground(s.ctx), "proxy.audit.retire_columns")
+func (s *Server) retireColumns(ctx context.Context) {
+	ctx, span := proxyTracer().Start(ctx, "proxy.audit.retire_columns")
 	defer span.End()
 	recordSpanError(span, s.audit.DropRetiredColumns(ctx))
 }
@@ -503,8 +498,8 @@ func (s *Server) retireColumns() {
 // audit, once none does, and any an earlier run of this proxy recorded and
 // never ran again, and reports it on a span, as sweepAudit does. It reports
 // whether every one of them succeeded.
-func (s *Server) finishHandover() bool {
-	ctx, span := proxyTracer().Start(contextOrBackground(s.ctx), "proxy.audit.handover.purge")
+func (s *Server) finishHandover(ctx context.Context) bool {
+	ctx, span := proxyTracer().Start(ctx, "proxy.audit.handover.purge")
 	defer span.End()
 	repurged, err := s.audit.FinishHandover(ctx)
 	span.SetAttributes(attribute.Int("proxy.audit.handover.repurged", repurged))
@@ -514,8 +509,8 @@ func (s *Server) finishHandover() bool {
 
 // enforceSpoolBudget runs one spool budget pass and reports it on a span, as
 // sweepAudit does.
-func (s *Server) enforceSpoolBudget() {
-	ctx, span := proxyTracer().Start(contextOrBackground(s.ctx), "proxy.audit.budget.enforce")
+func (s *Server) enforceSpoolBudget(ctx context.Context) {
+	ctx, span := proxyTracer().Start(ctx, "proxy.audit.budget.enforce")
 	defer span.End()
 	result, err := s.audit.EnforceBudget(ctx)
 	span.SetAttributes(
@@ -595,8 +590,9 @@ func (s *Server) StopAccepting() {
 // end, until ctx ends, which is when it returns ctx's error; it returns nil
 // once they have all ended (ADR 26-11-26-536 §3): a plain HTTP connection
 // closes once its current response is sent, while a CONNECT tunnel, a MITM'd
-// one included, and an upgraded stream run until they end. The retention sweeper stops at once: the proxy taking over
-// sweeps the same trees. The caller closes the proxy afterwards (Close),
+// one included, and an upgraded stream run until they end. The retention
+// sweeper stops at once, a pass under way included: the proxy taking over
+// sweeps the same database and trees. The caller closes the proxy afterwards (Close),
 // which cuts what is left and flushes the audit.
 func (s *Server) Drain(ctx context.Context) error {
 	s.StopAccepting()

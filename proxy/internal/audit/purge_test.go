@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/discobox-ai/x/gormdb"
+	"gorm.io/gorm"
 )
 
 // A purge takes everything one client's audit holds, rows and spools, and
@@ -437,5 +438,74 @@ func TestPurgeClientIsNotInterruptedWhenItsCallerGivesUp(t *testing.T) {
 	recorder.db.Model(&HTTPExchange{}).Where("client_id = ?", "sbx_gone").Count(&gone)
 	if gone != 0 {
 		t.Errorf("rows of the purged client after its caller gave up mid-delete = %d, want 0", gone)
+	}
+}
+
+// A purge holds the database's write lock for as long as its transaction runs,
+// against the other proxy of a handover, so it commits in bounded batches.
+func TestPurgeClientDeletesInBoundedTransactions(t *testing.T) {
+	recorder, _ := openSweptRecorder(t)
+	for range 4 * writeBatchMax {
+		if err := recorder.db.Create(&HTTPExchange{CreatedAt: time.Now(), ClientID: "sbx_gone", Host: "example.com"}).Error; err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	var largest int64
+	if err := recorder.db.Callback().Delete().After("gorm:delete").Register("test:count", func(db *gorm.DB) {
+		largest = max(largest, db.RowsAffected)
+	}); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	if _, err := recorder.PurgeClient(context.Background(), "sbx_gone"); err != nil {
+		t.Fatalf("PurgeClient() error = %v", err)
+	}
+	if largest > writeBatchMax {
+		t.Fatalf("one transaction deleted %d rows, want at most %d", largest, writeBatchMax)
+	}
+}
+
+// A proxy closing (after a drain) gives up the purge its writer is running and
+// any still queued, rather than run them on the closing process for as long as
+// they take: it must exit, and the purge's caller retries against the proxy
+// that took over (#2314). A purge given up is not remembered, so that retry is
+// not answered as done.
+func TestCloseGivesUpAPurgeUnderWay(t *testing.T) {
+	recorder, _ := openSweptRecorder(t)
+	release := holdWriter(t, recorder)
+	defer release()
+
+	purged := make(chan error, 1)
+	go func() {
+		_, err := recorder.PurgeClient(context.Background(), "sbx_gone")
+		purged <- err
+	}()
+	// Queued and taken by the writer, which waits for the held connection.
+	sqlDB, err := recorder.db.DB()
+	if err != nil {
+		t.Fatalf("DB() error = %v", err)
+	}
+	for deadline := time.Now().Add(5 * time.Second); sqlDB.Stats().WaitCount == 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the writer never took the purge")
+		}
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- recorder.Close() }()
+	select {
+	case err := <-purged:
+		if err == nil {
+			t.Fatal("PurgeClient() succeeded though the recorder closed under it")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close() did not give up the purge under way")
+	}
+	if recorder.remembersPurge("sbx_gone") {
+		t.Fatal("a purge given up is remembered as done")
+	}
+	release()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close() did not return")
 	}
 }

@@ -258,8 +258,7 @@ type DNSQuery struct {
 	// every API above this database, for the reason HTTPExchange's is.
 	ID auditid.DNSQueryID `gorm:"primaryKey"`
 	// CreatedAt is indexed, unlike the smaller tables': this is the trail
-	// with the most rows, and both a read by time and the retention sweep
-	// would otherwise scan all of it.
+	// with the most rows, and a read by time would otherwise scan all of it.
 	CreatedAt     time.Time `gorm:"index"`
 	EnqueuedAt    time.Time
 	WrittenAt     time.Time
@@ -334,6 +333,13 @@ type Recorder struct {
 	// (BeginHandover, FinishHandover). It is set before the proxy serves and
 	// cleared only on the writer, which alone reads it.
 	handover atomic.Bool
+	// closing ends once Close begins. A purge the writer runs stops with it,
+	// between batches or by interrupting one, and so does every purge still
+	// queued: a proxy closing after a drain must exit, and a purge it gave up
+	// fails, unremembered, so its caller's retry reaches the proxy that took
+	// over (#2314). The rows queued are still written.
+	closing     context.Context
+	stopClosing context.CancelFunc
 	// redactor is what each client's trail is kept clean of (SetRedactor).
 	redactor atomic.Pointer[func(clientID string) Redactor]
 	// pools owns the database handle db borrows. Close releases it: without
@@ -504,14 +510,17 @@ func Open(ctx context.Context, dsn string, queueSize int, enabled bool) (*Record
 		_ = pools.Close()
 		return nil, err
 	}
+	closing, stopClosing := context.WithCancel(context.Background())
 	r := &Recorder{
-		enabled:    true,
-		overBudget: make(chan struct{}, 1),
-		db:         pools.Write,
-		pools:      pools,
-		ch:         make(chan any, queueSize),
-		dnsCh:      make(chan any, queueSize),
-		done:       make(chan struct{}),
+		enabled:     true,
+		closing:     closing,
+		stopClosing: stopClosing,
+		overBudget:  make(chan struct{}, 1),
+		db:          pools.Write,
+		pools:       pools,
+		ch:          make(chan any, queueSize),
+		dnsCh:       make(chan any, queueSize),
+		done:        make(chan struct{}),
 	}
 	r.wg.Add(1)
 	go r.run()
@@ -727,7 +736,8 @@ func (r *Recorder) OpenBody(row HTTPExchange, kind string) (*OpenedSpool, error)
 	return opened, nil
 }
 
-// Close flushes queued events.
+// Close flushes queued events, and gives up the purges still queued or under
+// way (closing).
 func (r *Recorder) Close() error {
 	if r == nil || !r.enabled {
 		return nil
@@ -735,6 +745,7 @@ func (r *Recorder) Close() error {
 	if r.closed.Swap(true) {
 		return nil
 	}
+	r.stopClosing()
 	r.enqueueMu.Lock()
 	close(r.ch)
 	close(r.dnsCh)

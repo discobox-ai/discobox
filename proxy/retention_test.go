@@ -1,8 +1,15 @@
 package proxy
 
 import (
+	"context"
+	"errors"
+	"net"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/discobox-ai/discobox/proxy/internal/audit"
+	"github.com/discobox-ai/x/gormdb"
 )
 
 func TestDefaultRetentionIsTwoDays(t *testing.T) {
@@ -93,4 +100,96 @@ func TestSpoolBudgetValidation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A drain stops the retention pass under way, not only the passes after it: a
+// draining proxy's sweep held the audit database's write lock against the
+// proxy taking over, and kept the draining one from exiting, for as long as it
+// ran (#2314). The proxy taking over sweeps the same rows.
+func TestADrainStopsTheSweepUnderWay(t *testing.T) {
+	dir := t.TempDir()
+	dsn := filepath.Join(dir, "audit.db")
+	seeded, err := audit.Open(context.Background(), dsn, 8, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := seeded.Close(); err != nil {
+		t.Fatal(err)
+	}
+	pools, err := gormdb.Open(gormdb.Config{DSN: dsn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Enough batches that the pass runs for seconds.
+	const expired = 10000
+	old := time.Now().UTC().Add(-72 * time.Hour)
+	rows := make([]audit.HTTPExchange, expired)
+	for i := range rows {
+		rows[i] = audit.HTTPExchange{CreatedAt: old, WrittenAt: old, ClientID: "sbx-old", Host: "example.com"}
+	}
+	if err := pools.Write.CreateInBatches(rows, 500).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = pools.Close() })
+
+	prepared, err := PrepareCertificates(PrepareOptions{
+		Dir:         filepath.Join(dir, "certs"),
+		ServerHosts: []string{"127.0.0.1", "localhost"},
+		ClientIDs:   []string{"sandbox-1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server, err := NewServer(context.Background(), Config{
+		ListenAddress: "127.0.0.1:0",
+		CertDir:       prepared.Bundle.Dir,
+		DatabaseDSN:   dsn,
+		Recording:     RecordingConfig{Enabled: true, Retention: DefaultRetention},
+	}, prepared.Bundle, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listenConfig net.ListenConfig
+	listener, err := listenConfig.Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(listener) }()
+	// The first pass starts as the proxy serves.
+	deadline := time.Now().Add(5 * time.Second)
+	for remaining(t, pools) == expired {
+		if time.Now().After(deadline) {
+			t.Fatal("the first retention pass never began")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	bound, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	started := time.Now()
+	if err := server.Drain(bound); err != nil {
+		t.Fatalf("Drain() = %v, want it to end once the sweep stopped", err)
+	}
+	if took := time.Since(started); took > 2*time.Second {
+		t.Fatalf("Drain() took %s, waiting on the sweep", took)
+	}
+	if err := server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-served; err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("Serve() = %v", err)
+	}
+	if left := remaining(t, pools); left == 0 {
+		t.Fatal("the sweep ran to its end through the drain")
+	}
+}
+
+func remaining(t *testing.T, pools *gormdb.Pools) int64 {
+	t.Helper()
+	var count int64
+	if err := pools.Read.Model(&audit.HTTPExchange{}).Count(&count).Error; err != nil {
+		t.Fatal(err)
+	}
+	return count
 }

@@ -72,6 +72,19 @@
   request queued like a purge, never from another goroutine. Why: a purge under way read the handover as
   over when `FinishHandover` cleared it from the sweeper, and was never run
   again.
+- A delete of more than a handful of rows (a purge, the age sweep) goes
+  through `deleteBatches`, selecting by an index or the primary key, never
+  one statement for all of them or a filter on an unindexed column. Why: the
+  write lock is held for the statement's whole run, a scan included, and the
+  other proxy of a handover waited on it for close to an hour (#2314).
+- An audit row's `created_at` is stamped when its event is recorded (HTTP,
+  SOCKS) or written (DNS), never at the exchange's start. Why: the age sweep
+  finds the cutoff by a binary search on the primary key
+  (`createdBefore`), which holds only while `created_at` follows write order.
+  A row stamped earlier would sit above the boundary and outlive the window.
+- Everything the retention sweeper runs takes its context, which a drain
+  ends: a pass under way stops too. Why: a draining proxy's pass held the
+  lock against the proxy taking over and kept the old one from exiting.
 - A queued purge runs on `context.WithoutCancel` and the writer never checks
   its caller's context: behind a slow writer the caller times out first, and a
   purge skipped for that is skipped again on every retry, so a box never leaves
@@ -81,7 +94,9 @@
   write is the same livelock): it is offered to the queue without waiting, and
   a spool it cannot take is the age sweep's. `FinishHandover` waits for its
   re-runs instead: a client it runs again is one the writer remembers, and
-  only the re-run removes what the draining proxy wrote.
+  only the re-run removes what the draining proxy wrote. Only the recorder's
+  `Close` stops a purge, so a proxy closing after its drain exits; one it gave
+  up fails unremembered, and the retry reaches the proxy that took over.
 - Do not sweep the response cache by age. Its entries are content-addressed and
   bounded by the LRU byte ceiling; anything that puts a file in the cache
   directory must be describable by the index, or it leaks past that ceiling.

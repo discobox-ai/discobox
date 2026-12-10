@@ -369,6 +369,19 @@ behavior under burst, and spools left by a crash mid-write. Rows go first, so a
 failure part-way leaves unreachable files that the next pass reclaims rather
 than rows pointing at files that are gone.
 
+Rows go in bounded batches (`writeBatchMax` each, one transaction per batch,
+`deleteBatchPause` between them), as a purge's do, so neither holds the
+database's write lock for longer than a batch takes. The other proxy of a
+handover waits for that lock, and a pass on a large table held it for close to
+an hour (#2314). Which rows a pass takes is found by the primary key: a row's
+`created_at` is when its event was queued (HTTP, SOCKS) or written (DNS), so
+it follows the write order, and a binary search finds the first row created at
+or after the cutoff; the rows below it go. `created_at` has no index on the
+HTTP and SOCKS tables, so a filter on it alone scans the whole table, under
+the lock in a delete, even when nothing has expired. During a handover the two
+writers' rows interleave a few seconds out of order, so a row just before the
+cutoff can wait for the next pass.
+
 A spool still being written is the one file that reasoning does not cover: an
 upgraded stream can sit open and idle past the cutoff, and it has no row until
 it closes. The recorder tracks those open and the sweep skips them.
@@ -449,7 +462,8 @@ closes this proxy's listener, so a client's next request reaches the new
 proxy. `Drain` then serves what it accepted to its end, until its context
 ends: a hijacked connection, a CONNECT tunnel (MITM'd or passed through) or
 an upgraded stream, runs until it ends. The retention sweeper stops at once,
-since the new proxy sweeps the same trees; the new proxy's first pass waits
+a pass under way included (it stops between batches, or interrupts one),
+since the new proxy sweeps the same database and trees; the new proxy's first pass waits
 on `RecordingConfig.SweepGate` until the draining one has exited, since a
 budget pass would cut a stream spool it is still writing. `Close` afterwards cuts what is
 left and flushes the audit.
@@ -1406,8 +1420,16 @@ a client with nothing recorded purges to nothing, so a repeated purge succeeds.
 A purge once queued runs whether or not its caller still waits: behind a slow
 writer the pool agent's request can time out first, and its retry would queue
 behind the same backlog and time out the same way, so a box would never leave
-`deleting`; and it runs on none of the caller's deadline, since a delete cut
-short is rolled back and the next attempt starts from nothing. A purge of a
+`deleting`; and it runs on none of the caller's deadline, which would cut every
+retry short the same way. It deletes in bounded batches, as the age sweep
+does ([Retention](#retention)), so the other proxy of a handover writes between
+them. This proxy's own writer does not: the purge is on it, and holds it for
+its batches and their pauses, about 0.4s for each thousand rows, during which
+events past the queue are dropped and counted. Only the recorder's close stops one: a proxy closing after its drain
+gives up the purge under way and those still queued, which fail and are not
+remembered, and their caller's retry reaches the proxy that took over. The
+batches a purge committed before it stopped stay deleted, and the retry takes
+the rest. A purge of a
 client the writer remembers purging (below) is answered at once, empty,
 waiting neither its turn nor for room in the queue, which is what lets that
 retry confirm it. It is offered to the queue without waiting, to take any spool
