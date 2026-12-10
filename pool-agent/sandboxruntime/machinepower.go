@@ -330,6 +330,13 @@ func (r *MachineSandboxRuntime) answersRunning(ctx context.Context, sandboxID st
 	if err != nil || !ok || record.Frozen {
 		return false
 	}
+	// A create cut short may have left a machine running by the name that
+	// is not the one the record names: a start settles it first (ADR
+	// 26-12-09-772 §3), so a mark standing, or one that cannot be read, is
+	// not answered from here.
+	if begun, err := r.createBegun(sandboxID); err != nil || begun {
+		return false
+	}
 	current, err := r.placementCurrent(ctx, sandboxID, record.Instance)
 	return err == nil && current
 }
