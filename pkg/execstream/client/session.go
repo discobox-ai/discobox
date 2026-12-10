@@ -163,10 +163,10 @@ func (s *Session) Stdin() io.Reader { return s.opts.Stdin }
 // goroutine that carries the interrupt returns ErrInterrupted instead of
 // queueing behind the one already stuck.
 func (s *Session) WriteFrame(typ byte, payload []byte) error {
-	counted := false
+	var interrupt uint64
 	if s.isInterrupt(typ, payload) {
 		var err error
-		if counted, err = s.noteInterrupt(); err != nil {
+		if interrupt, err = s.noteInterrupt(); err != nil {
 			return err
 		}
 	}
@@ -175,13 +175,23 @@ func (s *Session) WriteFrame(typ byte, payload []byte) error {
 		// whatever ends the program next is not that hangup.
 		s.hungUp.Store(false)
 	}
+	return s.writeFrame(typ, payload, interrupt)
+}
+
+// writeFrame sends one frame that has already been accounted for. interrupt is
+// the counted interrupt the frame carries, as noteInterrupt numbered it, or
+// zero.
+func (s *Session) writeFrame(typ byte, payload []byte, interrupt uint64) error {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	// What the remote had said before this frame was offered to it, so that
+	// nothing it said while the frame waited its turn reads as an answer.
+	framesIn := s.framesIn.Load()
 	err := s.opts.Conn.WriteFrame(typ, payload)
-	if counted {
+	if interrupt != 0 && err == nil {
 		// Under writeMu, and so before any other frame this session sends, the
 		// transport's accepted position is this interrupt's own.
-		s.recordInterruptPosition()
+		s.recordInterruptWritten(interrupt, framesIn)
 	}
 	return err
 }
@@ -209,7 +219,9 @@ func (s *Session) Run(ctx context.Context) error {
 
 	outputErr := make(chan error, 1)
 	outputDone := make(chan struct{})
-	otherErr := make(chan error, 3)
+	// One for each goroutine that reports here: the input copier, the resize
+	// watcher, the signal proxy and the signal forwarder.
+	otherErr := make(chan error, 4)
 	hungUp := make(chan struct{}, 1)
 
 	// The terminal goes back the way it was lent: the display state the remote
@@ -256,12 +268,12 @@ func (s *Session) Run(ctx context.Context) error {
 			}
 		}
 	}()
-	// The resize watcher and the signal proxy use the console, so Run does not
-	// hand it back until both have stopped: a caller closes its stdin once the
+	// The resize watcher and the signal proxy and forwarder use the console, so
+	// Run does not hand it back until all of them have stopped: a caller closes its stdin once the
 	// session ends, and a watcher still asking that file for its size would read
 	// a closed descriptor. Deferred after the terminal's reset and restore, so
 	// it runs before them. Every path out of the loop below closes the
-	// connection, which ends a write either is blocked in (execstream.Conn's
+	// connection, which ends a write any of them is blocked in (execstream.Conn's
 	// contract). CopyInput is not waited for: it can be blocked in a read of
 	// stdin that only the caller can end.
 	var consoleUsers sync.WaitGroup
@@ -276,11 +288,19 @@ func (s *Session) Run(ctx context.Context) error {
 			}
 		})
 	}
-	consoleUsers.Go(func() {
-		if err := s.proxySignals(ctx, hungUp); err != nil {
-			otherErr <- err
-		}
-	})
+	if s.opts.Console != nil {
+		signals := newSignalQueue()
+		consoleUsers.Go(func() {
+			if err := s.proxySignals(ctx, signals, hungUp); err != nil {
+				otherErr <- err
+			}
+		})
+		consoleUsers.Go(func() {
+			if err := s.forwardSignals(ctx, signals); err != nil {
+				otherErr <- err
+			}
+		})
+	}
 
 	for {
 		select {
@@ -427,14 +447,63 @@ func (s *Session) watchResize(ctx context.Context) error {
 	}
 }
 
-// proxySignals forwards the console's signals until ctx ends. A hangup under
-// Options.DetachOnHangup is reported on hungUp instead, and the subscription is
-// kept until Run ends, so a second hangup in the meantime is absorbed here
-// rather than killing this process with the default action.
-func (s *Session) proxySignals(ctx context.Context, hungUp chan<- struct{}) error {
-	if s.opts.Console == nil {
-		return nil
+// Signals are taken in and sent out by two goroutines, so that taking one in
+// never waits on the transport. The interrupt escape is for a stream stalled
+// badly enough to block writes, often behind the caller's own input; a proxy
+// that forwarded each signal before taking the next would sit behind that
+// write with the interrupts that should end it still undelivered to it.
+
+// signalAction is one signal on its way to the remote, in the order it was
+// raised.
+type signalAction struct {
+	// suspend is Ctrl-Z, which the forwarder gives its local meaning.
+	suspend bool
+	// name is the wire name of a signal forwarded as it is.
+	name string
+	// interrupt is the counted interrupt this signal is, or zero.
+	interrupt uint64
+}
+
+// signalQueue holds the signals raised and not yet forwarded. It is unbounded
+// so that raising one never blocks; signals arrive at the rate someone presses
+// keys, and a stalled stream ends on the third unanswered interrupt.
+type signalQueue struct {
+	mu      sync.Mutex
+	pending []signalAction
+	// ready holds a token while pending may be non-empty.
+	ready chan struct{}
+}
+
+func newSignalQueue() *signalQueue {
+	return &signalQueue{ready: make(chan struct{}, 1)}
+}
+
+func (q *signalQueue) push(action signalAction) {
+	q.mu.Lock()
+	q.pending = append(q.pending, action)
+	q.mu.Unlock()
+	select {
+	case q.ready <- struct{}{}:
+	default:
 	}
+}
+
+// take returns everything queued, oldest first.
+func (q *signalQueue) take() []signalAction {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	pending := q.pending
+	q.pending = nil
+	return pending
+}
+
+// proxySignals takes in the signals worth forwarding until ctx ends. An
+// interrupt is counted toward the escape here, as it is raised, and not when
+// its frame reaches the transport. A hangup under Options.DetachOnHangup is
+// reported on hungUp instead, and the subscription is kept until Run ends, so a
+// second hangup in the meantime is absorbed here rather than killing this
+// process with the default action.
+func (s *Session) proxySignals(ctx context.Context, queue *signalQueue, hungUp chan<- struct{}) error {
 	signals := make(chan os.Signal, 8)
 	s.opts.Console.NotifySignals(signals)
 	defer s.opts.Console.StopSignals(signals)
@@ -444,9 +513,7 @@ func (s *Session) proxySignals(ctx context.Context, hungUp chan<- struct{}) erro
 			return nil
 		case sig := <-signals:
 			if s.opts.Console.IsSuspendSignal(sig) {
-				if err := s.suspend(); err != nil {
-					return err
-				}
+				queue.push(signalAction{suspend: true})
 				continue
 			}
 			if s.opts.DetachOnHangup && s.opts.Console.IsHangupSignal(sig) {
@@ -463,7 +530,43 @@ func (s *Session) proxySignals(ctx context.Context, hungUp chan<- struct{}) erro
 			if name == "HUP" || name == "TERM" {
 				s.hungUp.Store(true)
 			}
-			if err := s.WriteFrame(frame.Signal, []byte(name)); err != nil {
+			action := signalAction{name: name}
+			if s.isInterrupt(frame.Signal, []byte(name)) {
+				interrupt, err := s.noteInterrupt()
+				if err != nil {
+					return err
+				}
+				action.interrupt = interrupt
+			}
+			queue.push(action)
+		}
+	}
+}
+
+// forwardSignals sends what proxySignals took in, in order. A write it is
+// blocked in ends when Run closes the connection.
+func (s *Session) forwardSignals(ctx context.Context, queue *signalQueue) error {
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-queue.ready:
+		}
+		for _, action := range queue.take() {
+			// A session that has ended forwards nothing more, and above all
+			// does not stop this process for a Ctrl-Z still queued.
+			select {
+			case <-ctx.Done():
+				return nil
+			default:
+			}
+			if action.suspend {
+				if err := s.suspend(); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := s.writeFrame(frame.Signal, []byte(action.name), action.interrupt); err != nil {
 				return err
 			}
 		}
@@ -523,13 +626,22 @@ var ErrNoExit = errors.New("the stream ended without an exit status")
 type interruptRun struct {
 	mu    sync.Mutex
 	count int
-	// sentAt is when the last counted interrupt was handed to the transport.
+	// last numbers the last counted interrupt, so the write that carries it,
+	// which can finish after later interrupts were counted, records its
+	// position against that interrupt and no other. Never zero once one is
+	// counted.
+	last uint64
+	// sentAt is when the last counted interrupt was raised.
 	sentAt time.Time
+	// written reports that the transport has accepted that interrupt. One it
+	// has not is unanswered whatever else arrives: it never left this process.
+	written bool
 	// position is that interrupt's action position, or zero when the transport
-	// does not carry acknowledgements.
+	// does not carry acknowledgements or has not accepted it yet.
 	position uint64
-	// framesIn is how many frames had arrived when that interrupt was sent, so
-	// a later one can tell whether the remote has said anything since.
+	// framesIn is how many frames had arrived when that interrupt was offered
+	// to the transport, so a later one can tell whether the remote has said
+	// anything since. Meaningful only once written.
 	framesIn uint64
 }
 
@@ -553,10 +665,11 @@ func (s *Session) isInterrupt(typ byte, payload []byte) bool {
 	}
 }
 
-// noteInterrupt accounts for one interrupt on its way to the remote. It reports
-// whether the interrupt advanced the run — and so whether its delivery position
-// is worth recording — and returns ErrInterrupted once the escape fires.
-func (s *Session) noteInterrupt() (bool, error) {
+// noteInterrupt accounts for one interrupt on its way to the remote. It returns
+// the interrupt's number when it advanced the run — and so when its delivery
+// position is worth recording — or zero when it did not, and returns
+// ErrInterrupted once the escape fires.
+func (s *Session) noteInterrupt() (uint64, error) {
 	now := time.Now()
 	run := &s.interrupts
 	run.mu.Lock()
@@ -570,20 +683,21 @@ func (s *Session) noteInterrupt() (bool, error) {
 		case now.Sub(run.sentAt) < interruptStall:
 			// Too soon to call the one before it unanswered. It still reaches
 			// the remote; it just does not count toward the escape.
-			return false, nil
+			return 0, nil
 		}
 	}
 	run.count++
+	run.last++
 	run.sentAt = now
+	run.written = false
 	run.position = 0
-	run.framesIn = s.framesIn.Load()
 	if run.count >= interruptEscapeAt {
-		return false, ErrInterrupted
+		return 0, ErrInterrupted
 	}
 	if run.count == interruptEscapeAt-1 && s.opts.InterruptNotice != nil {
 		s.opts.InterruptNotice()
 	}
-	return true, nil
+	return run.last, nil
 }
 
 // interruptAnswered reports whether the remote answered the last counted
@@ -598,6 +712,9 @@ func (s *Session) noteInterrupt() (bool, error) {
 // meaning was to end this process anyway, and not enough for a keystroke,
 // which isInterrupt therefore never counts on such a transport.
 func (s *Session) interruptAnswered(run *interruptRun) bool {
+	if !run.written {
+		return false
+	}
 	if delivery, ok := s.opts.Conn.(execstream.Delivery); ok && run.position > 0 {
 		_, acknowledged := delivery.Positions()
 		return acknowledged >= run.position
@@ -605,18 +722,26 @@ func (s *Session) interruptAnswered(run *interruptRun) bool {
 	return s.framesIn.Load() > run.framesIn
 }
 
-// recordInterruptPosition retains the transport position the interrupt just
-// written was accepted at, which is what a later interrupt compares the host's
-// acknowledgements against.
-func (s *Session) recordInterruptPosition() {
-	delivery, ok := s.opts.Conn.(execstream.Delivery)
-	if !ok {
+// recordInterruptWritten notes that the transport accepted the interrupt
+// numbered interrupt, and retains the position it was accepted at, which is
+// what a later interrupt compares the host's acknowledgements against, and
+// framesIn, the frames that had arrived when it was offered, which is what a
+// transport without acknowledgements is judged by. An interrupt counted since
+// then has its own write to record, so this one's is dropped.
+func (s *Session) recordInterruptWritten(interrupt, framesIn uint64) {
+	var accepted uint64
+	if delivery, ok := s.opts.Conn.(execstream.Delivery); ok {
+		accepted, _ = delivery.Positions()
+	}
+	run := &s.interrupts
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	if run.last != interrupt {
 		return
 	}
-	accepted, _ := delivery.Positions()
-	s.interrupts.mu.Lock()
-	defer s.interrupts.mu.Unlock()
-	s.interrupts.position = accepted
+	run.written = true
+	run.position = accepted
+	run.framesIn = framesIn
 }
 
 // suspend gives Ctrl-Z its local meaning across the connection: the remote job

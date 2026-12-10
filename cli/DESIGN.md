@@ -2173,15 +2173,19 @@ session, `pkg/execstream/client`.
   module's: `pkg/execstream/client` owns the escape because the evidence it needs
   is the stream's own (`execstream.Delivery` acknowledgements), and because a
   stalled attach must be escapable from the signal path too, where no input
-  copier runs. Interrupts count only while the remote demonstrably has not
-  applied them and only at human cadence, so hammering Ctrl-C at a healthy
-  remote still reaches the remote; the second unanswered one prints
-  `interruptNotice` and the third ends the attach with `client.ErrInterrupted`,
-  which every attach call site turns into a silent exit 130 (`interruptedExit`),
-  the status a shell reports for an interrupted command. The message is this
-  module's because it names the thing that went quiet and ends its lines the way
-  the attach's terminal mode requires. Contrast the detach chord: that one is a
-  configurable key with no protocol meaning, so the session never learns it.
+  copier runs. An interrupt counts when it is raised, not when its frame gets
+  onto the wire, so a write stuck behind the caller's own input never holds
+  back the interrupts that should end it, and one the transport has not
+  accepted is unanswered whatever else arrives. Interrupts count only while
+  the remote demonstrably has not applied them and only at human cadence, so
+  hammering Ctrl-C at a healthy remote still reaches the remote; the second
+  unanswered one prints `interruptNotice` and the third ends the attach with
+  `client.ErrInterrupted`, which every attach call site turns into a silent
+  exit 130 (`interruptedExit`), the status a shell reports for an interrupted
+  command. The message is this module's because it names the thing that went
+  quiet and ends its lines the way the attach's terminal mode requires.
+  Contrast the detach chord: that one is a configurable key with no protocol
+  meaning, so the session never learns it.
 - Resumable actions (input, signals, and close-input) carry monotonically
   increasing positions. The client retains a bounded window until the shim
   acknowledges applying them; reconnect resends the unacknowledged suffix and
@@ -2944,7 +2948,7 @@ whether the attach has a PTY — not by which command is running:
   Nothing to forward, and the local CLI is never the target.
 - **No PTY (`discobox exec` into a pipe or redirect).** The local terminal is still
   cooked, so those keys raise real signals here. `proxySignals` catches them and
-  sends a Signal frame instead of acting on them.
+  `forwardSignals` sends each as a Signal frame instead of acting on it.
 
 A forwarded signal that ends a program reaches the terminal's foreground job,
 not merely the process the exec started: a primary terminal is a login shell
