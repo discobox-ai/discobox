@@ -2063,12 +2063,15 @@ results; failed pulls leave delivery to a client. A credential can be lent for
 one synchronous generated `sources/{slug}/pull` request, with no credential helper, SSH agent,
 redirect, persistence, or logging of the credential. Pulls share the cache's
 sweep hold with pushes, and use temporary refs distinct from every namespace.
-The cache records the remote's default tip at `refs/cache/HEAD` from a
-project member's delivery or a full anonymous fetch. A client delivers this
-tip separately from the remote's branches, as `refs/discobox/default-head`.
-Sandbox-principal pushes leave the shared default tip alone. A full pull
-with a project member's lent credential can also record the tip, allowing
-a later warm build to pin the cached commit without contacting the remote.
+The cache records the remote's default tip at `refs/cache/HEAD`. A client
+delivers this tip separately from the remote's branches, as
+`refs/discobox/default-head`, and a project member's delivery that moves its
+namespace's copy records it; one that leaves the copy as it was (a CLI that
+delivers none) leaves the record alone. Every pull's fetch, anonymous or with
+a project member's lent credential, and a refresh of every branch, record the
+tip the remote advertises, and delete the record when it advertises none.
+Sandbox-principal pushes leave the shared default tip alone. A later warm
+build pins the cached commit without contacting the remote.
 Git normally hides an auth-challenged 403's headers. Curl's redacted,
 header-only trace is consumed through an anonymous pipe to classify that result;
 only a challenge bit survives, never trace text on disk or in errors.
@@ -2100,7 +2103,9 @@ every ref in the cache (#2275):
   that the next cut kills; the pulls that left keep the cache held until it
   ends, and it logs its own end. Only the fetch other pulls can join runs
   on so: a credentialed one, or an anonymous pull's own beside a shared one,
-  ends with its pull. The sweep never queues for a cache a fetch runs in
+  ends with its pull. A fetch that outlives its pulls still records what it
+  brought, the remote's HEAD included, which a warm build reads next.
+  The sweep never queues for a cache a fetch runs in
   (`lockForSweep`): see Sweep.
   A draining agent stops the fetches no request waits for (`DrainFetches`),
   and every fetch left once its requests are served (`StopFetches`), as a
@@ -2226,7 +2231,8 @@ flowchart TD
 - **Refresh** (`gitcache.Store.Refresh`, `POST …/sources/{slug}/refresh`,
   ADR 26-11-24-142 §§1, 4). A pull's refresh form for a delivered namespace:
   the same HTTPS fetch into temporary refs, anonymous or with a credential
-  lent for the request, then the cache's shared record of the remote and the
+  lent for the request, then the cache's shared record of the remote (its
+  HEAD only without a branch) and the
   namespace's `refs/remotes/origin/*` and tags are written from what it
   fetched — never `refs/heads/*`, never a delivery marker. Without a branch,
   the namespace's remote-tracking branches the remote dropped are dropped;
@@ -2932,8 +2938,8 @@ snapshot for a repository whose cached default tip holds an executable
 `.discobox/warm`. `machinewarm.go`, `warm.go`, `warmedge.go`.
 
 - **The tip is the cache's.** `refs/cache/HEAD` records the remote's HEAD,
-  as a member delivery names it (`refs/discobox/default-head`) or a full
-  pull fetches it ([Git origins](#git-origins)). The pool reads
+  as a member delivery names it (`refs/discobox/default-head`), a pull
+  fetches it, or a refresh of every branch does ([Git origins](#git-origins)). The pool reads
   `.discobox/warm` and the source declarations at that commit from the
   object store and runs nothing; a repository declaring other sources is
   not warmed.

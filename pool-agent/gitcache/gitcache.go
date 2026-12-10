@@ -659,9 +659,20 @@ func (s *Store) Receiving(ctx context.Context, path, sandboxID, slug string) (Re
 	return remoteView(ctx, path, namespace)
 }
 
-// RemoteView is what a namespace holds of its remote's branches and tags at
-// one moment.
+// RemoteView is what a namespace holds of its remote's branches, tags and
+// HEAD at one moment.
 type RemoteView string
+
+// viewHead is the remote's HEAD as view records it for namespace, or "".
+func viewHead(view RemoteView, namespace string) string {
+	ref := namespaceRef(namespace, sourcecache.DefaultHeadRef)
+	for _, line := range strings.Split(string(view), "\n") {
+		if object, name, ok := strings.Cut(line, " "); ok && name == ref {
+			return object
+		}
+	}
+	return ""
+}
 
 func remoteView(ctx context.Context, path, namespace string) (RemoteView, error) {
 	// Tags too: a delivery from a checkout with no remote-tracking branch
@@ -701,7 +712,7 @@ func (s *Store) Delivered(ctx context.Context, path, sandboxID, slug string, mem
 	if err != nil || after == before {
 		return err
 	}
-	return s.writeShared(path, nil, func() error { return recordRemote(ctx, path, namespace) })
+	return s.writeShared(path, nil, func() error { return recordRemote(ctx, path, namespace, before) })
 }
 
 // packRefs packs the cache's loose refs into packed-refs (#2275). A delivery
@@ -769,9 +780,11 @@ func isUsage(err error) bool {
 // recordRemote makes the cache's record of its remote what namespace was
 // just delivered: the remote's branches exactly — one the remote no longer
 // has is dropped, which is also what lets a branch be replaced by branches
-// beneath its name — and every tag delivered, added to those it has. It reads
-// the record and rewrites it, so it runs under writeShared.
-func recordRemote(ctx context.Context, path, namespace string) error {
+// beneath its name — and every tag delivered, added to those it has — and the
+// remote's HEAD, if this delivery moved the namespace's (before is what the
+// namespace held when it began). It reads the record and rewrites it, so it
+// runs under writeShared.
+func recordRemote(ctx context.Context, path, namespace string, before RemoteView) error {
 	prefix := "refs/namespaces/" + namespace + "/"
 	out, err := git(ctx, path, nil, nil, "for-each-ref", "--format=%(objectname) %(refname)",
 		prefix+"refs/remotes/origin/", prefix+"refs/tags/", prefix+sourcecache.DefaultHeadRef)
@@ -824,8 +837,11 @@ func recordRemote(ctx context.Context, path, namespace string) error {
 	// Only a delivery that names the remote's HEAD moves the record of it.
 	// One that does not (a CLI from before it was delivered, a checkout with
 	// no origin/HEAD) says nothing about it, so what was recorded stands; a
-	// pull, which asks the remote itself, is what clears it.
-	if head != "" {
+	// pull, which asks the remote itself, is what clears it. The namespace's
+	// copy is read, not the delivery's, so one it held before this delivery
+	// (an earlier pull's or delivery's) is not what this one named: replayed,
+	// it would move the record back over a newer pull's or refresh's.
+	if head != "" && head != viewHead(before, namespace) {
 		fmt.Fprintf(&updates, "update %s %s\n", remoteHead, head)
 	}
 	if updates.Len() == 0 {

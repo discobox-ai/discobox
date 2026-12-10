@@ -197,6 +197,14 @@ reasons.
   pin holds it only to write the pin, each origin request (`WarmOrigin`)
   and the unpin; between them the namespace's marker keeps the pin, since
   the sweep removes an unheld namespace only after `NamespaceRetention`.
+- **Move `refs/cache/HEAD` only from what a request observed.** Pass
+  `recordFetched` `recordHead=true` only for a fetch whose refspecs include
+  `+HEAD*:<prefix>head*`: with the flag set and no head fetched, it reads the
+  remote as having none and deletes the record a warm build reads. A
+  delivery records the namespace's `refs/discobox/default-head` only when
+  that delivery moved it (`recordRemote` compares with `Receiving`'s view):
+  a copy an older pull or delivery left there, replayed, puts the record
+  back over a newer pull's or refresh's.
 - **Write shared refs through `writeShared`.** Every write of `refs/cache/*`
   and every ref delete (a delete takes `packed-refs.lock`) in a cache held by
   `Use` goes through `gitcache.Store.writeShared`; only the sweep, holding
