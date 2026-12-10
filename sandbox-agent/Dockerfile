@@ -252,6 +252,7 @@ COPY internal ./internal
 COPY pkg/platform ./pkg/platform
 COPY pkg/poolhealth ./pkg/poolhealth
 COPY pkg/programstatus ./pkg/programstatus
+COPY pkg/programresume ./pkg/programresume
 COPY pkg/provisionspec ./pkg/provisionspec
 COPY pkg/randomname ./pkg/randomname
 COPY pkg/releasemanifest ./pkg/releasemanifest

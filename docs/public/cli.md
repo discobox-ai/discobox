@@ -2473,8 +2473,11 @@ pool agent runs on this machine itself — read its log with "discobox admin poo
 logs" instead.
 
 One console container is kept per pool host and reattached, so a capture or a
-trace started in it survives a detach. The shell exits when you type exit, and
-the next console starts a fresh one.
+trace started in it survives a detach. In a terminal that resumes programs (OSC
+7577), the shell's console tells it the command that reattaches it, so
+restarting that terminal brings the console back; detaching takes it back. A
+one-off command tells it nothing, since running it again would be another run.
+The shell exits when you type exit, and the next console starts a fresh one.
 
 The command follows POOL; an optional -- separates them explicitly.
 Use a leading -- to omit POOL and use the default pool.
@@ -4177,6 +4180,12 @@ session, and once that session has ended there is nothing to attach to.
 
 The leader key then d — Ctrl-A d by default, and Ctrl-A Ctrl-D works too —
 detaches without ending the session. Set DISCOBOX_LEADER to change the Ctrl-A.
+
+In a terminal that resumes programs (OSC 7577), the attach tells it the
+command that attaches this same terminal again, by the discobox's and the
+terminal's full IDs asked of the same primary server, and never a credential
+(an attach given --token tells it nothing), so restarting that terminal brings
+the attach back. Detaching takes it back.
 ~~~~
 
 ```text
@@ -4647,6 +4656,16 @@ terminal, as a local terminal would deliver them: they end that program, not
 the attach, which stays on the terminal's shell until it detaches or its input
 ends. Without a terminal to
 draw a window on, attach is raw whether or not the flag was given.
+
+In a terminal that resumes programs (OSC 7577), attach tells it the command
+that brings this attach back: the same discobox by its full ID, asked of the
+same primary server by its address and project, window or --raw as now.
+Restarting that terminal then reattaches. Detaching or leaving the window
+takes it back. The command never carries a credential: a resumed attach
+authenticates from its environment as any command does, so an attach given
+--token tells the terminal nothing. A program in the discobox cannot report
+for this terminal through a raw attach: the terminal signs what it takes with
+a token the discobox never sees.
 ~~~~
 
 ```text
@@ -4817,6 +4836,11 @@ harness is made the project default, has its files edited, or is reset to its
 bundle's defaults. A discobox whose harness changed its settings or signed in
 shows a green band; saving that change shares it with every discobox on the
 harness.
+
+In a terminal that resumes programs (OSC 7577), the console tells it the
+command that opens it again, with the server, project and leader chosen for
+this one and never a credential, so restarting that terminal brings the console back.
+Quitting takes it back.
 
 The window takes the whole terminal while it is up, and puts back what was on
 screen when it exits. Press F1 for the keys, and Ctrl-C to quit once no
@@ -5007,6 +5031,11 @@ the remote process, and exec exits with its exit code: 127 for a command the
 discobox does not have and 126 for one it cannot execute, as a shell's. If an interrupt stops
 getting through — the discobox or the server has gone quiet — Ctrl-C again says
 so, and one more quits exec and leaves the command where it is.
+
+A terminal that resumes programs (OSC 7577) is told nothing: exec starts a new
+command or shell each time, so running it again would be another run rather
+than this one resumed. "discobox attach" and "discobox admin terminal attach"
+are the sessions that come back.
 ~~~~
 
 ```text

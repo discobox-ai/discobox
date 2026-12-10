@@ -47,8 +47,8 @@ One console container is kept per pool host and reattached, so a capture or a
 trace started in it survives a detach. In a terminal that resumes programs (OSC
 7577), the shell's console tells it the command that reattaches it, so
 restarting that terminal brings the console back; detaching takes it back. A
-one-off command tells it nothing, since running it again would be another run. The shell exits when you type exit, and
-the next console starts a fresh one.
+one-off command tells it nothing, since running it again would be another run.
+The shell exits when you type exit, and the next console starts a fresh one.
 
 The command follows POOL; an optional -- separates them explicitly.
 Use a leading -- to omit POOL and use the default pool.
