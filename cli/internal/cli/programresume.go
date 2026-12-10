@@ -114,9 +114,9 @@ func (r *programResume) clear() {
 // settle clears what a terminal session reported once it has ended with err,
 // when the session is over: the detach chord, or the program on the other end
 // exiting (nil, or its exit status) by itself. A program that exited after
-// hungUp — the session forwarded it a SIGHUP or SIGTERM (Session.HungUp),
-// the terminal going away — keeps the record; so do an interrupt and the end
-// of input.
+// hungUp — the session forwarded it a SIGHUP or SIGTERM and nothing was
+// typed since (Session.HungUp), the terminal going away — keeps the record;
+// so do an interrupt and the end of input.
 func (r *programResume) settle(err error, hungUp bool) {
 	if errors.Is(err, errTerminalDetached) {
 		r.clear()

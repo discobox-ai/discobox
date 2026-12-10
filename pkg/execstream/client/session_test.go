@@ -198,6 +198,17 @@ func TestSessionReportsAForwardedHangup(t *testing.T) {
 	if !s.HungUp() {
 		t.Fatal("a forwarded SIGTERM is not reported as a hangup")
 	}
+	// Typing after it shows the terminal is still there: a later exit is the
+	// person's.
+	wrote := make(chan error, 1)
+	go func() { wrote <- s.WriteFrame(frame.Input, []byte("exit\r")) }()
+	readFrames(t, remote, 1)
+	if err := <-wrote; err != nil {
+		t.Fatal(err)
+	}
+	if s.HungUp() {
+		t.Fatal("input after a hangup still counts the hangup")
+	}
 }
 
 // stdout and stderr frames reach the caller's own streams, so a redirect on
