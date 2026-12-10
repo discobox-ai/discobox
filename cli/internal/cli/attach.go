@@ -60,12 +60,13 @@ draw a window on, attach is raw whether or not the flag was given.
 In a terminal that resumes programs (OSC 7577), attach tells it the command
 that brings this attach back: the same discobox by its full ID, asked of the
 same primary server by its address and project, window or --raw as now.
-Restarting that terminal then reattaches. Detaching or leaving the window
-takes it back. The command never carries a credential: a resumed attach
-authenticates from its environment as any command does, so an attach given
---token tells the terminal nothing. A program in the discobox cannot report
-for this terminal through a raw attach: the terminal signs what it takes with
-a token the discobox never sees.`,
+Restarting that terminal then reattaches. Detaching, leaving the window, or
+the terminal's program exiting under --raw takes it back. The command never
+carries a credential: a resumed attach authenticates from its environment as
+any command does, so an attach given --token tells the terminal nothing. A
+program in the discobox cannot report for this terminal through a raw
+attach: the terminal signs what it takes with a token the discobox never
+sees.`,
 		Example: `  discobox attach
   discobox attach sbx_01hq
   discobox attach --raw sbx_01hq`,

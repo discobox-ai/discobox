@@ -1763,12 +1763,14 @@ terminal that honors it runs the command again when it restarts.
   the console (`tui.WithConsoleResume`) reports the console's from then on.
 - **What it says.** The argv names everything, since the protocol carries no
   environment: the box and terminal by full ID, the primary by address
-  (`--server`) and its project (`--project`, unless the default). A box on a
+  (`--server`) and its project (`--project`, the default included, which the
+  resume's `DISCOBOX_PROJECT` would otherwise replace). A box on a
   registered server is found as `ls` finds it, by asking every server for the
   full ID: `--server <registered>` would make that server the resume's
   primary and send it the primary's `DISCOBOX_TOKEN` (`resumeArgv`). The
   console's names the server, project and leader only when they were chosen,
-  by flag or environment.
+  by flag or environment. Every report carries `cwd`, the CLI's directory:
+  the console takes its source, folder and branch from it.
 - **No credential.** The resume authenticates from the terminal's
   environment, never from the argv: `--token` and `DISCOBOX_TOKEN` stay out.
   So a command whose token came from `--token` reports nothing, since the
@@ -1780,11 +1782,16 @@ terminal that honors it runs the command again when it restarts.
 - **When.** Only to a terminal that set `OSC7577_TOKEN`, and only when stdout
   is a terminal. `Execute` takes the token onto the App and out of the
   environment before anything runs, so nothing the CLI starts inherits it.
-- **Clearing.** The detach chord and leaving the window (a quit, a detach,
-  the box archived or deleted from it, an attach that failed) clear it. Input
-  ending, SIGTERM, SIGHUP and a killed window do not: that is the terminal
-  closing, and the record is what it resumes. Nothing else needs a clear: a
-  terminal drops the record itself when its owner exits while it goes on.
+- **Clearing.** The session being over clears it: the detach chord, leaving
+  the window (a quit, a detach, the box archived or deleted from it, an
+  attach that failed), and an attached terminal's program exiting by itself
+  (`programResume.settle`), since a terminal that cannot see its owner exit
+  would resume a terminal that is gone. Input ending, SIGTERM, SIGHUP and a
+  killed window do not, nor a program exiting after the attach forwarded it
+  a SIGHUP or SIGTERM (the session says so: `Session.HungUp`): that is the
+  terminal closing, and the record is what it resumes. The window, whose
+  SIGTERM Bubble Tea swallows, watches for it itself, and only when it
+  reported.
 - **A raw attach relays the box's bytes.** A program in the box cannot
   report for the outer terminal through it: it never sees that terminal's
   token, and a report without its mac is ignored.

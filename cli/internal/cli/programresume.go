@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"io"
 	"net/url"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/discobox-ai/discobox/cli/internal/keys"
+	"github.com/discobox-ai/discobox/pkg/execstream/client"
 	"github.com/discobox-ai/discobox/pkg/programresume"
 )
 
@@ -29,13 +31,18 @@ import (
 // environment, and nothing secret: see resumeArgv for how.
 //
 // A report is sent only to a terminal that gave this process a token, and
-// only when stdout is that terminal; anywhere else nothing is written. It is
-// cleared when the person ends the session on purpose (the detach chord, or
-// leaving the window), and never when the command is ended by a signal or by
-// losing its terminal: a terminal that is closing keeps the record to run
-// when it comes back, which is what it is for. Any other ending needs no
-// clear: a terminal drops the record itself once its owner exits while it
-// goes on.
+// only when stdout is that terminal; anywhere else nothing is written. Each
+// report says the directory this process runs in, since the console takes its
+// source, folder and branch from it, and a resume run elsewhere would open on
+// another.
+//
+// It is cleared when the session is over: the person ends it (the detach
+// chord, or leaving the window), or the program on the other end exits. It is
+// never cleared when the command is ended by a signal or by losing its
+// terminal, nor when a signal it forwarded is what ended the program: a
+// terminal that is closing keeps the record to run when it comes back, which
+// is what it is for. A terminal that cannot see its owner exit would otherwise
+// resume a session that is gone.
 
 // takeResumeToken is the OSC 7577 token the terminal this process runs in
 // gave it, taken out of the environment so that nothing this process starts
@@ -53,7 +60,9 @@ func takeResumeToken() string {
 type programResume struct {
 	out   io.Writer
 	token string
-	now   func() time.Time
+	// cwd is the directory a resume runs in, empty when it is unknown.
+	cwd string
+	now func() time.Time
 	// reported is whether a record was sent, so a session that sent none
 	// clears none.
 	reported atomic.Bool
@@ -65,7 +74,8 @@ func (a *App) programResume(out io.Writer) *programResume {
 	if a.resumeToken == "" || !isTerminalStream(out) {
 		return nil
 	}
-	return &programResume{out: out, token: a.resumeToken, now: time.Now}
+	cwd, _ := os.Getwd()
+	return &programResume{out: out, token: a.resumeToken, cwd: cwd, now: time.Now}
 }
 
 // sequence is the report of argv, made now, or empty when there is nothing
@@ -76,7 +86,7 @@ func (r *programResume) sequence(argv []string) string {
 	if r == nil || len(argv) == 0 {
 		return ""
 	}
-	seq, ok := programresume.Sequence(r.token, programresume.Report{PID: os.Getpid(), Time: r.now(), Argv: argv})
+	seq, ok := programresume.Sequence(r.token, programresume.Report{PID: os.Getpid(), Time: r.now(), Argv: argv, Cwd: r.cwd})
 	if !ok {
 		return ""
 	}
@@ -101,11 +111,33 @@ func (r *programResume) clear() {
 	r.reported.Store(false)
 }
 
+// settle clears what a terminal session reported once it has ended with err,
+// when the session is over: the detach chord, or the program on the other end
+// exiting (nil, or its exit status) by itself. A program that exited after
+// hungUp — the session forwarded it a SIGHUP or SIGTERM (Session.HungUp),
+// the terminal going away — keeps the record; so do an interrupt and the end
+// of input.
+func (r *programResume) settle(err error, hungUp bool) {
+	if errors.Is(err, errTerminalDetached) {
+		r.clear()
+		return
+	}
+	if hungUp || errors.Is(err, client.ErrInterrupted) {
+		return
+	}
+	var exit client.ExitError
+	if err == nil || errors.As(err, &exit) {
+		r.clear()
+	}
+}
+
 // resumeArgv is the command line that resumes a session cmd opened on a
 // discobox this App reached: this program, aimed at the primary by address
 // (--server) and at the primary's project (--project), then args, which name
 // the discobox by its full ID. The protocol carries no environment, so the
-// resume reaches that server and project whatever its environment says.
+// resume reaches that server and project whatever its environment says: the
+// project is named even when it is the default, which DISCOBOX_PROJECT would
+// otherwise replace.
 //
 // The server is always the primary's, never a registered one's. A discobox on
 // a registered server (an App made by forServer) is asked of every server by
@@ -131,7 +163,7 @@ func (a *App) resumeArgv(cmd *cobra.Command, projectID string, args ...string) [
 		return nil
 	}
 	argv := []string{resumeProgram(), "--server", primary.serverURL}
-	if projectID = strings.TrimSpace(projectID); projectID != "" && projectID != defaultProjectAlias {
+	if projectID = strings.TrimSpace(projectID); projectID != "" {
 		argv = append(argv, "--project", projectID)
 	}
 	return append(argv, args...)
@@ -221,8 +253,12 @@ func resumeProgram() string {
 // the person's own, and a session ended by a signal keeps its record. It
 // watches for the first SIGTERM only, as the window does, so a second one
 // ends the process as it would have; SIGHUP is not watched at all, which
-// would stop it ending the process.
-func watchTerminate() (terminated func() bool, stop func()) {
+// would stop it ending the process. A nil reporter, a window that reported
+// nothing, watches nothing.
+func (r *programResume) watchTerminate() (terminated func() bool, stop func()) {
+	if r == nil {
+		return func() bool { return false }, func() {}
+	}
 	var got atomic.Bool
 	ch := make(chan os.Signal, 1)
 	done := make(chan struct{})

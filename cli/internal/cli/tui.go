@@ -174,18 +174,27 @@ func (a *App) runConsole(cmd *cobra.Command, leaderFlag string, resumeArgv []str
 	// saves the terminal's state as it finds it, and a crash before this
 	// point leaves nothing to put back.
 	guard := startConsoleGuard()
-	terminated, stopWatching := watchTerminate()
+	terminated, stopWatching := resume.watchTerminate()
 	resume.report(resumeArgv)
 	made, err := tui.Run(cmd.Context(), ds, options...)
 	stopWatching()
-	if !terminated() && !errors.Is(err, tea.ErrProgramKilled) && !errors.Is(err, tea.ErrInterrupted) {
-		resume.clear()
-	}
+	resume.settleWindow(err, terminated())
 	guard.Release()
 	if made != nil {
 		reportRunSandbox(cmd.ErrOrStderr(), made.ID, made.Name)
 	}
 	return err
+}
+
+// settleWindow clears what the window reported once it has closed with err,
+// when the person closed it. A window terminated (SIGTERM, which it turns into
+// a quit like the person's own), killed or interrupted keeps the record: that
+// is the terminal or the system ending it, not the person.
+func (r *programResume) settleWindow(err error, terminated bool) {
+	if terminated || errors.Is(err, tea.ErrProgramKilled) || errors.Is(err, tea.ErrInterrupted) {
+		return
+	}
+	r.clear()
 }
 
 // canOpenWindow reports whether this invocation can put a full-screen window

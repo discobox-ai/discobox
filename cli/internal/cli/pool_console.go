@@ -46,9 +46,10 @@ logs" instead.
 One console container is kept per pool host and reattached, so a capture or a
 trace started in it survives a detach. In a terminal that resumes programs (OSC
 7577), the shell's console tells it the command that reattaches it, so
-restarting that terminal brings the console back; detaching takes it back. A
-one-off command tells it nothing, since running it again would be another run.
-The shell exits when you type exit, and the next console starts a fresh one.
+restarting that terminal brings the console back; detaching, or the shell
+exiting, takes it back. A one-off command tells it nothing, since running it
+again would be another run. The shell exits when you type exit, and the next
+console starts a fresh one.
 
 The command follows POOL; an optional -- separates them explicitly.
 Use a leading -- to omit POOL and use the default pool.
@@ -92,17 +93,15 @@ Without POOL the project's default pool is used.`,
 			}
 			if len(line.command) > 0 {
 				tty := forceTTY || isTerminalStream(cmd.InOrStdin())
-				return a.attachPoolConsole(cmd.Context(), projectID, poolID, line.command, tty, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+				return a.attachPoolConsole(cmd.Context(), projectID, poolID, line.command, tty, nil, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "Opening an admin console on pool %s's host (%s to detach)\n", poolID, a.detachHint())
 			fmt.Fprintln(cmd.ErrOrStderr(), "If the screen stays blank, press Enter to redraw the prompt.")
 			// The shell is kept and reattached, so it can be resumed; a
 			// one-off command cannot, since running it again is another run.
-			resume := a.programResume(cmd.OutOrStdout())
-			resume.report(a.resumeArgv(cmd, projectID, append(commandWords(cmd), poolID)...))
-			err = a.attachPoolConsole(cmd.Context(), projectID, poolID, nil, true, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+			resume := a.resumeArgv(cmd, projectID, append(commandWords(cmd), poolID)...)
+			err = a.attachPoolConsole(cmd.Context(), projectID, poolID, nil, true, resume, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
 			if errors.Is(err, errTerminalDetached) {
-				resume.clear()
 				return nil
 			}
 			return err
@@ -113,7 +112,11 @@ Without POOL the project's default pool is used.`,
 	return command
 }
 
-func (a *App) attachPoolConsole(ctx context.Context, projectID, poolID string, argv []string, tty bool, stdin io.Reader, stdout, stderr io.Writer) error {
+// attachPoolConsole opens pool poolID's console, running argv, or a shell when
+// it is empty, and holds it until it ends. resume is the command line that
+// reattaches it, reported to a terminal that resumes programs; nil reports
+// nothing.
+func (a *App) attachPoolConsole(ctx context.Context, projectID, poolID string, argv []string, tty bool, resume []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	console := client.NewOSConsole(stdin, stdout)
 	var cols, rows int
 	if console != nil {
@@ -157,7 +160,12 @@ func (a *App) attachPoolConsole(ctx context.Context, projectID, poolID string, a
 	if err := session.WriteInitialResize(); err != nil {
 		return err
 	}
+	// Told before the stream writes anything, so the report never lands
+	// inside the shell's own output.
+	reporter := a.programResume(stdout)
+	reporter.report(resume)
 	err = session.Run(ctx)
+	reporter.settle(err, session.HungUp())
 	if errors.Is(err, client.ErrInterrupted) {
 		return interruptedExit()
 	}
