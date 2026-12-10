@@ -86,10 +86,11 @@ func TestPoolProviderCreateIsSentAgainWhenThePoolAgentLeavesMidRequest(t *testin
 	}
 }
 
-// An agent that never answers the create is a failure, reported without the
-// agent's internal address, once the ceiling the host wait has runs out. On a
-// pool that has served before it is one coming back, which the create's caller
-// retries (#2281); on one that never registered it is not.
+// An agent that never answers the create ends this attempt once the ceiling
+// the host wait has runs out. It is the pool not being reachable, reported
+// without the agent's internal address. On a pool that has served before it is
+// also one coming back, which the create's caller retries under a cap (#2281);
+// on one that never registered it is retried with no ceiling (#2298).
 func TestPoolProviderCreateGivesUpOnAPoolAgentThatKeepsLeaving(t *testing.T) {
 	oldInterval, oldCeiling := poolCapacityPollInterval, poolAgentWaitCeiling
 	// Let the recovery budget expire before another attempt is due. Retry
@@ -116,8 +117,8 @@ func TestPoolProviderCreateGivesUpOnAPoolAgentThatKeepsLeaving(t *testing.T) {
 			if ctx.Err() != nil {
 				t.Fatalf("create exhausted the outer guard instead of the recovery budget: %v", err)
 			}
-			if err == nil {
-				t.Fatal("create on a pool agent that never answers succeeded")
+			if !errors.Is(err, sandbox.ErrPoolNotReachable) {
+				t.Fatalf("create on a pool agent that never answers = %v, want the pool not reachable", err)
 			}
 			if !strings.Contains(err.Error(), "create sandbox on pool pool-1") || strings.Contains(err.Error(), runtimeProvider.baseURL) {
 				t.Fatalf("create error = %q, want the pool named and the agent's address left out", err)
