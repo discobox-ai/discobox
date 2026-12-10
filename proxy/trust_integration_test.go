@@ -301,7 +301,13 @@ func TestProbeTLSSaysWhichUpstreamItWentThrough(t *testing.T) {
 	origin.Listener = listener
 	origin.StartTLS()
 	t.Cleanup(origin.Close)
-	upstream := httptest.NewServer(goproxy.NewProxyHttpServer())
+	// goproxy chains through the environment's HTTPS_PROXY by default; in a
+	// discobox that is the box's own egress proxy, which may never reach a
+	// local origin (#2341). The stand-in upstream dials the origin itself.
+	upstreamProxy := goproxy.NewProxyHttpServer()
+	upstreamProxy.ConnectDial = nil
+	upstreamProxy.Tr.Proxy = nil
+	upstream := httptest.NewServer(upstreamProxy)
 	t.Cleanup(upstream.Close)
 
 	dir := t.TempDir()
