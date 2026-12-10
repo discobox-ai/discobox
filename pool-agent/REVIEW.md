@@ -1040,13 +1040,32 @@ is #2285 again.
 
 - **Whether a driver carries a pool, and how, is `sandboxruntime.PoolFencing`
   alone**, decided from disco-vm's capabilities, never a driver's name (ADR
-  26-11-11-963 §5, ADR 26-11-16-619 §1). The server's pool create and pool
-  machine, the agent's hop and the machine runtime all ask it. A check that
-  reads `Bare`, `Networks`, `Egress` or `URLs.Credential` on its own to
-  accept or refuse a driver is a second rule that will drift from it. On a
-  driver fenced at its edge, nothing is placed on a network and the
+  26-11-11-963 §5, ADR 26-11-16-619 §1), daytona's exception aside (below).
+  The server's pool create and pool machine, the agent's hop and the machine
+  runtime all ask it, and read the whole `Fence` it returns, whether DNS
+  closes included. A check that reads `Bare`, `Networks`, `Egress` or
+  `URLs.Credential`, or a driver's name, on its own to accept or refuse a
+  driver or to decide its fence is a second rule that will drift from it. On
+  a driver fenced at its edge, nothing is placed on a network and the
   sandboxes' fence closes DNS; a change that drops either loosens a fence the
   guest's root cannot.
+- **Daytona is the one driver taken at its edge with DNS open and its
+  account's marks in the guest**, by its registered name (`daytonaEdge`, ADR
+  26-12-10-771), as the owner accepted, and the one whose clients carry
+  `Authorization` in `X-Discobox-Authorization` (`CarriesAuthorization`).
+  The name is written once, there, for both. No other driver joins it, by
+  name or by capability, without an ADR superseding 771; a change that adds
+  one, or that widens the exception past the name, is refused in review.
+- **The exception only ever applies where the capability rule refuses.**
+  `PoolFencing` asks the capabilities first, so a daytona that one day
+  reports close-dns and a Bare guest gets the fence they give, DNS closed.
+  Why: the first draft checked the name first, which would have kept DNS
+  open silently after disco-vm closed it (771's own removal condition).
+- **`Front` removes `X-Discobox-Authorization` before any route** (ADR
+  26-12-10-771 §2, `edgeauth.Restore`). A listener or route mounted ahead of
+  it would let the sandbox proxy forward the control plane's token into a
+  box in that header. The sandbox agent does the same, first of its
+  router's middleware.
 
 ## A machine's ingress port
 
@@ -1074,7 +1093,9 @@ is #2285 again.
   credentialed edge form (ADR 26-11-16-619 §2) uses the machine's pool URL
   with ingress off. The pool keeps the edge credential in memory and sends
   it by the driver's header over HTTPS with HTTP/1.1. The provider's edge
-  must consume the credential and forward the request without its header.
+  must consume the credential and forward the request without its header
+  (on daytona, `X-Daytona-Preview-Token`, which is still to be checked live:
+  ADR 26-12-10-771, Open).
 - **The pool machine's own listener, behind such an edge, takes a credential
   too** (ADR 26-11-16-619 §2). The server's is its own, held in memory and
   never placed in the machine. The sandboxes' is one token they share, read

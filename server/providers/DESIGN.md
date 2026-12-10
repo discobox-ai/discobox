@@ -61,7 +61,7 @@ flowchart TD
     vz["vz.Driver (macOS)\nVirtualization.framework VM ·\nregistry-seeded guest · VSOCK leases"]
     wslc["wslc.Driver (Windows)\nWSL Containers VM ·\nrelay-multiplexed leases"]
     discovm["discovm.Runtime\nembedded disco-vm engine · machines, not the engine's containers"]
-    dvdriver["disco-vm driver, one type each (boxd, archil, hcs)\nreached at its URLs: pool machine · held: host pool agent"]
+    dvdriver["disco-vm driver, one type each (boxd, archil, daytona, hcs)\nreached at its URLs: pool machine · held: host pool agent"]
 
     pool --> engine --> driver
     driver --> local & libkrun & vz & wslc

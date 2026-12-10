@@ -1267,7 +1267,7 @@ given no key, and its driver authenticates as the pool's machine; otherwise
 its key source reads `bundle.ProvisioningKeyFile` (an issued
 `machine.Key` as JSON) on every call, so a renewed key is a new file and
 nothing more, and nothing of the file reaches an error. It is made with the bootstrap's `DriverConfig`, so it calls the
-provider's endpoints and region. boxd and archil are linked.
+provider's endpoints and region. boxd, archil and daytona are linked.
 
 A driver that declares in-machine auth has endpoints on the machine that mint
 its credential for any process that asks (boxd's metadata adapter,
@@ -1380,7 +1380,10 @@ flowchart LR
   the server asks too (ADR 26-11-11-963 §5, ADR 26-11-16-619 §1): on a driver
   that fences on networks (boxd) it is placed on `MachineNetwork`; on one
   that fences at its provider's edge (archil) it is placed on no network and
-  its fence closes DNS. While a data disk is mounted Archil also allows the
+  its fence closes DNS. Daytona alone, by name, is fenced at its edge with
+  DNS open, and its machines keep `DAYTONA_SANDBOX_ID` and Daytona's daemon
+  (ADR 26-12-10-771 §1); whether DNS closes is `PoolFencing`'s `Fence`,
+  which the hop and the runtime read and decide nothing of their own. While a data disk is mounted Archil also allows the
   machine `mount.*.archil.com` and `data.*.archil.com`, and discobox cannot
   take them away; the driver names them and reads the fence back without
   them (discobox-ai/vm#236), so `fenced` accepts them and refuses any other
@@ -1536,8 +1539,8 @@ flowchart LR
 - **A sleep and a suspend freeze the machine where its driver can**
   ([ADR 26-11-21-395](../docs/adr/26-11-21-395-a-machine-pool-freezes-a-sleeping-sandbox-where-its-driver-can-and-stops-it-where-it-cannot.md)),
   as a container is paused: on a driver that reports `Capabilities.Pause`
-  (disco-vm ADR 26-11-21-438: boxd, archil, vz, hcs, disco-vm's docker,
-  fake), a confirmed sleep or blocked and a `suspend` call `engine.Pause`
+  (disco-vm ADR 26-11-21-438: boxd, archil, daytona, vz, hcs, disco-vm's
+  docker, fake), a confirmed sleep or blocked and a `suspend` call `engine.Pause`
   (`freezeLocked`). A sleep or blocked stops where the driver cannot or the
   freeze fails; a suspend is refused there (`ErrUnsupported`, 501) or returns the
   failure, never a stop. libkrun reports no pause, so a sleep there stays a
@@ -1713,14 +1716,14 @@ sandboxes reach the pool at its pool URL.
 | the pool's pool URL | its sandboxes' endpoints | a sandbox machine's fence |
 | --- | --- | --- |
 | not its ingress URL: a direct path | `https://discobox-pool-proxy:<port>`, as on a Docker pool, with the pool URL's host as discobox's answer for the name (`PoolEndpoints.Address`), which the sandbox's bridges dial in its place and resolve through the provider at each dial | nothing beyond the pool's network |
-| its ingress URL: an edge (archil's, whose URLs are one hostname behind its credentialed edge) | `wss://<host>/tunnel/<service>`, the tunnel of [Pools Behind An Edge](#pools-behind-an-edge), carried from the agent's own listener to the tunnel listener (`TunnelForwarder`), since an edge reaches that port alone | the edge's host alone, and on a driver that fences at its edge with DNS closed (`fencedBy`) |
+| its ingress URL: an edge (archil's, whose URLs are one hostname behind its credentialed edge) | `wss://<host>/tunnel/<service>`, the tunnel of [Pools Behind An Edge](#pools-behind-an-edge), carried from the agent's own listener to the tunnel listener (`TunnelForwarder`), since an edge reaches that port alone | the edge's host alone, with DNS closed where `PoolFencing`'s fence says so: on every edge driver but daytona (`fencedBy`, ADR 26-12-10-771) |
 
 A driver that fences at its provider's edge has no network for a direct
 path, so its pool must be reached through an edge: `fencedBy` refuses it
 otherwise.
 
 Through an edge that answers only a credential (`URLCapabilities.Credential`,
-archil), each sandbox's runtime-config document also carries `proxy.edge`
+archil, daytona), each sandbox's runtime-config document also carries `proxy.edge`
 (`poolEdge`, ADR 26-11-16-619 §§2–3), decided again at every poll, so a change
 is a new revision; through any other edge its sandboxes dial it by name, as
 before:
@@ -1757,7 +1760,12 @@ before:
 The agent's own listener sets `X-Discobox-Pool-Agent`
 (`model.PoolAgentHeader`) on every response, in its `Front`, before
 anything answers: the server reads a 401 without it, through the edge, as
-the edge refusing its credential (server `discovm/DESIGN.md`).
+the edge refusing its credential (server `discovm/DESIGN.md`). Daytona's
+edge drops `Authorization`, so a request through it carries the value in
+`X-Discobox-Authorization` too (`pkg/edgeauth`, ADR 26-12-10-771 §2):
+`Front` puts it back when no `Authorization` arrived and removes the copy in
+every case, before the channel's route or any other, so nothing behind it,
+the sandbox proxy included, sees or forwards it.
 
 The names are discobox's own, as a private DNS would answer them: the
 provider's name for the pool's machine, and its address, are never in an
@@ -3903,4 +3911,8 @@ On a driver fenced at its provider's edge the sandbox's fence closes DNS
 (`fencedBy`, ADR 26-11-16-619 §1), so no resolver answers a bridge: the pool
 gives such a sandbox the address its host last resolved to, with the edge's
 credential, in `proxy.edge` ([The Hop](#the-hop)), and its bridges dial that
-and resolve nothing (§3).
+and resolve nothing (§3). Daytona's sandboxes keep a resolver (ADR
+26-12-10-771) and are given `proxy.edge` the same way, so their bridges dial
+the address as every edge's do. A daytona box reached its pool so in
+#2353's live run (Dec 10, 2026); what Daytona's filter admits such a
+connection by is still to be checked live (ADR 26-12-10-771, Open).
