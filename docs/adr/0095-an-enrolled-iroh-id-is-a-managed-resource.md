@@ -8,6 +8,7 @@
   — removing an SSH key ends the connections it admitted
 - **Date**: 2026-09-04
 - **§4's "`configureIroh` runs before `database.New`" narrowed by**: [26-11-24-664](26-11-24-664-the-iroh-endpoint-key-is-kept-sealed-in-the-database-and-the-iroh-endpoint-binds-once-it-is-read.md) — the iroh endpoint binds after the database and the keyring are open, and still before the store exists, so Admission still learns the store later.
+- **§1's deferred project scoping taken up by**: [26-12-09-609](26-12-09-609-an-enrolled-peer-acts-as-a-named-user-in-one-project-with-a-role.md) — an enrollment names a user, a project and a role, and only one holding the whole server acts as the default user.
 - **Supersedes**: [ADR 0052](0052-iroh-is-an-optional-endpoint-scheme.md) §5's file-only enrollment
 - **Amended by**: [0097](0097-a-discobox-address-is-versioned-and-names-no-transport.md), in two respects: §2's hex spelling of the ID, and the name of the resource and its commands (`iroh-ids` and `admin iroh` become `peers` and `admin peer`). Both are spellings — the ID remains the resource's own identity and its primary key, and every decision here stands. Amended rather than superseded because nothing has shipped against it.
 
