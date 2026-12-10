@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/discobox-ai/discobox/sandbox-agent/sharedfile"
 )
 
 // The metadata written beside the secrets file is read with it, and follows
@@ -19,7 +21,9 @@ func TestWatchReadsTheSecretMetadataBesideTheSecrets(t *testing.T) {
 		if err := os.WriteFile(path+".tmp", []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Rename(path+".tmp", path); err != nil {
+		// The watcher may hold the file mid-read, which refuses a rename on
+		// Windows until the read is done: wait that out, as a writer must.
+		if err := sharedfile.Retry(func() error { return os.Rename(path+".tmp", path) }, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -44,7 +48,7 @@ func TestWatchReadsTheSecretMetadataBesideTheSecrets(t *testing.T) {
 		write(metadata, `{"CLAUDE_CODE_OAUTH_TOKEN":{"scopes":["user:inference","user:profile"],"subscriptionType":"max"}}`)
 		time.Sleep(100 * time.Millisecond)
 	}
-	if err := os.Remove(metadata); err != nil {
+	if err := sharedfile.Retry(func() error { return os.Remove(metadata) }, 0); err != nil {
 		t.Fatal(err)
 	}
 	for w.Metadata() != nil {
