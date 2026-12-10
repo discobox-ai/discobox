@@ -99,8 +99,7 @@ func TestALimitedPeerIsRefusedWhateverTheChainsOrder(t *testing.T) {
 		{"member reads the server", peerMember, http.MethodGet, "/server"},
 		{"member lists peers", peerMember, http.MethodGet, "/peers"},
 	} {
-		req := httptest.NewRequest(tc.method, tc.path, nil)
-		req = req.WithContext(WithPrincipal(req.Context(), tc.principal))
+		req := httptest.NewRequestWithContext(WithPrincipal(context.Background(), tc.principal), tc.method, tc.path, nil)
 		rec := httptest.NewRecorder()
 		withoutRole.ServeHTTP(rec, req)
 		if rec.Code != http.StatusForbidden {
