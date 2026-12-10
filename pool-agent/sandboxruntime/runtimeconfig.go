@@ -131,9 +131,10 @@ func (r *sandboxCore) writeRuntimeConfig(sandboxID string, doc sandboxconfig.Run
 }
 
 // decideRuntimeConfig settles the sandbox's document: the record as it stands
-// with change applied to it, and the parts the pool owns outright — the idle
+// with change applied to it, the parts the pool owns outright — the idle
 // timeout, the proxy material and its sources' origin tokens — as they are
-// now. A document that differs
+// now, and the parts read from the pool's other records — the raw secrets
+// SecretsFile holds, the secret environment and metadata records. A document that differs
 // from the record is a new revision; one that does not keeps the record's, so
 // deciding again is free and delivering it again is a retry. The returned
 // document carries the client key; the record does not. The caller holds
@@ -167,6 +168,9 @@ func (r *sandboxCore) decideRuntimeConfig(sandboxID string, change func(*sandbox
 		return sandboxconfig.RuntimeConfig{}, err
 	}
 	if next.SecretMetadata, err = r.secretMetadataOf(sandboxID, recorded); err != nil {
+		return sandboxconfig.RuntimeConfig{}, err
+	}
+	if next.SecretEnv, err = r.secretEnvOf(sandboxID, next.SecretEnv); err != nil {
 		return sandboxconfig.RuntimeConfig{}, err
 	}
 	if r.sandboxIdleTimeout > 0 {
