@@ -154,6 +154,9 @@ func (s *Store) sweepCache(ctx context.Context, path string, held map[string]str
 	swept = true
 	defer locks.use.Unlock()
 
+	// Before anything deletes or packs: a lock a killed git left fails
+	// both.
+	removeStaleLocks(path)
 	removeScratch(ctx, path, logger)
 	namespaces := 0
 	markers, err := os.ReadDir(filepath.Join(path, namespacesDir))
@@ -215,15 +218,23 @@ func (s *Store) sweepCache(ctx context.Context, path string, held map[string]str
 			logger.Warn("remove unused git cache", "cache", path, "error", err)
 			return
 		}
+		s.mu.Lock()
+		locks.packs = packHealth{}
+		s.mu.Unlock()
 		logger.Info("removed a git cache no sandbox uses", "cache", path)
 		return
 	}
 	// Everything a ref does not reach goes now rather than after git's grace
 	// period: nothing else can be writing this cache, so there is no
-	// half-arrived push for the grace to protect.
-	if _, err := git(ctx, path, nil, nil, "gc", "--quiet", "--prune=now"); err != nil {
+	// half-arrived push for the grace to protect. The gc packs the
+	// cache's refs too (gc.packRefs), so it counts as a pack (packed): a
+	// cache the sweep repaired is no longer reported failing to pack, though
+	// no delivery has come since.
+	_, err = git(ctx, path, nil, nil, "gc", "--quiet", "--prune=now")
+	if err != nil {
 		logger.Warn("collect git cache", "cache", path, "error", err)
 	}
+	s.packed(path, err, now)
 	return swept
 }
 

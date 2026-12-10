@@ -114,8 +114,10 @@ type cacheLocks struct {
 	// another anonymous pull joins rather than fetching again (fetchRemote),
 	// guarded by Store.mu.
 	flight *fetchFlight
-	// packing is a packRefs running now, guarded by Store.mu.
+	// packing is a packRefs running now, and packs how the packs that ran
+	// have gone, both guarded by Store.mu.
 	packing bool
+	packs   packHealth
 	// sweepQueued is set, under Store.mu, while a sweep waits in line for
 	// use (lockForSweep): a fetch started then ends with its pull, so the
 	// sweep queues behind request-bound holds alone.
@@ -205,6 +207,11 @@ func (s *Store) writeShared(path string, trace *pullTrace, write func() error) e
 	lock.shared.Lock()
 	trace.waitedShared(time.Since(waiting))
 	defer lock.shared.Unlock()
+	// Nothing of this process's holds packed-refs.lock now: every git that
+	// takes it runs under this lock, or under the sweep's exclusive hold.
+	// One that has sat there for staleLockAge is a git killed before it
+	// could remove it, and would fail this write and every later one.
+	removeStaleLock(path, packedRefsLock)
 	return write()
 }
 
@@ -695,10 +702,11 @@ func (s *Store) Delivered(ctx context.Context, path, sandboxID, slug string, mem
 //
 // It runs under writeShared, as every write packed-refs.lock takes does, and
 // makes one pass. A delivery that lands while one runs does not wait for
-// another: its refs are packed by the next delivery's, or the sweep. Scratch
-// refs are left loose, where git supports it, so that deleting them does not
-// rewrite packed-refs. A pack that fails is left the same way; the refs are
-// written either way.
+// another: its refs are packed by the next delivery's, or the sweep. It first
+// deletes the scratch refs of pulls that have finished whose own delete failed
+// (removeFinishedScratch). Scratch refs are left loose, where git supports it,
+// so that deleting them does not rewrite packed-refs. A pack that fails is
+// logged and counted (packHealth); the refs are written either way.
 //
 // The pack outlives its caller's request, under a bound of its own: it holds
 // packed-refs.lock for as long as it rewrites every ref.
@@ -718,7 +726,8 @@ func (s *Store) packRefs(ctx context.Context, path string) {
 	}()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), packTimeout)
 	defer cancel()
-	_ = s.writeShared(path, nil, func() error {
+	err := s.writeShared(path, nil, func() error {
+		removeFinishedScratch(ctx, path)
 		if !s.packNoExclude.Load() {
 			_, err := git(ctx, path, nil, nil, "pack-refs", "--all", "--prune", "--exclude", pullRefPrefix+"*")
 			if !isUsage(err) {
@@ -730,12 +739,14 @@ func (s *Store) packRefs(ctx context.Context, path string) {
 		_, err := git(ctx, path, nil, nil, "pack-refs", "--all", "--prune")
 		return err
 	})
+	s.packed(path, err, time.Now())
 }
 
 // packTimeout bounds one pack of a cache's refs.
 const packTimeout = 5 * time.Minute
 
-// gitStopGrace is how long a git asked to stop has before it is killed.
+// gitStopGrace is how long a git asked to stop has before it is killed
+// (stopGently).
 const gitStopGrace = 30 * time.Second
 
 // isUsage reports whether git refused its arguments, as it does an option
@@ -930,6 +941,7 @@ func packImported(ctx context.Context, path, objects string, tips []byte) error 
 	//nolint:gosec // The executable and switches are fixed; the tips are validated object ids.
 	read := exec.CommandContext(ctx, "git", "-c", "core.commitGraph=false", "-c", "core.multiPackIndex=false",
 		"pack-objects", "--revs", "--stdout", "--quiet")
+	stopGently(read)
 	read.Env = append(gitbackend.BaseEnv(), "GIT_DIR="+path, "GIT_ALTERNATE_OBJECT_DIRECTORIES="+objects)
 	read.Stdin = bytes.NewReader(tips)
 	read.Stdout = pack
@@ -943,6 +955,7 @@ func packImported(ctx context.Context, path, objects string, tips []byte) error 
 	}
 	//nolint:gosec // The executable and switches are fixed.
 	index := exec.CommandContext(ctx, "git", "index-pack", "--stdin", "--strict")
+	stopGently(index)
 	index.Env = append(gitbackend.BaseEnv(), "GIT_DIR="+path)
 	index.Stdin = pack
 	stderr.Reset()
