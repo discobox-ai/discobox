@@ -201,6 +201,14 @@
   automatic repair) does so only over a row it read as `present`, under that
   read's generation. A check in the caller before either races a purge
   recorded after its read.
+- **A reconcile a request also runs inline is tested under the engine too.**
+  The request calls `Reconcile` with no in-flight resource, so a mark of the
+  sandbox's own resource succeeds there and only the engine refuses it
+  (`reconcile.ErrSelfMark`), failing every background retry. A test that calls
+  `Reconcile` directly cannot see that: drive the retry through a registered
+  `sandboxReconcileJob` and a started engine. The harness change's promotion
+  shipped that way, with a 409 promising a retry that never applied (#2349),
+  as pools' `Initialize` did before it (#377).
 - **The purge's 409 text is matched by `test/ux-smoke`** (`purge_box`), which
   waits for the background purge only on `sandbox purge did not complete; it
   will be retried in the background`. Change it there in the same change, or

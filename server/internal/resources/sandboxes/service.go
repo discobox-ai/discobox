@@ -899,6 +899,9 @@ func (s *Service) UpdateSandbox(ctx context.Context, projectID, sandboxID string
 	}
 	if change != nil {
 		if _, err := s.NewSandboxReconciler().Reconcile(ctx, SandboxDirtyID(projectID, sandboxID)); err != nil {
+			if waiting := waitingOnPool("harness change", sandbox.PoolID, err); waiting != nil {
+				return nil, waiting
+			}
 			return nil, err
 		}
 		updated, err := s.store.GetSandbox(ctx, projectID, sandboxID)
@@ -1130,12 +1133,12 @@ func (s *Service) RepairSandbox(ctx context.Context, projectID, sandboxID string
 // agent is away (sandbox.ErrPoolNotReachable: its container paused, replaced
 // or restarting), or older than this server (ErrPoolAgentUnsupported), until
 // the pool's reconcile replaces it. Neither settles the intent: the engine goes
-// on retrying it (teardownNotAnswered), and the caller hears that and why
-// rather than a bare 500 (#2339). The error type is enough because only an
-// unsettled reconcile returns one: a create that met an away pool settles the
-// sandbox failed, with the same error, and reconcileLoaded answers that as
-// converged, so the request reads the failure off the row instead. The pool's
-// error does not always name the pool, so the row's does.
+// on retrying it (teardownNotAnswered, applyHarnessChange), and the caller
+// hears that and why rather than a bare 500 (#2339). The error type is enough
+// because only an unsettled reconcile returns one: a create that met an away
+// pool settles the sandbox failed, with the same error, and reconcileLoaded
+// answers that as converged, so the request reads the failure off the row
+// instead. The pool's error does not always name the pool, so the row's does.
 func waitingOnPool(what, poolID string, err error) error {
 	var waitingFor string
 	switch {

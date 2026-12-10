@@ -129,7 +129,13 @@ func (r *SandboxReconciler) applyHarnessChange(ctx context.Context, sb *model.Sa
 		if err := st.UpdateSandbox(ctx, current, store.WithGeneration(sb.Generation)); err != nil {
 			return err
 		}
-		if err := r.engine.MarkDirtyTx(ctx, db, SandboxResourceType, SandboxDirtyID(sb.ProjectID, sb.ID)); err != nil {
+		// The mark is for the request's inline attempt (UpdateSandbox), which
+		// runs outside the engine: it leaves the engine an ensure that fails
+		// after this commit. Under the engine, retrying a pending change once
+		// its pool is back, this is the very sandbox being reconciled, so the
+		// mark is refused (reconcile.ErrSelfMark) and needed by nothing: a
+		// failed ensure fails this reconcile, which the engine retries (#2349).
+		if err := r.engine.MarkDirtyTx(ctx, db, SandboxResourceType, SandboxDirtyID(sb.ProjectID, sb.ID)); err != nil && !errors.Is(err, reconcile.ErrSelfMark) {
 			return err
 		}
 		*sb = *current
