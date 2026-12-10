@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -1223,6 +1224,9 @@ func TestAllDiscoboxesTurnsAnAttachIntoTheConsole(t *testing.T) {
 		ds := newFakeSource(testSandboxes()...)
 		box := testSandboxes()[1]
 		d, m := openAttached(t, ds, box)
+		// The terminal is told to reopen the console once the window is it.
+		var resumed atomic.Int32
+		m.consoleResume = func() string { resumed.Add(1); return "\x1b]7577;console\x1b\\" }
 		d.wait("the primary terminal", func() bool { return m.primary() != nil && m.dialog == nil })
 		d.wait("the listing", func() bool { return len(m.list.all) > 0 })
 		if m.treeShown() {
@@ -1246,6 +1250,9 @@ func TestAllDiscoboxesTurnsAnAttachIntoTheConsole(t *testing.T) {
 			t.Fatalf("window %d of %d, want the tree's cells taken", m.width, m.screenWidth)
 		}
 		treeRow(t, m, "exec/terminal cons")
+		if got := resumed.Load(); got != 1 {
+			t.Fatalf("the console's resume was made %d times, want once, as the window became it", got)
+		}
 
 		d.leader(paneQuitKey)
 		if !m.quit {

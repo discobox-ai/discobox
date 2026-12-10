@@ -25,7 +25,14 @@ import (
 	"github.com/discobox-ai/discobox/cli/internal/keys"
 )
 
+// errTerminalDetached is the detach chord: the person letting go of the
+// terminal on purpose.
 var errTerminalDetached = errors.New("detached")
+
+// errInputEnded is stdin ending on an attach that detaches there: a script's
+// input running out, or the terminal it read going away, which is no word
+// from the person.
+var errInputEnded = errors.New("input ended")
 
 type sandboxTerminalCreateOptions struct {
 	harnessID string
@@ -112,7 +119,9 @@ func (a *App) newSandboxTerminalCreateCommand() *cobra.Command {
 				return err
 			}
 			if opts.attach {
-				return a.attachSandboxTerminal(cmd.Context(), projectID, resolvedSandboxID, terminal.ID, execAttachOptions{detachAtInputEnd: true}, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+				// Resumed, it is this terminal attached again, not another made.
+				resume := a.resumeArgv(cmd, projectID, append(commandWords(cmd.Parent()), "attach", resolvedSandboxID, terminal.ID)...)
+				return a.attachSandboxTerminal(cmd.Context(), projectID, resolvedSandboxID, terminal.ID, execAttachOptions{detachAtInputEnd: true, resume: resume}, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
 			}
 			started, err := a.startSandboxExec(cmd.Context(), projectID, resolvedSandboxID, terminal.ID)
 			if err != nil {
@@ -141,7 +150,13 @@ stopped. Attaching a terminal by ID never relaunches it: an ID names one
 session, and once that session has ended there is nothing to attach to.
 
 The leader key then d — Ctrl-A d by default, and Ctrl-A Ctrl-D works too —
-detaches without ending the session. Set DISCOBOX_LEADER to change the Ctrl-A.`,
+detaches without ending the session. Set DISCOBOX_LEADER to change the Ctrl-A.
+
+In a terminal that resumes programs (OSC 7577), the attach tells it the
+command that attaches this same terminal again, by the discobox's and the
+terminal's full IDs asked of the same primary server, and never a credential
+(an attach given --token tells it nothing), so restarting that terminal brings
+the attach back. Detaching takes it back.`,
 		Args:              cobra.ExactArgs(2),
 		ValidArgsFunction: a.completeTerminals,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -153,7 +168,8 @@ detaches without ending the session. Set DISCOBOX_LEADER to change the Ctrl-A.`,
 			if err != nil {
 				return err
 			}
-			return a.attachSandboxTerminal(cmd.Context(), projectID, resolvedSandboxID, terminalID, execAttachOptions{detachAtInputEnd: true}, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+			resume := a.resumeArgv(cmd, projectID, append(commandWords(cmd), resolvedSandboxID, terminalID)...)
+			return a.attachSandboxTerminal(cmd.Context(), projectID, resolvedSandboxID, terminalID, execAttachOptions{detachAtInputEnd: true, resume: resume}, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
 		},
 	}
 }
@@ -428,11 +444,18 @@ func (a *App) attachSandboxTerminal(ctx context.Context, projectID, sandboxID, t
 	if _, err := a.startSandboxExec(ctx, projectID, sandboxID, terminalID); err != nil {
 		return err
 	}
+	// Told before the stream writes anything, so the report never lands
+	// inside the program's own output.
+	resume := a.programResume(stdout)
+	resume.report(opts.resume)
 	err = session.Run(ctx)
-	if errors.Is(err, errTerminalDetached) {
+	switch {
+	case errors.Is(err, errTerminalDetached):
+		resume.clear()
 		return nil
-	}
-	if errors.Is(err, client.ErrInterrupted) {
+	case errors.Is(err, errInputEnded):
+		return nil
+	case errors.Is(err, client.ErrInterrupted):
 		return interruptedExit()
 	}
 	return err
@@ -453,8 +476,9 @@ func (a *App) attachSandboxTerminal(ctx context.Context, projectID, sandboxID, t
 const escapeTime = 50 * time.Millisecond
 
 // copyTerminalInput types stdin into an attached terminal until the detach
-// chord, which detaches, or the end of stdin, which detaches when
-// detachAtInputEnd says so and otherwise leaves the stream running.
+// chord, which detaches (errTerminalDetached), or the end of stdin, which
+// detaches when detachAtInputEnd says so (errInputEnded) and otherwise leaves
+// the stream running.
 func copyTerminalInput(ctx context.Context, s *client.Session, chord *detachFilter, detachAtInputEnd bool) error {
 	// A leader's first byte that ends a read is held until either the next
 	// read says what it was or escapeTime does. mu orders the timer's flush
@@ -524,7 +548,7 @@ func copyTerminalInput(ctx context.Context, s *client.Session, chord *detachFilt
 		mu.Unlock()
 		if errors.Is(err, io.EOF) {
 			if detachAtInputEnd {
-				return errTerminalDetached
+				return errInputEnded
 			}
 			return nil
 		}

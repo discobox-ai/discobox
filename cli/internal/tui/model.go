@@ -296,6 +296,9 @@ type Model struct {
 	// detaching, or the session ending — leaves the window, because there is
 	// no list behind it that anybody asked for. See WithAttach.
 	attach *Sandbox
+	// consoleResume makes the report that tells the window's terminal to
+	// reopen the console; nil without one. See WithConsoleResume.
+	consoleResume func() string
 	// bareShown is whether the last layout was for the bare window.
 	bareShown bool
 	// exitErr is what an attach that never came up ends the window with. Run
@@ -544,6 +547,15 @@ func WithHarnesses() Option {
 // instead of falling back to a list nobody asked for.
 func WithAttach(sandbox Sandbox) Option {
 	return func(m *Model) { m.attach = &sandbox }
+}
+
+// WithConsoleResume gives the window the OSC 7577 report that tells its
+// terminal how to reopen the console (cli's programresume.go), made when it
+// is sent, or empty when that terminal takes none. A window opened on one
+// box or one run sends it as it becomes the whole console (showAllBoxes),
+// since from then on reopening it means the console, not that one box.
+func WithConsoleResume(report func() string) Option {
+	return func(m *Model) { m.consoleResume = report }
 }
 
 // WithRun opens the window on one run: `discobox run` builds its request from

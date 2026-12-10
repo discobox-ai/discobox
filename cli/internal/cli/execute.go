@@ -16,6 +16,8 @@ func Execute(ctx context.Context) error {
 		fmt.Fprintln(os.Stderr, notice)
 	}
 	root, app := newRootCommand(true)
+	// Taken before anything runs, so nothing this process starts inherits it.
+	app.resumeToken = takeResumeToken()
 	cmd, err := root.ExecuteContextC(ctx)
 	if err == nil {
 		return nil
