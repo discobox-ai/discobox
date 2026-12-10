@@ -208,9 +208,18 @@ line by `discobox tools ssh` and `discobox cp` — which is how every tool built
 on the `ssh` binary rather than on our client gets in: VS Code Remote-SSH,
 `scp`, `git`. See `cli/DESIGN.md`.
 
-The route is exempt from HTTP auth (`auth.IsPublicPath`): SSH authenticates by
-public key inside its own protocol, before any channel exists, and an HTTP
-credential in front of it would only be a second lock on the same door.
+The route is not public: it passes the router's authentication and
+authorization like any other, and `auth.SSHConnectAuthorizer` admits it only
+for the CLI's own user, as the default user or as its enrolled iroh peer (see
+[auth](../auth/DESIGN.md)). SSH then authenticates the key inside its own
+protocol, before any channel exists.
+
+The session runs on a context detached from the request's, but the
+connection ends with the request: the route closes its websocket when the
+request's context ends. That is how revoking the enrolled iroh peer that
+carried a session in ends it (`auth.HoldIrohPeerRequests`, ADR
+26-12-10-585). Removing the SSH key does not end an established session; the
+key is read once, in `PublicKeyCallback`.
 
 ## Host key discovery
 
