@@ -164,7 +164,7 @@ func TestDefinitionSizesWhatTheDriverDeclares(t *testing.T) {
 // again only once that field is checked: a host resource is never a project's
 // to set, and a driver whose base is Privileged is not linked.
 func TestPrivilegedFieldsAreTheCheckedEndpoints(t *testing.T) {
-	want := map[string][]string{"archil": {"baseUrl"}, "boxd": {"addr", "tokenUrl"}, "hcs": nil}
+	want := map[string][]string{"archil": {"baseUrl"}, "boxd": {"addr", "tokenUrl"}, "daytona": {"baseUrl"}, "hcs": nil}
 	for _, name := range Types() {
 		def, err := machine.DefinitionOf(name)
 		if err != nil {

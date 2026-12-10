@@ -30,9 +30,18 @@ func TestPoolFencing(t *testing.T) {
 		{name: "networks without stripping", caps: machine.Capabilities{Networks: true, Egress: allow}, refused: []string{"nothing of its provider's account"}},
 		{name: "an edge without stripping", caps: machine.Capabilities{Egress: closeDNS, URLs: credentialed}, refused: []string{"nothing of its provider's account"}},
 		{name: "no egress fence", caps: machine.Capabilities{Bare: machine.BareStrip, Networks: true}, refused: []string{"cannot fence a sandbox's machine's egress"}},
+		// Daytona workaround: daytona alone is taken at the edge
+		// with no Bare and no close-dns; the same capabilities under any
+		// other name are refused, as "archil before its fence closed DNS"
+		// and "an edge without stripping" are.
+		{name: "daytona", caps: machine.Capabilities{Bare: machine.BareNever, Egress: allow, URLs: credentialed}, want: FencedAtEdge},
 		{name: "nothing", refused: []string{"nothing of its provider's account", "cannot fence a sandbox's machine's egress"}},
 	} {
-		got, err := PoolFencing("fake", tc.caps)
+		driver := "fake"
+		if tc.name == "daytona" {
+			driver = "daytona"
+		}
+		got, err := PoolFencing(driver, tc.caps)
 		if tc.refused == nil {
 			if err != nil || got != tc.want {
 				t.Errorf("%s: PoolFencing = %q, %v; want %q", tc.name, got, err, tc.want)

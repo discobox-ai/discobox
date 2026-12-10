@@ -32,8 +32,8 @@ github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc h1:U9qPSI2PIWSS1
 github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/discobox-ai/goproxy v0.0.0-20261206022955-f2a9558190a7 h1:Uk1Zm9rf30rsJzqNvu0MHEvbe2vW1ek0+YjqmB5SDJk=
 github.com/discobox-ai/goproxy v0.0.0-20261206022955-f2a9558190a7/go.mod h1:THdE5ix2clxX9lZzcICPpZ67d6CdrPZxdOYsNgU5e30=
-github.com/discobox-ai/vm v0.0.0-20261204061229-cbde564d20ca h1:QzYlo1Ng8dzmtNj2fp/SclpAENaS8JMMFTnu8NyNJW4=
-github.com/discobox-ai/vm v0.0.0-20261204061229-cbde564d20ca/go.mod h1:iVUOlvYMA2MqN5ZdOp7/2yKZ0OCKs+qdgQEUBDe1CDc=
+github.com/discobox-ai/vm v0.0.0-20261209062854-05bd4c16ab05 h1:SctbT3pKKjYt2YVZ5cYNIpXxHL0YsdNS57p46IO6faQ=
+github.com/discobox-ai/vm v0.0.0-20261209062854-05bd4c16ab05/go.mod h1:iVUOlvYMA2MqN5ZdOp7/2yKZ0OCKs+qdgQEUBDe1CDc=
 github.com/discobox-ai/x v0.0.0-20261210235342-7854160aef9c h1:CPzpntia+ezr35fIMt/La8bmamoaFDtQWEAICHH0j7A=
 github.com/discobox-ai/x v0.0.0-20261210235342-7854160aef9c/go.mod h1:ozoGHzU8woLHyDsmXikg5H1raf07miXC7vg51QtkQew=
 github.com/distribution/reference v0.6.0 h1:0IXCQ5g4/QMHHkarYzh5l+u8T3t73zM5QvfrDyIgxBk=

@@ -53,6 +53,7 @@ COPY api ./api
 COPY pkg/auditid ./pkg/auditid
 COPY pkg/copyarchive ./pkg/copyarchive
 COPY pkg/declared ./pkg/declared
+COPY pkg/edgeauth ./pkg/edgeauth
 COPY pkg/execstream ./pkg/execstream
 COPY pkg/fsdurable ./pkg/fsdurable
 COPY pkg/gitbackend ./pkg/gitbackend
@@ -154,6 +155,7 @@ COPY pkg/configfile ./pkg/configfile
 COPY pkg/controlplane ./pkg/controlplane
 COPY pkg/credentialpolicy ./pkg/credentialpolicy
 COPY pkg/declared ./pkg/declared
+COPY pkg/edgeauth ./pkg/edgeauth
 COPY pkg/endpoint ./pkg/endpoint
 COPY pkg/execstream ./pkg/execstream
 COPY pkg/fsdurable ./pkg/fsdurable

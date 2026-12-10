@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"syscall"
 
+	"github.com/discobox-ai/discobox/pkg/edgeauth"
 	"github.com/discobox-ai/discobox/pool-agent/internalhttp"
 	"github.com/discobox-ai/vm/pkg/machine"
 )
@@ -27,7 +28,10 @@ type Dialer struct {
 	DialContext func(context.Context) (net.Conn, error)
 	edgeHost    string
 	credential  *machine.Credential
-	resolve     func(context.Context) (*Dialer, error)
+	// carry copies Authorization into edgeauth.Header, on a driver whose
+	// edge strips it (edgeauth.StripsAuthorization).
+	carry   bool
+	resolve func(context.Context) (*Dialer, error)
 }
 
 // Transport is an HTTP transport whose every connection is one this dialer
@@ -86,6 +90,10 @@ func (t *AgentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		req = req.Clone(req.Context())
 		req.Host = dial.edgeHost
 		req.Header.Set(dial.credential.Header, dial.credential.Token)
+		// Daytona workaround: its edge strips Authorization.
+		if dial.carry {
+			edgeauth.Carry(req.Header)
+		}
 	}
 	return transport.RoundTrip(req)
 }

@@ -22,6 +22,7 @@ import (
 
 	sandboxapi "github.com/discobox-ai/discobox/api/sandboxgen"
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
+	"github.com/discobox-ai/discobox/pkg/edgeauth"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/pkg/sandboxpath"
@@ -896,9 +897,12 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 			cfg.RawSecrets.SetApplied(applied.RawSecrets)
 		}
 	}
+	// Daytona workaround: a request through an edge that strips
+	// Authorization carries it in edgeauth.Header.
+	handler := edgeauth.Handler(built.router)
 	httpServer := &http.Server{
 		Addr:              built.listenAddr,
-		Handler:           built.router,
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		// No ReadTimeout/WriteTimeout: those set absolute per-request conn
 		// deadlines that survive the websocket hijack in exec attach

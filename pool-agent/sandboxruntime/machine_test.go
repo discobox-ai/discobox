@@ -1735,6 +1735,43 @@ func TestMachineRuntimeFencesASandboxAtTheEdge(t *testing.T) {
 	}
 }
 
+// daytonaEdgeDriver is an edge driver named daytona, with daytona's
+// capabilities: nothing stripped and no close-dns.
+type daytonaEdgeDriver struct{ edgeDriver }
+
+func (daytonaEdgeDriver) Name() string { return "daytona" }
+
+func (d daytonaEdgeDriver) Capabilities() machine.Capabilities {
+	caps := d.fencingDriver.Capabilities()
+	caps.Bare, caps.Networks = machine.BareNever, false
+	caps.Egress = []machine.EgressFence{machine.EgressAllow}
+	caps.URLs.Credential = true
+	return caps
+}
+
+// Daytona workaround: daytona, by name, is the one edge driver whose
+// runtime takes a fence that leaves DNS open, since it can't close it
+// (unfencedEdge); every other edge driver is held to DNS closed, as
+// TestMachineRuntimeFencesASandboxAtTheEdge checks.
+func TestMachineRuntimeLeavesDNSOpenForDaytonaAlone(t *testing.T) {
+	driver := daytonaEdgeDriver{edgeDriver{&fencingDriver{Driver: vmtest.IngressOptional(vmtest.FakeDriver(t, t.TempDir(), machineTestPool, nil, nil)), fences: map[string]*machine.Egress{}}}}
+	e, err := engine.Open(driver, machineTestPool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := func(egress *machine.Egress) MachineSandboxRuntimeConfig {
+		return MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, Engine: e, HoldToPool: true, Egress: egress, Root: layout.ContainerAt(t.TempDir())}
+	}
+	if _, err := NewMachineSandboxRuntime(config(&machine.Egress{Allow: []string{"7302-pool.proxy.daytona.app"}})); err != nil {
+		t.Fatalf("a daytona runtime fenced to the pool's host, DNS open = %v, want it taken", err)
+	}
+	for _, open := range []*machine.Egress{nil, {}} {
+		if _, err := NewMachineSandboxRuntime(config(open)); err == nil || !strings.Contains(err.Error(), "DNS closed") {
+			t.Fatalf("a daytona runtime fenced %+v = %v, want refused", open, err)
+		}
+	}
+}
+
 func readMachineFile(t *testing.T, guest machine.Guest, path string) string {
 	t.Helper()
 	rc, err := guest.CopyFrom(context.Background(), path)
@@ -2979,7 +3016,7 @@ func TestCanceledCallerLeavesMachineEndpointRefreshRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	cache := &machineEndpointCache{}
-	cache.endpoint.Store(&machine.Endpoint{Credential: &machine.Credential{Expires: time.Now().Add(-time.Minute)}})
+	cache.endpoint.Store(&machine.Reach{Credential: &machine.Credential{Expires: time.Now().Add(-time.Minute)}})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)

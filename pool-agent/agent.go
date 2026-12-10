@@ -23,6 +23,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 
 	"github.com/discobox-ai/vm/pkg/engine"
+	"github.com/discobox-ai/vm/pkg/machine"
 	"github.com/discobox-ai/x/id"
 
 	"github.com/discobox-ai/discobox/pkg/layout"
@@ -305,7 +306,7 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 		if fencing, err = sandboxruntime.PoolFencing(bootstrap.Driver, capabilities); err != nil {
 			return err
 		}
-		if hop, err = hop.fencedBy(bootstrap.Driver, fencing); err != nil {
+		if hop, err = hop.fencedBy(bootstrap.Driver, fencing, slices.Contains(capabilities.Egress, machine.EgressCloseDNS)); err != nil {
 			return err
 		}
 		status = machinePoolStatus(bootstrap.Driver, capabilities, fencing, hop.form, bootstrap.HostedMaxMachines())
