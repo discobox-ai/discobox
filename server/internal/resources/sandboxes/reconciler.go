@@ -348,11 +348,15 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 	// A create that landed ends any wait for its pool, whether it converges
 	// below or parks for the client's push, so the next one this generation
 	// runs — the push's re-run, a lost container rebuilt — is capped from its
-	// own start, not this one's.
-	if sandbox.PoolWaitSince != nil {
-		if err := r.store.RecordSandboxPoolWait(ctx, sandbox, generation, nil); err != nil {
-			return reconcile.Result{}, err
-		}
+	// own start, not this one's. It is cleared whatever this reconcile's copy
+	// of the row says: another reconcile of the generation (a repair's own,
+	// beside the engine's) can have recorded a wait after that copy was read.
+	// The store's write is a no-op when nothing is recorded. A wait that other
+	// reconcile records after this clear, its create failing once this one's
+	// landed, is not cleared: the generation's next pool wait is then capped
+	// from it, and at worst settles after one wait, as it did before the retry.
+	if err := r.store.RecordSandboxPoolWait(ctx, sandbox, generation, nil); err != nil {
+		return reconcile.Result{}, err
 	}
 
 	// Parked waiting for the client's push. The generation is fully handled —

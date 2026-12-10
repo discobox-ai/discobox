@@ -1497,7 +1497,10 @@ generation, so a server restart keeps the clock. Past the cap the create settles
 attempt's error. Each retry, and the settle, is logged with the sandbox's ID.
 A create that lands clears the record, whether it converges or parks for the
 client's push, so the generation's next create (the push's re-run, a lost
-container rebuilt) is capped from its own start. A request that runs the
+container rebuilt) is capped from its own start. A wait that another reconcile
+of the generation (a repair's own) records after the landing stays, and that
+next create's cap runs from that earlier start: at worst it settles after one
+wait, as a create did before the retry. A request that runs the
 reconcile itself and finds its create retried this way, a repair or a harness
 change, answers 409 (`waitingOnPool`), saying it waits for its pool and goes
 on in the background, not a 500: the work is not over and nothing failed.
