@@ -36,3 +36,21 @@
   goroutine left running, a `sync.Pool` refilled after the collection
   (#1772), or a thread the runtime starts when `ReadMemStats` restarts the
   world (#2423).
+- Hold a request to every way an upstream may read its path
+  (`RequestPaths`). Each base reading (decoded, `%2F` kept, `;` parameters
+  cut) is read again through every combination of the steps that decode
+  (`pathDecodings`: a second decoding, overlong UTF-8, `\` as a separator)
+  and then the steps that drop text (`pathRewrites`: `;` parameters, a NUL
+  cut, trailing dots and spaces). Reading only the literal path let
+  `/public/..%5Cadmin` carry a credential out of `/public/**` (#1537,
+  #1608). A new normalization becomes another step of its kind, with a case
+  in `TestRequestPathsResolveDotSegments` and a refused request
+  in `TestDecideRequiresEveryPathReading`.
+- Run every text-dropping step after every decoding step, in every
+  combination. A second decoding turns `%253B` into `;` and `%2500` into a
+  NUL; a cut first hides what follows it.
+- Read a request's path once per decision and never compare readings
+  pairwise. The sandbox writes the path and it reads dozens of ways:
+  `matcher.paths` holds the split readings for every grant, list and use of
+  one call, `RequestPaths` dedups through sets, and each step returns its
+  input unchanged without allocating when it has nothing to read.

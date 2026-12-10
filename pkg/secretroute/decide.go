@@ -81,6 +81,23 @@ const methodOverrideParam = "_method"
 //     are removed both at a ";" as sent, before decoding (Tomcat), and at one
 //     decoded from %3B, for a server that decodes first.
 //
+// Each of those is also read as servers that normalize a path further
+// before routing it would. Some steps only decode, and so make the
+// characters the others look for (pathDecodings): a second decoding (IIS),
+// overlong UTF-8 for an ASCII byte read as that byte (old IIS and Tomcat),
+// and "\" read as a separator (IIS, ASP.NET). The others rewrite a decoded
+// path, dropping text (pathRewrites): each segment's ";" parameters removed
+// (servlet containers), the path cut at its first NUL (C strings), and each
+// segment's trailing dots and spaces dropped (Windows). A path is read
+// through every combination of them, decodings before rewrites, each kind in
+// that order, so no step hides what another would have made: /public/..%5Cadmin,
+// /public/%252e%252e/admin and /admin%253Bx/y step out to /admin, and
+// /admin%20/x, /admin.%2500/x and /admin/x/... are /admin/x. Not read: NTFS
+// alternate streams (::$DATA) and 8.3 short names (ADMINI~1), which name a
+// file only the upstream's disk can resolve; a third decoding; and a segment
+// of three or more dots as "..", which Windows drops instead: no server is
+// known to make either.
+//
 // A URL that does not parse has the root path.
 func RequestPaths(rawURL string) []string {
 	u, err := url.Parse(rawURL)
@@ -88,9 +105,14 @@ func RequestPaths(rawURL string) []string {
 		return []string{"/"}
 	}
 	escaped := strings.Split(u.EscapedPath(), "/")
+	// Readings are kept in sets: the sandbox writes the path, and comparing
+	// each reading with every other would cost its length times their
+	// number squared.
 	var paths []string
+	cleaned := map[string]bool{}
 	add := func(p string) {
-		if p = path.Clean("/" + p); !slices.Contains(paths, p) {
+		if p = path.Clean("/" + p); !cleaned[p] {
+			cleaned[p] = true
 			paths = append(paths, p)
 		}
 	}
@@ -111,11 +133,190 @@ func RequestPaths(rawURL string) []string {
 				}
 			}
 			joined := strings.Join(segments, "/")
-			add(joined)
-			add(withoutPathParams(joined))
+			readings, seen := []string{joined}, map[string]bool{joined: true}
+			for _, step := range pathSteps {
+				for _, reading := range readings {
+					if next := step(reading); !seen[next] {
+						seen[next] = true
+						readings = append(readings, next)
+					}
+				}
+			}
+			for _, reading := range readings {
+				add(reading)
+			}
 		}
 	}
 	return paths
+}
+
+// pathReading is one of RequestPaths' readings of a request's path, with its
+// segments as a route's paths are matched against them, split once for
+// every route.
+type pathReading struct {
+	path     string
+	segments []string
+}
+
+// readPaths is RequestPaths with each reading split into its segments.
+func readPaths(rawURL string) []pathReading {
+	paths := RequestPaths(rawURL)
+	readings := make([]pathReading, len(paths))
+	for i, p := range paths {
+		readings[i] = pathReading{path: p, segments: splitPath(p)}
+	}
+	return readings
+}
+
+// pathDecodings are the steps a server may take to decode a path further
+// before routing it, in the order they are taken. Each only turns escapes
+// and spellings into the characters they stand for, so every pathRewrites
+// step runs after them.
+var pathDecodings = []func(string) string{
+	decodedAgain,
+	overlongASCII,
+	backslashSeparated,
+}
+
+// pathRewrites are the steps a server may take to rewrite a decoded path
+// before routing it, in the order they are taken. Each drops text, so none
+// runs before a decoding: a NUL cut first would hide the "\" after it.
+//
+// RequestPaths reads every combination of the two, taking each step on every
+// reading the steps before it made, so a path reads at most 64 ways for each
+// of its four readings above, and Decide runs a pass over a list for each. A
+// step that changes nothing adds no reading, and each returns at once on a
+// path without what it reads, so a path without ";", "\", "%", a byte past
+// ASCII, a NUL or a trailing dot or space in a segment reads one way, for
+// little more than it cost before these steps.
+var pathRewrites = []func(string) string{
+	withoutPathParams,
+	cutAtNUL,
+	segmentsTrimmed,
+}
+
+// pathSteps are pathDecodings then pathRewrites, in the order RequestPaths
+// takes them.
+var pathSteps = slices.Concat(pathDecodings, pathRewrites)
+
+// decodedAgain decodes every valid escape in an already decoded path, and
+// leaves any "%" that does not start one as it is, as a server decoding a
+// second time would: /%252e%252e is /%2e%2e decoded once and /.. twice.
+func decodedAgain(p string) string {
+	if !strings.Contains(p, "%") {
+		return p
+	}
+	var b strings.Builder
+	for i := 0; i < len(p); i++ {
+		if p[i] == '%' && i+2 < len(p) && isHex(p[i+1]) && isHex(p[i+2]) {
+			b.WriteByte(unhex(p[i+1])<<4 | unhex(p[i+2]))
+			i += 2
+			continue
+		}
+		b.WriteByte(p[i])
+	}
+	return b.String()
+}
+
+func isHex(c byte) bool {
+	return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F'
+}
+
+func unhex(c byte) byte {
+	switch {
+	case c <= '9':
+		return c - '0'
+	case c <= 'F':
+		return c - 'A' + 10
+	default:
+		return c - 'a' + 10
+	}
+}
+
+// overlongASCII reads each overlong UTF-8 sequence for an ASCII byte — a lead
+// byte and up to five continuation bytes whose value is below 0x80, such as
+// C0 AE for "." and E0 80 AF for "/" — as that byte, as a decoder that does
+// not refuse overlong forms does.
+func overlongASCII(p string) string {
+	if utf8.ValidString(p) {
+		return p
+	}
+	var b strings.Builder
+	for i := 0; i < len(p); i++ {
+		if c, n := overlongByte(p[i:]); n > 0 {
+			b.WriteByte(c)
+			i += n - 1
+			continue
+		}
+		b.WriteByte(p[i])
+	}
+	return b.String()
+}
+
+// overlongByte is the ASCII byte an overlong sequence at the start of s
+// encodes and the sequence's length, or a length of 0 when none starts there.
+func overlongByte(s string) (byte, int) {
+	lead := s[0]
+	var n int
+	switch {
+	case lead&0xE0 == 0xC0:
+		n = 2
+	case lead&0xF0 == 0xE0:
+		n = 3
+	case lead&0xF8 == 0xF0:
+		n = 4
+	case lead&0xFC == 0xF8:
+		n = 5
+	case lead&0xFE == 0xFC:
+		n = 6
+	default:
+		return 0, 0
+	}
+	if len(s) < n {
+		return 0, 0
+	}
+	value := uint32(lead) & (0x7F >> n)
+	for _, c := range []byte(s[1:n]) {
+		if c&0xC0 != 0x80 {
+			return 0, 0
+		}
+		value = value<<6 | uint32(c&0x3F)
+	}
+	if value >= 0x80 {
+		return 0, 0
+	}
+	return byte(value), n
+}
+
+// backslashSeparated reads every "\" as a "/".
+func backslashSeparated(p string) string {
+	return strings.ReplaceAll(p, `\`, "/")
+}
+
+// segmentsTrimmed drops each segment's trailing dots and spaces, as Windows
+// does to a file name, but for the dot segments "." and "..", which keep
+// their dots: ".. " is "..", and "..." and ". ." are dropped whole.
+func segmentsTrimmed(p string) string {
+	if !strings.HasSuffix(p, ".") && !strings.HasSuffix(p, " ") &&
+		!strings.Contains(p, "./") && !strings.Contains(p, " /") {
+		return p
+	}
+	segments := strings.Split(p, "/")
+	for i, segment := range segments {
+		if dots := strings.TrimRight(segment, " "); dots == "." || dots == ".." {
+			segments[i] = dots
+		} else {
+			segments[i] = strings.TrimRight(segment, ". ")
+		}
+	}
+	return strings.Join(segments, "/")
+}
+
+// cutAtNUL is the path before its first NUL, as a server holding it in a C
+// string reads it.
+func cutAtNUL(p string) string {
+	before, _, _ := strings.Cut(p, "\x00")
+	return before
 }
 
 // unescapeSegment decodes every escape in a path segment, or leaves it as
@@ -140,6 +341,9 @@ func unescapeExceptSlash(segment string) string {
 // withoutPathParams removes each segment's path parameters, from its first
 // ";" to its end.
 func withoutPathParams(p string) string {
+	if !strings.Contains(p, ";") {
+		return p
+	}
 	segments := strings.Split(p, "/")
 	for i, segment := range segments {
 		segments[i], _, _ = strings.Cut(segment, ";")
@@ -151,13 +355,18 @@ func withoutPathParams(p string) string {
 // path and every credential placement. Constrained routes require readable
 // effective methods, GraphQL operations and MCP calls.
 func Decide(lists [][]Route, req Request) (allowed bool, reason string) {
+	return newMatcher(req).decide(lists)
+}
+
+// decide is Decide for the matcher's request, which reads its path and body
+// once however many grants and lists it is decided against.
+func (m *matcher) decide(lists [][]Route) (allowed bool, reason string) {
 	if len(lists) == 0 {
 		return false, "this credential has no routes"
 	}
-	match := newMatcher(req)
-	uses := req.At
+	uses := m.req.At
 	if len(uses) == 0 {
-		if req.Message != nil {
+		if m.req.Message != nil {
 			return false, "a message carries no credential to decide"
 		}
 		uses = []string{InHeaders}
@@ -167,7 +376,7 @@ func Decide(lists [][]Route, req Request) (allowed bool, reason string) {
 			return false, "this credential has no routes"
 		}
 		for _, at := range uses {
-			if allowed, reason := match.decideList(routes, at); !allowed {
+			if allowed, reason := m.decideList(routes, at); !allowed {
 				return false, reason
 			}
 		}
@@ -178,14 +387,7 @@ func Decide(lists [][]Route, req Request) (allowed bool, reason string) {
 // decideList requires a match at every reading of the path. Specificity
 // only selects the closest route to report when none matches.
 func (m *matcher) decideList(routes []Route, at string) (allowed bool, reason string) {
-	for _, requestPath := range RequestPaths(m.req.URL) {
-		where := m.describe(requestPath)
-		switch {
-		case m.req.Message != nil:
-			where = "the message place " + Safe(at) + " on the WebSocket connection of " + where
-		case at != InHeaders:
-			where = "the body place " + Safe(at) + " of " + where
-		}
+	for _, requestPath := range m.paths {
 		open, nearBest, nearReason := false, rank{}, ""
 		for _, route := range routes {
 			specificity, ok, near, why := m.route(route, requestPath, at)
@@ -201,7 +403,7 @@ func (m *matcher) decideList(routes []Route, at string) (allowed bool, reason st
 			if nearReason != "" {
 				return false, nearReason
 			}
-			return false, fmt.Sprintf("this credential has no route to %s", where)
+			return false, fmt.Sprintf("this credential has no route to %s", m.where(requestPath.path, at))
 		}
 	}
 	return true, ""
@@ -314,11 +516,10 @@ func labels(name string) int {
 
 // pathScore is how specifically a route's paths answer for a request path,
 // and whether any matches it.
-func pathScore(patterns []string, requestPath string) (pathRank, bool) {
+func pathScore(patterns []string, requestSegments []string) (pathRank, bool) {
 	if len(patterns) == 0 {
 		return pathRank{any: true}, true
 	}
-	requestSegments := splitPath(requestPath)
 	best, found := pathRank{}, false
 	for _, pattern := range patterns {
 		segments := splitPath(pattern)
@@ -374,6 +575,7 @@ type matcher struct {
 	req    Request
 	method string
 	host   string
+	paths  []pathReading // RequestPaths, read once for every list and use
 
 	bodyRead bool
 	body     []byte
@@ -409,7 +611,7 @@ const bodyMethodParam = "_method in the body"
 const unreadableBody = "needs the body, which could not be read (too large, of undeclared length, or in an encoding the proxy cannot decode)"
 
 func newMatcher(req Request) *matcher {
-	m := &matcher{req: req, method: strings.ToUpper(req.Method), host: hostscope.Normalize(req.Host)}
+	m := &matcher{req: req, method: strings.ToUpper(req.Method), host: hostscope.Normalize(req.Host), paths: readPaths(req.URL)}
 	m.methods = []namedMethod{{method: m.method}}
 	for _, name := range methodOverrideHeaders {
 		for _, value := range req.Header.Values(name) {
@@ -647,12 +849,12 @@ func (m *matcher) hasContentType(mediaType string) bool {
 }
 
 // route matches one reading of the path and one credential placement.
-func (m *matcher) route(route Route, requestPath, at string) (r rank, candidate, near bool, reason string) {
+func (m *matcher) route(route Route, requestPath pathReading, at string) (r rank, candidate, near bool, reason string) {
 	host, ok := hostScore(route.Hosts, m.host)
 	if !ok {
 		return rank{}, false, false, ""
 	}
-	pathRank, ok := pathScore(route.Paths, requestPath)
+	pathRank, ok := pathScore(route.Paths, requestPath.segments)
 	if !ok {
 		return rank{}, false, false, ""
 	}
@@ -724,6 +926,20 @@ func (m *matcher) describe(requestPath string) string {
 		return Safe(m.host + requestPath)
 	}
 	return Safe(m.method) + " " + Safe(m.host+requestPath)
+}
+
+// where names one use of the credential at one reading of the request's
+// path, for a refusal. It is built only for a refusal: it escapes the path,
+// which the sandbox writes and may make long.
+func (m *matcher) where(requestPath, at string) string {
+	where := m.describe(requestPath)
+	switch {
+	case m.req.Message != nil:
+		return "the message place " + Safe(at) + " on the WebSocket connection of " + where
+	case at != InHeaders:
+		return "the body place " + Safe(at) + " of " + where
+	}
+	return where
 }
 
 // Safe is text from a request as a reason may show it: as it is when it is
