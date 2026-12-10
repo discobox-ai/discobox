@@ -140,6 +140,10 @@ role does not list is refused, including `/ssh/connect`, `/peers` and
   (26-10-07-005 §2): every route of that project, and of the server only what
   an asserted person reaches (`assertedAllowedPaths`) and the read-only
   `/server` and `/server/peer` a viewer reads, less creating projects.
+  Like an asserted person, it is not a `DirectUser` (§4), so it does not
+  reach `/ssh/connect`: an SSH key it enrolls in its project is one its own
+  client cannot connect with. Giving project-bound principals SSH is left to
+  a decision for both together.
   With no project it is the operator, the default user: every project it is a
   member of, and the server's routes.
 
@@ -188,6 +192,14 @@ Admission reads `authorized_ids` before the table, and a peer in the file is
 the operator whatever a row says. So enrolling a file ID with less than admin
 of the whole server is refused, naming the file: a narrower row would be
 listed and never applied. Narrowing it is taking it out of the file first.
+
+A downgrade fails open: a server from before this reads every row as the
+default user with `ScopeAll`, viewers and members included. Downgrading the
+server past this is not supported, as
+[26-10-02-393](26-10-02-393-a-credential-request-and-its-grant-may-name-several-hosts.md)
+said of its own columns; failing closed would take moving narrowed peers to a
+table an older server cannot see. The user docs say to revoke narrowed peers
+before going back instead.
 
 ## Deferred
 

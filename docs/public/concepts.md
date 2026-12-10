@@ -544,4 +544,7 @@ enrolled ones (it does not list the file) as `admin` with user
 `(default user)` and project `(all)`. To give someone less, re-enroll their
 peer as above, from a client that is itself an admin of the whole server. An ID in `authorized_ids` is admitted as an admin of
 the whole server whatever it is enrolled as, so the server refuses to enroll it
-with less: take it out of that file first.
+with less: take it out of that file first. Going back to a server from before
+roles undoes all of this: it reads every enrolled peer as an admin of the
+whole server, viewers and members included, so revoke the peers you narrowed
+before you downgrade.
