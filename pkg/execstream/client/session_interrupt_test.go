@@ -298,9 +298,12 @@ func TestInterruptsEscapeAWriterStuckBehindInput(t *testing.T) {
 
 	waitForClose(t, inputStuck, "the input write to start")
 	stall := interruptStall
-	for range interruptEscapeAt {
+	for i := range interruptEscapeAt {
 		time.Sleep(2 * stall)
 		console.deliver(t, os.Interrupt)
+		if i < interruptEscapeAt-1 {
+			waitForCounted(t, s, uint64(i+1))
+		}
 	}
 
 	select {
@@ -351,6 +354,9 @@ func TestInterruptsStuckBehindInputAreUnansweredByOutput(t *testing.T) {
 		}
 		time.Sleep(2 * stall)
 		console.deliver(t, os.Interrupt)
+		if i < interruptEscapeAt-1 {
+			waitForCounted(t, s, uint64(i+1))
+		}
 	}
 
 	select {
@@ -360,5 +366,60 @@ func TestInterruptsStuckBehindInputAreUnansweredByOutput(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("output from the remote reset interrupts it could never have received")
+	}
+}
+
+// A write stuck behind input can finish after later interrupts were counted.
+// What it accepted is that interrupt's position, not the latest one's, so
+// recording it against the run would let the host's acknowledgement of an
+// older interrupt answer a newer one it has never seen.
+func TestALateInterruptWriteDoesNotAnswerALaterInterrupt(t *testing.T) {
+	compressInterruptStall(t)
+	pipe, _ := newPipe(t)
+	conn := &deliveryPipe{pipeConn: pipe}
+	s := New(Options{Conn: conn, Kind: "test"})
+
+	first, err := s.noteInterrupt()
+	if err != nil || first == 0 {
+		t.Fatalf("first interrupt = %d, %v; want it counted", first, err)
+	}
+	time.Sleep(2 * interruptStall)
+	second, err := s.noteInterrupt()
+	if err != nil || second == 0 || second == first {
+		t.Fatalf("second interrupt = %d, %v; want it counted apart from %d", second, err, first)
+	}
+
+	// The first interrupt's write lands now, and the host applies it.
+	conn.mu.Lock()
+	conn.accepted = 1
+	conn.acknowledged = 1
+	conn.mu.Unlock()
+	s.recordInterruptWritten(first, 0)
+
+	s.interrupts.mu.Lock()
+	answered := s.interruptAnswered(&s.interrupts)
+	s.interrupts.mu.Unlock()
+	if answered {
+		t.Fatal("the second interrupt reads as answered by the first one's acknowledgement")
+	}
+}
+
+// waitForCounted blocks until the session has counted n interrupts, so a test
+// spaces the next one from when the session took this one in, not from when
+// the test handed it over: the stall is measured from the count.
+func waitForCounted(t *testing.T, s *Session, n uint64) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		s.interrupts.mu.Lock()
+		last := s.interrupts.last
+		s.interrupts.mu.Unlock()
+		if last >= n {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("session counted %d interrupts, want %d", last, n)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

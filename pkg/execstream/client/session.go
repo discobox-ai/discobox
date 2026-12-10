@@ -111,10 +111,14 @@ type Options struct {
 	DetachOnHangup bool
 	// InterruptNotice is called on the interrupt that arms the local escape:
 	// the remote has not answered the ones before it, and one more ends the
-	// session with ErrInterrupted. It runs on the goroutine that carried the
-	// interrupt, with the terminal still in whatever mode the session put it
-	// in, so a caller writing a line ends it the way that mode requires. Nil
-	// leaves the escape silent, not disabled.
+	// session with ErrInterrupted. It runs on the goroutine that counted the
+	// interrupt: the input copier for a keystroke, and for a forwarded signal
+	// the one taking signals in, never the one writing them. So it can run
+	// while a Ctrl-Z on that other goroutine has handed the terminal back in
+	// its pre-attach mode, for as long as the hand-back and the stop take. A
+	// caller writing a line ends it the way the session's mode requires; one
+	// ended with "\r\n" reads right in either mode. Nil leaves the escape
+	// silent, not disabled.
 	InterruptNotice func()
 }
 
@@ -269,13 +273,13 @@ func (s *Session) Run(ctx context.Context) error {
 		}
 	}()
 	// The resize watcher and the signal proxy and forwarder use the console, so
-	// Run does not hand it back until all of them have stopped: a caller closes its stdin once the
-	// session ends, and a watcher still asking that file for its size would read
-	// a closed descriptor. Deferred after the terminal's reset and restore, so
-	// it runs before them. Every path out of the loop below closes the
-	// connection, which ends a write any of them is blocked in (execstream.Conn's
-	// contract). CopyInput is not waited for: it can be blocked in a read of
-	// stdin that only the caller can end.
+	// Run does not hand it back until all of them have stopped: a caller closes
+	// its stdin once the session ends, and a watcher still asking that file for
+	// its size would read a closed descriptor. Deferred after the terminal's
+	// reset and restore, so it runs before them. Every path out of the loop
+	// below closes the connection, which ends a write any of them is blocked
+	// in (execstream.Conn's contract). CopyInput is not waited for: it can be
+	// blocked in a read of stdin that only the caller can end.
 	var consoleUsers sync.WaitGroup
 	defer func() {
 		cancel()
