@@ -112,9 +112,11 @@ change would then be lost for good.
    generations it sent against the bindings as they are by then
    (`markSentinelsIfStale`), and marks the sandbox's delivery again if they
    differ. That check now compares everything a send carries: the sentinels,
-   the secret environment, the raw bindings and the metadata too. So the
-   last delivery always follows the last send that read the bindings,
-   whichever part changed.
+   the secret environment, the raw bindings and the metadata too. A create's
+   check runs whether the create succeeded or failed: one that fails after
+   its staging, with the old box still running, has written over the push
+   just the same. So the last delivery always follows the last send that
+   read the bindings, whichever part changed.
 
 The proxy sees a change as soon as the push writes it. The sandbox's own
 document follows within one poll of the power lock being free.

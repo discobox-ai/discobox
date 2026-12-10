@@ -433,3 +433,46 @@ func TestAStaleWholeRowSaveDoesNotRevertProjectOrHarnessEgress(t *testing.T) {
 		t.Fatalf("harness egress after a stale save = %+v", got.Egress)
 	}
 }
+
+// A create that fails late may already have staged its bindings over a push
+// a binding change made while it was on its way: a replacing create's old
+// box keeps running with them. The check after the create runs on its
+// failure too and marks the delivery again.
+func TestAFailedCreateStillChecksItsSentinelDelivery(t *testing.T) {
+	ctx := context.Background()
+	svc, st := newUpgradeEngineFixture(t)
+	rec := &recordingProvider{createErr: errors.New("container failed to start")}
+	manager := sandbox.NewProviderManager(svc.store)
+	manager.RegisterProvider("test", rec)
+	manager.SetDefault("test")
+	svc.sandboxProviders = manager
+	if err := st.CreateSandboxProviderInstance(ctx, &model.SandboxProviderInstance{ID: "prov-t", ProjectID: "project-1", Type: "test", Name: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreatePool(ctx, &model.Pool{ID: "pool-t", ProjectID: "project-1", PoolManifest: model.PoolManifest{Name: "pool-t", ProviderInstanceID: "prov-t"}}); err != nil {
+		t.Fatal(err)
+	}
+	sb := &model.Sandbox{ProjectID: "project-1", PoolID: "pool-t", CreatedByUserID: "user-1", Name: "failing",
+		SandboxManifest: model.SandboxManifest{Image: "image"}}
+	sb.DesiredState = model.DesiredStatePresent
+	if err := st.CreateSandbox(ctx, sb); err != nil {
+		t.Fatal(err)
+	}
+	sec := bearerSecret(t, st, "github", "github.com")
+	rec.onCreate = func() { deliver(t, st, sb.ID, sec.ID, "GH_TOKEN", "SENT-NEW") }
+
+	loaded, err := st.GetSandbox(ctx, "project-1", sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.NewSandboxReconciler().ReconcileSandbox(ctx, loaded); err == nil || err.Error() != "container failed to start" {
+		t.Fatalf("reconcile error = %v, want the provider's failure", err)
+	}
+	dirty, err := svc.engine.ListDirty(ctx, SentinelsResourceType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dirty) != 1 || dirty[0].ResourceID != SandboxDirtyID("project-1", sb.ID) {
+		t.Fatalf("dirty = %v, want the sentinel delivery marked again after a failed create", dirty)
+	}
+}

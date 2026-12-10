@@ -36,6 +36,9 @@ type recordingProvider struct {
 	gateways  [][]gateway.Route
 	updateErr error
 	createErr error
+	// onCreate runs inside Create, before it answers: what changes while a
+	// create is on its way.
+	onCreate func()
 }
 
 func (p *recordingProvider) Initialize(context.Context, *model.SandboxProviderInstance) error {
@@ -54,6 +57,9 @@ func (p *recordingProvider) RemoveProject(context.Context, string) error {
 }
 func (p *recordingProvider) List(context.Context) ([]*sandbox.Sandbox, error) { return nil, nil }
 func (p *recordingProvider) Create(context.Context, sandbox.SandboxRef, []byte, sandbox.CreateOptions) (*sandbox.Sandbox, []byte, error) {
+	if p.onCreate != nil {
+		p.onCreate()
+	}
 	return nil, nil, p.createErr
 }
 func (p *recordingProvider) Update(_ context.Context, ref sandbox.SandboxRef, state []byte, opts sandbox.UpdateOptions) (*sandbox.Sandbox, []byte, error) {
