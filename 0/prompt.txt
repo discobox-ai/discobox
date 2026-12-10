@@ -1,0 +1,9 @@
+is there a way to set features to be on at a harness/project/pool level, provisioning features
+
+---
+
+we added a rex feature, can we turn that on for discobox?
+
+---
+
+can you commit and push to main?
