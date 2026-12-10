@@ -19,6 +19,9 @@ import (
 // that lists them all (ADR 0115 §3).
 const unitPattern = "discobox-exec-*" + unitType
 
+// scopePattern matches every rex run's scope.
+const scopePattern = "discobox-exec-*" + scopeType
+
 // connectTimeout is how long connection waits for a dial to produce a usable
 // connection before giving up on it.
 const connectTimeout = 10 * time.Second
@@ -58,6 +61,22 @@ type SystemdRunner struct {
 	// Kept beside the connection rather than discarded on a successful dial,
 	// so a run of reconnects cannot accumulate context children on life.
 	connCancel context.CancelFunc
+	// stops is each unit's stop in flight, which a concurrent Stop of the
+	// same unit joins. systemd merges a second stop into the job already
+	// queued and answers with that job's path, and go-systemd keeps one
+	// listener per job path: a second StopUnit would take the job's result
+	// from the first caller, which would then wait out its whole context.
+	stopMu sync.Mutex
+	stops  map[string]*unitStop
+}
+
+// unitStop is one stop of a unit in flight: done is closed once it ends, and
+// err is how it ended. abandoned is a stop whose caller gave up before
+// systemd answered, which a joiner takes over rather than reports.
+type unitStop struct {
+	done      chan struct{}
+	err       error
+	abandoned bool
 }
 
 // NewSystemdRunner returns a runner that talks to the system bus.
@@ -221,18 +240,7 @@ func (r *SystemdRunner) Start(ctx context.Context, req StartRequest) (StartResul
 // sandbox can read a unit's properties, so the shim reads the exec's
 // environment from its runtime record and gives it to the command (shimArgv).
 func unitProperties(req StartRequest, argv []string) []sddbus.Property {
-	props := []sddbus.Property{
-		sddbus.PropDescription("Discobox exec " + req.ID),
-		sddbus.PropExecStart(argv, false),
-		{Name: "KillMode", Value: godbus.MakeVariant("control-group")},
-		{Name: "CollectMode", Value: godbus.MakeVariant("inactive-or-failed")},
-		// The kernel's out-of-memory kill takes the process it chose and
-		// nothing else: systemd's default, stop, would stop the whole unit
-		// for it, and with it the shell, the shim and the harness (ADR
-		// 26-12-01-242 §1). The terminal ends only when the process killed
-		// was its shell, which is then an ordinary exit.
-		{Name: "OOMPolicy", Value: godbus.MakeVariant("continue")},
-	}
+	props := append(runUnitProperties(req.ID), sddbus.PropExecStart(argv, false))
 	if workdir := strings.TrimSpace(req.Workdir); workdir != "" {
 		props = append(props, sddbus.Property{
 			Name:  "WorkingDirectory",
@@ -242,15 +250,101 @@ func unitProperties(req StartRequest, argv []string) []sddbus.Property {
 	return props
 }
 
-func (r *SystemdRunner) Stop(ctx context.Context, unit string) error {
-	if strings.TrimSpace(unit) == "" {
-		return nil
+// runUnitProperties are what every exec run's unit has, a shim's service or
+// a rex run's scope.
+func runUnitProperties(id string) []sddbus.Property {
+	return []sddbus.Property{
+		sddbus.PropDescription("Discobox exec " + id),
+		{Name: "KillMode", Value: godbus.MakeVariant("control-group")},
+		{Name: "CollectMode", Value: godbus.MakeVariant("inactive-or-failed")},
+		// The kernel's out-of-memory kill takes the process it chose and
+		// nothing else: systemd's default, stop, would stop the whole unit
+		// for it, and with it the shell, the shim and the harness (ADR
+		// 26-12-01-242 §1). The terminal ends only when the process killed
+		// was its shell, which is then an ordinary exit.
+		{Name: "OOMPolicy", Value: godbus.MakeVariant("continue")},
+	}
+}
+
+// scopeStopGrace is how long a stopped scope's processes have to end before
+// systemd kills them, as a shim gives its command's session.
+const scopeStopGrace = 5 * time.Second
+
+// Adopt starts the run's scope around pid. A stop is a terminal going away,
+// and an interactive shell exits on SIGHUP, not SIGTERM: the scope sends
+// both, and kills what is left after scopeStopGrace.
+func (r *SystemdRunner) Adopt(ctx context.Context, req AdoptRequest) error {
+	if req.PID <= 0 || strings.TrimSpace(req.Unit) == "" {
+		return fmt.Errorf("adopt: a pid and a unit are required")
 	}
 	conn, err := r.connection(ctx)
 	if err != nil {
 		return err
 	}
+	name := unitBaseName(req.Unit) + scopeType
+	props := append(runUnitProperties(req.ID),
+		sddbus.PropPids(uint32(req.PID)),
+		sddbus.Property{Name: "SendSIGHUP", Value: godbus.MakeVariant(true)},
+		sddbus.Property{Name: "TimeoutStopUSec", Value: godbus.MakeVariant(uint64(scopeStopGrace / time.Microsecond))},
+	)
+	job := make(chan string, 1)
+	if _, err := conn.StartTransientUnitContext(ctx, name, "fail", props, job); err != nil {
+		return fmt.Errorf("start %s: %w", name, err)
+	}
+	select {
+	case result := <-job:
+		if result != "done" {
+			return fmt.Errorf("start %s: job %s", name, result)
+		}
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Stop stops a unit and waits for systemd to finish the job. A stop of a
+// unit another Stop is already stopping waits for that one (SystemdRunner.stops):
+// a run's end and a caller's stop routinely meet on one scope.
+func (r *SystemdRunner) Stop(ctx context.Context, unit string) error {
+	if strings.TrimSpace(unit) == "" {
+		return nil
+	}
 	name := unitFullName(unit)
+	for {
+		r.stopMu.Lock()
+		if current := r.stops[name]; current != nil {
+			r.stopMu.Unlock()
+			select {
+			case <-current.done:
+				if !current.abandoned {
+					return current.err
+				}
+				continue
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		stop := &unitStop{done: make(chan struct{})}
+		if r.stops == nil {
+			r.stops = map[string]*unitStop{}
+		}
+		r.stops[name] = stop
+		r.stopMu.Unlock()
+		stop.err = r.stopUnit(ctx, name)
+		stop.abandoned = stop.err != nil && ctx.Err() != nil
+		r.stopMu.Lock()
+		delete(r.stops, name)
+		r.stopMu.Unlock()
+		close(stop.done)
+		return stop.err
+	}
+}
+
+func (r *SystemdRunner) stopUnit(ctx context.Context, name string) error {
+	conn, err := r.connection(ctx)
+	if err != nil {
+		return err
+	}
 	job := make(chan string, 1)
 	if _, err := conn.StopUnitContext(ctx, name, "replace", job); err != nil {
 		if isAlreadyStoppedError(err) {
@@ -327,7 +421,7 @@ func (r *SystemdRunner) List(ctx context.Context) ([]UnitStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	units, err := conn.ListUnitsByPatternsContext(ctx, nil, []string{unitPattern})
+	units, err := conn.ListUnitsByPatternsContext(ctx, nil, []string{unitPattern, scopePattern})
 	if err != nil {
 		return nil, err
 	}
@@ -409,7 +503,7 @@ func (r *SystemdRunner) Watch(ctx context.Context) (<-chan string, error) {
 // a name that already carries a unit-type suffix is left alone.
 func unitFullName(unit string) string {
 	unit = strings.TrimSpace(unit)
-	if unit == "" || strings.HasSuffix(unit, unitType) {
+	if unit == "" || strings.HasSuffix(unit, unitType) || strings.HasSuffix(unit, scopeType) {
 		return unit
 	}
 	return unit + unitType

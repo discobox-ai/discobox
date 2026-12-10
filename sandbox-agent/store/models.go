@@ -40,8 +40,13 @@ type HarnessHookLog struct {
 func (HarnessHookLog) TableName() string { return "harness_hook_logs" }
 
 type ExecState struct {
-	ExecID   string `gorm:"primaryKey" json:"execId"`
-	Unit     string `gorm:"index" json:"unit,omitempty"`
+	ExecID string `gorm:"primaryKey" json:"execId"`
+	Unit   string `gorm:"index" json:"unit,omitempty"`
+	// Runtime is what runs the run, shim or rex (ADR 26-12-08-817 §12). The
+	// column was added after rows that predate it, which read as shim.
+	Runtime string `gorm:"not null;default:shim" json:"runtime,omitempty"`
+	// BlockID is a rex run's block.
+	BlockID  string `json:"blockId,omitempty"`
 	Status   string `gorm:"index" json:"status"`
 	PID      int64  `json:"pid,omitempty"`
 	ExitCode *int64 `json:"exitCode,omitempty"`

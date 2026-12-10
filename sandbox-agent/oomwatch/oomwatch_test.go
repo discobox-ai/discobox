@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/discobox-ai/discobox/sandbox-agent/execs"
 )
 
 func TestParseOOMKillLine(t *testing.T) {
@@ -59,6 +61,14 @@ func TestExecUnitOf(t *testing.T) {
 	unit, root, ok := execUnitOf("/docker/c1/system.slice/discobox-exec-ex_a-g2.service")
 	if !ok || unit != "discobox-exec-ex_a-g2.service" || root != "/docker/c1" {
 		t.Fatalf("got %q %q %v", unit, root, ok)
+	}
+	// A run under rex is adopted into a scope of the same name.
+	unit, root, ok = execUnitOf("/docker/c1/system.slice/discobox-exec-ex_a-g2.scope")
+	if !ok || unit != "discobox-exec-ex_a-g2.scope" || root != "/docker/c1" {
+		t.Fatalf("scope: got %q %q %v", unit, root, ok)
+	}
+	if id := execs.ExecIDFromUnit(unit); id != "ex_a" {
+		t.Fatalf("scope's exec: got %q", id)
 	}
 	for _, memcg := range []string{"/docker/c1/system.slice/dockerd.service", "/docker/c1/user.slice/discobox-exec-ex_a.service", "discobox-exec-ex_a.service"} {
 		if _, _, ok := execUnitOf(memcg); ok {
@@ -123,6 +133,25 @@ func oomLine(constraint, oomMemcg, memcg, task string, pid int) kmsgRecord {
 		oom = "oom_memcg=" + oomMemcg + ","
 	}
 	return kmsgRecord{Message: fmt.Sprintf("oom-kill:constraint=%s,nodemask=(null),cpuset=/,mems_allowed=0,%stask_memcg=%s,task=%s,pid=%d,uid=1000", constraint, oom, memcg, task, pid)}
+}
+
+// A kill in a run under rex is put in its exec the same way: its program is
+// adopted into a scope named as a shim's service would be.
+func TestWatcherRecordsAKillInARexScope(t *testing.T) {
+	const scope = "discobox-exec-ex_r-g3.scope"
+	box := newFakeBox(t, false)
+	box.setCount("system.slice/"+scope, 0)
+	w := box.watcher()
+	w.check()
+	box.now = box.now.Add(time.Second)
+	w.takeLine(oomLine(constraintNone, "", "/docker/c1/system.slice/"+scope, "python3", 77))
+	box.setCount("system.slice/"+scope, 1)
+	box.setCount("system.slice", 1)
+	w.check()
+	got := w.Kills()
+	if got.Count != 1 || got.Last == nil || got.Last.ExecID != "ex_r" || got.Last.PID != 77 {
+		t.Fatalf("kills = %+v", got)
+	}
 }
 
 // A kill in a terminal's unit is counted from the box-wide sum, put in that

@@ -184,6 +184,13 @@
   the agent's `Tracker`), and treats a feature the box does not report as its
   image's. Probing for a binary instead disagrees with an `off` feature still
   on disk.
+- **The exception: a feature a box asks for is absent only once a plan says
+  so** (`provision.Tracker.Feature`). Code that decides at boot whether the
+  box asked for an opt-in feature (the rex runtime) reads one the plan does
+  not name as not wanted, not as the image's; and before any plan, or after a
+  run that failed before it had one, the feature reads pending. Reading
+  "absent" before a plan as "not wanted" gives up for the agent's whole life,
+  as the rex runtime once did on every box.
 - **Every string in `provision.json` is the box's.** Feature names, steps,
   errors and logs come from bundle trees and scripts; a reader outside the box
   escapes them as it does all text a discobox wrote (`cli/REVIEW.md`).
@@ -223,7 +230,11 @@
   harness starts after a reboot before what it requires is back. A terminal
   still running, or a launch already in flight (which the caller joins), skips
   the wait: an agent restart provisions again under a live harness, and an
-  attach to it must not wait on that run or fail with it.
+  attach to it must not wait on that run or fail with it. The rex feature,
+  when the box asked for it, is part of this wait (the server composes
+  `rexexec.Runtime.AwaitFeature` into `AwaitProvision`), never a wait inside
+  `execs`' placement: placement runs under the launch's detached context,
+  where nobody can cut a stalled install short.
 - **A step that reads what it then writes takes a lock.** Background
   features run in parallel, so a read-modify-write of a file two features
   touch — a `merge: json` file step into `daemon.json` — loses one's change
@@ -487,6 +498,10 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   where its next terminal read stops it again: only the shell's `fg` puts it
   back in front. A test of a suspend that reaches a job uses a job that reads
   its terminal; a `sleep` reads `S` whether it is in front or not.
+- **A process that starts another catches the signals it must outlive,
+  never ignores them.** An ignored signal stays ignored across `exec` in the
+  program it starts; a caught one is reset. The rex launcher catches SIGHUP,
+  SIGINT, SIGTERM, SIGQUIT, job control and SIGPIPE for this reason.
 
 ## Supervision
 
@@ -520,9 +535,13 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   have the kernel identity the shim recorded (`Exec.ProcessIdentity`), and
   compared exactly. A wall-clock start within a tolerance is not an identity:
   a process that reused the number within it passes.
-- **A lock that cannot be waited on is not a shim that ended.** Reading an
-  error as "gone" demotes the exec to lost, and the terminal layer relaunches
-  a lost terminal over the shim still running.
+- **An error reaching a run's own process is not its end.** A lock that
+  cannot be waited on is not a shim that ended, and a rex run's launcher
+  whose watch stream cannot be dialed or broke off has not exited: only a
+  socket that is gone or refuses (`rexexec.launcherGone`), or the stream's
+  own `Exited`, says so. Reading an error as "gone" demotes the exec to lost,
+  or ends its waits and refuses its input, and the terminal layer relaunches
+  a lost terminal over the run still going.
 - **Write a runtime file only through `writeRuntime`/`writeRuntimeIfChanged`,
   and read it only through `readRuntime`/`readRuntimeFile`, never
   `os.ReadFile`.** The shim and the agent write it without a common lock;
@@ -532,6 +551,34 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   exit the same way; `readRuntimeFile` waits it out. Anything staged in the
   runtime directory must not end in `.json`, or the watcher takes it for an
   exec.
+- **Two stops of one systemd unit are one job; only one of them may listen
+  for it.** systemd merges a stop into the one already queued and answers
+  with that job's path, and go-systemd keeps a single listener per path, so
+  a second `StopUnit` takes the result from the first, which then waits out
+  its context. `SystemdRunner.Stop` joins a stop in flight instead; any new
+  call that starts a job on a unit something else may also act on goes
+  through the same kind of join. A rex run's end (`retireRex`) and a
+  caller's stop or delete meet on one scope every time a stop ends a run.
+- **A rex data stream lives only as long as the client that opened it.**
+  rex cancels a stream ("data provider canceled") when the control client
+  that took its ticket leaves the server, or detaches from the block's
+  session. A run's transcript stream is therefore opened on a client the
+  launcher holds itself (`rexexec.OpenRunData`), never on a ticket from the
+  agent's client, which leaves with every agent restart; a stream that ends
+  early reads as rex gone, and the run's exit as `lost`. rex keeps a client
+  whose connection merely dropped for about a minute, so a test of this has
+  to make the client leave with a close frame (`control.close`).
+- **An end a run's own process wrote is never overwritten by its unit's
+  state.** `settled` covers every ended status, `lost` included: a rex run's
+  launcher writes `lost` while it is still in the run's scope, and an
+  observation that then read the live scope rewrote it as `running`, over a
+  dead launcher, or as `exited` once the scope went inactive.
+- **An observation's write-back yields to any record that moved on since it
+  was read** (`supersedes`): a relaunch, an end, or a start recorded since.
+  A rex run's start is recorded by the agent after `Adopt` makes the scope
+  appear, and that appearance is what wakes the Watcher, so an observation
+  of the still-starting record routinely lands after the start; writing it
+  back pinned the primary at `starting` with no block, for good.
 - **A unit manager is required and complete.** Add behavior to `UnitManager`
   and to every implementation, including the test fakes; run the shared
   contract (`testUnitManagerContract`) against each.

@@ -213,8 +213,21 @@ func (l *AsyncLogger) nextBatch(bucketStart time.Time, haveBucket bool) ([]LogEn
 }
 
 func (l *AsyncLogger) flushBucket(bucketStart time.Time, entries []LogEntry) {
+	encoded, rawSize, ok := encodeLogChunk(l.encoder, entries)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), flushTimeout)
+	defer cancel()
+	if err := l.sink.AppendExecLogChunk(ctx, l.execID, bucketStart, zstdCodec, encoded, rawSize); err != nil && l.onFlushErr != nil {
+		l.onFlushErr(fmt.Errorf("flush exec log chunk: %w", err))
+	}
+}
+
+// encodeLogChunk is entries as one chunk's compressed data, and their raw
+// size; not ok when there is nothing to write.
+func encodeLogChunk(encoder *zstd.Encoder, entries []LogEntry) (encoded []byte, rawSize int, ok bool) {
 	var buf bytes.Buffer
-	rawSize := 0
 	for _, entry := range entries {
 		row := logFileEntry{
 			Timestamp: entry.Timestamp.UTC(),
@@ -230,14 +243,29 @@ func (l *AsyncLogger) flushBucket(bucketStart time.Time, entries []LogEntry) {
 		rawSize += len(entry.Data)
 	}
 	if buf.Len() == 0 {
-		return
+		return nil, 0, false
 	}
-	encoded := l.encoder.EncodeAll(buf.Bytes(), nil)
-	ctx, cancel := context.WithTimeout(context.Background(), flushTimeout)
-	defer cancel()
-	if err := l.sink.AppendExecLogChunk(ctx, l.execID, bucketStart, zstdCodec, encoded, rawSize); err != nil && l.onFlushErr != nil {
-		l.onFlushErr(fmt.Errorf("flush exec log chunk: %w", err))
+	return encoder.EncodeAll(buf.Bytes(), nil), rawSize, true
+}
+
+// AppendLogEntries writes entries to an exec's transcript as one chunk, at
+// once: for what the agent itself sends a rex run, which is little and
+// seldom, beside the chunks its launcher writes. A transcript is read in
+// time order whoever wrote each chunk (ReadExecLog).
+func AppendLogEntries(ctx context.Context, sink LogSink, execID string, entries []LogEntry) error {
+	if sink == nil || len(entries) == 0 {
+		return nil
 	}
+	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderConcurrency(1), zstd.WithWindowSize(logEncoderWindow))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = encoder.Close() }()
+	encoded, rawSize, ok := encodeLogChunk(encoder, entries)
+	if !ok {
+		return nil
+	}
+	return sink.AppendExecLogChunk(ctx, execID, entries[0].Timestamp, zstdCodec, encoded, rawSize)
 }
 
 // ReadExecLog returns an exec's full transcript, decompressing and

@@ -48,6 +48,7 @@ import (
 	"github.com/discobox-ai/discobox/sandbox-agent/provision"
 	"github.com/discobox-ai/discobox/sandbox-agent/rawsecrets"
 	"github.com/discobox-ai/discobox/sandbox-agent/resources"
+	"github.com/discobox-ai/discobox/sandbox-agent/rexexec"
 	"github.com/discobox-ai/discobox/sandbox-agent/secretswatch"
 	"github.com/discobox-ai/discobox/sandbox-agent/services"
 	"github.com/discobox-ai/discobox/sandbox-agent/sourceconverge"
@@ -206,6 +207,10 @@ type agentRuntime struct {
 	// sourceConverger clones the sources the runtime-config document names
 	// and answers their origins' credential helper (ADR 0126 §4).
 	sourceConverger *sourceconverge.Converger
+	// rex is the box's rex-server, which TTY execs run under when the box
+	// has the rex feature (ADR 26-12-08-817); nil when it has no
+	// provisioning to ask.
+	rex *rexexec.Runtime
 }
 
 // defaultListenAddress is where the agent serves when the manifest names no
@@ -250,8 +255,18 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 	if err != nil {
 		return agentRuntime{}, err
 	}
+	// A box with the rex feature runs its TTY execs under rex-server (ADR
+	// 26-12-08-817). The runtime is made before the exec manager, which
+	// places runs on it; which blocks still belong to a run is the manager's
+	// to answer, once there is one.
+	var execManager *execs.Manager
+	rex := newRexRuntime(cfg, func() *execs.Manager { return execManager })
+	var rexRuntime execs.RexRuntime
+	if rex != nil {
+		rexRuntime = rex
+	}
 	// One exec runtime backs both plain execs and terminals.
-	execManager, err := execs.NewManagerWithConfig(execs.ManagerConfig{
+	execManager, err = execs.NewManagerWithConfig(execs.ManagerConfig{
 		WorkingRoot:     cfg.WorkingRoot,
 		DefaultWorkdir:  cfg.ExecDefaults.Workdir,
 		SourceRoot:      cfg.ExecDefaults.SourceRoot,
@@ -267,6 +282,7 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		Units:           cfg.ExecUnitManager,
 		Audit:           execAudit,
 		Logs:            localStore,
+		Rex:             rexRuntime,
 	})
 	if err != nil {
 		return agentRuntime{}, err
@@ -290,7 +306,15 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 	awaitSources := sourcesready.Gate(cfg.Sources, cfg.AwaitsRuntimeConfig, "", slog.Default())
 	var awaitProvision func(context.Context) error
 	if cfg.Provision != nil {
-		awaitProvision = cfg.Provision.AwaitReady
+		// A terminal's launch also waits for the rex feature a box asked for
+		// (ADR 26-12-08-817), on its caller's context like the rest of
+		// provisioning, so its run goes to rex rather than the shim.
+		awaitProvision = func(ctx context.Context) error {
+			if err := cfg.Provision.AwaitReady(ctx); err != nil {
+				return err
+			}
+			return rex.AwaitFeature(ctx)
+		}
 	}
 	manager, err := terminal.NewService(terminal.ServiceConfig{
 		CaptureStateDir:       cfg.CaptureStateDir,
@@ -520,6 +544,7 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 		awaitSources:  awaitSources,
 
 		sourceConverger: sourceConverger,
+		rex:             rex,
 	}, nil
 }
 
@@ -861,6 +886,9 @@ func Serve(ctx context.Context, logger *slog.Logger, cfg Config) error {
 	// shim's own runtime write for an ordinary exit, and systemd's unit signals
 	// for an end it could not write.
 	go execs.NewWatcher(execs.WatcherConfig{Manager: execManager, Logger: logger}).Run(ctx)
+	if built.rex != nil {
+		go built.rex.Run(ctx)
+	}
 	// A harness that reads its credential from a file can clear that file on an
 	// upstream 401 it did nothing to cause, and cannot put it back: the refresh
 	// token it holds is a placeholder. This restores the sentinel so the next

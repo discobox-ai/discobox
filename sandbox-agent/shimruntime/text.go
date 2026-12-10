@@ -121,7 +121,7 @@ func (r *Runtime) EncodeInput(parts []InputPart) ([]byte, error) {
 		case part.Text != "" && part.Key != "":
 			return nil, fmt.Errorf("input part %d names both text and a key", i)
 		case part.Key != "":
-			sequence, ok := keySequence(part.Key, appCursor)
+			sequence, ok := KeySequence(part.Key, appCursor)
 			if !ok {
 				return nil, fmt.Errorf("input part %d names unknown key %q", i, part.Key)
 			}
@@ -142,8 +142,10 @@ func (r *Runtime) EncodeInput(parts []InputPart) ([]byte, error) {
 	return out, nil
 }
 
-// keySequence is the byte sequence a terminal sends for a named key.
-func keySequence(name string, appCursor bool) (string, bool) {
+// KeySequence is the byte sequence a terminal sends for a named key, in
+// application cursor mode when appCursor is set. A rex run sends the key as a
+// key press and records these bytes as what was sent.
+func KeySequence(name string, appCursor bool) (string, bool) {
 	cursor := func(final string) string {
 		if appCursor {
 			return "\x1bO" + final
@@ -267,61 +269,89 @@ type AwaitResult struct {
 	Program *programstatus.Status
 }
 
+// AwaitView is what a terminal wait reads of a run each time it looks.
+type AwaitView struct {
+	// Activity is when the terminal last had output or input; zero for
+	// neither.
+	Activity time.Time
+	// Status is the program's effective status, when it reports one.
+	Status    programstatus.Status
+	HasStatus bool
+	// Changed closes on the next output, input or report.
+	Changed <-chan struct{}
+}
+
 // Await blocks until one of what w names holds, done closes, or ctx ends,
-// and says which (ADR 0137 §3, ADR 26-11-04-204 §§4-5). Done closed is
-// answered ahead of quiet, so a terminal that has exited never reads as one
-// gone quiet.
+// and says which (ADR 0137 §3, ADR 26-11-04-204 §§4-5): Wait over the
+// shim's emulator.
+//
+// Every report arrives as output, which wakes this: Observe signals under the
+// lock it feeds the emulator under, so the status read after the wake has the
+// report in it.
+func (r *Runtime) Await(ctx context.Context, w Await) AwaitResult {
+	return Wait(ctx, w, func(withStatus bool) AwaitView {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.activitySignal == nil {
+			r.activitySignal = make(chan struct{})
+		}
+		view := AwaitView{Changed: r.activitySignal}
+		for _, at := range []time.Time{r.outputAt, r.inputAt} {
+			if at.After(view.Activity) {
+				view.Activity = at
+			}
+		}
+		if withStatus && r.screen != nil {
+			r.runScreenLocked(func(screen *screenBuffer) {
+				view.Status, view.HasStatus = screen.programStatusNow()
+			})
+		}
+		return view
+	})
+}
+
+// Wait is a terminal wait's rules, over whichever runtime holds the run: the
+// shim's emulator, or the agent's view of a rex run. look reads the run
+// each time the wait looks, with its program status when withStatus.
+//
+// Done closed is answered ahead of quiet, so a terminal that has exited never
+// reads as one gone quiet.
 //
 // Quiet starts no earlier than w.Since, or the call when it is zero: output
 // from before it says nothing about whether the program has answered what it
 // was just sent. A program status counts only from a report after the same
-// point, so a state that held before the input does not end the wait.
-//
-// Every report arrives as output, which wakes this: Observe signals under the
-// lock it feeds the emulator under, so the status read after the wake has the
-// report in it. A foreground job can leave without writing anything, so a
-// suppressed quiet wait also checks periodically for that job to leave.
-func (r *Runtime) Await(ctx context.Context, w Await) AwaitResult {
+// point, so a state that held before the input does not end the wait, and a
+// working or blocked one holds quiet off. A foreground job can leave without
+// writing anything, so a suppressed quiet wait also looks again each second
+// for that job to leave.
+func Wait(ctx context.Context, w Await, look func(withStatus bool) AwaitView) AwaitResult {
 	since := w.Since
 	if since.IsZero() {
 		since = time.Now().UTC()
 	}
 	for {
-		r.mu.Lock()
-		if r.activitySignal == nil {
-			r.activitySignal = make(chan struct{})
-		}
-		signal := r.activitySignal
+		view := look(w.Quiet > 0 || len(w.Program) > 0)
 		last := since
-		for _, at := range []time.Time{r.outputAt, r.inputAt} {
-			if at.After(last) {
-				last = at
-			}
+		if view.Activity.After(last) {
+			last = view.Activity
 		}
 		var held *programstatus.Status
 		quiet := w.Quiet
-		if (quiet > 0 || len(w.Program) > 0) && r.screen != nil {
-			r.runScreenLocked(func(screen *screenBuffer) {
-				status, ok := screen.programStatusNow()
-				if !ok {
-					return
-				}
-				if status.State == programstatus.Working || status.State == programstatus.Blocked {
-					quiet = 0
-				}
-				if !status.ReportedAt.After(since) {
-					return
-				}
+		if view.HasStatus {
+			status := view.Status
+			if status.State == programstatus.Working || status.State == programstatus.Blocked {
+				quiet = 0
+			}
+			if status.ReportedAt.After(since) {
 				for _, match := range w.Program {
 					if match.Holds(status) {
 						held = &status
-						return
+						break
 					}
 				}
-			})
+			}
 		}
 		remaining := time.Until(last.Add(quiet))
-		r.mu.Unlock()
 		if held != nil {
 			return AwaitResult{Reason: WaitProgram, Program: held}
 		}
@@ -349,8 +379,8 @@ func (r *Runtime) Await(ctx context.Context, w Await) AwaitResult {
 		case <-ctx.Done():
 			reason = WaitTimeout
 		case <-quietTimer:
-			// Recheck the latest output and report under the lock.
-		case <-signal:
+			// Recheck the latest output and report.
+		case <-view.Changed:
 		}
 		if timer != nil {
 			timer.Stop()

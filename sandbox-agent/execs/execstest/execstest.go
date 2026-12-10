@@ -95,6 +95,9 @@ func (f *Units) Status(_ context.Context, unit string) (execs.UnitStatus, error)
 
 func (f *Units) List(context.Context) ([]execs.UnitStatus, error) { return nil, nil }
 
+// Adopt accepts every adoption: nothing here starts a rex run's launcher.
+func (f *Units) Adopt(context.Context, execs.AdoptRequest) error { return nil }
+
 // Watch reports no unit changes: these tests drive the manager directly rather
 // than through the watcher.
 func (f *Units) Watch(ctx context.Context) (<-chan string, error) {
