@@ -29,7 +29,6 @@ import (
 	"golang.org/x/sync/singleflight"
 
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
-	"github.com/discobox-ai/discobox/pkg/edgeauth"
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
 	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/pkg/platform"
@@ -168,21 +167,21 @@ func NewMachineSandboxRuntime(cfg MachineSandboxRuntimeConfig) (*MachineSandboxR
 	var network string
 	if cfg.HoldToPool {
 		caps := cfg.Engine.Driver.Capabilities()
-		fencing, err := PoolFencing(cfg.Engine.Driver.Name(), caps)
+		fence, err := PoolFencing(cfg.Engine.Driver.Name(), caps)
 		if err != nil {
 			return nil, err
 		}
 		network = strings.TrimSpace(cfg.Network)
 		switch {
-		case fencing == FencedOnNetwork && network == "":
+		case fence.Way == FencedOnNetwork && network == "":
 			return nil, errors.New("an isolated sandbox machine needs the pool's network, or it reaches nothing")
-		case fencing == FencedAtEdge && network != "":
+		case fence.Way == FencedAtEdge && network != "":
 			return nil, fmt.Errorf("the %s driver fences a sandbox's machine at its provider's edge, on no network, and was given the network %s", cfg.Engine.Driver.Name(), network)
-		// Daytona workaround: DNS left open for the drivers PoolFencing
-		// takes at their edge without close-dns (unfencedEdge), by name,
-		// and for no other driver.
-		case fencing == FencedAtEdge && (cfg.Egress == nil || len(cfg.Egress.Allow) == 0 ||
-			(!cfg.Egress.CloseDNS && !unfencedEdge[cfg.Engine.Driver.Name()])):
+		case fence.Way == FencedAtEdge && (cfg.Egress == nil || len(cfg.Egress.Allow) == 0):
+			return nil, fmt.Errorf("the %s driver fences a sandbox's machine at its provider's edge, which needs its egress fenced to the pool's host", cfg.Engine.Driver.Name())
+		// The fence's DNS is PoolFencing's to say: closed on every edge
+		// driver but daytona (ADR 26-12-10-771).
+		case fence.CloseDNS && !cfg.Egress.CloseDNS:
 			return nil, fmt.Errorf("the %s driver fences a sandbox's machine at its provider's edge, which needs its egress fenced to the pool's host with DNS closed", cfg.Engine.Driver.Name())
 		}
 		// Only a driver that gives a machine something of the account is
@@ -2026,7 +2025,7 @@ func (r *MachineSandboxRuntime) SandboxDialer(ctx context.Context, sandboxID str
 		if err != nil {
 			return nil, err
 		}
-		dial, err := urlDialer(*endpoint, edgeauth.StripsAuthorization(r.engine.Driver.Name()))
+		dial, err := urlDialer(*endpoint, CarriesAuthorization(r.engine.Driver.Name()))
 		if err != nil {
 			return nil, err
 		}

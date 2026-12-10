@@ -1708,9 +1708,9 @@ func TestMachineRuntimeFencesASandboxAtTheEdge(t *testing.T) {
 	if _, err := NewMachineSandboxRuntime(config("pool-net", fence)); err == nil || !strings.Contains(err.Error(), "on no network") {
 		t.Fatalf("an edge runtime given a network = %v, want refused", err)
 	}
-	for _, open := range []*machine.Egress{nil, {}, {Allow: fence.Allow}} {
-		if _, err := NewMachineSandboxRuntime(config("", open)); err == nil || !strings.Contains(err.Error(), "DNS closed") {
-			t.Fatalf("an edge runtime fenced %+v = %v, want refused", open, err)
+	for open, want := range map[*machine.Egress]string{nil: "fenced to the pool's host", {}: "fenced to the pool's host", {Allow: fence.Allow}: "DNS closed"} {
+		if _, err := NewMachineSandboxRuntime(config("", open)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("an edge runtime fenced %+v = %v, want refused saying %q", open, err, want)
 		}
 	}
 	r, err := NewMachineSandboxRuntime(config("", fence))
@@ -1749,9 +1749,9 @@ func (d daytonaEdgeDriver) Capabilities() machine.Capabilities {
 	return caps
 }
 
-// Daytona workaround: daytona, by name, is the one edge driver whose
-// runtime takes a fence that leaves DNS open, since it can't close it
-// (unfencedEdge); every other edge driver is held to DNS closed, as
+// Daytona, by name, is the one edge driver whose runtime takes a fence that
+// leaves DNS open, since it can't close it (PoolFencing's Fence, ADR
+// 26-12-10-771); every other edge driver is held to DNS closed, as
 // TestMachineRuntimeFencesASandboxAtTheEdge checks.
 func TestMachineRuntimeLeavesDNSOpenForDaytonaAlone(t *testing.T) {
 	driver := daytonaEdgeDriver{edgeDriver{&fencingDriver{Driver: vmtest.IngressOptional(vmtest.FakeDriver(t, t.TempDir(), machineTestPool, nil, nil)), fences: map[string]*machine.Egress{}}}}
@@ -1766,7 +1766,7 @@ func TestMachineRuntimeLeavesDNSOpenForDaytonaAlone(t *testing.T) {
 		t.Fatalf("a daytona runtime fenced to the pool's host, DNS open = %v, want it taken", err)
 	}
 	for _, open := range []*machine.Egress{nil, {}} {
-		if _, err := NewMachineSandboxRuntime(config(open)); err == nil || !strings.Contains(err.Error(), "DNS closed") {
+		if _, err := NewMachineSandboxRuntime(config(open)); err == nil || !strings.Contains(err.Error(), "fenced to the pool's host") || strings.Contains(err.Error(), "DNS closed") {
 			t.Fatalf("a daytona runtime fenced %+v = %v, want refused", open, err)
 		}
 	}

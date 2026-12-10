@@ -220,11 +220,11 @@ func PoolOSValidator(name string) sandbox.PoolOSValidator {
 // the provider's edge, every machine is on none, and each sandbox reaches its
 // pool only through the edge.
 func fences(driver machine.Driver) (sandboxruntime.Fencing, error) {
-	fencing, err := sandboxruntime.PoolFencing(driver.Name(), driver.Capabilities())
+	fence, err := sandboxruntime.PoolFencing(driver.Name(), driver.Capabilities())
 	if err != nil {
 		return "", fmt.Errorf("%w: its pools are refused", err)
 	}
-	return fencing, nil
+	return fence.Way, nil
 }
 
 // bootsOS is whether a driver whose capabilities are caps boots os.

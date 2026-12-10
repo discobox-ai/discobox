@@ -100,20 +100,19 @@ func resolvePoolHop(bootstrap Bootstrap) (poolHop, error) {
 // holds them (sandboxruntime.PoolFencing). On its networks, the hop is as
 // resolved. At its provider's edge, the sandboxes have no network to reach
 // the pool on, so the hop must be the edge's, and their fence closes DNS
-// too, so no resolver answers them (ADR 26-11-16-619 §1). Their bridges dial
-// the address the pool resolved its host to instead, which each sandbox's
-// runtime-config document carries (proxy.edge, poolEdge; §3).
-func (h poolHop) fencedBy(driver string, fencing sandboxruntime.Fencing, closesDNS bool) (poolHop, error) {
-	if fencing != sandboxruntime.FencedAtEdge {
+// too where the fence says so, so no resolver answers them (ADR 26-11-16-619
+// §1; daytona alone keeps its resolver, ADR 26-12-10-771). Their bridges
+// dial the address the pool resolved its host to instead, which each
+// sandbox's runtime-config document carries (proxy.edge, poolEdge; §3).
+func (h poolHop) fencedBy(driver string, fence sandboxruntime.Fence) (poolHop, error) {
+	if fence.Way != sandboxruntime.FencedAtEdge {
 		return h, nil
 	}
 	if h.form != hopEdge {
 		return poolHop{}, fmt.Errorf("the %s driver fences a sandbox's machine at its provider's edge, but the pool's machine is not reached through one (its pool URL is not its ingress URL), so its sandboxes could not reach it", driver)
 	}
 	egress := *h.egress
-	// Daytona workaround: DNS is closed only on a driver that can
-	// close it; daytona cannot, so its sandboxes keep a resolver.
-	egress.CloseDNS = closesDNS
+	egress.CloseDNS = fence.CloseDNS
 	h.egress = &egress
 	return h, nil
 }

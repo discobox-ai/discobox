@@ -108,17 +108,17 @@ func TestPoolHopFencedByTheDriver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hop, err := direct.fencedBy("boxd", sandboxruntime.FencedOnNetwork, true); err != nil || hop.egress != direct.egress || hop.form != hopDirect {
+	if hop, err := direct.fencedBy("boxd", sandboxruntime.Fence{Way: sandboxruntime.FencedOnNetwork}); err != nil || hop.egress != direct.egress || hop.form != hopDirect {
 		t.Fatalf("a direct hop on networks = %+v, %v; want it as resolved", hop, err)
 	}
-	if _, err := direct.fencedBy("archil", sandboxruntime.FencedAtEdge, true); err == nil || !strings.Contains(err.Error(), "not reached through one") {
+	if _, err := direct.fencedBy("archil", sandboxruntime.Fence{Way: sandboxruntime.FencedAtEdge, CloseDNS: true}); err == nil || !strings.Contains(err.Error(), "not reached through one") {
 		t.Fatalf("a direct hop at an edge = %v, want it refused", err)
 	}
 	edge, err := resolvePoolHop(machineBootstrap("https://7302-r.z.archil.app", "https://7302-r.z.archil.app"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	hop, err := edge.fencedBy("archil", sandboxruntime.FencedAtEdge, true)
+	hop, err := edge.fencedBy("archil", sandboxruntime.Fence{Way: sandboxruntime.FencedAtEdge, CloseDNS: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,12 +128,12 @@ func TestPoolHopFencedByTheDriver(t *testing.T) {
 	if edge.egress.CloseDNS {
 		t.Fatal("fencing the hop changed the fence it was fenced from")
 	}
-	// Daytona workaround: a driver that cannot close DNS keeps
+	// A fence that leaves DNS open (daytona's, ADR 26-12-10-771) keeps
 	// its sandboxes' resolver.
-	if hop, err := edge.fencedBy("daytona", sandboxruntime.FencedAtEdge, false); err != nil || hop.egress.CloseDNS || hop.form != hopEdge {
+	if hop, err := edge.fencedBy("daytona", sandboxruntime.Fence{Way: sandboxruntime.FencedAtEdge}); err != nil || hop.egress.CloseDNS || hop.form != hopEdge {
 		t.Fatalf("an edge hop on a driver with no close-dns = %+v, %v; want DNS left open", hop, err)
 	}
-	if hop, err := edge.fencedBy("boxd", sandboxruntime.FencedOnNetwork, true); err != nil || hop.egress.CloseDNS {
+	if hop, err := edge.fencedBy("boxd", sandboxruntime.Fence{Way: sandboxruntime.FencedOnNetwork}); err != nil || hop.egress.CloseDNS {
 		t.Fatalf("an edge hop on networks = %+v, %v; want it as resolved", hop, err)
 	}
 }
