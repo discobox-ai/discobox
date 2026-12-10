@@ -565,6 +565,7 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 		return err
 	}
 	if record.WarmReplacement != nil {
+		slog.InfoContext(ctx, "finishing a sandbox machine's warm replacement", "sandboxId", sandboxID, "from", record.WarmReplacement.Name)
 		if err := r.finishWarmReplacement(stepCtx, sandboxID, *record.WarmReplacement); err != nil {
 			return err
 		}
@@ -575,9 +576,17 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 		return err
 	}
 	if !record.Started && record.WarmIntent != nil && sb.Status != StatusRunning && sb.Status != StatusPaused && sb.Status != StatusSuspended {
-		warm, release := r.warmFor(stepCtx, sandboxID, record.WarmIntent)
+		// The warm choice comes before the start's own log below, and can
+		// wait for the box's delivery and remake its machine: it says what
+		// it chose, and how long that took.
+		chose := time.Now()
+		warm, release, why := r.warmFor(stepCtx, sandboxID, record.WarmIntent)
+		if warm.Name == "" {
+			slog.InfoContext(ctx, "starting a sandbox machine without a warm image", "sandboxId", sandboxID, "why", why, "took", time.Since(chose).Round(time.Millisecond))
+		}
 		if warm.Name != "" {
 			key := warm.Plan.key()
+			slog.InfoContext(ctx, "starting a sandbox machine from a warm image", "sandboxId", sandboxID, "image", warm.Name, "warm", key, "commit", warm.Commit, "took", time.Since(chose).Round(time.Millisecond))
 			replacement := warmReplacement{Name: warm.Name, Snapshot: warm.Plan.Snapshot.Key(), Warm: key, Commit: warm.Commit}
 			err = r.replaceWarmRoot(stepCtx, sandboxID, record, replacement)
 			release()
