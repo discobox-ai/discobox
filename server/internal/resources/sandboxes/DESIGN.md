@@ -1495,12 +1495,20 @@ the pool to reserve its stopped runtime using that proposal's ID. A runtime
 refusal clears the proposal and records the refusal without changing the
 selected harness. A transient connection failure keeps the proposal retryable,
 and so does an agent older than the server (`ErrPoolAgentUnsupported`), which
-is an upgrade in progress rather than the pool's answer.
+is an upgrade in progress rather than the pool's answer. The request runs the
+reservation inline, and answers either of those as a 409 naming the pool and
+saying the change goes on in the background (`waitingOnPool`), not a 500; the
+engine's retry applies it once the pool answers.
 The pool's durable fence blocks starts and stale creates across process restarts.
 
 Once reserved, a transaction applies the whole target manifest and harness-owned
 secret assignments, advances the generation, clears the proposal and marks it
-dirty. Reconciliation sends the matching fence ID with its create; the pool
+dirty. The mark is for the request's inline promotion, so the engine picks up
+an ensure that fails after it commits. The engine's own retry promotes inside
+the sandbox's reconcile, where that mark is refused
+([self-marking rule](../../reconcile/DESIGN.md#self-marking)) and not needed:
+a failed ensure fails the reconcile, which the engine retries, so the
+promotion skips it there. Reconciliation sends the matching fence ID with its create; the pool
 releases starts only after that spec is applied. The replacement stays stopped;
 boot-time provisioning and readiness run on the next start. Archive/delete
 cancel a pending proposal and archive clears the pool fence. Promotion

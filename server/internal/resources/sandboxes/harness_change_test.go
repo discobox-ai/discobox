@@ -3,11 +3,15 @@ package sandboxes
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	api "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/services"
@@ -111,6 +115,40 @@ func TestHarnessChangeAppliesSameBundleDifferentConfigAndFencesReplacement(t *te
 	}
 }
 
+// A harness change whose fence finds the pool's agent away stays pending, and
+// the engine retries it once the pool is back, so the request answers that,
+// naming the pool, rather than a 500.
+func TestHarnessChangeWhosePoolIsNotReachableAnswersThatItGoesOn(t *testing.T) {
+	svc, st := newUpgradeEngineFixture(t)
+	old := &model.HarnessConfig{ProjectID: "project-1", Slug: "old", Name: "Old", Bundle: codexBundle, BundleDigest: codexBundleV2}
+	if err := st.CreateHarnessConfig(context.Background(), old); err != nil {
+		t.Fatal(err)
+	}
+	target := bundledConfig(t, st, codexBundle, codexBundleV2)
+	sb := eligibleSandbox(t, st, old.ID, codexBundle, codexBundleV2)
+	provider := &recordingProvider{updateErr: fmt.Errorf("%w: read: connection reset by peer", sandbox.ErrPoolNotReachable)}
+	manager := sandbox.NewProviderManager(svc.store)
+	manager.RegisterProvider("docker", provider)
+	manager.SetDefault("docker")
+	svc.sandboxProviders = manager
+
+	_, err := svc.UpdateSandbox(context.Background(), sb.ProjectID, sb.ID, services.UpdateSandboxBody{Config: api.NewOptSandboxUpdateConfig(api.SandboxUpdateConfig{Harness: api.NewOptString(target.Slug)})})
+	var status apperrors.StatusError
+	if !errors.As(err, &status) || status.Status != http.StatusConflict {
+		t.Fatalf("harness change with an unreachable pool = %v, want a 409", err)
+	}
+	if !strings.Contains(err.Error(), sb.PoolID) || !strings.Contains(err.Error(), "goes on") {
+		t.Fatalf("harness change refusal %q does not name pool %s and say it goes on", err, sb.PoolID)
+	}
+	got, err := svc.store.GetSandbox(context.Background(), sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.PendingHarnessChange == nil || got.HarnessChangeError != "" {
+		t.Fatalf("an unreachable pool settled the change: pending %+v, error %q", got.PendingHarnessChange, got.HarnessChangeError)
+	}
+}
+
 func TestPendingHarnessTargetCannotBeDeleted(t *testing.T) {
 	svc, st := newUpgradeEngineFixture(t)
 	old := &model.HarnessConfig{ProjectID: "project-1", Slug: "old", Name: "Old"}
@@ -135,52 +173,101 @@ func TestPendingHarnessTargetCannotBeDeleted(t *testing.T) {
 // replaced after it (#523). That is not the pool refusing the change, so the
 // proposal stays pending and the reconcile fails for the engine to retry,
 // rather than settling the user's change as refused and dropping it.
-func TestHarnessChangeWaitsOutAPoolAgentOlderThanTheServer(t *testing.T) {
-	svc, st := newUpgradeEngineFixture(t)
-	provider := &recordingProvider{}
-	manager := sandbox.NewProviderManager(svc.store)
-	manager.RegisterProvider("docker", provider)
-	manager.SetDefault("docker")
-	svc.sandboxProviders = manager
-	target := bundledConfig(t, svc.store, codexBundle, codexBundleV2)
-	oldConfig := &model.HarnessConfig{ProjectID: "project-1", Slug: "old", Name: "Old"}
-	if err := svc.store.CreateHarnessConfig(context.Background(), oldConfig); err != nil {
-		t.Fatal(err)
-	}
-	old := oldConfig.ID
-	sb := eligibleSandbox(t, st, old, codexBundle, codexBundleV1)
-	sb.HarnessConfigID = &old
-	sb.State = model.SandboxStateReady
-	sb.DesiredState = model.DesiredStatePresent
-	sb.PendingHarnessChange = &model.SandboxHarnessChange{ID: "change-1", Manifest: sb.SandboxManifest}
-	sb.PendingHarnessChange.Manifest.HarnessConfigID = &target.ID
-	sb.IncrementGeneration()
-	if err := svc.store.UpdateSandbox(context.Background(), sb); err != nil {
-		t.Fatal(err)
-	}
-	provider.updateErr = sandbox.ErrPoolAgentUnsupported
-	if _, err := svc.NewSandboxReconciler().Reconcile(context.Background(), SandboxDirtyID(sb.ProjectID, sb.ID)); !errors.Is(err, sandbox.ErrPoolAgentUnsupported) {
-		t.Fatalf("reconcile against an older agent = %v, want ErrPoolAgentUnsupported for the engine to retry", err)
-	}
-	got, err := svc.store.GetSandbox(context.Background(), sb.ProjectID, sb.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.PendingHarnessChange == nil || got.PendingHarnessChange.ID != "change-1" || got.HarnessChangeError != "" || got.Converged() {
-		t.Fatalf("an older agent settled the change: pending %+v, error %q, observed %d of %d",
-			got.PendingHarnessChange, got.HarnessChangeError, got.ObservedGeneration, got.Generation)
-	}
+// A harness change whose reservation meets a pool that does not answer (its
+// agent away, or older than this server) stays pending, and the engine's
+// retry applies it once the pool answers. The retry runs under the engine, as
+// it does in the server, where its promotion must not mark the very sandbox
+// the engine is reconciling, which the engine refuses (#2349).
+func TestHarnessChangeWaitsOutAPoolThatDoesNotAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"agent away", fmt.Errorf("%w: read: connection reset by peer", sandbox.ErrPoolNotReachable)},
+		{"agent older than the server", sandbox.ErrPoolAgentUnsupported},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			svc, st := newUpgradeEngineFixture(t)
+			provider := &recordingProvider{}
+			manager := sandbox.NewProviderManager(svc.store)
+			manager.RegisterProvider("docker", provider)
+			manager.SetDefault("docker")
+			svc.sandboxProviders = manager
+			target := bundledConfig(t, svc.store, codexBundle, codexBundleV2)
+			oldConfig := &model.HarnessConfig{ProjectID: "project-1", Slug: "old", Name: "Old"}
+			if err := svc.store.CreateHarnessConfig(ctx, oldConfig); err != nil {
+				t.Fatal(err)
+			}
+			old := oldConfig.ID
+			sb := eligibleSandbox(t, st, old, codexBundle, codexBundleV1)
+			sb.HarnessConfigID = &old
+			sb.State = model.SandboxStateReady
+			sb.DesiredState = model.DesiredStatePresent
+			sb.PendingHarnessChange = &model.SandboxHarnessChange{ID: "change-1", Manifest: sb.SandboxManifest}
+			sb.PendingHarnessChange.Manifest.HarnessConfigID = &target.ID
+			sb.IncrementGeneration()
+			if err := svc.store.UpdateSandbox(ctx, sb); err != nil {
+				t.Fatal(err)
+			}
+			// The inline attempt finds the pool not answering and leaves the
+			// change pending.
+			provider.updateErr = tc.err
+			if _, err := svc.NewSandboxReconciler().Reconcile(ctx, SandboxDirtyID(sb.ProjectID, sb.ID)); !errors.Is(err, tc.err) {
+				t.Fatalf("inline attempt = %v, want %v for the engine to retry", err, tc.err)
+			}
+			got, err := st.GetSandbox(ctx, sb.ProjectID, sb.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.PendingHarnessChange == nil || got.PendingHarnessChange.ID != "change-1" || got.HarnessChangeError != "" || got.Converged() {
+				t.Fatalf("a pool not answering settled the change: pending %+v, error %q, observed %d of %d",
+					got.PendingHarnessChange, got.HarnessChangeError, got.ObservedGeneration, got.Generation)
+			}
 
-	provider.updateErr = nil
-	if _, err := svc.NewSandboxReconciler().Reconcile(context.Background(), SandboxDirtyID(sb.ProjectID, sb.ID)); err != nil {
-		t.Fatalf("reconcile once the agent is current: %v", err)
-	}
-	got, err = svc.store.GetSandbox(context.Background(), sb.ProjectID, sb.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.HarnessConfigID == nil || *got.HarnessConfigID != target.ID || got.PendingHarnessChange != nil {
-		t.Fatalf("after the retry the harness is %v with %+v pending; want %s applied", got.HarnessConfigID, got.PendingHarnessChange, target.ID)
+			// The pool answers again; the engine retries.
+			provider.updateErr = nil
+			if err := svc.engine.MarkDirty(ctx, SandboxResourceType, SandboxDirtyID(sb.ProjectID, sb.ID)); err != nil {
+				t.Fatal(err)
+			}
+			r := &sandboxReconcileJob{SandboxReconciler: svc.NewSandboxReconciler(), service: svc}
+			r.provider = provider
+			if err := svc.engine.Register(SandboxResourceType, r); err != nil {
+				t.Fatal(err)
+			}
+			if err := svc.engine.Start(ctx); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = svc.engine.Stop(context.Background()) })
+			var retryErr string
+			waitFor(t, func() bool {
+				dirty, err := svc.engine.ListDirty(ctx, SandboxResourceType)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, row := range dirty {
+					if row.LastError != nil {
+						retryErr = *row.LastError
+						return true
+					}
+				}
+				// Settled: the promotion and the ensure after it both done.
+				return len(dirty) == 0
+			})
+			if err := svc.engine.Stop(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if retryErr != "" {
+				t.Fatalf("the engine's retry failed: %s", retryErr)
+			}
+			got, err = st.GetSandbox(ctx, sb.ProjectID, sb.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.HarnessConfigID == nil || *got.HarnessConfigID != target.ID || got.HarnessChangeID != "change-1" {
+				t.Fatalf("after the engine's retry the harness is %v (change %q); want %s applied by change-1", got.HarnessConfigID, got.HarnessChangeID, target.ID)
+			}
+		})
 	}
 }
 
