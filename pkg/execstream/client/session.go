@@ -127,7 +127,8 @@ type Session struct {
 	framesIn   atomic.Uint64
 	interrupts interruptRun
 	// hungUp is whether a hangup (SIGHUP or SIGTERM) was forwarded to the
-	// remote: the caller's terminal, or its process, going away.
+	// remote, the caller's terminal or its process going away, with no input
+	// sent after it: input after a hangup is the person still there.
 	hungUp atomic.Bool
 	// display is what the remote has turned on in the caller's terminal, and
 	// so what handing it back turns off. Nil unless Options.Terminal.
@@ -158,6 +159,11 @@ func (s *Session) WriteFrame(typ byte, payload []byte) error {
 		if counted, err = s.noteInterrupt(); err != nil {
 			return err
 		}
+	}
+	if typ == frame.Input && len(payload) > 0 {
+		// Someone typed after the hangup: the terminal did not go away, and
+		// whatever ends the program next is not that hangup.
+		s.hungUp.Store(false)
 	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -437,10 +443,13 @@ func (s *Session) proxySignals(ctx context.Context) error {
 	}
 }
 
-// HungUp reports whether the session forwarded a hangup to the remote: a
-// SIGHUP or SIGTERM this process got, which means its terminal, or the
-// process itself, is going away rather than the person ending the program.
-// A remote program that exits after one was ended by it.
+// HungUp reports whether the last thing the session forwarded to the remote
+// was a hangup: a SIGHUP or SIGTERM this process got, which means its
+// terminal, or the process itself, is going away rather than the person ending
+// the program. A remote program that exits then was ended by it. Input sent
+// after the hangup clears it: the hangup ended only the program in front (the
+// attach stays on the terminal's shell), and the person is still typing, so a
+// later exit is theirs.
 func (s *Session) HungUp() bool { return s.hungUp.Load() }
 
 // Interrupt escape. A stalled stream swallows Ctrl-C: in raw mode it is a byte

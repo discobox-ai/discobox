@@ -187,6 +187,54 @@ wait:
 	}
 }
 
+// A SIGTERM the attach forwarded that ended only the program in front leaves
+// the attach on the terminal's shell. When the person then types and the
+// program exits, that exit is theirs: it clears the resume.
+func TestRawAttachExitAfterAForwardedSignalAndTypingClearsItsResume(t *testing.T) {
+	guard := make(chan os.Signal, 4)
+	signal.Notify(guard, syscall.SIGTERM)
+	defer signal.Stop(guard)
+
+	out, tty := startPTYOutput(t)
+	a := startRawAttach(t, tty, testResumeArgv, testResumeToken)
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	deadline := time.After(3 * time.Second)
+	_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+wait:
+	for {
+		select {
+		case <-a.forwarded:
+			break wait
+		case <-tick.C:
+			_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+		case <-deadline:
+			t.Fatal("SIGTERM never reached the discobox")
+		}
+	}
+	// A retry sent before the first was forwarded may still be on its way;
+	// it must land before the typing, which is what the test is about.
+	for quiet := false; !quiet; {
+		select {
+		case <-a.forwarded:
+		case <-time.After(500 * time.Millisecond):
+			quiet = true
+		}
+	}
+	if _, err := a.stdin.Write([]byte("exit\r")); err != nil {
+		t.Fatal(err)
+	}
+	// The input reaches the box before its program exits.
+	time.Sleep(200 * time.Millisecond)
+	a.stream.Broadcast(frame.Exit, exitFrame(t, 0))
+	if err := a.ended(t, "the program exited"); err != nil {
+		t.Fatalf("attach = %v, want the program's exit", err)
+	}
+	if got := out.reports(t, 2); len(got) != 2 || !got[1].clear {
+		t.Fatalf("reports %+v, want the resume then a clear", got)
+	}
+}
+
 // watchTerminate sees the first SIGTERM, and nothing before it was
 // asked to watch.
 func TestWatchTerminate(t *testing.T) {

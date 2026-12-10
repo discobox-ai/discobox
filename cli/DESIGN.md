@@ -1780,10 +1780,12 @@ terminal that honors it runs the command again when it restarts.
   (`programResume.settle`), since a terminal that cannot see its owner exit
   would resume a terminal that is gone. Input ending, SIGTERM, SIGHUP and a
   killed window do not, nor a program exiting after the attach forwarded it
-  a SIGHUP or SIGTERM (the session says so: `Session.HungUp`): that is the
-  terminal closing, and the record is what it resumes. The window, whose
-  SIGTERM Bubble Tea swallows, watches for it itself, and only when it
-  reported.
+  a SIGHUP or SIGTERM with nothing typed since (the session says so:
+  `Session.HungUp`): that is the terminal closing, and the record is what it
+  resumes. Input after the hangup means the terminal is still there (the
+  signal ended only the program in front), so a later exit clears. The
+  window, whose SIGTERM Bubble Tea swallows, watches for it itself whenever
+  it has a reporter.
 - **A raw attach relays the box's bytes.** A program in the box cannot
   report for the outer terminal through it: it never sees that terminal's
   token, and a report without its mac is ignored.
