@@ -685,7 +685,7 @@ func (a *App) writePool(cmd *cobra.Command, pool *apimodel.Pool) error {
 		fmt.Fprintf(tw, "APPLY FAILING\t%s\n", truncateTableValue(formatPoolApplyFailure(failure, time.Now()), 160))
 	}
 	fmt.Fprintf(tw, "UPDATED\t%s\n", formatTime(pool.UpdatedAt))
-	for _, condition := range poolUnhealthyConditions(*pool) {
+	for _, condition := range poolWrongConditions(*pool) {
 		fmt.Fprintf(tw, "CONDITION\t%s\n", truncateTableValue(formatPoolHealthCondition(condition), 120))
 	}
 	if message := poolStateMessage(*pool); message != "" {
@@ -880,7 +880,7 @@ func formatPoolCapacity(pool apimodel.Pool) string {
 //
 // It is the error, or a condition the pool is held in: not yet up, its box
 // not taking what moved in it, or its agent taking no new boxes for a reason
-// it gives, such as a nearly full disk. A status message
+// it gives, such as a nearly full disk, or saying what it is impaired by. A status message
 // would be narration of an operation in flight, and operations are not a thing
 // the control plane records (ADR 0017 §2).
 func poolMessage(pool apimodel.Pool) string {
@@ -893,8 +893,8 @@ func poolMessage(pool apimodel.Pool) string {
 	if failure, ok := pool.ApplyFailure.Get(); ok {
 		return "not updated: " + sandboxcreate.OneLine(failure.Reason)
 	}
-	if unhealthy := poolUnhealthyConditions(pool); len(unhealthy) > 0 {
-		c := unhealthy[0]
+	if wrong := poolWrongConditions(pool); len(wrong) > 0 {
+		c := wrong[0]
 		return terminalSafe(poolhealth.Text(c.Type, c.Status, c.Message.Or("")))
 	}
 	return ""
@@ -915,17 +915,22 @@ func poolStateMessage(pool apimodel.Pool) string {
 	return ""
 }
 
-// poolUnhealthyConditions is the health conditions the pool's agent reports
-// that keep it from taking boxes (ADR 26-11-26-003): each says its own
-// message. Ok and unmeasured ones are left out.
-func poolUnhealthyConditions(pool apimodel.Pool) []apimodel.PoolHealthCondition {
-	var out []apimodel.PoolHealthCondition
+// poolWrongConditions is the health conditions the pool's agent reports that
+// say something is wrong (ADR 26-11-26-003, ADR 26-12-10-928): first those
+// that keep it from taking boxes, then those it is impaired by and still
+// takes them, each saying its own message. Ok and unmeasured ones are left
+// out.
+func poolWrongConditions(pool apimodel.Pool) []apimodel.PoolHealthCondition {
+	var holding, impaired []apimodel.PoolHealthCondition
 	for _, c := range pool.HealthConditions {
-		if !poolhealth.HealthyStatus(c.Status) {
-			out = append(out, c)
+		switch {
+		case !poolhealth.HealthyStatus(c.Status):
+			holding = append(holding, c)
+		case poolhealth.Wrong(c.Status):
+			impaired = append(impaired, c)
 		}
 	}
-	return out
+	return append(holding, impaired...)
 }
 
 // formatPoolHealthCondition is one condition as `pool get` prints it: its

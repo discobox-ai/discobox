@@ -14,6 +14,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/layout"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/poolhealth"
+	"github.com/discobox-ai/discobox/pool-agent/gitcache"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 )
 
@@ -84,7 +85,7 @@ func TestStatusReporterKeepsReporting(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), filesystemUsage, time.Millisecond); err != nil {
+	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), gitcache.New(t.TempDir()), filesystemUsage, time.Millisecond); err != nil {
 		t.Fatalf("start status reporter: %v", err)
 	}
 
@@ -112,7 +113,7 @@ func TestStatusReporterMarksOnlyItsFirstReport(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), filesystemUsage, time.Millisecond); err != nil {
+	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), gitcache.New(t.TempDir()), filesystemUsage, time.Millisecond); err != nil {
 		t.Fatalf("start status reporter: %v", err)
 	}
 
@@ -135,7 +136,7 @@ func TestStatusReporterFailsBootOnFirstReportError(t *testing.T) {
 	client.setErr(errors.New("control plane rejected status"))
 	bootstrap, identity, logger := testReporterArgs()
 
-	err := startStatusReporter(t.Context(), logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), filesystemUsage, time.Millisecond)
+	err := startStatusReporter(t.Context(), logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), gitcache.New(t.TempDir()), filesystemUsage, time.Millisecond)
 	if err == nil {
 		t.Fatal("start status reporter succeeded, want the boot report's error")
 	}
@@ -152,7 +153,7 @@ func TestStatusReporterRetriesAfterFailedReport(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), filesystemUsage, time.Millisecond); err != nil {
+	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), gitcache.New(t.TempDir()), filesystemUsage, time.Millisecond); err != nil {
 		t.Fatalf("start status reporter: %v", err)
 	}
 
@@ -171,7 +172,7 @@ func TestStatusReporterStopsOnContextCancel(t *testing.T) {
 	bootstrap, identity, logger := testReporterArgs()
 
 	ctx, cancel := context.WithCancel(t.Context())
-	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), filesystemUsage, time.Millisecond); err != nil {
+	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), gitcache.New(t.TempDir()), filesystemUsage, time.Millisecond); err != nil {
 		t.Fatalf("start status reporter: %v", err)
 	}
 	client.waitForCalls(t, 2)
@@ -201,7 +202,7 @@ func TestStatusReporterReportsAMachinePoolsDriver(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, status, filesystemUsage, time.Millisecond); err != nil {
+	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, status, gitcache.New(t.TempDir()), filesystemUsage, time.Millisecond); err != nil {
 		t.Fatalf("start status reporter: %v", err)
 	}
 	client.waitForCalls(t, 1)
@@ -323,7 +324,7 @@ func TestStatusReporterReportsANearlyFullDiskUnschedulable(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), disk.measure, time.Millisecond); err != nil {
+	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, dockerPoolStatus(), gitcache.New(t.TempDir()), disk.measure, time.Millisecond); err != nil {
 		t.Fatalf("start status reporter: %v", err)
 	}
 	client.waitForCalls(t, 1)
@@ -382,7 +383,7 @@ func TestStatusReporterHoldsAMachinePoolWithANearlyFullDisk(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, status, disk.measure, time.Millisecond); err != nil {
+	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, status, gitcache.New(t.TempDir()), disk.measure, time.Millisecond); err != nil {
 		t.Fatalf("start status reporter: %v", err)
 	}
 	client.waitForCalls(t, 1)
@@ -433,7 +434,7 @@ func TestStatusReporterCarriesTheSandboxEdgeVerdict(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, status, filesystemUsage, time.Millisecond); err != nil {
+	if err := startStatusReporter(ctx, logger, layout.ContainerAt(t.TempDir()), bootstrap, identity, client, status, gitcache.New(t.TempDir()), filesystemUsage, time.Millisecond); err != nil {
 		t.Fatalf("start status reporter: %v", err)
 	}
 	client.waitForCalls(t, 1)

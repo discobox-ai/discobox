@@ -20512,11 +20512,14 @@ func (s *PoolHealth) UnmarshalText(data []byte) error {
 // Ref: #/components/schemas/PoolHealthCondition
 type PoolHealthCondition struct {
 	// What was checked: disk, the free space on the disk the pool's data is on, which holds the pool
-	// unschedulable while nearly full; or host, whether the host can write its disk, which fails the
-	// pool and has it repaired.
+	// unschedulable while nearly full; host, whether the host can write its disk, which fails the pool
+	// and has it repaired; or gitCache, whether the pool's Git cache keeps its refs packed, which
+	// reports the pool impaired while it keeps failing to and still lets it take sandboxes.
 	Type string `json:"type"`
 	// Ok; unknown, when it could not be measured, which does not keep the pool from scheduling; low, for
-	// a nearly full disk; or failed, for a host that cannot write.
+	// a nearly full disk; failed, for a host that cannot write; or impaired, for a part of the pool
+	// working worse than it should, such as a Git cache that keeps failing to pack, which does not keep
+	// the pool from scheduling either.
 	Status string `json:"status"`
 	// What is wrong, in words for a person. Set on a condition that is not ok.
 	Message OptString `json:"message"`

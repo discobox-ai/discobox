@@ -118,6 +118,10 @@ type MachineSandboxRuntimeConfig struct {
 	// trail from. It is required: a purge that could not take it would
 	// report the sandbox's data gone while its recorded traffic is not.
 	Audit AuditPurger
+	// GitCache is the pool's Git cache. It is required, and is the one the
+	// agent's status report reads its gitCache health condition from: a
+	// cache's locks are held in process, so the pool has one Store.
+	GitCache *gitcache.Store
 }
 
 // MachineSandboxRuntime runs a pool's sandboxes as disco-vm machines.
@@ -155,6 +159,9 @@ func NewMachineSandboxRuntime(cfg MachineSandboxRuntimeConfig) (*MachineSandboxR
 	}
 	if cfg.Audit == nil {
 		return nil, errors.New("a machine runtime needs the pool proxy's audit, which a purge takes a sandbox's trail from")
+	}
+	if cfg.GitCache == nil {
+		return nil, errors.New("a machine runtime needs the pool's Git cache")
 	}
 	var bare bool
 	var network string
@@ -195,7 +202,7 @@ func NewMachineSandboxRuntime(cfg MachineSandboxRuntimeConfig) (*MachineSandboxR
 			poolEdge:              cfg.PoolEdge,
 			identityKey:           cfg.IdentityKey,
 			root:                  cfg.Root,
-			gitCache:              gitcache.New(cfg.Root.PoolGitCache(cfg.ProjectID, cfg.PoolID)),
+			gitCache:              cfg.GitCache,
 			agentLayers:           cfg.AgentLayers,
 			audit:                 cfg.Audit,
 		},

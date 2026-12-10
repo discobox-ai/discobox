@@ -36,7 +36,7 @@ func (t *healthTracker) observe(now time.Time, conditions ...poolhealth.Conditio
 				c.Since = previous.Since
 			}
 		}
-		if changed && (seen || !c.Healthy()) {
+		if changed && (seen || poolhealth.Wrong(c.Status)) {
 			t.log(c)
 		}
 		t.last[c.Type] = c
@@ -46,9 +46,12 @@ func (t *healthTracker) observe(now time.Time, conditions ...poolhealth.Conditio
 }
 
 func (t *healthTracker) log(c poolhealth.Condition) {
-	if c.Healthy() {
+	switch {
+	case !poolhealth.Wrong(c.Status):
 		t.logger.Info("pool health condition cleared", "poolID", t.poolID, "type", c.Type, "status", c.Status)
-		return
+	case c.Healthy():
+		t.logger.Warn("pool health condition reports the pool impaired; it still takes sandboxes", "poolID", t.poolID, "type", c.Type, "status", c.Status, "message", c.Message)
+	default:
+		t.logger.Warn("pool health condition holds the pool unschedulable", "poolID", t.poolID, "type", c.Type, "status", c.Status, "message", c.Message)
 	}
-	t.logger.Warn("pool health condition holds the pool unschedulable", "poolID", t.poolID, "type", c.Type, "status", c.Status, "message", c.Message)
 }

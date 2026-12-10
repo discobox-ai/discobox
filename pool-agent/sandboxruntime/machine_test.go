@@ -32,6 +32,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pool-agent/buildkitagent"
+	"github.com/discobox-ai/discobox/pool-agent/gitcache"
 	"github.com/discobox-ai/discobox/pool-agent/provisioner"
 	"github.com/discobox-ai/discobox/pool-agent/proxyagent"
 	"github.com/discobox-ai/discobox/pool-agent/vmtest"
@@ -80,11 +81,13 @@ func newMachineFixture(t *testing.T, config json.RawMessage) *machineFixture {
 		t.Fatal(err)
 	}
 	agents.poolKey = identity.Public().(ed25519.PublicKey)
+	root := layout.ContainerAt(t.TempDir())
 	r, err := NewMachineSandboxRuntime(MachineSandboxRuntimeConfig{
 		Audit:       &fakeAuditPurger{},
+		GitCache:    gitcache.New(root.PoolGitCache("proj_1", "pool_1")),
 		ProjectID:   "proj_1",
 		PoolID:      "pool_1",
-		Root:        layout.ContainerAt(t.TempDir()),
+		Root:        root,
 		Engine:      e,
 		IdentityKey: identity,
 		Platform:    platform.Current(),
@@ -1657,7 +1660,7 @@ func TestMachineRuntimeRefusesADriverThatCannotIsolate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = NewMachineSandboxRuntime(MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, Engine: e, HoldToPool: true, Network: "pool-net", Root: layout.ContainerAt(t.TempDir())})
+	_, err = NewMachineSandboxRuntime(MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, GitCache: gitcache.New(t.TempDir()), Engine: e, HoldToPool: true, Network: "pool-net", Root: layout.ContainerAt(t.TempDir())})
 	if err == nil || !strings.Contains(err.Error(), "cannot carry a machine pool") {
 		t.Fatalf("runtime on the fake driver, isolated = %v, want refused", err)
 	}
@@ -1700,7 +1703,7 @@ func TestMachineRuntimeFencesASandboxAtTheEdge(t *testing.T) {
 	})
 	fence := &machine.Egress{Allow: []string{"7302-pool.zone.archil.app"}, CloseDNS: true}
 	config := func(network string, egress *machine.Egress) MachineSandboxRuntimeConfig {
-		return MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, Engine: e, HoldToPool: true, Network: network, Egress: egress, Root: layout.ContainerAt(t.TempDir())}
+		return MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, GitCache: gitcache.New(t.TempDir()), Engine: e, HoldToPool: true, Network: network, Egress: egress, Root: layout.ContainerAt(t.TempDir())}
 	}
 	if _, err := NewMachineSandboxRuntime(config("pool-net", fence)); err == nil || !strings.Contains(err.Error(), "on no network") {
 		t.Fatalf("an edge runtime given a network = %v, want refused", err)
@@ -2748,7 +2751,7 @@ func TestMachineCreateFencesTheMachine(t *testing.T) {
 		}
 	})
 	fence := &machine.Egress{}
-	r, err := NewMachineSandboxRuntime(MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, Engine: e, Egress: fence, Root: layout.ContainerAt(t.TempDir())})
+	r, err := NewMachineSandboxRuntime(MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, GitCache: gitcache.New(t.TempDir()), Engine: e, Egress: fence, Root: layout.ContainerAt(t.TempDir())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2779,7 +2782,7 @@ func TestMachineRuntimeRefusesADriverThatCannotFence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = NewMachineSandboxRuntime(MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, Engine: e, Egress: &machine.Egress{}, Root: layout.ContainerAt(t.TempDir())})
+	_, err = NewMachineSandboxRuntime(MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, GitCache: gitcache.New(t.TempDir()), Engine: e, Egress: &machine.Egress{}, Root: layout.ContainerAt(t.TempDir())})
 	if err == nil || !strings.Contains(err.Error(), "cannot fence") {
 		t.Fatalf("runtime on the fake driver, fenced = %v, want refused", err)
 	}

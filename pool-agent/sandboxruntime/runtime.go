@@ -477,6 +477,10 @@ type DockerSandboxRuntimeConfig struct {
 	// trail from. It is required: a purge that could not take it would
 	// report the sandbox's data gone while its recorded traffic is not.
 	Audit AuditPurger
+	// GitCache is the pool's Git cache. It is required, and is the one the
+	// agent's status report reads its gitCache health condition from: a
+	// cache's locks are held in process, so the pool has one Store.
+	GitCache *gitcache.Store
 	// DedicatedDaemon says the Docker daemon is this pool's own, on the
 	// pool's data disk: every image and container on it is there for this
 	// pool. Otherwise it is shared, with other pools or with the host's own
@@ -487,6 +491,9 @@ type DockerSandboxRuntimeConfig struct {
 func NewDockerSandboxRuntime(cfg DockerSandboxRuntimeConfig) (*DockerSandboxRuntime, error) {
 	if cfg.Audit == nil {
 		return nil, errors.New("a Docker runtime needs the pool proxy's audit, which a purge takes a sandbox's trail from")
+	}
+	if cfg.GitCache == nil {
+		return nil, errors.New("a Docker runtime needs the pool's Git cache")
 	}
 	cli, err := client.New(client.FromEnv)
 	if err != nil {
@@ -506,7 +513,7 @@ func NewDockerSandboxRuntime(cfg DockerSandboxRuntimeConfig) (*DockerSandboxRunt
 			poolEndpoints:         cfg.PoolEndpoints,
 			identityKey:           cfg.IdentityKey,
 			root:                  cfg.Root,
-			gitCache:              gitcache.New(cfg.Root.PoolGitCache(cfg.ProjectID, cfg.PoolID)),
+			gitCache:              cfg.GitCache,
 			agentLayers:           cfg.AgentLayers,
 			audit:                 cfg.Audit,
 		},

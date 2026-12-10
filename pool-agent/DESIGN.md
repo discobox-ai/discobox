@@ -205,8 +205,9 @@ control plane cleared after a failed reconcile.
 Each report carries `healthConditions`: one `pkg/poolhealth.Condition` per
 check, each with its own `status`, `message` and `since`
 (`healthconditions.go` keeps since across reports and logs a change once).
-The agent reports `schedulable` only while every condition is ok or
-unmeasured; the server never derives it. They are two kinds of state:
+The agent reports `schedulable` only while no condition holds it
+(`poolhealth.HealthyStatus`: ok, unmeasured or impaired); the server never
+derives it. They are three kinds of state:
 
 - `disk` (`diskpressure.go`) is a **hold**. Each report reads `statfs` on the
   project's data tree (the same figure as `availableStorageBytes`) and calls
@@ -218,11 +219,18 @@ unmeasured; the server never derives it. They are two kinds of state:
   and holds nothing. The byte figures ride the display `conditions.disk`.
 - `host` (`hostcheck.go`) is a **failure**: the host can't write its disk.
   The pool is unschedulable and degraded, and the server repairs it.
+- `gitCache` (`gitcachehealth.go`,
+  [ADR 26-12-10-928](../docs/adr/26-12-10-928-a-git-cache-that-cannot-pack-recovers-its-stale-lock-and-reports-the-pool-impaired.md))
+  is an **impairment**: a cache of the pool's has failed to pack its refs
+  three times in a row (`gitcache.Store.PackFailures`), so its loose refs
+  pile up and every pull of its remote slows. It is `impaired`, which
+  `poolhealth` counts as healthy: reported, with the cache and git's error,
+  and holding nothing.
 
 The pool stays `ready` either way: the server refuses every request into the
 boxes of a pool that isn't ready, and on a Docker pool those boxes are where
 a disk's space is freed. A create on the pool fails at once with the
-messages of the conditions that aren't ok. The server still compares no
+messages of the conditions that hold it. The server still compares no
 request against free space (ADR 0029 §2).
 
 ## Child Processes
@@ -2119,6 +2127,21 @@ flowchart TD
   `create` loses to one reads the branch again and judges it as it would
   have up front (`createRefs`): the commit already there (for a pin, reached
   by it) is a delivery made, and anything else is missing.
+- **Stale locks and packs** (ADR 26-12-10-928). A git killed holding
+  `packed-refs.lock` (the agent's cgroup killed, or a stop's grace run out)
+  leaves it, and every later pack and delete fails on it. `writeShared`
+  removes one older than 15 minutes (`removeStaleLock`): under it no git of
+  this agent holds the lock, and none of any agent holds it that long. The
+  sweep removes every stale lock file in the cache. Each delivery's pack
+  (`packRefs`) first deletes the scratch refs of finished pulls, those
+  whose `pull-*` directory is gone (`removeFinishedScratch`), then packs;
+  a failure is logged and counted, and three in a row are the pool's
+  `gitCache` condition until one works. Every git in a cache runs in its
+  own process group, and a stop signals the group (`stopGently`): a
+  fetch's connectivity walk must not outlive it. The `git http-backend` the
+  cache's push and fetch routes run (`pkg/gitbackend`) is not one of them:
+  it is killed outright, and a ref lock a cut push leaves is the sweep's to
+  remove.
 - **A sandbox delivering to a discobox it created**
   ([ADR 26-09-24-630](../docs/adr/26-09-24-630-a-discobox-delivers-the-source-of-the-discoboxes-it-creates.md),
   [ADR 26-10-27-880](../docs/adr/26-10-27-880-access-to-a-secret-is-a-binding-held-to-static-routes-and-no-judge-decides-it.md) §9)
