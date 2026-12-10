@@ -1,13 +1,12 @@
 # 26-12-09-772 — A machine create cut short is made again, not taken over
 
-- **Status**: Accepted (narrows
+- **Status**: Accepted with #2294 (narrows
   [26-10-09-106](26-10-09-106-disco-vm-is-a-pool-runtime-and-the-server-runs-its-machines.md)
   §1's and
   [26-10-23-551](26-10-23-551-a-vm-pool-bootstraps-its-own-agent-from-a-bundle-and-provisions-its-machines.md)
   §3's "a lost create is found by name": a machine found by name is taken
   over only when no create of it is marked begun; the rest of both stands)
 - **Date**: 2026-12-09
-  Accepted with #2294.
 - **Issue**: [#2285](https://github.com/discobox-ai/discobox/issues/2285); found while working on [#2184](https://github.com/discobox-ai/discobox/issues/2184)
 
 ## Context
@@ -44,9 +43,13 @@ creates, and is not changed.
 1. **A create is marked begun, durably, in the sandbox's tree.** Before
    `ensureInstance` asks the driver to create, it writes
    `machine-create-begun` beside the machine record (`fsdurable.WriteFile`).
-   It removes it, synced, only once a create returns the machine. A create
-   that fails leaves it standing: what holds the name then is not known to
-   be finished. A mark that cannot be read is an error, never standing:
+   It is removed, synced, only once the machine record names the machine a
+   create returned (`endCreate`, after the record is written by
+   `buildMachine` or `remakeMachine`), and before anything is placed on it.
+   Removed as soon as the driver returned, a pool agent stopped before the
+   record was written would leave a record naming the machine replaced, and
+   no mark. A create that fails leaves it standing: what holds the name then
+   is not known to be finished. A mark that cannot be read is an error, never standing:
    standing removes a machine, and a look that did not answer saw no mark.
    It is the
    sandbox's file, not a field of `machine.json`: a sandbox's first create
@@ -56,8 +59,9 @@ creates, and is not changed.
    seeing the mark, destroys the machine of the sandbox's name and confirms
    it gone (`removeMachine`) before it looks the name up, then creates as
    for a sandbox with none. A create answered that the name is taken
-   (`machine.ErrExists`), which the power lock leaves only to something
-   outside this pool agent, takes nothing over either: the machine of the
+   (`machine.ErrExists`), which the power lock leaves to something outside
+   this pool agent or to a create of its own it lost track of finishing
+   late, takes nothing over either: the machine of the
    name is removed, the mark stands, and the create fails, for the next one
    to make it. A machine found by name with no mark (one a pool agent from
    before this made) is taken over as before.
@@ -68,7 +72,15 @@ creates, and is not changed.
    driver's base and points the record at it, never started, so the create
    or start goes on as for a new machine. With none (a first create cut
    short), the machine of the name is removed: a create then makes it, and a
-   start answers `ErrNoContainer`, as for a sandbox with none.
+   start answers `ErrNoContainer`, as for a sandbox with none. A mark beside
+   a record that names the very machine of the name is stale, and only
+   cleared: the record is written only once a create returned that machine,
+   and each machine a driver makes has an ID of its own (archil's sandbox,
+   boxd's VM). It is what a pool agent stopped between the record and the
+   mark's removal leaves, or an older pool agent, which ignores the mark,
+   making or taking over the machine after it. Nor is a sandbox answered
+   running from the pool's records alone while its mark stands
+   (`answersRunning`): it is started, which settles it.
 4. **The stop inside an Archil create is bounded in the driver, not here.**
    `makeSandbox`'s stop-and-wait is bounded only by the driver's 10-minute
    `waitLimit`; that it should force the guest off sooner and fail the create
@@ -104,8 +116,8 @@ creates, and is not changed.
 - A create the pool agent did not see return costs one more create on the
   next attempt, even when the driver had finished it: a lost answer in the
   pool agent now makes the machine again instead of taking it over. Nothing
-  of the sandbox's is on such a machine yet: the mark is cleared as soon as
-  the create returns, before anything is placed or started.
+  of the sandbox's is on such a machine yet: the mark is cleared once the
+  record names it, before anything is placed.
 - A machine made again by a start is made fresh from the driver's base, not
   from the plan's snapshot, as `remakeMachine` does for §6 of ADR
   26-11-03-986.
