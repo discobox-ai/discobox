@@ -1,6 +1,6 @@
 # 26-12-10-928 — A Git cache that can't pack recovers its stale lock, and reports the pool impaired
 
-- **Status**: Accepted with #<PR> (amends
+- **Status**: Accepted with #2363 (amends
   [26-11-26-003](26-11-26-003-a-pool-whose-disk-is-nearly-full-takes-no-new-sandboxes-and-says-why.md)
   §3: a condition may now be `impaired`, which is reported and does not keep
   the pool from scheduling; the rest of §3, schedulable derived by the agent
