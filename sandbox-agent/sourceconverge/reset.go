@@ -1,6 +1,7 @@
 package sourceconverge
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,7 +9,9 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
@@ -103,6 +106,13 @@ func (c *Converger) resetSource(ctx context.Context, repo *repository, pool stri
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", err
 	}
+	cmd, err := repo.command(ctx, repo.dir, []string{"reset", "--hard", commit})
+	if err != nil {
+		return "", err
+	}
+	cmd.Env = append(cmd.Env, "LC_ALL=C")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	// Admit this reset under the desired-document lock. The durable
 	// fence is the admission point. This single convergence loop finishes
 	// the admitted reset before processing any newer intent.
@@ -120,8 +130,27 @@ func (c *Converger) resetSource(ctx context.Context, repo *repository, pool stri
 	if err != nil {
 		return "", err
 	}
-	if err := repo.run(ctx, nil, "reset", "--hard", commit); err != nil {
-		return "", err
+	if err := cmd.Run(); err != nil {
+		resetErr := gitError([]string{"reset"}, err, stderr.String())
+		var exit *exec.ExitError
+		diagnostic := strings.ReplaceAll(stderr.String(), "\r\n", "\n")
+		lockError := fmt.Sprintf("fatal: Unable to create '%s': File exists.\n\n", index+".lock")
+		const shortAdvice = "Another git process seems to be running in this repository, or the lock file may be stale\n"
+		const longAdvice = "Another git process seems to be running in this repository, e.g.\n" +
+			"an editor opened by 'git commit'. Please make sure all processes\n" +
+			"are terminated then try again. If it still fails, a git process\n" +
+			"may have crashed in this repository earlier:\n" +
+			"remove the file manually to continue.\n"
+		// Require Git's entire C-locale diagnostic. A checkout filter can
+		// emit text to stderr before Git reports a different fatal error.
+		if ctx.Err() == nil && errors.As(err, &exit) && exit.ExitCode() == 128 &&
+			(diagnostic == lockError+shortAdvice || diagnostic == lockError+longAdvice) {
+			delete(state.InFlight, source.Slug)
+			if err := c.saveAppliedResets(state); err != nil {
+				return "", errors.Join(resetErr, fmt.Errorf("clear the reset fence: %w", err))
+			}
+		}
+		return "", resetErr
 	}
 	state.Revisions[source.Slug] = intent.Revision
 	delete(state.InFlight, source.Slug)

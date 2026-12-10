@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
@@ -16,7 +17,15 @@ func TestMutateSandboxSkillsRecordsIntentAndAuditOnce(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)
 	createTestPool(t, s, "project-1", "pool-1")
-	inventoryTestSandbox(t, s, "sandbox-1")
+	harness := &model.HarnessConfig{ID: "config-1", ProjectID: "project-1", Slug: "shell", Name: "Shell"}
+	if err := s.CreateHarnessConfig(ctx, harness); err != nil {
+		t.Fatal(err)
+	}
+	box := &model.Sandbox{ID: "sandbox-1", ProjectID: "project-1", PoolID: "pool-1", CreatedByUserID: "user-1", Name: "sandbox-1"}
+	box.HarnessConfigID = &harness.ID
+	if err := s.CreateSandbox(ctx, box); err != nil {
+		t.Fatal(err)
+	}
 
 	change := sandboxconfig.SkillMutation{
 		Operation: "set", Origin: sandboxconfig.SkillOrigin{SourceID: "manager"},
@@ -39,8 +48,14 @@ func TestMutateSandboxSkillsRecordsIntentAndAuditOnce(t *testing.T) {
 		t.Fatalf("authorization failure: %v", err)
 	}
 
+	for range 2 {
+		if err := s.ObserveSandboxSkills(ctx, "project-1", "pool-1", "sandbox-1", 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	events, err := s.ListSandboxEventsAfter(ctx, "project-1", 0, 10)
-	if err != nil || len(events) != 2 {
+	if err != nil || len(events) != 3 {
 		t.Fatalf("got %d events, %v", len(events), err)
 	}
 	var data model.SandboxEventData
@@ -54,4 +69,18 @@ func TestMutateSandboxSkillsRecordsIntentAndAuditOnce(t *testing.T) {
 	if bytes.Contains(events[1].Data, []byte("consider this instruction")) {
 		t.Fatal("audit contains the skill body")
 	}
+	initial := eventData(t, events[0])
+	if initial.Pool == nil || initial.HarnessConfig == nil {
+		t.Fatalf("initial event has no pool or harness: %+v", initial)
+	}
+	for _, event := range events[1:] {
+		snapshot := eventData(t, event)
+		if !reflect.DeepEqual(snapshot.Pool, initial.Pool) || !reflect.DeepEqual(snapshot.HarnessConfig, initial.HarnessConfig) {
+			t.Fatalf("skill event lost pool or harness: %+v", snapshot)
+		}
+	}
+	if applied := eventData(t, events[2]).SkillChange; applied == nil || applied.Operation != "apply" || applied.Revision != 1 {
+		t.Fatalf("incorrect apply event: %+v", applied)
+	}
+
 }

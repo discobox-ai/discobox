@@ -65,7 +65,12 @@ func (s *Service) ManagedSkillsRevision() int64 {
 // InstalledSkillNames is the harness-installed inventory, including legacy
 // copies and linked skills. It never reads the contents of a skill file.
 func (s *Service) InstalledSkillNames() []string {
-	s.skillsMu.Lock()
+	if !s.skillsMu.TryLock() {
+		if names := s.installedSkillNames.Load(); names != nil {
+			return slices.Clone(*names)
+		}
+		return nil
+	}
 	defer s.skillsMu.Unlock()
 	home, err := resolveHomeDir(s.homeDirectory, s.defaultUser, s.execs.Environment(nil, s.defaultUser))
 	if err != nil {
@@ -80,7 +85,9 @@ func (s *Service) InstalledSkillNames() []string {
 	}
 	names := slices.AppendSeq([]string{}, maps.Keys(found))
 	slices.Sort(names)
-	return names[:min(len(names), sandboxconfig.MaxSkillFiles)]
+	names = names[:min(len(names), sandboxconfig.MaxSkillFiles)]
+	s.installedSkillNames.Store(&names)
+	return slices.Clone(names)
 }
 
 // applyManagedSkillsLocked replaces directory entries as a whole, including
@@ -240,6 +247,11 @@ func (s *Service) applyManagedSkillsLocked() (retErr error) {
 			}
 			if info, err := root.Lstat(backup); err != nil || !info.IsDir() {
 				return fmt.Errorf("invalid managed skill backup directory %s", backup)
+			}
+			if uid != nil && gid != nil {
+				if err := root.Lchown(backup, int(*uid), int(*gid)); err != nil {
+					return err
+				}
 			}
 			removed := filepath.Join(stage, "previous", directory)
 			if err := root.MkdirAll(removed, 0o700); err != nil {
