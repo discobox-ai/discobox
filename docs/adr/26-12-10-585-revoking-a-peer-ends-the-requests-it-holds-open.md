@@ -1,6 +1,6 @@
 # 26-12-10-585 — Revoking a peer ends the requests it holds open
 
-- **Status**: Accepted with #<PR> (supersedes
+- **Status**: Accepted with #2345 (supersedes
   [0095](0095-an-enrolled-iroh-id-is-a-managed-resource.md) §6, "Revocation
   takes effect on the next connection, not the current one", for the iroh
   layer; its deferral for the SSH key layer is carried here, §5)
@@ -18,7 +18,7 @@ costs (a registry of open iroh connections keyed by endpoint ID, and a close
 path into `endpoint`) and a condition: revisit when either layer gains
 session termination, and give both layers the same semantics then.
 
-That mattered little while every enrollment is the operator's own client.
+That mattered little while every enrollment was the operator's own client.
 Handing an enrollment to another person, as a viewer or member of a project,
 is in review (#2321); once it can be, revoking that person has to end what
 they have open, within a bounded time.
