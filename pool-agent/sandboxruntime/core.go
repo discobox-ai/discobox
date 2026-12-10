@@ -50,7 +50,10 @@ type sandboxCore struct {
 	gitCache *gitcache.Store
 	// powerLocks holds, per sandbox, this process's half of its power lock
 	// (see powerlock.go).
-	powerLocks        sync.Map
+	powerLocks sync.Map
+	// proxyRecordLocks holds, per sandbox, this process's half of its
+	// proxy-record lock (see powerlock.go).
+	proxyRecordLocks  sync.Map
 	agentReachability sync.Map
 	// powerHandover holds, per sandbox, whether its status last advertised
 	// that the control plane may hold its power (ADR 26-10-16-337 §8). A

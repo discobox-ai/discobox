@@ -387,19 +387,43 @@ Docker then shows.
 
 ## A sandbox's proxy record
 
-- **Remove a sandbox's proxy record only under its power lock, after a look
-  taken under the lock finds no container** (`reapSandboxMaterial`). The
-  record — sentinels, routes, egress, passthrough and gateways in the secrets
-  file — is removed whole, and its loss fails open: a sandbox with no egress
-  entry is unrestricted. (A lost passthrough entry fails closed: its tunnels
-  are intercepted.) A replacement has no container between the old one's removal
-  and the new one's create, after the create registered the new record, so
-  "no container" alone is not "orphan"; the material record's age does not
-  help, because a re-stage never moves it (#314).
+- **Remove a sandbox's proxy record only under its power lock and then its
+  proxy-record lock, after a look taken under them finds no container**
+  (`reapSandboxMaterial`, `removeProxyRecord`). The
+  record — sentinels, routes, egress, passthrough, gateways and the credential
+  environment in the secrets file — is removed whole, and its loss fails open:
+  a sandbox with no egress entry is unrestricted. (A lost passthrough entry
+  fails closed: its tunnels are intercepted.) A replacement has no container
+  between the old one's removal and the new one's create, after the create
+  registered the new record, so "no container" alone is not "orphan"; the
+  material record's age does not help, because a re-stage never moves it
+  (#314).
 - **Every push that writes the record goes through
-  `updateSandboxProxyPolicy`**: under the lock, and nothing for a sandbox with
-  no container. An entry written after a delete has no material record naming
-  it, and the reaper finds sandboxes only through those.
+  `updateSandboxProxyPolicy`**: under the proxy-record lock alone, and nothing
+  for a sandbox with no container or an archived one. An entry written after a
+  delete has no material record naming it, and the reaper finds sandboxes only
+  through those. Never take the power lock in a push, nor wait for it while
+  holding the proxy-record lock: a push then waits for a start again, and the
+  lock order (power, then proxy record) breaks. Why: a wedged start held a
+  box's power lock for 20 minutes, and every credential push to it timed out
+  meanwhile (#2319, ADR 26-12-10-861).
+- **A push writes `runtime-config.json` only by deciding it under the power
+  lock, and never waits for that lock.** What it sends that the document
+  carries (the secret environment, its metadata, raw sentinels) is a record of
+  its own that deciding reads (`secretEnvOf`, `secretMetadataOf`,
+  `rawSecretsOf`). The push then decides and delivers only if it can take the
+  power lock at once (`redeliverRuntimeConfig`); otherwise the holder's boot
+  or convergence decides again. Written into the document's record without the
+  power lock, a change is lost to another agent of a handover deciding from
+  the record it read before.
+- **A push can land before a replacing create's staging, which writes over
+  it.** The pool does not order them: a Docker create holds the power lock
+  through its image pull with the old container still there, and a machine
+  create throughout. The control plane does, by checking everything a send
+  carried against the bindings once it lands (`markSentinelsIfStale`) and
+  pushing egress and gateways again after every create. A new part of a
+  sandbox's record that a create sends and a push replaces needs the same
+  check on the server, or a create can put back an older value for good.
 
 ## A listener the proxy forwards to
 
@@ -1300,8 +1324,9 @@ tracked in #1699, not a pattern to copy.
 
 ## Locks across processes
 
-- **A sandbox's power lock and boot mark are the lock tree's files**
-  (`lockPower`, `beginBoot`), never this process's memory alone. Why: any
+- **A sandbox's power lock, boot mark and proxy-record lock are the lock
+  tree's files** (`lockPower`, `beginBoot`, `lockProxyRecord`), never this
+  process's memory alone. Why: any
   process of the pool that powers a sandbox must see an operation or a boot
   another has in flight, or both act on the sandbox at once.
 - **A lock is asked about without taking it** (`handover.Held`,

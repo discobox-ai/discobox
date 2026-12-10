@@ -368,3 +368,56 @@ func TestMachineTeardownsWaitForThePowerLockOnlyWhileTheirRequestLives(t *testin
 		t.Fatalf("machine is %s after abandoned teardowns, want running", state)
 	}
 }
+
+// A sandbox's proxy-record lock holds across the two agents of a handover, as
+// its power lock does, and is apart from it: a push in one agent excludes a
+// removal of the record in the other, whoever holds the power lock.
+func TestTheProxyRecordLockHoldsAcrossTwoAgentsApartFromThePowerLock(t *testing.T) {
+	root := layout.ContainerAt(t.TempDir())
+	old := &sandboxCore{root: root, projectID: "prj", poolID: "pool"}
+	next := &sandboxCore{root: root, projectID: "prj", poolID: "pool"}
+
+	defer holdPower(t, old, "sbx_1")()
+	unlock, err := next.lockProxyRecord(context.Background(), "sbx_1")
+	if err != nil {
+		t.Fatalf("the proxy-record lock waited for the power lock: %v", err)
+	}
+	if _, locked, _ := old.tryLockProxyRecord("sbx_1"); locked {
+		t.Fatal("the old agent took a proxy-record lock the new one holds")
+	}
+	unlock()
+	release, locked, err := old.tryLockProxyRecord("sbx_1")
+	if err != nil || !locked {
+		t.Fatalf("tryLockProxyRecord once let go of = %v, %v", locked, err)
+	}
+	release()
+}
+
+// A push to a removed sandbox makes its proxy-record lock file again, as a
+// later power operation makes its power lock's; the lock-file reaper reaps it,
+// and leaves one a push holds.
+func TestAProxyRecordLockFileOfARemovedSandboxIsReaped(t *testing.T) {
+	root := layout.ContainerAt(t.TempDir())
+	core := &sandboxCore{root: root, projectID: "prj", poolID: "pool"}
+	for _, id := range []string{"sbx_gone", "sbx_held"} {
+		unlock, err := core.lockProxyRecord(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unlock()
+	}
+	other := &sandboxCore{root: root, projectID: "prj", poolID: "pool"}
+	release, err := other.lockProxyRecord(context.Background(), "sbx_held")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	core.reapLockFiles(slog.New(slog.DiscardHandler), nil)
+	for id, want := range map[string]bool{"sbx_gone": false, "sbx_held": true} {
+		_, err := os.Stat(core.proxyRecordLockPath(id))
+		if got := err == nil; got != want {
+			t.Errorf("%s's proxy-record lock file there = %v, want %v", id, got, want)
+		}
+	}
+}

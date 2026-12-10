@@ -1,6 +1,7 @@
 package sandboxruntime
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	"github.com/moby/moby/client"
+
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 
 	workerclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
@@ -154,5 +157,113 @@ func TestSentinelUpdateWithoutAContainerWritesNothing(t *testing.T) {
 	}
 	if _, err := os.Stat(r.root.ProxySecretsFile(r.projectID, r.poolID)); err == nil && sentinelsRegistered(t, r, "sbx_1") {
 		t.Fatal("a sentinel push for a sandbox with no container registered its sentinels")
+	}
+}
+
+// A sentinel push changes only the pool proxy's view of a sandbox, so it
+// reaches the proxy while a slow power operation (a start that holds the
+// sandbox's power lock for minutes) still runs, rather than waiting it out.
+func TestSentinelUpdateReachesTheProxyWhileAPowerOperationHoldsTheLock(t *testing.T) {
+	r := materialDaemon(t, "sbx_1", 0)
+	if _, err := proxyagent.EnsureSandboxMaterial(r.root, r.projectID, r.poolID, "sbx_1"); err != nil {
+		t.Fatal(err)
+	}
+
+	defer holdPower(t, r, "sbx_1")() // a start that has not finished
+
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	_, err := r.UpdateSandbox(ctx, "sbx_1", &workerapimodel.PoolSandboxUpdateRequest{
+		Sentinels: workerclient.NewOptNilStringArray([]string{"sk-sbx_1"}),
+	})
+	if _, statErr := os.Stat(r.root.ProxySecretsFile(r.projectID, r.poolID)); statErr != nil || !sentinelsRegistered(t, r, "sbx_1") {
+		t.Fatalf("sentinels not registered with the proxy while a power operation held the lock (UpdateSandbox error = %v)", err)
+	}
+}
+
+// The control plane sends a sentinel push with the sandbox's secret
+// environment. The whole request is answered while a power operation holds
+// the lock, the environment recorded where the runtime-config document is
+// decided from; the document takes it once the lock is free, whoever decides
+// it next (ADR 26-12-10-861 §§3–4).
+func TestASecretPushIsAnsweredWhileAPowerOperationHoldsTheLock(t *testing.T) {
+	r := materialDaemon(t, "sbx_1", 0)
+	if err := os.MkdirAll(r.sandboxRoot("sbx_1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.recordRuntimeConfig("sbx_1", func(doc *sandboxconfig.RuntimeConfig) {
+		doc.SecretEnv = map[string]string{"GH_TOKEN": "sk-old"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before, _, err := r.readRuntimeConfig("sbx_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	release := holdPower(t, r, "sbx_1")
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	if _, err := r.UpdateSandbox(ctx, "sbx_1", &workerapimodel.PoolSandboxUpdateRequest{
+		Sentinels: workerclient.NewOptNilStringArray([]string{"sk-new"}),
+		SecretEnv: workerclient.NewOptNilPoolSandboxUpdateRequestSecretEnv(workerclient.PoolSandboxUpdateRequestSecretEnv{"GH_TOKEN": "sk-new"}),
+	}); err != nil {
+		t.Fatalf("UpdateSandbox while a power operation holds the lock = %v, want it answered", err)
+	}
+	if !sentinelsRegistered(t, r, "sbx_1") {
+		t.Fatal("the push did not register its sentinels with the proxy")
+	}
+	held, _, err := r.readRuntimeConfig("sbx_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if held.Revision != before.Revision {
+		t.Fatalf("the push decided the document (revision %d, was %d) while the power lock was held", held.Revision, before.Revision)
+	}
+	release()
+
+	// Whatever decides next — the holder's own boot, or convergence once
+	// the lock is free — takes the pushed environment.
+	if err := r.recordRuntimeConfig("sbx_1", nil); err != nil {
+		t.Fatal(err)
+	}
+	after, _, err := r.readRuntimeConfig("sbx_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.SecretEnv["GH_TOKEN"] != "sk-new" || after.Revision != before.Revision+1 {
+		t.Fatalf("decided after the lock was free = rev %d %v, want rev %d with the pushed environment", after.Revision, after.SecretEnv, before.Revision+1)
+	}
+}
+
+// A removal of the record waits for a push that holds the proxy-record lock,
+// and the material reaper steps aside from one: the push looked for the
+// container before the removal, so what it writes is removed after it, never
+// left behind (ADR 26-12-10-861 §2).
+func TestRemovingTheProxyRecordWaitsForAPushUnderWay(t *testing.T) {
+	r := materialDaemon(t, "sbx_1", 1<<62)
+	stageAgedMaterial(t, r, "sbx_1")
+	logger := slog.New(slog.DiscardHandler)
+
+	other := &sandboxCore{root: r.root, projectID: r.projectID, poolID: r.poolID}
+	unlock, err := other.lockProxyRecord(t.Context(), "sbx_1") // a push under way, in either agent
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.reconcileSandboxMaterial(t.Context(), logger)
+	if !sentinelsRegistered(t, r, "sbx_1") {
+		t.Fatal("the reaper removed the record while a push held its lock")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	err = r.removeProxyRecord(ctx, "sbx_1")
+	cancel()
+	if !errors.Is(err, context.DeadlineExceeded) || !sentinelsRegistered(t, r, "sbx_1") {
+		t.Fatalf("removeProxyRecord while a push held the lock = %v, want it to wait", err)
+	}
+	unlock()
+
+	r.reconcileSandboxMaterial(t.Context(), logger)
+	if sentinelsRegistered(t, r, "sbx_1") {
+		t.Fatal("an orphan's record was kept once no push held its lock")
 	}
 }

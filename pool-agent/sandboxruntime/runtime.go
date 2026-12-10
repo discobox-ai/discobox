@@ -966,8 +966,10 @@ func (r *sandboxCore) stageSandbox(ctx context.Context, sandboxID string, req *w
 	if err := r.recordSecretMetadata(sandboxID, secretMetadata); err != nil {
 		return nil, err
 	}
+	if err := r.recordSecretEnv(sandboxID, secretEnv); err != nil {
+		return nil, err
+	}
 	if err := r.recordRuntimeConfig(sandboxID, func(doc *sandboxconfig.RuntimeConfig) {
-		doc.SecretEnv = cloneStringMap(secretEnv)
 		doc.Sources = r.runtimeSources(sandboxID, sandboxSources(r.paths, req), doc.Sources)
 	}); err != nil {
 		return nil, err
@@ -1834,6 +1836,10 @@ func (r *sandboxCore) UpdateSandbox(ctx context.Context, sandboxID string, req *
 				return nil, err
 			}
 		}
+		// Whether the push changed what the sandbox's runtime-config document
+		// reads (its raw sentinels, its secret environment), which is then
+		// delivered once, below.
+		redeliver := false
 		if sentinels, ok := req.Sentinels.Get(); ok {
 			// Re-register the sandbox's sentinel set with the proxy so newly bound
 			// secrets resolve without a restart. Its sentinels' routes travel
@@ -1851,13 +1857,8 @@ func (r *sandboxCore) UpdateSandbox(ctx context.Context, sandboxID string, req *
 				return nil, err
 			}
 			// The document names the raw secrets the set now holds (ADR
-			// 26-10-27-840); a secret environment below delivers it, and
-			// without one it is delivered here.
-			if !req.SecretEnv.IsSet() {
-				if err := r.redeliverRuntimeConfig(ctx, sandboxID); err != nil {
-					return nil, err
-				}
-			}
+			// 26-10-27-840).
+			redeliver = true
 		}
 		if secretEnv, ok := req.SecretEnv.Get(); ok {
 			// Newly bound secrets, or a rotated sentinel, reach the sandbox in
@@ -1871,56 +1872,59 @@ func (r *sandboxCore) UpdateSandbox(ctx context.Context, sandboxID string, req *
 			if err := r.updateSandboxSecretEnv(ctx, sandboxID, cloneStringMap(secretEnv), secretMetadata, sent); err != nil {
 				return nil, err
 			}
+			redeliver = true
+		}
+		if redeliver {
+			if err := r.redeliverRuntimeConfig(ctx, sandboxID); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return r.boxes.GetSandbox(ctx, sandboxID)
 }
 
-// updateSandboxSecretEnv replaces the sandbox's secret environment in its
-// runtime-config document, and the secret metadata the document carries for
-// an agent that takes it, and delivers it when the sandbox is running.
+// updateSandboxSecretEnv records the sandbox's secret environment, and the
+// secret metadata the document carries for an agent that takes it, where its
+// runtime-config document is decided from (secret-env.json,
+// secret-metadata.json), and publishes its credential environment to the
+// proxy. The caller then delivers the document (redeliverRuntimeConfig).
 //
-// It holds the sandbox's power lock, so it is ordered against a delete or an
-// archive rather than racing it, and a boot that a start under way began has
-// already delivered by the time it runs. A sandbox with no container — archived,
-// or between containers — is left alone: the create that gives it one sends its
-// whole secret set.
+// It holds the sandbox's proxy-record lock, never its power lock (ADR
+// 26-12-10-861), so it is ordered against a delete or an archive rather than
+// racing it, without waiting for a start. A sandbox with no container —
+// archived, or between containers — is left alone: the create that gives it
+// one sends its whole secret set.
 func (r *sandboxCore) updateSandboxSecretEnv(ctx context.Context, sandboxID string, secretEnv map[string]string, secretMetadata map[string]workerapimodel.SecretMetadata, metadataSent bool) error {
-	unlock, err := r.lockPower(ctx, sandboxID, "secret update")
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	set := func(doc *sandboxconfig.RuntimeConfig) { doc.SecretEnv = secretEnv }
-	sb, err := r.boxes.GetSandbox(ctx, sandboxID)
-	if errors.Is(err, ErrNotFound) || (err == nil && r.isArchived(sandboxID)) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if err := r.publishCredentialEnvironment(sandboxID, secretEnv); err != nil {
-		return err
-	}
-	if metadataSent {
-		if err := r.recordSecretMetadata(sandboxID, secretMetadata); err != nil {
+	err := r.updateSandboxProxyPolicy(ctx, sandboxID, func() error {
+		if err := r.publishCredentialEnvironment(sandboxID, secretEnv); err != nil {
 			return err
 		}
+		if metadataSent {
+			if err := r.recordSecretMetadata(sandboxID, secretMetadata); err != nil {
+				return err
+			}
+		}
+		return r.recordSecretEnv(sandboxID, secretEnv)
+	})
+	if errors.Is(err, ErrNotFound) {
+		return nil
 	}
-	if sb.Status != StatusRunning {
-		// The next start delivers what is recorded.
-		return r.recordRuntimeConfig(sandboxID, set)
-	}
-	return logRuntimeConfigFailure(ctx, sandboxID, r.deliverRuntimeConfig(ctx, sandboxID, set))
+	return err
 }
 
 // redeliverRuntimeConfig decides the sandbox's document again, with nothing
 // changed by the caller, and delivers it when the sandbox is running: what it
-// reads from elsewhere — the raw secrets SecretsFile holds — reaches the
-// sandbox. It holds the power lock as updateSandboxSecretEnv does.
+// reads from elsewhere — the raw secrets SecretsFile holds, the secret
+// environment and metadata records — reaches the sandbox.
+//
+// It steps aside for anything holding the sandbox's power lock rather than
+// waiting on it (ADR 26-12-10-861 §4): a create or start ends in its own
+// delivery, which decides again, a delete or archive in no sandbox, and the
+// status poll's convergence decides again once the lock is free, which
+// delivers what a holder's earlier delivery missed.
 func (r *sandboxCore) redeliverRuntimeConfig(ctx context.Context, sandboxID string) error {
-	unlock, err := r.lockPower(ctx, sandboxID, "runtime-config delivery")
-	if err != nil {
+	unlock, locked, err := r.tryLockPower(sandboxID, "runtime-config delivery")
+	if err != nil || !locked {
 		return err
 	}
 	defer unlock()
@@ -2017,13 +2021,16 @@ func (r *sandboxCore) readFileSecretsRecord(sandboxID string) (fileSecretsRecord
 }
 
 // updateSandboxProxyPolicy records a pushed part of a sandbox's proxy record —
-// its egress policy, its gateways or its sentinels — for a sandbox whose container exists,
-// under the lock create, archive, and delete hold. A sandbox with no container
-// is answered ErrNotFound and nothing is written: its create carries the
-// policy (ADR 26-10-01-032 §5, ADR 26-10-16-470 §5), and a push that raced a
-// delete must not leave an entry nothing would ever remove.
+// its egress policy, its gateways, its sentinels or its credential
+// environment — for a sandbox whose container exists, under its proxy-record
+// lock, which every removal of the record also takes (removeProxyRecord), and
+// never its power lock, so a push is not held up by a start (ADR
+// 26-12-10-861). A sandbox with no container is answered ErrNotFound and
+// nothing is written: its create carries the policy (ADR 26-10-01-032 §5, ADR
+// 26-10-16-470 §5), and a push that raced a delete must not leave an entry
+// nothing would ever remove.
 func (r *sandboxCore) updateSandboxProxyPolicy(ctx context.Context, sandboxID string, write func() error) error {
-	unlock, err := r.lockPower(ctx, sandboxID, "proxy policy update")
+	unlock, err := r.lockProxyRecord(ctx, sandboxID)
 	if err != nil {
 		return err
 	}
@@ -2035,6 +2042,23 @@ func (r *sandboxCore) updateSandboxProxyPolicy(ctx context.Context, sandboxID st
 		return ErrNotFound
 	}
 	return write()
+}
+
+// removeProxyRecord removes the sandbox's proxy record and its proxy material
+// under its proxy-record lock. The caller holds its power lock and has
+// removed its box, or found none, first: a push that looked for the box
+// before has finished writing, and one that looks after finds none and
+// writes nothing (ADR 26-12-10-861 §2).
+func (r *sandboxCore) removeProxyRecord(ctx context.Context, sandboxID string) error {
+	unlock, err := r.lockProxyRecord(ctx, sandboxID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := proxyagent.RemoveSandboxPolicy(r.root, r.projectID, r.poolID, sandboxID); err != nil {
+		return err
+	}
+	return proxyagent.RemoveSandboxMaterial(r.root, r.projectID, r.poolID, sandboxID)
 }
 
 // gatewayRoutes reads the control plane's gateways as the proxy applies them.
@@ -2131,10 +2155,7 @@ func (r *DockerSandboxRuntime) removeSandbox(ctx context.Context, sandboxID stri
 	}
 	// Clean up proxy material even if the container was already gone, so a
 	// repeated delete still reclaims the client certificate and staged files.
-	if err := proxyagent.RemoveSandboxPolicy(r.root, r.projectID, r.poolID, sandboxID); err != nil {
-		return err
-	}
-	if err := proxyagent.RemoveSandboxMaterial(r.root, r.projectID, r.poolID, sandboxID); err != nil {
+	if err := r.removeProxyRecord(ctx, sandboxID); err != nil {
 		return err
 	}
 	// Before the tree goes, since the tree holds the namespace an older pool
@@ -2303,7 +2324,8 @@ func (r *sandboxCore) reconcileSandboxMaterial(ctx context.Context, logger *slog
 }
 
 // reapSandboxMaterial removes one orphan candidate's proxy material and policy
-// when nothing holds its lock and it still has no container.
+// when nothing holds its power lock or its proxy-record lock and it still has
+// no container. Either held is skipped until the next pass.
 func (r *sandboxCore) reapSandboxMaterial(ctx context.Context, logger *slog.Logger, sandboxID string) {
 	unlock, locked, err := r.tryLockPower(sandboxID, "material reap")
 	if err != nil {
@@ -2314,6 +2336,15 @@ func (r *sandboxCore) reapSandboxMaterial(ctx context.Context, logger *slog.Logg
 		return
 	}
 	defer unlock()
+	unlockRecord, locked, err := r.tryLockProxyRecord(sandboxID)
+	if err != nil {
+		logger.Warn("lock a sandbox's proxy record before reaping it", "sandboxID", sandboxID, "error", err)
+		return
+	}
+	if !locked {
+		return
+	}
+	defer unlockRecord()
 	if _, err := r.boxes.GetSandbox(ctx, sandboxID); !errors.Is(err, ErrNotFound) {
 		if err != nil {
 			logger.Warn("look up sandbox container before reaping its proxy material", "sandboxID", sandboxID, "error", err)

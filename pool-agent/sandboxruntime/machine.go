@@ -2007,10 +2007,7 @@ func (r *MachineSandboxRuntime) ArchiveSandbox(ctx context.Context, sandboxID st
 			return err
 		}
 	}
-	if err := proxyagent.RemoveSandboxPolicy(r.root, r.projectID, r.poolID, sandboxID); err != nil {
-		return err
-	}
-	return proxyagent.RemoveSandboxMaterial(r.root, r.projectID, r.poolID, sandboxID)
+	return r.removeProxyRecord(ctx, sandboxID)
 }
 
 // DeleteSandbox removes the sandbox's machine, its audit trail in the pool
@@ -2053,10 +2050,7 @@ func (r *MachineSandboxRuntime) removeSandbox(ctx context.Context, sandboxID str
 	}
 	r.observed.Delete(sandboxID)
 	r.endpoints.Delete(sandboxID)
-	if err := proxyagent.RemoveSandboxPolicy(r.root, r.projectID, r.poolID, sandboxID); err != nil {
-		return err
-	}
-	if err := proxyagent.RemoveSandboxMaterial(r.root, r.projectID, r.poolID, sandboxID); err != nil {
+	if err := r.removeProxyRecord(ctx, sandboxID); err != nil {
 		return err
 	}
 	// A machine pool's sandboxes build on it like any pool's (ADR

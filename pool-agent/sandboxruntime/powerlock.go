@@ -15,24 +15,32 @@ import (
 	"github.com/discobox-ai/discobox/pool-agent/handover"
 )
 
-// A sandbox's power lock and boot mark hold across the two agents of a
-// handover (ADR 26-11-26-536 §4): a power operation the old agent still has in
-// flight, or a boot it is still waiting out, is seen by the new one, which
-// waits for it. Each is a file of the pool's lock tree (layout.PoolLocks),
-// locked (handover.Acquire, Mark), in front of which this process keeps its own
-// semaphore, so its own waiters queue without polling the file.
+// A sandbox's power lock, boot mark and proxy-record lock hold across the two
+// agents of a handover (ADR 26-11-26-536 §4): a power operation the old agent
+// still has in flight, or a boot it is still waiting out, is seen by the new
+// one, which waits for it. Each is a file of the pool's lock tree
+// (layout.PoolLocks), locked (handover.Acquire, Mark), in front of which this
+// process keeps its own semaphore, so its own waiters queue without polling
+// the file.
+//
+// The proxy-record lock orders the writes and the removal of a sandbox's
+// entries in the proxy's secrets file (ADR 26-12-10-861): a push takes it
+// alone, and never the power lock while it holds it; a removal takes it inside
+// the power lock. So a push never waits for a power operation.
 
-// powerSemaphore is this process's half of sandboxID's power lock.
-func (r *sandboxCore) powerSemaphore(sandboxID string) chan struct{} {
-	actual, _ := r.powerLocks.LoadOrStore(sandboxID, make(chan struct{}, 1))
+// lockSemaphore is this process's half of the lock locks holds for sandboxID.
+func lockSemaphore(locks *sync.Map, sandboxID string) chan struct{} {
+	actual, _ := locks.LoadOrStore(sandboxID, make(chan struct{}, 1))
 	semaphore, _ := actual.(chan struct{})
 	return semaphore
 }
 
-// The lock tree's two files per sandbox: its power lock and its boot mark.
+// The lock tree's three files per sandbox: its power lock, its boot mark and
+// its proxy-record lock.
 const (
-	powerLockSuffix = ".power"
-	bootMarkSuffix  = ".boot"
+	powerLockSuffix       = ".power"
+	bootMarkSuffix        = ".boot"
+	proxyRecordLockSuffix = ".proxy"
 )
 
 func (r *sandboxCore) powerLockPath(sandboxID string) string {
@@ -43,27 +51,69 @@ func (r *sandboxCore) bootMarkPath(sandboxID string) string {
 	return filepath.Join(r.root.PoolLocks(r.projectID, r.poolID), sandboxID+bootMarkSuffix)
 }
 
-// lockPower waits, until ctx ends, to hold sandboxID's power lock for op (the
-// operation that will hold it, as the overdue log names it), and returns what
-// lets go of it.
-func (r *sandboxCore) lockPower(ctx context.Context, sandboxID, op string) (func(), error) {
-	semaphore := r.powerSemaphore(sandboxID)
+func (r *sandboxCore) proxyRecordLockPath(sandboxID string) string {
+	return filepath.Join(r.root.PoolLocks(r.projectID, r.poolID), sandboxID+proxyRecordLockSuffix)
+}
+
+// acquireLockFile waits, until ctx ends, to hold semaphore and the lock file
+// at path, sandboxID's lock called name, and returns what lets go of both.
+func acquireLockFile(ctx context.Context, semaphore chan struct{}, path, sandboxID, name string) (func(), error) {
 	select {
 	case semaphore <- struct{}{}:
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	lock, err := handover.Acquire(ctx, r.powerLockPath(sandboxID))
+	lock, err := handover.Acquire(ctx, path)
 	if err != nil {
 		<-semaphore
-		return nil, fmt.Errorf("sandbox %s's power lock: %w", sandboxID, err)
+		return nil, fmt.Errorf("sandbox %s's %s: %w", sandboxID, name, err)
+	}
+	return func() {
+		_ = lock.Release()
+		<-semaphore
+	}, nil
+}
+
+// tryAcquireLockFile holds semaphore and the lock file at path if nothing
+// holds either now, and reports whether it does. A lock file it cannot make
+// or lock is an error, never "held elsewhere".
+func tryAcquireLockFile(semaphore chan struct{}, path string) (func(), bool, error) {
+	select {
+	case semaphore <- struct{}{}:
+	default:
+		return nil, false, nil
+	}
+	lock, held, err := handover.TryAcquire(path)
+	if err != nil || !held {
+		<-semaphore
+		return nil, false, err
+	}
+	return func() {
+		_ = lock.Release()
+		<-semaphore
+	}, true, nil
+}
+
+// lockPower waits, until ctx ends, to hold sandboxID's power lock for op (the
+// operation that will hold it, as the overdue log names it), and returns what
+// lets go of it.
+func (r *sandboxCore) lockPower(ctx context.Context, sandboxID, op string) (func(), error) {
+	release, err := acquireLockFile(ctx, lockSemaphore(&r.powerLocks, sandboxID), r.powerLockPath(sandboxID), sandboxID, "power lock")
+	if err != nil {
+		return nil, err
 	}
 	overdue := watchPowerHold(sandboxID, op)
 	return func() {
 		overdue()
-		_ = lock.Release()
-		<-semaphore
+		release()
 	}, nil
+}
+
+// lockProxyRecord waits, until ctx ends, to hold sandboxID's proxy-record
+// lock, and returns what lets go of it. A push takes it alone; a removal of
+// the record takes it while it holds the power lock.
+func (r *sandboxCore) lockProxyRecord(ctx context.Context, sandboxID string) (func(), error) {
+	return acquireLockFile(ctx, lockSemaphore(&r.proxyRecordLocks, sandboxID), r.proxyRecordLockPath(sandboxID), sandboxID, "proxy-record lock")
 }
 
 // powerHoldWarnAfter is how long a power operation holds its sandbox's power
@@ -102,20 +152,30 @@ func watchPowerHold(sandboxID, op string) (stop func()) {
 	}
 }
 
-// forgetLocks removes sandboxID's power lock and boot mark, as its removal
-// ends, holding its power lock; a waiter for its lock locks a new file
-// (handover.Remove). A later power operation on the removed sandbox (a reaper,
-// an update, that waiter) makes its lock file again, which reapLockFiles
-// reaps, as it does a boot mark left below.
+// forgetLocks removes sandboxID's power lock, boot mark and proxy-record lock,
+// as its removal ends, holding its power lock; a waiter for its lock locks a
+// new file (handover.Remove). A later operation on the removed sandbox (a
+// reaper, an update, that waiter) makes its lock file again, which
+// reapLockFiles reaps, as it does a boot mark or proxy-record lock left below.
 //
 // The boot mark stays while a boot still holds it, in this process or
 // another: removing it would have a probe of the path find no boot while that
 // boot runs. No boot begins meanwhile, since one begins only under the power
-// lock the removal holds.
+// lock the removal holds. The proxy-record lock stays while a push holds it,
+// since only its holder may remove it; that push finds no container and writes
+// nothing.
 func (r *sandboxCore) forgetLocks(sandboxID string) {
 	paths := []string{r.powerLockPath(sandboxID)}
 	if !r.bootHeld(sandboxID) {
 		paths = append(paths, r.bootMarkPath(sandboxID))
+	}
+	unlockRecord, recordLocked, err := r.tryLockProxyRecord(sandboxID)
+	if err != nil {
+		slog.Warn("lock a removed sandbox's proxy record to remove its lock", "sandboxID", sandboxID, "error", err)
+	}
+	if recordLocked {
+		defer unlockRecord()
+		paths = append(paths, r.proxyRecordLockPath(sandboxID))
 	}
 	for _, path := range paths {
 		if err := handover.Remove(path); err != nil {
@@ -139,26 +199,28 @@ func (r *sandboxCore) bootHeld(sandboxID string) bool {
 // or lock is an error, never "held elsewhere": its caller would otherwise
 // step aside from the sandbox for good.
 func (r *sandboxCore) tryLockPower(sandboxID, op string) (func(), bool, error) {
-	semaphore := r.powerSemaphore(sandboxID)
-	select {
-	case semaphore <- struct{}{}:
-	default:
-		return nil, false, nil
+	release, held, err := tryAcquireLockFile(lockSemaphore(&r.powerLocks, sandboxID), r.powerLockPath(sandboxID))
+	if err != nil {
+		return nil, false, fmt.Errorf("sandbox %s's power lock: %w", sandboxID, err)
 	}
-	lock, held, err := handover.TryAcquire(r.powerLockPath(sandboxID))
-	if err != nil || !held {
-		<-semaphore
-		if err != nil {
-			return nil, false, fmt.Errorf("sandbox %s's power lock: %w", sandboxID, err)
-		}
+	if !held {
 		return nil, false, nil
 	}
 	overdue := watchPowerHold(sandboxID, op)
 	return func() {
 		overdue()
-		_ = lock.Release()
-		<-semaphore
+		release()
 	}, true, nil
+}
+
+// tryLockProxyRecord holds sandboxID's proxy-record lock if nothing holds it
+// now, and reports whether it does, as tryLockPower does the power lock.
+func (r *sandboxCore) tryLockProxyRecord(sandboxID string) (func(), bool, error) {
+	release, held, err := tryAcquireLockFile(lockSemaphore(&r.proxyRecordLocks, sandboxID), r.proxyRecordLockPath(sandboxID))
+	if err != nil {
+		return nil, false, fmt.Errorf("sandbox %s's proxy-record lock: %w", sandboxID, err)
+	}
+	return release, held, nil
 }
 
 // reapLockFiles removes the lock files of sandboxes the pool no longer has:
@@ -184,9 +246,12 @@ func (r *sandboxCore) reapLockFiles(logger *slog.Logger, live []string) {
 	}
 	seen := make(map[string]bool)
 	for _, entry := range entries {
-		sandboxID, ok := strings.CutSuffix(entry.Name(), powerLockSuffix)
-		if !ok {
-			sandboxID, ok = strings.CutSuffix(entry.Name(), bootMarkSuffix)
+		var sandboxID string
+		ok := false
+		for _, suffix := range []string{powerLockSuffix, bootMarkSuffix, proxyRecordLockSuffix} {
+			if sandboxID, ok = strings.CutSuffix(entry.Name(), suffix); ok {
+				break
+			}
 		}
 		if !ok || seen[sandboxID] || alive[sandboxID] || layout.IsSnapshotID(sandboxID) {
 			continue
