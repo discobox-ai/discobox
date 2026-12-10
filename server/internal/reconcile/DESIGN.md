@@ -212,8 +212,13 @@ resource forever.
   `sandboxReconcileJobConcurrency`, and `sandboxPower` (idle power-down,
   scheduled wake) `sandboxPowerReconcileJobConcurrency`. Each runs once per
   box, most of it spent waiting on the box's provider, and a provider call
-  that hangs holds its slot until it returns. Every other type keeps
-  `DefaultConcurrency`:
+  that hangs holds its slot until it returns. `sandbox` is also partitioned
+  by pool (`WithPartitionKey`, unless it has a single slot): a create retries
+  an unreachable pool with no ceiling, so one pool that stays down would
+  otherwise hold every slot. A server with one pool therefore runs at most
+  half its sandbox slots at once
+  ([ADR 26-12-10-666](../../../docs/adr/26-12-10-666-a-create-waits-out-an-unreachable-pool-on-a-per-pool-share-of-sandbox-slots.md)).
+  Every other type keeps `DefaultConcurrency`:
   - `pool` runs once per pool, not per box. A box create or start does wait
     while its pool is created or repaired, so more than four pools in long
     passes at once (a restart onto a new release) also hold up their boxes.

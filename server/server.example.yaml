@@ -324,7 +324,7 @@
 #dispatcherPollInterval: 1s
 
 # How many sandbox reconcile jobs (a create, start, stop, delete or
-# repair) run at once.
+# repair) run at once. One pool's jobs take at most half of them.
 # Environment: SANDBOX_RECONCILE_JOB_CONCURRENCY
 #sandboxReconcileJobConcurrency: 32
 

@@ -586,8 +586,9 @@ reaches the caller: a teardown it left unanswered, or a create waiting on an
 older agent, answers a 409 naming the pool and saying the repair goes on in
 the background once the pool is back or its agent upgraded (`waitingOnPool`),
 not a 500. So does a create whose pool, one that has served before, is coming
-back, which the engine retries ([below](#creation-while-pool-health-is-unknown)).
-A create that met any other away pool settles the sandbox failed instead; the
+back, which the engine retries ([below](#creation-while-pool-health-is-unknown)),
+and a create on an unreachable pool that has never registered. A create whose
+pool is still away past that retry's cap settles the sandbox failed instead; the
 reconcile returns no error for a settled failure (`reconcileLoaded`), so that
 is answered as the failed repair it is. An ended context is the caller gone,
 with no one to answer.
@@ -822,14 +823,21 @@ sandbox from before bundles pinned to no platform. A retry cannot get past that 
 can, so the API reports it beside `upgrade.available` and a client offers the
 upgrade. The reconciler still does not re-pin on its own (see above).
 
-A create its pool's agent cannot take because it is older than the server
-(`ErrPoolAgentUnsupported`: a route or a request field it does not have) is
-not settled. It is the window of an upgrade, which ends when the pool's
-reconcile replaces the agent, and a settled failure would outlive it, since
-nothing reconciles a converged failure again. `ensure` records why the
-sandbox waits as its `ErrorMessage`, keeps its `State`, leaves the generation
-unobserved, and returns the error, so the engine retries the create with its
-backoff until the new agent takes it.
+A create the pool did not take (`createNotAnswered`) is not settled: its pool's
+agent is older than the server (`ErrPoolAgentUnsupported`: a route or a request
+field it does not have, the window of an upgrade that ends when the pool's
+reconcile replaces the agent), or the pool is not reachable
+(`ErrPoolNotReachable`) and has never registered. A settled failure would
+outlive either, since nothing reconciles a converged failure again. `ensure`
+records why the sandbox waits as its `ErrorMessage`, keeps its `State`, leaves
+the generation unobserved, and returns the error, so the engine retries the
+create with its backoff, with no ceiling, until the pool takes it
+(ADR 26-12-10-666). A pool that has served before is not this, however
+unreachable its agent: its create is retried under a cap
+([below](#creation-while-pool-health-is-unknown)). Each attempt holds a
+`sandbox` reconcile slot for the provider's wait for the host, so the type's
+slots are partitioned by pool (`store.SandboxPoolKey`): one pool takes at most
+half, and one pool that stays down cannot stall every other pool's boxes.
 
 `ensure` creates the container and does not start it. The exception is a
 sandbox that has never run — `pending`, or `awaiting_source` resuming after its
@@ -1533,9 +1541,12 @@ Each retry is a whole create, so it spends the provider's pool wait (2m of
 silence, at most 5m) in a `sandbox` reconcile slot. The slot is free between
 attempts under the engine's backoff, which grows to 5m. A create on an away
 pool can therefore hold a slot for most of 30 minutes, not one wait, and as
-many creates as are in flight on away pools at once hold that many slots.
+many creates as are in flight on away pools at once hold that many slots, up
+to the half of the type's slots that one pool's partition allows
+(`store.SandboxPoolKey`).
 [ADR 26-11-24-783](../../../../docs/adr/26-11-24-783-a-teardown-the-pool-does-not-answer-in-time-is-not-answered-and-frees-its-reconcile.md)'s
-bound on how long a new box waits for a slot does not hold while they do.
+bound on how long a new box waits for a slot does not hold for that pool's
+boxes while they do, nor for any pool's once two away pools fill both halves.
 
 ## Changing the selected harness
 
