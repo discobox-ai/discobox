@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-10
-- Accepted with the PR that closes [#2358](https://github.com/discobox-ai/discobox/issues/2358)
+- Accepted with [#2360](https://github.com/discobox-ai/discobox/pull/2360)
 - **Issue**: [#2358](https://github.com/discobox-ai/discobox/issues/2358)
 - **Supersedes**: [26-11-24-185](26-11-24-185-every-published-windows-executable-is-authenticode-signed-with-azure-trusted-signing-as-it-is-built.md)
   in part: §5's "one signed by another subject fails the release", for a
