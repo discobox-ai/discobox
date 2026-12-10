@@ -7,13 +7,12 @@ package repohooks_test
 import (
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
-	"github.com/discobox-ai/hooks"
-	"github.com/discobox-ai/hooks/matcher"
-	"github.com/discobox-ai/hooks/parser"
-	"github.com/discobox-ai/hooks/watcher"
+	"github.com/discobox-ai/hooks/pkg/hooks"
+	"github.com/discobox-ai/hooks/pkg/parser"
 )
 
 // untrackedInputs names hooks that watch files no commit ever holds.
@@ -22,7 +21,8 @@ var untrackedInputs = map[string]bool{
 }
 
 // TestEveryFileHookPatternMatchesATrackedFile loads .discobox/hooks with the
-// hook runner's own parser and matcher and requires each file hook's pattern
+// hook runner's own parser and pattern match (a hook's pattern, less its
+// ignores and the global ignore list) and requires each file hook's pattern
 // to fire on at least one tracked file, and so each entry of it that names a
 // path — an entry of a pattern written "{a,b,...}" whose first segment is a
 // directory or file name, not a wildcard. Checking only the whole pattern
@@ -31,6 +31,12 @@ var untrackedInputs = map[string]bool{
 // with a wildcard ("**/*.bash", "Dockerfile*") names a kind of file, which the
 // repository may have none of, and only the whole pattern is held to it.
 func TestEveryFileHookPatternMatchesATrackedFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// The runner reads only a platform's own hook forms, .ps1 files on
+		// Windows, and this repository's hooks are all shell scripts: Windows
+		// has none to check, and the patterns are checked on the others.
+		t.Skip("this repository's hooks are not Windows hook forms")
+	}
 	root, err := filepath.Abs("../..")
 	if err != nil {
 		t.Fatal(err)
@@ -43,9 +49,15 @@ func TestEveryFileHookPatternMatchesATrackedFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var changes []watcher.Change
+	var tracked []string
 	for _, p := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		changes = append(changes, watcher.Change{Path: filepath.Join(root, p), Kind: watcher.Modified})
+		ignored, err := hooks.MatchAnyPattern(d.GlobalIgnore, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ignored {
+			tracked = append(tracked, p)
+		}
 	}
 	checked := 0
 	for _, h := range d.Hooks {
@@ -62,11 +74,7 @@ func TestEveryFileHookPatternMatchesATrackedFile(t *testing.T) {
 		for _, e := range entries {
 			one := h
 			one.Pattern = e
-			res, err := matcher.Match(root, []hooks.Hook{one}, changes, d.GlobalIgnore, matcher.Options{DisableGitIgnore: true})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(res.Matches) == 0 {
+			if !matchesAny(t, one, tracked) {
 				t.Errorf("hook %s (%s): %q in pattern %q matches no tracked file", h.ID, h.Name, e, h.Pattern)
 			}
 		}
@@ -74,6 +82,21 @@ func TestEveryFileHookPatternMatchesATrackedFile(t *testing.T) {
 	if checked == 0 {
 		t.Fatal("found no file hooks in .discobox/hooks")
 	}
+}
+
+// matchesAny reports whether h fires on any of the repository-relative paths.
+func matchesAny(t *testing.T, h hooks.Hook, paths []string) bool {
+	t.Helper()
+	for _, p := range paths {
+		ok, err := h.MatchesPath(p)
+		if err != nil {
+			t.Fatalf("hook %s: %v", h.ID, err)
+		}
+		if ok {
+			return true
+		}
+	}
+	return false
 }
 
 // alternatives splits a pattern written as one brace group, "{a,b,...}",
