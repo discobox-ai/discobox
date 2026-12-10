@@ -817,7 +817,11 @@ user waits on every single start.
   replaces it counts, not only the ones that look like records. Tests too: a
   read on a rename's notification can land before `MoveFileEx` lets go of
   the file, the likely way the capture watch test lost a notification
-  (#2297).
+  (#2297). Both sides, every time: giving a reader the retry
+  does not spare its writer, which is refused while the reader holds the
+  file (the intake's replacements of the secrets files were, once
+  `secretswatch` read them through it, #2369), and the reverse. A read goes
+  through `sharedfile.ReadFile`.
 - **An in-box command that prints text a third party wrote escapes its
   control characters**, as `cli/REVIEW.md` requires of text a discobox wrote.
   A monitor's events carry issue titles, comments and fetched pages verbatim,
