@@ -35,6 +35,10 @@ type poolHost interface {
 	removePoolHost(ctx context.Context, pool *model.Pool) error
 	// acquireAgentClient reaches the pool agent's API.
 	acquireAgentClient(ctx context.Context, pool *model.Pool) (*transport.HTTPClientLease, error)
+	// acquireChannelClient is the lease the pool's control-plane channel is
+	// dialed on, whose TLS pins the pool's enrolled key: it may reach the
+	// agent where the host last placed it when the host cannot be asked.
+	acquireChannelClient(ctx context.Context, pool *model.Pool) (*transport.HTTPClientLease, error)
 	openConsole(ctx context.Context, pool *model.Pool, opts sandbox.ConsoleOptions) (sandbox.Stream, error)
 	openLogs(ctx context.Context, pool *model.Pool, opts sandbox.PoolLogOptions) (*sandbox.PoolLogStream, error)
 	// resolveDriverKey is what replaces the sentinel the host holds for the
@@ -270,10 +274,14 @@ func (r *Runtime) AcquirePoolAgentClient(ctx context.Context, pool *model.Pool) 
 	return r.host.acquireAgentClient(ctx, pool)
 }
 
-// AcquirePoolAgentChannelClient is AcquirePoolAgentClient's lease: a machine's
-// lease never waits for its agent to be ready.
+// AcquirePoolAgentChannelClient is the host's channel lease, which never
+// waits for its agent to be ready, and which reaches a pool machine's agent
+// at its recorded ingress URL while its driver's service cannot be asked.
 func (r *Runtime) AcquirePoolAgentChannelClient(ctx context.Context, pool *model.Pool) (*transport.HTTPClientLease, error) {
-	return r.AcquirePoolAgentClient(ctx, pool)
+	if err := requirePool(pool); err != nil {
+		return nil, err
+	}
+	return r.host.acquireChannelClient(ctx, pool)
 }
 
 func (r *Runtime) OpenConsole(ctx context.Context, _ *model.SandboxProviderInstance, pool *model.Pool, opts sandbox.ConsoleOptions) (sandbox.Stream, error) {

@@ -511,6 +511,22 @@ func (m *testMaker) RecordHost(_ context.Context, runtimeState model.RawJSON, cr
 	return nil
 }
 
+// savesMaker is a testMaker that keeps every record RecordHost saved, in
+// order.
+type savesMaker struct {
+	*testMaker
+	records []poolRuntimeState
+}
+
+func (m *savesMaker) RecordHost(ctx context.Context, runtimeState model.RawJSON, credential *model.PoolHostCredential, machineSize *model.PoolMachineSize) error {
+	var record poolRuntimeState
+	if err := json.Unmarshal(runtimeState, &record); err != nil {
+		return err
+	}
+	m.records = append(m.records, record)
+	return m.testMaker.RecordHost(ctx, runtimeState, credential, machineSize)
+}
+
 func (m *testMaker) Bootstrap(context.Context) (poolagent.Bootstrap, error) {
 	return poolagent.Bootstrap{ProjectID: "project-1", ControlPlaneKey: "control-plane-key"}, nil
 }
@@ -1438,8 +1454,17 @@ func TestFakePoolMachineRepairThatDidNotHoldRecreatesTheMachine(t *testing.T) {
 				t.Fatalf("EnsurePool() between repairs error = %v", err)
 			}
 			pool.SetState(model.PoolStateActive)
-			if err := r.RepairPool(ctx, nil, nil, pool, maker, "pool agent has not reported", nil, nil); err != nil {
+			saves := &savesMaker{testMaker: maker}
+			if err := r.RepairPool(ctx, nil, nil, pool, saves, "pool agent has not reported", nil, nil); err != nil {
 				t.Fatalf("second RepairPool() error = %v", err)
+			}
+			// The record saved before the machine is removed names no address
+			// to dial its channel at: the machine there is gone.
+			if len(saves.records) == 0 || saves.records[0].Repair == nil || saves.records[0].Repair.Count != 2 || saves.records[0].IngressURL != "" {
+				t.Fatalf("second repair first saved %+v, want its count of 2 and no ingress URL", saves.records)
+			}
+			if recordOf(t, pool).IngressURL == "" {
+				t.Fatal("the recreated machine's ingress URL was not recorded")
 			}
 			after, err := host.instance(ctx, pool)
 			if err != nil {
@@ -2064,8 +2089,130 @@ func TestFakePoolMachineLookupWhileTheServiceDoesNotAnswer(t *testing.T) {
 	if err := r.RepairPool(ctx, nil, nil, pool, newTestMaker(), "test", nil, nil); !errors.Is(err, sandbox.ErrPoolNotReachable) {
 		t.Errorf("RepairPool() while the service does not answer = %v, want ErrPoolNotReachable", err)
 	}
+	// The agent's API is reached only at the URL the driver gives: a lease
+	// of it carries what the pool's own agent alone may see. The channel's
+	// lease, whose TLS pins the pool's key, falls back to the recorded URL
+	// (TestFakePoolMachineAgentIsReachedAfterARestartWhileTheServiceDoesNotAnswer).
 	if _, err := r.AcquirePoolAgentClient(ctx, pool); !errors.Is(err, sandbox.ErrPoolNotReachable) {
 		t.Errorf("AcquirePoolAgentClient() while the service does not answer = %v, want ErrPoolNotReachable", err)
+	}
+}
+
+// A server that restarts while the driver's service does not answer still
+// reaches a running pool's agent: the channel to the pool is the data path,
+// and when the provider's control plane cannot say where the machine is, it
+// is opened again at the address the pool's machine was last placed at. Its
+// TLS pins the pool's key, so that address is taken on the channel's path
+// alone.
+func TestFakePoolMachineAgentIsReachedAfterARestartWhileTheServiceDoesNotAnswer(t *testing.T) {
+	r, driver := newFakePool(t, "")
+	ctx := context.Background()
+	pool := &model.Pool{ID: "pool-1", ProjectID: "project-1"}
+	t.Cleanup(func() {
+		driver.mu.Lock()
+		driver.lookupErr = nil
+		driver.mu.Unlock()
+		_ = r.RemovePool(context.Background(), nil, nil, pool)
+	})
+	if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); err != nil {
+		t.Fatalf("EnsurePool() error = %v", err)
+	}
+	before, err := r.AcquirePoolAgentChannelClient(ctx, pool)
+	if err != nil {
+		t.Fatalf("AcquirePoolAgentChannelClient() error = %v", err)
+	}
+
+	// The server restarts: a new pool host, holding nothing in memory, over
+	// the pool's saved record. Then the provider's service stops answering:
+	// as a service that does not answer, and as boxd's did, with an error
+	// not read as one.
+	r.host = fakePoolMachine(r.engine, "")
+	for _, lookupErr := range []error{
+		status.Error(codes.Unavailable, "boxd: exchange API key: 504 Gateway Timeout"),
+		errors.New("boxd: list regions at boxd.sh:9443: boxd: exchange API key: 504 Gateway Timeout"),
+	} {
+		driver.mu.Lock()
+		driver.lookupErr = lookupErr
+		driver.mu.Unlock()
+
+		after, err := r.AcquirePoolAgentChannelClient(ctx, pool)
+		if err != nil {
+			t.Fatalf("AcquirePoolAgentChannelClient() after a restart while the service answers %v = %v, want a lease at the machine's last address %q", lookupErr, err, before.BaseURL)
+		}
+		if after.BaseURL != before.BaseURL {
+			t.Fatalf("lease base URL = %q, want the machine's last address %q", after.BaseURL, before.BaseURL)
+		}
+		// Every other call to the agent is made only where the driver says.
+		if _, err := r.AcquirePoolAgentClient(ctx, pool); err == nil {
+			t.Fatalf("AcquirePoolAgentClient() while the service answers %v = a lease, want the lookup's error", lookupErr)
+		}
+	}
+}
+
+// A recorded address that no longer reaches the pool's agent, as a local
+// driver's loopback port after its machine moved, is not dialed while the
+// driver answers: the channel is dialed where the driver says the agent is.
+func TestFakePoolMachineChannelIsDialedWhereTheDriverSays(t *testing.T) {
+	r, _ := newFakePool(t, "")
+	ctx := context.Background()
+	pool := &model.Pool{ID: "pool-1", ProjectID: "project-1"}
+	t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+	if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); err != nil {
+		t.Fatalf("EnsurePool() error = %v", err)
+	}
+	record := recordOf(t, pool)
+	current := record.IngressURL
+	if current == "" {
+		t.Fatal("no ingress URL recorded")
+	}
+	record.IngressURL = "http://127.0.0.1:1"
+	pool.RuntimeState = mustJSON(t, record)
+	lease, err := r.AcquirePoolAgentChannelClient(ctx, pool)
+	if err != nil {
+		t.Fatalf("AcquirePoolAgentChannelClient() with a stale recorded address = %v", err)
+	}
+	if lease.BaseURL != current {
+		t.Fatalf("lease base URL = %q, want the driver's %q", lease.BaseURL, current)
+	}
+}
+
+// A pool whose machine is gone is dialed nowhere: its recorded address may
+// be another machine's now, and the pool's reconcile makes it again.
+func TestFakePoolMachineChannelOfAGoneMachineIsNotDialed(t *testing.T) {
+	r, _ := newFakePool(t, "")
+	ctx := context.Background()
+	pool := &model.Pool{ID: "pool-1", ProjectID: "project-1"}
+	t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+	if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); err != nil {
+		t.Fatalf("EnsurePool() error = %v", err)
+	}
+	h := r.host.(*poolMachine)
+	inst, err := h.instance(ctx, pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.engine.Remove(ctx, inst, true); err != nil {
+		t.Fatal(err)
+	}
+	if lease, err := r.AcquirePoolAgentChannelClient(ctx, pool); !errors.Is(err, errNoPoolMachine) || !errors.Is(err, sandbox.ErrPoolNotReachable) {
+		t.Fatalf("AcquirePoolAgentChannelClient() of a gone machine = %v (lease %+v), want errNoPoolMachine, not reachable", err, lease)
+	}
+}
+
+// On a driver whose URLs answer only a credential (archil), the pool's
+// record keeps no URL: the server's credential is minted through the driver
+// and never written to the pool's row.
+func TestFakePoolMachineEdgeDriverRecordsNoIngressURL(t *testing.T) {
+	r, driver := newFakePool(t, "")
+	driver.edge = true
+	ctx := context.Background()
+	pool := &model.Pool{ID: "pool-1", ProjectID: "project-1"}
+	t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+	if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); err != nil {
+		t.Fatalf("EnsurePool() error = %v", err)
+	}
+	if got := recordOf(t, pool).IngressURL; got != "" {
+		t.Fatalf("recorded ingress URL on an edge driver = %q, want none", got)
 	}
 }
 
