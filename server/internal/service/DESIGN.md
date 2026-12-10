@@ -135,10 +135,13 @@ reconcilers the service needs. `NewApp` then applies the setters, calls
 5. Runs `providers.Service.EnsureExistingSandboxProviderInstances`, resolving
    every enabled provider instance. An instance that does not resolve is
    logged and its pools marked for retry; only a store error stops the engine
-   and returns.
+   and returns. It then runs again every third of a lease's TTL
+   (`watchProviderInstances`), resolving each instance created or changed
+   since, through another server sharing the database.
 
 `Service.Stop(ctx)` stops the engine first, waiting for in-flight reconciles,
-then the asset service, waiting for every fetch and resolution in flight,
+then the provider instance watch, so it builds no provider after the
+providers close, then the asset service, waiting for every fetch and resolution in flight,
 whoever started it, and the work it runs when the release moves, and the
 secret service, waiting for an OAuth token renewal in flight without canceling
 it (a refresh already sent has spent the stored refresh token), then shuts

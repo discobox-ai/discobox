@@ -67,6 +67,11 @@ type Service struct {
 	secrets          *secrets.Service
 	assets           *assets.Service
 	gateways         *gateways.Service
+
+	// stopWatchingProviders ends the loop that resolves the provider
+	// instances other servers create (watchProviderInstances), and waits for
+	// it, so no provider is built after Stop closes them.
+	stopWatchingProviders func()
 }
 
 type Options struct {
@@ -333,6 +338,7 @@ func (s *Service) Start(ctx context.Context) error {
 		_ = s.assets.Stop(stopCtx)
 		return err
 	}
+	s.watchProviderInstances(ctx)
 	return nil
 }
 
@@ -356,6 +362,9 @@ func (s *Service) Stop(ctx context.Context) error {
 	var err error
 	if s.engine != nil {
 		err = s.engine.Stop(ctx)
+	}
+	if s.stopWatchingProviders != nil {
+		s.stopWatchingProviders()
 	}
 	err = errors.Join(err, s.assets.Stop(ctx), s.secrets.Stop(ctx))
 	s.SandboxProviderManager().Shutdown()

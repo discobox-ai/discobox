@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -30,6 +31,13 @@ type Service struct {
 	store     *store.Store
 	sandboxes SandboxCatalogService
 	pools     *pools.ControlPlane
+
+	// tried is what EnsureExistingSandboxProviderInstances made of each
+	// instance in this run: a version resolved is not resolved again, and
+	// one that failed is tried again after a backoff, as its pools'
+	// reconciles, which retry it too, may run on another server.
+	triedMu sync.Mutex
+	tried   map[string]triedInstance
 }
 
 type SandboxCatalogService interface {
@@ -38,6 +46,22 @@ type SandboxCatalogService interface {
 }
 
 type SandboxProviderCatalogItem = sandboxesvc.SandboxProviderCatalogItem
+
+// triedInstance is one instance's last resolve: of which version (its
+// UpdatedAt), and, if it failed, when it may be tried again and how long the
+// wait after that one is.
+type triedInstance struct {
+	updated time.Time
+	failed  bool
+	retryAt time.Time
+	backoff time.Duration
+}
+
+// resolveRetry is the first wait before an instance that did not resolve is
+// tried again, doubling up to resolveRetryMax. A variable for tests.
+var resolveRetry = 30 * time.Second
+
+const resolveRetryMax = 10 * time.Minute
 
 func NewService(store *store.Store, sandboxes SandboxCatalogService, poolManager *pools.ControlPlane) *Service {
 	return &Service{store: store, sandboxes: sandboxes, pools: poolManager}
@@ -502,8 +526,13 @@ func checkOutcome(ctx context.Context, err error) services.ProviderCheckOutcome 
 	}
 }
 
-// EnsureExistingSandboxProviderInstances schedules provider startup
-// reconciliation for persisted provider instances.
+// EnsureExistingSandboxProviderInstances resolves each persisted provider
+// instance this run has not tried yet, as it now is: at startup, every one.
+// The server runs it again every poll while it runs, since an instance
+// created or changed through another server sharing the database is not
+// resolved here otherwise: resolving one is what has this server watch its
+// pools' control-plane channels, to take one over when the server dialing it
+// goes, and what rebuilds a provider this server built from an older config.
 //
 // An instance that does not resolve is logged and does not fail the start: it
 // belongs to one project, and a server that will not start cannot serve the
@@ -514,6 +543,12 @@ func (s *Service) EnsureExistingSandboxProviderInstances(ctx context.Context) er
 	if err != nil {
 		return err
 	}
+	s.triedMu.Lock()
+	defer s.triedMu.Unlock()
+	if s.tried == nil {
+		s.tried = map[string]triedInstance{}
+	}
+	listed := map[string]struct{}{}
 	for i := range projects {
 		project := &projects[i]
 		providers, err := s.store.ListSandboxProviderInstances(ctx, project.ID)
@@ -522,6 +557,12 @@ func (s *Service) EnsureExistingSandboxProviderInstances(ctx context.Context) er
 		}
 		for i := range providers {
 			provider := &providers[i]
+			listed[provider.ID] = struct{}{}
+			tried, ok := s.tried[provider.ID]
+			sameVersion := ok && tried.updated.Equal(provider.UpdatedAt)
+			if sameVersion && (!tried.failed || time.Now().Before(tried.retryAt)) {
+				continue
+			}
 			// A disabled instance is resolved like an enabled one: its pools
 			// keep working (ADR 26-11-22-507 §1). One whose type this server
 			// cannot build has nothing to resolve, and its pools are not
@@ -530,11 +571,30 @@ func (s *Service) EnsureExistingSandboxProviderInstances(ctx context.Context) er
 				continue
 			}
 			if _, err := s.sandboxes.SandboxProviderManager().ResolveInstance(ctx, provider); err != nil {
+				backoff := resolveRetry
+				if sameVersion {
+					backoff = min(tried.backoff*2, resolveRetryMax)
+				}
+				s.tried[provider.ID] = triedInstance{updated: provider.UpdatedAt, failed: true, retryAt: time.Now().Add(backoff), backoff: backoff}
+				if sameVersion {
+					// Its pools were marked when this version first failed,
+					// and their reconciles retry it with their own backoff.
+					continue
+				}
 				slog.Error("sandbox provider instance did not resolve", "project", project.ID, "provider", provider.ID, "type", provider.Type, "error", err)
 				if err := s.EnqueueProviderPools(ctx, project.ID, provider.ID); err != nil {
+					// Tried again on the next run: nothing retries it now.
+					delete(s.tried, provider.ID)
 					return err
 				}
+				continue
 			}
+			s.tried[provider.ID] = triedInstance{updated: provider.UpdatedAt}
+		}
+	}
+	for id := range s.tried {
+		if _, ok := listed[id]; !ok {
+			delete(s.tried, id)
 		}
 	}
 	return nil

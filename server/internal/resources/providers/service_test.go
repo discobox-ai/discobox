@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/database"
@@ -352,4 +353,50 @@ func TestUpdateClearsASecretFieldOnlyWithNull(t *testing.T) {
 	if got, ok := sealedKeys(t, appStore)["apiKey"]; !ok || got != "" {
 		t.Errorf("after an empty value the sealed key is %q (set %v), want an empty value kept", got, ok)
 	}
+}
+
+// An instance whose build failed once (its backend out for a moment) is
+// tried again after a backoff, not left for good: the reconciles that retry
+// it too may run on another server, and until this server builds it, it
+// watches none of its pools' channels and takes none over. Once built, it is
+// not built again.
+func TestAnInstanceThatDidNotResolveIsTriedAgainAfterABackoff(t *testing.T) {
+	ctx := context.Background()
+	resourceproviders.SetResolveRetry(t.Cleanup, time.Second)
+	svc, st, manager := newTestService(t)
+	builds := 0
+	manager.RegisterFactory("flaky", func(context.Context, *model.SandboxProviderInstance) (sandbox.Provider, error) {
+		builds++
+		if builds == 1 {
+			return nil, errors.New("the backend is not up yet")
+		}
+		return initializedProvider{}, nil
+	})
+	if err := st.CreateSandboxProviderInstance(ctx, &model.SandboxProviderInstance{ID: "provider-1", ProjectID: "project-1", Type: "flaky", Name: "flaky"}); err != nil {
+		t.Fatalf("create provider: %v", err)
+	}
+	ensure := func(want int) {
+		t.Helper()
+		if err := svc.EnsureExistingSandboxProviderInstances(ctx); err != nil {
+			t.Fatalf("ensure providers: %v", err)
+		}
+		if builds != want {
+			t.Fatalf("builds = %d, want %d", builds, want)
+		}
+	}
+	ensure(1)
+	// Inside its backoff: not tried again.
+	ensure(1)
+	time.Sleep(1100 * time.Millisecond)
+	ensure(2)
+	// Built: not built again.
+	ensure(2)
+}
+
+// initializedProvider is a provider whose Initialize succeeds; nothing else
+// of it is called.
+type initializedProvider struct{ sandbox.Provider }
+
+func (initializedProvider) Initialize(context.Context, *model.SandboxProviderInstance) error {
+	return nil
 }
