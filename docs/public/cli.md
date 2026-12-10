@@ -6073,7 +6073,9 @@ the secret's limit.
 --raw hands over the value itself rather than a sentinel, for a program that
 signs with it or sends it where an exchange cannot reach: env puts it in the
 variable, file puts there the path of a file under /run/discobox/raw-secrets
-holding it. The secret must allow it (secret update --allow-raw). The value is
+holding it. The secret must allow it (secret update --allow-raw), and a
+discobox binding one it leads hands the value on only from its own raw
+holding: a delegation that also hands it the value itself. The value is
 held in memory, never on a disk, and the pool refuses a request carrying it
 off its routes, except on a host the discobox passes through unread, where it
 is not looked for; and a discobox holding a value can send it anywhere, so that
@@ -6273,7 +6275,7 @@ discobox secret create --name NAME --type TYPE [flags]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | --access-token-expires-at | int64 | 0 | When the access token goes stale, unix milliseconds |
-| --allow-raw | bool | false | Let a person hand a discobox the value itself (secret bind --raw, secret request approve --raw), rather than only a sentinel its pool exchanges Value when passed without an argument: true. |
+| --allow-raw | bool | false | Let the value itself be handed to a discobox (secret bind --raw, secret request approve --raw), by a person or by a lead from its own raw holding, rather than only a sentinel its pool exchanges Value when passed without an argument: true. |
 | --client-id | string |  | OAuth client the grant belongs to |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
@@ -6427,8 +6429,10 @@ require routes scope. Each part has its own choice.
 signs with it or sends it where an exchange cannot reach: env puts it in the
 variable, file the path of a file in memory holding it. It is yours to choose
 — a request never asks for it — the secret must allow it (secret update
---allow-raw), and only the use part takes it. The discobox can then send the
-value anywhere; its pool only refuses a request carrying it off its routes.
+--allow-raw), and only the use part takes it. A discobox approving one it
+leads grants it only from its own raw holding: a delegation that also hands
+it the value itself. The discobox can then send the value anywhere; its pool
+only refuses a request carrying it off its routes.
 
 --replaces rebinds the variable from the discobox's own binding of another
 secret that holds it now, by its ID, as secret request get --replaces
@@ -6724,7 +6728,7 @@ discobox secret update SECRET [flags]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | --access-token-expires-at | int64 | 0 | When the access token goes stale, unix milliseconds |
-| --allow-raw | bool | false | Let a person hand a discobox the value itself (secret bind --raw, secret request approve --raw), rather than only a sentinel its pool exchanges; --allow-raw=false removes the raw bindings that stand Value when passed without an argument: true. |
+| --allow-raw | bool | false | Let the value itself be handed to a discobox (secret bind --raw, secret request approve --raw), by a person or by a lead from its own raw holding, rather than only a sentinel its pool exchanges; --allow-raw=false removes the raw bindings that stand Value when passed without an argument: true. |
 | --clear-route | bool | false | Remove the secret's routes, so it is sent nowhere until it has some again Value when passed without an argument: true. |
 | --client-id | string |  | OAuth client the grant belongs to |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |

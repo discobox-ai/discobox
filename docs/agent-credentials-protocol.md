@@ -92,7 +92,7 @@ It is for a process that started before a binding — a harness's tool shell
 inherits the environment the harness was launched with, never a later one —
 to take the credential up: `eval "$(discobox-access env)"`. It never carries a
 value; in Discobox each one is the credential's sentinel, which only that
-sandbox's egress exchanges. A credential whose value a person handed over in a
+sandbox's egress exchanges. A credential whose value was handed over in a
 file is its variable and the file's path. One handed over in its variable is
 never its variable, which a process started before it arrived cannot have;
 it is `VAR_FILE` and the path of the file holding the value, unless a
@@ -122,10 +122,15 @@ GET /v1/credentials
 `hosts` the hosts of the routes it may be sent on, and `expiresAt` when the approval lapses; absent,
 it does not expire on its own. A credential with `purpose` `delegate` is one
 the caller may give the sandboxes it creates, and is not delivered to the
-caller itself, so it has no `envVar`. `raw` (`env` or `file`) says a person
-handed over the value itself in `envVar`, or the path of a file holding it,
-rather than a placeholder; no request asks for that, it is the approver's choice
+caller itself, so it has no `envVar`. `raw` (`env` or `file`) says the
+approver handed over the value itself in `envVar`, or the path of a file
+holding it, rather than a placeholder; no request asks for that, it is the
+approver's choice
 ([ADR 26-10-27-840](adr/26-10-27-840-a-binding-may-hand-over-the-raw-value-held-in-memory-and-watched-for-at-the-proxy.md)).
+In Discobox that approver is a person, or the sandbox that leads the caller,
+only from its own raw holding: a delegation that also hands it the
+value itself
+([ADR 26-12-09-907](adr/26-12-09-907-a-lead-hands-a-value-on-raw-only-from-its-own-raw-holding.md)).
 For `raw` `env`, `fileVar` is the variable the environment read names the
 value's file in, for a process started before it arrived; absent, that read
 names none for it. A granted request's credential carries it too.

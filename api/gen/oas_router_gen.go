@@ -9329,7 +9329,7 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 															switch method {
 															case "POST":
 																r.name = CreateSandboxSecretBindingOperation
-																r.summary = "Grant sentinel use of a secret to a led discobox"
+																r.summary = "Grant use of a secret to a led discobox"
 																r.operationID = "create-sandbox-secret-binding"
 																r.operationGroup = ""
 																r.pathPattern = "/projects/{projectId}/sandboxes/{sandboxId}/secret-bindings"

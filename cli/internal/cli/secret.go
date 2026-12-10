@@ -464,8 +464,10 @@ require routes scope. Each part has its own choice.
 signs with it or sends it where an exchange cannot reach: env puts it in the
 variable, file the path of a file in memory holding it. It is yours to choose
 — a request never asks for it — the secret must allow it (secret update
---allow-raw), and only the use part takes it. The discobox can then send the
-value anywhere; its pool only refuses a request carrying it off its routes.
+--allow-raw), and only the use part takes it. A discobox approving one it
+leads grants it only from its own raw holding: a delegation that also hands
+it the value itself. The discobox can then send the value anywhere; its pool
+only refuses a request carrying it off its routes.
 
 --replaces rebinds the variable from the discobox's own binding of another
 secret that holds it now, by its ID, as secret request get --replaces
@@ -973,7 +975,7 @@ func createSecretBody(flags *pflag.FlagSet, stderr io.Writer, name, secretType s
 	return body, nil
 }
 
-const allowRawFlagUsage = "Let a person hand a discobox the value itself (secret bind --raw, secret request approve --raw), rather than only a sentinel its pool exchanges"
+const allowRawFlagUsage = "Let the value itself be handed to a discobox (secret bind --raw, secret request approve --raw), by a person or by a lead from its own raw holding, rather than only a sentinel its pool exchanges"
 
 const secretRouteFlagUsage = "Where the secret may be sent, whoever holds it, as " + secretroute.Syntax + ", or '*' for any host: a host is exact, *.h is the hosts beneath h. Every request it is sent in must fall on an open one and no =blocked one (repeatable)"
 

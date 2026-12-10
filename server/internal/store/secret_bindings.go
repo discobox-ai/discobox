@@ -341,14 +341,20 @@ func deleteBindingTreeTx(tx *gorm.DB, binding *model.SecretBinding, event string
 	return deleted, nil
 }
 
-// DeleteChildBindings deletes every binding handed on under parentID, with
-// theirs, as the system's caused by the parent: what turning its delegation
-// off takes with it. It returns what it deleted.
-func (s *Store) DeleteChildBindings(ctx context.Context, projectID, parentID string) ([]model.SecretBinding, error) {
+// DeleteChildBindings deletes the bindings handed on under parentID, with
+// theirs, as the system's caused by the parent: every one, what turning its
+// delegation off takes with it, or only the raw ones, what its no longer
+// passing the value on raw takes (ADR 26-12-09-907 §3). It returns what it
+// deleted.
+func (s *Store) DeleteChildBindings(ctx context.Context, projectID, parentID string, rawOnly bool) ([]model.SecretBinding, error) {
 	var deleted []model.SecretBinding
 	err := s.Transaction(ctx, func(_ *Store, tx *gorm.DB) error {
+		query := tx.Where("project_id = ? AND parent_id = ?", projectID, parentID)
+		if rawOnly {
+			query = query.Where("raw <> ''")
+		}
 		var children []model.SecretBinding
-		if err := tx.Where("project_id = ? AND parent_id = ?", projectID, parentID).Find(&children).Error; err != nil {
+		if err := query.Find(&children).Error; err != nil {
 			return err
 		}
 		var err error

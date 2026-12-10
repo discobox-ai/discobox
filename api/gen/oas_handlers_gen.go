@@ -3941,7 +3941,7 @@ func (s *Server) handleCreateSandboxProviderInstanceRequest(args [1]string, args
 
 // handleCreateSandboxSecretBindingRequest handles create-sandbox-secret-binding operation.
 //
-// Grant sentinel use of a secret to a led discobox.
+// Grant use of a secret to a led discobox.
 //
 // POST /projects/{projectId}/sandboxes/{sandboxId}/secret-bindings
 func (s *Server) handleCreateSandboxSecretBindingRequest(args [2]string, argsEscaped bool, w http.ResponseWriter, r *http.Request) {
@@ -4048,7 +4048,7 @@ func (s *Server) handleCreateSandboxSecretBindingRequest(args [2]string, argsEsc
 		mreq := middleware.Request{
 			Context:          ctx,
 			OperationName:    CreateSandboxSecretBindingOperation,
-			OperationSummary: "Grant sentinel use of a secret to a led discobox",
+			OperationSummary: "Grant use of a secret to a led discobox",
 			OperationID:      "create-sandbox-secret-binding",
 			Body:             request,
 			RawBody:          rawBody,

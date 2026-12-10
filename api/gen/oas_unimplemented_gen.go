@@ -251,7 +251,7 @@ func (UnimplementedHandler) CreateSandboxProviderInstance(ctx context.Context, r
 
 // CreateSandboxSecretBinding implements create-sandbox-secret-binding operation.
 //
-// Grant sentinel use of a secret to a led discobox.
+// Grant use of a secret to a led discobox.
 //
 // POST /projects/{projectId}/sandboxes/{sandboxId}/secret-bindings
 func (UnimplementedHandler) CreateSandboxSecretBinding(ctx context.Context, req *CreateSandboxSecretBindingBody, params CreateSandboxSecretBindingParams) (r CreateSandboxSecretBindingRes, _ error) {

@@ -2027,10 +2027,11 @@ type Secret struct {
 	RouteConstraints [][]SecretRoute `gorm:"column:route_constraints;type:text;serializer:json" json:"routeConstraints,omitempty" doc:"Additional route lists, all of which must allow; maintained by harness policy"`
 
 	// AllowRaw says the value itself may ever be handed to a discobox, by a
-	// binding a person makes raw (ADR 26-10-27-840 §1). It is part of the
+	// binding a person makes raw (ADR 26-10-27-840 §1), or a lead hands on
+	// from its own raw holding (ADR 26-12-09-907). It is part of the
 	// furthest the secret may go: no binding is raw unless it is set, and
 	// clearing it deletes the raw bindings that stand.
-	AllowRaw bool `gorm:"column:allow_raw;not null;default:false" json:"allowRaw,omitempty" doc:"The value itself may be handed to a discobox by a raw binding a person makes; clearing it deletes those bindings"`
+	AllowRaw bool `gorm:"column:allow_raw;not null;default:false" json:"allowRaw,omitempty" doc:"The value itself may be handed to a discobox by a raw binding, which a person makes or a lead hands on from its own raw holding; clearing it deletes those bindings"`
 
 	// Account and Plan say whose login the credential is and its tier, for a
 	// person to tell credentials apart (ADR 26-11-19-219 §3). Only a person
@@ -2478,8 +2479,9 @@ type SecretBinding struct {
 	Routes []SecretRoute `gorm:"column:routes;type:text;serializer:json" json:"routes,omitempty" doc:"Routes that narrow the secret's for this binding; empty inherits the secret's"`
 	// Raw hands the discobox the value itself rather than a sentinel (ADR
 	// 26-10-27-840): sandboxconfig.RawDeliveryEnv or RawDeliveryFile, empty
-	// for a sentinel. Only a person makes a binding raw, only for a use of a
-	// secret that allows it, and never one handed on under a delegation.
+	// for a sentinel. Only for a use of a secret that allows it, made by a
+	// person, or handed on under a delegation that passes the value on raw
+	// (PassesOnRaw, ADR 26-12-09-907).
 	Raw       string     `gorm:"column:raw;not null;type:text;default:''" json:"raw,omitempty" doc:"Hand the discobox the value itself: env puts it in envVar, file puts the path of a file holding it there; empty delivers a sentinel" enum:"env,file"`
 	ExpiresAt *time.Time `gorm:"column:expires_at;index" json:"expiresAt,omitempty" doc:"When the binding lapses; absent never" format:"date-time"`
 	ParentID  string     `gorm:"column:parent_id;not null;type:text;default:'';index" json:"parentId,omitempty" doc:"The delegate binding this one was handed on under"`
@@ -2514,6 +2516,15 @@ func (b *SecretBinding) BeforeCreate(_ *gorm.DB) error {
 // listing name, each read from the stored row.
 func (b *SecretBinding) RevisionMark() string {
 	return strconv.FormatInt(b.Revision, 10)
+}
+
+// PassesOnRaw reports whether a discobox the binding covers may hand the
+// value on raw under it (ADR 26-12-09-907 §1): it delegates, and is itself a
+// raw use, so holding the value and passing it on are one person's decision
+// on one binding. Whether it delivers its variable to that discobox, rather
+// than being shadowed there, is the caller's to check.
+func (b *SecretBinding) PassesOnRaw() bool {
+	return b.Delegate && b.Use && b.Raw != ""
 }
 
 // Live reports whether the binding stands at now: present and unexpired. A
@@ -2770,12 +2781,15 @@ func AllModels() []any {
 // SecretGrantReceipt is the immutable decision snapshot, with no credential
 // material. It preserves attribution and effective limits after later edits.
 type SecretGrantReceipt struct {
-	BindingID  string          `json:"bindingId"`
-	RequestID  string          `json:"requestId,omitempty"`
-	SecretID   string          `json:"secretId"`
-	SecretName string          `json:"secretName"`
-	SandboxID  string          `json:"sandboxId"`
-	EnvVar     string          `json:"envVar"`
+	BindingID  string `json:"bindingId"`
+	RequestID  string `json:"requestId,omitempty"`
+	SecretID   string `json:"secretId"`
+	SecretName string `json:"secretName"`
+	SandboxID  string `json:"sandboxId"`
+	EnvVar     string `json:"envVar"`
+	// Raw is the delivery when the grant handed over the value itself
+	// (ADR 26-12-09-907 §4), empty for a sentinel.
+	Raw        string          `json:"raw,omitempty" enum:"env,file"`
 	ParentID   string          `json:"parentId"`
 	Actor      string          `json:"actor"`
 	At         time.Time       `json:"at"`

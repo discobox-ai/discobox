@@ -189,7 +189,7 @@ type Invoker interface {
 	CreateSandboxProviderInstance(ctx context.Context, request *CreateSandboxProviderInstanceBody, params CreateSandboxProviderInstanceParams) (CreateSandboxProviderInstanceRes, error)
 	// CreateSandboxSecretBinding invokes create-sandbox-secret-binding operation.
 	//
-	// Grant sentinel use of a secret to a led discobox.
+	// Grant use of a secret to a led discobox.
 	//
 	// POST /projects/{projectId}/sandboxes/{sandboxId}/secret-bindings
 	CreateSandboxSecretBinding(ctx context.Context, request *CreateSandboxSecretBindingBody, params CreateSandboxSecretBindingParams) (CreateSandboxSecretBindingRes, error)
@@ -4018,7 +4018,7 @@ func (c *Client) sendCreateSandboxProviderInstance(ctx context.Context, request 
 
 // CreateSandboxSecretBinding invokes create-sandbox-secret-binding operation.
 //
-// Grant sentinel use of a secret to a led discobox.
+// Grant use of a secret to a led discobox.
 //
 // POST /projects/{projectId}/sandboxes/{sandboxId}/secret-bindings
 func (c *Client) CreateSandboxSecretBinding(ctx context.Context, request *CreateSandboxSecretBindingBody, params CreateSandboxSecretBindingParams) (CreateSandboxSecretBindingRes, error) {

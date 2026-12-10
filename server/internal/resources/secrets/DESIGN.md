@@ -82,9 +82,10 @@ flowchart LR
   (`SecretHolders.MarkBindingHoldersDirtyTx`); the sandbox service
   materializes and pushes ([`sandboxes/DESIGN.md`](../sandboxes/DESIGN.md)).
 - **Private bindings.** General binding CRUD and events remain person-only.
-  A lead may create sentinel use through the target-addressed sandbox binding
-  endpoint, under one live delegation; it cannot inspect or take over other
-  bindings (ADR 26-11-04-389).
+  A lead may create use through the target-addressed sandbox binding
+  endpoint, under one live delegation — the value itself only from its own
+  raw holding ([below](#a-raw-binding-hands-over-the-value)); it cannot
+  inspect or take over other bindings (ADR 26-11-04-389).
 - **Shaped for what it does** (`checkBindingShape`): a use names a variable
   matching `services.EnvVarNamePattern` and not one the discobox runs on
   (`services.RefuseRuntimeEnvVar` over `sandboxconfig.RuntimeEnvVar`: `PATH`,
@@ -151,17 +152,27 @@ for a program that signs with it or sends it where a swap cannot reach.
 `file` (the path of a file under `/run/discobox/raw-secrets` holding it).
 
 - **Both opt in** (`checkRawBinding`, on every binding write: CRUD, approval,
-  create): the secret allows it (`Secret.AllowRaw`), the binding is a use, and
-  it is not handed on under a delegation. Clearing `AllowRaw` deletes the raw
+  create): the secret allows it (`Secret.AllowRaw`), and the binding is a
+  use. Clearing `AllowRaw` deletes the raw
   bindings that stand (`deleteRawBindingsTx`), each recorded and its holders
   marked. Both read the secret locked in their own transaction — the clear
   `FOR UPDATE`, a person's binding write `FOR SHARE`
   (`store.ShareBindingSecret`) — so a raw binding written beside the clear is
   either deleted by it or refused.
-- **Only a person, and nothing asks.** A discobox may neither allow raw on a
-  secret (`guardAllowRaw`) nor make, create-with or approve a raw binding,
-  and no request asks for raw. A person approving may grant the value itself
-  (the use part's `raw`, held to `checkRawBinding`); an approval renews or
+- **A person, or a lead from its own raw holding, and nothing asks.** No
+  request asks for raw, and a discobox never allows raw on a secret
+  (`guardAllowRaw`). A person approving may grant the value itself (the use
+  part's `raw`, held to `checkRawBinding`). A lead may too, on every handoff
+  door, only under a delegation that `PassesOnRaw` — one binding that is
+  delegate and raw use at once — and is what delivers its variable in the
+  lead (`checkRawHolding` in `fitDelegation`, a 403 naming the delegation
+  otherwise)
+  ([ADR 26-12-09-907](../../../../docs/adr/26-12-09-907-a-lead-hands-a-value-on-raw-only-from-its-own-raw-holding.md)).
+  A raw child stands only while its parent passes the value on raw:
+  `resolveBindings` and `ResolveSandboxRawSecret` drop one whose parent no
+  longer does, and making the parent a sentinel or turning its use off
+  deletes its raw children (`dropRawChildrenTx`, from `UpdateSecretBinding`
+  and a rebind's split). An approval renews or
   removes a standing raw binding only when it grants the value again, and a
   sentinel approval that would replace one is a 409 (`checkReplaced`). A raw binding on a harness config or the
   project reaches the discoboxes a discobox created there too, which ADR
@@ -172,7 +183,8 @@ for a program that signs with it or sends it where a swap cannot reach.
   ([`sandboxes/DESIGN.md`](../sandboxes/DESIGN.md)). `ResolveSandboxSecret`
   refuses it, so it is never swapped.
 - **`ResolveSandboxRawSecret`** answers only for a raw row of a standing raw
-  binding of a secret still allowing raw, renewed as a swap is
+  binding of a secret still allowing raw — one handed on, under a parent
+  still passing the value on raw — renewed as a swap is
   (`resolution` and `handOut`, which both doors share), with the binding's
   ID. The first answer at each secret revision records the binding's
   `delivered` event (`store.RecordRawDelivery`, cause the discobox), which
@@ -355,7 +367,8 @@ sends.
   lifetimes fit both ceilings; defaults are capped. Candidates are alternatives,
   never a union. Refusals identify the failing candidate's route proof or
   lifetime check; no fitting candidate reports missing live authority.
-  Further delegation and raw delivery remain person-only.
+  Further delegation remains person-only; raw delivery is a lead's only from
+  its own raw holding ([above](#a-raw-binding-hands-over-the-value)).
 - **Authority is current at commit.** The project lock precedes sandbox locks,
   serializing with adoption, release and purge. `lockHandoff` rechecks the
   holder's API flag and desired-deleted state, immediate parent relationship

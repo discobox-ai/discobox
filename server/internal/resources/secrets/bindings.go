@@ -151,7 +151,7 @@ func (s *Service) CreateSecretBinding(ctx context.Context, projectID string, inp
 		if err != nil {
 			return err
 		}
-		if err := checkRawBinding(ctx, binding, locked); err != nil {
+		if err := checkRawBinding(binding, locked); err != nil {
 			return err
 		}
 		if err := checkSecretPlaces(binding, locked, nil); err != nil {
@@ -207,14 +207,14 @@ func checkBindingShape(binding *model.SecretBinding) error {
 }
 
 // checkRawBinding refuses a raw binding that may not be (ADR 26-10-27-840
-// §§1-2): one with no valid delivery, one not for use, one of a secret that
-// does not allow raw, one handed on under a delegation, and one a discobox
-// makes. A sentinel binding passes.
-func checkRawBinding(ctx context.Context, binding *model.SecretBinding, secret *model.Secret) error {
+// §1): one with no valid delivery, one not for use, and one of a secret that
+// does not allow raw. A sentinel binding passes. Who may make one is the
+// write's: a person, or a discobox handing it on under a delegation that
+// passes the value on raw (fitDelegation, checkRawParent).
+func checkRawBinding(binding *model.SecretBinding, secret *model.Secret) error {
 	if binding.Raw == "" {
 		return nil
 	}
-	principal, _ := auth.PrincipalFromContext(ctx)
 	switch {
 	case !sandboxconfig.ValidRawDelivery(binding.Raw):
 		return apperrors.NewStatusError(http.StatusBadRequest, "a raw binding delivers the value in its variable (env) or in a file whose path is in it (file)")
@@ -223,11 +223,39 @@ func checkRawBinding(ctx context.Context, binding *model.SecretBinding, secret *
 	case !secret.AllowRaw:
 		return apperrors.NewStatusError(http.StatusForbidden,
 			fmt.Sprintf("secret %s does not allow its value to be handed over raw; a person allows it on the secret first", secret.Name))
-	case binding.ParentID != "" || principal.Type == auth.PrincipalTypeSandbox:
-		return apperrors.NewStatusError(http.StatusForbidden,
-			"only a person hands a value over raw: a discobox hands on a sentinel, which can be taken back")
 	}
 	return nil
+}
+
+// checkRawParent refuses a raw binding handed on under a delegation that does
+// not pass the value on raw (ADR 26-12-09-907 §1): the value is handed on
+// only from a raw holding of it, never made from a sentinel.
+func checkRawParent(binding, parent *model.SecretBinding) error {
+	if binding.Raw == "" || parent.PassesOnRaw() {
+		return nil
+	}
+	return errNotPassingRaw(parent)
+}
+
+func errNotPassingRaw(parent *model.SecretBinding) error {
+	return apperrors.NewStatusError(http.StatusForbidden, fmt.Sprintf(
+		"delegation %s does not hold the value raw: a discobox hands the value itself on only under a delegation that is also its own raw use of the secret", parent.ID))
+}
+
+// dropRawChildrenTx removes, each with its event, the raw bindings handed on
+// under a delegation that, as just written, no longer passes the value on raw
+// (ADR 26-12-09-907 §3): made a sentinel, or its use turned off. Its sentinel
+// children stay; one whose delegation went takes all its children elsewhere.
+// It goes by the binding as written alone, never by a read of it before the
+// write, and deletes whatever raw children stand in the write's transaction,
+// one a lead's handoff committed while the write waited included. It returns
+// what it deleted, whose holders the caller marks, so their pools drop the
+// value.
+func dropRawChildrenTx(ctx context.Context, txStore *store.Store, after *model.SecretBinding) ([]model.SecretBinding, error) {
+	if after.PassesOnRaw() || !after.Delegate {
+		return nil, nil
+	}
+	return txStore.DeleteChildBindings(ctx, after.ProjectID, after.ID, true)
 }
 
 // checkSecretPlaces refuses a binding with a route naming a body or message
@@ -276,8 +304,11 @@ func shareBindingSecret(ctx context.Context, txStore *store.Store, binding *mode
 // it is for. A lifetime named runs from now, held to the secret's limit and,
 // for a binding handed on, to its parent's. Turning use off takes the variable
 // away, and its sentinel with it; turning use on needs a free variable.
-// A delivery named makes it raw or a sentinel again (checkRawBinding); use
-// off makes it a sentinel. Turning delegate off removes every binding handed
+// A delivery named makes it raw or a sentinel again (checkRawBinding; one
+// handed on is raw only under a parent passing the value on raw,
+// checkRawParent); use off makes it a sentinel, and a delegation no longer
+// passing the value on raw loses the raw bindings handed on under it
+// (dropRawChildrenTx). Turning delegate off removes every binding handed
 // on under this one, each
 // with its event; turning it on is refused for a binding handed on itself,
 // since no chain grows from a discobox (ADR 26-10-27-880 §3). A binding left
@@ -358,8 +389,13 @@ func (s *Service) UpdateSecretBinding(ctx context.Context, projectID, bindingID 
 		if err != nil {
 			return err
 		}
-		if err := checkRawBinding(ctx, binding, locked); err != nil {
+		if err := checkRawBinding(binding, locked); err != nil {
 			return err
+		}
+		if parent != nil {
+			if err := checkRawParent(binding, parent); err != nil {
+				return err
+			}
 		}
 		if input.Routes != nil {
 			if err := checkSecretPlaces(binding, locked, parent); err != nil {
@@ -378,11 +414,15 @@ func (s *Service) UpdateSecretBinding(ctx context.Context, projectID, bindingID 
 			return bindingConflict(apperrors.NotFound(err, "secret binding not found"))
 		}
 		if previous.Delegate && !binding.Delegate {
-			if _, err := txStore.DeleteChildBindings(ctx, projectID, binding.ID); err != nil {
+			if _, err := txStore.DeleteChildBindings(ctx, projectID, binding.ID, false); err != nil {
 				return err
 			}
 		}
-		return s.markBindingHolders(ctx, txStore, txDB, append([]model.SecretBinding{previous, *binding}, children...)...)
+		dropped, err := dropRawChildrenTx(ctx, txStore, binding)
+		if err != nil {
+			return err
+		}
+		return s.markBindingHolders(ctx, txStore, txDB, append(append([]model.SecretBinding{previous, *binding}, children...), dropped...)...)
 	}); err != nil {
 		return nil, err
 	}
@@ -647,7 +687,7 @@ func (s *Service) PrepareSandboxBindings(ctx context.Context, projectID string, 
 			return SandboxBindings{}, err
 		}
 		binding.SecretID, binding.SecretName = secret.ID, secret.Name
-		if err := checkRawBinding(ctx, binding, secret); err != nil {
+		if err := checkRawBinding(binding, secret); err != nil {
 			return SandboxBindings{}, err
 		}
 		if err := checkSecretPlaces(binding, secret, nil); err != nil {
@@ -747,7 +787,7 @@ func StoreSandboxBindingsTx(ctx context.Context, txStore *store.Store, prepared 
 		}
 		if prepared.Grantor == "" {
 			secret := locked[binding.SecretID]
-			if err := checkRawBinding(ctx, binding, secret); err != nil {
+			if err := checkRawBinding(binding, secret); err != nil {
 				return err
 			}
 			if err := checkSecretPlaces(binding, secret, nil); err != nil {
