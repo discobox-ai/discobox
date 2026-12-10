@@ -334,6 +334,9 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 			}
 			return reconcile.Result{}, err
 		}
+		if r.retryPoolComingBack(ctx, sandbox, generation, err) {
+			return reconcile.Result{}, err
+		}
 		sandbox.ObservedGeneration = generation
 		sandbox.RecordFailure(model.SandboxStateFailed, err.Error(), failureReason(err))
 		if updateErr := r.updateAfterCreate(ctx, sandbox, generation); updateErr != nil {
@@ -367,6 +370,14 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 	// before returning (ADR 0034 §4), so an unarchive that rebuilt a stopped
 	// container reads `stopped` by the time this lands, without waiting for a
 	// complete sync.
+	// A create that landed ends any wait for its pool, so the next one this
+	// generation runs — a lost container rebuilt — is capped from its own
+	// start, not this one's.
+	if sandbox.PoolWaitSince != nil {
+		if err := r.store.RecordSandboxPoolWait(ctx, sandbox, generation, nil); err != nil {
+			return reconcile.Result{}, err
+		}
+	}
 	sandbox.LastSuccessfulCreate = generation
 	sandbox.SetState(model.SandboxStateReady)
 	sandbox.ObservedGeneration = generation
@@ -383,6 +394,55 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 		return reconcile.Result{}, err
 	}
 	return reconcile.Result{}, nil
+}
+
+// createPoolWaitCap is how long the reconciler goes on retrying a create whose
+// pool, one that has served before, is away, before it settles the create
+// failed (#2281).
+const createPoolWaitCap = 30 * time.Minute
+
+// retryPoolComingBack reports whether the create of generation, which failed
+// with err, is retried rather than settled: its wait ran out on a pool that has
+// served before (PoolComingBack), within createPoolWaitCap of the first time
+// it did.
+//
+// A server restart is the common case. Each pool's agent is handed over or its
+// box re-applied with placement closed (`registering`), and a create in flight
+// across it — its intent durable, the pool still holding its machine — spent
+// its wait in that window and was settled failed, needing a repair (#2281).
+// Retried, it is left as it was, apart from the wait's start recorded the
+// first time: no failure, its state kept, so a sandbox that has never run is
+// still started by the create that lands, and no generation newly observed.
+// The caller returns err, so the engine runs it again under its backoff. Once
+// the cap has passed, the caller settles it failed with err, the last
+// attempt's account.
+func (r *SandboxReconciler) retryPoolComingBack(ctx context.Context, sb *model.Sandbox, generation int64, err error) bool {
+	var comingBack *PoolComingBack
+	if !errors.As(err, &comingBack) {
+		return false
+	}
+	now := time.Now().UTC()
+	since := now
+	if sb.PoolWaitGeneration == generation && sb.PoolWaitSince != nil {
+		since = *sb.PoolWaitSince
+	} else {
+		// Under its own deadline, so a reconcile cut short still records the
+		// start of the wait it spent.
+		recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		recordErr := r.store.RecordSandboxPoolWait(recordCtx, sb, generation, &since)
+		cancel()
+		if recordErr != nil {
+			// Without its start the wait has no cap: settle it as before.
+			slog.WarnContext(ctx, "record a sandbox create's wait for its pool", "sandboxId", sb.ID, "poolId", comingBack.PoolID, "error", recordErr)
+			return false
+		}
+	}
+	if now.Sub(since) >= createPoolWaitCap {
+		slog.WarnContext(ctx, "sandbox create failed: its pool did not come back in time", "sandboxId", sb.ID, "poolId", comingBack.PoolID, "waitingSince", since, "error", err)
+		return false
+	}
+	slog.WarnContext(ctx, "sandbox create waits for its pool to come back; retrying", "sandboxId", sb.ID, "poolId", comingBack.PoolID, "waitingSince", since, "error", err)
+	return true
 }
 
 // failureReason classifies a failed reconcile for the client that has to act on

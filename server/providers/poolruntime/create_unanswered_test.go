@@ -87,7 +87,9 @@ func TestPoolProviderCreateIsSentAgainWhenThePoolAgentLeavesMidRequest(t *testin
 }
 
 // An agent that never answers the create is a failure, reported without the
-// agent's internal address, once the ceiling the host wait has runs out.
+// agent's internal address, once the ceiling the host wait has runs out. On a
+// pool that has served before it is one coming back, which the create's caller
+// retries (#2281); on one that never registered it is not.
 func TestPoolProviderCreateGivesUpOnAPoolAgentThatKeepsLeaving(t *testing.T) {
 	oldInterval, oldCeiling := poolCapacityPollInterval, poolAgentWaitCeiling
 	// Let the recovery budget expire before another attempt is due. Retry
@@ -97,24 +99,37 @@ func TestPoolProviderCreateGivesUpOnAPoolAgentThatKeepsLeaving(t *testing.T) {
 	poolAgentWaitCeiling = time.Second
 	t.Cleanup(func() { poolCapacityPollInterval, poolAgentWaitCeiling = oldInterval, oldCeiling })
 
-	runtimeProvider, creates := newDroppingRuntimeProvider(t, "project-1", "pool-1", "/sandboxes", 1<<30, nil)
-	manager := &fakePoolManager{pool: activePool("pool-1"), schedulable: true}
-	provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+	for name, servedBefore := range map[string]bool{"served before": true, "never registered": false} {
+		t.Run(name, func(t *testing.T) {
+			runtimeProvider, creates := newDroppingRuntimeProvider(t, "project-1", "pool-1", "/sandboxes", 1<<30, nil)
+			pool := activePool("pool-1")
+			if servedBefore {
+				registered := time.Now().Add(-time.Hour).UTC()
+				pool.RegisteredAt = &registered
+			}
+			manager := &fakePoolManager{pool: pool, schedulable: true}
+			provider := New(runtimeProvider, sandbox.ProviderDefinition{Name: "test"}, manager, nil)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	_, _, err := provider.Create(ctx, sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{PoolID: "pool-1"})
-	if ctx.Err() != nil {
-		t.Fatalf("create exhausted the outer guard instead of the recovery budget: %v", err)
-	}
-	if err == nil {
-		t.Fatal("create on a pool agent that never answers succeeded")
-	}
-	if !strings.Contains(err.Error(), "create sandbox on pool pool-1") || strings.Contains(err.Error(), runtimeProvider.baseURL) {
-		t.Fatalf("create error = %q, want the pool named and the agent's address left out", err)
-	}
-	if got := creates.Load(); got != 1 {
-		t.Fatalf("creates sent = %d, want 1 before the recovery budget expires", got)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			_, _, err := provider.Create(ctx, sandbox.SandboxRef{ProjectID: "project-1", SandboxID: "sandbox-1"}, nil, sandbox.CreateOptions{PoolID: "pool-1"})
+			if ctx.Err() != nil {
+				t.Fatalf("create exhausted the outer guard instead of the recovery budget: %v", err)
+			}
+			if err == nil {
+				t.Fatal("create on a pool agent that never answers succeeded")
+			}
+			if !strings.Contains(err.Error(), "create sandbox on pool pool-1") || strings.Contains(err.Error(), runtimeProvider.baseURL) {
+				t.Fatalf("create error = %q, want the pool named and the agent's address left out", err)
+			}
+			var comingBack *sandbox.PoolComingBack
+			if got := errors.As(err, &comingBack); got != servedBefore {
+				t.Fatalf("create error %v is coming back = %v, want %v", err, got, servedBefore)
+			}
+			if got := creates.Load(); got != 1 {
+				t.Fatalf("creates sent = %d, want 1 before the recovery budget expires", got)
+			}
+		})
 	}
 }
 

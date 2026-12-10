@@ -568,7 +568,7 @@ const sandboxEventSeqColumn = "event_seq"
 var sandboxDeleteErrorColumns = []string{"delete_error", "delete_error_at"}
 
 // sandboxOmittedColumns is what UpdateSandbox never writes.
-var sandboxOmittedColumns = append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create", "pin_refresh", "agent_probe_at", "agent_unreachable", "agent_status_earlier_run", "teardown_error", "teardown_error_generation", clause.Associations)
+var sandboxOmittedColumns = append(append(append(append(append(append(append(append([]string(nil), observedSandboxColumns...), sandboxMetaColumns...), sandboxPlatformColumns...), sandboxSkillColumns...), sandboxEgressColumns...), sandboxWakeColumns...), sandboxDeleteErrorColumns...), sandboxDiscoboxAPIColumn, sandboxAttachedHarnessColumn, sandboxPoolRestartColumn, sandboxEventSeqColumn, "parent_sandbox_id", "created_by_sandbox_id", "upgrade_generation", "last_successful_create", "pin_refresh", "agent_probe_at", "agent_unreachable", "agent_status_earlier_run", "teardown_error", "teardown_error_generation", "pool_wait_since", "pool_wait_generation", clause.Associations)
 
 // RecordSandboxDeleteError records why an attempt to remove a sandbox being
 // deleted failed, and when (ADR 26-12-05-146 §1). It is outside the
@@ -824,6 +824,30 @@ func (s *Store) RecordSandboxTeardownError(ctx context.Context, sandbox *model.S
 		}
 		return result.Error
 	})
+}
+
+// RecordSandboxPoolWait records since when the create of generation has found
+// its pool away and is being retried (model.Sandbox.PoolWaitSince), or, with
+// since nil, clears it once a create lands. It records only the first time for
+// a generation, so a retry never moves the start of the wait, and only while
+// that generation is current. The generation alone guards it, not whether it
+// is observed: an ensure that rebuilds a lost container runs on a generation
+// already observed, and its wait must be capped as well. Like the teardown
+// error it is outside the generation contract and records no event: nothing a
+// sandbox event reports changes.
+func (s *Store) RecordSandboxPoolWait(ctx context.Context, sandbox *model.Sandbox, generation int64, since *time.Time) error {
+	write, err := s.getWrite(ctx)
+	if err != nil {
+		return err
+	}
+	query := write.WithContext(ctx).Model(&model.Sandbox{}).
+		Where("project_id = ? AND id = ? AND generation = ?", sandbox.ProjectID, sandbox.ID, generation)
+	if since == nil {
+		return query.Where("pool_wait_since IS NOT NULL").
+			UpdateColumns(map[string]any{"pool_wait_since": nil, "pool_wait_generation": 0}).Error
+	}
+	return query.Where("(pool_wait_since IS NULL OR pool_wait_generation <> ?)", generation).
+		UpdateColumns(map[string]any{"pool_wait_since": since.UTC(), "pool_wait_generation": generation}).Error
 }
 
 // UpdateSandboxMeta records the name, description and tags a sandbox reported

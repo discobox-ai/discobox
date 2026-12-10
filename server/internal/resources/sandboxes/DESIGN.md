@@ -1480,6 +1480,32 @@ for the pool agent to become ready". Fresh health resumes creation, even while
 the pool lifecycle verdict still reflects a previous server run. Concrete pool
 failures and a silent startup timeout propagate to the sandbox error.
 
+A wait that runs out on a pool that has served before
+(`sandbox.PoolComingBack`) is not settled (#2281). Every server restart closes
+placement on its pools while their agents are handed over or their boxes
+re-applied, so a create in flight across one spent its wait in that window
+and was settled `failed`. Its intent is durable and the pool still holds its
+machine, so `ensure` (`retryPoolComingBack`) records no failure, keeps the
+sandbox's state and observes nothing new (a first create's generation stays
+unobserved; a rebuild's was already observed), and returns the error for the
+engine to retry the create with backoff. The retry is capped at
+`createPoolWaitCap` (30m) from the generation's first such wait,
+`PoolWaitSince`, which `store.RecordSandboxPoolWait` writes once per
+generation, so a server restart keeps the clock. Past the cap the create settles `failed` with the last
+attempt's error. Each retry, and the settle, is logged with the sandbox's ID.
+A create that lands clears the record, so a lost container rebuilt later on
+the same, already observed, generation is capped from its own start.
+
+Each retry is a whole create, so it spends the provider's pool wait (2m of
+silence, at most 5m) in a `sandbox` reconcile slot, as the one attempt did
+before. The slot is free between attempts under the engine's backoff, which
+grows to 5m. So a create on an away pool can hold a slot for most of 30
+minutes, not one wait. That weakens [ADR 26-11-24-783](../../../../docs/adr/26-11-24-783-a-teardown-the-pool-does-not-answer-in-time-is-not-answered-and-frees-its-reconcile.md)'s
+bound on how long a new box waits for a slot, for as many creates as are in
+flight on pools that are away at once. It was accepted over failing them:
+before, each failed after one wait and its repair took a slot again.
+Separate lanes, the remedy that ADR defers, would take it back.
+
 ## Changing the selected harness
 
 `UpdateSandbox` accepts a harness selector or explicit config ID (ADR

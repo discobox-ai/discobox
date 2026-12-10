@@ -262,6 +262,11 @@ save silently replays a stale value.
   `running` and is a transition or was made at or after the restart began:
   the restart is recorded when the repair returns, which can be after the
   new agent already reported the box running again.
+- A sandbox's wait for a pool coming back (`pool_wait_since`,
+  `pool_wait_generation`, #2281) is written by `RecordSandboxPoolWait` alone,
+  once per generation and cleared when a create lands, and `UpdateSandbox`
+  omits it: the reconcile retrying the create holds a copy read before it
+  wrote, and a save of that copy would restart the wait's 30-minute cap.
 - A sandbox's `event_seq` is written by the event recorder alone, and
   `UpdateSandbox` omits it (`sandboxEventSeqColumn`): a row saved back from a
   copy read before an event would point it at an older one.

@@ -1517,7 +1517,13 @@ stamp progress too. Only a pool that never registered settles: a created
 pool whose reconcile or repair fails keeps its runtime and its state, with an
 `ErrorMessage` against the generation, and goes on serving, so a create waits
 it out on the budget and ceiling rather than settling the box with the pool's
-message while the box runs (#1300). Eligible initial bootstrap instead uses durable executor
+message while the box runs (#1300). A create's wait that runs out on a pool that
+has served before (`EverCreated`: re-registering after a server restart, its
+agent handed over, its box re-applied) returns `sandbox.PoolComingBack`
+around its error, from placement, the host wait, or a create the agent kept
+leaving. The sandbox reconciler retries such a create rather than settling it,
+up to its own cap (`resources/sandboxes`, #2281). A pool that never registered
+fails as before. Eligible initial bootstrap instead uses durable executor
 work evidence as described below. It polls the driver, not the row: the mark is drift, which
 bumps no generation, so the row reads converged throughout. Every other
 operation does not wait for the host: it retries once, after any reconcile the

@@ -682,7 +682,7 @@ func (p *Provider) createOnPool(ctx context.Context, ref sandbox.SandboxRef, sta
 				// The host never came back in time; what the create was lost
 				// to is the account of it. Any other refusal — the pool
 				// deleted, its intent failed — speaks for itself.
-				return nil, state, poolAgentTransportError("create sandbox on", pool.ID, lost)
+				return nil, state, comingBack(pool.ID, pool.EverCreated(), poolAgentTransportError("create sandbox on", pool.ID, lost))
 			}
 			return nil, state, err
 		}
@@ -715,7 +715,7 @@ func (p *Provider) createOnPool(ctx context.Context, ref sandbox.SandboxRef, sta
 			if ctx.Err() != nil {
 				return nil, state, ctx.Err()
 			}
-			return nil, state, poolAgentTransportError("create sandbox on", pool.ID, lost)
+			return nil, state, comingBack(pool.ID, pool.EverCreated(), poolAgentTransportError("create sandbox on", pool.ID, lost))
 		case <-time.After(pause):
 		}
 		pause = min(pause*2, poolAgentResendMaxInterval)
@@ -837,8 +837,12 @@ func (p *Provider) awaitPoolAgentClient(ctx context.Context, pool *model.Pool, b
 		}
 		return false, nil
 	})
-	if errors.Is(err, errPoolWaitExpired) && lastErr != nil {
-		return nil, withPoolFailure(lastErr, err)
+	if errors.Is(err, errPoolWaitExpired) {
+		if lastErr == nil {
+			var expired *poolWaitExpiry
+			return nil, comingBack(pool.ID, errors.As(err, &expired) && expired.servedBefore, err)
+		}
+		return nil, withPoolFailure(pool.ID, lastErr, err)
 	}
 	if err != nil {
 		return nil, err
@@ -886,11 +890,15 @@ func (p *Provider) schedulablePool(ctx context.Context, sb *model.Sandbox, budge
 	})
 	if errors.Is(err, errPoolWaitExpired) {
 		message := "timed out waiting for the pool agent to become ready"
-		var expired *poolWaitExpiredWithFailure
+		var expired *poolWaitExpiry
+		servedBefore := false
 		if errors.As(err, &expired) {
-			message += "; " + expired.Error()
+			if expired.failure != "" {
+				message += "; " + expired.Error()
+			}
+			servedBefore = expired.servedBefore
 		}
-		return nil, &sandbox.PoolFailure{PoolID: sb.PoolID, Message: message}
+		return nil, comingBack(sb.PoolID, servedBefore, &sandbox.PoolFailure{PoolID: sb.PoolID, Message: message})
 	}
 	if err != nil {
 		return nil, err
@@ -919,33 +927,62 @@ func heldUnschedulable(pool *model.Pool) error {
 // caller turns it into the error that explains its own wait.
 var errPoolWaitExpired = errors.New("pool wait expired")
 
-// poolWaitExpiredWithFailure is errPoolWaitExpired on a pool that has a
-// reconcile failure recorded. A created pool's failure does not end the wait
-// (settledFailure), but once the wait runs out it is the likeliest reason the
-// pool never answered, so the caller's error carries it.
-type poolWaitExpiredWithFailure struct{ message string }
-
-func (e *poolWaitExpiredWithFailure) Error() string {
-	return "the pool's last reconcile failed: " + e.message
+// poolWaitExpiry is errPoolWaitExpired on the pool as the wait last read it.
+//
+// failure is the pool's recorded reconcile failure, if any. A created pool's
+// failure does not end the wait (settledFailure), but once the wait runs out it
+// is the likeliest reason the pool never answered, so the caller's error
+// carries it.
+//
+// servedBefore is a pool that has registered before (model.Pool.EverCreated):
+// one that is away — re-registering after a server restart, its agent being
+// handed over — rather than one that never came up. A create's expired wait on
+// it is retried by its caller (sandbox.PoolComingBack).
+type poolWaitExpiry struct {
+	failure      string
+	servedBefore bool
 }
 
-func (e *poolWaitExpiredWithFailure) Is(target error) bool { return target == errPoolWaitExpired }
+func (e *poolWaitExpiry) Error() string {
+	if e.failure == "" {
+		return errPoolWaitExpired.Error()
+	}
+	return "the pool's last reconcile failed: " + e.failure
+}
+
+func (e *poolWaitExpiry) Is(target error) bool { return target == errPoolWaitExpired }
 
 // poolWaitExpired is the expiry of a wait on pool.
 func poolWaitExpired(pool *model.Pool) error {
-	if pool.ErrorMessage == nil {
-		return errPoolWaitExpired
+	expiry := &poolWaitExpiry{servedBefore: pool.EverCreated()}
+	if pool.ErrorMessage != nil {
+		expiry.failure = *pool.ErrorMessage
 	}
-	return &poolWaitExpiredWithFailure{message: *pool.ErrorMessage}
+	return expiry
 }
 
-// withPoolFailure adds to err the pool failure a wait's expiry recorded, if any.
-func withPoolFailure(err, expiry error) error {
-	var expired *poolWaitExpiredWithFailure
-	if errors.As(expiry, &expired) {
-		return fmt.Errorf("%w; %s", err, expired.Error())
+// withPoolFailure adds to err the pool failure a wait's expiry recorded, if
+// any, and marks it as the wait on a pool coming back when the pool has served
+// before.
+func withPoolFailure(poolID string, err, expiry error) error {
+	var expired *poolWaitExpiry
+	if !errors.As(expiry, &expired) {
+		return err
 	}
-	return err
+	if expired.failure != "" {
+		err = fmt.Errorf("%w; %s", err, expired.Error())
+	}
+	return comingBack(poolID, expired.servedBefore, err)
+}
+
+// comingBack is err, the end of a create's wait on its pool, as one its caller
+// retries when the pool has served before (sandbox.PoolComingBack). A pool that
+// never registered gets its bootstrap's own budget and fails as it did.
+func comingBack(poolID string, servedBefore bool, err error) error {
+	if !servedBefore {
+		return err
+	}
+	return &sandbox.PoolComingBack{PoolID: poolID, Err: err}
 }
 
 // waitForPool polls attempt until it reports done, for as long as the pool is
