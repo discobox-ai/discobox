@@ -549,7 +549,7 @@ container (ADR 0022 §1). See [ADR 0022](../../../../docs/adr/0022-sandbox-delet
 | `DELETE /sandboxes/{id}` | `archived` | orchestrated, 202 + the retention and purge time |
 | `POST .../unarchive` | `present` | orchestrated, 202 |
 | `POST .../purge` | `deleted` | **converges in the request**, 204 |
-| `POST .../repair` | `present` | **converges in the request**, 200 + start instruction — none for a sandbox the rebuild leaves owed its delivery, which stays parked (ADR 26-11-03-618 §2); 409 while its pool has not answered the teardown, which goes on (below) |
+| `POST .../repair` | `present` | **converges in the request**, 200 + start instruction — none for a sandbox the rebuild leaves owed its delivery, which stays parked (ADR 26-11-03-618 §2); 409 while its pool has not answered, which goes on (below) |
 | an action on a failed sandbox with no container | `present` | the same repair intent, recorded once and waited for by the action ([above](#an-action-starts-the-sandbox-and-repairs-it-once)) |
 
 Delete archives, because getting a sandbox out of the way is the common request
@@ -581,11 +581,14 @@ retried. The pool's own refusal settles, as any failure does, and
 `ErrNotFound` from the pool counts as done. A delete never settles at all
 (below).
 
-A repair runs its reconcile in the request, so a teardown its pool did not
-answer reaches the caller: it answers a 409 naming the pool and saying the
-repair goes on in the background once the pool is back or its agent upgraded
-(`waitingOnPool`), not a 500. An ended context is the caller gone, with no one
-to answer.
+A repair runs its reconcile in the request, so a pool that did not answer it
+reaches the caller: a teardown it left unanswered, or a create waiting on an
+older agent, answers a 409 naming the pool and saying the repair goes on in
+the background once the pool is back or its agent upgraded (`waitingOnPool`),
+not a 500. A create that met an away pool settles the sandbox failed instead;
+the reconcile returns no error for a settled failure (`reconcileLoaded`), so
+that is answered as the failed repair it is. An ended context is the caller
+gone, with no one to answer.
 
 Purge is the one existence change that is not fire-and-forget. Its whole content
 is a destructive side effect on a machine the control plane does not own, and a
@@ -1492,9 +1495,7 @@ the pool to reserve its stopped runtime using that proposal's ID. A runtime
 refusal clears the proposal and records the refusal without changing the
 selected harness. A transient connection failure keeps the proposal retryable,
 and so does an agent older than the server (`ErrPoolAgentUnsupported`), which
-is an upgrade in progress rather than the pool's answer. The request runs the
-reservation inline, and answers either of those as a 409 naming the pool and
-saying the change goes on in the background (`waitingOnPool`), not a 500.
+is an upgrade in progress rather than the pool's answer.
 The pool's durable fence blocks starts and stale creates across process restarts.
 
 Once reserved, a transaction applies the whole target manifest and harness-owned
