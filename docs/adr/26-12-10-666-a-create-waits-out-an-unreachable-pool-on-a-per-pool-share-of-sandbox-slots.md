@@ -18,7 +18,13 @@ again. The owner decided on #2298 that such a create is retried with the
 engine's backoff and no ceiling, as a create refused by an agent older than
 the server (`ErrPoolAgentUnsupported`) already was.
 
-Each attempt runs the pool provider's wait for the host, up to
+The owner also decided, on #2281, that a create whose wait runs out on a pool
+that has served before (`sandbox.PoolComingBack`) is retried for at most 30
+minutes. An agent restart or dropped tunnel on such a pool meets both rules.
+Asked which wins while #2298 was rebased onto the #2281 change, the owner chose
+the 30-minute cap.
+
+Each retried attempt runs the pool provider's wait for the host, up to
 `poolAgentWaitCeiling` (5 minutes), and holds a `sandbox` reconcile slot for
 all of it. The type has one per-node budget, `sandboxReconcileJobConcurrency`
 (default 32), shared by every create, start, stop, delete and repair. Before,
@@ -29,23 +35,23 @@ as long as it stays down.
 
 ## Decision
 
-1. A create that fails with `ErrPoolNotReachable` or `ErrPoolAgentUnsupported`
-   is not settled: `ensure` keeps the state, records the error, leaves the
-   generation unobserved and returns the error for the engine to retry, with
-   no ceiling. The pool provider reports a create whose host is not back by
-   its deadline after a lost request as `ErrPoolNotReachable` too.
+1. A create that fails with `ErrPoolAgentUnsupported`, or with
+   `ErrPoolNotReachable` on a pool that has never registered, is not settled:
+   `ensure` keeps the state, records the error, leaves the generation
+   unobserved and returns the error for the engine to retry, with no ceiling.
+   The pool provider reports a create whose host is not back by its deadline
+   after a lost request as `ErrPoolNotReachable` too. On a pool that has served
+   before that error is also `PoolComingBack`, and the 30-minute cap applies.
 2. The `sandbox` reconcile type is registered with the per-pool partition key
    26-12-07-180 gave the delivery types (`store.SandboxPoolKey`): one pool's
    boxes take at most half the type's slots on a node, rounded down. A single
    slot, which the engine cannot partition, is left unpartitioned.
 
-Not decided here: the provider's placement wait for a pool to read ready ends
-as `*sandbox.PoolFailure` (`ErrNoSandboxCapacity`), not `ErrPoolNotReachable`,
-once a pool has missed its heartbeat long enough, and that still settles. A
-create that has never run passes it first, so on a pool that stays down it
-still fails. That case is #2281's, which the owner decided separately (retry,
-capped at 30 minutes); revisit this ADR's slot share if that retry holds slots
-the same way.
+Not changed here: the provider's placement wait for a pool to read ready ends
+as `*sandbox.PoolFailure` (`ErrNoSandboxCapacity`). On a pool that has served
+before it is `PoolComingBack` and capped the same way; on one that never
+registered it settles. The capped retry holds slots too, so the slot share
+covers it.
 
 The cost is accepted: a server with only one pool now runs at most half its
 sandbox slots at once (16 of the default 32), healthy or not.
@@ -61,6 +67,7 @@ sandbox slots at once (16 of the default 32), healthy or not.
   the provider and the reconciler, and it gives up the wait that lets a create
   ride out an agent restart without a backoff step. Rejected for the larger
   change.
-- **Retry up to a ceiling, then fail.** Bounds the slot use in time, but a box
-  still fails for good after an outage longer than the ceiling. The owner chose
-  no ceiling on #2298.
+- **No ceiling for any unreachable pool,** the 30-minute cap kept only for
+  waits that end some other way. A box would never fail from a restart or a
+  dropped tunnel, but a pool that has served before and is gone for good would
+  leave its boxes pending until someone acts. The owner chose the cap.
