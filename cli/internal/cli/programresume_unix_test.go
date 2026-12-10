@@ -151,9 +151,10 @@ func TestRawAttachProgramExitingClearsItsResume(t *testing.T) {
 	}
 }
 
-// A program ended by the SIGHUP the attach forwarded, the terminal closing,
-// leaves the resume for the terminal to run when it comes back.
-func TestRawAttachProgramEndedByAForwardedHangupKeepsItsResume(t *testing.T) {
+// A SIGHUP is the terminal closing: the raw attach detaches without
+// forwarding it, and leaves the resume for the terminal to run when it comes
+// back.
+func TestRawAttachDetachedByAHangupKeepsItsResume(t *testing.T) {
 	// The test's own subscription keeps a SIGHUP that lands before the attach
 	// subscribes from killing the test binary.
 	guard := make(chan os.Signal, 4)
@@ -162,6 +163,9 @@ func TestRawAttachProgramEndedByAForwardedHangupKeepsItsResume(t *testing.T) {
 
 	out, tty := startPTYOutput(t)
 	a := startRawAttach(t, tty, testResumeArgv, testResumeToken)
+	if got := out.reports(t, 1); len(got) != 1 {
+		t.Fatalf("reports %+v, want the resume", got)
+	}
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	deadline := time.After(3 * time.Second)
@@ -169,17 +173,19 @@ func TestRawAttachProgramEndedByAForwardedHangupKeepsItsResume(t *testing.T) {
 wait:
 	for {
 		select {
-		case <-a.forwarded:
+		case name := <-a.forwarded:
+			t.Fatalf("forwarded %s on SIGHUP, want a detach", name)
+		case err := <-a.done:
+			if err != nil {
+				t.Fatalf("attach = %v on SIGHUP, want a detach", err)
+			}
 			break wait
 		case <-tick.C:
+			// The session subscribes to signals once it is running.
 			_ = syscall.Kill(os.Getpid(), syscall.SIGHUP)
 		case <-deadline:
-			t.Fatal("SIGHUP never reached the discobox")
+			t.Fatal("attach still running 3s after SIGHUP")
 		}
-	}
-	a.stream.Broadcast(frame.Exit, exitFrame(t, 129))
-	if code, ok := ExitCode(a.ended(t, "the program exited")); !ok || code != 129 {
-		t.Fatal("attach did not end with the program's status")
 	}
 	time.Sleep(100 * time.Millisecond)
 	if got := out.reports(t, 1); len(got) != 1 || got[0].clear {

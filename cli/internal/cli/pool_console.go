@@ -143,6 +143,10 @@ func (a *App) attachPoolConsole(ctx context.Context, projectID, poolID string, a
 		ErrorFrame:  func(payload []byte) error { return fmt.Errorf("pool console: %s", terminalSafe(string(payload))) },
 		RawMode:     tty,
 		Terminal:    tty,
+		// The shell outlives the attach, as a raw attach's terminal does, so
+		// losing this terminal detaches from it. A one-off command keeps the
+		// default, as exec does.
+		DetachOnHangup: len(argv) == 0,
 		CopyInput: func(ctx context.Context, s *client.Session) error {
 			if len(argv) == 0 {
 				return copyTerminalInput(ctx, s, chord, false)

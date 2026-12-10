@@ -50,11 +50,12 @@ terminal you would rather keep as it is gets the stream and nothing else. Ctrl-A
 d detaches there too. If an interrupt stops getting through — the discobox or
 the server has gone quiet — Ctrl-C again says so, and one more quits. The
 terminal keeps running, exactly as a detach leaves it. The end of stdin detaches
-too, so a script's attach ends when its input does. SIGTERM, SIGINT and SIGHUP
-sent to this command are passed on to the program in front on the primary
-terminal, as a local terminal would deliver them: they end that program, not
-the attach, which stays on the terminal's shell until it detaches or its input
-ends. Without a terminal to
+too, so a script's attach ends when its input does. SIGTERM and SIGINT sent to
+this command are passed on to the program in front on the primary terminal, as
+a local terminal would deliver them: they end that program, not the attach,
+which stays on the terminal's shell until it detaches or its input ends. SIGHUP
+is not passed on: it means the terminal this command runs in went away, so the
+attach detaches and the program in front keeps running. Without a terminal to
 draw a window on, attach is raw whether or not the flag was given.
 
 In a terminal that resumes programs (OSC 7577), attach tells it the command

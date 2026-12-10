@@ -55,6 +55,8 @@ type Console interface {
 	StopSignals(ch chan<- os.Signal)
 	// IsSuspendSignal reports whether sig means "stop this job".
 	IsSuspendSignal(sig os.Signal) bool
+	// IsHangupSignal reports whether sig means this side's terminal went away.
+	IsHangupSignal(sig os.Signal) bool
 	// SignalName is the wire name for sig, or ok=false to drop it.
 	SignalName(sig os.Signal) (string, bool)
 }
@@ -99,6 +101,13 @@ type Options struct {
 	// OtherErr inspects a non-output error before it ends the session,
 	// reporting whether it was handled.
 	OtherErr func(error) (bool, error)
+	// DetachOnHangup makes a hangup end the session as a detach, sending the
+	// remote nothing, instead of forwarding it. It is for sessions that outlive
+	// their attach, such as a terminal the caller comes back to: losing the
+	// terminal the attach runs in is the attach going away, not a signal for
+	// the program it was showing. A one-off command leaves it unset, so a
+	// hangup reaches the command as ssh delivers it.
+	DetachOnHangup bool
 	// InterruptNotice is called on the interrupt that arms the local escape:
 	// the remote has not answered the ones before it, and one more ends the
 	// session with ErrInterrupted. It runs on the goroutine that carried the
@@ -127,8 +136,9 @@ type Session struct {
 	framesIn   atomic.Uint64
 	interrupts interruptRun
 	// hungUp is whether a hangup (SIGHUP or SIGTERM) was forwarded to the
-	// remote, the caller's terminal or its process going away, with no input
-	// sent after it: input after a hangup is the person still there.
+	// remote, or a SIGHUP detached the session under Options.DetachOnHangup,
+	// the caller's terminal or its process going away, with no input sent
+	// after it: input after a hangup is the person still there.
 	hungUp atomic.Bool
 	// display is what the remote has turned on in the caller's terminal, and
 	// so what handing it back turns off. Nil unless Options.Terminal.
@@ -190,6 +200,7 @@ func (s *Session) WriteInitialResize() error {
 
 // Run serves the session until the remote exits, the caller detaches, or ctx is
 // canceled. A remote process that exited non-zero is reported as an ExitError.
+// A hangup under Options.DetachOnHangup is a detach, and returns nil.
 // When it returns, nothing it started still uses the Console; only
 // Options.CopyInput may still be reading Stdin.
 func (s *Session) Run(ctx context.Context) error {
@@ -199,6 +210,7 @@ func (s *Session) Run(ctx context.Context) error {
 	outputErr := make(chan error, 1)
 	outputDone := make(chan struct{})
 	otherErr := make(chan error, 3)
+	hungUp := make(chan struct{}, 1)
 
 	// The terminal goes back the way it was lent: the display state the remote
 	// left on it, and the mode this side took. Deferred in that order and run in
@@ -265,7 +277,7 @@ func (s *Session) Run(ctx context.Context) error {
 		})
 	}
 	consoleUsers.Go(func() {
-		if err := s.proxySignals(ctx); err != nil {
+		if err := s.proxySignals(ctx, hungUp); err != nil {
 			otherErr <- err
 		}
 	})
@@ -301,6 +313,10 @@ func (s *Session) Run(ctx context.Context) error {
 				return nil
 			}
 			return err
+		case <-hungUp:
+			cancel()
+			_ = s.opts.Conn.Close()
+			return nil
 		case <-ctx.Done():
 			_ = s.opts.Conn.Close()
 			return ctx.Err()
@@ -411,7 +427,11 @@ func (s *Session) watchResize(ctx context.Context) error {
 	}
 }
 
-func (s *Session) proxySignals(ctx context.Context) error {
+// proxySignals forwards the console's signals until ctx ends. A hangup under
+// Options.DetachOnHangup is reported on hungUp instead, and the subscription is
+// kept until Run ends, so a second hangup in the meantime is absorbed here
+// rather than killing this process with the default action.
+func (s *Session) proxySignals(ctx context.Context, hungUp chan<- struct{}) error {
 	if s.opts.Console == nil {
 		return nil
 	}
@@ -426,6 +446,16 @@ func (s *Session) proxySignals(ctx context.Context) error {
 			if s.opts.Console.IsSuspendSignal(sig) {
 				if err := s.suspend(); err != nil {
 					return err
+				}
+				continue
+			}
+			if s.opts.DetachOnHangup && s.opts.Console.IsHangupSignal(sig) {
+				// Not forwarded, but still the terminal going away: HungUp
+				// says so, so a caller keeps what a hangup keeps.
+				s.hungUp.Store(true)
+				select {
+				case hungUp <- struct{}{}:
+				default:
 				}
 				continue
 			}
@@ -449,7 +479,9 @@ func (s *Session) proxySignals(ctx context.Context) error {
 // the program. A remote program that exits then was ended by it. Input sent
 // after the hangup clears it: the hangup ended only the program in front (the
 // attach stays on the terminal's shell), and the person is still typing, so a
-// later exit is theirs.
+// later exit is theirs. Under Options.DetachOnHangup a SIGHUP is not
+// forwarded but ends Run as a detach, and HungUp reports it the same way: the
+// terminal went away, not the person.
 func (s *Session) HungUp() bool { return s.hungUp.Load() }
 
 // Interrupt escape. A stalled stream swallows Ctrl-C: in raw mode it is a byte
