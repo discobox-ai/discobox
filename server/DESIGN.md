@@ -205,7 +205,13 @@ stdin is a terminal), is a 400 before the upgrade. The provider returns
 `sandbox.Stream`; the handler drains stdout and stderr concurrently into
 serialized frames, forwards stdin EOF and signals (with no terminal, a
 client's Ctrl-C arrives as a Signal frame), and waits for the command's actual
-exit status. A client that leaves closes the stream, which ends the command.
+exit status. Stdin is written on its own goroutine behind a short queue, so a
+write that blocks or fails holds up no Signal frame until that queue is full;
+after a failed write, later input is dropped. A client that leaves closes the
+stream, which ends the command, except while that queue is full: frames are
+not read again until the command takes its stdin, since dropping input would
+cut a large piped stdin short, so a command that neither reads its stdin nor
+prints runs on until it ends.
 
 `get-http-audit` reads one exchange in full from the pool that recorded it; the
 pool is in the path because a record ID is only unique within it.
