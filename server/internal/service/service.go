@@ -114,6 +114,11 @@ type Options struct {
 	// a sandbox is started with. Empty when the server does not listen on iroh,
 	// where that address would reach nothing; sandboxes then get none.
 	ServerPeerID string
+	// PeerRevoked is called once an enrolled peer is revoked, for the iroh
+	// admission gate to end the requests it holds open
+	// (irohd.Admission.Recheck). Nil when the server does not listen on
+	// iroh, where no peer holds anything open.
+	PeerRevoked func()
 	// ConfiguredGateways is the server configuration file's gateways
 	// (ADR 26-10-17-271).
 	ConfiguredGateways gateways.Configured
@@ -223,7 +228,7 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 		SSHKeyService:                  sshkeys.NewService(store),
 		SkillsSourceService:            skillssources.NewService(store),
 		GatewayService:                 gatewayService,
-		PeerService:                    peers.NewService(store),
+		PeerService:                    peers.NewService(store, options.PeerRevoked),
 
 		jobs:            jobsService,
 		providerService: providerService,

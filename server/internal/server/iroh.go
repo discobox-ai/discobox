@@ -63,7 +63,8 @@ func configureIroh(ctx context.Context, keys irohd.KeyStore, keyring *encryption
 	// §4, enrolled iroh IDs). Both layers are consulted per connection, and
 	// again per request by auth.IrohPeerAuthenticator, rather than cached, so
 	// enrolling or revoking takes effect without a
-	// restart — the contract sshd's authorized_keys has.
+	// restart — the contract sshd's authorized_keys has. Revoking also ends
+	// what the peer holds open (auth.HoldIrohPeerRequests).
 	admission := irohd.NewAdmission(dataDir)
 	// Once, here, where somebody who has just upgraded is reading.
 	irohd.LogAuthorizedIDProblems(dataDir)

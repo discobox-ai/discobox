@@ -720,8 +720,16 @@ trying to reach, and is deliberately unreachable from that API. The table is
 the managed layer, served by `/peers` and `discobox admin peer`. Both are
 read per connection, so enrolling takes effect on the next dial without a
 restart. They are read again per request, by `auth.IrohPeerAuthenticator`,
-so revoking also refuses an established connection's next request, though
-it does not tear the connection down.
+so revoking also refuses an established connection's next request. What a
+peer already holds open ends too (ADR 26-12-10-585): `auth.HoldIrohPeerRequests` registers each
+request authenticated as a peer with the gate (`Admission.Hold`), which
+re-checks every peer holding one when a peer is revoked through the API
+(`Admission.Recheck`) and every 15 seconds otherwise (a line removed from
+`authorized_ids`), and cancels a refused peer's requests. An event stream
+ends with its request; so do an attach, tunnel or SSH connection, whose
+handlers close the hijacked connection when their request ends. A re-check
+that cannot answer (an unreadable store) ends nothing. The re-check runs only
+while some peer holds a request open.
 
 The wait exists because the server binds before it initializes: `configureIroh`
 runs once the database is open but before `NewApp` builds the app's store

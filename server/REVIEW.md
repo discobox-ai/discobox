@@ -103,3 +103,11 @@
   Check a change to either's import, re-seal or create path against the
   other. Why: ADRs 26-11-24-664 and 26-12-01-961 decided them alike, and a
   fix to the iroh key's import once landed without the host key's.
+- A handler that hijacks its connection, or serves it on a context detached
+  from its request's (`context.WithoutCancel`), still ends the connection when
+  its request's context ends: `httputil.ReverseProxy` does for an upgrade,
+  `websocket.NetConn(r.Context(), …)` does, and the SSH connect route closes
+  its websocket with `context.AfterFunc`. Why: revoking an enrolled peer ends
+  what it holds open by canceling its requests' contexts
+  (`auth.HoldIrohPeerRequests`), and a hijacked connection that ignores that
+  stays open to a peer that is no longer authorized.

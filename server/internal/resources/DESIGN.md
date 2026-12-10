@@ -22,7 +22,10 @@ lifecycle, the lifecycle intent and the reconciler that converges it.
 | `gateways` | A project's gateways (ADR 26-10-16-470), and the server environment values their headers take, which only a pool asks for | none |
 
 `peers`, `skillssources` and `sshkeys` are plain store-backed CRUD services with no design doc of
-their own.
+their own. `peers` does one thing besides: deleting a peer calls the
+`PeerRevoked` hook `NewApp` wires to the iroh admission gate's `Recheck`, so
+what the revoked peer holds open ends at once (see
+[auth](../auth/DESIGN.md)).
 
 `gateways` is store-backed CRUD too, with two things the others lack. A put or
 delete marks the proxy policy push of every discobox in the project in its own

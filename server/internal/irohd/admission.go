@@ -21,6 +21,23 @@ import (
 // wrong answer, which is the failure this wait exists to prevent.
 const storeWait = 60 * time.Second
 
+// recheckInterval is how often the requests enrolled peers hold open are
+// checked against the enrollments again. Revoking a peer through the API
+// asks for a check at once (Recheck); the interval is what bounds how long a
+// revocation that never passed through the API (a line removed from
+// authorized_ids) or a missed request for one takes to end what the peer
+// holds open.
+const recheckInterval = 15 * time.Second
+
+// recheckTimeout bounds one peer's check, so a database that stopped
+// answering delays the next round rather than ending it.
+const recheckTimeout = 10 * time.Second
+
+// errNotAuthorized marks a refusal that is an answer — the peer is in neither
+// layer — as opposed to one the gate gave because it could not tell. Only an
+// answer ends what a peer holds open.
+var errNotAuthorized = errors.New("not authorized")
+
 // PeerStore is the managed half of the allowlist: the peers ADR 0095 (enrolled iroh IDs) made a
 // resource. It is an interface rather than *store.Store because admission
 // needs exactly one question answered, and naming that question is what keeps
@@ -46,12 +63,32 @@ type Admission struct {
 	mu    sync.Mutex
 	store PeerStore
 	ready chan struct{}
+
+	// held is every request an admitted peer holds open (Hold), and
+	// enforcing whether the goroutine re-checking them runs. It runs only
+	// while something is held, so a server whose peers hold nothing open,
+	// or one with no peers, checks nothing.
+	held      map[*heldRequest]struct{}
+	enforcing bool
+	recheck   chan struct{}
+}
+
+// heldRequest is one request a peer holds open, ended by canceling its
+// context.
+type heldRequest struct {
+	peer endpoint.IrohID
+	end  context.CancelCauseFunc
 }
 
 // NewAdmission builds the gate for a server whose data directory is dataDir.
 // It is usable at once, admitting whatever is in authorized_ids.
 func NewAdmission(dataDir string) *Admission {
-	return &Admission{dataDir: dataDir, ready: make(chan struct{})}
+	return &Admission{
+		dataDir: dataDir,
+		ready:   make(chan struct{}),
+		held:    make(map[*heldRequest]struct{}),
+		recheck: make(chan struct{}, 1),
+	}
 }
 
 // SetStore installs the managed layer, releasing any admission check waiting
@@ -76,6 +113,14 @@ func (a *Admission) SetStore(store PeerStore) {
 // same principal, so the order arbitrates nothing — it is kept so that it
 // already means the right thing if the grants ever diverge.
 func (a *Admission) Authorize(ctx context.Context, id endpoint.IrohID) error {
+	return a.check(ctx, id, a.awaitStore)
+}
+
+// check is Authorize with the way it reaches the managed layer passed in:
+// a connection or request waits for it (awaitStore), a re-check of what is
+// already open does not (installedStore). A refusal that is an answer wraps
+// errNotAuthorized.
+func (a *Admission) check(ctx context.Context, id endpoint.IrohID, storeFor func(context.Context) (PeerStore, error)) error {
 	authorized, err := LoadAuthorizedIDs(a.dataDir)
 	if err != nil {
 		// Fail closed. An unreadable allowlist is not a reason to admit
@@ -87,7 +132,7 @@ func (a *Admission) Authorize(ctx context.Context, id endpoint.IrohID) error {
 		return nil
 	}
 
-	store, err := a.awaitStore(ctx)
+	store, err := storeFor(ctx)
 	if err != nil {
 		return err
 	}
@@ -98,9 +143,117 @@ func (a *Admission) Authorize(ctx context.Context, id endpoint.IrohID) error {
 	}
 	if !enrolled {
 		log.Printf("iroh: refused peer %s: not enrolled", id.Short())
-		return fmt.Errorf("peer %s is not authorized on this server", id)
+		return fmt.Errorf("peer %s is %w on this server", id, errNotAuthorized)
 	}
 	return nil
+}
+
+// Hold registers a request peer holds open, once it has been authorized, and
+// returns the context to serve it with: one that ends, with the refusal as
+// its cause, once a re-check finds peer no longer authorized. The request
+// calls release when it ends.
+//
+// This is what makes revoking a peer end what it already has open, and not
+// only refuse its next request (ADR 26-12-10-585): an event stream, or an attach or tunnel the
+// server proxies, ends with its request's context. A connection itself is
+// not closed: a hijacked one whose handler does not end with the context
+// outlives it.
+func (a *Admission) Hold(ctx context.Context, peer endpoint.IrohID) (_ context.Context, release func()) {
+	ctx, end := context.WithCancelCause(ctx)
+	request := &heldRequest{peer: peer, end: end}
+	a.mu.Lock()
+	a.held[request] = struct{}{}
+	if !a.enforcing {
+		a.enforcing = true
+		go a.enforce()
+	}
+	a.mu.Unlock()
+	return ctx, func() {
+		a.mu.Lock()
+		delete(a.held, request)
+		a.mu.Unlock()
+		end(context.Canceled)
+	}
+}
+
+// Recheck asks for every peer holding a request open to be checked again
+// now, rather than at the next interval. It does not wait for the check. A
+// caller that has just revoked a peer calls it.
+func (a *Admission) Recheck() {
+	select {
+	case a.recheck <- struct{}{}:
+	default:
+		// A check is already asked for; it reads the enrollments after
+		// this caller changed them.
+	}
+}
+
+// enforce re-checks the peers holding requests open, on Recheck and every
+// recheckInterval, and ends what each peer that is no longer authorized
+// holds. It returns once nothing is held; the next Hold starts it again.
+func (a *Admission) enforce() {
+	ticker := time.NewTicker(recheckInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+		case <-a.recheck:
+		}
+		a.mu.Lock()
+		if len(a.held) == 0 {
+			a.enforcing = false
+			a.mu.Unlock()
+			return
+		}
+		peers := make(map[endpoint.IrohID]struct{})
+		for request := range a.held {
+			peers[request.peer] = struct{}{}
+		}
+		a.mu.Unlock()
+		for peer := range peers {
+			a.recheckPeer(peer)
+		}
+	}
+}
+
+// recheckPeer checks one peer again, and ends every request it holds open
+// if the answer is that it is not authorized. A check that cannot answer —
+// an unreadable allowlist, a database that does not reply, a store not yet
+// installed — ends nothing: the peer's next request is refused all the same,
+// and tearing down every open stream over a blip is not what revocation
+// asked for.
+func (a *Admission) recheckPeer(peer endpoint.IrohID) {
+	ctx, cancel := context.WithTimeout(context.Background(), recheckTimeout)
+	defer cancel()
+	err := a.check(ctx, peer, a.installedStore)
+	if err == nil || !errors.Is(err, errNotAuthorized) {
+		return
+	}
+	a.mu.Lock()
+	var ended int
+	for request := range a.held {
+		if request.peer == peer {
+			delete(a.held, request)
+			request.end(err)
+			ended++
+		}
+	}
+	a.mu.Unlock()
+	if ended > 0 {
+		log.Printf("iroh: peer %s is no longer authorized; ended %d requests it held open", peer.Short(), ended)
+	}
+}
+
+// installedStore returns the managed layer without waiting for it: a check
+// of what is already open has nothing to wait for, and cannot tell before the
+// store arrives.
+func (a *Admission) installedStore(context.Context) (PeerStore, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.store == nil {
+		return nil, errors.New("this server has not finished starting")
+	}
+	return a.store, nil
 }
 
 // awaitStore returns the managed layer, waiting for startup to install it.
