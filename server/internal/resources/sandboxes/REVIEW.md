@@ -318,6 +318,13 @@
   check once compared only grants and generations, and a changed secret
   environment or metadata could have been overwritten with nothing marking
   the delivery again (#2330's review).
+- **A create's after-check runs when its create fails too.** Keep
+  `markSentinelsIfStale` above `ensureSandboxCreated`'s error return. A
+  replacing create can stage its older bindings over a push and then fail
+  while the old box keeps running. A failed create settles without a retry,
+  and the box's state doesn't change, so `cameUp` doesn't fire either. A
+  check skipped on the error leaves an unbound credential swapping at the
+  proxy (#2330's second review).
 
 ## The account a create defaults
 

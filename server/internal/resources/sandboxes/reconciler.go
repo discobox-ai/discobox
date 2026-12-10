@@ -644,15 +644,17 @@ func (r *SandboxReconciler) ensureSandboxCreated(ctx context.Context, sb *model.
 		}
 	}
 	runtimeSandbox, state, err := provider.Create(ctx, ref, secretState, createOpts)
-	if err != nil && !errors.Is(err, ErrAlreadyExists) {
-		return secretState, err
-	}
 	// The create carried the bindings as they were when it started. A change
 	// since may have been delivered before it landed and overwritten by it;
-	// the check marks the delivery again. A check that cannot be made is
-	// logged rather than failing a sandbox whose container is in place.
+	// the check marks the delivery again. It runs whether or not the create
+	// succeeded: one that fails late, a replacing create whose old box keeps
+	// running, has already staged its bindings over the push. A check that
+	// cannot be made is logged rather than failing the sandbox for it.
 	if markErr := markSentinelsIfStale(ctx, r.store, r.engine, sb, sentinelSend{Sentinels: createOpts.Sentinels, SecretEnv: createOpts.SecretEnv, RawSecrets: createOpts.RawSecrets, Grants: createOpts.SentinelGrants, Generations: createOpts.SentinelGenerations, Metadata: createOpts.SecretMetadata}); markErr != nil {
 		slog.WarnContext(ctx, "check delivered sentinel grants", "sandboxId", sb.ID, "error", markErr)
+	}
+	if err != nil && !errors.Is(err, ErrAlreadyExists) {
+		return secretState, err
 	}
 	if len(state) > 0 || secretState != nil {
 		sb.SecretState = state
