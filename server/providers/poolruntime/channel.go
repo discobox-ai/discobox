@@ -123,7 +123,12 @@ func (c *controlPlaneChannels) watch(projectID, providerID string) {
 	c.loops.Go(func() {
 		poll := c.members.TTL() / 3
 		for {
-			pools, err := c.manager.ListPoolsForProviderInstance(c.ctx, projectID, providerID)
+			// Each statement is bounded by a poll, here and in each pool's
+			// loop: one on a connection that died without a word would hang
+			// until TCP gives up, and no channel would fail over meanwhile.
+			list, cancel := context.WithTimeout(c.ctx, poll)
+			pools, err := c.manager.ListPoolsForProviderInstance(list, projectID, providerID)
+			cancel()
 			if err != nil && c.ctx.Err() == nil {
 				slog.WarnContext(c.ctx, "list the provider's pools to hold their control-plane channels", "provider_id", providerID, "error", err)
 			}
@@ -164,7 +169,9 @@ func (c *controlPlaneChannels) lease(ctx context.Context, projectID, poolID stri
 			c.forget(ctx, poolID)
 			return
 		}
-		lease, held, err := c.members.TryAcquire(ctx, channelLeasePrefix+poolID)
+		try, cancel := context.WithTimeout(ctx, poll)
+		lease, held, err := c.members.TryAcquire(try, channelLeasePrefix+poolID)
+		cancel()
 		switch {
 		case held:
 			gone := c.holdLease(ctx, lease, projectID, poolID)
@@ -207,6 +214,8 @@ func (c *controlPlaneChannels) holdLease(ctx context.Context, lease *cluster.Lea
 // sandboxes left to need its channel. Only the server whose reconcile
 // removes it is told.
 func (c *controlPlaneChannels) gone(ctx context.Context, projectID, poolID string) bool {
+	ctx, cancel := context.WithTimeout(ctx, c.members.TTL()/3)
+	defer cancel()
 	pool, err := c.manager.GetPool(ctx, projectID, poolID)
 	if errors.Is(err, apperrors.ErrNotFound) {
 		return true
