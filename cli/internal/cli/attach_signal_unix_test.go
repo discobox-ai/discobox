@@ -160,3 +160,37 @@ func TestRawAttachEndsWhenStdinCloses(t *testing.T) {
 	default:
 	}
 }
+
+// A hangup is the attach's own terminal going away, not a signal for the
+// program in the discobox: the raw attach detaches, as Ctrl-A d does, and
+// sends the discobox nothing, so the program in front keeps running for the
+// next attach.
+func TestRawAttachDetachesOnSIGHUPWithoutForwardingIt(t *testing.T) {
+	// The test's own subscription keeps a SIGHUP that lands before the attach
+	// subscribes from killing the test binary.
+	guard := make(chan os.Signal, 4)
+	signal.Notify(guard, syscall.SIGHUP)
+	defer signal.Stop(guard)
+
+	a := startRawAttach(t, io.Discard, nil, "")
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	deadline := time.After(3 * time.Second)
+	_ = syscall.Kill(os.Getpid(), syscall.SIGHUP)
+	for {
+		select {
+		case name := <-a.forwarded:
+			t.Fatalf("forwarded %s to the discobox's terminal on SIGHUP; a hangup should detach", name)
+		case err := <-a.done:
+			if err != nil {
+				t.Fatalf("attach = %v on SIGHUP, want a detach", err)
+			}
+			return
+		case <-tick.C:
+			// The session subscribes to signals once it is running.
+			_ = syscall.Kill(os.Getpid(), syscall.SIGHUP)
+		case <-deadline:
+			t.Fatal("attach still running 3s after SIGHUP; a hangup should detach")
+		}
+	}
+}

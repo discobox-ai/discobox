@@ -1788,7 +1788,8 @@ terminal that honors it runs the command again when it restarts.
   (`programResume.settle`), since a terminal that cannot see its owner exit
   would resume a terminal that is gone. Input ending, SIGTERM, SIGHUP and a
   killed window do not, nor a program exiting after the attach forwarded it
-  a SIGHUP or SIGTERM with nothing typed since (the session says so:
+  a SIGHUP or SIGTERM with nothing typed since, nor a terminal attach that
+  detached on a SIGHUP (`DetachOnHangup`; the session says so for both:
   `Session.HungUp`): that is the terminal closing, and the record is what it
   resumes. Input after the hangup means the terminal is still there (the
   signal ended only the program in front), so a later exit clears. The
@@ -2952,6 +2953,17 @@ PTY's foreground process group as a local terminal would
 harness, not the attach: the terminal carries on as the shell, as a local one
 does, and the attach with it until it detaches or its stdin ends. A script that
 must not outlive its timeout closes stdin or passes `timeout -k`.
+
+SIGHUP is the exception for a session that outlives its attach: a terminal
+attach (`attachSandboxTerminal`: `attach --raw`, `run --raw`, `admin terminal
+attach`, `admin terminal create --attach`) and the pool console's shell set
+`client.Options.DetachOnHangup`, so a hangup ends the attach as a detach and
+sends the remote nothing. The hangup is the attach's own terminal closing or
+restarting, not a signal for the program it was showing, so the next attach
+finds that program still running. `discobox exec` keeps forwarding it, as ssh
+does: its remote process is the session and ends with it. A one-off pool
+console command keeps the default too, though the server's console pump
+delivers no Signal frame to the pool host, so no signal reaches it either way.
 
 The attach commands (`attach`, `admin terminal attach`, `admin terminal create
 --attach`) also detach when stdin ends (`execAttachOptions.detachAtInputEnd`), so

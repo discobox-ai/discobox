@@ -426,6 +426,9 @@ func (a *App) attachSandboxTerminal(ctx context.Context, projectID, sandboxID, t
 		RawMode:     true,
 		Terminal:    true,
 		SignalReady: true,
+		// The terminal outlives the attach: losing the terminal this runs in
+		// detaches, and the program in front is there for the next attach.
+		DetachOnHangup: true,
 		CopyInput: func(ctx context.Context, s *client.Session) error {
 			return copyTerminalInput(ctx, s, chord, opts.detachAtInputEnd)
 		},

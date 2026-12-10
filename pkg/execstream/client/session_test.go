@@ -110,8 +110,14 @@ func (c *fakeConsole) IsSuspendSignal(sig os.Signal) bool {
 	return testSuspendSignal != nil && sig == testSuspendSignal
 }
 
+func (c *fakeConsole) IsHangupSignal(sig os.Signal) bool {
+	return testHangupSignal != nil && sig == testHangupSignal
+}
+
 func (c *fakeConsole) SignalName(sig os.Signal) (string, bool) {
 	switch {
+	case testHangupSignal != nil && sig == testHangupSignal:
+		return "HUP", true
 	case sig == os.Interrupt:
 		return "INT", true
 	case sig == syscall.SIGTERM:

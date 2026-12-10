@@ -595,6 +595,13 @@ enforces the ones a tree walk can see. These are the ones it cannot:
   option (`execAttachOptions.detachAtInputEnd`), and check `run`'s piped prompt
   before changing it for everyone — making EOF a detach for all of them once
   ended `echo prompt | discobox run . -` before the harness answered.
+- **SIGHUP is not SIGINT or SIGTERM to an attach that outlives it.** A
+  terminal attach and the pool console's shell detach on a hangup
+  (`client.Options.DetachOnHangup`), while INT and TERM are forwarded to the
+  program in front. Do not fold the three back into one policy: it has moved
+  twice already — all three ended the attach locally (0c5e9cc77, #1217), then
+  all three were forwarded (50185c597), which ended the box's program
+  whenever the caller's own terminal closed (#2352).
 
 ## Observing a terminal
 

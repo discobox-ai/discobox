@@ -20,6 +20,10 @@ func (c *OSConsole) StopSignals(ch chan<- os.Signal) { signal.Stop(ch) }
 // suspends and Suspend is never reached.
 func (c *OSConsole) IsSuspendSignal(os.Signal) bool { return false }
 
+// IsHangupSignal is always false: Windows delivers no hangup to forward or act
+// on; a closed console window ends the process outright.
+func (c *OSConsole) IsHangupSignal(os.Signal) bool { return false }
+
 func (c *OSConsole) SignalName(sig os.Signal) (string, bool) {
 	if sig == os.Interrupt {
 		return "INT", true

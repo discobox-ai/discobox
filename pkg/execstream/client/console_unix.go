@@ -28,6 +28,10 @@ func (c *OSConsole) StopSignals(ch chan<- os.Signal) { signal.Stop(ch) }
 // local command behaves.
 func (c *OSConsole) IsSuspendSignal(sig os.Signal) bool { return sig == syscall.SIGTSTP }
 
+// IsHangupSignal reports whether sig is SIGHUP: the terminal this process runs
+// in closed, or the process that owned it went away.
+func (c *OSConsole) IsHangupSignal(sig os.Signal) bool { return sig == syscall.SIGHUP }
+
 func (c *OSConsole) SignalName(sig os.Signal) (string, bool) {
 	switch sig {
 	case os.Interrupt:
