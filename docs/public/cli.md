@@ -2475,9 +2475,10 @@ logs" instead.
 One console container is kept per pool host and reattached, so a capture or a
 trace started in it survives a detach. In a terminal that resumes programs (OSC
 7577), the shell's console tells it the command that reattaches it, so
-restarting that terminal brings the console back; detaching takes it back. A
-one-off command tells it nothing, since running it again would be another run.
-The shell exits when you type exit, and the next console starts a fresh one.
+restarting that terminal brings the console back; detaching, or the shell
+exiting, takes it back. A one-off command tells it nothing, since running it
+again would be another run. The shell exits when you type exit, and the next
+console starts a fresh one.
 
 The command follows POOL; an optional -- separates them explicitly.
 Use a leading -- to omit POOL and use the default pool.
@@ -4185,7 +4186,7 @@ In a terminal that resumes programs (OSC 7577), the attach tells it the
 command that attaches this same terminal again, by the discobox's and the
 terminal's full IDs asked of the same primary server, and never a credential
 (an attach given --token tells it nothing), so restarting that terminal brings
-the attach back. Detaching takes it back.
+the attach back. Detaching, or the terminal's program exiting, takes it back.
 ~~~~
 
 ```text
@@ -4660,12 +4661,13 @@ draw a window on, attach is raw whether or not the flag was given.
 In a terminal that resumes programs (OSC 7577), attach tells it the command
 that brings this attach back: the same discobox by its full ID, asked of the
 same primary server by its address and project, window or --raw as now.
-Restarting that terminal then reattaches. Detaching or leaving the window
-takes it back. The command never carries a credential: a resumed attach
-authenticates from its environment as any command does, so an attach given
---token tells the terminal nothing. A program in the discobox cannot report
-for this terminal through a raw attach: the terminal signs what it takes with
-a token the discobox never sees.
+Restarting that terminal then reattaches. Detaching, leaving the window, or
+the terminal's program exiting under --raw takes it back. The command never
+carries a credential: a resumed attach authenticates from its environment as
+any command does, so an attach given --token tells the terminal nothing. A
+program in the discobox cannot report for this terminal through a raw
+attach: the terminal signs what it takes with a token the discobox never
+sees.
 ~~~~
 
 ```text

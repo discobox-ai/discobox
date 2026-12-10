@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
+	"fmt"
 	"os"
 	"regexp"
 	"slices"
@@ -11,9 +13,11 @@ import (
 	"testing"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/spf13/cobra"
 
 	"github.com/discobox-ai/discobox/cli/internal/keys"
+	"github.com/discobox-ai/discobox/pkg/execstream/client"
 	"github.com/discobox-ai/discobox/pkg/programresume"
 )
 
@@ -23,6 +27,7 @@ const testResumeToken = "0123456789abcdef0123456789abcdef" //nolint:gosec // a t
 // checked against the token, its argv decoded.
 type resumeReport struct {
 	argv  []string
+	cwd   string
 	clear bool
 }
 
@@ -61,6 +66,12 @@ func resumeReports(t *testing.T, out []byte, token string) []resumeReport {
 					}
 					report.argv = append(report.argv, string(arg))
 				}
+			case "cwd":
+				cwd, err := base64.StdEncoding.DecodeString(value)
+				if err != nil {
+					t.Fatalf("cwd %q: %v", value, err)
+				}
+				report.cwd = string(cwd)
 			}
 		}
 		reports = append(reports, report)
@@ -111,15 +122,24 @@ func TestResumeArgvNamesEverythingAndNoCredential(t *testing.T) {
 			t.Fatalf("server %s: resume %q carries the API token", server, argv)
 		}
 	}
+	// The default project is named too: the resume's environment may name
+	// another in DISCOBOX_PROJECT.
+	a := &App{serverURL: "https://discobox.example.com"}
+	want := []string{resumeProgram(), "--server", "https://discobox.example.com", "--project", defaultProjectAlias, "attach", "sbx_9qk5n25t2hh2rv00"}
+	if argv := a.resumeArgv(cmd, defaultProjectAlias, "attach", "sbx_9qk5n25t2hh2rv00"); !slices.Equal(argv, want) {
+		t.Fatalf("the default project: resumeArgv = %q, want %q", argv, want)
+	}
 	// A box on a registered server is asked of every server by its full ID,
 	// from the primary with the primary's project: --server <registered>
 	// would make that server the resume's primary, and send it the
 	// environment's DISCOBOX_TOKEN.
-	primary := &App{serverURL: "https://primary.example.com", projectID: "prj_home", token: secret}
-	registered := primary.forServer("https://other.example.com")
-	want := []string{resumeProgram(), "--server", "https://primary.example.com", "--project", "prj_home", "attach", "sbx_9qk5n25t2hh2rv00"}
-	if argv := registered.resumeArgv(cmd, "prj_9", "attach", "sbx_9qk5n25t2hh2rv00"); !slices.Equal(argv, want) {
-		t.Fatalf("a box on a registered server: resumeArgv = %q, want %q", argv, want)
+	for _, project := range []string{"prj_home", defaultProjectAlias} {
+		primary := &App{serverURL: "https://primary.example.com", projectID: project, token: secret}
+		registered := primary.forServer("https://other.example.com")
+		want := []string{resumeProgram(), "--server", "https://primary.example.com", "--project", project, "attach", "sbx_9qk5n25t2hh2rv00"}
+		if argv := registered.resumeArgv(cmd, "prj_9", "attach", "sbx_9qk5n25t2hh2rv00"); !slices.Equal(argv, want) {
+			t.Fatalf("a box on a registered server: resumeArgv = %q, want %q", argv, want)
+		}
 	}
 	for _, server := range []string{
 		"https://me:" + secret + "@discobox.example.com",
@@ -190,11 +210,11 @@ func TestConsoleResumeArgv(t *testing.T) {
 	}
 }
 
-// A report is signed with the token, never carries it, and a clear follows
-// only a report.
+// A report is signed with the token, never carries it, says the directory to
+// resume in, and a clear follows only a report.
 func TestProgramResumeReportsAndClears(t *testing.T) {
 	var out bytes.Buffer
-	r := &programResume{out: &out, token: testResumeToken, now: time.Now}
+	r := &programResume{out: &out, token: testResumeToken, cwd: "/home/me/src/app", now: time.Now}
 	r.clear()
 	if out.Len() != 0 {
 		t.Fatalf("a clear with nothing reported wrote %q", out.String())
@@ -206,8 +226,71 @@ func TestProgramResumeReportsAndClears(t *testing.T) {
 		t.Fatal("a report carries the token")
 	}
 	reports := resumeReports(t, out.Bytes(), testResumeToken)
-	if len(reports) != 2 || !slices.Equal(reports[0].argv, argv) || !reports[1].clear {
-		t.Fatalf("reports %+v, want the command then a clear", reports)
+	if len(reports) != 2 || !slices.Equal(reports[0].argv, argv) || reports[0].cwd != "/home/me/src/app" || !reports[1].clear {
+		t.Fatalf("reports %+v, want the command in its directory, then a clear", reports)
+	}
+}
+
+// settled reports whether settle, or settleWindow, cleared a session's
+// record.
+func settled(t *testing.T, settle func(*programResume)) bool {
+	t.Helper()
+	var out bytes.Buffer
+	r := &programResume{out: &out, token: testResumeToken, now: time.Now}
+	r.report([]string{"discobox", "attach", "sbx_9qk5n25t2hh2rv00"})
+	settle(r)
+	reports := resumeReports(t, out.Bytes(), testResumeToken)
+	return len(reports) == 2 && reports[1].clear
+}
+
+// A terminal session's record is cleared once the session is over: the
+// person detached, or its program exited by itself. A program a forwarded
+// SIGHUP or SIGTERM ended, an interrupt, the end of input and a broken stream
+// leave it for the terminal to resume.
+func TestProgramResumeSettle(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		err    error
+		hungUp bool
+		clears bool
+	}{
+		{name: "the detach chord", err: errTerminalDetached, clears: true},
+		{name: "the detach chord after a signal", err: errTerminalDetached, hungUp: true, clears: true},
+		{name: "the program exited", err: nil, clears: true},
+		{name: "the program exited with a status", err: client.ExitError{Code: 3}, clears: true},
+		{name: "a forwarded signal ended the program", err: client.ExitError{Code: 129}, hungUp: true},
+		{name: "a forwarded signal, then the stream ended", err: nil, hungUp: true},
+		{name: "interrupted", err: fmt.Errorf("%w: %w", client.ErrInterrupted, client.ExitError{Code: 130})},
+		{name: "input ended", err: errInputEnded},
+		{name: "the stream broke", err: errors.New("websocket: closed")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := settled(t, func(r *programResume) { r.settle(tt.err, tt.hungUp) }); got != tt.clears {
+				t.Fatalf("cleared = %v, want %v", got, tt.clears)
+			}
+		})
+	}
+}
+
+// The window's record is cleared when the person closes it, and kept when a
+// SIGTERM (which the window turns into a quit), a kill or an interrupt ends it.
+func TestProgramResumeSettleWindow(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		err        error
+		terminated bool
+		clears     bool
+	}{
+		{name: "the person quit", err: nil, clears: true},
+		{name: "SIGTERM", err: nil, terminated: true},
+		{name: "killed", err: tea.ErrProgramKilled},
+		{name: "interrupted", err: tea.ErrInterrupted},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := settled(t, func(r *programResume) { r.settleWindow(tt.err, tt.terminated) }); got != tt.clears {
+				t.Fatalf("cleared = %v, want %v", got, tt.clears)
+			}
+		})
 	}
 }
 

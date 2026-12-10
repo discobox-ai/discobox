@@ -156,7 +156,7 @@ In a terminal that resumes programs (OSC 7577), the attach tells it the
 command that attaches this same terminal again, by the discobox's and the
 terminal's full IDs asked of the same primary server, and never a credential
 (an attach given --token tells it nothing), so restarting that terminal brings
-the attach back. Detaching takes it back.`,
+the attach back. Detaching, or the terminal's program exiting, takes it back.`,
 		Args:              cobra.ExactArgs(2),
 		ValidArgsFunction: a.completeTerminals,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -449,11 +449,9 @@ func (a *App) attachSandboxTerminal(ctx context.Context, projectID, sandboxID, t
 	resume := a.programResume(stdout)
 	resume.report(opts.resume)
 	err = session.Run(ctx)
+	resume.settle(err, session.HungUp())
 	switch {
-	case errors.Is(err, errTerminalDetached):
-		resume.clear()
-		return nil
-	case errors.Is(err, errInputEnded):
+	case errors.Is(err, errTerminalDetached), errors.Is(err, errInputEnded):
 		return nil
 	case errors.Is(err, client.ErrInterrupted):
 		return interruptedExit()

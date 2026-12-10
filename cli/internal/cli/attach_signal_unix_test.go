@@ -26,6 +26,9 @@ type rawAttach struct {
 	stdin     *os.File
 	done      chan error
 	forwarded chan string
+	// stream is the discobox's side of the terminal, for a test to end its
+	// program.
+	stream *host.Stream
 }
 
 func startRawAttach(t *testing.T, stdout io.Writer, resume []string, token string) *rawAttach {
@@ -36,7 +39,7 @@ func startRawAttach(t *testing.T, stdout io.Writer, resume []string, token strin
 	hostDone := make(chan struct{})
 	t.Cleanup(func() { close(hostDone) })
 	a := &rawAttach{done: make(chan error, 1), forwarded: make(chan string, 4)}
-	stream := host.New(host.Options{
+	a.stream = host.New(host.Options{
 		Done: hostDone,
 		OnFrame: func(next frame.Frame) error {
 			if next.Type == frame.Signal {
@@ -58,8 +61,8 @@ func startRawAttach(t *testing.T, stdout io.Writer, resume []string, token strin
 			}
 			conn := websocket.NetConn(context.Background(), socket, websocket.MessageBinary)
 			defer conn.Close()
-			stream.Broadcast(frame.Stdout, []byte("screen"))
-			_ = stream.Attach(context.Background(), &directAttachFrames{conn: conn}, host.AttachOptions{})
+			a.stream.Broadcast(frame.Stdout, []byte("screen"))
+			_ = a.stream.Attach(context.Background(), &directAttachFrames{conn: conn}, host.AttachOptions{})
 		case r.Method == http.MethodPost && r.URL.Path == execPath+"/start":
 			_, _ = io.WriteString(w, `{"id":"ex_primaryterminal000","primary":true,"status":"running","command":["codex"],"workdir":"/workspace","tty":true,"createdAt":"2026-01-01T00:00:00Z"}`)
 			started <- struct{}{}
