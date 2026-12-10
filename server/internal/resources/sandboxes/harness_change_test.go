@@ -3,11 +3,15 @@ package sandboxes
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	api "github.com/discobox-ai/discobox/api/gen"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/internal/services"
@@ -108,6 +112,40 @@ func TestHarnessChangeAppliesSameBundleDifferentConfigAndFencesReplacement(t *te
 	}
 	if updated.BundleDigest != codexBundleV2 || !updated.Converged() {
 		t.Fatalf("replacement did not converge: %+v", updated)
+	}
+}
+
+// A harness change whose fence finds the pool's agent away stays pending, and
+// the engine retries it once the pool is back, so the request answers that,
+// naming the pool, rather than a 500.
+func TestHarnessChangeWhosePoolIsNotReachableAnswersThatItGoesOn(t *testing.T) {
+	svc, st := newUpgradeEngineFixture(t)
+	old := &model.HarnessConfig{ProjectID: "project-1", Slug: "old", Name: "Old", Bundle: codexBundle, BundleDigest: codexBundleV2}
+	if err := st.CreateHarnessConfig(context.Background(), old); err != nil {
+		t.Fatal(err)
+	}
+	target := bundledConfig(t, st, codexBundle, codexBundleV2)
+	sb := eligibleSandbox(t, st, old.ID, codexBundle, codexBundleV2)
+	provider := &recordingProvider{updateErr: fmt.Errorf("%w: read: connection reset by peer", sandbox.ErrPoolNotReachable)}
+	manager := sandbox.NewProviderManager(svc.store)
+	manager.RegisterProvider("docker", provider)
+	manager.SetDefault("docker")
+	svc.sandboxProviders = manager
+
+	_, err := svc.UpdateSandbox(context.Background(), sb.ProjectID, sb.ID, services.UpdateSandboxBody{Config: api.NewOptSandboxUpdateConfig(api.SandboxUpdateConfig{Harness: api.NewOptString(target.Slug)})})
+	var status apperrors.StatusError
+	if !errors.As(err, &status) || status.Status != http.StatusConflict {
+		t.Fatalf("harness change with an unreachable pool = %v, want a 409", err)
+	}
+	if !strings.Contains(err.Error(), sb.PoolID) || !strings.Contains(err.Error(), "goes on") {
+		t.Fatalf("harness change refusal %q does not name pool %s and say it goes on", err, sb.PoolID)
+	}
+	got, err := svc.store.GetSandbox(context.Background(), sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.PendingHarnessChange == nil || got.HarnessChangeError != "" {
+		t.Fatalf("an unreachable pool settled the change: pending %+v, error %q", got.PendingHarnessChange, got.HarnessChangeError)
 	}
 }
 
