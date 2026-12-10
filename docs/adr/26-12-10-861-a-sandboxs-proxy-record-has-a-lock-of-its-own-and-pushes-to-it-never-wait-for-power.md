@@ -90,13 +90,18 @@ change would then be lost for good.
    After a push that changed what the document reads (sentinels or the
    secret environment), the push tries the power lock. If it gets it, it
    delivers the document now, or records it for a sandbox that is not
-   running, as before. If something else holds the lock, the push returns
-   at once. The holder's work ends in its own delivery (a create or start)
-   or in no sandbox (a delete or archive). That delivery decides the
-   document again and picks up the new records. If the holder delivered
-   before the push landed, the status poll's convergence decides again
-   within one poll (15 seconds) of the lock being free. The new document
-   differs from the one the sandbox applied, so convergence delivers it.
+   running, as before. If anything else holds the lock, the push returns at
+   once, without a bounded wait. The holder can be a power operation, the
+   status poll's own convergence, a reaper, or another push's delivery. A
+   create or start ends in its own delivery, and a delete or archive in no
+   sandbox. Any delivery decides the document again and picks up the new
+   records. If the holder delivered before the push landed, or delivers
+   nothing, the status poll's convergence decides again within one poll (15
+   seconds) of the lock being free. The new document differs from the one
+   the sandbox applied, so convergence delivers it. A short wait for the
+   lock would save at most one poll in the cases where a quick holder (the
+   poll itself, a reaper) has it, and still return without delivering when a
+   power operation has it, so it is not taken.
 
 5. **A send checks its whole delivery after it lands.** A push now lands
    while a replacing create holds the power lock: on a Docker pool before the
@@ -112,7 +117,7 @@ change would then be lost for good.
    whichever part changed.
 
 The proxy sees a change as soon as the push writes it. The sandbox's own
-document follows once the power operation lets go.
+document follows within one poll of the power lock being free.
 
 ## Alternatives rejected
 
@@ -153,9 +158,10 @@ document follows once the power operation lets go.
 - A sentinel, policy or secret-environment push reaches the proxy while a
   start, archive or any other power operation holds the sandbox's power lock.
   It waits only for another push or removal of the same sandbox's record.
-- While a power operation holds the lock, the sandbox's own copy of the
-  secret environment and raw sentinels lags the proxy by up to one poll after
-  the lock is let go. The proxy swaps by sentinel, so a value bound behind an
+- While anything holds the sandbox's power lock when a push lands (a power
+  operation, or the poll's own convergence, a reaper or another push's
+  delivery), the sandbox's own copy of the secret environment and raw
+  sentinels lags the proxy by up to one poll after the lock is let go. The proxy swaps by sentinel, so a value bound behind an
   existing sentinel is live at once. A variable newly added to the
   environment appears in the sandbox once the document is delivered.
 - `forgetLocks` and the lock-file reaper also remove a sandbox's
@@ -170,6 +176,20 @@ document follows once the power operation lets go.
   of its own. A cut push now waits on the proxy-record lock rather than the
   power lock, so `server/providers/REVIEW.md`'s rule about a cut call that
   stays queued still applies.
+- A pool agent rolled back across this decision and then forward again
+  can leave a stale `secret-env.json`. Such a rollback is done only by hand
+  or by a repair, which makes the machine anew (`pool-agent/DESIGN.md`, "No
+  downgrade across slots without a repair"). An older agent's pushes in that
+  window write the document's record, not `secret-env.json`. Once rolled
+  forward, deciding reads the file as it was before the rollback, so a
+  running box's own document can return to the secret environment pushed
+  before it. The proxy is unaffected, since every agent writes the secrets
+  file. The box is whole again at its next start, or at the next push of its
+  bindings: the control plane sends the whole sentinel set, environment
+  included, each time a box comes up (`cameUp`). Stamping the file to tell
+  it from a newer document was rejected: the stamp has to be the document's
+  revision, read and written apart from the power lock, which brings back
+  the cross-agent race §3 removes.
 - During the one handover from an agent without the proxy-record lock to one
   with it, the old agent's removals take only the power lock and the new
   agent's pushes only the proxy-record lock. A push that lands after such a

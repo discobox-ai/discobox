@@ -433,7 +433,9 @@ Docker then shows.
   its own that deciding reads (`secretEnvOf`, `secretMetadataOf`,
   `rawSecretsOf`). The push then decides and delivers only if it can take the
   power lock at once (`redeliverRuntimeConfig`); otherwise the holder's boot
-  or convergence decides again. Written into the document's record without the
+  or convergence decides again. The holder can be anything that takes the
+  lock, the poll's own convergence included, so the box's document can lag a
+  push by up to one poll with no power operation running. Written into the document's record without the
   power lock, a change is lost to another agent of a handover deciding from
   the record it read before.
 - **A push can land before a replacing create's staging, which writes over
