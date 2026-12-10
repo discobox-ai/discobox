@@ -677,6 +677,14 @@ rule set per restart.
   and records it lost, or refuses a start, on one `ErrGuestNotRunning` must
   wait the same way. Why: recording it on first sight left healed guests
   refused until a manual repair (#2276), the same mistake as #1240's bus.
+  An apply whose systemd ended or re-executed under it (#2287) is the same
+  gap seen later: `place` tells it by apply failing on its own `systemctl`
+  step, with systemctl's canceled job or dropped bus above that last line
+  (`applyInitCutShort`), never by those words in an apply that failed on
+  anything else, whose stderr carries features' output, and never by PID 1's
+  PID or start time, which a re-exec keeps. systemctl can print a line after
+  the cause (a re-exec's `Failed to wait for response`), so read all it
+  printed, not only the line above apply's.
 
 ## A provider's pause is not a sleep
 
