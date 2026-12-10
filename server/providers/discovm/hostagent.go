@@ -38,6 +38,10 @@ func (h *hostAgent) acquireAgentClient(context.Context, *model.Pool) (*transport
 	return nil, errHostAgentNotStaged
 }
 
+func (h *hostAgent) acquireChannelClient(context.Context, *model.Pool) (*transport.HTTPClientLease, error) {
+	return nil, errHostAgentNotStaged
+}
+
 func (h *hostAgent) removePoolHost(_ context.Context, pool *model.Pool) error {
 	return os.RemoveAll(h.poolDir(pool.ID))
 }

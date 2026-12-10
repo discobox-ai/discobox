@@ -214,6 +214,21 @@
   is due (`ensureSandboxEdge`). A bare `Engine.URL` in `converge`, `placement`
   or a lease is a finding. Why: `placement` first called it twice a pass,
   minting two live 24-hour tokens a minute per pool and throwing both away.
+- An address of the pool's agent not had from the driver's own lookup (the
+  record's `IngressURL`) is dialed only on a path whose TLS pins the pool's
+  enrolled key: the control-plane channel's lease (`acquireChannelClient`),
+  and only once the lookup failed for a reason other than the machine being
+  gone. A lease of the agent's API at it, or an unauthenticated answer
+  (`PoolAgentHeader`, `/metadata`) taken as proof the address is the pool's,
+  is a finding; so is a credential, or a URL on a driver whose URLs answer
+  only one, written to the record, or any scope but the channel's on the
+  token the channel's upgrade carries, which whatever answers there sees
+  before the pinned TLS. Why: every channel redial looked the
+  machine up through boxd's API, so a server restart during its outage took
+  every boxd pool offline though its machine and agent ran on (#2346); and the
+  first fix sent every agent call to the recorded address on a marked answer,
+  which whoever made a machine under the pool machine's name once it was gone
+  could give, and receive the project's source, execs and keystrokes.
 - Bound renewals triggered only by the agent's refusal report using the
   pool's record and `refusalRenewAfter`. Half-life, fresh server mints, and
   repairs are independent triggers and reset the refusal count. Why:

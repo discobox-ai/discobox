@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -171,6 +172,14 @@ type poolRuntimeState struct {
 	// Repair is the repairs of the machine since its pool last reported a
 	// working host (ADR 26-12-01-848 §1): absent once one held.
 	Repair *poolRepairRecord `json:"repair,omitempty"`
+	// IngressURL is the machine's ingress URL as the last placement read it,
+	// where the pool's control-plane channel is dialed when the driver's
+	// service cannot say where the machine is (acquireChannelClient): on a
+	// driver whose URLs need no credential of the driver's (boxd), and absent
+	// on one whose URLs answer only a credential (archil), which is never
+	// written here. Absent too in a record from before it was kept, until a
+	// pass places it, and once a repair removes the machine to make it again.
+	IngressURL string `json:"ingressUrl,omitempty"`
 }
 
 // poolRepairRecord is a run of repairs of the pool's machine, none of which
@@ -321,6 +330,11 @@ func (h *poolMachine) repairPoolHost(ctx context.Context, pool *model.Pool, make
 		count = record.Repair.Count + 1
 	}
 	record.Repair = &poolRepairRecord{At: now, Count: count}
+	if recreate {
+		// The machine is removed below: no channel is dialed at its address
+		// after it is gone.
+		record.IngressURL = ""
+	}
 	if err := h.writeState(pool, record); err != nil {
 		return err
 	}
@@ -546,6 +560,7 @@ func (h *poolMachine) converge(ctx context.Context, pool *model.Pool, maker pool
 		}
 		return err
 	}
+	record.IngressURL = recordedIngressURL(h.engine.Driver.Capabilities(), placement.Bootstrap.IngressURL)
 	// The sandboxes' credential is no part of the placement: the agent reads
 	// it as it decides each sandbox's document, so a renewal restarts nothing.
 	err = h.ensureSandboxEdge(ctx, pool, inst, guest, &record, force)
@@ -920,6 +935,42 @@ func (h *poolMachine) acquireAgentClient(ctx context.Context, pool *model.Pool) 
 		return nil, fmt.Errorf("pool %s's machine: %w", pool.ID, notReachable(err))
 	}
 	return transport.NewHTTPClientLeaseWithBaseURL(client, strings.TrimRight(url.URL, "/"), nil), nil
+}
+
+// recordedIngressURL is what a pool's record keeps of its machine's ingress
+// URL: the URL on a driver whose URLs need no credential, and nothing on one
+// whose URLs answer only a credential the driver mints (archil), which is
+// never written to the pool's row and is minted again through the driver.
+func recordedIngressURL(caps machine.Capabilities, url string) string {
+	if caps.URLs.Credential {
+		return ""
+	}
+	return strings.TrimRight(url, "/")
+}
+
+// acquireChannelClient is the lease the pool's control-plane channel is
+// dialed on: acquireAgentClient's, and, when the driver's service cannot say
+// where the machine is (any error but the machine being gone: boxd's key
+// exchange answering 504 is not even read as a service that does not
+// answer), the URL the pool's record holds (IngressURL), so the channel to a
+// running pool reopens after a restart, or any drop, while the provider's API
+// is down (#2346). An address not had from the driver is taken on this path
+// alone: the channel's TLS pins the pool's enrolled key (cpchannel.Dial), so
+// whatever else answers there, a machine that took the pool machine's name
+// after it was gone included, opens no channel. Every other call to the
+// agent carries what the pool's own agent alone may see, and is made only at
+// the URL the driver gives.
+func (h *poolMachine) acquireChannelClient(ctx context.Context, pool *model.Pool) (*transport.HTTPClientLease, error) {
+	lease, err := h.acquireAgentClient(ctx, pool)
+	if err == nil || errors.Is(err, errNoPoolMachine) {
+		return lease, err
+	}
+	url := recordedIngressURL(h.engine.Driver.Capabilities(), decodeRuntimeState(pool).IngressURL)
+	if url == "" {
+		return nil, err
+	}
+	slog.DebugContext(ctx, "the pool's machine cannot be looked up; dialing its channel at its recorded ingress URL", "pool", pool.ID, "error", err)
+	return transport.NewHTTPClientLeaseWithBaseURL(http.DefaultClient, url, nil), nil
 }
 
 // removePoolHost removes the pool's machine, then the pool's keys, then
