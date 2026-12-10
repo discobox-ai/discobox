@@ -358,24 +358,14 @@ func (s *Service) UpdateSecretBinding(ctx context.Context, projectID, bindingID 
 		return nil, apperrors.NewStatusError(http.StatusBadRequest,
 			"a binding for neither use nor delegation does nothing; remove it instead")
 	}
-	var parent *model.SecretBinding
-	if binding.ParentID != "" {
-		if parent, err = s.store.SecretBindingByExactID(ctx, projectID, binding.ParentID); err != nil {
-			return nil, apperrors.NotFound(err, "the delegate binding this was handed on under is gone")
-		}
-	}
 	now := time.Now().UTC()
-	if ttl, ok := input.TtlSeconds.Get(); ok {
+	ttl, setTTL := input.TtlSeconds.Get()
+	if setTTL {
 		if ttl < 0 {
 			return nil, apperrors.NewStatusError(http.StatusBadRequest, "a binding's lifetime is a number of seconds; 0 is forever")
 		}
 		if err := guardBindingTTL(secret, ttl); err != nil {
 			return nil, err
-		}
-		if parent != nil {
-			if _, err := fitToParent(parent, ttl, true, now); err != nil {
-				return nil, err
-			}
 		}
 		binding.ExpiresAt = expiryAt(now, ttl)
 	}
@@ -392,9 +382,22 @@ func (s *Service) UpdateSecretBinding(ctx context.Context, projectID, bindingID 
 		if err := checkRawBinding(binding, locked); err != nil {
 			return err
 		}
-		if parent != nil {
+		// The parent is read locked here, so a person making it a sentinel
+		// at the same moment either drops this child after it is written, or
+		// is seen here and refuses it raw: never a raw child left standing
+		// under a parent that no longer passes the value on raw.
+		var parent *model.SecretBinding
+		if binding.ParentID != "" {
+			if parent, err = txStore.LockSecretBinding(ctx, projectID, binding.ParentID); err != nil {
+				return apperrors.NotFound(err, "the delegate binding this was handed on under is gone")
+			}
 			if err := checkRawParent(binding, parent); err != nil {
 				return err
+			}
+			if setTTL {
+				if _, err := fitToParent(parent, ttl, true, now); err != nil {
+					return err
+				}
 			}
 		}
 		if input.Routes != nil {

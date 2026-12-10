@@ -1,6 +1,7 @@
 package secrets_test
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -178,62 +179,89 @@ func mustRoutes(t *testing.T, routes ...string) []model.SecretRoute {
 }
 
 // A raw child's value is resolved while its parent passes the value on raw,
-// and the child goes when a person makes the parent a sentinel, while a
+// and the child goes when the parent stops passing it on raw, whichever way
+// a person does that (a sentinel again, use turned off, or the lead's
+// variable rebound to another secret, which splits the parent), while a
 // sentinel child of the same parent stays (ADR 26-12-09-907 §3).
 func TestARawChildStandsOnlyWhileItsParentHoldsRaw(t *testing.T) {
-	ctx := testPrincipalContext()
-	svc, st := newAgentCredentialService(t)
-	marks := &sentinelMarks{}
-	svc.SetSecretHolders(marks)
-	secret := createBearerSecret(ctx, t, svc)
-	allowRaw(ctx, t, svc, secret)
-	exp := time.Now().UTC().Add(time.Hour)
-	parent := rawHolding(t, st, secret, &exp)
-	receipt, err := handOnRaw(t, svc, st, rawGrant{door: "direct", secret: secret.ID, route: "GET api.github.com/repos/acme/web/**", ttl: 60})
-	if err != nil {
-		t.Fatal(err)
+	ways := map[string]func(ctx context.Context, t *testing.T, svc *resourcesecrets.Service, parent *model.SecretBinding){
+		"made a sentinel": func(ctx context.Context, t *testing.T, svc *resourcesecrets.Service, parent *model.SecretBinding) {
+			if _, err := svc.UpdateSecretBinding(ctx, "project-1", parent.ID, services.UpdateSecretBindingBody{Raw: apigen.NewOptUpdateSecretBindingBodyRaw(apigen.UpdateSecretBindingBodyRawNone)}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"use turned off": func(ctx context.Context, t *testing.T, svc *resourcesecrets.Service, parent *model.SecretBinding) {
+			if _, err := svc.UpdateSecretBinding(ctx, "project-1", parent.ID, services.UpdateSecretBindingBody{Use: apigen.NewOptBool(false)}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"variable rebound": func(ctx context.Context, t *testing.T, svc *resourcesecrets.Service, parent *model.SecretBinding) {
+			createRoutedSecret(ctx, t, svc, "github-team", "github.com", 0)
+			if _, err := svc.CreateSecretBinding(ctx, "project-1", services.CreateSecretBindingBody{
+				Secret: "github-team", TargetKind: apigen.CreateSecretBindingBodyTargetKindSandbox, Target: apigen.NewOptString(leadID),
+				EnvVar: apigen.NewOptString(parent.EnvName), Replaces: apigen.NewOptString(parent.ID),
+			}); err != nil {
+				t.Fatalf("rebind: %v", err)
+			}
+		},
 	}
-	sentinel := mustBindAs(t, st, &model.SecretBinding{SecretID: secret.ID, TargetKind: model.SecretBindingTargetSandbox, TargetID: testSandboxID, Use: true, EnvName: "GH_OTHER", ParentID: parent.ID, ExpiresAt: &exp})
-	if err := st.CreateSandboxSecret(ctx, &model.SandboxSecret{
-		ProjectID: "project-1", SandboxID: testSandboxID, SecretID: secret.ID, EnvName: "GH", Sentinel: "child-handle", BindingID: receipt.BindingID, Raw: "file",
-	}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := svc.ResolveSandboxRawSecret(ctx, testPoolID, testSandboxID, "child-handle")
-	if err != nil || got.Status != model.SecretRequestStatusApproved || got.Value == nil || got.Value.Token == "" || got.BindingID != receipt.BindingID {
-		t.Fatalf("raw resolve of the child = %+v, %v, want the value", got, err)
-	}
-	// A person editing the child may keep it raw only under a parent that
-	// passes the value on raw; the lead's own raw use, made a sentinel,
-	// takes its raw children with it.
-	if _, err := svc.UpdateSecretBinding(ctx, "project-1", sentinel.ID, services.UpdateSecretBindingBody{Raw: apigen.NewOptUpdateSecretBindingBodyRaw(apigen.UpdateSecretBindingBodyRawEnv)}); err != nil {
-		t.Fatalf("a person making a child raw under a raw holding = %v", err)
-	}
-	if _, err := svc.UpdateSecretBinding(ctx, "project-1", sentinel.ID, services.UpdateSecretBindingBody{Raw: apigen.NewOptUpdateSecretBindingBodyRaw(apigen.UpdateSecretBindingBodyRawNone)}); err != nil {
-		t.Fatal(err)
-	}
-	marks.bindings = nil
-	if _, err := svc.UpdateSecretBinding(ctx, "project-1", parent.ID, services.UpdateSecretBindingBody{Raw: apigen.NewOptUpdateSecretBindingBodyRaw(apigen.UpdateSecretBindingBodyRawNone)}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.SecretBindingByExactID(ctx, "project-1", receipt.BindingID); err == nil {
-		t.Fatal("the raw child outlived its parent holding the value raw")
-	}
-	if _, err := st.SecretBindingByExactID(ctx, "project-1", sentinel.ID); err != nil {
-		t.Fatalf("the sentinel child went with the parent's raw: %v", err)
-	}
-	marked := false
-	for _, binding := range marks.bindings {
-		marked = marked || binding.ID == receipt.BindingID
-	}
-	if !marked {
-		t.Fatal("dropping the raw child marked nobody to stop delivering it")
-	}
-	if got, err := svc.ResolveSandboxRawSecret(ctx, testPoolID, testSandboxID, "child-handle"); err != nil || got.Status != model.SecretRequestStatusDenied {
-		t.Fatalf("raw resolve after the parent went sentinel = %+v, %v, want denied", got, err)
-	}
-	if _, err := svc.UpdateSecretBinding(ctx, "project-1", sentinel.ID, services.UpdateSecretBindingBody{Raw: apigen.NewOptUpdateSecretBindingBodyRaw(apigen.UpdateSecretBindingBodyRawEnv)}); !isStatus(err, http.StatusForbidden) {
-		t.Fatalf("a person making a child raw under a sentinel parent = %v, want 403", err)
+	for name, stop := range ways {
+		t.Run(name, func(t *testing.T) {
+			ctx := testPrincipalContext()
+			svc, st := newAgentCredentialService(t)
+			marks := &sentinelMarks{}
+			svc.SetSecretHolders(marks)
+			secret := createBearerSecret(ctx, t, svc)
+			allowRaw(ctx, t, svc, secret)
+			exp := time.Now().UTC().Add(time.Hour)
+			parent := rawHolding(t, st, secret, &exp)
+			receipt, err := handOnRaw(t, svc, st, rawGrant{door: "direct", secret: secret.ID, route: "GET api.github.com/repos/acme/web/**", ttl: 60})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sentinel := mustBindAs(t, st, &model.SecretBinding{SecretID: secret.ID, TargetKind: model.SecretBindingTargetSandbox, TargetID: testSandboxID, Use: true, EnvName: "GH_OTHER", ParentID: parent.ID, ExpiresAt: &exp})
+			if err := st.CreateSandboxSecret(ctx, &model.SandboxSecret{
+				ProjectID: "project-1", SandboxID: testSandboxID, SecretID: secret.ID, EnvName: "GH", Sentinel: "child-handle", BindingID: receipt.BindingID, Raw: "file",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			got, err := svc.ResolveSandboxRawSecret(ctx, testPoolID, testSandboxID, "child-handle")
+			if err != nil || got.Status != model.SecretRequestStatusApproved || got.Value == nil || got.Value.Token == "" || got.BindingID != receipt.BindingID {
+				t.Fatalf("raw resolve of the child = %+v, %v, want the value", got, err)
+			}
+			// A person editing the child may keep it raw only under a parent
+			// that passes the value on raw.
+			if _, err := svc.UpdateSecretBinding(ctx, "project-1", sentinel.ID, services.UpdateSecretBindingBody{Raw: apigen.NewOptUpdateSecretBindingBodyRaw(apigen.UpdateSecretBindingBodyRawEnv)}); err != nil {
+				t.Fatalf("a person making a child raw under a raw holding = %v", err)
+			}
+			if _, err := svc.UpdateSecretBinding(ctx, "project-1", sentinel.ID, services.UpdateSecretBindingBody{Raw: apigen.NewOptUpdateSecretBindingBodyRaw(apigen.UpdateSecretBindingBodyRawNone)}); err != nil {
+				t.Fatal(err)
+			}
+			marks.bindings = nil
+			stop(ctx, t, svc, parent)
+			if after, err := st.SecretBindingByExactID(ctx, "project-1", parent.ID); err != nil || after.PassesOnRaw() || !after.Delegate {
+				t.Fatalf("parent after = %+v, %v; want a delegation no longer passing the value on raw", after, err)
+			}
+			if _, err := st.SecretBindingByExactID(ctx, "project-1", receipt.BindingID); err == nil {
+				t.Fatal("the raw child outlived its parent holding the value raw")
+			}
+			if _, err := st.SecretBindingByExactID(ctx, "project-1", sentinel.ID); err != nil {
+				t.Fatalf("the sentinel child went with the parent's raw: %v", err)
+			}
+			marked := false
+			for _, binding := range marks.bindings {
+				marked = marked || binding.ID == receipt.BindingID
+			}
+			if !marked {
+				t.Fatal("dropping the raw child marked nobody to stop delivering it")
+			}
+			if got, err := svc.ResolveSandboxRawSecret(ctx, testPoolID, testSandboxID, "child-handle"); err != nil || got.Status != model.SecretRequestStatusDenied {
+				t.Fatalf("raw resolve after the parent stopped passing raw = %+v, %v, want denied", got, err)
+			}
+			if _, err := svc.UpdateSecretBinding(ctx, "project-1", sentinel.ID, services.UpdateSecretBindingBody{Raw: apigen.NewOptUpdateSecretBindingBodyRaw(apigen.UpdateSecretBindingBodyRawEnv)}); !isStatus(err, http.StatusForbidden) {
+				t.Fatalf("a person making a child raw under a parent not passing raw = %v, want 403", err)
+			}
+		})
 	}
 }
 
