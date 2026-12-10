@@ -6,22 +6,27 @@ subpackages (see [Subpackages](#subpackages)).
 
 ## Pipeline
 
-HTTP requests pass through auth in two explicit phases before generated handlers:
+HTTP requests pass through auth in two explicit phases before generated handlers,
+with a request an iroh peer was authenticated as held for that peer between them:
 
 ```mermaid
 flowchart LR
     req[HTTP request] --> authn[Authentication chain]
     authn --> ctx[Principal in context]
-    ctx --> authz[Authorization chain]
+    ctx --> hold[Held for its iroh peer]
+    hold --> authz[Authorization chain]
     authz --> handler[Generated/hand-wired handler]
     handler --> service[Service]
 ```
 
-`internal/server`'s `NewApp` installs both as chi middleware on the one router
+`internal/server`'s `NewApp` installs them as chi middleware on the one router
 that serves every listener, in this order:
 
 - `Authentication(SandboxForwardAuthenticator, PoolAuthenticator, CarrierPoolAuthenticator, DiscobotAuthenticator, IrohPeerAuthenticator, DefaultUserAuthenticator)`,
   with `DefaultUserAuthenticator` left out when `authRequired` is set
+- `HoldIrohPeerRequests`, after authentication because it reads the
+  principal: a request authenticated as an enrolled iroh peer is served with a
+  context the admission gate ends once that peer is revoked
 - `Authorization(SandboxRoleAuthorizer, ProjectAuthorizer, PoolRouteAuthorizer, SSHConnectAuthorizer, AuthenticatedAuthorizer)`
 
 Paths matched by `IsPublicPath` bypass both phases: `/healthz`,
@@ -107,7 +112,12 @@ Current authenticators:
   certificate's identity for a client that dialed with an ephemeral key, ADR
   0104), and this checks that identity against the enrollments
   (`irohd.Admission`) again on every request, so a revoked peer is refused on
-  its next request rather than its next connection. A peer no longer enrolled
+  its next request rather than its next connection. `HoldIrohPeerRequests`,
+  right after authentication, serves each request authenticated as a peer
+  with a context the gate cancels once that peer is refused, so what it
+  already holds open (an event stream, an attach, a tunnel) ends as well. A
+  request another authenticator claimed on the same stream is not held. A
+  peer no longer enrolled
   is a 401, never passed on to the default user. An enrolled peer is the
   operator's own client and acts as the default user (ADR 0095 §1), with
   `Principal.IrohPeer` naming which.

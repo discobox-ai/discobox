@@ -278,6 +278,10 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	if config.HasIrohEndpoint(opts.ListenEndpoints) {
 		addressPeerID = opts.ServerPeer.ID
 	}
+	var peerRevoked func()
+	if opts.IrohAdmission != nil {
+		peerRevoked = opts.IrohAdmission.Recheck
+	}
 	appServices := service.New(appStore, reconcileEngine, service.Options{
 		StartupWarning:                      opts.StartupWarning,
 		SandboxReconcileJobConcurrency:      opts.SandboxReconcileJobConcurrency,
@@ -290,6 +294,7 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 		ArchiveRetention:                    opts.ArchiveRetention,
 		DefaultPoolProfiling:                opts.DefaultPoolProfiling,
 		ServerPeerID:                        addressPeerID,
+		PeerRevoked:                         peerRevoked,
 		ConfiguredGateways:                  opts.ConfiguredGateways,
 		ProviderEndpoints:                   opts.ProviderEndpoints,
 		PoolOutbound:                        opts.PoolOutbound,
@@ -347,6 +352,9 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	router := chi.NewRouter()
 	router.Use(legacyServerRoutes)
 	router.Use(auth.Authentication(authenticators...))
+	// Once the request is a peer's, so revoking the peer ends it even when it
+	// is already open.
+	router.Use(auth.HoldIrohPeerRequests(opts.IrohAdmission))
 	router.Use(auth.Authorization(
 		// First, so a sandbox is held to its role before any authorizer that
 		// admits every authenticated principal.

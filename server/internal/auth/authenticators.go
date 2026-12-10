@@ -191,15 +191,23 @@ func (a DiscobotAuthenticator) Authenticate(r *http.Request) (Principal, bool, e
 // (irohd.Admission): authorized_ids and the managed enrollments.
 type IrohAdmission interface {
 	Authorize(ctx context.Context, peer endpoint.IrohID) error
+	// Hold registers a request peer holds open and returns the context to
+	// serve it with, which ends once the peer is no longer authorized;
+	// release is called when the request ends (HoldIrohPeerRequests).
+	Hold(ctx context.Context, peer endpoint.IrohID) (_ context.Context, release func())
+	// Recheck asks for every peer holding a request open to be checked
+	// again now, as revoking one does.
+	Recheck()
 }
 
 // IrohPeerAuthenticator authenticates a request that arrived over iroh by the
 // enrolled identity its peer proved (WithIrohPeer), when nothing before it
 // claimed the request. That identity is checked against the enrollments again
 // for every request, not only when the connection was admitted, so revoking
-// a peer ends its access on its next request. A peer that is no longer
-// enrolled is refused rather than passed on, since the next authenticator
-// may be the default user.
+// a peer ends its access on its next request; what it already holds open is
+// ended by HoldIrohPeerRequests. A peer that is no longer enrolled is refused
+// rather than passed on, since the next authenticator may be the default
+// user.
 //
 // An enrolled peer is the operator's own client and acts as the default user
 // (ADR 0095 §1), with IrohPeer recording which one. It is what lets the CLI
