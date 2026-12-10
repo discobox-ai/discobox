@@ -2029,6 +2029,9 @@ every ref in the cache (#2275):
   A draining agent stops the fetches no request waits for (`DrainFetches`),
   and every fetch left once its requests are served (`StopFetches`), as a
   stopping one does; the sweep removes any scratch an earlier process left.
+  A fetch is stopped as its process group (`stopGently`): `SIGTERM` to git
+  alone orphans its transport helper, which holds the fetch's pipes open
+  until the remote answers.
 - **A short walk.** A pull's fetch negotiates from `refs/cache/*` only and
   hides every namespace and every other pull's scratch from its connectivity
   check (`fetch.hideRefs`; a git older than 2.41 ignores this and walks them).
