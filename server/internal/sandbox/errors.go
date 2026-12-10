@@ -165,6 +165,21 @@ func (e *PoolFailure) Error() string {
 
 func (e *PoolFailure) Unwrap() error { return ErrNoSandboxCapacity }
 
+// PoolComingBack is a create whose wait on its pool ran out while the pool, one
+// that has served before, was away: its agent being handed over, its box
+// re-applied, the server that drives it restarted. Its intent is durable and
+// the pool still holds its runtime, so the caller retries the create rather
+// than settling it failed, for as long as it is willing to wait (#2281). Err
+// is the wait's own account, which the create settles with once that is
+// over; the error reads as it does.
+type PoolComingBack struct {
+	PoolID string
+	Err    error
+}
+
+func (e *PoolComingBack) Error() string { return e.Err.Error() }
+func (e *PoolComingBack) Unwrap() error { return e.Err }
+
 // PoolUnschedulable is a pool whose agent, ready, takes no new sandboxes for
 // the health conditions it reports (ADR 26-11-26-003 §4): a nearly full disk,
 // or a host that cannot write. Placement answers it at once with their

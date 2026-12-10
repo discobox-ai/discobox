@@ -29,6 +29,7 @@ type PoolManager = contract.PoolManager
 type ImageUnavailableError = contract.ImageUnavailableError
 type PowerDownReason = contract.PowerDownReason
 type Wake = contract.Wake
+type PoolComingBack = contract.PoolComingBack
 
 var ErrNotFound = contract.ErrNotFound
 var ErrAlreadyExists = contract.ErrAlreadyExists

@@ -104,7 +104,23 @@
   unreachable after every server restart, and an archive settled there stayed
   `error` for good (#1043). Create is not a teardown: it already waits up to
   `poolAgentWaitCeiling` for its host and then settles, by design
-  (`server/providers/DESIGN.md`); it waits on the older agent only.
+  (`server/providers/DESIGN.md`), with two exceptions. It waits on an older
+  agent. A wait that ran out on a pool that has served before
+  (`PoolComingBack`) is retried unsettled, with no error recorded, for
+  `createPoolWaitCap` (30m) from the generation's first such wait
+  (`PoolWaitSince`); only then does it settle with the last attempt's error
+  (#2281). Every server restart closes placement on its pools while their
+  agents are handed over, and an in-flight create settled there needed a
+  repair.
+- **An unsettled create retry re-runs the create's whole pool wait in its
+  slot.** A new reason to leave a create unsettled multiplies the slot time
+  one create holds; say what it costs against ADR 26-11-24-783's bound, as
+  `DESIGN.md` does for `PoolComingBack`.
+- **A clock kept across retries must be written on every generation the
+  retry runs on.** Ensure also runs on an observed generation (a lost
+  container rebuilt), so a write guarded on `observed_generation <
+  generation` matches no row there, says nothing, and restarts the clock on
+  every retry: the cap never came (#2281).
 - **A delete never settles, the pool's own refusal included** (ADR 0022 §3).
   It returns every removal failure unsettled and records no failure, so the
   box reads `deleting` while the engine retries; the cause goes to the

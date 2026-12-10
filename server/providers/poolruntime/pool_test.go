@@ -815,6 +815,48 @@ func TestSchedulablePoolGivesUpOnASilentPool(t *testing.T) {
 	}
 }
 
+// A silent pool that has served before — re-registering after a server
+// restart, its agent being handed over — is one coming back, and its create's
+// expired wait says so for the caller to retry (#2281). One that never
+// registered fails as it did.
+func TestSchedulablePoolExpiryOnAPoolThatServedBeforeIsComingBack(t *testing.T) {
+	oldTimeout, oldInterval, oldStall := poolCapacityWaitTimeout, poolCapacityPollInterval, poolProvisionStallTimeout
+	poolCapacityWaitTimeout = 20 * time.Millisecond
+	poolCapacityPollInterval = 5 * time.Millisecond
+	poolProvisionStallTimeout = 30 * time.Millisecond
+	t.Cleanup(func() {
+		poolCapacityWaitTimeout, poolCapacityPollInterval, poolProvisionStallTimeout = oldTimeout, oldInterval, oldStall
+	})
+
+	for name, servedBefore := range map[string]bool{"served before": true, "never registered": false} {
+		t.Run(name, func(t *testing.T) {
+			pool := activePool("pool-1")
+			pool.State = model.PoolStateRegistering
+			pool.Ready = false
+			pool.Schedulable = false
+			if servedBefore {
+				registered := time.Now().Add(-time.Hour).UTC()
+				pool.RegisteredAt = &registered
+			}
+			manager := &fakePoolManager{pool: pool, schedulable: false}
+			provider := New(newTestRuntimeProvider(t, "project-1", "pool-1"), sandbox.ProviderDefinition{Name: "test"}, manager, nil)
+
+			sb := &model.Sandbox{ProjectID: "project-1", PoolID: "pool-1"}
+			_, err := provider.schedulablePool(context.Background(), sb, &poolWaitBudget{})
+			if !errors.Is(err, sandbox.ErrNoSandboxCapacity) {
+				t.Fatalf("schedulablePool error = %v, want ErrNoSandboxCapacity", err)
+			}
+			var comingBack *sandbox.PoolComingBack
+			if got := errors.As(err, &comingBack); got != servedBefore {
+				t.Fatalf("schedulablePool error %v is coming back = %v, want %v", err, got, servedBefore)
+			}
+			if want := "pool pool-1 failed: timed out waiting for the pool agent to become ready"; err.Error() != want {
+				t.Fatalf("schedulablePool error = %q, want %q", err, want)
+			}
+		})
+	}
+}
+
 func TestCaptureLeaseForwardsSandboxAgentAuthority(t *testing.T) {
 	for _, scope := range []string{"harness-config:read", "harness-config:capture", "harness-config:write"} {
 		t.Run(scope, func(t *testing.T) {

@@ -1459,6 +1459,15 @@ type Sandbox struct {
 	PowerDown               *SandboxPowerDown `gorm:"column:power_down;type:text;serializer:json" json:"-"`
 	TeardownError           *string           `gorm:"column:teardown_error;type:text" json:"-"`
 	TeardownErrorGeneration int64             `gorm:"column:teardown_error_generation;not null;default:0" json:"-"`
+	// PoolWaitSince is when the create of PoolWaitGeneration first found its
+	// pool, one that has served before, away (sandbox.PoolComingBack): the
+	// start of the time the reconciler goes on retrying that create before it
+	// settles it failed (#2281). Generation-keyed, so new intent starts a new
+	// wait without clearing it; a create that lands clears it, so a lost
+	// container rebuilt on the same generation starts its own. Only
+	// store.RecordSandboxPoolWait writes them.
+	PoolWaitSince      *time.Time `gorm:"column:pool_wait_since" json:"-"`
+	PoolWaitGeneration int64      `gorm:"column:pool_wait_generation;not null;default:0" json:"-"`
 	// DeleteError is why the last attempt to remove a sandbox being deleted
 	// failed, and DeleteErrorAt when it was made (ADR 26-12-05-146 §1). A purge
 	// is never settled, so ErrorMessage stays empty while it retries; this is
