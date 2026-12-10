@@ -105,8 +105,9 @@ type Options struct {
 	// remote nothing, instead of forwarding it. It is for sessions that outlive
 	// their attach, such as a terminal the caller comes back to: losing the
 	// terminal the attach runs in is the attach going away, not a signal for
-	// the program it was showing. A one-off command leaves it unset, so a
-	// hangup reaches the command as ssh delivers it.
+	// the program it was showing. A one-off command leaves it unset, so its
+	// hangup is forwarded like any other signal, as ssh does; whether it then
+	// reaches the command is the remote's business.
 	DetachOnHangup bool
 	// InterruptNotice is called on the interrupt that arms the local escape:
 	// the remote has not answered the ones before it, and one more ends the
@@ -136,9 +137,8 @@ type Session struct {
 	framesIn   atomic.Uint64
 	interrupts interruptRun
 	// hungUp is whether a hangup (SIGHUP or SIGTERM) was forwarded to the
-	// remote, or a SIGHUP detached the session under Options.DetachOnHangup,
-	// the caller's terminal or its process going away, with no input sent
-	// after it: input after a hangup is the person still there.
+	// remote, the caller's terminal or its process going away, with no input
+	// sent after it: input after a hangup is the person still there.
 	hungUp atomic.Bool
 	// display is what the remote has turned on in the caller's terminal, and
 	// so what handing it back turns off. Nil unless Options.Terminal.
@@ -200,7 +200,7 @@ func (s *Session) WriteInitialResize() error {
 
 // Run serves the session until the remote exits, the caller detaches, or ctx is
 // canceled. A remote process that exited non-zero is reported as an ExitError.
-// A hangup under Options.DetachOnHangup is a detach, and returns nil.
+// A hangup under Options.DetachOnHangup detaches, and returns ErrHungUp.
 // When it returns, nothing it started still uses the Console; only
 // Options.CopyInput may still be reading Stdin.
 func (s *Session) Run(ctx context.Context) error {
@@ -316,7 +316,7 @@ func (s *Session) Run(ctx context.Context) error {
 		case <-hungUp:
 			cancel()
 			_ = s.opts.Conn.Close()
-			return nil
+			return ErrHungUp
 		case <-ctx.Done():
 			_ = s.opts.Conn.Close()
 			return ctx.Err()
@@ -450,9 +450,6 @@ func (s *Session) proxySignals(ctx context.Context, hungUp chan<- struct{}) erro
 				continue
 			}
 			if s.opts.DetachOnHangup && s.opts.Console.IsHangupSignal(sig) {
-				// Not forwarded, but still the terminal going away: HungUp
-				// says so, so a caller keeps what a hangup keeps.
-				s.hungUp.Store(true)
 				select {
 				case hungUp <- struct{}{}:
 				default:
@@ -479,9 +476,8 @@ func (s *Session) proxySignals(ctx context.Context, hungUp chan<- struct{}) erro
 // the program. A remote program that exits then was ended by it. Input sent
 // after the hangup clears it: the hangup ended only the program in front (the
 // attach stays on the terminal's shell), and the person is still typing, so a
-// later exit is theirs. Under Options.DetachOnHangup a SIGHUP is not
-// forwarded but ends Run as a detach, and HungUp reports it the same way: the
-// terminal went away, not the person.
+// later exit is theirs. A SIGHUP under Options.DetachOnHangup is not
+// forwarded, so it is not this: Run ends with ErrHungUp instead.
 func (s *Session) HungUp() bool { return s.hungUp.Load() }
 
 // Interrupt escape. A stalled stream swallows Ctrl-C: in raw mode it is a byte
@@ -513,6 +509,11 @@ var interruptStall = time.Second
 // answering: interrupts that demonstrably never reached the remote process end
 // the attach locally instead of vanishing into the stream.
 var ErrInterrupted = errors.New("interrupted: the remote stopped responding")
+
+// ErrHungUp reports that a session under Options.DetachOnHangup detached on a
+// hangup: the caller's terminal went away, sending the remote nothing, and the
+// program it was showing is still running.
+var ErrHungUp = errors.New("detached: the terminal hung up")
 
 // ErrNoExit is a RequireExit stream that ended without the remote's exit
 // status: the stream was cut, and the remote may still be running.
