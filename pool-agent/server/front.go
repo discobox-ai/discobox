@@ -79,8 +79,10 @@ func (f *Front) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Before anything answers, so no response of the agent's goes without
 	// it: a 503 while it starts, the channel's, and every route's.
 	w.Header().Set(workerapimodel.PoolAgentHeader, "1")
-	// Daytona workaround: a request through an edge that strips
-	// Authorization carries it in edgeauth.Header.
+	// A request through daytona's edge carries its Authorization in
+	// edgeauth.Header: restored and removed here, before any route, so the
+	// sandbox proxy never forwards the copy into a box (ADR 26-12-10-771
+	// §2, REVIEW.md).
 	edgeauth.Restore(r)
 	if f.channel != nil && r.URL.EscapedPath() == f.channelPath {
 		f.channel.ServeHTTP(w, r)

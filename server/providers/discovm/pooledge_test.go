@@ -25,6 +25,7 @@ import (
 	"github.com/discobox-ai/discobox/pool-agent/bundle"
 	"github.com/discobox-ai/discobox/pool-agent/cpchannel"
 	"github.com/discobox-ai/discobox/pool-agent/cpmux"
+	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 )
@@ -738,7 +739,7 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// Daytona workaround: a request through an edge that strips
+// A request through an edge that strips
 // Authorization (daytona's) carries it in edgeauth.Header too; through any
 // other edge it carries no copy.
 func TestEdgeClientCarriesAuthorizationOnlyWhereStripped(t *testing.T) {
@@ -770,7 +771,7 @@ func TestEdgeClientCarriesAuthorizationOnlyWhereStripped(t *testing.T) {
 			t.Fatalf("carry %v: %s = %q, want %q", carry, edgeauth.Header, h.Get(edgeauth.Header), want)
 		}
 	}
-	if !edgeauth.StripsAuthorization("daytona") || edgeauth.StripsAuthorization("archil") || edgeauth.StripsAuthorization("boxd") {
-		t.Fatal("only daytona's edge is taken to strip Authorization")
+	if !sandboxruntime.CarriesAuthorization("daytona") || sandboxruntime.CarriesAuthorization("archil") || sandboxruntime.CarriesAuthorization("boxd") {
+		t.Fatal("only daytona's edge is taken to drop Authorization")
 	}
 }

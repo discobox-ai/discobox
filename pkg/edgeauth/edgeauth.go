@@ -1,21 +1,17 @@
 // Package edgeauth carries discobox's own Authorization header through a
 // provider's edge that strips it.
 //
-// Daytona workaround: Daytona's preview proxy drops a request's
-// Authorization header, whatever its scheme, before the guest sees it, and
-// passes other headers on (checked Dec 7, 2026). Every discobox token a
-// pool agent or sandbox agent reads is a bearer in Authorization, so a
-// request through that edge arrived with none. A client that sends through
-// an edge also puts the value in Header (Carry), and an agent takes it back
-// from there (Restore).
+// Daytona's preview proxy drops a request's Authorization header, whatever
+// its scheme, before the guest sees it, and passes other headers on
+// (checked Dec 7, 2026). Every discobox token a pool agent or sandbox agent
+// reads is a bearer in Authorization, so a request through that edge
+// arrived with none. A client that sends through daytona's edge
+// (sandboxruntime.CarriesAuthorization, which names the driver) also puts
+// the value in Header (Carry), and an agent takes it back from there and
+// removes it (Restore), before any route runs (ADR 26-12-10-771 §2).
 package edgeauth
 
 import "net/http"
-
-// StripsAuthorization is whether the named driver's edge strips a request's
-// Authorization header, so a client sending through it carries the value in
-// Header too. Only daytona's does; no other driver's requests carry a copy.
-func StripsAuthorization(driver string) bool { return driver == "daytona" }
 
 // Header carries a request's Authorization through an edge.
 const Header = "X-Discobox-Authorization"

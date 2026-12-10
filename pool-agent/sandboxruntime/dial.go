@@ -29,7 +29,7 @@ type Dialer struct {
 	edgeHost    string
 	credential  *machine.Credential
 	// carry copies Authorization into edgeauth.Header, on a driver whose
-	// edge strips it (edgeauth.StripsAuthorization).
+	// edge drops it (CarriesAuthorization).
 	carry   bool
 	resolve func(context.Context) (*Dialer, error)
 }
@@ -90,7 +90,7 @@ func (t *AgentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		req = req.Clone(req.Context())
 		req.Host = dial.edgeHost
 		req.Header.Set(dial.credential.Header, dial.credential.Token)
-		// Daytona workaround: its edge strips Authorization.
+		// Daytona's edge strips Authorization (ADR 26-12-10-771 §2).
 		if dial.carry {
 			edgeauth.Carry(req.Header)
 		}

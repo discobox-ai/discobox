@@ -22,6 +22,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/discobox/pool-agent/bundle"
+	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	"github.com/discobox-ai/discobox/server/providers/poolruntime"
@@ -263,7 +264,7 @@ func (c *serviceEndpoints) endpoint(ctx context.Context, e *engine.Engine, inst 
 		held.client.CloseIdleConnections()
 	}
 	flag := &atomic.Bool{}
-	client, err := edgeHTTPClient(defaultTransport(), endpoint, flag, &held.agentMarks, edgeauth.StripsAuthorization(e.Driver.Name()))
+	client, err := edgeHTTPClient(defaultTransport(), endpoint, flag, &held.agentMarks, sandboxruntime.CarriesAuthorization(e.Driver.Name()))
 	if err != nil {
 		return machine.Reach{}, nil, fmt.Errorf("machine %s's %s URL: %w", inst.Name, scope, err)
 	}
@@ -382,7 +383,7 @@ type edgeCredential struct {
 	refused    *atomic.Bool
 	agentMarks *atomic.Bool
 	// carry copies Authorization into edgeauth.Header, on a driver whose
-	// edge strips it (edgeauth.StripsAuthorization).
+	// edge drops it (sandboxruntime.CarriesAuthorization).
 	carry bool
 }
 
@@ -400,7 +401,7 @@ func (c edgeCredential) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	req = req.Clone(req.Context())
 	req.Header.Set(c.credential.Header, c.credential.Token)
-	// Daytona workaround: its edge strips Authorization.
+	// Daytona's edge strips Authorization (ADR 26-12-10-771 §2).
 	if c.carry {
 		edgeauth.Carry(req.Header)
 	}
