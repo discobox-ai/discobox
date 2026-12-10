@@ -116,13 +116,14 @@ func (r *programResume) clear() {
 // exiting (nil, or its exit status) by itself. A program that exited after
 // hungUp — the session forwarded it a SIGHUP or SIGTERM and nothing was
 // typed since (Session.HungUp), the terminal going away — keeps the record;
-// so do an interrupt and the end of input.
+// so do a detach on a hangup (client.ErrHungUp), an interrupt and the end of
+// input.
 func (r *programResume) settle(err error, hungUp bool) {
 	if errors.Is(err, errTerminalDetached) {
 		r.clear()
 		return
 	}
-	if hungUp || errors.Is(err, client.ErrInterrupted) {
+	if hungUp || errors.Is(err, client.ErrHungUp) || errors.Is(err, client.ErrInterrupted) {
 		return
 	}
 	var exit client.ExitError

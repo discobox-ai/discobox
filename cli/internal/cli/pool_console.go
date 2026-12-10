@@ -101,7 +101,7 @@ Without POOL the project's default pool is used.`,
 			// one-off command cannot, since running it again is another run.
 			resume := a.resumeArgv(cmd, projectID, append(commandWords(cmd), poolID)...)
 			err = a.attachPoolConsole(cmd.Context(), projectID, poolID, nil, true, resume, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
-			if errors.Is(err, errTerminalDetached) {
+			if errors.Is(err, errTerminalDetached) || errors.Is(err, client.ErrHungUp) {
 				return nil
 			}
 			return err

@@ -454,7 +454,7 @@ func (a *App) attachSandboxTerminal(ctx context.Context, projectID, sandboxID, t
 	err = session.Run(ctx)
 	resume.settle(err, session.HungUp())
 	switch {
-	case errors.Is(err, errTerminalDetached), errors.Is(err, errInputEnded):
+	case errors.Is(err, errTerminalDetached), errors.Is(err, errInputEnded), errors.Is(err, client.ErrHungUp):
 		return nil
 	case errors.Is(err, client.ErrInterrupted):
 		return interruptedExit()

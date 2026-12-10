@@ -1788,11 +1788,12 @@ terminal that honors it runs the command again when it restarts.
   (`programResume.settle`), since a terminal that cannot see its owner exit
   would resume a terminal that is gone. Input ending, SIGTERM, SIGHUP and a
   killed window do not, nor a program exiting after the attach forwarded it
-  a SIGHUP or SIGTERM with nothing typed since, nor a terminal attach that
-  detached on a SIGHUP (`DetachOnHangup`; the session says so for both:
-  `Session.HungUp`): that is the terminal closing, and the record is what it
-  resumes. Input after the hangup means the terminal is still there (the
-  signal ended only the program in front), so a later exit clears. The
+  a SIGHUP or SIGTERM with nothing typed since (`Session.HungUp`), nor a
+  terminal attach that detached on a SIGHUP (`DetachOnHangup`, which ends the
+  session with `client.ErrHungUp`): that is the terminal closing, and the
+  record is what it resumes. Input after a forwarded hangup means the terminal
+  is still there (the signal ended only the program in front), so a later
+  exit clears. The
   window, whose SIGTERM Bubble Tea swallows, watches for it itself whenever
   it has a reporter.
 - **A raw attach relays the box's bytes.** A program in the box cannot
@@ -2957,8 +2958,8 @@ must not outlive its timeout closes stdin or passes `timeout -k`.
 SIGHUP is the exception for a session that outlives its attach: a terminal
 attach (`attachSandboxTerminal`: `attach --raw`, `run --raw`, `admin terminal
 attach`, `admin terminal create --attach`) and the pool console's shell set
-`client.Options.DetachOnHangup`, so a hangup ends the attach as a detach and
-sends the remote nothing. The hangup is the attach's own terminal closing or
+`client.Options.DetachOnHangup`, so a hangup ends the attach as a detach
+(`client.ErrHungUp`, which they exit 0 on) and sends the remote nothing. The hangup is the attach's own terminal closing or
 restarting, not a signal for the program it was showing, so the next attach
 finds that program still running. `discobox exec` keeps forwarding it, as ssh
 does: its remote process is the session and ends with it. A one-off pool

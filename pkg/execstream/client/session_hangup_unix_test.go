@@ -4,6 +4,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"io"
 	"strings"
 	"syscall"
@@ -29,11 +30,8 @@ func TestHangupDetachesWithoutForwardingWhenAsked(t *testing.T) {
 	console.deliver(t, testHangupSignal)
 	select {
 	case err := <-done:
-		if err != nil {
-			t.Fatalf("Run = %v on a hangup, want a detach", err)
-		}
-		if !s.HungUp() {
-			t.Fatal("a hangup detach is not reported as a hangup")
+		if !errors.Is(err, ErrHungUp) {
+			t.Fatalf("Run = %v on a hangup, want ErrHungUp", err)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("session still running 3s after a hangup")
