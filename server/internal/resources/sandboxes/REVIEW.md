@@ -306,6 +306,19 @@
   skips the mark leaves the box down with its request answered, and a mark
   made after the commit is lost to a crash between the two.
 
+## A sentinel send's after-check
+
+- **Every field a sentinel send carries is read by `readSentinelSend` and
+  compared by `sentinelSend.same`.** A create, a live push and
+  `markSentinelsIfStale` all go through that one read. A field added to what
+  a create or push sends its pool, but left out of the comparison, is one a
+  replacing create can put back to an older value for good. A pool takes a
+  push while a create holds the sandbox's power lock, and the create's
+  staging then writes its own request over it (ADR 26-12-10-861 §5). Why: the
+  check once compared only grants and generations, and a changed secret
+  environment or metadata could have been overwritten with nothing marking
+  the delivery again (#2330's review).
+
 ## The account a create defaults
 
 - **Whether a create's user names anything is `sandboxuser.Named`'s answer,

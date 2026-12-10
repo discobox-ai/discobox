@@ -166,13 +166,13 @@ func TestASendThatCarriedStaleRoutesMarksTheDeliveryAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	generations := map[string]string{"SENT-1": stored.ValueGeneration()}
-	if err := markSentinelsIfStale(ctx, st, svc.engine, sb, current, generations); err != nil {
+	if err := markSentinelsIfStale(ctx, st, svc.engine, sb, sentSend(t, st, sb, current, generations)); err != nil {
 		t.Fatal(err)
 	}
 	if dirty, _ := svc.engine.ListDirty(ctx, SentinelsResourceType); len(dirty) != 0 {
 		t.Fatalf("dirty = %v, want nothing for a send that carried the routes as they are", dirty)
 	}
-	if err := markSentinelsIfStale(ctx, st, svc.engine, sb, nil, generations); err != nil {
+	if err := markSentinelsIfStale(ctx, st, svc.engine, sb, sentSend(t, st, sb, nil, generations)); err != nil {
 		t.Fatal(err)
 	}
 	dirty, err := svc.engine.ListDirty(ctx, SentinelsResourceType)
@@ -216,7 +216,7 @@ func TestASendThatCarriedAnOlderRevisionMarksTheDeliveryAgain(t *testing.T) {
 	if err := st.UpdateSecretBinding(ctx, binding, store.BindingChange{Actor: "user-1"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := markSentinelsIfStale(ctx, st, svc.engine, sb, sent, generations); err != nil {
+	if err := markSentinelsIfStale(ctx, st, svc.engine, sb, sentSend(t, st, sb, sent, generations)); err != nil {
 		t.Fatal(err)
 	}
 	dirty, err := svc.engine.ListDirty(ctx, SentinelsResourceType)
@@ -258,7 +258,7 @@ func TestASendThatCarriedAReplacedValueMarksTheDeliveryAgain(t *testing.T) {
 	if sent["SENT-1"] == "" {
 		t.Fatalf("generations = %v, want one for the delivered sentinel", sent)
 	}
-	if err := markSentinelsIfStale(ctx, st, svc.engine, sb, grants, sent); err != nil {
+	if err := markSentinelsIfStale(ctx, st, svc.engine, sb, sentSend(t, st, sb, grants, sent)); err != nil {
 		t.Fatal(err)
 	}
 	if dirty, _ := svc.engine.ListDirty(ctx, SentinelsResourceType); len(dirty) != 0 {
@@ -273,7 +273,7 @@ func TestASendThatCarriedAReplacedValueMarksTheDeliveryAgain(t *testing.T) {
 	if err := st.UpdateSecret(ctx, stored); err != nil {
 		t.Fatal(err)
 	}
-	if err := markSentinelsIfStale(ctx, st, svc.engine, sb, grants, sent); err != nil {
+	if err := markSentinelsIfStale(ctx, st, svc.engine, sb, sentSend(t, st, sb, grants, sent)); err != nil {
 		t.Fatal(err)
 	}
 	if dirty, _ := svc.engine.ListDirty(ctx, SentinelsResourceType); len(dirty) != 1 {
@@ -317,5 +317,52 @@ func TestAnAdditionIsDeliveredAsAGrantOfItsOwn(t *testing.T) {
 	}
 	if updated := rec.updated[len(rec.updated)-1]; len(updated) != 1 || updated[0] != "SENT-1" {
 		t.Fatalf("sentinels = %v, want the same sentinel kept", updated)
+	}
+}
+
+// sentSend is a send of sb's sentinels as its bindings give it now, but for
+// the grants and generations it carried.
+func sentSend(t *testing.T, st *store.Store, sb *model.Sandbox, grants map[string][]secretroute.Grant, generations map[string]string) sentinelSend {
+	t.Helper()
+	send, err := readSentinelSend(context.Background(), st, sb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	send.Grants, send.Generations = grants, generations
+	return send
+}
+
+// A send whose secret environment is no longer what the bindings give marks
+// the delivery again, its grants and generations unchanged: a pool takes a
+// push while a replacing create is on its way, and the create's older
+// environment can land over it (ADR 26-12-10-861).
+func TestASendThatCarriedAnOlderSecretEnvironmentMarksTheDeliveryAgain(t *testing.T) {
+	ctx, svc, st, _ := createIntentFixture(t)
+	if err := st.CreateSandbox(ctx, &model.Sandbox{ID: "sb-1", ProjectID: "project-1", CreatedByUserID: "user-1", Name: "sb-1", PoolID: "pool-1"}); err != nil {
+		t.Fatal(err)
+	}
+	sec := bearerSecret(t, st, "github", "github.com")
+	deliver(t, st, "sb-1", sec.ID, "GH_TOKEN", "SENT-1")
+	sb, err := st.GetSandbox(ctx, "project-1", "sb-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, err := readSentinelSend(ctx, st, sb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := markSentinelsIfStale(ctx, st, svc.engine, sb, sent); err != nil {
+		t.Fatal(err)
+	}
+	if dirty, _ := svc.engine.ListDirty(ctx, SentinelsResourceType); len(dirty) != 0 {
+		t.Fatalf("dirty = %v, want nothing for a send that carried the bindings as they are", dirty)
+	}
+
+	sent.SecretEnv = map[string]string{"OLD_NAME": "SENT-1"}
+	if err := markSentinelsIfStale(ctx, st, svc.engine, sb, sent); err != nil {
+		t.Fatal(err)
+	}
+	if dirty, _ := svc.engine.ListDirty(ctx, SentinelsResourceType); len(dirty) != 1 {
+		t.Fatalf("dirty = %v, want the delivery marked again for the changed environment", dirty)
 	}
 }
