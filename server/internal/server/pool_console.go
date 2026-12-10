@@ -69,23 +69,57 @@ func poolConsoleHandler(service services.PoolService) http.Handler {
 	})
 }
 
+// consoleInputQueue is how many stdin frames wait for the command while an
+// earlier one is still being written. It bounds what a command that does not
+// read its stdin holds on the server; past it, reading frames waits for room.
+const consoleInputQueue = 8
+
 // pumpPoolConsole moves bytes between the console's command and the framed
 // websocket until one of them ends, then reports how the command ended. A
 // client that leaves kills the command.
+//
+// Stdin is written on its own goroutine, so a write that blocks behind a
+// command not reading it, or that fails, never holds up the frames behind it:
+// with no terminal, a Signal frame is the client's only interrupt, and a client
+// that leaves must still end the command.
 func pumpPoolConsole(ctx context.Context, console sandbox.Stream, conn net.Conn) {
+	// stdin carries Input and CloseInput frames to the command in order.
+	stdin := make(chan frame.Frame, consoleInputQueue)
+	go func() {
+		failed := false
+		for next := range stdin {
+			switch {
+			case failed:
+				// The command's stdin is gone; what the client still sends
+				// for it is dropped, while its other frames are still read.
+			case next.Type == frame.CloseInput:
+				_ = console.CloseWrite()
+			default:
+				if _, err := console.Write(next.Payload); err != nil {
+					failed = true
+				}
+			}
+		}
+	}()
+	finished := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer close(stdin)
 		for {
 			next, err := frame.Read(conn)
 			if err != nil {
-				// The client is gone, and with it the command's reader.
+				// The client is gone, and with it the command's reader. This
+				// does not wait for a pending stdin write: closing the
+				// console is what ends it.
 				_ = console.Close()
 				return
 			}
 			switch next.Type {
-			case frame.Input:
-				if _, err := console.Write(next.Payload); err != nil {
+			case frame.Input, frame.CloseInput:
+				select {
+				case stdin <- next:
+				case <-finished:
 					return
 				}
 			case frame.Signal:
@@ -93,8 +127,6 @@ func pumpPoolConsole(ctx context.Context, console sandbox.Stream, conn net.Conn)
 				// only as this frame. A signal the backend cannot deliver
 				// is dropped, as a terminal would drop it.
 				_ = console.Signal(ctx, string(next.Payload))
-			case frame.CloseInput:
-				_ = console.CloseWrite()
 			}
 		}
 	}()
@@ -142,6 +174,7 @@ func pumpPoolConsole(ctx context.Context, console sandbox.Stream, conn net.Conn)
 		writePoolConsoleExit(ctx, console, conn)
 	}
 	_ = conn.Close()
+	close(finished)
 	<-done
 }
 

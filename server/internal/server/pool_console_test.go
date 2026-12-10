@@ -36,6 +36,12 @@ type stubPoolConsole struct {
 	closed      bool
 	stderr      io.Reader
 	inputClosed chan struct{}
+	// writeErr fails every stdin write; writeHeld, when set, holds each one
+	// until the console is closed, as a command that never reads its stdin
+	// holds a full pipe.
+	writeErr    error
+	writeHeld   chan struct{}
+	releaseHeld sync.Once
 	exitCode    int
 	exitErr     error
 }
@@ -61,6 +67,13 @@ func (c *stubPoolConsole) CloseWrite() error {
 }
 
 func (c *stubPoolConsole) Write(p []byte) (int, error) {
+	if c.writeHeld != nil {
+		<-c.writeHeld
+		return 0, io.ErrClosedPipe
+	}
+	if c.writeErr != nil {
+		return 0, c.writeErr
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.written = append(c.written, p...)
@@ -87,7 +100,18 @@ func (c *stubPoolConsole) Close() error {
 		c.closed = true
 		close(c.output)
 	}
+	// A Signal may have ended the command first; Close still releases a
+	// held write, as closing a real stream would.
+	if c.writeHeld != nil {
+		c.releaseHeld.Do(func() { close(c.writeHeld) })
+	}
 	return nil
+}
+
+func (c *stubPoolConsole) isClosed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed
 }
 
 func (c *stubPoolConsole) snapshot() string {
@@ -376,5 +400,69 @@ func TestPoolConsoleDeliversSignals(t *testing.T) {
 	defer console.mu.Unlock()
 	if !reflect.DeepEqual(console.signals, []string{"INT"}) {
 		t.Fatalf("signals=%v, want INT", console.signals)
+	}
+}
+
+// A stdin write that fails, or that blocks behind a command not reading its
+// stdin, holds up none of the frames behind it: Ctrl-C still reaches the
+// command, and the session still reports how it ended.
+func TestPoolConsoleSignalsPastAStuckStdin(t *testing.T) {
+	for name, stuck := range map[string]func(*stubPoolConsole){
+		"write fails":  func(c *stubPoolConsole) { c.writeErr = errors.New("stdin closed") },
+		"write blocks": func(c *stubPoolConsole) { c.writeHeld = make(chan struct{}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			stubs := newRouterTestServices()
+			console := newStubPoolConsole()
+			stuck(console)
+			console.exitCode = 130
+			stubs.console = console
+			server := newPoolConsoleTestServer(t, stubs)
+			conn := dialPoolConsole(ctx, t, server, "pool-1", "?command=sleep&command=600")
+			netConn := websocket.NetConn(ctx, conn, websocket.MessageBinary)
+			for range 3 {
+				if err := frame.Write(netConn, frame.Input, []byte("unread\n")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := frame.Write(netConn, frame.Signal, []byte("INT")); err != nil {
+				t.Fatal(err)
+			}
+			next, err := frame.Read(netConn)
+			if err != nil || next.Type != frame.Exit {
+				t.Fatalf("frame=%+v err=%v, want the exit", next, err)
+			}
+			console.mu.Lock()
+			defer console.mu.Unlock()
+			if !reflect.DeepEqual(console.signals, []string{"INT"}) {
+				t.Fatalf("signals=%v, want INT", console.signals)
+			}
+		})
+	}
+}
+
+// A client that leaves while a stdin write is blocked still ends the command.
+func TestPoolConsoleClosesPastABlockedStdin(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	stubs := newRouterTestServices()
+	console := newStubPoolConsole()
+	console.writeHeld = make(chan struct{})
+	stubs.console = console
+	server := newPoolConsoleTestServer(t, stubs)
+	conn := dialPoolConsole(ctx, t, server, "pool-1", "?command=sleep&command=600")
+	netConn := websocket.NetConn(ctx, conn, websocket.MessageBinary)
+	if err := frame.Write(netConn, frame.Input, []byte("unread\n")); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.CloseNow()
+	for !console.isClosed() {
+		select {
+		case <-ctx.Done():
+			t.Fatal("the console was not closed after the client left")
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 }

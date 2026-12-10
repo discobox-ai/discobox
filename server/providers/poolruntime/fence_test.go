@@ -115,7 +115,6 @@ type doneProcess struct {
 
 func (p *doneProcess) Write(b []byte) (int, error) { return len(b), nil }
 func (p *doneProcess) CloseStdin() error           { return nil }
-func (p *doneProcess) Resize(uint16, uint16) error { return nil }
 func (p *doneProcess) Close() error                { return nil }
 func (p *doneProcess) Wait(stdout, stderr io.Writer) (int, error) {
 	_, _ = io.WriteString(stdout, p.stdout)

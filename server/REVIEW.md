@@ -52,7 +52,13 @@
   terminal must deliver `frame.Signal`: in cooked mode a client's Ctrl-C
   reaches the remote only as that frame, and dropping it leaves `journalctl -f`
   unstoppable and the client's interrupt escape unable to fire, since any
-  output counts as an answer.
+  output counts as an answer. Its stdin writes run apart from its frame reads
+  (`pumpPoolConsole`), and a failed one drops later input rather than ending
+  the reads: otherwise a write that blocks behind a command not reading its
+  stdin, or fails, leaves Signal frames and the client's departure unread, and
+  a quiet command runs on as root on the host. Reads wait only once the
+  bounded stdin queue is full: dropping input there would cut a large piped
+  stdin short.
 - Pool console output errors must fail commands and close both output readers;
   treating a broken driver attach as EOF can hang waiting for a process whose
   output was truncated, or report its later successful status.
