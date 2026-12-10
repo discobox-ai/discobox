@@ -411,7 +411,7 @@ func (a *App) writeSandboxExec(cmd *cobra.Command, exec *apimodel.SandboxExec) e
 }
 
 func (a *App) writeSandboxExecs(cmd *cobra.Command, execs []apimodel.SandboxExec, observedAt time.Time) error {
-	execs = sortedByRecency(execs, func(exec apimodel.SandboxExec) time.Time { return exec.CreatedAt })
+	execs = sortedByRecency(execs, func(exec apimodel.SandboxExec) time.Time { return exec.CreatedAt }, func(exec apimodel.SandboxExec) string { return exec.ID })
 	if a.quiet {
 		return writeResourceIDs(cmd.OutOrStdout(), execs, func(exec apimodel.SandboxExec) string { return terminalSafe(exec.ID) })
 	}

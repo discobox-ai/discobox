@@ -1733,7 +1733,14 @@ picker, and the console — is ordered most recently touched first by
 resource's update time, or its creation time when the resource has no update
 time, either unset or not tracked at all (`SandboxExec`). The whole CLI answers
 "what have I been working on" with one order, so a listing and the picker built
-from it can never disagree.
+from it can never disagree. Values touched at the same time are ordered by ID:
+the API's times are whole seconds, and the console builds some beats from the
+event stream's map of boxes, so without a tie-break rows created in the same
+second would swap between refreshes. Every other order computed from API times
+breaks ties the same way, whichever way it runs: the console's merge of several
+servers' boxes and requests (by ID, then server), its oldest-first views
+(pools, a box's pending requests, refused credentials), and the harness
+choices, listed in registration order.
 
 The sort happens before the output-mode branch, so `-o json` is ordered the same
 as the table: the order is the CLI's answer, not a table-rendering detail.

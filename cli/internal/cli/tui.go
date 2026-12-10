@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -645,9 +645,15 @@ func (d *apiDataSource) listEveryServer(ctx context.Context, focus tui.ListFocus
 			listing.Sandboxes = append(listing.Sandboxes, box)
 		}
 	}
-	// Newest first across servers, the order each one's listing already is.
-	sort.SliceStable(listing.Sandboxes, func(i, j int) bool {
-		return listing.Sandboxes[i].Created.After(listing.Sandboxes[j].Created)
+	// Newest first across servers, the order each one's listing already is,
+	// with the same tie-break (sortedByRecency): boxes created in the same
+	// second are ordered by ID, then by server, so they keep one order.
+	slices.SortFunc(listing.Sandboxes, func(a, b tui.Sandbox) int {
+		return cmp.Or(
+			b.Created.Compare(a.Created),
+			strings.Compare(a.ID, b.ID),
+			strings.Compare(a.Server, b.Server),
+		)
 	})
 	return listing, nil
 }
@@ -775,7 +781,7 @@ func (d *apiDataSource) listHere(ctx context.Context, focus string) ([]tui.Sandb
 	if err != nil {
 		return nil, err
 	}
-	sandboxes = sortedByRecency(sandboxes, func(sb apimodel.Sandbox) time.Time { return sb.CreatedAt })
+	sandboxes = sortedByRecency(sandboxes, func(sb apimodel.Sandbox) time.Time { return sb.CreatedAt }, func(sb apimodel.Sandbox) string { return sb.ID })
 	// This machine's identity, resolved once for the listing rather than per
 	// row: it is what decides whether a discobox's origin is this window's to
 	// push into. A machine that cannot resolve one pushes nothing (pushable).

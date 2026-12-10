@@ -823,7 +823,7 @@ func projectSources(ctx context.Context, client *apiclientgen.Client, projectID 
 	if err != nil {
 		return nil, err
 	}
-	sandboxes := sortedByRecency(body.GetSandboxes(), func(sb apimodel.Sandbox) time.Time { return sb.CreatedAt })
+	sandboxes := sortedByRecency(body.GetSandboxes(), func(sb apimodel.Sandbox) time.Time { return sb.CreatedAt }, func(sb apimodel.Sandbox) string { return sb.ID })
 	seen := map[string]bool{}
 	var out []runSource
 	for _, sb := range sandboxes {
