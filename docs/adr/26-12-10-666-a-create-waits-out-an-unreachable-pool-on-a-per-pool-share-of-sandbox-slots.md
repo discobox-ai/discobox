@@ -2,8 +2,9 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-10
-- Accepted by the owner on 2026-12-10, while #2298 was being delivered: they
-  chose the per-pool share when asked, and asked for this ADR in the same PR.
+- Accepted with #2332: the owner chose the per-pool share when asked while
+  #2298 was being delivered, on 2026-12-10, and asked for this ADR in the
+  same PR.
 - **Issue**: [#2298](https://github.com/discobox-ai/discobox/issues/2298)
 - **Relates to**: [26-12-07-180](26-12-07-180-limit-sandbox-delivery-reconcile-slots-per-pool.md),
   which this extends from the delivery types to the `sandbox` type;
