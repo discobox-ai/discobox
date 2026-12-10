@@ -192,3 +192,54 @@ func newStartedTestReconcileEngine(ctx context.Context, t *testing.T, db *databa
 	})
 	return engine
 }
+
+// Run again while the server runs, it resolves each instance created, or
+// changed, since it last ran: one made through another server sharing the
+// database, whose pools' channels this server must watch to take one over.
+// An instance it already tried, unchanged, is left to its pools' reconciles.
+func TestEnsureExistingSandboxProviderInstancesResolvesOnlyWhatIsNewOrChanged(t *testing.T) {
+	ctx := context.Background()
+	appStore, db := newProviderInstanceTestStore(ctx, t)
+	create := func(id string) {
+		t.Helper()
+		if err := appStore.CreateSandboxProviderInstance(ctx, &model.SandboxProviderInstance{ID: id, ProjectID: "project-1", Type: "counted", Name: id}); err != nil {
+			t.Fatalf("create provider %s: %v", id, err)
+		}
+	}
+	create("provider-1")
+
+	engine := newStartedTestReconcileEngine(ctx, t, db)
+	svc := New(appStore, engine, Options{Cluster: joinMember(t, db.Write), AssetDir: t.TempDir()})
+	var built []string
+	svc.SandboxProviderManager().RegisterFactory("counted", func(_ context.Context, instance *model.SandboxProviderInstance) (sandbox.Provider, error) {
+		built = append(built, instance.ID)
+		return nil, errors.New("not reached")
+	})
+	ensure := func(want ...string) {
+		t.Helper()
+		built = nil
+		if err := svc.EnsureExistingSandboxProviderInstances(ctx); err != nil {
+			t.Fatalf("ensure providers: %v", err)
+		}
+		if len(built) != len(want) || (len(want) == 1 && built[0] != want[0]) {
+			t.Fatalf("built %v, want %v", built, want)
+		}
+	}
+	ensure("provider-1")
+
+	// Created through another server.
+	create("provider-2")
+	ensure("provider-2")
+	ensure()
+
+	// Changed through another server.
+	changed, err := appStore.GetSandboxProviderInstance(ctx, "project-1", "provider-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed.Name = "renamed"
+	if err := appStore.UpdateSandboxProviderInstance(ctx, changed); err != nil {
+		t.Fatal(err)
+	}
+	ensure("provider-1")
+}
