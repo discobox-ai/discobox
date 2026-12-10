@@ -126,6 +126,9 @@ type Session struct {
 	// both the same nanosecond — Windows regularly is — answers that wrongly.
 	framesIn   atomic.Uint64
 	interrupts interruptRun
+	// hungUp is whether a hangup (SIGHUP or SIGTERM) was forwarded to the
+	// remote: the caller's terminal, or its process, going away.
+	hungUp atomic.Bool
 	// display is what the remote has turned on in the caller's terminal, and
 	// so what handing it back turns off. Nil unless Options.Terminal.
 	display *displayState
@@ -424,12 +427,21 @@ func (s *Session) proxySignals(ctx context.Context) error {
 			if !ok {
 				continue
 			}
+			if name == "HUP" || name == "TERM" {
+				s.hungUp.Store(true)
+			}
 			if err := s.WriteFrame(frame.Signal, []byte(name)); err != nil {
 				return err
 			}
 		}
 	}
 }
+
+// HungUp reports whether the session forwarded a hangup to the remote: a
+// SIGHUP or SIGTERM this process got, which means its terminal, or the
+// process itself, is going away rather than the person ending the program.
+// A remote program that exits after one was ended by it.
+func (s *Session) HungUp() bool { return s.hungUp.Load() }
 
 // Interrupt escape. A stalled stream swallows Ctrl-C: in raw mode it is a byte
 // for the remote line discipline, and cooked-mode SIGINT is forwarded as a

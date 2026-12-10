@@ -176,6 +176,30 @@ func TestSignalsAreForwardedAsFrames(t *testing.T) {
 	}
 }
 
+// A forwarded SIGTERM is a hangup the session reports; an interrupt is not.
+func TestSessionReportsAForwardedHangup(t *testing.T) {
+	conn, remote := newPipe(t)
+	console := newFakeConsole()
+	s := New(Options{
+		Conn: conn, Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: io.Discard,
+		Console: console, Kind: "test",
+	})
+	go func() { _ = s.Run(context.Background()) }()
+
+	console.deliver(t, os.Interrupt)
+	readFrames(t, remote, 1)
+	if s.HungUp() {
+		t.Fatal("an interrupt counted as a hangup")
+	}
+	console.deliver(t, syscall.SIGTERM)
+	if got := readFrames(t, remote, 1); len(got) != 1 || string(got[0].Payload) != "TERM" {
+		t.Fatalf("frame = %+v, want a TERM signal", got)
+	}
+	if !s.HungUp() {
+		t.Fatal("a forwarded SIGTERM is not reported as a hangup")
+	}
+}
+
 // stdout and stderr frames reach the caller's own streams, so a redirect on
 // either side behaves as it would for a local command.
 func TestOutputFramesRouteToTheMatchingStream(t *testing.T) {
