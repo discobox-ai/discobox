@@ -291,6 +291,16 @@
   its layers and cancels nothing; only `Apply`'s cancels, after it holds the
   first real error.
 
+- **A machine's name is its agent's to keep, at every wiring, and never
+  fails it.** The pool places no name: `nameMachine` writes `/etc/hostname`
+  where it differs, replaces `/etc/hosts`' `127.0.1.1` line, and names the
+  running kernel. Never append the name to `/etc/hosts`: a machine made from
+  another's snapshot carries the other's name line, and an append leaves it
+  resolving both. Never rewrite the rest of the file either: a provider or
+  base may resolve its own hosts there. And never return a naming failure
+  from the wiring: a failed wiring powers the machine off at every boot,
+  while a misnamed one works.
+
 ## Run identity
 
 Getting "which user does this run as" wrong is the most repeated mistake in this
