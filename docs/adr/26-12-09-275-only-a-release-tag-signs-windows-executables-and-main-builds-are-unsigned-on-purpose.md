@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-09
-- Accepted with the PR that closes [#2315](https://github.com/discobox-ai/discobox/issues/2315)
+- Accepted with [#2316](https://github.com/discobox-ai/discobox/pull/2316)
 - **Issue**: [#2315](https://github.com/discobox-ai/discobox/issues/2315)
 - **Supersedes**: [26-11-24-185](26-11-24-185-every-published-windows-executable-is-authenticode-signed-with-azure-trusted-signing-as-it-is-built.md)
   in part: §3's "in `release.yml` and in `main-build.yml`" and its
