@@ -453,6 +453,38 @@ func TestReconcileClearsThePoolWaitOfACreateThatParksForItsPush(t *testing.T) {
 	}
 }
 
+// A wait recorded after this reconcile read the row, by another reconcile of
+// the same generation (a repair's own, beside the engine's), is still cleared
+// by the create that lands: kept, it would cap a later rebuild of this
+// generation from a start long past (#2281).
+func TestReconcileClearsAPoolWaitRecordedAfterItReadTheRow(t *testing.T) {
+	ctx := context.Background()
+	appStore := newExecutorTestStore(t)
+	sb := createSandboxForReconcile(t, appStore, model.ResourceLifecycle{
+		DesiredState: model.DesiredStatePresent, State: model.SandboxStatePending, Generation: 1,
+	})
+	stale, err := appStore.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	since := time.Now().Add(-10 * time.Minute)
+	if err := appStore.RecordSandboxPoolWait(ctx, sb, 1, &since); err != nil {
+		t.Fatal(err)
+	}
+
+	back := sandboxes.NewSandboxReconciler(appStore, sandboxes.WithSandboxProvider(&recordingCreateProvider{}))
+	if _, err := back.ReconcileSandbox(ctx, stale); err != nil {
+		t.Fatalf("reconcile once the pool is back: %v", err)
+	}
+	landed, err := appStore.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if landed.PoolWaitSince != nil {
+		t.Fatalf("wait since %v survived the create that landed", landed.PoolWaitSince)
+	}
+}
+
 // New intent starts a new wait. A start recorded for an earlier generation is
 // not this one's: judged by it, the new create settled failed on its first
 // try against a clock it never ran (#2281).

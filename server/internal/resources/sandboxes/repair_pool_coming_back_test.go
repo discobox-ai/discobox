@@ -2,6 +2,7 @@ package sandboxes
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -40,5 +41,24 @@ func TestRepairWaitingForItsPoolToComeBackAnswers409(t *testing.T) {
 	}
 	if sb.State != model.SandboxStateFailed {
 		t.Fatalf("state = %q, want the state it had kept while the rebuild retries", sb.State)
+	}
+}
+
+// A pool wait that ended on an older agent is PoolComingBack too, since the
+// pool has served before; the repair is told it waits for the agent's upgrade,
+// which is what ends it, not for the pool to come back.
+func TestRepairWaitingOnAnOlderPoolAgentSaysItWaitsForTheUpgrade(t *testing.T) {
+	service, provider, _ := useFixture(t)
+	ctx := useContext(t)
+	var older error = &PoolComingBack{PoolID: "pool-1", Err: fmt.Errorf("pool pool-1 failed: create sandbox: %w", ErrPoolAgentUnsupported)}
+	provider.createErr.Store(&older)
+
+	_, err := service.RepairSandbox(ctx, "project-1", "sb-1")
+	var statusErr interface{ StatusCode() int }
+	if !errors.As(err, &statusErr) || statusErr.StatusCode() != http.StatusConflict {
+		t.Fatalf("repair err = %v, want a 409", err)
+	}
+	if !strings.Contains(err.Error(), "older than this server") || strings.Contains(err.Error(), "to come back") {
+		t.Fatalf("repair answer %q, want it to name the older agent and not the pool coming back", err)
 	}
 }

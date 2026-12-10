@@ -121,6 +121,16 @@
   container rebuilt), so a write guarded on `observed_generation <
   generation` matches no row there, says nothing, and restarts the clock on
   every retry: the cap never came (#2281).
+- **Clear a durable clock from the row, not from the reconcile's copy of it.**
+  A repair's or harness change's reconcile runs in the request beside the
+  engine's, on the same generation, so another run can record a wait after
+  this one read the row. A clear guarded on the copy (`if
+  sandbox.PoolWaitSince != nil`) skipped it, and the wait outlived the create
+  that ended it, capping a later rebuild from a start long past (#2281). Let
+  the store's conditional write be the guard. It covers a wait recorded before
+  the landing only: one the other run records after it (its create failing
+  once this one's landed) stays, which costs a later rebuild one pool wait
+  rather than the retry; closing that needs a mark the landing writes.
 - **A new unsettled outcome reaches every request that runs a reconcile
   itself.** `RepairSandbox`, a harness change in `UpdateSandbox` and
   `PurgeSandbox` run the sandbox reconcile in the request and read its error.

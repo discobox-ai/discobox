@@ -1146,12 +1146,14 @@ func (s *Service) RepairSandbox(ctx context.Context, projectID, sandboxID string
 func waitingOnPool(what, poolID string, err error) error {
 	var waitingFor string
 	switch {
+	// An older agent comes first: a pool wait that ended on one is also
+	// PoolComingBack, and what it waits for is the upgrade, not the pool.
+	case errors.Is(err, ErrPoolAgentUnsupported):
+		waitingFor = ", whose agent is older than this server, and goes on in the background once the pool's agent is upgraded"
 	case errors.As(err, new(*PoolComingBack)):
 		waitingFor = " to come back and goes on in the background"
 	case errors.Is(err, sandbox.ErrPoolNotReachable):
 		waitingFor = ", whose agent cannot be reached, and goes on in the background once it is back"
-	case errors.Is(err, ErrPoolAgentUnsupported):
-		waitingFor = ", whose agent is older than this server, and goes on in the background once the pool's agent is upgraded"
 	default:
 		return nil
 	}
