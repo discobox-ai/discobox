@@ -299,10 +299,11 @@ func (s *Store) ListSandboxes(ctx context.Context, projectID, sourceRoot string,
 		query = query.Where("origin_key IN ?", originKeys)
 	}
 	// A listing leaves the skills' content unloaded and answers with their
-	// names (loadSandboxSkills).
+	// names (loadSandboxSkills). Creation ties break by ID, so every database
+	// answers one order.
 	var sandboxes []model.Sandbox
 	err = query.
-		Order("created_at ASC").
+		Order("created_at ASC, id ASC").
 		Find(&sandboxes).Error
 	return sandboxes, err
 }
