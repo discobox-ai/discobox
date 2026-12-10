@@ -183,6 +183,13 @@ reasons.
   outright leaves `packed-refs.lock` behind, and every later delete and pack
   in the cache fails until someone removes it. With the refs packed, a
   delete rewrites all of them under that lock.
+- **Stop a git in a cache as its process group.** `stopGently` makes the
+  group (`Setpgid`) and sends the SIGTERM to `-pid`; never signal git alone
+  (`cmd.Process.Signal`), and never set `cmd.SysProcAttr` after
+  `stopGently`, which drops the group and turns the stop into a no-op until
+  the grace's kill. Git stopped alone orphans its transport helper, which
+  holds the fetch's stderr and curl-trace pipes open, so the stop waits on
+  the remote (#2364).
 - **Read and write a namespace under `lockNamespace`.** A pin's or a
   pull's read of a namespace's branch and its write of the namespace's refs
   run under it: two deliveries into one namespace (a retried or repaired

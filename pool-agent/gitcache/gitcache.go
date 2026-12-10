@@ -36,7 +36,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
@@ -735,16 +734,6 @@ func (s *Store) packRefs(ctx context.Context, path string) {
 
 // packTimeout bounds one pack of a cache's refs.
 const packTimeout = 5 * time.Minute
-
-// stopGently has cmd, a git in a cache, stopped with SIGTERM when its context
-// ends, and killed only if it is still there gitStopGrace later. Git removes
-// its lock files on SIGTERM; one killed outright leaves them, and a
-// packed-refs.lock left behind fails every later delete and pack in the
-// cache until someone removes it by hand.
-func stopGently(cmd *exec.Cmd) {
-	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
-	cmd.WaitDelay = gitStopGrace
-}
 
 // gitStopGrace is how long a git asked to stop has before it is killed.
 const gitStopGrace = 30 * time.Second
