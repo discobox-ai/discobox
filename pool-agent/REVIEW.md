@@ -316,8 +316,9 @@ stops a box whose start fails after it came up, detached from the caller.
 Why: a machine answered as started on its state alone has no agent, and every
 request to it is a 502. The machine runtime's `EnsureSandboxRunning` answers
 without the power lock or a call to the driver, as the paragraph above asks,
-only for a sandbox it last saw running, on no boot under way, whose
-placement record is current (`answersRunning`): being seen running is a power
+only for a sandbox it last saw running, on no boot under way, with no
+machine create mark standing, whose placement record is current
+(`answersRunning`): being seen running is a power
 state, which any poll sets, and never enough alone.
 
 Resume a paused machine detached from the caller, bounded by the start's own
@@ -886,12 +887,27 @@ not the root ever answered.
 
 A sandbox's machine is removed for a cut-short create only while its
 `machine-create-begun` mark stands (ADR 26-12-09-772), and the mark is cleared
-the moment a create returns the machine, before anything is placed in it. Read
+only once the machine record names the machine a create returned, before
+anything is placed in it: cleared any earlier, a pool agent stopped in between
+leaves a record naming the machine replaced, and no mark. Read
 a mark whose presence removes a machine as an error when it cannot be read,
 never as present: a look that did not answer is not one that saw the mark, and
 reading it as present destroys a sandbox's work on an I/O error. Nothing takes
 over a machine by name while the mark stands, a `machine.ErrExists` answer
-included: a box placed on a marked machine is one the next start destroys.
+included: a box placed on a marked machine is one the next start destroys. The
+one exception is a mark beside a machine record that names the very machine of
+the name (`settleCutShortCreate`): the record is written only once a create
+returned that machine, so the mark is stale (a pool agent stopped between
+the record and `endCreate`, or an older one that ignored marks), and the mark
+alone is cleared. Remaking there destroys a finished machine and its data
+volume.
+
+That exception holds only while every driver the pool agent links gives each
+machine it makes an ID of its own: archil's sandbox ID and boxd's VM ID do,
+but disco-vm's `machine.Instance` does not promise it. Check any driver newly
+linked into the pool agent for it: one that gives a machine made again under
+the same name the same ID has its half-made machines kept as finished, which
+is #2285 again.
 
 ## A driver call that outlives its caller
 

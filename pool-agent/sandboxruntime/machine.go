@@ -306,9 +306,10 @@ func (r *MachineSandboxRuntime) snapshotProven(sandboxID string) bool {
 }
 
 // createBegunName marks, in a sandbox's tree, that a create of its machine
-// was begun and has not returned one (ADR 26-12-09-772 §1). It is written,
-// durably, before the driver is asked to create, and removed only once a
-// create returns the machine. A machine found by name while it stands is
+// was begun and the machine record does not yet name one it returned (ADR
+// 26-12-09-772 §1). It is written,
+// durably, before the driver is asked to create, and removed only once the
+// machine record names the machine a create returned (endCreate). A machine found by name while it stands is
 // what a create cut short left — a pool agent killed mid-create, or a driver
 // whose undo did not run — which its driver may not tell from a finished
 // one (Archil's sandbox has its name before it is made), so it is destroyed
@@ -329,7 +330,7 @@ func (r *MachineSandboxRuntime) beginCreate(sandboxID string) error {
 }
 
 // createBegun reports whether a create of the sandbox's machine was begun
-// and never returned one. A mark that cannot be read is an error, never
+// and the machine record does not yet name one it returned. A mark that cannot be read is an error, never
 // standing: standing removes a machine, and nothing removes one on a look
 // that did not answer (REVIEW.md, Removing a machine).
 func (r *MachineSandboxRuntime) createBegun(sandboxID string) (bool, error) {
@@ -354,9 +355,23 @@ func (r *MachineSandboxRuntime) settleCutShortCreate(ctx context.Context, sandbo
 	if err != nil || !begun {
 		return err
 	}
-	_, ok, err := r.readMachineRecord(sandboxID)
+	record, ok, err := r.readMachineRecord(sandboxID)
 	if err != nil {
 		return err
+	}
+	if ok {
+		// The machine the record names is one a create returned: the
+		// record is written only then, and the mark cleared after it. A
+		// mark standing beside it is one a pool agent stopped between the
+		// two left, or one an older pool agent, which ignores marks, left
+		// behind it (§3).
+		inst, err := r.instance(ctx, sandboxID)
+		switch {
+		case err == nil && inst.ID == record.Instance:
+			return r.endCreate(sandboxID)
+		case err != nil && !errors.Is(err, ErrNotFound):
+			return err
+		}
 	}
 	slog.WarnContext(ctx, "a create of a sandbox's machine was cut short; making the machine again", "sandboxId", sandboxID)
 	if !ok {
@@ -365,9 +380,16 @@ func (r *MachineSandboxRuntime) settleCutShortCreate(ctx context.Context, sandbo
 	return r.remakeMachine(ctx, sandboxID)
 }
 
-// endCreate records that a create returned the sandbox's machine.
+// endCreate records that the sandbox's machine record names the machine a
+// create returned. It is cleared only then, and before anything is placed on
+// the machine: cleared as soon as the driver returned, a pool agent stopped
+// before the record was written would leave a record naming the machine
+// replaced, and no mark (ADR 26-12-09-772 §1).
 func (r *MachineSandboxRuntime) endCreate(sandboxID string) error {
-	return fsdurable.Remove(r.createBegunPath(sandboxID))
+	if err := fsdurable.Remove(r.createBegunPath(sandboxID)); err != nil {
+		return fmt.Errorf("clear sandbox %s's machine create mark: %w", sandboxID, err)
+	}
+	return nil
 }
 
 func (r *MachineSandboxRuntime) machineRecordPath(sandboxID string) string {
@@ -851,6 +873,9 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 	if err := r.writeMachineRecord(sandboxID, record); err != nil {
 		return nil, false, err
 	}
+	if err := r.endCreate(sandboxID); err != nil {
+		return nil, false, err
+	}
 	// A frozen machine is restarted on its new bootstrap as a running one
 	// is, as a frozen container is replaced running.
 	running := existing != nil && (existing.Status == StatusRunning || existing.Status == StatusSuspended)
@@ -1158,7 +1183,10 @@ func (r *MachineSandboxRuntime) remakeMachine(ctx context.Context, sandboxID str
 	// A new machine: nothing of the old one's root or volume is left.
 	record.NewRoot, record.NewRootSnapshot, record.NewRootAsked, record.DataOnVolume = false, "", false, false
 	record.Bootstrap.Runtime.AgentRuntime.ListenAddress = listen
-	return r.writeMachineRecord(sandboxID, record)
+	if err := r.writeMachineRecord(sandboxID, record); err != nil {
+		return err
+	}
+	return r.endCreate(sandboxID)
 }
 
 // rebuildForProjectLayer makes a running sandbox's machine again on the
@@ -1223,8 +1251,9 @@ func (r *MachineSandboxRuntime) takesRuntimeConfig(_ context.Context, sandboxID 
 // (startLocked). A create asked to start that fails leaves no machine. A
 // machine it finds is returned as it is, running or not.
 //
-// A create is marked begun before the driver is asked, and the mark is
-// cleared once one returns the machine (beginCreate). A machine found by
+// A create is marked begun before the driver is asked (beginCreate), and
+// the mark stands until the caller's machine record names the machine a
+// create returned (endCreate). A machine found by
 // name while the mark stands is what a create cut short left, finished or
 // not: it is destroyed, and made again (ADR 26-12-09-772 §2), and one that
 // takes the name during the create (machine.ErrExists) is removed and fails
@@ -1308,8 +1337,10 @@ func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID st
 	}
 	if errors.Is(err, machine.ErrExists) {
 		// The name was free when looked up above, and the power lock is
-		// held: what took it during this create is not known to be
-		// finished, and is not taken over (ADR 26-12-09-772 §2). It is
+		// held: what took it during this create (something outside this
+		// pool agent, or a create of its own that it lost track of and that
+		// finished late) is not known to be finished, and is not taken
+		// over (ADR 26-12-09-772 §2). It is
 		// removed, the mark stands, and the create fails, for the next
 		// create to make the machine.
 		if rmErr := r.removeMachine(ctx, sandboxID); rmErr != nil {
@@ -1324,9 +1355,8 @@ func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID st
 		// removes.
 		return machine.Instance{}, "", fmt.Errorf("create sandbox %s's machine: %w", sandboxID, err)
 	}
-	if err := r.endCreate(sandboxID); err != nil {
-		return machine.Instance{}, "", fmt.Errorf("clear sandbox %s's machine create mark: %w", sandboxID, err)
-	}
+	// The mark stands until the caller's record names this machine
+	// (endCreate): until then the record still names what it replaces.
 	return inst, snapshot, nil
 }
 
