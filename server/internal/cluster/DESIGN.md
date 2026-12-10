@@ -27,21 +27,27 @@ flowchart LR
   member whose own lease lapses (a database out longer than a hold) takes it
   again, so it never runs unlisted.
 - **Lease.** A named row: `name`, `member`, `holder` (a token per hold),
-  `expires_at`. `TryAcquire` takes it if free or expired in one statement
-  (an insert whose conflict updates only an expired row); `Acquire` waits for
-  it, polling every 500ms. Its context bounds the attempt, not the hold: a
-  hold is renewed every third of the TTL (15s) until `Release` or `Leave`,
-  and a renewal that fails is tried again every fifteenth of it (1s), so a
-  database out for a few seconds costs no lease. A hold counts for two
-  thirds of the TTL from the start of its last renewal that succeeded; each
-  renewal is bounded by that, so a database that hangs is a renewal that
-  failed. `Lost` closes when renewal finds another holder, or
-  the hold lapses, a third of a TTL before another server may take it, and
-  the duty must stop. `Release`
+  `expires_at` (not indexed, so a renewal is a heap-only update).
+  `TryAcquire` reads the row first and writes nothing for a lease held, so
+  servers waiting on a lease only read; one free or expired it takes in one
+  statement (an insert whose conflict updates only an expired row).
+  `Acquire` waits for it, polling every 500ms, each try bounded by a third of
+  the TTL. Its context bounds the attempt, not the hold: a hold is renewed
+  every third of the TTL (15s) until `Release` or `Leave`. Each renewal is
+  bounded by a sixth of the TTL (2.5s), so one hung on a connection that died
+  without a word fails and is tried again on another, and a renewal that
+  fails is tried again every fifteenth of it (1s): a database out for a few
+  seconds costs no lease. A hold counts for two thirds of the TTL from the
+  start of its last renewal that succeeded, and no renewal outlasts that.
+  `Lost` closes when renewal finds another holder, or the hold lapses, a
+  third of a TTL before another server may take it, and the duty must stop. `Release`
   deletes its own hold only, so another server takes it at once and a late
   release never drops a newer hold.
 - **SingleNode.** On SQLite, `Join` clears every lease: no other process can
-  hold one, so they are an earlier run's.
+  hold one, so they are an earlier run's. For the same reason a hold there
+  never lapses: renewals that fail (SQLite's one writer busy) are tried
+  again, and only another holder would end it, so a busy writer closes no
+  duty.
 - **Startup lock.** `LockStartup` holds a PostgreSQL session advisory lock on
   a connection kept for it, from before the upgrade until the services have
   started. A server dying mid-start releases it with its connection; a
