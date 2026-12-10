@@ -297,7 +297,10 @@ sandbox, delivered as one revisioned document to the sandbox agent's
   delivered, never read back): the credential only; and, through an edge,
   `Edge` (`RuntimeEdge`): the address the sandbox dials in place of the
   edge's name and the pool listener's credential, both renewed in a newer
-  document (ADR 26-11-16-619 §§2–3). Its token, like an origin token, is kept
+  document (ADR 26-11-16-619 §§2–3). The credential goes in a header: the
+  document holds no URL, so one with its token in its URL is refused
+  (`ValidateEdgeCredential`, the check every holder makes; ADR 26-12-10-098
+  §3). Its token, like an origin token, is kept
   with the document: it reaches the pool's listener alone and expires.
   Where the pool is comes from the bootstrap and where the sandbox listens is
   its own, so the document carries no bridge; the sandbox renders its bridge

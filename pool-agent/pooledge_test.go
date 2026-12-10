@@ -110,6 +110,12 @@ func TestPoolEdgeLeavesOutACredentialItCannotHand(t *testing.T) {
 	if got := edge.edge(); *got != addressOnly {
 		t.Fatalf("edge with a credential holding no token = %+v, want the address alone", got)
 	}
+	// One whose token is in its URL, which the file cannot hold and the
+	// server never places (ADR 26-12-10-098 §3).
+	writeCredential(t, path, machine.Credential{Token: "in-url", Expires: time.Now().Add(time.Hour)})
+	if got := edge.edge(); *got != addressOnly {
+		t.Fatalf("edge with a credential in its URL = %+v, want the address alone", got)
+	}
 	writeCredential(t, path, machine.Credential{Header: "X-Archil-Token", Token: "placed", Expires: time.Now().Add(time.Hour)})
 	if got := edge.edge(); got.Token != "placed" {
 		t.Fatalf("edge once the credential is placed = %+v, want it", got)

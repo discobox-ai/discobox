@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"syscall"
 
+	"github.com/discobox-ai/discobox/pkg/wire"
 	"github.com/discobox-ai/discobox/pool-agent/internalhttp"
 	"github.com/discobox-ai/vm/pkg/machine"
 )
@@ -26,8 +27,11 @@ import (
 type Dialer struct {
 	DialContext func(context.Context) (net.Conn, error)
 	edgeHost    string
-	credential  *machine.Credential
-	resolve     func(context.Context) (*Dialer, error)
+	// edgeURL is the machine's URL where credential is in it (ADR
+	// 26-12-10-098 §2), and nil where it goes in a header.
+	edgeURL    *url.URL
+	credential *machine.Credential
+	resolve    func(context.Context) (*Dialer, error)
 }
 
 // Transport is an HTTP transport whose every connection is one this dialer
@@ -82,7 +86,16 @@ func (t *AgentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		defer transport.CloseIdleConnections()
 		transport.DialContext = dial.dialHTTP
 	}
-	if dial.credential != nil {
+	switch {
+	case dial.edgeURL != nil:
+		// The token is in the URL: its host as Host, its path and query
+		// before the request's. The dial is already the URL's.
+		req = req.Clone(req.Context())
+		wire.ToEdgeURL(req, dial.edgeURL)
+		resp, err := transport.RoundTrip(req)
+		// net/http names the host it reached, which holds the token.
+		return resp, wire.HideEdgeURL(err, dial.edgeURL, dial.credential.Token, HTTPURL(SandboxAgentPort, "").String())
+	case dial.credential != nil:
 		req = req.Clone(req.Context())
 		req.Host = dial.edgeHost
 		req.Header.Set(dial.credential.Header, dial.credential.Token)

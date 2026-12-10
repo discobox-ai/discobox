@@ -736,3 +736,177 @@ func TestEdgeClientSendsItsCredentialToItsHostAlone(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestASignedURLsCredentialIsHeldAndSendsNoHeader(t *testing.T) {
+	// A driver whose URL itself carries the token (a signed URL) gives a
+	// credential with no header: the token as the URL holds it, so it can be
+	// kept out of logs, and its expiry, for renewal (disco-vm ADR
+	// 26-12-04-945 §1).
+	edge := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("token") != "signed" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if len(r.Header.Values(testEdgeHeader)) != 0 {
+			http.Error(w, "a header was sent", http.StatusBadRequest)
+		}
+	}))
+	t.Cleanup(edge.Close)
+	endpoint := machine.Endpoint{URL: edge.URL + "/?token=signed", Credential: &machine.Credential{Token: "signed", Expires: time.Now().Add(time.Hour)}}
+	if err := heldCredential(endpoint, time.Now()); err != nil {
+		t.Errorf("heldCredential(signed URL) = %v, want it held until it expires", err)
+	}
+	base, _ := edge.Client().Transport.(*http.Transport)
+	client := mustEdgeClient(t, base, endpoint.URL, *endpoint.Credential)
+	// Its callers address the stand-in, and the client sends it to the URL
+	// (ADR 26-12-10-098 §2).
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, edgeStandIn+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("a request to a signed URL failed: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("a request to a signed URL answered %s, want 200", resp.Status)
+	}
+}
+
+// A credential in its URL is sent by addressing the URL, and the URL never
+// leaves the client's transport: its callers address the stand-in, and an
+// error names the stand-in, never the token. A 403 the agent did not mark is
+// the edge refusing it, as a 401 is (ADR 26-12-10-098 §2).
+func TestEdgeClientSendsACredentialInItsURLFromBehindAStandIn(t *testing.T) {
+	const token = "s1gned"
+	status := http.StatusOK
+	seen := make(chan *http.Request, 4)
+	edge := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(edge.Close)
+	endpoint := machine.Endpoint{URL: edge.URL + "/p/?token=" + token, Credential: &machine.Credential{Token: token, Expires: time.Now().Add(time.Hour)}}
+	base, _ := edge.Client().Transport.(*http.Transport)
+	var refused atomic.Bool
+	client, err := edgeHTTPClient(base, endpoint, &refused, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// get is one request's status, 0 for none, and error.
+	get := func() (int, error) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, edgeStandIn+"/healthz?x=1", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return 0, err
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode, nil
+	}
+
+	if code, err := get(); err != nil || code != http.StatusOK {
+		t.Fatalf("a request to the stand-in = %d, %v; want it answered at the URL", code, err)
+	}
+	got := <-seen
+	if got.URL.Path != "/p/healthz" || got.URL.Query().Get("token") != token || got.URL.Query().Get("x") != "1" {
+		t.Fatalf("the edge saw %s, want the URL's path and query before the request's", got.URL)
+	}
+	for name := range got.Header {
+		if strings.Contains(strings.Join(got.Header[name], ""), token) {
+			t.Fatalf("the edge saw the token in header %s, want it in the URL alone", name)
+		}
+	}
+	if refused.Load() {
+		t.Fatal("an answered request flagged the credential")
+	}
+
+	status = http.StatusForbidden
+	if code, err := get(); err != nil || code != http.StatusForbidden || !refused.Load() {
+		t.Fatalf("a markless 403 = %d, %v, flagged %v; want it passed on and the credential flagged", code, err, refused.Load())
+	}
+	<-seen
+
+	edge.Close()
+	_, err = get()
+	if err == nil {
+		t.Fatal("a request to a closed edge succeeded")
+	}
+	if strings.Contains(err.Error(), token) || strings.Contains(err.Error(), edge.URL) || !strings.Contains(err.Error(), "pool-machine.invalid") {
+		t.Fatalf("a failed request's error = %v, want the stand-in named and neither the URL nor its token", err)
+	}
+}
+
+// A credential in its URL is held for the server's own calls, behind the
+// stand-in, and never placed: not in the pool's bootstrap, nor for its
+// sandboxes (ADR 26-12-10-098 §§2–3). The refusal names neither the URL nor
+// the token.
+func TestFakePoolMachineNeverPlacesACredentialInItsURL(t *testing.T) {
+	r, driver := newFakePool(t, "")
+	driver.edge, driver.inURL = true, true
+	ctx := context.Background()
+	pool := &model.Pool{ID: "pool_0123456789abcdef", ProjectID: "project-1"}
+	t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+	err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil)
+	if err == nil || !strings.Contains(err.Error(), "never places") {
+		t.Fatalf("EnsurePool() = %v, want the placement refused for a credential in its URL", err)
+	}
+	if strings.Contains(err.Error(), "edge-token") {
+		t.Fatalf("EnsurePool() = %v, which names a token", err)
+	}
+	for _, bootstrap := range driver.applied {
+		if strings.Contains(string(mustJSON(t, bootstrap)), "edge-token") {
+			t.Fatal("a bootstrap holds a token")
+		}
+	}
+
+	inst, err := r.host.(*poolMachine).instance(ctx, pool)
+	if err != nil {
+		t.Fatalf("no machine named for the pool: %v", err)
+	}
+	endpoint, client, err := r.host.(*poolMachine).endpoints.endpoint(ctx, r.engine, inst, machine.URLIngress)
+	if err != nil {
+		t.Fatalf("the server's own credential in its URL was not held: %v", err)
+	}
+	if endpoint.URL != edgeStandIn || client == nil {
+		t.Fatalf("the server's callers were handed %q, want the stand-in %q", endpoint.URL, edgeStandIn)
+	}
+}
+
+// A signed URL's token in its hostname is in what net names when that host
+// fails to resolve: the error names the stand-in instead, and a host that no
+// longer resolves is the edge refusing the credential, since a revoked token
+// names no host (disco-vm ADR 26-12-04-945 §4).
+func TestEdgeClientHidesATokenInItsHostname(t *testing.T) {
+	const token = "s1gned"
+	endpoint := machine.Endpoint{URL: "https://8080-" + token + ".invalid", Credential: &machine.Credential{Token: token, Expires: time.Now().Add(time.Hour)}}
+	var refused atomic.Bool
+	// No proxy from the environment, which would answer for any host.
+	client, err := edgeHTTPClient(&http.Transport{}, endpoint, &refused, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, edgeStandIn+"/healthz", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err == nil {
+		_ = resp.Body.Close()
+		t.Fatal("a request to a host that does not resolve succeeded")
+	}
+	if strings.Contains(err.Error(), token) || !strings.Contains(err.Error(), "pool-machine.invalid") {
+		t.Fatalf("error = %v, want the stand-in named and no token", err)
+	}
+	var dnsErr *net.DNSError
+	if !errors.As(err, &dnsErr) {
+		t.Fatalf("error = %v, want the lookup's failure still in its chain", err)
+	}
+	if !refused.Load() {
+		t.Fatal("a host that no longer resolves did not flag the credential")
+	}
+}

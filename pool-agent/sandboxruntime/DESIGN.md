@@ -22,7 +22,11 @@ on machine lifecycle changes or a failed dial.
 
 A credentialed endpoint uses verified TLS to the edge with HTTP/1.1. The
 transport sets the URL's authority as the HTTP Host and uses the header named by
-the driver. It leaves the sandbox-agent bearer token in Authorization.
+the driver. It leaves the sandbox-agent bearer token in Authorization. A
+credential with no header has its token in the URL (ADR 26-12-10-098 §2): the
+transport sends no header and puts the URL's path and query before the
+request's (`wire.ToEdgeURL`), and the dial's and the transport's errors have
+the URL's host and the token taken out of their text (`wire.HideEdgeURL`).
 
 The edge forwards plain HTTP to the guest. A sandbox recorded as serving TLS
 is rejected on this route. Each request waits for the shared endpoint lookup

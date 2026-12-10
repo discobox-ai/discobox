@@ -422,7 +422,8 @@ any other port of a machine is `ErrUnsupported`, answered 501
 ([Machine Sandboxes](#machine-sandboxes)).
 
 A credentialed machine pool endpoint uses HTTP/1.1 with the provider edge's
-Host and credential header. The sandbox agent still checks its own
+Host and credential: in the header the driver names, or in the URL itself
+where it names none. The sandbox agent still checks its own
 authorization. See [Machine agent endpoints](sandboxruntime/DESIGN.md#machine-agent-endpoints).
 
 ```mermaid

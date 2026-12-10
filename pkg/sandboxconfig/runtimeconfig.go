@@ -382,18 +382,42 @@ func (e RuntimeEdge) validate() error {
 }
 
 // ValidateEdgeCredential refuses a provider edge's credential that no request
-// could carry: a header that is not a header name, or one a request already
-// uses for something else (Authorization carries discobox's own token, Host
-// the edge's name), or a token that is not one header value. It is the one
-// check every holder of an edge credential makes — the server of its own and
-// of the one it places for a pool's sandboxes, the pool of its sandboxes'
-// machines' and of what it delivers, and the sandbox of what it is
-// delivered. Nothing of the token is put in its error.
-func ValidateEdgeCredential(header, token string) error {
+// could carry to urls, the URLs it came with, as disco-vm's Credential.Check
+// does (disco-vm ADR 26-12-04-945; ADR 26-12-10-098 §1). In a header: a header
+// that is not a header name, or one a request already uses for something else
+// (Authorization carries discobox's own token, Host the edge's name), or a
+// token that is not one header value. With no header the token is part of
+// the URL: a token some URL does not hold, or no URL to hold it, which is
+// what a credential read from a file or a document, which carry none, has.
+// It is the one check every holder of an edge credential makes — the server
+// of its own and of the one it places for a pool's sandboxes, the pool of its
+// sandboxes' machines' and of what it delivers, and the sandbox of what it is
+// delivered. Nothing of the token, nor a URL that may hold it, is put in its
+// error.
+func ValidateEdgeCredential(header, token string, urls ...string) error {
+	if token == "" {
+		return errors.New("the credential has no token")
+	}
+	if header == "" {
+		held := false
+		for _, u := range urls {
+			if u == "" {
+				continue
+			}
+			if !strings.Contains(u, token) {
+				return errors.New("a credential with no header has its token in its URL, and a URL it came with does not hold it")
+			}
+			held = true
+		}
+		if !held {
+			return errors.New("a credential with no header has its token in its URL, and none came with it")
+		}
+		return nil
+	}
 	switch {
 	case !httpguts.ValidHeaderFieldName(header) || strings.EqualFold(header, "Authorization") || strings.EqualFold(header, "Host"):
 		return fmt.Errorf("header %q is not one an edge credential can be sent in", header)
-	case token == "" || !httpguts.ValidHeaderFieldValue(token):
+	case !httpguts.ValidHeaderFieldValue(token):
 		return errors.New("the token is not a single header value")
 	}
 	return nil

@@ -205,6 +205,17 @@
   is due (`ensureSandboxEdge`). A bare `Engine.URL` in `converge`, `placement`
   or a lease is a finding. Why: `placement` first called it twice a pass,
   minting two live 24-hour tokens a minute per pool and throwing both away.
+- A credential with no header has its token in the URL (ADR 26-12-10-098):
+  that URL goes in no error, log, record or placement. Callers address
+  `edgeStandIn`, and the edge client's transport alone holds the URL;
+  `placeable` refuses it wherever the server would place it. A URL from a
+  credentialed endpoint in a `fmt.Errorf` or `slog` call is a finding, and
+  so is any error the transport returns without `wire.HideEdgeURL`. Why:
+  `net/url`'s errors quote the URL, `net`'s name the host they dialed (a
+  signed URL's host holds the token), and a pool's errors are shown on its
+  row. A wrapper that hides it answers `Timeout` as the error it wraps:
+  `url.Error.Timeout` asks the error it holds alone, and
+  `poolAgentUnanswered` tells a slow agent from an absent one by it.
 - Bound renewals triggered only by the agent's refusal report using the
   pool's record and `refusalRenewAfter`. Half-life, fresh server mints, and
   repairs are independent triggers and reset the refusal count. Why:
