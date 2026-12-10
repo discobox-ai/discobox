@@ -149,6 +149,43 @@ func TestHarnessChangeWhosePoolIsNotReachableAnswersThatItGoesOn(t *testing.T) {
 	}
 }
 
+// A harness change whose create finds its pool, one that has served before,
+// away is not settled: the engine goes on retrying it (#2281). The request
+// that ran it answers 409 saying so and why, not a bare 500.
+func TestHarnessChangeWaitingForItsPoolToComeBackAnswers409(t *testing.T) {
+	svc, st := newUpgradeEngineFixture(t)
+	old := &model.HarnessConfig{ProjectID: "project-1", Slug: "old", Name: "Old", Bundle: codexBundle, BundleDigest: codexBundleV2}
+	if err := st.CreateHarnessConfig(context.Background(), old); err != nil {
+		t.Fatal(err)
+	}
+	target := bundledConfig(t, st, codexBundle, codexBundleV2)
+	sb := eligibleSandbox(t, st, old.ID, codexBundle, codexBundleV2)
+	provider := &recordingProvider{createErr: &sandbox.PoolComingBack{PoolID: "pool-1", Err: errors.New("pool pool-1 failed: timed out waiting for the pool agent to become ready")}}
+	manager := sandbox.NewProviderManager(svc.store)
+	manager.RegisterProvider("docker", provider)
+	manager.SetDefault("docker")
+	svc.sandboxProviders = manager
+
+	_, err := svc.UpdateSandbox(context.Background(), sb.ProjectID, sb.ID, services.UpdateSandboxBody{Config: api.NewOptSandboxUpdateConfig(api.SandboxUpdateConfig{Harness: api.NewOptString(target.Slug)})})
+	var statusErr interface{ StatusCode() int }
+	if !errors.As(err, &statusErr) || statusErr.StatusCode() != http.StatusConflict {
+		t.Fatalf("harness change err = %v, want a 409", err)
+	}
+	for _, want := range []string{"harness change is waiting for pool pool-1 to come back", "goes on in the background", "timed out waiting for the pool agent to become ready"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("harness change answer %q does not say %q", err, want)
+		}
+	}
+	got, err := svc.store.GetSandbox(context.Background(), sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Converged() || got.ErrorMessage != nil {
+		t.Fatalf("observed %d of %d, error %v; want the change's create left for the engine to retry",
+			got.ObservedGeneration, got.Generation, got.ErrorMessage)
+	}
+}
+
 func TestPendingHarnessTargetCannotBeDeleted(t *testing.T) {
 	svc, st := newUpgradeEngineFixture(t)
 	old := &model.HarnessConfig{ProjectID: "project-1", Slug: "old", Name: "Old"}

@@ -345,6 +345,16 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 		return reconcile.Result{}, err
 	}
 
+	// A create that landed ends any wait for its pool, whether it converges
+	// below or parks for the client's push, so the next one this generation
+	// runs — the push's re-run, a lost container rebuilt — is capped from its
+	// own start, not this one's.
+	if sandbox.PoolWaitSince != nil {
+		if err := r.store.RecordSandboxPoolWait(ctx, sandbox, generation, nil); err != nil {
+			return reconcile.Result{}, err
+		}
+	}
+
 	// Parked waiting for the client's push. The generation is fully handled —
 	// there is nothing further to do until the client acts — so record it as
 	// observed and arm the give-up timer off StateChangedAt.
@@ -370,14 +380,6 @@ func (r *SandboxReconciler) ensure(ctx context.Context, sandbox *model.Sandbox, 
 	// before returning (ADR 0034 §4), so an unarchive that rebuilt a stopped
 	// container reads `stopped` by the time this lands, without waiting for a
 	// complete sync.
-	// A create that landed ends any wait for its pool, so the next one this
-	// generation runs — a lost container rebuilt — is capped from its own
-	// start, not this one's.
-	if sandbox.PoolWaitSince != nil {
-		if err := r.store.RecordSandboxPoolWait(ctx, sandbox, generation, nil); err != nil {
-			return reconcile.Result{}, err
-		}
-	}
 	sandbox.LastSuccessfulCreate = generation
 	sandbox.SetState(model.SandboxStateReady)
 	sandbox.ObservedGeneration = generation

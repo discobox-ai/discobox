@@ -585,10 +585,12 @@ A repair runs its reconcile in the request, so a pool that did not answer it
 reaches the caller: a teardown it left unanswered, or a create waiting on an
 older agent, answers a 409 naming the pool and saying the repair goes on in
 the background once the pool is back or its agent upgraded (`waitingOnPool`),
-not a 500. A create that met an away pool settles the sandbox failed instead;
-the reconcile returns no error for a settled failure (`reconcileLoaded`), so
-that is answered as the failed repair it is. An ended context is the caller
-gone, with no one to answer.
+not a 500. So does a create whose pool, one that has served before, is coming
+back, which the engine retries ([below](#creation-while-pool-health-is-unknown)).
+A create that met any other away pool settles the sandbox failed instead; the
+reconcile returns no error for a settled failure (`reconcileLoaded`), so that
+is answered as the failed repair it is. An ended context is the caller gone,
+with no one to answer.
 
 Purge is the one existence change that is not fire-and-forget. Its whole content
 is a destructive side effect on a machine the control plane does not own, and a
@@ -1493,18 +1495,20 @@ engine to retry the create with backoff. The retry is capped at
 `PoolWaitSince`, which `store.RecordSandboxPoolWait` writes once per
 generation, so a server restart keeps the clock. Past the cap the create settles `failed` with the last
 attempt's error. Each retry, and the settle, is logged with the sandbox's ID.
-A create that lands clears the record, so a lost container rebuilt later on
-the same, already observed, generation is capped from its own start.
+A create that lands clears the record, whether it converges or parks for the
+client's push, so the generation's next create (the push's re-run, a lost
+container rebuilt) is capped from its own start. A request that runs the
+reconcile itself and finds its create retried this way, a repair or a harness
+change, answers 409 (`waitingOnPool`), saying it waits for its pool and goes
+on in the background, not a 500: the work is not over and nothing failed.
 
 Each retry is a whole create, so it spends the provider's pool wait (2m of
-silence, at most 5m) in a `sandbox` reconcile slot, as the one attempt did
-before. The slot is free between attempts under the engine's backoff, which
-grows to 5m. So a create on an away pool can hold a slot for most of 30
-minutes, not one wait. That weakens [ADR 26-11-24-783](../../../../docs/adr/26-11-24-783-a-teardown-the-pool-does-not-answer-in-time-is-not-answered-and-frees-its-reconcile.md)'s
-bound on how long a new box waits for a slot, for as many creates as are in
-flight on pools that are away at once. It was accepted over failing them:
-before, each failed after one wait and its repair took a slot again.
-Separate lanes, the remedy that ADR defers, would take it back.
+silence, at most 5m) in a `sandbox` reconcile slot. The slot is free between
+attempts under the engine's backoff, which grows to 5m. A create on an away
+pool can therefore hold a slot for most of 30 minutes, not one wait, and as
+many creates as are in flight on away pools at once hold that many slots.
+[ADR 26-11-24-783](../../../../docs/adr/26-11-24-783-a-teardown-the-pool-does-not-answer-in-time-is-not-answered-and-frees-its-reconcile.md)'s
+bound on how long a new box waits for a slot does not hold while they do.
 
 ## Changing the selected harness
 
