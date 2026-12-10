@@ -111,3 +111,18 @@
   what it holds open by canceling its requests' contexts
   (`auth.HoldIrohPeerRequests`), and a hijacked connection that ignores that
   stays open to a peer that is no longer authorized.
+- A path that deletes one of a project's SSH keys by itself calls the
+  `SSHKeyRevoked` hook (`sshd.Grants.Recheck`) after the delete commits, as
+  the SSH keys service's `DeleteSSHKey` does. Deleting a whole project does
+  not: its keys go with it, and the connections they admitted end on the next
+  15-second re-check (ADR 26-12-10-628 §3). Why: the connections a deleted key
+  admitted end at once only on that hook; a path that skips it leaves them to
+  the interval.
+- `sshd.Grants` and `irohd.Admission` run one recipe: a set of what is held
+  open, an enforcer started on the first hold and stopped when nothing is
+  held, a one-slot re-check channel, a 15-second interval, a 10-second check
+  timeout, a check that cannot answer ending nothing, and the managed layer
+  read through the current-read store. Check a change to either's loop or
+  store against the other. Why: ADRs 26-12-10-585 and 26-12-10-628 decided
+  them alike, and the peer re-check once moved to the current-read store
+  after the fact (e622cc89f).

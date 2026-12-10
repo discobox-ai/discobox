@@ -19,10 +19,14 @@ import (
 
 type Service struct {
 	store *store.Store
+	// revoked is told when a key is deleted, so the SSH connections it
+	// admitted end at once rather than at the SSH server's next re-check
+	// (sshd.Grants.Recheck, ADR 26-12-10-628 §3).
+	revoked func()
 }
 
-func NewService(store *store.Store) *Service {
-	return &Service{store: store}
+func NewService(store *store.Store, revoked func()) *Service {
+	return &Service{store: store, revoked: revoked}
 }
 
 func (s *Service) ListSSHKeys(ctx context.Context, projectID string) ([]model.SSHKey, error) {
@@ -58,6 +62,7 @@ func (s *Service) DeleteSSHKey(ctx context.Context, projectID, keyID string) err
 	if err := s.store.DeleteSSHKey(ctx, projectID, keyID); err != nil {
 		return apperrors.NotFound(err, "SSH key not found")
 	}
+	s.revoked()
 	return nil
 }
 

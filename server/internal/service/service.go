@@ -119,6 +119,10 @@ type Options struct {
 	// (irohd.Admission.Recheck). Nil when the server does not listen on
 	// iroh, where no peer holds anything open.
 	PeerRevoked func()
+	// SSHKeyRevoked is called once a project's SSH key is deleted, for the
+	// SSH server to end the connections it admitted (sshd.Grants.Recheck).
+	// Required: every server serves SSH.
+	SSHKeyRevoked func()
 	// ConfiguredGateways is the server configuration file's gateways
 	// (ADR 26-10-17-271).
 	ConfiguredGateways gateways.Configured
@@ -225,7 +229,7 @@ func New(store *store.Store, engine *reconcile.Engine, options Options) *Service
 		JobService:                     jobsService,
 		SecretService:                  secretService,
 		HostTrustService:               secretService,
-		SSHKeyService:                  sshkeys.NewService(store),
+		SSHKeyService:                  sshkeys.NewService(store, options.SSHKeyRevoked),
 		SkillsSourceService:            skillssources.NewService(store),
 		GatewayService:                 gatewayService,
 		PeerService:                    peers.NewService(store, options.PeerRevoked),
