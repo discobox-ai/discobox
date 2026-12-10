@@ -2189,7 +2189,7 @@ func (s *CreateSandboxProviderInstanceBody) SetType(val string) {
 }
 
 // Grant use to the discobox addressed by the path, within the calling lead's delegation; the value
-// itself only when that delegation is also the lead's own raw use of the secret.
+// itself only when a person let that delegation pass the value on raw.
 // Ref: #/components/schemas/CreateSandboxSecretBindingBody
 type CreateSandboxSecretBindingBody struct {
 	// A URL to the JSON Schema for this object.
@@ -2200,8 +2200,8 @@ type CreateSandboxSecretBindingBody struct {
 	// Environment variable to deliver the credential's sentinel in; required with use.
 	EnvVar OptString `json:"envVar"`
 	// Hand the discobox the value itself: env in envVar, or file, the path of a file holding it in
-	// envVar. Needs use, a secret that allows raw, and a delegation the caller holds that is also its
-	// own raw use of the secret. Absent is a sentinel.
+	// envVar. Needs use, a secret that allows raw, and a delegation the caller holds that passes the
+	// value on raw (delegateRaw). Absent is a sentinel.
 	Raw OptCreateSandboxSecretBindingBodyRaw `json:"raw"`
 	// Routes within the lead's delegation; omitted or empty inherits its effective limits.
 	Routes []SecretRouteInput `json:"routes"`
@@ -2295,8 +2295,8 @@ func (s *CreateSandboxSecretBindingBody) SetUse(val OptBool) {
 }
 
 // Hand the discobox the value itself: env in envVar, or file, the path of a file holding it in
-// envVar. Needs use, a secret that allows raw, and a delegation the caller holds that is also its
-// own raw use of the secret. Absent is a sentinel.
+// envVar. Needs use, a secret that allows raw, and a delegation the caller holds that passes the
+// value on raw (delegateRaw). Absent is a sentinel.
 type CreateSandboxSecretBindingBodyRaw string
 
 const (
@@ -2434,6 +2434,9 @@ type CreateSecretBindingBody struct {
 	// Let a discobox the binding covers give the credential to the discoboxes it leads. Only a person
 	// binds with delegate.
 	Delegate OptBool `json:"delegate"`
+	// Let a discobox the binding covers hand the value itself on to the discoboxes it leads, whether or
+	// not it holds the value raw itself. Needs delegate and a secret that allows raw.
+	DelegateRaw OptBool `json:"delegateRaw"`
 	// Environment variable to deliver the credential's sentinel in; required with use.
 	EnvVar OptString `json:"envVar"`
 	// Hand the discobox the value itself (ADR 26-10-27-840): env in envVar, or file, the path of a file
@@ -2469,6 +2472,11 @@ func (s *CreateSecretBindingBody) GetSchema() OptURI {
 // GetDelegate returns the value of Delegate.
 func (s *CreateSecretBindingBody) GetDelegate() OptBool {
 	return s.Delegate
+}
+
+// GetDelegateRaw returns the value of DelegateRaw.
+func (s *CreateSecretBindingBody) GetDelegateRaw() OptBool {
+	return s.DelegateRaw
 }
 
 // GetEnvVar returns the value of EnvVar.
@@ -2524,6 +2532,11 @@ func (s *CreateSecretBindingBody) SetSchema(val OptURI) {
 // SetDelegate sets the value of Delegate.
 func (s *CreateSecretBindingBody) SetDelegate(val OptBool) {
 	s.Delegate = val
+}
+
+// SetDelegateRaw sets the value of DelegateRaw.
+func (s *CreateSecretBindingBody) SetDelegateRaw(val OptBool) {
+	s.DelegateRaw = val
 }
 
 // SetEnvVar sets the value of EnvVar.
@@ -2672,8 +2685,8 @@ type CreateSecretBody struct {
 	Plan OptString `json:"plan"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
-	// Let the value itself be bound raw to a discobox, by a person or by a lead from its own raw holding
-	// (ADR 26-10-27-840 §1). Off by default.
+	// Let the value itself be bound raw to a discobox, by a person or by a lead under a delegation that
+	// passes it on raw. Off by default.
 	AllowRaw OptBool `json:"allowRaw"`
 	// Template the sentinels for this secret are minted from: literal text with {charset:length} tokens,
 	// such as sk-ant-oat01-{base64url:95}. Charsets are digits, hex, HEX, lower, upper, alnum, base62,
@@ -26930,8 +26943,8 @@ type SandboxBindingInput struct {
 	Delegate OptBool `json:"delegate"`
 	// Environment variable the credential's sentinel is delivered in; required with use.
 	EnvVar OptString `json:"envVar"`
-	// Hand the new discobox the value itself (ADR 26-10-27-840). A discobox creating a discobox may only
-	// from a delegation that is also its own raw use of the secret.
+	// Hand the new discobox the value itself. A discobox creating a discobox may hand it over only under
+	// a delegation that passes the value on raw (delegateRaw).
 	Raw OptSandboxBindingInputRaw `json:"raw"`
 	// Routes that narrow the secret's for this binding; omitted inherits them.
 	Routes []SecretRouteInput `json:"routes"`
@@ -27014,8 +27027,8 @@ func (s *SandboxBindingInput) SetUse(val OptBool) {
 	s.Use = val
 }
 
-// Hand the new discobox the value itself (ADR 26-10-27-840). A discobox creating a discobox may only
-// from a delegation that is also its own raw use of the secret.
+// Hand the new discobox the value itself. A discobox creating a discobox may hand it over only under
+// a delegation that passes the value on raw (delegateRaw).
 type SandboxBindingInputRaw string
 
 const (
@@ -28398,8 +28411,8 @@ type SandboxCredentialRequestPartStatus struct {
 	Hosts []string `json:"hosts"`
 	// The credential, once granted.
 	Name OptString `json:"name"`
-	// Once the use part is granted, the approver handed over the value itself rather than a sentinel
-	// (ADR 26-10-27-840): in envVar (env), or the path of a file holding it there (file).
+	// Once the use part is granted, the approver handed over the value itself rather than a sentinel: in
+	// envVar (env), or the path of a file holding it there (file).
 	Raw OptSandboxCredentialRequestPartStatusRaw `json:"raw"`
 	// Once the use part is granted, the binding that delivers it. With bindingRevision, what the pool
 	// looks for in what its proxy holds before it reports the part as delivered in the sandbox.
@@ -28548,8 +28561,8 @@ func (s *SandboxCredentialRequestPartStatusGrantedAs) UnmarshalText(data []byte)
 	}
 }
 
-// Once the use part is granted, the approver handed over the value itself rather than a sentinel
-// (ADR 26-10-27-840): in envVar (env), or the path of a file holding it there (file).
+// Once the use part is granted, the approver handed over the value itself rather than a sentinel: in
+// envVar (env), or the path of a file holding it there (file).
 type SandboxCredentialRequestPartStatusRaw string
 
 const (
@@ -33965,7 +33978,8 @@ type Secret struct {
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
 	// The value itself may be handed to a discobox by a raw binding, which a person makes or a lead
-	// hands on from its own raw holding (ADR 26-10-27-840 §1); clearing it deletes those bindings.
+	// hands on under a delegation that passes it on raw; clearing it deletes those bindings and stops
+	// those delegations passing it on raw.
 	AllowRaw OptBool `json:"allowRaw"`
 	// Sandbox-managed secret created from an inline value; referenced only by ID.
 	Anonymous OptBool `json:"anonymous"`
@@ -34241,6 +34255,9 @@ type SecretBinding struct {
 	// A discobox the binding covers may give the credential, to use, to the discoboxes it leads (ADR
 	// 26-10-27-880 §3).
 	Delegate bool `json:"delegate"`
+	// A discobox the binding covers may hand the value itself on to the discoboxes it leads, whether or
+	// not it holds the value raw itself.
+	DelegateRaw OptBool `json:"delegateRaw"`
 	// Environment variable the credential's sentinel is delivered in; set when use is.
 	EnvVar OptString `json:"envVar"`
 	// When the binding lapses; absent never.
@@ -34304,6 +34321,11 @@ func (s *SecretBinding) GetCreatedBy() OptString {
 // GetDelegate returns the value of Delegate.
 func (s *SecretBinding) GetDelegate() bool {
 	return s.Delegate
+}
+
+// GetDelegateRaw returns the value of DelegateRaw.
+func (s *SecretBinding) GetDelegateRaw() OptBool {
+	return s.DelegateRaw
 }
 
 // GetEnvVar returns the value of EnvVar.
@@ -34404,6 +34426,11 @@ func (s *SecretBinding) SetCreatedBy(val OptString) {
 // SetDelegate sets the value of Delegate.
 func (s *SecretBinding) SetDelegate(val bool) {
 	s.Delegate = val
+}
+
+// SetDelegateRaw sets the value of DelegateRaw.
+func (s *SecretBinding) SetDelegateRaw(val OptBool) {
+	s.DelegateRaw = val
 }
 
 // SetEnvVar sets the value of EnvVar.
@@ -36511,10 +36538,10 @@ type SecretRequestPartDecision struct {
 	// live credential and parent delegation. Omitted means routes. Wider scopes cannot include route
 	// overrides.
 	Scope OptSecretRequestPartDecisionScope `json:"scope"`
-	// Use part only: grant the value itself rather than a sentinel (ADR 26-10-27-840): env in the
-	// variable the request named, file the path of a file holding it there. The approver's choice, never
-	// the request's, and only of a secret that allows raw; a discobox approving grants it only from a
-	// delegation that is also its own raw use of the secret. Absent grants a sentinel.
+	// Use part only: grant the value itself rather than a sentinel: env in the variable the request
+	// named, file the path of a file holding it there. The approver's choice, never the request's, and
+	// only of a secret that allows raw; a discobox approving grants it only under a delegation that
+	// passes the value on raw (delegateRaw). Absent grants a sentinel.
 	Raw OptSecretRequestPartDecisionRaw `json:"raw"`
 	// Use part only, granted as replace, and a person's answer only: the ID of the discobox's own
 	// binding, of another secret, that delivers the request's variable now, to rebind the variable to
@@ -36689,10 +36716,10 @@ func (s *SecretRequestPartDecisionDecision) UnmarshalText(data []byte) error {
 	}
 }
 
-// Use part only: grant the value itself rather than a sentinel (ADR 26-10-27-840): env in the
-// variable the request named, file the path of a file holding it there. The approver's choice, never
-// the request's, and only of a secret that allows raw; a discobox approving grants it only from a
-// delegation that is also its own raw use of the secret. Absent grants a sentinel.
+// Use part only: grant the value itself rather than a sentinel: env in the variable the request
+// named, file the path of a file holding it there. The approver's choice, never the request's, and
+// only of a secret that allows raw; a discobox approving grants it only under a delegation that
+// passes the value on raw (delegateRaw). Absent grants a sentinel.
 type SecretRequestPartDecisionRaw string
 
 const (
@@ -39024,6 +39051,10 @@ type UpdateSecretBindingBody struct {
 	// Whether a discobox the binding covers may give the credential to the discoboxes it leads. Only a
 	// person sets it; turning it off removes every binding handed on under this one.
 	Delegate OptBool `json:"delegate"`
+	// Whether a discobox the binding covers may hand the value itself on to the discoboxes it leads.
+	// Needs delegate and a secret that allows raw; turning it off removes the raw bindings handed on
+	// under this one.
+	DelegateRaw OptBool `json:"delegateRaw"`
 	// A new environment variable for a use binding.
 	EnvVar OptString `json:"envVar"`
 	// Replace the delivery: env or file hands over the value itself (ADR 26-10-27-840), none delivers a
@@ -39047,6 +39078,11 @@ func (s *UpdateSecretBindingBody) GetSchema() OptURI {
 // GetDelegate returns the value of Delegate.
 func (s *UpdateSecretBindingBody) GetDelegate() OptBool {
 	return s.Delegate
+}
+
+// GetDelegateRaw returns the value of DelegateRaw.
+func (s *UpdateSecretBindingBody) GetDelegateRaw() OptBool {
+	return s.DelegateRaw
 }
 
 // GetEnvVar returns the value of EnvVar.
@@ -39082,6 +39118,11 @@ func (s *UpdateSecretBindingBody) SetSchema(val OptURI) {
 // SetDelegate sets the value of Delegate.
 func (s *UpdateSecretBindingBody) SetDelegate(val OptBool) {
 	s.Delegate = val
+}
+
+// SetDelegateRaw sets the value of DelegateRaw.
+func (s *UpdateSecretBindingBody) SetDelegateRaw(val OptBool) {
+	s.DelegateRaw = val
 }
 
 // SetEnvVar sets the value of EnvVar.
@@ -39167,8 +39208,9 @@ type UpdateSecretBody struct {
 	Plan OptNilString `json:"plan"`
 	// A URL to the JSON Schema for this object.
 	Schema OptURI `json:"$schema"`
-	// Let the value itself be bound raw to a discobox, by a person or by a lead from its own raw holding
-	// (ADR 26-10-27-840 §1); false deletes the raw bindings that stand, absent leaves it as it is.
+	// Let the value itself be bound raw to a discobox, by a person or by a lead under a delegation that
+	// passes it on raw; false deletes the raw bindings that stand and stops every delegation passing it
+	// on raw, absent leaves it as it is.
 	AllowRaw OptBool `json:"allowRaw"`
 	// Template the sentinels for this secret are minted from: literal text with {charset:length} tokens,
 	// such as sk-ant-oat01-{base64url:95}. Charsets are digits, hex, HEX, lower, upper, alnum, base62,

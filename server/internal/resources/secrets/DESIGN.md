@@ -83,8 +83,8 @@ flowchart LR
   materializes and pushes ([`sandboxes/DESIGN.md`](../sandboxes/DESIGN.md)).
 - **Private bindings.** General binding CRUD and events remain person-only.
   A lead may create use through the target-addressed sandbox binding
-  endpoint, under one live delegation — the value itself only from its own
-  raw holding ([below](#a-raw-binding-hands-over-the-value)); it cannot
+  endpoint, under one live delegation — the value itself only under one a
+  person let pass it on raw ([below](#a-raw-binding-hands-over-the-value)); it cannot
   inspect or take over other bindings (ADR 26-11-04-389).
 - **Shaped for what it does** (`checkBindingShape`): a use names a variable
   matching `services.EnvVarNamePattern` and not one the discobox runs on
@@ -159,20 +159,24 @@ for a program that signs with it or sends it where a swap cannot reach.
   `FOR UPDATE`, a person's binding write `FOR SHARE`
   (`store.ShareBindingSecret`) — so a raw binding written beside the clear is
   either deleted by it or refused.
-- **A person, or a lead from its own raw holding, and nothing asks.** No
-  request asks for raw, and a discobox never allows raw on a secret
-  (`guardAllowRaw`). A person approving may grant the value itself (the use
-  part's `raw`, held to `checkRawBinding`). A lead may too, on every handoff
-  door, only under a delegation that `PassesOnRaw` — one binding that is
-  delegate and raw use at once — and is what delivers its variable in the
-  lead (`checkRawHolding` in `fitDelegation`, a 403 naming the delegation
+- **A person, or a lead under a delegation passing it on raw, and nothing
+  asks.** No request asks for raw, and a discobox never allows raw on a
+  secret (`guardAllowRaw`). A person approving may grant the value itself
+  (the use part's `raw`, held to `checkRawBinding`). A lead may too, on every
+  handoff door, only under a delegation that `PassesOnRaw`: delegate with
+  `SecretBinding.DelegateRaw`, which only a person sets, on a secret that
+  allows raw (`checkRawBinding`). It is apart from the delegation's own
+  `Raw`, so a lead passes the value on without holding it
+  (`checkRawParent` in `fitDelegation`, a 403 naming the delegation
   otherwise)
-  ([ADR 26-12-09-907](../../../../docs/adr/26-12-09-907-a-lead-hands-a-value-on-raw-only-from-its-own-raw-holding.md)).
+  ([ADR 26-12-09-907](../../../../docs/adr/26-12-09-907-a-lead-hands-a-value-on-raw-only-under-a-delegation-that-passes-it-on-raw.md)).
   A raw child stands only while its parent passes the value on raw:
   `resolveBindings` and `ResolveSandboxRawSecret` drop one whose parent no
-  longer does, and making the parent a sentinel or turning its use off
-  deletes its raw children (`dropRawChildrenTx`, from `UpdateSecretBinding`
-  and a rebind's split). An approval renews or
+  longer does, and turning the parent's `DelegateRaw` off deletes its raw
+  children (`dropRawChildrenTx`, from `UpdateSecretBinding`); clearing
+  `AllowRaw` turns every `DelegateRaw` of the secret off, keeping the
+  delegation. What the parent delivers to the lead itself has no part in
+  it. An approval renews or
   removes a standing raw binding only when it grants the value again, and a
   sentinel approval that would replace one is a 409 (`checkReplaced`). A raw binding on a harness config or the
   project reaches the discoboxes a discobox created there too, which ADR
@@ -367,8 +371,8 @@ sends.
   lifetimes fit both ceilings; defaults are capped. Candidates are alternatives,
   never a union. Refusals identify the failing candidate's route proof or
   lifetime check; no fitting candidate reports missing live authority.
-  Further delegation remains person-only; raw delivery is a lead's only from
-  its own raw holding ([above](#a-raw-binding-hands-over-the-value)).
+  Further delegation remains person-only; raw delivery is a lead's only
+  under a delegation passing it on raw ([above](#a-raw-binding-hands-over-the-value)).
 - **Authority is current at commit.** The project lock precedes sandbox locks,
   serializing with adoption, release and purge. `lockHandoff` rechecks the
   holder's API flag and desired-deleted state, immediate parent relationship

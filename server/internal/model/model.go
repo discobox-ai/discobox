@@ -2019,10 +2019,11 @@ type Secret struct {
 
 	// AllowRaw says the value itself may ever be handed to a discobox, by a
 	// binding a person makes raw (ADR 26-10-27-840 §1), or a lead hands on
-	// from its own raw holding (ADR 26-12-09-907). It is part of the
-	// furthest the secret may go: no binding is raw unless it is set, and
-	// clearing it deletes the raw bindings that stand.
-	AllowRaw bool `gorm:"column:allow_raw;not null;default:false" json:"allowRaw,omitempty" doc:"The value itself may be handed to a discobox by a raw binding, which a person makes or a lead hands on from its own raw holding; clearing it deletes those bindings"`
+	// under a delegation passing it on raw (ADR 26-12-09-907). It is part of
+	// the furthest the secret may go: no binding is raw, and no delegation
+	// passes it on raw, unless it is set; clearing it deletes the raw
+	// bindings that stand and turns those delegations' DelegateRaw off.
+	AllowRaw bool `gorm:"column:allow_raw;not null;default:false" json:"allowRaw,omitempty" doc:"The value itself may be handed to a discobox by a raw binding, which a person makes or a lead hands on under a delegation passing it on raw; clearing it deletes those bindings and stops those delegations passing it on raw"`
 
 	// Account and Plan say whose login the credential is and its tier, for a
 	// person to tell credentials apart (ADR 26-11-19-219 §3). Only a person
@@ -2473,13 +2474,19 @@ type SecretBinding struct {
 	// for a sentinel. Only for a use of a secret that allows it, made by a
 	// person, or handed on under a delegation that passes the value on raw
 	// (PassesOnRaw, ADR 26-12-09-907).
-	Raw       string     `gorm:"column:raw;not null;type:text;default:''" json:"raw,omitempty" doc:"Hand the discobox the value itself: env puts it in envVar, file puts the path of a file holding it there; empty delivers a sentinel" enum:"env,file"`
-	ExpiresAt *time.Time `gorm:"column:expires_at;index" json:"expiresAt,omitempty" doc:"When the binding lapses; absent never" format:"date-time"`
-	ParentID  string     `gorm:"column:parent_id;not null;type:text;default:'';index" json:"parentId,omitempty" doc:"The delegate binding this one was handed on under"`
-	RequestID string     `gorm:"column:request_id;not null;type:text;default:''" json:"requestId,omitempty" doc:"The request this binding answered, when one did"`
-	CreatedBy string     `gorm:"column:created_by;not null;type:text;default:''" json:"createdBy,omitempty" doc:"Principal that made the binding"`
-	CreatedAt time.Time  `json:"createdAt" doc:"Creation timestamp" format:"date-time"`
-	UpdatedAt time.Time  `json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
+	Raw string `gorm:"column:raw;not null;type:text;default:''" json:"raw,omitempty" doc:"Hand the discobox the value itself: env puts it in envVar, file puts the path of a file holding it there; empty delivers a sentinel" enum:"env,file"`
+	// DelegateRaw lets a discobox the delegation covers hand the value itself
+	// on to the discoboxes it leads (ADR 26-12-09-907 §1). It is the
+	// delegation's, apart from Raw: a lead may pass the value on raw while it
+	// holds only a sentinel, or nothing, itself. Only a person sets it, only
+	// on a delegation of a secret that allows raw.
+	DelegateRaw bool       `gorm:"column:delegate_raw;not null;default:false" json:"delegateRaw,omitempty" doc:"A discobox the binding covers may hand the value itself on to the discoboxes it leads; needs delegate and a secret that allows raw"`
+	ExpiresAt   *time.Time `gorm:"column:expires_at;index" json:"expiresAt,omitempty" doc:"When the binding lapses; absent never" format:"date-time"`
+	ParentID    string     `gorm:"column:parent_id;not null;type:text;default:'';index" json:"parentId,omitempty" doc:"The delegate binding this one was handed on under"`
+	RequestID   string     `gorm:"column:request_id;not null;type:text;default:''" json:"requestId,omitempty" doc:"The request this binding answered, when one did"`
+	CreatedBy   string     `gorm:"column:created_by;not null;type:text;default:''" json:"createdBy,omitempty" doc:"Principal that made the binding"`
+	CreatedAt   time.Time  `json:"createdAt" doc:"Creation timestamp" format:"date-time"`
+	UpdatedAt   time.Time  `json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
 	// Revision advances on every write that moves updated_at, in the
 	// statement itself (store.UpdateSecretBinding). It, not updated_at, is
 	// the binding's generation: a coarse clock (Windows) gives two writes in
@@ -2510,12 +2517,11 @@ func (b *SecretBinding) RevisionMark() string {
 }
 
 // PassesOnRaw reports whether a discobox the binding covers may hand the
-// value on raw under it (ADR 26-12-09-907 §1): it delegates, and is itself a
-// raw use, so holding the value and passing it on are one person's decision
-// on one binding. Whether it delivers its variable to that discobox, rather
-// than being shadowed there, is the caller's to check.
+// value on raw under it (ADR 26-12-09-907 §1): it delegates, and a person
+// let it pass the value on raw. Whether that discobox holds the value raw
+// itself has no part in it.
 func (b *SecretBinding) PassesOnRaw() bool {
-	return b.Delegate && b.Use && b.Raw != ""
+	return b.Delegate && b.DelegateRaw
 }
 
 // Live reports whether the binding stands at now: present and unexpired. A

@@ -438,18 +438,17 @@ discobox secret request deny <request-id> [-m 'why, and what to ask for instead'
   removed, every binding made under it goes too.
 - A request with a delegate part waits for a person, use part and all, as
   does every request when you hold no delegation that covers it.
-- **The value itself only from your own.** `approve --raw env|file` (and
-  `discobox secret bind <secret> <worker> --raw env|file`) hands the worker the value
-  rather than a placeholder, for a program that signs with it or sends it
-  where the egress cannot exchange it. The server allows it only when the
-  delegation you grant under is also your own use of the value itself: one
-  grant a person made both (`discobox-access list` shows the secret twice,
-  as "the value itself" and as a delegation, and the server refuses, saying
-  why, when those are two separate grants). The secret must allow raw, and
-  the grant must fit that delegation's routes and lifetime. Holding only a
-  placeholder, or a delegation apart from your raw use, you cannot: leave it
-  for a person. A value handed over cannot be taken back,
-  so grant it only where a placeholder cannot work.
+- **The value itself only where a person allowed it.** `approve --raw env|file`
+  (and `discobox secret bind <secret> <worker> --raw env|file`) hands the
+  worker the value rather than a placeholder, for a program that signs with
+  it or sends it where the egress cannot exchange it. The server allows it
+  only when a person let the delegation you grant under pass the value on
+  raw; you need not hold the value yourself, and holding it raw does not
+  allow it. `discobox-access list` does not show which delegations do: try
+  it, and the server refuses, naming the delegation, when yours does not.
+  The secret must allow raw, and the grant must fit that delegation's routes
+  and lifetime. Refused, leave it for a person. A value handed over cannot
+  be taken back, so grant it only where a placeholder cannot work.
 
 ### See and talk to what your workers are doing
 

@@ -389,17 +389,18 @@ func (s *Service) copyBindings(ctx context.Context, sourceProjectID, projectID s
 			continue
 		}
 		binding := &model.SecretBinding{
-			ProjectID:  projectID,
-			SecretID:   secretID,
-			TargetKind: source.TargetKind,
-			TargetID:   targetID,
-			Use:        source.Use,
-			Delegate:   source.Delegate,
-			EnvName:    source.EnvName,
-			Routes:     source.Routes,
-			Raw:        source.Raw,
-			ExpiresAt:  source.ExpiresAt,
-			CreatedBy:  source.CreatedBy,
+			ProjectID:   projectID,
+			SecretID:    secretID,
+			TargetKind:  source.TargetKind,
+			TargetID:    targetID,
+			Use:         source.Use,
+			Delegate:    source.Delegate,
+			EnvName:     source.EnvName,
+			Routes:      source.Routes,
+			Raw:         source.Raw,
+			DelegateRaw: source.DelegateRaw,
+			ExpiresAt:   source.ExpiresAt,
+			CreatedBy:   source.CreatedBy,
 		}
 		if err := s.store.CreateSecretBinding(ctx, binding, store.BindingChange{Actor: model.SecretBindingActorSystem, Cause: "copy:" + source.ID}); err != nil {
 			return err

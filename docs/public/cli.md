@@ -498,7 +498,9 @@ target kind (project, harnessConfig or sandbox) and, for any but the project, it
 ID. --as names the variable a use binding is delivered in, and --raw hands over
 the value itself there (env) or a file holding it (file) rather than a
 sentinel; --delegate makes it a binding to give on, and --use=false one only
-given on. --route narrows the
+given on. --delegate-raw (with --delegate) lets the target hand the value
+itself on to the discoboxes it leads, whether or not it holds it raw itself.
+--route narrows the
 secret's routes for this binding; left out, it goes where the secret's go.
 
 --replaces rebinds a discobox's variable from the discobox's own binding of
@@ -558,7 +560,7 @@ allows. Routes never rank against one another.
 ~~~~
 
 ```text
-discobox admin binding create --secret SECRET --target-kind KIND [--target ID] [--as VAR] [--raw env|file] [--delegate] [flags]
+discobox admin binding create --secret SECRET --target-kind KIND [--target ID] [--as VAR] [--raw env|file] [--delegate] [--delegate-raw] [flags]
 ```
 
 | Flag | Type | Default | Description |
@@ -567,6 +569,7 @@ discobox admin binding create --secret SECRET --target-kind KIND [--target ID] [
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --delegate | bool | false | Let the target give it to the discoboxes it leads Value when passed without an argument: true. |
+| --delegate-raw | bool | false | Let the target hand the value itself on to the discoboxes it leads (implies --delegate) Value when passed without an argument: true. |
 | --dry-run | bool | false | With --replaces: say what the rebind would do, and change nothing Value when passed without an argument: true. |
 | --for | duration |  | How long it lasts (e.g. 1h, 2w, forever); the secret's limit when omitted |
 | --help, -h | bool | false | help for create Value when passed without an argument: true. |
@@ -736,7 +739,7 @@ allows. Routes never rank against one another.
 ~~~~
 
 ```text
-discobox admin binding update BINDING_ID [--route ROUTE]... [--clear-route] [--for LIFETIME] [--as VAR] [--raw env|file|none] [--use=BOOL] [--delegate=BOOL] [flags]
+discobox admin binding update BINDING_ID [--route ROUTE]... [--clear-route] [--for LIFETIME] [--as VAR] [--raw env|file|none] [--use=BOOL] [--delegate=BOOL] [--delegate-raw=BOOL] [flags]
 ```
 
 | Flag | Type | Default | Description |
@@ -746,6 +749,7 @@ discobox admin binding update BINDING_ID [--route ROUTE]... [--clear-route] [--f
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --delegate | bool | false | Whether it may be given on; --delegate=false stops that, keeping the variable Value when passed without an argument: true. |
+| --delegate-raw | bool | false | Whether the value itself may be handed on; --delegate-raw=false stops that and removes the raw bindings handed on under it Value when passed without an argument: true. |
 | --for | duration |  | How long it lasts from now (e.g. 1h, 2w, forever) |
 | --help, -h | bool | false | help for update Value when passed without an argument: true. |
 | --output, -o | string | table | output &#96;FORMAT&#96;: table or json |
@@ -6036,8 +6040,8 @@ the secret's limit.
 signs with it or sends it where an exchange cannot reach: env puts it in the
 variable, file puts there the path of a file under /run/discobox/raw-secrets
 holding it. The secret must allow it (secret update --allow-raw), and a
-discobox binding one it leads hands the value on only from its own raw
-holding: a delegation that also hands it the value itself. The value is
+discobox binding one it leads hands the value on only under a delegation a
+person let pass it on raw (--delegate-raw). The value is
 held in memory, never on a disk, and the pool refuses a request carrying it
 off its routes, except on a host the discobox passes through unread, where it
 is not looked for; and a discobox holding a value can send it anywhere, so that
@@ -6052,6 +6056,9 @@ participate across the merged list under the usual specificity rules.
 --delegate lets the discobox give the secret, to use, to the discoboxes it
 leads: by answering their requests, binding directly, or when it creates them. With --as as
 well, it uses the secret too; without, it is delivered nothing itself.
+--delegate-raw lets it hand those discoboxes the value itself (their --raw),
+whether it holds the value raw, as a sentinel, or not at all itself; the
+secret must allow raw.
 
 For one discobox and one variable, the narrowest binding wins: a discobox's own
 over its harness config's, and that over the project's.
@@ -6105,7 +6112,7 @@ allows. Routes never rank against one another.
 ~~~~
 
 ```text
-discobox secret bind SECRET [DISCOBOX] [--harness HARNESS | --project-wide] [--as VAR] [--raw env|file] [flags]
+discobox secret bind SECRET [DISCOBOX] [--harness HARNESS | --project-wide] [--as VAR] [--raw env|file] [--delegate] [--delegate-raw] [flags]
 ```
 
 Examples:
@@ -6115,6 +6122,7 @@ Examples:
   discobox secret bind github --harness claude-code --as GH_TOKEN --for forever
   discobox secret bind github --project-wide --as GH_TOKEN --route 'api.github.com/repos/acme/**'
   discobox secret bind github lead --delegate --for 8h
+  discobox secret bind signing-key lead --delegate-raw --for 8h
 ```
 
 | Flag | Type | Default | Description |
@@ -6123,6 +6131,7 @@ Examples:
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
 | --delegate | bool | false | Let the discobox give the secret to the discoboxes it leads; a person's to set Value when passed without an argument: true. |
+| --delegate-raw | bool | false | Let the discobox hand the value itself on to the discoboxes it leads (implies --delegate); a person's to set Value when passed without an argument: true. |
 | --for | duration |  | How long the binding lasts: 1h, 90m, 3d, 2w, 1mo, or forever (default: the secret's limit) |
 | --harness | string |  | The harness config to bind it to, by slug, name or ID: every discobox on it |
 | --help, -h | bool | false | help for bind Value when passed without an argument: true. |
@@ -6237,7 +6246,7 @@ discobox secret create --name NAME --type TYPE [flags]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | --access-token-expires-at | int64 | 0 | When the access token goes stale, unix milliseconds |
-| --allow-raw | bool | false | Let the value itself be handed to a discobox (secret bind --raw, secret request approve --raw), by a person or by a lead from its own raw holding, rather than only a sentinel its pool exchanges Value when passed without an argument: true. |
+| --allow-raw | bool | false | Let the value itself be handed to a discobox (secret bind --raw, secret request approve --raw), by a person or by a lead under a delegation passing it on raw (secret bind --delegate-raw), rather than only a sentinel its pool exchanges Value when passed without an argument: true. |
 | --client-id | string |  | OAuth client the grant belongs to |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |
 | --debug | bool | false | print HTTP requests and the git commands run on this machine Value when passed without an argument: true. |
@@ -6392,8 +6401,9 @@ signs with it or sends it where an exchange cannot reach: env puts it in the
 variable, file the path of a file in memory holding it. It is yours to choose
 — a request never asks for it — the secret must allow it (secret update
 --allow-raw), and only the use part takes it. A discobox approving one it
-leads grants it only from its own raw holding: a delegation that also hands
-it the value itself. The discobox can then send the value anywhere; its pool
+leads grants it only under a delegation a person let pass the value on raw
+(secret bind --delegate-raw), whether or not it holds the value itself. The
+discobox can then send the value anywhere; its pool
 only refuses a request carrying it off its routes.
 
 --replaces rebinds the variable from the discobox's own binding of another
@@ -6690,7 +6700,7 @@ discobox secret update SECRET [flags]
 | Flag | Type | Default | Description |
 | --- | --- | --- | --- |
 | --access-token-expires-at | int64 | 0 | When the access token goes stale, unix milliseconds |
-| --allow-raw | bool | false | Let the value itself be handed to a discobox (secret bind --raw, secret request approve --raw), by a person or by a lead from its own raw holding, rather than only a sentinel its pool exchanges; --allow-raw=false removes the raw bindings that stand Value when passed without an argument: true. |
+| --allow-raw | bool | false | Let the value itself be handed to a discobox (secret bind --raw, secret request approve --raw), by a person or by a lead under a delegation passing it on raw (secret bind --delegate-raw), rather than only a sentinel its pool exchanges; --allow-raw=false removes the raw bindings that stand Value when passed without an argument: true. |
 | --clear-route | bool | false | Remove the secret's routes, so it is sent nowhere until it has some again Value when passed without an argument: true. |
 | --client-id | string |  | OAuth client the grant belongs to |
 | --color | WHEN | auto | set color &#96;WHEN&#96; to auto, always, or never |

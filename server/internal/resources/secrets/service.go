@@ -410,7 +410,9 @@ func guardAllowRaw(ctx context.Context, allowRaw bool) error {
 
 // deleteRawBindingsTx removes the raw bindings of a secret that no longer
 // allows raw (ADR 26-10-27-840 §1), each recorded as removed by whoever took
-// raw away, and marks their holders, whose pools then drop the value.
+// raw away, and marks their holders, whose pools then drop the value. A
+// delegation that passed the value on raw stays, passing on sentinels only
+// (ADR 26-12-09-907 §3), its change recorded the same way.
 func (s *Service) deleteRawBindingsTx(ctx context.Context, txStore *store.Store, txDB *gorm.DB, sec *model.Secret) error {
 	bindings, err := txStore.ListSecretBindings(ctx, sec.ProjectID, store.SecretBindingFilter{SecretID: sec.ID})
 	if err != nil {
@@ -418,6 +420,15 @@ func (s *Service) deleteRawBindingsTx(ctx context.Context, txStore *store.Store,
 	}
 	change := store.BindingChange{Actor: auth.ActorFromContext(ctx), Cause: "raw no longer allowed on " + sec.ID}
 	for _, binding := range bindings {
+		if binding.Raw == "" && binding.DelegateRaw {
+			// A delegation passing the value on raw keeps delegating, by
+			// sentinel: its raw children go below, as any raw binding.
+			binding.DelegateRaw = false
+			if err := txStore.UpdateSecretBinding(ctx, &binding, change); err != nil && !errors.Is(err, store.ErrNotFound) {
+				return err
+			}
+			continue
+		}
 		if binding.Raw == "" {
 			continue
 		}
