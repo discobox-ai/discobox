@@ -1,6 +1,6 @@
 # 26-12-09-609 — An enrolled peer acts as a named user, in one project, with a role
 
-- **Status**: Accepted with #PR. Narrows
+- **Status**: Accepted with [#2321](https://github.com/discobox-ai/discobox/pull/2321). Narrows
   [26-10-07-005](26-10-07-005-discobot-asserts-who-a-person-is-and-discobox-keeps-no-users.md)
   §1 a second time, as
   [26-12-02-549](26-12-02-549-an-external-workload-presents-an-oidc-id-token-and-acts-in-one-project-with-a-fixed-role.md)
