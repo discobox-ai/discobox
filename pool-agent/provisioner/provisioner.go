@@ -33,9 +33,9 @@ type Plan struct {
 	// Tree is a tar stream. It may hold secrets (a key, a credential):
 	// nothing of its contents is put in an error.
 	Tree io.Reader
-	// Command runs once the tree is placed. It must not ask for a TTY, which
-	// would merge its stderr into its stdout. Its argv is named in errors, so
-	// a secret goes in the tree or Stdin, never in the command.
+	// Command runs once the tree is placed, with its stdout and stderr
+	// apart. Its argv is named in errors, so a secret goes in the tree or
+	// Stdin, never in the command.
 	Command machine.ExecRequest
 	// Stdin is the command's standard input; nil is none. What only the
 	// command may read, and nothing may keep, goes here rather than in the
