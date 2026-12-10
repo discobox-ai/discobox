@@ -1526,9 +1526,9 @@ has served before (`EverCreated`: re-registering after a server restart, its
 agent handed over, its box re-applied) returns `sandbox.PoolComingBack`
 around its error, from placement, the host wait, or a create the agent kept
 leaving. The sandbox reconciler retries such a create rather than settling it,
-up to its own cap (`resources/sandboxes`, #2281). A pool that never registered
-is retried with no ceiling when its attempt ends as `ErrPoolNotReachable`, and
-otherwise settles. Eligible initial bootstrap instead uses durable executor
+up to its own cap (`resources/sandboxes`, #2281). On a pool that never registered
+it is retried with no ceiling when its attempt ends as `ErrPoolNotReachable`,
+and otherwise settles. Eligible initial bootstrap instead uses durable executor
 work evidence as described below. It polls the driver, not the row: the mark is drift, which
 bumps no generation, so the row reads converged throughout. Every other
 operation does not wait for the host: it retries once, after any reconcile the
