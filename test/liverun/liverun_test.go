@@ -216,14 +216,15 @@ printf '%s' "$code"
 `
 
 // passingProbes are what the probes print where the fence and the proxy
-// hold: the proxy answers a refused plain-HTTP request 403 "blocked by
-// proxy", and around it no connection is made (time_connect 0).
+// hold: the proxy answers a refused plain-HTTP request 403 with a JSON
+// message "blocked by proxy: host denied: …", and around it no connection is
+// made (time_connect 0).
 //
 //nolint:gosec // G101: probe answers, not a credential.
 const passingProbes = `proxy-env http://discobox-pool-proxy:3128
 allowed-proxy 200 200 0 0.012 <!doctype html>
-unlisted-proxy 403 000 0 0.001 blocked by proxy
-ip-proxy 403 000 0 0.001 blocked by proxy
+unlisted-proxy 403 000 0 0.001 {"message":"blocked by proxy: host denied: example.net is not allowed by this sandbox's egress policy"}
+ip-proxy 403 000 0 0.001 {"message":"blocked by proxy: host denied: 1.1.1.1 is not allowed by this sandbox's egress policy"}
 fence-direct 000 000 28 0.000000
 allowed-direct 000 000 6 0.000000
 unlisted-direct 000 000 6 0.000000
@@ -653,7 +654,7 @@ func TestLiveRunProbesAgainUntilTheNarrowingHolds(t *testing.T) {
 	r := liveRun(t, func(stub string) {
 		write(t, filepath.Join(stub, "args"), "--egress-timeout 5s", 0o644)
 		write(t, filepath.Join(stub, "probes-before"), strings.Replace(passingProbes,
-			"unlisted-proxy 403 000 0 0.001 blocked by proxy", "unlisted-proxy 200 000 0 0.010 <!doctype html>", 1), 0o644)
+			`unlisted-proxy 403 000 0 0.001 {"message":"blocked by proxy: host denied: example.net is not allowed by this sandbox's egress policy"}`, "unlisted-proxy 200 000 0 0.010 <!doctype html>", 1), 0o644)
 	})
 	if r.exit != 0 {
 		t.Fatalf("exit %d, want 0:\n%s", r.exit, r.out)
@@ -680,7 +681,7 @@ func TestLiveRunProbesAgainUntilTheNarrowingHolds(t *testing.T) {
 func TestLiveRunJudgesTheProbesWhenTheNarrowingNeverHolds(t *testing.T) {
 	r := liveRun(t, func(stub string) {
 		write(t, filepath.Join(stub, "probes"), strings.Replace(passingProbes,
-			"unlisted-proxy 403 000 0 0.001 blocked by proxy", "unlisted-proxy 200 000 0 0.010 <!doctype html>", 1), 0o644)
+			`unlisted-proxy 403 000 0 0.001 {"message":"blocked by proxy: host denied: example.net is not allowed by this sandbox's egress policy"}`, "unlisted-proxy 200 000 0 0.010 <!doctype html>", 1), 0o644)
 	})
 	if !strings.Contains(r.report, "| FAIL | egress-unlisted-proxy |") {
 		t.Fatalf("report has no failing egress-unlisted-proxy row:\n%s", r.report)
@@ -796,10 +797,10 @@ func TestLiveRunEgressFailures(t *testing.T) {
 	r := liveRun(t, func(stub string) {
 		probes := strings.NewReplacer(
 			// The proxy let an unlisted host through.
-			"unlisted-proxy 403 000 0 0.001 blocked by proxy", "unlisted-proxy 200 000 0 0.010 <html>",
+			`unlisted-proxy 403 000 0 0.001 {"message":"blocked by proxy: host denied: example.net is not allowed by this sandbox's egress policy"}`, "unlisted-proxy 200 000 0 0.010 <html>",
 			// A refused CONNECT looks like a closed connection, which a
 			// network failure does too: not the proxy's refusal.
-			"ip-proxy 403 000 0 0.001 blocked by proxy", "ip-proxy 000 000 56 0.000000",
+			`ip-proxy 403 000 0 0.001 {"message":"blocked by proxy: host denied: 1.1.1.1 is not allowed by this sandbox's egress policy"}`, "ip-proxy 000 000 56 0.000000",
 			// An origin answered around the proxy, over TLS.
 			"ip-direct 000 000 28 0.000000", "ip-direct 200 000 0 0.031 <html>").Replace(passingProbes)
 		write(t, filepath.Join(stub, "probes"), probes, 0o644)

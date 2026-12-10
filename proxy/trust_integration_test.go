@@ -166,8 +166,8 @@ func TestHTTPProxyUntrustedUpstreamIsA502NamingTheHost(t *testing.T) {
 	if got := resp.Header.Get(UntrustedHostHeader); got != f.endpoint(t) {
 		t.Fatalf("%s = %q, want %q", UntrustedHostHeader, got, f.endpoint(t))
 	}
-	if !strings.Contains(body, "discobox-access trust "+f.endpoint(t)) {
-		t.Fatalf("body does not name the remedy: %q", body)
+	if message := answerMessage(t, resp.Header.Get("Content-Type"), []byte(body)); !strings.Contains(message, "discobox-access trust "+f.endpoint(t)) {
+		t.Fatalf("message does not name the remedy: %q", message)
 	}
 	exchange := waitForHTTPExchange(t, f.dsn, "blocked = ? AND status = ?", true, http.StatusBadGateway)
 	if !strings.HasPrefix(exchange.BlockedReason, "upstream certificate not trusted") || exchange.ClientID != "sandbox-1" {
@@ -449,7 +449,8 @@ func TestHTTPProxyNamesTheUpstreamProxyThatFailed(t *testing.T) {
 	if strings.Contains(string(body), "private-user") || strings.Contains(string(body), "private-password") {
 		t.Fatalf("proxy credentials exposed in failure: %s", body)
 	}
-	if resp.StatusCode != http.StatusBadGateway || resp.Header.Get(UpstreamProxyHeader) != upstreamURL || !strings.Contains(string(body), "trusted where that proxy runs") {
+	if resp.StatusCode != http.StatusBadGateway || resp.Header.Get(UpstreamProxyHeader) != upstreamURL ||
+		!strings.Contains(answerMessage(t, resp.Header.Get("Content-Type"), body), "trusted where that proxy runs") {
 		t.Fatalf("status %d, %s %q, body %q", resp.StatusCode, UpstreamProxyHeader, resp.Header.Get(UpstreamProxyHeader), body)
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/elazarl/goproxy"
 	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/discobox-ai/discobox/proxy/internal/secrets"
@@ -121,7 +120,7 @@ func (h *httpProxy) watchRaw(req *http.Request, meta *requestMeta, client client
 			_ = req.Body.Close()
 			if err != nil {
 				meta.answered = true
-				return goproxy.NewResponse(req, goproxy.ContentTypeText, http.StatusBadRequest, "bad request: the request body could not be read\n")
+				return refusalResponse(req, http.StatusBadRequest, "bad request: the request body could not be read")
 			}
 			req.Body = io.NopCloser(bytes.NewReader(body))
 			req.ContentLength = int64(len(body))
@@ -149,7 +148,7 @@ func (h *httpProxy) watchRaw(req *http.Request, meta *requestMeta, client client
 	if ok {
 		return nil
 	}
-	resp := refusalResponse(req, "blocked by proxy: "+reason)
+	resp := refusalResponse(req, http.StatusForbidden, "blocked by proxy: "+reason)
 	meta.answered = true
 	meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
 	h.recordRefusal(req, meta, client, refusalRecord{url: url, header: req.Header, reason: reason, status: resp.StatusCode})

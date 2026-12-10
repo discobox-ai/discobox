@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/elazarl/goproxy"
 	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/discobox-ai/discobox/pkg/hostscope"
@@ -146,8 +145,9 @@ func (h *poolHost) targetFor(in *url.URL) (string, error) {
 func (h *httpProxy) servePoolHost(req *http.Request, meta *requestMeta, client clientIdentity, host *poolHost) *http.Response {
 	meta.poolHost = host
 	refuse := func(status int, reason string) *http.Response {
+		resp := refusalResponse(req, status, "blocked by proxy: "+reason)
 		meta.answered = true
-		meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", status))
+		meta.span.SetAttributes(attribute.Bool("proxy.blocked", true), attribute.Int("http.response.status_code", resp.StatusCode))
 		h.audit.RecordHTTP(audit.HTTPEvent{
 			Context:        meta.ctx,
 			Time:           time.Now().UTC(),
@@ -157,13 +157,13 @@ func (h *httpProxy) servePoolHost(req *http.Request, meta *requestMeta, client c
 			Method:         req.Method,
 			URL:            requestURL(req),
 			Host:           req.Host,
-			Status:         status,
+			Status:         resp.StatusCode,
 			Blocked:        true,
 			BlockedReason:  host.host + ": " + reason,
 			RequestHeaders: req.Header,
 		})
 		meta.span.End()
-		return goproxy.NewResponse(req, goproxy.ContentTypeText, status, "blocked by proxy: "+reason+"\n")
+		return resp
 	}
 	// The certificate's common name is the sandbox; a client the proxy cannot
 	// name is answered nothing the pool holds.
@@ -191,7 +191,7 @@ func (h *httpProxy) servePoolHost(req *http.Request, meta *requestMeta, client c
 	if err != nil {
 		// The ordinary response path records this 502 as the upstream's
 		// failure, the way it does a gate whose control plane did not answer.
-		return goproxy.NewResponse(req, goproxy.ContentTypeText, http.StatusBadGateway, host.host+" unreachable: "+err.Error())
+		return proxyAnswer(req, http.StatusBadGateway, host.host+" unreachable: "+err.Error())
 	}
 	resp.Request = req
 	return resp

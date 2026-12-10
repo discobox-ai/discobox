@@ -442,6 +442,67 @@ func TestHTTPProxyRecordsAHostItRefusesOnce(t *testing.T) {
 	}
 }
 
+func TestHTTPProxyAnswersADeniedHostWithAJSONMessageNamingIt(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	origin := newOrigin(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "ok")
+	})
+	defer origin.Close()
+
+	dir := t.TempDir()
+	prepared, err := PrepareCertificates(PrepareOptions{
+		Dir:         filepath.Join(dir, "certs"),
+		ProxyURL:    "https://127.0.0.1:0",
+		ServerHosts: []string{"127.0.0.1", "localhost"},
+		ClientIDs:   []string{"sandbox-1"},
+	})
+	if err != nil {
+		t.Fatalf("PrepareCertificates() error = %v", err)
+	}
+	server, err := NewServer(ctx, Config{
+		ListenAddress:             "127.0.0.1:0",
+		AllowLoopbackDestinations: true,
+		CertDir:                   prepared.Bundle.Dir,
+		DatabaseDSN:               filepath.Join(dir, "audit.db"),
+		Allowlist:                 AllowlistConfig{Clients: map[string][]string{"sandbox-1": {"only.allowed.example.com"}}},
+	}, prepared.Bundle, nil)
+	if err != nil {
+		t.Fatalf("NewServer() error = %v", err)
+	}
+	errCh := make(chan error, 1)
+	go func() { errCh <- server.ListenAndServe() }()
+	defer func() {
+		_ = server.Close()
+		<-errCh
+	}()
+	addr := waitForAddr(t, server)
+
+	client := mtlsHTTPClient(t, addr.String(), prepared.Clients["sandbox-1"])
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("client.Do() error = %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	// A JSON client (gh) shows an error's message field, never a text body.
+	var refusal struct {
+		Message string `json:"message"`
+	}
+	// The policy judges a host by its name, so the refusal names that, not
+	// the port.
+	host := req.URL.Hostname()
+	if resp.StatusCode != http.StatusForbidden || resp.Header.Get("Content-Type") != "application/json" ||
+		json.Unmarshal(body, &refusal) != nil || !strings.HasPrefix(refusal.Message, "blocked by proxy: host denied: ") ||
+		!strings.Contains(refusal.Message, host) {
+		t.Fatalf("response = %d %s %q, want 403 with a JSON message naming the refused host %s and why", resp.StatusCode, resp.Header.Get("Content-Type"), body, host)
+	}
+}
+
 func TestHTTPProxySecretSentinelDeniedForOtherHost(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
