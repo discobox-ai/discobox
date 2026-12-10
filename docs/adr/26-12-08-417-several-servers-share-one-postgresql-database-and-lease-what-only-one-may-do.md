@@ -74,13 +74,16 @@ dies while starting releases the lock with its connection.
 ### 3. A duty only one server may do is a lease in the database
 
 `server_leases` holds named leases: `name`, `holder`, `expires_at`. A holder
-renews its leases every third of their 15-second TTL, and tries a failed
-renewal again every second, so a database out for a few seconds costs no
-lease. Another server takes a lease only once it has expired, in one
-statement whose conflict updates only an expired row. A holder whose renewal finds another holder, or that hasn't
+renews its leases every third of their 15-second TTL. Each renewal is
+bounded by a sixth of the TTL, and one that fails is tried again every
+second, so a database out for a few seconds, or a connection that died
+without a word, costs no lease. Another server takes a lease only once it
+has expired, in one statement whose conflict updates only an expired row; a
+server asking for a lease that is held reads it and writes nothing. A holder whose renewal finds another holder, or that hasn't
 renewed within two thirds of the TTL, is told it lost the lease and stops the
 duty (`server/internal/cluster`): it gives the lease up a third of a TTL
-before another server may take it.
+before another server may take it. A server alone on its database (SQLite)
+never gives a hold up: no peer could take it.
 
 - **Each server is a member** that holds `member/<id>` while it runs. The id
   is kept in its data directory, so a server that crashed and restarts is the

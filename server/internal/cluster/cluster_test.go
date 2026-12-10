@@ -113,7 +113,12 @@ func openPostgres(t *testing.T) *gorm.DB {
 
 func join(t *testing.T, db *gorm.DB, id string) *cluster.Member {
 	t.Helper()
-	m, err := cluster.Join(context.Background(), db, cluster.Options{ID: id, TTL: testTTL})
+	return joinTTL(t, db, id, testTTL)
+}
+
+func joinTTL(t *testing.T, db *gorm.DB, id string, ttl time.Duration) *cluster.Member {
+	t.Helper()
+	m, err := cluster.Join(context.Background(), db, cluster.Options{ID: id, TTL: ttl})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -566,3 +571,137 @@ func renewsLease(tx *gorm.DB, name string) bool {
 	}
 	return false
 }
+
+// A renewal that hangs, on a connection that died without a word, fails in a
+// statement's time and is tried again before the hold lapses: one dead
+// connection costs no lease.
+func TestARenewalThatHangsOnceIsTriedAgainAndKeepsTheLease(t *testing.T) {
+	databases(t, func(t *testing.T, db *gorm.DB) {
+		// Registered before anything renews: gorm's callbacks are not
+		// safe to change while statements run.
+		var armed atomic.Bool
+		var hung atomic.Int32
+		if err := db.Callback().Update().Before("gorm:update").Register("test:hang-one-renewal", func(tx *gorm.DB) {
+			if !armed.Load() || !renewsLease(tx, "duty") || !armed.CompareAndSwap(true, false) {
+				return
+			}
+			hung.Add(1)
+			<-tx.Statement.Context.Done()
+			_ = tx.AddError(tx.Statement.Context.Err())
+		}); err != nil {
+			t.Fatal(err)
+		}
+		// Its own, longer TTL: after a renewal hangs for its sixth of the
+		// TTL and the retry waits its fifteenth, the retry has a tenth of
+		// the TTL left to answer in, 120ms at testTTL, too little for a
+		// PostgreSQL busy with the other packages' tests.
+		const ttl = 4 * testTTL
+		a, b := joinTTL(t, db, "a", ttl), joinTTL(t, db, "b", ttl)
+		lease, held, err := a.TryAcquire(context.Background(), "duty")
+		if err != nil || !held {
+			t.Fatalf("acquire: held %v, %v", held, err)
+		}
+		defer lease.Release()
+		armed.Store(true)
+		time.Sleep(2 * ttl)
+		if hung.Load() != 1 {
+			t.Fatalf("%d renewals hung, want 1", hung.Load())
+		}
+		select {
+		case <-lease.Lost():
+			t.Fatal("one renewal that hung lost the lease")
+		default:
+		}
+		if _, held, _ := b.TryAcquire(context.Background(), "duty"); held {
+			t.Fatal("another member took a lease whose holder had one renewal hang")
+		}
+	})
+}
+
+// Alone on its database (SQLite), a server keeps its holds while their
+// renewals fail, as when its one writer is busy: no peer can take a lease
+// there, and giving one up would only close the duty, a pool's channel.
+func TestALeaseAloneOnItsDatabaseIsKeptWhileItsRenewalsFail(t *testing.T) {
+	db := openSQLite(t)
+	var failing atomic.Bool
+	var failed atomic.Int32
+	if err := db.Callback().Update().Before("gorm:update").Register("test:fail-renewals", func(tx *gorm.DB) {
+		if failing.Load() && renewsLease(tx, "duty") {
+			failed.Add(1)
+			_ = tx.AddError(errors.New("injected: the writer is busy"))
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := cluster.Join(context.Background(), db, cluster.Options{ID: "a", TTL: testTTL, SingleNode: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Leave)
+	lease, held, err := m.TryAcquire(context.Background(), "duty")
+	if err != nil || !held {
+		t.Fatalf("acquire: held %v, %v", held, err)
+	}
+	defer lease.Release()
+	failing.Store(true)
+	time.Sleep(2 * testTTL)
+	failing.Store(false)
+	if failed.Load() < 2 {
+		t.Fatalf("%d renewals failed, want them failing past the hold", failed.Load())
+	}
+	select {
+	case <-lease.Lost():
+		t.Fatal("a server alone on its database gave up a lease no peer could take")
+	default:
+	}
+	// Renewed again once the writer is free.
+	deadline := time.Now().Add(2 * testTTL)
+	for {
+		var expires time.Time
+		if err := db.Table("server_leases").Where("name = ?", "duty").Select("expires_at").Scan(&expires).Error; err != nil {
+			t.Fatal(err)
+		}
+		if expires.After(time.Now()) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the lease was not renewed once its renewals could succeed again")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// Asking for a lease another member holds writes nothing: every server asks
+// for every pool's channel lease each poll, and a write would lock the
+// holder's row each time.
+func TestAskingForAHeldLeaseWritesNothing(t *testing.T) {
+	databases(t, func(t *testing.T, db *gorm.DB) {
+		var writes atomic.Int32
+		count := func(tx *gorm.DB) {
+			if tx.Statement.Table == "server_leases" && tx.Statement.Context.Value(askingKey{}) != nil {
+				writes.Add(1)
+			}
+		}
+		if err := db.Callback().Create().Before("gorm:create").Register("test:count-creates", count); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Callback().Update().Before("gorm:update").Register("test:count-updates", count); err != nil {
+			t.Fatal(err)
+		}
+		a, b := join(t, db, "a"), join(t, db, "b")
+		lease, held, err := a.TryAcquire(context.Background(), "duty")
+		if err != nil || !held {
+			t.Fatalf("acquire: held %v, %v", held, err)
+		}
+		defer lease.Release()
+		asking := context.WithValue(context.Background(), askingKey{}, true)
+		if _, held, err := b.TryAcquire(asking, "duty"); held || err != nil {
+			t.Fatalf("b asked for a's lease: held %v, %v", held, err)
+		}
+		if n := writes.Load(); n != 0 {
+			t.Fatalf("asking for a held lease wrote %d times, want none", n)
+		}
+	})
+}
+
+type askingKey struct{}

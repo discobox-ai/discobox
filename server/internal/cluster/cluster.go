@@ -25,10 +25,12 @@ import (
 
 // DefaultTTL is how long a lease outlives its holder's last renewal. A lease
 // is renewed every third of it, so a holder that dies is replaced within
-// DefaultTTL. A renewal that fails is tried again every fifteenth of it (1s),
-// so a database that is out for a few seconds costs no lease; a holder that
-// has renewed nothing for two thirds of it gives the lease up, a third of it
-// before it expires.
+// DefaultTTL. Each renewal is given a sixth of it (2.5s), so one that hangs
+// on a dead connection fails and the next goes out on another; a renewal
+// that fails is tried again every fifteenth of it (1s), so a database that
+// is out for a few seconds costs no lease. A holder that has renewed nothing
+// for two thirds of it gives the lease up, a third of it before it expires;
+// on a database no other server shares, it never does.
 const DefaultTTL = 15 * time.Second
 
 // acquirePoll is how often Acquire asks again for a lease another member
@@ -51,8 +53,10 @@ type leaseRow struct {
 	Member string `gorm:"size:128;not null;index"`
 	// Holder is the hold's own token, so a hold released late cannot delete
 	// a newer hold of the same name, by the same member or another.
-	Holder    string    `gorm:"size:191;not null"`
-	ExpiresAt time.Time `gorm:"not null;index"`
+	Holder string `gorm:"size:191;not null"`
+	// Not indexed: nothing ranges over it but the member sweep at a join,
+	// and an index on it would make every renewal rewrite one.
+	ExpiresAt time.Time `gorm:"not null"`
 	UpdatedAt time.Time
 }
 
@@ -89,6 +93,9 @@ type Member struct {
 	ttl        time.Duration
 	now        func() time.Time
 	othersLive bool
+	// single is a database no other server can share: no peer can take a
+	// lease there, so a hold whose renewals fail is kept, not given up.
+	single bool
 
 	// ctx is what every hold renews on: it ends at Leave.
 	ctx    context.Context
@@ -137,7 +144,7 @@ func Join(ctx context.Context, db *gorm.DB, opts Options) (*Member, error) {
 	if db == nil {
 		return nil, errors.New("cluster: a database is required")
 	}
-	m := &Member{db: db, id: opts.ID, ttl: opts.TTL, now: opts.Now}
+	m := &Member{db: db, id: opts.ID, ttl: opts.TTL, now: opts.Now, single: opts.SingleNode}
 	if m.id == "" {
 		m.id = randomID()
 	}
@@ -257,6 +264,12 @@ func (m *Member) RunID() string { return m.runID }
 // TTL is how long a lease outlives its holder's last renewal.
 func (m *Member) TTL() time.Duration { return m.ttl }
 
+// renewalTimeout bounds one renewal: a statement on a connection that died
+// without a word (a failover, a dropped idle connection) hangs until TCP
+// gives up. A sixth of the TTL lets a renewal that hung be tried again, on
+// another connection, before the hold lapses.
+func (m *Member) renewalTimeout() time.Duration { return max(m.ttl/6, 20*time.Millisecond) }
+
 // OthersLiveAtJoin reports whether another server was live on the database
 // when this one joined. Startup work that resets what the running servers
 // observe (pool health, the upgrade watch) is done only by a server that
@@ -290,8 +303,9 @@ func (m *Member) Leave() {
 // TryAcquire takes the named lease if nobody holds it, and reports whether it
 // did. ctx bounds the attempt only: a hold is renewed until it is released or
 // the member leaves, and its Lost channel closes when renewal finds another
-// holder, or cannot reach the database before the lease expires. Each hold is
-// its own, so the same member asking twice gets the lease once.
+// holder, or cannot reach the database before the lease expires (Lost). Each
+// hold is its own, so the same member asking twice gets the lease once. A
+// lease held is found by a read, so asking for it writes nothing.
 func (m *Member) TryAcquire(ctx context.Context, name string) (*Lease, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
@@ -299,8 +313,18 @@ func (m *Member) TryAcquire(ctx context.Context, name string) (*Lease, bool, err
 	if m.ctx.Err() != nil {
 		return nil, false, errors.New("cluster: the member has left")
 	}
-	holder := m.id + "/" + token(8)
 	now := m.now().UTC()
+	// Read first: every server asks for every pool's channel lease each poll,
+	// and a write to find a lease held would lock the holder's row each
+	// time. Only a lease absent or expired is written for.
+	var current leaseRow
+	switch err := m.db.WithContext(ctx).Select("expires_at").Where("name = ?", name).Take(&current).Error; {
+	case err == nil && !current.ExpiresAt.Before(now):
+		return nil, false, nil
+	case err != nil && !errors.Is(err, gorm.ErrRecordNotFound):
+		return nil, false, fmt.Errorf("read lease %s: %w", name, err)
+	}
+	holder := m.id + "/" + token(8)
 	// One statement: inserted if absent, taken over if expired, untouched
 	// otherwise. Two (an insert, then a guarded update) left a row that no
 	// hold renews or releases when the context ended between them, and every
@@ -321,10 +345,14 @@ func (m *Member) TryAcquire(ctx context.Context, name string) (*Lease, bool, err
 	return m.hold(name, holder, now), true, nil
 }
 
-// Acquire waits until it holds the named lease, or ctx ends.
+// Acquire waits until it holds the named lease, or ctx ends. Each try is
+// bounded by a third of the TTL, so one on a connection that died without a
+// word fails and the next goes out on another.
 func (m *Member) Acquire(ctx context.Context, name string) (*Lease, error) {
 	for {
-		lease, held, err := m.TryAcquire(ctx, name)
+		try, cancel := context.WithTimeout(ctx, m.ttl/3)
+		lease, held, err := m.TryAcquire(try, name)
+		cancel()
 		if err != nil && ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -363,8 +391,10 @@ func (m *Member) hold(name, holder string, renewed time.Time) *Lease {
 
 // Lost closes when this member no longer holds the lease: another member
 // took it, or no renewal succeeded within two thirds of the TTL, a third of
-// it before another member may take it. A duty stops when it closes. A lease
-// released is not lost.
+// it before another member may take it. On a database no other server
+// shares (Options.SingleNode) only the first can happen: a hold there is
+// kept while its renewals fail, as no peer can take it. A duty stops when it
+// closes. A lease released is not lost.
 func (l *Lease) Lost() <-chan struct{} { return l.lost }
 
 // Release stops renewing the lease and gives it up, unless another holder
@@ -396,6 +426,11 @@ func (l *Lease) renew(ctx context.Context, renewed time.Time) {
 	until := time.Now().Add(held - l.m.now().Sub(renewed))
 	lapse := time.NewTimer(time.Until(until))
 	defer lapse.Stop()
+	if l.m.single {
+		// No peer can take it: a hold lapsing would only close every duty
+		// on a server whose one writer is busy.
+		lapse.Stop()
+	}
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
@@ -410,9 +445,13 @@ func (l *Lease) renew(ctx context.Context, renewed time.Time) {
 		}
 		started := time.Now()
 		now := l.m.now().UTC()
-		// A renewal that has not answered when the hold lapses has failed:
-		// a database that hangs rather than erroring is caught here.
-		attempt, cancel := context.WithDeadline(ctx, until)
+		// A renewal that has not answered in a statement's time has failed,
+		// and is tried again on another connection; none outlasts the hold.
+		deadline := started.Add(l.m.renewalTimeout())
+		if !l.m.single && until.Before(deadline) {
+			deadline = until
+		}
+		attempt, cancel := context.WithDeadline(ctx, deadline)
 		res := l.m.db.WithContext(attempt).Model(&leaseRow{}).
 			Where("name = ? AND holder = ?", l.name, l.holder).
 			Updates(map[string]any{"expires_at": now.Add(l.m.ttl), "updated_at": now})
@@ -431,7 +470,9 @@ func (l *Lease) renew(ctx context.Context, renewed time.Time) {
 			return
 		default:
 			until = started.Add(held)
-			lapse.Reset(time.Until(until))
+			if !l.m.single {
+				lapse.Reset(time.Until(until))
+			}
 			ticker.Reset(every)
 		}
 	}

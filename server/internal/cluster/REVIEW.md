@@ -18,3 +18,9 @@
 - A duty held per resource (a pool's channel) stops when the resource is
   gone, on every server: only the server whose reconcile removed it is told.
 - Name work by `RunID`, not `ID`, when a later run must not take it for its own.
+- A lease test that waits on a renewal's timing gives that renewal room on a
+  PostgreSQL busy with other packages' tests: after a hung renewal and its
+  retry, a hold has a tenth of its TTL left, so a test of that path uses a
+  TTL of seconds, not `testTTL`.
+- Bound each statement a duty's own lease loop makes (a poll's length):
+  one on a connection that died without a word hangs until TCP gives up.
