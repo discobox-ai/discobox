@@ -3,7 +3,6 @@
 package execs
 
 import (
-	"os"
 	"time"
 
 	"github.com/discobox-ai/discobox/pkg/fsdurable"
@@ -31,11 +30,5 @@ func replaceRuntimeFile(staged *fsdurable.File) error {
 // told it is missing — and a failed read is a dropped observation: the
 // watcher would miss the shim's exit (#203). Retry it as the rename is.
 func readRuntimeFile(path string) ([]byte, error) {
-	var data []byte
-	err := sharedfile.Retry(func() error {
-		var err error
-		data, err = os.ReadFile(path)
-		return err
-	}, runtimeMissingTimeout)
-	return data, err
+	return sharedfile.ReadFile(path, runtimeMissingTimeout)
 }
