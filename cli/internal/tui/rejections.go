@@ -1,8 +1,8 @@
 package tui
 
 import (
-	"cmp"
 	"slices"
+	"sort"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -64,17 +64,9 @@ func (m *Model) loadSecretRejections() tea.Cmd {
 }
 
 // setSecretRejections keeps what came back, oldest first: the credential that
-// has been failing longest is the one somebody has been living with. Ties,
-// seen first in the same second, keep one order by secret, host and server.
+// has been failing longest is the one somebody has been living with.
 func (m *Model) setSecretRejections(rejections []SecretRejection) {
-	slices.SortFunc(rejections, func(a, b SecretRejection) int {
-		return cmp.Or(
-			a.FirstSeen.Compare(b.FirstSeen),
-			strings.Compare(a.SecretID, b.SecretID),
-			strings.Compare(a.Host, b.Host),
-			strings.Compare(a.Server, b.Server),
-		)
-	})
+	sort.SliceStable(rejections, func(i, j int) bool { return rejections[i].FirstSeen.Before(rejections[j].FirstSeen) })
 	had := m.bannerCost()
 	m.rejections = rejections
 	// The secrets screen says which credential does not work from the same

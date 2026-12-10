@@ -2,12 +2,14 @@
 
 ## Ordering
 
-- **Every order the CLI or console computes from API times ends in an ID
-  tie-break**, then the server for a merge of several servers' listings. The
-  API's times are whole seconds, and some listings reach a sort in no fixed
-  order (the console's followed beats come from a map). A sort on time alone,
-  even a stable one, swapped boxes created in the same second between console
-  refreshes. Use `sortedByRecency`, or `cmp.Or` with the ID last.
+- **A sort on API times breaks ties by ID only where its input has no order
+  of its own.** The API's times are whole seconds. The console's followed
+  beats come from a map, and a stable sort on time alone swapped boxes created
+  in the same second between refreshes (`listHere` now ends in the ID). A
+  server's listing does have an order, its true creation order: an ID
+  tie-break there put the built-in harnesses, seeded in one second, in
+  random-ID order in `run`'s picker and `admin harness ls`. Keep it with a
+  stable sort (`sortedByRecency`).
 
 ## Writing to the screen
 

@@ -2,11 +2,10 @@ package cli
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
-	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -68,11 +67,7 @@ func (d *apiDataSource) CredentialRequests(ctx context.Context) ([]tui.Credentia
 			out = append(out, req)
 		}
 	}
-	// Newest first, ties by ID then server, as the box listing merges
-	// (listEveryServer): requests made in the same second keep one order.
-	slices.SortFunc(out, func(a, b tui.CredentialRequest) int {
-		return cmp.Or(b.Created.Compare(a.Created), strings.Compare(a.ID, b.ID), strings.Compare(a.Server, b.Server))
-	})
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Created.After(out[j].Created) })
 	return out, nil
 }
 
@@ -130,7 +125,7 @@ func (d *apiDataSource) requestsHere(ctx context.Context) ([]tui.CredentialReque
 			out = append(out, toTUIRefreshRequest(refresh))
 		}
 	}
-	out = sortedByRecency(out, func(r tui.CredentialRequest) time.Time { return r.Created }, func(r tui.CredentialRequest) string { return r.ID })
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Created.After(out[j].Created) })
 	return out, nil
 }
 
@@ -450,7 +445,7 @@ func (d *apiDataSource) Secrets(ctx context.Context, server string) ([]tui.Secre
 	if err != nil {
 		return nil, err
 	}
-	secrets := sortedByRecency(body.GetSecrets(), func(s apimodel.Secret) time.Time { return s.UpdatedAt }, func(s apimodel.Secret) string { return s.ID })
+	secrets := sortedByRecency(body.GetSecrets(), func(s apimodel.Secret) time.Time { return s.UpdatedAt })
 	out := make([]tui.Secret, 0, len(secrets))
 	for _, s := range secrets {
 		row := tui.Secret{
@@ -842,7 +837,7 @@ func (d *apiDataSource) Bindings(ctx context.Context, server string, filter tui.
 	if err != nil {
 		return nil, err
 	}
-	bindings := sortedByRecency(body.GetSecretBindings(), func(b apimodel.SecretBinding) time.Time { return b.CreatedAt }, func(b apimodel.SecretBinding) string { return b.ID })
+	bindings := sortedByRecency(body.GetSecretBindings(), func(b apimodel.SecretBinding) time.Time { return b.CreatedAt })
 	out := make([]tui.SecretBinding, 0, len(bindings))
 	for _, b := range bindings {
 		out = append(out, toTUIBinding(b))
