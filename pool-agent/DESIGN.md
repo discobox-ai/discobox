@@ -3374,7 +3374,7 @@ The one exception is a raw binding's, on a route outside the protocol (below).
   (`fileVar`), decided from the same record by the same
   rule (`rawFileVar`), so the CLI never decides it. `list` says which credentials the
   sandbox holds raw (`raw`); an agent cannot ask for one raw — a person, or a
-  lead from its own raw holding, makes a binding raw.
+  lead under a delegation passing it on raw, makes a binding raw.
 - **`policyPublisher` owns the proxy's per-client policy**, merging the
   sentinels and raw sentinels, the restricted sandboxes' egress allow lists,
   each sandbox's passthrough hosts (ADR 26-10-31-819), and each sandbox's

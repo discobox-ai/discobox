@@ -128,9 +128,8 @@ holding it, rather than a placeholder; no request asks for that, it is the
 approver's choice
 ([ADR 26-10-27-840](adr/26-10-27-840-a-binding-may-hand-over-the-raw-value-held-in-memory-and-watched-for-at-the-proxy.md)).
 In Discobox that approver is a person, or the sandbox that leads the caller,
-only from its own raw holding: a delegation that also hands it the
-value itself
-([ADR 26-12-09-907](adr/26-12-09-907-a-lead-hands-a-value-on-raw-only-from-its-own-raw-holding.md)).
+only under a delegation a person let pass the value on raw
+([ADR 26-12-09-907](adr/26-12-09-907-a-lead-hands-a-value-on-raw-only-under-a-delegation-that-passes-it-on-raw.md)).
 For `raw` `env`, `fileVar` is the variable the environment read names the
 value's file in, for a process started before it arrived; absent, that read
 names none for it. A granted request's credential carries it too.

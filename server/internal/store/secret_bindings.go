@@ -101,7 +101,7 @@ func (s *Store) UpdateSecretBinding(ctx context.Context, binding *model.SecretBi
 		binding.UpdatedAt = time.Now().UTC()
 		result := tx.Model(&model.SecretBinding{}).
 			Where("project_id = ? AND id = ?", binding.ProjectID, binding.ID).
-			Select("routes", "expires_at", "env_name", "use", "delegate", "raw", "receipt", "updated_at").
+			Select("routes", "expires_at", "env_name", "use", "delegate", "raw", "delegate_raw", "receipt", "updated_at").
 			Updates(binding)
 		if result.Error != nil {
 			return result.Error

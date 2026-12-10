@@ -4794,6 +4794,12 @@ func (s *CreateSecretBindingBody) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.DelegateRaw.Set {
+			e.FieldStart("delegateRaw")
+			s.DelegateRaw.Encode(e)
+		}
+	}
+	{
 		if s.EnvVar.Set {
 			e.FieldStart("envVar")
 			s.EnvVar.Encode(e)
@@ -4849,18 +4855,19 @@ func (s *CreateSecretBindingBody) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfCreateSecretBindingBody = [11]string{
+var jsonFieldsNameOfCreateSecretBindingBody = [12]string{
 	0:  "$schema",
 	1:  "delegate",
-	2:  "envVar",
-	3:  "raw",
-	4:  "routes",
-	5:  "replaces",
-	6:  "secret",
-	7:  "target",
-	8:  "targetKind",
-	9:  "ttlSeconds",
-	10: "use",
+	2:  "delegateRaw",
+	3:  "envVar",
+	4:  "raw",
+	5:  "routes",
+	6:  "replaces",
+	7:  "secret",
+	8:  "target",
+	9:  "targetKind",
+	10: "ttlSeconds",
+	11: "use",
 }
 
 // Decode decodes CreateSecretBindingBody from json.
@@ -4891,6 +4898,16 @@ func (s *CreateSecretBindingBody) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"delegate\"")
+			}
+		case "delegateRaw":
+			if err := func() error {
+				s.DelegateRaw.Reset()
+				if err := s.DelegateRaw.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"delegateRaw\"")
 			}
 		case "envVar":
 			if err := func() error {
@@ -4940,7 +4957,7 @@ func (s *CreateSecretBindingBody) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"replaces\"")
 			}
 		case "secret":
-			requiredBitSet[0] |= 1 << 6
+			requiredBitSet[0] |= 1 << 7
 			if err := func() error {
 				v, err := d.Str()
 				s.Secret = string(v)
@@ -4962,7 +4979,7 @@ func (s *CreateSecretBindingBody) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"target\"")
 			}
 		case "targetKind":
-			requiredBitSet[1] |= 1 << 0
+			requiredBitSet[1] |= 1 << 1
 			if err := func() error {
 				if err := s.TargetKind.Decode(d); err != nil {
 					return err
@@ -5001,8 +5018,8 @@ func (s *CreateSecretBindingBody) Decode(d *jx.Decoder) error {
 	// Validate required fields.
 	var failures []validate.FieldError
 	for i, mask := range [2]uint8{
-		0b01000000,
-		0b00000001,
+		0b10000000,
+		0b00000010,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -58683,6 +58700,12 @@ func (s *SecretBinding) encodeFields(e *jx.Encoder) {
 		e.Bool(s.Delegate)
 	}
 	{
+		if s.DelegateRaw.Set {
+			e.FieldStart("delegateRaw")
+			s.DelegateRaw.Encode(e)
+		}
+	}
+	{
 		if s.EnvVar.Set {
 			e.FieldStart("envVar")
 			s.EnvVar.Encode(e)
@@ -58758,27 +58781,28 @@ func (s *SecretBinding) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfSecretBinding = [20]string{
+var jsonFieldsNameOfSecretBinding = [21]string{
 	0:  "receipt",
 	1:  "$schema",
 	2:  "adds",
 	3:  "createdAt",
 	4:  "createdBy",
 	5:  "delegate",
-	6:  "envVar",
-	7:  "expiresAt",
-	8:  "id",
-	9:  "parentId",
-	10: "projectId",
-	11: "raw",
-	12: "requestId",
-	13: "routes",
-	14: "secretId",
-	15: "secretName",
-	16: "targetId",
-	17: "targetKind",
-	18: "updatedAt",
-	19: "use",
+	6:  "delegateRaw",
+	7:  "envVar",
+	8:  "expiresAt",
+	9:  "id",
+	10: "parentId",
+	11: "projectId",
+	12: "raw",
+	13: "requestId",
+	14: "routes",
+	15: "secretId",
+	16: "secretName",
+	17: "targetId",
+	18: "targetKind",
+	19: "updatedAt",
+	20: "use",
 }
 
 // Decode decodes SecretBinding from json.
@@ -58854,6 +58878,16 @@ func (s *SecretBinding) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"delegate\"")
 			}
+		case "delegateRaw":
+			if err := func() error {
+				s.DelegateRaw.Reset()
+				if err := s.DelegateRaw.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"delegateRaw\"")
+			}
 		case "envVar":
 			if err := func() error {
 				s.EnvVar.Reset()
@@ -58875,7 +58909,7 @@ func (s *SecretBinding) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"expiresAt\"")
 			}
 		case "id":
-			requiredBitSet[1] |= 1 << 0
+			requiredBitSet[1] |= 1 << 1
 			if err := func() error {
 				v, err := d.Str()
 				s.ID = string(v)
@@ -58897,7 +58931,7 @@ func (s *SecretBinding) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"parentId\"")
 			}
 		case "projectId":
-			requiredBitSet[1] |= 1 << 2
+			requiredBitSet[1] |= 1 << 3
 			if err := func() error {
 				v, err := d.Str()
 				s.ProjectId = string(v)
@@ -58946,7 +58980,7 @@ func (s *SecretBinding) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"routes\"")
 			}
 		case "secretId":
-			requiredBitSet[1] |= 1 << 6
+			requiredBitSet[1] |= 1 << 7
 			if err := func() error {
 				v, err := d.Str()
 				s.SecretId = string(v)
@@ -58968,7 +59002,7 @@ func (s *SecretBinding) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"secretName\"")
 			}
 		case "targetId":
-			requiredBitSet[2] |= 1 << 0
+			requiredBitSet[2] |= 1 << 1
 			if err := func() error {
 				v, err := d.Str()
 				s.TargetId = string(v)
@@ -58980,7 +59014,7 @@ func (s *SecretBinding) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"targetId\"")
 			}
 		case "targetKind":
-			requiredBitSet[2] |= 1 << 1
+			requiredBitSet[2] |= 1 << 2
 			if err := func() error {
 				if err := s.TargetKind.Decode(d); err != nil {
 					return err
@@ -58990,7 +59024,7 @@ func (s *SecretBinding) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"targetKind\"")
 			}
 		case "updatedAt":
-			requiredBitSet[2] |= 1 << 2
+			requiredBitSet[2] |= 1 << 3
 			if err := func() error {
 				v, err := json.DecodeDateTime(d)
 				s.UpdatedAt = v
@@ -59002,7 +59036,7 @@ func (s *SecretBinding) Decode(d *jx.Decoder) error {
 				return errors.Wrap(err, "decode field \"updatedAt\"")
 			}
 		case "use":
-			requiredBitSet[2] |= 1 << 3
+			requiredBitSet[2] |= 1 << 4
 			if err := func() error {
 				v, err := d.Bool()
 				s.Use = bool(v)
@@ -59024,8 +59058,8 @@ func (s *SecretBinding) Decode(d *jx.Decoder) error {
 	var failures []validate.FieldError
 	for i, mask := range [3]uint8{
 		0b00101000,
-		0b01000101,
-		0b00001111,
+		0b10001010,
+		0b00011110,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {
 			// Mask only required fields and check equality to mask using XOR.
@@ -67261,6 +67295,12 @@ func (s *UpdateSecretBindingBody) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.DelegateRaw.Set {
+			e.FieldStart("delegateRaw")
+			s.DelegateRaw.Encode(e)
+		}
+	}
+	{
 		if s.EnvVar.Set {
 			e.FieldStart("envVar")
 			s.EnvVar.Encode(e)
@@ -67296,14 +67336,15 @@ func (s *UpdateSecretBindingBody) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfUpdateSecretBindingBody = [7]string{
+var jsonFieldsNameOfUpdateSecretBindingBody = [8]string{
 	0: "$schema",
 	1: "delegate",
-	2: "envVar",
-	3: "raw",
-	4: "routes",
-	5: "ttlSeconds",
-	6: "use",
+	2: "delegateRaw",
+	3: "envVar",
+	4: "raw",
+	5: "routes",
+	6: "ttlSeconds",
+	7: "use",
 }
 
 // Decode decodes UpdateSecretBindingBody from json.
@@ -67333,6 +67374,16 @@ func (s *UpdateSecretBindingBody) Decode(d *jx.Decoder) error {
 				return nil
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"delegate\"")
+			}
+		case "delegateRaw":
+			if err := func() error {
+				s.DelegateRaw.Reset()
+				if err := s.DelegateRaw.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"delegateRaw\"")
 			}
 		case "envVar":
 			if err := func() error {

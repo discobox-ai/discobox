@@ -77,12 +77,6 @@ func fitDelegation(ctx context.Context, txStore *store.Store, holderID string, b
 	if err != nil {
 		return nil, 0, err
 	}
-	var holds store.EffectiveBindings
-	if binding.Raw != "" {
-		if holds, err = txStore.ResolveSandboxBindings(ctx, holder, now); err != nil {
-			return nil, 0, err
-		}
-	}
 	slices.SortFunc(current, func(a, b model.SecretBinding) int {
 		if c := -lifetimeOrder(&a, &b); c != 0 {
 			return c
@@ -95,11 +89,9 @@ func fitDelegation(ctx context.Context, txStore *store.Store, holderID string, b
 		if !parent.Delegate || parent.SecretID != secret.ID || !parent.Live(now) || !store.Covers(store.SandboxBindingTargets(holder), &parent, true) {
 			continue
 		}
-		if binding.Raw != "" {
-			if err := checkRawHolding(&parent, holds); err != nil {
-				reason = err.Error()
-				continue
-			}
+		if err := checkRawParent(binding, &parent); err != nil {
+			reason = err.Error()
+			continue
 		}
 		fitted, err := fitToParent(&parent, ttl, named, now)
 		if err != nil {
@@ -121,25 +113,9 @@ func fitDelegation(ctx context.Context, txStore *store.Store, holderID string, b
 	return nil, 0, apperrors.NewStatusError(http.StatusForbidden, "no live delegation covers this whole grant: "+reason)
 }
 
-// checkRawHolding refuses handing the value on raw under parent unless the
-// discobox holds it raw there (ADR 26-12-09-907 §1): parent passes the value
-// on raw, and is what delivers its variable in holds, the discobox's
-// effective bindings, rather than shadowed there by another binding. A
-// discobox holding the secret only as a sentinel never makes a value of it.
-func checkRawHolding(parent *model.SecretBinding, holds store.EffectiveBindings) error {
-	if !parent.PassesOnRaw() {
-		return errNotPassingRaw(parent)
-	}
-	if use, ok := holds.UseFor(parent.EnvName); !ok || use.Binding.ID != parent.ID {
-		return apperrors.NewStatusError(http.StatusForbidden, fmt.Sprintf(
-			"delegation %s's raw use in %s is not what this discobox holds in that variable, so it does not hold the value raw", parent.ID, parent.EnvName))
-	}
-	return nil
-}
-
 // CreateSandboxSecretBinding addresses the target in the path. It grants
-// use only — the value itself only from a raw holding (fitDelegation) — and
-// returns just the committed grant's receipt.
+// use only — the value itself only under a delegation passing it on raw
+// (fitDelegation) — and returns just the committed grant's receipt.
 func (s *Service) CreateSandboxSecretBinding(ctx context.Context, projectID, targetID string, in services.CreateSandboxSecretBindingBody) (*model.SecretGrantReceipt, error) {
 	principal, _ := auth.PrincipalFromContext(ctx)
 	if principal.Type != auth.PrincipalTypeSandbox {

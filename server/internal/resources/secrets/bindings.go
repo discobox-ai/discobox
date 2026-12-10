@@ -120,6 +120,9 @@ func (s *Service) CreateSecretBinding(ctx context.Context, projectID string, inp
 		EnvName:    strings.TrimSpace(input.EnvVar.Or("")),
 		Routes:     routes,
 		Raw:        string(input.Raw.Or("")),
+		// Passing the value on raw is the delegation's own, apart from
+		// whether its holder holds it raw (ADR 26-12-09-907 §1).
+		DelegateRaw: input.DelegateRaw.Or(false),
 	}
 	if err := checkBindingShape(binding); err != nil {
 		return nil, err
@@ -210,8 +213,19 @@ func checkBindingShape(binding *model.SecretBinding) error {
 // §1): one with no valid delivery, one not for use, and one of a secret that
 // does not allow raw. A sentinel binding passes. Who may make one is the
 // write's: a person, or a discobox handing it on under a delegation that
-// passes the value on raw (fitDelegation, checkRawParent).
+// passes the value on raw (fitDelegation, checkRawParent). It refuses as
+// well a binding passing the value on raw (ADR 26-12-09-907 §1) that does
+// not delegate, or is of a secret that does not allow raw.
 func checkRawBinding(binding *model.SecretBinding, secret *model.Secret) error {
+	if binding.DelegateRaw {
+		switch {
+		case !binding.Delegate:
+			return apperrors.NewStatusError(http.StatusBadRequest, "passing the value on raw is a delegation's: delegateRaw needs delegate")
+		case !secret.AllowRaw:
+			return apperrors.NewStatusError(http.StatusForbidden,
+				fmt.Sprintf("secret %s does not allow its value to be handed over raw, so no delegation may pass it on raw; a person allows it on the secret first", secret.Name))
+		}
+	}
 	if binding.Raw == "" {
 		return nil
 	}
@@ -228,8 +242,9 @@ func checkRawBinding(binding *model.SecretBinding, secret *model.Secret) error {
 }
 
 // checkRawParent refuses a raw binding handed on under a delegation that does
-// not pass the value on raw (ADR 26-12-09-907 §1): the value is handed on
-// only from a raw holding of it, never made from a sentinel.
+// not pass the value on raw (ADR 26-12-09-907 §1): one a person did not set
+// DelegateRaw on. What the delegation delivers to its own holder has no part
+// in it.
 func checkRawParent(binding, parent *model.SecretBinding) error {
 	if binding.Raw == "" || parent.PassesOnRaw() {
 		return nil
@@ -239,13 +254,13 @@ func checkRawParent(binding, parent *model.SecretBinding) error {
 
 func errNotPassingRaw(parent *model.SecretBinding) error {
 	return apperrors.NewStatusError(http.StatusForbidden, fmt.Sprintf(
-		"delegation %s does not hold the value raw: a discobox hands the value itself on only under a delegation that is also its own raw use of the secret", parent.ID))
+		"delegation %s does not pass the value on raw: a discobox hands the value itself on only under a delegation a person let pass it on raw (delegateRaw)", parent.ID))
 }
 
 // dropRawChildrenTx removes, each with its event, the raw bindings handed on
 // under a delegation that, as just written, no longer passes the value on raw
-// (ADR 26-12-09-907 §3): made a sentinel, or its use turned off. Its sentinel
-// children stay; one whose delegation went takes all its children elsewhere.
+// (ADR 26-12-09-907 §3): its delegateRaw turned off. Its sentinel children
+// stay; one whose delegation went takes all its children elsewhere.
 // It goes by the binding as written alone, never by a read of it before the
 // write, and deletes whatever raw children stand in the write's transaction,
 // one a lead's handoff committed while the write waited included. It returns
@@ -306,9 +321,10 @@ func shareBindingSecret(ctx context.Context, txStore *store.Store, binding *mode
 // away, and its sentinel with it; turning use on needs a free variable.
 // A delivery named makes it raw or a sentinel again (checkRawBinding; one
 // handed on is raw only under a parent passing the value on raw,
-// checkRawParent); use off makes it a sentinel, and a delegation no longer
-// passing the value on raw loses the raw bindings handed on under it
-// (dropRawChildrenTx). Turning delegate off removes every binding handed
+// checkRawParent); use off makes it a sentinel. Turning delegateRaw off
+// removes the raw bindings handed on under it (dropRawChildrenTx); what the
+// binding's own use delivers has no part in that. Turning delegate off,
+// which turns delegateRaw off with it, removes every binding handed
 // on under this one, each
 // with its event; turning it on is refused for a binding handed on itself,
 // since no chain grows from a discobox (ADR 26-10-27-880 §3). A binding left
@@ -353,6 +369,12 @@ func (s *Service) UpdateSecretBinding(ctx context.Context, projectID, bindingID 
 				"a binding handed on under a delegation may not delegate in turn: no chain grows from a discobox")
 		}
 		binding.Delegate = delegate
+		if !delegate {
+			binding.DelegateRaw = false
+		}
+	}
+	if delegateRaw, ok := input.DelegateRaw.Get(); ok {
+		binding.DelegateRaw = delegateRaw
 	}
 	if !binding.Use && !binding.Delegate {
 		return nil, apperrors.NewStatusError(http.StatusBadRequest,
