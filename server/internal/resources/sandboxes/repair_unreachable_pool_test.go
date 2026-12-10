@@ -51,12 +51,10 @@ func TestRepairWhosePoolIsNotReachableAnswersThatItGoesOn(t *testing.T) {
 	}
 }
 
-// A rebuild's create that meets an away pool settles the repair failed, with
-// the same error a teardown returns unanswered. Nothing retries a settled
-// failure, so the request answers it as the failed repair it is, not as one
-// that goes on: the reconcile returns no error for it (reconcileLoaded), which
-// is what keeps it from waitingOnPool.
-func TestRepairWhoseCreateMeetsAnAwayPoolAnswersThatItFailed(t *testing.T) {
+// A rebuild's create on an unreachable pool that has never registered, so not
+// PoolComingBack, is retried with no ceiling (#2298), and the request says it
+// goes on.
+func TestRepairWhoseCreateMeetsANeverRegisteredAwayPoolAnswersThatItGoesOn(t *testing.T) {
 	service, provider, _ := useFixture(t)
 	ctx := useContext(t)
 	unreachable := fmt.Errorf("%w: create sandbox: read: connection reset by peer", sandbox.ErrPoolNotReachable)
@@ -67,10 +65,10 @@ func TestRepairWhoseCreateMeetsAnAwayPoolAnswersThatItFailed(t *testing.T) {
 	if !errors.As(err, &status) || status.Status != http.StatusConflict {
 		t.Fatalf("repair whose create met an away pool = %v, want a 409", err)
 	}
-	if !strings.Contains(err.Error(), "sandbox repair failed") || strings.Contains(err.Error(), "goes on") {
-		t.Fatalf("repair whose create met an away pool answered %q, want the failure, not that it goes on", err)
+	if !strings.Contains(err.Error(), "goes on") {
+		t.Fatalf("repair whose create met an away pool answered %q, want that it goes on", err)
 	}
-	if sb := storedSandbox(t, service); !sb.Converged() || sb.ErrorMessage == nil {
-		t.Fatalf("create failure not settled: converged %t, error %v", sb.Converged(), sb.ErrorMessage)
+	if sb := storedSandbox(t, service); sb.Converged() || sb.ErrorMessage == nil {
+		t.Fatalf("create settled: converged %t, error %v; want it waiting, with why", sb.Converged(), sb.ErrorMessage)
 	}
 }
