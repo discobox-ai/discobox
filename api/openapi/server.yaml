@@ -7953,11 +7953,11 @@ components:
             description: One thing a pool's agent checked of its own host, as of one status report.
             properties:
                 type:
-                    description: "What was checked: disk, the free space on the disk the pool's data is on, which holds the pool unschedulable while nearly full; or host, whether the host can write its disk, which fails the pool and has it repaired."
+                    description: "What was checked: disk, the free space on the disk the pool's data is on, which holds the pool unschedulable while nearly full; host, whether the host can write its disk, which fails the pool and has it repaired; or gitCache, whether the pool's Git cache keeps its refs packed, which reports the pool impaired while it keeps failing to and still lets it take sandboxes."
                     maxLength: 64
                     type: string
                 status:
-                    description: "ok; unknown, when it could not be measured, which does not keep the pool from scheduling; low, for a nearly full disk; or failed, for a host that cannot write."
+                    description: "ok; unknown, when it could not be measured, which does not keep the pool from scheduling; low, for a nearly full disk; failed, for a host that cannot write; or impaired, for a part of the pool working worse than it should, such as a Git cache that keeps failing to pack, which does not keep the pool from scheduling either."
                     maxLength: 32
                     type: string
                 message:

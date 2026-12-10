@@ -23,6 +23,10 @@ const (
 	// TypeHost is whether its host can write its own disk. One that cannot
 	// has failed, and is repaired.
 	TypeHost = "host"
+	// TypeGitCache is whether its Git cache keeps its refs packed. One that
+	// keeps failing to is impaired: every source pulled from that remote
+	// slows as its loose refs pile up, but the pool still takes sandboxes.
+	TypeGitCache = "gitCache"
 )
 
 // The statuses a condition takes.
@@ -35,6 +39,10 @@ const (
 	StatusLow = "low"
 	// StatusFailed is a host that cannot write.
 	StatusFailed = "failed"
+	// StatusImpaired is a part of the pool working worse than it should, as
+	// a Git cache that keeps failing to pack does. It does not keep the pool
+	// from scheduling: it is reported for a person to see and act on.
+	StatusImpaired = "impaired"
 )
 
 // MaxMessage bounds a condition's message on the wire.
@@ -52,14 +60,20 @@ type Condition struct {
 }
 
 // Healthy is a condition that does not keep the pool from taking sandboxes:
-// ok, or not measured.
+// ok, not measured, or impaired.
 func (c Condition) Healthy() bool { return HealthyStatus(c.Status) }
 
 // HealthyStatus is whether a condition of status leaves the pool free to take
 // sandboxes. A reader holding only the status (a client of the API) asks
 // this, so every side answers alike, a status added later included.
 func HealthyStatus(status string) bool {
-	return status == StatusOK || status == StatusUnknown
+	return status == StatusOK || status == StatusUnknown || status == StatusImpaired
+}
+
+// Wrong is whether a condition of status says something is wrong, whether or
+// not it keeps the pool from taking sandboxes: any status but ok and unknown.
+func Wrong(status string) bool {
+	return status != StatusOK && status != StatusUnknown
 }
 
 // Text is what a condition says for itself: its message, or, with none,

@@ -260,19 +260,23 @@ row:
 - `ready`: the pool host/runtime is healthy.
 - `schedulable`: the pool is willing to accept new sandbox work. The agent
   derives it from its health conditions; the server never does.
-- `degraded`: the pool is impaired and should be used only as fallback
+- `degraded`: the pool is failing and should be used only as fallback
   capacity. Stored and served; placement does not read it. The agent sets
   it, with `schedulable` false, when its host can't write its disk.
 
 Beside them it reports `healthConditions`
 ([ADR 26-11-26-003](../../../docs/adr/26-11-26-003-a-pool-whose-disk-is-nearly-full-takes-no-new-sandboxes-and-says-why.md)):
 one typed condition per thing it checks of its own host, each with its own
-`status`, `message` and `since` (`pkg/poolhealth`). Two kinds of state, two
-conditions: `disk` `low` is a hold (the host is healthy, and takes no new
+`status`, `message` and `since` (`pkg/poolhealth`). Each kind of state is a
+condition of its own: `disk` `low` is a hold (the host is healthy, and takes no new
 box until space is freed), and `host` `failed` is a failure (the host can't
 write its disk, and the reconciler repairs it,
 [ADR 26-12-01-798](../../../docs/adr/26-12-01-798-a-pool-whose-host-is-broken-is-repaired.md)
-§5, through `Pool.HostFailure`). `Pool.HostFailure` is also the server's
+§5, through `Pool.HostFailure`), and `gitCache` `impaired` is an impairment
+(the pool's Git cache keeps failing to pack, which is reported, and neither
+holds the pool nor sets `degraded`;
+[ADR 26-12-10-928](../../../docs/adr/26-12-10-928-a-git-cache-that-cannot-pack-recovers-its-stale-lock-and-reports-the-pool-impaired.md)).
+`Pool.HostFailure` is also the server's
 own record of in-place applies that failed on the host's filesystem
 (`Pool.ApplyFailure` with a `HostSince`), when the agent reports no failed host
 ([ADR 26-12-08-241](../../../docs/adr/26-12-08-241-a-pool-whose-in-place-apply-keeps-failing-is-recorded-and-one-failing-on-its-host-is-repaired.md)

@@ -40,6 +40,28 @@ func TestPoolMessageNamesTheFirstConditionThatIsNotOK(t *testing.T) {
 	}
 }
 
+// A condition the pool is impaired by, which holds nothing, is still said,
+// after any that hold the pool.
+func TestPoolMessageSaysAnImpairedConditionAfterOneThatHolds(t *testing.T) {
+	const cache = "the pool's Git cache of remote/github.com/acme/widget has failed to pack its refs 3 times in a row"
+	pool := apimodel.Pool{
+		DesiredState: apiclientgen.PoolDesiredStatePresent,
+		Ready:        true,
+		Schedulable:  true,
+		HealthConditions: []apimodel.PoolHealthCondition{
+			{Type: poolhealth.TypeGitCache, Status: poolhealth.StatusImpaired, Message: apiclientgen.NewOptString(cache)},
+			{Type: poolhealth.TypeDisk, Status: poolhealth.StatusOK},
+		},
+	}
+	if got := poolMessage(pool); got != cache {
+		t.Fatalf("message = %q, want the git cache condition's %q", got, cache)
+	}
+	pool.HealthConditions = append(pool.HealthConditions, apimodel.PoolHealthCondition{Type: poolhealth.TypeDisk, Status: poolhealth.StatusLow, Message: apiclientgen.NewOptString("disk full")})
+	if got := poolMessage(pool); got != "disk full" {
+		t.Fatalf("message = %q, want the condition that holds the pool first", got)
+	}
+}
+
 // `pool get` lists each condition that is not ok on its own row, a failed
 // host apart from a nearly full disk: two conditions, two messages.
 func TestWritePoolListsEachConditionThatIsNotOK(t *testing.T) {
