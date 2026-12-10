@@ -1,6 +1,6 @@
 # 26-12-10-628 — Removing an SSH key ends the connections it admitted
 
-- **Status**: Accepted with #PR (supersedes
+- **Status**: Accepted with #2365 (supersedes
   [26-12-10-585](26-12-10-585-revoking-a-peer-ends-the-requests-it-holds-open.md)
   §5, "SSH key revocation stays as 0095 §6 left it", and with it what
   [0095](0095-an-enrolled-iroh-id-is-a-managed-resource.md) §6 left for the
