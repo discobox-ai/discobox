@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"gorm.io/gorm"
 )
 
 // SweepResult reports what one retention pass reclaimed.
@@ -53,32 +55,38 @@ func (r *Recorder) Sweep(ctx context.Context, cutoff time.Time) (SweepResult, er
 	}
 	var errs []error
 	if r.db != nil {
-		db := r.db.WithContext(ctx)
 		// Rows first: a row that outlives its spool file answers a body request
 		// with a missing file, while a spool file that outlives its row is
 		// merely unreachable and is reclaimed by the file pass below.
-		res := db.Where("created_at < ?", cutoff).Delete(&HTTPExchange{})
-		if res.Error != nil {
-			errs = append(errs, fmt.Errorf("delete expired http audit rows: %w", res.Error))
+		for _, table := range []struct {
+			model any
+			name  string
+			rows  *int64
+		}{
+			{&HTTPExchange{}, "http", &result.HTTPRows},
+			{&SOCKSConnect{}, "socks", &result.SOCKSRows},
+			{&DNSQuery{}, "dns", &result.DNSRows},
+		} {
+			rows, err := r.sweepRows(ctx, table.model, cutoff)
+			*table.rows = rows
+			if err != nil {
+				errs = append(errs, fmt.Errorf("delete expired %s audit rows: %w", table.name, err))
+			}
 		}
-		result.HTTPRows = res.RowsAffected
-		res = db.Where("created_at < ?", cutoff).Delete(&SOCKSConnect{})
-		if res.Error != nil {
-			errs = append(errs, fmt.Errorf("delete expired socks audit rows: %w", res.Error))
-		}
-		result.SOCKSRows = res.RowsAffected
-		res = db.Where("created_at < ?", cutoff).Delete(&DNSQuery{})
-		if res.Error != nil {
-			errs = append(errs, fmt.Errorf("delete expired dns audit rows: %w", res.Error))
-		}
-		result.DNSRows = res.RowsAffected
-		// A WebSocket response's row goes by age as an exchange's does; the
-		// rollup outlives both (ADR 26-12-01-953 §5).
-		if err := db.Where("created_at < ?", cutoff).Delete(&WebSocketResponse{}).Error; err != nil {
+		// A WebSocket response's row goes by age as an exchange's does, in
+		// batches by its created_at index; the rollup outlives both (ADR
+		// 26-12-01-953 §5). Plan observations are one row per secret and
+		// client, few enough for one statement.
+		if _, err := deleteBatches(ctx, r.db, &WebSocketResponse{}, "created_at < ?", cutoff); err != nil {
 			errs = append(errs, fmt.Errorf("delete expired websocket response rows: %w", err))
 		}
-		if err := db.Where("observed_at < ?", cutoff).Delete(&PlanObservation{}).Error; err != nil {
+		if err := r.db.WithContext(ctx).Where("observed_at < ?", cutoff).Delete(&PlanObservation{}).Error; err != nil {
 			errs = append(errs, fmt.Errorf("delete expired plan observations: %w", err))
+		}
+		if ctx.Err() != nil {
+			// Stopped (a drain): the files wait for the next pass, the
+			// other proxy's.
+			return result, errors.Join(errs...)
 		}
 	}
 	for _, dir := range []string{r.streamDir, r.bodyDir} {
@@ -90,6 +98,24 @@ func (r *Recorder) Sweep(ctx context.Context, cutoff time.Time) (SweepResult, er
 		}
 	}
 	return result, errors.Join(errs...)
+}
+
+// sweepRows deletes the rows of model's table created before cutoff, in
+// bounded batches (deleteBatches), below the row createdBefore finds by the
+// primary key. Neither reads created_at by a scan: with no index on it, a
+// delete filtered on it alone held the write lock for the length of a scan of
+// the whole table, deleting nothing, against the other proxy of a handover
+// (#2314).
+func (r *Recorder) sweepRows(ctx context.Context, model any, cutoff time.Time) (int64, error) {
+	stmt := &gorm.Statement{DB: r.db}
+	if err := stmt.Parse(model); err != nil {
+		return 0, err
+	}
+	boundary, err := createdBefore(ctx, r.db, stmt.Table, cutoff)
+	if err != nil || boundary == 0 {
+		return 0, err
+	}
+	return deleteBatches(ctx, r.db, model, "id < ? AND created_at < ?", boundary, cutoff)
 }
 
 // sweepSpoolDir removes every spool file under dir last modified before cutoff,
