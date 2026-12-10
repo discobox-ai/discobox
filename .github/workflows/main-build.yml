@@ -131,7 +131,7 @@ jobs:
   # Linux also cross-compiles the Windows executables (ADR 0066 §4). Unlike
   # release.yml's, this job never signs them and never runs where the signing
   # identity can be minted: no windows-signing environment, no id-token, no
-  # Azure login, and no WINDOWS_SIGNING_* value, set or not, reaches the build.
+  # Azure login, and no AZURE_* value, set or not, reaches the build.
   # A main build starts itself whenever CI goes green on main, and only a
   # release tag, which someone has to push, may sign (ADR 26-12-09-275). The
   # Taskfile keeps a main build unsigned on its own as well, and says so.
