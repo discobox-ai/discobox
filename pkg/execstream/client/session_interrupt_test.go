@@ -274,3 +274,91 @@ func waitForClose(t *testing.T, done chan struct{}, what string) {
 		t.Fatalf("timed out waiting for %s", what)
 	}
 }
+
+// A stream stalled behind the caller's own input is the case the escape exists
+// for: an input write holds the transport, so a forwarded interrupt's frame
+// cannot reach the wire, and the interrupt still has to count when it is raised.
+func TestInterruptsEscapeAWriterStuckBehindInput(t *testing.T) {
+	compressInterruptStall(t)
+	// Nothing reads the remote end, so the first write into the pipe blocks
+	// until the session closes the connection.
+	conn, _ := newPipe(t)
+	console := newFakeConsole()
+	inputStuck := make(chan struct{})
+	s := New(Options{
+		Conn: conn, Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: io.Discard,
+		Console: console, Kind: "test",
+		CopyInput: func(_ context.Context, s *Session) error {
+			close(inputStuck)
+			return s.WriteFrame(frame.Input, []byte("y\n"))
+		},
+	})
+	done := make(chan error, 1)
+	go func() { done <- s.Run(context.Background()) }()
+
+	waitForClose(t, inputStuck, "the input write to start")
+	stall := interruptStall
+	for range interruptEscapeAt {
+		time.Sleep(2 * stall)
+		console.deliver(t, os.Interrupt)
+	}
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrInterrupted) {
+			t.Fatalf("Run err = %v, want ErrInterrupted", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("session did not end on repeated interrupts while its input write was blocked")
+	}
+}
+
+// Output arriving is no answer to an interrupt that never left this process:
+// with the transport stuck behind the caller's input, the remote cannot have
+// seen it, however much it is still saying.
+func TestInterruptsStuckBehindInputAreUnansweredByOutput(t *testing.T) {
+	compressInterruptStall(t)
+	conn, remote := newPipe(t)
+	console := newFakeConsole()
+	inputStuck := make(chan struct{})
+	output := make(chan struct{}, interruptEscapeAt)
+	s := New(Options{
+		Conn: conn, Stdin: strings.NewReader(""),
+		Stdout: writerFunc(func([]byte) { output <- struct{}{} }), Stderr: io.Discard,
+		Console: console, Kind: "test",
+		CopyInput: func(_ context.Context, s *Session) error {
+			close(inputStuck)
+			return s.WriteFrame(frame.Input, []byte("y\n"))
+		},
+	})
+	done := make(chan error, 1)
+	go func() { done <- s.Run(context.Background()) }()
+
+	waitForClose(t, inputStuck, "the input write to start")
+	stall := interruptStall
+	for i := range interruptEscapeAt {
+		if i > 0 {
+			// The remote is still talking, which on this transport would
+			// otherwise be taken as an answer.
+			if err := frame.Write(remote, frame.Stdout, []byte("y")); err != nil {
+				t.Fatalf("write frame: %v", err)
+			}
+			select {
+			case <-output:
+			case <-time.After(3 * time.Second):
+				t.Fatal("session never read the remote's output")
+			}
+		}
+		time.Sleep(2 * stall)
+		console.deliver(t, os.Interrupt)
+	}
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrInterrupted) {
+			t.Fatalf("Run err = %v, want ErrInterrupted", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("output from the remote reset interrupts it could never have received")
+	}
+}
