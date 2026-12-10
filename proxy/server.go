@@ -610,7 +610,8 @@ func (s *Server) Drain(ctx context.Context) error {
 	}
 }
 
-// Close stops the proxy and flushes queued audit events.
+// Close stops the proxy and flushes queued audit events, for at most the
+// recorder's flush bound; its error counts any it gave up writing.
 func (s *Server) Close() error {
 	s.connMu.Lock()
 	select {

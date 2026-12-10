@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -507,5 +508,62 @@ func TestCloseGivesUpAPurgeUnderWay(t *testing.T) {
 	case <-closed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Close() did not return")
+	}
+}
+
+// A closing recorder writes out what is queued for a bounded time, then gives
+// up the rest, counted as dropped and reported by Close: a proxy closing after
+// its drain wrote a full queue for hours on a slow disk, holding the write
+// lock in turns with the proxy that took over (#2314).
+func TestCloseGivesUpWritingTheQueuePastItsBound(t *testing.T) {
+	dir := t.TempDir()
+	recorder, err := Open(context.Background(), filepath.Join(dir, "audit.db"), 64, true)
+	if err != nil {
+		t.Fatalf("Open() error = %v", err)
+	}
+	recorder.flushBound = 100 * time.Millisecond
+	release := holdWriter(t, recorder)
+	defer release()
+	for range 10 {
+		recorder.RecordHTTP(HTTPEvent{Time: time.Now().UTC(), ClientID: "sbx_late", Method: http.MethodGet, Host: "example.com"})
+	}
+
+	closed := make(chan error, 1)
+	go func() { closed <- recorder.Close() }()
+	select {
+	case err := <-closed:
+		if err == nil || !strings.Contains(err.Error(), "10 queued events not written") {
+			t.Fatalf("Close() error = %v, want the 10 events it gave up", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close() went on writing past its bound")
+	}
+	if drops := recorder.Drops("sbx_late"); drops.Dropped != 10 {
+		t.Fatalf("drops = %+v, want the 10 events counted", drops)
+	}
+}
+
+// An upgraded stream whose exchange never ended keeps its spool open, and
+// Close waits for that spool only within the same bound: a proxy closing after
+// its drain must exit, and the spool stays as far as it was written.
+func TestCloseLeavesAStreamSpoolStillOpenPastItsBound(t *testing.T) {
+	recorder, _ := openSweptRecorder(t)
+	recorder.flushBound = 100 * time.Millisecond
+	_, session, err := recorder.BeginUpgradeStream("sbx_stream", "websocket", "")
+	if err != nil {
+		t.Fatalf("BeginUpgradeStream() error = %v", err)
+	}
+	session.RecordChunk(StreamClientToServer, []byte("hello"))
+	defer func() { _ = session.Close() }()
+
+	closed := make(chan error, 1)
+	go func() { closed <- recorder.Close() }()
+	select {
+	case err := <-closed:
+		if err == nil || !strings.Contains(err.Error(), "upgraded-stream spools still being written") {
+			t.Fatalf("Close() error = %v, want the stream spool it left", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close() waited on an open stream spool past its bound")
 	}
 }

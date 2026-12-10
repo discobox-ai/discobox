@@ -82,6 +82,11 @@
   finds the cutoff by a binary search on the primary key
   (`createdBefore`), which holds only while `created_at` follows write order.
   A row stamped earlier would sit above the boundary and outlive the window.
+- Nothing `Recorder.Close` waits on is unbounded: queued rows, and the
+  upgraded streams' spools still being written, get `closeFlushBound` in all,
+  and a purge stops with `closing`. A new wait in `Close` joins that bound. Why: a drained proxy
+  wrote its queue for 85 minutes on a slow disk, holding the write lock in
+  turns with the proxy that took over, and never exited (#2314).
 - Everything the retention sweeper runs takes its context, which a drain
   ends: a pass under way stops too. Why: a draining proxy's pass held the
   lock against the proxy taking over and kept the old one from exiting.

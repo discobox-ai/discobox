@@ -511,6 +511,9 @@ func RunProxy(ctx context.Context, root layout.Root, logger *slog.Logger) error 
 	}
 	logger.Info("pool proxy drained")
 	if err := server.Close(); err != nil {
+		// Its audit's queue past the flush bound, counted only in memory
+		// that ends with this process.
+		logger.Warn("pool proxy closed", "error", err)
 		return errors.Join(handover.ErrDrained, err)
 	}
 	return handover.ErrDrained
