@@ -987,9 +987,11 @@ recoverable and collected by the project's ordinary retention.
 A peer enrolled with the `member` role (ADR 26-12-09-609 §3) creates boxes in
 its project as `peer:<user>`, and is held to the floor a workload is: what it
 creates may not carry authority its creator does not hold (`member.go`). The
-create is checked against an allowlist of the fields a member may set, so a
-field added to the create body is refused to members until it is named there;
-egress is not on it. Then a non-empty `secrets` or `bindings`, or
+create is checked against the shape of what a member may set
+(`memberCreate`), at every depth of the body's encoding, so a field added to
+the create body, or to a type it nests, is refused to members until it is
+named there (`TestMemberCreateShapeClassifiesEveryField` fails until it is
+classified); egress is not on it, nor are followed skills. Then a non-empty `secrets` or `bindings`, or
 `discoboxApi` set, is refused. Every refusal is a 403. A secret reaches a
 member's box only through a binding an admin made. The routes a member uses on
 the boxes it created, and only those, are `auth.PeerRoleAuthorizer`'s.
