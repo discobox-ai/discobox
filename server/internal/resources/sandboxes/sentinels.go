@@ -3,10 +3,12 @@ package sandboxes
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/secretroute"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	"github.com/discobox-ai/discobox/server/internal/reconcile"
@@ -82,31 +84,71 @@ func (r *SentinelReconciler) Reconcile(ctx context.Context, id string) (reconcil
 	return reconcile.Result{}, err
 }
 
-// markSentinelsIfStale marks a sandbox's sentinel delivery when the grants a
-// send carried to its pool are no longer its sentinels'. A send reads the
-// grants when it starts and lands when its pool answers — for a create that
-// rebuilds a container, minutes later — so a route change committed in between
-// can be delivered first and then overwritten by the send. Every send checks
-// after it lands, so the last delivery always follows the last send that read
-// the grants. An addition that lapsed in between is a change too, and so is a
-// value replaced since the send read its generation.
-func markSentinelsIfStale(ctx context.Context, st *store.Store, engine *reconcile.Engine, sb *model.Sandbox, sent map[string][]secretroute.Grant, sentGenerations map[string]string) error {
+// sentinelSend is everything one send of a sandbox's sentinels carries to its
+// pool, read from its bindings at one moment (readSentinelSend): what a create
+// and a push both send, and what markSentinelsIfStale compares with the
+// bindings as they are once the send has landed.
+type sentinelSend struct {
+	Sentinels   []string
+	SecretEnv   map[string]string
+	RawSecrets  map[string]RawSecret
+	Grants      map[string][]secretroute.Grant
+	Generations map[string]string
+	Metadata    map[string]sandboxconfig.SecretMetadata
+}
+
+// readSentinelSend reads what a send of sb's sentinels carries now.
+func readSentinelSend(ctx context.Context, st *store.Store, sb *model.Sandbox) (sentinelSend, error) {
+	assignments, err := st.ListSandboxSecrets(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		return sentinelSend{}, fmt.Errorf("list sandbox secret assignments: %w", err)
+	}
+	var send sentinelSend
+	send.Sentinels, send.SecretEnv, send.RawSecrets = sentinelDelivery(assignments)
+	if send.Grants, err = st.SentinelGrants(ctx, sb, assignments, time.Now().UTC()); err != nil {
+		return sentinelSend{}, fmt.Errorf("list sentinel grants: %w", err)
+	}
+	if send.Generations, err = st.SentinelGenerations(ctx, sb.ProjectID, assignments); err != nil {
+		return sentinelSend{}, fmt.Errorf("list sentinel value generations: %w", err)
+	}
+	if send.Metadata, err = st.SecretMetadata(ctx, sb.ProjectID, assignments); err != nil {
+		return sentinelSend{}, fmt.Errorf("list secret metadata: %w", err)
+	}
+	return send, nil
+}
+
+// same reports whether two sends carry the same delivery. None and empty are
+// the same, as the pool reads them.
+func (a sentinelSend) same(b sentinelSend) bool {
+	return slices.Equal(slices.Sorted(slices.Values(a.Sentinels)), slices.Sorted(slices.Values(b.Sentinels))) &&
+		maps.Equal(a.SecretEnv, b.SecretEnv) &&
+		maps.Equal(a.RawSecrets, b.RawSecrets) &&
+		maps.EqualFunc(a.Grants, b.Grants, func(x, y []secretroute.Grant) bool { return slices.EqualFunc(x, y, sameGrant) }) &&
+		maps.Equal(a.Generations, b.Generations) &&
+		maps.EqualFunc(a.Metadata, b.Metadata, func(x, y sandboxconfig.SecretMetadata) bool {
+			return slices.Equal(x.Scopes, y.Scopes) && x.SubscriptionType == y.SubscriptionType
+		})
+}
+
+// markSentinelsIfStale marks a sandbox's sentinel delivery when what a send
+// carried to its pool is no longer what its bindings give. A send reads them
+// when it starts and lands when its pool answers — for a create that rebuilds
+// a container, minutes later — so a change committed in between can be
+// delivered first and then overwritten by the send: a route change, an
+// addition that lapsed, a value replaced since the send read its generation,
+// or a change to the secret environment, a raw binding or the metadata, which
+// a pool takes from a push while a replacing create is still on its way (ADR
+// 26-12-10-861). Every send checks after it lands, so the last delivery
+// always follows the last send that read the bindings.
+func markSentinelsIfStale(ctx context.Context, st *store.Store, engine *reconcile.Engine, sb *model.Sandbox, sent sentinelSend) error {
 	if engine == nil {
 		return nil
 	}
-	assignments, err := st.ListSandboxSecrets(ctx, sb.ProjectID, sb.ID)
+	current, err := readSentinelSend(ctx, st, sb)
 	if err != nil {
 		return err
 	}
-	current, err := st.SentinelGrants(ctx, sb, assignments, time.Now().UTC())
-	if err != nil {
-		return err
-	}
-	generations, err := st.SentinelGenerations(ctx, sb.ProjectID, assignments)
-	if err != nil {
-		return err
-	}
-	if maps.EqualFunc(sent, current, func(a, b []secretroute.Grant) bool { return slices.EqualFunc(a, b, sameGrant) }) && maps.Equal(sentGenerations, generations) {
+	if sent.same(current) {
 		return nil
 	}
 	return engine.MarkDirty(ctx, SentinelsResourceType, SandboxDirtyID(sb.ProjectID, sb.ID))

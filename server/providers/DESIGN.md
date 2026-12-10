@@ -1577,7 +1577,10 @@ boot, after a stop and a new root, and boots twice when the placement moved, so
 a shorter bound would fail a slow healthy start on every retry. Every other one has `poolAgentCallDeadline` (5
 minutes). The create (its own budgets) and the tree import (streamed under its
 importing request's context, which holds no slot) are not under either. Each
-bounded call takes the sandbox's power lock on the agent, and one the agent
+bounded call waits on a lock of the sandbox's on the agent — a power call or
+a harness-change reservation on its power lock, a push of egress, gateways,
+sentinels or the secret environment on its proxy-record lock (ADR
+26-12-10-861) — and one the agent
 (or an edge in front of it) took and never answered would otherwise keep its
 reconcile, and a slot of its type, until the server stopped: with a few such
 teardowns no box was created, and with four such updates to one pool no

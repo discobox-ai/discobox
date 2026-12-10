@@ -306,15 +306,16 @@ func (s *Service) pushSandboxSentinels(ctx context.Context, sandboxModel *model.
 	if s.sandboxProviders == nil {
 		return fmt.Errorf("sandbox provider manager is required")
 	}
-	assignments, err := s.store.ListSandboxSecrets(ctx, sandboxModel.ProjectID, sandboxModel.ID)
+	send, err := readSentinelSend(ctx, s.store, sandboxModel)
 	if err != nil {
 		return err
 	}
-	sentinels, secretEnv, rawSecrets := sentinelDelivery(assignments)
+	sentinels := send.Sentinels
 	if sentinels == nil {
 		// An empty set, not none: it is what removes the last sentinel.
 		sentinels = []string{}
 	}
+	secretEnv := send.SecretEnv
 	if secretEnv == nil {
 		// Likewise an empty environment: without it the pool keeps the last
 		// one it was sent, and a variable whose binding went, or turned raw,
@@ -322,26 +323,14 @@ func (s *Service) pushSandboxSentinels(ctx context.Context, sandboxModel *model.
 		// env delivery with the pool's handle (ADR 26-10-27-840 §3).
 		secretEnv = map[string]string{}
 	}
-	sentinelGrants, err := s.store.SentinelGrants(ctx, sandboxModel, assignments, time.Now().UTC())
-	if err != nil {
-		return err
-	}
-	sentinelGenerations, err := s.store.SentinelGenerations(ctx, sandboxModel.ProjectID, assignments)
-	if err != nil {
-		return err
-	}
-	secretMetadata, err := s.store.SecretMetadata(ctx, sandboxModel.ProjectID, assignments)
-	if err != nil {
-		return err
-	}
 	provider, err := s.sandboxProviders.ResolveForSandbox(ctx, sandboxModel)
 	if err != nil {
 		return err
 	}
-	if _, _, err := provider.Update(ctx, sandboxRefFromSandbox(sandboxModel), sandboxModel.ProviderState, UpdateOptions{Sentinels: sentinels, SentinelGrants: sentinelGrants, SentinelGenerations: sentinelGenerations, RawSecrets: rawSecrets, SecretEnv: secretEnv, SecretMetadata: secretMetadata}); err != nil {
+	if _, _, err := provider.Update(ctx, sandboxRefFromSandbox(sandboxModel), sandboxModel.ProviderState, UpdateOptions{Sentinels: sentinels, SentinelGrants: send.Grants, SentinelGenerations: send.Generations, RawSecrets: send.RawSecrets, SecretEnv: secretEnv, SecretMetadata: send.Metadata}); err != nil {
 		return err
 	}
-	return markSentinelsIfStale(ctx, s.store, s.engine, sandboxModel, sentinelGrants, sentinelGenerations)
+	return markSentinelsIfStale(ctx, s.store, s.engine, sandboxModel, send)
 }
 
 // sentinelDelivery splits a sandbox's rows into what its pool is sent: the

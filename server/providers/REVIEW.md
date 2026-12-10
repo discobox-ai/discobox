@@ -210,7 +210,7 @@
   stops waiting at the same point: armed any other way than
   `withCallDeadline`, the agent is sent no `X-Discobox-Call-Budget-Ms`, and
   on an edge that does not carry the cancel the cut call stays queued on the
-  power lock and lands after its retry, putting back a secret the user
+  sandbox's proxy-record lock and lands after its retry, putting back a secret the user
   unbound or egress they narrowed, with nothing to notice it (#2085).
 - A server-side bound and the agent-side budget on the same call end in the
   same error, whichever fires first: the agent's 503 `call-budget-spent` is

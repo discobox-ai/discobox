@@ -1437,10 +1437,14 @@ sandbox, because a sandbox reconcile failing on a settled generation records
 the sandbox as failed. A sandbox with no runtime state is still sent to its
 row's pool, since a create whose answer was lost leaves it running there with
 none; one its pool does not hold yet answers not found, as above. Every send of a
-sentinel set — `ensure`'s create, a live push, this delivery — re-reads the
-routes once its pool has answered and marks the delivery again if they moved
-(`markSentinelsIfStale`), so a create that read the routes before a change and
-landed after its delivery cannot leave the old ones in place.
+sentinel set — `ensure`'s create, a live push, this delivery — re-reads
+everything a send carries (`readSentinelSend`: the sentinels, the secret
+environment, the raw bindings, the grants, the value generations and the
+metadata) once its pool has answered, and marks the delivery again if any of
+it moved (`markSentinelsIfStale`). So a create that read the bindings before
+a change and landed after its delivery cannot leave the old ones in place: a
+pool takes a push while a replacing create holds the sandbox's power lock,
+and the create's staging writes over it (ADR 26-12-10-861 §5).
 
 ## The Sandbox's Own Address
 
