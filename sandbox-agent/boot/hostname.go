@@ -56,7 +56,8 @@ func nameMachine(logger *slog.Logger, sandboxID string) {
 	if current, err := os.ReadFile(kernelHostnamePath); err == nil && strings.TrimSpace(string(current)) == name {
 		return
 	}
-	if err := os.WriteFile(kernelHostnamePath, []byte(name), 0o644); err != nil {
+	// The kernel's file always exists, so the mode is never used.
+	if err := os.WriteFile(kernelHostnamePath, []byte(name), 0o600); err != nil {
 		logger.Warn("name the running machine; it takes its name at its next boot", "hostname", name, "error", err)
 	}
 }
