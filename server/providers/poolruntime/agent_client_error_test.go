@@ -51,6 +51,7 @@ func TestMapPoolClientErrorSeparatesTheTwoConflicts(t *testing.T) {
 		{"no container carries its type", http.StatusConflict, poolapimodel.ErrorTypeSandboxNoContainer, sandbox.ErrNoContainer},
 		{"start authorization carries its type", http.StatusConflict, poolapimodel.ErrorTypeSandboxStartNotAuthorized, sandbox.ErrStartNotAuthorized},
 		{"not running carries its type", http.StatusConflict, poolapimodel.ErrorTypeSandboxNotRunning, sandbox.ErrNotRunning},
+		{"a create waiting for its snapshot", http.StatusTooEarly, poolapimodel.ErrorTypeSandboxSnapshotPending, sandbox.ErrSnapshotPending},
 		{"a bare conflict is already-exists", http.StatusConflict, "", sandbox.ErrAlreadyExists},
 		{"an unrelated type is already-exists", http.StatusConflict, "https://discobox.ai/errors/other", sandbox.ErrAlreadyExists},
 		{"agent startup is pool unavailability", http.StatusServiceUnavailable, "", sandbox.ErrPoolNotReachable},

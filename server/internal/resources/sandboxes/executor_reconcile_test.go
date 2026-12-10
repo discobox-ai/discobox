@@ -2,6 +2,7 @@ package sandboxes_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -554,6 +555,55 @@ func TestReconcileSettlesACreateWhosePoolStaysAway(t *testing.T) {
 		t.Fatal("reconcile succeeded against a pool that stayed away")
 	}
 	assertSandboxFailed(t, appStore, sb.ProjectID, sb.ID, "pool pool-1 failed: timed out waiting for the pool agent to become ready")
+}
+
+// A pool that is not making a box until its plan's snapshot is built is a
+// wait, not a failure: the create is asked again on an interval, the box keeps
+// its state and no error, its generation stays unobserved, and the reason it
+// waits is recorded as provisioning progress, which a client attaching reads.
+func TestReconcileWaitsForAPoolsSnapshotWithoutFailing(t *testing.T) {
+	ctx := context.Background()
+	appStore := newExecutorTestStore(t)
+	sb := createSandboxForReconcile(t, appStore, model.ResourceLifecycle{
+		DesiredState: model.DesiredStatePresent, State: model.SandboxStatePending, Generation: 1,
+	})
+	pending := fmt.Errorf("create: %w", &sandboxes.SnapshotPendingError{Reason: "its plan's snapshot is being built"})
+
+	waiting := sandboxes.NewSandboxReconciler(appStore, sandboxes.WithSandboxProvider(failingSandboxProvider{createErr: pending}))
+	result, err := waiting.ReconcileSandbox(ctx, sb)
+	if err != nil {
+		t.Fatalf("reconcile while the pool waits for its snapshot = %v, want no error", err)
+	}
+	if result.RequeueAt.IsZero() {
+		t.Fatal("the create is not asked again: no requeue")
+	}
+	got, err := appStore.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Converged() || got.State != model.SandboxStatePending || got.ErrorMessage != nil {
+		t.Fatalf("state %q, converged %v, error %v; want pending, unobserved, no error", got.State, got.Converged(), got.ErrorMessage)
+	}
+	var progress struct{ Phase, Reason string }
+	if err := json.Unmarshal(got.ProvisionProgress, &progress); err != nil {
+		t.Fatalf("progress %q: %v", got.ProvisionProgress, err)
+	}
+	if progress.Phase != "waiting_for_snapshot" || progress.Reason != "its plan's snapshot is being built" || got.ProvisionProgressAt == nil {
+		t.Fatalf("progress = %+v at %v, want it waiting for the snapshot, stamped", progress, got.ProvisionProgressAt)
+	}
+
+	provider := &recordingCreateProvider{}
+	current := sandboxes.NewSandboxReconciler(appStore, sandboxes.WithSandboxProvider(provider))
+	if _, err := current.ReconcileSandbox(ctx, got); err != nil {
+		t.Fatalf("reconcile once the snapshot is built: %v", err)
+	}
+	done, err := appStore.GetSandbox(ctx, sb.ProjectID, sb.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !done.Converged() || done.ErrorMessage != nil {
+		t.Fatalf("after the retry: converged %v, error %v; want converged", done.Converged(), done.ErrorMessage)
+	}
 }
 
 // A removal the pool refuses is not settled: the purge stays unobserved, reads

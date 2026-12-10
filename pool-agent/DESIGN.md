@@ -2674,6 +2674,44 @@ flowchart LR
   reason and no plan.
 - **A create with no `provisionEgress`** — from a server before it — starts
   from the base and builds nothing, rather than building unrestricted.
+- **A box its own egress restricts waits for its snapshot** (ADR
+  26-11-25-133). A create is *own-restricted* (`ownRestricted`) when its
+  effective `egress` denies by default and `provisionEgress` does not: only
+  the box's own level restricts it, so provisioning its features in place,
+  under a policy its own programs run beneath, would refuse their downloads.
+  Such a create with no snapshot of its plan is not started from the base. It
+  asks for the build (or joins the one under way) and answers
+  `SnapshotPendingError` (`awaitSnapshot`), a 425 typed
+  `ErrorTypeSandboxSnapshotPending` whose detail says why; nothing is made,
+  and the control plane asks again. A cache clear under way and a failed
+  lookup wait too. It starts from the base, saying why in `startedFrom`'s
+  `reason`, only when the plan's build failed within the retry, the plan
+  cannot be made, a machine pool's driver does not commit, or the wait reached
+  its ceiling: `snapshotBuildTimeout` after the plan's build started, or
+  after the create first waited when none has. The wait is kept in the pool's
+  durable state per plan (`snapshot-waits/<key>`: first wait, the first
+  build's start, last ask), so a pool agent that restarts, or a build asked
+  for again, does not start the ceiling over: it counts from the first build's
+  start once one has started (a later build's never replaces it), and from the
+  first wait until then. A wait nobody has asked about for
+  `snapshotWaitStale` is over, so a deleted box cannot shorten the next one's
+  wait; it is removed when the snapshot is found, and the snapshot sweep reaps
+  the ones gone stale. The 425 is read only by a server that has this change, so the
+  server upgrades before its pool agents, as it does for
+  `ErrPoolAgentUnsupported`; an older server settles it as a failed create.
+  On a machine pool the wait is decided first, before the create writes
+  anything, its bundle record and archive marker included
+  (`awaitRestrictedSnapshot`), where it will make a machine or give the machine
+  it found a new root; a machine kept as it is, an unarchived sandbox's, waits
+  for nothing, and neither does a create of the spec the machine was made from
+  until it must remake the machine (buildMachine asks again). A Docker pool decides it, for a new container or one whose spec changed, under the sandbox's lock before the
+  record is written, and puts the record back if the decision made where the
+  container is built is a wait after all. Both runtimes answer the wait
+  ahead of the create (`Runtime.AwaitSnapshot`) so the handler pulls no source
+  for a create that will wait. A cache clear forgets every plan's wait with
+  its failures. A build's
+  timeout runs from its start, never its request. In-place provisioning under the box's own level
+  (`snapshot: false` steps, a reprovision, a Docker pin move) is unchanged.
 - **The snapshot** is tagged `discobox-snapshot:<key>` and labelled with the
   base it was built from (`snapshotBaseLabel`), the agent layer it holds
   (`snapshotAgentLabel`), its plan as the pool reports it
@@ -2722,7 +2760,9 @@ The pool reports its snapshots read-only ([ADR 26-11-17-316](../docs/adr/26-11-1
   `startedFrom`: a machine's from its record's `Snapshot`; a Docker
   container's from the `discobox.started_from` label set at its create
   (`base`, or `snapshot:<key>`), which every event and every sync reads off
-  the container. A container made before the label says nothing, never
+  the container. A box made from the base though its own egress restricts it
+  also carries why (`reason`: a machine record's `StartedReason`, a Docker
+  container's `discobox.started_from_reason` label). A container made before the label says nothing, never
   guessed as `base`; nor does a destroy event or a power operation's own
   report, and the control plane keeps what it last heard.
 

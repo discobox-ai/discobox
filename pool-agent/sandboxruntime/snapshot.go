@@ -57,8 +57,9 @@ import (
 // credentials endpoint, so nothing of the create that asked for it is in it.
 
 const (
-	// snapshotBuildTimeout bounds a build, which provisions everything a
-	// fresh box does in the background — Docker, Chromium, Nix, Go,
+	// snapshotBuildTimeout bounds a build from when it starts, and an
+	// own-restricted create's wait for it (awaitSnapshot). A build
+	// provisions everything a fresh box does in the background — Docker, Chromium, Nix, Go,
 	// Homebrew — with every step blocking.
 	snapshotBuildTimeout = 45 * time.Minute
 	// snapshotRetryAfter is how long a plan whose build failed waits before
@@ -72,6 +73,9 @@ const (
 	// an agent that keeps restarting does not keep building (ADR 26-11-03-986
 	// §5).
 	snapshotFailuresName = "snapshot-failures"
+	// snapshotWaitsName is the directory, beside it, that holds each plan's
+	// wait of own-restricted creates, by key (snapshotWait).
+	snapshotWaitsName = "snapshot-waits"
 	// snapshotErrorLimit bounds the error a failure record keeps, which can
 	// end with the build guest's own output (ADR 26-11-17-316 §3).
 	snapshotErrorLimit = 2048
@@ -94,6 +98,22 @@ type snapshotBuilds struct {
 	// records serializes writes of the records a snapshot is kept by.
 	records sync.Mutex
 }
+
+// snapshotWait is the creates waiting for one plan's snapshot, kept in the
+// pool's durable state (snapshotWaitsName) so a pool agent that restarts does
+// not start the ceiling over: when the first was told to wait, when the first
+// build of the wait started (never a later one's), and when one last asked.
+type snapshotWait struct {
+	Since   time.Time `json:"since"`
+	Started time.Time `json:"started,omitzero"`
+	Last    time.Time `json:"last"`
+}
+
+// snapshotWaitStale is how long a plan's wait may go unasked before it is a
+// wait that ended (its box deleted, or its snapshot reclaimed since): the
+// control plane asks again every few seconds, so a longer silence means no
+// create is waiting any more, and the next one starts a ceiling of its own.
+const snapshotWaitStale = 5 * time.Minute
 
 // snapshotBuild is one build asked for and not yet ended.
 type snapshotBuild struct {
@@ -214,7 +234,9 @@ func (r *sandboxCore) requestSnapshot(plan snapshotPlan, build func(context.Cont
 		b.mu.Unlock()
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), snapshotBuildTimeout)
+	// Ended by a clear, and bounded once it starts (below): a build queued
+	// behind another is not cut short by the queue.
+	ctx, cancel := context.WithCancel(context.Background())
 	active := &snapshotBuild{cancel: cancel, plan: plan.name(), requested: time.Now().UTC()}
 	b.active[key] = active
 	b.mu.Unlock()
@@ -231,7 +253,9 @@ func (r *sandboxCore) requestSnapshot(plan snapshotPlan, build func(context.Cont
 			active.started = started.UTC()
 			b.mu.Unlock()
 			slog.Info("building a snapshot", "snapshot", key)
-			return build(ctx, plan)
+			buildCtx, stop := context.WithTimeout(ctx, snapshotBuildTimeout)
+			defer stop()
+			return build(buildCtx, plan)
 		}()
 		// The failure is recorded before the build stops being one, so a
 		// create in between neither builds it again nor finds it failed.
@@ -479,8 +503,10 @@ func (r *sandboxCore) forgetSnapshotFailure(key string) error {
 }
 
 // sweepSnapshotFailures forgets the failures past snapshotRetryAfter, which
-// hold nothing back any longer.
+// hold nothing back any longer, and the waits of creates nobody has asked
+// about for snapshotWaitStale (a deleted box's, or a plan no longer asked for).
 func (r *sandboxCore) sweepSnapshotFailures(now time.Time) {
+	r.sweepSnapshotWaits(now)
 	dir := filepath.Join(r.root.PoolData(r.projectID, r.poolID), snapshotFailuresName)
 	entries, _ := os.ReadDir(dir)
 	for _, entry := range entries {
@@ -490,10 +516,17 @@ func (r *sandboxCore) sweepSnapshotFailures(now time.Time) {
 	}
 }
 
-// forgetSnapshotFailures forgets every plan that failed to build, as a cache
-// clear does: a box that came up wrong from one starts from scratch next.
-func (r *sandboxCore) forgetSnapshotFailures() error {
-	return os.RemoveAll(filepath.Join(r.root.PoolData(r.projectID, r.poolID), snapshotFailuresName))
+// forgetSnapshotHistory forgets every plan that failed to build and every
+// plan's wait, as a cache clear does: a box that came up wrong from a failed
+// plan starts from scratch next, and the build asked for after a clear, which
+// is a new one, gets the whole ceiling rather than what the canceled build
+// had left of it.
+func (r *sandboxCore) forgetSnapshotHistory() error {
+	data := r.root.PoolData(r.projectID, r.poolID)
+	return errors.Join(
+		os.RemoveAll(filepath.Join(data, snapshotFailuresName)),
+		os.RemoveAll(filepath.Join(data, snapshotWaitsName)),
+	)
 }
 
 // snapshotsDir holds each build's tree (layout.Root.PoolSnapshots): its asset
@@ -625,4 +658,164 @@ func runSnapshotCommand(ctx context.Context, guest machine.Guest, agent agentlay
 		return fmt.Errorf("run the build's provisioning: %w", err)
 	}
 	return nil
+}
+
+// ErrSnapshotPending is a create answered with its plan's snapshot not being
+// ready: the box is not made, and the control plane asks again. See
+// SnapshotPendingError.
+var ErrSnapshotPending = errors.New("the box is waiting for its plan's snapshot")
+
+// SnapshotPendingError is ErrSnapshotPending with why the create waits, for a
+// person to read.
+type SnapshotPendingError struct{ Reason string }
+
+func (e *SnapshotPendingError) Error() string {
+	return ErrSnapshotPending.Error() + ": " + e.Reason
+}
+
+func (e *SnapshotPendingError) Is(target error) bool { return target == ErrSnapshotPending }
+
+// ownRestricted reports whether the box's own egress is the only level that
+// restricts it: provisionEgress is every level but the box's own, so a create
+// whose effective egress denies by default where provisionEgress does not is
+// restricted by its own level alone. Such a box must not provision its
+// features in place, under a policy its own programs run beneath, so it starts
+// from its plan's snapshot, which was provisioned without it. A create from a
+// server that sends no provisionEgress is never own-restricted.
+func ownRestricted(req *workerapimodel.PoolSandboxCreateRequest) bool {
+	return req != nil && req.ProvisionEgress.Set &&
+		egressPolicy(req.Egress).DenyByDefault && !egressPolicy(req.ProvisionEgress).DenyByDefault
+}
+
+// restrictedFallback is the reason an own-restricted box starts from the
+// base after all, its provisioning in place under its own level, which its
+// startedFrom carries.
+func restrictedFallback(why string) string {
+	return "its own egress restricts it, so its features were to come from its plan's snapshot, but " + why
+}
+
+// freshReason is the reason a box made from the base after a snapshot it was
+// to start from failed it, for a create its own egress restricts: empty for
+// any other.
+func freshReason(req *workerapimodel.PoolSandboxCreateRequest, why string) string {
+	if !ownRestricted(req) {
+		return ""
+	}
+	return restrictedFallback(why)
+}
+
+// awaitSnapshot is what an own-restricted create does with a plan that has no
+// snapshot: it asks for the build when request is set (or joins the one under
+// way), and answers with a SnapshotPendingError while the build may still
+// finish. It returns the reason the box starts from the base instead when the
+// plan's build failed, or the wait has reached its ceiling: snapshotBuildTimeout
+// after the build started, or after the create first waited when no build
+// has started by then.
+func (r *sandboxCore) awaitSnapshot(plan snapshotPlan, build func(context.Context, snapshotPlan) error, request bool) (string, error) {
+	key := plan.Key()
+	now := time.Now()
+	if request {
+		if record, failed := readSnapshotFailure(r.snapshotFailurePath(key)); failed && now.Sub(record.FailedAt) < snapshotRetryAfter {
+			r.stopAwaitingSnapshot(key)
+			why := "the plan's build failed"
+			if record.Error != "" {
+				why += ": " + record.Error
+			}
+			return restrictedFallback(why), nil
+		}
+		r.requestSnapshot(plan, build)
+	}
+	b := &r.snapshots
+	b.mu.Lock()
+	var active snapshotBuild
+	var building bool
+	if build := b.active[key]; build != nil {
+		active, building = *build, true
+	}
+	b.mu.Unlock()
+	wait := r.noteSnapshotWait(key, now, active.started)
+	since := wait.Since
+	if !wait.Started.IsZero() {
+		since = wait.Started
+	}
+	if now.Sub(since) >= snapshotBuildTimeout {
+		// The record stays, so the create's own second look (a machine pool
+		// decides before it stages and again where it makes the machine)
+		// reaches the same ceiling; it goes stale once nobody asks, or when
+		// the snapshot is found.
+		return restrictedFallback(fmt.Sprintf("the plan's snapshot was not ready within %s", snapshotBuildTimeout)), nil
+	}
+	switch {
+	case !building:
+		return "", &SnapshotPendingError{Reason: "its plan's snapshot is not being built yet"}
+	case active.started.IsZero():
+		return "", &SnapshotPendingError{Reason: "its plan's snapshot waits behind another build"}
+	default:
+		return "", &SnapshotPendingError{Reason: fmt.Sprintf("its plan's snapshot is being built, started %s ago", now.Sub(active.started).Round(time.Second))}
+	}
+}
+
+func (r *sandboxCore) snapshotWaitPath(key string) string {
+	return filepath.Join(r.root.PoolData(r.projectID, r.poolID), snapshotWaitsName, key)
+}
+
+// noteSnapshotWait records that a create asked about the plan keyed key at
+// now, whose build, if one has started, started at started, and returns the
+// wait as it stands. A wait nobody has asked about for snapshotWaitStale is
+// over and starts afresh; one that cannot be written is kept in neither
+// place, which is a wait that starts afresh at the next ask.
+func (r *sandboxCore) noteSnapshotWait(key string, now, started time.Time) snapshotWait {
+	r.snapshots.records.Lock()
+	defer r.snapshots.records.Unlock()
+	path := r.snapshotWaitPath(key)
+	var wait snapshotWait
+	if data, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(data, &wait)
+	}
+	if wait.Since.IsZero() || now.Sub(wait.Last) > snapshotWaitStale {
+		wait = snapshotWait{Since: now}
+	}
+	wait.Last = now
+	if wait.Started.IsZero() && !started.IsZero() {
+		wait.Started = started
+	}
+	data, err := json.Marshal(wait)
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(path), 0o700)
+	}
+	if err == nil {
+		err = fsdurable.WriteFile(path, data, 0o600)
+	}
+	if err != nil {
+		slog.Warn("record a create's wait for a snapshot", "snapshot", key, "error", err)
+	}
+	return wait
+}
+
+// stopAwaitingSnapshot forgets that a create waited for the plan keyed key.
+func (r *sandboxCore) stopAwaitingSnapshot(key string) {
+	r.snapshots.records.Lock()
+	defer r.snapshots.records.Unlock()
+	if err := os.Remove(r.snapshotWaitPath(key)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		slog.Warn("forget a create's wait for a snapshot", "snapshot", key, "error", err)
+	}
+}
+
+// sweepSnapshotWaits forgets the waits nobody has asked about for
+// snapshotWaitStale, which are over.
+func (r *sandboxCore) sweepSnapshotWaits(now time.Time) {
+	r.snapshots.records.Lock()
+	defer r.snapshots.records.Unlock()
+	dir := filepath.Join(r.root.PoolData(r.projectID, r.poolID), snapshotWaitsName)
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		if fsdurable.IsStaged(entry.Name()) {
+			continue
+		}
+		var wait snapshotWait
+		if data, err := os.ReadFile(path); err != nil || json.Unmarshal(data, &wait) != nil || now.Sub(wait.Last) > snapshotWaitStale {
+			_ = os.Remove(path)
+		}
+	}
 }

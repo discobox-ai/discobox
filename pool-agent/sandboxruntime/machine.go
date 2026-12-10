@@ -255,6 +255,10 @@ type machineRecord struct {
 	// remakeFresh); a new root from one whose agent never answers is given a
 	// fresh root in its place, and the snapshot stands (remakeOnFreshRoot).
 	Snapshot string `json:"snapshot,omitempty"`
+	// StartedReason is, of a root made fresh, why a machine its own egress
+	// restricts was not made from its plan's snapshot (awaitSnapshot); empty
+	// for any other.
+	StartedReason string `json:"startedReason,omitempty"`
 	// NewRoot asks that the machine be given a new root before it next
 	// boots, by a rebuild of a machine that keeps its data on a volume
 	// (remakeOnNewRoot). It is recorded before the driver is asked and
@@ -265,6 +269,8 @@ type machineRecord struct {
 	// copy of, as the rebuild that asked for it found it (snapshotFor);
 	// empty is a fresh root from the driver's base.
 	NewRootSnapshot string `json:"newRootSnapshot,omitempty"`
+	// NewRootReason is StartedReason of the new root asked for.
+	NewRootReason string `json:"newRootReason,omitempty"`
 	// NewRootAsked records that the driver was asked for the new root with
 	// NewRootSnapshot as it stands: an upgrade cut short is finished only
 	// with the From it was begun with, so the next start asks again with
@@ -506,7 +512,7 @@ func (r *MachineSandboxRuntime) sandbox(ctx context.Context, sandboxID string, i
 		Env:       copyMap(record.Env),
 		// A machine record always says: a machine made before snapshots
 		// were is one made fresh.
-		StartedFrom: &StartedFrom{Snapshot: record.Snapshot},
+		StartedFrom: &StartedFrom{Snapshot: record.Snapshot, Reason: record.StartedReason},
 	}, nil
 }
 
@@ -657,22 +663,32 @@ func (r *MachineSandboxRuntime) CreateSandbox(ctx context.Context, req *workerap
 			resultErr = r.finishHarnessChange(sandboxID, req.HarnessChangeId.Or(""))
 		}
 	}()
-	if err := assetcache.WriteRecord(r.sandboxRoot(sandboxID), delivery(req)); err != nil {
-		return nil, fmt.Errorf("record sandbox %s's bundles: %w", sandboxID, err)
-	}
 	// A create of an archived sandbox is its unarchive: its machine, which
 	// archiving kept, is made again from this create as a container would be
 	// built, its disk as it stands (ADR 0022 §6).
 	unarchive := r.isArchived(sandboxID)
-	if err := clearSandboxArchiveMarker(r.sandboxRoot(sandboxID)); err != nil {
-		return nil, fmt.Errorf("clear sandbox archive marker: %w", err)
-	}
 	var existing *Sandbox
 	if !unarchive {
 		var err error
 		if existing, err = r.GetSandbox(ctx, sandboxID); err != nil && !errors.Is(err, ErrNotFound) {
 			return nil, err
 		}
+	}
+	// A box its own egress restricts waits for its plan's snapshot before
+	// anything is written, so a waiting create changes nothing: its bundle
+	// record, which every start reads its pins from, and the archive marker
+	// stay as they were, and each retry costs nothing.
+	if ownRestricted(req) {
+		normalizeSandboxConfig(r.paths, &req.Config)
+		if err := r.awaitRestrictedSnapshot(ctx, sandboxID, req, existing, true); err != nil {
+			return nil, err
+		}
+	}
+	if err := assetcache.WriteRecord(r.sandboxRoot(sandboxID), delivery(req)); err != nil {
+		return nil, fmt.Errorf("record sandbox %s's bundles: %w", sandboxID, err)
+	}
+	if err := clearSandboxArchiveMarker(r.sandboxRoot(sandboxID)); err != nil {
+		return nil, fmt.Errorf("clear sandbox archive marker: %w", err)
 	}
 	if existing != nil {
 		record, _, err := r.readMachineRecord(sandboxID)
@@ -766,6 +782,55 @@ func (r *MachineSandboxRuntime) pinsMoved(sandboxID, instance string) (bool, err
 	return !ok || placed.Container != instance || !samePins(placed.Pins, pins), nil
 }
 
+// AwaitSnapshot answers where CreateSandbox would wait (awaitRestrictedSnapshot)
+// and nil where it would not.
+func (r *MachineSandboxRuntime) AwaitSnapshot(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) error {
+	if req == nil || !ownRestricted(req) {
+		return nil
+	}
+	sandboxID := strings.TrimSpace(req.SandboxId)
+	var existing *Sandbox
+	if !r.isArchived(sandboxID) {
+		var err error
+		if existing, err = r.GetSandbox(ctx, sandboxID); err != nil && !errors.Is(err, ErrNotFound) {
+			return nil //nolint:nilerr // the create reports what it cannot read
+		}
+	}
+	return r.awaitRestrictedSnapshot(ctx, sandboxID, req, existing, true)
+}
+
+// awaitRestrictedSnapshot answers a SnapshotPendingError when this create of
+// a box its own egress restricts will give its machine a root from the plan's
+// snapshot and that snapshot is not built: where it makes a machine, or where
+// it gives the machine it found a new root (remakeOnNewRoot). A machine kept
+// as it is, such as an archived sandbox's, is made from nothing, so nothing
+// waits.
+func (r *MachineSandboxRuntime) awaitRestrictedSnapshot(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, existing *Sandbox, early bool) error {
+	inst, err := r.instance(ctx, sandboxID)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		// No machine, whether the sandbox is new or its machine was lost:
+		// ensureInstance makes one from the snapshot.
+	case err != nil || existing == nil:
+		return nil //nolint:nilerr // an unreadable machine, or a kept one, is not a wait; the create reports it
+	default:
+		record, _, err := r.readMachineRecord(sandboxID)
+		if err != nil || record.NewRoot || !r.keepsDataOnVolume(inst, record) {
+			return err
+		}
+		// A create of the spec the machine was made from resumes it (settles
+		// sources, restarts into moved pins, finishes a lost create) and
+		// remakes it only when that finds it must: that is decided in
+		// buildMachine, which asks again (early is false there).
+		if early && record.SpecFingerprint == strings.TrimSpace(optString(req.Config.SpecFingerprint)) {
+			return nil
+		}
+	}
+	_, _, _, release, err := r.snapshotFor(ctx, req)
+	release()
+	return err
+}
+
 // buildMachine makes the sandbox's machine when it has none, records the
 // bootstrap it is placed with, and starts it when the create asks or the
 // machine was running. A machine it finds is made again in place: a new
@@ -774,6 +839,14 @@ func (r *MachineSandboxRuntime) pinsMoved(sandboxID, instance string) (bool, err
 // bootstrap was made with.
 func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, existing *Sandbox) (_ *Sandbox, _ bool, resultErr error) {
 	normalizeSandboxConfig(r.paths, &req.Config)
+	if ownRestricted(req) && existing != nil {
+		// A create of the machine's own spec was let through CreateSandbox's
+		// early decision; one that must remake the machine in place waits here,
+		// before anything is staged.
+		if err := r.awaitRestrictedSnapshot(ctx, sandboxID, req, existing, false); err != nil {
+			return nil, false, err
+		}
+	}
 	project, err := r.readProjectLayerRecord(sandboxID)
 	if err != nil {
 		return nil, false, err
@@ -833,7 +906,7 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 			r.endBoot(sandboxID, madeBoot, resultErr)
 		}()
 	}
-	inst, snapshot, err := r.ensureInstance(ctx, sandboxID, req, madeRunning)
+	inst, snapshot, startedReason, err := r.ensureInstance(ctx, sandboxID, req, madeRunning)
 	if err != nil {
 		return nil, false, err
 	}
@@ -843,10 +916,12 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 		// machine has not been started by this record. An upgrade it asked
 		// for stays asked for: a driver may give the machine a new ID part
 		// way through one.
-		record = machineRecord{Instance: inst.ID, Snapshot: snapshot, NewRoot: record.NewRoot, NewRootSnapshot: record.NewRootSnapshot, NewRootAsked: record.NewRootAsked}
+		record = machineRecord{Instance: inst.ID, Snapshot: snapshot, StartedReason: startedReason, NewRoot: record.NewRoot, NewRootSnapshot: record.NewRootSnapshot, NewRootReason: record.NewRootReason, NewRootAsked: record.NewRootAsked}
 	}
 	if existing != nil {
-		r.remakeOnNewRoot(ctx, inst, &record, req)
+		if err := r.remakeOnNewRoot(ctx, inst, &record, req); err != nil {
+			return nil, false, err
+		}
 	}
 	listen, err := r.agentListenAddress(ctx, inst)
 	if err != nil {
@@ -1020,20 +1095,26 @@ func readGuestFile(ctx context.Context, guest machine.Guest, path string) (strin
 // asked for keeps the root it was asked from: the driver may have begun it,
 // and finishes it only from that one (a pool from before newRootSnapshot
 // asked every new root fresh).
-func (r *MachineSandboxRuntime) remakeOnNewRoot(ctx context.Context, inst machine.Instance, record *machineRecord, req *workerapimodel.PoolSandboxCreateRequest) {
+func (r *MachineSandboxRuntime) remakeOnNewRoot(ctx context.Context, inst machine.Instance, record *machineRecord, req *workerapimodel.PoolSandboxCreateRequest) error {
 	if record.NewRoot || !r.keepsDataOnVolume(inst, *record) {
-		return
+		return nil
 	}
 	slog.InfoContext(ctx, "giving a sandbox machine a new root at its next start, keeping its volumes", "machine", inst.Name)
-	record.NewRoot, record.NewRootSnapshot, record.NewRootAsked = true, "", false
+	record.NewRoot, record.NewRootSnapshot, record.NewRootReason, record.NewRootAsked = true, "", "", false
 	if req == nil {
-		return
+		return nil
 	}
 	// Only looked up here: the start that gives the root holds it and reads
-	// it again (newRootFrom), since it may be gone by then.
-	_, key, release := r.snapshotFor(ctx, req)
+	// it again (newRootFrom), since it may be gone by then. A box its own
+	// egress restricts waits for its plan's snapshot, as a new machine does,
+	// and nothing is recorded for it until the create is asked again.
+	_, key, reason, release, err := r.snapshotFor(ctx, req)
 	release()
-	record.NewRootSnapshot = key
+	if err != nil {
+		return err
+	}
+	record.NewRootSnapshot, record.NewRootReason = key, reason
+	return nil
 }
 
 // rebuildInPlace makes a running sandbox's machine again on the bootstrap
@@ -1109,10 +1190,10 @@ func (r *MachineSandboxRuntime) upgradeMachine(ctx context.Context, sandboxID st
 		if err := os.Remove(r.snapshotProvenPath(sandboxID)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return inst, err
 		}
-		record.Snapshot = record.NewRootSnapshot
+		record.Snapshot, record.StartedReason = record.NewRootSnapshot, record.NewRootReason
 	}
 	record.Instance, record.NewRoot = upgraded.ID, false
-	record.NewRootSnapshot, record.NewRootAsked = "", false
+	record.NewRootSnapshot, record.NewRootReason, record.NewRootAsked = "", "", false
 	return upgraded, r.writeMachineRecord(sandboxID, *record)
 }
 
@@ -1170,7 +1251,7 @@ func (r *MachineSandboxRuntime) remakeMachine(ctx context.Context, sandboxID str
 	if !ok {
 		return ErrNoContainer
 	}
-	inst, _, err := r.ensureInstance(ctx, sandboxID, nil, false)
+	inst, _, _, err := r.ensureInstance(ctx, sandboxID, nil, false)
 	if err != nil {
 		return err
 	}
@@ -1181,9 +1262,9 @@ func (r *MachineSandboxRuntime) remakeMachine(ctx context.Context, sandboxID str
 	if err := os.Remove(r.snapshotProvenPath(sandboxID)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	record.Instance, record.Started, record.Snapshot = inst.ID, false, ""
+	record.Instance, record.Started, record.Snapshot, record.StartedReason = inst.ID, false, "", ""
 	// A new machine: nothing of the old one's root or volume is left.
-	record.NewRoot, record.NewRootSnapshot, record.NewRootAsked, record.DataOnVolume = false, "", false, false
+	record.NewRoot, record.NewRootSnapshot, record.NewRootReason, record.NewRootAsked, record.DataOnVolume = false, "", "", false, false
 	record.Bootstrap.Runtime.AgentRuntime.ListenAddress = listen
 	if err := r.writeMachineRecord(sandboxID, record); err != nil {
 		return err
@@ -1211,7 +1292,9 @@ func (r *MachineSandboxRuntime) rebuildForProjectLayer(ctx context.Context, sb *
 	if err != nil {
 		return err
 	}
-	r.remakeOnNewRoot(ctx, inst, &record, nil)
+	if err := r.remakeOnNewRoot(ctx, inst, &record, nil); err != nil {
+		return err
+	}
 	if err := r.writeMachineRecord(sb.SandboxID, record); err != nil {
 		return err
 	}
@@ -1261,39 +1344,39 @@ func (r *MachineSandboxRuntime) takesRuntimeConfig(_ context.Context, sandboxID 
 // takes the name during the create (machine.ErrExists) is removed and fails
 // the create. One found with no mark (made by a pool agent from before the
 // mark) is taken over, as before.
-func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, start bool) (machine.Instance, string, error) {
+func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxCreateRequest, start bool) (machine.Instance, string, string, error) {
 	size := requestedSize(req)
 	if req != nil {
 		if err := r.recordBoxSize(sandboxID, size); err != nil {
-			return machine.Instance{}, "", err
+			return machine.Instance{}, "", "", err
 		}
 	} else {
 		recorded, err := r.recordedBoxSize(sandboxID)
 		if err != nil {
-			return machine.Instance{}, "", err
+			return machine.Instance{}, "", "", err
 		}
 		size = recorded
 	}
 	if err := r.awaitSandboxMachine(ctx, sandboxID); err != nil {
-		return machine.Instance{}, "", err
+		return machine.Instance{}, "", "", err
 	}
 	if begun, err := r.createBegun(sandboxID); err != nil {
-		return machine.Instance{}, "", err
+		return machine.Instance{}, "", "", err
 	} else if begun {
 		if err := r.removeMachine(ctx, sandboxID); err != nil {
-			return machine.Instance{}, "", err
+			return machine.Instance{}, "", "", err
 		}
 	}
 	inst, err := r.instance(ctx, sandboxID)
 	if err == nil {
-		return inst, "", r.fenced(inst)
+		return inst, "", "", r.fenced(inst)
 	}
 	if !errors.Is(err, ErrNotFound) {
-		return inst, "", err
+		return inst, "", "", err
 	}
 	name, err := machineName(sandboxID)
 	if err != nil {
-		return machine.Instance{}, "", err
+		return machine.Instance{}, "", "", err
 	}
 	opts := r.createOptions(name, size.machine())
 	if start {
@@ -1311,10 +1394,13 @@ func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID st
 	if caps.Attaches(machine.VolumeCache) {
 		opts.Cache = &machine.CacheVolume{Key: name}
 	}
-	from, snapshot, release := r.snapshotFor(ctx, req)
+	from, snapshot, reason, release, err := r.snapshotFor(ctx, req)
+	if err != nil {
+		return machine.Instance{}, "", "", err
+	}
 	defer release()
 	if err := r.beginCreate(sandboxID); err != nil {
-		return machine.Instance{}, "", fmt.Errorf("mark sandbox %s's machine create begun: %w", sandboxID, err)
+		return machine.Instance{}, "", "", fmt.Errorf("mark sandbox %s's machine create begun: %w", sandboxID, err)
 	}
 	if from != "" {
 		opts.From = from
@@ -1323,7 +1409,7 @@ func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID st
 		case errors.Is(err, engine.ErrNotFound) || errors.Is(err, machine.ErrNotFound):
 			// The snapshot went between its lookup and this create.
 			slog.WarnContext(ctx, "a snapshot is gone; making the sandbox's machine fresh", "snapshot", from, "sandboxId", sandboxID)
-			opts.From, snapshot = "", ""
+			opts.From, snapshot, reason = "", "", freshReason(req, "its plan's snapshot was gone when the machine was made")
 		case errors.Is(err, machine.ErrUnsupported):
 			// The driver will not copy it as asked: a copy keeps its
 			// source's size on archil, and the snapshot is not at this
@@ -1331,7 +1417,7 @@ func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID st
 			// fresh machine at the asked size keeps the box from failing
 			// on the driver's refusal (ADR 26-11-23-445 §5).
 			slog.WarnContext(ctx, "the driver refuses to make the sandbox's machine from a snapshot; making it fresh", "snapshot", from, "sandboxId", sandboxID, "error", err)
-			opts.From, snapshot = "", ""
+			opts.From, snapshot, reason = "", "", freshReason(req, "the driver refused to copy its plan's snapshot: "+err.Error())
 		}
 	}
 	if opts.From == "" {
@@ -1348,18 +1434,18 @@ func (r *MachineSandboxRuntime) ensureInstance(ctx context.Context, sandboxID st
 		if rmErr := r.removeMachine(ctx, sandboxID); rmErr != nil {
 			err = errors.Join(err, rmErr)
 		}
-		return machine.Instance{}, "", fmt.Errorf("create sandbox %s's machine: a machine took its name during the create: %w", sandboxID, err)
+		return machine.Instance{}, "", "", fmt.Errorf("create sandbox %s's machine: a machine took its name during the create: %w", sandboxID, err)
 	}
 	if err != nil {
 		// A create past the provider's quota fails here, and says so (ADR
 		// 26-10-09-106 §4). The mark stands: a driver whose undo did not
 		// run left a machine by the name, which the next create or start
 		// removes.
-		return machine.Instance{}, "", fmt.Errorf("create sandbox %s's machine: %w", sandboxID, err)
+		return machine.Instance{}, "", "", fmt.Errorf("create sandbox %s's machine: %w", sandboxID, err)
 	}
 	// The mark stands until the caller's record names this machine
 	// (endCreate): until then the record still names what it replaces.
-	return inst, snapshot, nil
+	return inst, snapshot, reason, nil
 }
 
 // createOptions is how every machine of the pool is made, a sandbox's or a

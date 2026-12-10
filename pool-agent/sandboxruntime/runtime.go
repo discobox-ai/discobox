@@ -273,6 +273,12 @@ type Runtime interface {
 	// accounting for storage has to see them (ADR 0071 resource accounting §7).
 	StoredSandboxIDs(ctx context.Context) ([]string, error)
 	GetSandbox(ctx context.Context, sandboxID string) (*Sandbox, error)
+	// AwaitSnapshot answers a SnapshotPendingError when CreateSandbox of req
+	// would wait for its plan's snapshot, and nil when it would not, and
+	// changes nothing the create would. A caller that does work beside the
+	// create (pulling its sources) asks first, so a create that waits costs
+	// nothing each time it is asked again.
+	AwaitSnapshot(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) error
 	CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, error)
 	UpdateSandbox(ctx context.Context, sandboxID string, req *workerapimodel.PoolSandboxUpdateRequest) (*Sandbox, error)
 	// ArchiveSandbox drops the sandbox's container and disposable state and
@@ -565,6 +571,39 @@ func storedSandboxIDs(root string) ([]string, error) {
 	return ids, nil
 }
 
+// AwaitSnapshot answers where CreateSandbox would build a container for a box
+// its own egress restricts and its plan's snapshot is not built: a new one, or
+// one whose spec changed. A container the create keeps, or settles in place,
+// never waits. It is the common case, not all of them: a container rebuilt
+// for its sources, its pins or its agent is asked about where it is built, so
+// the create waits there, and only the early answer is missed.
+func (r *DockerSandboxRuntime) AwaitSnapshot(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) error {
+	if req == nil || !ownRestricted(req) {
+		return nil
+	}
+	sandboxID := strings.TrimSpace(req.SandboxId)
+	normalizeSandboxConfig(r.paths, &req.Config)
+	existing, err := r.GetSandbox(ctx, sandboxID)
+	switch {
+	case errors.Is(err, ErrNotFound):
+	case err != nil:
+		return nil //nolint:nilerr // the create reports what it cannot read
+	default:
+		if drifted, err := r.containerSpecDrifted(ctx, existing, req); err != nil || !drifted {
+			return nil //nolint:nilerr // a container the create keeps is not a wait
+		}
+	}
+	imageName, err := r.resolveImage(ctx, sandboxID, r.sandboxBaseImage)
+	if err != nil {
+		return nil //nolint:nilerr // the create reports an image it cannot get
+	}
+	_, _, _, err = r.deliveredImage(ctx, imageName, req)
+	if errors.Is(err, ErrSnapshotPending) {
+		return err
+	}
+	return nil
+}
+
 func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapimodel.PoolSandboxCreateRequest) (result *Sandbox, resultErr error) {
 	sandboxID := ""
 	if req != nil {
@@ -614,9 +653,28 @@ func (r *DockerSandboxRuntime) CreateSandbox(ctx context.Context, req *workerapi
 	// answers it (ADR 26-10-16-423 §13). Recorded on every create, not only
 	// one that builds, so a sandbox from before the record gets one from the
 	// first create that reaches it.
+	// Decided before the record is written, under the sandbox's lock: every
+	// start reads its pins from the record, so one written for a create that
+	// then waits would place its bundles on the old container's root.
+	if err := r.AwaitSnapshot(ctx, req); err != nil {
+		return nil, err
+	}
+	// The decision is made again where the container is built, and a wait
+	// there leaves the sandbox as it found it, so the record is put back: every start reads its pins from it.
+	prior, priorErr := assetcache.ReadRecord(r.sandboxRoot(sandboxID))
 	if err := assetcache.WriteRecord(r.sandboxRoot(sandboxID), delivery(req)); err != nil {
 		return nil, fmt.Errorf("record sandbox %s's bundles: %w", sandboxID, err)
 	}
+	defer func() {
+		if errors.Is(resultErr, ErrSnapshotPending) && priorErr != nil {
+			slog.WarnContext(ctx, "the bundle record before a waiting create was unreadable; the new one stays", "sandboxId", sandboxID, "error", priorErr)
+		}
+		if errors.Is(resultErr, ErrSnapshotPending) && priorErr == nil {
+			if err := assetcache.WriteRecord(r.sandboxRoot(sandboxID), prior); err != nil {
+				resultErr = errors.Join(resultErr, fmt.Errorf("restore sandbox %s's bundles: %w", sandboxID, err))
+			}
+		}
+	}()
 	// Before anything reads a source path: a sandbox from before the slug was
 	// sent holds its sources under their old names, and every check below --
 	// what is materialized, what is mounted, what the git route serves --
@@ -772,7 +830,10 @@ func (r *DockerSandboxRuntime) buildSandboxContainer(ctx context.Context, sandbo
 		return nil, false, err
 	}
 	// The snapshot of its plan when there is one (ADR 26-10-16-423 §8).
-	imageName, snapshot := r.deliveredImage(ctx, imageName, req)
+	imageName, snapshot, startedReason, err := r.deliveredImage(ctx, imageName, req)
+	if err != nil {
+		return nil, false, err
+	}
 	// What its sandbox.json is written as, settled before the container it
 	// replaces is removed: an agent that reads nothing this pool writes is
 	// refused with the sandbox keeping that container (ADR 26-11-24-519 §2).
@@ -844,7 +905,7 @@ func (r *DockerSandboxRuntime) buildSandboxContainer(ctx context.Context, sandbo
 	cfg := &container.Config{
 		Image:    imageName,
 		Hostname: sandboxconfig.Hostname(sandboxID),
-		Labels:   r.labels(sandboxID, strings.TrimSpace(optString(config.SpecFingerprint)), projectLayerDigest(project.Project), snapshot),
+		Labels:   r.labels(sandboxID, strings.TrimSpace(optString(config.SpecFingerprint)), projectLayerDigest(project.Project), snapshot, startedReason),
 		Env:      envList(envWithSandboxUser(baseEnv, user)),
 		// No WorkingDir. Its PID 1 is systemd, which runs from /, and every
 		// exec is the sandbox agent's own; where the harness starts reaches it
@@ -3156,14 +3217,18 @@ func (r *DockerSandboxRuntime) filters(sandboxID string) client.Filters {
 }
 
 // labels are a sandbox container's: snapshot is the key of the snapshot it is
-// made from, empty for the sandbox base image.
-func (r *DockerSandboxRuntime) labels(sandboxID, specFingerprint, projectLayer, snapshot string) map[string]string {
+// made from, empty for the sandbox base image, and startedReason why a box
+// its own egress restricts started from the base.
+func (r *DockerSandboxRuntime) labels(sandboxID, specFingerprint, projectLayer, snapshot, startedReason string) map[string]string {
 	labels := map[string]string{
 		agentcontainers.LabelManaged: "true",
 		agentcontainers.LabelProject: r.projectID,
 		agentcontainers.LabelPool:    r.poolID,
 		sandboxLabelSandbox:          sandboxID,
 		sandboxLabelStartedFrom:      startedFromLabel(snapshot),
+	}
+	if startedReason != "" {
+		labels[sandboxLabelStartedReason] = boundText(startedReason, startedReasonLimit)
 	}
 	if specFingerprint != "" {
 		labels[sandboxLabelSpec] = specFingerprint
@@ -3341,6 +3406,11 @@ func (r *MemorySandboxRuntime) StoredSandboxIDs(context.Context) ([]string, erro
 		}
 	}
 	return ids, nil
+}
+
+// AwaitSnapshot is nil: this runtime builds no snapshots.
+func (r *MemorySandboxRuntime) AwaitSnapshot(context.Context, *workerapimodel.PoolSandboxCreateRequest) error {
+	return nil
 }
 
 func (r *MemorySandboxRuntime) CreateSandbox(_ context.Context, req *workerapimodel.PoolSandboxCreateRequest) (*Sandbox, error) {

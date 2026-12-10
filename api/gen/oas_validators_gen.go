@@ -5278,6 +5278,8 @@ func (s PoolSandboxProvisionPhase) Validate() error {
 		return nil
 	case "waiting_for_agent":
 		return nil
+	case "waiting_for_snapshot":
+		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)
 	}
@@ -8364,6 +8366,8 @@ func (s SandboxProvisionPhase) Validate() error {
 	case "starting_container":
 		return nil
 	case "waiting_for_agent":
+		return nil
+	case "waiting_for_snapshot":
 		return nil
 	default:
 		return errors.Errorf("invalid value: %v", s)

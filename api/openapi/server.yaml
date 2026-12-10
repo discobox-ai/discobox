@@ -6006,6 +6006,13 @@ components:
                 snapshot:
                     description: The key of the snapshot, when from is snapshot.
                     type: string
+                reason:
+                    description: |-
+                        Why the sandbox was not made from its plan's snapshot, when from is base and the
+                        sandbox's own egress restricts it, so its features were to come from one. Its
+                        features were then provisioned in place under that restriction and may have failed.
+                        Absent for every other sandbox.
+                    type: string
             required:
                 - from
             type: object
@@ -7807,7 +7814,10 @@ components:
                 pool fetching a remote into its cache; materializing_source reports the sandbox
                 checking out a source. Both Git phases carry clone progress. waiting_for_agent
                 reports the sandbox coming up: its agent starting, and after its sources are
-                checked out, the sandbox finishing its own provisioning.
+                checked out, the sandbox finishing its own provisioning. waiting_for_snapshot is a
+                sandbox whose own egress restricts it, which is not made until its pool has built
+                its plan's snapshot, so its features are never provisioned under that restriction;
+                reason says why it waits.
             enum:
                 - pulling_image
                 - preparing_volumes
@@ -7816,6 +7826,7 @@ components:
                 - creating_container
                 - starting_container
                 - waiting_for_agent
+                - waiting_for_snapshot
             type: string
         SandboxProvisionProgress:
             additionalProperties: false
@@ -7834,6 +7845,9 @@ components:
                     $ref: '#/components/schemas/SandboxPullProgress'
                 clone:
                     $ref: '#/components/schemas/SandboxCloneProgress'
+                reason:
+                    description: Why the sandbox waits, for a person to read, when phase is waiting_for_snapshot.
+                    type: string
             required:
                 - phase
             type: object
@@ -8035,6 +8049,7 @@ components:
                 - creating_container
                 - starting_container
                 - waiting_for_agent
+                - waiting_for_snapshot
             type: string
         PoolSandboxProgress:
             additionalProperties: false
@@ -8152,6 +8167,9 @@ components:
                     type: string
                 snapshot:
                     description: The key of the snapshot it was made from, when from is snapshot.
+                    type: string
+                reason:
+                    description: Why it was not made from its plan's snapshot, when from is base and the sandbox's own egress restricts it. Absent otherwise.
                     type: string
             required:
                 - from

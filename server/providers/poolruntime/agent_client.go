@@ -1434,6 +1434,10 @@ func mapPoolClientError(err error) error {
 		poolErrorType(statusErr) == poolapimodel.ErrorTypeSandboxImageUnavailable {
 		return &sandbox.ImageUnavailableError{Message: poolClientErrorMessage(statusErr)}
 	}
+	if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusTooEarly &&
+		poolErrorType(statusErr) == poolapimodel.ErrorTypeSandboxSnapshotPending {
+		return &sandbox.SnapshotPendingError{Reason: poolClientErrorMessage(statusErr)}
+	}
 	var unexpected *unexpectedPoolAgentResponse
 	if errors.As(err, &unexpected) {
 		// The front answers 503 while its agent is starting. The HTTP listener

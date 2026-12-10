@@ -435,6 +435,9 @@ type SandboxStartedFrom struct {
 	// From is "snapshot" or "base".
 	From     string `json:"from"`
 	Snapshot string `json:"snapshot,omitempty"`
+	// Reason is, when From is "base", why a box its own egress restricts was
+	// not made from its plan's snapshot.
+	Reason string `json:"reason,omitempty"`
 }
 
 // SandboxProgress is provisioning progress on one sandbox: work underway that

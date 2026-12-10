@@ -1,11 +1,13 @@
 # 26-11-25-133 — A box its own egress restricts is provisioned before it is a box
 
-- **Status**: Proposed (would narrow [26-10-16-423](26-10-16-423-a-harness-is-a-provisioning-bundle-and-the-agent-provisions-any-box.md)
+- **Status**: Accepted (narrows [26-10-16-423](26-10-16-423-a-harness-is-a-provisioning-bundle-and-the-agent-provisions-any-box.md)
   §8's "a create finding none for its plan … provisions from scratch", for a
-  box its own level restricts; would extend
+  box its own level restricts; extends
   [26-11-17-316](26-11-17-316-a-pool-reports-its-snapshots-and-each-box-what-it-started-from.md)
   §5's `startedFrom` with why a box started from the base)
 - **Date**: 2026-11-25
+
+  Accepted by the owner by merging #1766, 2026-12-09.
 - **Issue**: #1763
 - **Relates to**:
   - [26-10-01-032](26-10-01-032-a-sandboxs-egress-is-denied-when-any-of-its-levels-says-so.md)

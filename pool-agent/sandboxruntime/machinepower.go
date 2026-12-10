@@ -848,8 +848,8 @@ func (r *MachineSandboxRuntime) remakeOnFreshRoot(ctx context.Context, sandboxID
 		return errors.Join(cause, ErrNoContainer)
 	}
 	// No snapshot's from here, whatever the driver does with the root.
-	record.Snapshot = ""
-	record.NewRoot, record.NewRootSnapshot, record.NewRootAsked = true, "", false
+	record.Snapshot, record.StartedReason = "", ""
+	record.NewRoot, record.NewRootSnapshot, record.NewRootReason, record.NewRootAsked = true, "", "", false
 	if err := r.writeMachineRecord(sandboxID, record); err != nil {
 		return errors.Join(cause, err)
 	}
