@@ -1,0 +1,42 @@
+{
+  "cli_version": "0.12.2",
+  "checkpoint_id": "01M9FEPS3KC0N9RMS09RK48TJY",
+  "session_id": "e6c8d088-b3bb-4619-99b2-33a017036911",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-10T07:46:55.294330443Z",
+  "checkpoints_count": 12,
+  "save_step_count": 2,
+  "files_touched": [
+    "server/internal/resources/pools/DESIGN.md",
+    "server/internal/resources/pools/reconciler.go",
+    "server/internal/resources/pools/reconciler_drain_reopen_test.go"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "d19230531e7f",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 260,
+    "cache_creation_tokens": 229853,
+    "cache_read_tokens": 15888954,
+    "output_tokens": 63504,
+    "api_call_count": 118
+  },
+  "redaction": {
+    "replacements": 34,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 34,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 12
+  }
+}

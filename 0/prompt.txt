@@ -1,0 +1,53 @@
+can you look at `discobox admin pool console archil` and figure out why the load avg is so high on that pool
+
+---
+
+can you troubleshoot 4. the tar issues and file and issue for that.
+
+---
+
+can we do anything to understand what is going on i/o wise on the pool machine and why it's so slow
+
+---
+
+is this the root disk that is slow or have we mounted a disk on /.discobox/data and is that being used?
+
+---
+
+why is the disk i/o so slow?
+
+---
+
+can you look at the archil API/sdk and find out if we can resize machines?
+
+---
+
+what if we just delete the pool machine? what will happen, will discobox recover? all the state on that machine will be gone
+
+---
+
+put in an issue for a fix. for a short term fix can we delete the audit.db?
+
+---
+
+the load is low now, what happened?
+
+---
+
+file the fence issue; yes, look into the stuck box; how do we reduce the retention? if we change the setting somewhere will it get updated for existing pool machines?
+
+---
+
+I was able to stop sbx_s97w53mfe86h8ebr from the archil API, why did that work, but we couldn't do that ourselves?
+
+---
+
+our archil pool machine is running two agents and two proxies, why?
+
+---
+
+did you modify the code locally?
+
+---
+
+did you create fix/pool-drain-reopens-placement
