@@ -1,9 +1,15 @@
 package docker
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +17,8 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 
+	"github.com/discobox-ai/discobox/pkg/agentlayer"
+	"github.com/discobox-ai/discobox/pkg/execstream/frame"
 	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
@@ -80,7 +88,12 @@ func TestDockerIntegrationPoolConsole(t *testing.T) {
 	})
 
 	if _, err := engine.OpenConsole(ctx, provider, pool, sandbox.ConsoleOptions{}); err == nil {
-		t.Fatal("a console with no command opened; there is no interactive shell")
+		t.Fatal("a console with no command and no terminal opened")
+	}
+	// A terminal needs the agent, from the pool's container, and this pool
+	// has none.
+	if _, err := engine.OpenConsole(ctx, provider, pool, sandbox.ConsoleOptions{Terminal: true}); !errors.Is(err, sandbox.ErrPoolConsoleNoAgent) {
+		t.Fatalf("a terminal with no pool container: %v, want ErrPoolConsoleNoAgent", err)
 	}
 
 	// The host's PID 1 is in the console's namespace, and its root and Docker
@@ -150,6 +163,11 @@ func TestDockerIntegrationPoolConsole(t *testing.T) {
 	}
 	_ = unknown.Close()
 
+	testDockerTerminalConsole(ctx, t, engine, dockerClient, provider, pool, image)
+	if left := listConsoles(ctx); len(left) != 0 {
+		t.Fatalf("%d console containers left after the terminal closed", len(left))
+	}
+
 	// A host upgraded from a release that kept a persistent console still has
 	// it, and a command whose cleanup never ran leaves its container; pool
 	// teardown removes both, by their labels.
@@ -164,4 +182,93 @@ func TestDockerIntegrationPoolConsole(t *testing.T) {
 	if left := listConsoles(ctx); len(left) != 0 {
 		t.Fatalf("%d console containers survived pool teardown", len(left))
 	}
+}
+
+// testDockerTerminalConsole stands a pool container up with the agent placed
+// as provisioning places it, behind its current link, and opens a terminal:
+// the agent's helper, copied from it, runs the command on a pty of the size
+// asked and reports its exit in a frame.
+func testDockerTerminalConsole(ctx context.Context, t *testing.T, engine *dockerworker.Engine, dockerClient *client.Client, provider *model.SandboxProviderInstance, pool *model.Pool, image string) {
+	t.Helper()
+	agent := filepath.Join(t.TempDir(), "discobox-sandbox-agent")
+	build := exec.CommandContext(ctx, "go", "build", "-o", agent, "github.com/discobox-ai/discobox/sandbox-agent/cmd/discobox-sandbox-agent")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build the agent: %v\n%s", err, out)
+	}
+	created, err := dockerClient.ContainerCreate(ctx, client.ContainerCreateOptions{Name: dockerworker.ContainerName(pool.ID), Config: &container.Config{Image: image, Cmd: []string{"sleep", "infinity"}}})
+	if err != nil {
+		t.Fatalf("create the pool's container: %v", err)
+	}
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, _ = dockerClient.ContainerRemove(cleanupCtx, created.ID, client.ContainerRemoveOptions{Force: true})
+	})
+	if _, err := dockerClient.CopyToContainer(ctx, created.ID, client.CopyToContainerOptions{DestinationPath: "/", Content: agentLayerTar(t, agent)}); err != nil {
+		t.Fatalf("place the agent: %v", err)
+	}
+
+	// The pool's container is never started: a stopped one's agent is copied
+	// as well.
+	terminal, err := engine.OpenConsole(ctx, provider, pool, sandbox.ConsoleOptions{Terminal: true, Rows: 33, Cols: 77, Command: []string{"sh", "-c", `stty size; [ -t 0 ] && echo on-a-tty; exit 5`}})
+	if err != nil {
+		t.Fatalf("open a terminal: %v", err)
+	}
+	defer terminal.Close()
+	go func() { _, _ = io.Copy(io.Discard, terminal.Stderr()) }()
+	var output strings.Builder
+	for {
+		next, err := frame.Read(terminal)
+		if err != nil {
+			t.Fatalf("no Exit frame from the helper: %v; output %q", err, output.String())
+		}
+		if next.Type == frame.Stdout {
+			output.Write(next.Payload)
+			continue
+		}
+		if next.Type != frame.Exit {
+			t.Fatalf("frame %d %q from the helper", next.Type, next.Payload)
+		}
+		exit, err := frame.DecodeExit(next.Payload)
+		if err != nil || exit.ExitCode == nil || *exit.ExitCode != 5 {
+			t.Fatalf("exit %+v %v, want 5", exit, err)
+		}
+		break
+	}
+	if !strings.Contains(output.String(), "33 77") || !strings.Contains(output.String(), "on-a-tty") {
+		t.Fatalf("terminal output %q, want its size 33 77 and a tty", output.String())
+	}
+	_ = terminal.Close()
+}
+
+// agentLayerTar is the agent laid out as agentlayer places it: in a layer's
+// directory, reached through the current link.
+func agentLayerTar(t *testing.T, agent string) io.Reader {
+	t.Helper()
+	data, err := os.ReadFile(agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	layer := "opt/discobox/bundles/layers/test"
+	for _, dir := range []string{"opt/", "opt/discobox/", "opt/discobox/bundles/", "opt/discobox/bundles/layers/", layer + "/", layer + "/features/", layer + "/features/core/"} {
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: dir, Mode: 0o755}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: layer + "/" + agentlayer.AgentFile, Mode: 0o755, Size: int64(len(data))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeSymlink, Name: strings.TrimPrefix(agentlayer.CurrentLink, "/"), Linkname: "/" + layer}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return &buf
 }

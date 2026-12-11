@@ -21,6 +21,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/imagecache"
 	poolagent "github.com/discobox-ai/discobox/pool-agent"
 	"github.com/discobox-ai/discobox/pool-agent/sandboxruntime"
@@ -72,6 +73,9 @@ type poolMachine struct {
 	keys   poolKeys
 	// shell is the console's command in the machine.
 	shell []string
+	// agent is where the console's terminal helper is in the machine: the
+	// agent provisioning placed (agentlayer.AgentPath).
+	agent string
 	// logs is the command that prints the machine's log, and logSource names
 	// what it prints for the operator reading it.
 	logs      func(sandbox.PoolLogOptions) []string
@@ -110,6 +114,7 @@ func newPoolMachine(e *engine.Engine, cfg settings, scopeEngine func(scope strin
 		policy:          cfg.Env(),
 		keys:            newPoolKeys(e.Driver, cfg),
 		shell:           []string{"/bin/bash", "-l"},
+		agent:           agentlayer.AgentPath,
 		logs:            journalCommand,
 		logSource:       "pool machine journal",
 		limitInterval:   machineLimitInterval,
@@ -1145,9 +1150,10 @@ func (h *poolMachine) running(ctx context.Context, pool *model.Pool) (engine.Ins
 
 // openConsole runs the console's one command in the pool's machine, through
 // the machine's login shell, over pipes: disco-vm's exec has no terminal (ADR
-// 26-12-04-307).
+// 26-12-04-307). A terminal is the agent's console helper, which makes one in
+// the machine (terminalArgv).
 func (h *poolMachine) openConsole(ctx context.Context, pool *model.Pool, opts sandbox.ConsoleOptions) (sandbox.Stream, error) {
-	if len(opts.Command) == 0 {
+	if len(opts.Command) == 0 && !opts.Terminal {
 		return nil, errors.New("a pool console runs a command: none was given")
 	}
 	inst, err := h.running(ctx, pool)
@@ -1160,11 +1166,25 @@ func (h *poolMachine) openConsole(ctx context.Context, pool *model.Pool, opts sa
 	}
 	argv := append(slices.Clone(h.shell), "-c", `exec "$@"`, "discobox-console")
 	argv = append(argv, opts.Command...)
+	if opts.Terminal {
+		argv = h.terminalArgv(opts)
+	}
 	process, err := client.Exec(ctx, machine.ExecRequest{Argv: argv})
 	if err != nil {
 		return nil, fmt.Errorf("run the console's command in pool %s's machine: %w", pool.ID, err)
 	}
 	return newGuestProcess(process, true), nil
+}
+
+// terminalArgv runs the agent's console helper (ADR 26-12-11-469 §3) behind a
+// guard that exits agentlayer.ConsolePTYNoAgentExit, writing nothing, when provisioning never placed the
+// agent, which the console route reads as that. It runs under sh, not the
+// login shell: whatever a profile prints would land among the helper's
+// frames. The helper starts the login shell itself, on its terminal.
+func (h *poolMachine) terminalArgv(opts sandbox.ConsoleOptions) []string {
+	guard := `[ -x "$1" ] || exit ` + strconv.Itoa(agentlayer.ConsolePTYNoAgentExit) + `; exec "$@"`
+	argv := []string{"/bin/sh", "-c", guard, "discobox-console"}
+	return append(argv, agentlayer.ConsolePTYArgs(h.agent, opts.Rows, opts.Cols, opts.Command)...)
 }
 
 // resolveDriverKey is what the pool's proxy puts in place of the sentinel

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/client"
 
+	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pool-agent/agentcontainers"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
@@ -33,12 +35,19 @@ const (
 	// and removes containers carrying that label, and the console is not a pool
 	// runtime.
 	LabelPoolConsole = "discobox.pool_console"
+
+	// consoleAgentDir is where a terminal console's container gets the agent
+	// copied from the pool's container (placeConsoleAgent): a directory the
+	// image has, so the copy needs none made.
+	consoleAgentDir = "/tmp"
 )
 
 // OpenConsole runs one command in the pool host's administrative console: as
 // root in the host's PID, IPC, network, UTS, and cgroup namespaces, with the
 // host filesystem at /host and the host's Docker socket in place, over pipes
-// with stdout and stderr apart (ADR 26-12-04-307).
+// with stdout and stderr apart (ADR 26-12-04-307). A terminal is the agent's
+// console helper, run as the container's command with the agent copied in
+// from the pool's own container (ADR 26-12-11-469 §3).
 //
 // Each command gets a temporary container of its own, removed when the
 // command's stream closes. It runs on the daemon the pool's containers run on,
@@ -48,7 +57,7 @@ func (e *Engine) OpenConsole(ctx context.Context, provider *model.SandboxProvide
 	if pool == nil || strings.TrimSpace(pool.ID) == "" {
 		return nil, errors.New("pool is required")
 	}
-	if len(opts.Command) == 0 {
+	if len(opts.Command) == 0 && !opts.Terminal {
 		return nil, errors.New("a pool console runs a command: none was given")
 	}
 	lease, err := e.driver.AcquireDockerClient(ctx, pool.ID)
@@ -71,6 +80,13 @@ func (e *Engine) runConsoleCommand(ctx context.Context, lease *DockerClientLease
 	}
 	config := e.consoleConfig(provider, pool, image)
 	config.Cmd = opts.Command
+	poolContainer := ""
+	if opts.Terminal {
+		if poolContainer, err = consoleAgentSource(ctx, cli, pool.ID); err != nil {
+			return nil, err
+		}
+		config.Cmd = agentlayer.ConsolePTYArgs(consoleAgentDir+"/"+path.Base(agentlayer.AgentPath), opts.Rows, opts.Cols, opts.Command)
+	}
 	created, err := cli.ContainerCreate(ctx, client.ContainerCreateOptions{Config: config, HostConfig: e.consoleHostConfig()})
 	if err != nil {
 		return nil, fmt.Errorf("create pool console command: %w", err)
@@ -79,6 +95,12 @@ func (e *Engine) runConsoleCommand(ctx context.Context, lease *DockerClientLease
 		cleanCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		_, _ = cli.ContainerRemove(cleanCtx, created.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true})
+	}
+	if poolContainer != "" {
+		if err := placeConsoleAgent(ctx, cli, poolContainer, created.ID); err != nil {
+			cleanup()
+			return nil, err
+		}
 	}
 	attached, err := cli.ContainerAttach(ctx, created.ID, client.ContainerAttachOptions{Stream: true, Stdin: true, Stdout: true, Stderr: true})
 	if err != nil {
@@ -98,6 +120,49 @@ func (e *Engine) runConsoleCommand(ctx context.Context, lease *DockerClientLease
 		_ = stderrWriter.CloseWithError(err)
 	}()
 	return &consoleSession{client: cli, lease: lease, containerID: created.ID, attached: attached, output: output, stderr: stderr, cleanup: cleanup}, nil
+}
+
+// consoleAgentSource is the pool's container, when it holds the agent its
+// provisioning placed: the one a terminal console's helper is copied from. A
+// pool with no container, or none with the agent, has no terminal console
+// (sandbox.ErrPoolConsoleNoAgent), and a command still runs there.
+func consoleAgentSource(ctx context.Context, cli *client.Client, poolID string) (string, error) {
+	inspect, err := cli.ContainerInspect(ctx, ContainerName(poolID), client.ContainerInspectOptions{})
+	if cerrdefs.IsNotFound(err) {
+		return "", fmt.Errorf("pool %s has no container: %w", poolID, sandbox.ErrPoolConsoleNoAgent)
+	}
+	if err != nil {
+		return "", fmt.Errorf("find pool %s's container: %w", poolID, err)
+	}
+	id := inspect.Container.ID
+	stat, err := cli.ContainerStatPath(ctx, id, client.ContainerStatPathOptions{Path: agentlayer.AgentPath})
+	if cerrdefs.IsNotFound(err) {
+		return "", fmt.Errorf("pool %s's container has no agent: %w", poolID, sandbox.ErrPoolConsoleNoAgent)
+	}
+	if err != nil {
+		return "", fmt.Errorf("find the agent in pool %s's container: %w", poolID, err)
+	}
+	if !stat.Stat.Mode.IsRegular() {
+		return "", fmt.Errorf("pool %s's container's agent is not a file: %w", poolID, sandbox.ErrPoolConsoleNoAgent)
+	}
+	return id, nil
+}
+
+// placeConsoleAgent copies the agent from the pool's container into the
+// console's, before it starts, at consoleAgentDir. The daemon resolves the
+// agent's current link inside the pool's container, and reads a stopped one's
+// filesystem as well as a running one's: a pool whose agent will not stay up
+// still has a terminal console.
+func placeConsoleAgent(ctx context.Context, cli *client.Client, from, to string) error {
+	agent, err := cli.CopyFromContainer(ctx, from, client.CopyFromContainerOptions{SourcePath: agentlayer.AgentPath})
+	if err != nil {
+		return fmt.Errorf("read the agent from the pool's container: %w", err)
+	}
+	defer agent.Content.Close()
+	if _, err := cli.CopyToContainer(ctx, to, client.CopyToContainerOptions{DestinationPath: consoleAgentDir, Content: agent.Content}); err != nil {
+		return fmt.Errorf("place the agent in the pool console's container: %w", err)
+	}
+	return nil
 }
 
 func (e *Engine) consoleConfig(provider *model.SandboxProviderInstance, pool *model.Pool, image string) *container.Config {

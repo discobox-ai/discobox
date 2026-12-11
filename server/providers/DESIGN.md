@@ -700,8 +700,17 @@ one of the things a broken host is not running. It is exposed as
 `sandbox.PoolRuntime.OpenConsole` and served at the control-plane edge (see
 [server](../DESIGN.md#pool-host-console)).
 
-The console runs one command, with no terminal (ADR 26-12-04-307): a
-`ConsoleOptions` with no `Command` is refused. Each command gets a temporary
+A `ConsoleOptions` with `Terminal` runs the agent's console helper as the
+container's command (ADR 26-12-11-469 §3). The console container is from the
+pool image, which has no agent, so the agent is copied in before start from the
+pool's own container (`ContainerName`, its `agentlayer.AgentPath` read through
+the archive API, which resolves the `current` link inside it and reads a
+stopped container too). A pool with no container, or none holding the agent,
+has no terminal console (`sandbox.ErrPoolConsoleNoAgent`); a command still
+runs there.
+
+Otherwise the console runs one command, with no terminal (ADR 26-12-04-307): a
+`ConsoleOptions` with neither `Command` nor `Terminal` is refused. Each command gets a temporary
 container of its own, attached before start so short commands lose no output,
 its output demultiplexed into `sandbox.Stream`'s stdout and stderr, with stdin
 half-close and the container's exit status. Closing the stream removes the

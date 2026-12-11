@@ -2459,27 +2459,35 @@ discobox admin pool clear-cache POOL [flags]
 ## discobox admin pool console
 
 ~~~~text
-Run a command as root on the machine hosting a pool's runtime.
+Open a root shell on the machine hosting a pool's runtime, or run one
+command there as root.
 
-On a Docker pool the command runs in a privileged container in the pool host's
+On a Docker pool the console runs in a privileged container in the pool host's
 PID, IPC, network, UTS, and cgroup namespaces, with the host filesystem at
 /host and the host's Docker socket in place. It runs the pool image, so docker,
-git, and curl are already there. Each command gets a container of its own,
-removed when the command ends.
+git, and curl are already there. Each console gets a container of its own,
+removed when it ends.
 
-On a vm pool with a remote driver the command runs through the login shell of
-the pool's machine. A vm pool on a local driver has no console, because the
-pool agent runs on this machine itself: read its log with "discobox admin pool
-logs" instead.
+On a vm pool with a remote driver the console runs in the pool's machine. A vm
+pool on a local driver has no console, because the pool agent runs on this
+machine itself: read its log with "discobox admin pool logs" instead.
 
 It is meant for debugging a backend — a WSL or macOS VM that will not boot
 Docker, an agent that never registers — and reaches the host through the
 provider driver rather than through the pool agent, so it still answers when
 the agent does not.
 
-The console runs one command, with no terminal: there is no interactive shell,
-and full-screen programs (top, vim, less) do not draw. Stdin is attached,
-stdout and stderr stay separate, and the command's exit status is returned.
+Without a command the console is an interactive login shell on a terminal:
+line editing, job control, and full-screen programs (top, vim, less) work, and
+the terminal follows this window's size. The terminal is made on the pool's
+host by the discobox agent placed there, so a host whose provisioning never
+placed the agent has no shell; a command still runs there. Detaching (the
+leader key, then d), or losing this terminal, ends the shell: nothing is kept
+to reattach to.
+
+A command runs over pipes, with no terminal: stdin is attached, stdout and
+stderr stay separate, and the command's exit status is returned. With -t it
+runs on a terminal instead, as the shell does, with its output merged.
 
 The command follows POOL; an optional -- separates them explicitly.
 Use a leading -- to omit POOL and use the default pool.
@@ -2489,16 +2497,17 @@ Without POOL the project's default pool is used.
 ~~~~
 
 ```text
-discobox admin pool console [POOL] [--] CMD... [flags]
+discobox admin pool console [POOL] [--] [CMD...] [flags]
 ```
 
 Examples:
 
 ```text
+  discobox admin pool console
+  discobox admin pool console pool_01hq
   discobox admin pool console -- docker ps -a
-  discobox admin pool console pool_01hq -- ps aux
   discobox admin pool console pool_01hq df -h
-  discobox admin pool console -- sh -c 'ip addr; ss -ltnp'
+  discobox admin pool console -t pool_01hq -- top
 ```
 
 | Flag | Type | Default | Description |
@@ -2510,6 +2519,7 @@ Examples:
 | --project | string |  | run against the project with this &#96;ID&#96;; defaults to DISCOBOX_PROJECT, and to "default", your default project, when that is unset |
 | --server | string |  | connect to &#96;SERVER&#96;, an endpoint or a server's name as "discobox admin api serve" lists it; defaults to the primary "discobox admin remote primary" set, and to the local server when none is |
 | --token | string |  | bearer &#96;TOKEN&#96; for API requests |
+| --tty, -t | bool | false | Run the command on a terminal Value when passed without an argument: true. |
 
 ## discobox admin pool create
 

@@ -44,24 +44,68 @@ func TestPoolConsoleCommandParsing(t *testing.T) {
 	}
 }
 
-// The console has no interactive shell: without a command it is refused before
-// anything is dialed, with the pool alone or with nothing at all, and -t is
-// gone with the terminal.
-func TestPoolConsoleRequiresACommand(t *testing.T) {
-	for _, args := range [][]string{nil, {"pool_1"}, {"--"}, {"pool_1", "--"}} {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
+// The shell, and -t, need a terminal on stdin: without one they are refused
+// before anything is dialed, and the refusal says a command still runs.
+func TestPoolConsoleTerminalNeedsATerminal(t *testing.T) {
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{args: nil, want: "give a command to run without one"},
+		{args: []string{"pool_1"}, want: "give a command to run without one"},
+		{args: []string{"--"}, want: "give a command to run without one"},
+		{args: []string{"-t", "pool_1", "--", "top"}, want: "-t runs the command on a terminal"},
+	} {
+		t.Run(strings.Join(tt.args, " "), func(t *testing.T) {
 			cmd := (&App{}).newPoolConsoleCommand()
-			cmd.SetArgs(args)
+			cmd.SetArgs(tt.args)
+			cmd.SetIn(strings.NewReader(""))
 			cmd.SetOut(&bytes.Buffer{})
 			cmd.SetErr(&bytes.Buffer{})
 			err := cmd.Execute()
-			if err == nil || !strings.Contains(err.Error(), "runs a command") {
-				t.Fatalf("error = %v, want the console to ask for a command", err)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want %q", err, tt.want)
 			}
 		})
 	}
-	if (&App{}).newPoolConsoleCommand().Flags().Lookup("tty") != nil {
-		t.Fatal("the console still has a -t flag")
+}
+
+// A terminal asks for one in the query, with its size: the shell by having no
+// command, a command by tty=true. A command without one asks for neither.
+func TestPoolConsoleAttachQuery(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		argv []string
+		tty  bool
+		want string
+	}{
+		{name: "shell", tty: true, want: "cols=120&rows=40"},
+		{name: "command on a terminal", argv: []string{"top"}, tty: true, want: "cols=120&command=top&rows=40&tty=true"},
+		{name: "command", argv: []string{"ps"}, want: "command=ps"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			query := make(chan string, 1)
+			server := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+				query <- r.URL.RawQuery
+				socket, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					return
+				}
+				_ = socket.Close(websocket.StatusNormalClosure, "")
+			}))
+			defer server.Close()
+			app := &App{serverURL: server.URL, autoStart: autoStartServerFalse}
+			frames, err := app.openPoolConsoleAttach(ctx, "proj_1", "pool_1", tt.argv, tt.tty, 40, 120)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = frames.Close()
+			if got := <-query; got != tt.want {
+				t.Fatalf("query = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -106,7 +150,7 @@ func TestPoolConsoleCommandStream(t *testing.T) {
 	defer server.Close()
 	app := &App{serverURL: server.URL, autoStart: autoStartServerFalse}
 	var out, errout bytes.Buffer
-	err := app.attachPoolConsole(ctx, "proj_1", "pool_1", []string{"sh", "-c", "echo a b"}, strings.NewReader("piped input\n"), &out, &errout)
+	err := app.attachPoolConsole(ctx, "proj_1", "pool_1", []string{"sh", "-c", "echo a b"}, false, strings.NewReader("piped input\n"), &out, &errout)
 	if code, ok := ExitCode(err); !ok || code != 37 {
 		t.Fatalf("exit=%v", err)
 	}
@@ -152,7 +196,7 @@ func TestPoolConsoleCommandRequiresCompletion(t *testing.T) {
 			}))
 			defer server.Close()
 			app := &App{serverURL: server.URL, autoStart: autoStartServerFalse}
-			err := app.attachPoolConsole(ctx, "proj_1", "pool_1", []string{"true"}, strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{})
+			err := app.attachPoolConsole(ctx, "proj_1", "pool_1", []string{"true"}, false, strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{})
 			if err == nil {
 				t.Fatal("incomplete/failed command returned success")
 			}

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -214,13 +215,91 @@ func TestPoolConsoleStreamsFramesBothWays(t *testing.T) {
 	}
 }
 
-// The console runs a command and has no terminal: an open with no command, or
-// one that asks for a terminal, is refused as an HTTP error before the upgrade,
-// and opens nothing.
-func TestPoolConsoleRefusesNoCommandAndATerminal(t *testing.T) {
+// A console with no command, or one that asks for a terminal, opens the
+// agent's terminal helper at the size the query gives, and the route relays
+// its frames and the client's unread: the bytes the client wrote reach the
+// helper as they were, and the helper's reach the client.
+func TestPoolConsoleTerminalRelaysFramesUnread(t *testing.T) {
+	for name, tc := range map[string]struct {
+		query   string
+		command []string
+	}{
+		"shell":   {query: "?rows=40&cols=120"},
+		"command": {query: "?command=top&tty=true&rows=40&cols=120", command: []string{"top"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			stubs := newRouterTestServices()
+			console := newStubPoolConsole()
+			stubs.console = console
+			server := newPoolConsoleTestServer(t, stubs)
+
+			conn := dialPoolConsole(ctx, t, server, "pool-1", tc.query)
+			netConn := websocket.NetConn(ctx, conn, websocket.MessageBinary)
+
+			resize, err := frame.EncodeResize(100, 30)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var sent bytes.Buffer
+			_ = frame.Write(&sent, frame.Input, []byte("ls\r"))
+			_ = frame.Write(&sent, frame.Resize, resize)
+			_ = frame.Write(&sent, frame.Signal, []byte("INT"))
+			if _, err := netConn.Write(sent.Bytes()); err != nil {
+				t.Fatalf("write frames: %v", err)
+			}
+			deadline := time.Now().Add(5 * time.Second)
+			for console.snapshot() != sent.String() {
+				if time.Now().After(deadline) {
+					t.Fatalf("helper stdin = %q, want the client's frames %q", console.snapshot(), sent.String())
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			// The Signal frame went to the helper, not to the stream.
+			console.mu.Lock()
+			signals := console.signals
+			console.mu.Unlock()
+			if len(signals) != 0 {
+				t.Fatalf("signals delivered by the route: %v", signals)
+			}
+
+			var out bytes.Buffer
+			_ = frame.Write(&out, frame.Stdout, []byte("prompt# "))
+			exitCode := int64(0)
+			exit, _ := frame.EncodeExit("exited", &exitCode, "")
+			_ = frame.Write(&out, frame.Exit, exit)
+			console.output <- out.Bytes()
+			console.endOutput()
+
+			for _, want := range []byte{frame.Stdout, frame.Exit} {
+				got, err := frame.Read(netConn)
+				if err != nil {
+					t.Fatalf("read frame %d: %v", want, err)
+				}
+				if got.Type != want {
+					t.Fatalf("frame = %d %q, want %d", got.Type, got.Payload, want)
+				}
+			}
+			if _, err := frame.Read(netConn); err == nil {
+				t.Fatal("a frame followed the helper's exit")
+			}
+
+			want := sandbox.ConsoleOptions{Command: tc.command, Terminal: true, Rows: 40, Cols: 120}
+			if !reflect.DeepEqual(console.openOpts, want) {
+				t.Fatalf("opened with %+v, want %+v", console.openOpts, want)
+			}
+		})
+	}
+}
+
+// A terminal's size is checked before the upgrade, and a bad one opens
+// nothing.
+func TestPoolConsoleRefusesABadTerminalSize(t *testing.T) {
 	for name, query := range map[string]string{
-		"no command": "",
-		"terminal":   "?command=top&tty=true",
+		"rows not a number": "?rows=tall&cols=80",
+		"cols zero":         "?rows=24&cols=0",
+		"too large":         "?command=top&tty=true&rows=70000&cols=80",
 	} {
 		t.Run(name, func(t *testing.T) {
 			stubs := newRouterTestServices()
@@ -243,6 +322,66 @@ func TestPoolConsoleRefusesNoCommandAndATerminal(t *testing.T) {
 				t.Fatal("refused request opened a console")
 			}
 		})
+	}
+}
+
+// A helper that wrote nothing never ran: the route says why, from how its
+// exec ended, and names what still works.
+func TestPoolConsoleTerminalSaysWhyTheHelperNeverRan(t *testing.T) {
+	for name, tc := range map[string]struct {
+		code   int
+		stderr string
+		want   string
+	}{
+		"no agent":       {code: 127, want: sandbox.ErrPoolConsoleNoAgent.Error()},
+		"agent too old":  {code: 2, stderr: "flag provided but not defined: -console-pty\nUsage of discobox-sandbox-agent:\n", want: sandbox.ErrPoolConsoleAgentTooOld.Error()},
+		"something else": {code: 1, stderr: "\nbash: cannot set terminal process group\nmore\n", want: "exit status 1): bash: cannot set terminal process group"},
+		"nothing at all": {code: 9, want: "exit status 9)"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			stubs := newRouterTestServices()
+			console := newStubPoolConsole()
+			console.exitCode = tc.code
+			console.stderr = strings.NewReader(tc.stderr)
+			stubs.console = console
+			server := newPoolConsoleTestServer(t, stubs)
+
+			conn := dialPoolConsole(ctx, t, server, "pool-1", "")
+			netConn := websocket.NetConn(ctx, conn, websocket.MessageBinary)
+			console.endOutput()
+
+			got, err := frame.Read(netConn)
+			if err != nil {
+				t.Fatalf("read frame: %v", err)
+			}
+			if got.Type != frame.Error || !strings.Contains(string(got.Payload), tc.want) {
+				t.Fatalf("frame = %d %q, want an error with %q", got.Type, got.Payload, tc.want)
+			}
+		})
+	}
+}
+
+// A client that leaves a terminal closes it, which ends the helper.
+func TestPoolConsoleTerminalClosesWhenTheClientLeaves(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	stubs := newRouterTestServices()
+	console := newStubPoolConsole()
+	stubs.console = console
+	server := newPoolConsoleTestServer(t, stubs)
+
+	conn := dialPoolConsole(ctx, t, server, "pool-1", "")
+	if err := conn.Close(websocket.StatusNormalClosure, "bye"); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !console.isClosed() {
+		if time.Now().After(deadline) {
+			t.Fatal("the console stayed open after its client left")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
@@ -567,5 +706,64 @@ func TestPoolConsoleClosesWhenItsRequestEndsPastAFullInputQueue(t *testing.T) {
 	}
 	if !console.isClosed() || !console.writeReleased() {
 		t.Fatalf("closed=%v writeReleased=%v, want the console closed", console.isClosed(), console.writeReleased())
+	}
+}
+
+// A terminal's client is read apart from the writes to the helper: one held
+// behind a helper that stopped reading its stdin neither hides the client
+// leaving, which closes the console, nor outlives the console's close.
+func TestPoolConsoleTerminalClosesPastAHeldWrite(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	stubs := newRouterTestServices()
+	console := newStubPoolConsole()
+	console.writeHeld = make(chan struct{})
+	stubs.console = console
+	server := newPoolConsoleTestServer(t, stubs)
+	conn := dialPoolConsole(ctx, t, server, "pool-1", "")
+	netConn := websocket.NetConn(ctx, conn, websocket.MessageBinary)
+	if err := frame.Write(netConn, frame.Input, []byte("unread")); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.CloseNow()
+	for !console.isClosed() || !console.writeReleased() {
+		select {
+		case <-ctx.Done():
+			t.Fatal("the console was not closed after the client left, past a held write")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+// A helper whose output ends while a write to it is held ends the session:
+// the route closes the console rather than waiting on the write, which only
+// that close releases.
+func TestPoolConsoleTerminalEndsWithTheHelperPastAHeldWrite(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	stubs := newRouterTestServices()
+	console := newStubPoolConsole()
+	console.writeHeld = make(chan struct{})
+	stubs.console = console
+	server := newPoolConsoleTestServer(t, stubs)
+	conn := dialPoolConsole(ctx, t, server, "pool-1", "")
+	netConn := websocket.NetConn(ctx, conn, websocket.MessageBinary)
+	if err := frame.Write(netConn, frame.Input, []byte("unread")); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	code := int64(0)
+	exit, _ := frame.EncodeExit("exited", &code, "")
+	_ = frame.Write(&out, frame.Exit, exit)
+	console.output <- out.Bytes()
+	console.endOutput()
+	if got, err := frame.Read(netConn); err != nil || got.Type != frame.Exit {
+		t.Fatalf("frame = %+v, %v; want the helper's exit", got, err)
+	}
+	if _, err := frame.Read(netConn); err == nil {
+		t.Fatal("the session stayed open after the helper's output ended")
+	}
+	if !console.writeReleased() {
+		t.Fatal("the held write was not released")
 	}
 }

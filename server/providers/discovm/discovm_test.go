@@ -138,7 +138,7 @@ func TestFakePoolMachineLifecycle(t *testing.T) {
 	}
 
 	if _, err := provider.OpenConsole(ctx, instance, pool, sandbox.ConsoleOptions{}); err == nil {
-		t.Fatal("OpenConsole() with no command opened one; the console has no interactive shell")
+		t.Fatal("OpenConsole() with no command and no terminal opened one")
 	}
 	console, err := provider.OpenConsole(ctx, instance, pool, sandbox.ConsoleOptions{Command: []string{"sh", "-c", "echo console-$((40+2)); exit 3"}})
 	if err != nil {
@@ -201,6 +201,53 @@ func TestPoolConsoleCommand(t *testing.T) {
 	}
 	if code, err := console.Wait(ctx); err != nil || code != 37 {
 		t.Fatalf("Wait=%d %v", code, err)
+	}
+}
+
+// A terminal runs the agent's console helper in the machine, at the size
+// asked, with the command after it; a machine with no agent ends the exec
+// with 127 and writes nothing, which the console route reads as no agent.
+func TestPoolConsoleTerminalRunsTheAgentsHelper(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	r, _ := newFakePool(t, "fake")
+	pool := &model.Pool{ID: "pool-terminal", ProjectID: "project-1"}
+	t.Cleanup(func() { _ = r.RemovePool(context.Background(), nil, nil, pool) })
+	if err := r.EnsurePool(ctx, nil, nil, pool, newTestMaker(), nil); err != nil {
+		t.Fatal(err)
+	}
+	host := r.host.(*poolMachine)
+
+	// The fake guest runs on this machine, so a stand-in agent here is the
+	// machine's: it prints the arguments it was run with.
+	agent := filepath.Join(t.TempDir(), "discobox-sandbox-agent")
+	if err := os.WriteFile(agent, []byte("#!/bin/sh\nprintf '%s|' \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	host.agent = agent
+	console, err := r.OpenConsole(ctx, nil, pool, sandbox.ConsoleOptions{Terminal: true, Rows: 40, Cols: 120, Command: []string{"top", "-b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer console.Close()
+	if out := readToEnd(t, console); out != "--console-pty|--rows|40|--cols|120|--|top|-b|" {
+		t.Fatalf("the helper ran with %q", out)
+	}
+	if code, err := console.Wait(ctx); err != nil || code != 0 {
+		t.Fatalf("Wait=%d %v", code, err)
+	}
+
+	host.agent = filepath.Join(t.TempDir(), "missing")
+	console, err = r.OpenConsole(ctx, nil, pool, sandbox.ConsoleOptions{Terminal: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer console.Close()
+	if out := readToEnd(t, console); out != "" {
+		t.Fatalf("a machine with no agent wrote %q", out)
+	}
+	if code, err := console.Wait(ctx); err != nil || code != 127 {
+		t.Fatalf("Wait=%d %v, want 127 for no agent", code, err)
 	}
 }
 

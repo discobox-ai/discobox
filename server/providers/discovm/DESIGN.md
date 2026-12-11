@@ -358,8 +358,11 @@ Console argv runs through the same login shell (`-c 'exec "$@"'` with
 positional arguments), preserving the machine's login environment without
 interpreting command arguments as shell source. Its stream separates stderr,
 forwards stdin EOF and reports the process status. disco-vm's exec has no
-terminal, so neither does the console (ADR 26-12-04-307): a console with no
-command is refused. Nor does it deliver signals: `Stream.Signal` ends the
+terminal, so a terminal console runs the agent's console helper instead (ADR
+26-12-11-469 §3), at `agentlayer.AgentPath`, under `/bin/sh` rather than the
+login shell (whatever a profile prints would land among its frames), behind a
+guard that exits 127 when provisioning never placed the agent. A console with
+neither a command nor a terminal is refused. Exec does not deliver signals: `Stream.Signal` ends the
 command on INT, TERM, HUP or QUIT by closing it, reporting the status a shell
 gives a process killed by that signal (128+n) once the driver's `Close` says
 the kill worked (an error from it ends the session saying the command may

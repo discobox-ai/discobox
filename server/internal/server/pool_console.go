@@ -1,17 +1,23 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/coder/websocket"
 	"github.com/go-chi/chi/v5"
 
+	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
+	"github.com/discobox-ai/discobox/pkg/execstream/inputqueue"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
 	services "github.com/discobox-ai/discobox/server/internal/services"
 )
@@ -22,9 +28,11 @@ import (
 // agent: the console is opened against the pool host's own runtime through the
 // provider driver, so it still answers on a host whose agent never registered —
 // which is the situation an operator opens a console for. The control plane
-// therefore terminates the websocket itself and pumps execstream frames between
-// the client and the console's one command, which runs over pipes: there is no
-// terminal (ADR 26-12-04-307).
+// therefore terminates the websocket itself. A one-off command runs over
+// pipes (ADR 26-12-04-307), and the route pumps execstream frames between the
+// client and it. A terminal (no command, or tty=true) is the agent's console
+// helper on the pool's host, which speaks those frames itself, so the route
+// relays them unread (ADR 26-12-11-469).
 func registerPoolConsoleRoutes(router chi.Router, service services.PoolService) {
 	router.Method(http.MethodGet, "/projects/{projectId}/pools/{poolId}/console", poolConsoleHandler(service))
 }
@@ -37,17 +45,20 @@ func poolConsoleHandler(service services.PoolService) http.Handler {
 		}
 		query := r.URL.Query()
 		opts := sandbox.ConsoleOptions{Command: query["command"]}
-		// Refused before the upgrade, so the client reads why as an HTTP error.
-		if len(opts.Command) == 0 {
-			writeSandboxAgentProxyError(w, http.StatusBadRequest, "the pool console runs a command and has no interactive shell: give it a command to run")
-			return
-		}
-		// A client that asks for a terminal would draw the command's piped
-		// output as if it came from one; a CLI from before the console lost
-		// its terminal asks for one whenever its stdin is a terminal.
-		if query.Get("tty") == "true" {
-			writeSandboxAgentProxyError(w, http.StatusBadRequest, "the pool console has no terminal: run the command without one (an older discobox CLI asks for one when stdin is a terminal; update it)")
-			return
+		// A console with no command is a shell on a terminal; with one, it
+		// is on a terminal only when asked. This is the query a CLI from
+		// before the console lost its terminal sends, too.
+		opts.Terminal = len(opts.Command) == 0 || query.Get("tty") == "true"
+		if opts.Terminal {
+			// Refused before the upgrade, so the client reads why as an
+			// HTTP error.
+			rows, rowsErr := consoleDimension(query.Get("rows"))
+			cols, colsErr := consoleDimension(query.Get("cols"))
+			if rowsErr != nil || colsErr != nil {
+				writeSandboxAgentProxyError(w, http.StatusBadRequest, "the console's rows and cols are terminal dimensions: whole numbers from 1 to 65535")
+				return
+			}
+			opts.Rows, opts.Cols = rows, cols
 		}
 		// Accept validates both the handshake and Origin before anything can
 		// execute on the pool host. Provider failures travel in the framed stream.
@@ -65,8 +76,169 @@ func poolConsoleHandler(service services.PoolService) http.Handler {
 		}
 		defer console.Close()
 
+		if opts.Terminal {
+			relayPoolConsoleTerminal(r.Context(), console, conn)
+			return
+		}
 		pumpPoolConsole(r.Context(), console, conn)
 	})
+}
+
+// consoleDimension reads a terminal dimension from the query, where it is
+// optional: empty is zero, the pty's default.
+func consoleDimension(value string) (int, error) {
+	if value == "" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 1 || n > 0xffff {
+		return 0, errors.New("not a terminal dimension")
+	}
+	return n, nil
+}
+
+// consoleHelperDiagnostics is how much of the console helper's stderr is kept
+// to say why it never started.
+const consoleHelperDiagnostics = 4 * 1024
+
+// consoleTerminalInputLimit is how many bytes of the client's frames wait for
+// the helper's exec to take them. The helper reads its stdin whatever the
+// program on its terminal does (it holds typed input in a queue of its own),
+// so this fills only when the exec's transport stops taking writes. Past it
+// the console is closed rather than the client left unread.
+const consoleTerminalInputLimit = 8 << 20
+
+// consoleTerminalReadSize is the most one read of the client takes.
+const consoleTerminalReadSize = 32 * 1024
+
+// relayPoolConsoleTerminal relays the console helper's frames and the
+// client's, both ways, without reading them (ADR 26-12-11-469 §2): the helper
+// owns the terminal, and says itself how the program on it ended.
+//
+// The client is read on its own goroutine, never behind a write to the
+// helper, so its leaving is seen whatever the helper is doing: it closes the
+// console, which ends the helper and hangs the program up. So does the
+// request's context ending, the helper's output ending, and the input queue
+// overflowing; closing the console is also what releases a write held on it.
+//
+// A helper that started writes at least its Exit frame. One that wrote
+// nothing before its output ended never ran, and the route says why, from its
+// status and stderr (consoleHelperError).
+func relayPoolConsoleTerminal(ctx context.Context, console sandbox.Stream, conn net.Conn) {
+	stopOnEnd := context.AfterFunc(ctx, func() { _ = console.Close() })
+	defer stopOnEnd()
+
+	diagnostics := &boundedBuffer{limit: consoleHelperDiagnostics}
+	stderrDone := make(chan struct{})
+	if stderr := console.Stderr(); stderr != nil {
+		go func() {
+			defer close(stderrDone)
+			_, _ = io.Copy(diagnostics, stderr)
+		}()
+	} else {
+		close(stderrDone)
+	}
+
+	input := inputqueue.New(consoleTerminalInputLimit)
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		failed := false
+		for {
+			chunk, ok := input.Next()
+			if !ok {
+				return
+			}
+			if !failed {
+				if _, err := console.Write(chunk); err != nil {
+					failed = true
+				}
+			}
+		}
+	}()
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		defer input.Close()
+		buf := make([]byte, consoleTerminalReadSize)
+		for {
+			n, err := conn.Read(buf)
+			if n > 0 && !input.Push(bytes.Clone(buf[:n])) {
+				// Input can't be dropped from a framed stream, and waiting
+				// would stop reading the client.
+				_ = console.Close()
+				return
+			}
+			if err != nil {
+				_ = console.Close()
+				return
+			}
+		}
+	}()
+
+	// Once the helper has written anything, a frame of the route's own could
+	// land inside one of its: a stream cut short is left for the client to
+	// read as one that ended with no exit status.
+	relayed, err := io.Copy(conn, console)
+	switch {
+	case relayed > 0:
+	case err != nil && !errors.Is(err, io.EOF):
+		_ = frame.Write(conn, frame.Error, []byte("read pool console output: "+err.Error()))
+	default:
+		// Waited before the close below: closing a Docker console removes
+		// the container whose status this reads.
+		code, waitErr := console.Wait(ctx)
+		<-stderrDone
+		_ = frame.Write(conn, frame.Error, []byte(consoleHelperError(code, waitErr, diagnostics.String()).Error()))
+	}
+	_ = console.Close()
+	_ = conn.Close()
+	<-readerDone
+	<-writerDone
+}
+
+// consoleHelperError says why the console helper never started, from how its
+// exec ended: the guard the backend runs it behind exits
+// agentlayer.ConsolePTYNoAgentExit for a host with no agent, and an agent from before the helper refuses it with
+// agentlayer.ConsolePTYUnknownExit.
+func consoleHelperError(code int, waitErr error, stderr string) error {
+	if waitErr != nil {
+		return fmt.Errorf("open the pool console's terminal: %w", waitErr)
+	}
+	switch code {
+	case agentlayer.ConsolePTYNoAgentExit:
+		return sandbox.ErrPoolConsoleNoAgent
+	case agentlayer.ConsolePTYUnknownExit:
+		return sandbox.ErrPoolConsoleAgentTooOld
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(stderr), "\n")
+	if line == "" {
+		return fmt.Errorf("the pool console's terminal ended before it started (exit status %d)", code)
+	}
+	return fmt.Errorf("the pool console's terminal ended before it started (exit status %d): %s", code, line)
+}
+
+// boundedBuffer keeps the first limit bytes written to it and drops the rest,
+// so a reader copying into it is never held up.
+type boundedBuffer struct {
+	mu    sync.Mutex
+	limit int
+	buf   []byte
+}
+
+func (b *boundedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if room := b.limit - len(b.buf); room > 0 {
+		b.buf = append(b.buf, p[:min(room, len(p))]...)
+	}
+	return len(p), nil
+}
+
+func (b *boundedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(b.buf)
 }
 
 // consoleInputQueue is how many stdin frames wait for the command while an

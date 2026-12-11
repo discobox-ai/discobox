@@ -184,10 +184,12 @@ Current proxy routes:
 
 `/projects/{projectId}/pools/{poolId}/console` is hand-wired next to the
 proxies above but is not one of them: nothing is forwarded to a pool agent. The
-control plane terminates the websocket itself and pumps `pkg/execstream/frame`
-between the client and one command the provider runs on the pool host
-(`server/providers/DESIGN.md#pool-host-console`), so the console answers on a
-host whose pool agent never came up — the case an operator opens one for.
+control plane terminates the websocket itself and carries `pkg/execstream/frame`
+between the client and what the provider runs on the pool host
+(`server/providers/DESIGN.md#pool-host-console`): one command, whose frames it
+pumps, or the agent's terminal helper, whose frames it relays unread. A command
+answers on a host whose pool agent never came up — the case an operator opens
+one for — and a terminal on any host where provisioning placed the agent.
 
 That is also why it takes no pool-agent token scope: there is no pool-agent
 request to scope. Authorization is `ProjectAuthorizer` alone, which today makes
@@ -198,10 +200,24 @@ It is an administrative capability waiting on an administrative role
 The route accepts and validates the WebSocket handshake and Origin before
 opening any provider process. Provider failures are reported as error frames.
 
-The console runs the argv its repeated `command` query parameters give, over
-pipes: it has no terminal and no interactive shell (ADR 26-12-04-307). An open
-with no command, or with `tty=true` (what a CLI from before asks for when its
-stdin is a terminal), is a 400 before the upgrade. The provider returns
+A console with no `command`, or with `tty=true`, is a terminal (ADR
+26-12-11-469): the provider runs the agent's console helper on the pool's host
+(`agentlayer.ConsolePTYCommand`, `sandbox-agent/consolepty`), which makes the
+pty and speaks `pkg/execstream/frame` itself, and the route copies bytes both
+ways without reading them. `rows` and `cols` are checked before the upgrade.
+The client is read apart from the writes to the helper, so its leaving closes
+the console whatever the helper is doing; so do the request's context and the
+helper's output ending. The helper holds typed input in a queue of its own
+(`pkg/execstream/inputqueue`), so it always reads its stdin, and never drops
+any: past 8 MiB its program left unread it ends the console, saying why. Client
+input waiting on the exec's transport is bounded the same way, and past it the
+console is closed. A helper that wrote nothing before its output ended never ran: the route sends
+an error frame from its exec's status (127: no agent placed; 2: an agent from
+before the helper) or the first line of its stderr. One-off commands do not
+need the agent, and are what still works on a host without it.
+
+Otherwise the console runs the argv its repeated `command` query parameters
+give, over pipes (ADR 26-12-04-307). The provider returns
 `sandbox.Stream`; the handler drains stdout and stderr concurrently into
 serialized frames, forwards stdin EOF and signals (with no terminal, a
 client's Ctrl-C arrives as a Signal frame), and waits for the command's actual

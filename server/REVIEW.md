@@ -62,6 +62,27 @@
   request's context ending (`ctx.Done`, closing the console): a revoked peer's
   streams are canceled through the context, and a quiet command with nothing
   reading its frames would otherwise keep running as root.
+- A pool console terminal (`relayPoolConsoleTerminal`) reads its client apart
+  from its writes to the helper, never waiting on one, and closes the console
+  on the client leaving, the request's context ending, the helper's output
+  ending and its input bound being passed (closing is also what releases a
+  write held on it). Its first cut read the client only on the goroutine
+  writing to the helper, so a helper not reading its stdin hid the client
+  leaving and left a root shell running: the third time a console's stdin
+  path held up its reads, after the pipe pump's stdin write and its full input
+  queue (whose wait, above, is deliberate and bounded by the context and the
+  command's end instead). The helper, for its part, queues typed input apart
+  from reading frames, so the bound is reached only by a transport that stopped
+  taking writes, never by a program that paused. Neither end ever drops typed
+  input to keep reading: a paste into a root shell that silently loses its
+  middle runs a different script. Past a bound the console ends, and says why
+  where it can (the helper, which owns the frames).
+- A pool console terminal's frames belong to the agent's helper and the
+  client: the route relays them unread, and must never write a frame of its
+  own once the helper has written anything, which would land inside the
+  helper's stream. Its one frame is the error for a helper that never ran.
+  Nothing may run the helper under a shell that prints (a login shell's
+  profile): those bytes would precede the first frame.
 - Pool console output errors must fail commands and close both output readers;
   treating a broken driver attach as EOF can hang waiting for a process whose
   output was truncated, or report its later successful status.
