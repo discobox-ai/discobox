@@ -387,6 +387,46 @@ func TestNotRunnable(t *testing.T) {
 	if started.Status != execs.StatusFailed || started.ExitCode == nil || *started.ExitCode != 127 || started.StartedAt != nil {
 		t.Fatalf("got %s, code %v, started %v, %q", started.Status, started.ExitCode, started.StartedAt, started.Error)
 	}
+	// What it printed stays readable while its block lingers, as a shim's
+	// screen is: `capture` on it says why it ended.
+	screen, err := b.manager.Screen(t.Context(), created.ID, 0)
+	if err != nil || !screen.Exited || !slices.ContainsFunc(screen.Lines, func(line string) bool {
+		return strings.Contains(line, "/nonexistent/program: ")
+	}) {
+		t.Fatalf("ended screen: %+v, %v", screen, err)
+	}
+}
+
+// A wait in flight when the program exits ends on its exit, never on quiet
+// or its timeout, as on the shim; and the screen it left stays readable.
+func TestAWaitEndsOnTheExit(t *testing.T) {
+	b := newBox(t)
+	run := b.start(t)
+	b.awaitScreen(t, run.ID, "rexlive$")
+	waited := make(chan execs.ShimWaitResult, 1)
+	go func() {
+		result, err := b.manager.AwaitTerminal(t.Context(), run.ID, execs.ShimWait{QuietSeconds: 30, TimeoutSeconds: 20})
+		if err != nil {
+			t.Error(err)
+		}
+		waited <- result
+	}()
+	// The program outlasts the wait's start by a second.
+	lastInput := time.Now()
+	b.send(t, run.ID, shimruntime.InputPart{Text: "sleep 1; echo leaving; exit 3"}, shimruntime.InputPart{Key: "Enter"})
+	if result := <-waited; result.Reason != "exit" {
+		t.Fatalf("wait: %+v", result)
+	}
+	ended := b.awaitEnd(t, run.ID)
+	if ended.ExitCode == nil || *ended.ExitCode != 3 {
+		t.Fatalf("ended: %+v", ended)
+	}
+	screen, err := b.manager.Screen(t.Context(), run.ID, 0)
+	// With its last input's time, which the wait route counts a wait from
+	// the last input from: a hook from an earlier turn is not after it.
+	if err != nil || !screen.Exited || !slices.Contains(screen.Lines, "leaving") || screen.SentAt == nil || screen.SentAt.Before(lastInput) {
+		t.Fatalf("ended screen: %q exited=%v sent=%v, %v", screen.Lines, screen.Exited, screen.SentAt, err)
+	}
 }
 
 // A rex-server that goes away ends its runs as lost, never as their programs

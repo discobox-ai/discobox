@@ -120,6 +120,11 @@ type rexLauncher struct {
 	outputAt    time.Time
 	programDone bool
 	watchers    map[chan struct{}]struct{}
+	// watching counts the watches serving, and finishing is set once the
+	// launcher waits on them (finishWatches): a watch accepted after that
+	// is served, not waited on.
+	watching  sync.WaitGroup
+	finishing bool
 	// outputDone closes once the data connection has ended.
 	outputDone chan struct{}
 }
@@ -245,7 +250,7 @@ func (l *rexLauncher) run(openStore func(context.Context, string) (RexLauncherSt
 		record.Error = exit.Err.Error()
 	}
 	l.recordExit(record)
-	l.notify()
+	l.finishWatches()
 	return launcherExit{code: code, signal: exit.Signal}
 }
 
@@ -293,7 +298,7 @@ func (l *rexLauncher) notRunnable(code int64, message string) launcherExit {
 	l.closeLogger()
 	now := time.Now().UTC()
 	l.recordExit(Exec{Status: StatusFailed, Error: message, ExitCode: &code, ExitedAt: &now})
-	l.notify()
+	l.finishWatches()
 	return launcherExit{code: code}
 }
 
@@ -391,13 +396,49 @@ func (l *rexLauncher) notify() {
 // output last came, not each write.
 const watchSpacing = 25 * time.Millisecond
 
+// watchFinishWait bounds how long the launcher, its run's end recorded,
+// waits for its watches to send the line that says so. The launcher's exit
+// takes the watch socket with it, and a watch that heard only that would
+// read the end a retry later, or never if the agent retires the run first.
+const watchFinishWait = time.Second
+
+// finishWatches wakes every watch to send its last line, the program's exit,
+// and waits for them to send it, bounded by watchFinishWait.
+func (l *rexLauncher) finishWatches() {
+	l.mu.Lock()
+	l.finishing = true
+	l.mu.Unlock()
+	l.notify()
+	sent := make(chan struct{})
+	go func() {
+		l.watching.Wait()
+		close(sent)
+	}()
+	select {
+	case <-sent:
+	case <-time.After(watchFinishWait):
+		slog.Warn("a watch did not take the run's end in time", "execID", l.spec.ExecID)
+	}
+}
+
 func (l *rexLauncher) serveWatch(listener net.Listener) {
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
 			return
 		}
-		go l.watch(conn)
+		l.mu.Lock()
+		waited := !l.finishing
+		if waited {
+			l.watching.Add(1)
+		}
+		l.mu.Unlock()
+		go func() {
+			if waited {
+				defer l.watching.Done()
+			}
+			l.watch(conn)
+		}()
 	}
 }
 
@@ -433,7 +474,14 @@ func (l *rexLauncher) watch(conn net.Conn) {
 			return
 		}
 		<-wake
-		time.Sleep(watchSpacing)
+		l.mu.Lock()
+		finishing := l.finishing
+		l.mu.Unlock()
+		if !finishing {
+			// Output is coalesced; the end is sent at once, while the
+			// launcher waits for it (finishWatches).
+			time.Sleep(watchSpacing)
+		}
 	}
 }
 

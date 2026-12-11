@@ -74,7 +74,7 @@ func (r *Runtime) track(unit, block, socket string, pid int) (*Run, error) {
 		r.mu.Unlock()
 		return run, nil
 	}
-	if r.retired[unit] {
+	if _, ok := r.retired[unit]; ok {
 		r.mu.Unlock()
 		return nil, ErrEnded
 	}
@@ -218,7 +218,12 @@ func (run *Run) markExited() {
 	})
 }
 
+// close forgets a run that has ended or is being deleted: CloseBlock is its
+// only caller. Its program is over either way, so a wait holding the run
+// ends on its exit, as one on a shim does when the shim goes, even when the
+// launcher's last watch line never came.
 func (run *Run) close() {
+	run.markExited()
 	run.closeOnce.Do(func() {
 		close(run.closed)
 		run.mu.Lock()
@@ -472,6 +477,56 @@ func (r *Runtime) Screen(ctx context.Context, ref RunRef, scrollback int) (shimr
 	}
 	run.mu.Unlock()
 	text.Exited = run.Exited()
+	return text, nil
+}
+
+// EndedScreen reads the screen of an ended run's block while it lingers
+// (Runtime.CloseBlock): what its program printed as it ended, with the
+// title, output and input times the agent held of it, as a shim serves its
+// screen until its linger is over. A run not yet retired is read from its
+// live state. One the agent holds nothing of (an agent restart since it
+// was retired) is ErrEnded: without its input time, a wait counting from
+// the last input would count from the run's start. A block already closed
+// is rex's not-found error (IsNotFound).
+func (r *Runtime) EndedScreen(ctx context.Context, ref RunRef, scrollback int) (shimruntime.ScreenText, error) {
+	if ref.Block == "" {
+		return shimruntime.ScreenText{}, errors.New("the run has no rex block")
+	}
+	r.mu.Lock()
+	kept, retired := r.retired[ref.Unit]
+	run := r.runs[ref.Unit]
+	r.mu.Unlock()
+	switch {
+	case run != nil:
+		run.mu.Lock()
+		kept = retiredRun{known: true, title: run.title, outputAt: run.outputAt, sentAt: run.sentAt}
+		run.mu.Unlock()
+	case !retired || !kept.known:
+		return shimruntime.ScreenText{}, ErrEnded
+	}
+	current, err := r.connected()
+	if err != nil {
+		return shimruntime.ScreenText{}, err
+	}
+	screen, err := current.ctl.screen(ctx, current.id, ref.Block, scrollback)
+	if err != nil {
+		return shimruntime.ScreenText{}, err
+	}
+	text := shimruntime.ScreenText{
+		Rows: screen.Rows, Cols: screen.Cols,
+		CursorRow: screen.CursorRow, CursorCol: screen.CursorCol, CursorVisible: screen.CursorVisible,
+		Title: kept.title, AltScreen: screen.AltScreen,
+		Lines: screen.Lines, Scrollback: screen.Scrollback,
+		Exited: true,
+	}
+	if !kept.outputAt.IsZero() {
+		at := kept.outputAt.UTC()
+		text.OutputAt = &at
+	}
+	if !kept.sentAt.IsZero() {
+		at := kept.sentAt
+		text.SentAt = &at
+	}
 	return text, nil
 }
 

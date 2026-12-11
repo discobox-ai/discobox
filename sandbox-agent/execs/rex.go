@@ -44,6 +44,10 @@ type RexRuntime interface {
 	Ready(context.Context) bool
 	Launch(context.Context, rexexec.LaunchRequest) (rexexec.Launched, error)
 	Screen(context.Context, rexexec.RunRef, int) (shimruntime.ScreenText, error)
+	// EndedScreen reads an ended run's block while it lingers, with Exited
+	// set: rexexec.ErrEnded when the agent holds nothing of the run, and
+	// rexexec.IsNotFound when the block is already closed.
+	EndedScreen(context.Context, rexexec.RunRef, int) (shimruntime.ScreenText, error)
 	// Input sends input parts and returns the bytes the program was sent.
 	Input(context.Context, rexexec.RunRef, []shimruntime.InputPart) ([]byte, error)
 	// Type writes text as it is, as a startup command is typed.
@@ -367,8 +371,8 @@ func (m *Manager) recordInput(ctx context.Context, id string, data []byte) {
 
 // rexTerminal is the run behind a terminal call to an exec on rex, or why
 // there is none, as liveSocket says it for a shim whose socket is gone: an
-// ended run has no terminal left to read, type into or wait on, whether or
-// not its block lingers.
+// ended run has no terminal left to type into or wait on. Its screen alone
+// stays readable while its block lingers (rexEndedScreen).
 func (m *Manager) rexTerminal(exec Exec) (rexexec.RunRef, error) {
 	switch {
 	case exec.Status == StatusLost:
@@ -379,6 +383,24 @@ func (m *Manager) rexTerminal(exec Exec) (rexexec.RunRef, error) {
 		return rexexec.RunRef{}, ErrNotUp
 	}
 	return rexRef(exec), nil
+}
+
+// rexEndedScreen reads the last screen of an ended rex run, as a shim's
+// stays readable until its linger is over: for retireLinger after the run
+// ended, and only while its block is still open. A lost run's terminal went
+// with its rex, and is refused as a terminal call to it is.
+func (m *Manager) rexEndedScreen(ctx context.Context, exec Exec, scrollback int) (shimruntime.ScreenText, error) {
+	if exec.Status == StatusLost {
+		return shimruntime.ScreenText{}, ErrExecLost
+	}
+	if exec.BlockID == "" || exec.ExitedAt == nil || time.Since(*exec.ExitedAt) >= retireLinger {
+		return shimruntime.ScreenText{}, ErrSessionGone
+	}
+	screen, err := m.rex.EndedScreen(ctx, rexRef(exec), scrollback)
+	if rexexec.IsNotFound(err) || errors.Is(err, rexexec.ErrNotUp) || errors.Is(err, rexexec.ErrEnded) {
+		return shimruntime.ScreenText{}, ErrSessionGone
+	}
+	return screen, err
 }
 
 // rexTerminalError is a rex terminal call's error as the shim's would read:
@@ -443,6 +465,15 @@ func (m *Manager) awaitRex(ctx context.Context, exec Exec, wait ShimWait) (ShimW
 	held, outputAt, err := m.rex.Await(waitCtx, ref, await)
 	if err != nil {
 		return ShimWaitResult{}, rexTerminalError(err)
+	}
+	// A run that ended lost did not exit: rex went away under it, and a
+	// wait on a shim lost meanwhile fails rather than answer exit. Whether
+	// the launcher's last watch line or the run's retirement ended the
+	// wait, the record says which by now.
+	if held.Reason == shimruntime.WaitExit {
+		if ended, ok := m.Get(exec.ID); ok && ended.Status == StatusLost {
+			return ShimWaitResult{}, ErrExecLost
+		}
 	}
 	return ShimWaitResult{Reason: held.Reason, OutputAt: outputAt, Program: held.Program}, nil
 }

@@ -17,6 +17,9 @@ import (
 // Screen reads an exec's terminal screen as text.
 func (m *Manager) Screen(ctx context.Context, id string, scrollback int) (shimruntime.ScreenText, error) {
 	if exec, ok := m.Get(id); ok && exec.onRex() {
+		if exec.Status.Ended() {
+			return m.rexEndedScreen(ctx, exec, scrollback)
+		}
 		ref, err := m.rexTerminal(exec)
 		if err != nil {
 			return shimruntime.ScreenText{}, err
