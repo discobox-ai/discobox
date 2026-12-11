@@ -145,10 +145,11 @@ func newMachineSandboxRuntime(root layout.Root, bootstrap Bootstrap, hop poolHop
 }
 
 // sandboxPoolEdge is the edge a machine pool's sandboxes are handed, or nil.
-// Through an edge that answers only a credential (archil), each sandbox is
-// given the one the server placed for the pool's sandboxes, and the pool's
-// host's address to dial, since its fence closes DNS (ADR 26-11-16-619
-// §§2–3); and the agent probes the edge with that credential (ADR
+// Through an edge that answers only a credential (archil, daytona), each
+// sandbox is given the one the server placed for the pool's sandboxes, and
+// the pool's host's address to dial, since its fence closes DNS (ADR
+// 26-11-16-619 §§2–3) or, on daytona, may answer it from anywhere (ADR
+// 26-12-10-771): one address for every edge; and the agent probes the edge with that credential (ADR
 // 26-12-01-339 §3). An edge without one keeps its sandboxes dialing it by
 // name, with nothing to probe.
 func sandboxPoolEdge(hop poolHop, caps machine.Capabilities) *poolEdge {

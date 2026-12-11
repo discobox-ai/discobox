@@ -301,14 +301,14 @@ func RunAgent(ctx context.Context, logger *slog.Logger) error {
 		// reach around its proxy must never be scheduled (ADR 26-10-29-481
 		// §4).
 		capabilities := machines.Driver.Capabilities()
-		var fencing sandboxruntime.Fencing
-		if fencing, err = sandboxruntime.PoolFencing(bootstrap.Driver, capabilities); err != nil {
+		var fence sandboxruntime.Fence
+		if fence, err = sandboxruntime.PoolFencing(bootstrap.Driver, capabilities); err != nil {
 			return err
 		}
-		if hop, err = hop.fencedBy(bootstrap.Driver, fencing); err != nil {
+		if hop, err = hop.fencedBy(bootstrap.Driver, fence); err != nil {
 			return err
 		}
-		status = machinePoolStatus(bootstrap.Driver, capabilities, fencing, hop.form, bootstrap.HostedMaxMachines())
+		status = machinePoolStatus(bootstrap.Driver, capabilities, fence.Way, hop.form, bootstrap.HostedMaxMachines())
 		if sandboxEdge = sandboxPoolEdge(hop, capabilities); sandboxEdge != nil {
 			status.sandboxEdge = sandboxEdge
 			go sandboxEdge.watch(loops)

@@ -8,12 +8,13 @@ import (
 
 // DefaultOCIBase is the base discobox sets on every linked driver whose base
 // is an OCI image (disco-vm's Definition.Base.Format, machine.OCIImage:
-// archil; disco-vm's docker driver declares it too, but is not linked),
-// unless the provider's configuration names another (disco-vm ADR
-// 26-11-20-547 §2). It is archil's default base, discobox's own image with
-// systemd, systemd-sysv, dbus and nftables (ADR 26-11-16-619 §4): the sandbox
-// base image a release publishes (server/providers/dockerworker/sandbox-image),
-// where Archil's own default image has no systemd.
+// archil and daytona; disco-vm's docker driver declares it too, but is not
+// linked), unless the provider's configuration names another (disco-vm ADR
+// 26-11-20-547 §2). It is archil's and daytona's default base, discobox's
+// own image with systemd, systemd-sysv, dbus and nftables (ADR 26-11-16-619
+// §4): the sandbox base image a release publishes
+// (server/providers/dockerworker/sandbox-image), where Archil's and
+// Daytona's own default images have no systemd.
 //
 // A digest, for the reason the pool VM guest is one
 // (guestimage.DefaultVMImage): a tag would let whoever pushes it decide what

@@ -1,7 +1,7 @@
 # disco-vm Provider Types Design
 
 Package `discovm` registers a provider type for each disco-vm driver the build
-links, by the driver's own name (`boxd`, `archil`, `hcs` on Windows; ADR
+links, by the driver's own name (`boxd`, `archil`, `daytona`, `hcs` on Windows; ADR
 26-11-11-080 §1), all served by one `poolruntime.RuntimeProvider`
 for pools whose sandboxes are disco-vm machines ([github.com/discobox-ai/vm](https://github.com/discobox-ai/vm)),
 beside `dockerworker.Engine` rather than under it: such a pool has no
@@ -92,12 +92,16 @@ are separate follow-ups. This cutover provides no bootstrap/state migration.
 Each linked driver is a provider type of its name (`Register`, last in
 `RegisterBuiltInSandboxProviderFactories`): `Types` is `machine.Names()`
 without `fake`, which only tests link. A build links the drivers its OS has
-(`drivers.go`: archil and boxd everywhere, `drivers_windows.go`: hcs) as
-imports and nothing else. A pool on a driver that reports `Capabilities.Pause`
-freezes a sleeping or suspended box whole (ADR 26-11-21-395): boxd
-(`SuspendVm`), archil (its sandbox pause) and hcs here, and disco-vm's vz and
-docker; libkrun has no pause, so a sleep there stops the box and a suspend is
+(`drivers.go`: archil, boxd and daytona everywhere, `drivers_windows.go`:
+hcs) as imports and nothing else. A pool on a driver that reports
+`Capabilities.Pause` freezes a sleeping or suspended box whole (ADR
+26-11-21-395): boxd (`SuspendVm`), archil and daytona (their sandbox pause)
+and hcs here, and disco-vm's vz and docker; libkrun has no pause, so a sleep there stops the box and a suspend is
 refused. The pool agent's machine runtime does it (`pool-agent/DESIGN.md`).
+At this pin daytona sends a copy-in's stream through Daytona's gateway in
+one request, so a single 502 from the gateway fails the copy: a daytona
+pool's first placement can fail that way, and a retry (the reconciler's,
+or a repair) is the workaround.
 docker, libkrun and vz are built-in provider types,
 so disco-vm's drivers of those names are not linked (ADR 26-11-11-080
 Deferred); registering a taken name panics, and a test fails a build that
@@ -116,8 +120,8 @@ A provider's configuration is one object in two parts that share no key
 
 `Definition(name)` is read from `machine.DefinitionOf` when the server
 starts: each field as `driver.<key>` (`Default` shown, `Retired` hidden), its
-secret as the `secret` field `driver.<key>` (`driver.apiKey` for boxd and
-archil), sealed in the row as any secret field is. Every driver field is
+secret as the `secret` field `driver.<key>` (`driver.apiKey` for boxd,
+archil and daytona), sealed in the row as any secret field is. Every driver field is
 `Immutable` (§5); a `Privileged` one is an endpoint the key is sent to,
 `Advanced` and marked `Privileged`, which the providers service checks on
 the write that sets it and which needs the key in the same write (§§3–4).
@@ -129,7 +133,12 @@ A field disco-vm adds shows up with no change here, but for a `Privileged`
 one, which `TestPrivilegedFieldsAreTheCheckedEndpoints` holds back. A field
 disco-vm marks `Required` must be set at creation. A boxd provider stored
 without a region fails to resolve until the owner replaces it and its pools
-(ADR 26-11-15-507). An Archil provider must specify its region.
+(ADR 26-11-15-507). An Archil provider must specify its region, and so
+must a Daytona one (`driver.region`, a Daytona region such as `us-east`).
+A daytona provider takes `base` (`TakesBase`: the public OCI image a fresh
+machine runs, by default `DefaultOCIBase`, below, as on archil) and
+offers `driver.baseUrl`, another API in place of Daytona's,
+`Privileged` since the key is sent to it.
 `Definition` also reads whether the driver sizes the machine it makes
 (`machine.Definition.Sizes`): one that does gets `cpuVcpus` and
 `memoryBytes` as its `SizeFields`, so a box's size, or its pool's as their
@@ -137,7 +146,7 @@ default, reaches the engine through the pool agent, and
 `poolMachineCpuVcpus`/`poolMachineMemoryBytes`, the pool's own machine's,
 but on a local driver, whose pool is an agent process here with no machine
 to size; one that does not gets none, and a size asked of it is refused (ADR
-26-11-23-445 §§6, 8). At this pin archil, boxd and hcs do. The pool's own
+26-11-23-445 §§6, 8). At this pin archil, boxd, daytona and hcs do. The pool's own
 machine takes its own fields, and where one is unset the pool's
 `cpuVcpus`/`memoryBytes` in its place (ADR 26-11-29-024 §1); a box's own
 size never reaches it.
@@ -160,14 +169,18 @@ resolves the name itself and connects to the address it checked. A refused dial 
 `unreachable`: the reconciler would wait on it unseen.
 
 A pool on a driver reached at its URLs is carried only if the driver fences
-its sandboxes one of two ways, decided from its capabilities alone by
+its sandboxes one of two ways, decided from its capabilities by
 `sandboxruntime.PoolFencing`, the one rule the pool agent asks too (ADR
-26-11-11-963 §5, ADR 26-11-16-619 §1; the mount hosts, ADR 26-11-28-634 §1):
+26-11-11-963 §5, ADR 26-11-16-619 §1; the mount hosts, ADR 26-11-28-634 §1).
+The one exception is daytona's, taken by its name (ADR 26-12-10-771): it
+is fenced at its edge without `Bare` and with DNS open, which any other
+driver reporting the same is refused.
 
 | fencing | the driver reports | pool and sandbox machines |
 | --- | --- | --- |
 | on networks (boxd) | `Bare` strips, `Networks`, an `EgressAllow` fence | on the pool's own network |
 | at its provider's edge (archil) | `Bare` strips or always, no `Networks` needed, `EgressAllow` and `EgressCloseDNS`, `URLs.Credential` | on no network; a sandbox reaches the pool only at its URL, through the edge, and Archil's own mount hosts while its data disk is mounted |
+| at its provider's edge, DNS open (daytona alone, by name) | `BareNever`, no `Networks`, `EgressAllow`, `URLs.Credential` | on no network; a sandbox reaches the pool only at its URL, through the edge; it keeps Daytona's resolver, `DAYTONA_SANDBOX_ID` and Daytona's daemon (ADR 26-12-10-771 §1) |
 
 A driver that does both is taken on its networks. One that does neither is
 refused when the pool is created, by the type's `PoolOSValidator` (`fences`),
@@ -216,10 +229,10 @@ as ADR 26-10-09-106 §1 places it:
   §1), which is the driver's own configuration (`machine.Config.Base`,
   disco-vm ADR 26-11-03-606): the provider's `base`, in the driver's terms
   (boxd's image), or else, on a driver whose base disco-vm declares an OCI
-  image (`Definition.Base.Format`, `machine.OCIImage`: archil), discobox's
-  `DefaultOCIBase`, or else the driver's default (boxd's default image)
-  (`settings.base`, disco-vm ADR 26-11-20-547 §2). `DefaultOCIBase` is
-  archil's default base (ADR 26-11-16-619 §4, settling its Open item on where
+  image (`Definition.Base.Format`, `machine.OCIImage`: archil, daytona),
+  discobox's `DefaultOCIBase`, or else the driver's default (boxd's default
+  image) (`settings.base`, disco-vm ADR 26-11-20-547 §2). `DefaultOCIBase` is
+  archil's and daytona's default base (ADR 26-11-16-619 §4, settling its Open item on where
   it is built and pinned): the sandbox base image a release publishes
   (`discobox-sandbox-base`, with systemd, systemd-sysv, dbus and nftables,
   where Archil's default image has no systemd), pinned by tag and digest in
@@ -405,14 +418,18 @@ A service's two URLs are named by who reaches them (disco-vm ADR
 | pool | the pool's machines, as peers on its network | sandbox ↔ pool (the agent's hop, [../../../pool-agent/DESIGN.md](../../../pool-agent/DESIGN.md#the-hop)); a sandbox's machine asks for it on and for ingress off, both strictly |
 
 On a driver whose URLs answer only a credential the driver mints
-(`URLCapabilities.Credential`; archil), the pool machine's listener takes one
-too, and the server holds two (`pooledge.go`, ADR 26-11-16-619 §2):
+(`URLCapabilities.Credential`; archil, daytona), the pool machine's listener
+takes one too, and the server holds two (`pooledge.go`, ADR 26-11-16-619 §2):
 
 - **Its own**, for every call to the pool's agent at the ingress URL, the
   control-plane channel's included (`acquireAgentClient`): sent in the header
   the driver names on every request to the machine's own host, never on a
   redirect elsewhere, over HTTP/1.1 alone, by one client per credential that
-  every lease shares. It is never placed in the machine.
+  every lease shares. It is never placed in the machine. Daytona's edge drops
+  `Authorization`, so through it the same client also sends a request's
+  `Authorization` in `X-Discobox-Authorization` (`edgeCredential.carry`,
+  `pkg/edgeauth`, ADR 26-12-10-771 §2), which the pool agent's `Front`
+  restores and removes; no other driver's requests carry the copy.
 - **The sandboxes'**, one token they all share: minted for them from the
   pool URL (`ensureSandboxEdge`), placed beside the bootstrap
   (`bundle.SandboxEdgeCredentialFile`) and recorded on the pool's row without

@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/discobox-ai/discobox/pkg/edgeauth"
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/discobox/pool-agent/cpchannel"
 	"github.com/discobox-ai/discobox/pool-agent/handover"
@@ -78,6 +79,11 @@ func (f *Front) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Before anything answers, so no response of the agent's goes without
 	// it: a 503 while it starts, the channel's, and every route's.
 	w.Header().Set(workerapimodel.PoolAgentHeader, "1")
+	// A request through daytona's edge carries its Authorization in
+	// edgeauth.Header: restored and removed here, before any route, so the
+	// sandbox proxy never forwards the copy into a box (ADR 26-12-10-771
+	// §2, REVIEW.md).
+	edgeauth.Restore(r)
 	if f.channel != nil && r.URL.EscapedPath() == f.channelPath {
 		f.channel.ServeHTTP(w, r)
 		return

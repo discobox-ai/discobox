@@ -167,17 +167,21 @@ func NewMachineSandboxRuntime(cfg MachineSandboxRuntimeConfig) (*MachineSandboxR
 	var network string
 	if cfg.HoldToPool {
 		caps := cfg.Engine.Driver.Capabilities()
-		fencing, err := PoolFencing(cfg.Engine.Driver.Name(), caps)
+		fence, err := PoolFencing(cfg.Engine.Driver.Name(), caps)
 		if err != nil {
 			return nil, err
 		}
 		network = strings.TrimSpace(cfg.Network)
 		switch {
-		case fencing == FencedOnNetwork && network == "":
+		case fence.Way == FencedOnNetwork && network == "":
 			return nil, errors.New("an isolated sandbox machine needs the pool's network, or it reaches nothing")
-		case fencing == FencedAtEdge && network != "":
+		case fence.Way == FencedAtEdge && network != "":
 			return nil, fmt.Errorf("the %s driver fences a sandbox's machine at its provider's edge, on no network, and was given the network %s", cfg.Engine.Driver.Name(), network)
-		case fencing == FencedAtEdge && (cfg.Egress == nil || len(cfg.Egress.Allow) == 0 || !cfg.Egress.CloseDNS):
+		case fence.Way == FencedAtEdge && (cfg.Egress == nil || len(cfg.Egress.Allow) == 0):
+			return nil, fmt.Errorf("the %s driver fences a sandbox's machine at its provider's edge, which needs its egress fenced to the pool's host", cfg.Engine.Driver.Name())
+		// The fence's DNS is PoolFencing's to say: closed on every edge
+		// driver but daytona (ADR 26-12-10-771).
+		case fence.CloseDNS && !cfg.Egress.CloseDNS:
 			return nil, fmt.Errorf("the %s driver fences a sandbox's machine at its provider's edge, which needs its egress fenced to the pool's host with DNS closed", cfg.Engine.Driver.Name())
 		}
 		// Only a driver that gives a machine something of the account is
@@ -2021,7 +2025,7 @@ func (r *MachineSandboxRuntime) SandboxDialer(ctx context.Context, sandboxID str
 		if err != nil {
 			return nil, err
 		}
-		dial, err := urlDialer(*endpoint)
+		dial, err := urlDialer(*endpoint, CarriesAuthorization(r.engine.Driver.Name()))
 		if err != nil {
 			return nil, err
 		}
@@ -2056,13 +2060,13 @@ func (r *MachineSandboxRuntime) SandboxDialer(ctx context.Context, sandboxID str
 // A lifecycle change drops this cache entry. Lookups still in flight may
 // finish against it without publishing an endpoint for the next boot.
 type machineEndpointCache struct {
-	endpoint atomic.Pointer[machine.Endpoint]
+	endpoint atomic.Pointer[machine.Reach]
 	lookup   singleflight.Group
 }
 
 // agentEndpoint returns the pool URL of a running sandbox machine and any
 // edge credential, refreshing it in the 30 seconds before it expires.
-func (r *MachineSandboxRuntime) agentEndpoint(ctx context.Context, sandboxID string, cache *machineEndpointCache) (*machine.Endpoint, error) {
+func (r *MachineSandboxRuntime) agentEndpoint(ctx context.Context, sandboxID string, cache *machineEndpointCache) (*machine.Reach, error) {
 	if endpoint := cache.endpoint.Load(); endpoint != nil &&
 		(endpoint.Credential == nil || time.Until(endpoint.Credential.Expires) > 30*time.Second) {
 		return endpoint, nil
@@ -2101,14 +2105,14 @@ func (r *MachineSandboxRuntime) agentEndpoint(ctx context.Context, sandboxID str
 		if result.Err != nil {
 			return nil, result.Err
 		}
-		endpoint, _ := result.Val.(*machine.Endpoint)
+		endpoint, _ := result.Val.(*machine.Reach)
 		return endpoint, nil
 	}
 }
 
 // urlDialer opens a connection to a machine's pool URL. The dial negotiates
 // TLS at an HTTPS endpoint, and the transport speaks HTTP/1.1 over it.
-func urlDialer(endpoint machine.Endpoint) (*Dialer, error) {
+func urlDialer(endpoint machine.Reach, carry bool) (*Dialer, error) {
 	u, err := url.Parse(endpoint.URL)
 	if err != nil {
 		return nil, err
@@ -2152,6 +2156,7 @@ func urlDialer(endpoint machine.Endpoint) (*Dialer, error) {
 		},
 		edgeHost:   u.Host,
 		credential: endpoint.Credential,
+		carry:      carry,
 	}, nil
 }
 

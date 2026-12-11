@@ -433,7 +433,7 @@ func TestHostAgentRefusesAConsoleAndReadsTheAgentLog(t *testing.T) {
 // docker, libkrun and vz are built-in types, and never linked (ADR
 // 26-11-11-080 §1).
 func TestTypesAreTheLinkedDrivers(t *testing.T) {
-	want := []string{"archil", "boxd"}
+	want := []string{"archil", "boxd", "daytona"}
 	if runtime.GOOS == "windows" {
 		want = append(want, "hcs")
 	}

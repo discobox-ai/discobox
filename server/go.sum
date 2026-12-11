@@ -308,8 +308,8 @@ github.com/discobox-ai/iroh-go/libs/windows_arm64 v0.4.0 h1:gIxKszXdZ1v0TCwgLOGF
 github.com/discobox-ai/iroh-go/libs/windows_arm64 v0.4.0/go.mod h1:mLpdkgTL7Jvpc14B/kT5d/pxhjtngOrfczfCt7oPaLA=
 github.com/discobox-ai/ultraviolet v0.0.0-20260926043624-eff2d8acf8a4 h1:YtkB9JJlFU0mtgxCkK98Ck98u9BkD/cX9rcCzber6gk=
 github.com/discobox-ai/ultraviolet v0.0.0-20260926043624-eff2d8acf8a4/go.mod h1:f/jRa757WUmaOZrbPspXymbg/GnbF+rwe4OLsG7aXYo=
-github.com/discobox-ai/vm v0.0.0-20261204061229-cbde564d20ca h1:QzYlo1Ng8dzmtNj2fp/SclpAENaS8JMMFTnu8NyNJW4=
-github.com/discobox-ai/vm v0.0.0-20261204061229-cbde564d20ca/go.mod h1:iVUOlvYMA2MqN5ZdOp7/2yKZ0OCKs+qdgQEUBDe1CDc=
+github.com/discobox-ai/vm v0.0.0-20261209062854-05bd4c16ab05 h1:SctbT3pKKjYt2YVZ5cYNIpXxHL0YsdNS57p46IO6faQ=
+github.com/discobox-ai/vm v0.0.0-20261209062854-05bd4c16ab05/go.mod h1:iVUOlvYMA2MqN5ZdOp7/2yKZ0OCKs+qdgQEUBDe1CDc=
 github.com/discobox-ai/vz/v3 v3.7.2-0.20261118003130-15c923a99801 h1:9Dac+lyn+e6+HirG9IgNhD4lbxHKWtqIJ2qmh3tzfPM=
 github.com/discobox-ai/vz/v3 v3.7.2-0.20261118003130-15c923a99801/go.mod h1:1LsW0jqW0r0cQ+IeR4hHbjdqOtSidNCVMWhStMHGho8=
 github.com/discobox-ai/x v0.0.0-20261210235342-7854160aef9c h1:CPzpntia+ezr35fIMt/La8bmamoaFDtQWEAICHH0j7A=

@@ -22,6 +22,7 @@ import (
 
 	sandboxapi "github.com/discobox-ai/discobox/api/sandboxgen"
 	"github.com/discobox-ai/discobox/pkg/agentlayer"
+	"github.com/discobox-ai/discobox/pkg/edgeauth"
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/sandboxmeta"
 	"github.com/discobox-ai/discobox/pkg/sandboxpath"
@@ -468,6 +469,10 @@ func newRouterAndManager(cfg Config) (agentRuntime, error) {
 	}
 
 	router := chi.NewRouter()
+	// A request through daytona's edge carries its Authorization in
+	// edgeauth.Header: restored and removed before any route runs, first of
+	// the router's middleware (ADR 26-12-10-771 §2).
+	router.Use(edgeauth.Handler)
 	health := agentlayer.Health{OK: true, Layer: runningLayer(), ManagedSkills: cfg.RuntimeConfig != nil}
 	router.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, health)

@@ -1708,9 +1708,9 @@ func TestMachineRuntimeFencesASandboxAtTheEdge(t *testing.T) {
 	if _, err := NewMachineSandboxRuntime(config("pool-net", fence)); err == nil || !strings.Contains(err.Error(), "on no network") {
 		t.Fatalf("an edge runtime given a network = %v, want refused", err)
 	}
-	for _, open := range []*machine.Egress{nil, {}, {Allow: fence.Allow}} {
-		if _, err := NewMachineSandboxRuntime(config("", open)); err == nil || !strings.Contains(err.Error(), "DNS closed") {
-			t.Fatalf("an edge runtime fenced %+v = %v, want refused", open, err)
+	for open, want := range map[*machine.Egress]string{nil: "fenced to the pool's host", {}: "fenced to the pool's host", {Allow: fence.Allow}: "DNS closed"} {
+		if _, err := NewMachineSandboxRuntime(config("", open)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("an edge runtime fenced %+v = %v, want refused saying %q", open, err, want)
 		}
 	}
 	r, err := NewMachineSandboxRuntime(config("", fence))
@@ -1732,6 +1732,43 @@ func TestMachineRuntimeFencesASandboxAtTheEdge(t *testing.T) {
 	}
 	if _, _, _, err := r.ensureInstance(ctx, "sbx_dns", nil, false); err == nil || !strings.Contains(err.Error(), "not fenced") {
 		t.Fatalf("ensure a machine made with DNS open = %v, want it refused", err)
+	}
+}
+
+// daytonaEdgeDriver is an edge driver named daytona, with daytona's
+// capabilities: nothing stripped and no close-dns.
+type daytonaEdgeDriver struct{ edgeDriver }
+
+func (daytonaEdgeDriver) Name() string { return "daytona" }
+
+func (d daytonaEdgeDriver) Capabilities() machine.Capabilities {
+	caps := d.fencingDriver.Capabilities()
+	caps.Bare, caps.Networks = machine.BareNever, false
+	caps.Egress = []machine.EgressFence{machine.EgressAllow}
+	caps.URLs.Credential = true
+	return caps
+}
+
+// Daytona, by name, is the one edge driver whose runtime takes a fence that
+// leaves DNS open, since it can't close it (PoolFencing's Fence, ADR
+// 26-12-10-771); every other edge driver is held to DNS closed, as
+// TestMachineRuntimeFencesASandboxAtTheEdge checks.
+func TestMachineRuntimeLeavesDNSOpenForDaytonaAlone(t *testing.T) {
+	driver := daytonaEdgeDriver{edgeDriver{&fencingDriver{Driver: vmtest.IngressOptional(vmtest.FakeDriver(t, t.TempDir(), machineTestPool, nil, nil)), fences: map[string]*machine.Egress{}}}}
+	e, err := engine.Open(driver, machineTestPool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := func(egress *machine.Egress) MachineSandboxRuntimeConfig {
+		return MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, GitCache: gitcache.New(t.TempDir()), Engine: e, HoldToPool: true, Egress: egress, Root: layout.ContainerAt(t.TempDir())}
+	}
+	if _, err := NewMachineSandboxRuntime(config(&machine.Egress{Allow: []string{"7302-pool.proxy.daytona.app"}})); err != nil {
+		t.Fatalf("a daytona runtime fenced to the pool's host, DNS open = %v, want it taken", err)
+	}
+	for _, open := range []*machine.Egress{nil, {}} {
+		if _, err := NewMachineSandboxRuntime(config(open)); err == nil || !strings.Contains(err.Error(), "fenced to the pool's host") || strings.Contains(err.Error(), "DNS closed") {
+			t.Fatalf("a daytona runtime fenced %+v = %v, want refused", open, err)
+		}
 	}
 }
 
@@ -2991,7 +3028,7 @@ func TestCanceledCallerLeavesMachineEndpointRefreshRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	cache := &machineEndpointCache{}
-	cache.endpoint.Store(&machine.Endpoint{Credential: &machine.Credential{Expires: time.Now().Add(-time.Minute)}})
+	cache.endpoint.Store(&machine.Reach{Credential: &machine.Credential{Expires: time.Now().Add(-time.Minute)}})
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)

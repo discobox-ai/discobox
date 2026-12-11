@@ -22,7 +22,10 @@ on machine lifecycle changes or a failed dial.
 
 A credentialed endpoint uses verified TLS to the edge with HTTP/1.1. The
 transport sets the URL's authority as the HTTP Host and uses the header named by
-the driver. It leaves the sandbox-agent bearer token in Authorization.
+the driver. It leaves the sandbox-agent bearer token in Authorization, and
+on daytona, whose edge drops Authorization, also sends it in
+`X-Discobox-Authorization` (`Dialer.carry`, `pkg/edgeauth`, ADR
+26-12-10-771 §2), which the sandbox agent restores and removes.
 
 The edge forwards plain HTTP to the guest. A sandbox recorded as serving TLS
 is rejected on this route. Each request waits for the shared endpoint lookup
