@@ -6,6 +6,8 @@ import (
 
 	"github.com/moby/moby/api/types/mount"
 
+	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+
 	workerclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 )
@@ -65,7 +67,7 @@ func TestASizedMachineBoxAndItsSnapshotAreMadeAtItsSize(t *testing.T) {
 	}
 	waitForSnapshotBuilds(t, r)
 
-	plan, err := r.newSnapshotPlan(r.snapshotBase(), first)
+	plan, err := r.newSnapshotPlan(r.snapshotBase(), snapshotInputsOf(first))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,5 +140,49 @@ func TestACopyTheDriverRefusesIsMadeFreshAtTheBoxsSize(t *testing.T) {
 	inst, err := f.owner.Instance(ctx, "sbx-2")
 	if err != nil || inst.From != "" || inst.CPUs != 4 || inst.Memory != 8*gib {
 		t.Fatalf("sbx_2's machine = %+v, %v; want fresh at 4 CPUs and 8 GiB", inst, err)
+	}
+}
+
+// A sized box rebuilt by the status poll for a project layer, with no create
+// in hand, is given a root from its plan's snapshot at the size its last
+// create recorded: the poll keys the plan as that create did.
+func TestASizedMachineRebuiltForAProjectLayerIsRebuiltOnItsSizedSnapshot(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	req := sizedMachineSnapshotCreate("sbx_1", 2, 3*gib)
+	if _, err := r.CreateSandbox(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	waitForSnapshotBuilds(t, r)
+	plan, err := r.newSnapshotPlan(r.snapshotBase(), snapshotInputsOf(req))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.Size = &MachineSize{CPUs: 2, MemoryBytes: 3 * gib}
+	key := plan.Key()
+	if _, ok, _ := r.readSnapshotRecord(key); !ok {
+		t.Fatal("no sized snapshot was built")
+	}
+	inst, err := f.owner.Instance(ctx, "sbx-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeMachineFiles(t, r, inst)
+	source := "primary"
+	if err := r.writeProjectLayerRecord("sbx_1", projectLayerRecord{
+		Project: &sandboxconfig.ProjectLayer{WorkingDirectorySubpath: "app"},
+		Source:  &source,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.rebuildForProjectLayer(ctx, &Sandbox{SandboxID: "sbx_1"}); err != nil {
+		t.Fatal(err)
+	}
+	if f.driver.upgrades != 1 {
+		t.Fatalf("upgrades = %d, want one", f.driver.upgrades)
+	}
+	if record, _, _ := r.readMachineRecord("sbx_1"); record.Snapshot != key {
+		t.Errorf("the rebuilt machine's record names snapshot %q, want its sized plan's %s", record.Snapshot, key)
 	}
 }
