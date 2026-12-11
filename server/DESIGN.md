@@ -232,6 +232,16 @@ prints runs on until it ends. Two things still end the session in that state:
 the command's output ending, and the request's context ending (a revoked
 peer's streams are canceled that way), which closes the console.
 
+`get-http-audit` reads one exchange in full from the pool that recorded it; the
+pool is in the path because a record ID is only unique within it.
+
+The `after` parameter on `list-http-audit` is one cursor per pool, written
+`poolId:http_<row>` — and on `list-dns-audit`, `poolId:dns_<row>`, each trail
+refusing the other's — and the handler refuses a malformed one rather than
+ignoring it:
+a dropped cursor silently restarts a follow from its time bound and re-prints
+what it already showed.
+
 ### Pool Snapshot Builds
 
 `/projects/{projectId}/pools/{poolId}/snapshot-builds/{key}/{logs,exec}` are
@@ -251,16 +261,6 @@ which alone holds a build's box on every runtime
   becomes a 409 about the pool, not a missing build.
 - Authorization is `ProjectAuthorizer`, as the console's. Neither has a
   legacy `/api` alias.
-
-`get-http-audit` reads one exchange in full from the pool that recorded it; the
-pool is in the path because a record ID is only unique within it.
-
-The `after` parameter on `list-http-audit` is one cursor per pool, written
-`poolId:http_<row>` — and on `list-dns-audit`, `poolId:dns_<row>`, each trail
-refusing the other's — and the handler refuses a malformed one rather than
-ignoring it:
-a dropped cursor silently restarts a follow from its time bound and re-prints
-what it already showed.
 
 ### Pool Proxy Audit Recordings
 
