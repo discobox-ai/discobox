@@ -16,12 +16,16 @@ func TestDeadServerKeepsItsAddressForTheTest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := net.Listen("tcp", u.Host)
+	l, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", u.Host)
 	if err == nil {
 		l.Close()
 		t.Fatalf("deadServer() = %s, and a new listener could bind %s: the next test server can be given the dead address", down, u.Host)
 	}
-	resp, err := http.Get(down)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, down, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
 	if err == nil {
 		resp.Body.Close()
 		t.Fatalf("GET %s = %s, want a failed request", down, resp.Status)
