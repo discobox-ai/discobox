@@ -97,4 +97,7 @@
   returned write is still pending once the window ends, and try again on a
   fresh connection when it is not, failing on a write that ended in an error.
   A longer timeout is no fix: it still cannot tell a slow write from a blocked
-  one, so it only makes the slip rarer and every run slower.
+  one, so it only makes the slip rarer and every run slower. A window that
+  needs the write held for seconds cannot be had on Windows, which keeps
+  taking loopback bytes; such a test skips there rather than pass without
+  testing anything.
