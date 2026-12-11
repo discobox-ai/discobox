@@ -48,13 +48,13 @@ type SandboxCatalogService interface {
 type SandboxProviderCatalogItem = sandboxesvc.SandboxProviderCatalogItem
 
 // triedInstance is one instance's last resolve: of which version (its
-// UpdatedAt), and, if it failed, when it may be tried again and how long the
+// Revision), and, if it failed, when it may be tried again and how long the
 // wait after that one is.
 type triedInstance struct {
-	updated time.Time
-	failed  bool
-	retryAt time.Time
-	backoff time.Duration
+	revision int64
+	failed   bool
+	retryAt  time.Time
+	backoff  time.Duration
 }
 
 // resolveRetry is the first wait before an instance that did not resolve is
@@ -554,7 +554,7 @@ func (s *Service) EnsureExistingSandboxProviderInstances(ctx context.Context) er
 	for _, version := range versions {
 		listed[version.ID] = struct{}{}
 		tried, ok := s.tried[version.ID]
-		sameVersion := ok && tried.updated.Equal(version.UpdatedAt)
+		sameVersion := ok && tried.revision == version.Revision
 		if sameVersion && (!tried.failed || time.Now().Before(tried.retryAt)) {
 			continue
 		}
@@ -578,7 +578,7 @@ func (s *Service) EnsureExistingSandboxProviderInstances(ctx context.Context) er
 			if sameVersion {
 				backoff = min(tried.backoff*2, resolveRetryMax)
 			}
-			s.tried[provider.ID] = triedInstance{updated: provider.UpdatedAt, failed: true, retryAt: time.Now().Add(backoff), backoff: backoff}
+			s.tried[provider.ID] = triedInstance{revision: provider.Revision, failed: true, retryAt: time.Now().Add(backoff), backoff: backoff}
 			if sameVersion {
 				// Its pools were marked when this version first failed,
 				// and their reconciles retry it with their own backoff.
@@ -592,7 +592,7 @@ func (s *Service) EnsureExistingSandboxProviderInstances(ctx context.Context) er
 			}
 			continue
 		}
-		s.tried[provider.ID] = triedInstance{updated: provider.UpdatedAt}
+		s.tried[provider.ID] = triedInstance{revision: provider.Revision}
 	}
 	for id := range s.tried {
 		if _, ok := listed[id]; !ok {

@@ -44,6 +44,10 @@ func TestMigrateVMProvidersMakesEachALinkedDriversType(t *testing.T) {
 	if got["controlPlaneUrl"] != "https://discobox.example.com" || got["base"] != "img" || got["maxPools"] != float64(2) || got["apiKey"] != nil || got["deliverProviderKey"] != nil {
 		t.Errorf("prov-boxd config = %v, want every other field kept and no key", got)
 	}
+	// Sealed, then moved: each a new version for the other servers' poll.
+	if boxd.Revision != 3 {
+		t.Errorf("prov-boxd revision = %d, want 3", boxd.Revision)
+	}
 	if !slices.Equal(boxd.CarriedEndpoints, []string{"driver.addr", "driver.tokenUrl"}) {
 		t.Errorf("prov-boxd carried = %v, want both endpoints", boxd.CarriedEndpoints)
 	}
@@ -55,10 +59,10 @@ func TestMigrateVMProvidersMakesEachALinkedDriversType(t *testing.T) {
 	}
 
 	vz := providerRow(t, db, "prov-vz")
-	if vz.Type != "vm" || !vz.Disabled || configFields(t, vz)["driver"] != "vz" {
+	if vz.Type != "vm" || !vz.Disabled || vz.Revision != 2 || configFields(t, vz)["driver"] != "vz" {
 		t.Errorf("prov-vz = %q disabled %v config %s, want a disabled vm row as it was", vz.Type, vz.Disabled, vz.Config)
 	}
-	if docker := providerRow(t, db, "prov-docker"); docker.Type != "docker" || docker.Disabled {
+	if docker := providerRow(t, db, "prov-docker"); docker.Type != "docker" || docker.Disabled || docker.Revision != 1 {
 		t.Errorf("a docker provider was touched: %+v", docker)
 	}
 
@@ -71,10 +75,10 @@ func TestMigrateVMProvidersMakesEachALinkedDriversType(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := providerRow(t, db, "prov-plain")
-	if after.Type != "boxd" || !after.UpdatedAt.Equal(before.UpdatedAt) || string(after.Config) != string(before.Config) {
+	if after.Type != "boxd" || after.Revision != before.Revision || !after.UpdatedAt.Equal(before.UpdatedAt) || string(after.Config) != string(before.Config) {
 		t.Errorf("prov-plain was moved again: %s %s, was %s", after.Type, after.Config, before.Config)
 	}
-	if again := providerRow(t, db, "prov-vz"); !again.UpdatedAt.Equal(vz.UpdatedAt) {
+	if again := providerRow(t, db, "prov-vz"); again.Revision != vz.Revision || !again.UpdatedAt.Equal(vz.UpdatedAt) {
 		t.Errorf("the disabled vm row was rewritten")
 	}
 }
@@ -135,8 +139,9 @@ func TestMigrateVMProvidersDropsKeyDeliveryFromAMovedRow(t *testing.T) {
 	if err := st.MigrateVMProviders(ctx, func(string) (string, bool) { return "", false }); err != nil {
 		t.Fatal(err)
 	}
-	if got := configFields(t, providerRow(t, db, "prov-boxd")); got["deliverProviderKey"] != nil || got["driver"] == nil {
-		t.Fatalf("prov-boxd config = %v, want key delivery gone and the rest kept", got)
+	boxd := providerRow(t, db, "prov-boxd")
+	if got := configFields(t, boxd); got["deliverProviderKey"] != nil || got["driver"] == nil || boxd.Revision != 2 {
+		t.Fatalf("prov-boxd config = %v at revision %d, want key delivery gone, the rest kept, and a new revision", got, boxd.Revision)
 	}
 	if got := configFields(t, providerRow(t, db, "prov-docker")); got["deliverProviderKey"] != true {
 		t.Fatalf("a docker row was rewritten: %v", got)

@@ -1848,6 +1848,12 @@ type SandboxProviderInstance struct {
 	Disabled         bool      `gorm:"column:disabled;not null;default:false" json:"disabled" doc:"Whether this provider is closed to new pools. Creating a pool on a disabled provider is refused. Its existing pools keep working, and deleting one removes what it runs, so disabling alone does not stop what they cost."`
 	CreatedAt        time.Time `gorm:"autoCreateTime" json:"createdAt" doc:"Creation timestamp" format:"date-time"`
 	UpdatedAt        time.Time `gorm:"autoUpdateTime" json:"updatedAt" doc:"Last update timestamp" format:"date-time"`
+	// Revision advances on every write that moves updated_at, in the
+	// statement itself. It, not updated_at, is the version the servers
+	// sharing a database poll to find an instance another changed: a coarse
+	// clock (Windows) gives two writes in one tick the same timestamp, and
+	// another server's clock may be behind.
+	Revision int64 `gorm:"column:revision;not null;default:1" json:"-"`
 
 	Project *Project `gorm:"foreignKey:ProjectID" json:"-"`
 	Pools   []Pool   `gorm:"foreignKey:ProviderInstanceID" json:"pools,omitempty" doc:"Pools backed by this provider instance"`
