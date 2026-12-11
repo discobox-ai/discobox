@@ -135,11 +135,15 @@ reconcilers the service needs. `NewApp` then applies the setters, calls
 5. Runs `providers.Service.EnsureExistingSandboxProviderInstances`, resolving
    every enabled provider instance. An instance that does not resolve is
    logged and its pools marked for retry; only a store error stops the engine
-   and returns. It then runs again every third of a lease's TTL
-   (`watchProviderInstances`), resolving each instance created or changed
-   since, through another server sharing the database.
+   and returns. On a database other servers share it then runs again every
+   third of a lease's TTL (`watchProviderInstances`), resolving each instance
+   created or changed since, through another server; on SQLite it does not.
 
-`Service.Stop(ctx)` stops the engine first, waiting for in-flight reconciles,
+It runs once the server has stopped serving, after the cluster member drains
+(`cluster.Member.Drain`): the pools' channels, whose streams the server no
+longer takes, let their leases go as it drains, alongside the stop rather
+than after it. `Service.Stop(ctx)` stops the
+engine first, waiting for in-flight reconciles,
 then the provider instance watch, so it builds no provider after the
 providers close, then the asset service, waiting for every fetch and resolution in flight,
 whoever started it, and the work it runs when the release moves, and the
