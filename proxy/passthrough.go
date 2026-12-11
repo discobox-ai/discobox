@@ -27,10 +27,10 @@ import (
 
 // A passthrough tunnel (ADR 26-10-31-819) is an allowed CONNECT to a host the
 // client's passthrough names, spliced to the origin instead of intercepted.
-// Nothing inside it is read: no swap, no raw-value watch, no 421, no cache,
-// no spool, no pin. What is visible from outside — the dial, the client's
-// ClientHello, the bytes each way — is audited as an open row and a close
-// row sharing a tunnel ID.
+// Nothing inside it is read but the ClientHello: no swap, no raw-value watch,
+// no 421, no cache, no spool, no pin. What is visible from outside — the
+// dial, the client's ClientHello, the bytes each way — is audited as an open
+// row and a close row sharing a tunnel ID.
 
 // helloPeekWait bounds how long a tunnel waits for the client's first flight
 // before its open row is written without it. The origin's bytes already flow
@@ -153,8 +153,8 @@ func (h *httpProxy) servePassthrough(req *http.Request, client net.Conn, entry s
 }
 
 // internalHost reports whether authority names the gate or a pool host
-// however it is spelled — a trailing dot, another case — which the gate's
-// check before the filter matches only as written (a pool host's reads the
+// with or without a trailing dot, which the gate's check before the filter
+// misses (IsGate lowercases but keeps the dot; a pool host's reads the
 // host through hostscope.Normalize, which drops the dot itself). Passthrough never splices to one:
 // what reaches them is the gate's, or the pool listener's, to decide.
 func (h *httpProxy) internalHost(authority string) bool {

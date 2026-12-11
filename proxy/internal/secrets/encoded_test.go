@@ -97,7 +97,8 @@ func TestSwapBase64BasicAuthUsernameAndBoth(t *testing.T) {
 func TestSwapBase64PreservesEncoding(t *testing.T) {
 	const sentinel = "ghp_SENTINELSENTINELSENTINELSENTINEL"
 	const realValue = "ghp_realrealrealrealrealrealrealreal"
-	// "?" forces a byte that differs between the two alphabets once encoded.
+	// The trailing "\xfb\xff" forces a byte that differs between the two
+	// alphabets once encoded.
 	payload := "user:" + sentinel + "\xfb\xff"
 	want := "user:" + realValue + "\xfb\xff"
 

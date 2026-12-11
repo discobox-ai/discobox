@@ -228,7 +228,7 @@ func removeSpool(dir, relativePath string) {
 }
 
 // purge is the writer's half of PurgeClient. The DNS rows still queued are
-// written first, in one batch: the writer takes DNS only when nothing else
+// written first, in batches: the writer takes DNS only when nothing else
 // waits, so one of the client's could otherwise land after its purge.
 func (r *Recorder) purge(request purgeRequest) {
 	var rows []any
