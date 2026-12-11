@@ -166,13 +166,6 @@ func isCommand(pid int, identity string) bool {
 	return err == nil && sid == pid
 }
 
-// member is a live process in a session, as it was when the session was
-// listed.
-type member struct {
-	pid      int
-	identity string
-}
-
 // sessionMembers lists the live processes in session sid. Every exec command
 // leads a session of its own (agentSysProcAttr), and what it starts stays in
 // that session unless it leaves on purpose, so the session — not the process
@@ -244,6 +237,33 @@ func signalSession(sid int, identity string, sig syscall.Signal) error {
 		m.signal(sid, sig)
 	}
 	return nil
+}
+
+// sessionLeftovers lists what is alive in the session of the command with
+// identity, for a caller whose command exited a moment ago (sessionStillOurs);
+// nothing if that number is now someone else's or cannot be listed.
+func sessionLeftovers(sid int, identity string) []member {
+	if !sessionStillOurs(sid, identity) {
+		return nil
+	}
+	members, _ := sessionMembers(sid)
+	return members
+}
+
+// anyStillInSession reports whether any of members is still alive, still the
+// process that was listed, and still in session sid. One that is proves the
+// session is still the one they were listed in: a session id is not reused
+// while anything in the session is alive.
+func anyStillInSession(sid int, members []member) bool {
+	for _, m := range members {
+		if in, err := unix.Getsid(m.pid); err != nil || in != sid {
+			continue
+		}
+		if identity, err := processIdentity(m.pid); err == nil && identity == m.identity {
+			return true
+		}
+	}
+	return false
 }
 
 // askSessionToStop asks everything in the session of the command with

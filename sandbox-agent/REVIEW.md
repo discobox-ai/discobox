@@ -520,6 +520,16 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   have the kernel identity the shim recorded (`Exec.ProcessIdentity`), and
   compared exactly. A wall-clock start within a tolerance is not an identity:
   a process that reused the number within it passes.
+- **A session the shim signals after its linger needs a live member it listed
+  at the command's exit** (`endWhatTheCommandLeft`, `anyStillInSession`). By
+  then the leader is long gone, so `sessionStillOurs`'s "leader gone, the rest
+  is ours" no longer holds: the number may lead another exec's or a service's
+  session, and only a member still alive keeps it reserved.
+- **A change to what an exec's lifetime covers is a change to every recipe
+  that runs a background job through exec.** Search the skills and docs
+  (`.agents/skills`, `sandbox-agent/features/core/skills`, `docs`) for
+  `nohup`, `setsid` and `&` run through `discobox exec`/`d exec`, and move
+  them to `exec -d` (#1579).
 - **A lock that cannot be waited on is not a shim that ended.** Reading an
   error as "gone" demotes the exec to lost, and the terminal layer relaunches
   a lost terminal over the shim still running.
