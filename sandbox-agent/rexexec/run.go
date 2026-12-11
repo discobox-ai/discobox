@@ -402,6 +402,11 @@ func (r *Runtime) Live(ref RunRef) Live {
 // ErrEnded is a terminal read or write on a run whose program has exited.
 var ErrEnded = errors.New("the program has exited")
 
+// ErrNotUp is a terminal call made while the agent holds no session in
+// rex-server: it is coming up, or dialing rex again after it went away. The
+// run may still be live, so the call is for the caller to make again.
+var ErrNotUp = errors.New("rex-server is not up")
+
 // Exited reports whether a run's program has exited.
 func (run *Run) Exited() bool {
 	select {

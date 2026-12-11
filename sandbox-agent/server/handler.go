@@ -210,6 +210,10 @@ func (h *handler) attachExecHTTP(w http.ResponseWriter, r *http.Request, execID 
 			writeJSON(w, http.StatusConflict, sandboxapi.ErrorResponse{Error: h.sessionGoneMessage(execID)})
 			return
 		}
+		if errors.Is(err, execs.ErrNoAttach) {
+			writeJSON(w, http.StatusConflict, sandboxapi.ErrorResponse{Error: execs.ErrNoAttach.Error()})
+			return
+		}
 		writeJSON(w, http.StatusInternalServerError, sandboxapi.ErrorResponse{Error: err.Error()})
 		return
 	}
@@ -271,6 +275,10 @@ func (h *handler) oneShotExecHTTP(w http.ResponseWriter, r *http.Request, execID
 		}
 		if errors.Is(err, execs.ErrSessionGone) {
 			writeJSON(w, http.StatusConflict, sandboxapi.ErrorResponse{Error: h.sessionGoneMessage(execID)})
+			return
+		}
+		if errors.Is(err, execs.ErrNoAttach) {
+			writeJSON(w, http.StatusConflict, sandboxapi.ErrorResponse{Error: execs.ErrNoAttach.Error()})
 			return
 		}
 		writeJSON(w, http.StatusInternalServerError, sandboxapi.ErrorResponse{Error: err.Error()})

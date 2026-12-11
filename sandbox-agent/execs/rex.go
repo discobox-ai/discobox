@@ -135,6 +135,11 @@ func (m *Manager) startRex(ctx context.Context, exec Exec) (Exec, error) {
 	}
 	launched, err := m.rex.Launch(ctx, rexexec.LaunchRequest{Spec: spec, Label: unitBaseName(exec.Unit), Rows: rows, Cols: cols})
 	if err != nil {
+		// A stop that ended the launcher mid-launch fails the launch: the
+		// stop's record stands.
+		if current, ok := m.readRuntime(exec.ID); ok && current.Unit == exec.Unit && current.Stopped {
+			return cloneExec(current), nil
+		}
 		return m.rexStartFailed(ctx, exec, err)
 	}
 	// Until released, the launcher holds the run's end: the start is
@@ -149,6 +154,15 @@ func (m *Manager) startRex(ctx context.Context, exec Exec) (Exec, error) {
 		_ = m.units.Stop(context.WithoutCancel(ctx), unitName(exec))
 		m.rex.CloseBlock(unitName(exec), launched.BlockID, 0)
 		return exec, ErrNotFound
+	}
+	if current.Status != StatusStarting {
+		record.Unlock()
+		// Stopped while the launch ran: the stop found no program to end
+		// and recorded the run's end, and its retirement found no block
+		// yet. The launch ends what it made, and the stop stands.
+		_ = m.units.Stop(context.WithoutCancel(ctx), unitName(exec))
+		m.rex.CloseBlock(unitName(exec), launched.BlockID, 0)
+		return cloneExec(current), nil
 	}
 	current.BlockID = launched.BlockID
 	if launched.Started == nil {
@@ -315,10 +329,14 @@ func (m *Manager) rexTerminal(exec Exec) (rexexec.RunRef, error) {
 }
 
 // rexTerminalError is a rex terminal call's error as the shim's would read:
-// a run that ended while the call was made is gone.
+// a run that ended while the call was made is gone, and one made while the
+// agent has no session in rex is not up yet, for the caller to make again.
 func rexTerminalError(err error) error {
-	if errors.Is(err, rexexec.ErrEnded) {
+	switch {
+	case errors.Is(err, rexexec.ErrEnded):
 		return ErrSessionGone
+	case errors.Is(err, rexexec.ErrNotUp):
+		return ErrNotUp
 	}
 	return err
 }
