@@ -241,7 +241,7 @@ func stallThenQuiet(t *testing.T, watch *Watch, stops int, stall, quiet time.Dur
 	listener.conns <- conn
 
 	keepalive := make(chan error, 1)
-	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		socket, err := websocket.Accept(w, r, &websocket.AcceptOptions{OnPingReceived: watch.AnswerPing})
 		if err != nil {
 			keepalive <- err
