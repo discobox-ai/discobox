@@ -16,13 +16,14 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/discobox-ai/x/shorttmp"
 )
 
 // fakeControl is rex-server's control socket as admission reads it: a
 // welcome, and each block's program pid.
 func fakeControl(t *testing.T, child int) *control {
 	t.Helper()
-	socket := filepath.Join(t.TempDir(), "rex.sock")
+	socket := filepath.Join(shorttmp.Dir(t), "rex.sock")
 	var config net.ListenConfig
 	listener, err := config.Listen(t.Context(), "unix", socket)
 	if err != nil {
@@ -77,7 +78,7 @@ func fakeControl(t *testing.T, child int) *control {
 // being this process.
 func launcherConn(t *testing.T) net.Conn {
 	t.Helper()
-	socket := filepath.Join(t.TempDir(), "launch.sock")
+	socket := filepath.Join(shorttmp.Dir(t), "launch.sock")
 	var config net.ListenConfig
 	listener, err := config.Listen(t.Context(), "unix", socket)
 	if err != nil {
