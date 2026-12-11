@@ -1325,6 +1325,11 @@ func (r *MachineSandboxRuntime) rebuildForProjectLayer(ctx context.Context, sb *
 // is the last create's, which the server may have narrowed since. A record
 // with no build policy, or a sandbox with no agent delivered, has none, and
 // its new root is fresh.
+//
+// They are never own-restricted (snapshotInputs.ownRestricted): a rebuild with
+// no create in hand never waits for a snapshot, so a box its own egress
+// restricts, with no published snapshot, is given a fresh root, as a rebuild
+// with no create always was.
 func (r *MachineSandboxRuntime) machineSnapshotInputs(sandboxID string, record machineRecord) (snapshotInputs, error) {
 	if record.ProvisionEgress == nil {
 		return snapshotInputs{}, nil

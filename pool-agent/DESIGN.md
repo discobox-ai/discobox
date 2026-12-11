@@ -1605,10 +1605,10 @@ flowchart LR
   declared path — is the root's, and goes with it, as a container's layer
   does. It is a convention: nothing stops a sandbox writing elsewhere.
 - **Rebuilding** — a spec that moved, or a project layer settling reads that
-  the bootstrap was not made with — is one of two modes, by whether the
-  machine keeps its data on a data volume of its own: it has one, and
-  `machine.json` says its agent keeps the data there (`keepsDataOnVolume`; ADR 26-10-27-345
-  §1, its volume mode as disco-vm ADR 26-11-03-782 gives it):
+  the bootstrap was not made with — is one of two modes, by whether the machine
+  keeps its data on a data volume of its own: it has one, and `machine.json`
+  says its agent keeps the data there (`keepsDataOnVolume`; ADR 26-10-27-345 §1,
+  its volume mode as disco-vm ADR 26-11-03-782 gives it):
 
   | the machine | a rebuild |
   | --- | --- |
@@ -1616,13 +1616,13 @@ flowchart LR
   | does not (boxd; archil without its data disk setting; one made before its driver attached a volume; an agent that does not wire it) | in place: a new bootstrap, the same disk, a restart if it ran, since the disk is all the sandbox has |
 
   The new root is asked for in `machine.json` (`newRoot`, and the plan's
-  snapshot key, `newRootSnapshot`) before the driver is called, and done by the next start, so a stopped
-  machine gets it when it starts and an upgrade cut short is finished by the
-  start after (disco-vm ADR 26-11-03-782 §3), from the same root: the driver
-  finishes one only with the `From` it began with, so once asked
-  (`newRootAsked`) it is asked again from it, and only the driver's not-found
-  turns it into a fresh root; a VM of that name no done record names fails
-  the start instead. A snapshot root whose agent never answers is replaced
+  snapshot key, `newRootSnapshot`) before the driver is called, and done by the
+  next start, so a stopped machine gets it when it starts and an upgrade cut
+  short is finished by the start after (disco-vm ADR 26-11-03-782 §3), from the
+  same root: the driver finishes one only with the `From` it began with, so once
+  asked (`newRootAsked`) it is asked again from it, and only the driver's
+  not-found turns it into a fresh root; a VM of that name no done record names
+  fails the start instead. A snapshot root whose agent never answers is replaced
   by a fresh root in the same start, its volumes kept, never destroyed
   ([Snapshots](#snapshots)). A new root drops the placement record, so the agent
   layer is placed again, and re-reads the service's listen address into the
@@ -1630,11 +1630,16 @@ flowchart LR
   create's build policy beside it (`provisionEgress`), so the status poll's
   convergence rebuilds with no create request, and looks up the same plan's
   snapshot a create would (`machineSnapshotInputs`: `delivery.json`, the
-  bootstrap's features, that policy, and the size in `size.json`). It takes that snapshot only if it is
-  published, and asks for no build when it is not: the kept policy is the
-  last create's, which the server may have narrowed since, so only a create
-  starts a build. A record with no build policy (written by a pool before it
-  was kept) is given a fresh root, as a create without one is.
+  bootstrap's features, that policy, and the size in `size.json`). It takes that
+  snapshot only if it is published, and asks for no build when it is not: the
+  kept policy is the last create's, which the server may have narrowed since, so
+  only a create starts a build. For the same reason it never waits for one: a
+  box its own egress restricts, rebuilt this way, takes the published snapshot
+  or, with none, a fresh root at once, whose features then provision in place
+  under its own level, as a rebuild always did; it never answers a
+  `SnapshotPendingError` (that wait belongs to a create, below). A record with
+  no build policy (written by a pool before it was kept) is given a fresh root,
+  as a create without one is.
 - **Archive** stops the machine and keeps it: its disk is the tree. The
   machine is found by its name, as delete finds it, so a sandbox whose
   pool-side tree is gone (a pool machine made again keeps none of its
