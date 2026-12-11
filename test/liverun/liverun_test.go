@@ -517,7 +517,7 @@ func TestLiveRunArchilRegion(t *testing.T) {
 
 // A daytona run passes its region to disco-vm (which refuses a call
 // without one) and names it in the provider's config, and reads no other
-// region: its driver lists only sandboxes labelled with its own.
+// region: its driver lists only sandboxes labeled with its own.
 func TestLiveRunDaytonaRegion(t *testing.T) {
 	for _, tc := range []struct{ args, region string }{
 		{"--driver daytona", "us"},
@@ -534,7 +534,7 @@ func TestLiveRunDaytonaRegion(t *testing.T) {
 			if !strings.Contains(string(config), `"region": "`+tc.region+`"`) {
 				t.Fatalf("provider config %s does not name region %s", config, tc.region)
 			}
-			if !strings.Contains(r.report, "| PASS | region | sbx-t1 is listed in "+tc.region+"; no other region is read, since the daytona driver lists only sandboxes labelled with its own region") {
+			if !strings.Contains(r.report, "| PASS | region | sbx-t1 is listed in "+tc.region+"; no other region is read, since the daytona driver lists only sandboxes labeled with its own region") {
 				t.Fatalf("daytona run checks no region placement in %s:\n%s", tc.region, r.report)
 			}
 			if r.exit != 0 {

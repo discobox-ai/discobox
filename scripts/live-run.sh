@@ -158,11 +158,11 @@ archil)
 daytona)
 	key_var=DAYTONA_API_KEY
 	region=${region:-us}
-	# A daytona driver lists only the sandboxes labelled with its own region
+	# A daytona driver lists only the sandboxes labeled with its own region
 	# (disco-vm pkg/machine/daytona, config.go and names.go), so no other
 	# region is read.
 	other_region=
-	one_region_why="the daytona driver lists only sandboxes labelled with its own region" ;;
+	one_region_why="the daytona driver lists only sandboxes labeled with its own region" ;;
 '') echo "--driver is required: boxd, archil or daytona" >&2; exit 2 ;;
 *) echo "--driver $driver: the live run takes boxd, archil or daytona" >&2; exit 2 ;;
 esac
