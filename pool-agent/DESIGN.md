@@ -3320,6 +3320,13 @@ flowchart LR
   under `strictMethodRoutes`, which older readers skip while preserving
   the required lists. The control plane filters POST from method constraints
   for agents without the `sentinelStrictMethods` declaration.
+  The declaration is the one the agent withdraws itself: a control plane from
+  before it decodes the status report strictly and answers 400 to the unknown
+  field, so on a 400 that carried it the agent posts the report once more
+  without it (`http.go`). The refused report changed nothing, the retry
+  declares the agent lenient, and the control plane then strips POST, which
+  only narrows. The next heartbeat declares it again, so another 400 costs one
+  repeated report and no lasting state.
 
   A refusal says which, and the proxy records it as `route: <reason>`.
 - **Removing a sandbox SecretsFile no longer holds writes nothing.** Every

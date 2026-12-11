@@ -293,4 +293,14 @@ func TestMigrateFromTheLastReleaseWithBlockedRoutes(t *testing.T) {
 	if marked != 1 {
 		t.Fatalf("sbx_1's sentinel delivery marked %d times, want once", marked)
 	}
+	// The denial wakes the box that asked, on a database from before requests
+	// had parts too: sandboxPower has no scan to find it later. The test of the
+	// current schema pins this type to its owner.
+	if err := db.Write.Table("reconcile_dirty").Where("resource_type = ? AND resource_id = ?", sandboxPowerResourceType,
+		sandboxDirtyID(sandboxRef{ProjectID: "prj_1", ID: "sbx_1"})).Count(&marked).Error; err != nil {
+		t.Fatal(err)
+	}
+	if marked != 1 {
+		t.Fatalf("sbx_1's power marked %d times after its pending request was denied, want once", marked)
+	}
 }
