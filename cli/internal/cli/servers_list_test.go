@@ -628,7 +628,7 @@ func TestLauncherListsEveryServerAndRoutesToIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ds, err := newAPIDataSource(context.Background(), app, client, "project-1")
+	ds, err := newAPIDataSource(t.Context(), app, client, "project-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1110,7 +1110,7 @@ func launcherDataSource(t *testing.T, serverURL string) *apiDataSource {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ds, err := newAPIDataSource(context.Background(), app, client, "project-1")
+	ds, err := newAPIDataSource(t.Context(), app, client, "project-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1354,7 +1354,7 @@ func TestLauncherSettlesThePrimaryNameBeforeItListsAnything(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ds, err := newAPIDataSource(context.Background(), app, client, "project-1")
+	ds, err := newAPIDataSource(t.Context(), app, client, "project-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1839,7 +1839,7 @@ func TestAddressedServerMatchesByEndpointAndPeerID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ds, err := newAPIDataSource(context.Background(), app, client, "project-1")
+	ds, err := newAPIDataSource(t.Context(), app, client, "project-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1861,7 +1861,7 @@ func TestAddressedServerMatchesByEndpointAndPeerID(t *testing.T) {
 	// answer says so rather than that the server is unknown.
 	registerForTest(t, registeredServer{Name: "gamma", Address: deadServer(t)})
 	app = &App{serverURL: primary.URL, projectID: "project-1"}
-	ds, err = newAPIDataSource(context.Background(), app, client, "project-1")
+	ds, err = newAPIDataSource(t.Context(), app, client, "project-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1872,7 +1872,7 @@ func TestAddressedServerMatchesByEndpointAndPeerID(t *testing.T) {
 	// A window with one server names none on its rows.
 	solo := &App{serverURL: primary.URL, projectID: "project-1"}
 	useTempServersFile(t)
-	ds, err = newAPIDataSource(context.Background(), solo, client, "project-1")
+	ds, err = newAPIDataSource(t.Context(), solo, client, "project-1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2050,7 +2050,7 @@ func TestConsoleListingMarksANewerServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ds, err := newAPIDataSource(context.Background(), app, client, "project-1")
+	ds, err := newAPIDataSource(t.Context(), app, client, "project-1")
 	if err != nil {
 		t.Fatal(err)
 	}

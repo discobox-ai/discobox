@@ -58,6 +58,13 @@
   own read answered before the delete put the row back for up to a minute;
   a delete now drops the row and marks it, so it is read again to its 404.
 
+- **A test's console data source takes `t.Context()`.** `newAPIDataSource`
+  starts the event follower on the first listing, and it lives as long as the
+  context it was given: one given `context.Background()` keeps redialing its
+  closed fake server for the rest of the run, and fails whichever later test's
+  fake server is handed the same port with an unexpected `GET .../events`
+  (#2374). `TestMain` fails the package when a follower outlives the tests.
+
 - **A data-source call that changes a box marks it (`changedBox`).** The
   window reads the listing right after an action and takes that read as the
   server's word on it (`settleArchives`, the poll's follow-up). With the
