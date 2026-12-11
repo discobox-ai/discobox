@@ -127,8 +127,8 @@ func TestPrepareCertificatesReissuesServerCertWhenHostsChange(t *testing.T) {
 	if err := leaf.VerifyHostname("new-name"); err != nil {
 		t.Fatalf("server certificate not reissued for the new host: %v", err)
 	}
-	// The CAs are the host's trust root and must survive the reissue, or every
-	// already-distributed client certificate stops verifying.
+	// The hosts both preparations name must survive the reissue, or clients
+	// that dial the proxy by them stop verifying it.
 	if err := leaf.VerifyHostname("localhost"); err != nil {
 		t.Fatalf("server certificate lost a retained host: %v", err)
 	}

@@ -21,7 +21,8 @@ import (
 )
 
 // routeResolver authorizes a request the way the pool's resolver does: held
-// to route lists by secretroute.Decide, over the body the proxy hands it. It
+// to route lists by secretroute.Decide (which the pool's resolver reaches
+// through secretroute.DecideGrants), over the body the proxy hands it. It
 // hands out the next of values on every resolve, so a retry has a new one.
 type routeResolver struct {
 	noGatewayHeaders

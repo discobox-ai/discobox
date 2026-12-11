@@ -617,7 +617,8 @@ func (r *Recorder) Drops(clientID string) Drops {
 	return Drops{Dropped: client.dropped.Load(), DNSDropped: client.dnsDropped.Load()}
 }
 
-// ListHTTP returns recent HTTP audit exchanges newest first.
+// ListHTTP returns recent HTTP audit exchanges, newest first unless opts say
+// otherwise.
 func (r *Recorder) ListHTTP(ctx context.Context, opts QueryOptions) ([]HTTPExchange, error) {
 	if r == nil || !r.enabled {
 		return nil, nil
@@ -630,7 +631,8 @@ func (r *Recorder) ListHTTP(ctx context.Context, opts QueryOptions) ([]HTTPExcha
 	return rows, nil
 }
 
-// ListSOCKS returns recent SOCKS connect audit rows newest first.
+// ListSOCKS returns recent SOCKS connect audit rows, newest first unless opts
+// say otherwise.
 func (r *Recorder) ListSOCKS(ctx context.Context, opts QueryOptions) ([]SOCKSConnect, error) {
 	if r == nil || !r.enabled {
 		return nil, nil
@@ -665,7 +667,8 @@ func (r *Recorder) ListDNS(ctx context.Context, opts DNSQueryOptions) ([]DNSQuer
 	return rows, nil
 }
 
-// GetHTTP returns one HTTP audit row scoped to clientID.
+// GetHTTP returns one HTTP audit row scoped to clientID, or to no client when
+// clientID is empty.
 func (r *Recorder) GetHTTP(ctx context.Context, id auditid.ExchangeID, clientID string) (HTTPExchange, error) {
 	if r == nil || !r.enabled {
 		return HTTPExchange{}, gorm.ErrRecordNotFound
@@ -825,8 +828,9 @@ func (r *Recorder) run() {
 }
 
 // take returns the next queued event: HTTP and SOCKS first, whenever there
-// are any, so a DNS event is taken only when their queue is empty and never
-// waits behind more than one lookup. It waits for one only when wait is set;
+// are any, so a DNS event is taken only when their queue is empty and an HTTP
+// or SOCKS event never waits behind more than one lookup. It waits for one
+// only when wait is set;
 // otherwise it reports false when nothing is queued. A closed queue reads as
 // nil and drops out, and with both closed take reports false.
 func (r *Recorder) take(ch, dns *chan any, wait bool) (any, bool) {

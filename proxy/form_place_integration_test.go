@@ -128,8 +128,8 @@ func TestHTTPProxyFormPlaceReadsOnlyAFormItCanRead(t *testing.T) {
 		}
 	}
 
-	// Sent unread: a body that is not a form, or a form that names its
-	// field nowhere a sentinel is.
+	// Sent unread: a body that is not a form, or a form, however malformed,
+	// that carries no sentinel.
 	for i, tc := range []struct {
 		body   string
 		header map[string]string

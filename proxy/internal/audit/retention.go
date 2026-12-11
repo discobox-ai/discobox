@@ -188,9 +188,9 @@ func (r *Recorder) spoolIsOpen(relativePath string) bool {
 	return ok
 }
 
-// spoolKey normalizes a spool path for comparison. Records carry slash-separated
-// paths while a directory walk yields native ones, so both are converted before
-// they are matched.
+// spoolKey normalizes a spool path for comparison. Records and the directory
+// walk carry slash-separated paths while closeClientSpools builds native ones,
+// so both are converted before they are matched.
 func spoolKey(relativePath string) string {
 	if relativePath == "" {
 		return ""

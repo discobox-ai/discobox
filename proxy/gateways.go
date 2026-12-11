@@ -114,8 +114,9 @@ type appliedGateway struct {
 
 // outbound is the request as the gateway sends it on: the forwarded URL with
 // req's query, the target's Host, and the route's header changes in the order
-// Gateway API applies them. The query is req's, not the one the route was
-// matched with, because the swap writes a credential into it after the match.
+// gateway.HeaderModifier documents. The query is req's, not the one the route
+// was matched with, because the swap writes a credential into it after the
+// match.
 func (g *appliedGateway) outbound(req *http.Request) *http.Request {
 	out := req.Clone(req.Context())
 	forwarded := *g.forwarded

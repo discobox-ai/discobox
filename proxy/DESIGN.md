@@ -43,8 +43,10 @@ decision, destination policy decision, cache event, and upgraded-stream audit
 row. The listener sniffs each connection's first byte: `0x05` is served as
 SOCKS5, an ASCII capital letter as HTTP, and anything else (SOCKS4 included) is
 closed. Every allowed `CONNECT` is MITM'd with a per-host certificate from the
-MITM CA, naming the host as policy does (lowercase, without a trailing dot: a
-client's `host.:443` gets a leaf for `host`), except one to a host the client's passthrough names, which is spliced
+MITM CA, naming the host as `hostscope.Host` spells it (lowercase, without a
+trailing dot: a client's `host.:443` gets a leaf for `host`; policy compares
+`hostscope.Normalize`, which also rewrites IP literals, but the leaf keeps the
+IP as the client wrote it), except one to a host the client's passthrough names, which is spliced
 to the origin unread ([Passthrough](#passthrough)).
 
 A request read from a tunnel is for the `CONNECT` authority, while policy —
@@ -77,8 +79,9 @@ sandbox reaches a pool service — the bridge, and the credentials relay in
   provider host — which is dialed in its place, keeping the port, and
   resolved at each dial ([ADR 26-10-29-481](../docs/adr/26-10-29-481-a-machine-sandbox-and-its-pool-reach-each-other-at-their-private-urls-over-tls-the-pools-ca-issues.md)
   §2). It answers an https URL's name alone. Every bridge config is
-  written and read as one type, `bridge.File`, and dialed through
-  `File.Dial`, so a field the intake writes reaches every reader.
+  written and read as one type, `bridge.File`, whose `File.Dial` gives the
+  `DialConfig` a `Dialer` is built from, so a field the intake writes reaches
+  every reader.
 - **mTLS**, identical on every transport. The client certificate's common name
   stays the tenant identity, so the proxy is unchanged and learns nothing about
   hypervisors or edges. The pool's certificate is verified against
@@ -122,7 +125,7 @@ as `NO_PROXY`'s subnet entries intend; the pool cannot reach those networks.
 sandbox's `NODE_USE_ENV_PROXY=1` sends to the proxy, matches it only by exact
 host or name suffix, never CIDR or range. Only the first request decides, and
 a plain request is sent on with `Connection: close` so the client cannot reuse
-it; a client that carries requests for several hosts over one proxy connection
+it (an upgrade request keeps `Connection: upgrade` and becomes a tunnel); a client that carries requests for several hosts over one proxy connection
 (Go, urllib3) honors the CIDR entries and never sends a local address here.
 Names, SOCKS, and everything else are spliced to the pool unread. The pool's
 build forwarder passes no subnets and decides nothing.
@@ -152,7 +155,9 @@ certificates, stages per-sandbox client material, and publishes sentinel sets
 through `ApplyConfig`.
 
 Client identity is the tenant boundary. Rules that can expose or restrict data
-must support `ClientIDs`, and audit reads must support querying by client ID so
+must be held per client ID (the allow list's, passthrough's and gateways'
+`Clients` maps, `SecretClient.ClientID`), and audit reads must support querying
+by client ID so
 a caller can retrieve data for a specific sandbox without scanning or mixing
 unrelated sandbox traffic.
 
@@ -179,8 +184,8 @@ Certificate preparation is independent of running the proxy:
 
 `PrepareCertificates` creates or reuses this material — reissuing anything within
 `RenewBefore` of expiry, and the server certificate when it no longer covers
-`ServerHosts` — and returns the `CertificateBundle` plus per-client
-`ClientMaterial` (filesystem paths and proxy/CA environment values). Callers may
+`ServerHosts` — and returns `PreparedCertificates`: the `CertificateBundle` plus
+per-client `ClientMaterial` (filesystem paths and proxy/CA environment values). Callers may
 run it before the proxy process starts so certificates can be distributed during
 sandbox setup.
 
@@ -212,8 +217,10 @@ sandbox ([ADR 0126](../docs/adr/0126-a-sandbox-does-not-share-a-host-or-a-filesy
   the same reason: it serves once the renewal arrives.
 - **The pool is still authenticated.** The CA that verifies the pool's server
   certificate is reloaded with the keypair, and verification is unchanged.
-- **Only client certificates are renewed.** The pool's CAs and server
-  certificate are issued for ten years, and CA rollover is not supported:
+- **The CAs and the pool server certificate are not renewed.** A sandbox
+  agent's server certificate is renewed as a client certificate is, but the
+  pool's CAs and the pool proxy's server certificate are issued for ten years,
+  and CA rollover is not supported:
   `PrepareCertificates` would reissue an mTLS CA inside its last 30 days, but
   nothing re-signs the server or client certificates under it, and a running
   proxy keeps the CA it started with. Sandboxes would be delivered the new CA
@@ -242,8 +249,9 @@ through `Server.RecordDNS` by the pool's sandbox DNS server, which runs in the
 same process and has no recorder of its own (ADR 0148). They share the
 database's client identity, retention and write-ordered cursor (`dns_<row>`),
 but not the queue: lookups have one of their own, the single writer takes from
-it only when the HTTP and SOCKS queue is empty, and each sandbox has a budget in
-it. A lookup past either is dropped and counted apart (`dnsDropped` beside
+it only when the HTTP and SOCKS queue is empty, and each sandbox has a budget
+for it, a rate limit of 50 lookups a second with bursts of 500 (`dnsAuditRate`,
+`dnsAuditBurst`). A lookup past either is dropped and counted apart (`dnsDropped` beside
 `dropped` on `/audit/dropped`). Every drop counts against its client as well as
 the pool, so `/audit/dropped` answers a `client_id` with that client's own
 counts and a pool-wide reader with the totals; a client's counts and DNS budget
@@ -274,7 +282,9 @@ while this proxy serves, once per release that retires a column, and writes
 past the queue meanwhile are dropped and counted.
 
 A client in `Recording.UnauditedClients` is recorded not at all: no HTTP,
-SOCKS or DNS row, and no body or stream spool file (`Recorder.records`). The
+SOCKS or DNS row, and no body or stream spool file (`RecordHTTP` and
+`RecordSOCKS` check the list themselves, DNS rows and spools through
+`Recorder.records`). The
 client ID is the identity of the certificate the proxy issued, never anything
 in the request, so no other client can claim the exemption. A pool lists its
 own engine (`pool-engine`): its polls of its driver's service, every machine
@@ -293,7 +303,7 @@ the connection after. So `httpProxy.serveConn` returns only once the handler has
 and the connection is closed (a plain request's upgrade, which goproxy leaves
 open, it closes itself). A row written when its body stream finishes (a
 response body, an upgraded stream) is counted from the stream's creation to its
-`finish` (`httpProxy.recording`), since that can end on a goroutine no
+`finish` (the `httpProxy.recording` counter), since that can end on a goroutine no
 connection waits for: the relay's other direction, or an h2 stream's handler.
 An h2 stream's row that is written before its body (a refusal) is not counted,
 so one Close lands on mid-refusal can still be dropped. A request still waiting
@@ -473,8 +483,9 @@ The bounded asynchronous stream worker decodes before applying the client's
 redactor, so masked, compressed and fragmented values are redacted as whole
 messages. Wire bytes are forwarded unchanged, except on a connection whose
 messages are inspected for credentials (below). Each wire frame, assembled
-compressed message and expanded message is bounded to 16 MiB; queued wire bytes
-are bounded to 8 MiB per connection as well as the existing queue count.
+compressed message and expanded message is bounded to 16 MiB; a WebSocket
+connection's queued wire bytes are bounded to 8 MiB as well as the existing
+queue count.
 Unknown extensions, invalid frames, excessive message sizes or lost queue bytes
 produce capture diagnostics, never a forwarding failure. A direction stops
 parsing after an error; loss in the shared queue stops further capture of both
@@ -489,12 +500,13 @@ The 101 handshake response must reach the client **as one write**, not one per
 header fragment. A WebSocket client parses that response itself, before any
 framing exists to reassemble it, so whatever read boundaries the proxy creates
 are the ones it sees — and writing a header field at a time onto a TLS
-connection puts each fragment in its own TLS record. Strict clients count that:
+connection puts each fragment in its own TLS record (`http.Header.Write` writes
+a field as four: name, `": "`, value, `"\r\n"`). Strict clients count that:
 tungstenite (Rust) rejects a handshake arriving in more than 64 reads averaging
 under 128 bytes as a slow-loris attempt ("Attack attempt detected"), which
 roughly 17 response headers is enough to trigger, and any CDN-fronted endpoint
-sends that many. `goproxy` buffers the response head for this reason as of
-v1.8.5; `TestHTTPProxyMITMUpgradeHandshakeIsNotFragmented` pins the property
+sends that many. `goproxy` buffers the response head on its MITM path for this
+reason as of v1.8.5 (elazarl/goproxy#787); `TestHTTPProxyMITMUpgradeHandshakeIsNotFragmented` pins the property
 from the client's side so a regression surfaces here rather than as a harness
 silently downgrading its transport.
 
@@ -506,9 +518,10 @@ beside it — after which it relays from the raw connection and those bytes reac
 nobody, hanging both ends. The `replace` in the root `go.mod` points at a fork
 that forwards them, on the plain HTTP path this proxy uses and on the MITM path
 alike; `TestHTTPProxyUpgradeEarlyClientBytes` sends a request and a payload in
-one write and is what says whether the fork is still needed. Upstream is fixing
-only the MITM half (elazarl/goproxy#805), so that landing does not retire the
-fork on its own.
+one write and is what says whether the fork is still needed. Upstream fixed
+both halves in v1.9.2 (elazarl/goproxy#805), after the v1.9.0 the fork is
+based on. The fork also relays validated HTTP/1.1 application upgrades
+(#2110), which upstream added in v1.9.5 (elazarl/goproxy#816).
 
 A frame in a legacy raw stream spool is therefore not a payload boundary either: a write
 can be recorded as two chunks when part of it came from the parser's buffer and
@@ -569,7 +582,8 @@ difference. The origin's leg is the proxy's transport with
 are clones of it). An h2c request for an `http://` origin goes out on a
 prior-knowledge h2c transport, since an h2c-only origin, insecure gRPC's, has
 no HTTP/1.1 to fall back to; it cannot go through an upstream proxy, which
-would receive the h2c itself, and is answered `502` saying so.
+would receive the h2c itself, and is answered `502` saying so, recorded as an
+upstream failure rather than a refusal.
 
 gRPC needs three things from that path, each pinned by `TestGRPCThroughMITM`:
 response trailers forwarded after the body (`grpc-status`), `te: trailers`
@@ -597,7 +611,7 @@ flowchart LR
     scan -->|no match| fwd["forward unchanged"]
     scan -->|match| authorize["Resolver.Authorize(request as sent, sentinels)"]
     authorize -->|deny / error| refuse["refused by the proxy (refusalResponse), audited once as blocked"]
-    authorize -->|allow| resolve["Resolver.Resolve(sentinel, host, clientID)\n(cache first)"]
+    authorize -->|allow| resolve["Resolver.Resolve(clientID, sentinel, host)\n(cache first)"]
     resolve -->|approved| swap["substitute real value + redact from audit"]
     resolve -->|denied / pending| leave["leave sentinel in place → upstream 401"]
     resolve -->|error| retry["ask again, within ResolveRetrySeconds"]
@@ -691,7 +705,7 @@ Key properties:
   it is handed to the resolver's `Gate` before the allowlist and before any
   swap. The resolver admits it — answering it from the upstream behind the
   gate — or refuses it with a `GateRefusal`, which the proxy answers with a
-  403 carrying the refusal's reason alone, and audits once as blocked
+  403 whose body is `blocked by proxy: <reason>`, and audits once as blocked
   (`gate: <reason>`): refused, never sent. A gate that fails after letting a
   call in — the control plane unreachable, or gone quiet after the request went
   out — is not a refusal: it is answered 502 and recorded as an ordinary
@@ -835,7 +849,7 @@ Key properties:
     (`retryable`), since the retry rebuilds from headers alone.
   - **The audit never holds the credential or what it buys**: the request
     body is spooled as the client sent it (`preSwapBody`), and the response
-    body of the exchange is never spooled or cached (`bodySwapped`), since it
+    body of the exchange is never spooled or cached (`requestMeta.exchange`), since it
     is what the key was exchanged for, and every response header value but
     those of `framingHeaders` is redacted (`responseHeaders`), since a header
     may carry what came back under any name.
@@ -908,8 +922,8 @@ Key properties:
   real credential needs padding or a 62/63 character the sentinel did not.
 - **One cache for the life of the proxy.** The `Swapper` is built once, with
   the resolver, and `ApplyConfig` reconfigures it in place
-  (`Swapper.Reconfigure`). The pool agent publishes on every trust refresh,
-  sentinel-file write, and agent-credential mint or expiry, so a cache rebuilt
+  (`Swapper.Reconfigure`). The pool agent publishes on every trust refresh and
+  sentinel-file write (an agent-credential mint is one), so a cache rebuilt
   per publish would rarely hold anything for an outage to be served from.
   What a publish drops is exactly what left: every cached value, cached
   denial, and displaced value for a `(client, sentinel)` no longer in the set.
@@ -928,7 +942,8 @@ Key properties:
   what it holds.
 - **Caching.** Resolved values are cached per `(clientID, sentinel, host)` until
   the grant expiry (capped by `PositiveTTLSeconds`, 300s by default); a result
-  with no `ExpiresAt` is used once and not cached; denials are cached briefly
+  with no `ExpiresAt` is cached for `PositiveTTLSeconds`, and used once and not
+  cached only when that is 0, which means no cap; denials are cached briefly
   (`NegativeTTLSeconds`, 10s by default); transient resolver errors are not
   cached. A resolver may shorten that bound by returning an earlier `ExpiresAt`
   — which is how a renewing token's own expiry is honored.
@@ -1319,10 +1334,13 @@ flowchart LR
   A stale value is asked for again with the swap's outage rules
   ([ADR 26-10-14-482](../docs/adr/26-10-14-482-a-sentinel-the-control-plane-could-not-resolve-is-never-sent.md)):
   `secrets.RetryTransient` within `ResolveRetrySeconds`, then the stale value
-  is served. A variable the server does not set refuses the request `502`;
+  is served. A variable the server does not set refuses the request `502`, as
+  does any such header on a proxy with no resolver;
   no answer with nothing held is a `503` with `Retry-After` and
   `X-Should-Retry`. Either is audited blocked with a reason starting
   `gateway:`. It is never sent without its header, nor to the original host.
+
+## Reading the Proxy's Audit
 
 A swapped request records which secrets it spent
 ([ADR 26-10-01-240](../docs/adr/26-10-01-240-a-swapped-request-records-the-secrets-it-spent.md)).
@@ -1342,7 +1360,9 @@ The control API (`ControlHandler`, served by `ListenAndServeControl` only when
 one client's audit (below). It lists HTTP and SOCKS audit rows
 (`GET /audit/http`, `/audit/socks`, filtered by `client_id`, `host`, `since`
 and `until` (RFC 3339, both inclusive, compared in UTC because rows are written
-in UTC) and `limit` up to 1000)
+in UTC), `order`, `limit` (100 by default, up to 1000), and on HTTP rows an
+`http_` `after_id`), returns one HTTP row with every field
+(`GET /audit/http/{id}`),
 and DNS rows (`GET /audit/dns`, by `client_id`, `name`, `since`, `until`, `order`,
 `limit`, and a `dns_` `after_id` or exact `id`, refusing every exchange-only filter and an
 `http_` cursor),
@@ -1412,7 +1432,9 @@ finished. The handover ends on the recorder's writer, behind every purge
 queued before it, so each of those is recorded before the records are listed
 and each after it is final. Each re-run is waited for, though the writer
 remembers its client: only the re-run removes what the draining proxy wrote.
-A re-run that fails stays recorded, and is tried again on each sweep pass.
+A re-run that fails stays recorded, and is tried again on each sweep pass;
+with neither a retention window nor a spool budget there are no passes, and
+it is tried again only at the next start.
 
 `ControlClient` is the other half of the control API, in this package so the
 paths, parameters, token and response shape have one owner. It signs a fresh
@@ -1424,11 +1446,11 @@ ignores the token, is still narrowed by the query. It also reads recorded
 bodies and upgraded streams (`OpenHTTPArtifact`), scoped the same way, and
 passes `order=asc` for a follower reading forward from a `since` bound and
 `until` for a reader paging back newest first;
-`min_status`, `max_status` and `blocked` filter HTTP rows, and the SOCKS route
-refuses them.
+`min_status`, `max_status`, `blocked` and `after_id` filter HTTP rows, and the
+SOCKS route refuses them.
 
-A row's ID is written `http_<row>` wherever it leaves this package
-([`auditid`](../pkg/auditid)): `audit.HTTPExchange.ID` is an integer in the database
+A row's ID is written `http_<row>` (a DNS row's `dns_<row>`) wherever it leaves
+this package ([`auditid`](../pkg/auditid)): `audit.HTTPExchange.ID` is an integer in the database
 and in Go, and the prefixed string in JSON and on every path and parameter that
 names a record. The integer is what the write order and the cursor need; the
 prefix is what makes an ID say which trail it came from, beside the `cvd_` and
@@ -1490,11 +1512,15 @@ flowchart LR
   `RoundTripper`), which picks the pin's transport or the proxy's own. A
   certificate refused either way is answered here as a `502` naming the
   endpoint in `X-Discobox-Untrusted-Host` and the remedy in the body, and
-  audited once as blocked (`upstream certificate not trusted: …`), instead of
-  the connection being dropped, which the sandbox saw as an empty reply.
+  audited once as blocked (`upstream certificate not trusted: …`, or, under a
+  pin, `upstream certificate does not match the pin this sandbox trusts it
+  by: …`), instead of goproxy's own answer: on the MITM path the connection
+  dropped, which the sandbox saw as an empty reply, and on the plain path a
+  bare 500.
 - **An upstream that never answers is a `502` too.** The host unreachable, or
   it — or an upstream proxy in between — closing the connection, used to drop
-  the client's connection, which a sandbox saw as an empty reply. `roundTrip`
+  the client's connection on the MITM path, which a sandbox saw as an empty
+  reply, and answer a bare 500 on the plain path. `roundTrip`
   answers it with a `502` saying what failed and, behind an upstream proxy,
   naming it in `X-Discobox-Upstream-Proxy`: a pool nested in a discobox is
   refused by its outer proxy, and the remedy is there. It is recorded by the
@@ -1529,8 +1555,9 @@ pinned and passthrough CONNECT paths share standard NO_PROXY semantics.
 
 Standalone callers may set `Config.UpstreamProxy` for one shared upstream,
 with `UpstreamNoProxy` for bypasses, or use independent inherited schemes:
-uppercase before lowercase, missing HTTPS falling back to HTTP, and HTTP-only
-ALL_PROXY as a last fallback. A recognized enclosing forwarder is translated
+uppercase before lowercase, an unset HTTPS falling back to HTTP (one set to
+the empty string counts as set), and ALL_PROXY, used only when it is an
+`http://` URL, as HTTP's last fallback. A recognized enclosing forwarder is translated
 back to its host-reachable endpoint because this consumer runs on the host.
 Both `Transport.Proxy` and the scheme-aware `ConnectDial` route through the
 selected upstream or the destination dialer. SOCKS5 connects dial directly.
@@ -1539,8 +1566,10 @@ URL userinfo.
 
 ## Machine sandbox resolver
 
-Every `bridge.Dialer` reads `/var/lib/discobox/provider-resolver.json` at each
-TCP connection, for both direct HTTPS and a WSS edge. When present, it resolves
+A `bridge.Dialer` reads `/var/lib/discobox/provider-resolver.json` at each
+TCP connection to a name, for both direct HTTPS and a WSS edge that no edge
+file gives an `address`; a `vsock` or `unix` URL, an IP literal and an edge
+file's `address` never read it. When present, it resolves
 the transport host directly against that record's nameservers with Go's resolver,
 then verifies TLS using the original name. Absence retains normal system DNS;
 an unreadable or invalid record fails the dial instead of recursing into the

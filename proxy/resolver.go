@@ -81,9 +81,10 @@ type SecretReportOutcome = secrets.Outcome
 // The three outcomes a swapped credential can produce that a resolver is told
 // about. A credential that simply works is never reported.
 const (
-	// SecretRejected is a 401 with nothing different to retry with.
+	// SecretRejected is a 401, or a status a harness declared, with nothing
+	// different to retry with.
 	SecretRejected = secrets.OutcomeRejected
-	// SecretRejectedAfterRetry is a 401 on the retry too, sent with a
+	// SecretRejectedAfterRetry is such a refusal on the retry too, sent with a
 	// different credential than the one first refused.
 	SecretRejectedAfterRetry = secrets.OutcomeRejectedAfterRetry
 	// SecretAccepted clears a rejection this proxy reported earlier.

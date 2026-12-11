@@ -534,7 +534,7 @@ type DNSAuditEvent = audit.DNSEvent
 // RecordDNS audits a DNS query answered in this process on the proxy's behalf:
 // the pool's sandbox DNS runs beside the proxy and shares its trail, its
 // client identity and its retention (ADR 0148). It never blocks; under burst
-// the event is dropped and counted in /audit/dropped like any other.
+// the event is dropped and counted in /audit/dropped as dnsDropped.
 func (s *Server) RecordDNS(event DNSAuditEvent) {
 	s.audit.RecordDNS(event)
 }
@@ -592,10 +592,10 @@ func (s *Server) StopAccepting() {
 }
 
 // Drain stops accepting, and serves the connections the proxy holds to their
-// end, until ctx ends, which is when it returns ctx's error (ADR 26-11-26-536
-// §3): a plain HTTP connection closes once its current response is sent,
-// while a CONNECT tunnel, a MITM'd one included, and an upgraded stream run
-// until they end. The retention sweeper stops at once: the proxy taking over
+// end, until ctx ends, which is when it returns ctx's error; it returns nil
+// once they have all ended (ADR 26-11-26-536 §3): a plain HTTP connection
+// closes once its current response is sent, while a CONNECT tunnel, a MITM'd
+// one included, and an upgraded stream run until they end. The retention sweeper stops at once: the proxy taking over
 // sweeps the same trees. The caller closes the proxy afterwards (Close),
 // which cuts what is left and flushes the audit.
 func (s *Server) Drain(ctx context.Context) error {
@@ -655,7 +655,7 @@ func (s *Server) Close() error {
 	return s.audit.Close()
 }
 
-// Addr returns the listener address after ListenAndServe starts.
+// Addr returns the listener address after Serve starts.
 func (s *Server) Addr() net.Addr {
 	if s == nil {
 		return nil

@@ -44,10 +44,10 @@ type Config struct {
 
 	// UpstreamProxy forwards this proxy's own egress through another proxy.
 	// Empty means direct, and falls back to the standard proxy environment
-	// variables (see UpstreamProxyEnvVars). It exists for the nested case: a
-	// pool proxy running inside a Discobox sandbox has no route off-box, so it
-	// must hand traffic to the sandbox's own forwarder instead of dialing
-	// origins itself.
+	// variables (read as pooloutbound's inherit mode). It exists for the
+	// nested case: a pool proxy running inside a Discobox sandbox has no route
+	// off-box, so it must hand traffic to the sandbox's own forwarder instead
+	// of dialing origins itself.
 	UpstreamProxy string
 
 	// UpstreamNoProxy exempts destinations from UpstreamProxy, using the same
@@ -72,7 +72,8 @@ type SecretsConfig struct {
 	// regardless of what the resolver says. A resolver may return an earlier
 	// expiry and always wins; this bounds the case where it returns none at all
 	// — a grant that never expires — so a resolved credential is never cached
-	// indefinitely by a process that is not the one authorizing it.
+	// indefinitely by a process that is not the one authorizing it. Zero sets
+	// no ceiling.
 	PositiveTTLSeconds     int64
 	NegativeTTLSeconds     int64
 	RefreshIntervalSeconds int64
@@ -142,7 +143,7 @@ type CacheConfig struct {
 //
 // Both queues are bounded and drop rather than block, so their depth is the
 // burst the proxy can absorb before the audit log develops holes. QueueSize
-// buffers small metadata rows shared by the whole proxy and is sized
+// buffers the HTTP and SOCKS rows shared by the whole proxy and is sized
 // generously. StreamQueueSize is per upgraded stream and buffers raw payload
 // chunks, so its depth multiplies by both chunk size and concurrent streams.
 type RecordingConfig struct {
@@ -242,7 +243,7 @@ const (
 // It is derived rather than configured for the same reason imagereap derives
 // its own: the two are useless apart. Half the window bounds how far past the
 // retention a row can survive at 1.5x, and the clamps stop a very short window
-// becoming a busy loop or a very long one leaving the first pass days away.
+// becoming a busy loop or a very long one leaving the next pass days away.
 func SweepInterval(retention time.Duration) time.Duration {
 	interval := retention / 2
 	if interval < minSweepInterval {
