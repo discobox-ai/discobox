@@ -1,6 +1,6 @@
 # 26-12-11-473 — A keepalive waits out the quiet a stall of reads leaves
 
-- **Status**: Accepted with this PR
+- **Status**: Accepted with #2392
 - **Date**: 2026-12-11
 - **Issue**: [#2375](https://github.com/discobox-ai/discobox/issues/2375)
 - **Relates to**: #1408, #1680, #1695,
