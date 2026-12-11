@@ -102,6 +102,10 @@ type Member struct {
 	cancel context.CancelFunc
 	// selfDone closes once the member's own lease is let go at Leave.
 	selfDone chan struct{}
+	// draining closes at Drain: the server has stopped serving, and its
+	// duties hand over while its services drain.
+	draining  chan struct{}
+	drainOnce sync.Once
 }
 
 // DataDirID is the member id of the server whose data directory is dir: made
@@ -178,6 +182,7 @@ func Join(ctx context.Context, db *gorm.DB, opts Options) (*Member, error) {
 		return nil, err
 	}
 	m.othersLive = len(live) > 0
+	m.draining = make(chan struct{})
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	self, held, err := m.TryAcquire(ctx, memberPrefix+m.id)
 	if err != nil {
@@ -261,6 +266,10 @@ func (m *Member) ID() string { return m.id }
 // earlier one's claims for its own.
 func (m *Member) RunID() string { return m.runID }
 
+// SingleNode reports whether the database is one no other server can share
+// (Options.SingleNode): nothing another server does reaches this one.
+func (m *Member) SingleNode() bool { return m.single }
+
 // TTL is how long a lease outlives its holder's last renewal.
 func (m *Member) TTL() time.Duration { return m.ttl }
 
@@ -292,6 +301,22 @@ func (m *Member) LiveMembers(ctx context.Context) ([]string, error) {
 	return ids, nil
 }
 
+// ErrDraining is what asking for a lease answers once the member drains.
+var ErrDraining = errors.New("cluster: the server is stopping")
+
+// Drain says the server has stopped serving and is stopping: no lease is
+// given to it from now on, an Acquire waiting for one returns ErrDraining,
+// and a duty that cannot run without the server serving (a pool's channel,
+// whose streams the server no longer takes) lets its lease go on Draining,
+// so another server takes it while this one's services finish. Holds it
+// keeps are renewed until they are released or the member leaves.
+func (m *Member) Drain() {
+	m.drainOnce.Do(func() { close(m.draining) })
+}
+
+// Draining closes at Drain.
+func (m *Member) Draining() <-chan struct{} { return m.draining }
+
 // Leave releases this member's own lease, so the others see it gone at once
 // rather than at its expiry, and stops renewing every hold it has. Duties
 // release their own holds first, as they stop.
@@ -312,6 +337,11 @@ func (m *Member) TryAcquire(ctx context.Context, name string) (*Lease, bool, err
 	}
 	if m.ctx.Err() != nil {
 		return nil, false, errors.New("cluster: the member has left")
+	}
+	select {
+	case <-m.draining:
+		return nil, false, ErrDraining
+	default:
 	}
 	now := m.now().UTC()
 	// Read first: every server asks for every pool's channel lease each poll,
@@ -356,6 +386,9 @@ func (m *Member) Acquire(ctx context.Context, name string) (*Lease, error) {
 		if err != nil && ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
+		if errors.Is(err, ErrDraining) {
+			return nil, err
+		}
 		if held {
 			return lease, nil
 		}
@@ -365,6 +398,8 @@ func (m *Member) Acquire(ctx context.Context, name string) (*Lease, error) {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
+		case <-m.draining:
+			return nil, ErrDraining
 		case <-time.After(acquirePoll):
 		}
 	}

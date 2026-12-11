@@ -705,3 +705,79 @@ func TestAskingForAHeldLeaseWritesNothing(t *testing.T) {
 }
 
 type askingKey struct{}
+
+// A draining member is given no lease, and an Acquire waiting for one returns
+// at once: a secret's renewal waiting on another server's lease does not hold
+// a stopping server's services up until its caller's timeout.
+func TestADrainingMemberStopsWaitingForALease(t *testing.T) {
+	databases(t, func(t *testing.T, db *gorm.DB) {
+		a, b := join(t, db, "a"), join(t, db, "b")
+		lease, held, err := a.TryAcquire(context.Background(), "duty")
+		if err != nil || !held {
+			t.Fatalf("acquire: held %v, %v", held, err)
+		}
+		defer lease.Release()
+		waited := make(chan error, 1)
+		go func() {
+			_, err := b.Acquire(context.Background(), "duty")
+			waited <- err
+		}()
+		time.Sleep(100 * time.Millisecond)
+		b.Drain()
+		select {
+		case err := <-waited:
+			if !errors.Is(err, cluster.ErrDraining) {
+				t.Fatalf("Acquire on a draining member = %v, want ErrDraining", err)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("an Acquire went on waiting after its member drained")
+		}
+		lease.Release()
+		if _, held, err := b.TryAcquire(context.Background(), "duty"); held || !errors.Is(err, cluster.ErrDraining) {
+			t.Fatalf("a draining member asked for a free lease: held %v, %v", held, err)
+		}
+	})
+}
+
+// A failover is several servers each finding one lease expired and taking it
+// at once: exactly one gets it, by the take-over's guard on the row as it is
+// when the write lands, not as each read it.
+func TestOneOfTheServersRacingForAnExpiredLeaseTakesIt(t *testing.T) {
+	databases(t, func(t *testing.T, db *gorm.DB) {
+		const racers = 6
+		members := make([]*cluster.Member, racers)
+		for i := range members {
+			members[i] = join(t, db, fmt.Sprintf("m%d", i))
+		}
+		for round := range 5 {
+			name := fmt.Sprintf("pool-channel/p%d", round)
+			// Held by a server that died a while ago.
+			if err := db.Exec("INSERT INTO server_leases (name, member, holder, expires_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+				name, "dead", "dead/hold", time.Now().UTC().Add(-time.Minute), time.Now().UTC().Add(-time.Minute)).Error; err != nil {
+				t.Fatal(err)
+			}
+			var holders atomic.Int32
+			var wg sync.WaitGroup
+			start := make(chan struct{})
+			for _, m := range members {
+				wg.Go(func() {
+					<-start
+					lease, held, err := m.TryAcquire(context.Background(), name)
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					if held {
+						holders.Add(1)
+						t.Cleanup(lease.Release)
+					}
+				})
+			}
+			close(start)
+			wg.Wait()
+			if got := holders.Load(); got != 1 {
+				t.Fatalf("round %d: %d servers took one expired lease, want 1", round, got)
+			}
+		}
+	})
+}

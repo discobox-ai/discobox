@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -216,6 +217,33 @@ func TestAServerWaitingForAChannelForgetsAPoolAnotherRemoved(t *testing.T) {
 // time, and another server took it over) closes its channel: the new holder
 // dials its own, and the pool's agent keeps only the newest.
 func TestAServerThatLosesAChannelsLeaseClosesTheChannel(t *testing.T) {
+	agent := newChannelAgent(t)
+	pool, open := agent.pool, agent.open
+	db := leaseDatabase(t)
+	p := New(channelRuntime{url: agent.url}, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: pool, issuerKey: agent.serverKey}, recordingSink{pushed: make(chan string, 4)}, joinTestMember(t, db, 600*time.Millisecond))
+	t.Cleanup(func() { _ = p.Close() })
+	p.holdChannel(pool)
+	waitUntil(t, "the server never opened the pool's channel", func() bool { return open.open.Load() == 1 })
+
+	// Another server holds the lease now.
+	if err := db.Exec("UPDATE server_leases SET member = ?, holder = ?, expires_at = ? WHERE name = ?",
+		"other", "other/hold", time.Now().UTC().Add(time.Hour), "pool-channel/pool-1").Error; err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, "a server kept the channel of a pool whose lease another server took", func() bool { return open.open.Load() == 0 })
+}
+
+// channelAgent is pool-1's agent, serving its control-plane channel to a
+// server holding serverKey, and counting the channels open to it.
+type channelAgent struct {
+	url       string
+	open      *countingListener
+	pool      *model.Pool
+	serverKey ed25519.PrivateKey
+}
+
+func newChannelAgent(t *testing.T) channelAgent {
+	t.Helper()
 	_, serverKey, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -245,29 +273,9 @@ func TestAServerThatLosesAChannelsLeaseClosesTheChannel(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = listener.Close() })
 	go func() { _ = channel.Serve(context.Background(), listener) }()
-
 	pool := activePool("pool-1")
 	pool.PublicKey = base64.StdEncoding.EncodeToString(poolPublic)
-	db := leaseDatabase(t)
-	p := New(channelRuntime{url: agentAPI.URL}, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: pool, issuerKey: serverKey}, recordingSink{pushed: make(chan string, 4)}, joinTestMember(t, db, 600*time.Millisecond))
-	t.Cleanup(func() { _ = p.Close() })
-	p.holdChannel(pool)
-	waitFor := func(what string, cond func() bool) {
-		t.Helper()
-		for deadline := time.Now().Add(5 * time.Second); !cond(); time.Sleep(20 * time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatal(what)
-			}
-		}
-	}
-	waitFor("the server never opened the pool's channel", func() bool { return open.open.Load() == 1 })
-
-	// Another server holds the lease now.
-	if err := db.Exec("UPDATE server_leases SET member = ?, holder = ?, expires_at = ? WHERE name = ?",
-		"other", "other/hold", time.Now().UTC().Add(time.Hour), "pool-channel/pool-1").Error; err != nil {
-		t.Fatal(err)
-	}
-	waitFor("a server kept the channel of a pool whose lease another server took", func() bool { return open.open.Load() == 0 })
+	return channelAgent{url: agentAPI.URL, open: open, pool: pool, serverKey: serverKey}
 }
 
 // countingListener counts the connections accepted through it that are still
@@ -341,5 +349,35 @@ func TestAServerWaitingForAChannelDoesNotTakeOneWhosePoolIsBeingRemoved(t *testi
 			t.Fatal("a server kept waiting for the channel of a pool being removed")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A server stopping on purpose stops serving before its services drain, and
+// from then on a channel it keeps drops every stream its pool opens. Its
+// channels close and their leases go as it drains, before the provider is
+// closed, so another server takes them at once rather than once this one's
+// services have stopped (ADR 26-12-08-417 §7).
+func TestADrainingServerHandsItsChannelsOverBeforeItsServicesStop(t *testing.T) {
+	agent := newChannelAgent(t)
+	db := leaseDatabase(t)
+	// A TTL far longer than the test: only a release lets another server in.
+	member := joinTestMember(t, db, time.Hour)
+	p := New(channelRuntime{url: agent.url}, sandbox.ProviderDefinition{Name: "test"}, &fakePoolManager{pool: agent.pool, issuerKey: agent.serverKey}, recordingSink{pushed: make(chan string, 4)}, member)
+	t.Cleanup(func() { _ = p.Close() })
+	p.holdChannel(agent.pool)
+	waitUntil(t, "the server never opened the pool's channel", func() bool { return agent.open.open.Load() == 1 })
+
+	member.Drain()
+	waitUntil(t, "a draining server kept its pool's channel", func() bool { return agent.open.open.Load() == 0 })
+	other := joinTestMember(t, db, time.Hour)
+	waitUntil(t, "a draining server kept its pool's channel lease", func() bool {
+		lease, held, err := other.TryAcquire(context.Background(), channelLeasePrefix+"pool-1")
+		if held {
+			lease.Release()
+		}
+		return held && err == nil
+	})
+	if _, _, err := member.TryAcquire(context.Background(), channelLeasePrefix+"pool-1"); !errors.Is(err, cluster.ErrDraining) {
+		t.Fatalf("a draining server asked for a lease: %v, want ErrDraining", err)
 	}
 }

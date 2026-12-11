@@ -47,7 +47,13 @@ flowchart LR
   hold one, so they are an earlier run's. For the same reason a hold there
   never lapses: renewals that fail (SQLite's one writer busy) are tried
   again, and only another holder would end it, so a busy writer closes no
-  duty.
+  duty. `Member.SingleNode` says so, for what only another server's writes
+  would need (the provider instance watch).
+- **Drain.** A server that has stopped serving drains before its services
+  stop: `TryAcquire` refuses (`ErrDraining`), an `Acquire` waiting returns,
+  and a duty that needs the server serving (a pool's channel) watches
+  `Draining` and lets its lease go at once. Holds kept are renewed until
+  released or `Leave`.
 - **Startup lock.** `LockStartup` holds a PostgreSQL session advisory lock on
   a connection kept for it, from before the upgrade until the services have
   started. A server dying mid-start releases it with its connection; a
