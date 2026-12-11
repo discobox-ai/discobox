@@ -80,10 +80,13 @@ func TestAnchorsRefusesTextWithNoCertificate(t *testing.T) {
 func TestAnchorsRefusesAMalformedBlock(t *testing.T) {
 	a, b, c := testCAPEM(t, "a"), testCAPEM(t, "b"), testCAPEM(t, "c")
 	truncated := b[:len(b)/2]
+	headless := b[len(b)/2:]
 	badKey := "-----BEGIN PRIVATE KEY-----\n!!not base64!!\n-----END PRIVATE KEY-----\n"
 	bundles := map[string]string{
 		"truncated last":   a + truncated,
 		"truncated middle": a + truncated + "\n" + c,
+		"truncated head":   a + headless,
+		"headless middle":  a + headless + c,
 		"mismatched end":   a + strings.Replace(b, "-----END CERTIFICATE-----", "-----END X509 CRL-----", 1) + c,
 		"malformed key":    a + badKey,
 	}

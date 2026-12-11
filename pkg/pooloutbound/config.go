@@ -171,12 +171,20 @@ func Resolve(i Intent, lookup func(string) (string, bool)) (Resolved, error) {
 // pem.Decode skips a malformed block (truncated, mismatched END, bad base64)
 // and decodes the next good one, so each block is decoded from its own BEGIN
 // line: a BEGIN that does not start the block decoded there is refused rather
-// than dropped.
+// than dropped. Text skipped as outside any block must hold no END line, so a
+// block that lost its BEGIN line (a paste cut at the top) is refused too.
 func Anchors(raw string) (map[string]string, error) {
 	out := map[string]string{}
 	rest := []byte(raw)
 	for {
 		start := bytes.Index(rest, pemBegin)
+		skipped := rest
+		if start >= 0 {
+			skipped = rest[:start]
+		}
+		if bytes.Contains(skipped, pemEnd) {
+			return nil, errors.New("additional trust contains a malformed PEM block")
+		}
 		if start < 0 {
 			break
 		}
@@ -202,7 +210,10 @@ func Anchors(raw string) (map[string]string, error) {
 	return out, nil
 }
 
-var pemBegin = []byte("-----BEGIN")
+var (
+	pemBegin = []byte("-----BEGIN")
+	pemEnd   = []byte("-----END")
+)
 
 func (r Resolved) Revision() string {
 	b, _ := json.Marshal(r) //nolint:errchkjson // Resolved contains only strings; encoding cannot fail.
