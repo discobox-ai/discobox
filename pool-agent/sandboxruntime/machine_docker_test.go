@@ -12,6 +12,8 @@ import (
 	"github.com/discobox-ai/vm/pkg/machine/docker"
 
 	"github.com/discobox-ai/discobox/pkg/layout"
+	"github.com/discobox-ai/discobox/pool-agent/assetcache"
+	"github.com/discobox-ai/discobox/proxy/egress"
 )
 
 // dockerImageEnv names a registry image, such as debian:sid, that the
@@ -289,4 +291,94 @@ func assertDockerRoot(t *testing.T, r *MachineSandboxRuntime, e *engine.Engine, 
 	if err := e.Stop(ctx, inst, time.Minute); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A machine rebuilt by the status poll for a project layer, with no create
+// request in hand, is given a root from its plan's snapshot, found from what
+// the pool kept for it, and keeps its data and cache volumes: on a driver
+// whose machines have volumes of their own. It runs the steps of
+// rebuildForProjectLayer that choose the root (machineSnapshotInputs,
+// remakeOnNewRoot) and the driver's upgrade that gives it (upgradeMachine);
+// the stop and start around them need a sandbox agent in the machine, which
+// this driver's debian machine does not have.
+func TestMachineRebuiltForProjectLayerRootOnDocker(t *testing.T) {
+	ctx := context.Background()
+	r, e := dockerMachineRuntime(t, "sbxrt-layer-root", "sbx-docker-layer")
+	const sandboxID = "sbx_docker_layer"
+
+	// What the pool kept of the sandbox's last create: the delivery that
+	// placed its agent, and its machine's record with the build policy.
+	if err := assetcache.WriteRecord(r.sandboxRoot(sandboxID), assetcache.Delivery{Agent: testRecordAgent, Bundles: []assetcache.Pin{{Name: "discobox-platform", Digest: "sha256:" + strings.Repeat("a", 64)}}}); err != nil {
+		t.Fatal(err)
+	}
+	record := machineRecord{Started: true, DataOnVolume: true, ProvisionEgress: &egress.Policy{}}
+	in, err := r.machineSnapshotInputs(sandboxID, record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := r.newSnapshotPlan(r.snapshotBase(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := plan.Key()
+
+	// The plan's snapshot, as a build leaves it.
+	snap, err := e.Create(ctx, engine.CreateOptions{Name: snapshotMachineName(key)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Start(ctx, snap, engine.StartOptions{Timeout: 2 * time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	guest, err := e.Guest(ctx, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := guest.CopyTo(ctx, "/", fileTree(t, "provisioned", "provisioned\n")); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Stop(ctx, snap, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	committed, err := e.Commit(ctx, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := r.writeSnapshotRecord(key, snapshotRecord{Instance: committed.ID, Built: now, LastUsed: now}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The sandbox's machine, with its data on its volumes and a file on its
+	// root, stopped as the poll's rebuild stops it.
+	inst, err := e.Create(ctx, engine.CreateOptions{Name: "sbx-docker-layer", Data: &machine.DataVolume{}, Cache: &machine.CacheVolume{Key: "sbx-docker-layer"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Start(ctx, inst, engine.StartOptions{Timeout: 2 * time.Minute}); err != nil {
+		t.Fatal(err)
+	}
+	writeMachineFiles(t, r, inst)
+	if err := e.Stop(ctx, inst, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	record.Instance = inst.ID
+	if err := r.remakeOnNewRoot(ctx, inst, sandboxID, &record, in); err != nil {
+		t.Fatal(err)
+	}
+	if !record.NewRoot || record.NewRootSnapshot != key {
+		t.Fatalf("record = %+v; want a new root asked from the plan's snapshot %s", record, key)
+	}
+	if err := r.writeMachineRecord(sandboxID, record); err != nil {
+		t.Fatal(err)
+	}
+
+	upgraded, err := r.upgradeMachine(ctx, sandboxID, inst, &record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved, _, err := r.readMachineRecord(sandboxID); err != nil || saved.NewRoot || saved.Snapshot != key || saved.Instance != upgraded.ID {
+		t.Fatalf("machine record = %+v, %v; want the snapshot's root recorded, nothing left asked", saved, err)
+	}
+	assertDockerRoot(t, r, e, upgraded, true)
 }
