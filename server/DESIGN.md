@@ -213,7 +213,7 @@ not read again until the command takes its stdin, since dropping input would
 cut a large piped stdin short, so a command that neither reads its stdin nor
 prints runs on until it ends. Two things still end the session in that state:
 the command's output ending, and the request's context ending (a revoked
-peer's streams are cancelled that way), which closes the console.
+peer's streams are canceled that way), which closes the console.
 
 `get-http-audit` reads one exchange in full from the pool that recorded it; the
 pool is in the path because a record ID is only unique within it.
