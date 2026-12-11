@@ -441,9 +441,12 @@ func NewApp(ctx context.Context, writeDB, readDB, currentReadDB *gorm.DB, opts A
 	}
 	sshd.RegisterConnectRoute(router, sshServer)
 	joined = true
-	// The member leaves last, once the services have let go of the leases
+	// It runs once the server has stopped serving. The member drains first,
+	// so the duties that need the server serving (pools' channels) hand over
+	// at once, and leaves last, once the services have let go of the leases
 	// they hold, so the others see this server gone when it is.
 	shutdown := func(ctx context.Context) error {
+		member.Drain()
 		defer member.Leave()
 		return appServices.Stop(ctx)
 	}

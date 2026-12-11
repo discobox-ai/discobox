@@ -84,6 +84,17 @@ func newControlPlaneChannels(runtime RuntimeProvider, manager PoolManager, strea
 		panic("poolruntime: a provider that holds control-plane channels needs the cluster member that leases them")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
+	// A server stopping on purpose stops serving first, and a channel it
+	// keeps then drops every stream its pool opens: its leases go as it
+	// drains, not once its services have, so another server takes them at
+	// once.
+	go func() {
+		select {
+		case <-members.Draining():
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
 	return &controlPlaneChannels{
 		runtime: runtime,
 		manager: manager,
