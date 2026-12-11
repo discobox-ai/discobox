@@ -578,11 +578,14 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   earlier read over the recorded run, dropping the block it had to close;
   so a stop re-reads the record before writing.
 - **Whether rex went away is asked of rex, never read from how the program
-  exited or from timing.** The launcher, once the program has exited, asks
-  rex on its own client (`RunData.Answers`): an exit status of 129 misses a
-  shell that exits cleanly on the hangup, recording `exited` and powering
-  the box down; a data stream's end is not rex's end; and anything "not
-  seen yet" is a race a loaded box or a crashed rex loses.
+  exited or from what happened to be seen.** The launcher, once the program
+  has exited, asks rex on its own client (`RunData.Answers`): an exit status
+  of 129 misses a shell that exits cleanly on the hangup, recording `exited`
+  and powering the box down; a data stream's end is not rex's end; and
+  anything "not seen yet" is a race a loaded box or a crashed rex loses. A
+  rex that does not answer within `rexAnswerWait` reads as gone on purpose:
+  a terminal wrongly lost revives, one wrongly exited powers the box down.
+  Do not make an unanswered call fall back to `exited`.
 - **An end a run's own process wrote is never overwritten by its unit's
   state.** `settled` covers every ended status, `lost` included: a rex run's
   launcher writes `lost` while it is still in the run's scope, and an

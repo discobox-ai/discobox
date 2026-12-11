@@ -188,7 +188,7 @@ func (r *Runtime) awaitSession(ctx context.Context) (*session, error) {
 // runs are read and typed into meanwhile. A new run still goes to rex only
 // once the feature reads ready (Ready).
 func (r *Runtime) Run(ctx context.Context) {
-	if !r.answering() && !r.awaitFeatureReady(ctx) {
+	if !r.answering(ctx) && !r.awaitFeatureReady(ctx) {
 		return
 	}
 	listener, err := listenLaunch(ctx, r.cfg.LaunchSocket)
@@ -203,11 +203,12 @@ func (r *Runtime) Run(ctx context.Context) {
 
 // answering reports whether the box asked for rex and its rex-server already
 // accepts a connection: one that a run may be live in.
-func (r *Runtime) answering() bool {
+func (r *Runtime) answering(ctx context.Context) bool {
 	if wanted, _ := r.wanted(); !wanted {
 		return false
 	}
-	conn, err := net.DialTimeout("unix", r.cfg.Socket, time.Second)
+	dialer := net.Dialer{Timeout: time.Second}
+	conn, err := dialer.DialContext(ctx, "unix", r.cfg.Socket)
 	if err != nil {
 		return false
 	}
