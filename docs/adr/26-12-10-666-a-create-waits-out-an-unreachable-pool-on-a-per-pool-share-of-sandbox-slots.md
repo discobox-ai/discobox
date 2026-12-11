@@ -43,6 +43,13 @@ as long as it stays down.
    The pool provider reports a create whose host is not back by its deadline
    after a lost request as `ErrPoolNotReachable` too. On a pool that has served
    before that error is also `PoolComingBack`, and the 30-minute cap applies.
+   A pool that has never registered is deliberately not capped: the owner's
+   #2298 decision (no ceiling) stands for it, and #2281's cap was decided for
+   a pool that has served before and is re-registering. The cost is that a
+   pool whose first bootstrap never comes up leaves its boxes `pending`, with
+   the error shown and retried about every 5 minutes, until someone deletes
+   them or the pool; before, each settled `failed`. The per-pool slot share
+   bounds what such a pool holds.
 2. The `sandbox` reconcile type is registered with the per-pool partition key
    26-12-07-180 gave the delivery types (`store.SandboxPoolKey`): one pool's
    boxes take at most half the type's slots on a node, rounded down. A single
