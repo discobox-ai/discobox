@@ -83,7 +83,7 @@ type streamEvent struct {
 	payload   []byte
 }
 
-// BeginUpgradeStream creates a raw upgraded stream spool file.
+// beginUpgradeStream creates a raw upgraded stream spool file.
 func beginUpgradeStream(dir, clientID, upgradeType, extensions string, queueSize int, wg *sync.WaitGroup) (*StreamRecord, *StreamSession, error) {
 	if dir == "" {
 		return nil, nil, nil

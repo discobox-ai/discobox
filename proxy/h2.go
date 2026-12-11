@@ -21,7 +21,7 @@ func enableHTTP2(p *goproxy.ProxyHttpServer) {
 		p.Tr = &http.Transport{}
 	}
 	// goproxy's default transport shares one package-level TLS configuration
-	// among every proxy, and configuring h2 appends to its NextProtos in
+	// among every proxy, and configuring h2 sets its NextProtos in
 	// place; this proxy's transport gets its own.
 	p.Tr.TLSClientConfig = p.Tr.TLSClientConfig.Clone()
 	p.Tr.ForceAttemptHTTP2 = true

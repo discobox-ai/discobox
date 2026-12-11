@@ -37,10 +37,10 @@ type PoolHostConfig struct {
 	// never reaches the upstream at all.
 	ReadOnly bool
 	// UnspooledBodies is a host whose bodies are the pool's own bulk content
-	// — the build registry's layers (ADR 26-10-29-160 §4): neither a
-	// request's body nor a response's is spooled to the audit, whose byte
-	// budget would spend itself on them. Each exchange is still audited as a
-	// row.
+	// — the build registry's layers (ADR 26-10-29-160 §4): a response's body
+	// is not spooled to the audit, whose byte budget would spend itself on
+	// them (no pool host's request body is). Each exchange is still audited as
+	// a row.
 	UnspooledBodies bool
 }
 

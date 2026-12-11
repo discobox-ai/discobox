@@ -219,8 +219,7 @@ func TestMatchRefusesAPathItsParametersReroute(t *testing.T) {
 		"https://api.anthropic.com/v1/x/..;/../../other",
 		// Inside the prefix under every reading, but forwarded as
 		// /anthropic/v1/..;/v1/x, which a stripping target reads as
-		// /anthropic/v1/x after stepping out of and back into its prefix,
-		// and /v1/..;/../x as /x on the target.
+		// /anthropic/v1/x after stepping out of and back into its prefix.
 		"https://api.anthropic.com/v1/..;/v1/messages",
 		"https://api.anthropic.com/v1/messages/.;/x",
 		"https://api.anthropic.com/v1/messages/%2e%2e;x/x",

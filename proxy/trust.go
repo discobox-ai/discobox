@@ -167,7 +167,7 @@ type trustTable struct {
 }
 
 // trustKey says whether two trusts can share a transport: the same client,
-// endpoint, and pin. Uses and expiry do not change a connection.
+// endpoint, and pin. Expiry does not change a connection.
 func trustKey(t HostTrust) string {
 	return t.ClientID + "\x00" + t.Host + "\x00" + t.Pin.Kind + "\x00" + t.Pin.SHA256
 }
@@ -301,7 +301,8 @@ func (h *httpProxy) trustTable() *trustTable {
 // roundTrip sends every outbound request: on the client's pinned transport
 // when it holds a trust for the endpoint, on the proxy's own otherwise. An
 // upstream certificate that is refused either way is answered here, as a 502
-// that names the host, instead of the connection being dropped.
+// that names the host, instead of goproxy dropping a MITM'd connection or
+// answering a plain request with a bare 500.
 func (h *httpProxy) roundTrip(req *http.Request, ctx *goproxy.ProxyCtx) (*http.Response, error) {
 	meta, _ := ctx.UserData.(*requestMeta)
 	// A client's "Connection: close" is about its connection to this proxy,
@@ -353,9 +354,10 @@ func (h *httpProxy) roundTrip(req *http.Request, ctx *goproxy.ProxyCtx) (*http.R
 
 // upstreamFailed answers a request the upstream never answered: the host was
 // unreachable, or it — or the upstream proxy between this proxy and it — closed
-// the connection. goproxy would drop the client's connection, which a sandbox
-// sees as an empty reply and nothing else; a 502 that says what failed, and
-// which upstream proxy it failed behind, is something an agent can act on.
+// the connection. goproxy would drop a MITM'd client's connection, which a
+// sandbox sees as an empty reply and nothing else, or answer a plain request
+// with a bare 500; a 502 that says what failed, and which upstream proxy it
+// failed behind, is something an agent can act on.
 //
 // It is not a refusal. The request may have gone out and been acted on, so it
 // is recorded by the response path as an ordinary exchange the upstream

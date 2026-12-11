@@ -17,8 +17,9 @@ import (
 )
 
 // controlClientFixture runs a proxy with audit recording and an authenticated
-// control API, records one exchange for each of two sandboxes, and serves the
-// control API. It returns the served URL and the key the proxy trusts.
+// control API, records one exchange for sandbox-1 and two for sandbox-2, and
+// serves the control API. It returns the served URL, the key the proxy trusts,
+// and the audit database path.
 func controlClientFixture(t *testing.T) (string, ed25519.PrivateKey, string) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -81,7 +82,7 @@ func TestControlClientReadsWhatTheProxyAudited(t *testing.T) {
 		t.Fatalf("pool-wide read returned %d rows, want all 3", len(all))
 	}
 
-	// A sandbox-scoped client never sends client_id; the token carries the
+	// A sandbox-scoped client sends client_id and a token carrying the
 	// sandbox, and the proxy narrows to it.
 	scoped, err := client.ListHTTP(ctx, "sandbox-2", AuditQuery{})
 	if err != nil {

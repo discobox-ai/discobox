@@ -1073,10 +1073,10 @@ const portProbeUserAgent = "discobox-sandbox-agent (port probe)"
 // same write as its upgrade request.
 //
 // net/http parses the request with a bufio.Reader, so anything that arrives in
-// the same segment is already in that buffer when the handler runs. goproxy
-// hijacks the connection and throws that reader away (hijackConnection in
-// websocket.go), then relays from the raw connection — so without the wrapper
-// this proxy puts in front of it, those bytes reach nobody: the origin waits
+// the same segment is already in that buffer when the handler runs. Upstream
+// goproxy hijacks the connection and throws that reader away, then relays from
+// the raw connection — so without the replay the discobox-ai/goproxy fork adds
+// to hijackConnection (websocket.go), those bytes reach nobody: the origin waits
 // for a request it will never see and the client waits for an answer to it.
 //
 // TestHTTPProxyUpgradeAudit exercises the same path but writes after reading
@@ -1144,7 +1144,7 @@ func TestHTTPProxyUpgradeEarlyClientBytes(t *testing.T) {
 	conn := dialProxyMTLS(ctx, t, addr.String(), prepared.Clients["sandbox-1"])
 	// A deadline rather than the package timeout: the failure this pins is a
 	// hang, and a hang that waits for `go test` to give up costs ten minutes
-	// and reports a panic rather than this test's name.
+	// and ends in a panic for the whole test binary.
 	if err := conn.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
 		t.Fatalf("set deadline: %v", err)
 	}
@@ -1372,10 +1372,9 @@ func dialProxyMTLS(ctx context.Context, t *testing.T, addr string, material Clie
 
 func TestHTTPProxySecretSwapOverMITM(t *testing.T) {
 	// The assertion needs the request to reach the handler, which writes the
-	// audit row, even when goproxy's verifying MITM transport then rejects the
-	// self-signed test origin (see the comment on client.Do below). On Windows
-	// the MITM leg fails earlier than that, so no row is written and there is
-	// nothing to assert against. The proxy itself only ever runs on Linux.
+	// audit row. On Windows the MITM leg fails before that, so no row is
+	// written and there is nothing to assert against. The proxy itself only
+	// ever runs on Linux.
 	if runtime.GOOS == "windows" {
 		t.Skip("goproxy's MITM leg fails before the handler runs on Windows")
 	}
@@ -1463,9 +1462,9 @@ func TestHTTPProxySecretSwapOverMITM(t *testing.T) {
 	}
 	req.Header.Set("Authorization", "Bearer "+sentinel)
 	// The swap runs in the request handler before the upstream send, so it is
-	// verified through the audit trail even if goproxy's verifying MITM transport
-	// rejects the self-signed test origin. If the request does complete, the
-	// origin must have received the swapped real value.
+	// verified through the audit trail even if the round trip fails. If the
+	// request does complete, the origin must have received the swapped real
+	// value.
 	if resp, doErr := client.Do(req); doErr == nil {
 		_ = resp.Body.Close()
 		if sawAuth != "Bearer "+realValue {
@@ -1628,7 +1627,7 @@ func TestHTTPProxyBodilessResponsesKeepTheConnectionInSync(t *testing.T) {
 		case "/no-content":
 			w.WriteHeader(http.StatusNoContent)
 		case "/not-modified-chunked", "/no-content-chunked":
-			// RFC 9110 lets a 304 carry the Transfer-Encoding its 200 would
+			// RFC 9112 §6.1 lets a 304 carry the Transfer-Encoding its 200 would
 			// have, still with no body; net/http will not write one, so the
 			// head goes out by hand.
 			status := "304 Not Modified"

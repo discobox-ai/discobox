@@ -23,7 +23,8 @@ import (
 // sentinel is held to.
 //
 // It is a guard against mistakes, not a boundary. The value is looked for as
-// itself, in base64 and percent-encoded, and inside a header's base64 token;
+// itself, in base64 and percent-encoded, and inside a base64 token in the URL
+// or a header;
 // anything else — another encoding, a value split or encrypted, a stream the
 // proxy does not read — passes.
 

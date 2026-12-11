@@ -65,7 +65,7 @@ func (s *Server) ListenAndServeControl(ctx context.Context) error {
 
 // ServeControl serves the control API on listener until ctx ends, or the
 // listener is closed, which a drain does: the requests it accepted are still
-// answered, each a short read or one purge.
+// answered, each a read or one purge.
 func (s *Server) ServeControl(ctx context.Context, listener net.Listener) error {
 	server := &http.Server{
 		Handler:           s.ControlHandler(),
@@ -177,8 +177,7 @@ func (s *Server) handleControlHTTPArtifact(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if artifact == "" {
-		// The row itself, which is every field the recorder wrote rather than
-		// the summary a list returns.
+		// The row itself, which is every field the recorder wrote.
 		row, err := s.audit.GetHTTP(r.Context(), id, r.URL.Query().Get("client_id"))
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			http.NotFound(w, r)

@@ -236,10 +236,10 @@ type connectTunnel struct {
 }
 
 // misdirected reports whether req names a host other than the tunnel's. The
-// tunnel's authority is where the request goes; policy — the filter, header
-// rules, and the secret swap — judges the Host header. A request whose Host
-// names another host would have a credential bound to that host sent to the
-// tunnel's.
+// tunnel's authority is where the request goes; policy — the filter,
+// gateway matching, and the secret swap — judges the Host header. A request
+// whose Host names another host would have a credential bound to that host
+// sent to the tunnel's.
 func (t *connectTunnel) misdirected(req *http.Request) bool {
 	want := hostscope.Normalize(t.authority)
 	return hostscope.Normalize(req.Host) != want || hostscope.Normalize(req.URL.Host) != want
@@ -1134,14 +1134,14 @@ func refusalReason(verdict secrets.Verdict, err error) string {
 // sandbox actually received.
 //
 // The status is the caller's because a refusal is not always the answer. A
-// first attempt refused before it is sent is answered 403 here; a refused
-// retry is not answered at all, and the sandbox keeps whatever the upstream
-// already said, so claiming a 403 would put a response in the trail that
-// nobody received.
+// first attempt refused before it is sent is answered here (a 403, git's own
+// 200, or a 503); a refused retry is not answered at all, and the sandbox
+// keeps whatever the upstream already said, so claiming a 403 would put a
+// response in the trail that nobody received.
 //
 // The reason is the row's whole BlockedReason, led by what refused it: "route:"
-// for a credential's routes, "credential unavailable:" for a sentinel nothing
-// could resolve.
+// for a credential's routes, "raw:" for a raw binding, "credential
+// unavailable:" for a sentinel nothing could resolve.
 type refusalRecord struct {
 	url    string
 	header http.Header
@@ -1279,8 +1279,9 @@ func (b joinedBody) Close() error { return b.closer.Close() }
 // What the attempt settles is then reported (ADR 0132 §1), and the retry is
 // what makes the report worth anything: "the credential was refused" is a
 // rotation as often as it is a dead login, and only "the other value was
-// refused too" tells them apart. A retry that *works* reports nothing — that is
-// the blip ADR 0059 is about, and it is handled by having handled it.
+// refused too" tells them apart. A retry that *works* reports nothing new, and
+// only clears an earlier report — that is the blip ADR 0059 is about, and it
+// is handled by having handled it.
 //
 // A status a harness declared refuses its login on this request (its rejection
 // scope's statuses, requestMeta.refusing) is retried and reported exactly as a
@@ -1359,8 +1360,8 @@ func (h *httpProxy) retryRejectedSwap(resp *http.Response, ctx *goproxy.ProxyCtx
 	}
 	if err != nil || !verdict.Allow {
 		// Not an answer to the sandbox: the request has already been sent and
-		// answered, so the upstream's own 401 stands. What the refusal owes is
-		// the trail — the retry is refused where the first attempt was allowed,
+		// answered, so the upstream's own refusal stands. What the refusal owes
+		// is the trail — the retry is refused where the first attempt was allowed,
 		// which is recorded rather than only traced.
 		span.SetAttributes(attribute.Bool("proxy.secret_swap.retry.authorized", false))
 		h.recordRefusal(req, meta, meta.client, refusalRecord{
@@ -1423,14 +1424,14 @@ func (h *httpProxy) retryRejectedSwap(resp *http.Response, ctx *goproxy.ProxyCtx
 
 	retryResp, err := ctx.RoundTrip(retryReq)
 	if err != nil {
-		// The original 401 is still intact and unread; returning it beats
+		// The original refusal is still intact and unread; returning it beats
 		// turning a rejected request into a proxy error.
 		recordSpanError(span, err)
 		return nil
 	}
 
-	// The 401 was a real exchange with the upstream and is audited as one; the
-	// retry is audited as its own by the normal response path.
+	// The refusal was a real exchange with the upstream and is audited as one;
+	// the retry is audited as its own by the normal response path.
 	h.audit.RecordHTTP(h.auditEvent(req, resp, meta, time.Since(meta.start), false))
 	drainAndClose(resp.Body)
 
@@ -1517,9 +1518,9 @@ func bodyAllowed(req *http.Request, resp *http.Response) bool {
 // discardBody leaves a response that cannot carry a body with http.NoBody, the
 // only body goproxy relays as nothing: it frames any other as chunked, an empty
 // wrapper included. A 1xx, 204, or 304 also loses its transfer coding, which a
-// 304 may carry by the letter of RFC 9110 and for which goproxy would still
-// write a chunk terminator; after the headers the client reads it as the start
-// of the next response. A HEAD keeps its own: it describes the GET, and
+// 304 may carry by the letter of RFC 9112 §6.1 and for which goproxy would
+// still write a chunk terminator; after the headers the client reads it as
+// the start of the next response. A HEAD keeps its own: it describes the GET, and
 // net/http writes nothing after a HEAD's headers either way.
 func discardBody(req *http.Request, resp *http.Response) {
 	if bodyAllowed(req, resp) {
@@ -1952,9 +1953,9 @@ func (m *requestMeta) redactRequestHeaders() []string {
 }
 
 // responseHeaders is a response's headers as the audit keeps them. After an
-// exchange (a body swap, or any swap of a client whose swaps are exchanges)
-// the key is traded for whatever the upstream hands back, and a header may
-// carry it under any name, a Location URL included (ADR 26-11-11-080 §9): every value but those of framingHeaders is redacted,
+// exchange (a body or query swap, or any swap of a client whose swaps are
+// exchanges) the key is traded for whatever the upstream hands back, and a
+// header may carry it under any name, a Location URL included (ADR 26-11-11-080 §9): every value but those of framingHeaders is redacted,
 // names kept. Any other response is kept as it came, for the audit's own
 // name-based redaction.
 func (m *requestMeta) responseHeaders(headers http.Header) http.Header {
@@ -1973,7 +1974,7 @@ func (m *requestMeta) responseHeaders(headers http.Header) http.Header {
 }
 
 // framingHeaders are the response headers that say how a body is framed and
-// when, never what it grants: what a body swap's audit row keeps.
+// when, never what it grants: what an exchange's audit row keeps.
 var framingHeaders = []string{"Content-Type", "Content-Length", "Content-Encoding", "Transfer-Encoding", "Date", "Cache-Control", "Vary", "Connection"}
 
 // url returns the URL to record in audit, preferring the pre-swap URL when a
