@@ -112,8 +112,15 @@ func TestAPowerDownLogsHowItEnded(t *testing.T) {
 	hang := make(chan struct{})
 	t.Cleanup(func() { close(hang) })
 	f2.driver.killHangs = hang
+	reached := make(chan struct{}, 1)
+	f2.driver.killReached = reached
 	go func() {
-		time.Sleep(200 * time.Millisecond)
+		// Cancel once the forced stop is reached, however long the steps
+		// before it take on a loaded machine.
+		select {
+		case <-reached:
+		case <-time.After(time.Minute):
+		}
 		cancel()
 	}()
 	if _, err := f2.runtime.PowerDownSandbox(ctx, "sbx_44", PowerDownIdle); err == nil {
