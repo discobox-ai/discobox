@@ -6,12 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/discobox-ai/vm/pkg/machine"
 
@@ -20,6 +22,7 @@ import (
 
 	workerclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
+	"github.com/discobox-ai/discobox/pool-agent/provisioner"
 )
 
 // importTestEntry is one entry of a container's tree, as an export writes it.
@@ -302,5 +305,155 @@ func TestAnImportedSourceUnderALinkInTheTreesDataIsRefused(t *testing.T) {
 	_, err := r.CreateSandbox(ctx, req)
 	if err == nil || !strings.Contains(err.Error(), "holds a link") {
 		t.Fatalf("create = %v, want the link refused", err)
+	}
+}
+
+// The machine holds an imported tree from the moment its copy is on the
+// guest's disk, whatever comes after: a start whose agent never answers
+// records it, the next start, finding the machine running and placed,
+// removes the staged copy, and a new root that keeps the machine's volume
+// places nothing of the tree again, even where a copy is still staged (a
+// removal cut short) and the machine has had another instance ID since (a
+// driver may give one across a new root), so an edit the box made after the
+// import is never put back to the tree's.
+func TestAnImportedTreeIsNotPlacedAgainOverTheVolumeANewRootKeeps(t *testing.T) {
+	requirePOSIXHost(t)
+	f := newMachineFixture(t, nil)
+	r := f.runtime
+	ctx := context.Background()
+	const sandboxID = "sbx_importcut"
+	if err := r.ImportTree(ctx, sandboxID, importedBox(t)); err != nil {
+		t.Fatal(err)
+	}
+
+	// The create places and wires the tree, and its agent does not answer
+	// in time: the start fails with the machine running.
+	r.agentReadyTimeout = 2 * time.Second
+	f.agents.healthzHeld = make(chan struct{})
+	if _, err := r.CreateSandbox(ctx, machineImportCreate(sandboxID)); err == nil {
+		t.Fatal("a create whose agent never answered succeeded")
+	}
+	close(f.agents.healthzHeld)
+	r.agentReadyTimeout = 0
+	inst, err := f.owner.Instance(ctx, "sbx-importcut")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record, _, err := r.readMachineRecord(sandboxID); err != nil || record.TreePlaced != inst.ID {
+		t.Fatalf("tree placed in %q, %v; want the instance %q, recorded once the copy was on its disk", record.TreePlaced, err, inst.ID)
+	}
+	if staged, err := r.importedTreeStaged(sandboxID); err != nil || !staged {
+		t.Fatalf("staged after a start that ended before its agent answered = %v, %v; want it kept", staged, err)
+	}
+
+	// The next start finds the machine running and placed, and removes the
+	// staged copy: the machine holds the box.
+	if err := r.StartSandbox(ctx, sandboxID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if staged, err := r.importedTreeStaged(sandboxID); err != nil || staged {
+		t.Fatalf("staged after a start = %v, %v; want it removed", staged, err)
+	}
+	// A boot whose agent answers reads that the box keeps its data on the
+	// volume, which a new root keeps.
+	if err := r.StopSandbox(ctx, sandboxID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.StartSandbox(ctx, sandboxID, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// The box edits its work.
+	guest, err := r.engine.Guest(ctx, inst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := guest.CopyTo(ctx, "/", fileTree(t, ".discobox/data/.working-root/notes.txt", "edited")); err != nil {
+		t.Fatal(err)
+	}
+	// A removal cut short left part of the staged copy, and the machine is
+	// part way through a new root it asked for, under which its driver gave
+	// it another instance ID: the record names one the machine no longer
+	// has.
+	if err := os.MkdirAll(filepath.Join(r.sandboxDataRootPath(sandboxID), ".working-root"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.sandboxDataRootPath(sandboxID), ".working-root", "notes.txt"), []byte("notes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	record, _, err := r.readMachineRecord(sandboxID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Instance, record.TreePlaced = "an-earlier-instance", "an-earlier-instance"
+	record.NewRoot, record.NewRootAsked = true, true
+	if err := r.writeMachineRecord(sandboxID, record); err != nil {
+		t.Fatal(err)
+	}
+
+	// A spec change's create finds the machine under its new ID and
+	// finishes the new root, keeping its volume.
+	req := machineImportCreate(sandboxID)
+	req.Config.SpecFingerprint = workerclient.NewOptString("spec-2")
+	if _, err := r.CreateSandbox(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if f.driver.upgrades != 1 {
+		t.Fatalf("upgrades = %d, want the new root asked for given", f.driver.upgrades)
+	}
+	if inst, err = f.owner.Instance(ctx, "sbx-importcut"); err != nil {
+		t.Fatal(err)
+	}
+	if guest, err = r.engine.Guest(ctx, inst); err != nil {
+		t.Fatal(err)
+	}
+	if got := readMachineFile(t, guest, "/.discobox/data/.working-root/notes.txt"); got != "edited" {
+		t.Fatalf("notes after a new root = %q, want the box's own edit", got)
+	}
+	if staged, err := r.importedTreeStaged(sandboxID); err != nil || staged {
+		t.Fatalf("staged after the new root's start = %v, %v; want what was left removed", staged, err)
+	}
+}
+
+// A tree whose files have more owners than a machine's placement gives back
+// is refused by the import, before anything is kept: refused at placement
+// instead, it would become a box that never starts, after a transfer had
+// archived its source. The limit is the placement's own.
+func TestAMachinePoolRefusesAnImportWithMoreOwnersThanItsPlacementGivesBack(t *testing.T) {
+	requirePOSIXHost(t)
+	f := newMachineFixture(t, nil)
+	ctx := context.Background()
+	r := f.runtime
+	if r.placedTreeOwners != provisioner.MaxTreeOwners {
+		t.Fatalf("a machine pool's import limit = %d, want its placement's, %d", r.placedTreeOwners, provisioner.MaxTreeOwners)
+	}
+	// One owner more than the limit, the extra one refused before the
+	// restore would give it its file: owners a test can give files to are
+	// few, so the limit is lowered to the one it can.
+	r.placedTreeOwners = 1
+	uid, gid := os.Getuid(), os.Getgid()
+	if uid == 0 {
+		uid, gid = 1000, 1000
+	}
+	var buf bytes.Buffer
+	archive := tarsums.NewWriter(&buf)
+	for _, h := range []*tar.Header{
+		{Name: "data/", Typeflag: tar.TypeDir, Mode: 0o755, Uid: uid, Gid: gid},
+		{Name: "data/mine", Typeflag: tar.TypeReg, Mode: 0o644, Uid: uid, Gid: gid},
+		{Name: "data/theirs", Typeflag: tar.TypeReg, Mode: 0o644, Uid: uid + 4242, Gid: gid + 4242},
+	} {
+		if err := archive.WriteHeader(h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	err := r.ImportTree(ctx, "sbx_owners", &buf)
+	if !errors.Is(err, ErrTreeRefused) || !strings.Contains(err.Error(), "more than 1 owners other than root") {
+		t.Fatalf("import of a tree with two owners where one is given back = %v, want it refused", err)
+	}
+	if _, statErr := os.Stat(r.sandboxRoot("sbx_owners")); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("the refused tree left %v, want nothing kept", statErr)
 	}
 }

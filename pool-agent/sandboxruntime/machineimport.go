@@ -28,9 +28,12 @@ import (
 // machine does not exist yet. The create's first placement in an instance
 // copies them into the guest's data root, after the agent already on the
 // disk is stopped and before `discobox-provision apply` wires the machine, so
-// the wiring runs over a data root that already holds the box. They are
-// removed from the pool once that instance's agent has answered
-// (settleImportedTree): from then on they are the machine's.
+// the wiring runs over a data root that already holds the box. The machine
+// holds them from the moment the copy is on its disk: that is recorded then
+// (machineRecord.TreePlaced), and nothing places them in it again, whatever
+// its next start or root. The pool's staged copy is removed once a start
+// finds an agent answering, or the machine running on its placement
+// (settleImportedTree).
 
 // machineDataRoot is a machine's data root in its guest, relative to the
 // guest's root, as a placement's tree names it.
@@ -65,13 +68,32 @@ func (r *MachineSandboxRuntime) importedTreeStaged(sandboxID string) (bool, erro
 // back after the guest's copy: the box's account is the one its spec names on
 // either kind of box, so those ids are already the account's, and nothing is
 // re-owned to another. It places nothing where the pool has nothing staged,
-// or where inst has had the tree already.
-func (r *MachineSandboxRuntime) placeImportedTree(ctx context.Context, sandboxID string, inst machine.Instance, guest machine.Guest, record machineRecord) error {
+// or where the machine has had the tree already, in this instance or one
+// its new root replaced (the record says which); a machine made again with
+// nothing of the old one's is recorded without it (remakeMachine).
+//
+// Once the copy is synced to the guest's disk, it is recorded: the machine
+// holds the box from here, and a start that ends before its agent answers
+// leaves nothing for a later placement to copy over the box's own edits.
+// Whether it was placed is read from the record as it is now, never a
+// caller's copy, which a placement earlier in the same start (one retried,
+// or one the machine was restarted onto) may predate.
+func (r *MachineSandboxRuntime) placeImportedTree(ctx context.Context, sandboxID string, inst machine.Instance, guest machine.Guest, created []sandboxconfig.Source) error {
 	staged, err := r.importedTreeStaged(sandboxID)
-	if err != nil || !staged || record.TreePlaced == inst.ID {
+	if err != nil || !staged {
 		return err
 	}
-	sources, err := r.importedSources(sandboxID, record.Bootstrap.Runtime.Sources)
+	record, ok, err := r.readMachineRecord(sandboxID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNoContainer
+	}
+	if record.TreePlaced != "" {
+		return nil
+	}
+	sources, err := r.importedSources(sandboxID, created)
 	if err != nil {
 		return fmt.Errorf("place sandbox %s's imported tree: %w", sandboxID, err)
 	}
@@ -90,10 +112,9 @@ func (r *MachineSandboxRuntime) placeImportedTree(ctx context.Context, sandboxID
 	if err != nil {
 		return fmt.Errorf("place sandbox %s's imported tree: %w", sandboxID, err)
 	}
-	// On the guest's disk before anything can stop the machine: a restart
-	// the wiring asks for, forced, would otherwise lose a copy that no later
-	// placement in this instance makes again, and settleImportedTree removes
-	// the pool's copy once an agent answers, whatever reached the disk.
+	// On the guest's disk before it is recorded placed, and before anything
+	// can stop the machine: a restart the wiring asks for, forced, would
+	// otherwise lose a copy that no later placement makes again.
 	stderr := &tailBuffer{limit: stopAgentStderrLimit}
 	code, err := machine.Run(ctx, guest, machine.ExecRequest{Argv: guestSync}, nil, io.Discard, stderr)
 	switch {
@@ -101,6 +122,12 @@ func (r *MachineSandboxRuntime) placeImportedTree(ctx context.Context, sandboxID
 		return fmt.Errorf("flush sandbox %s's imported tree to its machine's disk: %w", sandboxID, err)
 	case code != 0:
 		return fmt.Errorf("flush sandbox %s's imported tree to its machine's disk: exit %d: %s", sandboxID, code, stderr.message())
+	}
+	// The caller holds the sandbox's power lock, so nothing else has
+	// written the record since it was read above.
+	record.TreePlaced = inst.ID
+	if err := r.writeMachineRecord(sandboxID, record); err != nil {
+		return fmt.Errorf("record sandbox %s's imported tree placed: %w", sandboxID, err)
 	}
 	return nil
 }
@@ -193,13 +220,15 @@ func (r *MachineSandboxRuntime) writeImportedTree(ctx context.Context, w io.Writ
 	return archive.Close()
 }
 
-// settleImportedTree records that inst holds the sandbox's imported tree,
-// once its agent has answered on it, and then removes the staged copy: the
-// box's data is its machine's from here, kept and lost on the same terms as
-// any machine box's. A failure leaves the copy staged, and the next start
-// settles it; nothing places it again in this instance. The caller holds
-// the sandbox's power lock.
-func (r *MachineSandboxRuntime) settleImportedTree(sandboxID, instance string) error {
+// settleImportedTree removes the pool's staged copy of an imported tree the
+// sandbox's machine holds (placeImportedTree recorded it): the box's data is
+// its machine's from here, kept and lost on the same terms as any machine
+// box's. It is called once a start finds its agent answering, or the machine
+// already running on its placement, and removes nothing the record does not
+// say was placed. A failure, or a removal cut short, leaves what is left
+// staged for the next start to remove; nothing places it again. The caller
+// holds the sandbox's power lock.
+func (r *MachineSandboxRuntime) settleImportedTree(sandboxID string) error {
 	staged, err := r.importedTreeStaged(sandboxID)
 	if err != nil || !staged {
 		return err
@@ -211,11 +240,8 @@ func (r *MachineSandboxRuntime) settleImportedTree(sandboxID, instance string) e
 	if !ok {
 		return ErrNoContainer
 	}
-	if record.TreePlaced != instance {
-		record.TreePlaced = instance
-		if err := r.writeMachineRecord(sandboxID, record); err != nil {
-			return err
-		}
+	if record.TreePlaced == "" {
+		return nil
 	}
 	for _, dir := range []string{r.sandboxDataRootPath(sandboxID), r.sandboxSourcesRoot(sandboxID)} {
 		if err := os.RemoveAll(dir); err != nil {

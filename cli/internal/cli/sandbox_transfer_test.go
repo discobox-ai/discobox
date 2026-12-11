@@ -30,6 +30,12 @@ func transferSandboxJSON(id, name, runtimeState string) string {
 		`"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}`
 }
 
+// withDisplayState is body, one discobox as transferSandboxJSON reports it,
+// in the display state given.
+func withDisplayState(body, state string) string {
+	return strings.Replace(body, `"state":"ready"`, `"state":"ready","displayState":"`+state+`"`, 1)
+}
+
 // A running discobox is refused rather than copied while it writes: a tar of a
 // live tree can catch a git index part way through, and the reader finds out
 // only after the transfer (ADR 0123 §2).
@@ -301,6 +307,13 @@ func TestTransferStreamsBetweenServersAndArchivesTheSource(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/sandboxes/sbx_moved") {
+			if sourceDeleted {
+				t.Error("the source was archived before the moved discobox was seen running")
+			}
+			_, _ = w.Write([]byte(withDisplayState(transferSandboxJSON("sbx_moved", "my-box", "running"), "running")))
+			return
+		}
 		_, _ = w.Write([]byte(`{"projects":[]}`))
 	}))
 	defer destination.Close()
@@ -361,6 +374,71 @@ func TestTransferKeepLeavesTheSourceInPlace(t *testing.T) {
 	}
 	if sourceDeleted {
 		t.Error("--keep archived the source anyway")
+	}
+}
+
+// A moved discobox that fails to start leaves its source in place: the
+// destination may refuse what it was given only once it places it (a machine
+// pool's guest, its disk), and archiving the source then would leave the
+// user a failed copy and no working box.
+func TestTransferWhoseNewDiscoboxFailsToStartKeepsTheSource(t *testing.T) {
+	var sourceStopped, sourceDeleted bool
+	source := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/export") {
+			w.Header().Set("Content-Type", exportMediaType)
+			_, _ = w.Write([]byte("archive"))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/stop"):
+			sourceStopped = true
+			w.WriteHeader(http.StatusAccepted)
+		case r.Method == http.MethodDelete:
+			sourceDeleted = true
+			writeSandboxArchive(w)
+			return
+		case strings.HasSuffix(r.URL.Path, "/sandboxes"):
+			_, _ = w.Write([]byte(`{"sandboxes":[` + transferSandboxJSON("sbx_1", "my-box", "running") + `]}`))
+			return
+		}
+		state := "running"
+		if sourceStopped {
+			state = "stopped"
+		}
+		_, _ = w.Write([]byte(transferSandboxJSON("sbx_1", "my-box", state)))
+	}))
+	defer source.Close()
+	destination := httptest.NewServer(ignoringPortProbe(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/sandboxes/import"):
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"sandbox":` + transferSandboxJSON("sbx_moved", "my-box", "") + `}`))
+		case strings.HasSuffix(r.URL.Path, "/sandboxes/sbx_moved"):
+			failed := withDisplayState(transferSandboxJSON("sbx_moved", "my-box", ""), "error")
+			failed = strings.Replace(failed, `"displayState":"error"`, `"displayState":"error","errorMessage":"the tree states more than 64 owners other than root"`, 1)
+			_, _ = w.Write([]byte(failed))
+		default:
+			_, _ = w.Write([]byte(`{"projects":[]}`))
+		}
+	}))
+	defer destination.Close()
+
+	app := &App{serverURL: source.URL, autoStart: autoStartServerFalse, projectID: "project-1", output: "table"}
+	target := &server{name: "lab", address: destination.URL, app: app.forServer(destination.URL)}
+	err := app.transferSandbox(newTestCommand(t), "sbx_1", target, sandboxImportOptions{}, false)
+	if err == nil || !strings.Contains(err.Error(), "more than 64 owners") || !strings.Contains(err.Error(), "was not archived") {
+		t.Fatalf("transfer = %v, want it failed with the new discobox's reason, and the source kept", err)
+	}
+	// Which box is where, and the way on from each.
+	for _, want := range []string{"imported as sbx_moved on lab", `"discobox rm sbx_1"`, "remove sbx_moved from lab"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("transfer = %v, want it to say %q", err, want)
+		}
+	}
+	if sourceDeleted {
+		t.Error("the source was archived though the moved discobox did not start")
 	}
 }
 
@@ -427,6 +505,8 @@ func TestTransferWithinOneServerMovesToAnotherPoolUnderANewName(t *testing.T) {
 				case r.Method == http.MethodDelete:
 					archived = true
 					writeSandboxArchive(w)
+				case strings.HasSuffix(r.URL.Path, "/sandboxes/sbx_moved"):
+					_, _ = w.Write([]byte(withDisplayState(withPool(transferSandboxJSON("sbx_moved", "my-box-vm", "running"), otherPool), "running")))
 				case strings.HasSuffix(r.URL.Path, "/sandboxes"):
 					_, _ = w.Write([]byte(`{"sandboxes":[` + withPool(transferSandboxJSON("sbx_1", "my-box", "running"), ownPool) + `,` +
 						withPool(transferSandboxJSON("sbx_old", "old-box", ""), ownPool) + `]}`))

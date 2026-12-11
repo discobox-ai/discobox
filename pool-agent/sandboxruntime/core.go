@@ -36,6 +36,12 @@ type sandboxCore struct {
 	projectID             string
 	poolID                string
 	controlPlanePublicKey string
+	// placedTreeOwners is how many owners other than root an imported tree's
+	// `data` and `sources` may state, refused at the import (ImportTree) so a
+	// tree this pool's placement would refuse never becomes a box; 0 is no
+	// limit. A machine pool's placement gives each owner back
+	// (provisioner.MaxTreeOwners); a container's tree is bound, not copied.
+	placedTreeOwners int
 	// agentTLS is whether this pool's sandboxes' agents serve their API over
 	// TLS, which it tells each in its bootstrap as it is made (ADR
 	// 26-10-29-481 §3). A sandbox already made is reached as it was made

@@ -645,14 +645,25 @@ Docker then shows.
   move, since the older agent, still on the disk, answers over a lost new
   layer. An agent that names none is taken at its answer only where the
   instance held no other layer. The pool runs nothing in a guest to flush
-  a layer. An imported tree has no agent to name it, and the pool removes
-  its own copy once any agent answers (`settleImportedTree`), so
-  `placeImportedTree` syncs the guest after the copy, before apply can
-  restart it. A running machine's placement left unrecorded reads as a start that
-  did not finish (`answersRunning`) and restarts the machine on its next
-  request, so leave one unrecorded only where the record could be false —
-  a layer the agent does not name, or a read that failed — never as a
-  shortcut.
+  a layer. An imported tree has no agent to name it: `placeImportedTree`
+  syncs the guest after the copy, before apply can restart it, and only
+  then records it placed (`treePlaced`), which nothing but a machine made
+  again clears, so no later start or new root copies the import-time tree
+  over the box's own edits. A running machine's placement left unrecorded
+  reads as a start that did not finish (`answersRunning`) and restarts the
+  machine on its next request, so leave one unrecorded only where the
+  record could be false — a layer the agent does not name, or a read that
+  failed — never as a shortcut.
+- **A machine record field that outlives the root is carried where the
+  record is rebuilt.** `buildMachine` makes a new `machineRecord` when the
+  instance ID it finds is not the record's, which a driver may hand out part
+  way through an upgrade that keeps the volume. An upgrade still asked for
+  (`newRoot*`) is always carried there; a field about what the volume holds
+  (`treePlaced`) is carried unless the create made the machine just now (its
+  create still marked begun), since a machine just made holds none of it.
+  One dropped there is lost without a trace. And write a field onto the
+  record as it is on disk, not a caller's copy: a placement earlier in the
+  same start may have written since.
 - **Only a record whose absence means "do it again" reads a cut-short one as
   absent.** `agent-placed.json` may (the agent is placed again), and only for
   an empty or non-JSON file; JSON of another shape still fails. Any other
@@ -762,7 +773,9 @@ rule set per restart.
   the spool its caller names on the pool's disk, never `/tmp`, which on a
   pool machine is memory: in an imported workspace an owner's paths are
   nearly every file. A tree may state at most `MaxTreeOwners`, since each
-  is a file the one shared pool agent holds open. A caller placing an
+  is a file the one shared pool agent holds open; a machine pool's import
+  refuses a tree past it (`placedTreeOwners`), so one is never refused only
+  at placement, after a transfer archived its source. A caller placing an
   account's tree names a spool; one that passes none is refused any owner
   but root, never given `/tmp`.
 - **disco-vm and discobox each have an ADR 26-11-23-458**, about different

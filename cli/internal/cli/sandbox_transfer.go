@@ -34,6 +34,10 @@ const (
 	// is read. Generous: stopping runs the harness's own shutdown and flushes
 	// its terminals.
 	stopWaitTimeout = 2 * time.Minute
+	// transferStartTimeout bounds waiting for a moved discobox to start before
+	// its source is archived. Generous: the first start on a machine pool makes
+	// a machine and copies the whole tree into it.
+	transferStartTimeout = 15 * time.Minute
 )
 
 type sandboxImportResponse struct {
@@ -174,8 +178,9 @@ server it is on.
 
 The discobox is stopped, its spec and durable data are streamed straight from
 one server to the other through this command, and the source is archived once
-the destination confirms it. The bytes are never written to disk here, so a
-transfer needs no room for a copy.
+the new discobox is running. One that fails to start, or is still not running
+after 15 minutes, leaves the source where it is, stopped. The bytes are never
+written to disk here, so a transfer needs no room for a copy.
 
 Archiving the source keeps its data and drops its container, so a transfer that
 turns out to be wrong is undone with "discobox admin box unarchive". The archive
@@ -562,6 +567,21 @@ func (a *App) transferSandbox(cmd *cobra.Command, sandboxArg string, target *ser
 	}
 	reportImportWarnings(stderr, result)
 
+	if !keep {
+		// The source goes only once the new discobox has shown it starts: a
+		// destination that refuses what it was given only once it places it
+		// (a machine pool's guest, its disk, the tree's owners) would
+		// otherwise leave a failed copy and an archived original.
+		started, err := destination.awaitTransferredSandbox(ctx, stderr, destinationProject, result.Sandbox.ID, target.name)
+		if err != nil {
+			// Both are left as they are: say which is which, and the way on
+			// from each, since running the transfer again would be refused
+			// the name the new one holds.
+			return fmt.Errorf("%w\n%s is still on %s, stopped, and was not archived. Once %s runs, archive the source with \"discobox rm %s\"; or remove %s from %s before trying the transfer again",
+				err, sandboxLabel(sandbox), a.sourceServerName(), result.Sandbox.ID, sandboxID, result.Sandbox.ID, target.name)
+		}
+		result.Sandbox = started
+	}
 	if keep {
 		fmt.Fprintf(stderr, "%s is still on %s, stopped\n", sandboxLabel(sandbox), a.sourceServerName())
 	} else if err := archiveTransferredSandbox(ctx, client, projectID, sandboxID); err != nil {
@@ -574,6 +594,25 @@ func (a *App) transferSandbox(cmd *cobra.Command, sandboxArg string, target *ser
 		fmt.Fprintf(stderr, "Archived %s on %s\n", sandboxLabel(sandbox), a.sourceServerName())
 	}
 	return a.writeSandbox(cmd, result.Sandbox)
+}
+
+// awaitTransferredSandbox waits for the discobox a transfer imported to start
+// on this app's server, saying it waits, and returns it as it was seen running.
+func (a *App) awaitTransferredSandbox(ctx context.Context, stderr io.Writer, projectID, sandboxID, serverName string) (*apimodel.Sandbox, error) {
+	client, err := a.apiClient()
+	if err != nil {
+		return nil, err
+	}
+	fmt.Fprintf(stderr, "Waiting for %s to start on %s…\n", sandboxID, serverName)
+	started, err := a.waitForSandboxCtx(ctx, client, projectID, sandboxID, transferStartTimeout)
+	switch {
+	case err == nil:
+		return started, nil
+	case errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil:
+		return nil, fmt.Errorf("imported as %s on %s, which is not running after %s", sandboxID, serverName, transferStartTimeout)
+	default:
+		return nil, fmt.Errorf("imported as %s on %s, which did not start: %w", sandboxID, serverName, err)
+	}
 }
 
 // refuseSameServerTransfer refuses a move within one server that is not a

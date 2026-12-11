@@ -1272,8 +1272,9 @@ server it is on.
 
 The discobox is stopped, its spec and durable data are streamed straight from
 one server to the other through this command, and the source is archived once
-the destination confirms it. The bytes are never written to disk here, so a
-transfer needs no room for a copy.
+the new discobox is running. One that fails to start, or is still not running
+after 15 minutes, leaves the source where it is, stopped. The bytes are never
+written to disk here, so a transfer needs no room for a copy.
 
 Archiving the source keeps its data and drops its container, so a transfer that
 turns out to be wrong is undone with "discobox admin box unarchive". The archive

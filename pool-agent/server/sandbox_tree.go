@@ -152,7 +152,8 @@ func statusCodeForTreeError(err error) int {
 		errors.Is(err, sandboxruntime.ErrArchived),
 		errors.Is(err, sandboxruntime.ErrExportInProgress):
 		return http.StatusConflict
-	case errors.Is(err, sandboxruntime.ErrImageUnavailable):
+	case errors.Is(err, sandboxruntime.ErrImageUnavailable),
+		errors.Is(err, sandboxruntime.ErrTreeRefused):
 		return http.StatusUnprocessableEntity
 	case errors.Is(err, sandboxruntime.ErrUnsupported):
 		return http.StatusNotImplemented

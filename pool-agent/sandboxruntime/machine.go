@@ -193,6 +193,7 @@ func NewMachineSandboxRuntime(cfg MachineSandboxRuntimeConfig) (*MachineSandboxR
 			projectID:             cfg.ProjectID,
 			poolID:                cfg.PoolID,
 			controlPlanePublicKey: cfg.ControlPlanePublicKey,
+			placedTreeOwners:      provisioner.MaxTreeOwners,
 			authorizeStart:        cfg.AuthorizeStart,
 			getRuntimeIntent:      cfg.GetRuntimeIntent,
 			completeSuspend:       cfg.CompleteSuspend,
@@ -301,11 +302,17 @@ type machineRecord struct {
 	// GuestRepairNeeded records a classified init failure until archive or repair.
 	GuestRepairNeeded bool `json:"guestRepairNeeded,omitempty"`
 	// TreePlaced is the instance an imported tree's staged `data` and
-	// `sources` were placed in (placeImportedTree), written once that
-	// instance's agent has answered on them, and only then are they removed
-	// from the pool (settleImportedTree). Until then every first placement
-	// in an instance places them, so a create that fails, or a machine made
-	// again, before it is written still gets them (ADR 26-12-08-382 §2).
+	// `sources` were placed in (placeImportedTree), written once the copy
+	// is synced to its disk. While it is set the machine holds the tree,
+	// across every start and new root, and nothing places it again; the
+	// pool's staged copy is removed once a start finds the machine's agent
+	// answering or the machine running on its placement
+	// (settleImportedTree). It is cleared only with what holds the tree: a
+	// machine made again with nothing of the old one's (remakeMachine, or a
+	// create that makes one), which a copy still staged is placed into. A
+	// machine found under another instance ID keeps it: a driver may give one
+	// part way through an upgrade, which keeps the volume (ADR 26-12-08-382
+	// §2).
 	TreePlaced string `json:"treePlaced,omitempty"`
 }
 
@@ -930,7 +937,18 @@ func (r *MachineSandboxRuntime) buildMachine(ctx context.Context, sandboxID stri
 		// machine has not been started by this record. An upgrade it asked
 		// for stays asked for: a driver may give the machine a new ID part
 		// way through one.
-		record = machineRecord{Instance: inst.ID, Snapshot: snapshot, StartedReason: startedReason, NewRoot: record.NewRoot, NewRootSnapshot: record.NewRootSnapshot, NewRootReason: record.NewRootReason, NewRootAsked: record.NewRootAsked}
+		made, err := r.createBegun(sandboxID)
+		if err != nil {
+			return nil, false, err
+		}
+		kept := machineRecord{Instance: inst.ID, Snapshot: snapshot, StartedReason: startedReason, NewRoot: record.NewRoot, NewRootSnapshot: record.NewRootSnapshot, NewRootReason: record.NewRootReason, NewRootAsked: record.NewRootAsked}
+		// A machine found under another ID is the same machine, which keeps
+		// its volume and the imported tree on it; one made just now (its
+		// create still marked begun) has nothing of the old one's.
+		if !made {
+			kept.TreePlaced = record.TreePlaced
+		}
+		record = kept
 	}
 	if existing != nil {
 		if err := r.remakeOnNewRoot(ctx, inst, &record, req); err != nil {
@@ -1277,8 +1295,9 @@ func (r *MachineSandboxRuntime) remakeMachine(ctx context.Context, sandboxID str
 		return err
 	}
 	record.Instance, record.Started, record.Snapshot, record.StartedReason = inst.ID, false, "", ""
-	// A new machine: nothing of the old one's root or volume is left.
-	record.NewRoot, record.NewRootSnapshot, record.NewRootReason, record.NewRootAsked, record.DataOnVolume = false, "", "", false, false
+	// A new machine: nothing of the old one's root or volume is left, an
+	// imported tree it held included, which a copy still staged places again.
+	record.NewRoot, record.NewRootSnapshot, record.NewRootReason, record.NewRootAsked, record.DataOnVolume, record.TreePlaced = false, "", "", false, false, ""
 	record.Bootstrap.Runtime.AgentRuntime.ListenAddress = listen
 	if err := r.writeMachineRecord(sandboxID, record); err != nil {
 		return err
@@ -1658,7 +1677,18 @@ func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string,
 	// onto it below (ADR 26-10-29-481 §3).
 	if record.Bootstrap.Runtime.AgentRuntime.TLS != r.agentTLS {
 		record.Bootstrap.Runtime.AgentRuntime.TLS = r.agentTLS
-		if err := r.writeMachineRecord(sandboxID, record); err != nil {
+		// Onto the record as it is now, not the caller's copy, which may be
+		// older than what an earlier placement of this start wrote (an
+		// imported tree recorded placed).
+		current, ok, err := r.readMachineRecord(sandboxID)
+		if err != nil {
+			return false, nil, err
+		}
+		if !ok {
+			return false, nil, ErrNoContainer
+		}
+		current.Bootstrap.Runtime.AgentRuntime.TLS = r.agentTLS
+		if err := r.writeMachineRecord(sandboxID, current); err != nil {
 			return false, nil, err
 		}
 	}
@@ -1709,7 +1739,7 @@ func (r *MachineSandboxRuntime) placeOnce(ctx context.Context, sandboxID string,
 	// (ADR 26-12-08-382 §2). The placement after a restart is no first: the
 	// one before the restart placed it.
 	if !had && !restarted {
-		if err := r.placeImportedTree(ctx, sandboxID, inst, guest, record); err != nil {
+		if err := r.placeImportedTree(ctx, sandboxID, inst, guest, record.Bootstrap.Runtime.Sources); err != nil {
 			return false, nil, err
 		}
 	}

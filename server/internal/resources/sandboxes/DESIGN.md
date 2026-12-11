@@ -981,7 +981,10 @@ and is answered as a 400 about the archive rather than an error about the pool
 `transfer` is a client-side pipe between two servers' routes, not a
 server-to-server copy; the CLI holds both credentials and the reachability
 (ADR 0123 §6). A completed move archives the source (ADR 0022 §2), so it is
-recoverable and collected by the project's ordinary retention. A transfer to
+recoverable and collected by the project's ordinary retention; it is complete
+once the new discobox is running, and one that does not start leaves the
+source stopped, since a machine pool refuses some trees only when it places
+them. A transfer to
 the server the discobox is on is the same pipe, between two pools of its
 project (ADR 26-12-08-382 §6): it needs `--pool` naming another pool, and
 `--name`, since the archived source keeps its name until purged and the name
