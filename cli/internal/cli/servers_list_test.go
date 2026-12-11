@@ -108,11 +108,16 @@ func fakeServer(t *testing.T, name string, sandboxIDs ...string) *httptest.Serve
 	return server
 }
 
-// deadServer is an address nothing answers at.
+// deadServer is an address no request gets an answer at. Its listener stays
+// open until the test ends, so no later test server is given the same port.
+// It accepts each connection and closes it without a response, so a caller
+// sees an EOF, not a refused connection.
 func deadServer(t *testing.T) string {
 	t.Helper()
-	server := httptest.NewServer(http.NotFoundHandler())
-	server.Close()
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		panic(http.ErrAbortHandler)
+	}))
+	t.Cleanup(server.Close)
 	return server.URL
 }
 
