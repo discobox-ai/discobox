@@ -402,11 +402,14 @@ func TestKeepaliveGoesOnPingingABusyStream(t *testing.T) {
 
 	runCtx, stop := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer stop()
-	if err := watch.Keepalive(runCtx, socket, 30*time.Millisecond, 200*time.Millisecond); err != nil {
+	// 13ms is no multiple of the stream's 10ms period, so the ticks drift
+	// across it and land in the reader's waits, not locked in its busy half.
+	if err := watch.Keepalive(runCtx, socket, 13*time.Millisecond, 200*time.Millisecond); err != nil {
 		t.Fatalf("keepalive declared a live peer dead: %v", err)
 	}
-	// Unanswered, the count would be about a third of the run, 500ms.
-	if got := time.Duration(watch.stopped.Load()); got > 150*time.Millisecond {
+	// The consumer's 5ms of each 10ms is stopped time: unanswered, the count
+	// would be about half the run, 750ms.
+	if got := time.Duration(watch.stopped.Load()); got > 400*time.Millisecond {
 		t.Fatalf("stopped = %s after a 1.5s busy stream: the peer's answers did not start the count again", got)
 	}
 }
