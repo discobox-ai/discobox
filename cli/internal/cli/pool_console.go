@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/coder/websocket"
@@ -14,48 +15,60 @@ import (
 	"github.com/discobox-ai/discobox/pkg/execstream/client"
 )
 
-// newPoolConsoleCommand implements `discobox admin pool console`: one command,
-// run as root on the machine hosting a pool's runtime, for debugging the
+// newPoolConsoleCommand implements `discobox admin pool console`: a root shell,
+// or one command, on the machine hosting a pool's runtime, for debugging the
 // backend itself.
 //
 // The console is not a sandbox and not the pool agent. It is reached through
 // the provider driver, so it answers even when the pool agent never came up.
-// It has no terminal (ADR 26-12-04-307): the command runs over pipes.
+// A command runs over pipes (ADR 26-12-04-307); the shell, and a command run
+// with -t, run on a terminal the agent makes on the pool's host (ADR
+// 26-12-11-469).
 func (a *App) newPoolConsoleCommand() *cobra.Command {
+	var forceTTY bool
 	command := &cobra.Command{
-		Use:   "console [POOL] [--] CMD...",
-		Short: "Run a command on a pool's host",
-		Long: `Run a command as root on the machine hosting a pool's runtime.
+		Use:   "console [POOL] [--] [CMD...]",
+		Short: "Open a root shell, or run a command, on a pool's host",
+		Long: `Open a root shell on the machine hosting a pool's runtime, or run one
+command there as root.
 
-On a Docker pool the command runs in a privileged container in the pool host's
+On a Docker pool the console runs in a privileged container in the pool host's
 PID, IPC, network, UTS, and cgroup namespaces, with the host filesystem at
 /host and the host's Docker socket in place. It runs the pool image, so docker,
-git, and curl are already there. Each command gets a container of its own,
-removed when the command ends.
+git, and curl are already there. Each console gets a container of its own,
+removed when it ends.
 
-On a vm pool with a remote driver the command runs through the login shell of
-the pool's machine. A vm pool on a local driver has no console, because the
-pool agent runs on this machine itself: read its log with "discobox admin pool
-logs" instead.
+On a vm pool with a remote driver the console runs in the pool's machine. A vm
+pool on a local driver has no console, because the pool agent runs on this
+machine itself: read its log with "discobox admin pool logs" instead.
 
 It is meant for debugging a backend — a WSL or macOS VM that will not boot
 Docker, an agent that never registers — and reaches the host through the
 provider driver rather than through the pool agent, so it still answers when
 the agent does not.
 
-The console runs one command, with no terminal: there is no interactive shell,
-and full-screen programs (top, vim, less) do not draw. Stdin is attached,
-stdout and stderr stay separate, and the command's exit status is returned.
+Without a command the console is an interactive login shell on a terminal:
+line editing, job control, and full-screen programs (top, vim, less) work, and
+the terminal follows this window's size. The terminal is made on the pool's
+host by the discobox agent placed there, so a host whose provisioning never
+placed the agent has no shell; a command still runs there. Detaching (the
+leader key, then d), or losing this terminal, ends the shell: nothing is kept
+to reattach to.
+
+A command runs over pipes, with no terminal: stdin is attached, stdout and
+stderr stay separate, and the command's exit status is returned. With -t it
+runs on a terminal instead, as the shell does, with its output merged.
 
 The command follows POOL; an optional -- separates them explicitly.
 Use a leading -- to omit POOL and use the default pool.
 CLI flags go before POOL; everything after it is passed to the command.
 
 Without POOL the project's default pool is used.`,
-		Example: `  discobox admin pool console -- docker ps -a
-  discobox admin pool console pool_01hq -- ps aux
+		Example: `  discobox admin pool console
+  discobox admin pool console pool_01hq
+  discobox admin pool console -- docker ps -a
   discobox admin pool console pool_01hq df -h
-  discobox admin pool console -- sh -c 'ip addr; ss -ltnp'`,
+  discobox admin pool console -t pool_01hq -- top`,
 		Args:              cobra.ArbitraryArgs,
 		ValidArgsFunction: a.completePools,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -63,8 +76,12 @@ Without POOL the project's default pool is used.`,
 			if err != nil {
 				return err
 			}
-			if len(line.command) == 0 {
-				return fmt.Errorf("the pool console runs a command and has no interactive shell; give one after the pool: %s [POOL] -- CMD", cmd.CommandPath())
+			tty := forceTTY || len(line.command) == 0
+			if tty && !isTerminalStream(cmd.InOrStdin()) {
+				if len(line.command) == 0 {
+					return fmt.Errorf("the pool console's shell needs a terminal, and stdin is not one; give a command to run without one: %s [POOL] -- CMD", cmd.CommandPath())
+				}
+				return errors.New("-t runs the command on a terminal, and stdin is not one")
 			}
 			projectID, err := a.projectIDValue()
 			if err != nil {
@@ -86,34 +103,60 @@ Without POOL the project's default pool is used.`,
 			if err != nil {
 				return err
 			}
-			return a.attachPoolConsole(cmd.Context(), projectID, poolID, line.command, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+			if len(line.command) == 0 {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Opening a root shell on pool %s's host (%s to detach, which ends it)\n", poolID, a.detachHint())
+			}
+			err = a.attachPoolConsole(cmd.Context(), projectID, poolID, line.command, tty, cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr())
+			if tty && (errors.Is(err, errTerminalDetached) || errors.Is(err, client.ErrHungUp)) {
+				return nil
+			}
+			return err
 		},
 	}
 	command.Flags().SetInterspersed(false)
+	command.Flags().BoolVarP(&forceTTY, "tty", "t", false, "Run the command on a terminal")
 	return command
 }
 
-func (a *App) attachPoolConsole(ctx context.Context, projectID, poolID string, argv []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	frames, err := a.openPoolConsoleAttach(ctx, projectID, poolID, argv)
+// attachPoolConsole opens pool poolID's console, running argv, or a shell when
+// it is empty, on a terminal when tty says so, and holds it until it ends.
+func (a *App) attachPoolConsole(ctx context.Context, projectID, poolID string, argv []string, tty bool, stdin io.Reader, stdout, stderr io.Writer) error {
+	console := client.NewOSConsole(stdin, stdout)
+	var cols, rows int
+	if tty && console != nil {
+		cols, rows, _ = console.Size()
+	}
+	frames, err := a.openPoolConsoleAttach(ctx, projectID, poolID, argv, tty, rows, cols)
 	if err != nil {
 		return err
 	}
 	defer frames.Close()
 
+	// One filter for the whole session: the detach chord is a pair of
+	// keystrokes and can land in separate reads.
+	chord := newDetachFilter(a.leader())
 	session := client.New(client.Options{
 		Conn:        frames,
 		Stdin:       stdin,
 		Stdout:      stdout,
 		Stderr:      stderr,
-		Console:     client.NewOSConsole(stdin, stdout),
+		Console:     console,
 		Kind:        "pool console",
 		Action:      "open pool console",
 		RequireExit: true,
 		ErrorFrame:  func(payload []byte) error { return fmt.Errorf("pool console: %s", terminalSafe(string(payload))) },
+		RawMode:     tty,
+		Terminal:    tty,
+		// Nothing outlives the session to come back to: losing this
+		// terminal ends it as a detach does.
+		DetachOnHangup: tty,
 		CopyInput: func(ctx context.Context, s *client.Session) error {
+			if tty {
+				return copyTerminalInput(ctx, s, chord, false)
+			}
 			return copySandboxExecInput(ctx, s, true)
 		},
-		InterruptNotice: interruptNotice(stderr, false, "the pool host"),
+		InterruptNotice: interruptNotice(stderr, tty, "the pool host"),
 		OtherErr: func(err error) (bool, error) {
 			if client.IsDone(err) {
 				return true, nil
@@ -121,6 +164,11 @@ func (a *App) attachPoolConsole(ctx context.Context, projectID, poolID string, a
 			return false, err
 		},
 	})
+	if tty {
+		if err := session.WriteInitialResize(); err != nil {
+			return err
+		}
+	}
 	err = session.Run(ctx)
 	if errors.Is(err, client.ErrInterrupted) {
 		return interruptedExit()
@@ -128,8 +176,10 @@ func (a *App) attachPoolConsole(ctx context.Context, projectID, poolID string, a
 	return err
 }
 
-// openPoolConsoleAttach dials the console websocket for one command.
-func (a *App) openPoolConsoleAttach(ctx context.Context, projectID, poolID string, argv []string) (*directAttachFrames, error) {
+// openPoolConsoleAttach dials the console websocket. A terminal's size travels
+// as query parameters, so the shell's first prompt is drawn at the caller's
+// size before the session's own resize tracking has said anything.
+func (a *App) openPoolConsoleAttach(ctx context.Context, projectID, poolID string, argv []string, tty bool, rows, cols int) (*directAttachFrames, error) {
 	baseURL, httpClient, err := a.httpClient()
 	if err != nil {
 		return nil, err
@@ -150,6 +200,14 @@ func (a *App) openPoolConsoleAttach(ctx context.Context, projectID, poolID strin
 	query := url.Values{}
 	for _, arg := range argv {
 		query.Add("command", arg)
+	}
+	// A console with no command is a terminal already; a command asks.
+	if tty && len(argv) > 0 {
+		query.Set("tty", "true")
+	}
+	if tty && rows > 0 && cols > 0 {
+		query.Set("rows", strconv.Itoa(rows))
+		query.Set("cols", strconv.Itoa(cols))
 	}
 	u.RawQuery = query.Encode()
 	conn, resp, err := websocket.Dial(ctx, u.String(), &websocket.DialOptions{HTTPClient: httpClient})

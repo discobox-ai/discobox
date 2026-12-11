@@ -146,7 +146,8 @@ type RuntimeProvider interface {
 	// until then, so a lease that waited for it to be ready would never be
 	// handed out (#2265).
 	AcquirePoolAgentChannelClient(ctx context.Context, pool *model.Pool) (*transport.HTTPClientLease, error)
-	// OpenConsole runs one command in the pool host's administrative console. It reaches
+	// OpenConsole runs one command, or a terminal (ConsoleOptions.Terminal), in
+	// the pool host's administrative console. It reaches
 	// the host runtime directly, not through the pool agent, so it answers on a
 	// host whose agent is exactly what refuses to come up.
 	OpenConsole(ctx context.Context, provider *model.SandboxProviderInstance, pool *model.Pool, opts sandbox.ConsoleOptions) (sandbox.Stream, error)
@@ -568,7 +569,8 @@ func (p *Provider) OpenHTTPAuditArtifact(ctx context.Context, pool *model.Pool, 
 // call made on the pool's own reconcile path marking that same pool dirty,
 // which the engine now rejects outright: see reconcile.ErrSelfMark.
 
-// OpenConsole runs one command in the pool host's administrative console. Unlike every other
+// OpenConsole runs one command, or a terminal, in the pool host's
+// administrative console. Unlike every other
 // pool-scoped operation here it consults no pool state and waits for no
 // capacity: a console is asked for precisely when the pool is not answering,
 // so gating it on the pool being ready would withhold it exactly when it is

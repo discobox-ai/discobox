@@ -653,7 +653,8 @@ type PoolRuntime interface {
 	// newest first, through the pool agent, narrowed as ListHTTPAudit is. An
 	// agent too old to have the operation is ErrPoolAgentUnsupported.
 	ListDNSAudit(ctx context.Context, pool *model.Pool, filter DNSAuditFilter) ([]DNSAuditQuery, error)
-	// OpenConsole runs one command in the pool host's administrative console:
+	// OpenConsole runs one command, or a terminal (ConsoleOptions.Terminal),
+	// in the pool host's administrative console:
 	// as root in the host's own namespaces, for operators debugging the backend
 	// itself. It deliberately does not go through the pool agent, because the
 	// agent is one of the things a broken host stops running.
@@ -746,12 +747,22 @@ type PoolLogStream struct {
 	io.ReadCloser
 }
 
-// ConsoleOptions configures a pool host console: the one command it runs,
-// over pipes, with stdout and stderr apart. There is no terminal and no
-// interactive shell (ADR 26-12-04-307): a console without a command is refused
-// before anything is opened.
+// ConsoleOptions configures a pool host console: one command over pipes,
+// with stdout and stderr apart (ADR 26-12-04-307), or, with Terminal, a
+// program on a terminal.
 type ConsoleOptions struct {
+	// Command is the command to run. Without Terminal it is required.
 	Command []string
+	// Terminal runs Command, or a login shell when it is empty, on a pty the
+	// agent's console helper makes on the pool's host
+	// (agentlayer.ConsolePTYCommand, ADR 26-12-11-469). The stream's stdin and
+	// stdout are then the helper's execstream frames, relayed unread, and its
+	// stderr is the helper's own account of why it could not start. A host
+	// without the agent refuses it, and still runs a command without it.
+	Terminal bool
+	// Rows and Cols are the terminal's first size, so its first prompt is
+	// drawn at the client's; zero leaves the pty's default.
+	Rows, Cols int
 }
 
 // AttachOptions configures an interactive PTY.

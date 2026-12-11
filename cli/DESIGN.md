@@ -1757,8 +1757,8 @@ terminal that honors it runs the command again when it restarts.
 
 - **What reports.** `attach` (the window, or `--raw`), `admin terminal
   attach` and `admin terminal create --attach` (as an attach of the terminal
-  made) and `console`. Not `exec`, `admin pool console` (one command, with
-  no shell to come back to), `run` or `configure`: running them again is
+  made) and `console`. Not `exec`, `admin pool console` (its shell ends with
+  the session, so there is nothing to come back to), `run` or `configure`: running them again is
   another run, not this one resumed. A window opened on one box that becomes
   the console (`tui.WithConsoleResume`) reports the console's from then on.
 - **What it says.** The argv names everything, since the protocol carries no
@@ -2378,27 +2378,31 @@ would reflect over the optionals instead and fail on every unset one.
 
 ## Pool Host Console
 
-`discobox admin pool console [POOL] [--] CMD...` runs one command as root on the
-machine hosting a pool's runtime — a WSL guest, a libkrun microVM, a vz VM,
-the local Docker host — for debugging that backend
+`discobox admin pool console [POOL] [--] [CMD...]` opens a root shell, or runs
+one command as root, on the machine hosting a pool's runtime — a WSL guest, a
+libkrun microVM, a vz VM, the local Docker host — for debugging that backend
 ([ADR 0051](../docs/adr/0051-the-pool-console-attaches-through-the-driver.md)).
-It has no terminal and no interactive shell
-([ADR 26-12-04-307](../docs/adr/26-12-04-307-the-pool-console-runs-one-command-with-no-terminal.md)):
-a line with no command is refused before anything is dialed, and there is no
-`-t`.
+A command runs over pipes
+([ADR 26-12-04-307](../docs/adr/26-12-04-307-the-pool-console-runs-one-command-with-no-terminal.md));
+the shell, and a command with `-t`, run on a terminal the agent makes on the
+pool's host ([ADR 26-12-11-469](../docs/adr/26-12-11-469-the-pool-consoles-interactive-shell-runs-on-a-pty-the-agent-makes-over-the-execs-pipes.md)). Both need a terminal on stdin, and are refused
+before anything is dialed without one.
 
 It shares `splitTargetCommand` with exec: the first positional is the pool,
 with an optional separator before its command; a leading `--` uses the default
 pool. CLI flags go before the pool, and command flags pass through unchanged.
 
 It reuses `pkg/execstream/client.Session` over a websocket to the control
-plane's console route, without raw mode, resize tracking or the detach chord:
-stdin is attached and sends EOF, stdout and stderr stay separate, and
-`RequireExit` makes a stream that ends without an exit status an error. The
-terminal stays in cooked mode, so Ctrl-C reaches the command as a Signal frame,
-which the route delivers. There is no exec to create first and no reconnecting
-transport: a dropped connection ends the command, and is retried by running it
-again.
+plane's console route, and `RequireExit` makes a stream that ends without an
+exit status an error either way. A command runs without raw mode, resize
+tracking or the detach chord: stdin is attached and sends EOF, stdout and
+stderr stay separate, and the terminal stays in cooked mode, so Ctrl-C reaches
+the command as a Signal frame, which the route delivers. A terminal is raw,
+sends its size in the query (`rows`, `cols`, and `tty=true` for a command) and
+then as Resize frames, and leaves on the detach chord or a hangup
+(`DetachOnHangup`), exiting 0; Ctrl-C is a byte the remote terminal turns into
+a signal. The shell ends with the session: there is no exec to create first, no
+reconnecting transport and nothing to reattach to, and no resume is reported.
 
 ## Pool Host Logs
 
@@ -2972,8 +2976,9 @@ attach`, `admin terminal create --attach`) set `client.Options.DetachOnHangup`,
 so a hangup ends the attach as a detach (`client.ErrHungUp`, which they exit 0
 on) and sends the remote nothing. The hangup is the attach's own terminal
 closing or restarting, not a signal for the program it was showing, so the next
-attach finds that program still running. `discobox exec` and a pool console
-command keep forwarding it, as ssh does: the remote process is the session and
+attach finds that program still running. A pool console's terminal sets it
+too, though the hangup ends its shell, as a detach does. `discobox exec` and a
+pool console command keep forwarding it, as ssh does: the remote process is the session and
 ends with it.
 
 The attach commands (`attach`, `admin terminal attach`, `admin terminal create

@@ -177,8 +177,8 @@ func TestConsoleAttachEndsWithItsContextWhenNeverAnswered(t *testing.T) {
 	}
 }
 
-// A console with no command is refused before the host's daemon is reached:
-// there is no interactive shell to attach to.
+// A console with neither a command nor a terminal is refused before the
+// host's daemon is reached: it would have nothing to run.
 func TestOpenConsoleRefusesNoCommand(t *testing.T) {
 	engine := newTestEngine(t, Config{})
 	if _, err := engine.OpenConsole(t.Context(), nil, testConsolePool(), sandbox.ConsoleOptions{}); err == nil {
