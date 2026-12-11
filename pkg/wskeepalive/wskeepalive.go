@@ -15,6 +15,14 @@
 // through Watch.AnswerPing (its OnPingReceived), and runs Watch.Keepalive,
 // which pings only while the end is idle (a read waiting, no write pending)
 // and counts a failed or missing pong only if the end stayed idle throughout.
+//
+// An end whose reads stopped for a while judges no ping the moment a read
+// waits: an unanswered ping counts only once the read waiting has waited as
+// long as the reads were stopped since the peer last answered one, up to
+// maxReadStallGrace (ADR 26-12-11-473). The peer's write backed up behind the
+// stops, and a segment TCP dropped then is retransmitted only when a timeout
+// backed off through them comes round, so nothing may arrive for about that
+// long while the peer, its write still pending, answers no ping.
 package wskeepalive
 
 import (
@@ -31,16 +39,32 @@ import (
 // whole timeout while the end was idle.
 var ErrPingUnanswered = errors.New("keepalive ping unanswered")
 
+// maxReadStallGrace caps the time a read waits before an unanswered ping
+// counts, after the end's reads stopped: Linux's longest retransmission timeout (TCP_RTO_MAX),
+// the longest its TCP waits before sending a dropped segment again.
+const maxReadStallGrace = 2 * time.Minute
+
 // Watch records what Keepalive needs to judge an unanswered ping: whether a
-// read is waiting on the socket, and whether a data write is pending or has
-// moved since. Times are on the monotonic clock, as offsets from epoch. The
-// zero value is not usable; use NewWatch.
+// read is waiting on the socket and since when it counts as idle, and
+// whether a data write is pending or has moved since. Times are on the
+// monotonic clock, as offsets from epoch. The zero value is not usable; use
+// NewWatch.
 type Watch struct {
 	epoch time.Time
-	// readingSince is when the read now waiting on the socket began, and zero
-	// while none is: this end is handing what it read to a consumer that has
-	// not taken it yet.
-	readingSince atomic.Int64
+	// maxGrace is maxReadStallGrace, shorter in a test.
+	maxGrace time.Duration
+	// judgeFrom is when the read now waiting on the socket began, plus the
+	// grace stopped earned it: an unanswered ping sent from then on counts.
+	// It is zero while no read is waiting: this end is handing what it read
+	// to a consumer that has not taken it yet.
+	judgeFrom atomic.Int64
+	// readEndedAt is when the last read returned, zero before the first:
+	// the reader's alone.
+	readEndedAt atomic.Int64
+	// stopped is how long the reads have been stopped, the time from each
+	// read returning to the next one starting, summed since the peer last
+	// answered a ping.
+	stopped atomic.Int64
 	// writing is how many data writes are in progress; moves counts every
 	// one that began or ended. A write blocked on a peer that is not reading
 	// holds the websocket's writer, and no ping or pong can be sent behind it.
@@ -49,17 +73,35 @@ type Watch struct {
 }
 
 // NewWatch returns a Watch with nothing reading or writing.
-func NewWatch() *Watch { return &Watch{epoch: time.Now()} }
+func NewWatch() *Watch { return &Watch{epoch: time.Now(), maxGrace: maxReadStallGrace} }
 
 // now is the time since epoch, never zero.
 func (w *Watch) now() int64 { return int64(time.Since(w.epoch)) + 1 }
 
 // ReadStarted marks a read now waiting on the socket; ReadEnded marks it
 // returned. Reads are not concurrent.
-func (w *Watch) ReadStarted() { w.readingSince.Store(w.now()) }
+//
+// An unanswered ping counts against the peer only once the read waiting has
+// waited as long as the reads were stopped since the peer last answered one,
+// capped at the Watch's grace. The stops are summed, not taken one by one:
+// TCP's backoff grows through a slow drain of many short stops as through one
+// long one. Data arriving shows the peer live, so only a read that waits
+// needs the grace, and every read gets it whole, since the quiet may come
+// after the first bytes drained.
+func (w *Watch) ReadStarted() {
+	now := w.now()
+	stopped := w.stopped.Load()
+	if ended := w.readEndedAt.Load(); ended != 0 {
+		stopped = w.stopped.Add(now - ended)
+	}
+	w.judgeFrom.Store(now + min(stopped, int64(w.maxGrace)))
+}
 
 // ReadEnded marks the read ReadStarted marked as returned.
-func (w *Watch) ReadEnded() { w.readingSince.Store(0) }
+func (w *Watch) ReadEnded() {
+	w.judgeFrom.Store(0)
+	w.readEndedAt.Store(w.now())
+}
 
 // WriteStarted marks a data write begun; WriteEnded marks it returned.
 func (w *Watch) WriteStarted() {
@@ -87,7 +129,19 @@ func (w *Watch) AnswerPing(context.Context, []byte) bool { return !w.Writing() }
 // idle reports whether a read is waiting on the socket and no data write is
 // pending: nothing is backed up either way.
 func (w *Watch) idle() bool {
-	return w.readingSince.Load() != 0 && !w.Writing()
+	return w.judgeFrom.Load() != 0 && !w.Writing()
+}
+
+// answered records that the peer answered a ping: it had no write pending,
+// so none of its data is backed up behind the reads stopped so far. The
+// stops are counted again from zero, and the read waiting needs no grace.
+func (w *Watch) answered() {
+	w.stopped.Store(0)
+	now := w.now()
+	if from := w.judgeFrom.Load(); from > now {
+		// A read that started or ended since is left as it marked itself.
+		w.judgeFrom.CompareAndSwap(from, now)
+	}
 }
 
 // Keepalive pings the peer on conn every interval until ctx is canceled, and
@@ -101,12 +155,18 @@ func (w *Watch) idle() bool {
 // unread, or never sent at all, since a peer backed up behind its own write
 // declines the ping (AnswerPing) and the websocket drops a declined ping for
 // good. The next tick, once the end is idle again, sends a fresh one. Either
-// way the connection is held back as a pipe would hold it. The cost: a peer that dies while this end is backed up is left to the
-// transport to fail the blocked write (TCP's retransmission timeout, many
-// minutes on Linux defaults), or, with only the read stopped, is found once
-// the consumer takes the output again. Pending is all this end can see: a ping
-// written into a send buffer the peer left full with no write pending still
-// stalls, and the websocket closes the connection five seconds into it (#1695).
+// way the connection is held back as a pipe would hold it. Nor is a ping
+// judged that was sent before the read waiting had waited as long as the
+// reads were stopped since the peer last answered one, capped at
+// maxReadStallGrace (ReadStarted). Such a ping is still sent, so an answer
+// can start that count again. The cost: a peer that dies while this end is
+// backed up is left to the transport to fail the blocked write (TCP's
+// retransmission timeout, many minutes on Linux defaults), or, with only the
+// read stopped, is found once the consumer takes the output again and the
+// read has waited out that grace. Pending is all this
+// end can see: a ping written into a send buffer the peer left full with no
+// write pending still stalls, and the websocket closes the connection five
+// seconds into it (#1695).
 func (w *Watch) Keepalive(ctx context.Context, conn *websocket.Conn, interval, timeout time.Duration) error {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -143,8 +203,8 @@ func (w *Watch) awaitPong(ctx context.Context, result <-chan error, timeout time
 	start := w.now()
 	moves := w.moves.Load()
 	idleSinceStart := func() bool {
-		reading := w.readingSince.Load()
-		return reading != 0 && reading <= start &&
+		from := w.judgeFrom.Load()
+		return from != 0 && from <= start &&
 			!w.Writing() && w.moves.Load() == moves
 	}
 	select {
@@ -152,7 +212,10 @@ func (w *Watch) awaitPong(ctx context.Context, result <-chan error, timeout time
 		return nil
 	case err := <-result:
 		switch {
-		case err == nil, ctx.Err() != nil:
+		case err == nil:
+			w.answered()
+			return nil
+		case ctx.Err() != nil:
 			return nil
 		case errors.Is(err, net.ErrClosed), idleSinceStart():
 			return err

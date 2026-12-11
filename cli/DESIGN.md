@@ -2058,11 +2058,20 @@ session, `pkg/execstream/client`.
   that paused (`| less`) stops the reads, so a pong missed then is unread;
   stdin backed up behind a command not reading it holds the websocket's one
   writer, so no ping, pong or timing `Probe` is sent behind it (`Probe`
-  returns `execstream.ErrProbeSkipped`). The cost: a server that vanishes
-  while the attach is backed up is not found by the keepalive. Behind a
+  returns `execstream.ErrProbeSkipped`). An unanswered ping is judged only
+  once the read has waited as long as the reads were stopped (a paused or
+  slow consumer), summed since the agent last answered a ping and capped at
+  2 minutes; pings are still sent meanwhile, and an answer starts the count
+  again: TCP
+  may hold a segment it dropped meanwhile for that long while the agent's
+  output write stays pending
+  ([ADR 26-12-11-473](../docs/adr/26-12-11-473-a-keepalive-waits-out-the-quiet-a-stall-of-reads-leaves.md)).
+  The cost: a server that vanishes while the attach is backed up is not
+  found by the keepalive. Behind a
   blocked input write, TCP's retransmission timeout fails the write, many
   minutes on Linux defaults, and only then does a resumable attach reconnect;
-  behind a paused consumer, it is found once the consumer reads again. The
+  behind a paused consumer, it is found once the consumer reads again and
+  that grace has passed. The
   30s/10s constants bound detection only for an idle attach.
 - Everything the session does to this machine goes through `client.Console`:
   raw mode, terminal size, signal delivery, stopping and resuming, and putting
