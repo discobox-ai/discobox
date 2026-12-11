@@ -280,7 +280,7 @@ A pipe exec, an exec with a TTY that is not a terminal (`discobox exec`,
 SSH: used only by attaching to it), and a terminal in a box whose feature
 failed or is off, stay on the shim; a reprovision that makes the feature ready brings the agent's
 side up then. `execs.Manager`'s
-methods are the same either way, and the run's `runtime` (`shim`|`rex`) and
+methods are the same either way, save where the bullets below say, and the run's `runtime` (`shim`|`rex`) and
 `blockId` are kept with its state (a row from before reads as `shim`).
 
 ```mermaid
@@ -318,15 +318,24 @@ sequenceDiagram
   short stop timeout, since an interactive shell exits on a hangup, not on
   SIGTERM. Stopping a run stops its scope, which ends everything in it; an
   ended run's scope is stopped too (what a service's end did to what its
-  command left) and its block closed a minute later, so its last screen
-  stays readable. `oomwatch` reads `.scope` exec units as it reads services.
+  command left), in the background so the observation that found the end
+  does not wait on it, and its block closed a minute later, so its last
+  screen stays readable. `oomwatch` reads `.scope` exec units as it reads services.
 - Screen, input, send-key and wait read rex: the screen from the block's vt
-  form, the screen-change time from comparing it after output (at most once
-  a second: rex has no screen-changed event), the title and program status
+  form, the screen-change time from comparing it once output pauses, and at
+  least once a second while it does not (rex has no screen-changed event; a
+  title change counts as a change), the title and program status
   from rex's events, read again from rex once the session is up when an
   agent restart takes a run up. A wait follows the shim's rules exactly:
   both runtimes call `shimruntime.Wait` over their own view of the run.
   Input is recorded in the transcript by the agent.
+- A startup command is typed once the run's start is recorded and its
+  launcher released, again while the agent's session in rex comes back, for
+  up to half a minute. One that cannot be typed leaves the run at its shell
+  prompt, with an `exec.startup.failed` event, where the shim fails the
+  start: the rex run's start is already recorded, and ending it then would
+  read as the program's own end (a primary's powers the box down) and could
+  overwrite a stop.
 - A start first stops any scope of the run's unit, and closes any block
   with its label, that an agent which died mid-start left: one block and
   one scope per run. A stop that lands while the launch is in flight stands:

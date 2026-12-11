@@ -14,21 +14,32 @@ import (
 
 // fakeRex is a rex-server that launches every run at once.
 type fakeRex struct {
-	mu      sync.Mutex
-	ready   bool
-	launch  chan struct{} // when set, each launch waits on it
-	fail    error
-	notRun  *int64
-	specs   []rexexec.LaunchSpec
-	sizes   [][2]uint16
-	typed   []string
-	closed  []string
-	release int
+	mu     sync.Mutex
+	ready  bool
+	launch chan struct{} // when set, each launch waits on it
+	// launching, when set, is sent to as each launch begins, before it
+	// waits on launch.
+	launching chan struct{}
+	fail      error
+	notRun    *int64
+	specs     []rexexec.LaunchSpec
+	sizes     [][2]uint16
+	typed     []string
+	// typeErrs fail the typing calls in turn, before any succeeds.
+	typeErrs []error
+	closed   []string
+	release  int
+	// typedUnreleased counts typing calls made while the launch was still
+	// unreleased: its launcher holding the run's end.
+	typedUnreleased int
 }
 
 func (f *fakeRex) Ready(context.Context) bool { return f.ready }
 
 func (f *fakeRex) Launch(_ context.Context, req rexexec.LaunchRequest) (rexexec.Launched, error) {
+	if f.launching != nil {
+		f.launching <- struct{}{}
+	}
 	if f.launch != nil {
 		<-f.launch
 	}
@@ -39,11 +50,12 @@ func (f *fakeRex) Launch(_ context.Context, req rexexec.LaunchRequest) (rexexec.
 	if f.fail != nil {
 		return rexexec.Launched{}, f.fail
 	}
-	launched := rexexec.Launched{BlockID: "block-" + req.Label, Release: func() {
+	// Once, as rexexec's release is.
+	launched := rexexec.Launched{BlockID: "block-" + req.Label, Release: sync.OnceFunc(func() {
 		f.mu.Lock()
 		f.release++
 		f.mu.Unlock()
-	}}
+	})}
 	if f.notRun != nil {
 		launched.NotRunnable, launched.Error = f.notRun, "no such file"
 		return launched, nil
@@ -63,6 +75,14 @@ func (f *fakeRex) Input(_ context.Context, _ rexexec.RunRef, parts []shimruntime
 func (f *fakeRex) Type(_ context.Context, _ rexexec.RunRef, text string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.release < len(f.specs) {
+		f.typedUnreleased++
+	}
+	if len(f.typeErrs) > 0 {
+		err := f.typeErrs[0]
+		f.typeErrs = f.typeErrs[1:]
+		return err
+	}
 	f.typed = append(f.typed, text)
 	return nil
 }
@@ -87,6 +107,18 @@ type rexUnits struct {
 	stopped []string
 	// hold, when set, is called before each stop: a stop that takes time.
 	hold func(n int)
+	// starting, when set, is called as a shim's unit starts.
+	starting func()
+}
+
+func (u *rexUnits) Start(ctx context.Context, req StartRequest) (StartResult, error) {
+	u.mu.Lock()
+	starting := u.starting
+	u.mu.Unlock()
+	if starting != nil {
+		starting()
+	}
+	return u.fakeUnitManager.Start(ctx, req)
 }
 
 func (u *rexUnits) Stop(_ context.Context, unit string) error {
@@ -185,7 +217,7 @@ func TestPlaceRun(t *testing.T) {
 // Two starts of one run open one block: the second waits for the first and
 // returns its run, as a shim's start does.
 func TestStartRexOnce(t *testing.T) {
-	rex := &fakeRex{ready: true, launch: make(chan struct{})}
+	rex := &fakeRex{ready: true, launch: make(chan struct{}), launching: make(chan struct{}, 1)}
 	manager, _ := newRexManager(t, rex)
 	ctx := context.Background()
 	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
@@ -202,7 +234,7 @@ func TestStartRexOnce(t *testing.T) {
 			results <- started
 		}()
 	}
-	time.Sleep(50 * time.Millisecond)
+	<-rex.launching
 	close(rex.launch)
 	for range 2 {
 		if started := <-results; started.Status != StatusRunning || started.BlockID == "" {
@@ -302,7 +334,7 @@ func TestStopAndRelaunchRex(t *testing.T) {
 // A stop that lands while the launch is in flight stands: the launch ends
 // the block and scope it made rather than recording the run as running.
 func TestStopDuringARexLaunchStands(t *testing.T) {
-	rex := &fakeRex{ready: true, launch: make(chan struct{})}
+	rex := &fakeRex{ready: true, launch: make(chan struct{}), launching: make(chan struct{}, 1)}
 	manager, units := newRexManager(t, rex)
 	ctx := context.Background()
 	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
@@ -318,7 +350,7 @@ func TestStopDuringARexLaunchStands(t *testing.T) {
 		started, err := manager.Start(ctx, created.ID)
 		results <- result{started, err}
 	}()
-	time.Sleep(50 * time.Millisecond)
+	<-rex.launching
 	if _, err := manager.Stop(ctx, created.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +386,7 @@ func TestStopDuringARexLaunchStands(t *testing.T) {
 // time, closes that run's block: it writes over the record as it is then,
 // not as it read it.
 func TestStopOutlastingARexLaunchClosesItsBlock(t *testing.T) {
-	rex := &fakeRex{ready: true, launch: make(chan struct{})}
+	rex := &fakeRex{ready: true, launch: make(chan struct{}), launching: make(chan struct{}, 1)}
 	manager, units := newRexManager(t, rex)
 	ctx := context.Background()
 	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
@@ -363,10 +395,11 @@ func TestStopOutlastingARexLaunchClosesItsBlock(t *testing.T) {
 	}
 	// The start's own stop of what an earlier start left is the first; the
 	// Stop's is held until the launch has recorded its run.
-	held := make(chan struct{})
+	held, holding := make(chan struct{}), make(chan struct{})
 	units.mu.Lock()
 	units.hold = func(n int) {
 		if n == 1 {
+			close(holding)
 			<-held
 		}
 	}
@@ -376,7 +409,7 @@ func TestStopOutlastingARexLaunchClosesItsBlock(t *testing.T) {
 		started, _ := manager.Start(ctx, created.ID)
 		starts <- started
 	}()
-	time.Sleep(50 * time.Millisecond)
+	<-rex.launching
 	stops := make(chan Exec, 1)
 	go func() {
 		stopped, err := manager.Stop(ctx, created.ID)
@@ -385,7 +418,7 @@ func TestStopOutlastingARexLaunchClosesItsBlock(t *testing.T) {
 		}
 		stops <- stopped
 	}()
-	time.Sleep(50 * time.Millisecond)
+	<-holding
 	close(rex.launch)
 	started := <-starts
 	if started.BlockID == "" {
@@ -404,7 +437,7 @@ func TestStopOutlastingARexLaunchClosesItsBlock(t *testing.T) {
 // A stop that ends the launcher mid-launch fails the launch, and the stop's
 // record still stands.
 func TestStopThatFailsARexLaunchStands(t *testing.T) {
-	rex := &fakeRex{ready: true, launch: make(chan struct{}), fail: errors.New("launcher went away")}
+	rex := &fakeRex{ready: true, launch: make(chan struct{}), launching: make(chan struct{}, 1), fail: errors.New("launcher went away")}
 	manager, _ := newRexManager(t, rex)
 	ctx := context.Background()
 	created, err := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
@@ -420,7 +453,7 @@ func TestStopThatFailsARexLaunchStands(t *testing.T) {
 		started, err := manager.Start(ctx, created.ID)
 		results <- result{started, err}
 	}()
-	time.Sleep(50 * time.Millisecond)
+	<-rex.launching
 	if _, err := manager.Stop(ctx, created.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -431,6 +464,45 @@ func TestStopThatFailsARexLaunchStands(t *testing.T) {
 	}
 	if current, _ := manager.Get(created.ID); current.Status != StatusExited || !current.Stopped || current.Error != "" {
 		t.Fatalf("record: %s stopped=%v %q", current.Status, current.Stopped, current.Error)
+	}
+}
+
+// A startup command is typed again while rex has no session, and one that
+// cannot be typed leaves the started run running: ending it now would read as
+// the program's own end.
+func TestRexStartupCommandFailureLeavesTheRun(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		errs  []error
+		typed bool
+	}{
+		{name: "rex coming back", errs: []error{rexexec.ErrNotUp, rexexec.ErrNotUp}, typed: true},
+		{name: "refused", errs: []error{errors.New("block is gone")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rex := &fakeRex{ready: true, typeErrs: tc.errs}
+			manager, _ := newRexManager(t, rex)
+			ctx := context.Background()
+			created, err := manager.Create(ctx, CreateRequest{Shell: true, StartupCommand: []string{"claude"}, TTY: true, Terminal: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			started, err := manager.Start(ctx, created.ID)
+			if err != nil || started.Status != StatusRunning {
+				t.Fatalf("started: %s, %v", started.Status, err)
+			}
+			if current, _ := manager.Get(created.ID); current.Status != StatusRunning || current.ExitedAt != nil {
+				t.Fatalf("record: %s, ended %v", current.Status, current.ExitedAt)
+			}
+			if got := len(rex.typed) == 1; got != tc.typed {
+				t.Fatalf("typed %q", rex.typed)
+			}
+			// The launcher may record the run's end while the command is
+			// typed: a rex that never comes back cannot hold it.
+			if rex.typedUnreleased != 0 {
+				t.Fatalf("%d typing calls before the launch was released", rex.typedUnreleased)
+			}
+		})
 	}
 }
 
@@ -555,5 +627,207 @@ func TestALostRecordIsNotRevivedByItsLiveScope(t *testing.T) {
 	manager.refreshExec(ctx, lost, true)
 	if current, _ := manager.Get(created.ID); current.Status != StatusLost {
 		t.Fatalf("after its live scope was observed: %s", current.Status)
+	}
+}
+
+// A relaunch that lands while a stop is stopping the ended run's unit puts
+// the exec in a new unit, here a shim's, rex having gone away: the stop stops
+// that one too before it marks the record stopped, so no stopped record has
+// a command running under it.
+func TestStopOutlastedByARelaunchStopsTheNewUnit(t *testing.T) {
+	rex := &fakeRex{ready: true}
+	manager, units := newRexManager(t, rex)
+	ctx := context.Background()
+	created, _ := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	if _, err := manager.Start(ctx, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	ended, _ := manager.readRuntime(created.ID)
+	ended.Status, ended.ExitedAt = StatusExited, ptrTime(time.Now())
+	if err := writeRuntime(ended.RuntimePath, ended); err != nil {
+		t.Fatal(err)
+	}
+	// The ended run retired, as an observation of it does, so the only
+	// stop to come of the old scope is the Stop's own: the relaunch lands
+	// in it.
+	manager.retireRex(ctx, ended, 0)
+	units.mu.Lock()
+	stopsBefore := len(units.stopped)
+	units.mu.Unlock()
+	relaunched := make(chan Exec, 1)
+	var once sync.Once
+	units.hold = func(n int) {
+		if n != stopsBefore {
+			return
+		}
+		once.Do(func() {
+			units.mu.Lock()
+			units.hold = nil
+			units.mu.Unlock()
+			rex.ready = false
+			got, err := manager.Relaunch(ctx, RelaunchRequest{ID: created.ID, Terminal: true})
+			if err != nil {
+				t.Error(err)
+			}
+			relaunched <- got
+		})
+	}
+	stopped, err := manager.Stop(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := <-relaunched
+	if next.Unit != created.Unit+"-g2" || next.Runtime != RuntimeShim {
+		t.Fatalf("relaunched into %q", next.Unit)
+	}
+	if stopped.Unit != next.Unit || !stopped.Stopped || stopped.Status != StatusExited {
+		t.Fatalf("stop recorded %q stopped=%v %s", stopped.Unit, stopped.Stopped, stopped.Status)
+	}
+	units.mu.Lock()
+	defer units.mu.Unlock()
+	if !containsString(units.stopped, unitName(next)) {
+		t.Fatalf("the relaunched unit was not stopped: %q", units.stopped)
+	}
+}
+
+// An observation of an ended rex run retires it, stopping its scope and
+// closing its block, without waiting on the scope's stop: the watcher and
+// sweep that observe it go on to other runs meanwhile.
+func TestObservingAnEndedRexRunRetiresItInTheBackground(t *testing.T) {
+	rex := &fakeRex{ready: true}
+	manager, units := newRexManager(t, rex)
+	ctx := context.Background()
+	created, _ := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	started, err := manager.Start(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended, _ := manager.readRuntime(created.ID)
+	ended.Status, ended.ExitedAt = StatusExited, ptrTime(time.Now())
+	if err := writeRuntime(ended.RuntimePath, ended); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	units.mu.Lock()
+	units.hold = func(int) { <-release }
+	units.mu.Unlock()
+	observed := make(chan Exec, 1)
+	go func() { observed <- manager.refreshExec(ctx, ended, true) }()
+	select {
+	case got := <-observed:
+		if got.Status != StatusExited {
+			t.Fatalf("observed %s", got.Status)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the observation waited on the scope's stop")
+	}
+	close(release)
+	scope := created.Unit + ".scope"
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		units.mu.Lock()
+		stopped := containsString(units.stopped, scope)
+		units.mu.Unlock()
+		rex.mu.Lock()
+		closed := containsString(rex.closed, scope+" "+started.BlockID)
+		rex.mu.Unlock()
+		if stopped && closed {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("not retired: stopped %v, closed %v", stopped, closed)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A stop that lands while a relaunch onto the shim is starting its unit
+// stands: the relaunch does not write the run back to starting over it, and
+// the unit it started is stopped.
+func TestStopDuringAShimRelaunchStands(t *testing.T) {
+	rex := &fakeRex{ready: true}
+	manager, units := newRexManager(t, rex)
+	ctx := context.Background()
+	created, _ := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	if _, err := manager.Start(ctx, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	ended, _ := manager.readRuntime(created.ID)
+	ended.Status, ended.ExitedAt = StatusExited, ptrTime(time.Now())
+	if err := writeRuntime(ended.RuntimePath, ended); err != nil {
+		t.Fatal(err)
+	}
+	manager.retireRex(ctx, ended, 0)
+	rex.ready = false
+	units.mu.Lock()
+	units.starting = func() {
+		if _, err := manager.Stop(ctx, created.ID); err != nil {
+			t.Error(err)
+		}
+	}
+	units.mu.Unlock()
+	relaunched, err := manager.Relaunch(ctx, RelaunchRequest{ID: created.ID, Terminal: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !relaunched.Stopped || relaunched.Status != StatusExited {
+		t.Fatalf("relaunch returned %s stopped=%v", relaunched.Status, relaunched.Stopped)
+	}
+	current, _ := manager.Get(created.ID)
+	if !current.Stopped || current.Status != StatusExited || current.Unit != created.Unit+"-g2" {
+		t.Fatalf("record: %s stopped=%v unit %q", current.Status, current.Stopped, current.Unit)
+	}
+	if started, err := manager.Start(ctx, created.ID); err != nil || started.Status != StatusExited {
+		t.Fatalf("a start after the stop: %s, %v", started.Status, err)
+	}
+	units.mu.Lock()
+	defer units.mu.Unlock()
+	stops := 0
+	for _, unit := range units.stopped {
+		if unit == unitName(current) {
+			stops++
+		}
+	}
+	// The stop's own, and the relaunch's of the unit it started.
+	if stops < 2 {
+		t.Fatalf("the relaunched unit was stopped %d times: %q", stops, units.stopped)
+	}
+}
+
+// A delete that lands while a relaunch onto the shim is starting its unit
+// leaves no unit behind: the relaunch stops the one it started.
+func TestDeleteDuringAShimRelaunchStopsItsUnit(t *testing.T) {
+	rex := &fakeRex{ready: true}
+	manager, units := newRexManager(t, rex)
+	ctx := context.Background()
+	created, _ := manager.Create(ctx, CreateRequest{Command: []string{"bash"}, TTY: true, Terminal: true})
+	if _, err := manager.Start(ctx, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	ended, _ := manager.readRuntime(created.ID)
+	ended.Status, ended.ExitedAt = StatusExited, ptrTime(time.Now())
+	if err := writeRuntime(ended.RuntimePath, ended); err != nil {
+		t.Fatal(err)
+	}
+	manager.retireRex(ctx, ended, 0)
+	rex.ready = false
+	var deletedAt int
+	units.mu.Lock()
+	units.starting = func() {
+		if err := manager.Delete(ctx, created.ID); err != nil {
+			t.Error(err)
+		}
+		units.mu.Lock()
+		deletedAt = len(units.stopped)
+		units.mu.Unlock()
+	}
+	units.mu.Unlock()
+	if _, err := manager.Relaunch(ctx, RelaunchRequest{ID: created.ID, Terminal: true}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("relaunch of a deleted exec: %v", err)
+	}
+	units.mu.Lock()
+	defer units.mu.Unlock()
+	if !containsString(units.stopped[deletedAt:], created.Unit+"-g2") {
+		t.Fatalf("the relaunched unit was not stopped after the delete: %q", units.stopped)
 	}
 }

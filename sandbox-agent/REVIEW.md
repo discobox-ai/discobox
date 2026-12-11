@@ -568,15 +568,26 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   transcript would stop at the restart, leaving a hole. rex keeps a client
   whose connection merely dropped for about a minute, so a test of this has
   to make the client leave with a close frame (`control.close`).
-- **A start and a stop of one rex run each write over the record as it is,
-  under its lock, never over what they read before a slow step.** A rex
+- **Every writer of a run's record (a start, a stop, a relaunch) writes
+  over the record as it is, under its lock, never over what it read before
+  a slow step.** A rex
   launch runs for up to half a minute (the line-editor wait). A stop in
   that time finds no program, records the end and retires the unit, and the
   launch wrote `running` over it, leaving a program no stop would end; so a
   start records itself only over a record still `starting`, and otherwise
   ends what it made. A stop whose scope stop outlasted the launch wrote its
   earlier read over the recorded run, dropping the block it had to close;
-  so a stop re-reads the record before writing.
+  so a stop re-reads the record before writing. A relaunch onto the shim
+  wrote `starting` back after starting its unit, over a stop that landed
+  meanwhile, and a stop that a relaunch outlasted marked the new unit's run
+  stopped without stopping it; each now yields to, or stops, what the other
+  made.
+- **A rex run's startup command failing to be typed never fails the run.**
+  The shim fails such a start, but a rex run's start is already recorded by
+  then: ending it reads as the program's own end, which powers a primary's
+  box down, and can overwrite a stop. Typing is bounded and runs after the
+  launcher is released, so a rex that never comes back cannot hold the
+  run's end or its terminal's next launch.
 - **Whether rex went away is asked of rex, never read from how the program
   exited or from what happened to be seen.** The launcher, once the program
   has exited, asks rex on its own client (`RunData.Answers`): an exit status
@@ -590,7 +601,12 @@ Decision records: [ADR 0025](../docs/adr/0025-the-sandbox-user-is-one-contract-r
   state.** `settled` covers every ended status, `lost` included: a rex run's
   launcher writes `lost` while it is still in the run's scope, and an
   observation that then read the live scope rewrote it as `running`, over a
-  dead launcher, or as `exited` once the scope went inactive.
+  dead launcher, or as `exited` once the scope went inactive. `lost` is the
+  end of the run's keeper, not of its command: anything that ends a command
+  its keeper left (the Supervisor's `endOrphanedCommand`) skips only
+  `exited` and `failed`. Skipping every `settled` record left a shim killed
+  outright with its command running, and the terminal layer's revive started
+  a second one beside it.
 - **An observation's write-back yields to any record that moved on since it
   was read** (`supersedes`): a relaunch, an end, or a start recorded since.
   A rex run's start is recorded by the agent after `Adopt` makes the scope
