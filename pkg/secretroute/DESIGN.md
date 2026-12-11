@@ -6,9 +6,14 @@ every way an upstream might route the path: decoded or with an encoded `/`
 kept, `;` parameters removed at a `;` as sent or not, and each of those
 through every combination of the further steps servers take, the ones that
 decode (a second decoding, overlong UTF-8 read as ASCII, `\` as a separator)
-before the ones that drop text (`;` parameters, a NUL cut, a segment's
-trailing dots and spaces). Specificity selects refusal
-diagnostics. `HostAllowed` checks whether each list covers a host.
+before the ones that drop text (`;` parameters, a NUL cut, a segment of
+dots and spaces read as Windows reads it). A segment's other trailing dots
+and spaces are not read away: a route's literal segment compares exactly, so
+a route never reaches a path its writer did not name and one naming
+`example.org.` still matches it. A path whose escaped form (`EscapedPath`)
+is longer than `pathLimit` (16 KiB) has no readings and carries no
+credential: the sandbox writes it, and every reading costs its length.
+Specificity selects refusal diagnostics. `HostAllowed` checks whether each list covers a host.
 
 A constrained route requires every effective method, GraphQL operation and
 root field, or MCP call to be known and covered. Method-scoped POST routes

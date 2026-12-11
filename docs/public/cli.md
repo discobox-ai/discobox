@@ -535,7 +535,8 @@ one per --route:
             A path is matched whole, a segment at a time and ignoring case:
             * is one segment, ** (last only) any number, so /repos/acme is
             that one path and /repos/acme/** it and everything beneath it.
-            Left out, any path
+            Trailing dots and spaces count, so /admin/** does not allow
+            /admin./x. Left out, any path
   graphql=  the GraphQL operations allowed (query, mutation, subscription, or
             * for any), then optionally :FIELDS, the root fields they may
             select, each name allowed one trailing *
@@ -715,7 +716,8 @@ one per --route:
             A path is matched whole, a segment at a time and ignoring case:
             * is one segment, ** (last only) any number, so /repos/acme is
             that one path and /repos/acme/** it and everything beneath it.
-            Left out, any path
+            Trailing dots and spaces count, so /admin/** does not allow
+            /admin./x. Left out, any path
   graphql=  the GraphQL operations allowed (query, mutation, subscription, or
             * for any), then optionally :FIELDS, the root fields they may
             select, each name allowed one trailing *
@@ -6524,7 +6526,8 @@ one per --route:
             A path is matched whole, a segment at a time and ignoring case:
             * is one segment, ** (last only) any number, so /repos/acme is
             that one path and /repos/acme/** it and everything beneath it.
-            Left out, any path
+            Trailing dots and spaces count, so /admin/** does not allow
+            /admin./x. Left out, any path
   graphql=  the GraphQL operations allowed (query, mutation, subscription, or
             * for any), then optionally :FIELDS, the root fields they may
             select, each name allowed one trailing *
@@ -6650,7 +6653,8 @@ one per --route:
             A path is matched whole, a segment at a time and ignoring case:
             * is one segment, ** (last only) any number, so /repos/acme is
             that one path and /repos/acme/** it and everything beneath it.
-            Left out, any path
+            Trailing dots and spaces count, so /admin/** does not allow
+            /admin./x. Left out, any path
   graphql=  the GraphQL operations allowed (query, mutation, subscription, or
             * for any), then optionally :FIELDS, the root fields they may
             select, each name allowed one trailing *
@@ -6875,7 +6879,8 @@ one per --route:
             A path is matched whole, a segment at a time and ignoring case:
             * is one segment, ** (last only) any number, so /repos/acme is
             that one path and /repos/acme/** it and everything beneath it.
-            Left out, any path
+            Trailing dots and spaces count, so /admin/** does not allow
+            /admin./x. Left out, any path
   graphql=  the GraphQL operations allowed (query, mutation, subscription, or
             * for any), then optionally :FIELDS, the root fields they may
             select, each name allowed one trailing *
@@ -7107,7 +7112,8 @@ one per --route:
             A path is matched whole, a segment at a time and ignoring case:
             * is one segment, ** (last only) any number, so /repos/acme is
             that one path and /repos/acme/** it and everything beneath it.
-            Left out, any path
+            Trailing dots and spaces count, so /admin/** does not allow
+            /admin./x. Left out, any path
   graphql=  the GraphQL operations allowed (query, mutation, subscription, or
             * for any), then optionally :FIELDS, the root fields they may
             select, each name allowed one trailing *
