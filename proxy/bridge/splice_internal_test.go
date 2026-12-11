@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -189,57 +191,98 @@ func TestSpliceLingerIsBounded(t *testing.T) {
 
 // A client that finishes its send while the pool side has ended and stopped
 // reading is not reset when spliceLinger frees toRemote's blocked write: what
-// it sent meanwhile is drained, and its send completes without an error.
+// it sent meanwhile is drained before the bridge closes its side, and it reads
+// the pool side's bytes and a clean EOF.
 func TestSpliceDrainsTheClientAtTheBound(t *testing.T) {
-	client, local := tcpPair(t)
+	client, accepted := tcpPair(t)
 	bridgeSide, pool := tcpPair(t)
-
-	// Pin the buffers on both sides of the bridge small, and send more than
-	// they hold, so the send blocks until the bound frees it and what is left
-	// for spliceDrain to read is small. Left to autotune, the buffers hold
-	// only a few MiB of a send big enough to be sure to block, and the rest
-	// (about 30 MiB) does not always drain within spliceDrain on a loaded
-	// runner under -race (#2373).
-	const buffer = 64 << 10
-	for _, conn := range []net.Conn{client, local, bridgeSide, pool} {
-		tcp := conn.(*net.TCPConn)
-		if err := tcp.SetReadBuffer(buffer); err != nil {
-			t.Fatal(err)
-		}
-		if err := tcp.SetWriteBuffer(buffer); err != nil {
-			t.Fatal(err)
-		}
-	}
+	// The pool side stops reading as a far side whose Write blocks until it is
+	// closed, so toRemote is held until the bound however the host sizes its
+	// buffers, and the client's own send completes rather than waiting at a
+	// zero window. A client send held at a zero window for spliceLinger
+	// (#2373) reopened into a dropped segment now and then, whose
+	// retransmission, backed off by the wait, came after spliceDrain.
+	local := &countingConn{Conn: accepted}
+	remote := &stalledConn{Conn: bridgeSide, closed: make(chan struct{})}
 
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		splice(local, bridgeSide, func() error {
-			_, err := io.Copy(bridgeSide, local)
+		splice(local, remote, func() error {
+			_, err := io.Copy(remote, local)
 			return err
 		})
 	}()
 
 	_, _ = pool.Write([]byte("refused"))
+	ended := time.Now()
 	_ = pool.(*net.TCPConn).CloseWrite()
 
-	_ = client.SetWriteDeadline(time.Now().Add(spliceLinger + 10*time.Second))
-	start := time.Now()
-	_, sendErr := client.Write(make([]byte, 2<<20))
-	if sendErr != nil {
-		t.Fatalf("client send error = %v, want the send drained at the bound", sendErr)
-	}
-	// The bound is spliceLinger after splice sees the pool side end, a moment
-	// either side of the send starting.
-	if held := time.Since(start); held < spliceLinger/2 {
-		t.Fatalf("client send completed after %v, want it held until the bound at spliceLinger (%v)", held, spliceLinger)
+	// More than toRemote reads before its write blocks (io.Copy's 32 KiB),
+	// and less than the client's and the bridge's default buffers hold, so the
+	// send completes and the rest waits unread for the drain.
+	const sent = 48 << 10
+	if _, err := client.Write(make([]byte, sent)); err != nil {
+		t.Fatalf("client send error = %v", err)
 	}
 	_ = client.(*net.TCPConn).CloseWrite()
 
-	_ = client.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_ = client.SetReadDeadline(time.Now().Add(spliceLinger + 10*time.Second))
 	got, err := io.ReadAll(client)
 	if err != nil || string(got) != "refused" {
 		t.Fatalf("client read %q, %v; want %q and a clean EOF", got, err, "refused")
 	}
 	<-done
+	// Only the bound frees toRemote, spliceLinger after splice sees the pool
+	// side end.
+	if held := time.Since(ended); held < spliceLinger {
+		t.Fatalf("splice returned %v after the pool side ended, want toRemote held until the bound at spliceLinger (%v)", held, spliceLinger)
+	}
+	// The client had received the bridge's FIN before the bound, so its reads
+	// cannot see a reset after it: what the bridge read before closing can.
+	if n := local.readAtClose.Load(); n != sent {
+		t.Fatalf("splice closed the client's side having read %d of the %d bytes it sent, want it drained", n, sent)
+	}
+}
+
+// countingConn counts what is read from a TCP connection, and how much had
+// been read when it was closed. It embeds net.Conn, not *net.TCPConn, so
+// io.Copy reads it through Read rather than TCPConn.WriteTo.
+type countingConn struct {
+	net.Conn
+	read        atomic.Int64
+	readAtClose atomic.Int64
+}
+
+func (c *countingConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.read.Add(int64(n))
+	return n, err
+}
+
+func (c *countingConn) CloseWrite() error {
+	return c.Conn.(*net.TCPConn).CloseWrite()
+}
+
+func (c *countingConn) Close() error {
+	c.readAtClose.Store(c.read.Load())
+	return c.Conn.Close()
+}
+
+// stalledConn is a far side that has stopped reading: Write blocks until the
+// conn is closed, and Read and the rest are Conn's.
+type stalledConn struct {
+	net.Conn
+	closed    chan struct{}
+	closeOnce sync.Once
+}
+
+func (c *stalledConn) Write([]byte) (int, error) {
+	<-c.closed
+	return 0, net.ErrClosed
+}
+
+func (c *stalledConn) Close() error {
+	c.closeOnce.Do(func() { close(c.closed) })
+	return c.Conn.Close()
 }
