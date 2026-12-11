@@ -543,7 +543,10 @@ in the window's memory, keyed by server, token, and the exact command
 (`sessionKey`): the poll answers that pair's next asks unprompted
 (`renewBySession`), an edited command asks a person again, and a failure drops
 the permission. A request's "Enter new credential…" is the dialog's own step (see
-below); F4's new token picks between entering a value and getting it from a
+below), offered for any request but an SSH identity's: a private key is no
+line typed on a card, so that card says how to store one with the CLI, and its
+picker marks every secret but an SSH key as unable, as a request for a
+variable marks an SSH key (`wrongKind`); F4's new token picks between entering a value and getting it from a
 command, with how long a value lasts (5m unless
 chosen; minutes to a day, not a binding's weeks and months), which the edit card
 changes for any token.

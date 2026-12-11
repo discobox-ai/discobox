@@ -504,7 +504,10 @@ authentication under a standing binding and an SSH route, to the pool's
 proxy, which authenticates with it when it terminates the sandbox's SSH (ADR
 26-12-02-744 §5). An explicitly approved raw-file binding delivers the key to
 a file, for a key the pool can't use (one with a passphrase) or a session it
-doesn't terminate.
+doesn't terminate. A secret's routes fit its kind (`checkSecretRouteKinds`,
+on create and update): an SSH key's are SSH routes (`ssh=auth`), and no other
+secret's is one, as every binding's are (`checkSecretPlaces`); a route naming
+no host, the refusal a retired blocked route became, fits either. A key stored with an HTTP route is one no binding could use.
 
 `migrateSecretTypes` (in `internal/database`'s
 `DB.Migrate`, at every startup) handles the retired types: it renames

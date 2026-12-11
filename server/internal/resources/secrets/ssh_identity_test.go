@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/pem"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	serverapi "github.com/discobox-ai/discobox/api/gen"
+	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	"github.com/discobox-ai/discobox/server/internal/model"
 	resourcesecrets "github.com/discobox-ai/discobox/server/internal/resources/secrets"
 	services "github.com/discobox-ai/discobox/server/internal/services"
@@ -159,4 +161,66 @@ func TestApprovingAnSSHIdentityRequestNamesItsVariableOneWay(t *testing.T) {
 	if err != nil || !identity.SSHIdentity || identity.EnvName != "" || identity.Raw != "" {
 		t.Fatalf("sentinel approval = %+v, %v, want an SSH identity naming no variable", identity, err)
 	}
+}
+
+// A secret's routes fit its kind, on create and on update: an SSH key is used
+// only on SSH routes, and an SSH route by nothing else, so neither is stored
+// where no binding could ever use it.
+func TestASecretsRoutesFitItsKind(t *testing.T) {
+	ctx := testPrincipalContext()
+	svc, _ := newAgentCredentialService(t)
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(key, "deploy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemKey := string(pem.EncodeToMemory(block))
+	httpRoute := serverapi.SecretRouteInput{Hosts: []string{"github.com"}}
+	sshRoute := serverapi.SecretRouteInput{Hosts: []string{"github.com"}, SSH: &serverapi.SecretRouteSSH{}}
+	routes := func(r ...serverapi.SecretRouteInput) serverapi.OptNilSecretRouteInputArray {
+		return serverapi.NewOptNilSecretRouteInputArray(r)
+	}
+	refused := func(err error, want string) {
+		t.Helper()
+		var status apperrors.StatusError
+		if !errors.As(err, &status) || status.Status != http.StatusBadRequest || !strings.Contains(status.Message, want) {
+			t.Fatalf("err = %v, want a 400 saying %q", err, want)
+		}
+	}
+
+	_, err = svc.CreateSecret(ctx, "project-1", services.CreateSecretBody{
+		Name: "anywhere-key", Type: serverapi.CreateSecretBodyTypeSSHKey,
+		Value: serverapi.SecretValue{Token: serverapi.NewOptString(pemKey)}, Routes: routes(httpRoute),
+	})
+	refused(err, "an SSH key is used only on SSH routes")
+	_, err = svc.CreateSecret(ctx, "project-1", services.CreateSecretBody{
+		Name: "ssh-token", Type: serverapi.CreateSecretBodyTypeToken,
+		Value: serverapi.SecretValue{Token: serverapi.NewOptString("tok")}, Routes: routes(sshRoute),
+	})
+	refused(err, "only an SSH key is used on an SSH route")
+
+	key1, err := svc.CreateSecret(ctx, "project-1", services.CreateSecretBody{
+		Name: "deploy-key", Type: serverapi.CreateSecretBodyTypeSSHKey,
+		Value: serverapi.SecretValue{Token: serverapi.NewOptString(pemKey)}, Routes: routes(sshRoute),
+	})
+	if err != nil {
+		t.Fatalf("an SSH key on an SSH route: %v", err)
+	}
+	if _, err := svc.UpdateSecret(ctx, "project-1", key1.ID, services.UpdateSecretBody{Routes: routes(httpRoute)}); err == nil {
+		t.Fatal("an update gave an SSH key an HTTP route")
+	} else {
+		refused(err, "an SSH key is used only on SSH routes")
+	}
+	token, err := svc.CreateSecret(ctx, "project-1", services.CreateSecretBody{
+		Name: "api-token", Type: serverapi.CreateSecretBodyTypeToken,
+		Value: serverapi.SecretValue{Token: serverapi.NewOptString("tok")}, Routes: routes(httpRoute),
+	})
+	if err != nil {
+		t.Fatalf("a token on an HTTP route: %v", err)
+	}
+	_, err = svc.UpdateSecret(ctx, "project-1", token.ID, services.UpdateSecretBody{Routes: routes(sshRoute)})
+	refused(err, "only an SSH key is used on an SSH route")
 }
