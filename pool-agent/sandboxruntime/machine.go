@@ -34,6 +34,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/platform"
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/sandboxpath"
+	"github.com/discobox-ai/discobox/pkg/wire"
 	"github.com/discobox-ai/discobox/pool-agent/assetcache"
 	"github.com/discobox-ai/discobox/pool-agent/gitcache"
 	"github.com/discobox-ai/discobox/pool-agent/provisioner"
@@ -2061,18 +2062,26 @@ func (r *MachineSandboxRuntime) agentEndpoint(ctx context.Context, sandboxID str
 }
 
 // urlDialer opens a connection to a machine's pool URL. The dial negotiates
-// TLS at an HTTPS endpoint, and the transport speaks HTTP/1.1 over it.
+// TLS at an HTTPS endpoint, and the transport speaks HTTP/1.1 over it. A
+// credential with no header has its token in the URL (disco-vm ADR
+// 26-12-04-945): the transport sends each request to the URL, and no error
+// here names it (ADR 26-12-10-098 §2).
 func urlDialer(endpoint machine.Endpoint) (*Dialer, error) {
 	u, err := url.Parse(endpoint.URL)
 	if err != nil {
-		return nil, err
+		// url.Parse's error quotes the URL.
+		return nil, errors.New("a machine's URL does not parse")
 	}
+	var edgeURL *url.URL
 	if credential := endpoint.Credential; credential != nil {
 		if u.Scheme != "https" || u.Hostname() == "" {
 			return nil, errors.New("a sandbox's credentialed pool URL must use HTTPS")
 		}
-		if err := sandboxconfig.ValidateEdgeCredential(credential.Header, credential.Token); err != nil {
+		if err := sandboxconfig.ValidateEdgeCredential(credential.Header, credential.Token, endpoint.URL); err != nil {
 			return nil, fmt.Errorf("the sandbox's pool URL has an invalid edge credential: %w", err)
+		}
+		if credential.Header == "" {
+			edgeURL = u
 		}
 		if !time.Now().Before(credential.Expires) {
 			return nil, errors.New("the sandbox's pool URL has an expired edge credential")
@@ -2090,7 +2099,7 @@ func urlDialer(endpoint machine.Endpoint) (*Dialer, error) {
 			port = "443"
 		}
 	default:
-		return nil, fmt.Errorf("a machine's URL %q is neither http nor https", endpoint.URL)
+		return nil, fmt.Errorf("a machine's URL is %s, neither http nor https", u.Scheme)
 	}
 	address := net.JoinHostPort(host, port)
 	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
@@ -2102,9 +2111,16 @@ func urlDialer(endpoint machine.Endpoint) (*Dialer, error) {
 	tlsDialer := &tls.Dialer{NetDialer: dialer, Config: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}}
 	return &Dialer{
 		DialContext: func(ctx context.Context) (net.Conn, error) {
-			return tlsDialer.DialContext(ctx, "tcp", address)
+			conn, err := tlsDialer.DialContext(ctx, "tcp", address)
+			if edgeURL != nil {
+				// A lookup or a certificate that failed names the host,
+				// which holds the token.
+				err = wire.HideEdgeURL(err, edgeURL, endpoint.Credential.Token, HTTPURL(SandboxAgentPort, "").String())
+			}
+			return conn, err
 		},
 		edgeHost:   u.Host,
+		edgeURL:    edgeURL,
 		credential: endpoint.Credential,
 	}, nil
 }

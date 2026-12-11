@@ -817,6 +817,14 @@ func (h *poolMachine) placement(ctx context.Context, pool *model.Pool, inst engi
 	if err != nil {
 		return poolruntime.BoxPlacement{}, fmt.Errorf("pool %s's machine's pool URL: %w", pool.ID, notReachable(err))
 	}
+	// A credential in its URL is never placed (ADR 26-12-10-098 §3): what
+	// the bootstrap names would be the stand-in, or a URL whose token
+	// changes at each renewal.
+	for _, endpoint := range []machine.Endpoint{ingress, peer} {
+		if err := placeable(endpoint.Credential); err != nil {
+			return poolruntime.BoxPlacement{}, fmt.Errorf("pool %s's bootstrap: %w", pool.ID, err)
+		}
+	}
 	bootstrap.IngressURL, bootstrap.PoolURL = ingress.URL, peer.URL
 	if err := bootstrap.Validate(); err != nil {
 		return poolruntime.BoxPlacement{}, fmt.Errorf("pool %s's bootstrap: %w", pool.ID, err)

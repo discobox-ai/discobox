@@ -3,6 +3,7 @@ package sandboxruntime
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -182,5 +183,98 @@ func TestCredentialedSandboxAgentThroughEdge(t *testing.T) {
 	}
 	if req.Host != HTTPURL(SandboxAgentPort, "/healthz").Host || req.Header.Get(header) != "caller-supplied" {
 		t.Fatal("edge transport mutated the original request")
+	}
+}
+
+// A credential with no header has its token in the URL (disco-vm ADR
+// 26-12-04-945): each request goes to the URL, its host as Host and its path
+// and query before the request's, with no header added; the sandbox agent
+// still checks its own token (ADR 26-12-10-098 §2).
+func TestSandboxAgentThroughAnEdgeWhoseCredentialIsInItsURL(t *testing.T) {
+	const token = "s1gned"
+	const publicHost = "8080-" + token + ".proxy.example"
+	const agentToken = "Bearer agent-token"
+	edge := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != publicHost || r.URL.Query().Get("t") != token {
+			http.Error(w, "edge authorization", http.StatusForbidden)
+			return
+		}
+		if r.Proto != "HTTP/1.1" || r.URL.Path != "/healthz" || r.Header.Get("Authorization") != agentToken {
+			http.Error(w, "edge route", http.StatusBadRequest)
+			return
+		}
+		for name, values := range r.Header {
+			if name != "Authorization" && strings.Contains(strings.Join(values, ""), token) {
+				http.Error(w, "token in header "+name, http.StatusBadRequest)
+				return
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	edge.StartTLS()
+	t.Cleanup(edge.Close)
+
+	endpoint := machine.Endpoint{
+		URL:        "https://" + publicHost + "/?t=" + token,
+		Credential: &machine.Credential{Token: token, Expires: time.Now().Add(time.Hour)},
+	}
+	dial, err := urlDialer(endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := edge.Listener.Addr().String()
+	edgeTLS := &tls.Dialer{Config: &tls.Config{
+		RootCAs:    edge.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs,
+		ServerName: "example.com",
+		MinVersion: tls.VersionTLS12,
+	}}
+	dial.DialContext = func(ctx context.Context) (net.Conn, error) {
+		return edgeTLS.DialContext(ctx, "tcp", addr)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, HTTPURL(SandboxAgentPort, "/healthz").String(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", agentToken)
+	resp, err := (&http.Client{Transport: dial.Transport()}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("status = %d, want %d", resp.StatusCode, http.StatusNoContent)
+	}
+	if req.URL.String() != HTTPURL(SandboxAgentPort, "/healthz").String() {
+		t.Fatal("edge transport mutated the original request")
+	}
+
+	// A URL that does not hold the credential's token is refused, naming
+	// neither.
+	_, err = urlDialer(machine.Endpoint{URL: "https://" + publicHost, Credential: &machine.Credential{Token: "other", Expires: time.Now().Add(time.Hour)}})
+	if err == nil || strings.Contains(err.Error(), "other") || strings.Contains(err.Error(), publicHost) {
+		t.Fatalf("urlDialer(token not in its URL) = %v, want it refused naming neither", err)
+	}
+}
+
+// A token in the machine's hostname is in what net names when the host does
+// not resolve, or its certificate is for another name: the dial's error names
+// neither the host nor the token (ADR 26-12-10-098 §2).
+func TestADialToAnEdgeWhoseCredentialIsInItsHostnameNamesNoToken(t *testing.T) {
+	const token = "s1gned"
+	dial, err := urlDialer(machine.Endpoint{URL: "https://8080-" + token + ".invalid", Credential: &machine.Credential{Token: token, Expires: time.Now().Add(time.Hour)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := dial.DialContext(t.Context())
+	if err == nil {
+		conn.Close()
+		t.Fatal("a dial to a host that does not resolve succeeded")
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Fatalf("dial error = %v, which names the token", err)
+	}
+	var dnsErr *net.DNSError
+	if !errors.As(err, &dnsErr) {
+		t.Fatalf("dial error = %v, want the lookup's failure still in its chain", err)
 	}
 }

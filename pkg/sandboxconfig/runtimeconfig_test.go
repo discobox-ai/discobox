@@ -54,13 +54,13 @@ func TestRuntimeConfigValidate(t *testing.T) {
 		}, "proxy.edge.address"},
 		"edge token without a header": {func(c *RuntimeConfig) {
 			c.Proxy = &RuntimeProxy{Edge: &RuntimeEdge{Token: "t"}}
-		}, "proxy.edge: header"},
+		}, "proxy.edge: a credential with no header"},
 		"edge credential in Authorization": {func(c *RuntimeConfig) {
 			c.Proxy = &RuntimeProxy{Edge: &RuntimeEdge{Header: "authorization", Token: "t"}}
 		}, "proxy.edge: header"},
 		"edge header without a token": {func(c *RuntimeConfig) {
 			c.Proxy = &RuntimeProxy{Edge: &RuntimeEdge{Header: "X-Edge-Token"}}
-		}, "proxy.edge: the token"},
+		}, "proxy.edge: the credential has no token"},
 		"edge token over two lines": {func(c *RuntimeConfig) {
 			c.Proxy = &RuntimeProxy{Edge: &RuntimeEdge{Header: "X-Edge-Token", Token: "a\nb"}}
 		}, "proxy.edge: the token"},
@@ -89,6 +89,58 @@ func TestRuntimeEdgeValidates(t *testing.T) {
 		if err := edge.validate(); err != nil {
 			t.Errorf("validate(%+v) = %v, want it taken", edge, err)
 		}
+	}
+}
+
+// A runtime document carries no URL, so a credential whose token is in its
+// URL is refused there, rather than handed to a bridge that would send it
+// nowhere (ADR 26-12-10-098 §3).
+func TestRuntimeEdgeRefusesACredentialInItsURL(t *testing.T) {
+	err := RuntimeEdge{Token: "secret"}.validate()
+	if err == nil {
+		t.Fatal("validate() took a credential with no header and no URL")
+	}
+	if strings.Contains(err.Error(), "secret") {
+		t.Fatalf("validate() = %v, which holds the token", err)
+	}
+}
+
+// A credential with no header has its token in the URLs it came with (disco-vm
+// ADR 26-12-04-945): taken where each holds it, refused where one does not or
+// none came, and no error names the token or a URL.
+func TestValidateEdgeCredential(t *testing.T) {
+	const token = "s3cr3t"
+	signed := "https://8080-" + token + ".proxy.example"
+	for _, tc := range []struct {
+		name          string
+		header, token string
+		urls          []string
+		ok            bool
+	}{
+		{"a header credential", "X-Archil-Token", token, nil, true},
+		{"a header credential with its URL", "X-Archil-Token", token, []string{"https://pool.example"}, true},
+		{"in a hostname", "", token, []string{signed}, true},
+		{"in a query", "", token, []string{"https://pool.example/?token=" + token}, true},
+		{"in every URL", "", token, []string{signed, "", "https://9090-" + token + ".proxy.example"}, true},
+		{"no token", "", "", []string{signed}, false},
+		{"no token in a header", "X-Archil-Token", "", nil, false},
+		{"no URL", "", token, nil, false},
+		{"only empty URLs", "", token, []string{""}, false},
+		{"a URL without it", "", token, []string{signed, "https://pool.example"}, false},
+		{"Authorization", "Authorization", token, nil, false},
+		{"Host", "host", token, nil, false},
+		{"a header name that is none", "X Token", token, nil, false},
+		{"a token that is no header value", "X-Archil-Token", "a\nb", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateEdgeCredential(tc.header, tc.token, tc.urls...)
+			if (err == nil) != tc.ok {
+				t.Fatalf("ValidateEdgeCredential = %v, want ok %v", err, tc.ok)
+			}
+			if err != nil && tc.token != "" && strings.Contains(err.Error(), tc.token) {
+				t.Fatalf("ValidateEdgeCredential = %v, which holds the token", err)
+			}
+		})
 	}
 }
 

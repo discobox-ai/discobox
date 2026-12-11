@@ -341,7 +341,8 @@ func pickAddress(addresses []netip.Addr, held string) string {
 }
 
 // readEdgeCredential is the credential the server placed for the pool's
-// sandboxes. Nothing of the file is put in an error.
+// sandboxes, one a request can carry in a header. Nothing of the file is put
+// in an error.
 func readEdgeCredential(path string) (machine.Credential, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -351,8 +352,13 @@ func readEdgeCredential(path string) (machine.Credential, error) {
 		return machine.Credential{}, fmt.Errorf("read the credential for the pool's listener: %w", err)
 	}
 	var credential machine.Credential
-	if json.Unmarshal(data, &credential) != nil || credential.Header == "" || credential.Token == "" {
+	if json.Unmarshal(data, &credential) != nil {
 		return machine.Credential{}, fmt.Errorf("the credential for the pool's listener at %s is not a disco-vm credential", path)
+	}
+	// The file holds no URL, so a credential with its token in one, which
+	// the server never places (ADR 26-12-10-098 §3), is refused here.
+	if err := sandboxconfig.ValidateEdgeCredential(credential.Header, credential.Token); err != nil {
+		return machine.Credential{}, fmt.Errorf("the credential for the pool's listener at %s: %w", path, err)
 	}
 	return credential, nil
 }

@@ -412,7 +412,18 @@ too, and the server holds two (`pooledge.go`, ADR 26-11-16-619 §2):
   control-plane channel's included (`acquireAgentClient`): sent in the header
   the driver names on every request to the machine's own host, never on a
   redirect elsewhere, over HTTP/1.1 alone, by one client per credential that
-  every lease shares. It is never placed in the machine.
+  every lease shares. It is never placed in the machine. A credential with
+  no header has its token in the URL (disco-vm ADR 26-12-04-945, ADR
+  26-12-10-098 §2): the client's callers are handed a stand-in origin
+  (`edgeStandIn`) in place of the URL, and its transport alone sends each
+  request to the URL (`wire.ToEdgeURL`: its host, path prefix and query) and
+  takes the URL's host and token back out of any error it returns
+  (`wire.HideEdgeURL`), so an error or a log names the stand-in, never the
+  token. A markless 403, or the URL's host no longer resolving, is the edge
+  refusing one, as a 401 is. Such a credential is never placed (`placeable`): the
+  bootstrap's `IngressURL` and `PoolURL` and the sandboxes' credential
+  refuse it, so its pools fail at placement, naming why, until the
+  sandboxes' side comes with disco-vm's members (ADR 26-12-10-098 §4).
 - **The sandboxes'**, one token they all share: minted for them from the
   pool URL (`ensureSandboxEdge`), placed beside the bootstrap
   (`bundle.SandboxEdgeCredentialFile`) and recorded on the pool's row without

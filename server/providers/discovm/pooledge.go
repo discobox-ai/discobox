@@ -19,6 +19,7 @@ import (
 	"github.com/discobox-ai/vm/pkg/machine"
 
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
+	"github.com/discobox-ai/discobox/pkg/wire"
 	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/discobox/pool-agent/bundle"
 	"github.com/discobox-ai/discobox/server/internal/model"
@@ -138,6 +139,9 @@ func (h *poolMachine) ensureSandboxEdge(ctx context.Context, pool *model.Pool, i
 		err = heldCredential(endpoint, now)
 	}
 	if err == nil {
+		err = placeable(endpoint.Credential)
+	}
+	if err == nil {
 		var data []byte
 		data, err = json.Marshal(endpoint.Credential) //nolint:gosec // G117: the credential file the pool's agent reads, placed root's alone
 		if err == nil {
@@ -156,7 +160,9 @@ func (h *poolMachine) ensureSandboxEdge(ctx context.Context, pool *model.Pool, i
 }
 
 // heldCredential refuses an endpoint on a credentialed driver that came
-// without a credential a request can carry, or with one already expired.
+// without a credential a request can carry to its URL, or with one already
+// expired. A credential with no header, its token in the URL (disco-vm ADR
+// 26-12-04-945), is held as one in a header is (ADR 26-12-10-098 §§1–2).
 func heldCredential(endpoint machine.Endpoint, now time.Time) error {
 	credential := endpoint.Credential
 	switch {
@@ -165,7 +171,26 @@ func heldCredential(endpoint machine.Endpoint, now time.Time) error {
 	case !now.Before(credential.Expires):
 		return errors.New("the driver's credential has already expired")
 	}
-	return sandboxconfig.ValidateEdgeCredential(credential.Header, credential.Token)
+	return sandboxconfig.ValidateEdgeCredential(credential.Header, credential.Token, endpoint.URL)
+}
+
+// edgeStandIn is the origin the server's callers address a pool machine at
+// when its credential is in its URL (ADR 26-12-10-098 §2): the client's
+// transport alone puts the URL in, so an error (net/url's names the URL it
+// failed on) or a log line names this, never the token. .invalid resolves
+// nowhere, so a request that escaped the transport would reach nothing.
+const edgeStandIn = "https://pool-machine.invalid"
+
+// placeable refuses a credential the server would place where it is kept:
+// in the pool's bootstrap, or for its sandboxes. One in its URL is held in
+// memory alone, never placed (ADR 26-12-10-098 §3): a URL that holds a token
+// changes with each, so it cannot be the fixed pool URL a bootstrap names and
+// its sandboxes tunnel to and are fenced by.
+func placeable(credential *machine.Credential) error {
+	if credential != nil && credential.Header == "" {
+		return errors.New("the driver gives the machine's URL with its credential's token in the URL itself, which discobox holds in memory alone and never places in a pool's bootstrap or for its sandboxes")
+	}
+	return nil
 }
 
 // serviceEndpoints is the server's own view of each pool machine's URLs, by
@@ -269,6 +294,11 @@ func (c *serviceEndpoints) endpoint(ctx context.Context, e *engine.Engine, inst 
 	if held.client == nil || refused {
 		held.fresh = now
 	}
+	if endpoint.Credential.Header == "" {
+		// The URL is the secret, and the client holds it: its callers see
+		// the stand-in (edgeStandIn).
+		endpoint.URL = edgeStandIn
+	}
 	held.endpoint, held.asked, held.client, held.refused = endpoint, now, client, flag
 	return held.endpoint, held.client, nil
 }
@@ -328,11 +358,19 @@ func (c *serviceEndpoints) forget(instanceID string) {
 //
 // The credential is sent only to the endpoint's own scheme and host: a
 // redirect, which the client follows, or any request the transport carries
-// elsewhere, goes without it. refused and agentMarks are edgeCredential's.
+// elsewhere, goes without it. A credential in the URL (ADR 26-12-10-098 §2)
+// is sent by addressing the URL: the client's callers address edgeStandIn,
+// and only a request to it is sent to the URL. refused and agentMarks are
+// edgeCredential's.
 func edgeHTTPClient(base *http.Transport, endpoint machine.Endpoint, refused, agentMarks *atomic.Bool) (*http.Client, error) {
 	u, err := url.Parse(endpoint.URL)
-	if err != nil || u.Host == "" {
+	if err != nil || u.Host == "" || u.Scheme == "" {
 		return nil, errors.New("the driver gave a URL with no host to send its credential to")
+	}
+	edge := edgeCredential{scheme: u.Scheme, host: u.Host, credential: *endpoint.Credential, refused: refused, agentMarks: agentMarks}
+	if endpoint.Credential.Header == "" {
+		standIn, _ := url.Parse(edgeStandIn)
+		edge.scheme, edge.host, edge.url = standIn.Scheme, standIn.Host, u
 	}
 	transport := base.Clone()
 	var protocols http.Protocols
@@ -342,7 +380,8 @@ func edgeHTTPClient(base *http.Transport, endpoint machine.Endpoint, refused, ag
 	if transport.TLSClientConfig != nil {
 		transport.TLSClientConfig.NextProtos = []string{"http/1.1"}
 	}
-	return &http.Client{Transport: edgeCredential{scheme: u.Scheme, host: u.Host, credential: *endpoint.Credential, next: transport, refused: refused, agentMarks: agentMarks}}, nil
+	edge.next = transport
+	return &http.Client{Transport: edge}, nil
 }
 
 // defaultTransport is the process's default transport, the one every other
@@ -363,7 +402,11 @@ func defaultTransport() *http.Transport {
 
 // edgeCredential sends the edge's credential on every request to scheme and
 // host, and on no other: not to another host, and not in the clear to the
-// same one. A 401 to one it sent the credential on that the pool's agent did
+// same one. A credential in its URL is sent by sending such a request to url
+// in place of scheme and host, which are then the stand-in's. A 401 to one it
+// sent the credential on (or, for a credential in its URL, a 403, which a
+// signed URL's edge answers too, or its host no longer resolving: disco-vm
+// ADR 26-12-04-945 §4) that the pool's agent did
 // not write (workerapimodel.PoolAgentHeader) may be the edge refusing it: it
 // sets refused, so the next lookup asks for another. Once agentMarks says the
 // agent marks its answers, such a 401 surely is the edge's, and the request
@@ -375,7 +418,10 @@ type edgeCredential struct {
 	scheme     string
 	host       string
 	credential machine.Credential
-	next       http.RoundTripper
+	// url is the endpoint's URL where the credential is in it, and nil
+	// where the credential goes in a header.
+	url  *url.URL
+	next http.RoundTripper
 	// refused is set on a 401 without the agent's mark; agentMarks is set
 	// on any response with it. Either may be nil.
 	refused    *atomic.Bool
@@ -395,8 +441,25 @@ func (c edgeCredential) RoundTrip(req *http.Request) (*http.Response, error) {
 		return c.next.RoundTrip(req)
 	}
 	req = req.Clone(req.Context())
-	req.Header.Set(c.credential.Header, c.credential.Token)
+	if c.url != nil {
+		req.URL.Scheme = c.url.Scheme
+		wire.ToEdgeURL(req, c.url)
+	} else {
+		req.Header.Set(c.credential.Header, c.credential.Token)
+	}
 	resp, err := c.next.RoundTrip(req)
+	if err != nil && c.url != nil {
+		// A signed URL's host no longer resolving is its edge refusing it
+		// as surely as a 401 (disco-vm ADR 26-12-04-945 §4): the token was
+		// in the name, and a revoked one names no host.
+		var dnsErr *net.DNSError
+		if errors.As(err, &dnsErr) && dnsErr.IsNotFound && c.refused != nil {
+			c.refused.Store(true)
+		}
+		// net and net/http name the host they dialed, which holds the
+		// token: the error names the stand-in instead.
+		return resp, wire.HideEdgeURL(err, c.url, c.credential.Token, edgeStandIn)
+	}
 	if err != nil {
 		return resp, err
 	}
@@ -406,7 +469,7 @@ func (c edgeCredential) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		return resp, nil
 	}
-	if resp.StatusCode != http.StatusUnauthorized {
+	if resp.StatusCode != http.StatusUnauthorized && (c.url == nil || resp.StatusCode != http.StatusForbidden) {
 		return resp, nil
 	}
 	if c.refused != nil {
@@ -416,5 +479,6 @@ func (c edgeCredential) RoundTrip(req *http.Request) (*http.Response, error) {
 		return resp, nil
 	}
 	_ = resp.Body.Close()
+	// c.host is the stand-in where the credential is in the URL.
 	return nil, fmt.Errorf("%w: %s answered %s", sandbox.ErrPoolEdgeRefused, c.host, resp.Status)
 }

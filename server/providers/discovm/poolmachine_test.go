@@ -97,6 +97,9 @@ type poolTestDriver struct {
 	// noIngress is a driver that gives no instance an ingress URL, so its
 	// caller cannot reach the machine.
 	noIngress bool
+	// inURL, with edge, is a driver whose credential is in its URLs
+	// (disco-vm ADR 26-12-04-945): no header, the token in each URL's query.
+	inURL bool
 	// edge is a driver that fences at its provider's edge, as archil
 	// reports itself: no networks, nothing of the account in a machine, a
 	// fence that closes DNS, and URLs that answer only a credential (ADR
@@ -160,6 +163,14 @@ func (d *poolTestDriver) Service(ctx context.Context, inst machine.Instance) (ma
 	token := fmt.Sprintf("edge-token-%d", d.minted)
 	d.mu.Unlock()
 	service.Credential = &machine.Credential{Header: testEdgeHeader, Token: token, Expires: time.Now().Add(24 * time.Hour)}
+	if d.inURL {
+		service.Credential.Header = ""
+		for _, u := range []*string{&service.IngressURL, &service.PoolURL} {
+			if *u != "" {
+				*u += "?token=" + token
+			}
+		}
+	}
 	return service, nil
 }
 

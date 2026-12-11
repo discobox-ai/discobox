@@ -7,6 +7,10 @@
   — its first bullet's "a sleep is a stop on archil, as on every machine
   pool" and "discobox never asks Archil for a pause": a machine pool freezes
   a sleep and a suspend where its driver can. The rest of §5 stands.
+- **§2 narrowed by**: [26-12-10-098](26-12-10-098-a-credential-in-its-url-is-held-in-memory-alone-and-never-placed.md)
+  — "sent in the header the driver names": a credential with no header has
+  its token in the URL, sends no header, and is held in memory alone, never
+  placed. The rest of §2 stands.
 - **§1 and Context superseded in part by**: [26-11-28-634](26-11-28-634-an-edge-fenced-sandbox-also-reaches-its-providers-mount-hosts-while-its-data-disk-is-mounted.md)
   — guarantee 2's "names the host the pool machine is reached at and
   nothing else": while the sandbox's data disk is mounted it also names the
