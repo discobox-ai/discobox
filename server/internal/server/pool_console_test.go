@@ -16,6 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/discobox-ai/discobox/pkg/agentlayer"
 	"github.com/discobox-ai/discobox/pkg/execstream/frame"
 	"github.com/discobox-ai/discobox/server/internal/apperrors"
 	sandbox "github.com/discobox-ai/discobox/server/internal/sandbox"
@@ -32,20 +33,23 @@ type stubPoolConsole struct {
 
 	output chan []byte
 
-	mu          sync.Mutex
-	written     []byte
-	signals     []string
-	closed      bool
-	stderr      io.Reader
-	inputClosed chan struct{}
+	mu      sync.Mutex
+	written []byte
+	signals []string
+	closed  bool
+	// closedByClose is a console ended by Close, not by its output ending.
+	closedByClose bool
+	stderr        io.Reader
+	inputClosed   chan struct{}
 	// writeErr fails every stdin write; writeHeld, when set, holds each one
 	// until the console is closed, as a command that never reads its stdin
 	// holds a full pipe.
-	writeErr    error
-	writeHeld   chan struct{}
-	releaseHeld sync.Once
-	exitCode    int
-	exitErr     error
+	writeErr     error
+	failedWrites int
+	writeHeld    chan struct{}
+	releaseHeld  sync.Once
+	exitCode     int
+	exitErr      error
 }
 
 func newStubPoolConsole() *stubPoolConsole {
@@ -55,6 +59,13 @@ func newStubPoolConsole() *stubPoolConsole {
 func (c *stubPoolConsole) Read(p []byte) (int, error) {
 	chunk, ok := <-c.output
 	if !ok {
+		// A real console's output, closed under its reader, ends with
+		// ErrClosedPipe; one whose command exited ends with EOF.
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.closedByClose {
+			return 0, io.ErrClosedPipe
+		}
 		return 0, io.EOF
 	}
 	return copy(p, chunk), nil
@@ -74,6 +85,9 @@ func (c *stubPoolConsole) Write(p []byte) (int, error) {
 		return 0, io.ErrClosedPipe
 	}
 	if c.writeErr != nil {
+		c.mu.Lock()
+		c.failedWrites++
+		c.mu.Unlock()
 		return 0, c.writeErr
 	}
 	c.mu.Lock()
@@ -100,6 +114,7 @@ func (c *stubPoolConsole) Close() error {
 	defer c.mu.Unlock()
 	if !c.closed {
 		c.closed = true
+		c.closedByClose = true
 		close(c.output)
 	}
 	// A Signal may have ended the command first; Close still releases a
@@ -400,7 +415,7 @@ func TestPoolConsoleReportsCommandExit(t *testing.T) {
 	conn := dialPoolConsole(ctx, t, server, "pool-1", "?command=false")
 	netConn := websocket.NetConn(ctx, conn, websocket.MessageBinary)
 
-	_ = console.Close()
+	console.endOutput()
 
 	got, err := frame.Read(netConn)
 	if err != nil {
@@ -487,7 +502,7 @@ func TestPoolConsoleCommandStreamsStderrAndEOF(t *testing.T) {
 		t.Fatal("stdin not closed")
 	}
 	console.output <- []byte("stdout\n")
-	_ = console.Close()
+	console.endOutput()
 	got := map[byte]string{}
 	for {
 		next, err := frame.Read(netConn)
@@ -765,5 +780,109 @@ func TestPoolConsoleTerminalEndsWithTheHelperPastAHeldWrite(t *testing.T) {
 	}
 	if !console.writeReleased() {
 		t.Fatal("the held write was not released")
+	}
+}
+
+// A write the helper refuses ends the console, even while its output still
+// flows: the helper never closes its stdin, so it or its transport is gone,
+// and a shell left up would ignore everything typed into it.
+func TestPoolConsoleTerminalClosesWhenAWriteFails(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	stubs := newRouterTestServices()
+	console := newStubPoolConsole()
+	console.writeErr = io.ErrClosedPipe
+	stubs.console = console
+	server := newPoolConsoleTestServer(t, stubs)
+	conn := dialPoolConsole(ctx, t, server, "pool-1", "")
+	netConn := websocket.NetConn(ctx, conn, websocket.MessageBinary)
+
+	var prompt bytes.Buffer
+	_ = frame.Write(&prompt, frame.Stdout, []byte("# "))
+	console.output <- prompt.Bytes()
+	if got, err := frame.Read(netConn); err != nil || got.Type != frame.Stdout {
+		t.Fatalf("frame = %+v, %v; want the helper's output", got, err)
+	}
+	if err := frame.Write(netConn, frame.Input, []byte("ls\r")); err != nil {
+		t.Fatal(err)
+	}
+	for !console.isClosed() {
+		select {
+		case <-ctx.Done():
+			t.Fatal("the console stayed open after a write to it failed")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+// Input past the relay's bound, held up by a transport that stopped taking
+// writes, ends the console rather than being dropped or leaving the client
+// unread; the client is still connected when it does.
+func TestPoolConsoleTerminalClosesPastItsInputLimit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	stubs := newRouterTestServices()
+	console := newStubPoolConsole()
+	console.writeHeld = make(chan struct{})
+	stubs.console = console
+	server := newPoolConsoleTestServer(t, stubs)
+	conn := dialPoolConsole(ctx, t, server, "pool-1", "")
+	netConn := websocket.NetConn(ctx, conn, websocket.MessageBinary)
+
+	go func() {
+		chunk := bytes.Repeat([]byte("x"), 64*1024)
+		for sent := 0; sent <= 2*consoleTerminalInputLimit; sent += len(chunk) {
+			if frame.Write(netConn, frame.Input, chunk) != nil {
+				return
+			}
+		}
+	}()
+	for !console.isClosed() || !console.writeReleased() {
+		select {
+		case <-ctx.Done():
+			t.Fatal("the console stayed open past its input limit")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+// A write that fails before the helper wrote anything does not close the
+// console: a helper that never started ends its output by itself, and the
+// route still says why from its status (here: no agent on the host).
+func TestPoolConsoleTerminalSaysWhyPastAWriteThatFailedFirst(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	stubs := newRouterTestServices()
+	console := newStubPoolConsole()
+	console.writeErr = io.ErrClosedPipe
+	console.exitCode = agentlayer.ConsolePTYNoAgentExit
+	stubs.console = console
+	server := newPoolConsoleTestServer(t, stubs)
+	conn := dialPoolConsole(ctx, t, server, "pool-1", "")
+	netConn := websocket.NetConn(ctx, conn, websocket.MessageBinary)
+
+	if err := frame.Write(netConn, frame.Input, []byte("typed early")); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		console.mu.Lock()
+		failed := console.failedWrites
+		console.mu.Unlock()
+		if failed > 0 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("the typed input never reached the console")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	if console.isClosed() {
+		t.Fatal("the console was closed by a write that failed before the helper started")
+	}
+	console.endOutput()
+	got, err := frame.Read(netConn)
+	if err != nil || got.Type != frame.Error || string(got.Payload) != sandbox.ErrPoolConsoleNoAgent.Error() {
+		t.Fatalf("frame = %d %q, %v; want the no-agent error", got.Type, got.Payload, err)
 	}
 }

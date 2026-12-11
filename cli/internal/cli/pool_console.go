@@ -51,9 +51,9 @@ Without a command the console is an interactive login shell on a terminal:
 line editing, job control, and full-screen programs (top, vim, less) work, and
 the terminal follows this window's size. The terminal is made on the pool's
 host by the discobox agent placed there, so a host whose provisioning never
-placed the agent has no shell; a command still runs there. Detaching (the
-leader key, then d), or losing this terminal, ends the shell: nothing is kept
-to reattach to.
+placed the agent has no shell, nor -t; a command without -t still runs there.
+Detaching (the leader key, then d), or losing this terminal, ends the shell:
+nothing is kept to reattach to.
 
 A command runs over pipes, with no terminal: stdin is attached, stdout and
 stderr stay separate, and the command's exit status is returned. With -t it

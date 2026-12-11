@@ -206,8 +206,9 @@ A console with no `command`, or with `tty=true`, is a terminal (ADR
 pty and speaks `pkg/execstream/frame` itself, and the route copies bytes both
 ways without reading them. `rows` and `cols` are checked before the upgrade.
 The client is read apart from the writes to the helper, so its leaving closes
-the console whatever the helper is doing; so do the request's context and the
-helper's output ending. The helper holds typed input in a queue of its own
+the console whatever the helper is doing; so do the request's context, the
+helper's output ending, and a write to the helper failing (it never closes its
+stdin, so a refused write means it is gone). The helper holds typed input in a queue of its own
 (`pkg/execstream/inputqueue`), so it always reads its stdin, and never drops
 any: past 8 MiB its program left unread it ends the console, saying why. Client
 input waiting on the exec's transport is bounded the same way, and past it the
