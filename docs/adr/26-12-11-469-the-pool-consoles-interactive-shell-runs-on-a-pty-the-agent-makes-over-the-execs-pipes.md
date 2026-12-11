@@ -53,6 +53,21 @@ What the console can build on:
    websocket and the helper's stdin and stdout. Rows and cols come from the
    query, so the first prompt is drawn at the client's size. One-off commands
    are unchanged: pipes, stdout and stderr apart, signals by Signal frame.
+
+   Typed input is never dropped, and never holds up reading. Each end reads
+   its peer apart from its writes onward. The server reads the client apart
+   from its writes to the helper's stdin, and the helper reads its frames
+   apart from its writes to the pty. So a Resize, a Signal or the client
+   leaving is seen while a write is held. Input not yet written waits in a
+   queue bounded in bytes, 8 MiB at each end (the server's
+   `consoleTerminalInputLimit`, the helper's `inputLimit`). Past the bound
+   the console ends rather than drop any: a paste that loses its middle runs
+   a different script in a root shell. The helper, which owns the frames,
+   ends with an Error frame saying why, then a failed Exit. The server
+   cannot add a frame of its own inside the helper's stream, so it closes
+   the console, and the client reads a stream that ended with no exit status.
+   The server likewise closes a console whose started helper refuses a write:
+   the helper never closes its stdin, so a refused write means it is gone.
 3. **Every backend runs the same helper.** A vm pool with a remote driver
    execs it in the pool's machine at `agentlayer.AgentPath`, behind a guard
    that exits 127 when no agent is there. A Docker pool's console container
