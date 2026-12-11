@@ -13,7 +13,8 @@
   path that records or clears the tip, and has a member delivery record it
   only when the delivery moved it and it is not behind what is recorded; the
   owner chose that guard on #2240. §6 says a create cut short under a
-  recorded replacement finishes it, beside ADR 26-12-09-772's mark.
+  recorded replacement finishes it, beside ADR 26-12-09-772's mark. §2
+  leaves a box imported from a container (ADR 26-12-08-382) out.
 - **Builds on**:
   [26-11-03-986](26-11-03-986-a-machine-pool-snapshots-a-plan-by-committing-a-vm-it-provisioned-and-shut-down.md),
   whose imaging exec, done record, sweep and fallback this reuses
@@ -113,7 +114,10 @@ create time, and a background build has neither the client's local
 checkouts nor its remote credentials.
 
 Only project-member creates can request or use a warm image, and only when
-their authorized source delivery covers the warmed commit. A matching remote
+their authorized source delivery covers the warmed commit. A create of a box
+imported from a container (ADR 26-12-08-382) is not a new box: its own data
+root is placed over the machine's, where it would bury what a warm image's
+script left, so it never asks for one. A matching remote
 and account do not confer access. Sandbox-principal creates keep their
 per-caller source isolation under ADR 26-10-23-948 §6 and always use the
 normal plan snapshot path. Background refreshes build only from the trusted

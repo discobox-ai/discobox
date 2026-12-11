@@ -13,6 +13,7 @@ import (
 	"github.com/discobox-ai/discobox/pkg/sandboxconfig"
 	"github.com/discobox-ai/discobox/pkg/sourcecache"
 	workerclient "github.com/discobox-ai/discobox/pool-agent/api/gen"
+	workerapimodel "github.com/discobox-ai/discobox/pool-agent/api/model"
 	"github.com/discobox-ai/vm/pkg/engine"
 	"github.com/discobox-ai/vm/pkg/machine"
 )
@@ -38,6 +39,35 @@ func TestWarmImageAge(t *testing.T) {
 				t.Fatalf("warmImageAge = (%t, %t), want (%t, %t)", use, rebuild, tc.use, tc.rebuild)
 			}
 		})
+	}
+}
+
+// TestAnImportedBoxIsNeverAWarmStart: a member's create of a box imported
+// from a container (its tree staged before the create, ADR 26-12-08-382)
+// asks for no warm image, though the same create of a new box does.
+func TestAnImportedBoxIsNeverAWarmStart(t *testing.T) {
+	f := newMachineFixture(t, nil)
+	r := f.runtime
+	member := func(id string) *workerapimodel.PoolSandboxCreateRequest {
+		req := machineSnapshotCreate(id)
+		req.Config.Source = workerclient.NewOptGitSource(workerclient.GitSource{
+			Kind: workerclient.GitSourceKindGit, Slug: workerclient.NewOptString("repo"),
+			CacheKey: workerclient.NewOptString("remote/example.org/project"), Delivery: workerclient.NewOptGitSourceDelivery(workerclient.GitSourceDeliveryCache),
+			Destination: workerclient.NewOptGitSourceDestination(workerclient.GitSourceDestination{Directory: workerclient.NewOptString("/workspace/project")}),
+		})
+		req.Config.User = workerclient.NewOptSandboxUser(workerclient.SandboxUser{
+			Name: workerclient.NewOptString("builder"), UID: workerclient.NewOptInt64(1000), Gid: workerclient.NewOptInt64(1000), HomeDirectory: workerclient.NewOptString("/home/builder"),
+		})
+		return req
+	}
+	if r.warmIntent(member("sbx_new"), true) == nil {
+		t.Fatal("a new member box asks for no warm image")
+	}
+	if err := r.ImportTree(t.Context(), "sbx_imported", importedBox(t)); err != nil {
+		t.Fatal(err)
+	}
+	if intent := r.warmIntent(member("sbx_imported"), true); intent != nil {
+		t.Fatalf("an imported box asks for a warm image: %+v", intent)
 	}
 }
 
