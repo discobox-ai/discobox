@@ -10,7 +10,7 @@ require (
 	github.com/coder/websocket v1.8.14
 	github.com/discobox-ai/hooks v0.0.0-20261106181846-3ae3f1405a2b
 	github.com/discobox-ai/iroh-go v0.4.0
-	github.com/discobox-ai/x v0.0.0-20260928053835-39c36487e906
+	github.com/discobox-ai/x v0.0.0-20261210235342-7854160aef9c
 	github.com/ebitengine/purego v0.11.1
 	github.com/elazarl/goproxy v1.9.0
 	github.com/go-faster/errors v0.7.1

@@ -41,8 +41,9 @@ Rows hold key material and secrets, and with no encryption provider a sealed
 value is only base64 of the plaintext, so a value in a log line is a leaked
 key. GORM renders a `Scan` through its process-wide `RecorderParamsFilter`
 instead of the logger's setting, so this package's `init` makes that drop the
-values too. The server owns this rather than relying on `gormdb`'s default,
-which inlines values.
+values too. `gormdb`'s default logger and its own `init` do the same, but
+the server still owns both: its rows are why the property matters, so it does
+not rest on a library default.
 
 On SQLite, `DB` keeps the planner's statistics (`sqlite_stat1`), as SQLite
 recommends: without them the planner treats every equality index as equally
