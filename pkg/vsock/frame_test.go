@@ -105,6 +105,82 @@ func TestFramedConnReturnsWhatItReadWhenTheWindowUpdateCannotBeSent(t *testing.T
 	}
 }
 
+// A peer can write its last bytes and hang up while they still wait in this
+// side's socket. This side's next write then fails, and the bytes waiting must
+// still be read, then EOF: the failed write is the writer's error alone.
+func TestFramedConnDeliversWhatThePeerSentBeforeAWriteFails(t *testing.T) {
+	guest, host := socketPair(t, 1<<20)
+	guestSide := &heldReads{failingWrites: failingWrites{Conn: guest}, release: make(chan struct{}), closed: make(chan struct{})}
+	listener := newChanListener()
+	framed := FrameListener(listener, nil)
+	t.Cleanup(func() { _ = framed.Close() })
+	listener.push(host)
+	dialed, err := FrameDialed(guestSide, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dialed.Close() })
+	accepted, err := framed.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The peer's last bytes wait unread in the socket while this side's
+	// write fails.
+	guestSide.hold.Store(true)
+	payload := bytes.Repeat([]byte("tail"), 16<<10)
+	if _, err := accepted.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := accepted.Close(); err != nil {
+		t.Fatal(err)
+	}
+	guestSide.fail.Store(true)
+	if _, err := dialed.Write([]byte("late")); err == nil {
+		t.Fatal("a Write after the peer hung up succeeded")
+	}
+	select {
+	case <-guestSide.closed:
+		t.Fatal("the failed write closed the connection with the peer's bytes unread")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(guestSide.release)
+
+	got, err := io.ReadAll(dialed)
+	if err != nil || !bytes.Equal(got, payload) {
+		t.Fatalf("read %d bytes, %v; want the peer's %d bytes, then EOF", len(got), err, len(payload))
+	}
+	if n, err := dialed.Write([]byte("later")); n != 0 || !errors.Is(err, syscall.EPIPE) {
+		t.Fatalf("Write after a failed one = %d, %v; want 0, EPIPE", n, err)
+	}
+}
+
+// heldReads holds every Read while hold is set, until release is closed or
+// the connection is.
+type heldReads struct {
+	failingWrites
+	hold      atomic.Bool
+	release   chan struct{}
+	closed    chan struct{}
+	closeOnce sync.Once
+}
+
+func (c *heldReads) Read(b []byte) (int, error) {
+	if c.hold.Load() {
+		select {
+		case <-c.release:
+		case <-c.closed:
+			return 0, net.ErrClosed
+		}
+	}
+	return c.Conn.Read(b)
+}
+
+func (c *heldReads) Close() error {
+	c.closeOnce.Do(func() { close(c.closed) })
+	return c.Conn.Close()
+}
+
 // failingWrites fails every Write once fail is set, as a socket whose peer
 // has gone does.
 type failingWrites struct {
@@ -176,9 +252,8 @@ func TestFramedConnWriteReportsPartialPayloadOnShutdown(t *testing.T) {
 	t.Cleanup(func() { _ = accepted.Close() })
 
 	n, err := dialed.Write(request)
-	// Yamux can select the raw write error or the concurrent shutdown.
-	if n != 2 || (!errors.Is(err, yamux.ErrSessionShutdown) && !errors.Is(err, io.ErrShortWrite)) {
-		t.Fatalf("Write = %d, %v; want 2 with a shutdown or short-write error", n, err)
+	if n != 2 || !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("Write = %d, %v; want 2 with the connection's short-write error", n, err)
 	}
 }
 
