@@ -3,6 +3,7 @@
 - **Status**: Accepted
 - **§4 and the source of `tree/origins/` superseded by**: [26-10-10-545](26-10-10-545-git-reaches-a-pool-only-from-a-client-and-is-cached-there-per-remote.md)
 - **§6 narrowed by**: [26-12-08-382](26-12-08-382-a-container-box-is-imported-onto-a-machine-pool-and-a-same-server-move-is-a-new-box.md) §6 — a transfer within one server is allowed between two of its pools, as a new discobox under a new name
+- **§7 narrowed by**: [26-12-08-382](26-12-08-382-a-container-box-is-imported-onto-a-machine-pool-and-a-same-server-move-is-a-new-box.md) §6 — the source is archived once the new discobox is running, not on the destination's answer to the import
 - **Date**: 2026-09-16
 
 ## Context

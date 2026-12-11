@@ -512,6 +512,13 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 	if running && !record.NewRoot {
 		current, err := r.placementCurrent(context.WithoutCancel(ctx), sandboxID, sb.ID)
 		if err != nil || current {
+			// Running on its placement, the machine holds any imported tree
+			// placed in it, whose start may have ended before settling it.
+			if err == nil {
+				if err := r.settleImportedTree(sandboxID); err != nil {
+					slog.WarnContext(ctx, "settle a sandbox's imported tree placed in its machine", "sandboxId", sandboxID, "error", err)
+				}
+			}
 			if err == nil && resumed {
 				// The pool's own freeze is thawed with the after-thaw steps
 				// (afterThaw); a provider's pause gets its document alone.
@@ -677,10 +684,10 @@ func (r *MachineSandboxRuntime) startLocked(ctx context.Context, sandboxID strin
 			return err
 		}
 	}
-	// Its agent answered on an imported tree placed in it, so the machine
-	// holds the box now. Not the start's to fail: the staged copy stays, and
-	// the next start settles it.
-	if err := r.settleImportedTree(sandboxID, inst.ID); err != nil {
+	// Its agent answered on an imported tree placed in it: the pool's copy
+	// goes. Not the start's to fail: the staged copy stays, and the next
+	// start settles it.
+	if err := r.settleImportedTree(sandboxID); err != nil {
 		slog.WarnContext(ctx, "settle a sandbox's imported tree placed in its machine", "sandboxId", sandboxID, "error", err)
 	}
 	if thawed && !moved {

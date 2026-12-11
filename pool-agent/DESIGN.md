@@ -1676,11 +1676,17 @@ flowchart LR
   tree's own `data` is refused, since the guest's copy, as root, would follow
   it. Ids travel as numbers and nothing is re-owned to another account: the
   box's account is its spec's on both kinds of box, and an archive that
-  records none runs as the agent's own user, root, on both. The staged copy
-  goes once that instance's agent has answered, recorded in `machine.json`
-  (`treePlaced`); until then a failed create, or a machine made again, places
-  it in the next instance. An import whose create never comes is a tree with
-  no row, which the reaper collects.
+  records none runs as the agent's own user, root, on both. The placement is
+  recorded in `machine.json` (`treePlaced`) once the copy is synced, and
+  from then on nothing places the tree in that machine again, across every
+  start and new root; only a machine made again with nothing of the old
+  one's is recorded without it, and gets the staged tree. The staged copy
+  goes once a start finds the machine's agent answering, or the machine
+  running on its placement. A tree whose `data` and `sources` state more
+  owners than the placement gives back (`provisioner.MaxTreeOwners`) is
+  refused by the import itself (`ErrTreeRefused`, 422), before it is kept.
+  An import whose create never comes is a tree with no row, which the
+  reaper collects.
 - **Refused**: suspend on a driver that cannot freeze a machine (above), and
   tree export, both `sandboxruntime.ErrUnsupported`, answered 501: a box
   imported onto a machine pool moves no further.

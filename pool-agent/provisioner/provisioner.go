@@ -197,6 +197,17 @@ const RestoreOwners = `xargs -0 -r chown -h "$1" --`
 // A box's tree states its account's, and a few a tool it ran left.
 const MaxTreeOwners = 64
 
+// TreeOwner is the owner a tree's entry states, as Place gives it back
+// (uid:gid), and whether it is one Place gives back at all: root's own,
+// which the guest's copy leaves, is not. Whoever refuses a tree before it is
+// placed counts its owners by this, against MaxTreeOwners.
+func TreeOwner(header *tar.Header) (string, bool) {
+	if header.Uid == 0 && header.Gid == 0 {
+		return "", false
+	}
+	return fmt.Sprintf("%d:%d", header.Uid, header.Gid), true
+}
+
 // ownerPaths is one owner's paths, kept in a file in Place's spool.
 type ownerPaths struct {
 	file *os.File
@@ -242,8 +253,8 @@ func scanDirs(tree io.Reader, spool string) *dirScan {
 			if name == "." || path.IsAbs(name) || name == ".." || strings.HasPrefix(name, "../") {
 				continue
 			}
-			if (header.Uid != 0 || header.Gid != 0) && s.spoolErr == nil {
-				s.spoolErr = s.keepOwner(fmt.Sprintf("%d:%d", header.Uid, header.Gid), name)
+			if owner, ok := TreeOwner(header); ok && s.spoolErr == nil {
+				s.spoolErr = s.keepOwner(owner, name)
 			}
 			if header.Typeflag != tar.TypeDir {
 				continue
