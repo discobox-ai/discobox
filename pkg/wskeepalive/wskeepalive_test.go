@@ -3,9 +3,11 @@ package wskeepalive
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -165,5 +167,246 @@ func TestAwaitPongGivesUpPingAcrossBusyWindow(t *testing.T) {
 	never := make(chan error)
 	if err := watch.awaitPong(t.Context(), never, 50*time.Millisecond); err != nil {
 		t.Fatalf("awaitPong = %v, want nil for a ping whose window was busy", err)
+	}
+}
+
+// pipeListener is a net.Listener that hands out one end of a net.Pipe once.
+type pipeListener struct {
+	conns chan net.Conn
+	done  chan struct{}
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.conns:
+		return c, nil
+	case <-l.done:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *pipeListener) Close() error {
+	select {
+	case <-l.done:
+	default:
+		close(l.done)
+	}
+	return nil
+}
+
+func (l *pipeListener) Addr() net.Addr { return pipeAddr{} }
+
+type pipeAddr struct{}
+
+func (pipeAddr) Network() string { return "pipe" }
+func (pipeAddr) String() string  { return "pipe" }
+
+// quietConn is a connection whose first read after Quiet is called delivers
+// nothing for the quiet's length: TCP holding a segment it dropped for its
+// retransmission timeout.
+type quietConn struct {
+	net.Conn
+	quiet atomic.Int64
+}
+
+func (c *quietConn) Quiet(d time.Duration) { c.quiet.Store(int64(d)) }
+
+func (c *quietConn) Read(p []byte) (int, error) {
+	if d := c.quiet.Swap(0); d != 0 {
+		time.Sleep(time.Duration(d))
+	}
+	return c.Conn.Read(p)
+}
+
+// stallThenQuiet runs a websocket over a synchronous pipe, so a write is
+// pending until the other end reads it. The peer writes the whole time,
+// marking its writes and answering pings only while none is pending, as an
+// exec attach's end does. This end, running the keepalive, stops reading for
+// stall after each of its first stops messages (its consumer is slow to take
+// the data), then reads on, and the first read after the last stop gets
+// nothing for quiet. It returns the keepalive's error, nil if it called the
+// peer dead at no point in the stops, the quiet or the drain after them.
+func stallThenQuiet(t *testing.T, watch *Watch, stops int, stall, quiet time.Duration) error {
+	t.Helper()
+	const (
+		interval = 50 * time.Millisecond
+		timeout  = 150 * time.Millisecond
+		drain    = 500 * time.Millisecond
+	)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Duration(stops)*stall+quiet+30*time.Second)
+	defer cancel()
+	serverEnd, clientEnd := net.Pipe()
+	conn := &quietConn{Conn: serverEnd}
+	listener := &pipeListener{conns: make(chan net.Conn, 1), done: make(chan struct{})}
+	listener.conns <- conn
+
+	keepalive := make(chan error, 1)
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		socket, err := websocket.Accept(w, r, &websocket.AcceptOptions{OnPingReceived: watch.AnswerPing})
+		if err != nil {
+			keepalive <- err
+			return
+		}
+		defer socket.CloseNow()
+		go func() {
+			err := watch.Keepalive(ctx, socket, interval, timeout)
+			if err != nil {
+				// The peer is gone: end the connection, as an attach does.
+				_ = socket.CloseNow()
+			}
+			keepalive <- err
+		}()
+		for n := 1; ; n++ {
+			watch.ReadStarted()
+			_, _, err := socket.Read(ctx)
+			watch.ReadEnded()
+			if err != nil {
+				return
+			}
+			if n <= stops {
+				time.Sleep(stall)
+			}
+			if n == stops {
+				conn.Quiet(quiet)
+			}
+		}
+	})}
+	go func() { _ = server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close() })
+
+	peer := NewWatch()
+	socket, response, err := websocket.Dial(ctx, "ws://pipe/", &websocket.DialOptions{
+		HTTPClient: &http.Client{Transport: &http.Transport{
+			DialContext: func(context.Context, string, string) (net.Conn, error) { return clientEnd, nil },
+		}},
+		OnPingReceived: peer.AnswerPing,
+	})
+	if response != nil && response.Body != nil {
+		_ = response.Body.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = socket.CloseNow() })
+	read(ctx, socket, peer)
+	chunk := make([]byte, 1024)
+	end := time.Now().Add(time.Duration(stops)*stall + quiet + drain)
+	for time.Now().Before(end) {
+		peer.WriteStarted()
+		err := socket.Write(ctx, websocket.MessageBinary, chunk)
+		peer.WriteEnded()
+		if err != nil {
+			return <-keepalive
+		}
+	}
+	cancel()
+	return <-keepalive
+}
+
+// This end stopped reading for a while and its peer's write backed up behind
+// it. A segment TCP dropped at the stall is retransmitted only when its
+// timeout, backed off through the stall, comes round again: for up to about
+// the stall's length after this end reads again nothing arrives, and the
+// peer, its write still pending, answers no ping. The peer is live and must
+// not be called dead in that quiet (#2375).
+func TestKeepaliveWaitsOutTheQuietAfterAReadStall(t *testing.T) {
+	if err := stallThenQuiet(t, NewWatch(), 1, time.Second, 600*time.Millisecond); err != nil {
+		t.Fatalf("keepalive = %v: a live peer quiet after a read stall was called dead", err)
+	}
+}
+
+// A consumer that takes a little at a time (a paste into a command that
+// reads slowly) stops the reads many times, briefly. TCP backs off through
+// all of them as through one long stall, so the quiet after them is as long:
+// the stops are summed, not taken one by one.
+func TestKeepaliveWaitsOutTheQuietAfterManyShortStops(t *testing.T) {
+	if err := stallThenQuiet(t, NewWatch(), 10, 100*time.Millisecond, 600*time.Millisecond); err != nil {
+		t.Fatalf("keepalive = %v: a live peer quiet after a slow drain was called dead", err)
+	}
+}
+
+// The quiet a read stall excuses is capped at TCP's longest retransmission
+// timeout: a peer that dies during a stall of an hour is not left for an
+// hour once this end reads again.
+func TestKeepaliveExcusesNoMoreThanTheCapAfterAReadStall(t *testing.T) {
+	watch := NewWatch()
+	watch.maxGrace = 200 * time.Millisecond
+	if err := stallThenQuiet(t, watch, 1, time.Second, 600*time.Millisecond); !errors.Is(err, ErrPingUnanswered) {
+		t.Fatalf("keepalive = %v, want %v once the capped grace has passed", err, ErrPingUnanswered)
+	}
+}
+
+// pastGrace reports whether a ping sent now, with the read waiting, would be
+// judged.
+func pastGrace(w *Watch) bool {
+	from := w.judgeFrom.Load()
+	return from != 0 && from <= w.now()
+}
+
+// A peer that answers a ping had nothing backed up behind this end's stopped
+// reads, so the stops are counted again from the answer, and the read
+// waiting needs no grace.
+func TestAnAnswerStartsTheStopsCountAgain(t *testing.T) {
+	watch := NewWatch()
+	watch.ReadStarted()
+	watch.ReadEnded()
+	time.Sleep(100 * time.Millisecond)
+	watch.ReadStarted()
+	defer watch.ReadEnded()
+	if pastGrace(watch) {
+		t.Fatal("a read right after a 100ms stop is past its grace")
+	}
+	answered := make(chan error, 1)
+	answered <- nil
+	if err := watch.awaitPong(t.Context(), answered, time.Second); err != nil {
+		t.Fatalf("awaitPong = %v for an answered ping", err)
+	}
+	if !pastGrace(watch) {
+		t.Fatal("the read waiting is still in its grace after the peer answered")
+	}
+	if got := watch.stopped.Load(); got != 0 {
+		t.Fatalf("stopped = %s after the peer answered, want 0", time.Duration(got))
+	}
+}
+
+// A busy stream whose consumer takes a little time over each read builds up
+// stopped time with nothing backed up. The end goes on pinging while a read
+// waits, grace or not, so the peer's answers keep starting the count again:
+// were pings held back until the grace ran out, the count would outgrow the
+// wait between reads and no ping would ever be sent again.
+func TestKeepaliveGoesOnPingingABusyStream(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	watch := NewWatch()
+	socket := dial(ctx, t, watch, func(socket *websocket.Conn, r *http.Request) {
+		// A message every 10ms; the automatic pong answers every ping.
+		go func() { _ = socket.CloseRead(r.Context()) }()
+		for r.Context().Err() == nil {
+			if err := socket.Write(r.Context(), websocket.MessageText, []byte("x")); err != nil {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+	go func() {
+		for {
+			watch.ReadStarted()
+			_, _, err := socket.Read(ctx)
+			watch.ReadEnded()
+			if err != nil {
+				return
+			}
+			time.Sleep(5 * time.Millisecond) // the consumer's share
+		}
+	}()
+
+	runCtx, stop := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer stop()
+	if err := watch.Keepalive(runCtx, socket, 30*time.Millisecond, 200*time.Millisecond); err != nil {
+		t.Fatalf("keepalive declared a live peer dead: %v", err)
+	}
+	// Unanswered, the count would be about a third of the run, 500ms.
+	if got := time.Duration(watch.stopped.Load()); got > 150*time.Millisecond {
+		t.Fatalf("stopped = %s after a 1.5s busy stream: the peer's answers did not start the count again", got)
 	}
 }

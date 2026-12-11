@@ -81,7 +81,16 @@ Global review expectations:
   count no missing pong at all, as `pkg/wstunnel` does. No write pending does
   not mean the next frame will not block: a write returns once the kernel has
   its bytes, and a full send buffer stalls the next ping or pong into that
-  five-second close with nothing pending (#1695).
+  five-second close with nothing pending (#1695). Nor is a read waiting the
+  moment after the reads were stopped idle: TCP may hold back a segment it
+  dropped meanwhile for about as long as they were stopped, its peer's write
+  still pending, so `Watch` judges an unanswered ping only once the read has
+  waited the stops' sum since the peer last answered (capped at 2 minutes;
+  #2375). Sum the stops: a slow drain is many short ones, and TCP backs off
+  through them all. Give every read the whole grace: the quiet follows the
+  first bytes drained. Never hold the ping itself back for the grace: only an
+  answer resets the sum, and a busy stream's sum outgrows the wait between
+  its reads, so held-back pings would stop for good.
 - A file or tree something trusts after a hard stop (a record, a marker, a
   key, a cache entry, a harness's settings) is staged and renamed through
   `pkg/fsdurable`, in every module, and so is any staged write that syncs at
