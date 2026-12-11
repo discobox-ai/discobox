@@ -504,15 +504,30 @@ func upgradeRouteRow(db *gorm.DB, table routeTable, columns []routeColumn, row m
 			return err
 		}
 		if refused {
-			if err := tx.Table(table.table).Where("id = ? AND status = ?", id, model.SecretRequestStatusPending).Updates(map[string]any{
+			denied := tx.Table(table.table).Where("id = ? AND status = ?", id, model.SecretRequestStatusPending).Updates(map[string]any{
 				"status":           model.SecretRequestStatusDenied,
 				"message":          "A requested policy used retired credential routes. Submit a new request with allow-only routes.",
 				"decided_at":       time.Now().UTC(),
 				"decided_by":       model.SecretBindingActorSystem,
 				"use_outcome":      gorm.Expr("CASE WHEN use_asked THEN ? ELSE '' END", model.SecretRequestPartDenied),
 				"delegate_outcome": gorm.Expr("CASE WHEN delegate_asked THEN ? ELSE '' END", model.SecretRequestPartDenied),
-			}).Error; err != nil {
-				return err
+			})
+			if denied.Error != nil {
+				return denied.Error
+			}
+			// Every other answer wakes the requester's box in the answering
+			// transaction: sandboxPower has no periodic scan, so a box that
+			// powered down blocked on this request would stay down.
+			if denied.RowsAffected > 0 {
+				var asker sandboxRef
+				if err := tx.Table(table.table).Select("project_id AS project_id, sandbox_id AS id").Where("id = ?", id).Take(&asker).Error; err != nil {
+					return err
+				}
+				if asker.ID != "" {
+					if err := markDirty(tx, sandboxPowerResourceType, []sandboxRef{asker}); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		if table.holders == nil {

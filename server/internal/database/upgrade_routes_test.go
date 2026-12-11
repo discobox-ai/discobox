@@ -398,6 +398,14 @@ func retiresBlockedRoutes(t *testing.T, db *database.DB) {
 		pending.DecidedBy != model.SecretBindingActorSystem || pending.Delegate.Outcome != "" || !reflect.DeepEqual(pending.Use.Routes, refusing) {
 		t.Fatalf("pending request = %+v, want it refused by the system, its use part denied and its routes refusing", pending)
 	}
+	// The denial wakes the asking box, as every other answer does.
+	var woken int64
+	if err := write.Table("reconcile_dirty").Where("resource_type = ? AND resource_id = ?", "sandboxPower", "project-1/sbx-old").Count(&woken).Error; err != nil {
+		t.Fatal(err)
+	}
+	if woken != 1 {
+		t.Fatalf("sandboxPower marks for the box whose request was denied = %d, want 1", woken)
+	}
 	if stillOpen.Status != model.SecretRequestStatusPending {
 		t.Fatalf("request with allow-only routes = %s, want it still pending", stillOpen.Status)
 	}
