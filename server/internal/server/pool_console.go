@@ -121,6 +121,13 @@ func pumpPoolConsole(ctx context.Context, console sandbox.Stream, conn net.Conn)
 				case stdin <- next:
 				case <-finished:
 					return
+				case <-ctx.Done():
+					// The request ended (a revoked peer's streams are
+					// cancelled this way) while the queue is full and a
+					// write is held: nothing else is reading, and a quiet
+					// command would keep running. Closing the console ends it.
+					_ = console.Close()
+					return
 				}
 			case frame.Signal:
 				// With no terminal, a client's Ctrl-C reaches the command
