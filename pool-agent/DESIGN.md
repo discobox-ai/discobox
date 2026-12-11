@@ -2949,11 +2949,11 @@ snapshot for a repository whose cached default tip holds an executable
   checkout target and the account. A create whose account the guest would
   still resolve, or whose target is outside `/workspace`, is not warmed
   (`agentlayer.ValidateWarmPlacement`).
-- **Only a member's create of a new box.** The control plane signs a
-  member's create with `snapshot:warm-create`; the handler passes it to
-  `CreateSandbox`. A box imported from a container (its tree staged before
-  the create) has no `warmIntent`: its own data root goes over the
-  machine's.
+- **Only a member's create.** The control plane signs a member's create
+  with `snapshot:warm-create`; the handler passes it to `CreateSandbox`. A
+  box imported from a container (its tree staged before the create) has no
+  `warmIntent`: its own data root goes over the machine's, burying what a
+  warm image's script left.
 - **Chosen at the first start.** A member create whose repository opts in
   is made stopped, its `warmIntent` in `machine.json`, since its source is
   delivered after the create. Its first start (`startLocked`, `warmFor`)

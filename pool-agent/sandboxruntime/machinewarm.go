@@ -101,9 +101,9 @@ type warmFailure struct {
 
 // warmIntent is what a member's create asks of its first start: a warm
 // image of its source's remote, if one serves it then. A box imported from a
-// container (ADR 26-12-08-382) is never one: it is not a new box, and its own
-// data root, placed over the machine's, would bury what a warm image's script
-// left there. A staged tree that cannot be read is taken as one.
+// container (ADR 26-12-08-382) never asks for one: its own data root, placed
+// over the machine's (382 §2), would bury what a warm image's script left
+// there. A staged tree that cannot be read is taken as one.
 func (r *MachineSandboxRuntime) warmIntent(req *workerapimodel.PoolSandboxCreateRequest, member bool) *warmIntent {
 	if req == nil || !member || !req.ProvisionEgress.Set || !r.commits() || !req.Config.Source.Set {
 		return nil
