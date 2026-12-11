@@ -1760,7 +1760,7 @@ func TestMachineRuntimeLeavesDNSOpenForDaytonaAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := func(egress *machine.Egress) MachineSandboxRuntimeConfig {
-		return MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, Engine: e, HoldToPool: true, Egress: egress, Root: layout.ContainerAt(t.TempDir())}
+		return MachineSandboxRuntimeConfig{Audit: &fakeAuditPurger{}, GitCache: gitcache.New(t.TempDir()), Engine: e, HoldToPool: true, Egress: egress, Root: layout.ContainerAt(t.TempDir())}
 	}
 	if _, err := NewMachineSandboxRuntime(config(&machine.Egress{Allow: []string{"7302-pool.proxy.daytona.app"}})); err != nil {
 		t.Fatalf("a daytona runtime fenced to the pool's host, DNS open = %v, want it taken", err)
