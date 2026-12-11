@@ -73,12 +73,17 @@ func DecideGrants(grants []Grant, now time.Time, req Request) (allowed bool, rea
 // list req's request-line method. It is what tells the proxy a request's body
 // may carry a credential worth reading it for, and nothing more: what is
 // found there is decided by DecideGrants, which reads every method the
-// request names. Sorted and deduplicated; none for most requests.
+// request names. It matches the path decoded alone (decodedPath), and none
+// past pathLimit. Sorted and deduplicated; none for most requests.
 func BodyPlaces(grants []Grant, now time.Time, req Request) []string {
 	var out []string
 	host := hostscope.Normalize(req.Host)
 	method := strings.ToUpper(req.Method)
-	paths := readPaths(req.URL)
+	requestPath, ok := decodedPath(req.URL)
+	if !ok {
+		return nil
+	}
+	segments := splitPath(requestPath)
 	for _, grant := range grants {
 		if !grant.Live(now) {
 			continue
@@ -94,7 +99,7 @@ func BodyPlaces(grants []Grant, now time.Time, req Request) []string {
 				if len(route.Methods) > 0 && !slices.Contains(route.Methods, method) {
 					continue
 				}
-				if !slices.ContainsFunc(paths, func(p pathReading) bool { _, ok := pathScore(route.Paths, p.segments); return ok }) {
+				if _, ok := pathScore(route.Paths, segments); !ok {
 					continue
 				}
 				out = append(out, route.Body.Places...)

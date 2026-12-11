@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // routes parses typed routes, failing the test on a bad one.
@@ -60,27 +61,33 @@ func TestRequestPathsResolveDotSegments(t *testing.T) {
 		"https://x.test/admin%3B%2Fx/who": {"/admin;/x/who", "/admin/x/who", "/admin;%2Fx/who", "/admin/who"},
 		// Upstreams that normalize a path further before routing it: "\" as
 		// a separator (IIS, ASP.NET), a second decoding, overlong UTF-8 for
-		// ASCII (old IIS and Tomcat), a segment's trailing dots and spaces
-		// dropped (Windows), and the path cut at a NUL (C strings).
+		// ASCII (old IIS and Tomcat), a segment of dots and spaces read as
+		// Windows reads it, and the path cut at a NUL (C strings). Other
+		// trailing dots and spaces are pathMatches', for blocked routes.
 		"https://x.test/public/..%5Cadmin":                    {"/public/..\\admin", "/admin"},
 		"https://x.test/public/..\\admin":                     {"/public/..\\admin", "/admin"},
 		"https://x.test/public/%252e%252e/admin":              {"/public/%2e%2e/admin", "/admin"},
 		"https://x.test/public/%c0%ae%c0%ae/admin":            {"/public/\xc0\xae\xc0\xae/admin", "/admin"},
 		"https://x.test/public/%e0%80%ae%e0%80%ae%c0%afadmin": {"/public/\xe0\x80\xae\xe0\x80\xae\xc0\xafadmin", "/admin"},
-		"https://x.test/admin./x":                             {"/admin./x", "/admin/x"},
-		"https://x.test/admin%20/x":                           {"/admin /x", "/admin/x"},
+		"https://x.test/admin./x":                             {"/admin./x"},
+		"https://x.test/admin%20/x":                           {"/admin /x"},
 		"https://x.test/public/..%20/admin":                   {"/public/.. /admin", "/admin"},
 		"https://x.test/public/.../x":                         {"/public/.../x", "/public/x"},
 		"https://x.test/admin%00/x":                           {"/admin\x00/x", "/admin"},
 		// Every combination is read, the steps that drop text after the steps
-		// that decode: decoded twice, then "\" read as a separator, then
-		// trailing dots dropped, as IIS does, and cut at a NUL decoded twice.
-		"https://x.test/public/..%255Cadmin./x": {"/public/..%5Cadmin./x", "/public/..\\admin./x", "/admin./x", "/public/..%5Cadmin/x", "/public/..\\admin/x", "/admin/x"},
+		// that decode: decoded twice, then "\" read as a separator, as IIS
+		// does, and cut at a NUL decoded twice.
+		"https://x.test/public/..%255Cadmin./x": {"/public/..%5Cadmin./x", "/public/..\\admin./x", "/admin./x"},
 		"https://x.test/admin%2500/x":           {"/admin%00/x", "/admin\x00/x", "/admin"},
 		"https://x.test/admin%253Bx/y":          {"/admin%3Bx/y", "/admin;x/y", "/admin/y"},
 	} {
-		if got := RequestPaths(raw); !slices.Equal(got, want) {
-			t.Fatalf("RequestPaths(%q) = %q, want %q", raw, got, want)
+		got := RequestPaths(raw)
+		if !slices.Equal(got, want) {
+			t.Errorf("RequestPaths(%q) = %q, want %q", raw, got, want)
+		}
+		// BodyPlaces and WebSocketCandidate match the first reading alone.
+		if decoded, ok := decodedPath(raw); !ok || decoded != got[0] {
+			t.Errorf("decodedPath(%q) = %q, want RequestPaths' first, %q", raw, decoded, got[0])
 		}
 	}
 }
@@ -106,6 +113,67 @@ func TestHostPatterns(t *testing.T) {
 		if got != tc.want {
 			t.Fatalf("host pattern %q on %q = %v, want %v", tc.pattern, tc.host, got, tc.want)
 		}
+	}
+}
+
+// A route's literal segment matches a request's exactly, trailing dots and
+// spaces included: a route never reaches a path its writer did not name, and
+// one naming a segment that ends in a dot (a DNS zone) matches it.
+func TestPathPatternsTrailingDots(t *testing.T) {
+	for _, tc := range []struct {
+		pattern, path string
+		want          bool
+	}{
+		{"/admin/**", "/admin./x", false},
+		{"/admin/**", "/admin .. /x", false},
+		{"/admin./**", "/admin/x", false},
+		{"/admin./**", "/admin./x", true},
+		{"/admin/**", "/administrator", false},
+		{"/admin/**", "/admin.x/y", false},
+		{"/*/x", "/a./x", true},
+	} {
+		if got := pathMatches(splitPath(tc.pattern), splitPath(tc.path)); got != tc.want {
+			t.Errorf("pattern %q on %q = %v, want %v", tc.pattern, tc.path, got, tc.want)
+		}
+	}
+}
+
+// A path is read a bounded number of ways, none longer than it, and one
+// past pathLimit has no readings: Decide refuses it, and BodyPlaces and
+// WebSocketCandidate name nothing for it. The sandbox writes the path.
+func TestRequestPathsAreBounded(t *testing.T) {
+	// Every step changes something here, one-character segments make the
+	// split readings as large as a path of this length can, and the rest
+	// fills the path to the limit.
+	crafted := "/a;x/%2541/%c0%ae/b%5Cc/%2F/d%253B/e%2500/.%20./f%00/"
+	full := "https://x.test" + crafted + strings.Repeat("a/", (pathLimit-len(crafted))/2)
+	readings := RequestPaths(full)
+	if len(readings) < 8 || len(readings) > 4*64 {
+		t.Fatalf("a crafted path read %d ways, want a few dozen and at most %d", len(readings), 4*64)
+	}
+	for _, reading := range readings {
+		if len(reading) > pathLimit+1 {
+			t.Fatalf("a reading of %d bytes is longer than its %d-byte path", len(reading), pathLimit)
+		}
+	}
+
+	over := "https://x.test/public/" + strings.Repeat("a", pathLimit)
+	if got := RequestPaths(over); got != nil {
+		t.Fatalf("a path past the limit read %d ways, want none", len(got))
+	}
+	list := [][]Route{routes(t, "x.test/public/** body=/k", "x.test/public/**")}
+	if allowed, reason := Decide(list, get("GET", over)); allowed || !strings.Contains(reason, "longer than 16 KiB") {
+		t.Fatalf("Decide past the limit = %v (%s), want refused for its length", allowed, reason)
+	}
+	if allowed, reason := Decide(list, get("GET", "https://x.test/public/"+strings.Repeat("a", pathLimit-len("/public/")))); !allowed {
+		t.Fatalf("Decide at the limit refused: %s", reason)
+	}
+	grants := []Grant{{Lists: list}}
+	if got := BodyPlaces(grants, time.Now(), get("POST", over)); len(got) != 0 {
+		t.Fatalf("BodyPlaces past the limit = %q, want none", got)
+	}
+	if got := BodyPlaces(grants, time.Now(), get("POST", "https://x.test/public/a")); len(got) != 1 {
+		t.Fatalf("BodyPlaces under the limit = %q, want /k", got)
 	}
 }
 
@@ -137,9 +205,6 @@ func TestPathPatterns(t *testing.T) {
 	}
 }
 
-// A list allows a request only when an open route matches it and no blocked
-// route does: a block refuses wherever it matches, however much more
-// specific an open route beside it is (ADR 26-11-23-665 §1).
 // An upstream that normalizes a path further before routing it cannot take a
 // credential out of the open path it was granted for: every reading must be
 // covered.
@@ -171,6 +236,29 @@ func TestDecideHoldsUpstreamNormalizationsToAnOpenPath(t *testing.T) {
 	}
 }
 
+// Trailing dots and spaces are matched, not read: an open route naming a
+// segment that ends in a dot matches it, and one naming the segment without
+// the dot does not match it with one.
+func TestDecideTrailingDotSegments(t *testing.T) {
+	list := routes(t, "pdns.example/api/v1/servers/localhost/zones/example.org./**", "pdns.example/api/v1/servers/localhost/zones/x.test/**")
+	for request, want := range map[string]bool{
+		"GET https://pdns.example/api/v1/servers/localhost/zones/example.org.":         true,
+		"GET https://pdns.example/api/v1/servers/localhost/zones/example.org./records": true,
+		"GET https://pdns.example/api/v1/servers/localhost/zones/example.org/records":  false,
+		"GET https://pdns.example/api/v1/servers/localhost/zones/x.test/records":       true,
+		"GET https://pdns.example/api/v1/servers/localhost/zones/x.test./records":      false,
+		"GET https://pdns.example/api/v1/servers/localhost/zones/x.test%20/records":    false,
+	} {
+		method, rawURL, _ := strings.Cut(request, " ")
+		if allowed, reason := Decide([][]Route{list}, get(method, rawURL)); allowed != want {
+			t.Fatalf("Decide(%s) = %v (%s), want %v", request, allowed, reason, want)
+		}
+	}
+}
+
+// A list allows a request only when an open route matches it and no blocked
+// route does: a block refuses wherever it matches, however much more
+// specific an open route beside it is (ADR 26-11-23-665 §1).
 func TestDecideReasons(t *testing.T) {
 	jsonType := http.Header{"Content-Type": {"application/json"}}
 	withBody := func(req Request, header http.Header, body string, readable bool) Request {

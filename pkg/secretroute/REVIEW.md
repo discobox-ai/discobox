@@ -41,7 +41,7 @@
   cut) is read again through every combination of the steps that decode
   (`pathDecodings`: a second decoding, overlong UTF-8, `\` as a separator)
   and then the steps that drop text (`pathRewrites`: `;` parameters, a NUL
-  cut, trailing dots and spaces). Reading only the literal path let
+  cut, a segment of dots and spaces as Windows reads it). Reading only the literal path let
   `/public/..%5Cadmin` carry a credential out of `/public/**` (#1537,
   #1608). A new normalization becomes another step of its kind, with a case
   in `TestRequestPathsResolveDotSegments` and a refused request
@@ -49,8 +49,18 @@
 - Run every text-dropping step after every decoding step, in every
   combination. A second decoding turns `%253B` into `;` and `%2500` into a
   NUL; a cut first hides what follows it.
-- Read a request's path once per decision and never compare readings
-  pairwise. The sandbox writes the path and it reads dozens of ways:
-  `matcher.paths` holds the split readings for every grant, list and use of
-  one call, `RequestPaths` dedups through sets, and each step returns its
-  input unchanged without allocating when it has nothing to read.
+- Match a segment's other trailing dots and spaces exactly; never read
+  them away. A reading that dropped them held every route to it, so a
+  route naming `zones/example.org./**` refused every request under it.
+  Only a segment of dots and spaces alone is read (`dotSegmentsTrimmed`),
+  since it changes how dot segments resolve.
+- Bound what a sandbox-written path costs, and read it once per decision.
+  The proxy's intercepted HTTPS reader has no head limit, so past
+  `pathLimit` (16 KiB of escaped path) a request has no readings and
+  carries no credential. `matcher.paths` holds the readings for every
+  grant, list and use of one call, `decide` splits one reading at a time,
+  `RequestPaths` dedups through sets, and each step returns its input
+  unchanged without allocating when it has nothing to read. `BodyPlaces`
+  and `WebSocketCandidate` match the decoded path alone, since `Decide`
+  holds what they find to every reading. `TestRequestPathsAreBounded`
+  pins the limit and the count.
