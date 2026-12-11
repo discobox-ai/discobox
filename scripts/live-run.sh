@@ -14,14 +14,15 @@
 #
 # Usage: scripts/live-run.sh --driver DRIVER [flags] [discobox flags...]
 #
-#   --driver DRIVER     boxd or archil (required)
+#   --driver DRIVER     boxd, archil or daytona (required)
 #   --egress-narrowed yes|no
 #                       whether this box's egress was narrowed to the plan's
 #                       hosts before the key came in; the report says which
 #                       (required, except on a dry run)
 #   --region REGION    the region to exercise: on boxd fra or nyc (default:
 #                       fra), on archil aws-us-east-1, aws-us-west-2 or
-#                       aws-eu-west-1 (default: aws-us-east-1)
+#                       aws-eu-west-1 (default: aws-us-east-1), on daytona
+#                       any region Daytona lists (default: us)
 #   --harness SLUG      the harness the discobox runs (default: claude-code;
 #                       a fresh server's project has no default harness)
 #   --allow HOST        the one host the discobox's own egress allows, which
@@ -54,8 +55,9 @@
 # Scheduled and release validation runs use a fresh box on a reviewed,
 # pinned commit. The manager binds dedicated test keys to their own hosts.
 # The provider key is supplied in the variable disco-vm reads for the
-# driver (BOXD_API_KEY or ARCHIL_API_KEY). Prepare the harness credential
-# as a project secret on the run's server before calling this script.
+# driver (BOXD_API_KEY, ARCHIL_API_KEY or DAYTONA_API_KEY). Prepare the
+# harness credential as a project secret on the run's server before calling
+# this script.
 #
 # Pass the box's own server with --server unix:///path/to/socket or set
 # DISCOBOX_SERVER to that socket URL. The script requires a Unix socket. The provider config is read from a private
@@ -130,8 +132,8 @@ while [ "$#" -gt 0 ]; do
 done
 
 # The variable is disco-vm's own name for the driver's key, so the binding
-# serves the provider's config and disco-vm's listing alike. Both drivers
-# require a region, in the provider's config and in disco-vm's environment.
+# serves the provider's config and disco-vm's listing alike. Every driver
+# requires a region, in the provider's config and in disco-vm's environment.
 case $driver in
 boxd)
 	key_var=BOXD_API_KEY
@@ -148,12 +150,21 @@ archil)
 	# (observed 2026-11-22 in both other regions), so no other region is
 	# read: what the key cannot reach it cannot have made machines in either.
 	other_region=
+	one_region_why="the archil key is refused at another region's control plane"
 	case $region in
 	aws-us-east-1|aws-us-west-2|aws-eu-west-1) ;;
 	*) echo "--region takes aws-us-east-1, aws-us-west-2 or aws-eu-west-1 on archil" >&2; exit 2 ;;
 	esac ;;
-'') echo "--driver is required: boxd or archil" >&2; exit 2 ;;
-*) echo "--driver $driver: the live run takes boxd or archil" >&2; exit 2 ;;
+daytona)
+	key_var=DAYTONA_API_KEY
+	region=${region:-us}
+	# A daytona driver lists only the sandboxes labelled with its own region
+	# (disco-vm pkg/machine/daytona, config.go and names.go), so no other
+	# region is read.
+	other_region=
+	one_region_why="the daytona driver lists only sandboxes labelled with its own region" ;;
+'') echo "--driver is required: boxd, archil or daytona" >&2; exit 2 ;;
+*) echo "--driver $driver: the live run takes boxd, archil or daytona" >&2; exit 2 ;;
 esac
 case $narrowed in
 yes|no) ;;
@@ -270,8 +281,13 @@ ext() {
 dc() { local status=$1 canned=$2; shift 2; ext "$status" "$canned" "$discobox" ${dc_flags[@]+"${dc_flags[@]}"} "$@"; }
 # dcout VAR STATUS CANNED ARGS... runs dc with its stdout in VAR, the part to
 # parse, and its stderr (progress lines, warnings) apart, in $err. It returns
-# dc's status.
+# dc's status. Neither is exported, even when the environment the script
+# was started in has one of the same name: a command's output in an exported
+# variable is passed to every program run after it, and a long one is more
+# than the kernel takes (E2BIG, "Argument list too long").
 err=
+out=
+export -n err out
 dcout() {
 	local var=$1 status=$2 canned=$3 rc=0 got
 	shift 3
@@ -282,7 +298,7 @@ dcout() {
 }
 # dvm STATUS CANNED SCOPE ... calls disco-vm in a scope of the driver: the
 # pool's (its sandboxes' machines) or the provider's (the pool's machine).
-dvm() { local status=$1 canned=$2 scope=$3; shift 3; BOXD_REGION=$region ARCHIL_REGION=$region ext "$status" "$canned" "$discovm" --driver "$driver" --pool "$scope" "$@"; }
+dvm() { local status=$1 canned=$2 scope=$3; shift 3; BOXD_REGION=$region ARCHIL_REGION=$region DAYTONA_REGION=$region ext "$status" "$canned" "$discovm" --driver "$driver" --pool "$scope" "$@"; }
 # pause SECONDS waits between polls; a dry run does not.
 pause() { [ "$dry" = 1 ] || sleep "$1"; }
 
@@ -302,7 +318,6 @@ od_box_id=
 # od_timings is the on-demand stages' times, from the discobox's request.
 od_timings=
 test_secret_id=
-out=
 screen=
 answers=
 
@@ -1310,7 +1325,7 @@ dry-id $machine - linux running now" "$machine_scope" ls -a); then
 	elif ! names "$listed" | grep -Fxq "$machine"; then
 		fail region "$machine was not listed in $region"
 	elif [ -z "$other_region" ]; then
-		pass region "$machine is listed in $region; no other region is read, since the $driver key reaches its own region alone"
+		pass region "$machine is listed in $region; no other region is read, since $one_region_why"
 	elif ! listed=$(region=$other_region dvm 0 'ID NAME FROM OS STATE CREATED' "$machine_scope" ls -a); then
 		check region "could not list the sandbox scope in $other_region"
 	elif names "$listed" | grep -Fxq "$machine"; then

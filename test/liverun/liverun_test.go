@@ -22,6 +22,9 @@ const key = "bxd_live-run-test-key-must-not-leak"
 const stubDiscobox = `#!/usr/bin/env bash
 set -eu
 printf '%s\n' "discobox $*" >>"$STUB/calls"
+# The script's own out and err, holding a command's output, are never passed
+# on, even when it was started with variables of the same names exported.
+[ -z "${out+x}${err+x}" ] || printf '%s\n' "discobox $*" >>"$STUB/leaked"
 args=()
 for a in "$@"; do case $a in --server|--server=*|unix://*|-o|json) ;; *) args+=("$a") ;; esac; done
 set -- "${args[@]}"
@@ -143,6 +146,7 @@ if [ "$2" = archil ]; then
 	*) echo "disco-vm: archil: region \"$ARCHIL_REGION\" runs no sandboxes (one of aws-us-east-1, aws-us-west-2, aws-eu-west-1)" >&2; exit 1 ;;
 	esac
 fi
+[ "$2" != daytona ] || [ -n "${DAYTONA_REGION:-}" ] || { echo 'disco-vm: daytona: configuration: region is required' >&2; exit 1; }
 [ "$1 $3" = "--driver --pool" ] || { echo "stub disco-vm: no driver and scope: $*" >&2; exit 3; }
 driver=$2 scope=$4; shift 4
 case "$1 ${2:-}" in
@@ -264,7 +268,11 @@ func liveRun(t *testing.T, setup func(stub string)) run {
 	cmd := exec.CommandContext(t.Context(), "bash", args...) //nolint:gosec // G204: the repository's own script, with the test's own arguments
 	cmd.Env = append(os.Environ(),
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
-		"STUB="+stub, "BOXD_API_KEY="+key, "ARCHIL_API_KEY=fixture-archil-key", "DISCOBOX=", "DISCO_VM=")
+		"STUB="+stub, "BOXD_API_KEY="+key, "ARCHIL_API_KEY=fixture-archil-key", "DAYTONA_API_KEY=fixture-daytona-key", "DISCOBOX=", "DISCO_VM=",
+		// Exported names the script uses for its own variables: a box's
+		// environment has had out exported, and a pool log held in it made
+		// every later command fail with "Argument list too long".
+		"out=from-the-environment", "err=from-the-environment")
 	out, err := cmd.CombinedOutput()
 	r := run{stub: stub, out: string(out)}
 	if exitErr := (*exec.ExitError)(nil); errors.As(err, &exitErr) {
@@ -276,6 +284,9 @@ func liveRun(t *testing.T, setup func(stub string)) run {
 	r.calls = strings.Split(strings.TrimSpace(string(calls)), "\n")
 	rep, _ := os.ReadFile(report)
 	r.report = string(rep)
+	if leaked, err := os.ReadFile(filepath.Join(stub, "leaked")); err == nil {
+		t.Errorf("the script passed its own out or err on to discobox:\n%s", leaked)
+	}
 	return r
 }
 
@@ -499,6 +510,35 @@ func TestLiveRunArchilRegion(t *testing.T) {
 			}
 			if r.exit != 0 {
 				t.Fatalf("archil run in %s failed:\n%s\n%s", tc.region, r.report, r.out)
+			}
+		})
+	}
+}
+
+// A daytona run passes its region to disco-vm (which refuses a call
+// without one) and names it in the provider's config, and reads no other
+// region: its driver lists only sandboxes labelled with its own.
+func TestLiveRunDaytonaRegion(t *testing.T) {
+	for _, tc := range []struct{ args, region string }{
+		{"--driver daytona", "us"},
+		{"--driver daytona --region us-east", "us-east"},
+	} {
+		t.Run(tc.region, func(t *testing.T) {
+			r := liveRun(t, func(stub string) {
+				write(t, filepath.Join(stub, "args"), tc.args, 0o644)
+			})
+			config, err := os.ReadFile(filepath.Join(r.stub, "provider.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(config), `"region": "`+tc.region+`"`) {
+				t.Fatalf("provider config %s does not name region %s", config, tc.region)
+			}
+			if !strings.Contains(r.report, "| PASS | region | sbx-t1 is listed in "+tc.region+"; no other region is read, since the daytona driver lists only sandboxes labelled with its own region") {
+				t.Fatalf("daytona run checks no region placement in %s:\n%s", tc.region, r.report)
+			}
+			if r.exit != 0 {
+				t.Fatalf("daytona run in %s failed:\n%s\n%s", tc.region, r.report, r.out)
 			}
 		})
 	}
