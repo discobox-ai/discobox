@@ -1600,8 +1600,11 @@ func poolSentinelRoutes(in map[string][]secretroute.Grant, takes sentinelShape) 
 // declared form places is sent each body route without its form places, and
 // not at all when it names nothing else. That only narrows: such an agent
 // swaps nothing in a body, form or message, so an open one allowed it
-// nothing, and a blocked one refuses a body or message place and no header
-// use. A list left with no route refuses everything, as an empty list does.
+// nothing, and a route allows only what it names. An agent that has not
+// declared strict methods is sent no POST on a method-scoped route (takes), as
+// it cannot read a body for a method override. A route naming no host, the
+// refusal a retired blocked route became, is not sent. A list left with no
+// route refuses everything, as an empty list does.
 func poolRouteLists(lists [][]secretroute.Route, takes sentinelShape) [][]poolclient.SentinelRoute {
 	poolLists := make([][]poolclient.SentinelRoute, 0, len(lists))
 	for _, routes := range lists {

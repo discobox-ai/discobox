@@ -400,7 +400,7 @@ func retiresBlockedRoutes(t *testing.T, db *database.DB) {
 	}
 	// The denial wakes the asking box, as every other answer does.
 	var woken int64
-	if err := write.Table("reconcile_dirty").Where("resource_type = ? AND resource_id = ?", "sandboxPower", "project-1/sbx-old").Count(&woken).Error; err != nil {
+	if err := write.Table("reconcile_dirty").Where("resource_type = ? AND resource_id = ?", sandboxes.SandboxPowerResourceType, sandboxes.SandboxDirtyID("project-1", "sbx-old")).Count(&woken).Error; err != nil {
 		t.Fatal(err)
 	}
 	if woken != 1 {

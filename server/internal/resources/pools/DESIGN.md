@@ -454,7 +454,10 @@ body route without them, and none that names nothing else; and whether it
 takes each grant's binding and revision (`sentinelGrantMarks`,
 `Pool.SentinelGrantMarks`, ADR 26-12-04-514 §2), without which its sandboxes
 are sent grants unmarked and its broker reports a grant as the control plane
-answers it.
+answers it; and whether it enforces a route's methods strictly
+(`sentinelStrictMethods`, `Pool.SentinelStrictMethods`, ADR 26-12-08-015),
+without which `poolRouteLists` drops POST from each method-scoped route, and
+upgrade redelivers the sentinels of such pools once.
 It also declares whether it takes a
 git source's `defaultBranch` (`sourceDefaultBranch`, `Pool.SourceDefaultBranch`,
 #245), without which its sandboxes' sources are sent none and their
@@ -496,7 +499,7 @@ field its owner saves by more than one path names each:
 | `HealthCheckStartedAt` | the start of a server with no other live | `Store.BeginPoolHealthChecks`, before workers/listeners |
 | `PublicKey`, `KeyType` | pool's maker | `ControlPlane.EnrollPool`, once per box it makes (ADR 26-10-24-953 §4) |
 | `RegisteredAt` | pool agent | its first `UpdatePoolStatus` heartbeat |
-| `Platform`, `ImageKind`, `SentinelGrants`, `SentinelGenerations`, `SentinelBodyPlaces`, `SentinelWebSocket`, `SentinelFormPlaces`, `SentinelGrantMarks`, `SourceDefaultBranch`, `PoolSyncListAge`, `SecretMetadata` | pool agent | every `UpdatePoolStatus` heartbeat |
+| `Platform`, `ImageKind`, `SentinelGrants`, `SentinelGenerations`, `SentinelBodyPlaces`, `SentinelWebSocket`, `SentinelFormPlaces`, `SentinelGrantMarks`, `SentinelStrictMethods`, `SourceDefaultBranch`, `PoolSyncListAge`, `SecretMetadata` | pool agent | every `UpdatePoolStatus` heartbeat |
 | `Ready`, `Schedulable`, `HealthConditions`, `Degraded`, capacity, `Conditions`, `LastSeenAt`, `StatusReportedAt` | pool agent | `UpdatePoolStatus` heartbeats |
 | `Resources`, `ResourcesReportedAt` | pool agent | `ReportPoolResources` |
 | `ProvisionProgress`, `ProvisionProgressAt` | provider driver | `ControlPlane.ReportPoolProvisionProgress` |
