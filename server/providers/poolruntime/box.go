@@ -320,7 +320,7 @@ func ProvisionBox(ctx context.Context, guest machine.Guest, maker PoolMaker, pla
 	if placed.Placement != "" && placed.Placement != record.Placement {
 		moved = "moved"
 	}
-	units, err := provisioner.Run(ctx, guest, machine.ExecRequest{Argv: []string{"sh", "-ec", unitsCommand, "units", moved}, Env: placement.Environment()}, nil)
+	units, err := provisioner.Run(ctx, guest, machine.ExecRequest{Argv: []string{"sh", "-ec", unitsCommand, "units", moved}, Env: placement.Environment()}, nil, nil)
 	if err != nil {
 		return BoxRecord{}, unitsError(placement.Outbound, units, err)
 	}

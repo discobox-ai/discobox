@@ -13,7 +13,7 @@ import (
 )
 
 // LogDir holds each feature's log at boot.
-const LogDir = "/var/log/discobox/provision"
+const LogDir = provisionspec.LogDir
 
 // optedOutReason is why a feature the project turned off is off, and
 // notOptedInReason why one that waits to be asked for is.

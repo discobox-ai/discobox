@@ -108,7 +108,7 @@ func TestARestrictedCreatesWaitHasACeiling(t *testing.T) {
 	key := plan.Key()
 	hold := make(chan struct{})
 	t.Cleanup(func() { close(hold) })
-	build := func(ctx context.Context, _ snapshotPlan) error {
+	build := func(ctx context.Context, _ snapshotPlan, _ *snapshotBuild) error {
 		select {
 		case <-hold:
 		case <-ctx.Done():
@@ -178,7 +178,7 @@ func TestABuildsTimeoutRunsFromItsStart(t *testing.T) {
 	}
 	r.snapshots.one.Lock()
 	deadline := make(chan time.Time, 1)
-	r.requestSnapshot(plan, func(ctx context.Context, _ snapshotPlan) error {
+	r.requestSnapshot(plan, func(ctx context.Context, _ snapshotPlan, _ *snapshotBuild) error {
 		at, _ := ctx.Deadline()
 		deadline <- at
 		return nil
