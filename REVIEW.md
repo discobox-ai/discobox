@@ -39,8 +39,8 @@ Global review expectations:
   `\x1b[20\x1b[201~1~` joins its two sides into another, which ends the paste
   early and runs the rest as typed, and a pass per layer is quadratic in a
   clipboard a box can fill (OSC 52). termpane's `stripPasteMarkers` cuts a
-  marker off the output's tail as it forms; sandbox-agent's
-  `shimruntime.Runtime.EncodeInput` still strips in one pass (#1292).
+  marker off the output's tail as it forms, and sandbox-agent's
+  `shimruntime.BracketPaste` does the same for the shim's and rex's input.
 - Renaming an identifier a doc cites (a function, a type, a field): grep for
   the old name across docs, `REVIEW.md` notes, Dockerfile comments and code
   comments, not only the Go callers the compiler finds. Renaming

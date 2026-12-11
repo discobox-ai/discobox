@@ -375,3 +375,51 @@ func TestWaitFromLastInputFindsAHarnessThatEndedBeforeIt(t *testing.T) {
 		t.Fatalf("wait = %d %s, want the harness's exit, reported before the wait", resp.Code, resp.Body.String())
 	}
 }
+
+// A terminal call's failure reaches the caller as the status it means:
+// input no terminal could take is the caller's to fix (400), a terminal not
+// up yet or already ended is a conflict to ask again about (409), and only
+// what the agent cannot account for is a bad gateway.
+func TestTerminalErrorStatus(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{
+		{fmt.Errorf("%w: part 0 is empty", shimruntime.ErrInvalidInput), http.StatusBadRequest},
+		{execs.ErrNotUp, http.StatusConflict},
+		{fmt.Errorf("start: %w", execs.ErrNotUp), http.StatusConflict},
+		{execs.ErrSessionGone, http.StatusConflict},
+		{execs.ErrNotFound, http.StatusNotFound},
+		{errors.New("rex-server: connection reset"), http.StatusBadGateway},
+	} {
+		var status statusError
+		if !errors.As(terminalError(tc.err), &status) || status.StatusCode() != tc.want {
+			t.Errorf("terminalError(%v) = %v, want status %d", tc.err, terminalError(tc.err), tc.want)
+		}
+	}
+}
+
+// An attach, or a one-shot, to an exec that runs where nothing can attach to
+// it yet is a conflict naming why, not a server error.
+func TestAttachErrorStatus(t *testing.T) {
+	h := &handler{}
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{
+		{fmt.Errorf("attach: %w", execs.ErrNoAttach), http.StatusConflict},
+		{execs.ErrNotFound, http.StatusNotFound},
+		{errors.New("shim went away"), http.StatusInternalServerError},
+	} {
+		recorder := httptest.NewRecorder()
+		h.writeAttachError(recorder, "ex_1", tc.err)
+		if recorder.Code != tc.want {
+			t.Errorf("%v: status %d, want %d", tc.err, recorder.Code, tc.want)
+		}
+	}
+	recorder := httptest.NewRecorder()
+	h.writeAttachError(recorder, "ex_1", execs.ErrNoAttach)
+	if !strings.Contains(recorder.Body.String(), "capture") {
+		t.Errorf("body %s does not say how to read it instead", recorder.Body.String())
+	}
+}

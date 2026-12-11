@@ -43,6 +43,11 @@ type ScreenText struct {
 // no screen to read or keys to send.
 var ErrNoScreen = errors.New("exec has no terminal")
 
+// ErrInvalidInput is input no terminal could take, whatever its state: a part
+// naming both text and a key, a key not known, or an empty part. It is the
+// caller's to fix, so the agent answers it as a bad request.
+var ErrInvalidInput = errors.New("invalid input")
+
 // ScreenText renders the current screen, and up to scrollback lines above it.
 func (r *Runtime) ScreenText(scrollback int) (ScreenText, error) {
 	r.mu.Lock()
@@ -119,24 +124,21 @@ func (r *Runtime) EncodeInput(parts []InputPart) ([]byte, error) {
 	for i, part := range parts {
 		switch {
 		case part.Text != "" && part.Key != "":
-			return nil, fmt.Errorf("input part %d names both text and a key", i)
+			return nil, fmt.Errorf("%w: part %d names both text and a key", ErrInvalidInput, i)
 		case part.Key != "":
 			sequence, ok := KeySequence(part.Key, appCursor)
 			if !ok {
-				return nil, fmt.Errorf("input part %d names unknown key %q", i, part.Key)
+				return nil, fmt.Errorf("%w: part %d names unknown key %q", ErrInvalidInput, i, part.Key)
 			}
 			out = append(out, sequence...)
 		case part.Text != "":
 			if bracketedPaste {
-				// A paste cannot be allowed to end itself early: an end
-				// marker inside the text would turn the rest of it into typing.
-				text := strings.ReplaceAll(part.Text, "\x1b[201~", "")
-				out = append(out, "\x1b[200~"+text+"\x1b[201~"...)
+				out = append(out, BracketPaste(part.Text)...)
 			} else {
 				out = append(out, part.Text...)
 			}
 		default:
-			return nil, fmt.Errorf("input part %d is empty", i)
+			return nil, fmt.Errorf("%w: part %d is empty", ErrInvalidInput, i)
 		}
 	}
 	return out, nil
@@ -389,4 +391,30 @@ func Wait(ctx context.Context, w Await, look func(withStatus bool) AwaitView) Aw
 			return AwaitResult{Reason: reason}
 		}
 	}
+}
+
+// pasteEnd is the marker that closes a bracketed paste.
+const pasteEnd = "\x1b[201~"
+
+// BracketPaste wraps text in bracketed-paste markers, with every end marker
+// inside it taken out first: one left in would end the paste early and run
+// the rest as typed.
+//
+// Taking a marker out can join its two sides into another ("\x1b[20" +
+// "\x1b[201~" + "1~" leaves "\x1b[201~"), so the text is stripped until none
+// is left, in one linear scan rather than a pass per layer, which would be
+// quadratic in a long paste. The output is built a byte at a time and holds no
+// marker before each byte goes on, so a marker can only form at its tail, and
+// is cut there as it does (termpane's stripPasteMarkers does the same).
+func BracketPaste(text string) string {
+	out := make([]byte, 0, len(text)+2*len(pasteEnd))
+	out = append(out, "\x1b[200~"...)
+	start := len(out)
+	for i := 0; i < len(text); i++ {
+		out = append(out, text[i])
+		if n := len(out) - len(pasteEnd); n >= start && string(out[n:]) == pasteEnd {
+			out = out[:n]
+		}
+	}
+	return string(append(out, pasteEnd...))
 }
