@@ -2,6 +2,7 @@
 package pooloutbound
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -163,12 +164,28 @@ func Resolve(i Intent, lookup func(string) (string, bool)) (Resolved, error) {
 }
 
 // Anchors canonicalizes a PEM certificate bundle by certificate fingerprint.
+// Text outside the PEM blocks (a system bundle's comments) is ignored, as
+// OpenSSL and x509.CertPool.AppendCertsFromPEM ignore it; every block must be a
+// CA certificate, and non-blank input must hold at least one.
+//
+// pem.Decode skips a malformed block (truncated, mismatched END, bad base64)
+// and decodes the next good one, so each block is decoded from its own BEGIN
+// line: a BEGIN that does not start the block decoded there is refused rather
+// than dropped.
 func Anchors(raw string) (map[string]string, error) {
 	out := map[string]string{}
 	rest := []byte(raw)
-	for len(strings.TrimSpace(string(rest))) > 0 {
+	for {
+		start := bytes.Index(rest, pemBegin)
+		if start < 0 {
+			break
+		}
+		rest = rest[start:]
 		block, tail := pem.Decode(rest)
-		if block == nil || block.Type != "CERTIFICATE" {
+		if block == nil || bytes.Count(rest[:len(rest)-len(tail)], pemBegin) != 1 {
+			return nil, errors.New("additional trust contains a malformed PEM block")
+		}
+		if block.Type != "CERTIFICATE" {
 			return nil, errors.New("additional trust must contain PEM certificates only")
 		}
 		cert, err := x509.ParseCertificate(block.Bytes)
@@ -179,8 +196,13 @@ func Anchors(raw string) (map[string]string, error) {
 		out[hex.EncodeToString(sum[:])] = string(pem.EncodeToMemory(block))
 		rest = tail
 	}
+	if len(out) == 0 && strings.TrimSpace(raw) != "" {
+		return nil, errors.New("additional trust must contain PEM certificates")
+	}
 	return out, nil
 }
+
+var pemBegin = []byte("-----BEGIN")
 
 func (r Resolved) Revision() string {
 	b, _ := json.Marshal(r) //nolint:errchkjson // Resolved contains only strings; encoding cannot fail.
