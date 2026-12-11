@@ -596,6 +596,9 @@ sends a converted refusal as a route naming no host, which the pool agent's API
 of every release refuses (a route there names at least one host), so the whole
 delivery to each box holding one fails and its credentials stop updating:
 revocations and rotations of its other bindings never arrive. To go back to an older
-control plane, stop credential delivery and restore the pre-migration backup.
-Keep credential delivery stopped if restoring a pre-migration backup until its
-policies have been converted again.
+control plane, roll the pools back to that release's agents before or together
+with it, then restore the pre-migration backup. The restored data holds
+`blocked` routes, which this release's pool agent refuses, so a pool still on
+this release's agent rejects the whole delivery to each box holding one.
+Restoring a pre-migration backup under this release is a different case: keep
+credential delivery stopped until its policies have been converted again.
