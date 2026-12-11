@@ -525,13 +525,15 @@ func (s *Supervisor) await(unit string, ch chan struct{}) {
 // on the way out, and nothing else would: systemd's control group does this
 // for a unit, and here there is no control group, so the command's session is
 // what is ended. A command that exited is left alone, because its pid may
-// already be someone else's.
+// already be someone else's. A record the agent demoted to lost is not one:
+// lost says the shim went, not the command, which is the case this is for
+// (settled covers lost, so it is not the test here).
 func endOrphanedCommand(state unitState) {
 	if state.RuntimePath == "" {
 		return
 	}
 	exec, err := readRuntime(state.RuntimePath)
-	if err != nil || settled(exec) || exec.PID <= 0 {
+	if err != nil || exec.Status == StatusExited || exec.Status == StatusFailed || exec.PID <= 0 {
 		return
 	}
 	// Only while the command itself is still alive and is that command. The
