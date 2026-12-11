@@ -5,8 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,8 +25,8 @@ import (
 )
 
 // A sandbox's sentinels are its effective use bindings, materialized (ADR
-// 26-10-27-880 §2): one SandboxSecret row per variable, naming the binding
-// that delivers it. materializeSandboxSecrets makes the rows match the
+// 26-10-27-880 §2): one SandboxSecret row per slot (model.UseSlot: a
+// variable, or an SSH identity's key), naming the binding that fills it. materializeSandboxSecrets makes the rows match the
 // bindings; everything that changes a binding marks SentinelsResourceType for
 // the sandboxes it covers, whose reconciler materializes and pushes.
 
@@ -125,9 +126,9 @@ func materializeSandboxSecrets(ctx context.Context, st *store.Store, sb *model.S
 	if err != nil {
 		return false, err
 	}
-	desired := map[string]model.SecretBinding{}
+	desired := map[model.UseSlot]model.SecretBinding{}
 	for _, applied := range effective.Use {
-		desired[applied.Binding.EnvName] = applied.Binding
+		desired[applied.Binding.UseSlot()] = applied.Binding
 	}
 	rows, err := st.ListSandboxSecrets(ctx, sb.ProjectID, sb.ID)
 	if err != nil {
@@ -136,7 +137,7 @@ func materializeSandboxSecrets(ctx context.Context, st *store.Store, sb *model.S
 	changed := false
 	for i := range rows {
 		row := &rows[i]
-		binding, wanted := desired[row.EnvName]
+		binding, wanted := desired[row.UseSlot()]
 		if !wanted {
 			if err := st.DeleteSandboxSecret(ctx, row.ID); err != nil {
 				return false, err
@@ -144,7 +145,7 @@ func materializeSandboxSecrets(ctx context.Context, st *store.Store, sb *model.S
 			changed = true
 			continue
 		}
-		delete(desired, row.EnvName)
+		delete(desired, row.UseSlot())
 		if row.SecretID == binding.SecretID && row.BindingID == binding.ID && row.Raw == binding.Raw {
 			continue
 		}
@@ -173,13 +174,9 @@ func materializeSandboxSecrets(ctx context.Context, st *store.Store, sb *model.S
 		}
 		changed = true
 	}
-	envs := make([]string, 0, len(desired))
-	for env := range desired {
-		envs = append(envs, env)
-	}
-	sort.Strings(envs)
-	for _, env := range envs {
-		binding := desired[env]
+	slots := slices.SortedFunc(maps.Keys(desired), model.UseSlot.Compare)
+	for _, slot := range slots {
+		binding := desired[slot]
 		secret, err := st.GetSecret(ctx, sb.ProjectID, binding.SecretID)
 		if errors.Is(err, store.ErrNotFound) {
 			continue
@@ -187,7 +184,7 @@ func materializeSandboxSecrets(ctx context.Context, st *store.Store, sb *model.S
 		if err != nil {
 			return false, err
 		}
-		row, err := st.NewSandboxBinding(ctx, sb.ProjectID, sb.ID, env, secret)
+		row, err := st.NewSandboxBinding(ctx, sb.ProjectID, sb.ID, slot, secret)
 		if err != nil {
 			return false, err
 		}
@@ -276,13 +273,17 @@ func (s *Service) AssignSandboxHarnessSecrets(ctx context.Context, projectID, sa
 	envSentinel := make(map[string]string, len(rows))
 	for _, row := range rows {
 		// A raw binding is delivered by the sandbox agent to every process it
-		// starts; its sentinel is only the pool's handle (ADR 26-10-27-840).
-		if row.Raw == "" {
+		// starts; its sentinel is only the pool's handle (ADR 26-10-27-840),
+		// as an SSH identity's is for its key.
+		if row.Raw == "" && !row.SSHIdentity {
 			envSentinel[row.EnvName] = row.Sentinel
 		}
 	}
 	result := map[string]string{}
 	for _, applied := range harnessBindings.Use {
+		if applied.Binding.SSHIdentity {
+			continue
+		}
 		if sentinel, ok := envSentinel[applied.Binding.EnvName]; ok {
 			result[applied.Binding.EnvName] = sentinel
 		}
@@ -336,7 +337,9 @@ func (s *Service) pushSandboxSentinels(ctx context.Context, sandboxModel *model.
 // sentinelDelivery splits a sandbox's rows into what its pool is sent: the
 // sentinels delivered into it and swapped, its secret environment, and its raw
 // bindings (ADR 26-10-27-840), whose sentinel is only the pool's handle for
-// the value and is delivered nowhere. Each is nil when there are none.
+// the value and is delivered nowhere. Each is nil when there are none. An SSH
+// identity's row is in none of them: its sentinel is the pool's handle for
+// the key, sent with the SSH identities (store.SSHIdentities).
 func sentinelDelivery(assignments []model.SandboxSecret) ([]string, map[string]string, map[string]RawSecret) {
 	var sentinels []string
 	var secretEnv map[string]string
@@ -349,7 +352,7 @@ func sentinelDelivery(assignments []model.SandboxSecret) ([]string, map[string]s
 			raw[assignment.Sentinel] = RawSecret{EnvName: assignment.EnvName, Delivery: assignment.Raw}
 			continue
 		}
-		if strings.HasPrefix(assignment.EnvName, model.SSHBindingPrefix) {
+		if assignment.SSHIdentity {
 			continue
 		}
 		sentinels = append(sentinels, assignment.Sentinel)

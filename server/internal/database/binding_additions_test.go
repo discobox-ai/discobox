@@ -26,7 +26,7 @@ func TestMigrateNarrowsTheUseIndexToPlainBindings(t *testing.T) {
 		t.Fatalf("initial migrate: %v", err)
 	}
 	// The database as it was: the old index over every use binding.
-	if err := db.Write.Exec("DROP INDEX idx_secret_binding_plain_use").Error; err != nil {
+	if err := db.Write.Exec("DROP INDEX idx_secret_binding_variable").Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Write.Exec("CREATE UNIQUE INDEX idx_secret_binding_use ON secret_bindings (target_kind, target_id, env_name) WHERE use").Error; err != nil {
@@ -41,7 +41,7 @@ func TestMigrateNarrowsTheUseIndexToPlainBindings(t *testing.T) {
 	if migrator.HasIndex(&model.SecretBinding{}, "idx_secret_binding_use") {
 		t.Fatal("the old use index survived the upgrade")
 	}
-	if !migrator.HasIndex(&model.SecretBinding{}, "idx_secret_binding_plain_use") {
+	if !migrator.HasIndex(&model.SecretBinding{}, "idx_secret_binding_variable") {
 		t.Fatal("no plain use index after the upgrade")
 	}
 	if err := db.Write.Create(&model.Project{ID: "project-1", OwnerUserID: "user-1", Name: "Project"}).Error; err != nil {

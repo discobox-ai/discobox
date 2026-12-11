@@ -66755,6 +66755,12 @@ func (s *UpdatePoolStatusBody) encodeFields(e *jx.Encoder) {
 		}
 	}
 	{
+		if s.SentinelSSH.Set {
+			e.FieldStart("sentinelSSH")
+			s.SentinelSSH.Encode(e)
+		}
+	}
+	{
 		if s.SourceDefaultBranch.Set {
 			e.FieldStart("sourceDefaultBranch")
 			s.SourceDefaultBranch.Encode(e)
@@ -66768,7 +66774,7 @@ func (s *UpdatePoolStatusBody) encodeFields(e *jx.Encoder) {
 	}
 }
 
-var jsonFieldsNameOfUpdatePoolStatusBody = [24]string{
+var jsonFieldsNameOfUpdatePoolStatusBody = [25]string{
 	0:  "$schema",
 	1:  "availableCpuVcpus",
 	2:  "availableMemoryBytes",
@@ -66791,8 +66797,9 @@ var jsonFieldsNameOfUpdatePoolStatusBody = [24]string{
 	19: "sentinelGrantMarks",
 	20: "sentinelGrants",
 	21: "sourceSSH",
-	22: "sourceDefaultBranch",
-	23: "poolSyncListAge",
+	22: "sentinelSSH",
+	23: "sourceDefaultBranch",
+	24: "poolSyncListAge",
 }
 
 // Decode decodes UpdatePoolStatusBody from json.
@@ -66800,7 +66807,7 @@ func (s *UpdatePoolStatusBody) Decode(d *jx.Decoder) error {
 	if s == nil {
 		return errors.New("invalid: unable to decode UpdatePoolStatusBody to nil")
 	}
-	var requiredBitSet [3]uint8
+	var requiredBitSet [4]uint8
 
 	if err := d.ObjBytes(func(d *jx.Decoder, k []byte) error {
 		switch string(k) {
@@ -67044,6 +67051,16 @@ func (s *UpdatePoolStatusBody) Decode(d *jx.Decoder) error {
 			}(); err != nil {
 				return errors.Wrap(err, "decode field \"sourceSSH\"")
 			}
+		case "sentinelSSH":
+			if err := func() error {
+				s.SentinelSSH.Reset()
+				if err := s.SentinelSSH.Decode(d); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return errors.Wrap(err, "decode field \"sentinelSSH\"")
+			}
 		case "sourceDefaultBranch":
 			if err := func() error {
 				s.SourceDefaultBranch.Reset()
@@ -67073,9 +67090,10 @@ func (s *UpdatePoolStatusBody) Decode(d *jx.Decoder) error {
 	}
 	// Validate required fields.
 	var failures []validate.FieldError
-	for i, mask := range [3]uint8{
+	for i, mask := range [4]uint8{
 		0b00101110,
 		0b00000110,
+		0b00000000,
 		0b00000000,
 	} {
 		if result := (requiredBitSet[i] & mask) ^ mask; result != 0 {

@@ -58,7 +58,7 @@ func deliverRow(t *testing.T, st *store.Store, secretID, env, sentinel string) *
 	if err != nil {
 		t.Fatal(err)
 	}
-	applied, ok := effective.UseFor(env)
+	applied, ok := effective.UseFor(model.UseSlot{EnvName: env})
 	if !ok {
 		t.Fatalf("nothing delivers %s", env)
 	}
@@ -181,7 +181,7 @@ func TestAnAdditionStacksOnABaseTheDiscoboxDoesNotOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if applied, ok := effective.UseFor("GH_TOKEN"); !ok || applied.Binding.ID != base.ID || len(applied.Additions) != 1 {
+	if applied, ok := effective.UseFor(model.UseSlot{EnvName: "GH_TOKEN"}); !ok || applied.Binding.ID != base.ID || len(applied.Additions) != 1 {
 		t.Fatalf("GH_TOKEN = %+v, want the base still delivering it with the addition on it", applied)
 	}
 }

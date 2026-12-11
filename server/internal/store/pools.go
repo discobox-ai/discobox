@@ -391,6 +391,7 @@ func (s *Store) UpdatePoolStatus(ctx context.Context, poolID string, hosts platf
 		stored.SentinelStrictMethods = takes.StrictMethods
 		stored.SourceDefaultBranch = takes.SourceDefaultBranch
 		stored.SourceSSH = takes.SourceSSH
+		stored.SentinelSSH = takes.SSH
 		stored.PoolSyncListAge = takes.PoolSyncListAge
 		stored.SecretMetadata = takes.SecretMetadata
 		stored.WakeStarts = takes.WakeStarts
@@ -447,7 +448,13 @@ type AgentDeclarations struct {
 	// SourceDefaultBranch: it takes a git source's defaultBranch (#245). It
 	// is read when a sandbox is created, so a change of it resends nothing.
 	SourceDefaultBranch bool
-	SourceSSH           bool
+	// SourceSSH: it takes a git source's ssh block (ADR 26-12-02-744 §3). It
+	// is read when a sandbox is created, so a change of it resends nothing.
+	SourceSSH bool
+	// SSH: it takes a sandbox's SSH identities and a route's ssh block (ADR
+	// 26-12-02-744 §§4-5). They ride with the sentinels, so a change of it
+	// sends them again.
+	SSH bool
 	// PoolSyncListAge: it takes a pool-sync's knownPoolsAgeMs (#1643). It is
 	// read on each pool-sync, so a change of it resends nothing.
 	PoolSyncListAge bool
@@ -470,7 +477,7 @@ func (d AgentDeclarations) sentinelShapeChanged(stored *model.Pool) bool {
 		stored.SentinelBodyPlaces != d.BodyPlaces || stored.SentinelWebSocket != d.WebSocket ||
 		stored.SentinelFormPlaces != d.FormPlaces || stored.SentinelGrantMarks != d.GrantMarks ||
 		stored.SentinelStrictMethods != d.StrictMethods ||
-		stored.SecretMetadata != d.SecretMetadata
+		stored.SecretMetadata != d.SecretMetadata || stored.SentinelSSH != d.SSH
 }
 
 // RecordPoolProvisionProgress stores what a provider driver is doing to bring a

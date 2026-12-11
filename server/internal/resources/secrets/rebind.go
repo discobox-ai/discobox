@@ -54,11 +54,20 @@ func (s *Service) rebind(ctx context.Context, txStore *store.Store, want *model.
 	if err != nil {
 		return nil, nil, err
 	}
+	replaces = strings.TrimSpace(replaces)
+	if want.SSHIdentity {
+		// An SSH identity's slot is its own key's, which no binding of
+		// another secret fills, so there is never anything to rebind.
+		if replaces != "" {
+			return nil, nil, apperrors.NewStatusError(http.StatusBadRequest,
+				"an SSH identity fills a slot of its own key, which no binding of another secret holds, so there is nothing to replace")
+		}
+		return nil, nil, nil
+	}
 	var current *model.SecretBinding
-	if applied, ok := effective.UseFor(want.EnvName); ok && applied.Binding.TargetKind == model.SecretBindingTargetSandbox && applied.Binding.SecretID != want.SecretID {
+	if applied, ok := effective.UseFor(want.UseSlot()); ok && applied.Binding.TargetKind == model.SecretBindingTargetSandbox && applied.Binding.SecretID != want.SecretID {
 		current = &applied.Binding
 	}
-	replaces = strings.TrimSpace(replaces)
 	if replaces == "" {
 		if current == nil {
 			return nil, nil, nil
@@ -82,7 +91,7 @@ func (s *Service) rebind(ctx context.Context, txStore *store.Store, want *model.
 	// Read again locked: a person's edit committed since the resolution is
 	// either seen here or waits for this rebind.
 	locked, err := txStore.LockSecretBinding(ctx, current.ProjectID, current.ID)
-	if errors.Is(err, store.ErrNotFound) || (err == nil && (!locked.Use || locked.EnvName != want.EnvName || locked.SecretID != current.SecretID)) {
+	if errors.Is(err, store.ErrNotFound) || (err == nil && (!locked.Use || locked.UseSlot() != want.UseSlot() || locked.SecretID != current.SecretID)) {
 		return nil, nil, apperrors.NewStatusError(http.StatusConflict, fmt.Sprintf(
 			"binding %s changed while it was being rebound; review it again", current.ID))
 	}
@@ -124,7 +133,7 @@ func (s *Service) rebind(ctx context.Context, txStore *store.Store, want *model.
 		switch {
 		case step.Fate == bindingplan.LosesUse:
 			was := *binding
-			binding.Use, binding.EnvName, binding.Raw = false, "", ""
+			binding.ClearUse()
 			if err := txStore.UpdateSecretBinding(ctx, binding, plain); err != nil {
 				return nil, nil, bindingConflict(err)
 			}

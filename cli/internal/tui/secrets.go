@@ -885,7 +885,7 @@ func (m *Model) reviewBinding(secretName string, b SecretBinding, back func() te
 	}}
 	if b.Use {
 		if b.SSHIdentity {
-			covers.fields = append(covers.fields, field{label: "delivery", value: "SSH agent", tone: toneAccent})
+			covers.fields = append(covers.fields, field{label: "delivery", value: "SSH key, used by the pool", tone: toneAccent})
 		} else {
 			covers.fields = append(covers.fields, field{label: "as variable", value: b.EnvVar, tone: toneAccent})
 		}
@@ -934,7 +934,7 @@ func (m *Model) confirmUnbind(secretName string, b SecretBinding, back, after fu
 	}
 	if b.Use {
 		if b.SSHIdentity {
-			fields = append(fields, field{label: "delivery", value: "SSH agent"})
+			fields = append(fields, field{label: "delivery", value: "SSH key, used by the pool"})
 		} else {
 			fields = append(fields, field{label: "as variable", value: b.EnvVar})
 		}

@@ -161,7 +161,7 @@ func TestPermanentAdditionOutlivesFiniteGrantsAndCanBeRevoked(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	applied, ok := effective.UseFor("GH_TOKEN")
+	applied, ok := effective.UseFor(model.UseSlot{EnvName: "GH_TOKEN"})
 	if !ok || applied.Binding.ID != approved.Use.BindingID {
 		t.Fatalf("effective = %+v, want the permanent addition to deliver", effective)
 	}

@@ -447,7 +447,7 @@ func (s *Service) CreateSandbox(ctx context.Context, projectID string, input ser
 	// (ADR 26-10-27-880 §2).
 	ownEnvs := map[string]struct{}{}
 	for _, binding := range prepared.Bindings {
-		if binding.Use {
+		if binding.Use && !binding.SSHIdentity {
 			ownEnvs[binding.EnvName] = struct{}{}
 		}
 	}

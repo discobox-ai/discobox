@@ -851,7 +851,20 @@ type Pool struct {
 	// declared on every status report. A pool whose agent has not declared
 	// it is sent none: its decoder refuses a field it does not know.
 	SourceDefaultBranch bool `gorm:"column:source_default_branch;not null;default:false" json:"-"`
-	SourceSSH           bool `gorm:"not null;default:false" json:"-"`
+	// SourceSSH is whether the pool's agent takes a git source's ssh block
+	// (its alias and the client's known host keys, ADR 26-12-02-744 §3),
+	// declared on every status report. A pool whose agent has not declared
+	// it is sent none: its decoder refuses a field it does not know. It is
+	// read when a sandbox is created, so a change of it resends nothing.
+	SourceSSH bool `gorm:"column:source_ssh;not null;default:false" json:"-"`
+	// SentinelSSH is whether the pool's agent takes a sandbox's SSH
+	// identities and a sentinel route's ssh block (ADR 26-12-02-744 §§4-5),
+	// declared on every status report. A pool whose agent has not declared it
+	// is sent neither: its decoder refuses a field it does not know, and its
+	// proxy authenticates with no key, so leaving them out only narrows. They
+	// ride with the sentinels, so a change of it sends them again
+	// (store.AgentDeclarations.sentinelShapeChanged).
+	SentinelSSH bool `gorm:"column:sentinel_ssh;not null;default:false" json:"-"`
 	// PoolSyncListAge is whether the pool's agent takes a pool-sync's
 	// knownPoolsAgeMs (#1643), declared on every status report. A pool whose
 	// agent has not declared it is sent the bare set: its decoder refuses a
@@ -2473,18 +2486,25 @@ const PrefixSecretBinding = "bind"
 // on under a delegation records it as ParentID, is held to its routes and its
 // expiry too, and goes with it. An addition (Adds) stacks on the plain use
 // binding of its variable rather than shadowing it (ADR 26-11-03-329).
+// A use of an SSH key by sentinel is an SSH identity (ADR 26-12-02-744 §4):
+// it delivers no variable, so it fills a slot of its own secret instead
+// (UseSlot).
 type SecretBinding struct {
-	SSHIdentity bool                `gorm:"-" json:"sshIdentity,omitempty"`
+	// SSHIdentity makes the use an SSH identity: the pool's proxy
+	// authenticates with the key when it terminates the discobox's SSH, and
+	// the discobox is given no variable, so EnvName is empty. A target holds
+	// one plain SSH identity per key (idx_secret_binding_ssh_identity).
+	SSHIdentity bool                `gorm:"column:ssh_identity;not null;default:false" json:"sshIdentity,omitempty" doc:"The binding is an SSH identity: the pool authenticates with its key when it terminates the sandbox's SSH, and the sandbox is given no variable."`
 	Receipt     *SecretGrantReceipt `gorm:"type:text;serializer:json" json:"receipt,omitempty"`
 	ID          string              `gorm:"primaryKey;type:text" json:"id" doc:"Stable binding ID"`
 	ProjectID   string              `gorm:"column:project_id;not null;type:text;index" json:"projectId" doc:"Project ID"`
-	SecretID    string              `gorm:"column:secret_id;not null;type:text;index;uniqueIndex:idx_secret_binding_delegate,priority:3,where:delegate" json:"secretId" doc:"Bound secret ID"`
+	SecretID    string              `gorm:"column:secret_id;not null;type:text;index;uniqueIndex:idx_secret_binding_delegate,priority:3,where:delegate;uniqueIndex:idx_secret_binding_ssh_identity,priority:3,where:use AND ssh_identity AND NOT adds" json:"secretId" doc:"Bound secret ID"`
 	SecretName  string              `gorm:"-" json:"secretName,omitempty" doc:"Bound secret's name"`
-	TargetKind  string              `gorm:"column:target_kind;not null;type:text;index:idx_secret_binding_target,priority:1;uniqueIndex:idx_secret_binding_plain_use,priority:1,where:use AND NOT adds;uniqueIndex:idx_secret_binding_delegate,priority:1,where:delegate" json:"targetKind" doc:"What the binding is for" enum:"project,harnessConfig,sandbox"`
-	TargetID    string              `gorm:"column:target_id;not null;type:text;index:idx_secret_binding_target,priority:2;uniqueIndex:idx_secret_binding_plain_use,priority:2,where:use AND NOT adds;uniqueIndex:idx_secret_binding_delegate,priority:2,where:delegate" json:"targetId" doc:"The project, harness config or discobox ID the binding is for"`
+	TargetKind  string              `gorm:"column:target_kind;not null;type:text;index:idx_secret_binding_target,priority:1;uniqueIndex:idx_secret_binding_variable,priority:1,where:use AND NOT adds AND NOT ssh_identity;uniqueIndex:idx_secret_binding_ssh_identity,priority:1,where:use AND ssh_identity AND NOT adds;uniqueIndex:idx_secret_binding_delegate,priority:1,where:delegate" json:"targetKind" doc:"What the binding is for" enum:"project,harnessConfig,sandbox"`
+	TargetID    string              `gorm:"column:target_id;not null;type:text;index:idx_secret_binding_target,priority:2;uniqueIndex:idx_secret_binding_variable,priority:2,where:use AND NOT adds AND NOT ssh_identity;uniqueIndex:idx_secret_binding_ssh_identity,priority:2,where:use AND ssh_identity AND NOT adds;uniqueIndex:idx_secret_binding_delegate,priority:2,where:delegate" json:"targetId" doc:"The project, harness config or discobox ID the binding is for"`
 	Use         bool                `gorm:"column:use;not null;default:false" json:"use" doc:"The target may send the credential: it is delivered in envVar"`
 	Delegate    bool                `gorm:"column:delegate;not null;default:false" json:"delegate" doc:"A discobox the binding covers may give the credential, to use, to the discoboxes it leads"`
-	EnvName     string              `gorm:"column:env_name;not null;type:text;default:'';uniqueIndex:idx_secret_binding_plain_use,priority:3,where:use AND NOT adds" json:"envVar,omitempty" doc:"Environment variable the credential's sentinel is delivered in; set when use is"`
+	EnvName     string              `gorm:"column:env_name;not null;type:text;default:'';uniqueIndex:idx_secret_binding_variable,priority:3,where:use AND NOT adds AND NOT ssh_identity" json:"envVar,omitempty" doc:"Environment variable the credential's sentinel is delivered in; set when use is, unless sshIdentity is"`
 	// Adds makes the binding an addition (ADR 26-11-03-329 §1): a use, on a
 	// sandbox, by sentinel, with an expiry, that stacks on the plain use
 	// binding applying in EnvName instead of shadowing it. A target holds
@@ -2520,11 +2540,38 @@ type SecretBinding struct {
 	Project *Project `gorm:"foreignKey:ProjectID" json:"-"`
 }
 
-// SSHBindingPrefix reserves a use slot disjoint from valid environment names.
-const SSHBindingPrefix = "@ssh:"
+// UseSlot is what a use fills on its target, and what everything that keys
+// uses keys them by: the variable it delivers in, or, for an SSH identity,
+// which delivers none, its key's secret. A target holds one plain use
+// binding per slot, the narrowest binding per slot applies to a discobox
+// (ADR 26-10-27-880 §2), additions stack per slot (ADR 26-11-03-329 §2), and
+// a discobox holds one assignment row per slot.
+type UseSlot struct {
+	EnvName string
+	// SSHKey is the secret of an SSH identity's slot; empty for a variable's.
+	SSHKey string
+}
 
-func (b SecretBinding) IsSSHIdentity() bool {
-	return strings.HasPrefix(b.EnvName, SSHBindingPrefix)
+// Compare orders slots: variables by name, then SSH identities by secret.
+func (s UseSlot) Compare(o UseSlot) int {
+	if c := strings.Compare(s.SSHKey, o.SSHKey); c != 0 {
+		return c
+	}
+	return strings.Compare(s.EnvName, o.EnvName)
+}
+
+// UseSlot is the slot the binding's use fills.
+func (b SecretBinding) UseSlot() UseSlot {
+	if b.SSHIdentity {
+		return UseSlot{SSHKey: b.SecretID}
+	}
+	return UseSlot{EnvName: b.EnvName}
+}
+
+// ClearUse takes the binding's use away, and with it the variable or SSH
+// identity it delivered and its raw delivery.
+func (b *SecretBinding) ClearUse() {
+	b.Use, b.EnvName, b.Raw, b.SSHIdentity = false, "", "", false
 }
 
 func (SecretBinding) TableName() string { return "secret_bindings" }
@@ -2673,13 +2720,18 @@ type SandboxInventory struct {
 type SandboxSecret struct {
 	ID        string `gorm:"primaryKey;type:text" json:"id" doc:"Stable assignment ID"`
 	ProjectID string `gorm:"column:project_id;not null;type:text;index" json:"projectId" doc:"Project ID"`
-	SandboxID string `gorm:"column:sandbox_id;not null;type:text;uniqueIndex:idx_sandbox_secret_env,priority:1" json:"sandboxId" doc:"Sandbox ID"`
+	SandboxID string `gorm:"column:sandbox_id;not null;type:text;uniqueIndex:idx_sandbox_secret_variable,priority:1,where:NOT ssh_identity;uniqueIndex:idx_sandbox_secret_ssh_identity,priority:1,where:ssh_identity" json:"sandboxId" doc:"Sandbox ID"`
 	// BindingID is the binding the row delivers: the narrowest use binding
-	// for EnvName that covers the sandbox (ADR 26-10-27-880 §2).
+	// for the row's slot that covers the sandbox (ADR 26-10-27-880 §2).
 	BindingID string `gorm:"column:binding_id;not null;type:text;default:'';index" json:"bindingId" doc:"The binding delivered"`
-	SecretID  string `gorm:"column:secret_id;not null;type:text;index" json:"secretId" doc:"Assigned secret ID"`
-	EnvName   string `gorm:"column:env_name;not null;type:text;uniqueIndex:idx_sandbox_secret_env,priority:2" json:"envName" doc:"Environment variable name injected into the sandbox"`
-	Sentinel  string `gorm:"column:sentinel;not null;type:text;uniqueIndex" json:"-"`
+	SecretID  string `gorm:"column:secret_id;not null;type:text;index;uniqueIndex:idx_sandbox_secret_ssh_identity,priority:2,where:ssh_identity" json:"secretId" doc:"Assigned secret ID"`
+	EnvName   string `gorm:"column:env_name;not null;type:text;uniqueIndex:idx_sandbox_secret_variable,priority:2,where:NOT ssh_identity" json:"envName" doc:"Environment variable name injected into the sandbox"`
+	// SSHIdentity is the row of an SSH identity binding, copied from it: its
+	// sentinel is the pool's handle for the key its proxy authenticates with,
+	// delivered nowhere in the sandbox, and EnvName is empty. Its slot is its
+	// secret (UseSlot).
+	SSHIdentity bool   `gorm:"column:ssh_identity;not null;default:false" json:"-"`
+	Sentinel    string `gorm:"column:sentinel;not null;type:text;uniqueIndex" json:"-"`
 	// Format is the template the sentinel was minted from. A rebind compares it
 	// against the replacement secret's format to decide whether the sentinel can
 	// be kept, which it must be able to do after the old secret row is gone.
@@ -2695,6 +2747,14 @@ type SandboxSecret struct {
 }
 
 func (SandboxSecret) TableName() string { return "sandbox_secrets" }
+
+// UseSlot is the slot the row delivers (SecretBinding.UseSlot).
+func (s SandboxSecret) UseSlot() UseSlot {
+	if s.SSHIdentity {
+		return UseSlot{SSHKey: s.SecretID}
+	}
+	return UseSlot{EnvName: s.EnvName}
+}
 
 func (s *SandboxSecret) BeforeCreate(_ *gorm.DB) error {
 	if s.ID == "" {

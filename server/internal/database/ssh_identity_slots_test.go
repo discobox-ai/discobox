@@ -1,0 +1,112 @@
+package database_test
+
+import (
+	"context"
+	"path/filepath"
+	"testing"
+
+	"github.com/discobox-ai/x/gormdb"
+
+	"github.com/discobox-ai/discobox/server/internal/database"
+	"github.com/discobox-ai/discobox/server/internal/model"
+)
+
+// The by-variable indexes from before SSH identities are replaced by ones
+// that leave SSH identities out, beside ones keying an SSH identity by its
+// secret (ADR 26-12-02-744 §4): a database that has the old ones, with rows
+// in them, loses them, keeps its rows, and then holds two SSH identities on
+// one target while still refusing two plain bindings, or rows, of one
+// variable.
+func TestMigrateKeysSSHIdentitiesByTheirSecret(t *testing.T) {
+	ctx := context.Background()
+	db, err := database.New(database.Config{Driver: gormdb.DriverSQLite, DSN: "sqlite3://" + filepath.Join(t.TempDir(), "discobox.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(ctx); err != nil {
+		t.Fatalf("initial migrate: %v", err)
+	}
+	// The database as main left it: no ssh_identity columns, and the
+	// by-variable indexes over every plain use binding and every row.
+	for _, stmt := range []string{
+		"DROP INDEX idx_secret_binding_variable",
+		"DROP INDEX idx_secret_binding_ssh_identity",
+		"DROP INDEX idx_sandbox_secret_variable",
+		"DROP INDEX idx_sandbox_secret_ssh_identity",
+		"ALTER TABLE secret_bindings DROP COLUMN ssh_identity",
+		"ALTER TABLE sandbox_secrets DROP COLUMN ssh_identity",
+		"CREATE UNIQUE INDEX idx_secret_binding_plain_use ON secret_bindings (target_kind, target_id, env_name) WHERE use AND NOT adds",
+		"CREATE UNIQUE INDEX idx_sandbox_secret_env ON sandbox_secrets (sandbox_id, env_name)",
+		"INSERT INTO projects (id, owner_user_id, name) VALUES ('project-1', 'user-1', 'Project')",
+		`INSERT INTO secret_bindings (id, project_id, secret_id, target_kind, target_id, use, delegate, env_name, adds, raw, parent_id, request_id, created_by, revision)
+			VALUES ('bind-gh', 'project-1', 'sec-gh', 'sandbox', 'sb-1', true, false, 'GH_TOKEN', false, '', '', '', 'user-1', 1)`,
+		`INSERT INTO sandbox_secrets (id, project_id, sandbox_id, binding_id, secret_id, env_name, sentinel, raw, raw_delivered_revision)
+			VALUES ('ss-gh', 'project-1', 'sb-1', 'bind-gh', 'sec-gh', 'GH_TOKEN', 'SENTINEL-GH', '', 0)`,
+	} {
+		if err := db.Write.Exec(stmt).Error; err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	for range 2 {
+		if err := db.Migrate(ctx); err != nil {
+			t.Fatalf("migrate: %v", err)
+		}
+	}
+	migrator := db.Write.Migrator()
+	for _, gone := range []struct {
+		model any
+		name  string
+	}{{&model.SecretBinding{}, "idx_secret_binding_plain_use"}, {&model.SandboxSecret{}, "idx_sandbox_secret_env"}} {
+		if migrator.HasIndex(gone.model, gone.name) {
+			t.Fatalf("%s survived the upgrade", gone.name)
+		}
+	}
+	for _, made := range []struct {
+		model any
+		name  string
+	}{
+		{&model.SecretBinding{}, "idx_secret_binding_variable"},
+		{&model.SecretBinding{}, "idx_secret_binding_ssh_identity"},
+		{&model.SandboxSecret{}, "idx_sandbox_secret_variable"},
+		{&model.SandboxSecret{}, "idx_sandbox_secret_ssh_identity"},
+	} {
+		if !migrator.HasIndex(made.model, made.name) {
+			t.Fatalf("no %s after the upgrade", made.name)
+		}
+	}
+	var kept model.SecretBinding
+	if err := db.Write.First(&kept, "id = ?", "bind-gh").Error; err != nil || kept.EnvName != "GH_TOKEN" || kept.SSHIdentity {
+		t.Fatalf("binding after the upgrade = %+v, %v; want GH_TOKEN's, a variable's", kept, err)
+	}
+
+	binding := func(id, secretID, env string, ssh bool) *model.SecretBinding {
+		return &model.SecretBinding{ID: id, ProjectID: "project-1", SecretID: secretID, TargetKind: model.SecretBindingTargetSandbox, TargetID: "sb-1", Use: true, EnvName: env, SSHIdentity: ssh}
+	}
+	for _, row := range []*model.SecretBinding{binding("bind-key-1", "sec-key-1", "", true), binding("bind-key-2", "sec-key-2", "", true)} {
+		if err := db.Write.Create(row).Error; err != nil {
+			t.Fatalf("a second SSH identity on one discobox was refused: create %s: %v", row.ID, err)
+		}
+	}
+	if err := db.Write.Create(binding("bind-key-1-again", "sec-key-1", "", true)).Error; err == nil {
+		t.Fatal("a second plain SSH identity of one key on one discobox was stored")
+	}
+	if err := db.Write.Create(binding("bind-gh-2", "sec-other", "GH_TOKEN", false)).Error; err == nil {
+		t.Fatal("a second plain use binding in one variable was stored")
+	}
+
+	row := func(id, secretID, env string, ssh bool) *model.SandboxSecret {
+		return &model.SandboxSecret{ID: id, ProjectID: "project-1", SandboxID: "sb-1", SecretID: secretID, EnvName: env, SSHIdentity: ssh, Sentinel: "SENTINEL-" + id}
+	}
+	for _, r := range []*model.SandboxSecret{row("ss-key-1", "sec-key-1", "", true), row("ss-key-2", "sec-key-2", "", true)} {
+		if err := db.Write.Create(r).Error; err != nil {
+			t.Fatalf("a second SSH identity's row on one discobox was refused: create %s: %v", r.ID, err)
+		}
+	}
+	if err := db.Write.Create(row("ss-key-1-again", "sec-key-1", "", true)).Error; err == nil {
+		t.Fatal("a second row of one SSH identity on one discobox was stored")
+	}
+	if err := db.Write.Create(row("ss-gh-2", "sec-other", "GH_TOKEN", false)).Error; err == nil {
+		t.Fatal("a second row of one variable on one discobox was stored")
+	}
+}

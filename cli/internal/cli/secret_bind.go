@@ -278,7 +278,7 @@ func writeBound(w io.Writer, binding *apimodel.SecretBinding, secret *apimodel.S
 	raw, isRaw := binding.Raw.Get()
 	switch {
 	case binding.SshIdentity.Or(false):
-		fmt.Fprintf(w, "%s is available in %s through the SSH agent for %s; it %s.\n", name, holder, sentTo, lasts)
+		fmt.Fprintf(w, "%s is available in %s as an SSH key the pool authenticates with for %s; it %s.\n", name, holder, sentTo, lasts)
 	case binding.Use && isRaw && raw == apiclientgen.SecretBindingRawFile:
 		fmt.Fprintf(w, "%s's value itself is now in a file in %s, its path in %s, refused off %s; it %s.\n", name, holder, env, sentTo, lasts)
 	case binding.Use && isRaw:
@@ -559,9 +559,9 @@ func notAppliedLine(b apimodel.BoundSecret, why string) string {
 func boundVariable(b apimodel.BoundSecret) string {
 	if b.SshIdentity.Or(false) {
 		if b.Delegate {
-			return "SSH agent (+ delegate)"
+			return "SSH key (+ delegate)"
 		}
-		return "SSH agent"
+		return "SSH key"
 	}
 	if b.Use {
 		if b.Delegate {
