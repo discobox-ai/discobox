@@ -16,8 +16,11 @@
     narrowed it), and every guarantee for every other driver, stand.
 - **Date**: 2026-12-10
 - Accepted by the owner on the Dec 8, 2026 call, which accepted both
-  workarounds below as #2353 carries them; recorded with the PR that closes
-  #2362, which links the daytona driver.
+  workarounds below as #2353 carries them, and in writing on 2026-12-10
+  ("take over 2353, accept the points he mentions that I accepted on the
+  dec 8 call"), recorded on
+  [#2362](https://github.com/discobox-ai/discobox/issues/2362#issuecomment-7632418695);
+  recorded here with #2381, the PR that closes #2362.
 - **Issue**: #2362 (taking over #2353); part of #2331.
 - **Relates to**:
   - disco-vm ADR 26-12-01-532 (a pool has one host and its members, and the
