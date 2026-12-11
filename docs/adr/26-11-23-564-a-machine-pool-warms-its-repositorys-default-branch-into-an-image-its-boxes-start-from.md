@@ -9,7 +9,11 @@
   Archil's names), §6 moves the choice to the box's first start, which
   waits a bounded time for the box's own delivery, and asks for a build only
   for a caller whose delivery covers the tip, and §7 gives a build behind a credentialed edge a listener credential of
-  its own. The owner chose that credential on #2184.
+  its own. The owner chose that credential on #2184. §3 also names every
+  path that records or clears the tip, and has a member delivery record it
+  only when the delivery moved it and it is not behind what is recorded; the
+  owner chose that guard on #2240. §6 says a create cut short under a
+  recorded replacement finishes it, beside ADR 26-12-09-772's mark.
 - **Builds on**:
   [26-11-03-986](26-11-03-986-a-machine-pool-snapshots-a-plan-by-committing-a-vm-it-provisioned-and-shut-down.md),
   whose imaging exec, done record, sweep and fallback this reuses
@@ -119,13 +123,23 @@ resulting image.
 ### 3. The commit warmed is the cache's record of the remote's default branch
 
 The pool warms the commit its cache records for the remote's default
-branch: `refs/cache/HEAD`, as a member delivery or an anonymous pull last
-set it. No delivery carried the remote's `HEAD` before, so a client's
-delivery now names it as `refs/discobox/default-head`, apart from the
-branches it delivers, and a full pull fetches it. A delivery that does not
-name it (an older client, a checkout with no `origin/HEAD`) leaves the
-record as it was; only a pull, which asks the remote, clears it. The pool never fetches the remote to learn it,
-and never warms a branch or a commit a box asked for.
+branch: `refs/cache/HEAD`. No delivery carried the remote's `HEAD` before,
+so a client's delivery now names it as `refs/discobox/default-head`, apart
+from the branches it delivers. Every pull's fetch, anonymous or with a
+member's lent credential, and a refresh of every branch, ask the remote
+itself: they record the `HEAD` it advertises, and clear the record when it
+advertises none.
+
+A project member's delivery records the head it names only when the
+delivery moved its namespace's copy, and only when the head is not an
+ancestor of what is recorded. A client names the `HEAD` it last fetched (its
+own cache of the remote, or a checkout's `origin/HEAD`), which may be older
+than what a pull or refresh has since recorded; recorded, it would move the
+tip back. A remote whose `HEAD` really went back is recorded by the next
+pull or refresh. A delivery that names none (an older client, a checkout
+with no `origin/HEAD`) leaves the record as it was. The pool never fetches
+the remote to learn it, and never warms a branch or a commit a box asked
+for.
 
 Only the remote's own history is trusted to say what the warm image holds.
 A box's pushes go to its own namespace and never move `refs/cache`, so a box
@@ -204,7 +218,11 @@ waits for the box's own delivery up to `warmDeliveryWait` (1 min), and one
 that has not landed by then starts from the plan's snapshot, or the base,
 and asks for nothing. A box replaced from one is removed
 and made again `From` it, the replacement recorded before the removal so a
-crash finishes it. Every other create is made as before. If the repository is ineligible, use the normal
+crash finishes it. A crash that cut the new machine's create short leaves
+the create mark of ADR 26-12-09-772 with the recorded replacement: the next
+create or start finishes the replacement (the half-made machine by the name
+is destroyed, as that ADR has it) rather than making the machine again from
+the driver's base, which would drop it. Every other create is made as before. If the repository is ineligible, use the normal
 plan snapshot path and skip warming. Otherwise apply the first matching row.
 A build or rebuild is asked for only by a caller whose delivery covers the
 tip it would build: the build pins the tip from the cache, and a caller
@@ -340,6 +358,11 @@ control plane still decides nothing from either (26-11-17-316 §6).
   holds no credential for a private remote (ADR 26-10-23-948 §§4–5). The
   cache's record is as fresh as the project's last delivery, which a busy
   project renews constantly, and a quiet one does not need.
+- **Record a member delivery's head whatever it is.** A client's head is
+  as old as its last fetch: a box created from a checkout fetched yesterday
+  would move the tip back over the one a pull recorded an hour ago, and a
+  warm build would pin the older commit. Only a pull or a refresh asks the
+  remote now, so only they may move the tip backward.
 - **Rebuild on every move of the tip.** A busy branch would run a build per
   merge and mostly throw them away. A stale image already saves most of the
   work.

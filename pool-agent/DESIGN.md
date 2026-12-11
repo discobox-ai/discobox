@@ -1392,7 +1392,8 @@ flowchart LR
   half-made (an Archil sandbox has its name before the driver has made it),
   so each create and start first makes it again (`settleCutShortCreate`;
   a mark beside a record naming that very machine is stale, and only
-  cleared), a sandbox is not answered running from the records alone while
+  cleared; one beside a recorded warm replacement finishes the replacement,
+  ADR 26-11-23-564 §6), a sandbox is not answered running from the records alone while
   it stands (`answersRunning`), and a create answered `ErrExists` takes
   nothing over (ADR 26-12-09-772). How it is
   held to the pool is its driver's, by `sandboxruntime.PoolFencing`, the rule
@@ -2066,8 +2067,9 @@ sweep hold with pushes, and use temporary refs distinct from every namespace.
 The cache records the remote's default tip at `refs/cache/HEAD`. A client
 delivers this tip separately from the remote's branches, as
 `refs/discobox/default-head`, and a project member's delivery that moves its
-namespace's copy records it; one that leaves the copy as it was (a CLI that
-delivers none) leaves the record alone. Every pull's fetch, anonymous or with
+namespace's copy records it, unless it is an ancestor of the recorded tip (a
+client's head is as old as its last fetch); one that leaves the copy as it
+was (a CLI that delivers none) leaves the record alone. Every pull's fetch, anonymous or with
 a project member's lent credential, and a refresh of every branch, record the
 tip the remote advertises, and delete the record when it advertises none.
 Sandbox-principal pushes leave the shared default tip alone. A later warm

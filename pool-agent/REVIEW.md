@@ -204,7 +204,9 @@ reasons.
   delivery records the namespace's `refs/discobox/default-head` only when
   that delivery moved it (`recordRemote` compares with `Receiving`'s view):
   a copy an older pull or delivery left there, replayed, puts the record
-  back over a newer pull's or refresh's.
+  back over a newer pull's or refresh's. Nor does a delivery record a head
+  that is an ancestor of the recorded one: a client's head is as old as its
+  last fetch. Only a pull or refresh, which ask the remote, move it back.
 - **Write shared refs through `writeShared`.** Every write of `refs/cache/*`
   and every ref delete (a delete takes `packed-refs.lock`) in a cache held by
   `Use` goes through `gitcache.Store.writeShared`; only the sweep, holding

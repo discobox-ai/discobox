@@ -260,6 +260,35 @@ func TestADeliveryWithoutADefaultHeadKeepsTheNewerRecord(t *testing.T) {
 	}
 }
 
+// A delivery into a new namespace that names an older HEAD (a client's cache
+// or checkout fetched before the record moved) does not move the record back
+// to it; one naming a HEAD the record does not reach (the remote's history
+// rewritten) is recorded.
+func TestADeliveryNeverMovesTheRecordedHeadBack(t *testing.T) {
+	s := New(filepath.Join(t.TempDir(), "caches"))
+	path := use(t, s, "github.com/acme/widget")
+	w := newWork(t)
+	old := w.commit("a")
+	newer := w.commit("b")
+	if out, err := w.push(s, path, "sbx-one", "widget", "", newer+":refs/heads/main", newer+":refs/remotes/origin/main", newer+":refs/discobox/default-head"); err != nil {
+		t.Fatalf("push: %v\n%s", err, out)
+	}
+	if out, err := w.push(s, path, "sbx-two", "widget", "", old+":refs/heads/main", old+":refs/remotes/origin/main", old+":refs/discobox/default-head"); err != nil {
+		t.Fatalf("push: %v\n%s", err, out)
+	}
+	if got := resolve(t.Context(), path, remoteHead); got != newer {
+		t.Fatalf("recorded remote HEAD = %q after a new box delivered the older %s, want %s", got, old, newer)
+	}
+	w.git("checkout", "--quiet", "--orphan", "rewritten")
+	rewritten := w.commit("c")
+	if out, err := w.push(s, path, "sbx-three", "widget", "", rewritten+":refs/heads/main", rewritten+":refs/remotes/origin/main", rewritten+":refs/discobox/default-head"); err != nil {
+		t.Fatalf("push: %v\n%s", err, out)
+	}
+	if got := resolve(t.Context(), path, remoteHead); got != rewritten {
+		t.Fatalf("recorded remote HEAD = %q after a delivery of a rewritten history, want %s", got, rewritten)
+	}
+}
+
 // The record of a remote is what was last delivered, not everything ever
 // delivered: a branch the remote dropped goes, which is also what lets the
 // remote replace a branch with branches beneath its name.
