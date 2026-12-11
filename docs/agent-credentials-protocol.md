@@ -600,5 +600,11 @@ control plane, roll the pools back to that release's agents before or together
 with it, then restore the pre-migration backup. The restored data holds
 `blocked` routes, which this release's pool agent refuses, so a pool still on
 this release's agent rejects the whole delivery to each box holding one.
-Restoring a pre-migration backup under this release is a different case: keep
-credential delivery stopped until its policies have been converted again.
+The restore discards every binding, approval and audit row written since the
+upgrade. After it, restart every box: nothing else resends the grants, because
+the older control plane has no scan of sentinel delivery and the older agents
+keep the snapshot this release wrote, in which a list that held a block refuses
+and a list stripped of POST stays stripped. A box that comes up marks its
+sentinel delivery again. Restoring a pre-migration backup under this release is
+a different case: keep credential delivery stopped until its policies have been
+converted again.

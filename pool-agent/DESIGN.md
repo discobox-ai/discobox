@@ -3323,10 +3323,13 @@ flowchart LR
   The declaration is the one the agent withdraws itself: a control plane from
   before it decodes the status report strictly and answers 400 to the unknown
   field, so on a 400 that carried it the agent posts the report once more
-  without it (`http.go`). The refused report changed nothing, the retry
-  declares the agent lenient, and the control plane then strips POST, which
-  only narrows. The next heartbeat declares it again, so another 400 costs one
-  repeated report and no lasting state.
+  without it (`http.go`). The refused report changed nothing. A control plane
+  that answers 400 is an older one and does not know the declaration, so it
+  strips nothing and sends method routes as before; this agent's matcher is
+  strict whatever it declares, so it enforces them strictly. A current control
+  plane strips POST from the routes of an agent that did not declare it. The
+  next heartbeat declares it again, so another 400 costs one repeated report
+  and no lasting state.
 
   A refusal says which, and the proxy records it as `route: <reason>`.
 - **Removing a sandbox SecretsFile no longer holds writes nothing.** Every
