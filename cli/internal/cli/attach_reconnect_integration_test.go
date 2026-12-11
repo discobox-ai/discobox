@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"testing"
 	"time"
 
@@ -375,6 +376,12 @@ func keepaliveBehindBackedUpInput(ctx context.Context, t *testing.T) (backedUp b
 // whose input write finished proves nothing (the pong was simply sent), and
 // the test tries again on a fresh attach.
 func TestAttachWebSocketServerPingSurvivesBackedUpInput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// Every attempt there finished its write within the pong's five
+		// seconds (eight in a row on CI, #2391): Windows keeps taking loopback
+		// bytes for a peer that never reads, so no attempt can count.
+		t.Skip("a loopback write does not stay blocked for five seconds on Windows")
+	}
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 	for attempt := 1; ; attempt++ {
