@@ -552,12 +552,10 @@ func runDesktopPrepareSession(args []string) int {
 // GOGC scales with the live heap. A fixed limit near it does not: a shim
 // whose live heap neared a 16 MiB limit spent ~23 times the CPU collecting.
 // So the limit is only a soft backstop for an outlier, several times the
-// steady state, never the setting an ordinary shim collects by. What can
-// reach it is a heap that really is that large: the transcript's queue has no
-// cap (execs.AsyncLogger), and output streaming while a flush waits out a busy
-// sqlite (up to its flushTimeout) piles up there. The collector then runs back
-// to back, capped by the runtime at half the shim's CPU, until the flush
-// drains the queue; without the limit the same shim would keep that heap.
+// steady state, never the setting an ordinary shim collects by. It is not
+// what bounds the transcript: execs.AsyncLogger holds back the exec's input
+// and output once its unflushed bytes reach their budget (ADR 26-12-09-997),
+// since a limit frees nothing the logger still references.
 const (
 	shimGCPercent   = 50
 	shimMemoryLimit = 64 << 20

@@ -16,6 +16,9 @@ type fakeLogSink struct {
 	// failAppend, if non-nil, is returned by AppendExecLogChunk instead of
 	// recording the chunk — used to exercise AsyncLogger's onFlushErr path.
 	failAppend error
+	// gate, if non-nil, holds every AppendExecLogChunk until it is closed: a
+	// store slower than the exec's input and output.
+	gate chan struct{}
 }
 
 func newFakeLogSink() *fakeLogSink {
@@ -23,6 +26,9 @@ func newFakeLogSink() *fakeLogSink {
 }
 
 func (s *fakeLogSink) AppendExecLogChunk(_ context.Context, execID string, bucketStart time.Time, codec string, data []byte, rawSize int) error {
+	if s.gate != nil {
+		<-s.gate
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failAppend != nil {
